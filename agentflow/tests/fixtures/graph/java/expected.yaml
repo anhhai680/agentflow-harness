@@ -1,0 +1,119 @@
+# Hand-written from docs/specs/agentflow-knowledge-graph-k1b.md ("Design", "Testing strategy", "Success criteria"),
+# never generated from the code's output. A failure in test_graph_languages.py is a bug in the code, not in this file.
+#
+# Resolution cases (Testing strategy): a single-type import (Money), a static import (Checks.require), a wildcard
+# import (org.acme.core.*: only Ledger is used, so Unused gets no edge), a wildcard of a package the repository does
+# not declare (java.util.*: no edge), a same-package reference (Tax, with no import), and a test in the same package
+# reaching its subject (BillerTest -> Biller). Manifests: a pom.xml with a <parent> group, a test scope, a property
+# placeholder kept as written and a <dependencyManagement> that is not a dependency; a Gradle file with a project(...)
+# reference and a test configuration.
+language: java
+
+# Each source file: its package, its definitions in document order as [name, kind, exported], and its imports in order
+# as [module, name, alias, level].
+files:
+  core/src/main/java/org/acme/core/Checks.java:
+    package: org.acme.core
+    defs:
+      - [Checks, class, true]
+      - [Checks.require, method, true]
+    imports: []
+  core/src/main/java/org/acme/core/Ledger.java:
+    package: org.acme.core
+    defs:
+      - [Ledger, class, true]
+      - [Ledger.LIMIT, constant, true]
+      - [Ledger.record, method, true]
+    imports: []
+  core/src/main/java/org/acme/core/Unused.java:
+    package: org.acme.core
+    defs:
+      - [Unused, class, true]
+    imports: []
+  src/main/java/org/acme/money/Money.java:
+    package: org.acme.money
+    defs:
+      - [Money, class, true]
+      - [Money.of, method, true]
+      - [Money.cents, method, true]
+    imports: []
+  src/main/java/org/acme/billing/Biller.java:
+    package: org.acme.billing
+    defs:
+      - [Biller, class, true]
+      - [Biller.bill, method, true]
+    imports:
+      - [java.util, "*", "", 0]
+      - [org.acme.money, Money, Money, 0]
+      - [org.acme.core, "*", "", 0]
+      - [org.acme.core.Checks, require, require, 1]
+  src/main/java/org/acme/billing/Tax.java:
+    package: org.acme.billing
+    defs:
+      - [Tax, class, false]
+      - [Tax.rate, method, false]
+    imports: []
+  src/test/java/org/acme/billing/BillerTest.java:
+    package: org.acme.billing
+    defs:
+      - [BillerTest, class, true]
+      - [BillerTest.billsInMoney, method, true]
+    imports: []
+
+# Each manifest: the package it provides ("" for none) and what it needs as [name, version as written].
+manifests:
+  pom.xml:
+    package: org.acme:billing
+    needs:
+      - [org.acme:acme-core, "${revision}"]
+      - [com.google.guava:guava, 33.0.0-jre]
+      - [junit:junit, 4.13.2]
+  build.gradle:
+    package: ""
+    needs:
+      - [com.google.guava:guava, 33.0.0-jre]
+      - [junit:junit, 4.13.2]
+  core/build.gradle:
+    package: ""
+    needs:
+      - [org.slf4j:slf4j-api, 2.0.9]
+      - [org.projectlombok:lombok, 1.18.30]
+
+# Every imports, references, tests and depends_on edge, as [kind, source, target, confidence], each node written as
+# <kind>:<path>#<name> (the store's id without the repository id). No other edge of these kinds may exist.
+edges:
+  # Biller.java: the explicit imports name their files; the wildcard names only the file a reference reached.
+  - [imports, "file:src/main/java/org/acme/billing/Biller.java#", "file:src/main/java/org/acme/money/Money.java#", exact]
+  - [imports, "file:src/main/java/org/acme/billing/Biller.java#", "file:core/src/main/java/org/acme/core/Checks.java#", exact]
+  - [imports, "file:src/main/java/org/acme/billing/Biller.java#", "file:core/src/main/java/org/acme/core/Ledger.java#", exact]
+  - [references, "symbol:src/main/java/org/acme/billing/Biller.java#Biller", "symbol:core/src/main/java/org/acme/core/Ledger.java#Ledger", heuristic]
+  - [references, "symbol:src/main/java/org/acme/billing/Biller.java#Biller.bill", "symbol:src/main/java/org/acme/money/Money.java#Money", heuristic]
+  - [references, "symbol:src/main/java/org/acme/billing/Biller.java#Biller.bill", "symbol:src/main/java/org/acme/money/Money.java#Money.of", heuristic]
+  - [references, "symbol:src/main/java/org/acme/billing/Biller.java#Biller.bill", "symbol:core/src/main/java/org/acme/core/Checks.java#Checks.require", heuristic]
+  # the same package: a reference, and no import
+  - [references, "symbol:src/main/java/org/acme/billing/Biller.java#Biller.bill", "symbol:src/main/java/org/acme/billing/Tax.java#Tax.rate", heuristic]
+  # Money.of returns and builds a Money: a reference inside its own file
+  - [references, "symbol:src/main/java/org/acme/money/Money.java#Money.of", "symbol:src/main/java/org/acme/money/Money.java#Money", heuristic]
+  # the test reaches its subject through its own package
+  - [references, "symbol:src/test/java/org/acme/billing/BillerTest.java#BillerTest.billsInMoney", "symbol:src/main/java/org/acme/billing/Biller.java#Biller", heuristic]
+  - [tests, "file:src/test/java/org/acme/billing/BillerTest.java#", "file:src/main/java/org/acme/billing/Biller.java#", heuristic]
+  # pom.xml: exact
+  - [depends_on, "package:pom.xml#org.acme:billing", "needs:pom.xml#pkg:maven/org.acme:acme-core", exact]
+  - [depends_on, "package:pom.xml#org.acme:billing", "needs:pom.xml#pkg:maven/com.google.guava:guava", exact]
+  - [depends_on, "package:pom.xml#org.acme:billing", "needs:pom.xml#pkg:maven/junit:junit", exact]
+  # Gradle: every edge from a Gradle file is heuristic (spec section 5, success criterion 3)
+  - [depends_on, "file:build.gradle#", "file:core/build.gradle#", heuristic]
+  - [depends_on, "file:build.gradle#", "needs:build.gradle#pkg:maven/com.google.guava:guava", heuristic]
+  - [depends_on, "file:build.gradle#", "needs:build.gradle#pkg:maven/junit:junit", heuristic]
+  - [depends_on, "file:core/build.gradle#", "needs:core/build.gradle#pkg:maven/org.slf4j:slf4j-api", heuristic]
+  - [depends_on, "file:core/build.gradle#", "needs:core/build.gradle#pkg:maven/org.projectlombok:lombok", heuristic]
+
+# Success criterion 5: a commit that adds a definition to `path` re-resolves `path` and the files that import its
+# package or type, and no others. Money's package holds only Money, and only Biller imports it.
+delta:
+  path: src/main/java/org/acme/money/Money.java
+  before: "    public long cents() {\n"
+  insert: "    public Money plus(Money other) {\n        return new Money(cents + other.cents);\n    }\n\n"
+  resolved:
+    - src/main/java/org/acme/money/Money.java
+    - src/main/java/org/acme/billing/Biller.java

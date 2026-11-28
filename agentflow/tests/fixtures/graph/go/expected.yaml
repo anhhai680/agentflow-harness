@@ -1,0 +1,114 @@
+# Hand-written from docs/specs/agentflow-knowledge-graph-k1b.md ("Design", "Testing strategy", "Success criteria"),
+# never generated from the code's output. A failure in test_graph_languages.py is a bug in the code, not in this file.
+#
+# Resolution cases (Testing strategy): an import inside the module (money: only the files whose definitions are used,
+# so unused.go gets no edge), an aliased one (r), a dot import (checks: Require, unqualified), a blank import
+# (drivers: no edge), one of the standard library (fmt) and one of another module (uuid), neither an edge, a
+# reference in the own package (note, and Parse to Amount: no import), and a same-package _test.go reaching its
+# subject. Manifest: a go.mod with a single require and an indirect one in a block.
+language: go
+
+# Each source file: its package clause, its definitions in document order as [name, kind, exported], and its imports in
+# order as [module, name, alias, level].
+files:
+  billing/charge.go:
+    package: billing
+    defs:
+      - [Charge, function, true]
+    imports:
+      - [fmt, "", "", 0]
+      - [example.com/acme/money, "", "", 0]
+      - [example.com/acme/rates, "", r, 0]
+      - [github.com/google/uuid, "", "", 0]
+      - [example.com/acme/checks, "*", "", 0]
+      - [example.com/acme/drivers, "", _, 0]
+  billing/helpers.go:
+    package: billing
+    defs:
+      - [note, function, false]
+    imports:
+      - [fmt, "", "", 0]
+  billing/charge_test.go:
+    package: billing
+    defs:
+      - [TestCharge, function, true]
+    imports:
+      - [testing, "", "", 0]
+  money/amount.go:
+    package: money
+    defs:
+      - [Amount, class, true]
+      - [Amount.Add, method, true]
+    imports: []
+  money/parse.go:
+    package: money
+    defs:
+      - [Parse, function, true]
+    imports:
+      - [strconv, "", "", 0]
+  money/unused.go:
+    package: money
+    defs:
+      - [Unused, function, true]
+    imports: []
+  checks/require.go:
+    package: checks
+    defs:
+      - [Require, function, true]
+    imports: []
+  rates/fee.go:
+    package: rates
+    defs:
+      - [Fee, function, true]
+    imports:
+      - [example.com/acme/money, "", "", 0]
+  drivers/register.go:
+    package: drivers
+    defs:
+      - [registered, constant, false]
+      - [init, function, false]
+    imports: []
+
+# Each manifest: the package it provides and what it needs as [name, version as written].
+manifests:
+  go.mod:
+    package: example.com/acme
+    needs:
+      - [github.com/google/uuid, v1.6.0]
+      - [golang.org/x/text, v0.14.0]
+
+# Every imports, references, tests and depends_on edge, as [kind, source, target, confidence], each node written as
+# <kind>:<path>#<name> (the store's id without the repository id). No other edge of these kinds may exist.
+edges:
+  # charge.go: each import of this module names only the files a reference reached
+  - [imports, "file:billing/charge.go#", "file:money/amount.go#", exact]
+  - [imports, "file:billing/charge.go#", "file:money/parse.go#", exact]
+  - [imports, "file:billing/charge.go#", "file:rates/fee.go#", exact]
+  - [imports, "file:billing/charge.go#", "file:checks/require.go#", exact]
+  - [references, "symbol:billing/charge.go#Charge", "symbol:money/amount.go#Amount", heuristic]
+  - [references, "symbol:billing/charge.go#Charge", "symbol:money/parse.go#Parse", heuristic]
+  - [references, "symbol:billing/charge.go#Charge", "symbol:rates/fee.go#Fee", heuristic]
+  - [references, "symbol:billing/charge.go#Charge", "symbol:checks/require.go#Require", heuristic]
+  # the own package: a reference, and no import
+  - [references, "symbol:billing/charge.go#Charge", "symbol:billing/helpers.go#note", heuristic]
+  - [references, "symbol:money/parse.go#Parse", "symbol:money/amount.go#Amount", heuristic]
+  # Amount.Add takes and returns an Amount: a reference inside its own file
+  - [references, "symbol:money/amount.go#Amount.Add", "symbol:money/amount.go#Amount", heuristic]
+  - [imports, "file:rates/fee.go#", "file:money/amount.go#", exact]
+  - [references, "symbol:rates/fee.go#Fee", "symbol:money/amount.go#Amount", heuristic]
+  # the same-package test reaches its subject with no import
+  - [references, "symbol:billing/charge_test.go#TestCharge", "symbol:billing/charge.go#Charge", heuristic]
+  - [tests, "file:billing/charge_test.go#", "file:billing/charge.go#", heuristic]
+  # go.mod
+  - [depends_on, "package:go.mod#example.com/acme", "needs:go.mod#pkg:go/github.com/google/uuid", exact]
+  - [depends_on, "package:go.mod#example.com/acme", "needs:go.mod#pkg:go/golang.org/x/text", exact]
+
+# Success criterion 5: a commit that adds a definition to `path` re-resolves `path` and the files that import its
+# package, and no others. The rates directory holds only fee.go, and only charge.go imports it.
+delta:
+  path: rates/fee.go
+  before: ""
+  insert: "\n// Waive is the fee of a waived charge.\nfunc Waive() {}\n"
+  resolved:
+    - rates/fee.go
+    - billing/charge.go
