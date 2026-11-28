@@ -46,8 +46,8 @@ segment suffix and `godir:`, and its own `godir:<dir>`; the root package of a ne
 its directory's name is the accepted gap (a file added to it waits for `graph build --full`).
 
 A manifest's links (a `.csproj` `ProjectReference`, a Gradle `project(":a:b")`) are paths relative to its folder: each
-one with a provider is a `depends_on` edge from the manifest's package node (or its file node when it has none), `exact`,
-or `heuristic` for a file whose name starts with `build.gradle`.
+one with a provider is a `depends_on` edge from the manifest's package node (or its file node when it has none), `exact`.
+Every edge from a file whose name starts with `build.gradle` is `heuristic`, its dependencies' edges included.
 
 It imports only `graph_model` and `graph_select`, and the parser worker does not import it.
 """
@@ -671,10 +671,12 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
         add(me, node_id(repo_id, "symbol", path, d.name), "contains", "exact")
     for section, name in zip(facts.sections, _section_names(facts)):
         add(me, node_id(repo_id, section.kind, path, name), "contains", "exact")
+    gradle = _basename(path).startswith("build.gradle")  # Gradle is code matched by line: every edge from it is a guess
     if facts.lang == "manifest":
         owner = node_id(repo_id, "package", path, facts.package) if facts.package else me
         for dep in facts.deps:
-            add(owner, node_id(repo_id, "needs", path, _package_key(facts.ecosystem, dep.name)), "depends_on", "exact")
+            add(owner, node_id(repo_id, "needs", path, _package_key(facts.ecosystem, dep.name)), "depends_on",
+                "heuristic" if gradle else "exact")
     for link in facts.links if facts.lang == "markdown" else ():
         key = _link_key(path, link.target)
         matched, file = _provider(path, (key,), index) if key else (False, None)
@@ -682,7 +684,7 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             add(me, target(file), "mentions", "exact")
     if facts.lang == "manifest" and facts.links:
         owner = node_id(repo_id, "package", path, facts.package) if facts.package else me
-        confidence = "heuristic" if _basename(path).startswith("build.gradle") else "exact"
+        confidence = "heuristic" if gradle else "exact"
         for link in facts.links:
             key = _link_key(path, link.target)
             matched, file = _provider(path, (key,), index) if key else (False, None)

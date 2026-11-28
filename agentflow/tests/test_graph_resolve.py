@@ -418,6 +418,22 @@ def test_a_gradle_project_reference_is_a_heuristic_edge_to_the_build_file_that_e
     assert {e.confidence for e in edges} == {"heuristic"} and len(edges) == 1
 
 
+def test_every_edge_from_a_gradle_file_is_heuristic_its_dependencies_too():
+    # spec section 5: "Every edge from a Gradle file is `heuristic`"; a matched line is a guess at what Gradle runs
+    deps = b"dependencies {\n    implementation 'org.acme:core:1.2.0'\n    testImplementation 'junit:junit:4.13.2'\n}\n"
+    for path in ("build.gradle", "apps/web/build.gradle.kts"):
+        facts = extract_manifest(path, deps)
+        _, edges = resolve("r", path, facts, Idx({path: facts}))
+        assert sorted((e.kind, e.dst, e.confidence) for e in edges) == [
+            ("depends_on", f"r:needs:{path}#pkg:maven/junit:junit", "heuristic"),
+            ("depends_on", f"r:needs:{path}#pkg:maven/org.acme:core", "heuristic")]
+    pom = b"<project><groupId>g</groupId><artifactId>a</artifactId><dependencies><dependency><groupId>junit</groupId>" \
+          b"<artifactId>junit</artifactId></dependency></dependencies></project>"
+    facts = extract_manifest("pom.xml", pom)
+    _, edges = resolve("r", "pom.xml", facts, Idx({"pom.xml": facts}))
+    assert {e.confidence for e in edges} == {"exact"} and len(edges) == 1
+
+
 def test_a_project_reference_out_of_the_repository_wants_nothing_and_gives_no_edge():
     facts = Facts(lang="manifest", links=(Link("../../../outside/x.csproj", 1), Link("../Core/Core.csproj", 2)),
                   package="Api", ecosystem="nuget")
