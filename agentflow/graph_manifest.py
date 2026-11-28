@@ -1,9 +1,11 @@
-"""Dependency facts from a manifest: `pyproject.toml`, `requirements*.txt` or `package.json`, as `graph_model.Facts`.
+"""Dependency facts from a manifest: `pyproject.toml`, `requirements*.txt`, `package.json`, `*.csproj`,
+`Directory.Packages.props` or `pom.xml`, as `graph_model.Facts`.
 
-`extract` picks the parser by the file's name. `tomllib` and `json` read the data, and nothing in it is run, resolved or
-fetched. It never raises: a file that does not decode, parse or have the expected shape gives
-`empty("manifest", <reason>)`. A dependency whose name `graph_model.module` would refuse is dropped and counted in a
-note, and the list is cut to `MAX_DEPS` with a note, so the facts are always accepted.
+`extract` picks the parser by the file's name. `tomllib`, `json` and `graph_xml` (a capped `expat` reader that refuses a
+DTD) read the data, and nothing in it is run, resolved, evaluated or fetched. It never raises: a file that does not
+decode, parse or have the expected shape gives `empty("manifest", <reason>)`. A dependency whose name
+`graph_model.module` (`graph_model.package_name` for NuGet and Maven, whose names may hold `:`) would refuse is dropped
+and counted in a note, and the list is cut to `MAX_DEPS` with a note, so the facts are always accepted.
 
 A Python name is normalised as PEP 503 does (lower case, each run of `-`, `_` and `.` as one `-`). Its `spec` is the version
 part of the requirement: the extras and the environment marker are left out.
@@ -20,7 +22,8 @@ import json
 import re
 import tomllib
 
-from agentflow.graph_model import MAX_DEPS, NAME_MAX, Dep, Facts, empty, module, text
+from agentflow import graph_xml
+from agentflow.graph_model import MAX_DEPS, MAX_LINKS, NAME_MAX, Dep, Facts, Link, empty, module, package_name, specifier, text
 
 _REQUIREMENT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(.*)", re.DOTALL)
 _USERINFO = re.compile(r"://[^/?#\s]*@")  # a URL's credentials: after `://`, up to the LAST `@` before any path, query or fragment
@@ -43,6 +46,12 @@ def extract(path: str, data: bytes) -> Facts:
             return _package_json(data)
         if name.startswith("requirements") and name.endswith(".txt"):
             return _requirements(name, data)
+        if name.endswith(".csproj"):
+            return _csproj(name, data)
+        if name == "Directory.Packages.props":
+            return _packages_props(data)
+        if name == "pom.xml":
+            return _pom(data)
         return empty("manifest", "not a supported manifest file name")
     except Exception as exc:  # the contract is "never raises": whatever a parser bug throws is one note
         return empty("manifest", type(exc).__name__)
@@ -51,13 +60,14 @@ def extract(path: str, data: bytes) -> Facts:
 class _Deps:
     """The dependencies found so far, with the ones left out counted for one note."""
 
-    def __init__(self) -> None:
+    def __init__(self, names=module) -> None:
+        self.names = names  # `module` for PyPI and npm; `package_name` for NuGet and Maven
         self.rows: list[Dep] = []
         self.dropped = 0
         self.cut = False
 
     def add(self, name: str, spec: str, group: str) -> None:
-        clean = module(name)
+        clean = self.names(name)
         if clean is None:
             self.dropped += 1
         elif len(self.rows) >= MAX_DEPS:
@@ -75,18 +85,19 @@ class _Deps:
     def notes(self) -> list[str]:
         out = []
         if self.dropped:
-            out.append(f"dropped {self.dropped} dependencies with names outside [A-Za-z0-9_@./-] or that are not requirements")
+            chars = "[A-Za-z0-9_@./-]" if self.names is module else "[A-Za-z0-9_@./:-]"
+            out.append(f"dropped {self.dropped} dependencies with names outside {chars} or that are not requirements")
         if self.cut:
             out.append(f"cut dependencies to {MAX_DEPS}")
         return out
 
 
-def _package_name(raw: object, notes: list[str]) -> str:
+def _package_name(raw: object, notes: list[str], names=module) -> str:
     if raw is None:
         return ""
-    clean = module(raw)
+    clean = names(raw)
     if clean is None:
-        notes.append("dropped a package name outside [A-Za-z0-9_@./-]")
+        notes.append("dropped a package name outside " + ("[A-Za-z0-9_@./-]" if names is module else "[A-Za-z0-9_@./:-]"))
         return ""
     return clean
 
@@ -203,3 +214,130 @@ def _package_json(data: bytes) -> Facts:
     raw_name = doc.get("name")
     package = _package_name(raw_name if isinstance(raw_name, str) else None, notes)
     return Facts(lang="manifest", deps=tuple(deps.rows), package=package, ecosystem="npm", notes=tuple(notes + deps.notes()))
+
+
+# --- XML manifests: *.csproj, Directory.Packages.props, pom.xml ---
+
+
+def _child(element: graph_xml.Element, name: str) -> graph_xml.Element | None:
+    return next((c for c in element.children if c.name == name), None)
+
+
+def _child_text(element: graph_xml.Element, name: str) -> str:
+    found = _child(element, name)
+    return found.text if found is not None else ""
+
+
+def _descendants(root: graph_xml.Element):
+    """Every element under `root`, in document order, walked with an explicit stack."""
+    stack = list(reversed(root.children))
+    while stack:
+        element = stack.pop()
+        yield element
+        stack.extend(reversed(element.children))
+
+
+def _attr_or_child(element: graph_xml.Element, name: str) -> str:
+    """An MSBuild item's metadata: the attribute, else the child element of the same name, else empty."""
+    return element.attrs[name].strip() if name in element.attrs else _child_text(element, name)
+
+
+def _nuget_items(root: graph_xml.Element, kinds: dict[str, str], deps: _Deps) -> None:
+    """Each `kinds` element (by name) with an `Include`, as a dependency in the group `kinds` maps it to.
+
+    The `Version` is the attribute or the child element, as written (`$(Version)` stays); a `PrivateAssets` of
+    `all` makes a `runtime` item `dev`. An item with no `Include` (an `Update`, say) is not a dependency.
+    """
+    for element in _descendants(root):
+        group = kinds.get(element.name)
+        if group is None or "Include" not in element.attrs:
+            continue
+        if group == "runtime" and _attr_or_child(element, "PrivateAssets").lower() == "all":
+            group = "dev"
+        deps.add(element.attrs["Include"].strip(), _attr_or_child(element, "Version"), group)
+
+
+def _csproj(file_name: str, data: bytes) -> Facts:
+    root = graph_xml.parse(data)
+    if isinstance(root, str):
+        return empty("manifest", root)
+    notes: list[str] = []
+    deps = _Deps(package_name)
+    _nuget_items(root, {"PackageReference": "runtime"}, deps)
+    links: list[Link] = []
+    dropped_links = 0
+    for element in _descendants(root):
+        if element.name != "ProjectReference" or "Include" not in element.attrs:
+            continue
+        target = specifier(element.attrs["Include"].strip().replace("\\", "/"))
+        if target is None:
+            dropped_links += 1
+        elif len(links) < MAX_LINKS:
+            links.append(Link(target, element.line))
+        else:
+            dropped_links += 1
+    if dropped_links:
+        notes.append(f"dropped {dropped_links} project references that are not relative paths")
+    stem = file_name[: -len(".csproj")]
+    package = ""
+    bad = False
+    for candidate in (_first_text(root, "PackageId"), _first_text(root, "AssemblyName"), stem):
+        if candidate:
+            package = package_name(candidate) or ""
+            if package:
+                break
+            bad = True
+    if bad:
+        notes.append("dropped a package name outside [A-Za-z0-9_@./:-]")
+    return Facts(lang="manifest", deps=tuple(deps.rows), links=tuple(links), package=package, ecosystem="nuget", notes=tuple(notes + deps.notes()))
+
+
+def _first_text(root: graph_xml.Element, name: str) -> str:
+    return next((e.text for e in _descendants(root) if e.name == name and e.text), "")
+
+
+def _packages_props(data: bytes) -> Facts:
+    root = graph_xml.parse(data)
+    if isinstance(root, str):
+        return empty("manifest", root)
+    deps = _Deps(package_name)
+    for element in _descendants(root):
+        group = {"PackageVersion": "runtime", "GlobalPackageReference": "dev"}.get(element.name)
+        if group is not None and "Include" in element.attrs:
+            deps.add(element.attrs["Include"].strip(), _attr_or_child(element, "Version"), group)
+    return Facts(lang="manifest", deps=tuple(deps.rows), ecosystem="nuget", notes=tuple(deps.notes()))
+
+
+def _pom(data: bytes) -> Facts:
+    root = graph_xml.parse(data)
+    if isinstance(root, str):
+        return empty("manifest", root)
+    if root.name != "project":
+        return empty("manifest", "pom.xml has no project element")
+    notes: list[str] = []
+    parent = _child(root, "parent")
+    group_id = _child_text(root, "groupId") or (_child_text(parent, "groupId") if parent is not None else "")
+    artifact_id = _child_text(root, "artifactId")
+    package = ""
+    if group_id and artifact_id:
+        package = _package_name(f"{group_id}:{artifact_id}", notes, package_name)
+    else:
+        notes.append("pom.xml has no groupId and artifactId to name the package")
+    deps = _Deps(package_name)
+    listed = _child(root, "dependencies")  # never <dependencyManagement> or <build><plugins>
+    for dep in listed.children if listed is not None else ():
+        if dep.name != "dependency":
+            continue
+        scope = _child_text(dep, "scope").lower()
+        if scope == "test":
+            group = "dev"
+        elif scope == "provided" or _child_text(dep, "optional").lower() == "true":
+            group = "optional"
+        else:
+            group = "runtime"
+        group_part, artifact_part = _child_text(dep, "groupId"), _child_text(dep, "artifactId")
+        if group_part and artifact_part:
+            deps.add(f"{group_part}:{artifact_part}", _child_text(dep, "version"), group)
+        else:
+            deps.dropped += 1
+    return Facts(lang="manifest", deps=tuple(deps.rows), package=package, ecosystem="maven", notes=tuple(notes + deps.notes()))

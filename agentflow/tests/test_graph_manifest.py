@@ -176,3 +176,104 @@ def test_requirement_continuations_are_linear_and_flushed_at_the_end():
     assert time.monotonic() - start < 2.0 and len(g.deps) == gm.MAX_DEPS
     assert [(d.name, d.spec) for d in _roundtrip("requirements.txt", b"a==1\nflask==1 \\").deps] == [("a", "==1"), ("flask", "==1")]
     assert [d.name for d in _roundtrip("requirements.txt", b"a \\\n  ==1\nb\n").deps] == ["a", "b"]
+
+
+CSPROJ = b"""<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><PackageId>Acme.Billing</PackageId></PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)'=='Debug'">
+    <PackageReference Include="Serilog" Version="$(SerilogVersion)" />
+    <PackageReference Include="StyleCop.Analyzers" PrivateAssets="All"><Version>1.1.118</Version></PackageReference>
+    <ProjectReference Include="..\\Acme.Core\\Acme.Core.csproj" />
+  </ItemGroup>
+</Project>"""
+
+
+def test_csproj():
+    f = _roundtrip("src2/Acme.Billing/Acme.Billing.csproj", CSPROJ)
+    assert (f.package, f.ecosystem) == ("Acme.Billing", "nuget")
+    assert [(d.name, d.spec, d.group) for d in f.deps] == [
+        ("Serilog", "$(SerilogVersion)", "runtime"),
+        ("StyleCop.Analyzers", "1.1.118", "dev"),
+    ]
+    assert [(link.target, link.line) for link in f.links] == [("../Acme.Core/Acme.Core.csproj", 6)]
+
+
+def test_csproj_package_falls_back_to_assembly_name_then_the_stem():
+    assert _roundtrip("a/X.csproj", b"<Project><PropertyGroup><AssemblyName>Asm.X</AssemblyName></PropertyGroup></Project>").package == "Asm.X"
+    assert _roundtrip("a/Plain.Name.csproj", b"<Project/>").package == "Plain.Name"
+    unusable = b"<Project><PropertyGroup><PackageId>$(MSBuildProjectName)</PackageId></PropertyGroup></Project>"
+    f = _roundtrip("a/Stem.csproj", unusable)
+    assert f.package == "Stem" and f.notes
+
+
+def test_csproj_credentials_and_unusable_records():
+    f = _roundtrip("a/X.csproj", b'<Project><ItemGroup><PackageReference Include="Feed" Version="https://u:tok@feed/x"/></ItemGroup></Project>')
+    assert [(d.name, d.spec) for d in f.deps] == [("Feed", "https://feed/x")]
+    body = (
+        b'<Project><ItemGroup><PackageReference Include="$(Name)" Version="1"/><PackageReference Update="Only"/>'
+        b'<PackageReference Include="Bare"/><ProjectReference Include="C:\\abs\\x.csproj"/><ProjectReference Include="..\\..\\ok\\y.csproj"/>'
+        b"</ItemGroup></Project>"
+    )
+    f = _roundtrip("a/X.csproj", body)
+    assert [(d.name, d.spec) for d in f.deps] == [("Bare", "")]
+    assert [link.target for link in f.links] == ["../../ok/y.csproj"]
+    assert any("dropped" in n for n in f.notes)
+
+
+def test_directory_packages_props():
+    f = _roundtrip(
+        "Directory.Packages.props",
+        b'<Project><ItemGroup><PackageVersion Include="Serilog" Version="3.1.1"/>'
+        b'<GlobalPackageReference Include="StyleCop.Analyzers" Version="1.2"/></ItemGroup></Project>',
+    )
+    assert (f.package, f.ecosystem) == ("", "nuget")
+    assert [(d.name, d.spec, d.group) for d in f.deps] == [("Serilog", "3.1.1", "runtime"), ("StyleCop.Analyzers", "1.2", "dev")]
+
+
+POM = b"""<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <parent><groupId>org.acme</groupId><artifactId>parent</artifactId><version>1</version></parent>
+  <artifactId>billing</artifactId>
+  <dependencyManagement><dependencies><dependency><groupId>x</groupId><artifactId>managed</artifactId></dependency></dependencies></dependencyManagement>
+  <dependencies>
+    <dependency><groupId>org.acme</groupId><artifactId>core</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency>
+    <dependency><groupId>javax.servlet</groupId><artifactId>servlet-api</artifactId><scope>provided</scope></dependency>
+  </dependencies>
+</project>"""
+
+
+def test_pom():
+    f = _roundtrip("billing/pom.xml", POM)
+    assert (f.package, f.ecosystem) == ("org.acme:billing", "maven")
+    assert [(d.name, d.spec, d.group) for d in f.deps] == [
+        ("org.acme:core", "${project.version}", "runtime"),
+        ("junit:junit", "4.13.2", "dev"),
+        ("javax.servlet:servlet-api", "", "optional"),
+    ]
+
+
+def test_pom_optional_plugins_and_placeholders():
+    body = (
+        b"<project><groupId>g</groupId><artifactId>a</artifactId>"
+        b"<build><plugins><plugin><dependencies><dependency><groupId>p</groupId><artifactId>q</artifactId></dependency></dependencies></plugin></plugins></build>"
+        b"<dependencies>"
+        b"<dependency><groupId>${project.groupId}</groupId><artifactId>self</artifactId></dependency>"
+        b"<dependency><groupId>o</groupId><artifactId>opt</artifactId><optional>true</optional></dependency>"
+        b"<dependency><groupId>only</groupId></dependency>"
+        b"</dependencies></project>"
+    )
+    f = _roundtrip("pom.xml", body)
+    assert f.package == "g:a"
+    assert [(d.name, d.group) for d in f.deps] == [("o:opt", "optional")]
+    assert any("dropped 2" in n for n in f.notes)
+
+
+def test_pom_with_an_unusable_package_is_kept_with_a_note():
+    f = _roundtrip("pom.xml", b"<project><groupId>${g}</groupId><artifactId>a</artifactId></project>")
+    assert f.package == "" and f.notes
+
+
+def test_xml_manifests_refuse_a_dtd_and_malformed_input():
+    assert extract("pom.xml", b"<project>\n<a>\n</project>") == gm.empty("manifest", "xml is not well formed (line 3)")
+    assert extract("a.csproj", b'<!DOCTYPE p [<!ENTITY e "x">]><Project/>') == gm.empty("manifest", "xml declares a DTD")
+    assert extract("Directory.Packages.props", b"<Other/>").deps == ()
