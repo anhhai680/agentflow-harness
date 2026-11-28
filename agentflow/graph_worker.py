@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["tree-sitter==0.27.0", "tree-sitter-javascript==0.25.0", "tree-sitter-typescript==0.23.2"]
+# dependencies = ["tree-sitter==0.27.0", "tree-sitter-c-sharp==0.24.0", "tree-sitter-go==0.25.0", "tree-sitter-java==0.23.5", "tree-sitter-javascript==0.25.0", "tree-sitter-typescript==0.23.2"]
 # ///
 """The parser process: it reads one file's bytes at a time on stdin and answers with that file's facts as JSON.
 
@@ -21,9 +21,10 @@ only: anything else written to stdout goes to stderr, which the parent sends to 
 
 It imports `graph_model` and the extractors and nothing else from the engine, and never `yaml`. The script header above
 names the exact tree-sitter packages, and `graph_worker.py.lock` beside it holds their hashes: under `uv run --locked
---script` the worker also offers `graph_syntax.available()` (each language whose grammar loads, versioned
-`<extractor>+<grammar>`); under `python -I -S` that is `{}`. Every other language of `SYNTAX_LANGS` and `COARSE_ONLY` is
-offered at `COARSE_VERSION`, read by `graph_coarse`, so each worker offers each source language exact or coarse.
+--script` the worker also offers `graph_syntax.available()` (each language whose grammar loads and whose walker
+exists, versioned `<extractor>+<grammar>`; a grammar pinned ahead of its walker is not offered); under `python -I -S`
+that is `{}`. Every other language of `SYNTAX_LANGS` and `COARSE_ONLY` is offered at `COARSE_VERSION`, read by
+`graph_coarse`, so each worker offers each source language exact or coarse.
 """
 
 from __future__ import annotations
