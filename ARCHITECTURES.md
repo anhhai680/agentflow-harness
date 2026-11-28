@@ -210,7 +210,7 @@ flowchart TB
 
     subgraph Graph["Knowledge graph (not part of a run)"]
         gbuild["graph_build.py<br/>delta build of the base branch"]
-        gparse["graph_parse.py → graph_worker.py<br/>child process: extractors"]
+        gparse["graph_parse.py → graph_worker.py<br/>child process: exact and coarse extractors"]
         gstore["graph_store.py<br/>one SQLite file"]
         greport["graph_report.py<br/>text and JSON views"]
     end
@@ -284,11 +284,15 @@ flowchart TB
 | **Knowledge graph** | `graph_model.py` | The vocabulary: node and edge kinds, the `Facts` an extractor returns and `check_facts`, which distrusts them. The worker imports it, so it is stdlib only. |
 | | `graph_ignore.py` | A pure `.gitignore` matcher with no regular expression and a per-path work budget; also holds `graph.exclude`. |
 | | `graph_select.py` | One verdict per tracked path (`indexed`, `ignored`, `secret`, `vendored`, `excluded`, `symlink`, `submodule`, `unparsed`) and the language to parse it as. |
-| | `graph_python.py`, `graph_markdown.py`, `graph_manifest.py` | Extractors that return facts from `ast`, Markdown and `pyproject.toml` / `requirements*.txt` / `package.json`. They run in the worker and import nothing but `graph_model`. |
-| | `graph_syntax.py` | The tree-sitter extractor for TypeScript, TSX and JavaScript. Only the worker imports it, and only under the locked `uv` mode. |
-| | `graph_worker.py` | The parser process: a `uv` script with three pinned packages and a hash lock (`graph_worker.py.lock`). It reads one file's bytes at a time and answers with JSON. |
+| | `graph_python.py`, `graph_markdown.py`, `graph_manifest.py` | Extractors that return facts from `ast`, Markdown and the manifests: `pyproject.toml`, `requirements*.txt`, `package.json`, `go.mod`, `*.csproj`, `Directory.Packages.props`, `pom.xml` and Gradle files. They run in the worker and import nothing but `graph_model` (and `graph_xml`). |
+| | `graph_xml.py` | A stdlib `expat` reader for `.csproj`, props and `pom.xml`: a document with a DTD gives no facts, and element depth and count are capped. Used by `graph_manifest`. |
+| | `graph_coarse.py` | The `coarse` extractor: top-level definitions, and for the five tree-sitter languages import lines, from anchored per-line patterns. It is the fallback when a grammar is missing and the only reader of Kotlin, Rust, Ruby, PHP, Swift, Scala, C and C++. |
+| | `graph_syntax.py` | The tree-sitter extractor: the dispatch to each language's walker, and the TypeScript, TSX and JavaScript walker. Only the worker imports it, and only under the locked `uv` mode. |
+| | `graph_syntax_base.py` | The helpers every tree-sitter walker shares: node text, line clamping, notes, doc comments and the signature with annotations and values written over. |
+| | `graph_syntax_java.py`, `graph_syntax_csharp.py`, `graph_syntax_go.py` | One walker per language, since the three grammars share no node names. Each returns definitions, imports, exports, references and the package. |
+| | `graph_worker.py` | The parser process: a `uv` script with six pinned packages and a hash lock (`graph_worker.py.lock`). It reads one file's bytes at a time and answers with JSON. |
 | | `graph_parse.py` | The engine's side of the worker: starts and limits the child, falls back to the stdlib mode, and checks every reply with `check_facts`. |
-| | `graph_resolve.py` | Pure: turns one file's facts into nodes and edges and names the keys (`path:`, `py:`, `pkg:`) that tie files together. |
+| | `graph_resolve.py` | Pure: turns one file's facts into nodes and edges and names the keys (`path:`, `py:`, `pkg:`, and `ns:`, `type:`, `godir:`, `def:go:` for Java, C# and Go) that tie files together. Edges made from coarse facts are all `heuristic`. |
 | | `graph_store.py` | The SQLite store (`<state dir>/graph/graph.sqlite`), built as a copy and swapped in by rename: tables, FTS5 search, `neighbours`. Every value is a bound parameter. |
 | | `graph_git.py` | The reads from git: a commit's tree, the difference of two commits and blobs by id, hardened and never touching a remote or a working tree. |
 | | `graph_build.py` | `build`: the delta over the last snapshot (change list, `.gitignore`, facts, resolution), parsing only changed blobs, under `build.lock`. |
