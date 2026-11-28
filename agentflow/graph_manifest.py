@@ -374,7 +374,7 @@ def _go_mod(data: bytes) -> Facts:
     package = ""
     deps = _Deps()
     block = ""  # the directive of the `( ... )` block the line is in
-    for raw in content.splitlines():
+    for raw in content.split("\n"):  # `check_facts` counts `\n` only, so a line number never passes it
         line = raw[:_LINE_MAX].strip()
         if not line or line.startswith("//"):
             continue
@@ -416,7 +416,7 @@ def _gradle(path: str, data: bytes) -> Facts:
     deps = _Deps(package_name)
     links: list[Link] = []
     unread = 0
-    for number, raw in enumerate(content.splitlines(), 1):
+    for number, raw in enumerate(content.split("\n"), 1):
         line = raw[:_LINE_MAX].lstrip()
         config = _GRADLE_CONFIG.match(line)
         if config is None:

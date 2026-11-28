@@ -381,3 +381,19 @@ def test_hostile_lines_cost_linear_time():
     extract("go.mod", b"require " + b"a" * 500_000 + b"\n")
     extract("go.mod", b"require (\n" + b" \t" * 250_000 + b"\n)\n")
     assert time.monotonic() - started < 1.0
+
+
+def test_gradle_with_carriage_return_only_endings_keeps_its_facts():
+    data = b"implementation 'a:b:1'\rimplementation(project(':q'))\r"
+    f = _roundtrip("build.gradle", data)  # the round trip fails if a line number passes the file's newline count
+    assert [(d.name, d.spec) for d in f.deps] == [("a:b", "1")]
+    assert all(link.line == 1 for link in f.links)
+
+
+def test_go_mod_splits_on_newlines_only():
+    for odd in ("\u2028", "\x85", "\x0b", "\x0c", "\u2029"):
+        data = f"module a/b{odd}require evil.com/x v1\nrequire ok.com/y v2\r\n".encode()
+        f = _roundtrip("go.mod", data)
+        assert [d.name for d in f.deps] == ["ok.com/y"], odd
+    crlf = _roundtrip("go.mod", b"module a/b\r\nrequire (\r\n\tc.com/d v1 // indirect\r\n)\r\n")
+    assert (crlf.package, [(d.name, d.group) for d in crlf.deps]) == ("a/b", [("c.com/d", "optional")])
