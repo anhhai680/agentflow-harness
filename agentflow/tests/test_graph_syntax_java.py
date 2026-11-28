@@ -206,3 +206,18 @@ def test_a_hostile_file_is_linear_and_facts_or_notes(exact, data):
     assert time.monotonic() - t0 < 2.0
     assert not any(note.startswith(("parser_", "worker_")) for note in f.notes)
     assert all(len(d.name) <= gm.NAME_MAX for d in f.defs)
+
+
+def test_a_comment_after_an_annotation_never_becomes_the_signature(exact):
+    src = b'''package p;
+class C {
+    @Value("x") // the route
+    public void a() {}
+    @Deprecated
+    /* a note */
+    public void b() {}
+    @Deprecated /* inline */ public void d() {}
+}
+'''
+    assert {d.name: d.signature for d in exact.parse("p/C.java", "java", src).defs} == {
+        "C": "class C", "C.a": "public void a()", "C.b": "public void b()", "C.d": "public void d()"}

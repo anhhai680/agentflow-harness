@@ -31,6 +31,7 @@ from agentflow.graph_model import (
     COARSE_ONLY,
     MAX_DEFS,
     MAX_IMPORTS,
+    NAME_MAX,
     SYNTAX_LANGS,
     Def,
     Facts,
@@ -559,7 +560,7 @@ class _Reader:
                 interface = token in ("interface", "@interface")
                 exported = ("public" in mods or "protected" in mods or (parent is not None and parent.interface))
                 exported = exported and (parent is None or parent.exported)
-                qualified = f"{parent.name}.{name}" if parent is not None else name
+                qualified = f"{parent.name}.{name}"[: NAME_MAX + 1] if parent is not None else name  # past NAME_MAX it is refused anyway
                 self.add(qualified, "class", number, exported)
                 if token != "delegate":
                     self.types.append(_Type(indent, qualified, exported, interface))

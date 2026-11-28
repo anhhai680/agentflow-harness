@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 
@@ -374,3 +375,17 @@ def test_a_hostile_file_is_linear_and_facts_or_notes(exact, data):
     assert time.monotonic() - t0 < 2.0
     assert not any(note.startswith(("parser_", "worker_")) for note in f.notes)
     assert all(len(d.name) <= gm.NAME_MAX for d in f.defs)
+
+
+def test_a_primary_constructor_base_call_keeps_no_literal_and_names_its_base(exact):
+    src = b'''namespace P;
+public class D(string s) : Base("sk-live-SECRET"), IFoo { }
+public record R(string X = "recdefault-secret") : Q("recbase-secret");
+'''
+    f = exact.parse("P/D.cs", "csharp", src)
+    dump = json.dumps(gm.to_json(f))
+    for secret in ("sk-live-SECRET", "recbase-secret", "recdefault-secret"):
+        assert secret not in dump
+    sigs = {d.name: d.signature for d in f.defs}
+    assert sigs == {"D": "public class D(string s) : Base, IFoo", "R": 'public record R(string X = ...) : Q'}
+    assert {("Base", "D"), ("IFoo", "D"), ("Q", "R")} <= {(r.name, r.scope) for r in f.refs}

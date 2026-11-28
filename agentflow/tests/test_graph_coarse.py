@@ -292,3 +292,20 @@ def test_a_csharp_constructor_fixes_the_member_indent():
     f = extract("Svc.cs", data, "csharp")
     assert [(d.name, d.kind) for d in f.defs] == [("Svc", "class"), ("Svc.Run", "method")]
     _check(f, "csharp", data)
+
+
+@pytest.mark.parametrize("lang", ["java", "csharp"])
+def test_a_pyramid_of_nested_types_keeps_its_qualified_names_small(lang):
+    import tracemalloc
+
+    data = "\n".join(" " * i + "class " + "A" * (994 - i) for i in range(995)).encode()
+    tracemalloc.start()
+    started = time.monotonic()
+    try:
+        f = extract("x", data, lang)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert time.monotonic() - started < 1.0
+    assert peak < 50_000_000, peak
+    assert check_facts(to_json(f), lang, data.count(b"\n") + 1) == f

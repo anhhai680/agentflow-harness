@@ -8,7 +8,7 @@ alias or any other) is a `class`, and every top-level `const` and `var` name is 
 definitions). Constants have no signature, so a literal's value never reaches the store. Repeated names (`init`) keep
 the lowest line. `exported` means the name starts with an upper-case letter, and for a method its receiver type's name
 too. `signature` is the first non-empty line of the declaration up to its body (a type's `{`), with every comment left
-out and a struct tag written `...`. `doc` is the first line of the `//` comment block that ends on the line directly
+out and a struct tag and every string or rune literal (one can sit in an array length) written `...`. `doc` is the first line of the `//` comment block that ends on the line directly
 above the declaration (or above the spec, inside a group): a `//go:` style directive line (`//name:word`) is skipped,
 a `/* */` comment and a trailing comment on the line before are not a doc, and a blank line ends the block.
 
@@ -37,7 +37,9 @@ from agentflow.graph_model import DOC_MAX, MAX_DEFS, MAX_IMPORTS, MAX_REFS, Def,
 from agentflow.graph_syntax_base import Base, cut_rows, field
 
 _CUT = frozenset(("comment",))
-_ELIDE = {"field_declaration": "tag"}  # a struct tag is a literal: written `...`
+_LITERALS = ("interpreted_string_literal", "raw_string_literal", "rune_literal")
+# a struct tag is a literal, as is a string or rune in an array length (`[len("x")]int`): each is written `...`
+_ELIDE = {"field_declaration": "tag", **dict.fromkeys(_LITERALS, "")}  # "" names the node itself
 _SPECS = frozenset(("type_spec", "type_alias", "const_spec", "var_spec"))
 _SKIPPED = frozenset(("comment", "interpreted_string_literal", "raw_string_literal", "rune_literal"))
 _PREDECLARED = frozenset((
@@ -74,6 +76,10 @@ class Walk(Base):
         self.imports: list[Import] = []
         self.bound: set[str] = set()  # the names the imports bind
         self.roots: list[tuple[object, str, frozenset[str]]] = []  # (node, scope, type parameters) the reference walk starts at
+
+    def elided(self, node, name: str):
+        """The part of `node` a signature writes `...`: the field `name`, or the node itself when `name` is ""."""
+        return node if name == "" else field(node, name)
 
     # --- the whole file ---
 

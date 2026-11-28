@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 
@@ -393,3 +394,17 @@ def test_a_hostile_file_is_linear_and_facts_or_notes(exact, data):
     assert not any(note.startswith(("parser_", "worker_")) for note in f.notes)
     assert all(len(d.name) <= gm.NAME_MAX for d in f.defs)
     assert exact.parse("billing/charge.go", "go", GO).defs[0].name == "Charge"  # the next parse still works
+
+
+def test_no_literal_reaches_a_signature_through_an_array_length(exact):
+    src = b'''package p
+type X = [len("SECRETG4")]int
+type Y [len(`SECRETRAW`)]byte
+func F(x [len("SECRETF1")]int, r [len(string('S'))]rune) {}
+'''
+    f = exact.parse("p/x.go", "go", src)
+    dump = json.dumps(gm.to_json(f))
+    for secret in ("SECRETG4", "SECRETRAW", "SECRETF1", "'S'"):
+        assert secret not in dump
+    sigs = {d.name: d.signature for d in f.defs}
+    assert sigs["X"] == "type X = [len(...)]int" and sigs["F"] == "func F(x [len(...)]int, r [len(string(...))]rune)"

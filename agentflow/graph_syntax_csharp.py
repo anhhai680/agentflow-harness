@@ -9,8 +9,9 @@ destructors, properties, events and indexers are not definitions. `const` and `s
 (`Type.NAME`), with no signature, so a literal's value never reaches the store. Overloads share one name and keep the
 lowest line, and a `partial` type is simply defined in each file that declares it. `exported` means `public` or
 `protected` (but not `private protected`) with every enclosing type exported; a member of an interface is public unless
-`private`. `signature` is the first non-empty line of the declaration up to its body with every attribute and comment
-left out (an attribute's argument can be any literal) and each parameter's default written `...`; `doc` is the first line
+`private`. `signature` is the first non-empty line of the declaration up to its body with every attribute, comment and
+argument list left out (an attribute's or a primary constructor's base call's argument can be any literal) and each
+parameter's default written `...`; `doc` is the first line
 of the text inside `<summary>` of the `///` lines directly above, tags removed.
 
 `package` is the namespace of the file's first type (block namespaces nest and join with `.`, a file-scoped one covers
@@ -19,8 +20,9 @@ a definition, and the file says so in a note: only the first namespace provides 
 
 Imports: `using A.B;` and `global using A.B;` are `Import("A.B", "*", "", 0, line)`, `using X = A.B.C;` is
 `Import("A.B", "C", "X", 0, line)` and `using static A.B.C;` is `Import("A.B.C", "*", "", 1, line)`, in a namespace
-block as well. A `Ref` is a type name in a declaration, a parameter, a generic argument, a base list, a constraint, a
-cast, `as`, `is`, `new`, `typeof` or `default` (a type parameter and `var` are not one), a call or member chain whose head
+block as well. A `Ref` is a type name in a declaration, a parameter, a generic argument, a base list (a primary
+constructor's base call too), a constraint, a cast, `as`, a declaration pattern (`o is Bar b`; a plain `o is Bar` is not
+read), `new`, `typeof` or `default` (a type parameter and `var` are not one), a call or member chain whose head
 starts with an upper-case letter (`Money.Of`, `Status.Open`), and, in a file with a `using static`, a plain call whose name
 starts with an upper-case letter; once per `(name, scope)`, scoped to the enclosing definition (a constant's to its
 type). Attributes are not read.
@@ -54,7 +56,7 @@ TYPES = frozenset(("class_declaration", "struct_declaration", "interface_declara
                    "record_struct_declaration", "enum_declaration", "delegate_declaration"))
 _COMMENTS = frozenset(("comment",))
 _SKIPPED = frozenset(("attribute_list", "comment"))  # an attribute's arguments are not read
-_CUT = frozenset(("attribute_list", "comment"))
+_CUT = frozenset(("attribute_list", "comment", "argument_list"))  # before a body, an argument list is a base call's
 _ELIDE = {"parameter": "="}  # a parameter's default value follows its `=`
 _NAMES = frozenset(("identifier", "qualified_name", "alias_qualified_name"))
 _NOT_TYPES = frozenset(("var", "dynamic", "nint", "nuint"))
@@ -70,7 +72,7 @@ _TYPE_FIELDS = {
     "event_declaration": ("type",), "operator_declaration": ("type",), "conversion_operator_declaration": ("type",),
     "delegate_declaration": ("type",), "type_parameter_constraint": ("type",), "foreach_statement": ("type",),
     "catch_declaration": ("type",), "declaration_pattern": ("type",), "as_expression": ("right",),
-    "array_type": ("type",), "tuple_element": ("type",),
+    "array_type": ("type",), "tuple_element": ("type",), "primary_constructor_base_type": ("type",),
 }
 # node types whose every named child is a type, but for an argument list (a base class's constructor arguments)
 _TYPED_ALL = frozenset(("base_list", "type_argument_list", "tuple_type", "nullable_type", "pointer_type", "ref_type"))

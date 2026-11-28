@@ -7,8 +7,8 @@ nested one named `Outer.Inner`; methods are `Type.method` (constructors are not 
 name, keeping the lowest line; `static final` fields, and every field of an interface or `@interface`, are `constant`
 (`Type.NAME`), with no signature, so a literal's value never reaches the store. `exported` means `public` or
 `protected` with every enclosing type exported; an interface's members are public unless `private`. `signature` is the
-first non-empty line of the declaration up to its body, with every annotation left out (an annotation's argument can
-be any literal); `doc` is the first line of a `/** ... */` comment directly above. `package` is the `package`
+first non-empty line of the declaration up to its body, with every annotation and comment left out (an annotation's
+argument can be any literal); `doc` is the first line of a `/** ... */` comment directly above. `package` is the `package`
 declaration, or "" for the default package.
 
 Imports: `import a.b.C;` is `Import("a.b", "C", "C", 0, line)`, `import a.b.*;` is `Import("a.b", "*", "", 0, line)`,
@@ -228,7 +228,7 @@ class Walk(Base):
             return ""
         line = self.line(outer.start_point[0])
         end = max(self.line(node.end_point[0]), line)
-        signature = "" if kind == "constant" else self.signature(outer, body, cut=_ANNOTATIONS, elide=_NO_ELIDE)
+        signature = "" if kind == "constant" else self.signature(outer, body, cut=_ANNOTATIONS | _COMMENTS, elide=_NO_ELIDE)
         doc = self.doc_block(outer, prev)
         self.defs.append((outer.start_byte, Def(name, kind, line, end, signature, doc, exported)))
         return name
