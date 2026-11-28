@@ -202,7 +202,9 @@ bin/agentflow validate
 ```
 agentflow/graph_worker.py, graph_worker.py.lock   three more pins; offers every language exact or coarse
 agentflow/graph_syntax.py        the loader and the shared walk helpers; TypeScript and JavaScript as today
-agentflow/graph_syntax_jvm.py    Java and C# walkers (one module if they share enough, else two; the plan decides)
+agentflow/graph_syntax_base.py   the helpers every walker shares (node text, notes, doc comments, the signature)
+agentflow/graph_syntax_java.py   the Java walker
+agentflow/graph_syntax_csharp.py the C# walker
 agentflow/graph_syntax_go.py     the Go walker
 agentflow/graph_coarse.py        the coarse extractor (new)
 agentflow/graph_xml.py           expat with the DTD refusal and the caps, shared by the three XML manifests (new)
@@ -314,8 +316,7 @@ details that planning, implementation and review settled.
    bound but has no repository target shadows everything and gives nothing.
 4. **A capped own namespace stops the lookup.** The own namespace, or for Go the own directory, decides when it has any
    provider: up to 8 files give `references` edges and more give none, and a capped lookup never falls through to the
-   namespace imports. (The Java and C# resolver still falls through from a capped own namespace to `*` imports; a rare
-   guessed edge, deferred.)
+   namespace imports. For C# the nearest enclosing namespace that has a provider decides the same way.
 5. **`language_states` keeps a language `exact` while every stored row of it is exact,** even when this machine's
    parser offers it only coarse (Review Focus 5): a machine that lost its grammars keeps exact facts and says `exact`
    until a file changes, when that row turns `coarse` and the language reads `coarse`. A language with a mix of exact
@@ -357,7 +358,35 @@ details that planning, implementation and review settled.
     holds a `${...}` placeholder is dropped with a note rather than refuse the whole fact set.
 16. **Line counts use `\n`.** The `go.mod` and Gradle readers split on `\n` only, because `check_facts` counts lines
     that way; `splitlines` dropped a whole file that used `\r` alone and let U+2028 forge a `require`.
-17. **The first build** of this repository (375 files parsed, all six grammars cached by `uv`) took 2.9 s under the
+17. **`doctor` does not warn for a language no grammar exists for.** It is `ok` when every language is `exact` or is
+    one of Kotlin, Rust, Ruby, PHP, Swift, Scala, C and C++ (`COARSE_ONLY`) read `coarse`, and warns while a tree-sitter
+    language (`SYNTAX_LANGS`) is `coarse` or anything is `not parsed`, since `agentflow graph build` can fix only
+    those. `graph status` prints a `COARSE_ONLY` language as plain `coarse` and keeps `coarse (no grammar)` for a
+    `SYNTAX_LANGS` one; `--json` still says `exact`, `coarse` or `not parsed`. This departs from section 7's wording, which named every
+    coarse language `coarse (no grammar)` and had `doctor` say how to get grammars that do not exist for these.
+18. **What coarse imports link.** Coarse facts hold no references, and a namespace import draws edges only through a
+    reference. So coarse files still link through an import that names a file by itself (a TypeScript or JavaScript
+    import, a Java single-type or static import, a C# alias or `using static`), and give no edge for a Go import (any),
+    a C# `using A.B;` or a Java `import a.b.*;`.
+19. **The resolver's cost is bounded in the engine process.** A Java or C# namespace import (`*`, `using`), and each
+    own or enclosing namespace, is looked in only when some other file declares it: one lookup per import, before the
+    references, so an import of a namespace the repository does not declare costs nothing per reference (section 3).
+    The references of one Java, C# or Go file then make at most `MAX_LOOKUPS` (50,000) distinct provider lookups,
+    memoised per file; past it the rest are not resolved and the edges made stay (the resolver has no notes channel, so
+    the cut is silent). A Go head that more than `MAX_SAME_NAME` imports bind gives no edge and is not looked up, and a
+    Go import path of more than `MAX_GO_SEGMENTS` (32) segments names nothing and wants no key. A build's provider
+    cache (`graph_build.PROVIDERS_CACHE_MAX`, 100,000 keys) starts again empty when full.
+20. **XML lines count `\n` and manifest facts check themselves.** `graph_xml` counts an element's line from the bytes
+    before it, `\n` only, as `check_facts` does (expat also counts a lone `\r`), and `graph_manifest.extract` passes
+    its facts through `check_facts` and gives an empty fact with a note instead of facts the parent would refuse. A
+    dependency name holding `://`, and a Gradle coordinate with a `/` in its group or name, are dropped and counted,
+    so a URL's credentials never reach the store. A C# primary constructor's base call (`: Base("...")`), a Java
+    comment and a Go string or rune literal never reach a signature.
+21. **Known gaps.** A C# file in namespace `A.B` never looks in the global namespace. `using X = A.B;` (an alias of a
+    namespace) is read as an alias of a type and resolves nothing. A Java `import static a.b.C.*` gives the `imports`
+    edge but no `references` edge for a plain call. A named static import binds its name before a same-named method
+    of the file.
+22. **The first build** of this repository (375 files parsed, all six grammars cached by `uv`) took 2.9 s under the
     `graph_build` timer and 3.0 s wall time, against the 20 s target.
 
 ## Open Questions
