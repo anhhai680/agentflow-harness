@@ -1,4 +1,4 @@
-"""TypeScript, TSX, JavaScript and Java facts from tree-sitter: definitions, imports and references, as
+"""TypeScript, TSX, JavaScript, Java and C# facts from tree-sitter: definitions, imports and references, as
 `graph_model.Facts`.
 
 Only the parser worker imports this module, and `tree_sitter` is imported lazily, the first time `available` or
@@ -14,7 +14,7 @@ compiles, executes or evaluates anything, and it never raises: a file that does 
 `syntax_error`. Every walk keeps an explicit stack and reads each node a constant number of times (it never asks
 the tree for a parent, which costs the node's depth), so a deep or long tree costs linear time and not a crash.
 
-The JavaScript rules (`_Walk`; Java's are `graph_syntax_java`'s, and the helpers both use `graph_syntax_base`'s).
+The JavaScript rules (`_Walk`; Java's and C#'s are `graph_syntax_java`'s and `graph_syntax_csharp`'s, and the helpers all use `graph_syntax_base`'s).
 Top-level `function`, `class`, `interface`, `type` and `enum` declarations are definitions (`function`, or
 `class` for the other four), as is a `const` or `let` bound to an arrow function or function expression (`function`)
 and any other top-level `const NAME` but a `require` (`constant`, with no signature, so a literal's value never reaches the store). A
@@ -50,7 +50,7 @@ from agentflow.graph_model import (
     ident,
     specifier,
 )
-from agentflow import graph_syntax_java
+from agentflow import graph_syntax_csharp, graph_syntax_java
 from agentflow.graph_syntax_base import Base, cut_rows
 from agentflow.graph_syntax_base import field as _field
 
@@ -144,7 +144,6 @@ class _Walk(Base):
         self.named: set[str] = set()  # local names an `export { }`, `export default x` or `module.exports` exports
         self.imports: list[Import] = []
         self.roots: list[tuple[object, str]] = []  # (node, scope) where the reference walk starts
-        self.chains: dict[tuple[str, str], int] = {}
 
     # --- small helpers ---
 
@@ -421,16 +420,6 @@ class _Walk(Base):
         parts.reverse()
         return parts, cur
 
-    def note(self, parts: list[str], node, scope: str) -> None:
-        name = ".".join(parts)
-        if ident(name) is None:
-            self.drops["references"] += 1
-            return
-        key = (name, scope)
-        line = self.line(node.start_point[0])
-        if key not in self.chains or line < self.chains[key]:
-            self.chains[key] = line
-
     def walk_references(self) -> None:
         """Every call and member chain under the roots, with their scopes; requires and `import()` on the way."""
         stack = list(reversed(self.roots))
@@ -477,4 +466,5 @@ class _Walk(Base):
 
 
 # language -> the walker that reads its tree; a language with a grammar and no walker yet is not offered
-_WALKERS = {"typescript": _Walk, "tsx": _Walk, "javascript": _Walk, "java": graph_syntax_java.Walk}
+_WALKERS = {"typescript": _Walk, "tsx": _Walk, "javascript": _Walk, "java": graph_syntax_java.Walk,
+             "csharp": graph_syntax_csharp.Walk}

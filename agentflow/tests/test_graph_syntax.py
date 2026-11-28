@@ -245,12 +245,12 @@ def test_pins_match_the_worker_header():
 
 
 def test_a_grammar_without_a_walker_is_not_offered():
-    # C# and Go are pinned and locked, but their walkers come later: until then the worker offers them coarse
+    # Go is pinned and locked, but its walker comes later: until then the worker offers it coarse
     assert {"tree-sitter-c-sharp", "tree-sitter-go", "tree-sitter-java"} <= set(graph_syntax.PINS)
     assert {"csharp", "java", "go"} <= set(graph_syntax._GRAMMARS)
-    assert set(graph_syntax._WALKERS) == {"typescript", "tsx", "javascript", "java"}
+    assert set(graph_syntax._WALKERS) == {"typescript", "tsx", "javascript", "java", "csharp"}
 
 
-def test_the_locked_worker_offers_java_exactly_and_csharp_and_go_coarse(exact):
-    assert exact.languages["java"] == "1+0.23.5"
-    assert exact.languages["csharp"] == gm.COARSE_VERSION and exact.languages["go"] == gm.COARSE_VERSION
+def test_the_locked_worker_offers_java_and_csharp_exactly_and_go_coarse(exact):
+    assert exact.languages["java"] == "1+0.23.5" and exact.languages["csharp"] == "1+0.24.0"
+    assert exact.languages["go"] == gm.COARSE_VERSION

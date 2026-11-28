@@ -53,7 +53,6 @@ class Walk(Base):
         self.imports: list[Import] = []
         self.statics: set[str] = set()  # the names named static imports bind
         self.roots: list[tuple[object, str]] = []  # (node, scope) where the reference walk starts
-        self.chains: dict[tuple[str, str], int] = {}
         self.type_params: set[str] = set()
 
     # --- the whole file ---
@@ -273,16 +272,6 @@ class Walk(Base):
         parts.append(self.text(cur))
         parts.reverse()
         return parts, cur
-
-    def note(self, parts: list[str], node, scope: str) -> None:
-        name = ".".join(parts)
-        if ident(name) is None:
-            self.drops["references"] += 1
-            return
-        key = (name, scope)
-        line = self.line(node.start_point[0])
-        if key not in self.chains or line < self.chains[key]:
-            self.chains[key] = line
 
     def walk_references(self) -> None:
         """Every type name, upper-case chain and statically imported call under the roots, with their scopes."""

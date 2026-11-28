@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from agentflow.graph_model import DOC_MAX, SIGNATURE_MAX, text
+from agentflow.graph_model import DOC_MAX, SIGNATURE_MAX, ident, text
 
 NAME_SET = "[A-Za-z0-9_$.]"
 SIGNATURE_TAILS = ("=>", "=", "{")
@@ -43,6 +43,7 @@ class Base:
         self.lines = lines
         self.drops = {"definitions": 0, "imports": 0, "references": 0}
         self.clamped = 0
+        self.chains: dict[tuple[str, str], int] = {}  # (reference name, scope) -> its first line
 
     def text(self, node) -> str:
         return self.body[node.start_byte : node.end_byte].decode("utf-8", "replace")
@@ -54,6 +55,17 @@ class Base:
             self.clamped += 1
             return self.lines
         return max(line, 1)
+
+    def note(self, parts: list[str], node, scope: str) -> None:
+        """Record the reference `parts` joined with dots, once per `(name, scope)`, at its lowest line."""
+        name = ".".join(parts)
+        if ident(name) is None:
+            self.drops["references"] += 1
+            return
+        key = (name, scope)
+        line = self.line(node.start_point[0])
+        if key not in self.chains or line < self.chains[key]:
+            self.chains[key] = line
 
     def notes(self, root) -> list[str]:
         out = ["syntax_error"] if root.has_error else []
@@ -101,6 +113,10 @@ class Base:
                 head = head[: -len(tail)].rstrip()
         return text(head, SIGNATURE_MAX)
 
+    def elided(self, node, name: str):
+        """The part of `node` that `elide` names, or None: a field by default (a walker may name it another way)."""
+        return field(node, name)
+
     def spans(self, outer, stop: int, cut: frozenset[str], elide: Mapping[str, str]) -> list[tuple[int, int, bytes]]:
         """The byte spans in `outer` before `stop` to write over, outermost only, in order, with what replaces each.
 
@@ -119,7 +135,7 @@ class Base:
                     spans.append((node.start_byte, end, b""))
                 continue
             name = elide.get(node.type)
-            value = field(node, name) if name is not None else None
+            value = self.elided(node, name) if name is not None else None
             if value is not None and value.end_byte <= stop:
                 spans.append((value.start_byte, value.end_byte, b"..."))
             stack.extend(child for child in reversed(node.children)
