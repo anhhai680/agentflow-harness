@@ -10,6 +10,9 @@ could not. It never raises. The input is hostile, so:
 
 Names and attributes are kept by local name (the part after any namespace), so a default namespace does not matter.
 
+An element's `line` is counted from the bytes before its start tag, `\n` only, as `graph_model.check_facts` counts the
+file's lines; expat's own line number also counts a lone `\r`, which would place an element past the file's last line.
+
 The worker process imports this module, so it uses the standard library only.
 """
 
@@ -27,7 +30,7 @@ class Element:
     name: str  # the local name: the part after any namespace
     attrs: dict[str, str]  # by local name; values as written
     text: str  # the element's own text, stripped and cut to TEXT_MAX
-    line: int  # where its start tag is, from 1
+    line: int  # where its start tag is, from 1, counting `\n` bytes only (a lone `\r` is not a line break)
     children: tuple["Element", ...]
 
 
@@ -59,7 +62,17 @@ def parse(data: bytes) -> Element | str:
     stack: list[_Builder] = []
     root: list[Element] = []
     count = 0
+    last_line = data.count(b"\n") + 1
     parser = expat.ParserCreate(namespace_separator=" ")
+
+    seen = [0, 1]  # the byte offset counted up to, and the line there: start tags come in order, so this stays linear
+
+    def line_here() -> int:
+        offset = parser.CurrentByteIndex
+        if offset > seen[0]:
+            seen[1] += data.count(b"\n", seen[0], offset)
+            seen[0] = offset
+        return min(seen[1], last_line)
 
     def doctype(*_args: object) -> None:
         raise _Refused("xml declares a DTD")
@@ -71,7 +84,7 @@ def parse(data: bytes) -> Element | str:
             raise _Refused(f"xml has more than {MAX_ELEMENTS} elements")
         if len(stack) >= MAX_DEPTH:
             raise _Refused(f"xml nests deeper than {MAX_DEPTH}")
-        stack.append(_Builder(_local(name), {_local(k): v for k, v in attrs.items()}, parser.CurrentLineNumber))
+        stack.append(_Builder(_local(name), {_local(k): v for k, v in attrs.items()}, line_here()))
 
     def end(_name: str) -> None:
         done = stack.pop().freeze()

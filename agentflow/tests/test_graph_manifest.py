@@ -397,3 +397,42 @@ def test_go_mod_splits_on_newlines_only():
         assert [d.name for d in f.deps] == ["ok.com/y"], odd
     crlf = _roundtrip("go.mod", b"module a/b\r\nrequire (\r\n\tc.com/d v1 // indirect\r\n)\r\n")
     assert (crlf.package, [(d.name, d.group) for d in crlf.deps]) == ("a/b", [("c.com/d", "optional")])
+
+
+def test_xml_manifests_with_carriage_return_only_endings_keep_their_facts():
+    lone = b'<Project>\r<ItemGroup>\r<PackageReference Include="A" Version="1"/>\r<ProjectReference Include="..\\q\\Q.csproj"/>\r</ItemGroup>\r</Project>'
+    f = _roundtrip("a/X.csproj", lone)  # the round trip fails if a line number passes the file's newline count
+    assert [(link.target, link.line) for link in f.links] == [("../q/Q.csproj", 1)]
+    assert [d.name for d in f.deps] == ["A"]
+    stray = b'<Project>\n<ItemGroup>\r\r<ProjectReference Include="../q/Q.csproj"/>\n</ItemGroup>\n</Project>'
+    f = _roundtrip("a/X.csproj", stray)
+    assert [(link.target, link.line) for link in f.links] == [("../q/Q.csproj", 2)]
+    pom = b"<project>\r<groupId>g</groupId>\r<artifactId>a</artifactId>\r<dependencies>\r<dependency><groupId>x</groupId><artifactId>y</artifactId></dependency>\r</dependencies>\r</project>"
+    assert [d.name for d in _roundtrip("pom.xml", pom).deps] == ["x:y"]
+    props = b'<Project>\r<ItemGroup>\r<PackageVersion Include="S" Version="3"/>\r</ItemGroup>\r</Project>'
+    assert [d.name for d in _roundtrip("Directory.Packages.props", props).deps] == ["S"]
+
+
+def test_manifest_facts_that_would_be_refused_become_an_empty_fact_with_a_note(monkeypatch):
+    from agentflow import graph_manifest
+
+    monkeypatch.setattr(graph_manifest, "_csproj", lambda name, data: gm.Facts(lang="manifest", links=(gm.Link("x.csproj", 99),), ecosystem="nuget"))
+    f = _roundtrip("a/X.csproj", b"<Project/>")
+    assert (f.links, f.deps) == ((), ())
+    assert f.notes == ("manifest facts failed the check",)
+
+
+def test_url_credentials_in_a_dependency_name_never_reach_the_facts():
+    gradle = _roundtrip("build.gradle", b'implementation "https://user:s3cret@host/x"\nimplementation "a:b:1"\n')
+    assert [d.name for d in gradle.deps] == ["a:b"]
+    assert "1 dependency lines not read (variables, catalogs or plugins)" in gradle.notes
+    csproj = _roundtrip("a/X.csproj", b'<Project><ItemGroup><PackageReference Include="https://u:pw@h/x" Version="1"/></ItemGroup></Project>')
+    assert csproj.deps == () and any("dropped 1 dependencies" in n for n in csproj.notes)
+    pom = _roundtrip(
+        "pom.xml",
+        b"<project><groupId>g</groupId><artifactId>a</artifactId><dependencies>"
+        b"<dependency><groupId>https://u:pw@h</groupId><artifactId>x</artifactId></dependency></dependencies></project>",
+    )
+    assert pom.deps == () and any("dropped 1 dependencies" in n for n in pom.notes)
+    for facts, secret in ((gradle, "s3cret"), (csproj, "pw"), (pom, "pw")):
+        assert secret not in json.dumps(gm.to_json(facts))

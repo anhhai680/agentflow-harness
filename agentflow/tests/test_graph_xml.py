@@ -29,7 +29,7 @@ def test_a_deep_billion_laughs_with_ten_levels_finishes_at_once():
 
 
 def test_depth_and_count_caps():
-    assert graph_xml.parse(b"<a>" * 64 + b"</a>" * 64) != "xml nests deeper than 64"
+    assert isinstance(graph_xml.parse(b"<a>" * 64 + b"</a>" * 64), graph_xml.Element)
     assert graph_xml.parse(b"<a>" * 65 + b"</a>" * 65) == "xml nests deeper than 64"
     assert graph_xml.parse(b"<a>" + b"<b/>" * 20_001 + b"</a>") == "xml has more than 20000 elements"
     assert not isinstance(graph_xml.parse(b"<a>" + b"<b/>" * 19_999 + b"</a>"), str)
@@ -59,3 +59,22 @@ def test_malformed_and_odd_input_is_a_note_never_a_raise():
 
 def test_an_entity_reference_to_an_undeclared_entity_is_malformed_not_fetched():
     assert graph_xml.parse(b"<a>&nope;</a>").startswith("xml is not well formed")
+
+
+def test_lines_count_newlines_only_so_a_lone_carriage_return_is_not_a_line():
+    root = graph_xml.parse(b"<p>\r<a/>\r\r<b/>\n<c/>\r\n<d/></p>")
+    assert isinstance(root, graph_xml.Element)
+    assert [(c.name, c.line) for c in root.children] == [("a", 1), ("b", 1), ("c", 2), ("d", 3)]
+    wide = '<?xml version="1.0" encoding="UTF-16"?>\n<p>\r<a/>\n\n<b/></p>'.encode("utf-16")
+    root = graph_xml.parse(wide)
+    assert isinstance(root, graph_xml.Element)
+    assert [(c.name, c.line) for c in root.children] == [("a", 2), ("b", 4)]
+    assert all(c.line <= wide.count(b"\n") + 1 for c in root.children)
+
+
+def test_counting_lines_stays_linear_in_a_large_document():
+    doc = b"<a>\n" + b"x" * 2_000_000 + b"<b/>\n" * 19_999 + b"</a>"
+    started = time.monotonic()
+    root = graph_xml.parse(doc)
+    assert isinstance(root, graph_xml.Element) and root.children[-1].line == 20_000
+    assert time.monotonic() - started < 1.0

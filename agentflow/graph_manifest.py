@@ -10,8 +10,12 @@ and counted in a note, and the list is cut to `MAX_DEPS` with a note, so the fac
 A Python name is normalised as PEP 503 does (lower case, each run of `-`, `_` and `.` as one `-`). Its `spec` is the version
 part of the requirement: the extras and the environment marker are left out.
 
-A URL in a `spec` loses its userinfo (`https://user:token@host/x` is kept as `https://host/x`), so a credential
-written in a manifest never reaches the store.
+A URL in a `spec` loses its userinfo (`https://user:token@host/x` is kept as `https://host/x`), and a dependency
+whose name holds `://` is dropped and counted (a Gradle coordinate with a `/` in its group or name is not read), so a
+credential written in a manifest never reaches the store.
+
+`extract` checks its own facts with `graph_model.check_facts` before it returns them, and gives
+`empty("manifest", "manifest facts failed the check")` instead of facts the parent would refuse.
 
 The worker process imports this module, so it uses the standard library and `graph_model` only.
 """
@@ -23,7 +27,21 @@ import re
 import tomllib
 
 from agentflow import graph_xml
-from agentflow.graph_model import MAX_DEPS, MAX_LINKS, NAME_MAX, Dep, Facts, Link, empty, module, package_name, specifier, text
+from agentflow.graph_model import (
+    MAX_DEPS,
+    MAX_LINKS,
+    NAME_MAX,
+    Dep,
+    Facts,
+    Link,
+    check_facts,
+    empty,
+    module,
+    package_name,
+    specifier,
+    text,
+    to_json,
+)
 
 _REQUIREMENT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(.*)", re.DOTALL)
 _USERINFO = re.compile(r"://[^/?#\s]*@")  # a URL's credentials: after `://`, up to the LAST `@` before any path, query or fragment
@@ -54,24 +72,10 @@ def extract(path: str, data: bytes) -> Facts:
     `path` picks the parser by its last segment (`pyproject.toml`, `package.json` or `requirements*.txt`) and is not read.
     """
     try:
-        name = path.rsplit("/", 1)[-1]
-        if name == "pyproject.toml":
-            return _pyproject(data)
-        if name == "package.json":
-            return _package_json(data)
-        if name.startswith("requirements") and name.endswith(".txt"):
-            return _requirements(name, data)
-        if name.endswith(".csproj"):
-            return _csproj(name, data)
-        if name == "Directory.Packages.props":
-            return _packages_props(data)
-        if name == "pom.xml":
-            return _pom(data)
-        if name == "go.mod":
-            return _go_mod(data)
-        if name in ("build.gradle", "build.gradle.kts"):
-            return _gradle(path, data)
-        return empty("manifest", "not a supported manifest file name")
+        facts = _read(path, data)
+        if check_facts(to_json(facts), "manifest", data.count(b"\n") + 1) is None:
+            return empty("manifest", "manifest facts failed the check")
+        return facts
     except Exception as exc:  # the contract is "never raises": whatever a parser bug throws is one note
         return empty("manifest", type(exc).__name__)
 
@@ -87,7 +91,7 @@ class _Deps:
 
     def add(self, name: str, spec: str, group: str) -> None:
         clean = self.names(name)
-        if clean is None:
+        if clean is None or "://" in clean:  # a URL is not a package name, and its userinfo may be a credential
             self.dropped += 1
         elif len(self.rows) >= MAX_DEPS:
             self.cut = True
@@ -119,6 +123,27 @@ def _package_name(raw: object, notes: list[str], names=module) -> str:
         notes.append("dropped a package name outside " + ("[A-Za-z0-9_@./-]" if names is module else "[A-Za-z0-9_@./:-]"))
         return ""
     return clean
+
+
+def _read(path: str, data: bytes) -> Facts:
+    name = path.rsplit("/", 1)[-1]
+    if name == "pyproject.toml":
+        return _pyproject(data)
+    if name == "package.json":
+        return _package_json(data)
+    if name.startswith("requirements") and name.endswith(".txt"):
+        return _requirements(name, data)
+    if name.endswith(".csproj"):
+        return _csproj(name, data)
+    if name == "Directory.Packages.props":
+        return _packages_props(data)
+    if name == "pom.xml":
+        return _pom(data)
+    if name == "go.mod":
+        return _go_mod(data)
+    if name in ("build.gradle", "build.gradle.kts"):
+        return _gradle(path, data)
+    return empty("manifest", "not a supported manifest file name")
 
 
 # --- pyproject.toml ---
@@ -423,7 +448,7 @@ def _gradle(path: str, data: bytes) -> Facts:
             continue
         rest = line[config.end() :]
         coordinate = _GRADLE_COORDINATE.match(rest)
-        if coordinate is not None:
+        if coordinate is not None and "/" not in coordinate.group(1) + coordinate.group(2):  # never a URL
             deps.add(f"{coordinate.group(1)}:{coordinate.group(2)}", coordinate.group(3) or "", _GRADLE_CONFIGS[config.group(1)])
             continue
         project = _GRADLE_PROJECT.match(rest)
