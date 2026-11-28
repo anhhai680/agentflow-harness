@@ -3,7 +3,9 @@
 Everything here is pure string logic: no file is opened, no clock is read, and no module name is ever treated as a
 filesystem path. A file *provides* keys (`path:<path>`, `py:<dotted module>`, `pkg:<ecosystem>/<name>`) and *wants* the
 keys its imports and links could resolve to. A later delta build re-resolves exactly the files whose wanted keys a
-change touched, so `wanted` must list every key `resolve` can look up: both are built from the same plan.
+change touched, so `wanted` must list every key `resolve` can look up: both are built from the same plan. (A Java or C#
+`type:<lang>:<ns>.<Name>` lookup is covered by the `ns:<lang>:<ns>` key it wants, which a file of that namespace
+provides; a Java `*` import also wants its module's `type:` key, for a type's nested types.)
 
 `resolve` asks an `Index` (a lookup over the facts of the other files) who provides a key. One provider is taken. Several
 are narrowed to the one that shares the longest leading directory with the importing file, and a tie gives no edge. A
@@ -20,6 +22,17 @@ Ids and values the caller can rely on:
 - A `needs` node is named by the `pkg:<ecosystem>/<name>` key of the dependency, as a `provides` node is, and keeps the
   dependency's version spec as its signature.
 
+Java and C# (`NAMESPACE_LANGS`) resolve by namespace and type, not by path. A file provides `ns:<lang>:<package>` and
+`type:<lang>:<package>.<Type>` for each type it defines (nested ones too), and wants the `type:` key of each named import,
+the `ns:` key of each namespace import and of its own namespace (C#: and of each one enclosing it), so a change in a
+namespace re-resolves the files that import it or live in it. A reference head the file does not define is looked up,
+the first rule that applies deciding: an explicit single-type, alias or named static import that binds the head (it
+shadows the rest even when it names no file of this repository); then the file's own namespace (C#: and each enclosing
+one); then the namespace imports (`*`, `using`, a static `*`). An explicit import gives an `imports` edge to each file it
+names, used or not; a namespace import gives one only to the files a reference reached through it; the own namespace
+gives `references` edges and no `imports` edge. Up to `MAX_SAME_NAME` files that define one name (a C# `partial` type)
+each get the edge; more give none. A test file gets a `tests` edge to every non-test file it imports or references.
+
 It imports only `graph_model` and `graph_select`, and the parser worker does not import it.
 """
 
@@ -29,10 +42,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from agentflow.graph_model import JS_LANGS, Def, Edge, Facts, Import, Node, node_id
+from agentflow.graph_model import JS_LANGS, Def, Edge, Facts, Import, Node, Ref, node_id
 from agentflow.graph_select import is_test, language
 
 _JS_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js")
+NAMESPACE_LANGS = ("java", "csharp")  # resolved by namespace and type keys
+MAX_SAME_NAME = 8  # the most files that define one name and still get an edge for it
 
 
 class Index(Protocol):
@@ -112,7 +127,43 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
         keys |= _python_keys(path)
     if facts.lang == "manifest" and facts.package:
         keys.add(_package_key(facts.ecosystem, facts.package))
+    if facts.lang in NAMESPACE_LANGS:
+        keys.add(_ns_key(facts.lang, facts.package))
+        keys.update(_type_key(facts.lang, facts.package, d.name) for d in facts.defs if d.kind == "class")
     return frozenset(keys)
+
+
+def _ns_key(lang: str, namespace: str) -> str:
+    return f"ns:{lang}:{namespace}"
+
+
+def _type_key(lang: str, namespace: str, name: str) -> str:
+    return f"type:{lang}:{namespace}.{name}" if namespace else f"type:{lang}:{name}"
+
+
+def _own_namespaces(lang: str, package: str) -> list[str]:
+    """The namespaces a reference may live in implicitly, nearest first: the package (C#: and each enclosing one)."""
+    if lang != "csharp" or not package:
+        return [package]
+    parts = package.split(".")
+    return [".".join(parts[:k]) for k in range(len(parts), 0, -1)]
+
+
+def _namespace_wanted(facts: Facts) -> set[str]:
+    lang = facts.lang
+    keys = {_ns_key(lang, ns) for ns in _own_namespaces(lang, facts.package)}
+    for imp in facts.imports:
+        if not imp.module:
+            continue
+        if imp.level:
+            keys.add(f"type:{lang}:{imp.module}")
+        elif imp.name in ("", "*"):
+            keys.add(_ns_key(lang, imp.module))
+            if lang == "java":  # `import a.b.Outer.*;` takes Outer's nested types, which Outer's file provides
+                keys.add(f"type:{lang}:{imp.module}")
+        else:
+            keys.add(_type_key(lang, imp.module, imp.name))
+    return keys
 
 
 def _package_key(ecosystem: str, name: str) -> str:
@@ -211,6 +262,8 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
             key = _link_key(path, link.target)
             if key is not None:
                 keys.add(key)
+    if facts.lang in NAMESPACE_LANGS:
+        keys |= _namespace_wanted(facts)
     return frozenset(keys)
 
 
@@ -340,6 +393,108 @@ def _reference_target(
     return None
 
 
+def namespace_targets(lang: str, namespace: str, name: str, path: str, index: Index) -> list[str]:
+    """The files other than `path` that provide `type:<lang>:<namespace>.<name>`, sorted; [] past `MAX_SAME_NAME`."""
+    found = sorted({p for p in index.providers(_type_key(lang, namespace, name)) if p != path})
+    return found if len(found) <= MAX_SAME_NAME else []
+
+
+class _Types:
+    """The definitions of the files a type key names, looked up by the type's full dotted name."""
+
+    def __init__(self, index: Index) -> None:
+        self.index = index
+        self.cache: dict[str, tuple[str, dict[str, Def]]] = {}
+
+    def member(self, file: str, full: str, rest: Sequence[str], least: int) -> str | None:
+        """The longest `<type>.rest[:j]` (`j >= least`) `file` defines, `<type>` being `full` less the file's package."""
+        if file not in self.cache:
+            found = self.index.facts(file)
+            self.cache[file] = (found.package, _defs_by_name(found.defs)) if found is not None else ("", {})
+        package, defs = self.cache[file]
+        if package and not full.startswith(package + "."):
+            return None
+        return _hit(defs, full[len(package) + 1 :] if package else full, rest, least)
+
+
+def _join(namespace: str, name: str) -> str:
+    return f"{namespace}.{name}" if namespace else name
+
+
+@dataclass(frozen=True)
+class _Named:
+    """A type one import names: its full dotted name, the files that declare it, and the member a static import binds."""
+
+    full: str
+    files: tuple[str, ...]
+    member: tuple[str, ...]  # (m,) for a named static import, () for a type
+
+
+def _namespace_reach(
+    path: str, facts: Facts, own: dict[str, Def], index: Index
+) -> tuple[list[str], list[tuple[Ref, str, str]]]:
+    """For a Java or C# file: the files its explicit imports name, and each reference's `(ref, file, name)` reached.
+
+    A reference reached through a namespace import also puts its file in the first list, so it gets an `imports` edge;
+    one reached through the own namespace does not.
+    """
+    lang = facts.lang
+    types = _Types(index)
+    imported: list[str] = []
+    bound: dict[str, list[_Named]] = {}
+    stars: list[str] = []
+    statics: list[_Named] = []
+    for imp in facts.imports:
+        if not imp.module:
+            continue
+        if imp.level == 0 and imp.name in ("", "*"):
+            stars.append(imp.module)
+            continue
+        if imp.level == 0:
+            named = _Named(_join(imp.module, imp.name), tuple(namespace_targets(lang, imp.module, imp.name, path, index)), ())
+        else:
+            namespace, _, name = imp.module.rpartition(".")
+            member = () if imp.name in ("", "*") else (imp.name,)
+            named = _Named(imp.module, tuple(namespace_targets(lang, namespace, name, path, index)), member)
+        imported.extend(named.files)
+        if imp.level and not named.member:
+            statics.append(named)
+        elif imp.alias:
+            bound.setdefault(imp.alias, []).append(named)
+
+    def through(named: Sequence[_Named], rest: Sequence[str]) -> list[tuple[str, str]]:
+        hits = ((file, types.member(file, n.full, [*n.member, *rest], len(n.member))) for n in named for file in n.files)
+        return [(file, name) for file, name in hits if name is not None]
+
+    reached: list[tuple[Ref, str, str]] = []
+    for ref in facts.refs:
+        parts = ref.name.split(".")
+        local = next((".".join(parts[:k]) for k in range(len(parts), 0, -1) if ".".join(parts[:k]) in own), None)
+        if local is not None:
+            reached.append((ref, path, local))
+            continue
+        head, rest = parts[0], parts[1:]
+        if head in bound:
+            reached.extend((ref, file, name) for file, name in through(bound[head], rest))
+            continue
+        hits: list[tuple[str, str]] = []
+        for namespace in _own_namespaces(lang, facts.package):
+            hits = through([_Named(_join(namespace, head), tuple(namespace_targets(lang, namespace, head, path, index)), ())], rest)
+            if hits:
+                break
+        if hits:
+            reached.extend((ref, file, name) for file, name in hits)
+            continue
+        named = [_Named(_join(module, head), tuple(namespace_targets(lang, module, head, path, index)), ()) for module in stars]
+        hits = through(named, rest) + through([_Named(n.full, n.files, (head,)) for n in statics], rest)
+        if len({file for file, _ in hits}) > MAX_SAME_NAME:
+            continue
+        for file, name in hits:
+            imported.append(file)
+            reached.append((ref, file, name))
+    return imported, reached
+
+
 def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             coarse: bool = False) -> tuple[list[Node], list[Edge]]:
     """The nodes and edges `facts` (the facts of `path`) make, looking other files up in `index`; both sorted.
@@ -372,6 +527,21 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
         matched, file = _provider(path, (key,), index) if key else (False, None)
         if matched and file is not None:
             add(me, target(file), "mentions", "exact")
+
+    def scope(ref: Ref) -> str:
+        return node_id(repo_id, "symbol", path, ref.scope) if ref.scope in own else me
+
+    if facts.lang in NAMESPACE_LANGS:
+        imported, reached = _namespace_reach(path, facts, own, index)
+        for file in imported:
+            add(me, target(file), "imports", "exact")
+        for ref, file, name in reached:
+            add(scope(ref), node_id(repo_id, "symbol", file, name), "references", "heuristic")
+        if is_test(path):
+            for file in dict.fromkeys([*imported, *(file for _, file, _ in reached)]):
+                if file != path and not is_test(file):
+                    add(me, target(file), "tests", "heuristic")
+        return sorted(nodes.values(), key=lambda n: n.id), sorted(edges.values(), key=lambda e: (e.src, e.dst, e.kind))
 
     cache: dict[str, dict[str, Def]] = {}
     bound: dict[str, list[tuple[_Cand, str]]] = {}
@@ -406,7 +576,6 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
         if found is None:
             continue
         file, name = found
-        src = node_id(repo_id, "symbol", path, ref.scope) if ref.scope in own else me
-        add(src, node_id(repo_id, "symbol", file, name), "references", "heuristic")
+        add(scope(ref), node_id(repo_id, "symbol", file, name), "references", "heuristic")
 
     return sorted(nodes.values(), key=lambda n: n.id), sorted(edges.values(), key=lambda e: (e.src, e.dst, e.kind))
