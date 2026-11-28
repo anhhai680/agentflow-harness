@@ -100,6 +100,7 @@ def test_java_nested_and_interface_members():
         ("I", "class", True), ("I.run", "method", True), ("I.Nested", "class", True), ("I.Nested.x", "method", True),
         ("E", "class", False), ("Ann", "class", False), ("R", "class", False)]
     assert f.package == ""
+    _check(f, "java", data)
 
 
 def test_typescript_coarse():
@@ -266,3 +267,28 @@ def test_a_second_namespace_does_not_replace_the_package():
 def test_a_file_with_no_package_has_an_empty_one():
     f = extract("x.java", b"class X {}\n", "java")
     assert f.package == "" and [d.name for d in f.defs] == ["X"]
+
+
+@pytest.mark.parametrize("lang", ["c", "cpp"])
+def test_c_type_uses_and_forward_declarations_are_not_definitions(lang):
+    data = (b"struct stat st;\nstruct foo;\nenum color c;\nclass Widget;\nclass Widget {\n};\n"
+            b"struct P { int x; };\nunion U { int a; };\n")
+    f = extract("a.h", data, lang)
+    assert [(d.name, d.kind, d.line) for d in f.defs] == [("Widget", "class", 5), ("P", "class", 7), ("U", "class", 8)]
+    _check(f, lang, data)
+
+
+def test_a_java_constructor_fixes_the_member_indent():
+    data = (b"public class X {\n  public X() {\n    new Thread(r).start();\n    assert check(a);\n    Thread t = make(1);\n  }\n"
+            b"  public void run() {\n  }\n}\n")
+    f = extract("X.java", data, "java")
+    assert [(d.name, d.kind) for d in f.defs] == [("X", "class"), ("X.run", "method")]
+    _check(f, "java", data)
+
+
+def test_a_csharp_constructor_fixes_the_member_indent():
+    data = (b"namespace N;\npublic class Svc\n{\n    public Svc()\n    {\n        new Thread(Run).Start();\n"
+            b"        void Local() {}\n        Task<int> Inner(int a) { return 1; }\n    }\n    public void Run()\n    {\n    }\n}\n")
+    f = extract("Svc.cs", data, "csharp")
+    assert [(d.name, d.kind) for d in f.defs] == [("Svc", "class"), ("Svc.Run", "method")]
+    _check(f, "csharp", data)

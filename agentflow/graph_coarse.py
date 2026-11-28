@@ -49,7 +49,6 @@ _NAME_SET = "[A-Za-z0-9_$.]"
 _MODS_MAX = 8  # modifiers stripped from one line
 _JS = ("typescript", "tsx", "javascript")
 _NAME = r"(?P<name>[\w$]+)"
-_QUOTES = "\"'"
 
 
 def extract(path: str, data: bytes, lang: str) -> Facts:
@@ -176,7 +175,7 @@ _JC_MODS = frozenset((
     "async", "virtual", "override", "extern", "required"))
 _STATEMENTS = frozenset((
     "return", "throw", "await", "else", "if", "for", "foreach", "while", "switch", "catch", "lock", "using", "yield",
-    "case", "do", "try", "finally", "goto", "break", "continue", "var"))
+    "case", "do", "try", "finally", "goto", "break", "continue", "var", "new", "assert"))
 _JAVA_ANNOTATION = re.compile(r"@[\w.]+(?:\([^)]*\))?[ \t]*")
 _CS_ATTRIBUTE = re.compile(r"\[[^\]]*\][ \t]*")
 _TOKEN_NAME = re.compile(r"[\w$]+")
@@ -308,7 +307,8 @@ class _Reader:
             return
         if "(" not in line:
             m = _C_TYPE.match(line)
-            if m is not None:
+            use = line.endswith(";") and "{" not in line  # `struct stat st;` or `class W;`: not a definition
+            if m is not None and not use:
                 self.add(m.group("name"), "class", number, False)
             return
         if line.endswith(";"):
@@ -590,7 +590,7 @@ class _Reader:
         paren = body.find("(")
         stop = min((i for i in (body.find("="), body.find(";")) if i >= 0), default=-1)
         if paren >= 0 and (stop < 0 or paren < stop):
-            made = self.method_parts(body[:paren], owner)
+            made = self.method_parts(body[:paren], owner, indent)
             kind = "method"
         elif stop >= 0:
             made = self.constant_parts(body[:stop], java)
@@ -604,7 +604,7 @@ class _Reader:
         exported = owner.exported and ("public" in tokens or "protected" in tokens or owner.interface)
         self.add(f"{owner.name}.{name}", kind, number, exported)
 
-    def method_parts(self, head: str, owner: _Type) -> tuple[str, list[str]] | None:
+    def method_parts(self, head: str, owner: _Type, indent: int) -> tuple[str, list[str]] | None:
         if any(ch in head for ch in "=;{}\"'"):
             return None
         if head.rstrip().endswith(">"):  # a generic method: `M<T, U>` is `M`
@@ -613,7 +613,11 @@ class _Reader:
         if len(tokens) < 2 or tokens[0] in _STATEMENTS or not _TOKEN_NAME.fullmatch(tokens[-1]):
             return None
         name = tokens[-1]
-        if name in _STATEMENTS or name == owner.name.rsplit(".", 1)[-1]:  # a constructor is not a definition
+        if name in _STATEMENTS:
+            return None
+        if name == owner.name.rsplit(".", 1)[-1]:  # a constructor is not a definition, but it fixes the member indent
+            if owner.members is None:
+                owner.members = indent
             return None
         return name, tokens[:-1]
 
