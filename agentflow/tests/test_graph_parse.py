@@ -244,7 +244,7 @@ def test_a_handshake_that_is_not_as_it_must_be_is_refused(hello):
 
 @pytest.mark.parametrize(("languages", "kept"), [
     (["python"], {}), ("python", {}), ({"python": 1}, {}), ({"cobol": "1"}, {}), ({"python": "1" * 41}, {}),
-    ({"python": "1\n"}, {}), ({"python": "1", "rust": "1"}, {"python": "1"}),
+    ({"python": "1\n"}, {}), ({"python": "1", "zig": "1"}, {"python": "1"}),
     ({"python": "1", "markdown": None, "manifest": "1 2", "tsx": "1+0.23.2"}, {"python": "1", "tsx": "1+0.23.2"}),
 ])
 def test_odd_handshake_languages_are_dropped_one_at_a_time(languages, kept):
