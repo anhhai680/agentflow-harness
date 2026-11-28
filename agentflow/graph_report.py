@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from agentflow.doctor import printable
-from agentflow.graph_model import is_coarse
+from agentflow.graph_model import COARSE_ONLY, is_coarse
 from agentflow.graph_store import HAS_NODES
 
 if TYPE_CHECKING:
@@ -73,11 +73,19 @@ def language_states(rows: Iterable[FileRow], offered: Mapping[str, str]) -> dict
     return states
 
 
+def fully_read(languages: Mapping[str, str]) -> bool:
+    """Whether a build has nothing more to give: every language is `exact`, or is one of `COARSE_ONLY` (no grammar
+    exists for it) read `coarse`."""
+    return all(how == _EXACT or (how == _COARSE and lang in COARSE_ONLY) for lang, how in languages.items())
+
+
 def languages_line(languages: Mapping[str, str]) -> str:
-    """`languages: python exact · go coarse (no grammar) · javascript not parsed (no grammar)`: the exact languages
-    first, then the coarse ones, then the others."""
+    """`languages: python exact · go coarse (no grammar) · kotlin coarse · javascript not parsed (no grammar)`: the
+    exact languages first, then the coarse ones, then the others. A `COARSE_ONLY` language is plain `coarse`: no
+    grammar exists for it, so none is missing."""
     shown = [f"{printable(lang)} exact" for lang, how in sorted(languages.items()) if how == _EXACT]
-    shown += [f"{printable(lang)} coarse (no grammar)" for lang, how in sorted(languages.items()) if how == _COARSE]
+    shown += [f"{printable(lang)} coarse" + ("" if lang in COARSE_ONLY else " (no grammar)")
+              for lang, how in sorted(languages.items()) if how == _COARSE]
     shown += [f"{printable(lang)} not parsed (no grammar)" for lang, how in sorted(languages.items())
               if how not in (_EXACT, _COARSE)]
     return "languages: " + (" · ".join(shown) if shown else "none")

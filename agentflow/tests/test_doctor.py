@@ -745,6 +745,17 @@ def test_doctor_warns_for_a_language_read_only_coarsely(tmp_cfg, repo, monkeypat
 
 
 @pytest.mark.usefixtures("state_outside")
+def test_doctor_is_ok_with_a_language_that_is_always_read_coarsely(tmp_cfg, repo):
+    (repo / "app").mkdir()
+    (repo / "app" / "Main.kt").write_text("package app\n\nclass Main\n", encoding="utf-8")
+    _git(repo, "add", "app")
+    _index(tmp_cfg, repo)
+    check = _checks(tmp_cfg, repo, _graph_patch())["graph index"]
+    assert check.status == "ok", check  # Kotlin has no grammar to get: `graph build` could never clear a warning
+    assert "python exact" in check.detail and "kotlin coarse" in check.detail and "no grammar" not in check.detail
+
+
+@pytest.mark.usefixtures("state_outside")
 def test_doctor_warns_for_an_unreadable_index(tmp_cfg, repo):
     store = graph_store.path_for(pack.state_dir(repo))
     store.parent.mkdir(parents=True)

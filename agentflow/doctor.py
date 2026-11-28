@@ -468,7 +468,8 @@ def run_checks(cfg: Config, repo: Path) -> list[Check]:
 
 def _graph_checks(repo: Path) -> list[Check]:
     """The knowledge graph's checks (`graph.enabled`): this SQLite has FTS5, and the index exists and parses what it
-    holds. It runs no command: FTS5 is probed in this process and the index is opened read-only (nothing is created)."""
+    holds (`graph_report.fully_read`: a language no grammar exists for, read coarse, is not a warning). It runs no
+    command: FTS5 is probed in this process and the index is opened read-only (nothing is created)."""
     import sqlite3
 
     from agentflow import graph_report, graph_store
@@ -491,7 +492,7 @@ def _graph_checks(repo: Path) -> list[Check]:
         return [*checks, no_index]
     shown = graph_report.languages_line(languages).removeprefix("languages: ")
     detail = f"{graph_report.sha12(meta['commit'])}, {shown.replace(' · ', ', ')}"
-    if all(how == "exact" for how in languages.values()):
+    if graph_report.fully_read(languages):  # a language no grammar exists for is read coarse, and that is not a warning
         return [*checks, Check("graph index", "ok", detail)]
     return [*checks, Check("graph index", "warn", detail, "agentflow graph build")]
 

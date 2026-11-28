@@ -547,3 +547,11 @@ def test_language_states_say_exact_coarse_or_not_parsed():
 def test_languages_line_puts_exact_then_coarse_then_not_parsed():
     line = graph_report.languages_line({"go": "coarse", "javascript": "not parsed", "python": "exact"})
     assert line == "languages: python exact · go coarse (no grammar) · javascript not parsed (no grammar)"
+
+
+def test_a_language_that_is_always_coarse_says_plain_coarse():
+    line = graph_report.languages_line({"go": "coarse", "kotlin": "coarse", "python": "exact"})
+    assert line == "languages: python exact · go coarse (no grammar) · kotlin coarse"
+    assert graph_report.fully_read({"python": "exact", "kotlin": "coarse", "cpp": "coarse"})
+    assert not graph_report.fully_read({"python": "exact", "go": "coarse"})
+    assert not graph_report.fully_read({"kotlin": "not parsed"})
