@@ -28,10 +28,16 @@ the `ns:` key of each namespace import and of its own namespace (C#: and of each
 namespace re-resolves the files that import it or live in it. A reference head the file does not define is looked up,
 the first rule that applies deciding: an explicit single-type, alias or named static import that binds the head (it
 shadows the rest even when it names no file of this repository); then the file's own namespace (C#: and each enclosing
-one); then the namespace imports (`*`, `using`, a static `*`). An explicit import gives an `imports` edge to each file it
-names, used or not; a namespace import gives one only to the files a reference reached through it; the own namespace
-gives `references` edges and no `imports` edge. Up to `MAX_SAME_NAME` files that define one name (a C# `partial` type)
-each get the edge; more give none. A test file gets a `tests` edge to every non-test file it imports or references.
+one), the nearest that declares the head deciding even when more than `MAX_SAME_NAME` files do (then no edge); then the
+namespace imports (`*`, `using`, a static `*`), of which only those some other file declares are looked in. An explicit
+import gives an `imports` edge to each file it names, used or not; a namespace import gives one only to the files a
+reference reached through it; the own namespace gives `references` edges and no `imports` edge. Up to `MAX_SAME_NAME`
+files that define one name (a C# `partial` type) each get the edge; more give none. A test file gets a `tests` edge to
+every non-test file it imports or references.
+
+The references of one Java, C# or Go file make at most `MAX_LOOKUPS` distinct provider lookups (each import's own
+lookups come first and are not counted): past it the rest of that file's references are not resolved, and the edges
+already made stay. There is no notes channel here, so the cut is silent.
 
 Go resolves by directory. A `go.mod` provides `pkg:go/<module>`; a non-test Go file provides `godir:<s>` for every suffix
 `s` of its directory (a root file `godir:`) and `def:go:<dir>:<name>` for each top-level definition; a `_test.go` file
@@ -40,8 +46,9 @@ provides only its path, so no lookup lands on one. An import names a directory o
 plain name (`go_binding`, the walker's rule); a dot import binds unqualified names and a blank one nothing. A reference
 head the file does not define is looked up in the own directory first, which decides even when it holds more than
 `MAX_SAME_NAME` files defining the name (then no edge); then in the package an import binding the head names, or for an
-unqualified head in each dot import's package. A package import gives `imports` edges only to the files a reference
-reached. A Go file wants `pkg:go/<p>` for each segment prefix `p` of each import path, `godir:<s>` for each non-empty
+unqualified head in each dot import's package; a head that more than `MAX_SAME_NAME` imports bind gives no edge. A
+package import gives `imports` edges only to the files a reference reached. An import path of more than
+`MAX_GO_SEGMENTS` segments names nothing and wants nothing. A Go file wants `pkg:go/<p>` for each segment prefix `p` of each import path, `godir:<s>` for each non-empty
 segment suffix and `godir:`, and its own `godir:<dir>`; the root package of a nested module whose path does not end with
 its directory's name is the accepted gap (a file added to it waits for `graph build --full`).
 
@@ -65,6 +72,8 @@ from agentflow.graph_select import is_test, language
 _JS_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js")
 NAMESPACE_LANGS = ("java", "csharp")  # resolved by namespace and type keys
 MAX_SAME_NAME = 8  # the most files that define one name and still get an edge for it
+MAX_LOOKUPS = 50_000  # distinct provider lookups one Java, C# or Go file's references may make
+MAX_GO_SEGMENTS = 32  # a Go import path with more segments names no directory and wants no key
 _GO_PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _GO_VERSION = re.compile(r"v[0-9]+")
 
@@ -173,9 +182,12 @@ def _go_def_key(directory: str, name: str) -> str:
 
 
 def _go_segments(module: str) -> list[str] | None:
-    """The segments of a Go import path, or None when it has an empty, `.` or `..` segment (it names no directory)."""
+    """The segments of a Go import path, or None when it has an empty, `.` or `..` segment or more than
+    `MAX_GO_SEGMENTS` segments (it names no directory)."""
     parts = module.split("/")
-    return None if any(part in ("", ".", "..") for part in parts) else parts
+    if len(parts) > MAX_GO_SEGMENTS or any(part in ("", ".", "..") for part in parts):
+        return None
+    return parts
 
 
 def go_binding(imp: Import) -> str:
@@ -394,6 +406,38 @@ def _provider(path: str, keys: Sequence[str], index: Index) -> tuple[bool, str |
     return False, None
 
 
+class _Spent(Exception):
+    """Raised when one file's references have made `MAX_LOOKUPS` distinct provider lookups."""
+
+
+class _Lookups:
+    """`Index` for one Java, C# or Go file's resolution: `providers` memoised, and once `charged` is set (the references'
+    turn) each distinct key asked counts, `_Spent` being raised past `MAX_LOOKUPS`."""
+
+    def __init__(self, index: Index) -> None:
+        self.index = index
+        self.memo: dict[str, Sequence[str]] = {}
+        self.spent = 0
+        self.charged = False
+
+    def providers(self, key: str) -> Sequence[str]:
+        found = self.memo.get(key)
+        if found is None:
+            if self.charged:
+                if self.spent >= MAX_LOOKUPS:
+                    raise _Spent
+                self.spent += 1
+            found = self.memo[key] = self.index.providers(key)
+        return found
+
+    def facts(self, path: str) -> Facts | None:
+        return self.index.facts(path)
+
+    def others(self, key: str, path: str) -> bool:
+        """Whether a file other than `path` provides `key`."""
+        return any(p != path for p in self.providers(key))
+
+
 # --- nodes ---
 
 
@@ -488,9 +532,14 @@ def _reference_target(
     return None
 
 
+def _declaring(lang: str, namespace: str, name: str, path: str, index: Index) -> list[str]:
+    """The files other than `path` that provide `type:<lang>:<namespace>.<name>`, sorted, however many."""
+    return sorted({p for p in index.providers(_type_key(lang, namespace, name)) if p != path})
+
+
 def namespace_targets(lang: str, namespace: str, name: str, path: str, index: Index) -> list[str]:
     """The files other than `path` that provide `type:<lang>:<namespace>.<name>`, sorted; [] past `MAX_SAME_NAME`."""
-    found = sorted({p for p in index.providers(_type_key(lang, namespace, name)) if p != path})
+    found = _declaring(lang, namespace, name, path, index)
     return found if len(found) <= MAX_SAME_NAME else []
 
 
@@ -532,18 +581,28 @@ def _namespace_reach(
 
     A reference reached through a namespace import also puts its file in the first list, so it gets an `imports` edge;
     one reached through the own namespace does not.
+
+    Only the namespaces some other file declares are looked in (one lookup each, before the references), so an import
+    of a namespace the repository does not declare costs nothing per reference. The first own (C#: or enclosing)
+    namespace that declares the head decides, even past `MAX_SAME_NAME` (then no edge). The references stop, keeping
+    what they reached, once they have made `MAX_LOOKUPS` distinct lookups.
     """
     lang = facts.lang
+    index = _Lookups(index)
     types = _Types(index)
     imported: list[str] = []
     bound: dict[str, list[_Named]] = {}
-    stars: list[str] = []
+    stars: list[str] = []  # the namespace imports some other file declares, each once
+    seen: set[str] = set()
     statics: list[_Named] = []
     for imp in facts.imports:
         if not imp.module:
             continue
         if imp.level == 0 and imp.name in ("", "*"):
-            stars.append(imp.module)
+            if imp.module not in seen and (index.others(_ns_key(lang, imp.module), path)
+                                           or lang == "java" and index.others(f"type:{lang}:{imp.module}", path)):
+                stars.append(imp.module)  # a Java `*` may also take the nested types of a type
+            seen.add(imp.module)
             continue
         if imp.level == 0:
             named = _Named(_join(imp.module, imp.name), tuple(namespace_targets(lang, imp.module, imp.name, path, index)), ())
@@ -553,7 +612,8 @@ def _namespace_reach(
             named = _Named(imp.module, tuple(namespace_targets(lang, namespace, name, path, index)), member)
         imported.extend(named.files)
         if imp.level and not named.member:
-            statics.append(named)
+            if named.files:
+                statics.append(named)
         elif imp.alias:
             bound.setdefault(imp.alias, []).append(named)
 
@@ -561,32 +621,44 @@ def _namespace_reach(
         hits = ((file, types.member(file, n.full, [*n.member, *rest], len(n.member))) for n in named for file in n.files)
         return [(file, name) for file, name in hits if name is not None]
 
+    mine = [ns for ns in _own_namespaces(lang, facts.package) if index.others(_ns_key(lang, ns), path)]
     reached: list[tuple[Ref, str, str]] = []
-    for ref in facts.refs:
-        parts = ref.name.split(".")
-        local = next((".".join(parts[:k]) for k in range(len(parts), 0, -1) if ".".join(parts[:k]) in own), None)
-        if local is not None:
-            reached.append((ref, path, local))
-            continue
-        head, rest = parts[0], parts[1:]
-        if head in bound:
-            reached.extend((ref, file, name) for file, name in through(bound[head], rest))
-            continue
-        hits: list[tuple[str, str]] = []
-        for namespace in _own_namespaces(lang, facts.package):
-            hits = through([_Named(_join(namespace, head), tuple(namespace_targets(lang, namespace, head, path, index)), ())], rest)
-            if hits:
-                break
-        if hits:
-            reached.extend((ref, file, name) for file, name in hits)
-            continue
-        named = [_Named(_join(module, head), tuple(namespace_targets(lang, module, head, path, index)), ()) for module in stars]
-        hits = through(named, rest) + through([_Named(n.full, n.files, (head,)) for n in statics], rest)
-        if len({file for file, _ in hits}) > MAX_SAME_NAME:
-            continue
-        for file, name in hits:
-            imported.append(file)
-            reached.append((ref, file, name))
+    index.charged = True
+    try:
+        for ref in facts.refs:
+            parts = ref.name.split(".")
+            local = next((".".join(parts[:k]) for k in range(len(parts), 0, -1) if ".".join(parts[:k]) in own), None)
+            if local is not None:
+                reached.append((ref, path, local))
+                continue
+            head, rest = parts[0], parts[1:]
+            if head in bound:
+                reached.extend((ref, file, name) for file, name in through(bound[head], rest))
+                continue
+            declared: list[str] = []
+            for namespace in mine:
+                declared = _declaring(lang, namespace, head, path, index)
+                if declared:  # the nearest own namespace that declares the head decides, even past the cap
+                    if len(declared) <= MAX_SAME_NAME:
+                        reached.extend((ref, file, name) for file, name in through([_Named(_join(namespace, head), tuple(declared), ())], rest))
+                    break
+            if declared:
+                continue
+            named = []
+            for module in stars:
+                found = _declaring(lang, module, head, path, index)
+                if len(found) > MAX_SAME_NAME:
+                    break
+                named.append(_Named(_join(module, head), tuple(found), ()))
+            else:
+                hits = through(named, rest) + through([_Named(n.full, n.files, (head,)) for n in statics], rest)
+                if len({file for file, _ in hits}) > MAX_SAME_NAME:
+                    continue
+                for file, name in hits:
+                    imported.append(file)
+                    reached.append((ref, file, name))
+    except _Spent:
+        pass  # the references so far keep their edges; the rest of this file's are not resolved
     return imported, reached
 
 
@@ -594,7 +666,10 @@ def _go_reach(path: str, facts: Facts, own: dict[str, Def], index: Index) -> tup
     """For a Go file: the files its imports name (only those a reference reached), and each `(ref, file, name)` reached.
 
     A reference reached through an import puts its file in the first list; one reached in the own directory does not.
+    A head that more than `MAX_SAME_NAME` imports bind gives no edge and is not looked up. The references stop, keeping
+    what they reached, once they have made `MAX_LOOKUPS` distinct lookups.
     """
+    index = _Lookups(index)
     here = "/".join(_directories(path))
     cache: dict[str, dict[str, Def]] = {}
     bound: dict[str, list[str | None]] = {}
@@ -620,31 +695,36 @@ def _go_reach(path: str, facts: Facts, own: dict[str, Def], index: Index) -> tup
 
     imported: list[str] = []
     reached: list[tuple[Ref, str, str]] = []
-    for ref in facts.refs:
-        parts = ref.name.split(".")
-        local = next((".".join(parts[:k]) for k in range(len(parts), 0, -1) if ".".join(parts[:k]) in own), None)
-        if local is not None:
-            reached.append((ref, path, local))
-            continue
-        head = parts[0]
-        mine = defining(here, head)
-        if mine:  # the own directory decides, even past the cap
-            if len(mine) <= MAX_SAME_NAME:
-                reached.extend((ref, file, name) for file, name in through(mine, parts))
-            continue
-        if head in bound:
-            if len(parts) < 2:
+    index.charged = True
+    try:
+        for ref in facts.refs:
+            parts = ref.name.split(".")
+            local = next((".".join(parts[:k]) for k in range(len(parts), 0, -1) if ".".join(parts[:k]) in own), None)
+            if local is not None:
+                reached.append((ref, path, local))
                 continue
-            files = sorted({f for target in bound[head] if target is not None for f in defining(target, parts[1])})
-            rest = parts[1:]
-        else:
-            files = sorted({f for target in dots for f in defining(target, head)})
-            rest = parts
-        if len(files) > MAX_SAME_NAME:
-            continue
-        for file, name in through(files, rest):
-            imported.append(file)
-            reached.append((ref, file, name))
+            head = parts[0]
+            mine = defining(here, head)
+            if mine:  # the own directory decides, even past the cap
+                if len(mine) <= MAX_SAME_NAME:
+                    reached.extend((ref, file, name) for file, name in through(mine, parts))
+                continue
+            if head in bound:
+                if len(parts) < 2 or len(bound[head]) > MAX_SAME_NAME:
+                    continue
+                targets = sorted({target for target in bound[head] if target is not None})
+                files = sorted({f for target in targets for f in defining(target, parts[1])})
+                rest = parts[1:]
+            else:
+                files = sorted({f for target in dots for f in defining(target, head)})
+                rest = parts
+            if len(files) > MAX_SAME_NAME:
+                continue
+            for file, name in through(files, rest):
+                imported.append(file)
+                reached.append((ref, file, name))
+    except _Spent:
+        pass  # the references so far keep their edges; the rest of this file's are not resolved
     return imported, reached
 
 

@@ -799,3 +799,16 @@ def test_typescript_end_to_end(tmp_path, cfg):
     rid = pack.repo_id(repo)
     edges = {(e[0], e[1], e[2]) for e in read(repo, graph_store.dump)["edges"]}
     assert (f"{rid}:file:web/a.ts#", f"{rid}:file:web/b.ts#", "imports") in edges
+
+
+def test_the_provider_cache_of_one_build_is_bounded(monkeypatch):
+    from agentflow import graph_build
+
+    asked: list[str] = []
+    monkeypatch.setattr(graph_store, "providers", lambda conn, key: asked.append(key) or [f"p/{key}"])
+    idx = graph_build._Index(None, {}, {}, {})
+    for i in range(graph_build.PROVIDERS_CACHE_MAX + 10):
+        assert idx.providers(f"k{i}") == [f"p/k{i}"]
+        assert len(idx._providers) <= graph_build.PROVIDERS_CACHE_MAX
+    assert idx.providers("k0") == ["p/k0"]  # a key dropped from the cache is asked of the store again
+    assert len(asked) == graph_build.PROVIDERS_CACHE_MAX + 11

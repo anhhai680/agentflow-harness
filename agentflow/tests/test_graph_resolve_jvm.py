@@ -251,3 +251,64 @@ def test_every_key_resolve_asks_is_wanted_or_covered_by_a_wanted_namespace():
         for key in spy.asked:
             kind, lang, name = key.split(":", 2)
             assert key in want or f"ns:{lang}:{name.rpartition('.')[0]}" in want, key
+
+
+def _parts(count: int, make) -> dict[str, Facts]:
+    return {f"part{i}/Foo.{'java' if make is _java else 'cs'}": make("App", defs=[_cls("Foo")]) for i in range(count)}
+
+
+def test_a_capped_own_namespace_stops_the_lookup():
+    # more than MAX_SAME_NAME files of the own namespace declare the name: no edge, never a fall-through to an import
+    for make, ext in ((_java, "java"), (_cs, "cs")):
+        user = make("App", imports=[Import("Other", "*", "", 0, 1)], defs=[_cls("User")], refs=[Ref("Foo", 2, "User")])
+        other = {f"other/Foo.{ext}": make("Other", defs=[_cls("Foo")])}
+        files = {**_parts(MAX_SAME_NAME + 1, make), **other, f"app/User.{ext}": user}
+        assert not [e for e in _edges(f"app/User.{ext}", user, Idx(files)) if e[0] in ("imports", "references")], ext
+        files = {**_parts(MAX_SAME_NAME, make), **other, f"app/User.{ext}": user}
+        got = _edges(f"app/User.{ext}", user, Idx(files))
+        assert len([e for e in got if e[0] == "references"]) == MAX_SAME_NAME, ext
+        assert not [e for e in got if e[0] == "imports" or e[2].startswith("other/")], ext
+
+
+def test_a_capped_enclosing_csharp_namespace_stops_the_lookup():
+    user = _cs("App.Web", imports=[Import("Other", "*", "", 0, 1)], defs=[_cls("Page")], refs=[Ref("Foo", 2, "Page")])
+    files = {**_parts(MAX_SAME_NAME + 1, _cs), "other/Foo.cs": _cs("Other", defs=[_cls("Foo")]), "web/Page.cs": user}
+    assert not [e for e in _edges("web/Page.cs", user, Idx(files)) if e[0] in ("imports", "references")]
+
+
+class Counting(Idx):
+    def __init__(self, facts, unparsed=()):
+        super().__init__(facts, unparsed)
+        self.asked = 0
+
+    def providers(self, key: str) -> list[str]:
+        self.asked += 1
+        return super().providers(key)
+
+
+def test_a_file_of_many_namespace_imports_and_references_stays_within_the_lookup_budget():
+    import time
+
+    from agentflow.graph_resolve import MAX_LOOKUPS
+
+    declared = {f"p{i}/T.java": _java(f"p{i}", defs=[_cls(f"Q{i}")]) for i in range(1_000)}
+    stars = [Import(f"p{i}", "*", "", 0, i + 1) for i in range(2_000)]  # p1000.. p1999 are declared by no file
+    refs = [Ref("Q0", 3, "Big")] + [Ref(f"T{j}", 3, "Big") for j in range(20_000)] + [Ref("Q1", 3, "Big")]
+    big = _java("big", imports=stars, defs=[_cls("Big")], refs=refs)
+    idx = Counting({**declared, "big/Big.java": big})
+    started = time.monotonic()
+    got = _edges("big/Big.java", big, idx)
+    assert time.monotonic() - started < 5
+    assert idx.asked <= MAX_LOOKUPS + 2 * len(stars) + 1  # the imports' own lookups, then the budget for references
+    assert ("references", "big/Big.java#Big", "p0/T.java#Q0", "heuristic") in got  # made before the budget ran out
+    assert not [e for e in got if e[2].startswith("p1/")]  # the references after it are not resolved
+
+
+def test_an_import_of_an_undeclared_namespace_costs_one_lookup():
+    stars = [Import(f"n{i}", "*", "", 0, i + 1) for i in range(2_000)]
+    refs = [Ref(f"T{j}", 3, "Big") for j in range(20_000)]
+    for make, ext, per_import in ((_cs, "cs", 1), (_java, "java", 2)):  # Java also asks for a type whose nested types `*` takes
+        big = make("big", imports=stars, defs=[_cls("Big")], refs=refs)
+        idx = Counting({f"big/Big.{ext}": big})
+        assert not [e for e in _edges(f"big/Big.{ext}", big, idx) if e[0] in ("imports", "references")]
+        assert idx.asked <= per_import * len(stars) + 1, ext  # +1: the own namespace

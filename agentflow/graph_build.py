@@ -91,6 +91,7 @@ if TYPE_CHECKING:
 LOCK = "build.lock"
 NOTES_MAX = 50
 SNIFF_BYTES = 8000  # a NUL among a file's first bytes makes it binary: a file node, never parsed
+PROVIDERS_CACHE_MAX = 100_000  # provider lookups one build keeps; past it the cache starts again empty
 TOO_BIG, BINARY = "over_max_file_kb", "binary"  # the notes of a file over `graph.max_file_kb` and of a binary one
 _REGULAR = ("100644", "100755")
 _NO_VERDICT = frozenset({"no_grammar", "parser_unavailable"})  # stored with version "": tried again by a later parser
@@ -215,9 +216,12 @@ class _Index:
         self._providers: dict[str, list[str]] = {}
 
     def providers(self, key: str) -> Sequence[str]:
-        if key not in self._providers:
-            self._providers[key] = graph_store.providers(self.conn, key)
-        return self._providers[key]
+        found = self._providers.get(key)
+        if found is None:
+            if len(self._providers) >= PROVIDERS_CACHE_MAX:
+                self._providers.clear()  # a cache only: a key asked again is read from the store again
+            found = self._providers[key] = graph_store.providers(self.conn, key)
+        return found
 
     def facts(self, path: str) -> Facts | None:
         if path in self.fresh:

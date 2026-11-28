@@ -269,3 +269,50 @@ def test_odd_stored_go_imports_never_raise_and_never_escape(module):
         target = go_target("app/main.go", Import(module, "", "", 0, 1), idx)
         assert target is None or not target.startswith(("/", "..")) and ".." not in target.split("/")
     assert go_target("app/main.go", Import("example.com/acme/../../x", "", "", 0, 1), Idx(files)) is None
+
+
+def test_a_head_bound_by_more_than_max_same_name_imports_is_not_looked_up():
+    import time
+
+    from agentflow.tests.test_graph_resolve_jvm import Counting
+
+    imports = [Import(f"example.com/acme/p{i}/x", "", "", 0, i + 1) for i in range(2_000)]
+    big = _go("main", imports=imports, defs=[_def("main")], refs=[Ref(f"x.F{j}", 3, "main") for j in range(20_000)])
+    files = {"go.mod": _mod("example.com/acme"), "p0/x/f.go": _go("x", defs=[_def("F0")]), "app/main.go": big}
+    idx = Counting(files)
+    started = time.monotonic()
+    got = _edges("app/main.go", big, idx)
+    assert time.monotonic() - started < 5
+    assert not [e for e in got if e[0] in ("imports", "references")]
+    assert idx.asked <= 4 * len(imports) + 2  # each import's module prefixes once, then the head once in the own directory
+    few = _go("main", imports=imports[:MAX_SAME_NAME], defs=[_def("main")], refs=[Ref("x.F0", 3, "main")])
+    got = _edges("app/main.go", few, Idx({**files, "app/main.go": few}))
+    assert ("references", "app/main.go#main", "p0/x/f.go#F0", "heuristic") in got
+
+
+def test_an_import_path_of_too_many_segments_names_nothing_and_wants_nothing():
+    from agentflow.graph_resolve import MAX_GO_SEGMENTS
+
+    long_path = "example.com/acme/" + "/".join(f"s{i}" for i in range(93))  # 95 segments
+    user = _go("main", imports=[Import(long_path, "", "", 0, 1)], defs=[_def("main")], refs=[Ref("s92.F", 2, "main")])
+    assert wanted("app/main.go", user) == {"godir:app", "godir:"}
+    assert go_target("app/main.go", user.imports[0], Idx(GO)) is None
+    ok_path = "example.com/acme/" + "/".join(f"s{i}" for i in range(MAX_GO_SEGMENTS - 2))
+    ok = _go("main", imports=[Import(ok_path, "", "", 0, 1)], defs=[_def("main")])
+    assert len([k for k in wanted("app/main.go", ok) if k.startswith("pkg:go/")]) == MAX_GO_SEGMENTS
+
+
+def test_a_go_file_stops_resolving_references_at_the_lookup_budget():
+    from agentflow.graph_resolve import MAX_LOOKUPS
+    from agentflow.tests.test_graph_resolve_jvm import Counting
+
+    dots = [Import(f"example.com/acme/p{i}", "*", "", 0, i + 1) for i in range(2_000)]
+    refs = [Ref("F0", 3, "main")] + [Ref(f"G{j}", 3, "main") for j in range(100)] + [Ref("F1", 3, "main")]
+    big = _go("main", imports=dots, defs=[_def("main")], refs=refs)
+    files = {"go.mod": _mod("example.com/acme"), "p0/f.go": _go("p0", defs=[_def("F0")]),
+             "p1/f.go": _go("p1", defs=[_def("F1")]), "app/main.go": big}
+    idx = Counting(files)
+    got = _edges("app/main.go", big, idx)
+    assert ("references", "app/main.go#main", "p0/f.go#F0", "heuristic") in got
+    assert not [e for e in got if e[2].startswith("p1/")]
+    assert idx.asked <= MAX_LOOKUPS + 3 * len(dots)
