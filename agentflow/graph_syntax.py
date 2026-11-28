@@ -1,4 +1,4 @@
-"""TypeScript, TSX, JavaScript, Java and C# facts from tree-sitter: definitions, imports and references, as
+"""TypeScript, TSX, JavaScript, Java, C# and Go facts from tree-sitter: definitions, imports and references, as
 `graph_model.Facts`.
 
 Only the parser worker imports this module, and `tree_sitter` is imported lazily, the first time `available` or
@@ -50,7 +50,7 @@ from agentflow.graph_model import (
     ident,
     specifier,
 )
-from agentflow import graph_syntax_csharp, graph_syntax_java
+from agentflow import graph_syntax_csharp, graph_syntax_go, graph_syntax_java
 from agentflow.graph_syntax_base import Base, cut_rows
 from agentflow.graph_syntax_base import field as _field
 
@@ -467,4 +467,4 @@ class _Walk(Base):
 
 # language -> the walker that reads its tree; a language with a grammar and no walker yet is not offered
 _WALKERS = {"typescript": _Walk, "tsx": _Walk, "javascript": _Walk, "java": graph_syntax_java.Walk,
-             "csharp": graph_syntax_csharp.Walk}
+             "csharp": graph_syntax_csharp.Walk, "go": graph_syntax_go.Walk}
