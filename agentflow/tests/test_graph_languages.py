@@ -128,8 +128,9 @@ def test_the_expected_edges(lang, tmp_path, cfg):
 def test_the_same_repository_indexes_coarse_without_grammars(lang, tmp_path, cfg, monkeypatch):
     want = expected(lang)
     repo = fixture_repo(tmp_path, lang)
-    stdlib_only(monkeypatch)
-    result = build(repo, cfg, download=False)
+    with pytest.MonkeyPatch.context() as patch:  # not `monkeypatch.undo()`: it would undo conftest's state dir too
+        stdlib_only(patch)
+        result = build(repo, cfg, download=False)
     assert result.languages[lang] == "coarse"
     nodes = {short(repo, n[0]) for n in read(repo, graph_store.dump)["nodes"]}
     for path, facts_want in want["files"].items():
@@ -140,6 +141,14 @@ def test_the_same_repository_indexes_coarse_without_grammars(lang, tmp_path, cfg
             assert f"symbol:{path}#{name}" in nodes, (path, name)
     from_sources = [edge for edge in edges_of(repo) if edge[4] in want["files"]]
     assert from_sources and {edge[3] for edge in from_sources} == {"heuristic"}
+    if lang != "go":  # a single-type import (Java) or an alias (C#) resolves coarse; coarse Go keeps no reference to resolve
+        assert [edge for edge in from_sources if edge[0] == "imports"], lang
+    need_grammars()  # the grammars back: the same commit is read exactly, only this language's files parsed again
+    seen = spy_on_parser(monkeypatch)
+    again = build(repo, cfg, download=False)
+    assert again.languages[lang] == "exact" and again.full is False
+    assert again.parsed == len(want["files"]) and sorted(p for p, _ in seen) == sorted(want["files"])
+    assert not any(is_coarse(rows(repo)[path].version) for path in want["files"])
 
 
 def _delta(want: dict, repo: Path) -> dict[str, bytes]:
