@@ -340,10 +340,12 @@ def _reference_target(
     return None
 
 
-def resolve(repo_id: str, path: str, facts: Facts, index: Index) -> tuple[list[Node], list[Edge]]:
+def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
+            coarse: bool = False) -> tuple[list[Node], list[Edge]]:
     """The nodes and edges `facts` (the facts of `path`) make, looking other files up in `index`; both sorted.
 
-    Every edge has `origin == path`. A node id appears once and an edge is kept once per `(src, dst, kind)`.
+    Every edge has `origin == path`. A node id appears once and an edge is kept once per `(src, dst, kind)`. With
+    `coarse` (the facts came from the coarse extractor, by line pattern) every edge is `heuristic`.
     """
     own = _defs_by_name(facts.defs)
     nodes = {n.id: n for n in reversed(_own_nodes(repo_id, path, facts, own))}
@@ -352,7 +354,7 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index) -> tuple[list[N
 
     def add(src: str, dst: str, kind: str, confidence: str) -> None:
         if src != dst:
-            edges.setdefault((src, dst, kind), Edge(src, dst, kind, confidence, path))
+            edges.setdefault((src, dst, kind), Edge(src, dst, kind, "heuristic" if coarse else confidence, path))
 
     def target(file: str) -> str:
         return node_id(repo_id, _kind_of(file), file)

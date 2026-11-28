@@ -32,14 +32,18 @@ does not change. A full disk or a failed `COMMIT` (`sqlite3.OperationalError`, `
 **When the parser starts, and what is extracted again.** Each `files` row records the extractor version its facts
 came from (`""` when no extractor gave a verdict: `no_grammar`, `parser_unavailable`), and `meta.languages` records
 the versions the last build's parser offered (trusted only for the same engine version and where its extractor part
-equals `EXTRACTOR_VERSIONS`). The parser starts when a changed blob has no cached facts under those versions, or when
-a *parse candidate* (an indexed row, or an unparsed one the parser failed on) records another version than that map
-for its language: a language the last parser did not offer, a grammar that came later, may be offered now. Once it
-runs, every candidate whose language it offers at another version is extracted again; a language it does not offer
-keeps its stored facts. On a machine that lacks a grammar, a repository with files in that language so starts the
-parser once per build to look again, and parses nothing when the grammar is still missing. The parser tries the `uv`
-worker only when a queued blob or a candidate is TypeScript, TSX or JavaScript; otherwise it starts the stdlib worker,
-which offers the same versions for every other language, so such a repository never waits on uv or the network.
+equals `EXTRACTOR_VERSIONS`, or where it is `COARSE_VERSION`). Every worker offers each source language either exactly
+(`<extractor>+<grammar>`) or coarsely (`COARSE_VERSION`, read by line pattern). The parser starts when a changed blob
+has no cached facts under those versions, or when a *parse candidate* (an indexed row, or an unparsed one the parser
+failed on) records another version than that map for its language, or is a coarse row of a `SYNTAX_LANGS` language:
+a language the last parser did not offer, a grammar that came later, may be offered now. Once it runs, every
+candidate whose language it offers at another version is extracted again, except that exact facts never give way to
+coarse ones: a machine that lost its grammars keeps its exact rows until their blobs change. A language it does not
+offer keeps its stored facts. On a machine that lacks a grammar, a repository with files in that language so starts
+the parser once per build to look again, and parses nothing when the grammar is still missing. The parser tries the
+`uv` worker only when a queued blob or a candidate is in `SYNTAX_LANGS`; otherwise it starts the stdlib worker, which
+offers the same versions for every other language, so such a repository never waits on uv or the network. Every edge
+resolved from coarse facts is `heuristic`.
 
 **The store.** A store the repository could have written (`paths.state_dir` inside its checkout) is refused before
 anything is made; one whose `quick_check` fails is not copied, and the build starts from a new schema. A damaged
@@ -67,8 +71,16 @@ from agentflow import graph_git, graph_parse, graph_store, pack, safeio
 from agentflow.graph_git import Entry
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import OVER_CAP, Ignore
-from agentflow.graph_model import EXTRACTOR_VERSIONS, JS_LANGS, NOTE_MAX, Facts, empty
-from agentflow.graph_report import DISABLED
+from agentflow.graph_model import (
+    EXTRACTOR_VERSIONS,
+    LANGUAGES,
+    NOTE_MAX,
+    SYNTAX_LANGS,
+    Facts,
+    empty,
+    is_coarse,
+)
+from agentflow.graph_report import DISABLED, language_states
 from agentflow.graph_resolve import file_node, provided, resolve, wanted
 from agentflow.graph_select import parses, state
 from agentflow.graph_store import HAS_NODES, FileRow
@@ -100,7 +112,7 @@ class Result:
     resolved: int  # paths whose nodes and edges were made again
     removed: int  # paths that had nodes and have none now
     left_out: dict[str, int]  # `files` rows by state, for every state but `indexed` and `unparsed`
-    languages: dict[str, str]  # each language a file with nodes has: "exact" or "not parsed"
+    languages: dict[str, str]  # each language a file with nodes has: "exact", "coarse" or "not parsed"
     notes: tuple[str, ...]
     ms: int
 
@@ -196,8 +208,9 @@ def build(repo: Path, cfg: Config, *, full: bool = False, download: bool = True,
 class _Index:
     """`graph_resolve.Index` over the store: this build's facts first, then the cached facts of unchanged rows."""
 
-    def __init__(self, conn, rows: Mapping[str, FileRow], fresh: Mapping[str, Facts | None]) -> None:
-        self.conn, self.rows, self.fresh = conn, rows, fresh
+    def __init__(self, conn, rows: Mapping[str, FileRow], fresh: Mapping[str, Facts | None],
+                 versions: Mapping[str, str]) -> None:
+        self.conn, self.rows, self.fresh, self.versions = conn, rows, fresh, versions
         self._facts: dict[str, Facts | None] = {}
         self._providers: dict[str, list[str]] = {}
 
@@ -214,6 +227,19 @@ class _Index:
             indexed = row is not None and row.state == "indexed"
             self._facts[path] = graph_store.facts(self.conn, row.blob, row.lang, row.version) if indexed else None
         return self._facts[path]
+
+    def coarse(self, path: str) -> bool:
+        """Whether the facts of `path` came from the coarse extractor: the version this build recorded, else the row's."""
+        if path in self.versions:
+            return is_coarse(self.versions[path])
+        row = self.rows.get(path)
+        return row is not None and is_coarse(row.version)
+
+
+def _again(stored: str, offered: str) -> bool:
+    """Whether a parse candidate stored at version `stored` is extracted again by a parser that offers `offered`: when
+    they differ, except that exact facts never give way to coarse ones (a machine that lost its grammars)."""
+    return stored != offered and not (is_coarse(offered) and stored and not is_coarse(stored))
 
 
 def _judged(state_name: str) -> str:
@@ -238,6 +264,7 @@ class _Build:
         self.changed: dict[str, Entry | None] = {}  # None: deleted
         self.old_keys: dict[str, set[str]] = {}
         self.fresh: dict[str, Facts | None] = {}  # the paths given nodes this build, with their facts (None: unparsed)
+        self.versions: dict[str, str] = {}  # the extractor version of each path indexed this build
         self.queue: list[tuple[str, Entry, str]] = []  # (path, entry, language) to extract
         self.notes: list[str] = []
         self.file_notes: list[str] = []
@@ -261,14 +288,13 @@ class _Build:
             graph_store.purge_search(self.conn)
         final = graph_store.files(self.conn)
         left_out = Counter(row.state for row in final.values() if row.state not in HAS_NODES)
-        langs = {row.lang for row in final.values() if row.state in HAS_NODES and row.lang}
         notes = [*self.notes, *sorted(self.file_notes), *ignore.notes, *self.exclude.notes]
         if len(notes) > NOTES_MAX:
             notes = [*notes[: NOTES_MAX - 1], f"{len(notes) - NOTES_MAX + 1} more note(s)"]
         return Result(
             commit=self.commit, previous=previous, full=everything, parsed=self.parsed, cached=self.cached,
             resolved=resolved, removed=self.removed, left_out=dict(sorted(left_out.items())),
-            languages={lang: "exact" if lang in offered else "not parsed" for lang in sorted(langs)},
+            languages=language_states(final.values(), offered),
             notes=tuple(notes), ms=int((time.monotonic() - started) * 1000),
         )
 
@@ -383,9 +409,11 @@ class _Build:
         note = "; ".join(facts.notes)[:NOTE_MAX]
         graph_store.put_file(self.conn, FileRow(path, entry.blob, entry.mode, lang, "indexed", version, note))
         self.fresh[path] = facts
+        self.versions[path] = version
 
     def _known(self) -> dict[str, str]:
-        """The versions the last build's parser offered, where this engine can trust them; {} otherwise."""
+        """The versions the last build's parser offered, where this engine can trust them; {} otherwise. A version is
+        trusted when its extractor part equals `EXTRACTOR_VERSIONS`, or when it is `COARSE_VERSION`."""
         if self.meta.get("engine") != pack.ENGINE_VERSION:
             return {}
         try:
@@ -395,8 +423,8 @@ class _Build:
         if not isinstance(raw, dict):
             return {}
         return {lang: version for lang, version in raw.items()
-                if lang in EXTRACTOR_VERSIONS and isinstance(version, str)
-                and version.split("+")[0] == EXTRACTOR_VERSIONS[lang]}
+                if lang in LANGUAGES and isinstance(version, str)
+                and (is_coarse(version) or version.split("+")[0] == EXTRACTOR_VERSIONS.get(lang))}
 
     def _candidates(self) -> list[FileRow]:
         """The unchanged rows whose facts a parser gave or could give: indexed, or unparsed after a parser failure."""
@@ -413,15 +441,18 @@ class _Build:
             if found is not None:
                 hits[path] = found
         candidates = self._candidates()
-        start = len(hits) < len(self.queue) or any(row.version != known.get(row.lang) for row in candidates)
-        # Only TypeScript and JavaScript need the uv worker's grammars: without them the stdlib worker offers the same
+        # a coarse row of a language tree-sitter parses always looks again: its grammar may have arrived
+        start = len(hits) < len(self.queue) or any(row.version != known.get(row.lang)
+                                                    or (row.lang in SYNTAX_LANGS and is_coarse(row.version))
+                                                    for row in candidates)
+        # Only the tree-sitter languages need the uv worker's grammars: without them the stdlib worker offers the same
         # versions, and a build never waits on uv (or the network) for a repository it gains nothing from.
-        uv = any(lang in JS_LANGS for _, _, lang in self.queue) or any(row.lang in JS_LANGS for row in candidates)
+        uv = any(lang in SYNTAX_LANGS for _, _, lang in self.queue) or any(row.lang in SYNTAX_LANGS for row in candidates)
         parsing = graph_parse.Parser(download=self.download, uv=uv) if start else contextlib.nullcontext()
         with parsing as parser:
             offered = dict(parser.languages) if parser is not None else known
             for row in candidates:
-                if row.lang in offered and row.version != offered[row.lang]:
+                if row.lang in offered and _again(row.version, offered[row.lang]):
                     entry = Entry(row.path, row.mode, row.blob)
                     self._mark(row.path, entry)
                     self.queue.append((row.path, entry, row.lang))
@@ -480,12 +511,12 @@ class _Build:
             touched |= keys
             graph_store.set_keys(self.conn, path, keys, wanted(path, facts) if facts is not None else ())
         affected = graph_store.wanting(self.conn, touched) - set(self.changed)
-        index = _Index(self.conn, self.rows, self.fresh)
+        index = _Index(self.conn, self.rows, self.fresh, self.versions)
         count = 0
         for path in sorted({*given, *affected}):
             facts = index.facts(path)
             if facts is not None:
-                nodes, edges = resolve(self.repo_id, path, facts, index)
+                nodes, edges = resolve(self.repo_id, path, facts, index, coarse=index.coarse(path))
             elif path in self.fresh:
                 nodes, edges = [file_node(self.repo_id, path, None)], []
             else:  # an affected row whose cached facts are gone: its graph is left as it was

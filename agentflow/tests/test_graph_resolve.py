@@ -370,3 +370,15 @@ def test_resolve_only_asks_for_keys_it_wants():
         spy.asked = set()
         resolve("r", path, F[path], spy)
         assert spy.asked <= wanted(path, F[path])
+
+
+# --- K1b: facts from the coarse extractor ---
+
+
+def test_every_edge_from_coarse_facts_is_heuristic():
+    facts = _ts(imports=[Import("./b", "f", "f", 0, 1)], defs=[_def("g")], refs=[Ref("f", 1, "g")])
+    _, edges = resolve("r", "web/a.ts", facts, Idx({"web/b.ts": _ts(defs=[_def("f")])}), coarse=True)
+    assert edges and {e.confidence for e in edges} == {"heuristic"}
+    _, exact = resolve("r", "web/a.ts", facts, Idx({"web/b.ts": _ts(defs=[_def("f")])}))
+    assert {(e.src, e.dst, e.kind) for e in exact} == {(e.src, e.dst, e.kind) for e in edges}
+    assert "exact" in {e.confidence for e in exact}  # the same edges, only the confidence differs

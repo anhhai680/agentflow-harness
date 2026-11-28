@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from agentflow import doctor, flow, graph_build, graph_store, keepawake, layers, pack
+from agentflow import doctor, flow, graph_build, graph_parse, graph_store, keepawake, layers, pack
 from agentflow.config import load_config
 from agentflow.doctor import Check, gate_programs, render, run_checks
 
@@ -728,6 +728,19 @@ def test_doctor_warns_for_a_language_the_parser_does_not_offer(tmp_cfg, repo):
     conn.close()
     check = _checks(tmp_cfg, repo, _graph_patch())["graph index"]
     assert check.status == "warn" and "python not parsed (no grammar)" in check.detail
+    assert check.fix == "agentflow graph build"
+
+
+@pytest.mark.usefixtures("state_outside")
+def test_doctor_warns_for_a_language_read_only_coarsely(tmp_cfg, repo, monkeypatch):
+    (repo / "svc").mkdir()
+    (repo / "svc" / "main.go").write_text("package main\n\nfunc main() {}\n", encoding="utf-8")
+    _git(repo, "add", "svc")
+    real = graph_parse.worker_argv
+    monkeypatch.setattr(graph_parse, "worker_argv", lambda mode: real(mode) if mode == "stdlib" else None)
+    _index(tmp_cfg, repo)
+    check = _checks(tmp_cfg, repo, _graph_patch())["graph index"]
+    assert check.status == "warn" and "go coarse (no grammar)" in check.detail and "python exact" in check.detail
     assert check.fix == "agentflow graph build"
 
 

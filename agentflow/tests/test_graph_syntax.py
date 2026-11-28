@@ -18,7 +18,7 @@ from agentflow.graph_parse import Parser
 @pytest.fixture(scope="module")
 def exact():
     p = Parser(download=bool(os.environ.get("CI")))  # CI may download; a developer machine uses its cache
-    if "typescript" not in p.languages:
+    if gm.is_coarse(p.languages.get("typescript", gm.COARSE_VERSION)):  # every worker offers it, coarse without grammars
         p.close()
         if os.environ.get("CI"):
             pytest.fail("the locked grammars did not start in CI")

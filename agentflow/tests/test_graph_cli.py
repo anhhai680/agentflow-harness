@@ -13,10 +13,11 @@ import pytest
 import yaml
 from conftest import SPARSE_PACK, run_git
 
-from agentflow import flow, graph_build, graph_report, graph_store, pack
+from agentflow import flow, graph_build, graph_parse, graph_report, graph_store, pack
 from agentflow.config import load_config
 from agentflow.graph_build import Result
 from agentflow.graph_model import Edge, Node
+from agentflow.graph_store import FileRow
 
 ESC_NAME = "a\x1b[31m.py"
 BIDI_NAME = "b\u202e.py"
@@ -503,3 +504,46 @@ def test_show_lines_point_each_edge_away_from_the_target():
     back = Edge(far.id, target.id, "tests", "inferred", "b.py")
     assert graph_report.show_lines(target, [(out, far), (back, far)], "d" * 40)[2:] == [
         "  -> imports [exact]  file  b.py:1  b.py", "  <- tests [inferred]  file  b.py:1  b.py"]
+
+
+# --- K1b: exact, coarse (no grammar) or not parsed ---
+
+
+def _stdlib_only(monkeypatch) -> None:
+    real = graph_parse.worker_argv
+    monkeypatch.setattr(graph_parse, "worker_argv", lambda mode: real(mode) if mode == "stdlib" else None)
+
+
+def test_status_names_a_language_read_only_coarsely(repo, monkeypatch, capsys):
+    (repo / "svc").mkdir()
+    (repo / "svc" / "main.go").write_bytes(b"package main\n\nfunc main() {}\n")
+    run_git(repo, "add", "svc/main.go")
+    run_git(repo, "commit", "-q", "-m", "go")
+    _stdlib_only(monkeypatch)
+    code, out = graph(capsys, "graph", "build")
+    assert code == 0 and "go coarse (no grammar)" in out
+    code, out = graph(capsys, "graph", "status")
+    languages = next(line for line in out.splitlines() if line.startswith("languages: "))
+    assert code == 0 and languages.endswith("python exact · go coarse (no grammar)")
+    code, out = graph(capsys, "graph", "status", "--json")
+    assert code == 0 and json.loads(out)["languages"]["go"] == "coarse"
+
+
+def _row(path: str, lang: str, version: str, state: str = "indexed") -> FileRow:
+    return FileRow(path, "0" * 40, "100644", lang, state, version, "")
+
+
+def test_language_states_say_exact_coarse_or_not_parsed():
+    rows = [_row("a.py", "python", "2"), _row("b.go", "go", "c1"), _row("c.ts", "typescript", "2+0.23.2"),
+            _row("d.js", "javascript", "", "unparsed"), _row("e.kt", "kotlin", "c1")]
+    offered = {"python": "2", "go": "c1", "typescript": "c1", "kotlin": "c1"}
+    # TypeScript is offered only coarse, but its rows still hold exact facts (a cleared uv cache): they stay exact
+    assert graph_report.language_states(rows, offered) == {
+        "go": "coarse", "javascript": "not parsed", "kotlin": "coarse", "python": "exact", "typescript": "exact"}
+    mixed = [*rows, _row("f.ts", "typescript", "c1")]
+    assert graph_report.language_states(mixed, offered)["typescript"] == "coarse"
+
+
+def test_languages_line_puts_exact_then_coarse_then_not_parsed():
+    line = graph_report.languages_line({"go": "coarse", "javascript": "not parsed", "python": "exact"})
+    assert line == "languages: python exact · go coarse (no grammar) · javascript not parsed (no grammar)"

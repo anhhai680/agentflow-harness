@@ -19,6 +19,7 @@ from agentflow.config import GraphPolicy, load_config
 from agentflow.graph_build import BuildError, build, doc_roots
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import MAX_LINES
+from agentflow.graph_model import COARSE_VERSION, is_coarse
 
 REPO_A = {
     "pkg/slots.py": b"def lease():\n    return 1\n",
@@ -123,7 +124,7 @@ def need_grammars() -> None:
     """Skip without the locked tree-sitter grammars in uv's cache; CI must have them."""
     if not _GRAMMARS:
         with graph_parse.Parser(download=bool(os.environ.get("CI"))) as p:
-            _GRAMMARS.append("typescript" in p.languages)
+            _GRAMMARS.append(not is_coarse(p.languages.get("typescript", COARSE_VERSION)))  # every worker offers it
     if not _GRAMMARS[0]:
         if os.environ.get("CI"):
             pytest.fail("the locked grammars did not start in CI")
@@ -705,26 +706,90 @@ TS = {"web/a.ts": b'import { b } from "./b";\nexport const a = b;\n', "web/b.ts"
       "app.py": b"A = 1\n"}
 
 
-def test_a_missing_grammar_is_unparsed_and_parsed_once_present(tmp_path, cfg, monkeypatch):
+def test_a_missing_grammar_is_coarse_and_parsed_exactly_once_present(tmp_path, cfg, monkeypatch):
+    # K1 stored `no_grammar` here; K1b's stdlib worker offers TypeScript coarse, so the first build has coarse facts
     repo = make_repo(tmp_path, TS)
+    need_grammars()  # before stdlib_only, which it would otherwise see
     with pytest.MonkeyPatch.context() as patch:
         stdlib_only(patch)
         first = build(repo, cfg, download=False)
     found = rows(repo)
-    assert (found["web/a.ts"].state, found["web/a.ts"].note, found["web/a.ts"].version) == ("unparsed", "no_grammar", "")
-    assert first.languages == {"python": "exact", "typescript": "not parsed"} and "web/a.ts: no_grammar" in first.notes
-    assert [n.kind for n in read(repo, graph_store.nodes_at, "web/a.ts")] == ["file"]
-    need_grammars()
+    assert (found["web/a.ts"].state, found["web/a.ts"].version) == ("indexed", COARSE_VERSION)
+    assert first.languages == {"python": "exact", "typescript": "coarse"}
+    assert "symbol" in [n.kind for n in read(repo, graph_store.nodes_at, "web/a.ts")]
     seen = spy_on_parser(monkeypatch)
     later = build(repo, cfg, download=False)  # no new commit: the stored version differed from the parser's
     assert sorted(seen) == [("web/a.ts", "typescript"), ("web/b.ts", "typescript")]
     assert rows(repo)["web/a.ts"].state == "indexed" and later.languages["typescript"] == "exact"
     kept = graph_of(repo)
     stdlib_only(monkeypatch)
-    commit(repo, {"app.py": b"A = 2\n"})  # the parser starts and offers no TypeScript: the stored facts stay
+    commit(repo, {"app.py": b"A = 2\n"})  # the parser starts and offers TypeScript only coarse: the stored facts stay
     build(repo, cfg, download=False)
     assert rows(repo)["web/a.ts"].state == "indexed"
     assert [n for n in graph_of(repo)["nodes"] if n[3].startswith("web/")] == [n for n in kept["nodes"] if n[3].startswith("web/")]
+
+
+def test_coarse_rows_become_exact_when_the_grammars_arrive(tmp_path, cfg, monkeypatch):
+    repo = make_repo(tmp_path, {"a/b.ts": b"export function f() {}\n",
+                                "a/c.ts": b'import { f } from "./b";\nexport function g() { f(); }\n'})
+    need_grammars()  # before stdlib_only, which it would otherwise see
+    with pytest.MonkeyPatch.context() as patch:  # not `monkeypatch.undo()`: it would undo conftest's state dir too
+        stdlib_only(patch)
+        first = build(repo, cfg)
+    assert first.languages == {"typescript": "coarse"}
+    calls = spy_on_parser(monkeypatch)
+    second = build(repo, cfg)
+    assert second.languages == {"typescript": "exact"} and sorted(p for p, _ in calls) == ["a/b.ts", "a/c.ts"]
+    assert second.full is False
+    assert {row.version for row in rows(repo).values()} == {second_version(repo)}
+
+
+def second_version(repo: Path) -> str:
+    version = json.loads(read(repo, graph_store.meta)["languages"])["typescript"]
+    assert not is_coarse(version)
+    return version
+
+
+def test_exact_rows_keep_their_facts_when_the_grammars_go(tmp_path, cfg, monkeypatch):
+    # Review Focus 5: a cleared uv cache after an exact build turns nothing coarse until the blob changes
+    need_grammars()
+    repo = make_repo(tmp_path, TS)
+    build(repo, cfg, download=False)
+    exact = {path: row.version for path, row in rows(repo).items() if path.startswith("web/")}
+    kept = graph_of(repo)
+    stdlib_only(monkeypatch)
+    commit(repo, {"app.py": b"A = 2\n"})  # the parser starts, and offers TypeScript only coarse
+    later = build(repo, cfg, download=False)
+    assert later.languages == {"python": "exact", "typescript": "exact"} and later.parsed == 1
+    assert {path: row.version for path, row in rows(repo).items() if path.startswith("web/")} == exact
+    assert [n for n in graph_of(repo)["nodes"] if n[3].startswith("web/")] == [n for n in kept["nodes"] if n[3].startswith("web/")]
+    assert build(repo, cfg, download=False).languages["typescript"] == "exact"  # and the next build too
+    commit(repo, {"web/b.ts": b"export const b = 2;\n"})
+    changed = build(repo, cfg, download=False)
+    assert rows(repo)["web/b.ts"].version == COARSE_VERSION and rows(repo)["web/a.ts"].version == exact["web/a.ts"]
+    assert changed.languages["typescript"] == "coarse"
+
+
+GO = {"a/b.go": b"package a\n\nfunc F() {}\n", "a/c.go": b"package a\n\nfunc G() { F() }\n"}
+
+
+def test_the_stdlib_worker_gives_coarse_go_facts_whose_edges_are_heuristic(tmp_path, cfg, monkeypatch):
+    repo = make_repo(tmp_path, GO)
+    stdlib_only(monkeypatch)
+    result = build(repo, cfg)
+    assert result.languages == {"go": "coarse"}
+    assert {row.version for row in rows(repo).values()} == {COARSE_VERSION}
+    edges = read(repo, graph_store.dump)["edges"]
+    from_go = [e for e in edges if e[4].endswith(".go")]
+    assert from_go and {e[3] for e in from_go} == {"heuristic"}
+
+
+def test_a_coarse_only_repository_does_not_start_the_parser_again(tmp_path, cfg, monkeypatch):
+    repo = make_repo(tmp_path, {"a/b.kt": b"package a\n\nfun f() {}\n"})
+    stdlib_only(monkeypatch)
+    assert build(repo, cfg).languages == {"kotlin": "coarse"}
+    no_parser(monkeypatch)  # kotlin has no grammar to wait for: the last build's coarse version is trusted
+    assert build(repo, cfg).languages == {"kotlin": "coarse"}
 
 
 def test_typescript_end_to_end(tmp_path, cfg):
