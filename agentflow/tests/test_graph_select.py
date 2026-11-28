@@ -76,7 +76,7 @@ def test_a_plain_path_is_indexed():
      ("a.js", "javascript"), ("a.mjs", "javascript"), ("a.cjs", "javascript"), ("a.jsx", "javascript"),
      ("a.md", "markdown"), ("pyproject.toml", "manifest"), ("x/package.json", "manifest"),
      ("requirements.txt", "manifest"), ("req/requirements-dev.txt", "manifest"), ("a.txt", None), ("a.json", None),
-     ("Makefile", None), ("a.go", None), ("pyproject.toml.bak", None)],
+     ("Makefile", None), ("a.zig", None), ("pyproject.toml.bak", None)],
 )
 def test_language(path, lang):
     assert gs.language(path) == lang
@@ -103,3 +103,32 @@ def test_parses_markdown_only_in_doc_roots_or_at_the_top():
 def test_parses_other_languages_anywhere():
     assert gs.parses("a/b/c.py", []) == "python"
     assert gs.parses("a/notes.txt", ["docs"]) is None
+
+
+@pytest.mark.parametrize(
+    "path,lang",
+    [
+        ("svc/go.mod", "manifest"), ("App/App.csproj", "manifest"), ("Directory.Packages.props", "manifest"),
+        ("pom.xml", "manifest"), ("lib/build.gradle.kts", "manifest"), ("build.gradle", "manifest"),
+        ("a/b.go", "go"), ("A/B.cs", "csharp"), ("x/Y.java", "java"), ("m/Main.kt", "kotlin"),
+        ("scripts/x.kts", "kotlin"), ("a.rs", "rust"), ("a.rb", "ruby"), ("a.php", "php"), ("a.swift", "swift"),
+        ("a.scala", "scala"), ("c/x.c", "c"), ("c/x.h", "c"), ("c/x.cc", "cpp"), ("c/x.cpp", "cpp"),
+        ("c/x.cxx", "cpp"), ("c/x.hpp", "cpp"), ("c/x.hh", "cpp"), ("Foo.csproj.user", None),
+    ],
+)
+def test_new_languages(path, lang):
+    assert gs.language(path) == lang
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["x/a_test.go", "core/src/test/java/a/B.java", "a/FooTest.java", "a/FooTests.java", "a/FooIT.java",
+     "Tests/FooTests.cs", "a/FooTest.cs", "App.UnitTests/Foo.cs", "App.Tests/Foo.cs"],
+)
+def test_new_test_names(path):
+    assert gs.is_test(path)
+
+
+@pytest.mark.parametrize("path", ["x/attest.go", "a/Testing.java", "src/main/java/Test/A.java", "App/Test.cs.txt", "src/test.java/A.java"])
+def test_not_tests(path):
+    assert not gs.is_test(path)
