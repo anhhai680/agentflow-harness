@@ -382,3 +382,61 @@ def test_every_edge_from_coarse_facts_is_heuristic():
     _, exact = resolve("r", "web/a.ts", facts, Idx({"web/b.ts": _ts(defs=[_def("f")])}))
     assert {(e.src, e.dst, e.kind) for e in exact} == {(e.src, e.dst, e.kind) for e in edges}
     assert "exact" in {e.confidence for e in exact}  # the same edges, only the confidence differs
+
+
+# --- K1b: project references in manifests ---
+
+CSPROJ_API = (b'<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>'
+              b'<ProjectReference Include="..\\Acme.Core\\Acme.Core.csproj" />'
+              b'<ProjectReference Include="..\\Gone\\Gone.csproj" />'
+              b'</ItemGroup></Project>')
+GRADLE_WEB = b'dependencies {\n    implementation project(":libs:money")\n    implementation project(":libs:gone")\n}\n'
+
+
+def test_a_project_reference_is_an_exact_depends_on_edge_from_the_package():
+    files = {"src/Acme.Api/Acme.Api.csproj": extract_manifest("src/Acme.Api/Acme.Api.csproj", CSPROJ_API),
+             "src/Acme.Core/Acme.Core.csproj": extract_manifest("src/Acme.Core/Acme.Core.csproj", b"<Project />")}
+    path = "src/Acme.Api/Acme.Api.csproj"
+    assert {"path:src/Acme.Core/Acme.Core.csproj", "path:src/Gone/Gone.csproj"} <= wanted(path, files[path])
+    _, edges = resolve("r", path, files[path], Idx(files))
+    assert [(e.kind, e.src, e.dst, e.confidence) for e in edges] == [
+        ("depends_on", "r:package:src/Acme.Api/Acme.Api.csproj#Acme.Api", "r:file:src/Acme.Core/Acme.Core.csproj#", "exact")]
+
+
+def test_a_gradle_project_reference_is_a_heuristic_edge_to_the_build_file_that_exists():
+    path = "apps/web/build.gradle"
+    web = extract_manifest(path, GRADLE_WEB)
+    assert {"path:libs/money/build.gradle", "path:libs/money/build.gradle.kts", "path:libs/gone/build.gradle"} <= wanted(path, web)
+    for build_file in ("build.gradle", "build.gradle.kts"):
+        files = {path: web, f"libs/money/{build_file}": extract_manifest(f"libs/money/{build_file}", b"")}
+        _, edges = resolve("r", path, files[path], Idx(files))
+        assert [(e.kind, e.src, e.dst, e.confidence) for e in edges] == [
+            ("depends_on", "r:file:apps/web/build.gradle#", f"r:file:libs/money/{build_file}#", "heuristic")]
+    kts = extract_manifest("apps/web/build.gradle.kts", GRADLE_WEB)
+    files = {"apps/web/build.gradle.kts": kts, "libs/money/build.gradle": extract_manifest("libs/money/build.gradle", b"")}
+    _, edges = resolve("r", "apps/web/build.gradle.kts", kts, Idx(files))
+    assert {e.confidence for e in edges} == {"heuristic"} and len(edges) == 1
+
+
+def test_a_project_reference_out_of_the_repository_wants_nothing_and_gives_no_edge():
+    facts = Facts(lang="manifest", links=(Link("../../../outside/x.csproj", 1), Link("../Core/Core.csproj", 2)),
+                  package="Api", ecosystem="nuget")
+    assert wanted("a/Api/Api.csproj", facts) == {"path:a/Core/Core.csproj"}
+    files = {"a/Api/Api.csproj": facts, "a/Core/Core.csproj": Facts(lang="manifest", package="Core", ecosystem="nuget")}
+    _, edges = resolve("r", "a/Api/Api.csproj", facts, Idx(files))
+    assert [(e.kind, e.dst) for e in edges] == [("depends_on", "r:file:a/Core/Core.csproj#")]
+
+
+def test_resolve_asks_only_the_project_reference_keys_it_wants():
+    class Spy(Idx):
+        asked: set[str] = set()
+
+        def providers(self, key: str) -> list[str]:
+            self.asked.add(key)
+            return super().providers(key)
+
+    path = "src/Acme.Api/Acme.Api.csproj"
+    facts = extract_manifest(path, CSPROJ_API)
+    spy = Spy({path: facts})
+    resolve("r", path, facts, spy)
+    assert spy.asked and spy.asked <= wanted(path, facts)

@@ -33,11 +33,28 @@ names, used or not; a namespace import gives one only to the files a reference r
 gives `references` edges and no `imports` edge. Up to `MAX_SAME_NAME` files that define one name (a C# `partial` type)
 each get the edge; more give none. A test file gets a `tests` edge to every non-test file it imports or references.
 
+Go resolves by directory. A `go.mod` provides `pkg:go/<module>`; a non-test Go file provides `godir:<s>` for every suffix
+`s` of its directory (a root file `godir:`) and `def:go:<dir>:<name>` for each top-level definition; a `_test.go` file
+provides only its path, so no lookup lands on one. An import names a directory only inside a module of this repository
+(`go_target`). An import binds its alias, or the last segment of its path with a trailing `/vN` dropped when that is a
+plain name (`go_binding`, the walker's rule); a dot import binds unqualified names and a blank one nothing. A reference
+head the file does not define is looked up in the own directory first, which decides even when it holds more than
+`MAX_SAME_NAME` files defining the name (then no edge); then in the package an import binding the head names, or for an
+unqualified head in each dot import's package. A package import gives `imports` edges only to the files a reference
+reached. A Go file wants `pkg:go/<p>` for each segment prefix `p` of each import path, `godir:<s>` for each non-empty
+segment suffix and `godir:`, and its own `godir:<dir>`; the root package of a nested module whose path does not end with
+its directory's name is the accepted gap (a file added to it waits for `graph build --full`).
+
+A manifest's links (a `.csproj` `ProjectReference`, a Gradle `project(":a:b")`) are paths relative to its folder: each
+one with a provider is a `depends_on` edge from the manifest's package node (or its file node when it has none), `exact`,
+or `heuristic` for a file whose name starts with `build.gradle`.
+
 It imports only `graph_model` and `graph_select`, and the parser worker does not import it.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -48,6 +65,8 @@ from agentflow.graph_select import is_test, language
 _JS_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js")
 NAMESPACE_LANGS = ("java", "csharp")  # resolved by namespace and type keys
 MAX_SAME_NAME = 8  # the most files that define one name and still get an edge for it
+_GO_PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_GO_VERSION = re.compile(r"v[0-9]+")
 
 
 class Index(Protocol):
@@ -130,7 +149,76 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
     if facts.lang in NAMESPACE_LANGS:
         keys.add(_ns_key(facts.lang, facts.package))
         keys.update(_type_key(facts.lang, facts.package, d.name) for d in facts.defs if d.kind == "class")
+    if facts.lang == "go" and not _go_test(path):
+        directories = _directories(path)
+        keys.update(_godir_key(directories[k:]) for k in range(len(directories) or 1))  # a root file: `godir:`
+        here = "/".join(directories)
+        keys.update(_go_def_key(here, d.name) for d in facts.defs if d.name and "." not in d.name)
     return frozenset(keys)
+
+
+# --- Go ---
+
+
+def _go_test(path: str) -> bool:
+    return path.endswith("_test.go")
+
+
+def _godir_key(parts: Sequence[str]) -> str:
+    return "godir:" + "/".join(parts)
+
+
+def _go_def_key(directory: str, name: str) -> str:
+    return f"def:go:{directory}:{name}"
+
+
+def _go_segments(module: str) -> list[str] | None:
+    """The segments of a Go import path, or None when it has an empty, `.` or `..` segment (it names no directory)."""
+    parts = module.split("/")
+    return None if any(part in ("", ".", "..") for part in parts) else parts
+
+
+def go_binding(imp: Import) -> str:
+    """The name a Go import binds as a qualifier: its alias, else its path's last plain segment (`/vN` dropped), or ""."""
+    if imp.name == "*" or imp.alias == "_":
+        return ""
+    if imp.alias:
+        return imp.alias
+    parts = imp.module.split("/")
+    if len(parts) > 1 and _GO_VERSION.fullmatch(parts[-1]):
+        parts.pop()
+    return parts[-1] if _GO_PLAIN.fullmatch(parts[-1]) else ""
+
+
+def go_target(path: str, imp: Import, index: Index) -> str | None:
+    """The directory a Go import names: below the `go.mod` whose module is the longest prefix of the import path.
+
+    `""` is the repository root. None when no prefix is a module of this repository (the standard library, another
+    module), when two `go.mod` files are equally near, or when the rest would climb past the root.
+    """
+    parts = _go_segments(imp.module)
+    if parts is None:
+        return None
+    for k in range(len(parts), 0, -1):
+        matched, gomod = _provider(path, (_package_key("go", "/".join(parts[:k])),), index)
+        if not matched:
+            continue
+        if gomod is None:
+            return None
+        target = _normalise([*_directories(gomod), *parts[k:]])
+        return None if target is None else "/".join(target)
+    return None
+
+
+def _go_wanted(path: str, facts: Facts) -> set[str]:
+    keys = {_godir_key(_directories(path)), "godir:"}
+    for imp in facts.imports:
+        parts = _go_segments(imp.module)
+        if parts is None or imp.alias == "_":
+            continue
+        keys.update(_package_key("go", "/".join(parts[:k])) for k in range(1, len(parts) + 1))
+        keys.update(_godir_key(parts[k:]) for k in range(len(parts)))
+    return keys
 
 
 def _ns_key(lang: str, namespace: str) -> str:
@@ -262,8 +350,15 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
             key = _link_key(path, link.target)
             if key is not None:
                 keys.add(key)
+    if facts.lang == "manifest":
+        for link in facts.links:
+            key = _link_key(path, link.target)
+            if key is not None:
+                keys.add(key)
     if facts.lang in NAMESPACE_LANGS:
         keys |= _namespace_wanted(facts)
+    if facts.lang == "go":
+        keys |= _go_wanted(path, facts)
     return frozenset(keys)
 
 
@@ -495,6 +590,64 @@ def _namespace_reach(
     return imported, reached
 
 
+def _go_reach(path: str, facts: Facts, own: dict[str, Def], index: Index) -> tuple[list[str], list[tuple[Ref, str, str]]]:
+    """For a Go file: the files its imports name (only those a reference reached), and each `(ref, file, name)` reached.
+
+    A reference reached through an import puts its file in the first list; one reached in the own directory does not.
+    """
+    here = "/".join(_directories(path))
+    cache: dict[str, dict[str, Def]] = {}
+    bound: dict[str, list[str | None]] = {}
+    dots: list[str] = []
+    for imp in facts.imports:
+        if imp.alias == "_":
+            continue
+        target = go_target(path, imp, index)
+        if imp.name == "*":
+            if target is not None:
+                dots.append(target)
+            continue
+        name = go_binding(imp)
+        if name:
+            bound.setdefault(name, []).append(target)
+
+    def defining(directory: str, name: str) -> list[str]:
+        return sorted({p for p in index.providers(_go_def_key(directory, name)) if p != path and not _go_test(p)})
+
+    def through(files: Sequence[str], rest: Sequence[str]) -> list[tuple[str, str]]:
+        hits = ((file, _hit(_lookup(index, cache, file), "", rest, 1)) for file in files)
+        return [(file, name) for file, name in hits if name is not None]
+
+    imported: list[str] = []
+    reached: list[tuple[Ref, str, str]] = []
+    for ref in facts.refs:
+        parts = ref.name.split(".")
+        local = next((".".join(parts[:k]) for k in range(len(parts), 0, -1) if ".".join(parts[:k]) in own), None)
+        if local is not None:
+            reached.append((ref, path, local))
+            continue
+        head = parts[0]
+        mine = defining(here, head)
+        if mine:  # the own directory decides, even past the cap
+            if len(mine) <= MAX_SAME_NAME:
+                reached.extend((ref, file, name) for file, name in through(mine, parts))
+            continue
+        if head in bound:
+            if len(parts) < 2:
+                continue
+            files = sorted({f for target in bound[head] if target is not None for f in defining(target, parts[1])})
+            rest = parts[1:]
+        else:
+            files = sorted({f for target in dots for f in defining(target, head)})
+            rest = parts
+        if len(files) > MAX_SAME_NAME:
+            continue
+        for file, name in through(files, rest):
+            imported.append(file)
+            reached.append((ref, file, name))
+    return imported, reached
+
+
 def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             coarse: bool = False) -> tuple[list[Node], list[Edge]]:
     """The nodes and edges `facts` (the facts of `path`) make, looking other files up in `index`; both sorted.
@@ -527,12 +680,21 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
         matched, file = _provider(path, (key,), index) if key else (False, None)
         if matched and file is not None:
             add(me, target(file), "mentions", "exact")
+    if facts.lang == "manifest" and facts.links:
+        owner = node_id(repo_id, "package", path, facts.package) if facts.package else me
+        confidence = "heuristic" if _basename(path).startswith("build.gradle") else "exact"
+        for link in facts.links:
+            key = _link_key(path, link.target)
+            matched, file = _provider(path, (key,), index) if key else (False, None)
+            if matched and file is not None:
+                add(owner, target(file), "depends_on", confidence)
 
     def scope(ref: Ref) -> str:
         return node_id(repo_id, "symbol", path, ref.scope) if ref.scope in own else me
 
-    if facts.lang in NAMESPACE_LANGS:
-        imported, reached = _namespace_reach(path, facts, own, index)
+    if facts.lang in (*NAMESPACE_LANGS, "go"):
+        reach = _go_reach if facts.lang == "go" else _namespace_reach
+        imported, reached = reach(path, facts, own, index)
         for file in imported:
             add(me, target(file), "imports", "exact")
         for ref, file, name in reached:
