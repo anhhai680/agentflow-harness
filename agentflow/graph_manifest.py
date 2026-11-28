@@ -1,5 +1,5 @@
 """Dependency facts from a manifest: `pyproject.toml`, `requirements*.txt`, `package.json`, `*.csproj`,
-`Directory.Packages.props` or `pom.xml`, as `graph_model.Facts`.
+`Directory.Packages.props`, `pom.xml`, `go.mod` or `build.gradle(.kts)`, as `graph_model.Facts`.
 
 `extract` picks the parser by the file's name. `tomllib`, `json` and `graph_xml` (a capped `expat` reader that refuses a
 DTD) read the data, and nothing in it is run, resolved, evaluated or fetched. It never raises: a file that does not
@@ -30,6 +30,21 @@ _USERINFO = re.compile(r"://[^/?#\s]*@")  # a URL's credentials: after `://`, up
 _LINE_CAP = 20_000  # characters kept of one continued requirements line; the rest is read and ignored
 _SEPARATORS = re.compile(r"[-_.]+")
 _SPEC_STARTS = ("<", ">", "=", "!", "~", "(", "@")
+_LINE_MAX = 1_000  # characters of a `go.mod` or Gradle line that are read; the rest is ignored
+# Each pattern is anchored at the line start, and each segment is a negated class that excludes its own delimiter,
+# so no two quantifiers can claim the same character and a failed match costs time linear in the line.
+_GO_MODULE = re.compile(r"module[ \t]+([^\s]+)")
+_GO_BLOCK = re.compile(r"(require|replace|exclude|retract)[ \t]*\([ \t]*(?://.*)?$")
+_GO_REQUIRE = re.compile(r"require[ \t]+([^\s]+)[ \t]+([^\s]+)")
+_GO_ENTRY = re.compile(r"[ \t]*([^\s]+)[ \t]+([^\s]+)")
+_GRADLE_CONFIGS = {
+    "implementation": "runtime", "api": "runtime", "compileOnly": "optional", "runtimeOnly": "runtime", "annotationProcessor": "runtime",
+    "kapt": "runtime", "testImplementation": "dev", "testCompileOnly": "dev", "testRuntimeOnly": "dev",
+}
+_GRADLE_CONFIG = re.compile(r"(" + "|".join(_GRADLE_CONFIGS) + r")(?![A-Za-z0-9_])")
+_GRADLE_COORDINATE = re.compile(r"(?:[ \t]*\([ \t]*|[ \t]+)[\"']([^\"'\s:]+):([^\"'\s:]+)(?::([^\"'\s:]+))?")
+_GRADLE_PROJECT = re.compile(r"(?:[ \t]*\([ \t]*|[ \t]+)project[ \t]*\([ \t]*(?:path[ \t]*[:=][ \t]*)?[\"'](:[^\"'\s]*)[\"']")
+_GRADLE_PROJECT_SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 _NPM_GROUPS = (("dependencies", "runtime"), ("devDependencies", "dev"), ("optionalDependencies", "optional"), ("peerDependencies", "optional"))
 
 
@@ -52,6 +67,10 @@ def extract(path: str, data: bytes) -> Facts:
             return _packages_props(data)
         if name == "pom.xml":
             return _pom(data)
+        if name == "go.mod":
+            return _go_mod(data)
+        if name in ("build.gradle", "build.gradle.kts"):
+            return _gradle(path, data)
         return empty("manifest", "not a supported manifest file name")
     except Exception as exc:  # the contract is "never raises": whatever a parser bug throws is one note
         return empty("manifest", type(exc).__name__)
@@ -341,3 +360,83 @@ def _pom(data: bytes) -> Facts:
         else:
             deps.dropped += 1
     return Facts(lang="manifest", deps=tuple(deps.rows), package=package, ecosystem="maven", notes=tuple(notes + deps.notes()))
+
+
+# --- go.mod ---
+
+
+def _go_mod(data: bytes) -> Facts:
+    try:
+        content = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return empty("manifest", "go.mod is not UTF-8")
+    notes: list[str] = []
+    package = ""
+    deps = _Deps()
+    block = ""  # the directive of the `( ... )` block the line is in
+    for raw in content.splitlines():
+        line = raw[:_LINE_MAX].strip()
+        if not line or line.startswith("//"):
+            continue
+        if block:
+            if line.startswith(")"):
+                block = ""
+            elif block == "require" and (found := _GO_ENTRY.match(line)):
+                deps.add(_go_unquote(found.group(1)), found.group(2), _go_group(line[found.end() :]))
+            continue
+        if opened := _GO_BLOCK.match(line):
+            block = opened.group(1)
+        elif found := _GO_REQUIRE.match(line):
+            deps.add(_go_unquote(found.group(1)), found.group(2), _go_group(line[found.end() :]))
+        elif (found := _GO_MODULE.match(line)) and not package:
+            package = _package_name(_go_unquote(found.group(1)), notes)
+        if deps.cut:
+            break
+    return Facts(lang="manifest", deps=tuple(deps.rows), package=package, ecosystem="go", notes=tuple(notes + deps.notes()))
+
+
+def _go_unquote(path: str) -> str:
+    return path[1:-1] if len(path) >= 2 and path[0] == path[-1] and path[0] in "\"`" else path
+
+
+def _go_group(rest: str) -> str:
+    comment = rest.partition("//")[2].strip()
+    return "optional" if comment == "indirect" or comment.startswith("indirect;") else "runtime"
+
+
+# --- build.gradle and build.gradle.kts ---
+
+
+def _gradle(path: str, data: bytes) -> Facts:
+    try:
+        content = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return empty("manifest", "gradle file is not UTF-8")
+    up = "../" * path.count("/")  # from this file's folder to the repository root
+    deps = _Deps(package_name)
+    links: list[Link] = []
+    unread = 0
+    for number, raw in enumerate(content.splitlines(), 1):
+        line = raw[:_LINE_MAX].lstrip()
+        config = _GRADLE_CONFIG.match(line)
+        if config is None:
+            continue
+        rest = line[config.end() :]
+        coordinate = _GRADLE_COORDINATE.match(rest)
+        if coordinate is not None:
+            deps.add(f"{coordinate.group(1)}:{coordinate.group(2)}", coordinate.group(3) or "", _GRADLE_CONFIGS[config.group(1)])
+            continue
+        project = _GRADLE_PROJECT.match(rest)
+        segments = project.group(1)[1:].split(":") if project is not None else []
+        if segments and all(_GRADLE_PROJECT_SEGMENT.fullmatch(part) and ".." not in part for part in segments):
+            folder = "/".join(segments)
+            for build_file in ("build.gradle", "build.gradle.kts"):
+                target = specifier(f"{up}{folder}/{build_file}")
+                if target is not None and len(links) < MAX_LINKS:
+                    links.append(Link(target, number))
+            continue
+        unread += 1
+    notes = deps.notes()
+    if unread:
+        notes.append(f"{unread} dependency lines not read (variables, catalogs or plugins)")
+    return Facts(lang="manifest", deps=tuple(deps.rows), links=tuple(links), ecosystem="maven", notes=tuple(notes))

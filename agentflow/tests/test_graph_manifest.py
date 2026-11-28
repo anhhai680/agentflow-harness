@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 from agentflow import graph_model as gm
 from agentflow.graph_manifest import extract
@@ -277,3 +278,106 @@ def test_xml_manifests_refuse_a_dtd_and_malformed_input():
     assert extract("pom.xml", b"<project>\n<a>\n</project>") == gm.empty("manifest", "xml is not well formed (line 3)")
     assert extract("a.csproj", b'<!DOCTYPE p [<!ENTITY e "x">]><Project/>') == gm.empty("manifest", "xml declares a DTD")
     assert extract("Directory.Packages.props", b"<Other/>").deps == ()
+
+
+GOMOD = b"""module example.com/acme/billing
+
+go 1.22
+
+require github.com/google/uuid v1.6.0
+require (
+\tgolang.org/x/sync v0.7.0 // indirect
+\texample.com/acme/core v0.0.0-00010101000000-000000000000
+)
+replace example.com/acme/core => ../core
+"""
+
+
+def test_go_mod():
+    f = _roundtrip("billing/go.mod", GOMOD)
+    assert (f.package, f.ecosystem) == ("example.com/acme/billing", "go")
+    assert [(d.name, d.spec, d.group) for d in f.deps] == [
+        ("github.com/google/uuid", "v1.6.0", "runtime"),
+        ("golang.org/x/sync", "v0.7.0", "optional"),
+        ("example.com/acme/core", "v0.0.0-00010101000000-000000000000", "runtime"),
+    ]
+
+
+def test_go_mod_ignores_other_directives_and_refuses_bad_paths():
+    body = (
+        b"// header\r\nmodule \"example.com/q\" // c\r\ntoolchain go1.23\r\n"
+        b"exclude (\r\n\tgithub.com/x/y v1.0.0\r\n)\r\n"
+        b"replace (\r\n\tgithub.com/a/b => ../b\r\n)\r\n"
+        b"retract v1.0.0\r\n"
+        b"require (\r\n\t// a comment\r\n\tgithub.com/ok/dep v1.0.0\r\n\tbad/../x v1.0.0\r\n\t\"github.com/q/dep\" v2.0.0 // indirect\r\n)\r\n"
+    )
+    f = _roundtrip("go.mod", body)
+    assert f.package == "example.com/q"
+    assert [(d.name, d.group) for d in f.deps] == [("github.com/ok/dep", "runtime"), ("github.com/q/dep", "optional")]
+    assert any("dropped 1 dependencies" in n for n in f.notes)
+
+
+def test_go_mod_with_a_bad_module_path_keeps_the_dependencies():
+    f = _roundtrip("go.mod", b"module a/../c\nrequire a.com/b v1\n")
+    assert f.package == "" and any("package name" in n for n in f.notes)
+    assert [d.name for d in f.deps] == ["a.com/b"]
+
+
+GRADLE = b"""dependencies {
+    implementation("org.acme:core:1.2.0")
+    testImplementation 'junit:junit:4.13.2'
+    compileOnly "org.projectlombok:lombok"
+    implementation(project(":libs:money"))
+    implementation(libs.jackson.databind)
+}
+"""
+
+
+def test_gradle():
+    f = _roundtrip("services/billing/build.gradle.kts", GRADLE)
+    assert f.ecosystem == "maven" and f.package == ""
+    assert [(d.name, d.spec, d.group) for d in f.deps] == [
+        ("org.acme:core", "1.2.0", "runtime"),
+        ("junit:junit", "4.13.2", "dev"),
+        ("org.projectlombok:lombok", "", "optional"),
+    ]
+    assert [link.target for link in f.links] == ["../../libs/money/build.gradle", "../../libs/money/build.gradle.kts"]
+    assert "1 dependency lines not read (variables, catalogs or plugins)" in f.notes
+
+
+def test_gradle_configurations_forms_and_root_links():
+    body = (
+        b"dependencies {\n"
+        b"  api 'a:b:1'\n  runtimeOnly(\"c:d:2\")\n  annotationProcessor 'e:f:3'\n  kapt(\"g:h:4\")\n"
+        b"  testCompileOnly 'i:j'\n  testRuntimeOnly('k:l:5')\n"
+        b"  implementation project(path: ':x')\n"
+        b"  testImplementation(project(':y:z'))\n"
+        b"  implementationFoo 'not:read:1'\n"
+        b"  // implementation 'commented:out:1'\n"
+        b"  implementation 'bad name:x:1'\n"
+        b"}\n"
+    )
+    f = _roundtrip("build.gradle", body)
+    assert [(d.name, d.spec, d.group) for d in f.deps] == [
+        ("a:b", "1", "runtime"), ("c:d", "2", "runtime"), ("e:f", "3", "runtime"), ("g:h", "4", "runtime"),
+        ("i:j", "", "dev"), ("k:l", "5", "dev"),
+    ]
+    assert [(link.target, link.line) for link in f.links] == [
+        ("x/build.gradle", 8), ("x/build.gradle.kts", 8), ("y/z/build.gradle", 9), ("y/z/build.gradle.kts", 9)]
+    assert "1 dependency lines not read (variables, catalogs or plugins)" in f.notes
+
+
+def test_gradle_project_paths_that_are_not_paths_are_not_read():
+    f = _roundtrip("a/build.gradle", b"implementation(project(\":..:x\"))\nimplementation(project(\":\"))\n")
+    assert f.links == ()
+    assert "2 dependency lines not read (variables, catalogs or plugins)" in f.notes
+
+
+def test_hostile_lines_cost_linear_time():
+    started = time.monotonic()
+    extract("build.gradle", b"implementation '" + b"a:" * 250_000 + b"\n")
+    extract("build.gradle", b"implementation(" + b" " * 250_000 + b"\n")
+    extract("build.gradle", b"implementation(project(" + b"a" * 250_000 + b"\n")
+    extract("go.mod", b"require " + b"a" * 500_000 + b"\n")
+    extract("go.mod", b"require (\n" + b" \t" * 250_000 + b"\n)\n")
+    assert time.monotonic() - started < 1.0
