@@ -30,6 +30,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -130,13 +131,61 @@ def harden(conn: sqlite3.Connection) -> None:
         conn.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)  # no writable schema, no shadow-table writes
 
 
+_realpath = os.path.realpath  # a name of its own, so a test can stand in for a filesystem that aliases paths
+
+
+def _folded(path: str) -> str:
+    """`path` NFC-normalized and casefolded: how a case- and normalization-insensitive filesystem compares names."""
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+def _stat(path: str | Path) -> os.stat_result | None:
+    try:
+        return os.stat(path)
+    except (OSError, ValueError):
+        return None
+
+
+def same_path(a: str | Path, b: str | Path) -> bool:
+    """Whether `a` and `b` name one file: equal once resolved, or the same `(st_dev, st_ino)` when both exist (a
+    case variant on APFS, a hard link), or, when either does not exist yet, equal once NFC-normalized and casefolded
+    (which can only call two paths the same, never two files different)."""
+    here, there = _realpath(a), _realpath(b)
+    if here == there:
+        return True
+    one, two = _stat(here), _stat(there)
+    if one is not None and two is not None:
+        return os.path.samestat(one, two)
+    return _folded(here) == _folded(there)
+
+
+def within(path: str | Path, root: str | Path) -> bool:
+    """Whether `path`, resolved, is `root` or lies under it: by its resolved text, by that text NFC-normalized and
+    casefolded, or by an existing ancestor of `path` (itself included) that is `root`'s `(st_dev, st_ino)`, so a case
+    or normalization variant of `root`'s name on an insensitive filesystem is still inside it."""
+    here, top = Path(_realpath(path)), Path(_realpath(root))
+    if here == top or top in here.parents:
+        return True
+    folded, folded_top = _folded(str(here)), _folded(str(top)).rstrip("/")
+    if folded == folded_top or folded.startswith(folded_top + "/"):
+        return True
+    root_stat = _stat(top)
+    if root_stat is None:
+        return False
+    for ancestor in (here, *here.parents):
+        found = _stat(ancestor)
+        if found is not None and os.path.samestat(found, root_stat):
+            return True
+    return False
+
+
 def outside(path: Path, checkout: Path | None) -> None:
-    """`Unusable` when `path`, resolved, lies inside `checkout`: a repository that sets `paths.state_dir` to a folder
-    of its own could commit a crafted store there. Nothing is checked when `checkout` is None."""
+    """`Unusable` when `path`, resolved, lies inside `checkout` (`within`, so a case variant counts too): a repository
+    that sets `paths.state_dir` to a folder of its own could commit a crafted store there. Nothing is checked when
+    `checkout` is None."""
     if checkout is None:
         return
-    here, root = Path(os.path.realpath(path)), Path(os.path.realpath(checkout))
-    if here == root or root in here.parents:
+    if within(path, checkout):
         raise Unusable(f"{path} lies inside the repository's checkout, where a store could be committed: "
                        "set paths.state_dir to a folder outside the repository")
 

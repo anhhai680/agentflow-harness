@@ -678,3 +678,84 @@ def test_a_deadline_that_passes_mid_relink_releases_the_lock_and_keeps_the_file(
     assert links() == before and os.stat(graph_links.links_path()).st_mtime_ns == stamp
     with graph_links.locked(graph_links.links_path().parent):  # the lock was released
         pass
+
+
+# --- fix round 2: a case or normalization variant, or a hard link, is still the same path ---
+
+
+def case_insensitive(folder: Path) -> bool:
+    probe = folder / "CaseProbe"
+    probe.write_text("x", encoding="utf-8")
+    try:
+        return (folder / "caseprobe").exists()
+    finally:
+        probe.unlink()
+
+
+def test_a_case_variant_into_a_checkout_is_refused(workspace, tmp_path):
+    if not case_insensitive(tmp_path):
+        pytest.skip("the filesystem is case-sensitive: a case variant is another folder")
+    evil = evil_repo(tmp_path, "evil", "../Evil/.state")  # its own checkout, in another case
+    assert "Evil" in str(store_of(evil)) or store_of(evil).is_relative_to(evil)
+    planted = store_of(evil)
+    planted.parent.mkdir(parents=True)
+    shutil.copy(store_of(workspace.lib), planted)
+    other = evil_repo(tmp_path, "other", str(workspace.app.parent / "APP" / ".state"))  # another member's checkout
+    write_user([workspace.lib, workspace.app, workspace.stray, evil, other])
+    result = relink()
+    for name, repo in (("evil", evil), ("other", other)):
+        assert f"{name}: its graph store lies inside a checkout of the workspace: it is not read" in result.notes
+        assert no_rows_of(member_id(repo))
+    assert len(links().pairs) == 6
+
+
+def test_a_case_variant_of_another_members_store_is_refused(workspace, tmp_path):
+    if not case_insensitive(tmp_path):
+        pytest.skip("the filesystem is case-sensitive: a case variant is another folder")
+    set_pack(workspace.lib, pack_text({"enabled": True, "share": "none"}))
+    state = pack.state_dir(workspace.lib)
+    evil = evil_repo(tmp_path, "evil", str(state.parent / state.name.upper()))
+    write_user([workspace.lib, workspace.app, workspace.stray, evil])
+    result = relink()
+    assert "evil: its graph store is another repository's, or shared with one: it is not read" in result.notes
+    assert no_rows_of(member_id(evil)) and no_rows_of(workspace.lib_id)
+
+
+def test_a_hard_link_to_another_members_store_is_refused(workspace, tmp_path):
+    linked = graph_store.path_for(tmp_path / "other")
+    linked.parent.mkdir(parents=True)
+    os.link(store_of(workspace.lib), linked)  # another path, the same file
+    evil = evil_repo(tmp_path, "evil", str(tmp_path / "other"))
+    write_user([workspace.lib, workspace.app, workspace.stray, evil])
+    result = relink()
+    assert "evil: its graph store is another repository's, or shared with one: it is not read" in result.notes
+    assert no_rows_of(member_id(evil)) and links().rows_of(workspace.lib_id)
+
+
+@pytest.mark.parametrize("names", [("café", "café"), ("Shared", "shared")], ids=["nfc and nfd", "case"])
+def test_two_spellings_of_one_store_not_yet_built_are_both_refused(workspace, tmp_path, names):
+    one = evil_repo(tmp_path, "one", str(tmp_path / names[0]))
+    two = evil_repo(tmp_path, "two", str(tmp_path / names[1]))
+    write_user([workspace.lib, workspace.app, workspace.stray, one, two])
+    result = relink()
+    for name in ("one", "two"):
+        assert f"{name}: its graph store is another repository's, or shared with one: it is not read" in result.notes
+    assert set(links().repos) == workspace.ids()
+
+
+def test_the_deadline_is_checked_after_each_commit_check(workspace, monkeypatch):
+    from agentflow import graph_git
+
+    calls: list[str] = []
+    real = graph_git.is_commit
+
+    def slow(repo, sha):
+        calls.append(sha)
+        time.sleep(0.5)
+        return real(repo, sha)
+
+    monkeypatch.setattr(graph_git, "is_commit", slow)
+    write_user([workspace.lib])  # one store: no later check would see the deadline pass
+    with pytest.raises(graph_build.BuildError, match=graph_build.TIMED_OUT):
+        relink(deadline=time.monotonic() + 0.25)
+    assert len(calls) == 1 and not graph_links.links_path().exists()

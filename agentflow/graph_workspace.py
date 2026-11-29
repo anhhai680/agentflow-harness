@@ -283,7 +283,12 @@ def _refusals(found: list[_Found]) -> dict[str, str]:
     """The linked members whose store may not be read, each with its note: a store path that cannot be resolved,
     that lies inside any member's checkout, or that is another member's store (its own or its default one) or is
     shared with one. A member keeps its own default store when another one names it. A pack's `paths.state_dir`
-    is the sibling's own text, so this is what stops one repository's pack presenting another's index as its own."""
+    is the sibling's own text, so this is what stops one repository's pack presenting another's index as its own.
+
+    Paths are compared with `graph_store.within` and `graph_store.same_path` (inode, then a casefolded NFC text), so
+    a case or normalization variant on an insensitive filesystem is no way around it. By design this can only deny:
+    a member that keeps its store at a custom state dir another pack also names is refused with it, and its links
+    are dropped until the two paths differ; a member's own default store is never taken from it this way."""
     checkouts = [_real(entry.member.path) for entry in found]
     refused: dict[str, str] = {}
     for entry in found:
@@ -293,14 +298,15 @@ def _refusals(found: list[_Found]) -> dict[str, str]:
         if store is None:
             refused[member.id] = f"{member.label}: its state dir cannot be found: its links are dropped"
             continue
-        here = Path(store)
-        if any(here == Path(root) or Path(root) in here.parents for root in checkouts):
+        if any(graph_store.within(store, root) for root in checkouts):
             refused[member.id] = f"{member.label}: its graph store lies inside a checkout of the workspace: it is not read"
             continue
         for other in found:
-            if other.member.id == member.id or store not in (other.store, other.default):
+            if other.member.id == member.id or not any(
+                    theirs and graph_store.same_path(store, theirs) for theirs in (other.store, other.default)):
                 continue
-            if store == entry.default and store != other.default:
+            if graph_store.same_path(store, entry.default) and not (
+                    other.default and graph_store.same_path(store, other.default)):
                 continue  # the other one names this member's own default store: that one is refused, not this
             refused[member.id] = (f"{member.label}: its graph store is another repository's, or shared with one: "
                                   "it is not read")
@@ -308,11 +314,12 @@ def _refusals(found: list[_Found]) -> dict[str, str]:
     return refused
 
 
-def _open(entry: _Found, notes: list[str]) -> _Store | None:
+def _open(entry: _Found, notes: list[str], deadline: float | None = None) -> _Store | None:
     """The member's published store opened read-only, with its commit, date and link digest checked; None, with a
     note, when it is missing, unusable, holds a value of the wrong shape, or indexes a commit its repository does
-    not have (the store is not this repository's). The caller has refused the stores `_refusals` names. Never
-    raises."""
+    not have (the store is not this repository's). The caller has refused the stores `_refusals` names. Raises
+    only `BuildError(TIMED_OUT)`, when `deadline` passed during the commit check (the store is closed first), and
+    nothing else."""
     member = entry.member
     label = member.label
     if entry.path is None:
@@ -350,6 +357,9 @@ def _open(entry: _Found, notes: list[str]) -> _Store | None:
         own = graph_git.is_commit(member.path, commit)  # type: ignore[arg-type]
     except Exception:
         own = False
+    if deadline is not None and time.monotonic() > deadline:  # the commit check runs git, which can take a while
+        conn.close()
+        raise graph_build.BuildError(graph_build.TIMED_OUT)
     if not own:
         conn.close()
         notes.append(f"{label}: its graph store indexes a commit its repository does not have: it is not read")
@@ -391,7 +401,7 @@ def relink(focus: str | None = None, *, deadline: float | None = None) -> Relink
         try:
             for entry in linked:
                 _check(deadline)
-                store = _open(entry, notes)
+                store = _open(entry, notes, deadline)
                 if store is not None:
                     stores[entry.member.id] = store
             links, joined, unchanged = _join(old, stores, focus, deadline, notes)

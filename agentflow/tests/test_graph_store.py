@@ -887,3 +887,44 @@ def test_each_read_walks_a_bounded_number_of_rows(store, monkeypatch):
 def test_harden_is_public(conn):
     gs.harden(conn)
     assert conn.execute("PRAGMA trusted_schema").fetchone() == (0,)
+
+
+# --- paths an insensitive filesystem or a link makes one ---
+
+
+def test_within_and_outside_see_an_alias_the_text_does_not(tmp_path, monkeypatch):
+    monkeypatch.setattr(gs, "_realpath", os.path.abspath)  # as if the alias could not be resolved by its text
+    root = tmp_path / "repo"
+    (root / ".state").mkdir(parents=True)
+    (tmp_path / "alias").symlink_to(root, target_is_directory=True)
+    assert gs.within(tmp_path / "alias" / ".state" / "graph" / "graph.sqlite", root)
+    with pytest.raises(gs.Unusable):
+        gs.outside(tmp_path / "alias" / ".state" / "graph.sqlite", root)
+    (tmp_path / "repo2").mkdir()
+    assert not gs.within(tmp_path / "repo2" / "graph.sqlite", root)  # a shared prefix is not a parent
+    gs.outside(tmp_path / "repo2" / "graph.sqlite", root)
+
+
+def test_within_folds_case_and_normalization(tmp_path):
+    root = tmp_path / "café"
+    assert gs.within(tmp_path / "café" / "x", root) and gs.within(tmp_path / "CAFÉ" / "x", root)
+    assert not gs.within(tmp_path / "cafes" / "x", root)
+
+
+def test_outside_sees_a_case_variant_on_an_insensitive_filesystem(tmp_path):
+    root = tmp_path / "Repo"
+    root.mkdir()
+    if not (tmp_path / "repo").exists():
+        pytest.skip("the filesystem is case-sensitive")
+    with pytest.raises(gs.Unusable):
+        gs.outside(tmp_path / "REPO" / ".state" / "graph.sqlite", root)
+
+
+def test_same_path_by_inode_and_by_folded_text(tmp_path):
+    one, two, three = tmp_path / "one", tmp_path / "two", tmp_path / "three"
+    one.write_text("x")
+    os.link(one, two)
+    three.write_text("x")
+    assert gs.same_path(one, two) and not gs.same_path(one, three)
+    assert gs.same_path(tmp_path / "café", tmp_path / "café")  # neither exists: the folded text decides
+    assert gs.same_path(tmp_path / "Gone", tmp_path / "gone") and not gs.same_path(tmp_path / "a", tmp_path / "b")
