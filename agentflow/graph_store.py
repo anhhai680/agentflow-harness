@@ -74,7 +74,8 @@ _SCHEMA = (
 
 
 class Unusable(Exception):
-    """The store is missing, not SQLite, of another schema version, inside the checkout, or this SQLite has no FTS5."""
+    """The store is missing, not SQLite, of another schema version, inside the checkout, holds a node or edge row of
+    another type (found when the row is read), or this SQLite has no FTS5."""
 
 
 @functools.cache
@@ -550,8 +551,28 @@ def purge_search(conn: sqlite3.Connection) -> None:
 _NODE = "id, kind, name, path, line, end_line, trust, signature, text"
 
 
+_NODE_TYPES = (str, str, str, str, int, int, str, str, str)
+_EDGE_TYPES = (str, str, str, str, str)
+
+
+def _typed(row: Sequence, types: tuple[type, ...]) -> bool:
+    """Whether `row` holds exactly one value of each of `types` (a `bool` is never an `int` here)."""
+    return len(row) == len(types) and all(type(value) is kind for value, kind in zip(row, types))
+
+
 def _node(row: Sequence) -> Node:
+    """A node from a row of `_NODE`. The store is untrusted, and SQLite keeps a value of another type in any column
+    (a blob anywhere, text in `line`): such a row makes the store `Unusable`, never a node of the wrong types."""
+    if not _typed(row, _NODE_TYPES):
+        raise Unusable("a node row holds a value of another type")
     return Node(*row)
+
+
+def _edge(row: Sequence) -> Edge:
+    """An edge from a `src, dst, kind, confidence, origin` row, checked as `_node` checks a node row."""
+    if not _typed(row, _EDGE_TYPES):
+        raise Unusable("an edge row holds a value of another type")
+    return Edge(*row)
 
 
 def node(conn: sqlite3.Connection, node_id: str) -> Node | None:
@@ -608,6 +629,7 @@ def neighbours(conn: sqlite3.Connection, node_id: str, depth: int = 1) -> list[t
                     f"SELECT src, dst, kind, confidence, origin FROM edges WHERE {column} = ? ORDER BY src, dst, kind, origin LIMIT ?",
                     (here, NEIGHBOURS_MAX),
                 ):
+                    _edge(row)  # checked before its ids are sorted or looked up
                     found.append((row, row[1] if other == "dst" else row[0]))
         next_frontier: list[str] = []
         for row, far in sorted(found):
@@ -618,7 +640,7 @@ def neighbours(conn: sqlite3.Connection, node_id: str, depth: int = 1) -> list[t
             if target is None:
                 continue
             seen_edges.add(key)
-            out.append((Edge(*row), target))
+            out.append((_edge(row), target))
             if len(out) >= NEIGHBOURS_MAX:
                 return out
             if far not in seen_nodes:

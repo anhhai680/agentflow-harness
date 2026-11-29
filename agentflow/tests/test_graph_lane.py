@@ -544,3 +544,17 @@ def test_a_head_without_the_slot_records_no_truncation(gflow, cap):
     assert run_verify(gflow, run) == "done"
     assert events(run, "context_injected") == [] and events(run, "memory_truncated") == []
     assert HEADING not in prompts(gflow, "verify/verify")[-1]
+
+
+def test_a_snapshot_row_of_another_type_is_stale_and_gives_no_pack(gflow):
+    import sqlite3
+
+    run = pinned(gflow)
+    raw = sqlite3.connect(run.dir / graph_pin.SNAPSHOT)
+    raw.execute("UPDATE nodes SET line = 'abc'")
+    raw.commit()
+    raw.close()
+    assert run_verify(gflow, run) == "done"  # fail open: the step runs without a pack
+    [stale] = events(run, "graph_stale")
+    assert "a node row holds a value of another type" in stale["reason"]
+    assert events(run, "context_injected") == [] and HEADING not in prompts(gflow, "verify/verify")[0]

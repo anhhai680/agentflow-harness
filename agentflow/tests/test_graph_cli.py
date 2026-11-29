@@ -690,3 +690,12 @@ def test_a_session_in_the_runs_worktree_reads_the_main_checkouts_snapshot(repo, 
         assert code == 0 and first[:12] in out and second[:12] not in out, argv
     code, out = graph(capsys, "graph", "build")
     assert code == 1 and "inside an agentflow run" in out
+
+
+@pytest.mark.parametrize("argv", [["graph", "query", "cap"], ["graph", "show", "pkg/cap.py"], ["graph", "why", "pkg/cap.py"],
+                                  ["graph", "show", "pkg/cap.py", "--json"]])
+def test_text_in_a_node_line_is_no_index(built, tmp_path, monkeypatch, capsys, argv):
+    monkeypatch.chdir(_planted(built, tmp_path, "UPDATE nodes SET line = 'abc'"))
+    code, out = graph(capsys, *argv)
+    assert (code, out.strip()) == (1, graph_report.NO_INDEX)
+    assert capsys.readouterr().err == ""
