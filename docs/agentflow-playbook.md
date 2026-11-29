@@ -1054,7 +1054,7 @@ Known limits, until later slices:
 
 ## 18. The knowledge graph
 
-`agentflow graph` indexes a repository's code and docs into one SQLite file, so you can search it by name, path and text and follow the links between files, symbols, docs and dependencies. It is slices K1 and K1b of `docs/specs/agentflow-knowledge-graph-proposal.md` (K1b: `docs/specs/agentflow-knowledge-graph-k1b.md`). It reads git only, runs no model and executes nothing from the repository. No lane, prompt or run uses it yet: it is a command you run.
+`agentflow graph` indexes a repository's code and docs into one SQLite file, so you can search it by name, path and text and follow the links between files, symbols, docs and dependencies. It is slices K1 and K1b of `docs/agentflow-knowledge-graph-proposal.md` (K1b: `docs/specs/agentflow-knowledge-graph-k1b.md`). It reads git only, runs no model and executes nothing from the repository. No lane, prompt or run uses it yet: it is a command you run.
 
 **Turn it on.** It is off by default. Set `graph.enabled: true` in `.agentflow/config.yaml`, run `agentflow validate`, then `agentflow doctor` (it adds a `graph search` check, that this Python's SQLite has FTS5, and a `graph index` check, that an index exists and parses what it should). The three keys are in section 14: `graph.enabled`, `graph.exclude` and `graph.max_file_kb`.
 

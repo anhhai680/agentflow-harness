@@ -2,7 +2,7 @@
 
 Status: approved (2026-11-28; the three Open Questions accepted as recommended)
 
-Slice K1b of `docs/specs/agentflow-knowledge-graph-proposal.md` (status `approved`). That proposal is the design and
+Slice K1b of `docs/agentflow-knowledge-graph-proposal.md` (status `approved`). That proposal is the design and
 this spec does not repeat it: the model, the worker, the delta build, the `.gitignore` rule, the store and the CLI are
 K1's and stay as built. This spec settles what the proposal leaves open for the three languages: which pins, which
 definitions, how an import in a namespace language names a file, what each new manifest yields, and what `coarse`
