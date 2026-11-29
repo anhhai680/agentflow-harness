@@ -88,3 +88,9 @@ items:
     status: done
     spec: docs/specs/agentflow-knowledge-graph-k1b.md
     depends_on: [knowledge-graph]
+  - id: agentflow-knowledge-graph-k2
+    plan: docs/plans/2026-11-29-knowledge-graph-k2.md
+    title: "Spec: knowledge graph slice K2 — the context layer and the context pack"
+    status: ready
+    spec: docs/specs/agentflow-knowledge-graph-k2.md
+    depends_on: [knowledge-graph]
