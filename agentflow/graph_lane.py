@@ -224,15 +224,26 @@ class GraphLane:
             pass
 
     def _record_context(self, sr, turn) -> None:
-        """Record the pack `_prompt` built for this turn's prompt, then forget it: `memory_truncated` (tier `context`)
-        for the lines the cap dropped, and `context_injected` only when the pack's text is in the prompt."""
+        """Record the pack `_prompt` built for this turn's prompt, then forget it, only when the pack is in the prompt
+        (its text is; an empty pack: the step head has the `{context}` slot): `memory_truncated` (tier `context`) for
+        the lines the cap dropped, and `context_injected` for a pack with text."""
         picked, sr.context_pack = sr.context_pack, None
         if picked is None:
             return
         run = self.run  # type: ignore[attr-defined]
-        if picked.dropped:
+        placed = picked.text in turn.prompt if picked.text else self._has_slot()
+        if picked.dropped and placed:
             run.emit("memory_truncated", key=sr.key, tier="context", dropped=list(picked.dropped))
-        if picked.text and picked.text in turn.prompt:
+        if picked.text and placed:
             pinned = run.state.get("graph") or {}
             run.emit("context_injected", key=sr.key, ids=list(picked.ids), commit=pinned.get("commit"),
                      digest=picked.digest, tokens=picked.tokens)
+
+    def _has_slot(self) -> bool:
+        """Whether the step head (the pack's own copy, else the engine's) has the `{context}` slot."""
+        from agentflow import lanes  # lanes imports this module
+
+        try:
+            return "{context}" in lanes._template(self.cfg, lanes.STEP_HEAD)  # type: ignore[attr-defined]
+        except Exception:  # a head that can't be read: the prompt was never built from it
+            return False

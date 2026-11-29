@@ -524,3 +524,23 @@ def test_many_changed_paths_are_capped(gflow, monkeypatch):
     assert max(len(paths) for paths in asked) <= context_pack.CANDIDATES
     assert sorted(many)[:context_pack.CANDIDATES] in asked  # sorted, then cut
     assert events(run, "context_injected")
+
+
+# --------------------------------------------------------------------------- a head with no `{context}` slot
+
+
+@pytest.mark.parametrize("cap", ["one line short", "no line fits"])
+def test_a_head_without_the_slot_records_no_truncation(gflow, cap):
+    full = pinned(gflow)
+    assert run_verify(gflow, full) == "done"
+    [whole] = events(full, "context_injected")
+    engine_head = (Path(lanes.__file__).parent / "prompts" / lanes.STEP_HEAD).read_text(encoding="utf-8")
+    assert "{context}\n\n" in engine_head
+    (gflow.cfg.path.parent / "prompts").mkdir(exist_ok=True)
+    (gflow.cfg.path.parent / "prompts" / lanes.STEP_HEAD).write_text(engine_head.replace("{context}\n\n", ""),
+                                                                     encoding="utf-8")
+    gflow.cfg.memory.context_max_tokens = whole["tokens"] - 1 if cap == "one line short" else 1
+    run = pinned(gflow)
+    assert run_verify(gflow, run) == "done"
+    assert events(run, "context_injected") == [] and events(run, "memory_truncated") == []
+    assert HEADING not in prompts(gflow, "verify/verify")[-1]
