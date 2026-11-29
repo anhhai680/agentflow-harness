@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shlex
+from datetime import datetime, timezone
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from agentflow import sources
 from agentflow.graph_link import Row, matching, safe_path
 from agentflow.graph_links import CONFIDENCES, GRAINS, LinkSet, RepoRow
 from agentflow.graph_select import language
@@ -27,6 +30,8 @@ REPOS_CAP = 10
 JSON_CAP = 500  # `--json` is the same rows, uncut up to this many
 PATHS_MAX = 500  # changed paths looked at: a link row is compared with each, and a links file can hold 250,000 rows
 _MODULE_PREFIX = re.compile(r"(?:py|ns:[a-z]+|type:[a-z]+):")
+COMMAND_PATHS = 5  # paths `ready_command` names on each side
+ITEM_ID_MAX = 64
 
 
 @dataclass(frozen=True)
@@ -66,6 +71,30 @@ def label(repo: RepoRow) -> str:
     if isinstance(text, str) and LABEL.fullmatch(text):
         return text
     return "repo-" + hashlib.sha256(str(repo.id).encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def indexed_on(built_at: object) -> str:
+    """The UTC date (`YYYY-MM-DD`) of an epoch-seconds string, or "" when it does not date a year 1..9999."""
+    try:
+        return datetime.fromtimestamp(int(str(built_at)), timezone.utc).strftime("%Y-%m-%d")
+    except (ValueError, OverflowError, OSError):
+        return ""
+
+
+def ready_command(consumer_label: str, provider_label: str, run_id: str, consumer_paths: Sequence[str],
+                  provider_paths: Sequence[str]) -> str:
+    """The line a person runs in the consuming repository to put a check on its backlog:
+    `In app: agentflow backlog add impact-<run id> --title "Check lib's change (agentflow run <run id>)" --notes
+    "<consumer paths> use <provider paths>"`, each value through `shlex.quote`, at most `COMMAND_PATHS` paths a side.
+    The item id is `impact-<run id>` when that is a slug of at most 64 characters, else `impact-` and 8 hex of the run
+    id's sha256. Pure: the runner prints it and never runs it."""
+    ident = f"impact-{run_id}"
+    if len(ident) > ITEM_ID_MAX or not sources.MODULE_ID.fullmatch(ident):
+        ident = "impact-" + hashlib.sha256(str(run_id).encode("utf-8", "replace")).hexdigest()[:8]
+    title = f"Check {provider_label}'s change (agentflow run {run_id})"
+    notes = f"{', '.join(consumer_paths[:COMMAND_PATHS])} use {', '.join(provider_paths[:COMMAND_PATHS])}"
+    return (f"In {consumer_label}: agentflow backlog add {shlex.quote(ident)} --title {shlex.quote(title)} "
+            f"--notes {shlex.quote(notes)}")
 
 
 def _str(value: object, pattern: re.Pattern[str]) -> bool:
