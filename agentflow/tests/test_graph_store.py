@@ -863,6 +863,27 @@ def test_link_digest_is_sixteen_hex_and_follows_the_keys(store, tmp_path):
     assert first == again != moved
 
 
+def test_link_digest_moves_with_a_coarse_or_exact_read_of_a_file(store, tmp_path):
+    rows = dict(wants=[("py:ext", "lib/a.py")], files=[("lib/a.py", "1")])
+    *_, exact = _planted(store, **rows)
+    *_, coarse = _planted(gs.path_for(tmp_path / "coarse"), **{**rows, "files": [("lib/a.py", "c1")]})
+    assert exact != coarse
+
+
+def test_each_read_walks_a_bounded_number_of_rows(store, monkeypatch):
+    monkeypatch.setattr(gs, "OFFER_MAX", 2)
+    monkeypatch.setattr(gs, "ASK_MAX", 2)
+    junk = 2 * gs.SCAN_FACTOR + 5  # more junk rows than one read takes, all before the good row
+    off, ask, _ = _planted(
+        store,
+        nodes=[*(("provides", "pkg:pypi/lib", f"../j{i}") for i in range(junk)), ("provides", "pkg:pypi/lib", "p.toml"),
+               *(("needs", "pkg:pypi/d", f"/j{i}") for i in range(junk)), ("needs", "pkg:pypi/d", "p.toml")],
+        provides=[*((f"py:m{i}", f"../j{i}.py") for i in range(junk)), ("py:z", "z.py")],
+        wants=[*((f"py:e{i}", f"/j{i}.py") for i in range(junk)), ("py:zz", "z.py")],
+    )
+    assert off.packages == () and off.modules == () and ask.needs == () and ask.wants == ()
+
+
 def test_harden_is_public(conn):
     gs.harden(conn)
     assert conn.execute("PRAGMA trusted_schema").fetchone() == (0,)

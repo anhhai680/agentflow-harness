@@ -871,9 +871,17 @@ def test_link_digest_moves_only_with_offer_or_ask(tmp_path, cfg):
     commit(repo, {"README.md": b"# Toy\n\nMore words.\n"})
     build(repo, cfg)
     assert read(repo, graph_store.meta)["link_digest"] == first
+    commit(repo, {"index.js": b"\n// a comment\nimport x from \"left-pad\";\n"})  # only the import's line moves
+    build(repo, cfg)
+    moved = read(repo, graph_store.meta)["link_digest"]
+    assert moved != first and ("pkg:npm/left-pad", "index.js", 3) in {
+        (w.key, w.path, w.line) for w in read(repo, graph_store.ask, "r").wants}
+    commit(repo, {"README.md": b"# Toy\n\nEven more words.\n"})
+    build(repo, cfg)
+    assert read(repo, graph_store.meta)["link_digest"] == moved
     commit(repo, {"toylib/greet.py": b"import requests\nimport numpy\n\ndef hello():\n    return 1\n"})
     build(repo, cfg)
-    assert read(repo, graph_store.meta)["link_digest"] != first
+    assert read(repo, graph_store.meta)["link_digest"] != moved
 
 
 def test_build_with_engine_settings_needs_no_pack(tmp_path):
@@ -900,10 +908,13 @@ def test_settings_of_a_config_carry_what_the_build_reads(cfg):
     assert settings.backlog_path == (source.path if source is not None and source.kind == "backlog" else "")
 
 
-def test_build_and_build_with_of_settings_give_the_same_graph(tmp_path, cfg):
+def test_build_and_build_with_of_settings_give_the_same_graph(tmp_path, cfg, monkeypatch):
     from agentflow import graph_build
 
+    for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):  # the two commits get one id, even across a second
+        monkeypatch.setenv(name, "2026-01-01T00:00:00Z")
     a, b = make_repo(tmp_path, REPO_A, "a"), make_repo(tmp_path, REPO_A, "b")
+    assert run_git(a, "rev-parse", "HEAD") == run_git(b, "rev-parse", "HEAD")
     build(a, cfg)
     graph_build.build_with(b, graph_build.Settings.of(cfg))
 

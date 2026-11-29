@@ -48,6 +48,7 @@ SEARCH_MAX = 200  # most hits one search returns
 NEIGHBOURS_MAX = 200  # most rows one `neighbours` returns
 DEPTH_MAX = 3
 OFFER_MAX = ASK_MAX = 50_000  # most entries one `offer` or `ask` returns: a sibling's store is untrusted and may be huge
+SCAN_FACTOR = 4  # each read of the offer or the ask takes at most this many times its cap of rows from SQLite
 LINE_MAX = 10_000_000  # a want's line read from the store is an int in 1..LINE_MAX, else the want drops
 WANTED_PACKAGES = ("pkg:npm/", "pkg:go/")  # the package keys a file wants (the package is the module)
 CONTEXT_COUNTED = ("item", "lesson", "run", "pr")  # the context kinds `counts` reports (`answer` is split by trust)
@@ -740,8 +741,11 @@ def why(conn: sqlite3.Connection, node_ids: Sequence[str], cap: int = WHY_CAP) -
 #
 # Another repository's build sessions can rewrite its store, so every value read here is checked as data: a key
 # must be a package key (`pkg:<ecosystem>/<name>`) or a module key (`MODULE_ECOSYSTEMS`) of the safe character set,
-# a path `graph_link.safe_path`, a line an int in `1..LINE_MAX`. A value that fails drops its row, and each read
-# stops at its cap. A damaged page still raises `sqlite3.DatabaseError`.
+# a path `graph_link.safe_path`, a line an int in `1..LINE_MAX`. A value that fails drops its row. Each query takes
+# at most `SCAN_FACTOR` times its cap of matching rows (an inner `LIMIT`, sorted only after it), so a store of junk
+# rows costs a bounded walk, and the entries kept stop at the cap. `sqlite3.Error` still propagates: a damaged page
+# (`DatabaseError`), or invalid UTF-8 in a TEXT cell (`OperationalError`); a caller reading another repository's
+# store catches it.
 
 
 def _package_key(value: object) -> str | None:
@@ -781,9 +785,9 @@ def _prefixed(column: str, prefixes: Sequence[str]) -> tuple[str, list[str]]:
 def _manifest_rows(conn: sqlite3.Connection, kind: str, cap: int) -> list[tuple[str, str, bool]]:
     """`(key, path, coarse)` of each `provides` or `needs` node that passes its checks, at most `cap`, sorted."""
     found: dict[tuple[str, str], bool] = {}
-    query = ("SELECT n.name, n.path, f.version FROM nodes n LEFT JOIN files f ON f.path = n.path"
-             " WHERE n.kind = ? ORDER BY n.path, n.name")
-    for name, path, version in conn.execute(query, (kind,)):
+    query = ("SELECT n.name, n.path, f.version FROM (SELECT name, path FROM nodes WHERE kind = ? LIMIT ?) n"
+             " LEFT JOIN files f ON f.path = n.path ORDER BY n.path, n.name")
+    for name, path, version in conn.execute(query, (kind, cap * SCAN_FACTOR)):
         key = _package_key(name)
         if key is None or not safe_path(path) or (key, path) in found:
             continue
@@ -795,16 +799,18 @@ def _manifest_rows(conn: sqlite3.Connection, kind: str, cap: int) -> list[tuple[
 
 def offer(conn: sqlite3.Connection, repo_id: str) -> Offer:
     """What the store's repository offers: the packages its manifests declare, and each module key a file provides
-    under the nearest package of the key's ecosystem (a module with no package is left out); at most `OFFER_MAX`."""
+    under the nearest package of the key's ecosystem (a module with no package is left out); at most `OFFER_MAX`.
+
+    `sqlite3.Error` propagates (a damaged page, invalid UTF-8 in a TEXT cell): the caller catches it."""
     cap = OFFER_MAX
     packages = tuple(Package(key, path) for key, path, _ in _manifest_rows(conn, "provides", cap))
-    where, params = _prefixed("p.key", list(MODULE_ECOSYSTEMS))
+    where, params = _prefixed("key", list(MODULE_ECOSYSTEMS))
     modules: list[Module] = []
     seen: set[tuple[str, str]] = set()
     if len(packages) < cap:
-        query = (f"SELECT p.key, p.path, f.version FROM provides p LEFT JOIN files f ON f.path = p.path WHERE {where}"
-                 " ORDER BY p.path, p.key")
-        for key, path, version in conn.execute(query, params):
+        query = (f"SELECT p.key, p.path, f.version FROM (SELECT key, path FROM provides WHERE {where} LIMIT ?) p"
+                 " LEFT JOIN files f ON f.path = p.path ORDER BY p.path, p.key")
+        for key, path, version in conn.execute(query, [*params, cap * SCAN_FACTOR]):
             if _module_key(key) is None or not safe_path(path) or (key, path) in seen:
                 continue
             ecosystem = next(eco for prefix, eco in MODULE_ECOSYSTEMS.items() if key.startswith(prefix))
@@ -836,18 +842,22 @@ def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts
 
 def ask(conn: sqlite3.Connection, repo_id: str) -> Ask:
     """What the store's repository asks of others: each dependency its manifests declare (at line 1), and each key
-    a file wants that may link and that no file of this store provides (at the import's line); at most `ASK_MAX`."""
+    a file wants that may link and that no file of this store provides (at the import's line); at most `ASK_MAX`.
+
+    The needs are not filtered against the store's own provides: a manifest that needs a package the repository
+    also declares keeps that need. `sqlite3.Error` propagates (a damaged page, invalid UTF-8 in a TEXT cell): the
+    caller catches it."""
     cap = ASK_MAX
     needs = tuple(Want(key, path, 1, coarse) for key, path, coarse in _manifest_rows(conn, "needs", cap))
-    where, params = _prefixed("w.key", [*MODULE_ECOSYSTEMS, *WANTED_PACKAGES])
+    where, params = _prefixed("v.key", [*MODULE_ECOSYSTEMS, *WANTED_PACKAGES])
     wants: list[Want] = []
     seen: set[tuple[str, str]] = set()
     cache: dict[str, Facts | None] = {}
     if len(needs) < cap:
-        query = ("SELECT w.key, w.path, f.blob, f.lang, f.version FROM wants w LEFT JOIN files f ON f.path = w.path"
-                 f" WHERE {where} AND NOT EXISTS (SELECT 1 FROM provides p WHERE p.key = w.key)"
-                 " ORDER BY w.path, w.key")
-        for key, path, blob, lang, version in conn.execute(query, params):
+        query = ("SELECT w.key, w.path, f.blob, f.lang, f.version FROM (SELECT key, path FROM wants v"
+                 f" WHERE {where} AND NOT EXISTS (SELECT 1 FROM provides p WHERE p.key = v.key) LIMIT ?) w"
+                 " LEFT JOIN files f ON f.path = w.path ORDER BY w.path, w.key")
+        for key, path, blob, lang, version in conn.execute(query, [*params, cap * SCAN_FACTOR]):
             if _wanted_key(key) is None or not safe_path(path) or (key, path) in seen:
                 continue
             line = _line(conn, (path, blob, lang, version), key, cache)
@@ -861,21 +871,24 @@ def ask(conn: sqlite3.Connection, repo_id: str) -> Ask:
 
 
 def link_digest(conn: sqlite3.Connection) -> str:
-    """16 hex of the sha256 over the sorted `(key, path)` rows the offer and the ask are read from, in one query: it
-    moves when a package, a module, a need or a linkable want comes or goes (not when only a line moves)."""
-    modules, module_params = _prefixed("key", list(MODULE_ECOSYSTEMS))
-    wanted, wanted_params = _prefixed("w.key", [*MODULE_ECOSYSTEMS, *WANTED_PACKAGES])
+    """16 hex of the sha256 over the sorted `(key, path, blob, version)` rows the offer and the ask are read from, in
+    one query, each with its file's blob id and extractor version: it moves when a package, a module, a need or a
+    linkable want comes or goes, and on any edit to a file that holds one (a moved import line, a coarse or exact
+    read of it), since those set a want's line and a row's confidence. An edit to a file with none leaves it."""
+    modules, module_params = _prefixed("x.key", list(MODULE_ECOSYSTEMS))
+    wanted, wanted_params = _prefixed("x.key", [*MODULE_ECOSYSTEMS, *WANTED_PACKAGES])
+    file = "LEFT JOIN files f ON f.path = x.path"
     query = (
-        "SELECT 'p', name, path FROM nodes WHERE kind = 'provides'"
-        " UNION ALL SELECT 'n', name, path FROM nodes WHERE kind = 'needs'"
-        f" UNION ALL SELECT 'm', key, path FROM provides WHERE {modules}"
-        f" UNION ALL SELECT 'w', w.key, w.path FROM wants w WHERE {wanted}"
-        " AND NOT EXISTS (SELECT 1 FROM provides p WHERE p.key = w.key)"
-        " ORDER BY 1, 2, 3"
+        f"SELECT 'p', x.name, x.path, f.blob, f.version FROM nodes x {file} WHERE x.kind = 'provides'"
+        f" UNION ALL SELECT 'n', x.name, x.path, f.blob, f.version FROM nodes x {file} WHERE x.kind = 'needs'"
+        f" UNION ALL SELECT 'm', x.key, x.path, f.blob, f.version FROM provides x {file} WHERE {modules}"
+        f" UNION ALL SELECT 'w', x.key, x.path, f.blob, f.version FROM wants x {file} WHERE {wanted}"
+        " AND NOT EXISTS (SELECT 1 FROM provides p WHERE p.key = x.key)"
+        " ORDER BY 1, 2, 3, 4, 5"
     )
     digest = hashlib.sha256()
-    for tag, key, path in conn.execute(query, [*module_params, *wanted_params]):
-        digest.update(json.dumps([tag, str(key), str(path)]).encode("utf-8") + b"\n")
+    for row in conn.execute(query, [*module_params, *wanted_params]):
+        digest.update(json.dumps([str(value) for value in row]).encode("utf-8") + b"\n")
     return digest.hexdigest()[:16]
 
 
