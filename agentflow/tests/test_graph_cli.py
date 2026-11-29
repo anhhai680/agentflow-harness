@@ -669,3 +669,24 @@ def test_build_refuses_with_env_set(repo, monkeypatch, capsys):
     assert not store_of(repo).exists()  # it touched nothing
     monkeypatch.setenv(graph_pin.ENV, "")
     assert graph(capsys, "graph", "build")[0] == 0  # an empty value is "unset"
+
+
+def test_a_session_in_the_runs_worktree_reads_the_main_checkouts_snapshot(repo, tmp_path, monkeypatch, capsys):
+    """A run's agent has its cwd in the run's linked worktree: the runs root, the state dir and the pack are still the
+    main checkout's, so the snapshot the runner pinned is accepted and read."""
+    cfg = load_config(repo / ".agentflow" / "config.yaml")
+    first = graph_build.build(repo, cfg, download=False).commit
+    target = pinned(repo)
+    second = commit_file(repo, "later.py", b"def later():\n    return 1\n")
+    graph_build.build(repo, cfg, download=False)
+    tree = tmp_path / "worktree"
+    run_git(repo, "worktree", "add", "-q", "--detach", str(tree), second)
+    monkeypatch.chdir(tree)
+    assert graph_pin.env_snapshot(tree, {graph_pin.ENV: str(target)}) == target.resolve()
+    assert runs_root(tree) == runs_root(repo)
+    monkeypatch.setenv(graph_pin.ENV, str(target))
+    for argv in (("status",), ("show", "pkg/cap.py"), ("why", "pkg/cap.py")):
+        code, out = graph(capsys, "graph", *argv)
+        assert code == 0 and first[:12] in out and second[:12] not in out, argv
+    code, out = graph(capsys, "graph", "build")
+    assert code == 1 and "inside an agentflow run" in out
