@@ -12,9 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import PYTHON_CONFIG, run_git
+import test_graph_workspace as wks
 from test_graph_context import BACKLOG, LESSONS, GraphRepo, git_commit
 
-from agentflow import agents, graph_build, graph_parse, graph_pin, graph_store, pack, pipeline, run_control, state
+from agentflow import (agents, graph_build, graph_links, graph_parse, graph_pin, graph_store, graph_workspace, pack, pipeline,
+                       run_control, state)
 from agentflow.config import GraphPolicy, WorkSource, load_config
 from agentflow.pipeline import RunOptions, start
 from agentflow.state import Run
@@ -164,7 +166,7 @@ def test_pin_with_no_fts5_is_stale_and_unpinned(graph_repo, monkeypatch):
     assert "FTS5" in events(run, "graph_stale")[0]["reason"]
     pinned = events(run, "graph_pinned")[0]
     assert pinned["commit"] is None and pinned["path"] is None and pinned["digest"] is None
-    assert run.state["graph"] == {"commit": None, "path": None, "digest": None, "cmd": pinned["cmd"]}
+    assert run.state["graph"] == {"commit": None, "path": None, "digest": None, "cmd": pinned["cmd"], "links": None}
     assert graph_pin.snapshot_path(run) is None and not (run.dir / "graph.sqlite").exists()
 
 
@@ -430,7 +432,7 @@ def test_the_graph_events_are_in_the_activity_feed(graph_repo):
 def test_a_graph_pinned_event_with_odd_fields_does_not_break_the_state(graph_repo):
     run = Run.create(graph_repo.cfg, graph_repo.path, "feature", {"module": "web"})
     run.emit("graph_pinned", commit=None, path=None, digest=None, cmd=None)
-    assert run.state["graph"] == {"commit": None, "path": None, "digest": None, "cmd": None}
+    assert run.state["graph"] == {"commit": None, "path": None, "digest": None, "cmd": None, "links": None}
     assert state.replay(run.events.read())["graph"] == run.state["graph"]
 
 
@@ -441,3 +443,353 @@ def test_the_runner_pins_whatever_the_cli_refuses(graph_repo, monkeypatch):
     monkeypatch.setenv(graph_pin.ENV, "")
     run = started(graph_repo.cfg, graph_repo.path)
     assert "graph_built" in types(run) and "graph_stale" not in types(run) and run.state["graph"]["path"]
+
+
+# --- K3a: a run's cross-repository links, pinned at its start ---
+
+
+@pytest.fixture
+def workspace(tmp_path) -> wks.Workspace:
+    """`test_graph_workspace`'s three repositories (lib: graph on, app: graph off, stray: no pack), the user's
+    `workspace.graph` on, each built once. No relink has run yet, so there is no live links file."""
+    return wks.make_workspace(tmp_path / "ws")
+
+
+def lib_cfg(workspace: wks.Workspace, **graph):
+    cfg = load_config(workspace.lib / ".agentflow" / "config.yaml")
+    return dataclasses.replace(cfg, graph=dataclasses.replace(cfg.graph, **graph)) if graph else cfg
+
+
+def lib_run(workspace: wks.Workspace, cfg=None) -> Run:
+    """A run in lib, created with no pin and then pinned, as a start does last."""
+    cfg = cfg or lib_cfg(workspace)
+    run = Run.create(cfg, workspace.lib, "feature", {"module": "web"})
+    run.emit("run_updated", base_sha=run_git(workspace.lib, "rev-parse", "HEAD").strip())
+    graph_pin.pin(cfg, workspace.lib, run)
+    return run
+
+
+@pytest.fixture
+def workspace_run(workspace) -> Run:
+    return lib_run(workspace)
+
+
+def run_links(run: Run) -> graph_links.LinkSet:
+    return graph_links.load(run.dir / graph_links.RUN_FILE)
+
+
+def link_shape(links: graph_links.LinkSet) -> set[tuple]:
+    return {(r.provider, r.consumer, r.consumer_path, r.line, r.grain) for r in links.rows}
+
+
+def lib_rows(workspace: wks.Workspace) -> set[tuple]:
+    """What the fixture workspace gives for provider lib: app's module import, its two manifests and its npm import."""
+    lib, app = workspace.lib_id, workspace.app_id
+    return {(lib, app, "app/main.py", 3, "module"), (lib, app, "pyproject.toml", 1, "package"),
+            (lib, app, "package.json", 1, "package"), (lib, app, "web.js", 1, "package")}
+
+
+def stale_reasons(run: Run) -> list[str]:
+    return [e["reason"] for e in events(run, "graph_stale")]
+
+
+def hold_links_lock():
+    directory = graph_links.links_path().parent
+    directory.mkdir(parents=True, exist_ok=True)
+    fd = os.open(directory / graph_links.LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return fd
+
+
+def a_running_run(run: Run, cfg, monkeypatch) -> None:
+    """The run goes on: it is pinned to its snapshot, and a turn of it advances with no error."""
+    assert graph_pin.snapshot_path(run) is not None and "run_failed" not in types(run)
+    monkeypatch.setattr(pipeline._Loop, "go", lambda self: "waiting_human")
+    assert pipeline.advance(run, cfg, RunOptions()) == "waiting_human"
+
+
+def test_pin_writes_the_runs_links(workspace_run, workspace):
+    ev = events(workspace_run, "graph_pinned")[-1]
+    # the fixture gives provider lib four rows, all to app: app/main.py:3, pyproject.toml, package.json, web.js:1
+    assert ev["links"] == {"rows": 4, "repos": 1} == workspace_run.state["graph"]["links"]
+    assert graph_pin.links_path(workspace_run) == workspace_run.dir / graph_links.RUN_FILE
+    assert stat.S_IMODE(os.stat(graph_pin.links_path(workspace_run)).st_mode) == 0o600
+    assert stale_reasons(workspace_run) == []
+    pinned = run_links(workspace_run)
+    assert link_shape(pinned) == lib_rows(workspace)
+    assert {r.provider for r in pinned.rows} == {workspace.lib_id}  # only the rows this repository provides
+    # stray was joined (its pair is kept, with its digests) but uses nothing of lib: it is no consuming repository
+    lib, app, stray = workspace.lib_id, workspace.app_id, workspace.stray_id
+    assert set(pinned.pairs) == {(lib, app), (lib, stray)} and set(pinned.repos) == {lib, app, stray}
+    assert all(pair.provider == workspace.lib_id for pair in pinned.pairs.values())
+    assert link_shape(graph_links.load(graph_links.links_path())) >= lib_rows(workspace)  # the live file was relinked
+
+
+def test_the_relink_gets_the_builds_deadline_and_the_runs_focus(workspace, monkeypatch):
+    got: list[dict] = []
+    real = graph_workspace.relink
+
+    def spy(focus=None, *, deadline=None):
+        got.append({"focus": focus, "deadline": deadline})
+        return real(focus, deadline=deadline)
+
+    monkeypatch.setattr(graph_workspace, "relink", spy)
+    before = time.monotonic()
+    lib_run(workspace, lib_cfg(workspace, build_timeout_s=9))
+    assert len(got) == 1 and got[0]["focus"] == workspace.lib_id == graph_workspace.member_id(workspace.lib)
+    assert before + 9 <= got[0]["deadline"] <= time.monotonic() + 9
+
+
+def test_the_runs_links_do_not_move_after_the_sibling_does(workspace_run, workspace, monkeypatch):
+    path = workspace_run.dir / graph_links.RUN_FILE
+    before, counts = path.read_bytes(), workspace_run.state["graph"]["links"]
+    # the consumer gains a second import of the provider, is rebuilt, and the workspace is relinked
+    (workspace.app / "app" / "extra.py").write_text("from toylib.greet import hello\n", encoding="utf-8")
+    run_git(workspace.app, "add", "-A")
+    run_git(workspace.app, "commit", "-q", "-m", "extra")
+    wks.build_all()
+    graph_workspace.relink()
+    live = graph_links.load(graph_links.links_path())
+    assert (workspace.lib_id, workspace.app_id, "app/extra.py", 1, "module") in link_shape(live)
+    assert path.read_bytes() == before  # the run's links are its own file
+    a_running_run(workspace_run, lib_cfg(workspace), monkeypatch)  # a resume pins nothing again
+    assert path.read_bytes() == before and workspace_run.refresh()["graph"]["links"] == counts
+    assert len(events(workspace_run, "graph_pinned")) == 1
+    assert link_shape(run_links(workspace_run)) == lib_rows(workspace)
+
+
+@pytest.mark.parametrize("damage", ["missing", "not sqlite", "another schema"])
+def test_a_damaged_sibling_store_is_one_fixed_links_stale_and_the_rows_are_still_pinned(workspace, damage):
+    wks.DAMAGE[damage](workspace.app)  # criterion 4: a corrupt, missing or old-schema sibling store
+    run = lib_run(workspace)
+    assert stale_reasons(run) == ["links: 1 repository of the workspace was skipped"]
+    assert run.state["graph"]["links"] == {"rows": 0, "repos": 0}  # app is gone; lib's pin still happened
+    assert graph_pin.links_path(run) is not None and workspace.app_id not in run_links(run).repos
+    assert str(workspace.app) not in json_text(run) and "app:" not in json_text(run)
+
+
+def test_two_skipped_siblings_are_still_one_stale(workspace):
+    wks.DAMAGE["not sqlite"](workspace.app)
+    wks.DAMAGE["missing"](workspace.stray)
+    run = lib_run(workspace)
+    assert stale_reasons(run) == ["links: 2 repositories of the workspace were skipped"]
+
+
+def test_pin_links_off_without_the_key(workspace, monkeypatch):
+    opened: list[str] = []
+    real_open = graph_store.open_read
+
+    def spy_open(path, *args, **kwargs):
+        opened.append(os.path.realpath(path))
+        return real_open(path, *args, **kwargs)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("nothing is linked with workspace.graph off")
+
+    monkeypatch.setattr(graph_store, "open_read", spy_open)
+    monkeypatch.setattr(graph_workspace, "relink", refuse)
+    monkeypatch.setattr(graph_links, "save", refuse)
+    for graph in (False, None):  # the key off, then absent
+        wks.write_user([workspace.lib, workspace.app, workspace.stray], graph=graph)
+        opened.clear()
+        run = lib_run(workspace)
+        assert events(run, "graph_pinned")[-1]["links"] is None and run.state["graph"]["links"] is None
+        assert graph_pin.links_path(run) is None and not (run.dir / graph_links.RUN_FILE).exists()
+        assert not graph_links.links_path().exists() and not graph_links.links_path().parent.exists()
+        siblings = {os.path.realpath(wks.store_of(repo)) for repo in (workspace.app, workspace.stray)}
+        assert opened and not siblings & set(opened)  # only this repository's store and its snapshot were opened
+        assert stale_reasons(run) == [] and graph_pin.snapshot_path(run) is not None
+
+
+def test_pin_links_off_with_share_none(workspace, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("a repository that shares nothing is not relinked")
+
+    monkeypatch.setattr(graph_workspace, "relink", refuse)
+    run = lib_run(workspace, lib_cfg(workspace, share="none"))
+    assert events(run, "graph_pinned")[-1]["links"] is None and run.state["graph"]["links"] is None
+    assert graph_pin.links_path(run) is None and not (run.dir / graph_links.RUN_FILE).exists()
+    assert stale_reasons(run) == [] and graph_pin.snapshot_path(run) is not None
+
+
+def test_no_snapshot_means_no_links(workspace, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("a run with no snapshot is not linked")
+
+    monkeypatch.setattr(graph_pin.safeio, "replace_file", lambda *a, **k: (_ for _ in ()).throw(OSError("full")))
+    monkeypatch.setattr(graph_workspace, "relink", refuse)
+    run = lib_run(workspace)
+    assert events(run, "graph_pinned")[-1]["links"] is None and graph_pin.links_path(run) is None
+
+
+def test_a_held_links_lock_copies_the_rows_already_held(workspace, monkeypatch):
+    graph_workspace.relink()  # the live file holds lib's rows
+    held = graph_links.slice_for(graph_links.load(graph_links.links_path()), workspace.lib_id)
+    fd = hold_links_lock()
+    try:
+        run = lib_run(workspace)
+    finally:
+        os.close(fd)
+    assert stale_reasons(run) == ["links: another relink is running"]
+    assert run.state["graph"]["links"] == {"rows": len(held.rows), "repos": 1} == {"rows": 4, "repos": 1}
+    assert run_links(run) == held
+    a_running_run(run, lib_cfg(workspace), monkeypatch)
+
+
+def test_held_rows_are_pinned_only_for_consumers_linked_now(workspace):  # Security L2
+    graph_workspace.relink()  # the live file holds lib's rows, all for app
+    wks.set_pack(workspace.app, wks.pack_text({"enabled": False, "share": "none"}))  # app opts out since
+    fd = hold_links_lock()
+    try:
+        run = lib_run(workspace)
+    finally:
+        os.close(fd)
+    assert stale_reasons(run) == ["links: another relink is running"]
+    pinned = run_links(run)
+    assert run.state["graph"]["links"] == {"rows": 0, "repos": 0}
+    assert workspace.app_id not in pinned.repos and not [p for p in pinned.pairs if workspace.app_id in p]
+
+
+def test_a_repository_the_workspace_does_not_link_pins_no_links(workspace, monkeypatch):  # Review Minor 2
+    def refuse(*args, **kwargs):
+        raise AssertionError("a repository that is not linked is not relinked")
+
+    monkeypatch.setattr(graph_workspace, "relink", refuse)
+    wks.write_user([workspace.app, workspace.stray])  # the key is on, but the workspace does not hold lib
+    run = lib_run(workspace)
+    assert events(run, "graph_pinned")[-1]["links"] is None and run.state["graph"]["links"] is None
+    assert graph_pin.links_path(run) is None and not (run.dir / graph_links.RUN_FILE).exists()
+    assert stale_reasons(run) == []
+
+
+def test_a_held_links_lock_with_no_links_yet_pins_none_of_them(workspace):
+    fd = hold_links_lock()
+    try:
+        run = lib_run(workspace)
+    finally:
+        os.close(fd)
+    assert stale_reasons(run) == ["links: another relink is running"]
+    assert run.state["graph"]["links"] == {"rows": 0, "repos": 0} and run_links(run).rows == ()
+    assert graph_pin.links_path(run) is not None
+
+
+def test_a_past_deadline_gives_links_stale_and_a_running_run(workspace, monkeypatch):
+    graph_workspace.relink()
+    held = graph_links.slice_for(graph_links.load(graph_links.links_path()), workspace.lib_id)
+    real = time.monotonic
+    # the build reads its own clock; the relink's clock is far past the deadline from its first reading
+    monkeypatch.setattr(graph_workspace, "time", SimpleNamespace(monotonic=lambda: real() + 10_000, time=time.time))
+    run = lib_run(workspace)
+    assert stale_reasons(run) == ["links: timed out"]
+    assert run.state["graph"]["links"] == {"rows": 4, "repos": 1} and run_links(run) == held
+    assert "graph_built" in types(run)
+    a_running_run(run, lib_cfg(workspace), monkeypatch)
+
+
+def test_a_failed_relink_names_no_text_of_the_error(workspace, monkeypatch):
+    sentence = wks.SENTENCE
+
+    def boom(*args, **kwargs):
+        raise RuntimeError(f"{sentence} {workspace.app}")
+
+    def unusable(*args, **kwargs):
+        raise graph_store.Unusable(f"{sentence} {workspace.app}")
+
+    for fault, reason in ((boom, "links: the relink failed (RuntimeError)"),
+                          (unusable, "links: the links file cannot be used")):
+        monkeypatch.setattr(graph_workspace, "relink", fault)
+        run = lib_run(workspace)
+        assert stale_reasons(run) == [reason]
+        assert sentence not in json_text(run) and str(workspace.app) not in json_text(run)
+        assert run.state["graph"]["links"] == {"rows": 0, "repos": 0}
+
+
+def test_an_unreadable_links_file_after_a_failed_relink_pins_empty_links(workspace, monkeypatch):
+    path = graph_links.links_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"not a links file" * 100)
+    monkeypatch.setattr(graph_workspace, "relink",
+                        lambda *a, **k: (_ for _ in ()).throw(graph_links.LinksBusy("held")))
+    run = lib_run(workspace)
+    assert stale_reasons(run) == ["links: another relink is running", "links: the links file cannot be read"]
+    assert run.state["graph"]["links"] == {"rows": 0, "repos": 0} and run_links(run) == graph_links.EMPTY
+
+
+def test_a_links_file_that_cannot_be_written_pins_no_links(workspace, monkeypatch):
+    real = graph_links.save
+
+    def full(path, links):  # the live file is written; the run's own file is not
+        if Path(path).parent != graph_links.links_path().parent:
+            raise OSError("no space left on device")
+        real(path, links)
+
+    monkeypatch.setattr(graph_links, "save", full)
+    run = lib_run(workspace)
+    assert stale_reasons(run) == ["links: the run's links could not be written"]
+    assert not (run.dir / graph_links.RUN_FILE).exists()
+    assert run.state["graph"]["links"] is None and graph_pin.links_path(run) is None
+    assert graph_pin.snapshot_path(run) is not None
+
+
+def json_text(run: Run) -> str:
+    return (run.dir / "events.jsonl").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("text", ["workspace: [unclosed\n", "workspace:\n  graph: 'yes'\n", "- a list\n"])
+def test_a_malformed_user_file_gives_no_links_and_a_running_run(workspace, monkeypatch, text):
+    cfg = lib_cfg(workspace)  # the run's config was loaded before the user file went bad
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("nothing is linked when the user file cannot be read")
+
+    monkeypatch.setattr(graph_workspace, "relink", refuse)
+    wks.write_user([], text=text)
+    run = lib_run(workspace, cfg)
+    assert stale_reasons(run) == ["links: the user config file cannot be read"]  # one, fixed, no file text
+    assert events(run, "graph_pinned")[-1]["links"] is None and run.state["graph"]["links"] is None
+    assert graph_pin.links_path(run) is None and not (run.dir / graph_links.RUN_FILE).exists()
+    assert graph_pin.snapshot_path(run) is not None and "run_failed" not in types(run)
+
+
+def test_release_removes_the_links_file(workspace_run):
+    links = workspace_run.dir / graph_links.RUN_FILE
+    assert links.is_file() and graph_pin.snapshot_path(workspace_run) is not None
+    graph_pin.release(workspace_run)
+    assert not links.exists() and not (workspace_run.dir / graph_pin.SNAPSHOT).exists()
+    assert graph_pin.links_path(workspace_run) is None
+    target = workspace_run.dir.parent / "elsewhere.sqlite"
+    target.write_bytes(b"keep")
+    links.symlink_to(target)
+    assert graph_pin.links_path(workspace_run) is None  # a link is never the run's links
+    graph_pin.release(workspace_run)
+    assert links.is_symlink() and target.read_bytes() == b"keep"
+
+
+def test_release_at_cancel_removes_the_links_file(workspace_run, workspace):
+    run_control.cancel(workspace_run, "tester", lib_cfg(workspace), grace_s=0)
+    assert not (workspace_run.dir / graph_links.RUN_FILE).exists()
+
+
+def test_a_run_from_before_k3a_gets_no_links(workspace, monkeypatch):
+    cfg = lib_cfg(workspace)
+    run = Run.create(cfg, workspace.lib, "feature", {"module": "web"})
+    run.emit("graph_pinned", commit=None, path=None, digest=None, cmd=None)  # K2's event: no `links`
+    assert run.state["graph"]["links"] is None and state.replay(run.events.read())["graph"]["links"] is None
+    assert graph_pin.links_path(run) is None
+    monkeypatch.setattr(pipeline._Loop, "go", lambda self: "waiting_human")
+    pipeline.advance(run, cfg, RunOptions())  # a resume never pins
+    assert run.refresh()["graph"]["links"] is None and not (run.dir / graph_links.RUN_FILE).exists()
+    assert not graph_links.links_path().exists()
+
+
+@pytest.mark.parametrize("links, kept", [
+    ({"rows": 4, "repos": 1}, {"rows": 4, "repos": 1}),
+    ({"rows": 0, "repos": 0}, {"rows": 0, "repos": 0}),
+    ({"rows": 4, "repos": 1, "path": "/x"}, {"rows": 4, "repos": 1}),
+    ({"rows": -1, "repos": 1}, None), ({"rows": 4}, None), ({"rows": True, "repos": 1}, None),
+    ({"rows": 4.0, "repos": 1}, None), ({"rows": "4", "repos": 1}, None), ([4, 1], None), ("4 rows", None), (None, None),
+])
+def test_the_states_links_are_two_non_negative_counts(graph_repo, links, kept):
+    run = Run.create(graph_repo.cfg, graph_repo.path, "feature", {"module": "web"})
+    run.emit("graph_pinned", commit=None, path=None, digest=None, cmd=None, links=links)
+    assert run.state["graph"]["links"] == kept and state.replay(run.events.read())["graph"]["links"] == kept

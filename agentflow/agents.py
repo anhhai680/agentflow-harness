@@ -72,7 +72,8 @@ BRIEF_ARG = "--append-system-prompt-file"  # a run session's brief (`lanes.build
 NO_CLAUDE_MDS_ENV = "CLAUDE_CODE_DISABLE_CLAUDE_MDS"
 GRAPH_SNAPSHOT_ENV = "AGENTFLOW_GRAPH_SNAPSHOT"  # the run's pinned graph snapshot, for the `agentflow graph` commands a session runs
 # The `agentflow graph` subcommands a read-only role may run on the run's snapshot (`graph_allow`). Never `build`.
-GRAPH_READ = ("status", "query", "show", "why")
+GRAPH_READ = ("status", "query", "show", "why", "impact")
+GRAPH_BARE = ("status", "impact")  # also allowed with no argument at all (`graph impact` reads the changed paths itself)
 # A `graph_allow` command: an absolute path of these characters only, so no shell word splitting, quoting, expansion or
 # option reaches the rule; `_rule_unsafe` is checked too. Anything else gets no rule, and the call runs as it would.
 GRAPH_CMD = re.compile(r"/[A-Za-z0-9._/-]{1,4095}")
@@ -142,7 +143,8 @@ class AgentCall:
     on_reading: Callable[[dict], None] | None = None
     # The knowledge graph (all None with it off, so the argv and env stay as they were): the run's pinned snapshot
     # (`GRAPH_SNAPSHOT_ENV`), the `agentflow` executable a read-only role may run its `GRAPH_READ` commands with
-    # (`graph_allow`, only with a snapshot), and the live store's directory, which no agent edits.
+    # (`graph_allow`, only with a snapshot), and the live store's directory, which no agent edits (with it set, the
+    # user state root's `graph/` folder, the workspace's links file, is denied too).
     graph_snapshot: Path | None = None
     graph_cmd: str | None = None
     graph_dir: Path | None = None
@@ -1057,13 +1059,21 @@ def graph_cmd_ok(cmd: object) -> bool:
         and os.path.normpath(cmd) == cmd
 
 
+def _workspace_graph() -> bool:
+    """The user's `workspace.graph` (`graph_workspace.enabled`); False on any error reading it."""
+    from agentflow import graph_workspace  # here: graph_workspace imports the build, which imports more of the engine
+
+    return graph_workspace.enabled()
+
+
 def graph_allow(cmd: str) -> list[str]:
-    """The allow rules that let a read-only role run `<cmd> graph <sub>` for each of `GRAPH_READ` (`status` bare too,
-    so `status --json` matches as well), or `[]` when `graph_cmd_ok(cmd)` doesn't hold: the call then runs as it
-    would without the graph."""
+    """The allow rules that let a read-only role run `<cmd> graph <sub>` for each of `GRAPH_READ`, with each of
+    `GRAPH_BARE` bare too, right before its `<sub> *` rule, or `[]` when `graph_cmd_ok(cmd)` doesn't hold: the call
+    then runs as it would without the graph."""
     if not graph_cmd_ok(cmd):
         return []
-    return [f"Bash({cmd} graph status)", *(f"Bash({cmd} graph {sub} *)" for sub in GRAPH_READ)]
+    return [rule for sub in GRAPH_READ
+            for rule in ((f"Bash({cmd} graph {sub})",) if sub in GRAPH_BARE else ()) + (f"Bash({cmd} graph {sub} *)",)]
 
 
 def _role_tools(call: AgentCall) -> tuple[str, ...]:
@@ -1121,6 +1131,10 @@ class ClaudeAgent(_CliAgent):
             deny.append(f"Edit(/{layers.user_config_path().parent}/**)")
             # the machine-wide usage window file, its lock and its temp files: a scheduling aid no agent writes
             deny.append(f"Edit(/{pack.user_state_root()}/usage_window.*)")
+            # the workspace's links file and its lock: only the runner's relink writes them. A repository with the
+            # graph off is still linked under the user's `workspace.graph`, so that key adds the rule too.
+            if call.graph_dir is not None or _workspace_graph():
+                deny.append(f"Edit(/{pack.user_state_root()}/graph/**)")
         except RuntimeError:  # `Path.home()` with no home directory: there is no user file to protect
             pass
         permissions: dict = {"deny": deny}

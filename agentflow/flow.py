@@ -1193,6 +1193,20 @@ def _continue_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", help="path to a config.yaml (default: the one the run started with)")
 
 
+def _graph_path(text: str) -> str:
+    """A repository-relative path for `graph impact --path`: no empty, absolute or `..` part and no control character.
+    It is only compared with stored paths, never opened."""
+    import posixpath
+
+    if not text or text.startswith("/") or "\\" in text or any(ord(ch) < 32 or ord(ch) == 127 for ch in text) \
+            or ".." in text.split("/"):
+        raise argparse.ArgumentTypeError(f"not a path inside the repository: {text!r}")
+    clean = posixpath.normpath(text)
+    if clean in (".", ""):
+        raise argparse.ArgumentTypeError(f"not a path inside the repository: {text!r}")
+    return clean
+
+
 def _graph_number(low: int, high: int):
     """An argparse `type=` for a whole number from `low` to `high`."""
 
@@ -1495,8 +1509,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     gph_build = gph_sub.add_parser("build", help="index the base branch's commit; later builds parse only what changed")
     gph_build.add_argument("--full", action="store_true", help="index every file again, keeping nothing of the last build")
+    gph_build.add_argument("--all", dest="graph_all", action="store_true",
+                           help="build each indexed repository of your workspace, then link them (workspace.graph)")
     _graph_arg(gph_build, with_json=False)
-    _graph_arg(gph_sub.add_parser("status", help="the indexed commit, its counts and its languages"))
+    gph_status = gph_sub.add_parser("status", help="the indexed commit, its counts and its languages")
+    gph_status.add_argument("--all", dest="graph_all", action="store_true",
+                            help="each indexed repository of your workspace, then the links between them")
+    _graph_arg(gph_status)
     gph_query = gph_sub.add_parser("query", help="search the index for nodes by name, path and text")
     gph_query.add_argument("text", metavar="TEXT", help="the words to look for")
     gph_query.add_argument("--kind", choices=NODE_KINDS, help="only nodes of this kind")
@@ -1511,6 +1530,12 @@ def build_parser() -> argparse.ArgumentParser:
     gph_why = gph_sub.add_parser("why", help="what explains a file or a symbol: the docs, runs, items, specs, decisions and PRs")
     gph_why.add_argument("target", metavar="TARGET", help="a file path or a node id (a symbol is taken as its file)")
     _graph_arg(gph_why)
+    gph_impact = gph_sub.add_parser("impact", help="the users of a change: files here, and rows in the workspace's other repositories")
+    gph_impact.add_argument("--base", metavar="COMMIT",
+                            help="the full id of the commit to diff against (default: the commit the index was built at)")
+    gph_impact.add_argument("--path", action="append", type=_graph_path, metavar="PATH",
+                            help="a changed path, repeatable (default: the tracked paths that differ from --base)")
+    _graph_arg(gph_impact)
     return parser
 
 
@@ -1596,6 +1621,8 @@ def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = No
                 if args.json:
                     return [_graph_json(report.status_json(meta, counts, now, langs))], 0
                 return report.status_lines(meta, counts, now, langs), 0
+            if args.graph_command == "impact":
+                return _graph_impact(conn, repo, args, commit, snapshot)
             if args.graph_command == "query":
                 hits = graph_store.search(conn, args.text, args.kind, args.limit)
                 if args.json:
@@ -1623,6 +1650,65 @@ def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = No
         return None  # a store that opens but holds a value of another type is no index either; never a traceback
 
 
+def _impact_links(repo: Path, snapshot: Path | None):
+    """`(the links, the provider's id, why there are none)` for `graph impact`: inside a run, only the run's pinned
+    `links.sqlite` beside the snapshot, and no links at all when the run has none (the live file is never read);
+    outside a run, the live links file, and only with the user's `workspace.graph` on."""
+    import sqlite3
+
+    from agentflow import graph_links, graph_store, graph_workspace, pack
+
+    in_run = snapshot is not None or "AGENTFLOW_RUN" in os.environ
+    if not in_run and not graph_workspace.enabled():
+        return None, "", "cross-repository links are off (workspace.graph)"
+    if in_run:
+        none = "no links are pinned for this run"
+        if snapshot is None:  # a run with no pinned index has no pinned links either
+            return None, "", none
+        path = snapshot.parent / graph_links.RUN_FILE
+    else:
+        none, path = "no links yet: run `agentflow graph build --all`", graph_links.links_path()
+    try:
+        links = graph_links.load(path)
+    except (graph_store.Unusable, sqlite3.Error, OSError, ValueError):
+        return None, "", none
+    ident = graph_workspace.member_id(pack.checkout_root(repo))
+    if not links.repos:  # no file at all reads as no links
+        return None, ident, none
+    if ident not in links.repos:
+        return None, ident, "this repository is not in the workspace's links"
+    return links, ident, ""
+
+
+def _graph_impact(conn, repo: Path, args: argparse.Namespace, commit: str, snapshot: Path | None) -> tuple[list[str], int]:
+    """What `graph impact` prints: the changed paths (`--path`, else the tracked paths that differ from `--base`, which
+    is the index's commit by default), the files here that use them (from the store) and the rows other repositories
+    hold on them (from the links). Exit 1 only when `--base` is refused or git cannot diff it."""
+    import dataclasses
+
+    from agentflow import graph_git, graph_impact, graph_report, graph_store
+
+    here_dir = Path.cwd()
+    base = args.base if args.base is not None else commit
+    if not graph_git.is_commit(here_dir, base):
+        if args.base is None:
+            return ["error: the commit the index was built at is not in this repository: run `agentflow graph build`"], 1
+        return ["error: --base must be the full id of a commit this repository has (not a branch, tag or short id)"], 1
+    paths = sorted(set(args.path)) if args.path else graph_git.changed_paths(here_dir, base)
+    if paths is None:
+        return [f"error: git could not list the paths that differ from {graph_report.sha12(base)}"], 1
+    cut = max(len(paths) - graph_impact.PATHS_MAX, 0)
+    paths = paths[:graph_impact.PATHS_MAX]
+    used = [graph_impact.Here(*row) for row in graph_store.importers(conn, paths, graph_impact.JSON_CAP)]
+    links, provider, off = _impact_links(repo, snapshot)
+    caps = {"rows_cap": graph_impact.JSON_CAP, "repos_cap": graph_impact.JSON_CAP} if args.json else {}
+    result = dataclasses.replace(graph_impact.impact(paths, used, links, provider, commit=commit, off=off, **caps),
+                                 paths_more=cut)
+    if args.json:
+        return [_graph_json(graph_report.impact_json(result))], 0
+    return graph_report.impact_lines(result), 0
+
+
 def _why_nodes(conn, target) -> list[str]:
     """The node ids `graph why` explains for `target`: itself when it is a file, a doc or a context node, else (a
     symbol, a section) the file or doc at its path."""
@@ -1634,40 +1720,191 @@ def _why_nodes(conn, target) -> list[str]:
     return files or [target.id]
 
 
+def _graph_member(repo: Path):
+    """The workspace's member whose main checkout holds `repo` (`pack.checkout_root`: a linked worktree is its
+    main checkout's), or None."""
+    from agentflow import graph_workspace, pack
+
+    here = pack.checkout_root(repo)
+    for member in graph_workspace.members()[0]:
+        if pack.checkout_root(member.path) == here:
+            return member
+    return None
+
+
+def _graph_relink(focus: str | None) -> tuple[list[str], bool]:
+    """The lines of one relink (of the pairs `focus` is on, or every pair) and whether it failed. A busy links file
+    is a line that is not a failure; any other error is one error line, never an exception."""
+    from agentflow import graph_build, graph_links, graph_report, graph_store, graph_workspace
+    from agentflow.doctor import printable
+
+    try:
+        return graph_report.relink_lines(graph_workspace.relink(focus)), False
+    except graph_links.LinksBusy:
+        return ["links: another process is updating the links: run the build again to relink"], False
+    except (graph_build.BuildError, graph_store.Unusable) as exc:
+        return [f"error: links: {printable(exc)}"], True
+    except Exception as exc:
+        return [f"error: links: {type(exc).__name__}: {printable(exc)}"], True
+
+
+def _graph_build_here(repo: Path, args: argparse.Namespace, cfg, why: Exception | None) -> int:
+    """`graph build` in one repository. A pack with `graph.enabled` builds as before. Otherwise, with the user's
+    `workspace.graph` on and the checkout in the workspace, it builds (a pack that has it off, or no pack, from the
+    engine's settings); else it says why not. A linked repository is relinked afterwards."""
+    from agentflow import graph_build, graph_report, graph_store, graph_workspace, pack
+    from agentflow.doctor import printable
+
+    key = graph_workspace.enabled()
+    member = _graph_member(repo) if key else None
+    if member is not None:  # a member's store may not land in another member's tree or over its store
+        refused = graph_workspace.refusal_at(member, graph_store.path_for(pack.state_dir(repo)))
+        if refused is not None:
+            print(f"error: {printable(refused)}")
+            return 1
+    try:
+        if cfg is not None and cfg.graph.enabled:
+            result = graph_build.build(repo, cfg, full=args.full)
+        elif member is None:  # before `build`, which would otherwise be the first to touch the state dir
+            print(graph_report.OFF if why is None else f"error: {printable(why)}")
+            return 1
+        else:
+            settings = graph_build.Settings.of(cfg) if cfg is not None else graph_workspace.settings_for(member)
+            result = graph_build.build_with(repo, settings, full=args.full)
+    except graph_build.BuildError as exc:
+        print(f"error: {printable(exc)}")
+        return 1
+    print("\n".join(graph_report.build_lines(result)))
+    if not key:
+        return 0
+    if member is None or not member.linked:
+        return 0
+    lines, failed = _graph_relink(member.id)
+    print("\n".join(lines))
+    return 1 if failed else 0
+
+
+def _graph_all(args: argparse.Namespace) -> int:
+    """`graph build --all` and `graph status --all`: each indexed repository of the workspace in turn (a block each,
+    headed as `_run_all` does), then the links. A repository that fails is one error line and does not stop the
+    others. It is not `_run_all`: it includes the repositories with no pack when `workspace.graph` is on."""
+    import time
+
+    from agentflow import graph_build, graph_links, graph_report, graph_store, graph_workspace
+    from agentflow.doctor import printable
+
+    building = args.graph_command == "build"
+    for given, why in ((args.chdir, "-C: it runs in each repository of your workspace"),
+                       (getattr(args, "config", None), "--config: each repository uses its own pack"),
+                       (getattr(args, "json", False), "--json: it prints one block for each repository")):
+        if given:
+            print(f"error: --all cannot be combined with {why}")
+            return 1
+    placed, notes = graph_workspace.placements()
+    found = [place.member for place in placed]
+    if not found:
+        if _workspace_or_error() is None:
+            return 1
+        print("graph: no repository in the workspace is indexed")
+        return 0
+    if not any(member.indexed for member in found):
+        print("graph: no repository in the workspace is indexed")
+        return 0
+    failed = False
+    first = True
+    shown_lines: list[str] = []
+    for place in placed:
+        member = place.member
+        if not member.indexed:
+            continue
+        print(("" if first else "\n") + f"== {printable(member.label)} (-C {shlex.quote(printable(member.path))}) ==")
+        first = False
+        try:
+            if building and place.note is not None:  # nothing is built where it would land in another member
+                print(f"error: {printable(place.note)}")
+                failed = True
+            elif building:
+                result = graph_build.build_with(member.path, graph_workspace.settings_for(member), full=args.full,
+                                                store=place.store)
+                print("\n".join(graph_report.build_lines(result)))
+            else:
+                shown = _graph_read(member.path, args)
+                if shown is None:
+                    print(graph_report.NO_INDEX)
+                    failed = True
+                else:
+                    print("\n".join(shown[0]))
+                    failed = failed or bool(shown[1])
+        except graph_build.BuildError as exc:
+            print(f"error: {printable(exc)}")
+            failed = True
+        except Exception as exc:  # one repository's failure is one line, never the end of the others
+            print(f"error: {printable(member.label)}: {type(exc).__name__}: {printable(exc)}")
+            failed = True
+    if graph_workspace.enabled():
+        print()
+        if building:
+            lines, bad = _graph_relink(None)
+            failed = failed or bad
+        else:
+            try:
+                lines = graph_report.links_status_lines(graph_links.load(graph_links.links_path()), time.time())
+            except (graph_store.Unusable, OSError):
+                lines = ["links: the links file cannot be read: run `agentflow graph build --all`"]
+        print("\n".join(lines))
+        shown_lines = lines
+    for note in notes[:graph_report.NOTES_SHOWN]:
+        line = f"note: {printable(note)}"
+        if line not in shown_lines:  # the relink repeats the notes the members gave
+            print(line)
+    return 1 if failed else 0
+
+
 def cmd_graph(args: argparse.Namespace) -> int:
     """`graph build` indexes the base branch; `status`, `query`, `show` and `why` read what it built, even when
     `graph.enabled` has since been turned off. Inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` set) they read the run's
     pinned snapshot. `build` refuses in any agent session: `AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` present, even
     empty (the runner never sets either in its own process: its pin calls `graph_build.build`). Every store byte and every message is printed through `printable`;
-    the `--json` views go through `json.dumps`, which writes every control and non-ASCII character as an escape."""
-    from agentflow import graph_build, graph_pin, graph_report
+    the `--json` views go through `json.dumps`, which writes every control and non-ASCII character as an escape.
+    `build` and `status` take `--all` (`_graph_all`); with the user's `workspace.graph` on, `build` also works in a
+    repository whose pack has the graph off or that has no pack."""
+    from agentflow import graph_pin, graph_report
     from agentflow.doctor import printable
+    from agentflow.pack import PackError
 
-    if args.graph_command == "build":
+    every = getattr(args, "graph_all", False)
+    if args.graph_command == "build" or every:  # `status --all` reads live stores and the live links: never in a run
         for name in (graph_pin.ENV, "AGENTFLOW_RUN"):
             if name in os.environ:
-                print(f"error: graph build cannot run inside an agentflow run ({name} is set)")
+                print(f"error: graph {args.graph_command}{' --all' if every and args.graph_command != 'build' else ''} "
+                      f"cannot run inside an agentflow run ({name} is set)")
                 return 1
+    if getattr(args, "graph_all", False):
+        return _graph_all(args)
+    cfg, why = None, None
     try:
-        repo, cfg = _find_repo(), _load_cfg(args)
+        repo = _find_repo()
+        try:
+            # inside a run, `impact` reads only the pinned files, so it reads no pack: `--config` is not opened
+            if not (args.graph_command == "impact" and graph_pin.ENV in os.environ):
+                cfg = _load_cfg(args)
+        except PackError as exc:
+            if args.graph_command != "build":
+                raise
+            why = exc  # `build` may still build a repository with no pack (workspace.graph)
     except _human_errors() as exc:
         print(f"error: {printable(exc)}")
         return 1
     if args.graph_command == "build":
-        if not cfg.graph.enabled:  # before `build`, which would otherwise be the first to touch the state dir
-            print(graph_report.OFF)
-            return 1
-        try:
-            result = graph_build.build(repo, cfg, full=args.full)
-        except graph_build.BuildError as exc:
-            print(f"error: {printable(exc)}")
-            return 1
-        print("\n".join(graph_report.build_lines(result)))
-        return 0
+        return _graph_build_here(repo, args, cfg, why)
     try:
         snapshot = graph_pin.env_snapshot(repo, os.environ)
     except ValueError as exc:  # a refused value is an error, never a fall back to the live store
         print(f"error: {printable(exc)}")
+        return 1
+    if args.graph_command == "impact" and snapshot is None and graph_pin.ENV in os.environ:
+        # present but empty: this is a run, whose pinned files are the only ones impact reads
+        print(f"error: graph impact: {graph_pin.ENV} is set but empty, so it names no pinned index (the live files are not read in a run)")
         return 1
     found = _graph_read(repo, args, snapshot)
     if found is None:

@@ -1665,12 +1665,90 @@ def graph_fields(tmp_path: Path, cmd: str = GRAPH_CMD) -> dict:
     return {"graph_snapshot": tmp_path / "runs/r/graph.sqlite", "graph_cmd": cmd, "graph_dir": tmp_path / "graph"}
 
 
-def test_graph_allow_rules():
-    assert GRAPH_READ == ("status", "query", "show", "why")
-    assert graph_allow(GRAPH_CMD) == [
-        "Bash(/u/bin/agentflow graph status)", "Bash(/u/bin/agentflow graph status *)",
-        "Bash(/u/bin/agentflow graph query *)", "Bash(/u/bin/agentflow graph show *)",
-        "Bash(/u/bin/agentflow graph why *)"]
+def test_read_only_role_gets_seven_graph_rules():
+    assert GRAPH_READ == ("status", "query", "show", "why", "impact")
+    cmd = GRAPH_CMD
+    assert graph_allow(cmd) == [f"Bash({cmd} graph status)", f"Bash({cmd} graph status *)", f"Bash({cmd} graph query *)",
+                                f"Bash({cmd} graph show *)", f"Bash({cmd} graph why *)", f"Bash({cmd} graph impact)",
+                                f"Bash({cmd} graph impact *)"]
+    assert not any("build" in rule for rule in graph_allow(cmd))
+
+
+def test_a_read_only_role_call_allows_graph_impact(claude, call, tmp_path):
+    role = dataclasses.replace(call, read_only_role=True, **graph_fields(tmp_path))
+    allow = settings_of(claude.argv(role))["permissions"]["allow"]
+    assert f"Bash({GRAPH_CMD} graph impact)" in allow and f"Bash({GRAPH_CMD} graph impact *)" in allow
+    build = settings_of(claude.argv(dataclasses.replace(role, read_only_role=False)))["permissions"]
+    assert "allow" not in build  # a build-role call gets no allow rule, impact included
+
+
+def user_graph_deny() -> str:
+    from agentflow import pack
+
+    return f"Edit(/{pack.user_state_root()}/graph/**)"
+
+
+def test_every_graph_call_denies_the_user_graph_dir(claude, call, tmp_path):
+    for base in (call, dataclasses.replace(call, read_only_role=True), dataclasses.replace(call, read_only=True),
+                 dataclasses.replace(call, read_only_role=True, dispatches=True)):
+        with_graph = dataclasses.replace(base, **graph_fields(tmp_path))
+        deny = settings_of(claude.argv(with_graph))["permissions"]["deny"]
+        assert user_graph_deny() in deny and f"Edit(/{tmp_path / 'graph'}/**)" in deny
+        # the deny holds with only the store's directory known (no snapshot, no command)
+        only_dir = dataclasses.replace(base, graph_dir=tmp_path / "graph")
+        assert user_graph_deny() in settings_of(claude.argv(only_dir))["permissions"]["deny"]
+
+
+def test_the_user_graph_deny_needs_a_home_like_the_other_user_rules(claude, call, tmp_path, monkeypatch):
+    from agentflow import layers
+
+    def no_home():
+        raise RuntimeError("no home directory")
+
+    monkeypatch.setattr(layers, "user_config_path", no_home)
+    deny = settings_of(claude.argv(dataclasses.replace(call, **graph_fields(tmp_path))))["permissions"]["deny"]
+    assert f"Edit(/{tmp_path / 'graph'}/**)" in deny and user_graph_deny() not in deny
+
+
+def test_graph_off_argv_is_unchanged(claude, call, tmp_path):
+    """No `graph_dir`: neither graph deny, and the `--settings` value is K2's, byte for byte."""
+    from agentflow import layers, pack
+    from agentflow.agents import READ_ONLY_DENY, RUNNER_ONLY_DENY
+
+    runs = tmp_path / "state/runs"
+    for base in (call, dataclasses.replace(call, read_only_role=True), dataclasses.replace(call, read_only=True)):
+        base = dataclasses.replace(base, runs_root=runs)
+        argv = claude.argv(base)
+        deny = [*(f"Edit(./{path})" for path in base.forbidden_paths), *RUNNER_ONLY_DENY, f"Edit(/{runs}/**)",
+                f"Edit(/{layers.user_config_path().parent}/**)", f"Edit(/{pack.user_state_root()}/usage_window.*)"]
+        permissions: dict = {"deny": deny}
+        if base.read_only_role:
+            permissions = {"allow": read_only_allow(base.add_dirs), "deny": [*deny, *READ_ONLY_DENY]}
+        assert argv[argv.index("--settings") + 1] == json.dumps({"permissions": permissions})
+        assert user_graph_deny() not in json.dumps(argv) and "/graph/**" not in json.dumps(argv)
+        # with the graph on, the two denies are the only change of a build call's argv
+        with_dir = claude.argv(dataclasses.replace(base, graph_dir=tmp_path / "graph"))
+        added = [r for r in settings_of(with_dir)["permissions"]["deny"] if r not in settings_of(argv)["permissions"]["deny"]]
+        assert added == [f"Edit(/{tmp_path / 'graph'}/**)", user_graph_deny()]
+
+
+def test_the_user_graph_deny_holds_with_the_workspace_key_on_and_the_graph_off(claude, call, tmp_path):  # L3
+    from agentflow import layers
+
+    runs = tmp_path / "state/runs"
+    path = layers.user_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for base in (call, dataclasses.replace(call, read_only_role=True), dataclasses.replace(call, read_only=True)):
+        base = dataclasses.replace(base, runs_root=runs)  # no `graph_dir`: this repository's graph is off
+        path.write_text("workspace:\n  graph: true\n", encoding="utf-8")
+        deny = settings_of(claude.argv(base))["permissions"]["deny"]
+        assert user_graph_deny() in deny and not [r for r in deny if r.endswith("/graph/**)") and r != user_graph_deny()]
+        assert deny.count(user_graph_deny()) == 1
+        with_dir = settings_of(claude.argv(dataclasses.replace(base, graph_dir=tmp_path / "graph")))["permissions"]["deny"]
+        assert with_dir.count(user_graph_deny()) == 1  # both on: still one rule
+        path.write_text("workspace:\n  graph: false\n", encoding="utf-8")
+        assert user_graph_deny() not in settings_of(claude.argv(base))["permissions"]["deny"]
+    path.unlink()
 
 
 def test_graph_allow_skips_unsafe_path():

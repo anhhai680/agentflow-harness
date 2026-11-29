@@ -710,7 +710,8 @@ No test calls a real model or GitHub. New tests:
 | **K1 — the code graph of one repository** | `graph_model`, the parser worker with Python (`ast`), TypeScript and JavaScript (tree-sitter), the `manifest` extractor for their manifests, the `markdown` extractor, `graph_build`, `graph_store`, `agentflow graph build\|status\|query\|show`, the `doctor` lines, `graph.enabled`, `graph.exclude`, `graph.max_file_kb`. No prompt changes. It measures Assumption 4 on this repository (success criterion 1) and checks the wheels on Linux and CI. | none |
 | **K1b — the other three languages** | C#, Java and Go in the `syntax` extractor, the XML manifests (`.csproj`, `Directory.Packages.props`, `pom.xml`) with the DTD refusal, Gradle by regular expression, the `coarse` fallback. | K1 |
 | **K2 — the context layer and the context pack** | the `backlog` and `runs` extractors, `graph why`, `context_pack`, the `{context}` slot, snapshot pinning, `memory.context_max_tokens`, `graph.build_timeout_s`, `context_injected`, the new signals, `{graph_cmd}` and the read-only allow rule. *(security overlay: `agents.py`)* | K1 |
-| **K3 — across repositories** | the `contract` extractor (OpenAPI, proto, attribute and decorator routes), `graph_link`, `workspace.graph`, `graph.share`, no-pack repositories, `graph impact`, the impact block in plan and review, the PR body section with its ready commands, `--all`. *(security overlay: `layers.py`)* | K1b; the block needs K2 |
+| **K3a — across repositories: links, impact and the PR section** (shipped in 3.22, `docs/specs/agentflow-knowledge-graph-k3a.md`) | `graph_link`, `graph_links`, `graph_workspace`, `graph_impact`, `workspace.graph`, `graph.share` (`none`, `interface`), no-pack and graph-off repositories as siblings, `graph impact`, the impact group in plan and review, the PR body section with its ready commands, `graph build --all` and `graph status --all`. *(security overlay: `layers.py`, `agents.py`)* | K1b; the group needs K2 |
+| **K3b — contracts** | the `contract` extractor (OpenAPI, proto, attribute and decorator routes) as `route` nodes and `provides` keys, which K3a's linker, `graph impact`, the group and the PR section take with no change but a table row. | K3a |
 | **K4 — precedents** | `precedent.py`, the `precedent_step` session, `autonomy.precedent` with `off` and `observe` only, the inbox line, `precedent_agreed` on the scorecard. | K2 |
 | **K5 — precedents, `auto`** | the `auto` mode and its `validate` warning. Conditional on K4's observed agreement on real runs. | K4 |
 | **K6 — diagrams and the Graph tab** | `graph_diagram`, `graph diagram`, `graph_view`, `graph.js`, the trace view on a run's page. | K1; `trace` needs K2, `repos` needs K3 |
@@ -720,7 +721,7 @@ No test calls a real model or GitHub. New tests:
 K1 is useful on its own to a person and to an interactive session, and proves the worker on two grammar families
 before three more extractors are written. K2 is the first slice that changes what an agent sees, and the first whose
 effect the scorecard can measure. No cross-repository result is shown until every language is in (K1b before K3).
-K3, K4 and K6 are independent of each other.
+K3 (K3a, then K3b), K4 and K6 are independent of each other.
 
 ## Success criteria
 
@@ -938,6 +939,46 @@ proposal; the rest are details that planning, implementation and review settled.
 17. **The sizer's call has no graph-directory deny.** Its `AgentCall` carries no `graph_dir` deny rule, because it has no edit tool (only `Read`, `Grep` and `Glob`).
 18. **A changed path is a quiet seed, and at most `CANDIDATES` (300) of them are seeds.** Like a task's `Files:` path, a path the run changed gets a line only for a fact, so the runner's own backlog commit adds no bare `- backlog.yml` line.
 19. **Known limits (from the security audit).** The pinned snapshot and the live store are not authenticated: a build-role session (`bypassPermissions` Bash, the same OS user) can rewrite them, and the pinned digest (`graph_pinned.digest`) is recorded but not checked, so they are an integrity boundary only against the read-only roles. The allow-rule command comes from the run's event log (`graph_pinned.cmd`), which a build session can also append to. The run-log readers check a file and then open it (check-then-open, a race a process of the same user could use), as `lessons.run_logs` does. The pack's titles come from the repository's docs and are human-reviewed. An answer's `human` trust means "not the runner", not authenticated.
+
+## As built in K3a (2026-11-29)
+
+Slice K3a shipped in 3.22: the workspace's repositories linked over what the index already holds (`workspace.graph`,
+`graph.share`, `links.sqlite`), `graph impact`, the "Used outside this repository" group in the plan and review
+prompts, the PR body's "Cross-repository impact" section, and `graph build --all` and `graph status --all`. Its design
+is `docs/specs/agentflow-knowledge-graph-k3a.md`. Items 1 to 10 are its amendments to this proposal; the rest are
+details that planning, implementation and review settled.
+
+1. **K3 is two slices** (amendment 1): K3a links what the index already holds; K3b adds the `contract` extractor. Success criterion 5 is K3a's.
+2. **A dedicated fixture workspace** (amendment 2): `agentflow/tests/fixtures/workspace/` holds `lib` (a PyPI and an npm package), `app` (which depends on both) and `stray` (which imports a same-named module and declares no dependency). The fixture packs and the golden `explain` files are unchanged.
+3. **A consumer is a file, joined through stored wants and gated by a package dependency** (amendment 3): §5's "exported symbols" are not linked as symbols, and a module key with no package dependency behind it gives no row.
+4. **`graph.share` ships with `none` and `interface` only** (amendment 4); `validate` refuses `all` as not built yet.
+5. **No free text of a sibling crosses** (amendment 5): a row is a label, a path, a line, a key, a grain, a confidence, a commit and a date, each checked; no doc, title, signature or docstring of a sibling is read for it.
+6. **A pack with `graph.enabled` off is indexed as a sibling under `workspace.graph`** (amendment 6), from git, with nothing written in its checkout, as a repository with no pack is.
+7. **`graph impact` joins the read-only allow rule** (amendment 7): `<path> graph impact` and `graph impact *`, seven rules in all, under the same `graph_cmd_ok` check. In a run it reads only the pinned snapshot and the `links.sqlite` beside it.
+8. **The ready command names the repository, not `-C <path>`** (amendment 8): `In app: agentflow backlog add impact-<run id> --title … --notes …`, every value through `shlex.quote`, at most 5 paths a side, never run.
+9. **The resolver's `impact` evidence and the dashboard rescan's relink are left out** (amendment 9).
+10. **The image, compose, submodule and workflow rows of §5's table have no extractor** (amendment 10), in K3a and K3b.
+11. **A member's id is sanitized.** It is `pack.repo_id` when that fits `[A-Za-z0-9_.@+-]{1,100}`, else `repo-<8 hex>`, so a folder named `Mobile App` is still linked. A label printed in a prompt, a PR body or `status --all` must fit `[A-Za-z0-9_.-]{1,64}`, else it is shown as `repo-<8 hex>`, so a consumer is never hidden by its folder's name.
+12. **The link digest covers each linkable file's blob and extractor version,** not only its keys and paths, so a moved import line or a coarse-to-exact read joins the pair again instead of keeping a stale line. Every offer and ask read is bounded.
+13. **A sibling's `paths.state_dir` cannot alias another member's store or checkout.** A linked member is refused, with a note, when its store lies inside any member's checkout, is another member's (or its default) store, or is named by two members, compared by resolved path, inode and case- and Unicode-folded text; a store whose indexed commit its repository does not have is refused too. Without this, a pack could pass a `share: none` repository's store off as its own.
+14. **Both `--all` forms refuse inside a run.** `graph status --all` reads the live stores and the live links file, which the read-only `graph status *` rule would otherwise reach from a session.
+15. **The PR section's rows and labels are in code spans,** and the command in a code block, so a path or key such as `npm/@scope/name` or `owner/repo#12` never becomes a mention, a cross-reference or emphasis. A row whose text holds a backtick or a line break is left out and counted.
+16. **"Used here" includes `references` to symbols.** An edge that ends at a symbol of a changed file (a reference with no import) lists its file, beside `imports` and `tests`.
+17. **The group sits first in the pack and inside its cap.** K2's lines are cut before the group's; a group that cannot fit at all is left out, so K2's lines keep their room. The rows' ids (`link:<provider>:<consumer>:<n>`) lead `context_injected.ids`.
+18. **The doubt reviewers get the review paths** (spec section 6, literally): a `spec_review` or `plan_review` has the review role, so it looks at what the run changed so far, mostly the spec or the plan, and usually gets the `none in the N other repositories` line.
+19. **Known limits (from review).**
+    - A hostile sibling can deny a link, never show a row: a member with its own `paths.state_dir` that another pack also names is refused along with it, and on a case-sensitive filesystem two state dirs that differ only in case are both refused.
+    - Writing a run's `links.sqlite` makes the run's directory `0700` (`graph_links.save` keeps its folder private).
+    - The `Edit` deny on `<user state root>/graph/**` is added to the calls of a run with the graph on, beside K2's deny, and to every call while the user's `workspace.graph` is on, since a member with the graph off is still linked. A build-role session under `bypassPermissions` can still rewrite the links file and any store, as K2's item 19 says of the store; the readers treat both as hostile input, and the read-only allow list stays the hard boundary.
+    - A relink refreshes every linked repository's commit and date, while a pair off the focus's side keeps its rows until a relink on its side, so such a row can show a newer commit than it was joined at.
+    - A second `graph build --all` with no new commit parses nothing and joins no pair, but writes the links file again, since each repository's build date moved.
+20. **A hidden label is the id's own hash.** A label outside `[A-Za-z0-9_.-]{1,64}` is shown as `repo-<8 hex>` with the 8 hex of the id's trailing path hash, so it is the same string `member_id` gives a sanitized id (the id's sha256 only for an id with no such hash), in prompts, the PR body, `graph impact` and `status --all` alike. A prompt's row line also shows the index's date: `- app (index at 9f1c2ab, 2026-11-26): …`; a date that cannot be read is `date unknown` everywhere.
+21. **A store belongs to its repository.** A sibling's store is read only when the `repo_id` in its `meta.settings` (which every build writes) is that repository's `pack.repo_id`, so a pack naming a store outside the workspace is refused before its commit is checked.
+22. **A build never lands in another member.** `graph build --all`, and `graph build` in a member, build nothing for a member whose store would lie inside any member's checkout or be another member's own or default store (the relink's placement rules), or whose `.agentflow/config.yaml` is a symlink or cannot be read; a member is built into the store path read from the share gate's document.
+23. **A crafted store costs a bounded read.** The offer indexes packages by manifest folder (a module costs its path's depth), the join groups a key's files once, a want's facts are read only up to 256 KB (else line 1), and the relink's deadline is checked every 1,000 rows of an offer or an ask.
+24. **Held rows are gated again.** A run pins only the rows of consumers linked at its start, also when its relink did not finish, and pins no links when the workspace does not link its own repository; the PR section is left out with `workspace.graph` off and leaves out a consumer that is no longer linked. A relink that skips a sibling's store is one `graph_stale` (`links: <n> repositories of the workspace were skipped`), and a pinned links file gone or unreadable at the PR body is the prompts' fixed `graph_stale`.
+25. **The extra deny follows the key.** `Edit(/<user state root>/graph/**)` is in every agent call's `--settings` while `workspace.graph` is on, even in a repository with the graph off; with both off the argv is K2's.
+26. **A links row is read against the store's grammar.** A row whose key is not a package key for grain `package`, or a module key for grain `module`, is dropped at load and fails `safe_row`; "and N more" counts only the dropped rows a changed path touches. Inside a run `graph impact` reads no pack, so it never opens a `--config` it is given.
 
 ## Next step
 

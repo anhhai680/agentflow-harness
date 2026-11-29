@@ -56,7 +56,13 @@ resolved from coarse facts is `heuristic`.
 
 **The store.** A store the repository could have written (`paths.state_dir` inside its checkout) is refused before
 anything is made; one whose `quick_check` fails is not copied, and the build starts from a new schema. A damaged
-page the build meets anyway is a `BuildError` (`sqlite3.DatabaseError`), never a traceback.
+page the build meets anyway is a `BuildError` (`sqlite3.DatabaseError`), never a traceback. Each build records
+`meta.link_digest` (`graph_store.link_digest`), so a workspace relink can skip a repository whose offer and ask
+did not move.
+
+**The inputs.** A build reads `Settings`, not a `Config`: `build` takes them from a loaded pack (`Settings.of`) once
+`graph.enabled` holds, and `build_with(repo, Settings.engine(repo))` builds a repository with no pack from the engine
+defaults, writing nothing in its checkout.
 """
 
 from __future__ import annotations
@@ -76,7 +82,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import graph_backlog, graph_git, graph_parse, graph_runs, graph_store, lessons, pack, safeio
+from agentflow import detect, graph_backlog, graph_git, graph_parse, graph_runs, graph_store, layers, lessons, pack, safeio
 from agentflow.graph_git import Entry
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import OVER_CAP, Ignore
@@ -185,19 +191,64 @@ def _locked(directory: Path) -> Iterator[None]:
         os.close(fd)
 
 
+@dataclass(frozen=True)
+class Settings:
+    """What a build reads of a repository's config: a value, so a repository with no pack can be built too."""
+
+    base_branch: str
+    docs: Mapping[str, object]  # `project.docs`, whose folders are the doc roots
+    exclude: tuple[str, ...]  # `graph.exclude`
+    max_file_kb: int  # `graph.max_file_kb`
+    backlog_path: str  # the backlog file of a `backlog` work source, else ""
+
+    @classmethod
+    def of(cls, cfg: Config) -> Settings:
+        """The settings of a loaded pack."""
+        source = cfg.work_source
+        return cls(
+            base_branch=cfg.project.base_branch, docs=cfg.project.docs, exclude=tuple(cfg.graph.exclude),
+            max_file_kb=cfg.graph.max_file_kb,
+            backlog_path=source.path if source is not None and source.kind == "backlog" else "",
+        )
+
+    @classmethod
+    def engine(cls, repo: Path) -> Settings:
+        """The settings of a repository with no pack: the engine defaults (the user file may set none of these keys,
+        and no starter is named), the base branch `detect.default_branch` finds, and no backlog."""
+        merged, _ = layers.merge(layers.base_layers(None))
+        graph = merged.get("graph") if isinstance(merged.get("graph"), dict) else {}
+        project = merged.get("project") if isinstance(merged.get("project"), dict) else {}
+        docs = project.get("docs") if isinstance(project.get("docs"), dict) else {}
+        exclude = graph.get("exclude") if isinstance(graph.get("exclude"), list) else []
+        kb = graph.get("max_file_kb")
+        return cls(
+            base_branch=detect.default_branch(Path(repo))[0], docs=dict(docs),
+            exclude=tuple(str(pattern) for pattern in exclude),
+            max_file_kb=kb if type(kb) is int and kb > 0 else 512, backlog_path="",
+        )
+
+
 def build(repo: Path, cfg: Config, *, full: bool = False, download: bool = True, commit: str | None = None,
           deadline: float | None = None) -> Result:
     """Index `commit` (default: the base branch's) into the repository's store; see the module docstring.
 
     `deadline` is a `time.monotonic()` value: a build still working past it raises `BuildError(TIMED_OUT)`."""
-    started = time.monotonic()
     if not cfg.graph.enabled:
         raise BuildError(DISABLED)
+    return build_with(repo, Settings.of(cfg), full=full, download=download, commit=commit, deadline=deadline)
+
+
+def build_with(repo: Path, settings: Settings, *, full: bool = False, download: bool = True,
+               commit: str | None = None, deadline: float | None = None, store: Path | None = None) -> Result:
+    """`build` from `settings`, whatever `graph.enabled` says: the caller decided the repository is built. The store
+    is `store` when given (the path a workspace member's placement was checked at), else at `pack.state_dir`'s place
+    (the default for a repository with no pack); nothing is written in the checkout."""
+    started = time.monotonic()
     if not graph_store.fts5_available():
         raise BuildError("this Python's SQLite has no FTS5: use a Python whose SQLite has FTS5")
     repo = Path(repo)
-    target = _target(repo, cfg.project.base_branch, commit)
-    store = graph_store.path_for(pack.state_dir(repo))
+    target = _target(repo, settings.base_branch, commit)
+    store = Path(store) if store is not None else graph_store.path_for(pack.state_dir(repo))
     checkout = pack.checkout_root(repo)
     try:  # before the lock: nothing is made inside the checkout
         graph_store.outside(store, checkout)
@@ -210,7 +261,7 @@ def build(repo: Path, cfg: Config, *, full: bool = False, download: bool = True,
             raise BuildError(f"cannot start a build of {store}: {exc}") from exc
         try:
             try:
-                result = _Build(repo, cfg, conn, target, fresh=full, download=download, deadline=deadline).run(started)
+                result = _Build(repo, settings, conn, target, fresh=full, download=download, deadline=deadline).run(started)
                 graph_store.publish(conn, temp, store)
             except graph_git.ReadFailed as exc:
                 raise BuildError(f"git could not read a blob of {target[:12]}: {exc}") from exc
@@ -270,17 +321,16 @@ def _judged(state_name: str) -> str:
 class _Build:
     """One build's working state over the temp copy of the store."""
 
-    def __init__(self, repo: Path, cfg: Config, conn, commit: str, *, fresh: bool, download: bool,
+    def __init__(self, repo: Path, given: Settings, conn, commit: str, *, fresh: bool, download: bool,
                  deadline: float | None = None) -> None:
         self.repo, self.conn, self.commit, self.fresh_store, self.download = repo, conn, commit, fresh, download
         self.deadline = deadline
         self.repo_id = pack.repo_id(pack.checkout_root(repo))
-        self.doc_roots = doc_roots(cfg.project.docs)
-        self.limit = cfg.graph.max_file_kb * 1024
-        source = cfg.work_source
-        self.backlog_path = source.path if source is not None and source.kind == "backlog" else ""
-        self.exclude = Ignore({"": "\n".join(cfg.graph.exclude)})
-        self.settings = json.dumps({"exclude": list(cfg.graph.exclude), "max_file_kb": cfg.graph.max_file_kb,
+        self.doc_roots = doc_roots(given.docs)
+        self.limit = given.max_file_kb * 1024
+        self.backlog_path = given.backlog_path
+        self.exclude = Ignore({"": "\n".join(given.exclude)})
+        self.settings = json.dumps({"exclude": list(given.exclude), "max_file_kb": given.max_file_kb,
                                     "doc_roots": list(self.doc_roots), "repo_id": self.repo_id,
                                     "backlog": self.backlog_path, "engine": pack.ENGINE_VERSION}, sort_keys=True)
         self.meta = graph_store.meta(conn)
@@ -314,7 +364,8 @@ class _Build:
         self._context_files()
         self._runs()
         graph_store.set_meta(self.conn, commit=self.commit, built_at=f"{time.time():.0f}", engine=pack.ENGINE_VERSION,
-                             languages=json.dumps(offered, sort_keys=True), settings=self.settings)
+                             languages=json.dumps(offered, sort_keys=True), settings=self.settings,
+                             link_digest=graph_store.link_digest(self.conn))
         graph_store.prune_facts(self.conn)
         if self.left_out_now:
             graph_store.purge_search(self.conn)

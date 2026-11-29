@@ -1,0 +1,7 @@
+{
+  "name": "toy-app",
+  "version": "1.0.0",
+  "dependencies": {
+    "toy-greet": "^1.0.0"
+  }
+}

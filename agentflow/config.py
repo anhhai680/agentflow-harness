@@ -447,6 +447,7 @@ GRAPH_EXCLUDE_MAX = 64  # `graph.exclude` entries
 GRAPH_PATTERN_MAX = 200  # characters in one `graph.exclude` pattern
 GRAPH_FILE_KB = (1, 4096)  # the range of `graph.max_file_kb`
 GRAPH_TIMEOUT_S = (1, 600)  # the range of `graph.build_timeout_s`
+GRAPH_SHARES = ("none", "interface")  # what `graph.share` tells the other repositories of a workspace
 CONTEXT_TOKENS = (0, 4000)  # the range of `memory.context_max_tokens`
 
 
@@ -456,6 +457,7 @@ class GraphPolicy:
     exclude: tuple[str, ...] = ()  # `.gitignore`-style patterns left out, on top of `.gitignore` and the fixed list
     max_file_kb: int = 512  # a larger file gets a file node and is not parsed
     build_timeout_s: int = 30  # the longest a run's start waits for the graph to build; a slower build is left behind
+    share: str = "interface"  # what the workspace's other repositories are told: `none`, or `interface`
 
 
 @dataclass
@@ -1772,6 +1774,7 @@ def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, .
             exclude=tuple(_string_list(graph.get("exclude") or [], "graph.exclude")),
             max_file_kb=_optional(graph, "max_file_kb", "graph", int, 512),
             build_timeout_s=_optional(graph, "build_timeout_s", "graph", int, 30),
+            share=_optional(graph, "share", "graph", str, "interface"),
         ),
         issues=IssuePolicy(
             in_progress_label=_optional(issues, "in_progress_label", "issues", str, "agentflow:in-progress"),
@@ -2960,6 +2963,10 @@ class _Validator:
         low, high = GRAPH_TIMEOUT_S
         if isinstance(pol.build_timeout_s, bool) or not low <= pol.build_timeout_s <= high:
             self.error("graph.build_timeout_s", f"must be a whole number of seconds from {low} to {high}")
+        if pol.share == "all":
+            self.error("graph.share", "`all` is not built yet: use `none` or `interface`")
+        elif pol.share not in GRAPH_SHARES:
+            self.error("graph.share", "must be `none` or `interface`")
         if len(pol.exclude) > GRAPH_EXCLUDE_MAX:
             self.error("graph.exclude", f"must hold at most {GRAPH_EXCLUDE_MAX} patterns")
         for i, pattern in enumerate(pol.exclude):
@@ -3579,7 +3586,8 @@ class _Validator:
             self.backlog(self.cfg.dashboard["backlog"])
 
     def workspace(self) -> None:
-        """`workspace`: personal lists of repositories, the run cap and the merged digest. The shape is checked
+        """`workspace`: personal lists of repositories, the run cap, the merged digest and the cross-repository graph
+        (`workspace.graph`). The shape is checked
         wherever the block came from; a pack that sets any key (`layers.WORKSPACE_KEYS`) gets a warning, because only
         the user file is read for it."""
         try:

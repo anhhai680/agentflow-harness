@@ -450,6 +450,22 @@ def test_a_new_engine_judges_every_path_again(repo_a, cfg, monkeypatch):
     assert json.loads(read(repo_a, graph_store.meta)["settings"])["engine"] == "99.0"
 
 
+def test_an_engine_upgrade_resolves_again_and_parses_nothing(tmp_path, cfg, monkeypatch):
+    repo = make_repo(tmp_path, {"web/a.js": b'import greet from "toy-greet";\nexport const a = greet;\n'})
+    need_grammars()
+    build(repo, cfg, download=False)
+    conn = sqlite3.connect(store_of(repo))  # a store an older engine built holds no npm key
+    conn.execute("DELETE FROM wants WHERE key LIKE 'pkg:npm/%'")
+    conn.commit()
+    conn.close()
+    assert not [r for r in read(repo, graph_store.dump)["wants"] if r[0].startswith("pkg:npm/")]
+    monkeypatch.setattr(pack, "ENGINE_VERSION", "9.9")
+    seen = spy_on_parser(monkeypatch)
+    upgraded = build(repo, cfg, download=False)
+    assert upgraded.full and seen == []
+    assert ("pkg:npm/toy-greet", "web/a.js") in [tuple(r) for r in read(repo, graph_store.dump)["wants"]]
+
+
 def test_a_nested_gitignore_applies_below_its_folder_only(tmp_path, cfg):
     repo = make_repo(tmp_path, {"pkg/.gitignore": b"gen_*.py\n", "pkg/gen_a.py": b"A = 1\n", "gen_b.py": b"B = 1\n",
                                 "pkg/sub/gen_c.py": b"C = 1\n"}, force=True)
@@ -812,3 +828,99 @@ def test_the_provider_cache_of_one_build_is_bounded(monkeypatch):
         assert len(idx._providers) <= graph_build.PROVIDERS_CACHE_MAX
     assert idx.providers("k0") == ["p/k0"]  # a key dropped from the cache is asked of the store again
     assert len(asked) == graph_build.PROVIDERS_CACHE_MAX + 11
+
+
+# --- the offer, the ask, the link digest and a build with no pack ---
+
+TWO_PACKAGES = {
+    "pyproject.toml": b'[project]\nname = "toylib"\ndependencies = ["requests"]\n',
+    "toylib/greet.py": b"import requests\n\ndef hello():\n    return 1\n",
+    "package.json": b'{"name": "toy-greet"}',
+    "index.js": b'\nimport x from "left-pad";\n',
+    "README.md": b"# Toy\n",
+}
+
+
+def test_offer_and_ask_of_a_two_package_repo(tmp_path, cfg):
+    repo = make_repo(tmp_path, TWO_PACKAGES)
+    build(repo, cfg)
+    off, ask = read(repo, graph_store.offer, "r"), read(repo, graph_store.ask, "r")
+    assert off.repo == ask.repo == "r"
+    assert {p.key for p in off.packages} == {"pkg:pypi/toylib", "pkg:npm/toy-greet"}
+    assert ("py:toylib.greet", "toylib/greet.py", "pkg:pypi/toylib") in {(m.key, m.path, m.package) for m in off.modules}
+    assert ("pkg:pypi/requests", "pyproject.toml", 1) in {(w.key, w.path, w.line) for w in ask.needs}
+    assert ("pkg:npm/left-pad", "index.js", 2) in {(w.key, w.path, w.line) for w in ask.wants}
+    assert ("py:requests", "toylib/greet.py", 1) in {(w.key, w.path, w.line) for w in ask.wants}
+    assert not any(w.key.startswith("path:") for w in ask.wants)
+
+
+def test_ask_leaves_out_keys_the_repo_provides(tmp_path, cfg):
+    repo = make_repo(tmp_path, {**TWO_PACKAGES, "toylib/cli.py": b"import toylib.greet\n"})
+    build(repo, cfg)
+    wants = {(w.key, w.path) for w in read(repo, graph_store.ask, "r").wants}
+    assert ("py:toylib.greet", "toylib/cli.py") not in wants  # toylib/greet.py provides it
+    assert ("py:toylib", "toylib/cli.py") in wants  # a folder with no `__init__.py` provides no `py:toylib`
+
+
+def test_link_digest_moves_only_with_offer_or_ask(tmp_path, cfg):
+    repo = make_repo(tmp_path, TWO_PACKAGES)
+    build(repo, cfg)
+    first = read(repo, graph_store.meta)["link_digest"]
+    assert len(first) == 16 and int(first, 16) >= 0
+    assert first == read(repo, graph_store.link_digest)
+    commit(repo, {"README.md": b"# Toy\n\nMore words.\n"})
+    build(repo, cfg)
+    assert read(repo, graph_store.meta)["link_digest"] == first
+    commit(repo, {"index.js": b"\n// a comment\nimport x from \"left-pad\";\n"})  # only the import's line moves
+    build(repo, cfg)
+    moved = read(repo, graph_store.meta)["link_digest"]
+    assert moved != first and ("pkg:npm/left-pad", "index.js", 3) in {
+        (w.key, w.path, w.line) for w in read(repo, graph_store.ask, "r").wants}
+    commit(repo, {"README.md": b"# Toy\n\nEven more words.\n"})
+    build(repo, cfg)
+    assert read(repo, graph_store.meta)["link_digest"] == moved
+    commit(repo, {"toylib/greet.py": b"import requests\nimport numpy\n\ndef hello():\n    return 1\n"})
+    build(repo, cfg)
+    assert read(repo, graph_store.meta)["link_digest"] != moved
+
+
+def test_build_with_engine_settings_needs_no_pack(tmp_path):
+    from agentflow import graph_build
+
+    repo = make_repo(tmp_path, {"a.py": b"x = 1\n", "docs/guide.md": b"# Guide\n"})
+    settings = graph_build.Settings.engine(repo)
+    assert settings.base_branch == "main" and settings.backlog_path == ""
+    assert settings.max_file_kb == 512 and settings.exclude == ()
+    assert graph_build.doc_roots(settings.docs) == ("docs", "docs/plans")
+    result = graph_build.build_with(repo, settings)
+    assert result.commit == run_git(repo, "rev-parse", "HEAD").strip()
+    assert not (repo / ".agentflow").exists() and run_git(repo, "status", "--porcelain", "--ignored") == ""
+    assert store_of(repo).is_file() and not store_of(repo).resolve().is_relative_to(repo.resolve())
+
+
+def test_settings_of_a_config_carry_what_the_build_reads(cfg):
+    from agentflow import graph_build
+
+    settings = graph_build.Settings.of(cfg)
+    assert settings.base_branch == cfg.project.base_branch and settings.docs == cfg.project.docs
+    assert settings.exclude == tuple(cfg.graph.exclude) and settings.max_file_kb == cfg.graph.max_file_kb
+    source = cfg.work_source
+    assert settings.backlog_path == (source.path if source is not None and source.kind == "backlog" else "")
+
+
+def test_build_and_build_with_of_settings_give_the_same_graph(tmp_path, cfg, monkeypatch):
+    from agentflow import graph_build
+
+    for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):  # the two commits get one id, even across a second
+        monkeypatch.setenv(name, "2026-01-01T00:00:00Z")
+    a, b = make_repo(tmp_path, REPO_A, "a"), make_repo(tmp_path, REPO_A, "b")
+    assert run_git(a, "rev-parse", "HEAD") == run_git(b, "rev-parse", "HEAD")
+    build(a, cfg)
+    graph_build.build_with(b, graph_build.Settings.of(cfg))
+
+    def strip(repo: Path) -> dict:
+        rid = pack.repo_id(repo)
+        return {table: sorted(tuple(str(v).replace(rid, "R") for v in r) for r in found)
+                for table, found in graph_of(repo).items()}
+
+    assert strip(a) == strip(b)

@@ -7,7 +7,7 @@ import pytest
 from agentflow import graph_markdown, graph_python
 from agentflow.graph_manifest import extract as extract_manifest
 from agentflow.graph_model import Def, Facts, Import, Link, Ref, Section
-from agentflow.graph_resolve import file_node, provided, resolve, wanted
+from agentflow.graph_resolve import file_node, npm_package, provided, resolve, wanted
 
 FILES = {
     "pkg/__init__.py": b"",
@@ -228,7 +228,8 @@ def test_script_imports():
     facts = files["src/main.ts"]
     w = wanted("src/main.ts", facts)
     assert {"path:api/client.ts", "path:helper.ts", "path:helper.tsx", "path:lib/index.js"} <= w
-    assert not [k for k in w if "react" in k]
+    assert not [k for k in w if "react" in k and k.startswith("path:")]
+    assert "pkg:npm/react" in w
     e = _edges("src/main.ts", facts, Idx(files))
     assert {x[2] for x in e if x[0] == "imports"} == {"api/client.ts#", "helper.ts#", "lib/index.ts#"}
     assert ("references", "src/main.ts#", "api/client.ts#get", "heuristic") in e
@@ -456,3 +457,31 @@ def test_resolve_asks_only_the_project_reference_keys_it_wants():
     spy = Spy({path: facts})
     resolve("r", path, facts, spy)
     assert spy.asked and spy.asked <= wanted(path, facts)
+
+
+@pytest.mark.parametrize("spec, want", [
+    ("toy-greet", "toy-greet"), ("toy-greet/sub/x", "toy-greet"), ("@scope/name/x", "@scope/name"),
+    ("./x", None), ("../x", None), ("node:fs", None), ("/abs", None), ("@scope", None), ("bad name", None), ("", None),
+    (".", None), ("..", None), ("@scope/..", None), ("@/x", None), ("a" * 201, None),
+])
+def test_npm_package(spec, want):
+    assert npm_package(spec) == want
+
+
+def test_bare_specifier_wants_its_npm_package():
+    facts = Facts(lang="typescript", imports=(Import(module="@scope/name/x", name="y", alias="y", level=0, line=2),))
+    assert "pkg:npm/@scope/name" in wanted("src/a.ts", facts)
+
+
+def test_a_relative_specifier_wants_no_npm_package():
+    facts = _ts([Import("./x", "", "", 0, 1), Import("node:fs", "", "", 0, 2)])
+    assert not [k for k in wanted("src/a.ts", facts) if k.startswith("pkg:")]
+
+
+def test_bare_specifier_makes_no_edge():  # a package.json of the same repository provides pkg:npm/toy-greet
+    facts = _ts([Import("toy-greet", "", "", 0, 1)])
+    files = {"web.ts": facts, "package.json": Facts(lang="manifest")}
+    index = Idx(files)
+    index._keys["pkg:npm/toy-greet"] = {"package.json"}
+    _, edges = resolve("r", "web.ts", facts, index)
+    assert not [e for e in edges if e.kind == "imports"]

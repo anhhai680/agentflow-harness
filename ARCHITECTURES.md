@@ -216,6 +216,9 @@ flowchart TB
         greport["graph_report.py<br/>text and JSON views"]
         gpin["graph_pin.py<br/>a run's pinned snapshot"]
         gpack["context_pack.py<br/>pure: seeds → pointer lines"]
+        gws["graph_workspace.py<br/>who is indexed and linked, the relink"]
+        glink["graph_link.py · graph_impact.py<br/>pure: offer × ask → rows; rows × paths → impact"]
+        glinks["graph_links.py<br/>links.sqlite"]
     end
 
     flow --> pipeline
@@ -224,7 +227,12 @@ flowchart TB
     gbuild --> gctxsrc
     gbuild --> gstore
     pipeline --> gpin --> gbuild
+    gpin --> gws
+    flow --> gws
+    gws --> glink
+    gws --> glinks
     mixins --> gpack
+    mixins --> glink
     flow --> greport
     dashboard --> views
     dashboard --> hitl
@@ -258,7 +266,7 @@ flowchart TB
 | **Agent step** | `lanes.py` | `Executor.run_agent_step`: budget → model and effort → prompt → call → guards → result → gates and fix loop → rollover → commit. |
 | | `agents.py` | `ClaudeAgent` and `CodexAgent`: argv and env, stream-json parsing, cost and usage, interruptions. |
 | | `brief.py` | Renders the appended system prompt: repo rules, preamble, skill, briefs and the result contract, all read at the fork commit. |
-| **Lane mixins** | `feature_lane.py` | Plan tasks (`foreach: plan_task`), batching, per-task review, commits that tick `- [ ]`, `finish`. |
+| **Lane mixins** | `feature_lane.py` | Plan tasks (`foreach: plan_task`), batching, per-task review, commits that tick `- [ ]`, `finish`, and the PR body (with its Cross-repository impact section and `impact_listed` when the run pinned links). |
 | | `bug_eval.py` | Red/green expectations: the regression test must fail, then the fix must make it pass. |
 | | `intake.py` | What a bug or eval run starts from (`--issue`, `--log`, `--task`). |
 | | `sync_lane.py` | `finish` merges `origin/<fork_from>` and resolves conflicts in an agent session. |
@@ -299,15 +307,19 @@ flowchart TB
 | | `graph_worker.py` | The parser process: a `uv` script with six pinned packages and a hash lock (`graph_worker.py.lock`). It reads one file's bytes at a time and answers with JSON. |
 | | `graph_parse.py` | The engine's side of the worker: starts and limits the child, falls back to the stdlib mode, and checks every reply with `check_facts`. |
 | | `graph_resolve.py` | Pure: turns one file's facts into nodes and edges and names the keys (`path:`, `py:`, `pkg:`, and `ns:`, `type:`, `godir:`, `def:go:` for Java, C# and Go) that tie files together. Edges made from coarse facts are all `heuristic`. |
-| | `graph_store.py` | The SQLite store (`<state dir>/graph/graph.sqlite`), built as a copy and swapped in by rename: tables, FTS5 search, `neighbours`. Every value is a bound parameter. |
+| | `graph_store.py` | The SQLite store (`<state dir>/graph/graph.sqlite`), built as a copy and swapped in by rename: tables, FTS5 search, `neighbours`, and for the links the bounded `offer`, `ask`, `link_digest` and `importers` reads. Every value is a bound parameter. |
 | | `graph_git.py` | The reads from git: a commit's tree, the difference of two commits and blobs by id, hardened and never touching a remote or a working tree. |
 | | `graph_build.py` | `build`: the delta over the last snapshot (change list, `.gitignore`, facts, resolution), parsing only changed blobs, under `build.lock`. |
-| | `graph_report.py` | Pure: the text and JSON views of `agentflow graph build`, `status`, `query`, `show` and `why`. Answer and `model`-trust text is printed only inside a marked data block, and a model-written id or option outside it through a safe-label rule. |
+| | `graph_report.py` | Pure: the text and JSON views of `agentflow graph build`, `status`, `query`, `show`, `why` and `impact`, and the relink and links lines of `build --all` and `status --all`. Answer and `model`-trust text is printed only inside a marked data block, and a model-written id or option outside it through a safe-label rule. |
 | | `graph_backlog.py` | Pure: `backlog.yml` and `.agentflow/lessons.md` (blobs at the indexed commit) into `item` and `lesson` nodes, `depends_on`, `specifies` and `implements` edges. `human` trust; parsed in the engine process. |
 | | `graph_runs.py` | Pure: one terminal run's events into `run`, `answer` (`human` or `model`) and `pr` nodes and their edges, plus the size-capped, no-symlink readers of a run's `state.json` and log. |
-| | `graph_pin.py` | At a run's start, builds the live store at the fork commit under `graph.build_timeout_s` and copies it to `<run dir>/graph.sqlite`, the run's snapshot for life; releases it at a terminal status, cancel or archive. Fails open (`graph_stale`). `env_snapshot` checks `AGENTFLOW_GRAPH_SNAPSHOT` for the CLI. |
+| | `graph_pin.py` | At a run's start, builds the live store at the fork commit under `graph.build_timeout_s` and copies it to `<run dir>/graph.sqlite`, the run's snapshot for life; releases it at a terminal status, cancel or archive. Fails open (`graph_stale`). `env_snapshot` checks `AGENTFLOW_GRAPH_SNAPSHOT` for the CLI. With `workspace.graph` on, it also relinks this repository under the same deadline and pins its rows to `<run dir>/links.sqlite` (`graph_pinned.links`). |
 | | `context_pack.py` | Pure: seeds and a bounded subgraph into the ranked, capped `## Where to look` pointer lines. No model text, no answer or PR line, an unsafe name drops its line. |
-| | `graph_lane.py` | Executor mixin: which steps get the pack (`takes_context`), the subgraph read from the pinned snapshot, the `{context}` and `{graph_cmd}` values, `context_injected` and `memory_truncated`. |
+| | `graph_lane.py` | Executor mixin: which steps get the pack (`takes_context`), the subgraph read from the pinned snapshot, the `{context}` and `{graph_cmd}` values, `context_injected` and `memory_truncated`. With pinned links, the "Used outside this repository" group for the `plan` and review steps (`takes_impact`, `impact_block`). |
+| | `graph_link.py` | Pure: one repository's offer (its packages and module keys) and another's ask (its dependencies and unresolved imports, with lines) into link rows. A module links only through a package dependency, a repository never links itself, and the rows are capped per pair. |
+| | `graph_links.py` | The workspace's `links.sqlite` (`<state root>/graph/`, and a run's pinned copy beside its snapshot): load (read-only, hardened, every value checked, capped), save (a copy swapped in by rename, `0600`), `locked`, and `slice_for` a provider. |
+| | `graph_workspace.py` | Which repositories of the user's workspace are indexed and linked (`workspace.graph`, the fail-closed `graph.share` reader), their build settings (`settings_for`, the engine's for a repository with no pack), and `relink`: each sibling store opened as hostile input (a store another member's or inside a checkout is refused), pairs joined again only when a digest moved. |
+| | `graph_impact.py` | Pure: changed paths, the store's importers and the pinned or live rows into `graph impact`'s two groups; `safe_row`, `row_text`, the safe `label` (`repo-<8 hex>` otherwise) and the PR section's `ready_command`. |
 
 `Executor` combines the step lifecycle with every lane behaviour through mixins:
 
@@ -530,6 +542,7 @@ Runs live outside the repository, in `paths.state_dir`, which defaults to `~/.lo
 │   │   ├── results/              # checked copies of each step's result.json
 │   │   ├── transcripts/          # agent stream logs
 │   │   ├── graph.sqlite          # the run's pinned graph snapshot (graph.enabled), deleted at a terminal status
+│   │   ├── links.sqlite          # the run's pinned cross-repository rows (workspace.graph), deleted with the snapshot
 │   │   ├── handoff.md · issue.md · …
 │   ├── queue.json · done_marks.json
 ├── graph/graph.sqlite · build.lock   # the live knowledge graph store (agentflow graph build); edits denied in runs
@@ -541,6 +554,8 @@ Runs live outside the repository, in `paths.state_dir`, which defaults to `~/.lo
 ```
 
 The machine-wide usage-window file used by the governor lives at `${XDG_STATE_HOME:-~/.local/state}/agentflow/usage_window.json`. It is a scheduling aid, not a security boundary.
+
+The workspace's cross-repository links (`workspace.graph`) live at `${XDG_STATE_HOME:-~/.local/state}/agentflow/graph/links.sqlite`, beside `links.lock`; every Claude call of a run with the graph on denies edits there.
 
 ---
 

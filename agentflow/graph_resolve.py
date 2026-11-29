@@ -66,7 +66,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from agentflow.graph_model import JS_LANGS, Def, Edge, Facts, Import, Node, Ref, node_id
+from agentflow.graph_model import JS_LANGS, Def, Edge, Facts, Import, Node, Ref, module, node_id
 from agentflow.graph_select import is_test, language
 
 _JS_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js")
@@ -336,6 +336,19 @@ def _script_plan(path: str, imp: Import) -> _Plan | None:
     return _Plan((_Cand(keys, name, (imp.alias,)),), True)
 
 
+def npm_package(specifier: str) -> str | None:
+    """The npm package a bare JavaScript specifier names (`@scope/name` or the first segment), else None; never raises."""
+    segments = specifier.split("/")
+    head = segments[0]
+    if head in ("", ".", "..") or specifier.startswith("node:"):
+        return None
+    if head.startswith("@"):
+        if len(head) < 2 or len(segments) < 2 or segments[1] in ("", ".", ".."):
+            return None
+        head = f"{head}/{segments[1]}"
+    return module(head)
+
+
 def _plan(path: str, lang: str, imp: Import) -> _Plan | None:
     if lang == "python":
         return _python_plan(path, imp)
@@ -357,6 +370,10 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
         if plan is not None:
             for cand in plan.cands:
                 keys.update(cand.keys)
+        elif facts.lang in JS_LANGS:
+            package = npm_package(imp.module)
+            if package is not None:
+                keys.add(_package_key("npm", package))
     if facts.lang == "markdown":
         for link in facts.links:
             key = _link_key(path, link.target)

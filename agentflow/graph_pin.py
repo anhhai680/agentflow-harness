@@ -15,7 +15,16 @@ before the graph was pinned).
 `env_snapshot` is the read side: the `agentflow graph` commands a session runs take the snapshot's path from the
 environment, and accept only `<runs root>/<run id>/graph.sqlite`.
 
-`release` deletes the file, only ever a regular file directly in the run's own directory.
+With the user's `workspace.graph` on and this repository's `graph.share` not `none`, a run that pinned a snapshot is
+also pinned its cross-repository links: the workspace is relinked with this repository as its focus, under the same
+deadline as the build, and the rows it provides, with its pairs and the repository rows they name
+(`graph_links.slice_for`), are saved as `links.sqlite` in the run's directory (mode `0600`). That file, too, is never
+rebuilt, refreshed or replaced, so a sibling that moves on never changes what the run sees. A relink that cannot finish
+is a `graph_stale` event with a fixed `links: ...` reason (never the error's text or a sibling's value), and the run is
+pinned the rows the links file already held for it, or none. `graph_pinned.links` holds the counts, None when the step
+did not run.
+
+`release` deletes both files, only ever regular files directly in the run's own directory.
 """
 
 from __future__ import annotations
@@ -30,7 +39,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 import agentflow
-from agentflow import agents, graph_build, graph_runs, graph_store, pack, safeio
+from agentflow import agents, graph_build, graph_links, graph_runs, graph_store, graph_workspace, layers, pack, safeio
 from agentflow.state import Run, runs_root
 
 if TYPE_CHECKING:
@@ -81,6 +90,19 @@ def snapshot_path(run: Run) -> Path | None:
         return None
 
 
+def links_path(run: Run) -> Path | None:
+    """The run's pinned links file when `state["graph"]["links"]` holds its counts and it is a regular file (not a
+    link) in the run's directory, else None."""
+    pinned = run.state.get("graph")
+    if not isinstance(pinned, dict) or not isinstance(pinned.get("links"), dict):
+        return None
+    path = run.dir / graph_links.RUN_FILE
+    try:
+        return path if stat.S_ISREG(os.lstat(path).st_mode) else None
+    except (OSError, ValueError):
+        return None
+
+
 def env_snapshot(repo: Path, environ: Mapping[str, str]) -> Path | None:
     """The snapshot `ENV` names, or None when it is unset or empty.
 
@@ -115,7 +137,7 @@ def pin(cfg: Config, repo: Path, run: Run) -> None:
         _pin(cfg, Path(repo), run)
     except Exception as exc:  # fail open: a graph that cannot be pinned never stops a run
         _stale(run, f"{type(exc).__name__}: {exc}")
-        _emit(run, "graph_pinned", commit=None, path=None, digest=None, cmd=_cmd())
+        _emit(run, "graph_pinned", commit=None, path=None, digest=None, cmd=_cmd(), links=None)
 
 
 def _cmd() -> str | None:
@@ -139,12 +161,12 @@ def _stale(run: Run, reason: str) -> None:
 def _pin(cfg: Config, repo: Path, run: Run) -> None:
     base = run.state.get("base_sha")
     built = False
+    deadline = time.monotonic() + cfg.graph.build_timeout_s  # the build's, and then the relink's
     if not isinstance(base, str) or not base:
         _stale(run, "the run has no fork commit to index")
     else:
         try:
-            result = graph_build.build(repo, cfg, commit=base, download=False,
-                                       deadline=time.monotonic() + cfg.graph.build_timeout_s)
+            result = graph_build.build(repo, cfg, commit=base, download=False, deadline=deadline)
         except graph_build.BuildError as exc:
             _stale(run, str(exc))
         except Exception as exc:
@@ -154,7 +176,8 @@ def _pin(cfg: Config, repo: Path, run: Run) -> None:
             _emit(run, "graph_built", from_commit=result.previous, to_commit=result.commit, parsed=result.parsed,
                   cached=result.cached, resolved=result.resolved, runs_added=result.runs_added, ms=result.ms)
     commit, path, digest = _copy(cfg, repo, run, report=built)
-    _emit(run, "graph_pinned", commit=commit, path=path, digest=digest, cmd=_cmd())
+    links = _links(cfg, repo, run, deadline) if path is not None else None
+    _emit(run, "graph_pinned", commit=commit, path=path, digest=digest, cmd=_cmd(), links=links)
 
 
 def _copy(cfg: Config, repo: Path, run: Run, *, report: bool) -> tuple[str | None, str | None, str | None]:
@@ -182,13 +205,80 @@ def _copy(cfg: Config, repo: Path, run: Run, *, report: bool) -> tuple[str | Non
         return None, None, None
 
 
-def release(run: Run) -> None:
-    """Remove the run's pinned file. Never raises. Only a regular file (by `lstat`: a link is left alone) whose folder
-    is this run's own directory, directly under the runs root, is removed; anything else is left where it is."""
+def _user_file_readable() -> bool:
     try:
-        _remove(run.dir / SNAPSHOT, run)
+        layers.load_user_settings()
     except Exception:
-        pass
+        return False
+    return True
+
+
+def _links(cfg: Config, repo: Path, run: Run, deadline: float) -> dict | None:
+    """Relink the workspace with this repository as its focus and save the rows it provides as the run's links:
+    `{"rows": n, "repos": m}` (`m` the consuming repositories), or None when the step does not run (`graph.share`
+    `none`, `workspace.graph` off or unreadable, this repository not among the members linked now) or the run's file
+    cannot be written. Only rows of consumers linked now are pinned, so a row the links file still holds after a
+    relink that did not finish is gated again. Never raises; each failure is one `graph_stale` with a fixed
+    reason."""
+    if cfg.graph.share == "none":
+        return None
+    if not graph_workspace.enabled():
+        if not _user_file_readable():  # off or malformed both read False: only the second is worth an event
+            _stale(run, "links: the user config file cannot be read")
+        return None
+    try:
+        rid = graph_workspace.member_id(pack.checkout_root(repo))  # the id the links file uses for this repository
+    except Exception:
+        _stale(run, "links: this repository has no id to link")
+        return None
+    linked = graph_workspace.linked_ids()
+    if rid not in linked:  # not in the workspace, past its cap, or its share read as `none`: nothing to pin
+        return None
+    try:
+        result = graph_workspace.relink(rid, deadline=deadline)
+    except graph_links.LinksBusy:
+        _stale(run, "links: another relink is running")
+    except graph_build.BuildError as exc:
+        _stale(run, "links: timed out" if str(exc) == graph_build.TIMED_OUT else "links: the relink did not finish")
+    except graph_store.Unusable:
+        _stale(run, "links: the links file cannot be used")
+    except Exception as exc:  # the type only: an error's text may quote a sibling's value or path
+        _stale(run, f"links: the relink failed ({type(exc).__name__})")
+    else:
+        _skipped(run, getattr(result, "skipped", 0))
+    try:
+        held = graph_links.load(graph_links.links_path())
+    except Exception:
+        _stale(run, "links: the links file cannot be read")
+        held = graph_links.EMPTY
+    dest = run.dir / graph_links.RUN_FILE
+    try:
+        pinned = graph_links.slice_for(graph_links.restricted(held, linked), rid)  # held rows: re-gated now
+        graph_links.save(dest, pinned)  # a new file, mode 0600, renamed into place; a link there is replaced
+    except Exception:
+        _stale(run, "links: the run's links could not be written")
+        _remove(dest, run)
+        return None
+    return {"rows": len(pinned.rows), "repos": len({row.consumer for row in pinned.rows})}
+
+
+def _skipped(run: Run, count: object) -> None:
+    """One `graph_stale` naming how many of the workspace's repositories the relink skipped (a store that is
+    missing, damaged, of another schema or refused), as a count only: a note's text names a sibling."""
+    if type(count) is int and count > 0:
+        _stale(run, "links: 1 repository of the workspace was skipped" if count == 1
+               else f"links: {count} repositories of the workspace were skipped")
+
+
+def release(run: Run) -> None:
+    """Remove the run's pinned files (the snapshot and the links). Never raises. Only a regular file (by `lstat`: a
+    link is left alone) whose folder is this run's own directory, directly under the runs root, is removed; anything
+    else is left where it is."""
+    for name in (SNAPSHOT, graph_links.RUN_FILE):
+        try:
+            _remove(run.dir / name, run)
+        except Exception:
+            pass
 
 
 def _remove(path: Path, run: Run) -> None:

@@ -1,6 +1,7 @@
 """The knowledge graph's reads from git: one commit's tree, the difference of two commits, and blobs by id.
 
-Every byte the graph indexes comes from a git object at a named commit, never from a working tree. The repository is
+Every byte the graph indexes comes from a git object at a named commit, never from a working tree; the one read of a
+work tree, `changed_paths` (for `graph impact`), takes only the names git's diff lists, never a file's bytes. The repository is
 untrusted, so every call is `git --no-pager <HARDENED> -c protocol.allow=never -C <repo> ...` (no hook, no
 fsmonitor, no replace object, no transport), with the caller's `GIT_*` variables removed and `GIT_TERMINAL_PROMPT=0`,
 `GIT_NO_LAZY_FETCH=1` and `GIT_OPTIONAL_LOCKS=0` set, so git never prompts, never asks a promisor remote for a missing
@@ -154,6 +155,21 @@ def base_commit(repo: Path, base_branch: str) -> str | None:
 def is_commit(repo: Path, sha: str) -> bool:
     """Whether `sha` is the full id of a commit object in `repo`."""
     return _is_id(sha) and _rev(repo, sha) == sha
+
+
+def changed_paths(repo: Path, base: str) -> list[str] | None:
+    """The sorted tracked paths that differ between commit `base` and the work tree of `repo` (names only, no rename
+    detection, a deleted path included); None when `base` is not a full object id or git cannot diff it. A name that
+    is too long, not UTF-8 or holds a control character is left out, as in `listing`."""
+    if not _is_id(base):
+        return None
+    out = _git(repo, ["diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
+                      "--ignore-submodules=none", "-z", "--end-of-options", base])
+    if out is None:
+        return None
+    left: Counter = Counter()
+    found = {path for raw in out.split(b"\0") if raw and (path := _path(raw, left)) is not None}
+    return sorted(found)
 
 
 def _path(raw: bytes, left: Counter) -> str | None:

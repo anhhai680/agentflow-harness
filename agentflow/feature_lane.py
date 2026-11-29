@@ -90,6 +90,7 @@ ready. An early pull request that cannot be opened is `early_pr_failed`, never a
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import re
 import shlex
 import subprocess
@@ -114,6 +115,7 @@ from agentflow.gitops import (
     GhError,
     GitError,
     NothingToCommit,
+    changed_since,
     commit,
     create_draft_pr,
     dirty_paths,
@@ -1518,9 +1520,18 @@ class FeatureLane:
         return False
 
     def write_pr_body(self, early: bool = False) -> Path:
+        """Write the body to `pr.md`; record `impact_listed` when its Cross-repository impact section lists other rows
+        than the run's last `impact_listed` did. Never raises for the section: it is left out and a `graph_stale`
+        says why."""
         body = self.run.dir / "pr.md"
-        body.write_text(render_pr_body(self.run, plan=self.ctx.values.get("plan") or None, early=early),
-                        encoding="utf-8")
+        section = _impact_section(self.run)  # computed once: the body and the event come from the same rows
+        _IMPACT_HELD[self.run.id] = section
+        try:
+            text = render_pr_body(self.run, plan=self.ctx.values.get("plan") or None, early=early)
+        finally:
+            _IMPACT_HELD.pop(self.run.id, None)
+        body.write_text(text, encoding="utf-8")
+        _record_impact(self.run, section[1])
         return body
 
     def runner_commits_only(self, key: str) -> bool:
@@ -1651,6 +1662,112 @@ def _conformance(run: Run, events: list[dict]) -> str | None:
     return _section("Conformance", lines) if lines else None
 
 
+IMPACT_NOTE = ("From the workspace index on the machine that ran this run; each repository as it was last indexed. "
+               "Nothing was changed in those repositories.")
+IMPACT_ROWS = 20  # rows shown for one repository, then "and N more"
+IMPACT_NO_TREE = "links: the pull request's impact section has no work tree to read"
+IMPACT_FAILED = "links: the pull request's impact section could not be built"
+
+
+_IMPACT_HELD: dict[str, tuple[str | None, dict | None]] = {}  # a run's section while `write_pr_body` renders its body
+
+
+def _impact_stale(run: Run, reason: str) -> None:
+    """One `graph_stale` per reason in the run, as the prompts' group records it (`graph_lane.record_stale`)."""
+    from agentflow import graph_lane
+
+    graph_lane.record_stale(run, reason)
+
+
+def _impact_section(run: Run) -> tuple[str | None, dict | None]:
+    """The Cross-repository impact section and the `impact_listed` payload (`repos`, `rows`, `paths`, `digest`), for a
+    run that pinned links; `(None, None)` for one that did not. It reads the run's own pinned links file and the paths
+    changed in its work tree since its fork commit: the users of those paths in the other repositories, as last indexed,
+    each with the command to run there. It names no path of this machine and runs nothing. With `workspace.graph` off
+    now it is none, and a consumer that is not linked now (`graph_workspace.linked_ids`) is left out. Never raises:
+    a section that cannot be built is none, with a `graph_stale` of a fixed reason."""
+    try:
+        from agentflow import graph_impact, graph_lane, graph_links, graph_pin, graph_workspace, pack
+
+        pinned = run.state.get("graph")
+        if not isinstance(pinned, dict) or not isinstance(pinned.get("links"), dict):
+            return None, None  # the run pinned no links
+        if not graph_workspace.enabled():  # turned off since the pin: nothing of a sibling is published
+            return None, None
+        path = graph_pin.links_path(run)
+        if path is None:  # pinned, and gone since: the same fixed reason the prompts' group records
+            _impact_stale(run, graph_lane.LINKS_MISSING)
+            return None, None
+        worktree, base = run.state.get("worktree"), run.state.get("base_sha")
+        if not (isinstance(worktree, str) and worktree and isinstance(base, str) and base):
+            _impact_stale(run, IMPACT_NO_TREE)
+            return None, None
+        provider = graph_workspace.member_id(pack.checkout_root(run.repo))
+        try:
+            held = graph_links.load(path)
+        except Exception:  # the reason is fixed: an error's text may quote a sibling's value or a path
+            _impact_stale(run, graph_lane.LINKS_UNREADABLE)
+            return None, None
+        # a consumer that stopped sharing, or left the workspace, since the pin is left out
+        links = graph_links.restricted(held, graph_workspace.linked_ids() | {provider})
+        paths = changed_since(Path(worktree), base)[:graph_impact.PATHS_MAX]
+        result = graph_impact.impact(paths, (), links, provider, commit="", off="", rows_cap=IMPACT_ROWS,
+                                     repos_cap=graph_links.MAX_REPOS)
+        mine = links.repos.get(provider)
+        provider_label = graph_impact.label(mine if mine is not None else graph_links.RepoRow(provider, "", "", "", ""))
+        lines = [IMPACT_NOTE, ""]
+        if not result.outside:
+            others = len([rid for rid in links.repos if rid != provider])
+            lines.append(f"No consumer in the {others} other {'repository' if others == 1 else 'repositories'} of the "
+                         "workspace (as last indexed).")
+        for group in result.outside:
+            lines += _impact_group(group, run.id, provider_label)
+        text = "\n".join(lines).rstrip("\n")
+        shown = sum(len(g.rows) + g.more for g in result.outside)
+        payload = {"repos": len(result.outside), "rows": shown, "paths": len(paths),
+                   "digest": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+        return f"## Cross-repository impact\n\n{text}", payload
+    except Exception:  # the reason is fixed: an error's text may quote a sibling's value or a path
+        _impact_stale(run, IMPACT_FAILED)
+        return None, None
+
+
+def _impact_group(group, run_id: str, provider_label: str) -> list[str]:
+    """One consuming repository's block: its label, its index, its rows, and the command to run there. Everything a
+    sibling wrote (the label, each row's paths, key and line) is shown in a code span or the fenced command, so
+    GitHub never turns `@scope`, `owner/repo#12` or `__init__` into a mention, a backlink or emphasis. A row whose text
+    holds a backtick or a line break (none passes `safe_row`) is left out and counted in "more"."""
+    from agentflow import graph_impact, graph_links
+
+    commit = group.commit if graph_links.COMMIT.fullmatch(str(group.commit)) else ""
+    index = f"index at {commit[:7]}" if commit else "index commit unknown"
+    lines = [f"### `{group.label}`", "", f"{index}, {graph_impact.indexed_on(group.built_at)}", ""]
+    texts = [graph_impact.row_text(row) for row in group.rows]
+    kept = [(row, text) for row, text in zip(group.rows, texts) if "`" not in text and "\n" not in text and "\r" not in text]
+    more = group.more + len(group.rows) - len(kept)
+    lines += [f"- `{text}`" for _, text in kept]
+    if more:
+        lines.append(f"- and {more} more")
+    mine = sorted({row.consumer_path for row, _ in kept})
+    theirs = sorted({row.provider_path for row, _ in kept})
+    command = graph_impact.ready_command(group.label, provider_label, run_id, mine, theirs)
+    return [*lines, "", "```", command, "```", ""]
+
+
+def _record_impact(run: Run, payload: dict | None) -> None:
+    """Record `impact_listed` for the section a body now carries (its `payload`), once per distinct digest. Never
+    raises."""
+    try:
+        if payload is None:
+            return
+        last = [e for e in run.events.read() if e["type"] == "impact_listed"]
+        if last and last[-1].get("digest") == payload["digest"]:
+            return
+        run.emit("impact_listed", **payload)
+    except Exception:
+        _impact_stale(run, IMPACT_FAILED)
+
+
 def _security_advisory(run: Run) -> str | None:
     """The Security advisory section of a vuln run (`vuln.pr_lines`); None for a run with no alert. The probe line
     is read against the tree of the worktree's `HEAD`, and the dependency review line against its commit: the commit
@@ -1678,7 +1795,9 @@ def issue_line(params: dict) -> str | None:
 def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) -> str:
     """The draft pull request's body: plan link, spend vs budget, gate summary, the verification story, the conformance audit, skipped steps and reasons,
     effort changes with reasons, footer mismatches, refine rounds, then the attribution line. `early`: the body of a
-    draft opened before `finish` (`ci.early_pr_after`), whose first line says review is still running."""
+    draft opened before `finish` (`ci.early_pr_after`), whose first line says review is still running. It writes no
+    file and no event but one: for a run with pinned links, a Cross-repository impact section that cannot be built is
+    left out and recorded as a `graph_stale` (once per reason); `write_pr_body` records `impact_listed`."""
     run.refresh()
     state = run.state
     branch = state.get("branch") or "?"
@@ -1713,6 +1832,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) ->
         _section("Gates", _gate_lines(state)),
         _section("Verification", verification.render_pr(found, story, verification.stale_sha(events))),
         _conformance(run, events),
+        (_IMPACT_HELD[run.id] if run.id in _IMPACT_HELD else _impact_section(run))[0],
         _section("Skipped steps", _skipped_lines(state)),
         _section("Effort changes", efforts),
         _section("Footer mismatches", footers),
