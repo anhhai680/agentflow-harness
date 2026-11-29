@@ -10,7 +10,8 @@ from agentflow.signals import COUNT_FAMILIES, FAMILIES, RUNNER, aggregate_signal
 
 EMPTY_METRICS = {"cost_usd": 0.0, "rework_cost_usd": 0.0, "phases": []}
 VERIFY = ("lint", "unit")
-NO_WAVES = {"waves": 0, "parallel_demoted": 0, "scope_violations": 0, "waves_dissolved": 0, "parallel_candidates": 0}
+NO_WAVES = {"waves": 0, "parallel_demoted": 0, "scope_violations": 0, "waves_dissolved": 0, "parallel_candidates": 0,
+            "questions_to_human": 0}
 
 
 def _ev(etype: str, **fields) -> dict:
@@ -106,7 +107,7 @@ def test_open_parameter_counts_stay_absent_and_count_families_are_lower_is_bette
     out = run_signals([], EMPTY_METRICS)
     assert not [k for k in out if k.split(":")[0] in ("guard_trips", "permission_denied", "stop")]
     assert COUNT_FAMILIES <= set(FAMILIES) and all(FAMILIES[f][0] == "lower" for f in COUNT_FAMILIES - {"waves"})
-    assert isinstance(COUNT_FAMILIES, frozenset) and len(COUNT_FAMILIES) == 26
+    assert isinstance(COUNT_FAMILIES, frozenset) and len(COUNT_FAMILIES) == 27
 
 
 def test_cost_per_task_divides_by_the_steps_that_called_an_agent():
@@ -150,7 +151,7 @@ def test_parse_target_accepts_only_the_vocabulary():
 def test_every_family_has_a_direction_and_a_parameter_flag():
     assert all(d in ("lower", "higher") and isinstance(p, bool) for d, p in FAMILIES.values())
     assert FAMILIES["gate_first_pass"] == ("higher", True) and FAMILIES["rework_pct"] == ("lower", False)
-    assert len(FAMILIES) == 53
+    assert len(FAMILIES) == 56
 
 
 def test_aggregate_means_over_runs_that_have_the_key():
@@ -697,3 +698,85 @@ def test_the_human_decision_rule_is_shared_with_the_ramp():
     assert human_agreement([_would("define"), _ev("phase_rejected", phase="define", by="me")], "define") is False
     assert human_agreement([_would("define")], "define") is None
     assert human_agreement([_ev("phase_approved", phase="define", by="me")], "define") is None
+
+
+def _started(step: str, session_id: str | None, **extra) -> dict:
+    return _ev("agent_started", step=step, session_id=session_id, **extra)
+
+
+def _exited(key: str, first_edit_turn, **extra) -> dict:
+    return _ev("agent_exited", key=key, usage={"first_edit_turn": first_edit_turn}, **extra)
+
+
+def _answered(by: str, answers: dict) -> dict:
+    return _ev("hitl_answered", by=by, key="build/ask", answers=answers)
+
+
+def test_turns_to_first_edit_fresh_sessions_only():
+    evs = [_started("build/build/task-1", None), _exited("build/build/task-1", 4),
+           _started("build/build/task-1", "s1"), _exited("build/build/task-1", 1)]  # a resumed fix turn
+    assert run_signals(evs, EMPTY_METRICS)["turns_to_first_edit:build"] == 4
+
+
+def test_turns_to_first_edit_is_a_mean_by_phase():
+    evs = [_started("build/impl/task-1", None), _exited("build/impl/task-1", 2),
+           _started("build/impl/task-2", None), _exited("build/impl/task-2", 5),
+           _started("define/spec", None), _exited("define/spec", 3)]
+    out = run_signals(evs, EMPTY_METRICS)
+    assert (out["turns_to_first_edit:build"], out["turns_to_first_edit:define"]) == (3.5, 3)
+
+
+def test_no_edit_no_key():
+    evs = [_started("plan/plan", None), _exited("plan/plan", None),
+           _started("verify/verify", None), _exited("verify/verify", 0),
+           _started("review/review", None), _exited("review/review", True),  # a bool is no turn number
+           _started("ship/x", None), _ev("agent_exited", key="ship/x"),       # an older log with no usage
+           _started("define/s", None), _ev("agent_exited", key="define/s", usage=None)]
+    out = run_signals(evs, EMPTY_METRICS)
+    assert not [k for k in out if k.startswith("turns_to_first_edit")]
+
+
+def test_a_sizer_session_has_no_turns_to_first_edit():
+    evs = [_started("build/impl/size", None, sizer=True, sizing=True), _exited("build/impl/size", 1, sizer=True),
+           _started("build/impl", None, sizing=False), _exited("build/impl", 6)]
+    assert run_signals(evs, EMPTY_METRICS)["turns_to_first_edit:build"] == 6
+    assert "turns_to_first_edit:build" not in run_signals(evs[:2], EMPTY_METRICS)
+
+
+def test_a_shared_key_reads_the_start_just_before_each_exit():
+    evs = [_started("build/impl", "s0"), _exited("build/impl", 1),   # resumed: left out
+           _started("build/impl", None), _exited("build/impl", 7)]   # a later fresh call of the same key
+    assert run_signals(evs, EMPTY_METRICS)["turns_to_first_edit:build"] == 7
+
+
+def _injected(key: str, tokens) -> dict:
+    return _ev("context_injected", key=key, ids=["a"], commit="c", digest="d", tokens=tokens)
+
+
+def test_context_tokens_mean():
+    evs = [_injected("build/impl/task-1", 100), _injected("build/impl/task-2", 300), _injected("plan/plan", 50),
+           _injected("verify/verify", True), _injected("review/review", "9")]
+    out = run_signals(evs, EMPTY_METRICS)
+    assert (out["context_tokens:build"], out["context_tokens:plan"]) == (200, 50)
+    assert "context_tokens:verify" not in out and "context_tokens:review" not in out
+    assert not [k for k in run_signals([], EMPTY_METRICS) if k.startswith("context_tokens")]
+
+
+def test_questions_to_human_counts_people_not_the_runner():
+    evs = [_answered(RUNNER, {"Q1": "A"}), _answered("alice", {"Q2": "B", "Q3": "C"})]
+    assert run_signals(evs, EMPTY_METRICS)["questions_to_human"] == 2
+
+
+def test_questions_to_human_always_present():
+    assert run_signals([], EMPTY_METRICS)["questions_to_human"] == 0
+    assert run_signals([_ev("hitl_answered", by="alice", key="k")], EMPTY_METRICS)["questions_to_human"] == 0
+
+
+def test_the_graph_families_are_lower_is_better_and_parse_as_targets():
+    assert FAMILIES["turns_to_first_edit"] == FAMILIES["context_tokens"] == ("lower", True)
+    assert FAMILIES["questions_to_human"] == ("lower", False) and "questions_to_human" in COUNT_FAMILIES
+    assert not {"turns_to_first_edit", "context_tokens"} & COUNT_FAMILIES
+    assert parse_target("turns_to_first_edit:build") == ("turns_to_first_edit", "build")
+    assert parse_target("context_tokens:plan") == ("context_tokens", "plan")
+    assert parse_target("questions_to_human") == ("questions_to_human", None)
+    assert parse_target("turns_to_first_edit") is None and parse_target("questions_to_human:x") is None

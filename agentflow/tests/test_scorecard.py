@@ -224,3 +224,35 @@ def test_the_scorecard_has_no_ramp_without_a_cfg_or_rows(tmp_git, fake_runs, mon
     monkeypatch.setattr(approval_ramp, "ramp_view", lambda repo, cfg, now: [])
     view = scorecard.scorecard_view(tmp_git, None, None, None, NOW, cfg=object())
     assert "Approval ramp" not in scorecard.scorecard_table(view)
+
+
+def test_scorecard_compares_the_graph_families(tmp_git, fake_runs):
+    fake_runs["r1"] = ("feature", "2026-11-01T10:00:00+00:00",
+                       {"turns_to_first_edit:build": 8.0, "context_tokens:plan": 400.0, "questions_to_human": 4})
+    fake_runs["r2"] = ("feature", "2026-11-02T10:00:00+00:00",
+                       {"turns_to_first_edit:build": 6.0, "context_tokens:plan": 600.0, "questions_to_human": 2})
+    scorecard.freeze(tmp_git, None, None, None, False, NOW)
+    fake_runs["r3"] = ("feature", "2026-11-05T10:00:00+00:00",
+                       {"turns_to_first_edit:build": 3.0, "context_tokens:plan": 800.0, "questions_to_human": 3})
+    rows = scorecard.scorecard_view(tmp_git, None, None, None, NOW)["lanes"]["feature"]
+    by = {r["signal"]: r for r in rows}
+    assert (by["turns_to_first_edit:build"]["baseline"], by["turns_to_first_edit:build"]["current"]) == (7.0, 3.0)
+    assert by["turns_to_first_edit:build"]["verdict"] == "better"
+    assert (by["context_tokens:plan"]["delta"], by["context_tokens:plan"]["verdict"]) == (300.0, "worse")
+    assert (by["questions_to_human"]["delta"], by["questions_to_human"]["verdict"]) == (0.0, "same")
+    assert all(not r["slo"] for r in rows)
+    table = scorecard.scorecard_table({"baseline": True, "lanes": {"feature": rows}})
+    assert "turns_to_first_edit:build" in table and "questions_to_human" in table
+
+
+def test_run_row_carries_the_graph_signals(flow_repo):
+    run = flow_repo.new_run()
+    run.emit("phase_started", phase="build")
+    run.emit("agent_started", agent="claude", pid=1, model="m", effort="low", step="build/impl", session_id=None,
+             sizing=False, phase="build", role="implement")
+    run.emit("context_injected", key="build/impl", ids=["a"], commit="c", digest="d", tokens=120)
+    run.emit("agent_exited", key="build/impl", session_id="s1", exit_code=0, cost=0.0, usage={"first_edit_turn": 3})
+    run.emit("hitl_answered", by="alice", key="build/ask", answers={"Q1": "A", "Q2": "B"})
+    run.emit("run_finished")
+    row = scorecard.run_row(run, datetime.now(UTC))
+    assert (row["turns_to_first_edit:build"], row["context_tokens:build"], row["questions_to_human"]) == (3, 120, 2)

@@ -70,6 +70,13 @@ vocabulary (`parse_target`), and the same keys are averaged over many runs (`agg
   (`human_agreement`, which the approval ramp's samples share); it is present only for a phase with such a decision.
   `auto_approvals` counts the `phase_approved` events that carry `ramp`, and is present only for a run with a
   `would_auto_approve`. A run without these events carries none of the three keys.
+  `turns_to_first_edit:<p>` is the mean, over a phase's fresh sessions (an `agent_started` with no `session_id`, never
+  a sizer's) that edited, of `agent_exited.usage.first_edit_turn`: the number of the main session's API call that
+  first called a file-editing tool (an int of 1 or more). A resumed session and a session that never edited give
+  nothing, and the key is present only for a phase that has one. `context_tokens:<p>` is the mean `tokens` of the
+  phase's `context_injected` events (the graph's context pack in a prompt), present only for a phase that has one.
+  `questions_to_human` is the number of answers in the `hitl_answered` events a person gave (`by` is not the
+  runner's): always present, 0 when no person answered.
   A vuln run (one with a `vuln_alert_read`) carries `advisory_reproduced` (1.0 when an `advisory_present` check
   passed; higher is better), `vuln_code_change` (1.0 when the last `vuln_scope` names paths; present once one is recorded) and
   `hours_to_pr:<severity>` (hours from `run_started` to the first `pr_opened`, keyed by the alert's severity;
@@ -150,6 +157,9 @@ FAMILIES: dict[str, tuple[str, bool]] = {
     "advisory_reproduced": ("higher", False),  # vuln: 1.0 when the probe named the advisory before the patch
     "vuln_code_change": ("lower", False),     # vuln: 1.0 when the pull request changed code outside dependency files
     "hours_to_pr": ("lower", True),           # a severity: hours from a vuln run's start to its first pull request
+    "turns_to_first_edit": ("lower", True),   # a phase: mean API call of a fresh session that first edited a file
+    "context_tokens": ("lower", True),        # a phase: mean tokens of the graph context a prompt carried
+    "questions_to_human": ("lower", False),   # answers a person gave to the run's questions
 }
 # Families that count events: a run with none has a true 0, so a key absent from a run's signals reads as 0 here.
 # The plain ones (`ci_rounds`, `rollovers`, `progress_not_updated`) are always present, and `fix_attempts` and
@@ -160,7 +170,7 @@ COUNT_FAMILIES = frozenset({"fix_attempts", "guard_trips", "permission_denied", 
                             "gate_reruns", "refine_rounds", "effort_escalations", "undersized",
                             "sizer_fallbacks", "full_suite_runs", "route_upgrades", "compactions", "usage_holds",
                             "parked_units", "park_resume_rework", "waves", "parallel_demoted", "scope_violations",
-                            "waves_dissolved", "parallel_candidates"})
+                            "waves_dissolved", "parallel_candidates", "questions_to_human"})
 DOUBT_FIELDS = (("doubt_blocking", "first_blocking"), ("doubt_rounds", "rounds"), ("doubt_noise", "noise"),
                 ("doubt_misread", "misread"), ("doubt_open", "open"), ("doubt_actionable", "actionable"))
 RECONCILE = "reconcile"  # `phase_rejected.kind` of a round the runner opens on a doubt review's findings
@@ -381,6 +391,39 @@ def _turns(events: list[dict]) -> dict[str, float]:
             row[0] += n
             row[1] += 1
     return {f"turns_per_step:{phase}": total / steps for phase, (total, steps) in per_phase.items()}
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _graph_signals(events: list[dict]) -> dict[str, float]:
+    """`turns_to_first_edit:<p>` and `context_tokens:<p>`: means by phase, present for a phase that has a value."""
+    fresh: dict[str, bool] = {}  # step key -> whether its latest call started a session rather than resuming one
+    edits: dict[str, list[int]] = {}
+    tokens: dict[str, list[int]] = {}
+    for ev in events:
+        etype = ev.get("type")
+        if etype == "agent_started" and not ev.get("sizer") and not ev.get("sizing"):
+            if key := ev.get("step") or ev.get("key"):
+                fresh[str(key)] = not ev.get("session_id")
+        elif etype == "agent_exited" and not ev.get("sizer") and not ev.get("sizing"):
+            usage = ev.get("usage")
+            turn = usage.get("first_edit_turn") if isinstance(usage, dict) else None
+            if (key := ev.get("key")) and fresh.get(str(key)) and _is_count(turn) and turn >= 1 and (phase := _phase_of(key)):
+                edits.setdefault(phase, []).append(turn)
+        elif etype == "context_injected":
+            if _is_count(ev.get("tokens")) and (phase := _phase_of(ev.get("key"))):
+                tokens.setdefault(phase, []).append(ev["tokens"])
+    out = {f"turns_to_first_edit:{phase}": sum(v) / len(v) for phase, v in edits.items()}
+    out.update({f"context_tokens:{phase}": sum(v) / len(v) for phase, v in tokens.items()})
+    return out
+
+
+def _questions_to_human(events: list[dict]) -> int:
+    """The answers of the `hitl_answered` events a person gave (the runner's own answers are not questions to one)."""
+    return sum(len(ev["answers"]) for ev in events
+               if ev.get("type") == "hitl_answered" and ev.get("by") != RUNNER and isinstance(ev.get("answers"), (dict, list)))
 
 
 def _lead_time(events: list[dict]) -> dict[str, float]:
@@ -604,6 +647,8 @@ def run_signals(events: list[dict], metrics: dict, *, full_suite: Collection[str
     out.update(_park_signals(events))
     out.update(_wave_signals(events))
     out.update(_agent_parallelism(events, metrics))
+    out.update(_graph_signals(events))
+    out["questions_to_human"] = _questions_to_human(events)
     return out
 
 
