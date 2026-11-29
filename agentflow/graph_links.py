@@ -149,7 +149,7 @@ def _fullmatch(pattern: re.Pattern[str], value: object) -> str | None:
 
 def _repo(raw: Sequence) -> RepoRow | None:
     """A repository row whose `id`, `commit` and `built_at` are of their fixed shapes, since they reach prompts and
-    PR bodies. `label` is free text here: it is cleaned and quoted where it is shown (`graph_link.label`)."""
+    PR bodies. `label` is free text here: it is cleaned and quoted where it is shown (`graph_impact.label`)."""
     ident, label = _fullmatch(_ID, raw[0]), _text(raw[1])
     commit, built_at = _fullmatch(_COMMIT, raw[2]), _fullmatch(_EPOCH, raw[3])
     digest = _text(raw[4])

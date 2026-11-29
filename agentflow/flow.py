@@ -1193,6 +1193,20 @@ def _continue_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", help="path to a config.yaml (default: the one the run started with)")
 
 
+def _graph_path(text: str) -> str:
+    """A repository-relative path for `graph impact --path`: no empty, absolute or `..` part and no control character.
+    It is only compared with stored paths, never opened."""
+    import posixpath
+
+    if not text or text.startswith("/") or "\\" in text or any(ord(ch) < 32 or ord(ch) == 127 for ch in text) \
+            or ".." in text.split("/"):
+        raise argparse.ArgumentTypeError(f"not a path inside the repository: {text!r}")
+    clean = posixpath.normpath(text)
+    if clean in (".", ""):
+        raise argparse.ArgumentTypeError(f"not a path inside the repository: {text!r}")
+    return clean
+
+
 def _graph_number(low: int, high: int):
     """An argparse `type=` for a whole number from `low` to `high`."""
 
@@ -1516,6 +1530,12 @@ def build_parser() -> argparse.ArgumentParser:
     gph_why = gph_sub.add_parser("why", help="what explains a file or a symbol: the docs, runs, items, specs, decisions and PRs")
     gph_why.add_argument("target", metavar="TARGET", help="a file path or a node id (a symbol is taken as its file)")
     _graph_arg(gph_why)
+    gph_impact = gph_sub.add_parser("impact", help="the users of a change: files here, and rows in the workspace's other repositories")
+    gph_impact.add_argument("--base", metavar="COMMIT",
+                            help="the full id of the commit to diff against (default: the commit the index was built at)")
+    gph_impact.add_argument("--path", action="append", type=_graph_path, metavar="PATH",
+                            help="a changed path, repeatable (default: the tracked paths that differ from --base)")
+    _graph_arg(gph_impact)
     return parser
 
 
@@ -1601,6 +1621,8 @@ def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = No
                 if args.json:
                     return [_graph_json(report.status_json(meta, counts, now, langs))], 0
                 return report.status_lines(meta, counts, now, langs), 0
+            if args.graph_command == "impact":
+                return _graph_impact(conn, repo, args, commit, snapshot)
             if args.graph_command == "query":
                 hits = graph_store.search(conn, args.text, args.kind, args.limit)
                 if args.json:
@@ -1626,6 +1648,65 @@ def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = No
             conn.close()
     except (graph_store.Unusable, sqlite3.Error, TypeError, ValueError, OverflowError):
         return None  # a store that opens but holds a value of another type is no index either; never a traceback
+
+
+def _impact_links(repo: Path, snapshot: Path | None):
+    """`(the links, the provider's id, why there are none)` for `graph impact`: inside a run, only the run's pinned
+    `links.sqlite` beside the snapshot, and no links at all when the run has none (the live file is never read);
+    outside a run, the live links file, and only with the user's `workspace.graph` on."""
+    import sqlite3
+
+    from agentflow import graph_links, graph_store, graph_workspace, pack
+
+    in_run = snapshot is not None or "AGENTFLOW_RUN" in os.environ
+    if not in_run and not graph_workspace.enabled():
+        return None, "", "cross-repository links are off (workspace.graph)"
+    if in_run:
+        none = "no links are pinned for this run"
+        if snapshot is None:  # a run with no pinned index has no pinned links either
+            return None, "", none
+        path = snapshot.parent / graph_links.RUN_FILE
+    else:
+        none, path = "no links yet: run `agentflow graph build --all`", graph_links.links_path()
+    try:
+        links = graph_links.load(path)
+    except (graph_store.Unusable, sqlite3.Error, OSError, ValueError):
+        return None, "", none
+    ident = graph_workspace.member_id(pack.checkout_root(repo))
+    if not links.repos:  # no file at all reads as no links
+        return None, ident, none
+    if ident not in links.repos:
+        return None, ident, "this repository is not in the workspace's links"
+    return links, ident, ""
+
+
+def _graph_impact(conn, repo: Path, args: argparse.Namespace, commit: str, snapshot: Path | None) -> tuple[list[str], int]:
+    """What `graph impact` prints: the changed paths (`--path`, else the tracked paths that differ from `--base`, which
+    is the index's commit by default), the files here that use them (from the store) and the rows other repositories
+    hold on them (from the links). Exit 1 only when `--base` is refused or git cannot diff it."""
+    import dataclasses
+
+    from agentflow import graph_git, graph_impact, graph_report, graph_store
+
+    here_dir = Path.cwd()
+    base = args.base if args.base is not None else commit
+    if not graph_git.is_commit(here_dir, base):
+        if args.base is None:
+            return ["error: the commit the index was built at is not in this repository: run `agentflow graph build`"], 1
+        return ["error: --base must be the full id of a commit this repository has (not a branch, tag or short id)"], 1
+    paths = sorted(set(args.path)) if args.path else graph_git.changed_paths(here_dir, base)
+    if paths is None:
+        return [f"error: git could not list the paths that differ from {graph_report.sha12(base)}"], 1
+    cut = max(len(paths) - graph_impact.PATHS_MAX, 0)
+    paths = paths[:graph_impact.PATHS_MAX]
+    used = [graph_impact.Here(*row) for row in graph_store.importers(conn, paths, graph_impact.JSON_CAP)]
+    links, provider, off = _impact_links(repo, snapshot)
+    caps = {"rows_cap": graph_impact.JSON_CAP, "repos_cap": graph_impact.JSON_CAP} if args.json else {}
+    result = dataclasses.replace(graph_impact.impact(paths, used, links, provider, commit=commit, off=off, **caps),
+                                 paths_more=cut)
+    if args.json:
+        return [_graph_json(graph_report.impact_json(result))], 0
+    return graph_report.impact_lines(result), 0
 
 
 def _why_nodes(conn, target) -> list[str]:
@@ -1806,6 +1887,10 @@ def cmd_graph(args: argparse.Namespace) -> int:
         snapshot = graph_pin.env_snapshot(repo, os.environ)
     except ValueError as exc:  # a refused value is an error, never a fall back to the live store
         print(f"error: {printable(exc)}")
+        return 1
+    if args.graph_command == "impact" and snapshot is None and graph_pin.ENV in os.environ:
+        # present but empty: this is a run, whose pinned files are the only ones impact reads
+        print(f"error: graph impact: {graph_pin.ENV} is set but empty, so it names no pinned index (the live files are not read in a run)")
         return 1
     found = _graph_read(repo, args, snapshot)
     if found is None:

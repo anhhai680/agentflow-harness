@@ -156,6 +156,21 @@ def is_commit(repo: Path, sha: str) -> bool:
     return _is_id(sha) and _rev(repo, sha) == sha
 
 
+def changed_paths(repo: Path, base: str) -> list[str] | None:
+    """The sorted tracked paths that differ between commit `base` and the work tree of `repo` (names only, no rename
+    detection, a deleted path included); None when `base` is not a full object id or git cannot diff it. A name that
+    is too long, not UTF-8 or holds a control character is left out, as in `listing`."""
+    if not _is_id(base):
+        return None
+    out = _git(repo, ["diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
+                      "--ignore-submodules=none", "-z", "--end-of-options", base])
+    if out is None:
+        return None
+    left: Counter = Counter()
+    found = {path for raw in out.split(b"\0") if raw and (path := _path(raw, left)) is not None}
+    return sorted(found)
+
+
 def _path(raw: bytes, left: Counter) -> str | None:
     """`raw` as a path, or None (counted by kind in `left`) when it is too long, not UTF-8 or holds a control character."""
     if len(raw) > PATH_MAX_BYTES:

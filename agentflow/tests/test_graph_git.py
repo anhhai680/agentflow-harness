@@ -173,6 +173,48 @@ def test_a_gitlink_change_is_listed_whatever_gitmodules_says(repo):
     assert graph_git.changes(repo, old, new) == ([Change("sub", "160000", first, old)], [])
 
 
+def test_changed_paths_lists_the_tracked_paths_that_differ_from_a_commit(repo):
+    (repo / "keep.py").write_text("k = 1\n")
+    (repo / "gone.py").write_text("g = 1\n")
+    (repo / "old.py").write_text("o = 1\n")
+    base = _commit(repo)
+    (repo / "src" / "app.py").write_text("x = 2\n")  # committed
+    (repo / "gone.py").unlink()  # committed deletion
+    run_git(repo, "mv", "old.py", "moved.py")  # no rename detection: both names
+    _commit(repo)
+    (repo / "keep.py").write_text("k = 2\n")  # work tree only
+    (repo / "untracked.py").write_text("u = 1\n")
+    assert graph_git.changed_paths(repo, base) == ["gone.py", "keep.py", "moved.py", "old.py", "src/app.py"]
+    head = run_git(repo, "rev-parse", "HEAD").strip()
+    assert graph_git.changed_paths(repo, head) == ["keep.py"]
+
+
+@pytest.mark.parametrize("base", ["HEAD", "main", "HEAD~1", "abc1234", "--output=nope", "-p", "", "1" * 39 + "g", "1" * 40])
+def test_changed_paths_takes_only_a_full_object_id_the_repository_has(repo, base):
+    assert graph_git.changed_paths(repo, base) is None
+    assert not (repo / "nope").exists()
+
+
+def test_changed_paths_leaves_out_a_name_with_a_control_character(repo):
+    base = _commit(repo)
+    (repo / "bad\x1b[31m.py").write_text("b = 1\n")
+    (repo / "good.py").write_text("g = 1\n")
+    run_git(repo, "add", "-A")
+    assert graph_git.changed_paths(repo, base) == ["good.py"]
+
+
+def test_changed_paths_runs_no_hook_and_no_fsmonitor(repo, tmp_path):
+    marker = tmp_path / "ran"
+    script = tmp_path / "fsmonitor"
+    script.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+    script.chmod(stat.S_IRWXU)
+    run_git(repo, "config", "core.fsmonitor", str(script))
+    base = run_git(repo, "-c", "core.fsmonitor=false", "rev-parse", "HEAD").strip()
+    (repo / "src" / "app.py").write_text("x = 3\n")
+    assert graph_git.changed_paths(repo, base) == ["src/app.py"]
+    assert not marker.exists()
+
+
 def test_hooks_and_fsmonitor_never_run(repo, tmp_path):
     marker = tmp_path / "ran"
     hooks = tmp_path / "hooks"

@@ -10,7 +10,6 @@ double the escapes).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
@@ -18,12 +17,16 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
+from agentflow import graph_impact
 from agentflow.doctor import printable
 from agentflow.graph_model import COARSE_ONLY, is_coarse
+from agentflow.graph_links import RepoRow
 from agentflow.graph_store import HAS_NODES, WHY_GROUPS
 
 if TYPE_CHECKING:
     from agentflow.graph_build import Result
+    from agentflow.graph_impact import Impact
+    from agentflow.graph_link import Row
     from agentflow.graph_links import LinkSet
     from agentflow.graph_model import Edge, Node
     from agentflow.graph_store import FileRow, Hit
@@ -46,7 +49,6 @@ _QUOTE = "  | "  # every quoted line starts with this, so a line of the data nev
 _LEFT_OUT_NAMES = (("ignored", ".gitignore"), ("secret", "secret"), ("vendored", "vendored"), ("excluded", "excluded"))
 _OTHER_STATES = ("symlink", "submodule")
 _EXACT, _COARSE, _NOT_PARSED = "exact", "coarse", "not parsed"
-_REPO_LABEL = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # a repository's label from the links file, which is free text
 NOTE_CHARS = 200
 PAIRS_SHOWN = 50
 
@@ -295,17 +297,14 @@ def status_json(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
             "languages": dict(languages) if languages is not None else _offered_states(meta)}
 
 
-def _repo_label(label: str, ident: str) -> str:
-    """The label the links file holds when it is of `[A-Za-z0-9_.-]{1,64}`, else `repo-<8 hex of sha256 of the id>`:
-    a label is the text of another repository's folder, so it is never printed raw."""
-    if isinstance(label, str) and _REPO_LABEL.fullmatch(label):
-        return label
-    return "repo-" + hashlib.sha256(str(ident).encode("utf-8", "replace")).hexdigest()[:8]
-
-
 def _clean_note(note: str) -> str:
     """`note` with every character that does not print removed, cut to `NOTE_CHARS`."""
     return "".join(ch for ch in str(note) if ch.isprintable())[:NOTE_CHARS]
+
+
+def _name(names: Mapping[str, str], ident: str) -> str:
+    """The label of a repository the links file lists, else the hash form of its id."""
+    return names.get(ident) or graph_impact.label(RepoRow(ident, "", "", "", ""))
 
 
 def _date(epoch: str) -> str:
@@ -318,10 +317,10 @@ def _date(epoch: str) -> str:
 def links_status_lines(links: LinkSet, now: float) -> list[str]:
     """The links file as `graph status --all` shows it: each repository's indexed commit and date, the oldest, then
     each pair that has rows or a note. Every value comes from a file other builds wrote, so labels and notes are
-    cleaned (`_repo_label`, `_clean_note`) and nothing else of a repository's text is printed."""
+    cleaned (`graph_impact.label`, `_clean_note`) and nothing else of a repository's text is printed."""
     if not links.repos:
         return ["links: none yet: run `agentflow graph build --all`"]
-    names = {ident: _repo_label(repo.label, ident) for ident, repo in links.repos.items()}
+    names = {ident: graph_impact.label(repo) for ident, repo in links.repos.items()}
     lines = ["links:"]
     oldest: tuple[int, str, str] | None = None
     for ident, repo in sorted(links.repos.items(), key=lambda item: names[item[0]]):
@@ -338,7 +337,7 @@ def links_status_lines(links: LinkSet, now: float) -> list[str]:
     shown = [(key, pair) for key, pair in sorted(links.pairs.items(), key=lambda item: item[0])
              if counts.get(key) or _clean_note(pair.note)]
     for (provider, consumer), pair in shown[:PAIRS_SHOWN]:
-        left, right = (names.get(provider) or _repo_label("", provider), names.get(consumer) or _repo_label("", consumer))
+        left, right = (_name(names, provider), _name(names, consumer))
         lines.append(f"  {left} -> {right}: {_plural(counts.get((provider, consumer), 0), 'row')}")
         if note := _clean_note(pair.note):
             lines.append(f"    note: {note}")
@@ -347,6 +346,58 @@ def links_status_lines(links: LinkSet, now: float) -> list[str]:
     if not counts:
         lines.append("  no repository's package is used by another one")
     return lines
+
+
+# --- impact ---
+
+
+def _short(commit: object) -> str:
+    return printable(str(commit)[:7])
+
+
+def impact_lines(result: Impact) -> list[str]:
+    """`graph impact` as text: the changed paths' count, the users in this repository (from the store, so printed through
+    `printable`), then each consuming repository with its rows. Every row passed `graph_impact.safe_row`."""
+    count = len(result.paths) + result.paths_more
+    lines = [f"Impact of {_plural(count, 'changed path')} (index at {_short(result.commit)})", "", "Used here:"]
+    lines += [f"- {printable(h.path)} {printable(h.kind)} {printable(h.target)}" for h in result.here] or ["- none"]
+    if result.here_more:
+        lines.append(f"- and {result.here_more} more")
+    lines.append("")
+    if result.off:
+        lines.append(f"Used outside this repository: {result.off}")
+    else:
+        lines.append("Used outside this repository (each repository as it was last indexed; nothing there was changed):")
+        if not result.outside:
+            lines.append("- none")
+        for group in result.outside:
+            lines.append(f"- {group.label} (index at {_short(group.commit)}, {_date(group.built_at)})")
+            lines += [f"  - {graph_impact.row_text(row)}" for row in group.rows]
+            if group.more:
+                lines.append(f"  - and {group.more} more")
+        if result.repos_more:
+            lines.append(f"- and {_plural(result.repos_more, 'more repository', 'more repositories')}")
+    if result.dropped:
+        lines += ["", f"note: left out {_plural(result.dropped, 'link row')} that failed their checks"]
+    if result.paths_more:
+        lines += ["", f"note: not looked at: {_plural(result.paths_more, 'changed path')} past the cap of {len(result.paths)}"]
+    return lines
+
+
+def _row_json(row: Row) -> dict:
+    return {"path": row.consumer_path, "line": row.line, "key": row.key, "grain": row.grain,
+            "confidence": row.confidence, "provider_path": row.provider_path, "text": graph_impact.row_text(row)}
+
+
+def impact_json(result: Impact) -> dict:
+    """The same data as `impact_lines`, as plain values (the caller passes the uncut `Impact`)."""
+    return {"commit": result.commit, "paths": list(result.paths), "paths_more": result.paths_more,
+            "used_here": [{"path": h.path, "kind": h.kind, "target": h.target} for h in result.here],
+            "used_here_more": result.here_more,
+            "used_outside": [{"repo": group.label, "commit": group.commit, "built_at": _date(group.built_at),
+                              "rows": [_row_json(row) for row in group.rows], "more": group.more}
+                             for group in result.outside],
+            "repos_more": result.repos_more, "off": result.off, "dropped": result.dropped}
 
 
 # --- query ---
