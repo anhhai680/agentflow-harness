@@ -9,11 +9,16 @@ from pathlib import Path
 import pytest
 from conftest import PYTHON_CONFIG, run_git
 
-from agentflow import graph_backlog, graph_store, pack
+from agentflow import graph_backlog, graph_runs, graph_store, pack
+from agentflow.autonomy import AUTO_BY
 from agentflow.config import GraphPolicy, WorkSource, load_config
 from agentflow.graph_backlog import ITEMS_MAX, backlog_graph, item_id, lessons_graph
 from agentflow.graph_build import build
 from agentflow.graph_model import SCHEMA_VERSION
+from agentflow.graph_runs import ANSWERS_MAX, last_commit, run_graph
+from agentflow.graph_store import held_runs, run_source
+from agentflow.events import EventLog
+from agentflow.state import Run, runs_root
 
 BACKLOG = """version: 1
 items:
@@ -297,3 +302,259 @@ def test_delta_equals_full_with_context(graph_repo, tmp_path, monkeypatch):
         assert sorted(again[table]) == sorted(dumped[table]), table
     assert graph_repo.node("item:web").text == "Web console"
 
+
+
+# --- terminal runs ---
+
+RUN = "20261129-0900-web"
+
+
+def fake_run_events(status="done", module="web", answers=(), pr=None, ready=False, pipeline="feature"):
+    """A run's events as the log holds them: answers are `(by, {qid: option})`, each one raised and then answered."""
+    events = [{"seq": 1, "ts": "2026-11-29T09:00:00+00:00", "type": "run_started", "by": "runner", "run_id": RUN,
+               "pipeline": pipeline, "params": {"module": module}}]
+
+    def add(etype, **data):
+        events.append({"seq": len(events) + 1, "ts": "2026-11-30T10:00:00+00:00", "type": etype, "by": "runner", **data})
+
+    for n, (by, given) in enumerate(answers):
+        key = f"plan/ask-{n}"
+        add("hitl_raised", kind="question", key=key, phase="plan", summary="s",
+            questions=[{"id": qid, "question": f"Which one for {qid}?"} for qid in given])
+        add("hitl_answered", key=key, answers=given)
+        events[-1]["by"] = by
+    if pr:
+        add("pr_opened", url=pr, key="ship/finish")
+        if ready:
+            add("pr_marked_ready", url=pr, key="ship/ci")
+    if status != "running":
+        add({"done": "run_finished", "failed": "run_failed", "cancelled": "run_cancelled"}[status])
+    return events
+
+
+def test_run_graph_nodes_and_trust():
+    events = fake_run_events(answers=[(AUTO_BY, {"Q1": "A"}), ("alice", {"Q2": "B"})], pr="https://github.com/o/r/pull/7")
+    nodes, edges, notes = run_graph(RUN, events, touched=["r:file:a.py#"], item_docs=["r:doc:docs/specs/web.md#"])
+    by_id = {n.id: n for n in nodes}
+    seqs = {qid: next(e["seq"] for e in events if e["type"] == "hitl_answered" and qid in e["answers"]) for qid in ("Q1", "Q2")}
+    first, second = by_id[f"answer:{RUN}#{seqs['Q1']}:Q1"], by_id[f"answer:{RUN}#{seqs['Q2']}:Q2"]
+    assert (first.trust, first.signature, first.text, first.name) == ("model", "A", "Which one for Q1?", "Q1")
+    assert (second.trust, second.signature, second.text) == ("human", "B", "Which one for Q2?")
+    run = by_id[f"run:{RUN}"]
+    assert (run.kind, run.trust, run.name, run.text) == ("run", "runner", RUN, "")
+    assert run.signature == "feature; done; item: web; 2026-11-29..2026-11-30"
+    pr = by_id["pr:7"]
+    assert (pr.kind, pr.trust, pr.name, pr.text, pr.signature) == ("pr", "runner", "#7", "draft", "https://github.com/o/r/pull/7")
+    assert len(nodes) == 4 and all(n.path == run_source(RUN) and (n.line, n.end) == (1, 1) for n in nodes)
+    assert edge_set(edges) == {
+        (f"run:{RUN}", "item:web", "implements"), (f"run:{RUN}", "r:doc:docs/specs/web.md#", "implements"),
+        (f"run:{RUN}", "r:file:a.py#", "touches"), (f"run:{RUN}", first.id, "contains"),
+        (f"run:{RUN}", second.id, "contains"), (f"run:{RUN}", "pr:7", "contains"),
+    }
+    assert all(e.confidence == "exact" and e.origin == run_source(RUN) for e in edges) and notes == []
+
+
+def test_run_graph_pr_is_ready_once_marked_ready():
+    nodes, _, _ = run_graph(RUN, fake_run_events(pr="https://github.com/o/r/pull/7", ready=True), touched=[], item_docs=[])
+    assert next(n for n in nodes if n.id == "pr:7").text == "ready"
+
+
+def test_run_graph_skips_a_live_run():
+    assert run_graph(RUN, fake_run_events(status="running"), touched=[], item_docs=[]) == ([], [], [f"{RUN}: is not finished, so it is not indexed"])
+
+
+def test_run_graph_caps_answers():
+    events = fake_run_events(answers=[("alice", {"Q": str(n)}) for n in range(ANSWERS_MAX + 1)])
+    nodes, edges, notes = run_graph(RUN, events, touched=[], item_docs=[])
+    assert sum(n.kind == "answer" for n in nodes) == ANSWERS_MAX and len(notes) == 1 and str(ANSWERS_MAX) in notes[0]
+    assert len(edges) == ANSWERS_MAX + 1  # the item edge and one contains edge per answer node
+
+
+def test_run_graph_caps_touched():
+    nodes, edges, notes = run_graph(RUN, fake_run_events(), touched=[f"r:file:f{n}.py#" for n in range(graph_runs.TOUCHED_MAX + 5)], item_docs=[])
+    assert sum(e.kind == "touches" for e in edges) == graph_runs.TOUCHED_MAX and len(notes) == 1
+
+
+def test_run_graph_odd_pr_url_has_no_signature():
+    nodes, _, _ = run_graph(RUN, fake_run_events(pr="javascript:alert(1)/pull/3"), touched=[], item_docs=[])
+    pr = next(n for n in nodes if n.kind == "pr")
+    assert pr.id == "pr:3" and pr.signature == ""
+
+
+def test_run_graph_ignores_a_pr_url_with_no_number_and_a_module_that_is_not_an_identifier():
+    events = fake_run_events(module="a b;$(x)", pr="https://github.com/o/r/issues/3")
+    nodes, edges, _ = run_graph(RUN, events, touched=[], item_docs=[])
+    assert [n.kind for n in nodes] == ["run"] and edges == []
+
+
+def test_run_graph_cleans_model_text():
+    events = fake_run_events(answers=[(AUTO_BY, {"Q1": "x\n" + "y" * 500})])
+    nodes, _, _ = run_graph(RUN, events, touched=[], item_docs=[])
+    answer = next(n for n in nodes if n.kind == "answer")
+    assert "\n" not in answer.signature and len(answer.signature) == 200
+
+
+def test_run_graph_never_raises_on_odd_events():
+    odd = [{"seq": 1, "type": "run_started", "params": "x"}, {"seq": 2, "type": "hitl_answered", "answers": 5},
+           {"seq": 3, "type": "pr_opened", "url": 7}, {"seq": 4, "type": "run_finished"}, 5, None]
+    nodes, edges, notes = run_graph(RUN, odd, touched=[], item_docs=[])
+    assert isinstance(nodes, list) and isinstance(edges, list) and isinstance(notes, list)
+    assert run_graph(RUN, [], touched=[], item_docs=[])[0] == []
+
+
+def test_last_commit_is_the_last_step_committed_sha():
+    events = [{"type": "step_committed", "sha": "a" * 40}, {"type": "task_committed", "sha": "c" * 40},
+              {"type": "step_committed", "sha": "b" * 40}, {"type": "step_committed", "sha": 5}]
+    assert last_commit(events) == "b" * 40 and last_commit([]) is None
+
+
+def make_run(graph_repo, run_id, status, *, base=None, commits=(), module="web", answers=()):
+    """A run the way the runner leaves it: made with `Run.create`, then driven by events."""
+    run = Run.create(graph_repo.cfg, graph_repo.path, "feature", {"module": module}, run_id=run_id)
+    if base:
+        run.emit("run_updated", base_sha=base)
+    for n, (by, qid, option) in enumerate(answers):
+        key = f"plan/ask-{n}"
+        run.emit("hitl_raised", kind="question", key=key, phase="plan", summary="s",
+                 questions=[{"id": qid, "question": f"Which {qid}?", "options": [], "evidence": [], "kind": "choice"}])
+        run.emit("hitl_answered", by=by, key=key, answers={qid: option})
+    for sha in commits:
+        run.emit("step_committed", key="build/implement", sha=sha, summary="s")
+    if status != "running":
+        run.emit({"done": "run_finished", "failed": "run_failed", "cancelled": "run_cancelled"}[status])
+    return run
+
+
+def head(graph_repo) -> str:
+    return run_git(graph_repo.path, "rev-parse", "HEAD").strip()
+
+
+def test_build_adds_terminal_runs_only(graph_repo):
+    make_run(graph_repo, "20261129-0900-a", "done")
+    make_run(graph_repo, "20261129-0901-b", "cancelled")
+    make_run(graph_repo, "20261129-0902-c", "running")
+    result = graph_repo.build()
+    assert result.runs_added == 2 and result.runs_dropped == 0
+    assert graph_repo.read(held_runs) == {"20261129-0900-a", "20261129-0901-b"}
+    assert graph_repo.node("run:20261129-0900-a").signature.startswith("feature; done; item: web; ")
+    assert graph_repo.node("run:20261129-0902-c") is None
+    again = graph_repo.build()
+    assert again.runs_added == 0
+
+
+def test_build_run_edges_reach_the_item_and_its_docs(graph_repo):
+    make_run(graph_repo, RUN, "done", answers=[("alice", "Q1", "A"), (AUTO_BY, "Q2", "B")])
+    graph_repo.build()
+    edges = graph_repo.edges()
+    web_doc = f"{graph_repo.repo_id}:doc:docs/specs/web.md#"
+    assert (f"run:{RUN}", "item:web", "implements") in edges
+    assert (f"run:{RUN}", web_doc, "implements") in edges
+    answers = [n for n in graph_repo.read(graph_store.dump)["nodes"] if n[1] == "answer"]
+    assert len(answers) == 2 and {a[6] for a in answers} == {"human", "model"}
+    assert all(a[0].startswith(f"answer:{RUN}#") and a[3] == run_source(RUN) for a in answers)
+    assert (f"run:{RUN}", answers[0][0], "contains") in edges
+
+
+def test_build_touches_match_diff_tree(graph_repo):
+    graph_repo.build()
+    base = head(graph_repo)
+    last = graph_repo.commit({"pkg/a.py": b"def a():\n    return 2\n", "docs/specs/web.md": b"# Web\n\nStatus: approved\n\nmore\n"})
+    make_run(graph_repo, RUN, "done", base=base, commits=[last])
+    graph_repo.build(commit=last)
+    touched = {dst for src, dst, kind in graph_repo.edges() if src == f"run:{RUN}" and kind == "touches"}
+    assert touched == {f"{graph_repo.repo_id}:file:pkg/a.py#", f"{graph_repo.repo_id}:doc:docs/specs/web.md#"}
+
+
+def test_build_with_gone_commit_notes_and_no_touches(graph_repo):
+    base = head(graph_repo)
+    make_run(graph_repo, RUN, "done", base=base, commits=["f" * 40])
+    result = graph_repo.build()
+    assert graph_repo.node(f"run:{RUN}") is not None
+    assert not [e for e in graph_repo.edges() if e[2] == "touches"]
+    assert any(RUN in n for n in result.notes)
+
+
+def test_second_build_reads_no_held_log(graph_repo, monkeypatch):
+    make_run(graph_repo, RUN, "done")
+    graph_repo.build()
+    reads = []
+    original = EventLog.read
+    monkeypatch.setattr(EventLog, "read", lambda self, *a, **k: reads.append(self.path) or original(self, *a, **k))
+    graph_repo.build()
+    assert not [path for path in reads if RUN in str(path)]
+
+
+def test_live_run_reads_only_state_json(graph_repo, monkeypatch):
+    make_run(graph_repo, RUN, "running")
+    opened = []
+    original = EventLog.read
+    monkeypatch.setattr(EventLog, "read", lambda self, *a, **k: opened.append(self.path) or original(self, *a, **k))
+    result = graph_repo.build()
+    assert opened == [] and result.runs_added == 0 and graph_repo.read(held_runs) == set()
+
+
+def test_run_that_finishes_later_is_added_by_the_next_build(graph_repo):
+    run = make_run(graph_repo, RUN, "running")
+    graph_repo.build()
+    run.emit("run_finished")
+    assert graph_repo.build().runs_added == 1 and graph_repo.read(held_runs) == {RUN}
+
+
+def test_deleted_run_dir_drops_its_nodes(graph_repo):
+    import shutil
+
+    run = make_run(graph_repo, RUN, "done", answers=[("alice", "Q1", "A")])
+    graph_repo.build()
+    shutil.rmtree(run.dir)
+    result = graph_repo.build()
+    assert result.runs_dropped == 1 and graph_repo.read(held_runs) == set()
+    dumped = graph_repo.read(graph_store.dump)
+    assert not [n for n in dumped["nodes"] if n[3] == run_source(RUN)]
+    assert not [e for e in dumped["edges"] if e[4] == run_source(RUN)]
+
+
+def test_symlinked_run_folder_and_huge_log_are_skipped(graph_repo, monkeypatch, tmp_path):
+    real = make_run(graph_repo, "20261129-0900-real", "done")
+    root = runs_root(graph_repo.path)
+    (root / "20261129-0901-link").symlink_to(real.dir, target_is_directory=True)
+    make_run(graph_repo, "20261129-0902-huge", "done")
+    monkeypatch.setattr(graph_runs, "RUN_LOG_MAX_BYTES", 10)
+    (root / "20261129-0903-log").mkdir()
+    (root / "20261129-0903-log" / "state.json").write_text('{"status": "done"}')
+    (root / "20261129-0903-log" / "events.jsonl").symlink_to(real.dir / "events.jsonl")
+    (root / "not-a-run").mkdir()
+    result = graph_repo.build()
+    assert result.runs_added == 0 and graph_repo.read(held_runs) == set()
+    notes = " ".join(result.notes)
+    assert "20261129-0901-link" in notes and "20261129-0902-huge" in notes and "20261129-0903-log" in notes
+    assert "not-a-run" not in notes
+
+
+def test_a_state_json_that_lies_or_breaks_is_skipped(graph_repo):
+    run = make_run(graph_repo, RUN, "done")
+    run.state_path.write_text("{not json")
+    other = make_run(graph_repo, "20261129-0901-b", "done")
+    other.state_path.write_text('{"status": "running"}')  # state.json is untrusted: it only decides whether to read the log
+    result = graph_repo.build()
+    assert result.runs_added == 0
+    assert any(RUN in n for n in result.notes)
+
+
+def test_runs_over_the_cap_are_a_note(graph_repo, monkeypatch):
+    monkeypatch.setattr(graph_runs, "RUNS_MAX", 1)
+    make_run(graph_repo, "20261129-0900-a", "done")
+    make_run(graph_repo, "20261129-0901-b", "done")
+    result = graph_repo.build()
+    assert result.runs_added == 1 and any("1" in n and "run" in n for n in result.notes)
+
+
+def test_graph_build_keeps_the_run_source_prefix_distinct_from_every_tree_path():
+    assert run_source("x") == "/runs/x" and graph_store.RUN_SOURCE == "/runs/"
+
+
+def test_a_symlinked_run_folder_is_a_note_and_the_real_run_is_indexed(graph_repo):
+    real = make_run(graph_repo, "20261129-0900-real", "done")
+    (runs_root(graph_repo.path) / "20261129-0901-link").symlink_to(real.dir, target_is_directory=True)
+    result = graph_repo.build()
+    assert result.runs_added == 1 and graph_repo.read(held_runs) == {"20261129-0900-real"}
+    assert [n for n in result.notes if "20261129-0901-link" in n] == ["20261129-0901-link: is a symbolic link, so the run is not indexed"]

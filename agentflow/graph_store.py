@@ -38,6 +38,7 @@ from agentflow import safeio
 from agentflow.graph_model import SCHEMA_VERSION, Edge, Facts, Node, check_facts, to_json
 
 HAS_NODES = ("indexed", "unparsed")  # the `files` states whose paths have nodes; every other state is left out
+RUN_SOURCE = "/runs/"  # a run's nodes have this and its id as their `path`; no git tree path starts with `/`
 FACTS_KEEP = 2000  # cached facts kept for blobs no longer in the tree (a revert is then not parsed again)
 QUERY_TOKENS = 16
 TOKEN_MAX = 64  # a query token is cut to this many characters
@@ -461,6 +462,25 @@ def providers(conn: sqlite3.Connection, key: str) -> list[str]:
 def _drop_nodes(conn: sqlite3.Connection, path: str) -> None:
     conn.execute("DELETE FROM search WHERE rowid IN (SELECT rowid FROM nodes WHERE path = ?)", (path,))
     conn.execute("DELETE FROM nodes WHERE path = ?", (path,))
+
+
+def run_source(run_id: str) -> str:
+    """The `path` that keys the nodes and edges of the run `run_id`."""
+    return RUN_SOURCE + run_id
+
+
+def held_runs(conn: sqlite3.Connection) -> set[str]:
+    """The ids of the runs that have nodes: the part after `RUN_SOURCE` of every `nodes.path` that starts with it."""
+    cut = len(RUN_SOURCE)
+    return {row[0][cut:] for row in conn.execute("SELECT DISTINCT path FROM nodes WHERE substr(path, 1, ?) = ?",
+                                                 (cut, RUN_SOURCE))}
+
+
+def incoming(conn: sqlite3.Connection, node_id: str, kinds: Sequence[str]) -> list[str]:
+    """The `src` of every edge of one of `kinds` that ends at `node_id`, sorted; an end that has no node is included."""
+    marks = ", ".join("?" for _ in kinds)
+    return [row[0] for row in conn.execute(f"SELECT DISTINCT src FROM edges WHERE dst = ? AND kind IN ({marks}) ORDER BY src",
+                                           (node_id, *kinds))]
 
 
 def drop_file(conn: sqlite3.Connection, path: str) -> None:

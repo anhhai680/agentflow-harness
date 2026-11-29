@@ -25,6 +25,11 @@ The steps, in order:
 4. **Resolution.** Every changed path, and every path that wants a key a changed path provided before or provides now,
    is resolved again from stored facts. An affected path is never re-read, whatever its key set did.
 
+5. **Context.** The backlog file and the lessons file become item and lesson nodes (`graph_backlog`), and every
+   finished run in the state dir becomes a run node with its answers, pull request and touched files (`graph_runs`).
+   A run's nodes are keyed by the pseudo-path `/runs/<id>`, read once (when its `state.json` first says it is
+   terminal) and kept until its folder is gone.
+
 A blob git fails to give (`graph_git.ReadFailed`: git failed or timed out, or the object is not in the store) is a
 `BuildError`, never data: storing it as "not read" would be a verdict no later build revisits, since the blob id
 does not change. A full disk or a failed `COMMIT` (`sqlite3.OperationalError`, `OSError`) is a `BuildError` too.
@@ -67,7 +72,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import graph_backlog, graph_git, graph_parse, graph_store, pack, safeio
+from agentflow import graph_backlog, graph_git, graph_parse, graph_runs, graph_store, pack, safeio
 from agentflow.graph_git import Entry
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import OVER_CAP, Ignore
@@ -83,7 +88,8 @@ from agentflow.graph_model import (
 from agentflow.graph_report import DISABLED, language_states
 from agentflow.graph_resolve import file_node, provided, resolve, wanted
 from agentflow.graph_select import parses, state
-from agentflow.graph_store import HAS_NODES, FileRow
+from agentflow.graph_store import HAS_NODES, FileRow, run_source
+from agentflow.state import TERMINAL, replay, runs_root
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -116,6 +122,8 @@ class Result:
     languages: dict[str, str]  # each language a file with nodes has: "exact", "coarse" or "not parsed"
     notes: tuple[str, ...]
     ms: int
+    runs_added: int = 0  # finished runs given nodes this build
+    runs_dropped: int = 0  # runs whose folder is gone and whose nodes were removed
 
 
 def doc_roots(docs: Mapping[str, object]) -> tuple[str, ...]:
@@ -275,6 +283,7 @@ class _Build:
         self.notes: list[str] = []
         self.file_notes: list[str] = []
         self.parsed = self.cached = self.removed = 0
+        self.runs_added = self.runs_dropped = 0
         self.left_out_now = False  # a path that had nodes is left out now: its words leave the search index too
         self._listed: dict[str, Entry] | None = None
         self.resolved_paths: set[str] = set()  # the paths `_resolve` made nodes for this build
@@ -289,6 +298,7 @@ class _Build:
         offered = self._extract()
         resolved = self._resolve()
         self._context_files()
+        self._runs()
         graph_store.set_meta(self.conn, commit=self.commit, built_at=f"{time.time():.0f}", engine=pack.ENGINE_VERSION,
                              languages=json.dumps(offered, sort_keys=True), settings=self.settings)
         graph_store.prune_facts(self.conn)
@@ -304,6 +314,7 @@ class _Build:
             resolved=resolved, removed=self.removed, left_out=dict(sorted(left_out.items())),
             languages=language_states(final.values(), offered),
             notes=tuple(notes), ms=int((time.monotonic() - started) * 1000),
+            runs_added=self.runs_added, runs_dropped=self.runs_dropped,
         )
 
     # --- 1. what changed ---
@@ -568,3 +579,85 @@ class _Build:
                 nodes, edges, notes = graph_backlog.lessons_graph(path, body)
             graph_store.replace_graph(self.conn, path, [file_node(self.repo_id, path, row.lang or None), *nodes], edges)
             self.file_notes.extend(notes)
+
+    # --- 6. the runs: finished runs from the state dir ---
+
+    def _runs(self) -> None:
+        """Give each finished run that has no nodes yet its run, answer and pull request nodes, and drop the nodes of a
+        run whose folder is gone.
+
+        The state dir is writable by agents, so a folder is read only when its name is a run id, it is a real
+        directory (not a link) and its files pass `graph_runs`' checks; a run that cannot be read is a note and has no
+        nodes. A held run is never read again: a finished run's log does not change. A run whose `state.json` does not
+        say it is terminal costs that one small read per build, and its log is not opened.
+        """
+        root = runs_root(self.repo)
+        held = graph_store.held_runs(self.conn)
+        found: dict[str, Path] = {}
+        try:
+            names = sorted(os.listdir(root))
+        except FileNotFoundError:
+            names = []
+        except OSError as exc:
+            self.file_notes.append(f"{root}: cannot be listed ({type(exc).__name__}), so the runs were left as they were")
+            return
+        for name in names:
+            if not graph_runs.is_run_id(name):
+                continue
+            folder = root / name
+            if folder.is_symlink():
+                self.file_notes.append(f"{name}: is a symbolic link, so the run is not indexed")
+            elif folder.is_dir():
+                found[name] = folder
+        for run_id in sorted(held - found.keys()):
+            graph_store.drop_file(self.conn, run_source(run_id))
+            self.runs_dropped += 1
+        held &= found.keys()
+        for run_id, folder in found.items():
+            if run_id in held:
+                continue
+            if len(held) + self.runs_added >= graph_runs.RUNS_MAX:
+                self.file_notes.append(f"only {graph_runs.RUNS_MAX} runs are indexed, so the newer ones were left out "
+                                       f"(the limit is {graph_runs.RUNS_MAX})")
+                break
+            self._one_run(run_id, folder)
+
+    def _one_run(self, run_id: str, folder: Path) -> None:
+        status, note = graph_runs.read_status(folder)
+        if note is not None:
+            self.file_notes.append(note)
+        if status not in TERMINAL:
+            return
+        events, note = graph_runs.read_events(folder)
+        if events is None:
+            self.file_notes.append(note or f"{run_id}: cannot be read")
+            return
+        reduced = replay(events)
+        module = (reduced.get("params") or {}).get("module") if isinstance(reduced.get("params"), dict) else None
+        item = graph_backlog.item_id(module) if isinstance(module, str) else ""
+        touched = self._touched(run_id, reduced.get("base_sha"), graph_runs.last_commit(events))
+        docs = graph_store.incoming(self.conn, item, ("specifies", "implements")) if item else []
+        nodes, edges, notes = graph_runs.run_graph(run_id, events, touched=touched, item_docs=docs)
+        self.file_notes.extend(notes)
+        if nodes:
+            graph_store.replace_graph(self.conn, run_source(run_id), nodes, edges)
+            self.runs_added += 1
+
+    def _touched(self, run_id: str, base: object, last: str | None) -> list[str]:
+        """The node ids of the files a run changed, from the diff of its fork commit and its last commit: at most one
+        more than `graph_runs.TOUCHED_MAX`, so `run_graph` can say it cut the list. A commit git cannot diff is a note."""
+        if last is None:
+            return []
+        diff = graph_git.changes(self.repo, base, last) if isinstance(base, str) else None
+        if diff is None:
+            self.file_notes.append(f"{run_id}: its commits cannot be diffed, so the files it touched are not linked")
+            return []
+        found: list[str] = []
+        for change in sorted(diff[0], key=lambda c: c.path):
+            if change.new is None:
+                continue
+            ids = [n.id for n in graph_store.nodes_at(self.conn, change.path) if n.kind in ("file", "doc")]
+            found.extend(ids[:1])
+            if len(found) > graph_runs.TOUCHED_MAX:
+                break
+        return found
