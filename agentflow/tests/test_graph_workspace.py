@@ -442,7 +442,7 @@ def test_a_sibling_store_inside_its_checkout_is_skipped(workspace):  # Review Fo
     shutil.copy(published, inside)  # a store that would read well, but lies where a commit could plant it
     result = relink()
     loaded = links()
-    assert "app: its graph store lies inside its checkout: it is not read" in result.notes
+    assert "app: its graph store lies inside a checkout of the workspace: it is not read" in result.notes
     assert workspace.app_id not in loaded.repos
     assert not [r for r in loaded.rows if workspace.app_id in (r.provider, r.consumer)]
     assert set(loaded.pairs) == {(workspace.lib_id, workspace.stray_id), (workspace.stray_id, workspace.lib_id)}
@@ -524,3 +524,157 @@ def test_a_planted_row_value_never_reaches_the_links(workspace):
     loaded = links()
     assert loaded.rows_of(workspace.lib_id)
     assert SENTENCE not in repr(loaded) and "etc/passwd" not in repr(loaded)
+
+
+# --- fix round 1: a pack's `paths.state_dir` cannot alias another repository's store ---
+
+
+def evil_repo(root: Path, name: str, state_dir: str) -> Path:
+    """A repository whose own pack names `state_dir` as its state dir (never built: its store is whatever is there)."""
+    return git_repo(WORKSPACE / "stray", root / name, pack_text({"enabled": False}, {"state_dir": state_dir}))
+
+
+def no_rows_of(ident: str) -> bool:
+    loaded = links()
+    return (ident not in loaded.repos and not [r for r in loaded.rows if ident in (r.provider, r.consumer)]
+            and not [p for p in loaded.pairs if ident in p])
+
+
+ALIASES = {
+    "another's state dir": lambda ws, tmp: str(pack.state_dir(ws.lib)),
+    "a symlink to another's state dir": lambda ws, tmp: (
+        (tmp / "link").symlink_to(pack.state_dir(ws.lib), target_is_directory=True), str(tmp / "link"))[1],
+    "a relative path to another's state dir": lambda ws, tmp: os.path.relpath(pack.state_dir(ws.lib), tmp / "evil"),
+}
+
+
+@pytest.mark.parametrize("alias", list(ALIASES))
+def test_a_pack_naming_another_repositorys_store_is_refused(workspace, tmp_path, alias):
+    set_pack(workspace.lib, pack_text({"enabled": True, "share": "none"}))  # lib opted out
+    evil = evil_repo(tmp_path, "evil", ALIASES[alias](workspace, tmp_path))
+    assert store_of(evil).resolve() == store_of(workspace.lib).resolve()
+    write_user([workspace.lib, workspace.app, workspace.stray, evil])
+    result = relink()
+    evil_id = member_id(evil)
+    assert "evil: its graph store is another repository's, or shared with one: it is not read" in result.notes
+    assert no_rows_of(evil_id) and no_rows_of(workspace.lib_id)
+    assert set(links().pairs) == {(workspace.app_id, workspace.stray_id), (workspace.stray_id, workspace.app_id)}
+
+
+def test_a_pack_naming_a_store_in_another_checkout_is_refused(workspace, tmp_path):
+    planted = graph_store.path_for(workspace.app / ".state")
+    planted.parent.mkdir(parents=True)
+    shutil.copy(store_of(workspace.lib), planted)  # a store that reads well, in a tree a commit could fill
+    evil = evil_repo(tmp_path, "evil", str(workspace.app / ".state"))
+    write_user([workspace.lib, workspace.app, workspace.stray, evil])
+    result = relink()
+    assert "evil: its graph store lies inside a checkout of the workspace: it is not read" in result.notes
+    assert no_rows_of(member_id(evil))
+    assert links().rows_of(workspace.lib_id)  # the others still link
+    assert len(links().pairs) == 6
+
+
+def test_two_members_sharing_one_store_are_both_refused(workspace, tmp_path):
+    shared = tmp_path / "shared"
+    graph_store.path_for(shared).parent.mkdir(parents=True)
+    shutil.copy(store_of(workspace.lib), graph_store.path_for(shared))
+    one, two = evil_repo(tmp_path, "one", str(shared)), evil_repo(tmp_path, "two", str(shared))
+    write_user([workspace.lib, workspace.app, workspace.stray, one, two])
+    result = relink()
+    for name, repo in (("one", one), ("two", two)):
+        assert f"{name}: its graph store is another repository's, or shared with one: it is not read" in result.notes
+        assert no_rows_of(member_id(repo))
+    assert set(links().repos) == workspace.ids() and len(links().pairs) == 6
+
+
+def test_the_owner_keeps_its_default_store_when_another_pack_names_it(workspace, tmp_path):
+    evil = evil_repo(tmp_path, "evil", str(pack.state_dir(workspace.lib)))
+    write_user([workspace.lib, workspace.app, workspace.stray, evil])
+    result = relink()
+    assert [n for n in result.notes if n.startswith("evil: ")] and not [n for n in result.notes if n.startswith("lib: ")]
+    assert no_rows_of(member_id(evil)) and links().rows_of(workspace.lib_id)
+
+
+def test_a_store_of_a_repository_outside_the_workspace_is_refused_by_its_commit(workspace, tmp_path):
+    far = git_repo(WORKSPACE / "lib", tmp_path / "far", None)  # not in the workspace, so no path check sees it
+    graph_build.build_with(far, graph_build.Settings.engine(far), download=False)
+    evil = evil_repo(tmp_path, "evil", str(pack.state_dir(far)))
+    write_user([workspace.lib, workspace.app, workspace.stray, evil])
+    result = relink()
+    assert "evil: its graph store indexes a commit its repository does not have: it is not read" in result.notes
+    assert no_rows_of(member_id(evil)) and len(links().pairs) == 6
+
+
+def test_relink_with_the_key_off_reads_no_siblings_pack(workspace, user_file, monkeypatch):
+    from agentflow import graph_workspace, repo_set
+
+    user_file(graph=False)
+
+    def refuse(*args, **kwargs):
+        pytest.fail("a sibling's pack was read")
+
+    # (`layers.parse_config` still reads the engine defaults and the user file, so it is not refused here.)
+    for target, name in ((graph_workspace, "_pack_data"), (graph_workspace, "_read_text"), (pack, "_raw_state_dir"),
+                         (repo_set, "from_user_config"), (repo_set, "resolve")):
+        monkeypatch.setattr(target, name, refuse)
+    assert relink() == RelinkResult(0, 0, 0, ())
+
+
+def test_pairs_past_the_row_cap_are_not_recorded_and_join_again(workspace, monkeypatch):
+    monkeypatch.setattr(graph_links, "MAX_ROWS", 1)  # lib -> app holds more rows than that; the other pairs none
+    result = relink()
+    loaded = links()
+    assert (workspace.lib_id, workspace.app_id) not in loaded.pairs and not loaded.rows_of(workspace.lib_id)
+    assert len(loaded.pairs) == 5
+    assert "1 pairs past the links file's cap of 1 rows are left out: they are joined again at the next relink" in (
+        result.notes)
+    assert relink().joined == 1  # not recorded, so joined again
+    monkeypatch.setattr(graph_links, "MAX_ROWS", 250_000)
+    again = relink()
+    assert again.joined == 1 and again.unchanged == 5 and (workspace.lib_id, workspace.app_id) in links().pairs
+
+
+def test_two_members_with_one_id_keep_the_first(workspace, monkeypatch):
+    from agentflow import graph_workspace
+
+    monkeypatch.setattr(graph_workspace, "member_id", lambda root: "same-id")
+    found, notes = members()
+    assert [m.label for m in found] == ["lib"]
+    assert notes == ["app: another repository of the workspace has the id same-id: it is left out",
+                     "stray: another repository of the workspace has the id same-id: it is left out"]
+
+
+def test_linked_repositories_past_the_cap_are_not_linked(workspace, monkeypatch):
+    monkeypatch.setattr(graph_links, "MAX_REPOS", 2)
+    found, notes = members()
+    assert [(m.label, m.indexed, m.linked) for m in found] == [
+        ("lib", True, True), ("app", True, True), ("stray", True, False)]
+    assert notes == ["stray: past the cap of 2 linked repositories: it is not linked"]
+
+
+def test_a_deadline_that_passes_mid_relink_releases_the_lock_and_keeps_the_file(workspace, monkeypatch):
+    relink()
+    before = links()
+    stamp = os.stat(graph_links.links_path()).st_mtime_ns
+    (workspace.app / "app" / "extra.py").write_text("from toylib.greet import hello\n", encoding="utf-8")
+    run_git(workspace.app, "add", "-A")
+    run_git(workspace.app, "commit", "-q", "-m", "extra")
+    build_all()
+    opened: list[sqlite3.Connection] = []
+    real = graph_store.open_read
+
+    def slow(path, *args, **kwargs):
+        conn = real(path, *args, **kwargs)
+        opened.append(conn)
+        time.sleep(0.5)  # the deadline passes while the first store is open
+        return conn
+
+    monkeypatch.setattr(graph_store, "open_read", slow)
+    with pytest.raises(graph_build.BuildError, match=graph_build.TIMED_OUT):
+        relink(deadline=time.monotonic() + 0.25)
+    assert len(opened) == 1
+    with pytest.raises(sqlite3.ProgrammingError):
+        opened[0].execute("SELECT 1")  # closed on the way out
+    assert links() == before and os.stat(graph_links.links_path()).st_mtime_ns == stamp
+    with graph_links.locked(graph_links.links_path().parent):  # the lock was released
+        pass

@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agentflow import graph_build, graph_link, graph_links, graph_store, layers, pack, repo_set
+from agentflow import graph_build, graph_git, graph_link, graph_links, graph_store, layers, pack, repo_set
 from agentflow.config import load_config
 
 SHARES = ("none", "interface")
@@ -168,8 +168,38 @@ def _graph_enabled(state: str, data: object) -> bool:
 # --- the members ---
 
 
-def _members() -> tuple[bool, list[Member], list[str]]:
-    """`workspace.graph`, the workspace's members deduplicated by id, and notes. Never raises."""
+@dataclass(frozen=True)
+class _Found:
+    member: Member
+    path: Path | None  # the store its pack names, as named (opened so, so a symlink at it is refused); None when
+    # it cannot be resolved
+    store: str | None  # the same, symlinks resolved (compared with the others)
+    default: str  # the store at the default state dir, symlinks resolved
+
+
+def _real(path: Path) -> str:
+    return os.path.realpath(path)
+
+
+def _stores(checkout: Path, state: str, data: object) -> tuple[Path | None, str]:
+    """The store the pack's `paths.state_dir` names (read from the document the share gate parsed, so the sibling's
+    config is read once) and the store at the default state dir, both with symlinks resolved. A pack that could
+    not be read is taken to name the default (such a pack is never linked, its share being `none`)."""
+    fallback = graph_store.path_for((pack.user_state_root() / pack.repo_id(checkout)).resolve())  # as pack.state_dir
+    default = _real(fallback)
+    paths = data.get("paths") if state == "read" and isinstance(data, dict) else None
+    value = paths.get("state_dir") if isinstance(paths, dict) else None
+    if not (isinstance(value, str) and value.strip()):
+        return fallback, default
+    try:
+        return graph_store.path_for(pack.resolve_state_dir(value, checkout)), default
+    except Exception:
+        return None, default
+
+
+def _members() -> tuple[bool, list[_Found], list[str]]:
+    """`workspace.graph`, the workspace's members deduplicated by id with their store paths, and notes. Never
+    raises."""
     try:
         found = repo_set.from_user_config()
     except repo_set.NoWorkspace:
@@ -177,7 +207,7 @@ def _members() -> tuple[bool, list[Member], list[str]]:
     except Exception:
         return False, [], [_NO_USER_FILE]
     key = found.settings.graph is True
-    out: list[Member] = []
+    out: list[_Found] = []
     notes: list[str] = []
     seen: set[str] = set()
     linked = 0
@@ -195,7 +225,13 @@ def _members() -> tuple[bool, list[Member], list[str]]:
             links = False
             notes.append(f"{label}: past the cap of {graph_links.MAX_REPOS} linked repositories: it is not linked")
         linked += links
-        out.append(Member(ident, label, ref.path, ref.state == "live", graph_on, share, graph_on or key, links))
+        member = Member(ident, label, ref.path, ref.state == "live", graph_on, share, graph_on or key, links)
+        try:
+            path, default = _stores(ref.path, state, data)
+            store = _real(path) if path is not None else None
+        except Exception:
+            path, store, default = None, None, ""
+        out.append(_Found(member, path, store, default))
     return key, out, notes
 
 
@@ -203,7 +239,7 @@ def members() -> tuple[list[Member], list[str]]:
     """The workspace's members, deduplicated by id, and notes; no members when there is no workspace or the user file
     cannot be read. Never raises."""
     _, found, notes = _members()
-    return found, notes
+    return [entry.member for entry in found], notes
 
 
 def settings_for(member: Member) -> graph_build.Settings:
@@ -218,6 +254,11 @@ def settings_for(member: Member) -> graph_build.Settings:
 
 
 # --- the relink ---
+#
+# The invariant the links file keeps, for its readers: a pair is current exactly when its `provider_digest` and
+# `consumer_digest` equal the `digest` of the provider's and the consumer's `repos` rows. A relink records a pair only
+# with the digests its rows were joined at, and only when all of its rows are in the file; a pair whose digests differ
+# from its repos rows was kept from an earlier relink and is joined again when one of its sides is relinked.
 
 
 @dataclass
@@ -238,20 +279,46 @@ def _meta_value(conn: sqlite3.Connection, key: str) -> object:
     return None if row is None else row[0]
 
 
-def _open(member: Member, notes: list[str]) -> _Store | None:
-    """`member`'s published store opened read-only, with its commit, date and link digest checked; None, with a
-    note, when it is missing, inside the checkout, unusable, or holds a value of the wrong shape. Never raises."""
+def _refusals(found: list[_Found]) -> dict[str, str]:
+    """The linked members whose store may not be read, each with its note: a store path that cannot be resolved,
+    that lies inside any member's checkout, or that is another member's store (its own or its default one) or is
+    shared with one. A member keeps its own default store when another one names it. A pack's `paths.state_dir`
+    is the sibling's own text, so this is what stops one repository's pack presenting another's index as its own."""
+    checkouts = [_real(entry.member.path) for entry in found]
+    refused: dict[str, str] = {}
+    for entry in found:
+        member, store = entry.member, entry.store
+        if not member.linked:
+            continue
+        if store is None:
+            refused[member.id] = f"{member.label}: its state dir cannot be found: its links are dropped"
+            continue
+        here = Path(store)
+        if any(here == Path(root) or Path(root) in here.parents for root in checkouts):
+            refused[member.id] = f"{member.label}: its graph store lies inside a checkout of the workspace: it is not read"
+            continue
+        for other in found:
+            if other.member.id == member.id or store not in (other.store, other.default):
+                continue
+            if store == entry.default and store != other.default:
+                continue  # the other one names this member's own default store: that one is refused, not this
+            refused[member.id] = (f"{member.label}: its graph store is another repository's, or shared with one: "
+                                  "it is not read")
+            break
+    return refused
+
+
+def _open(entry: _Found, notes: list[str]) -> _Store | None:
+    """The member's published store opened read-only, with its commit, date and link digest checked; None, with a
+    note, when it is missing, unusable, holds a value of the wrong shape, or indexes a commit its repository does
+    not have (the store is not this repository's). The caller has refused the stores `_refusals` names. Never
+    raises."""
+    member = entry.member
     label = member.label
-    try:
-        path = graph_store.path_for(pack.state_dir(member.path))
-    except Exception:
+    if entry.path is None:
         notes.append(f"{label}: its state dir cannot be found: its links are dropped")
         return None
-    try:
-        graph_store.outside(path, member.path)
-    except Exception:
-        notes.append(f"{label}: its graph store lies inside its checkout: it is not read")
-        return None
+    path = entry.path
     try:
         os.lstat(path)
     except FileNotFoundError:
@@ -279,6 +346,14 @@ def _open(member: Member, notes: list[str]) -> _Store | None:
         conn.close()
         notes.append(f"{label}: its graph store holds a value of the wrong shape: its links are dropped")
         return None
+    try:
+        own = graph_git.is_commit(member.path, commit)  # type: ignore[arg-type]
+    except Exception:
+        own = False
+    if not own:
+        conn.close()
+        notes.append(f"{label}: its graph store indexes a commit its repository does not have: it is not read")
+        return None
     return _Store(member, conn, graph_links.RepoRow(member.id, label, commit, built_at, digest))  # type: ignore[arg-type]
 
 
@@ -297,10 +372,14 @@ def relink(focus: str | None = None, *, deadline: float | None = None) -> Relink
     and save the links file when it changed, all under `graph_links.locked`. Nothing is opened with
     `workspace.graph` off. Raises `graph_links.LinksBusy` when the lock is held, `graph_store.Unusable` when the
     links directory cannot be used, and `graph_build.BuildError(TIMED_OUT)` past `deadline` (nothing is saved)."""
+    if not enabled():  # before any sibling's pack is read
+        return RelinkResult(0, 0, 0, ())
     key, found, notes = _members()
     if not key:
         return RelinkResult(0, 0, 0, ())
-    linked = [member for member in found if member.linked]
+    refused = _refusals(found)
+    notes.extend(refused[entry.member.id] for entry in found if entry.member.id in refused)
+    linked = [entry for entry in found if entry.member.linked and entry.member.id not in refused]
     path = graph_links.links_path()
     with graph_links.locked(path.parent):
         try:
@@ -310,11 +389,11 @@ def relink(focus: str | None = None, *, deadline: float | None = None) -> Relink
             notes.append("the links file could not be read: it is written again")
         stores: dict[str, _Store] = {}
         try:
-            for member in linked:
+            for entry in linked:
                 _check(deadline)
-                store = _open(member, notes)
+                store = _open(entry, notes)
                 if store is not None:
-                    stores[member.id] = store
+                    stores[entry.member.id] = store
             links, joined, unchanged = _join(old, stores, focus, deadline, notes)
         finally:
             for store in stores.values():
@@ -382,12 +461,13 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
     out: list[graph_link.Row] = []
     cut = 0
     for ends in sorted(pairs):
-        for row in rows_of[ends]:
-            if len(out) < graph_links.MAX_ROWS:
-                out.append(row)
-            else:
-                cut += 1
+        if len(out) + len(rows_of[ends]) > graph_links.MAX_ROWS:
+            del pairs[ends]  # not recorded, so the next relink joins it again
+            cut += 1
+            continue
+        out.extend(rows_of[ends])
     if cut:
-        notes.append(f"{cut} rows past the links file's cap of {graph_links.MAX_ROWS} are left out")
+        notes.append(f"{cut} pairs past the links file's cap of {graph_links.MAX_ROWS} rows are left out: "
+                     "they are joined again at the next relink")
     repos = {ident: stores[ident].repo for ident in ids if ident not in failed}
     return graph_links.LinkSet(repos, dict(sorted(pairs.items())), tuple(out)), joined, unchanged
