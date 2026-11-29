@@ -295,6 +295,42 @@ def test_release_runs_at_done(graph_run, graph_repo, monkeypatch):
     assert not snapshot_present(graph_run)
 
 
+@pytest.mark.parametrize("end", ["run_finished", "run_failed", "run_cancelled"])
+def test_release_runs_when_the_loop_raises_after_the_run_ended(graph_run, graph_repo, monkeypatch, end):
+    def go(self):
+        self.run.emit(end, **({"reason": "r"} if end == "run_failed" else {}))
+        raise RuntimeError("after the end")
+
+    monkeypatch.setattr(pipeline._Loop, "go", go)
+    with pytest.raises(RuntimeError, match="after the end"):
+        pipeline.advance(graph_run, graph_repo.cfg, RunOptions())
+    assert graph_run.refresh()["status"] in state.TERMINAL and not snapshot_present(graph_run)
+
+
+def test_a_loop_that_raises_mid_run_keeps_the_snapshot(graph_run, graph_repo, monkeypatch):
+    def go(self):
+        raise RuntimeError("mid run")
+
+    monkeypatch.setattr(pipeline._Loop, "go", go)
+    with pytest.raises(RuntimeError, match="mid run"):
+        pipeline.advance(graph_run, graph_repo.cfg, RunOptions())
+    assert graph_run.refresh()["status"] == "error" and snapshot_present(graph_run)  # `resume` goes on with it
+
+
+def test_the_release_after_a_raise_never_hides_the_exception(graph_run, graph_repo, monkeypatch):
+    def go(self):
+        self.run.emit("run_finished")
+        raise RuntimeError("the real one")
+
+    def broken(run):
+        raise OSError("release failed")
+
+    monkeypatch.setattr(pipeline._Loop, "go", go)
+    monkeypatch.setattr(graph_pin, "release", broken)
+    with pytest.raises(RuntimeError, match="the real one"):
+        pipeline.advance(graph_run, graph_repo.cfg, RunOptions())
+
+
 def test_release_runs_at_cancel(graph_run, graph_repo):
     assert snapshot_present(graph_run)
     run_control.cancel(graph_run, "tester", graph_repo.cfg, grace_s=0)

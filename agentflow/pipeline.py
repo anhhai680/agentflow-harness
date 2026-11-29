@@ -323,7 +323,8 @@ def advance(run: Run, cfg: Config, opts: RunOptions | None = None) -> str:
     `runner_error`, so the run's status is left as it was. The run's claim on its backlog item follows the status it
     ends this turn with (`claim_sync.sync_quietly`), before the slot and the issue label are released. The loop runs
     inside a `run_cap.turn`, so each agent session and gate set of the turn takes a machine-wide slot, and the turn
-    gives back whatever it holds however it ends."""
+    gives back whatever it holds however it ends. A run whose status is terminal when the turn ends, even by an
+    exception, has its graph snapshot removed (`graph_pin.release`)."""
     if run.refresh().get("pipeline") == RETRO_PIPELINE:  # it walks no phase: resuming one would run the whole workflow
         raise ValueError(f"{run.id} is a retro run, which cannot be resumed; cancel it and run `agentflow retro` again")
     lock = run.lock()
@@ -347,8 +348,18 @@ def advance(run: Run, cfg: Config, opts: RunOptions | None = None) -> str:
         try:
             claim_sync.sync_quietly(cfg, run)  # never raises, so it cannot hide the exception on its way out
         finally:
+            _release_snapshot(run)  # a run that ended before the loop raised keeps none either; it never raises
             lock.release()
             release(run)  # after the lock, and it never raises, so it cannot hide the exception on its way out
+
+
+def _release_snapshot(run: Run) -> None:
+    """`graph_pin.release` when the run's logged status is terminal. Never raises."""
+    try:
+        if run.refresh()["status"] in TERMINAL:
+            graph_pin.release(run)
+    except Exception:  # the log or the file is out of reach: the snapshot stays, and nothing is hidden
+        pass
 
 
 class _Loop:
