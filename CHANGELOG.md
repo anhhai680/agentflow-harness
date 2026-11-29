@@ -7,6 +7,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.21] - 2026-11-29
+
+### Added
+- The knowledge graph's context layer and the context pack (slice K2; playbook §18). With `graph.enabled` on, the index also holds the backlog's items, the pack's lessons and the finished runs (their answers, pull requests and the files their commits touched), each with its trust; a run pins a snapshot of the index at its fork commit when it starts (`graph.build_timeout_s`, default 30, never a download) and deletes it when it ends; the first prompt of the spec, plan, build-task, verify and review steps carries a `## Where to look` block of pointers picked by the runner from that snapshot, with no model text, cut by whole lines to `memory.context_max_tokens` (default 800, `0` turns it off) through the new `{context}` line of `_step_head.md`; every session of the run gets `AGENTFLOW_GRAPH_SNAPSHOT`, read-only roles may run `graph status|query|show|why` on it (`{graph_cmd}`), `graph build` refuses inside a run, and edits to the live store are denied. `agentflow graph why <path>` lists the docs, runs, items, specs, decisions, human answers and PRs that explain a file, `graph status` prints a `context:` line, and `graph show` prints answers and model text only inside a marked data block. Three signals reach the scorecard with the graph on or off: `turns_to_first_edit:<phase>`, `context_tokens:<phase>` and `questions_to_human`. Nothing the graph does stops a run, and with it off every prompt is unchanged.
+
 ## [3.20] - 2026-11-29
 
 ### Added
