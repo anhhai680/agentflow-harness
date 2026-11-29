@@ -97,7 +97,8 @@ def takes_impact(cfg: Config, step: Step, key: str) -> bool:
 
 def impact_block(result: graph_impact.Impact, links: graph_links.LinkSet, provider: str) -> context_pack.ImpactBlock:
     """`result`'s rows as the group's lines, each `(link:<provider>:<consumer>:<n>, text)` with `n` the row's index in
-    `links.rows_of(provider)`, grouped by repository in `result`'s order and cut at `context_pack.IMPACT_LINES`. The
+    `links.rows_of(provider)` and `text` `- <label> (index at <7 hex>, <date>): <row text>` (`graph_impact.indexed_on`),
+    grouped by repository in `result`'s order and cut at `context_pack.IMPACT_LINES`. The
     rows past the cut, the ones whose id fails `SAFE_ID` and the ones that failed `graph_impact.safe_row` are counted
     in `more`. Pure."""
     index: dict[int, int] = {}
@@ -108,12 +109,24 @@ def impact_block(result: graph_impact.Impact, links: graph_links.LinkSet, provid
     for group in result.outside:
         total += len(group.rows) + group.more
         commit = _COMMIT_DROP.sub("", str(group.commit))[:7]
+        date = graph_impact.indexed_on(group.built_at)
         for row in group.rows:
             ident = f"link:{provider}:{row.consumer}:{index.get(id(row), -1)}"
             if id(row) in index and context_pack.SAFE_ID.fullmatch(ident) and len(lines) < context_pack.IMPACT_LINES:
-                lines.append((ident, f"- {group.label} (index at {commit}): {graph_impact.row_text(row)}"))
+                lines.append((ident, f"- {group.label} (index at {commit}, {date}): {graph_impact.row_text(row)}"))
     more = total - len(lines) + result.dropped + result.repos_more
     return context_pack.ImpactBlock(tuple(lines), more, len([rid for rid in links.repos if rid != provider]))
+
+
+def record_stale(run: Run, reason: str) -> None:
+    """One `graph_stale` per reason in the run: a snapshot or a links file that fails once fails the same way at
+    every prompt and every PR body (`feature_lane` records its section's through this too). Never raises."""
+    reason = " ".join(str(reason).split())[:REASON_MAX] or "unknown"
+    try:
+        if not any(e["type"] == "graph_stale" and e.get("reason") == reason for e in run.events.read()):
+            run.emit("graph_stale", reason=reason)
+    except Exception:  # the log is out of reach: the run goes on without this event
+        pass
 
 
 def graph_cmd(run: Run | None) -> str:
@@ -296,14 +309,8 @@ class GraphLane:
             return None
 
     def _graph_stale(self, reason: str) -> None:
-        """One `graph_stale` per reason in the run: a snapshot that fails once fails the same way at every prompt."""
-        run = self.run  # type: ignore[attr-defined]
-        reason = " ".join(str(reason).split())[:REASON_MAX] or "unknown"
-        try:
-            if not any(e["type"] == "graph_stale" and e.get("reason") == reason for e in run.events.read()):
-                run.emit("graph_stale", reason=reason)
-        except Exception:  # the log is out of reach: the run goes on without this event
-            pass
+        """One `graph_stale` per reason in the run (`record_stale`)."""
+        record_stale(self.run, reason)  # type: ignore[attr-defined]
 
     def _record_context(self, sr, turn) -> None:
         """Record the pack `_prompt` built for this turn's prompt, then forget it, only when the pack is in the prompt

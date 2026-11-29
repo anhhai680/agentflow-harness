@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import math
 import re
-import time
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
@@ -307,13 +306,6 @@ def _name(names: Mapping[str, str], ident: str) -> str:
     return names.get(ident) or graph_impact.label(RepoRow(ident, "", "", "", ""))
 
 
-def _date(epoch: str) -> str:
-    try:
-        return time.strftime("%Y-%m-%d", time.gmtime(int(epoch)))
-    except (OverflowError, OSError, ValueError):
-        return "?"
-
-
 def links_status_lines(links: LinkSet, now: float) -> list[str]:
     """The links file as `graph status --all` shows it: each repository's indexed commit and date, the oldest, then
     each pair that has rows or a note. Every value comes from a file other builds wrote, so labels and notes are
@@ -326,11 +318,11 @@ def links_status_lines(links: LinkSet, now: float) -> list[str]:
     for ident, repo in sorted(links.repos.items(), key=lambda item: names[item[0]]):
         built = int(repo.built_at) if repo.built_at.isdigit() else 0
         age = f"  built {_age(max(now - built, 0.0))}" if built else ""
-        lines.append(f"  {names[ident]}  {sha12(repo.commit)}  {_date(repo.built_at)}{age}")
+        lines.append(f"  {names[ident]}  {sha12(repo.commit)}  {graph_impact.indexed_on(repo.built_at)}{age}")
         if built and (oldest is None or built < oldest[0]):
             oldest = (built, names[ident], repo.built_at)
     if oldest is not None:
-        lines.append(f"  oldest: {oldest[1]} ({_date(oldest[2])})")
+        lines.append(f"  oldest: {oldest[1]} ({graph_impact.indexed_on(oldest[2])})")
     counts: dict[tuple[str, str], int] = {}
     for row in links.rows:
         counts[(row.provider, row.consumer)] = counts.get((row.provider, row.consumer), 0) + 1
@@ -371,7 +363,7 @@ def impact_lines(result: Impact) -> list[str]:
         if not result.outside:
             lines.append("- none")
         for group in result.outside:
-            lines.append(f"- {group.label} (index at {_short(group.commit)}, {_date(group.built_at)})")
+            lines.append(f"- {group.label} (index at {_short(group.commit)}, {graph_impact.indexed_on(group.built_at)})")
             lines += [f"  - {graph_impact.row_text(row)}" for row in group.rows]
             if group.more:
                 lines.append(f"  - and {group.more} more")
@@ -394,7 +386,7 @@ def impact_json(result: Impact) -> dict:
     return {"commit": result.commit, "paths": list(result.paths), "paths_more": result.paths_more,
             "used_here": [{"path": h.path, "kind": h.kind, "target": h.target} for h in result.here],
             "used_here_more": result.here_more,
-            "used_outside": [{"repo": group.label, "commit": group.commit, "built_at": _date(group.built_at),
+            "used_outside": [{"repo": group.label, "commit": group.commit, "built_at": graph_impact.indexed_on(group.built_at),
                               "rows": [_row_json(row) for row in group.rows], "more": group.more}
                              for group in result.outside],
             "repos_more": result.repos_more, "off": result.off, "dropped": result.dropped}

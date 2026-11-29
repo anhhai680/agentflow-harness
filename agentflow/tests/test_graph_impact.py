@@ -4,6 +4,7 @@ run and from the pinned ones inside it, with every link row checked again where 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -313,6 +314,16 @@ def test_inside_a_run_with_no_snapshot_the_live_links_are_not_read(workspace, ca
     assert code == 0 and "no links are pinned for this run" in out and MODULE_LINE not in out
 
 
+def test_inside_a_run_impact_reads_no_config_it_is_given(workspace, capsys, monkeypatch, tmp_path):  # Security I1
+    monkeypatch.chdir(workspace.lib)
+    pinned = pin_run(workspace.lib, graph_links.load(graph_links.links_path()), workspace.lib_id)
+    monkeypatch.setenv(graph_pin.ENV, str(pinned))
+    fifo = tmp_path / "config.yaml"
+    os.mkfifo(fifo)  # a read of it would block: the run's impact must not open it
+    code, out = impact_cli(capsys, "--path", GREET, "--config", str(fifo))
+    assert code == 0 and MODULE_LINE in out
+
+
 def test_a_refused_snapshot_never_falls_back_to_the_live_files(workspace, capsys, monkeypatch, tmp_path):
     monkeypatch.chdir(workspace.lib)
     other = tmp_path / "graph.sqlite"
@@ -414,7 +425,8 @@ def test_a_planted_row_is_dropped_and_counted(case):
     links = links_of([planted, good])
     assert safe_row(good, links.repos) and not safe_row(planted, links.repos)
     result = impact(["toylib/greet.py"], [], links, "lib-1", commit="c", off="")
-    assert result.dropped == 1
+    # counted only when the changed path touches it: a provider path of `a/../b.py` is not `toylib/greet.py`
+    assert result.dropped == (0 if case == "bad provider path" else 1)
     assert [r.consumer_path for g in result.outside for r in g.rows] == ["app/ok.py"]
     shown = "\n".join(graph_report.impact_lines(result)) + json.dumps(graph_report.impact_json(result))
     assert "a\nb" not in shown and "\x1b" not in shown and "free text" not in shown and "../x.py" not in shown
@@ -424,6 +436,37 @@ def test_a_row_that_only_bad_rows_match_leaves_the_group_out():
     result = impact(["toylib/greet.py"], [], links_of([row(path="a\nb")]), "lib-1", commit="c", off="")
     assert result.outside == () and result.dropped == 1
     assert "left out 1 link row that failed their checks" in "\n".join(graph_report.impact_lines(result))
+
+
+def test_a_row_whose_key_does_not_fit_its_grain_fails_safe_row():  # Security L4
+    repos = links_of([]).repos
+    assert safe_row(row(), repos)
+    for over in ({"grain": "package"}, {"key": "pkg:pypi/toylib"}, {"key": "zz:toylib"}, {"key": "ns:rust:toylib"},
+                 {"grain": "package", "key": "pkg:nope/x"}):
+        assert not safe_row(row(**over), repos), over
+    assert safe_row(row(grain="package", key="pkg:pypi/toylib"), repos)
+
+
+def test_a_bad_row_no_changed_path_touches_is_not_counted():  # Review Minor
+    from agentflow import graph_lane
+
+    planted = links_of([row(path="a\nb")])  # fails safe_row; its provider path is toylib/greet.py
+    result = impact(["other.py"], [], planted, "lib-1", commit="c", off="")
+    assert result.outside == () and result.dropped == 0
+    block = graph_lane.impact_block(result, planted, "lib-1")
+    assert block.lines == () and block.more == 0  # so the pack shows the "none in the N other" line
+    assert impact(["toylib/greet.py"], [], planted, "lib-1", commit="c", off="").dropped == 1
+    odd = links_of([row(provider_path=None, path="a\nb"), row(grain=7, package_path=None, path="a\nb")])
+    assert impact(["toylib/greet.py"], [], odd, "lib-1", commit="c", off="").dropped == 0  # nothing to match by
+
+
+def test_indexed_on_is_the_one_date_and_its_failure_marker():
+    from agentflow import graph_report
+
+    assert graph_impact.indexed_on("1795651200") == "2026-11-26"
+    for bad in ("", "x", "99999999999999999999", None):
+        assert graph_impact.indexed_on(bad) == graph_impact.DATE_UNKNOWN
+    assert not hasattr(graph_report, "_date")
 
 
 def test_the_label_or_its_hash_form():

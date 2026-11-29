@@ -855,6 +855,17 @@ def _wanted_key(value: object) -> str | None:
     return key if key is not None and key.startswith(WANTED_PACKAGES) else None
 
 
+def link_key_fits(key: object, grain: object) -> bool:
+    """Whether a link row's `key` is of the store's grammar for its `grain`: a package key (`_package_key`) for
+    `package`, a module key (`_module_key`) for `module`. A links file is read again with this, since anything that
+    can write the user's state dir can rewrite it."""
+    if grain == "package":
+        return _package_key(key) is not None
+    if grain == "module":
+        return _module_key(key) is not None
+    return False
+
+
 def _prefixed(column: str, prefixes: Sequence[str]) -> tuple[str, list[str]]:
     """An SQL test that `column` starts with one of `prefixes`, and its bound parameters."""
     sql = " OR ".join(f"substr({column}, 1, {len(prefix)}) = ?" for prefix in prefixes)

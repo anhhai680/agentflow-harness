@@ -154,16 +154,29 @@ def _plant(path, sql, args=()):
 def test_a_row_of_the_wrong_type_drops_out(tmp_path):
     path = tmp_path / "links.sqlite"
     save(path, sample())
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'k', 'module', 'b', 'q', 'not-a-line', 'exact')")
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'k', 'module', 'b', 'q', 4, 'certain')")  # a confidence it never writes
+    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', 'not-a-line', 'exact')")
+    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', 4, 'certain')")  # a confidence it never writes
     _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'k', 'stuff', 'b', 'q', 4, 'exact')")  # a grain it never writes
-    _plant(path, "INSERT INTO rows VALUES ('a', X'00ff', 'm', 'k', 'module', 'b', 'q', 4, 'exact')")  # a blob
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p\nq', 'm', 'k', 'module', 'b', 'q', 4, 'exact')")  # a newline
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'k', 'module', 'a', 'q', 4, 'exact')")  # a repo linked to itself
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'k', 'module', 'b', 'q', -1, 'exact')")  # a negative line
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'k', 'module', 'b', 'q', 9, 'heuristic')")  # sound
+    _plant(path, "INSERT INTO rows VALUES ('a', X'00ff', 'm', 'py:k', 'module', 'b', 'q', 4, 'exact')")  # a blob
+    _plant(path, "INSERT INTO rows VALUES ('a', 'p\nq', 'm', 'py:k', 'module', 'b', 'q', 4, 'exact')")  # a newline
+    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'a', 'q', 4, 'exact')")  # a repo linked to itself
+    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', -1, 'exact')")  # a negative line
+    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', 9, 'heuristic')")  # sound
     got = load(path)
     assert [r.provider_path for r in got.rows] == ["src/a.py", "p"] and got.rows[1].line == 9
+
+
+def test_a_row_whose_key_breaks_the_store_grammar_or_its_grain_drops_out(tmp_path):  # Security L4
+    path = tmp_path / "links.sqlite"
+    save(path, sample())
+    for key, grain in [("pkg:pypi/x", "module"), ("py:x", "package"), ("zz:x", "module"), ("pkg:nope/x", "package"),
+                       ("pkg:pypi/", "package"), ("ns:rust:x", "module"), ("py:", "module"), ("k", "module")]:
+        _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', ?, ?, 'b', 'q', 4, 'exact')", (key, grain))
+    for key, grain in [("py:a.b", "module"), ("ns:java:com.acme", "module"), ("pkg:npm/@s/n", "package")]:
+        _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', ?, ?, 'b', 'q', 5, 'exact')", (key, grain))
+    got = load(path)
+    assert [(r.key, r.grain) for r in got.rows[1:]] == [("py:a.b", "module"), ("ns:java:com.acme", "module"),
+                                                       ("pkg:npm/@s/n", "package")]
 
 
 def test_a_repo_or_pair_of_the_wrong_type_drops_out(tmp_path):
@@ -183,8 +196,8 @@ def test_the_reads_are_capped(tmp_path, monkeypatch):
     assert len(load(path).repos) == gl.MAX_REPOS
     monkeypatch.setattr(gl, "ROWS_PER_PAIR", 2)
     monkeypatch.setattr(gl, "MAX_ROWS", 3)
-    rows = tuple(Row("a", f"p{i}", "m", "k", "module", "b", "q", i, "exact") for i in range(6))
-    rows += tuple(Row("a", f"p{i}", "m", "k", "module", "c", "q", i, "exact") for i in range(6))
+    rows = tuple(Row("a", f"p{i}", "m", "py:k", "module", "b", "q", i, "exact") for i in range(6))
+    rows += tuple(Row("a", f"p{i}", "m", "py:k", "module", "c", "q", i, "exact") for i in range(6))
     save(path, LinkSet({r: RepoRow(r, "l", "abc1234", "1", "d") for r in "abc"}, {}, rows))
     got = load(path)
     assert len(got.rows) == 3
@@ -231,7 +244,7 @@ def test_a_planted_sentence_in_an_id_of_a_row_or_pair_drops_it(tmp_path):
 def test_a_row_of_an_unlisted_repository_drops_out(tmp_path):
     path = tmp_path / "links.sqlite"
     save(path, sample())
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'k', 'module', 'zz', 'q', 4, 'exact')")
+    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'zz', 'q', 4, 'exact')")
     _plant(path, "INSERT INTO pairs VALUES ('a', 'zz', 'd', 'd', '')")
     got = load(path)
     assert got.rows == (ROW,) and set(got.pairs) == {("a", "b")}

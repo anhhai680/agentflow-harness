@@ -32,7 +32,7 @@ MODULE_ECOSYSTEMS = {
     "type:csharp:": "nuget",
 }
 FILE_ECOSYSTEMS = ("npm", "go")  # the package is the module: a file's import of it is a package row
-_SAFE = re.compile(r"[A-Za-z0-9_@./:#+-]{1,300}")  # context_pack.SAFE_ID, copied so the store need not import it
+SAFE = re.compile(r"[A-Za-z0-9_@./:#+-]{1,300}")  # context_pack.SAFE_ID, copied so the store need not import it
 
 
 @dataclass(frozen=True)
@@ -226,6 +226,6 @@ def matching(rows: Sequence[Row], paths: Collection[str]) -> list[Row]:
 
 def safe_path(value: object) -> bool:
     """A repository-relative path of the safe character set: no empty, `.` or `..` segment and no leading `/`."""
-    if not isinstance(value, str) or not _SAFE.fullmatch(value):
+    if not isinstance(value, str) or not SAFE.fullmatch(value):
         return False
     return all(part not in ("", ".", "..") for part in value.split("/"))

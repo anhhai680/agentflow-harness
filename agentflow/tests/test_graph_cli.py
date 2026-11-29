@@ -989,6 +989,14 @@ def test_build_in_a_graph_off_pack_builds_with_the_key_on(workspace, user_file, 
     assert (code, out.strip()) == (1, graph_report.OFF)
 
 
+def test_build_in_a_linked_worktree_of_a_member_finds_the_member(workspace, tmp_path, monkeypatch, capsys):
+    tree = tmp_path / "app-tree"
+    run_git(workspace.app, "worktree", "add", "-q", "-b", "side", str(tree))
+    monkeypatch.chdir(tree)
+    code, out = graph(capsys, "graph", "build")  # app's pack has the graph off: only a member builds
+    assert code == 0 and out.startswith("graph: ") and "links:" in out
+
+
 def test_build_relinks_its_own_repository(workspace, monkeypatch, capsys):
     assert not graph_links.links_path().exists()
     monkeypatch.chdir(workspace.lib)

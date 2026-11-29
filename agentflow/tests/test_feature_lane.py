@@ -2430,6 +2430,23 @@ def test_a_consumer_no_longer_linked_is_left_out_of_the_section(workspace_run_af
     assert "No consumer in the 1 other repository of the workspace (as last indexed)." in section
 
 
+@pytest.mark.parametrize("fault", ["gone", "unusable"])
+def test_pinned_links_that_are_gone_or_unusable_are_the_lanes_fixed_stale(workspace_run_after_build, fault):
+    from agentflow import graph_lane, graph_links
+    from agentflow.feature_lane import render_pr_body
+
+    lib = workspace_run_after_build
+    path = lib.run.dir / graph_links.RUN_FILE
+    if fault == "gone":
+        path.unlink()
+    else:
+        path.write_bytes(b"not a links file" * 100)
+    for _ in range(2):
+        assert "Cross-repository" not in render_pr_body(lib.run)
+    expected = graph_lane.LINKS_MISSING if fault == "gone" else graph_lane.LINKS_UNREADABLE
+    assert [e["reason"] for e in impact_events(lib.run, "graph_stale")] == [expected]
+
+
 def test_a_run_with_no_worktree_has_no_section_and_one_stale(workspace_run_after_build):
     from agentflow.feature_lane import render_pr_body
 

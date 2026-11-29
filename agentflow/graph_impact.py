@@ -17,14 +17,15 @@ from datetime import datetime, timezone
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from agentflow import sources
+from agentflow import graph_links, graph_store, sources
 from agentflow.graph_link import Row, matching, safe_path
 from agentflow.graph_links import CONFIDENCES, GRAINS, LinkSet, RepoRow
 from agentflow.graph_select import language
 
 LABEL = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _HASH = re.compile(r"[0-9a-f]{8}")  # the path hash `pack.repo_id` ends with
-KEY = re.compile(r"[A-Za-z0-9_@./:#+-]{1,300}")
+KEY = graph_links.KEY
+DATE_UNKNOWN = "date unknown"  # what `indexed_on` shows for a `built_at` that dates no day
 LINE_MAX = 10_000_000
 ROWS_CAP = 20
 REPOS_CAP = 10
@@ -62,7 +63,7 @@ class Impact:
     outside: tuple[Group, ...]
     repos_more: int
     off: str  # why there is no second group; empty when links were read
-    dropped: int  # rows that failed `safe_row`
+    dropped: int  # rows that failed `safe_row` and that a changed path touches (`graph_link.matching`)
     paths_more: int = 0  # changed paths past the cap, never looked at
 
 
@@ -82,11 +83,12 @@ def label(repo: RepoRow) -> str:
 
 
 def indexed_on(built_at: object) -> str:
-    """The UTC date (`YYYY-MM-DD`) of an epoch-seconds string, or "" when it does not date a year 1..9999."""
+    """The UTC date (`YYYY-MM-DD`) of an epoch-seconds string, or `DATE_UNKNOWN` when it does not date a year
+    1..9999: the one date every view of the links shows (prompts, the PR body, `graph impact`, `status --all`)."""
     try:
         return datetime.fromtimestamp(int(str(built_at)), timezone.utc).strftime("%Y-%m-%d")
     except (ValueError, OverflowError, OSError):
-        return ""
+        return DATE_UNKNOWN
 
 
 def ready_command(consumer_label: str, provider_label: str, run_id: str, consumer_paths: Sequence[str],
@@ -113,13 +115,24 @@ def _str(value: object, pattern: re.Pattern[str]) -> bool:
 
 def safe_row(row: Row, repos: Mapping[str, RepoRow]) -> bool:
     """Whether every value of `row` passes its check now: the three paths `graph_link.safe_path`, the key's
-    character set, a line int in `1..LINE_MAX`, a known grain and confidence, and a consumer among `repos`."""
+    character set and the store's grammar for its grain (`graph_store.link_key_fits`), a line int in
+    `1..LINE_MAX`, a known grain and confidence, and a consumer among `repos`."""
     try:
         line = row.line
         return (safe_path(row.provider_path) and safe_path(row.package_path) and safe_path(row.consumer_path)
                 and _str(row.key, KEY) and type(line) is int and 1 <= line <= LINE_MAX
                 and row.grain in GRAINS and row.confidence in CONFIDENCES
+                and graph_store.link_key_fits(row.key, row.grain)
                 and isinstance(row.consumer, str) and row.consumer in repos)
+    except (AttributeError, TypeError):
+        return False
+
+
+def _touched(row: Row, paths: set[str]) -> bool:
+    """Whether `matching` would take `row` for `paths`, for a row that failed `safe_row`: one whose paths are not
+    even strings cannot be matched, so it is not counted."""
+    try:
+        return bool(matching([row], paths))
     except (AttributeError, TypeError):
         return False
 
@@ -140,15 +153,23 @@ def row_text(row: Row) -> str:
 def impact(paths: Sequence[str], here: Sequence[Here], links: LinkSet | None, provider: str, *, commit: str, off: str,
            rows_cap: int = ROWS_CAP, repos_cap: int = REPOS_CAP) -> Impact:
     """The users of `paths`: `here` (cut to `rows_cap`), and, from `links`, the rows of `provider` that a path
-    touches (`graph_link.matching`, after `safe_row`), grouped by consuming repository in label order. A group holds at most
+    touches (`graph_link.matching`, after `safe_row`; a row that fails it is counted in `dropped` only when a path
+    touches it), grouped by consuming repository in label order. A group holds at most
     `rows_cap` rows, and at most `repos_cap` groups are kept; the rest are counted. `links` None means there are none
     to read, and `off` says why."""
     kept = tuple(here[:rows_cap])
     if links is None:
         return Impact(commit, tuple(paths), kept, len(here) - len(kept), (), 0, off, 0)
     own = links.rows_of(provider)
-    checked = [row for row in own if safe_row(row, links.repos)]
-    safe = matching(checked, set(paths))
+    wanted = set(paths)
+    checked: list[Row] = []
+    dropped = 0  # the rows that failed `safe_row` and that a changed path touches; the others are not about it
+    for row in own:
+        if safe_row(row, links.repos):
+            checked.append(row)
+        elif _touched(row, wanted):
+            dropped += 1
+    safe = matching(checked, wanted)
     by_repo: dict[str, list[Row]] = {}
     for row in safe:
         by_repo.setdefault(row.consumer, []).append(row)
@@ -160,5 +181,4 @@ def impact(paths: Sequence[str], here: Sequence[Here], links: LinkSet | None, pr
                             max(len(ordered) - rows_cap, 0)))
     groups.sort(key=lambda g: (g.label, g.repo))
     shown = tuple(groups[:repos_cap])
-    return Impact(commit, tuple(paths), kept, len(here) - len(kept), shown, len(groups) - len(shown), off,
-                  len(own) - len(checked))
+    return Impact(commit, tuple(paths), kept, len(here) - len(kept), shown, len(groups) - len(shown), off, dropped)

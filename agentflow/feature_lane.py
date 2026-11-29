@@ -1673,12 +1673,10 @@ _IMPACT_HELD: dict[str, tuple[str | None, dict | None]] = {}  # a run's section 
 
 
 def _impact_stale(run: Run, reason: str) -> None:
-    """One `graph_stale` per reason in the run. Never raises."""
-    try:
-        if not any(e["type"] == "graph_stale" and e.get("reason") == reason for e in run.events.read()):
-            run.emit("graph_stale", reason=reason)
-    except Exception:  # the log is out of reach: the body goes on without this event
-        pass
+    """One `graph_stale` per reason in the run, as the prompts' group records it (`graph_lane.record_stale`)."""
+    from agentflow import graph_lane
+
+    graph_lane.record_stale(run, reason)
 
 
 def _impact_section(run: Run) -> tuple[str | None, dict | None]:
@@ -1689,20 +1687,29 @@ def _impact_section(run: Run) -> tuple[str | None, dict | None]:
     now it is none, and a consumer that is not linked now (`graph_workspace.linked_ids`) is left out. Never raises:
     a section that cannot be built is none, with a `graph_stale` of a fixed reason."""
     try:
-        from agentflow import graph_impact, graph_links, graph_pin, graph_workspace, pack
+        from agentflow import graph_impact, graph_lane, graph_links, graph_pin, graph_workspace, pack
 
-        path = graph_pin.links_path(run)
-        if path is None:
-            return None, None
+        pinned = run.state.get("graph")
+        if not isinstance(pinned, dict) or not isinstance(pinned.get("links"), dict):
+            return None, None  # the run pinned no links
         if not graph_workspace.enabled():  # turned off since the pin: nothing of a sibling is published
+            return None, None
+        path = graph_pin.links_path(run)
+        if path is None:  # pinned, and gone since: the same fixed reason the prompts' group records
+            _impact_stale(run, graph_lane.LINKS_MISSING)
             return None, None
         worktree, base = run.state.get("worktree"), run.state.get("base_sha")
         if not (isinstance(worktree, str) and worktree and isinstance(base, str) and base):
             _impact_stale(run, IMPACT_NO_TREE)
             return None, None
         provider = graph_workspace.member_id(pack.checkout_root(run.repo))
+        try:
+            held = graph_links.load(path)
+        except Exception:  # the reason is fixed: an error's text may quote a sibling's value or a path
+            _impact_stale(run, graph_lane.LINKS_UNREADABLE)
+            return None, None
         # a consumer that stopped sharing, or left the workspace, since the pin is left out
-        links = graph_links.restricted(graph_links.load(path), graph_workspace.linked_ids() | {provider})
+        links = graph_links.restricted(held, graph_workspace.linked_ids() | {provider})
         paths = changed_since(Path(worktree), base)[:graph_impact.PATHS_MAX]
         result = graph_impact.impact(paths, (), links, provider, commit="", off="", rows_cap=IMPACT_ROWS,
                                      repos_cap=graph_links.MAX_REPOS)
@@ -1730,12 +1737,11 @@ def _impact_group(group, run_id: str, provider_label: str) -> list[str]:
     sibling wrote (the label, each row's paths, key and line) is shown in a code span or the fenced command, so
     GitHub never turns `@scope`, `owner/repo#12` or `__init__` into a mention, a backlink or emphasis. A row whose text
     holds a backtick or a line break (none passes `safe_row`) is left out and counted in "more"."""
-    from agentflow import graph_impact
+    from agentflow import graph_impact, graph_links
 
-    commit = group.commit if re.fullmatch(r"[0-9a-f]{7,64}", str(group.commit)) else ""
-    date = graph_impact.indexed_on(group.built_at)
+    commit = group.commit if graph_links.COMMIT.fullmatch(str(group.commit)) else ""
     index = f"index at {commit[:7]}" if commit else "index commit unknown"
-    lines = [f"### `{group.label}`", "", index + (f", {date}" if date else ""), ""]
+    lines = [f"### `{group.label}`", "", f"{index}, {graph_impact.indexed_on(group.built_at)}", ""]
     texts = [graph_impact.row_text(row) for row in group.rows]
     kept = [(row, text) for row, text in zip(group.rows, texts) if "`" not in text and "\n" not in text and "\r" not in text]
     more = group.more + len(group.rows) - len(kept)

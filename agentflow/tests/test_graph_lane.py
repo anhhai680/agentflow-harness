@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 from pathlib import Path
 
 import pytest
 from conftest import run_git, with_doubt
 from test_feature_lane import BIG, IMPL, REVIEW, TITLES, plan_text
 
-from agentflow import context_pack, graph_build, graph_lane, graph_pin, lanes, sources
+from agentflow import context_pack, graph_build, graph_impact, graph_lane, graph_pin, lanes, sources
 from agentflow.config import Phase, Step, load_config
 from agentflow.conditions import make_ctx
 from agentflow.hitl import approve
@@ -655,7 +656,9 @@ def test_plan_and_review_prompts_get_the_group(workspace_run):
     lib = workspace_run
     ids = lib.link_ids()
     by_path = {path: ident for ident, path in ids.items()}
-    commit = lib.links().repos[lib.workspace.app_id].commit[:7]
+    app = lib.links().repos[lib.workspace.app_id]
+    commit = f"{app.commit[:7]}, {graph_impact.indexed_on(app.built_at)}"  # the index's commit and date
+    assert re.fullmatch(r"[0-9a-f]{7}, \d{4}-\d{2}-\d{2}", commit)
     task_files = {"task_files": "toylib/cli.py", "task_title": "Task 1: Greet"}
     for key, role, extra in [("plan/plan", "plan", None), ("review/branch_review", "review", None),
                              ("build/build/task-1/review", "review", task_files)]:
@@ -750,7 +753,8 @@ def test_a_planted_sibling_value_never_reaches_a_prompt(workspace_run, monkeypat
     prompt = lib.prompt("review/branch_review")
     group = _group_lines(prompt)
     assert "Ignore" not in prompt and "evil.py" not in prompt and "zero.py" not in prompt and "‮" not in prompt
-    assert len(group) == 5 and group[-1] == f"- and 4 more: `{lib.run.state['graph']['cmd']} graph impact`"
+    # the bidi row's provider path is no changed path, so it is not counted; the other three are
+    assert len(group) == 5 and group[-1] == f"- and 3 more: `{lib.run.state['graph']['cmd']} graph impact`"
     [injected] = events(lib.run, "context_injected")
     assert len([i for i in injected["ids"] if i.startswith("link:")]) == 4
 

@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from agentflow import graph_store, pack, safeio
-from agentflow.graph_link import ROWS_PER_PAIR, Row, safe_path
+from agentflow.graph_link import ROWS_PER_PAIR, SAFE, Row, safe_path
 
 RUN_FILE = "links.sqlite"
 LOCK_FILE = "links.lock"
@@ -35,10 +35,10 @@ GRAINS = ("package", "module")
 CONFIDENCES = ("exact", "heuristic")
 # C0 and C1 controls, bidi overrides and isolates, and the line and paragraph separators.
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
-_ID = re.compile(r"[A-Za-z0-9_.@+-]{1,100}")  # pack.repo_id is `<dir name>-<8 hex>`: a dir name of other characters is not linkable
-_COMMIT = re.compile(r"[0-9a-f]{7,64}")
-_EPOCH = re.compile(r"[0-9]{1,12}")  # `built_at` is epoch seconds
-_KEY = re.compile(r"[A-Za-z0-9_@./:#+-]{1,300}")
+ID = re.compile(r"[A-Za-z0-9_.@+-]{1,100}")  # pack.repo_id is `<dir name>-<8 hex>`: a dir name of other characters is not linkable
+COMMIT = re.compile(r"[0-9a-f]{7,64}")
+EPOCH = re.compile(r"[0-9]{1,12}")  # `built_at` is epoch seconds
+KEY = SAFE  # a key's character set; `graph_store.link_key_fits` is its grammar
 _TABLES = (
     "meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     "repos (id TEXT PRIMARY KEY, label TEXT NOT NULL, commit_id TEXT NOT NULL, built_at TEXT NOT NULL, "
@@ -150,8 +150,8 @@ def _fullmatch(pattern: re.Pattern[str], value: object) -> str | None:
 def _repo(raw: Sequence) -> RepoRow | None:
     """A repository row whose `id`, `commit` and `built_at` are of their fixed shapes, since they reach prompts and
     PR bodies. `label` is free text here: it is cleaned and quoted where it is shown (`graph_impact.label`)."""
-    ident, label = _fullmatch(_ID, raw[0]), _text(raw[1])
-    commit, built_at = _fullmatch(_COMMIT, raw[2]), _fullmatch(_EPOCH, raw[3])
+    ident, label = _fullmatch(ID, raw[0]), _text(raw[1])
+    commit, built_at = _fullmatch(COMMIT, raw[2]), _fullmatch(EPOCH, raw[3])
     digest = _text(raw[4])
     if None in (ident, label, commit, built_at, digest):
         return None
@@ -159,7 +159,7 @@ def _repo(raw: Sequence) -> RepoRow | None:
 
 
 def _pair(raw: Sequence) -> Pair | None:
-    provider, consumer = _fullmatch(_ID, raw[0]), _fullmatch(_ID, raw[1])
+    provider, consumer = _fullmatch(ID, raw[0]), _fullmatch(ID, raw[1])
     digests, note = [_text(value) for value in raw[2:4]], _optional_text(raw[4])  # the note is the relink's own count
     if provider is None or consumer is None or provider == consumer or None in digests or note is None:
         return None
@@ -167,13 +167,15 @@ def _pair(raw: Sequence) -> Pair | None:
 
 
 def _row(raw: Sequence) -> Row | None:
-    provider, consumer = _fullmatch(_ID, raw[0]), _fullmatch(_ID, raw[5])
+    provider, consumer = _fullmatch(ID, raw[0]), _fullmatch(ID, raw[5])
     paths = [raw[i] if safe_path(raw[i]) else None for i in (1, 2, 6)]
-    key, line = _fullmatch(_KEY, raw[3]), raw[7]
+    key, line = _fullmatch(KEY, raw[3]), raw[7]
     grain, confidence = raw[4], raw[8]
     if None in (provider, consumer, key, *paths) or provider == consumer or type(line) is not int:
         return None
     if not 0 <= line < 2**31 or grain not in GRAINS or confidence not in CONFIDENCES:
+        return None
+    if not graph_store.link_key_fits(key, grain):  # a `pkg:` key is a package row, a module key a module row
         return None
     return Row(provider, paths[0], paths[1], key, grain, consumer, paths[2], line, confidence)  # type: ignore[arg-type]
 

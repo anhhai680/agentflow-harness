@@ -1721,12 +1721,13 @@ def _why_nodes(conn, target) -> list[str]:
 
 
 def _graph_member(repo: Path):
-    """The workspace's member whose main checkout is `repo`, or None."""
-    from agentflow import graph_workspace
+    """The workspace's member whose main checkout holds `repo` (`pack.checkout_root`: a linked worktree is its
+    main checkout's), or None."""
+    from agentflow import graph_workspace, pack
 
-    here = Path(repo).resolve()
+    here = pack.checkout_root(repo)
     for member in graph_workspace.members()[0]:
-        if Path(member.path).resolve() == here:
+        if pack.checkout_root(member.path) == here:
             return member
     return None
 
@@ -1884,7 +1885,9 @@ def cmd_graph(args: argparse.Namespace) -> int:
     try:
         repo = _find_repo()
         try:
-            cfg = _load_cfg(args)
+            # inside a run, `impact` reads only the pinned files, so it reads no pack: `--config` is not opened
+            if not (args.graph_command == "impact" and graph_pin.ENV in os.environ):
+                cfg = _load_cfg(args)
         except PackError as exc:
             if args.graph_command != "build":
                 raise

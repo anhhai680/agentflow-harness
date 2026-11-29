@@ -29,17 +29,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agentflow import graph_build, graph_git, graph_link, graph_links, graph_store, layers, pack, repo_set
-from agentflow.config import load_config
+from agentflow.config import GRAPH_SHARES, load_config
 
-SHARES = ("none", "interface")
+SHARES = GRAPH_SHARES
 DEFAULT_SHARE = "interface"
 LABEL_MAX = 100  # a longer folder name is shown as the repository's id
-# The id the links file admits (`graph_links` drops any other): `pack.repo_id` when it is of this set, else
+# The id the links file admits (`graph_links.ID`; it drops any other): `pack.repo_id` when it is of that set, else
 # `repo-<the 8 hex of its path hash>`, so a folder named `Mobile App` is still linked.
-_ID = re.compile(r"[A-Za-z0-9_.@+-]{1,100}")
+_ID, _COMMIT, _EPOCH = graph_links.ID, graph_links.COMMIT, graph_links.EPOCH
 _HASH = re.compile(r"[0-9a-f]{8}")
-_COMMIT = re.compile(r"[0-9a-f]{7,64}")
-_EPOCH = re.compile(r"[0-9]{1,12}")
 _DIGEST = re.compile(r"[0-9a-f]{16,64}")
 SETTINGS_MAX = 65_536  # the longest `meta.settings` value read (a build writes a few hundred bytes)
 _READ_ERRORS = (sqlite3.Error, graph_store.Unusable, OSError, ValueError, TypeError, RecursionError, MemoryError)
