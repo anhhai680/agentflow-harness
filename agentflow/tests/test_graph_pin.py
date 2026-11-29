@@ -396,3 +396,12 @@ def test_a_graph_pinned_event_with_odd_fields_does_not_break_the_state(graph_rep
     run.emit("graph_pinned", commit=None, path=None, digest=None, cmd=None)
     assert run.state["graph"] == {"commit": None, "path": None, "digest": None, "cmd": None}
     assert state.replay(run.events.read())["graph"] == run.state["graph"]
+
+
+def test_the_runner_pins_whatever_the_cli_refuses(graph_repo, monkeypatch):
+    """The runner calls `graph_build.build` itself, never `agentflow graph build`, so the variables that make the
+    CLI refuse (a person's shell may hold them) never stop a run's own pin."""
+    monkeypatch.setenv("AGENTFLOW_RUN", "20261129-0900-web")
+    monkeypatch.setenv(graph_pin.ENV, "")
+    run = started(graph_repo.cfg, graph_repo.path)
+    assert "graph_built" in types(run) and "graph_stale" not in types(run) and run.state["graph"]["path"]

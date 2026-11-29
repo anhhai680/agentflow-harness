@@ -1637,14 +1637,17 @@ def _why_nodes(conn, target) -> list[str]:
 def cmd_graph(args: argparse.Namespace) -> int:
     """`graph build` indexes the base branch; `status`, `query`, `show` and `why` read what it built, even when
     `graph.enabled` has since been turned off. Inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` set) they read the run's
-    pinned snapshot, and `build` refuses. Every store byte and every message is printed through `printable`;
+    pinned snapshot. `build` refuses in any agent session: `AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` present, even
+    empty (the runner never sets either in its own process: its pin calls `graph_build.build`). Every store byte and every message is printed through `printable`;
     the `--json` views go through `json.dumps`, which writes every control and non-ASCII character as an escape."""
     from agentflow import graph_build, graph_pin, graph_report
     from agentflow.doctor import printable
 
-    if args.graph_command == "build" and os.environ.get(graph_pin.ENV):
-        print(f"error: graph build cannot run inside an agentflow run ({graph_pin.ENV} is set)")
-        return 1
+    if args.graph_command == "build":
+        for name in (graph_pin.ENV, "AGENTFLOW_RUN"):
+            if name in os.environ:
+                print(f"error: graph build cannot run inside an agentflow run ({name} is set)")
+                return 1
     try:
         repo, cfg = _find_repo(), _load_cfg(args)
     except _human_errors() as exc:

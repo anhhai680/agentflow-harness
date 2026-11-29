@@ -55,6 +55,13 @@ def make_repo(root: Path, *, enabled: bool = True, base_branch: str = "main") ->
 
 
 @pytest.fixture(autouse=True)
+def outside_a_run(monkeypatch):
+    """The suite may itself run inside an agentflow session: `graph build` refuses there, so no test inherits it."""
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv(graph_pin.ENV, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def offline(monkeypatch):
     """`graph build` may download the parser's packages; a test never does."""
     real = graph_build.build
@@ -667,8 +674,23 @@ def test_build_refuses_with_env_set(repo, monkeypatch, capsys):
     code, out = graph(capsys, "graph", "build")
     assert code == 1 and "inside an agentflow run" in out and "AGENTFLOW_GRAPH_SNAPSHOT is set" in out
     assert not store_of(repo).exists()  # it touched nothing
-    monkeypatch.setenv(graph_pin.ENV, "")
-    assert graph(capsys, "graph", "build")[0] == 0  # an empty value is "unset"
+    monkeypatch.setenv(graph_pin.ENV, "")  # present, even empty: refused the same way
+    code, out = graph(capsys, "graph", "build")
+    assert (code, out.strip()) == (1, "error: graph build cannot run inside an agentflow run (AGENTFLOW_GRAPH_SNAPSHOT is set)")
+    assert not store_of(repo).exists()
+    monkeypatch.delenv(graph_pin.ENV)
+    assert graph(capsys, "graph", "build")[0] == 0  # a person's build, with neither variable, is unaffected
+
+
+@pytest.mark.parametrize("value", ["20261129-0900-web", ""])
+def test_build_refuses_inside_a_run_session(repo, monkeypatch, capsys, value):
+    """Every agent session has `AGENTFLOW_RUN` (`agents.Claude.env`), with or without a snapshot."""
+    monkeypatch.setenv("AGENTFLOW_RUN", value)
+    code, out = graph(capsys, "graph", "build")
+    assert (code, out.strip()) == (1, "error: graph build cannot run inside an agentflow run (AGENTFLOW_RUN is set)")
+    assert not store_of(repo).exists()
+    monkeypatch.delenv("AGENTFLOW_RUN")
+    assert graph(capsys, "graph", "build")[0] == 0
 
 
 def test_a_session_in_the_runs_worktree_reads_the_main_checkouts_snapshot(repo, tmp_path, monkeypatch, capsys):
