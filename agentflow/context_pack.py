@@ -8,7 +8,8 @@ calls `select` and records the events. The text goes into an agent's prompt, so 
   number comes only from its `contains` edge to a `pr` node.
 - A path or name that fails `SAFE_ID` drops its line. It is never escaped. A signature that fails `SAFE_SIGNATURE`
   is replaced by the symbol's name, and a name that fails it too drops the line.
-- A title is cleaned by `graph_model.text`, cut to `TITLE_MAX`, and its quotes and backticks become `'`.
+- A title is cleaned by `graph_model.text`, loses every other `C*` character (zero-width, bidi, tag), is cut to
+  `TITLE_MAX`, and its quotes and backticks become `'`.
 
 The same seeds and subgraph always give the same pack, whatever order they arrive in.
 """
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -124,7 +126,11 @@ def rank(seeds: Sequence[Seed], graph: Subgraph) -> list[tuple[str, float]]:
 
 
 def _title(value: str) -> str:
-    return graph_model.text(value, TITLE_MAX).replace('"', "'").replace("`", "'").strip()
+    """`graph_model.text` (a control or line break becomes a space), then every other character of a `C*` category
+    (format, private use, surrogate, unassigned: zero-width, bidi and tag characters) dropped, then the cut."""
+    spaced = graph_model.text(value, len(value) if isinstance(value, str) else 0)
+    kept = "".join(ch for ch in spaced if not unicodedata.category(ch).startswith("C"))
+    return kept[:TITLE_MAX].replace('"', "'").replace("`", "'").strip()
 
 
 def _usable(node: Node | None) -> bool:

@@ -421,3 +421,11 @@ def test_the_run_status_words_are_the_terminal_states():
     from agentflow import state
 
     assert cp.RUN_STATUSES == state.TERMINAL
+
+
+@pytest.mark.parametrize("char", ["\U000E0049", "‮", "​", "⁦", "﻿", "", "\U000F0000"])
+def test_a_title_drops_every_format_private_and_unassigned_character(char):
+    sec = node("section", "d.md", f"Safe{char}title{char}", line=1, end=2, trust="human")
+    item = node("item", "backlog.yml", "web", trust="human", sig="status: ready", text=f"Web{char} UI")
+    got = lines(select([Seed(sec.id, 1.0), Seed(item.id, 0.9)], graph([sec, item]), C, 800))
+    assert got == ['- d.md:1-2 — section "Safetitle"', '- item web — "Web UI" (ready)']
