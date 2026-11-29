@@ -23,6 +23,7 @@ from agentflow.graph_links import CONFIDENCES, GRAINS, LinkSet, RepoRow
 from agentflow.graph_select import language
 
 LABEL = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+_HASH = re.compile(r"[0-9a-f]{8}")  # the path hash `pack.repo_id` ends with
 KEY = re.compile(r"[A-Za-z0-9_@./:#+-]{1,300}")
 LINE_MAX = 10_000_000
 ROWS_CAP = 20
@@ -66,12 +67,18 @@ class Impact:
 
 
 def label(repo: RepoRow) -> str:
-    """The repository's label when it is of `[A-Za-z0-9_.-]{1,64}`, else `repo-<8 hex of the id's sha256>`: a label is
-    the text of another repository's folder, so it is never shown raw."""
+    """The repository's label when it is of `[A-Za-z0-9_.-]{1,64}`, else `repo-<8 hex>`: the id's trailing path hash
+    (`pack.repo_id`'s `-<8 hex>`), so it is the same string `graph_workspace.member_id` gives a sanitized id, or, for an
+    id with none, 8 hex of the id's sha256. A label is the text of another repository's folder, so it is never shown
+    raw."""
     text = repo.label
     if isinstance(text, str) and LABEL.fullmatch(text):
         return text
-    return "repo-" + hashlib.sha256(str(repo.id).encode("utf-8", "replace")).hexdigest()[:8]
+    ident = str(repo.id)
+    head, dash, tail = ident.rpartition("-")
+    if dash and head and _HASH.fullmatch(tail):
+        return f"repo-{tail}"
+    return "repo-" + hashlib.sha256(ident.encode("utf-8", "replace")).hexdigest()[:8]
 
 
 def indexed_on(built_at: object) -> str:

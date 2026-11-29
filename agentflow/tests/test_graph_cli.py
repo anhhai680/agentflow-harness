@@ -1042,7 +1042,11 @@ def test_a_label_outside_the_safe_set_is_the_hash_of_its_id(label):
 
     text = "\n".join(graph_report.links_status_lines(_links(label=label), 1700100000))
     assert label not in text or not label
-    assert "repo-" + hashlib.sha256(b"lib").hexdigest()[:8] in text
+    assert "repo-" + hashlib.sha256(b"lib").hexdigest()[:8] in text  # an id with no path hash: its own sha256
+    ident = "Mobile App-1a2b3c4d"  # `pack.repo_id`'s form: the label is `member_id`'s sanitized id
+    repos = {"repo-1a2b3c4d": graph_links.RepoRow("repo-1a2b3c4d", label, "a" * 40, "1700000000", "d" * 16)}
+    text = "\n".join(graph_report.links_status_lines(graph_links.LinkSet(repos, {}, ()), 1700100000))
+    assert "  repo-1a2b3c4d  " in text and ident not in text
 
 
 def test_a_note_is_cleaned_and_capped():

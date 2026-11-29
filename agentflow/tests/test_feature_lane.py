@@ -2367,9 +2367,7 @@ def test_the_section_shows_twenty_rows_then_the_count_and_a_bad_label_is_a_hash(
     monkeypatch.setattr(graph_links, "load", lambda path: changed)
     section = impact_part(render_pr_body(lib.run))
     assert section.count(" imports toylib.greet (module, exact)") == 20 and "- and 5 more" in section
-    import hashlib
-
-    label = "repo-" + hashlib.sha256(app.id.encode()).hexdigest()[:8]
+    label = "repo-" + app.id[-8:]  # the id's own path hash, as `member_id` would sanitize it
     assert f"In {label}: agentflow backlog add" in section and "Mobile" not in section
     assert graph_workspace.member_id(lib.workspace.lib) == lib.workspace.lib_id
 

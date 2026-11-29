@@ -756,8 +756,6 @@ def test_a_planted_sibling_value_never_reaches_a_prompt(workspace_run, monkeypat
 
 
 def test_a_label_outside_the_set_is_shown_as_its_hash(workspace_run):
-    import hashlib
-
     from agentflow import graph_links
 
     lib = workspace_run
@@ -769,10 +767,17 @@ def test_a_label_outside_the_set_is_shown_as_its_hash(workspace_run):
     assert lib.links().repos[app_id].label == "Mobile App"  # free text in the file: the label passes its load
     assert lib.step("review/branch_review", "review") == "done"
     prompt = lib.prompt("review/branch_review")
-    hashed = "repo-" + hashlib.sha256(app_id.encode()).hexdigest()[:8]
+    hashed = "repo-" + app_id[-8:]  # the id's own path hash: the same string `member_id` gives a sanitized id
+    assert app_id[-9] == "-" and hashed == graph_impact_label(app_id)
     group = _group_lines(prompt)
     assert len(group) == 4 and all(line.startswith(f"- {hashed} (index at ") for line in group)
     assert "Mobile App" not in prompt  # the consumer is still shown, by its hash, never hidden
+
+
+def graph_impact_label(ident: str) -> str:
+    from agentflow import graph_impact, graph_links
+
+    return graph_impact.label(graph_links.RepoRow(ident, "Mobile App", "", "", ""))
 
 
 def test_truncated_impact_lines_are_in_memory_truncated(workspace, fake):

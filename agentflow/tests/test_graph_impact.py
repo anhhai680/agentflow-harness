@@ -429,7 +429,10 @@ def test_a_row_that_only_bad_rows_match_leaves_the_group_out():
 def test_the_label_or_its_hash_form():
     assert label(repo_row("x-1", "my-app_2.0")) == "my-app_2.0"
     hashed = label(repo_row("lib-1b2c3d4e", "bad name"))
-    assert hashed.startswith("repo-") and len(hashed) == 13 and hashed == label(repo_row("lib-1b2c3d4e", "x\x1b"))
+    assert hashed == "repo-1b2c3d4e" == label(repo_row("lib-1b2c3d4e", "x\x1b"))  # the id's own path hash
+    assert label(repo_row("repo-1b2c3d4e", "Mobile App")) == "repo-1b2c3d4e"  # `member_id`'s sanitized id, as is
+    assert label(repo_row("lib-1B2C3D4E", "a b")).startswith("repo-") and label(repo_row("lib-1B2C3D4E", "a b")) != (
+        "repo-1B2C3D4E")  # not lowercase hex: the sha256 fallback
     for text in ("", "a" * 65, "a\nb", "é", "a b", "a/b", "‮txt"):
         assert label(repo_row("id-1", text)).startswith("repo-")
     assert label(repo_row("id-1", "a" * 64)) == "a" * 64
