@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from agentflow import graph_store, pack, safeio
-from agentflow.graph_link import ROWS_PER_PAIR, Row
+from agentflow.graph_link import ROWS_PER_PAIR, Row, safe_path
 
 RUN_FILE = "links.sqlite"
 LOCK_FILE = "links.lock"
@@ -33,7 +33,12 @@ MAX_ROWS = 250_000  # rows read in all: 50 repositories' worth of pairs rarely h
 MAX_TEXT = 500  # the longest value a row, repository or pair may hold
 GRAINS = ("package", "module")
 CONFIDENCES = ("exact", "heuristic")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# C0 and C1 controls, bidi overrides and isolates, and the line and paragraph separators.
+_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+_ID = re.compile(r"[A-Za-z0-9_.@+-]{1,100}")  # pack.repo_id is `<dir name>-<8 hex>`: a dir name of other characters is not linkable
+_COMMIT = re.compile(r"[0-9a-f]{7,64}")
+_EPOCH = re.compile(r"[0-9]{1,12}")  # `built_at` is epoch seconds
+_KEY = re.compile(r"[A-Za-z0-9_@./:#+-]{1,300}")
 _TABLES = (
     "meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     "repos (id TEXT PRIMARY KEY, label TEXT NOT NULL, commit_id TEXT NOT NULL, built_at TEXT NOT NULL, "
@@ -138,35 +143,46 @@ def _optional_text(value: object) -> str | None:
     return value if value == "" else _text(value)
 
 
+def _fullmatch(pattern: re.Pattern[str], value: object) -> str | None:
+    return value if isinstance(value, str) and pattern.fullmatch(value) else None
+
+
 def _repo(raw: Sequence) -> RepoRow | None:
-    fields = [_text(value) for value in raw[:4]] + [_optional_text(raw[4])]
-    if any(value is None for value in fields):
+    """A repository row whose `id`, `commit` and `built_at` are of their fixed shapes, since they reach prompts and
+    PR bodies. `label` is free text here: it is cleaned and quoted where it is shown (`graph_link.label`)."""
+    ident, label = _fullmatch(_ID, raw[0]), _text(raw[1])
+    commit, built_at = _fullmatch(_COMMIT, raw[2]), _fullmatch(_EPOCH, raw[3])
+    digest = _text(raw[4])
+    if None in (ident, label, commit, built_at, digest):
         return None
-    return RepoRow(*fields)  # type: ignore[arg-type]
+    return RepoRow(ident, label, commit, built_at, digest)  # type: ignore[arg-type]
 
 
 def _pair(raw: Sequence) -> Pair | None:
-    fields = [_text(value) for value in raw[:4]] + [_optional_text(raw[4])]
-    if any(value is None for value in fields) or fields[0] == fields[1]:
+    provider, consumer = _fullmatch(_ID, raw[0]), _fullmatch(_ID, raw[1])
+    digests, note = [_text(value) for value in raw[2:4]], _optional_text(raw[4])  # the note is the relink's own count
+    if provider is None or consumer is None or provider == consumer or None in digests or note is None:
         return None
-    return Pair(*fields)  # type: ignore[arg-type]
+    return Pair(provider, consumer, digests[0], digests[1], note)  # type: ignore[arg-type]
 
 
 def _row(raw: Sequence) -> Row | None:
-    texts = [_text(raw[i]) for i in (0, 1, 2, 3, 4, 5, 6, 8)]
-    line = raw[7]
-    if any(value is None for value in texts) or type(line) is not int or not 0 <= line < 2**31:
+    provider, consumer = _fullmatch(_ID, raw[0]), _fullmatch(_ID, raw[5])
+    paths = [raw[i] if safe_path(raw[i]) else None for i in (1, 2, 6)]
+    key, line = _fullmatch(_KEY, raw[3]), raw[7]
+    grain, confidence = raw[4], raw[8]
+    if None in (provider, consumer, key, *paths) or provider == consumer or type(line) is not int:
         return None
-    provider, provider_path, package_path, key, grain, consumer, consumer_path, confidence = texts
-    if provider == consumer or grain not in GRAINS or confidence not in CONFIDENCES:
+    if not 0 <= line < 2**31 or grain not in GRAINS or confidence not in CONFIDENCES:
         return None
-    return Row(provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence)  # type: ignore[arg-type]
+    return Row(provider, paths[0], paths[1], key, grain, consumer, paths[2], line, confidence)  # type: ignore[arg-type]
 
 
 def load(path: Path) -> LinkSet:
     """The links at `path`: `EMPTY` when there is no file, `Unusable` when it is not a links file of this schema.
 
-    Rows that fail a check drop out. At most `MAX_REPOS` repositories, `MAX_PAIRS` pairs, `ROWS_PER_PAIR` rows for one
+    Rows that fail a check drop out, and a pair or row naming a repository that is not among the valid `repos` goes
+    with it. At most `MAX_REPOS` repositories, `MAX_PAIRS` pairs, `ROWS_PER_PAIR` rows for one
     provider and consumer and `MAX_ROWS` rows in all are read."""
     path = Path(path)
     try:
@@ -187,14 +203,14 @@ def load(path: Path) -> LinkSet:
             "SELECT provider, consumer, provider_digest, consumer_digest, note FROM pairs LIMIT ?", (MAX_PAIRS * 2,)
         ):
             pair = _pair(raw)
-            if pair is not None and len(pairs) < MAX_PAIRS:
+            if pair is not None and pair.provider in repos and pair.consumer in repos and len(pairs) < MAX_PAIRS:
                 pairs.setdefault((pair.provider, pair.consumer), pair)
         rows: list[Row] = []
         per_pair: dict[tuple[str, str], int] = {}
         for raw in conn.execute(f"SELECT {_ROW_COLUMNS} FROM rows ORDER BY rowid LIMIT ?", (MAX_ROWS * 4,)):
             row = _row(raw)
-            if row is None:
-                continue
+            if row is None or row.provider not in repos or row.consumer not in repos:
+                continue  # a row of a repository that was dropped (or never listed) is dropped with it
             ends = (row.provider, row.consumer)
             if per_pair.get(ends, 0) >= ROWS_PER_PAIR:
                 continue
