@@ -54,6 +54,7 @@ def initial_state() -> dict:
         "pr_url": None,
         "backlog_sha": None,  # the newest `backlog_updated` commit: the run reads its own item at this sha
         "claim": None,  # the run's claim on its backlog item on `origin` (`_on_item_claimed`); None when it holds none
+        "graph": None,  # the last `graph_pinned`: the run's graph snapshot (commit, path, digest, cmd); None before it
         "phase": None,
         "step": None,
         "task": None,
@@ -938,6 +939,12 @@ def _on_item_claimed(state: dict, ev: dict) -> None:
                       "status": ev.get("status"), "released": False, "lost": False}
 
 
+def _on_graph_pinned(state: dict, ev: dict) -> None:
+    """The run's pinned graph snapshot: each field is text or None (`graph_pin` pins nothing when no store is usable)."""
+    state["graph"] = {key: ev.get(key) if isinstance(ev.get(key), str) else None
+                      for key in ("commit", "path", "digest", "cmd")}
+
+
 def _claim_row(state: dict) -> dict | None:
     """The run's claim, None for a run that holds none (or that was written before claims: it has no `claim` key)."""
     row = state.get("claim")
@@ -989,6 +996,7 @@ HANDLERS: dict[str, Callable[[dict, dict], None]] = {
     "runner_error": _on_runner_error,
     "pr_opened": _on_pr_opened,
     "backlog_updated": _on_backlog_updated,
+    "graph_pinned": _on_graph_pinned,
     "item_claimed": _on_item_claimed,
     "claim_advanced": _on_claim_advanced,
     "claim_released": _on_claim_released,

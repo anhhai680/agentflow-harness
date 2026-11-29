@@ -30,6 +30,10 @@ The steps, in order:
    A run's nodes are keyed by the pseudo-path `/runs/<id>`, read once (when its `state.json` first says it is
    terminal) and kept until its folder is gone.
 
+**The deadline.** A caller may pass `deadline`, a `time.monotonic()` value (a run's start gives its build
+`graph.build_timeout_s`). It is checked for each blob read, each path resolved and each run read; past it the build
+raises `BuildError(TIMED_OUT)`, so the copy is discarded and the published store stays as it was.
+
 A blob git fails to give (`graph_git.ReadFailed`: git failed or timed out, or the object is not in the store) is a
 `BuildError`, never data: storing it as "not read" would be a verdict no later build revisits, since the blob id
 does not change. A full disk or a failed `COMMIT` (`sqlite3.OperationalError`, `OSError`) is a `BuildError` too.
@@ -95,6 +99,7 @@ if TYPE_CHECKING:
     from agentflow.config import Config
 
 LOCK = "build.lock"
+TIMED_OUT = "timed out"  # the message of the `BuildError` a build past its deadline raises
 NOTES_MAX = 50
 SNIFF_BYTES = 8000  # a NUL among a file's first bytes makes it binary: a file node, never parsed
 PROVIDERS_CACHE_MAX = 100_000  # provider lookups one build keeps; past it the cache starts again empty
@@ -180,8 +185,11 @@ def _locked(directory: Path) -> Iterator[None]:
         os.close(fd)
 
 
-def build(repo: Path, cfg: Config, *, full: bool = False, download: bool = True, commit: str | None = None) -> Result:
-    """Index `commit` (default: the base branch's) into the repository's store; see the module docstring."""
+def build(repo: Path, cfg: Config, *, full: bool = False, download: bool = True, commit: str | None = None,
+          deadline: float | None = None) -> Result:
+    """Index `commit` (default: the base branch's) into the repository's store; see the module docstring.
+
+    `deadline` is a `time.monotonic()` value: a build still working past it raises `BuildError(TIMED_OUT)`."""
     started = time.monotonic()
     if not cfg.graph.enabled:
         raise BuildError(DISABLED)
@@ -202,7 +210,7 @@ def build(repo: Path, cfg: Config, *, full: bool = False, download: bool = True,
             raise BuildError(f"cannot start a build of {store}: {exc}") from exc
         try:
             try:
-                result = _Build(repo, cfg, conn, target, fresh=full, download=download).run(started)
+                result = _Build(repo, cfg, conn, target, fresh=full, download=download, deadline=deadline).run(started)
                 graph_store.publish(conn, temp, store)
             except graph_git.ReadFailed as exc:
                 raise BuildError(f"git could not read a blob of {target[:12]}: {exc}") from exc
@@ -262,8 +270,10 @@ def _judged(state_name: str) -> str:
 class _Build:
     """One build's working state over the temp copy of the store."""
 
-    def __init__(self, repo: Path, cfg: Config, conn, commit: str, *, fresh: bool, download: bool) -> None:
+    def __init__(self, repo: Path, cfg: Config, conn, commit: str, *, fresh: bool, download: bool,
+                 deadline: float | None = None) -> None:
         self.repo, self.conn, self.commit, self.fresh_store, self.download = repo, conn, commit, fresh, download
+        self.deadline = deadline
         self.repo_id = pack.repo_id(pack.checkout_root(repo))
         self.doc_roots = doc_roots(cfg.project.docs)
         self.limit = cfg.graph.max_file_kb * 1024
@@ -287,6 +297,10 @@ class _Build:
         self.left_out_now = False  # a path that had nodes is left out now: its words leave the search index too
         self._listed: dict[str, Entry] | None = None
         self.resolved_paths: set[str] = set()  # the paths `_resolve` made nodes for this build
+
+    def _check_deadline(self) -> None:
+        if self.deadline is not None and time.monotonic() > self.deadline:
+            raise BuildError(TIMED_OUT)
 
     def run(self, started: float) -> Result:
         previous = self.meta.get("commit") or None
@@ -493,6 +507,7 @@ class _Build:
         if not by_blob:
             return
         for blob, data in graph_git.read_blobs(self.repo, list(by_blob), self.limit):
+            self._check_deadline()
             for item in by_blob.pop(blob, ()):
                 yield item, data
         if by_blob:  # `read_blobs` answers for every id it is given; an id it skipped is a failed read, not data
@@ -533,6 +548,7 @@ class _Build:
         index = _Index(self.conn, self.rows, self.fresh, self.versions)
         count = 0
         for path in sorted({*given, *affected}):
+            self._check_deadline()
             facts = index.facts(path)
             if facts is not None:
                 nodes, edges = resolve(self.repo_id, path, facts, index, coarse=index.coarse(path))
@@ -623,6 +639,7 @@ class _Build:
             self._one_run(run_id, folder)
 
     def _one_run(self, run_id: str, folder: Path) -> None:
+        self._check_deadline()
         status, note = graph_runs.read_status(folder)
         if note is not None:
             self.file_notes.append(note)

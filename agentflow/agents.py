@@ -70,6 +70,7 @@ BRIEF_ARG = "--append-system-prompt-file"  # a run session's brief (`lanes.build
 # Claude Code loads no `CLAUDE.md` with this set: only a call whose brief carries the repository's rules gets it, and every
 # other call has it dropped from the inherited environment and the pack's `defaults.env`, so its rules are never lost.
 NO_CLAUDE_MDS_ENV = "CLAUDE_CODE_DISABLE_CLAUDE_MDS"
+GRAPH_SNAPSHOT_ENV = "AGENTFLOW_GRAPH_SNAPSHOT"  # the run's pinned graph snapshot, for the `agentflow graph` commands a session runs
 # A result that says the CLI stopped itself at a cap (`--max-turns`, `--max-budget-usd`): its `subtype`, or else its own
 # `terminal_reason`, mapped to what the runner calls the cap. Not a dead agent: the work it did stands (plan C4).
 CAP_SUBTYPES = {"error_max_turns": "turns", "error_max_budget_usd": "budget"}

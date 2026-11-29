@@ -60,7 +60,7 @@ from agentflow.autonomy import (
     runner_settles,
 )
 from agentflow import (
-    backlog_writes, claim_sync, constraint, doubt, governor, pack, preflight, route_lane, run_env, safeio, slots, speculation,
+    backlog_writes, claim_sync, constraint, doubt, governor, graph_pin, pack, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source,
 )
 from agentflow.commit_checks import runner_head
@@ -257,6 +257,7 @@ def _set_up(cfg: Config, repo: Path, run: Run, pipeline: str, params: dict, inpu
         _add_module_row(cfg, run, path, template, opts.new_module)
     if first is not None:  # a backlog pack: the new item, or its `ready` status, before any step runs
         backlog_writes.first_commit(cfg, run, path, first)
+    graph_pin.pin(cfg, repo, run)  # last: the run's fork commit is recorded, and no failure of the graph stops a start
 
 
 def _check_new_module(cfg: Config, params: dict, new_module: dict | None) -> dict | None:
@@ -335,7 +336,10 @@ def advance(run: Run, cfg: Config, opts: RunOptions | None = None) -> str:
         raise
     try:
         with keepawake.holding(), run_cap.turn(run, cfg):  # until a human is needed or the run ends
-            return _Loop(run, cfg, _effective(run, opts), slot).go()
+            status = _Loop(run, cfg, _effective(run, opts), slot).go()
+            if status in TERMINAL:
+                graph_pin.release(run)  # a finished run keeps no snapshot (it never raises)
+            return status
     except Exception as exc:
         run.emit("runner_error", error=str(exc) or repr(exc), exception=type(exc).__name__)
         raise
