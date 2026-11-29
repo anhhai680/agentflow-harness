@@ -12,6 +12,9 @@ last published store when that is usable (`graph_pinned` names its commit), else
 The run's state holds the result as `state["graph"]`, `None` for a run that never pinned (graph off, or a run started
 before the graph was pinned).
 
+`env_snapshot` is the read side: the `agentflow graph` commands a session runs take the snapshot's path from the
+environment, and accept only `<runs root>/<run id>/graph.sqlite`.
+
 `release` deletes the file, only ever a regular file directly in the run's own directory.
 """
 
@@ -23,10 +26,11 @@ import stat
 import sys
 import time
 from pathlib import Path
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 import agentflow
-from agentflow import agents, graph_build, graph_store, pack, safeio
+from agentflow import agents, graph_build, graph_runs, graph_store, pack, safeio
 from agentflow.state import Run, runs_root
 
 if TYPE_CHECKING:
@@ -70,6 +74,31 @@ def snapshot_path(run: Run) -> Path | None:
         return path if stat.S_ISREG(os.lstat(path).st_mode) else None
     except (OSError, ValueError):
         return None
+
+
+def env_snapshot(repo: Path, environ: Mapping[str, str]) -> Path | None:
+    """The snapshot `ENV` names, or None when it is unset or empty.
+
+    The value is accepted only when it is an absolute path to a regular file in a run folder (neither a link) that, resolved, is exactly
+    `<runs root of repo>/<run id>/graph.sqlite` with a folder name of a run id's shape; any other value is a
+    `ValueError`, and a caller never falls back to the live store."""
+    value = environ.get(ENV)
+    if not value:
+        return None
+    refused = ValueError(f"{ENV} is not a run's graph snapshot: {value}")
+    try:
+        if "\0" in value or not os.path.isabs(value):
+            raise refused
+        if not stat.S_ISREG(os.lstat(value).st_mode) or not stat.S_ISDIR(os.lstat(os.path.dirname(value)).st_mode):
+            raise refused  # the file and the run's folder are themselves not links
+        resolved = Path(value).resolve(strict=True)
+        root = runs_root(repo).resolve(strict=True)
+        if (resolved.name != SNAPSHOT or resolved.parent.parent != root or not graph_runs.is_run_id(resolved.parent.name)
+                or not stat.S_ISREG(os.lstat(resolved).st_mode)):
+            raise refused
+    except (OSError, RuntimeError, ValueError):
+        raise refused from None
+    return resolved
 
 
 def pin(cfg: Config, repo: Path, run: Run) -> None:

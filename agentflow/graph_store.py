@@ -45,6 +45,7 @@ TOKEN_MAX = 64  # a query token is cut to this many characters
 SEARCH_MAX = 200  # most hits one search returns
 NEIGHBOURS_MAX = 200  # most rows one `neighbours` returns
 DEPTH_MAX = 3
+CONTEXT_COUNTED = ("item", "lesson", "run", "pr")  # the context kinds `counts` reports (`answer` is split by trust)
 BM25 = "bm25(search, 0.0, 8.0, 6.0, 3.0, 1.0)"  # one weight per column: node_id, name, words, path, text
 _CHUNK = 500  # bound parameters per IN list
 _TABLES = ("meta", "files", "facts", "provides", "wants", "nodes", "edges", "ignore_files", "search")
@@ -630,7 +631,8 @@ def neighbours(conn: sqlite3.Connection, node_id: str, depth: int = 1) -> list[t
 
 
 def counts(conn: sqlite3.Connection) -> dict[str, int]:
-    """`nodes`, `edges`, `files` (all) and `files:<state>` for each state in use."""
+    """`nodes`, `edges`, `files` (all), `files:<state>` for each state in use, `nodes:<kind>` for each context kind
+    (`CONTEXT_COUNTED`) in use, and `answers:human` / `answers:model` for each trust an answer node has."""
     out = {
         "nodes": conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0],
         "edges": conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0],
@@ -638,7 +640,72 @@ def counts(conn: sqlite3.Connection) -> dict[str, int]:
     }
     for state, number in conn.execute("SELECT state, COUNT(*) FROM files GROUP BY state"):
         out[f"files:{state}"] = number
+    for kind, number in conn.execute(f"SELECT kind, COUNT(*) FROM nodes WHERE kind IN ({', '.join('?' for _ in CONTEXT_COUNTED)})"
+                                     " GROUP BY kind", CONTEXT_COUNTED):
+        out[f"nodes:{kind}"] = number
+    for trust, number in conn.execute("SELECT trust, COUNT(*) FROM nodes WHERE kind = 'answer' AND trust IN ('human', 'model')"
+                                      " GROUP BY trust"):
+        out[f"answers:{trust}"] = number
     return out
+
+
+WHY_GROUPS = ("docs", "runs", "items", "specs", "plans", "decisions", "prs", "answers")
+WHY_CAP = 20
+
+
+def _sources(conn: sqlite3.Connection, dsts: Sequence[str], kind: str) -> set[str]:
+    """The `src` of every edge of `kind` that ends at one of `dsts`."""
+    found: set[str] = set()
+    for at in range(0, len(dsts), _CHUNK):
+        part = dsts[at:at + _CHUNK]
+        marks = ", ".join("?" for _ in part)
+        found.update(row[0] for row in conn.execute(f"SELECT DISTINCT src FROM edges WHERE kind = ? AND dst IN ({marks})", (kind, *part)))
+    return found
+
+
+def _targets(conn: sqlite3.Connection, srcs: Sequence[str], kind: str) -> set[str]:
+    """The `dst` of every edge of `kind` that starts at one of `srcs`."""
+    found: set[str] = set()
+    for at in range(0, len(srcs), _CHUNK):
+        part = srcs[at:at + _CHUNK]
+        marks = ", ".join("?" for _ in part)
+        found.update(row[0] for row in conn.execute(f"SELECT DISTINCT dst FROM edges WHERE kind = ? AND src IN ({marks})", (kind, *part)))
+    return found
+
+
+def _rows(conn: sqlite3.Connection, ids: Iterable[str], kinds: Sequence[str], *, trust: str | None = None) -> list[Node]:
+    """The nodes among `ids` that exist, are of one of `kinds` (and `trust`), sorted by id."""
+    found: list[Node] = []
+    for node_id in sorted(set(ids)):
+        row = node(conn, node_id)
+        if row is not None and row.kind in kinds and (trust is None or row.trust == trust):
+            found.append(row)
+    return found
+
+
+def why(conn: sqlite3.Connection, node_ids: Sequence[str], cap: int = WHY_CAP) -> dict[str, tuple[list[Node], int]]:
+    """What explains the nodes `node_ids` (a file's, or a doc's): each group of `WHY_GROUPS` as its rows, sorted by
+    id and cut to `cap`, with the number there were before the cut.
+
+    `docs`: the docs with a `mentions` edge to one of them. `runs`: the runs that `touches` one. `items`: those runs'
+    items. `specs` and `plans`: the docs that `specifies` and `implements` those items. `decisions`: the decision
+    nodes in the spec docs. `prs`: the pull requests those runs contain. `answers`: the `human` answers they contain
+    (a model's answer is not a precedent). Only an edge that has nodes at both ends counts."""
+    ids = list(dict.fromkeys(node_ids))
+    docs = _rows(conn, _sources(conn, ids, "mentions"), ("doc", "file"))
+    runs = _rows(conn, _sources(conn, ids, "touches"), ("run",))
+    run_ids = [r.id for r in runs]
+    items = _rows(conn, _targets(conn, run_ids, "implements"), ("item",))
+    item_ids = [i.id for i in items]
+    specs = _rows(conn, _sources(conn, item_ids, "specifies"), ("doc", "file"))
+    plans = _rows(conn, _sources(conn, item_ids, "implements"), ("doc", "file"))
+    decisions = sorted({d.id: d for spec in specs for d in nodes_at(conn, spec.path) if d.kind == "decision"}.values(),
+                       key=lambda d: d.id)
+    contained = _targets(conn, run_ids, "contains")
+    prs = _rows(conn, contained, ("pr",))
+    answers = _rows(conn, contained, ("answer",), trust="human")
+    groups = (docs, runs, items, specs, plans, decisions, prs, answers)
+    return {name: (rows[:max(cap, 0)], len(rows)) for name, rows in zip(WHY_GROUPS, groups, strict=True)}
 
 
 _DUMPED = {
