@@ -1,0 +1,4 @@
+[project]
+name = "toyapp"
+version = "1.0"
+dependencies = ["toylib>=1"]
