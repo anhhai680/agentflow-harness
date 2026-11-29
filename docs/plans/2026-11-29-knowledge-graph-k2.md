@@ -56,7 +56,7 @@
 2. **A run that started before K2 is resumed under K2.** It has no `graph_pinned`. Expected: no pack, no env var, no allow rule, no `graph_stale` noise, and no error (Task 7: `test_run_from_before_k2_gets_nothing`).
 3. **A run whose base commit's objects are gone, or a backlog that names a spec that does not exist.** Expected: a note, no `touches` edge or a dangling edge, and a build that finishes (Tasks 2, 3).
 4. **Two runs starting at once.** The second build meets the held lock. Expected: `graph_stale` with `another build is running`, and its snapshot copied from the last published store (Task 4: `test_pin_with_lock_held_copies_last_snapshot`).
-5. **An agentflow path holding a space or a rule character** (`~/My Projects/…`). Expected: no allow rule and no error; the review session runs as today, and build sessions still get `{graph_cmd}` (Task 8: `test_graph_allow_skips_unsafe_path`).
+5. **An agentflow path holding a space or a rule character** (`~/My Projects/…`). Expected: no allow rule and no error; every session runs as today, and `{graph_cmd}` is `""` with no Ask line, since the prompt names the command only when `agents.graph_cmd_ok` holds (ruling R9; Task 8: `test_graph_allow_skips_unsafe_path`, `test_a_command_the_allow_rules_refuse_is_never_named_to_a_session`).
 
 ---
 

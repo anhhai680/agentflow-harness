@@ -429,3 +429,42 @@ def test_the_engine_step_head_puts_context_after_lessons():
     text = (Path(lanes.__file__).parent / "prompts" / "_step_head.md").read_text(encoding="utf-8")
     assert text.startswith("{run_facts}\n\n{code_map}\n\n{lessons}\n\n{context}\n\n## Step `{step_id}`")
 
+
+
+# --------------------------------------------------------------------------- a command a session can't paste unquoted
+
+HOSTILE_CMDS = ["/Users/x/My Projects/bin/agentflow", "/u/bin;rm/agentflow", "/u/$HOME/agentflow", "/u/'q'/agentflow",
+                '/u/"q"/agentflow', "/u/café/agentflow", "/u/../bin/agentflow"]
+
+
+def _settings_allow(call: dict) -> list[str]:
+    import json
+
+    argv = call["argv"]
+    return json.loads(argv[argv.index("--settings") + 1])["permissions"].get("allow", [])
+
+
+@pytest.mark.parametrize("role", ["build", "review"])  # a build session, and a read-only role (which could get an allow rule)
+@pytest.mark.parametrize("cmd", HOSTILE_CMDS)
+def test_a_command_the_allow_rules_refuse_is_never_named_to_a_session(gflow, cmd, role):
+    run = pinned(gflow)
+    run.emit("graph_pinned", **{**run.state["graph"], "cmd": cmd})
+    run.refresh()
+    assert graph_lane.graph_cmd(run) == ""
+    ctx = make_ctx(gflow.cfg, gflow.root, "feature", {"module": "demo"}, run)
+    assert lanes._values(gflow.cfg, verify_step(), ctx, {})["graph_cmd"] == ""
+    assert run_verify(gflow, run, verify_step(role=role)) == "done"  # no error: the step runs without the command
+    [call] = [c for c in gflow.calls() if c["step"] == "verify/verify"]
+    assert HEADING in call["argv"][-1] and "Ask the index" not in call["argv"][-1]  # the pack, but no Ask line
+    assert all(cmd not in part for part in call["argv"])
+    assert not any(" graph " in rule for rule in _settings_allow(call))
+
+
+def test_a_plain_command_is_named_and_allowed(gflow):
+    run = pinned(gflow)
+    cmd = run.state["graph"]["cmd"]
+    assert graph_lane.graph_cmd(run) == f"{cmd} graph"
+    assert run_verify(gflow, run, verify_step(role="review")) == "done"
+    [call] = [c for c in gflow.calls() if c["step"] == "verify/verify"]
+    assert f"Ask the index: `{cmd} graph why <path>`" in call["argv"][-1]
+    assert f"Bash({cmd} graph query *)" in _settings_allow(call)

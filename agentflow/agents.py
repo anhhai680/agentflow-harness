@@ -1050,11 +1050,18 @@ def read_only_allow(add_dirs: list[Path]) -> list[str]:
     return [*READ_ONLY_ALLOW, *(f"Edit(/{directory}/{READ_ONLY_WRITES}/**)" for directory in add_dirs)]
 
 
+def graph_cmd_ok(cmd: object) -> bool:
+    """`cmd` is a command a session may be told to run and a rule may name: a plain absolute path (`GRAPH_CMD`, its
+    own `normpath`) with no permission-rule character (`_rule_unsafe`). `{graph_cmd}` and `graph_allow` both use it."""
+    return isinstance(cmd, str) and bool(GRAPH_CMD.fullmatch(cmd)) and not _rule_unsafe(cmd) \
+        and os.path.normpath(cmd) == cmd
+
+
 def graph_allow(cmd: str) -> list[str]:
     """The allow rules that let a read-only role run `<cmd> graph <sub>` for each of `GRAPH_READ` (`status` bare too,
-    so `status --json` matches as well), or `[]` when `cmd` is not a plain absolute path (`GRAPH_CMD`) or holds a
-    permission-rule character (`_rule_unsafe`): the call then runs as it would without the graph."""
-    if not isinstance(cmd, str) or not GRAPH_CMD.fullmatch(cmd) or _rule_unsafe(cmd) or os.path.normpath(cmd) != cmd:
+    so `status --json` matches as well), or `[]` when `graph_cmd_ok(cmd)` doesn't hold: the call then runs as it
+    would without the graph."""
+    if not graph_cmd_ok(cmd):
         return []
     return [f"Bash({cmd} graph status)", *(f"Bash({cmd} graph {sub} *)" for sub in GRAPH_READ)]
 

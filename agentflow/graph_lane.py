@@ -20,7 +20,8 @@
 - It fails open: a run that never pinned (the graph off at its start, or a run from before the graph was pinned) gets
   nothing and records nothing; a snapshot gone at a prompt records one `graph_stale` (`snapshot missing`) per run and
   gives no pack from then on; any other failure is a `graph_stale` with its reason (once per reason) and no pack.
-- `graph_cmd` is `{graph_cmd}`: `"<cmd> graph"` while the run has its snapshot and a pinned command, else `""`.
+- `graph_cmd` is `{graph_cmd}`: `"<cmd> graph"` while the run has its snapshot and a pinned command that
+  `agents.graph_cmd_ok` accepts (the same check the read-only allow rules use), else `""`.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from agentflow import context_pack, doubt, graph_pin, graph_store, pack
+from agentflow import agents, context_pack, doubt, graph_pin, graph_store, pack
 from agentflow.autonomy import RESOLVE_MARK
 from agentflow.context_pack import CANDIDATES, FANOUT, HOPS, SEARCH_DECAY, SEARCH_SEEDS, SEARCH_WEIGHT, Seed, Subgraph
 from agentflow.flow_control import writes_questions
@@ -73,14 +74,17 @@ def takes_context(cfg: Config, step: Step, key: str, mode: str) -> bool:
 
 
 def graph_cmd(run: Run | None) -> str:
-    """`{graph_cmd}`: the pinned command followed by `graph` while the run has its snapshot file, else `""`."""
+    """`{graph_cmd}`: the pinned command followed by `graph` while the run has its snapshot file and the command is one a
+    session can paste unquoted (`agents.graph_cmd_ok`), else `""`."""
     if run is None:
         return ""
     pinned = run.state.get("graph")
     if not isinstance(pinned, dict):
         return ""
     cmd = pinned.get("cmd")
-    if not isinstance(cmd, str) or not _CMD.fullmatch(cmd) or graph_pin.snapshot_path(run) is None:
+    # only a command a session can paste unquoted and a rule can name (`agents.graph_cmd_ok`): else no Ask line at all
+    if not isinstance(cmd, str) or not _CMD.fullmatch(cmd) or not agents.graph_cmd_ok(cmd) \
+            or graph_pin.snapshot_path(run) is None:
         return ""
     return f"{cmd} graph"
 

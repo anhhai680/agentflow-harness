@@ -1182,15 +1182,16 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     def _graph_fields(self) -> dict:
         """The call's graph fields (`AgentCall.graph_*`): the run's snapshot file while it exists, the command pinned with
-        it, and with `graph.enabled` the live store's directory to deny edits to. Nothing with the graph off, so the call
-        is what it was; a state dir that can't be named gives no directory (the snapshot is under the denied runs root)."""
+        it, and the live store's directory to deny edits to, with `graph.enabled` or a snapshot (a run resumed after the
+        graph was turned off keeps the deny). Nothing with neither, so the call is what it was; a state dir that can't be
+        named gives no directory (the snapshot is under the denied runs root)."""
         fields: dict = {}
         snapshot = graph_pin.snapshot_path(self.run)
         if snapshot is not None:
             pinned = self.run.state.get("graph")
             cmd = pinned.get("cmd") if isinstance(pinned, dict) else None
             fields.update(graph_snapshot=snapshot, graph_cmd=cmd if isinstance(cmd, str) and cmd else None)
-        if self.cfg.graph.enabled:
+        if self.cfg.graph.enabled or snapshot is not None:
             try:
                 fields["graph_dir"] = graph_store.path_for(pack.state_dir(self.run.repo)).parent
             except (OSError, RuntimeError, ValueError):

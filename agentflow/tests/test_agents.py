@@ -30,6 +30,7 @@ from agentflow.agents import (
     WATCHDOG_THREAD,
     StreamAccumulator,
     graph_allow,
+    graph_cmd_ok,
     idle_limit,
     ignored_settings,
     make_agents,
@@ -1684,6 +1685,11 @@ def test_graph_allow_skips_unsafe_path():
     "/u/bin/agentflow graph build", "/" + "a" * 5000, None, 7])
 def test_graph_allow_gives_no_rule_for_a_hostile_command(bad):
     assert graph_allow(bad) == []  # type: ignore[arg-type]
+    assert graph_cmd_ok(bad) is False  # the prompt's `{graph_cmd}` uses the same check (`graph_lane.graph_cmd`)
+
+
+def test_graph_cmd_ok_takes_a_plain_absolute_path():
+    assert graph_cmd_ok(GRAPH_CMD) is True and graph_cmd_ok("/opt/agent-flow_2.1/bin/agentflow") is True
 
 
 def test_read_only_role_argv_allows_graph_reads_and_denies_graph_edits(claude, call, tmp_path):
@@ -1835,3 +1841,13 @@ def test_lanes_pass_no_cmd_once_the_snapshot_is_gone(graph_repo, graph_run, monk
     graph_pin.snapshot_path(graph_run).unlink()
     gone = _captured_call(graph_repo.cfg, graph_run, monkeypatch)
     assert gone.graph_snapshot is None and gone.graph_cmd is None and gone.graph_dir is not None
+
+
+def test_a_resumed_run_with_the_graph_off_keeps_the_live_store_deny(graph_repo, graph_run, monkeypatch):
+    from agentflow import graph_store, pack
+    from agentflow.config import GraphPolicy
+
+    off = dataclasses.replace(graph_repo.cfg, graph=GraphPolicy(enabled=False))
+    resumed = _captured_call(off, graph_run, monkeypatch)  # pinned with the graph on, run on with it off
+    assert resumed.graph_snapshot is not None
+    assert resumed.graph_dir == graph_store.path_for(pack.state_dir(graph_run.repo)).parent
