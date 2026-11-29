@@ -123,6 +123,7 @@ graph:
   exclude: []          # `.gitignore`-style patterns left out of the index, on top of `.gitignore` and the fixed list
   max_file_kb: 512     # a larger file is listed and not parsed
   build_timeout_s: 30  # the longest a run's start waits for the graph to build (seconds); a slower build is left behind
+  share: interface     # what other repositories of your workspace are told: none, or interface (packages, modules, the files that import them); hand-edited
 
 issues:
   in_progress_label: "agentflow:in-progress"   # "" turns off the label and the start comment (never the PR link)

@@ -1890,3 +1890,15 @@ def test_clearing_a_user_field_removes_the_key_and_the_engine_decides_again():
     big = {f"role{i}": "m" * 400 for i in range(400)}  # a text past the byte cap would never be read again
     with pytest.raises(EditError, match="bytes"):
         _user_propose((["agents", "codex", "models"], big))
+
+
+def test_graph_share_is_protected(shipped):
+    assert "graph.share" in config_edit._PROTECTED_KEYS
+    with pytest.raises(Refused):
+        form(shipped, (["graph", "share"], "none"))
+
+
+def test_workspace_graph_is_not_on_the_user_form():
+    assert ("workspace", "graph") not in config_edit.USER_FIELD_KEYS
+    with pytest.raises(Refused):
+        _user_propose((["workspace", "graph"], True))

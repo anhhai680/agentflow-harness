@@ -831,3 +831,18 @@ def test_load_config_reads_the_user_file_it_is_given(sparse_repo, tmp_path):
     with pytest.raises(ConfigError) as err:
         load_config(path, user_file=cand)
     assert str(cand) in str(err.value)
+
+
+def test_workspace_graph_is_a_personal_bool(tmp_path):
+    user = tmp_path / "u.yaml"
+    user.write_text("workspace:\n  graph: true\n")
+    assert load_user_settings(user).workspace.graph is True
+    assert load_user_settings(tmp_path / "none.yaml").workspace.graph is False
+
+
+def test_workspace_graph_must_be_a_bool(tmp_path):
+    user = tmp_path / "u.yaml"
+    user.write_text("workspace:\n  graph: yes please\n")
+    with pytest.raises(LayerError) as err:
+        load_user_settings(user)
+    assert "workspace.graph" in str(err.value) and "true or false" in str(err.value)

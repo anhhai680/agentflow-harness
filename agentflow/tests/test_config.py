@@ -1604,6 +1604,33 @@ def test_graph_bounds_are_inclusive(tmp_cfg, patch):
     assert not [i for i in issues_for(tmp_cfg, {"graph": patch}) if i.path.startswith("graph")]
 
 
+def test_graph_share_defaults_to_interface(cfg):
+    assert cfg.graph.share == "interface"
+
+
+def test_graph_share_none_and_interface_are_valid(tmp_cfg):
+    for value in ("none", "interface"):
+        assert not [i for i in issues_for(tmp_cfg, {"graph": {"share": value}}) if i.path.startswith("graph")]
+
+
+def test_graph_share_all_is_not_built_yet(tmp_cfg):
+    found = [i for i in issues_for(tmp_cfg, {"graph": {"share": "all"}}) if i.level == "error" and i.path == "graph.share"]
+    assert [i.message for i in found] == ["`all` is not built yet: use `none` or `interface`"]
+
+
+def test_graph_share_other_value_is_an_error(tmp_cfg):
+    found = [i for i in issues_for(tmp_cfg, {"graph": {"share": "public"}}) if i.level == "error" and i.path == "graph.share"]
+    assert [i.message for i in found] == ["must be `none` or `interface`"]
+
+
+def test_workspace_graph_in_a_pack_warns(tmp_cfg):
+    found = issues_for(tmp_cfg, {"workspace": {"graph": True}})
+    warn = [i for i in found if i.path == "workspace.graph"]
+    assert [i.level for i in warn] == ["warning"]
+    assert "is a personal setting and is ignored in a pack" in warn[0].message
+    assert errors(found) == []
+
+
 # --------------------------------------------------------------------------- the retro step
 
 

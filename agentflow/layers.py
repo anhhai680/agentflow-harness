@@ -26,11 +26,12 @@ USER_KEYS = (  # dotted patterns of the settings that are personal; `*` matches 
     "agents.*.models", "agents.claude.user_settings", "defaults.run_budget_usd", "defaults.run_budget_hard_usd",
     "defaults.task_budget_usd", "hitl.notify", "hitl.remind_after_h", "dashboard.port", "usage.*",
     "workspace.roots", "workspace.repos", "workspace.exclude", "workspace.max_active_runs", "workspace.digest",
+    "workspace.graph",
     "dashboard.board_refresh_s", "dashboard.done_shown",
 )
 MAX_WORKSPACE_ENTRIES = 256  # per list of `workspace`: a hand-written file never nears it, a hostile one is cut off
 WORKSPACE_LISTS = ("roots", "repos", "exclude")  # the lists that say which repositories the workspace holds
-WORKSPACE_KEYS = (*WORKSPACE_LISTS, "max_active_runs", "digest")
+WORKSPACE_KEYS = (*WORKSPACE_LISTS, "max_active_runs", "digest", "graph")
 MAX_ACTIVE_RUNS = 64  # the largest `workspace.max_active_runs`: one lock file per slot, so it is bounded
 _WHOLE_ENTRIES = (("record_step",), ("resolve_step",))  # replaced whole, like each entry of `conditions`/`gates`
 _WHOLE_PARENTS = ("conditions", "gates", "policy.obligations")  # dotted: each entry below one is replaced whole
@@ -429,6 +430,7 @@ class WorkspaceSettings(NamedTuple):
     exclude: tuple[str, ...]  # a path, or a bare folder name, to leave out
     max_active_runs: int | None = None  # most runs working at once on this machine; None: no cap
     digest: bool = False  # one merged notification digest over every repository of the workspace
+    graph: bool = False  # link the knowledge graphs of the workspace's repositories (needs `graph.enabled` in each)
 
 
 class UserSettings(NamedTuple):
@@ -443,14 +445,14 @@ def _path_shaped(entry: str) -> bool:
 
 
 def workspace_settings(block: object) -> WorkspaceSettings:
-    """The `workspace` block as three tuples of entries, the run cap and the digest switch; None (no block) is all
-    empty, no cap, no merged digest.
+    """The `workspace` block as three tuples of entries, the run cap and the digest and graph switches; None (no
+    block) is all empty, no cap, no merged digest, no graph link.
 
     Every entry is checked here once, so a reader can take the shape as given: text that is not empty, at most
     `MAX_WORKSPACE_ENTRIES` per list. A `roots` or `repos` entry, and an `exclude` entry that holds a `/` or starts
     with `~`, is an absolute path or one under the home directory (`~`, `~/...`); an `exclude` entry with neither is
     a bare folder name. `max_active_runs` is a whole number from 1 to `MAX_ACTIVE_RUNS` (a bool is not one) or
-    absent, and `digest` is true or false (absent: false). A `LayerError` names `workspace.<key>`."""
+    absent, and `digest` and `graph` are true or false (absent: false). A `LayerError` names `workspace.<key>`."""
     if block is None:
         return WorkspaceSettings((), (), ())
     if not isinstance(block, dict):
@@ -483,7 +485,10 @@ def workspace_settings(block: object) -> WorkspaceSettings:
     digest = block.get("digest")
     if digest is not None and not isinstance(digest, bool):
         raise LayerError("workspace.digest", "must be true or false")
-    return WorkspaceSettings(lists["roots"], lists["repos"], lists["exclude"], cap, bool(digest))
+    graph = block.get("graph")
+    if graph is not None and not isinstance(graph, bool):
+        raise LayerError("workspace.graph", "must be true or false")
+    return WorkspaceSettings(lists["roots"], lists["repos"], lists["exclude"], cap, bool(digest), bool(graph))
 
 
 def load_user_settings(path: Path | None = None) -> UserSettings:
