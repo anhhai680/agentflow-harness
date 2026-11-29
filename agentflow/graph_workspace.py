@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -40,6 +41,7 @@ _HASH = re.compile(r"[0-9a-f]{8}")
 _COMMIT = re.compile(r"[0-9a-f]{7,64}")
 _EPOCH = re.compile(r"[0-9]{1,12}")
 _DIGEST = re.compile(r"[0-9a-f]{16,64}")
+SETTINGS_MAX = 65_536  # the longest `meta.settings` value read (a build writes a few hundred bytes)
 _READ_ERRORS = (sqlite3.Error, graph_store.Unusable, OSError, ValueError, TypeError, RecursionError, MemoryError)
 _NO_USER_FILE = "the user config file cannot be read: no repository is linked"
 
@@ -361,8 +363,8 @@ def _refusals(found: list[_Found]) -> dict[str, str]:
 
 def _open(entry: _Found, notes: list[str], deadline: float | None = None) -> _Store | None:
     """The member's published store opened read-only, with its commit, date and link digest checked; None, with a
-    note, when it is missing, unusable, holds a value of the wrong shape, or indexes a commit its repository does
-    not have (the store is not this repository's). The caller has refused the stores `_refusals` names. Raises
+    note, when it is missing, unusable, holds a value of the wrong shape, was built for another repository (its
+    `meta.settings` names another `repo_id`), or indexes a commit its repository does not have. The caller has refused the stores `_refusals` names. Raises
     only `BuildError(TIMED_OUT)`, when `deadline` passed during the commit check (the store is closed first), and
     nothing else."""
     member = entry.member
@@ -398,6 +400,10 @@ def _open(entry: _Found, notes: list[str], deadline: float | None = None) -> _St
         conn.close()
         notes.append(f"{label}: its graph store holds a value of the wrong shape: its links are dropped")
         return None
+    if not _builds_of(conn, member.path):
+        conn.close()
+        notes.append(f"{label}: its graph store is not this repository's: it is not read")
+        return None
     try:
         own = graph_git.is_commit(member.path, commit)  # type: ignore[arg-type]
     except Exception:
@@ -410,6 +416,20 @@ def _open(entry: _Found, notes: list[str], deadline: float | None = None) -> _St
         notes.append(f"{label}: its graph store indexes a commit its repository does not have: it is not read")
         return None
     return _Store(member, conn, graph_links.RepoRow(member.id, label, commit, built_at, digest))  # type: ignore[arg-type]
+
+
+def _builds_of(conn: sqlite3.Connection, checkout: Path) -> bool:
+    """Whether the store's `meta.settings` (the JSON every build writes) names `pack.repo_id(checkout)` as its
+    `repo_id`: a store another repository's build wrote is not this one's, whatever path a pack names it by. A
+    value that is missing, longer than `SETTINGS_MAX`, not JSON or not an object is not. Never raises."""
+    try:
+        value = _meta_value(conn, "settings")
+        if not isinstance(value, str) or len(value) > SETTINGS_MAX:
+            return False
+        data = json.loads(value)
+        return isinstance(data, dict) and data.get("repo_id") == pack.repo_id(checkout)
+    except Exception:
+        return False
 
 
 def _read(store: _Store, what: str, deadline: float | None) -> object:

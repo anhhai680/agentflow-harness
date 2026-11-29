@@ -602,8 +602,25 @@ def test_a_store_of_a_repository_outside_the_workspace_is_refused_by_its_commit(
     evil = evil_repo(tmp_path, "evil", str(pack.state_dir(far)))
     write_user([workspace.lib, workspace.app, workspace.stray, evil])
     result = relink()
-    assert "evil: its graph store indexes a commit its repository does not have: it is not read" in result.notes
+    assert "evil: its graph store is not this repository's: it is not read" in result.notes  # Security L1
     assert no_rows_of(member_id(evil)) and len(links().pairs) == 6
+
+
+@pytest.mark.parametrize("settings", [
+    "json_object('repo_id', 'someone-else-1a2b3c4d')", "'not json'", "json_object('exclude', json_array())",
+    "json_object('repo_id', 7)", "'[1, 2]'"])
+def test_a_store_whose_settings_name_another_repository_is_refused(workspace, settings):  # Security L1
+    plant(workspace.app, f"UPDATE meta SET value = {settings} WHERE key = 'settings'")
+    result = relink()
+    assert "app: its graph store is not this repository's: it is not read" in result.notes
+    assert no_rows_of(workspace.app_id) and result.skipped == 1
+
+
+def test_a_store_of_this_repositorys_id_at_a_commit_it_does_not_have_is_refused(workspace):
+    plant(workspace.app, f"UPDATE meta SET value = '{'f' * 40}' WHERE key = 'commit'")
+    result = relink()
+    assert "app: its graph store indexes a commit its repository does not have: it is not read" in result.notes
+    assert no_rows_of(workspace.app_id)
 
 
 def test_relink_with_the_key_off_reads_no_siblings_pack(workspace, user_file, monkeypatch):
