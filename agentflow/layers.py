@@ -430,7 +430,8 @@ class WorkspaceSettings(NamedTuple):
     exclude: tuple[str, ...]  # a path, or a bare folder name, to leave out
     max_active_runs: int | None = None  # most runs working at once on this machine; None: no cap
     digest: bool = False  # one merged notification digest over every repository of the workspace
-    graph: bool = False  # link the knowledge graphs of the workspace's repositories (needs `graph.enabled` in each)
+    graph: bool = False  # index and link every repository of the workspace (each pack's `graph.enabled` decides
+    # only its own runs; `graph.share: none` keeps one out of the links)
 
 
 class UserSettings(NamedTuple):

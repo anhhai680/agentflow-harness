@@ -72,7 +72,7 @@ Routes:
   change, or when the user file did not load or a repository was in `error` before the save (the save may have
   mended either), and `restart`
   lists what needs a restart (`dashboard.port`, and those three `workspace` lists on a server that does not rescan;
-  `workspace.max_active_runs` and `workspace.digest` are read per use and need neither).
+  `workspace.max_active_runs`, `workspace.digest` and `workspace.graph` are read per use and need neither).
 - `GET /api/repos`: every repository the server holds (`repo_context.repos_view`, from one snapshot: its id, name,
   state, counts and load error, the skipped settings entries, the default's id), with no checkout path in it.
   The counts are cached for `repo_context.COUNTS_TTL_S` seconds per context object (`DashboardServer.counts`).

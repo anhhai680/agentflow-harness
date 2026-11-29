@@ -3586,7 +3586,8 @@ class _Validator:
             self.backlog(self.cfg.dashboard["backlog"])
 
     def workspace(self) -> None:
-        """`workspace`: personal lists of repositories, the run cap and the merged digest. The shape is checked
+        """`workspace`: personal lists of repositories, the run cap, the merged digest and the cross-repository graph
+        (`workspace.graph`). The shape is checked
         wherever the block came from; a pack that sets any key (`layers.WORKSPACE_KEYS`) gets a warning, because only
         the user file is read for it."""
         try:

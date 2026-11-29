@@ -1,6 +1,7 @@
 """The knowledge graph's reads from git: one commit's tree, the difference of two commits, and blobs by id.
 
-Every byte the graph indexes comes from a git object at a named commit, never from a working tree. The repository is
+Every byte the graph indexes comes from a git object at a named commit, never from a working tree; the one read of a
+work tree, `changed_paths` (for `graph impact`), takes only the names git's diff lists, never a file's bytes. The repository is
 untrusted, so every call is `git --no-pager <HARDENED> -c protocol.allow=never -C <repo> ...` (no hook, no
 fsmonitor, no replace object, no transport), with the caller's `GIT_*` variables removed and `GIT_TERMINAL_PROMPT=0`,
 `GIT_NO_LAZY_FETCH=1` and `GIT_OPTIONAL_LOCKS=0` set, so git never prompts, never asks a promisor remote for a missing
