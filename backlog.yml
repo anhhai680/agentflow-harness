@@ -83,3 +83,8 @@ items:
     status: ready
     spec: docs/specs/agentflow-knowledge-graph-proposal.md
     depends_on: [workspace]
+  - id: agentflow-knowledge-graph-k1b
+    title: "Spec: knowledge graph slice K1b — C#, Java and Go, their manifests, and the coarse fallback"
+    status: done
+    spec: docs/specs/agentflow-knowledge-graph-k1b.md
+    depends_on: [knowledge-graph]
