@@ -308,7 +308,8 @@ def test_release_runs_at_archive(graph_run, graph_repo):
     assert not snapshot_present(graph_run)
 
 
-def test_entry_command(tmp_path):
+def test_entry_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(graph_pin.sys, "executable", str(tmp_path / "nowhere" / "python"))
     engine = tmp_path / "engine" / "agentflow"
     engine.mkdir(parents=True)
     other = tmp_path / "x" / "bin"
@@ -335,6 +336,42 @@ def test_entry_command(tmp_path):
     bin_dir.mkdir()
     (bin_dir / "agentflow").mkdir()  # a folder is not an executable file
     assert graph_pin.entry_command("/nope/agentflow", engine) is None
+
+
+def test_entry_command_finds_the_console_script_beside_the_interpreter(tmp_path, monkeypatch):
+    """A tool or venv install: the dashboard and the queue start `<python> .../agentflow/flow.py`, so argv0 is
+    flow.py, and the `agentflow` console script sits beside the interpreter."""
+    engine = tmp_path / "tool" / "lib" / "site-packages" / "agentflow"
+    engine.mkdir(parents=True)
+    venv_bin = tmp_path / "tool" / "bin"
+    venv_bin.mkdir()
+    python = venv_bin / "python"
+    python.write_text("")
+    monkeypatch.setattr(graph_pin.sys, "executable", str(python))
+    flow = str(engine / "flow.py")
+    assert graph_pin.entry_command(flow, engine) is None  # no console script yet
+    script = venv_bin / "agentflow"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    assert graph_pin.entry_command(flow, engine) == str(script)
+    named = tmp_path / "named" / "agentflow"  # argv0 named agentflow still comes first
+    named.parent.mkdir()
+    named.write_text("#!/bin/sh\n")
+    named.chmod(0o755)
+    assert graph_pin.entry_command(str(named), engine) == str(named)
+    checkout = tmp_path / "tool" / "lib" / "site-packages" / "bin"  # the console script comes before bin/agentflow
+    checkout.mkdir()
+    (checkout / "agentflow").write_text("#!/bin/sh\n")
+    (checkout / "agentflow").chmod(0o755)
+    assert graph_pin.entry_command(flow, engine) == str(script)
+    script.chmod(0o644)  # not executable: the checkout's script
+    assert graph_pin.entry_command(flow, engine) == str(checkout / "agentflow")
+    script.unlink()
+    script.mkdir()  # a folder is not an executable file
+    (checkout / "agentflow").unlink()
+    assert graph_pin.entry_command(flow, engine) is None
+    monkeypatch.setattr(graph_pin.sys, "executable", "")  # no interpreter path: that candidate is skipped
+    assert graph_pin.entry_command(flow, engine) is None
 
 
 def test_snapshot_path_needs_a_regular_file(graph_run):

@@ -47,11 +47,16 @@ _EXEC = 0o111
 def entry_command(argv0: str, engine_dir: Path) -> str | None:
     """The absolute `agentflow` executable a session can run, or None.
 
-    `argv0` when its file name is `agentflow` and it is an executable regular file; else this checkout's
-    `bin/agentflow` (the engine directory's sibling) when that is one; else None. Pure apart from `os.stat`."""
+    The first executable regular file of: `argv0` when its file name is `agentflow`; the `agentflow` console script
+    beside the interpreter (`sys.executable`'s folder: a tool or venv install, started as `<python> .../flow.py` by
+    the dashboard or the queue); this checkout's `bin/agentflow` (the engine directory's sibling). Else None. Pure
+    apart from `os.stat` and reading `sys.executable`."""
     candidates: list[str] = []
     if argv0 and Path(argv0).name == "agentflow":
         candidates.append(os.path.abspath(argv0))
+    executable = sys.executable or ""
+    if executable and os.path.isabs(executable):
+        candidates.append(str(Path(executable).parent / "agentflow"))
     candidates.append(str(Path(engine_dir).parent / "bin" / "agentflow"))
     for candidate in candidates:
         try:
