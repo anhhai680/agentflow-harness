@@ -501,6 +501,12 @@ agentflow graph query TEXT [--kind K] [--limit N] [--json]   # nodes whose name,
 agentflow graph show TARGET [--depth N] [--json]    # one node (by id or file path) and the nodes linked to it, 1 to 3 links away
 agentflow graph why TARGET [--json]                 # what explains a file: the docs that link to it, the finished runs that
                                                     #   touched it, their items, specs, decisions, human answers and PRs
+agentflow graph impact [--base C] [--path P ...] [--json]   # the users of a change: files here that import it, and files of
+                                                    #   the workspace's other repositories that do (section 18)
+agentflow graph build --all                         # build each indexed repository of the workspace, then link them
+                                                    #   (`workspace.graph` in your user file; sections 17 and 18)
+agentflow graph status --all                        # each indexed repository's status, then the links: each repository's
+                                                    #   indexed commit and date, the oldest, each pair's rows
 ```
 
 **A `claim_lost` stop** (a backlog pack with `backlog.claims`): the run's next phase or status change found that its claim on `origin` was released or is now another run's, and the runner never pushes over it. The stop names the new claimant, or says the claim is gone, and the autonomy resolver never settles it. You decide: `agentflow approve <run> <phase>/claim` makes the next change claim the item again, which works when the item is free and stops again, naming the new claimant, when it isn't; `agentflow backlog release <id>` frees the other claim first; `agentflow cancel <run>` ends the run. A failed push to an unreachable `origin` is not a lost claim: the run goes on, records `claim_sync_failed`, and the next change catches the claim up.
@@ -1058,9 +1064,41 @@ Known limits, until later slices:
 - **Not counted.** Another repository is read only from its default state dir (`<state root>/<repo-id>/runs`), from each run's `state.json` (capped at 8 MiB). Nothing of it is locked, written or followed. A repository whose pack sets `paths.state_dir`, or whose pack can't be read safely (a symlinked `.agentflow`, a pack file that is a symlink, a FIFO or a device), counts as `not counted`, and so does one where anything else goes wrong, such as a `state.json` that is missing, not JSON or of an unexpected shape. A `runs/<id>` that is a symlink is skipped. A `state.json` can trail a runner that died mid-write by one event. When the run's own runs can't be read, its plain message is sent instead and `notify_failed` is logged.
 - **Delivery.** The line is cut to 240 characters and is sent, titled `agentflow`, only when it differs from the last one delivered, which is kept in `<state root>/workspace_digest.txt`. It is kept only when at least one of the run's notifiers delivered it, so a pack with no working notifier never marks a line as sent for the others.
 
+### Telling runs about each other
+
+With `workspace.graph: true` in your user file, the knowledge graph links the repositories of your workspace (section 18, "Across repositories"). A run that changes a package another repository uses is then told which files of that repository import it: in its `plan` and review prompts, and in its pull request body. The run is told; nothing is changed, run or blocked in the other repository. The design is `docs/specs/agentflow-knowledge-graph-k3a.md`.
+
+```yaml
+# ~/.config/agentflow/config.yaml
+workspace:
+  roots: [~/work]
+  graph: true
+```
+
+- **`workspace.graph`** (user file only, default `false`). With it on, every repository of the workspace is indexed, including one with no pack and one whose pack keeps `graph.enabled: false`. Such a repository is read from git only, and nothing is written in its checkout: a repository with no pack is built with the engine's defaults, and its store sits at the default state dir (`<state root>/<repo-id>/graph/`). `graph.enabled` decides only what a repository's own runs do (the pinned snapshot, the `## Where to look` block, the impact group and the PR section). A pack that sets `workspace.graph` gets a `validate` warning and the value is ignored. It is not on the Settings page, because it widens what crosses between repositories: edit it in the file.
+- **`graph.share`** (in a pack, default `interface`; protected on the Settings page). `none` keeps the repository out of every link, both ways: no other repository's run is told about its files, and its own runs are told nothing about the others. The runner reads a sibling's value from its main checkout's `.agentflow/config.yaml` with a size-capped reader that follows no symlink, and never loads that pack. A missing key, or no pack at all, gives `interface`. A file it can't read, or any other value (`all` included), gives `none`, so the gate fails closed. `validate` refuses any value but `none` and `interface`, and says that `all` isn't built yet.
+
+**What crosses.** A row from another repository carries eight values and nothing else:
+1. the repository's label (its folder name, or `repo-<8 hex>` when the name isn't 1 to 64 of `[A-Za-z0-9_.-]`);
+2. a repository-relative path;
+3. a line;
+4. the key that joins the two sides (`py:toylib.greet`, `pkg:pypi/toylib`);
+5. the grain (`package` or `module`);
+6. the confidence (`exact`, or `heuristic` when the consumer's file was read `coarse`);
+7. the commit the repository was indexed at;
+8. the date it was indexed.
+
+Each value is checked against a fixed character set and length, and a row whose value fails is dropped and counted, never escaped. No doc text, title, signature, docstring or note of another repository is read for a row, so nothing its authors wrote in prose can reach a prompt or a pull request. A row is only as fresh as that repository's last build: a build never fetches, and a run's start builds only its own repository. That is why every row shows the commit and the date.
+
+**What links two repositories.** A consumer is a file that imports a package or a module of the provider, and a module is linked only through a package dependency: the consumer's manifest has to depend on the provider's package (a `pyproject.toml` dependency, a `package.json` dependency, a `go.mod` `require`, a Maven or Gradle dependency, a `PackageReference`). A repository that imports a module of the same name with no such dependency (a common `config`, `utils` or `tests`) is never linked. A repository never links itself. Section 18 has the table per ecosystem.
+
+**The pull request is published.** The "Cross-repository impact" section puts the other repository's label, paths and line numbers into this repository's pull request on GitHub, whatever either repository's visibility, so a public repository's pull request can name files of a private one. Set `graph.share: none` in a repository that must not appear in the pull requests (or the prompts) of the others. The section names no local path: no absolute or `~` path, no `-C`, nothing of your machine outside the two repositories' trees. The command for the other repository names it by its label (`In app: agentflow backlog add impact-<run id> --title … --notes …`), every value is shell-quoted, and the runner never runs it. Every row and label in the section is inside a code span, so a path or a key such as `npm/@scope/name` or `owner/repo#12` never becomes a mention, an issue link or emphasis.
+
+**A sibling's store is hostile input.** The runner opens another repository's published store read-only with the store's hardening, checks every value it reads, and caps every read. It refuses a store, with a note, when its pack's `paths.state_dir` puts it inside any member's checkout, when it is another member's store (or its default store), when two members name the same one (symlinks, case and Unicode spellings, and hard links included), or when the commit it says it indexed is not in that repository. So a pack can't pass another repository's store off as its own, which would get round that repository's `share: none`. The known cost: a member with its own `paths.state_dir` that a hostile sibling also names is refused along with it. That denies a link, and never shows a row.
+
 ## 18. The knowledge graph
 
-`agentflow graph` indexes a repository's code and docs into one SQLite file, so you can search it by name, path and text and follow the links between files, symbols, docs and dependencies. It is slices K1, K1b and K2 of `docs/agentflow-knowledge-graph-proposal.md` (K1b: `docs/specs/agentflow-knowledge-graph-k1b.md`, K2: `docs/specs/agentflow-knowledge-graph-k2.md`). It reads git only, runs no model and executes nothing from the repository. It also holds the work: the backlog's items, the pack's lessons and the finished runs ("The context layer" below). With it on, each run pins a snapshot of it and its steps are given pointers from it ("What a run is given"); with it off, no run builds, pins or reads anything, and every prompt is as before.
+`agentflow graph` indexes a repository's code and docs into one SQLite file, so you can search it by name, path and text and follow the links between files, symbols, docs and dependencies. It is slices K1, K1b, K2 and K3a of `docs/agentflow-knowledge-graph-proposal.md` (K1b: `docs/specs/agentflow-knowledge-graph-k1b.md`, K2: `docs/specs/agentflow-knowledge-graph-k2.md`, K3a: `docs/specs/agentflow-knowledge-graph-k3a.md`). It reads git only, runs no model and executes nothing from the repository. It also holds the work: the backlog's items, the pack's lessons and the finished runs ("The context layer" below). With it on, each run pins a snapshot of it and its steps are given pointers from it ("What a run is given"); with it off, no run builds, pins or reads anything, and every prompt is as before. With `workspace.graph` in your user file, it also links the repositories of your workspace, so a run is told which files of the others use what it changes ("Across repositories").
 
 **Turn it on.** It is off by default. Set `graph.enabled: true` in `.agentflow/config.yaml`, run `agentflow validate`, then `agentflow doctor` (it adds a `graph search` check, that this Python's SQLite has FTS5, and a `graph index` check, that an index exists and parses what it should). The keys are in section 14: `graph.enabled`, `graph.exclude`, `graph.max_file_kb` and `graph.build_timeout_s`, and `memory.context_max_tokens` caps what a step is given.
 
@@ -1189,7 +1227,7 @@ With `graph.enabled` on:
   - `graph status|query|show|why` read the snapshot. They refuse a value that is not a run's `graph.sqlite` under this repository's runs root;
   - `graph build` refuses to run. It also refuses whenever `AGENTFLOW_RUN` is set, which every agent session of a run has, snapshot or not, and either variable counts even when empty.
 
-  A read-only role (`agents.claude.read_only_roles`) gets five allow rules: `<path> graph status`, `status *`, `query *`, `show *` and `why *`. Every Claude call of the run denies edits under `<state dir>/graph/`. The command is named only when its path is plain: absolute, normalized, and made only of `[A-Za-z0-9._/-]`. An install path with a space or a non-ASCII character gets no `{graph_cmd}`, no "Ask the index" line and no allow rules, and the rest of the run is unchanged.
+  A read-only role (`agents.claude.read_only_roles`) gets seven allow rules: `<path> graph status`, `status *`, `query *`, `show *`, `why *`, `impact` and `impact *` (the last two since 3.22, "Across repositories"). Every Claude call of the run denies edits under `<state dir>/graph/` and, since 3.22, under `<state root>/graph/`, where the workspace's links live. The command is named only when its path is plain: absolute, normalized, and made only of `[A-Za-z0-9._/-]`. An install path with a space or a non-ASCII character gets no `{graph_cmd}`, no "Ask the index" line and no allow rules, and the rest of the run is unchanged.
 - **Fail open.** Nothing the graph does stops a run.
   - A build that fails or runs past its deadline gives `graph_stale` and leaves the published store as it was. The run is pinned to that store when it is usable, at the older commit `graph_pinned` names, and else to nothing, so its `{context}` is empty. No store, or a store that won't open, is the same: `graph_stale`, and an empty `{context}`.
   - When the snapshot is gone at a later prompt, the run records one `graph_stale` (`snapshot missing`) and gets no more blocks.
@@ -1203,6 +1241,82 @@ With `graph.enabled` on:
 3. Turn the graph on, and compare with `agentflow scorecard`.
 
 The proposal's target is 20% fewer turns to the first edit over 10 feature runs.
+
+### Across repositories
+
+With `workspace.graph: true` in your user file (section 17, "Telling runs about each other", has the settings, what crosses and the warning about published pull requests), the index links the repositories of your workspace: which files of one import a package or a module of another. It is slice K3a. Off (the default), no link is built, no links file is written, no other repository's store is opened, `graph impact` prints only its "Used here" group, and every prompt and pull request body is as K2 made it.
+
+**Turn it on.** Set `workspace.graph: true`, then run `agentflow graph build --all` once, and again after upgrading to 3.22: a store built before 3.22 holds no link digest, so the relink skips it with the note `<label>: its graph store was built before cross-repository links: rebuild it`.
+
+```bash
+agentflow graph build --all                       # build each indexed repository in turn, then link them
+agentflow graph status --all                      # each indexed repository's status, then the links
+agentflow graph impact                            # the users of what differs from the index's commit in this checkout
+agentflow graph impact --path agentflow/graph_model.py --json
+```
+
+- **`graph build --all`** builds every indexed repository of the workspace (one with `graph.enabled: true`, and with `workspace.graph` on every repository, packed or not), each under its own `== <label> (-C <path>) ==` heading, and then relinks them: `links: <n> pairs joined, <m> unchanged, <r> rows`, then a `note:` line for each repository it skipped and why. A repository that fails is one error line and does not stop the others. It may download the parser's packages, as `graph build` may. With `workspace.graph` off it builds only the packs that have the graph on, and links nothing.
+- **`graph status --all`** prints each indexed repository's status, then `links:`: each repository's indexed commit and date, the oldest of them, and each pair with its row count and note.
+- **`graph build`** in one repository builds it as before, and then relinks the pairs it is on when it is linked. With `workspace.graph` on, it also builds a repository with no pack, or whose pack has the graph off, when the workspace holds it; otherwise it says why not.
+- Both `--all` forms refuse inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` present, even empty), because they read and write the live files, and they refuse `-C`, `--config` and `--json`. `query`, `show`, `why` and `impact` take no `--all`.
+
+**How a link is made.** From each store the linker reads what the repository offers (each package its manifests declare, and each module key a code file provides, tagged with the package of the nearest manifest above it) and what it asks for (each manifest dependency, and each key a code file imports that no file of the same repository provides, with the import's line). It never reads a file of the repository.
+
+| Ecosystem | Package row: the consumer's manifest depends on | Module row: the consumer's file imports | A consumer file is found by |
+|---|---|---|---|
+| `pypi` | `pkg:pypi/<name>` | `py:<dotted module>` | an absolute `import` or `from … import` |
+| `npm` | `pkg:npm/<name>` | none: the package is the module | a bare specifier (`import x from "toy-greet"`, `@scope/name/x`), which since 3.22 asks for `pkg:npm/<package>` |
+| `go` | `pkg:go/<module>` | none: the import path names the module | an import path |
+| `maven` | `pkg:maven/<group:artifact>` | `ns:java:<package>`, `type:java:<package>.<Type>` | a Java import |
+| `nuget` | `pkg:nuget/<name>` | `ns:csharp:<namespace>`, `type:csharp:<ns>.<Type>` | a C# `using` |
+
+A module row needs a package row for the same package behind it, and a module key that two of the provider's files offer gives no row. A row is `exact` when both sides came from a parser and `heuristic` when the consumer's file was read `coarse`. The caps are 5,000 rows a pair of repositories and 50 linked repositories; past a cap the rest are counted in a note.
+
+**Where the links live.** `<state root>/graph/links.sqlite` (`~/.local/state/agentflow/graph/links.sqlite` by default; the folder `0700`, the file `0600`), beside its `links.lock`. It holds every linked pair's rows, the repositories it linked (id, label, indexed commit and date, and a digest of what each offers and asks for) and a note per pair. It is written whole to a copy and swapped in by rename, read read-only, and checked like a store. A relink joins a pair again only when either side's digest moved; the digest covers each linkable file's blob and extractor version, so a moved import line joins the pair again too. A repository that left the workspace, or whose share became `none`, loses its rows at the next relink, and so does one whose store is missing, unusable or of another schema (with a note). The links move only with `graph build`, `graph build --all` and a run's start; the dashboard's rescan never relinks.
+
+**`graph impact [--base <commit>] [--path <path> ...] [--json]`** lists the users of a change in two groups, each with the commit it was read at:
+- **Used here:** the files of this repository with an `imports`, `references` or `tests` edge into a changed path, from the store. It is shown with `workspace.graph` off too.
+- **Used outside this repository:** for each consuming repository, its label, its indexed commit and date, then its rows. A changed path matches a module row when it is the row's provider file, and a package row when it lies in the row's package (at or below its manifest's folder, or the manifest itself).
+
+```
+Impact of 1 changed path (index at 4411eac)
+
+Used here:
+- toylib/cli.py imports toylib/greet.py
+
+Used outside this repository (each repository as it was last indexed; nothing there was changed):
+- app (index at 9f1c2ab, 2026-11-26)
+  - app/main.py:3 imports toylib.greet (module, exact), from toylib/greet.py
+  - pyproject.toml depends on pypi/toylib (package, exact)
+```
+
+The changed paths are the `--path` values, else the tracked paths `git diff --name-only <base>` gives in the current checkout or worktree. `--base` defaults to the commit the index was built at and must be a full commit id this repository has. Each group shows at most 20 rows, a repository at most 20 and at most 10 repositories, each with `and N more`; `--json` gives the same rows, up to 500. With `workspace.graph` off, no links yet, or this repository not in the links, the second group is one line that says which. The exit code is 0 either way, since impact is information, never a verdict (1 only for a refused `--base` or a diff git can't make). Inside a run it reads only the run's pinned snapshot and the `links.sqlite` beside it, never the live files (`no links are pinned for this run` when it has none).
+
+**A run's links.** When a run starts with `graph.enabled` and `workspace.graph` on, and this repository's share is not `none`, the pin (section 18, "What a run is given") gains a step after its copy: it relinks this repository under the same deadline as the build, and copies the rows where this repository is the provider, with the consuming repositories' rows, to `<run dir>/links.sqlite` (`0600`). That file is the run's links for its whole life. It is never rebuilt or refreshed, so a resumed run, and its pull request, still show the rows it started with after the other repository has changed and been built again. `graph_pinned` gains `links`: the number of rows and of consuming repositories, or `null` when the step did not run. A relink that fails or runs out of time records `graph_stale` with `links: <reason>` (`another relink is running`, `timed out`, …) and the run copies the rows the links file already held, or none; nothing stops the run. The file is removed with the snapshot at a terminal status, a cancel or an archive. Writing it makes the run's directory `0700`. A run started before 3.22 never gets links.
+
+**Which steps get the group.** A step that gets K2's `## Where to look` block also gets a "Used outside this repository" group when its run pinned links and its phase is `plan` or its role is `review`: under the default workflow, `plan`, the doubt reviewers `spec_review` and `plan_review`, each task's `review`, `branch_review` and `vuln_review`.
+- **Its paths.** A review step looks at the paths the run changed since its fork commit, plus the task's `Files:` paths for a task's review. A doubt reviewer has the review role, so in `define` and `plan` it looks at what the run changed so far, which is mostly the spec or the plan, and usually gets the `none` line. The `plan` step, where nothing is changed yet, looks at the files of the block's own lines (the first 20), so the planner sees who uses the files it is pointed at.
+- **Its lines.** The group comes first in the block, under the heading `Used outside this repository (each repository as it was last indexed; nothing there was changed):`, one line a row: `- app (index at 9f1c2ab): app/main.py:3 imports toylib.greet (module, exact), from toylib/greet.py`. At most 10 lines, then ``- and N more: `<graph_cmd> impact` ``. With links pinned and no row for those paths, one line: `- none in the N other repositories of the workspace (as last indexed)`.
+- **Its cap.** It counts toward `memory.context_max_tokens`. K2's lines are cut from the bottom first, then the group's, with `memory_truncated`; a group that can't fit at all is left out, so K2's lines keep their room. `context_injected.ids` lists the rows' ids (`link:<provider>:<consumer>:<n>`) first.
+- **Its command.** A read-only session may run `<graph_cmd> impact` on the pinned files, through the two allow rules above.
+
+**The pull request section.** The body of a run that pinned links has a `## Cross-repository impact` section after Conformance, computed from the run's `links.sqlite` and the paths changed since its fork commit each time the body is written (the early draft and the final body can differ, both from the pinned rows):
+- one line: "From the workspace index on the machine that ran this run; each repository as it was last indexed. Nothing was changed in those repositories.";
+- per consuming repository, its label as a heading, `index at <commit>, <date>`, its rows in code spans (at most 20, then `and N more`), and one command to run there, in a code block, which names at most 5 paths a side:
+
+  ```
+  In app: agentflow backlog add impact-20261129-1012-feature-demo --title 'Check lib'"'"'s change (agentflow run 20261129-1012-feature-demo)' --notes 'app/main.py, pyproject.toml use pyproject.toml, toylib/greet.py'
+  ```
+
+- with links pinned and no row, `No consumer in the N other repositories of the workspace (as last indexed).` A run with no links pinned has no section.
+
+Writing a body whose section differs from the last one listed records `impact_listed` (counts and a digest, no sibling value). A section that can't be built is left out with one `graph_stale` (`links: …`), and the pull request opens as before.
+
+**Known limits.**
+- A sibling's rows are as old as its last build: run `agentflow graph build --all` to bring them up. The run's start builds only its own repository.
+- A consumer is a file, not a symbol: the row says that `app/main.py` imports `toylib.greet`, not which function it calls. A package row matches any change inside the provider's package.
+- The `Edit` deny on `<state root>/graph/` is added only to the calls of a run with the graph on (`graph.enabled`), as K2's deny is. A build-role session runs under `bypassPermissions` and can rewrite any file you can, so the deny rules are guard rails; a store or links file it rewrote is read as hostile input (above), and the read-only roles' allow list is the hard boundary.
+- No HTTP or proto link yet (slice K3b adds routes), and no link through container images, compose services, submodules or workflow `uses:`.
 
 ### Troubleshooting
 
@@ -1222,3 +1336,10 @@ The proposal's target is 20% fewer turns to the first edit over 10 feature runs.
 | Every run's start records `graph_stale` with `timed out`, and its prompts have no `## Where to look` block or point at an old commit | the build at a run's start needs longer than `graph.build_timeout_s`, typically the first build after turning the graph on or after upgrading to 3.21 (schema 2, a full rebuild). A start never finishes it. Run `agentflow graph build` by hand once; later starts then build only the delta |
 | A run's prompts have no `## Where to look` block | the graph was off when the run started, the run started before K2, the pin found no usable store (see its `graph_stale` event), `memory.context_max_tokens` is `0`, or the step is not one that gets a block. A run never pins again, so start a new run after you fix the cause |
 | `graph why` says `nothing in the index explains it` | no doc links to the path and no finished run touched it. A finished run joins the index at the next `agentflow graph build` or the next run's start |
+| `graph impact` says `Used outside this repository: cross-repository links are off (workspace.graph)` | `workspace.graph` is not `true` in your user file (or the file can't be read). Set it, then run `agentflow graph build --all` |
+| `graph impact` says `no links yet: run `agentflow graph build --all`` or `this repository is not in the workspace's links` | no relink has run since the key was turned on, or this repository is not in the workspace, has `graph.share: none`, or was skipped (see the `note:` lines of `graph build --all`) |
+| `note: <label>: its graph store was built before cross-repository links: rebuild it` | the store predates 3.22. Run `agentflow graph build --all` (or `agentflow graph build` in that repository) |
+| `note: <label>: its graph store is another repository's, or shared with one: it is not read`, or `…lies inside a checkout of the workspace…` | that repository's `paths.state_dir` names another member's store, a store another member names too, or a folder inside a checkout of the workspace. Remove the key, or point it at a folder of its own outside every checkout |
+| A run's plan or review prompt has no "Used outside this repository" group | the run pinned no links (`graph_pinned.links` is `null`: `workspace.graph` off, this repository's share `none`, the graph off, or the run started before 3.22), its `graph_stale` names a `links:` reason, or the step is not a plan or review step. A run never pins again: start a new one |
+| The group or the PR section names an old file of the other repository, or misses a new one | the rows are pinned at the run's start, and a sibling is as fresh as its last build. Run `agentflow graph build --all`; a new run sees the new rows |
+| `graph status --all cannot run inside an agentflow run` | the `--all` forms read and write the live files, so a run's session can't run them. Run them in your own shell, outside any run |

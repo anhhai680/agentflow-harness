@@ -97,6 +97,6 @@ items:
   - id: agentflow-knowledge-graph-k3a
     plan: docs/plans/2026-11-29-knowledge-graph-k3a.md
     title: "Spec: knowledge graph slice K3a — across repositories: links, impact and the PR section"
-    status: ready
+    status: done
     spec: docs/specs/agentflow-knowledge-graph-k3a.md
     depends_on: [knowledge-graph]
