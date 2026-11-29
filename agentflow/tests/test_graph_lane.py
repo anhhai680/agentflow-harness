@@ -468,3 +468,59 @@ def test_a_plain_command_is_named_and_allowed(gflow):
     [call] = [c for c in gflow.calls() if c["step"] == "verify/verify"]
     assert f"Ask the index: `{cmd} graph why <path>`" in call["argv"][-1]
     assert f"Bash({cmd} graph query *)" in _settings_allow(call)
+
+
+# --------------------------------------------------------------------------- the paths the run changed
+
+
+LONE = {"notes/plain.py": "X = 1\n", "src/gadget.py": "def gadget():\n    return 0\n",
+        "tests/test_gadget.py": "from src.gadget import gadget\n\n\ndef test_gadget():\n    assert gadget() == 0\n"}
+
+
+def _pack_lines(prompt: str) -> list[str]:
+    """The pointer lines of the pack in `prompt`: from the heading to the Ask line or the next heading."""
+    block = prompt[prompt.index(HEADING):].split("\n## ", 1)[0].split("\nAsk the index", 1)[0]
+    return [line for line in block.splitlines() if line.startswith("- ")]
+
+
+def test_a_changed_path_with_no_fact_gets_no_line(gflow):
+    _commit(gflow.root, LONE, "lone files")
+    run = pinned(gflow)
+    for rel in ("backlog.yml", "notes/plain.py"):  # the runner's own backlog commit, and a plain file
+        (gflow.root / rel).write_text((gflow.root / rel).read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
+    assert run_verify(gflow, run) == "done"
+    lines = _pack_lines(prompts(gflow, "verify/verify")[0])
+    assert lines and "- backlog.yml" not in lines and "- notes/plain.py" not in lines  # no bare path line
+    assert "- notes/plain.py:1 `X` — defined here" in lines  # its symbol is a fact of its own
+
+
+def test_a_changed_path_with_a_tests_fact_gets_its_line(gflow):
+    _commit(gflow.root, LONE, "lone files")
+    run = pinned(gflow)
+    target = gflow.root / "tests/test_gadget.py"
+    target.write_text(target.read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
+    assert run_verify(gflow, run) == "done"
+    assert "- tests/test_gadget.py — tests src/gadget.py" in _pack_lines(prompts(gflow, "verify/verify")[0])
+
+
+def test_many_changed_paths_are_capped(gflow, monkeypatch):
+    import time
+
+    run = pinned(gflow)
+    many = [f"gen/f{n:05d}.py" for n in range(5000)] + ["src/widget.py"]
+    monkeypatch.setattr(graph_lane, "changed_since", lambda worktree, sha: list(reversed(many)))
+    asked: list[list[str]] = []
+    real = graph_lane._Reader.path_nodes
+
+    def spy(self, paths):
+        paths = list(paths)
+        asked.append(paths)
+        return real(self, paths)
+
+    monkeypatch.setattr(graph_lane._Reader, "path_nodes", spy)
+    began = time.monotonic()
+    assert run_verify(gflow, run) == "done"
+    assert time.monotonic() - began < 30
+    assert max(len(paths) for paths in asked) <= context_pack.CANDIDATES
+    assert sorted(many)[:context_pack.CANDIDATES] in asked  # sorted, then cut
+    assert events(run, "context_injected")

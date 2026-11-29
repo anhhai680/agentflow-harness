@@ -12,9 +12,9 @@
   turn is built elsewhere, so it never carries a new pack.
 - `context_for` reads the run's own snapshot (`graph_pin.snapshot_path`) read-only, never the live store, so a resumed
   run sees the index it started with. The seeds and their weights are the spec's: the task's `Files:` paths (quiet:
-  only a fact gives one a line) and the item at 1.0, the item's spec and plan docs at 0.9, the paths the run changed
-  since its fork commit at 0.8, then the top `SEARCH_SEEDS` hits for the task's title (else the item's) at
-  `SEARCH_WEIGHT`, `x SEARCH_DECAY` per rank. The subgraph is a breadth-first read of `neighbours` from the seeds,
+  only a fact gives one a line) and the item at 1.0, the item's spec and plan docs at 0.9, the first `CANDIDATES`
+  paths (in path order) the run changed since its fork commit at 0.8 (quiet too), then the top `SEARCH_SEEDS` hits
+  for the task's title (else the item's) at `SEARCH_WEIGHT`, `x SEARCH_DECAY` per rank. The subgraph is a breadth-first read of `neighbours` from the seeds,
   `HOPS` deep, `FANOUT` rows a node, at most `CANDIDATES` nodes; the last level's nodes also get the edges a line
   reads its facts from. `context_pack.select` renders it.
 - It fails open: a run that never pinned (the graph off at its start, or a run from before the graph was pinned) gets
@@ -196,8 +196,9 @@ class GraphLane:
                     seeds.append(Seed(src, DOC_WEIGHT))
         base = run.state.get("base_sha")
         if isinstance(base, str) and base:
-            seeds.extend(Seed(node_id, CHANGED_WEIGHT)
-                         for node_id in reader.path_nodes(changed_since(self.worktree, base)))  # type: ignore[attr-defined]
+            changed = sorted(changed_since(self.worktree, base))[:CANDIDATES]  # type: ignore[attr-defined]
+            # quiet: a changed path still lends its score to its tests and importers, but only a fact gives it a line
+            seeds.extend(Seed(node_id, CHANGED_WEIGHT, quiet=True) for node_id in reader.path_nodes(changed))
         query = str(sr.extra.get("task_title") or (item.text if item is not None else ""))
         hits = [hit for hit in graph_store.search(conn, query, limit=SEARCH_SEEDS * 4)
                 if hit.node.trust != "model" and hit.node.kind not in ("answer", "pr")][:SEARCH_SEEDS] if query else []
