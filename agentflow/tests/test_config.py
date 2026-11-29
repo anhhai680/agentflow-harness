@@ -1470,6 +1470,97 @@ def test_memory_bounds_are_inclusive(tmp_cfg, key, value):
     assert not [i for i in issues_for(tmp_cfg, {"memory": {key: value}}) if i.path.startswith("memory")]
 
 
+# --------------------------------------------------------------------------- the context pack keys
+
+
+def test_context_keys_default(tmp_cfg):
+    cfg = load_config(tmp_cfg())
+    assert cfg.memory.context_max_tokens == 800 and cfg.graph.build_timeout_s == 30
+
+
+@pytest.mark.parametrize("patch, path, text", [
+    ({"memory": {"context_max_tokens": 4001}}, "memory.context_max_tokens", "must be from 0 to 4000"),
+    ({"memory": {"context_max_tokens": -1}}, "memory.context_max_tokens", "must be from 0 to 4000"),
+    ({"graph": {"build_timeout_s": 0}}, "graph.build_timeout_s", "from 1 to 600"),
+    ({"graph": {"build_timeout_s": 601}}, "graph.build_timeout_s", "from 1 to 600"),
+])
+def test_context_keys_out_of_range_are_errors(tmp_cfg, patch, path, text):
+    found = issues_for(tmp_cfg, patch)
+    assert ("error", path) in errors(found)
+    assert text in next(i.message for i in found if i.path == path and i.level == "error")
+
+
+def test_a_bool_build_timeout_is_an_error_on_validate(tmp_cfg, monkeypatch):
+    from agentflow import config as config_mod
+
+    path = tmp_cfg()
+    cfg = load_config(path)
+    cfg.graph.build_timeout_s = True  # a bool is an int to Python: `validate` must still refuse it
+    found = validate(cfg, path.parent.parent)
+    assert ("error", "graph.build_timeout_s") in errors(found)
+    assert "from 1 to 600" in next(i.message for i in found if i.path == "graph.build_timeout_s")
+    assert config_mod.GRAPH_TIMEOUT_S == (1, 600) and config_mod.CONTEXT_TOKENS == (0, 4000)
+
+
+@pytest.mark.parametrize("patch, path", [
+    ({"memory": {"context_max_tokens": "lots"}}, "memory.context_max_tokens"),
+    ({"graph": {"build_timeout_s": "slow"}}, "graph.build_timeout_s"),
+])
+def test_context_keys_of_the_wrong_type_are_refused_on_load(tmp_cfg, patch, path):
+    with pytest.raises(ConfigError, match=path):
+        load_config(tmp_cfg(patch))
+
+
+_STEP_HEAD_WARNING = "the pack's `_step_head.md` has no `{context}` line"
+
+
+def _head_override(tmp_cfg, patch, *, keep_context: bool = False):
+    path = tmp_cfg(patch)
+    text = (pack.ENGINE_PROMPTS / "_step_head.md").read_text(encoding="utf-8")
+    text = "\n".join(line for line in text.splitlines() if line != "{context}")  # the engine's file, minus the line
+    if keep_context:
+        text = text.replace("{lessons}", "{lessons}\n\n{context}")
+    (path.parent / "prompts" / "_step_head.md").write_text(text + "\n", encoding="utf-8")
+    return validate(load_config(path), path.parent.parent)
+
+
+def _head_warnings(found: list[Issue]) -> list[Issue]:
+    return [i for i in found if i.path == "prompts._step_head.md"]
+
+
+def test_step_head_override_without_context_warns(tmp_cfg):
+    found = _head_override(tmp_cfg, {"graph": {"enabled": True}})
+    warns = _head_warnings(found)
+    assert [(w.level, w.message) for w in warns] == [(
+        "warning", "the pack's `_step_head.md` has no `{context}` line, so no step gets the context pack: "
+                   "add `{context}` on its own line after `{lessons}`")]
+    assert _STEP_HEAD_WARNING in warns[0].message and errors(found) == []
+
+
+@pytest.mark.parametrize("patch", [
+    {"graph": {"enabled": False}},
+    {"graph": {"enabled": True}, "memory": {"context_max_tokens": 0}},
+])
+def test_step_head_warning_only_with_the_graph_on(tmp_cfg, patch):
+    assert _head_warnings(_head_override(tmp_cfg, patch)) == []
+
+
+def test_step_head_warning_needs_the_packs_own_file(tmp_cfg):
+    path = tmp_cfg({"graph": {"enabled": True}})  # no override: the engine's file resolves
+    assert _head_warnings(validate(load_config(path), path.parent.parent)) == []
+
+
+def test_step_head_override_with_a_context_line_does_not_warn(tmp_cfg):
+    found = _head_override(tmp_cfg, {"graph": {"enabled": True}}, keep_context=True)
+    assert _head_warnings(found) == [] and errors(found) == []
+
+
+def test_step_head_context_must_stand_on_its_own_line(tmp_cfg):
+    path = tmp_cfg({"graph": {"enabled": True}})
+    (path.parent / "prompts" / "_step_head.md").write_text("{lessons}\n\nnot a slot: {context}\n", encoding="utf-8")
+    assert len(_head_warnings(validate(load_config(path), path.parent.parent))) == 1
+
+
 # --------------------------------------------------------------------------- the graph section
 
 

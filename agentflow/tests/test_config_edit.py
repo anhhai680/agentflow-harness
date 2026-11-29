@@ -107,6 +107,14 @@ def test_the_graph_section_saves_into_the_pack(shipped):
     assert graph.enabled is True and graph.exclude == ("generated/", "*.snap")
 
 
+def test_context_keys_save_and_reload(shipped):
+    proposal = form(shipped, (["memory", "context_max_tokens"], 0), (["graph", "build_timeout_s"], 45))
+    assert not proposal.errors, proposal.errors
+    config_edit.save(shipped, proposal)
+    cfg = load_config(shipped)
+    assert cfg.memory.context_max_tokens == 0 and cfg.graph.build_timeout_s == 45
+
+
 def test_the_form_switches_preflight_on(shipped):
     proposal = form(shipped, (["preflight", "enabled"], True))
     assert not proposal.errors, proposal.errors
@@ -214,6 +222,10 @@ def test_values_that_need_quoting_are_quoted(shipped):
     (["context", "max_compactions"], 0, EditError),                    # at least one
     (["context", "context_window_tokens"], 50000, EditError),          # below Claude Code's smallest auto-compact window
     (["memory", "lessons_max_tokens"], 5000, EditError),               # above the range
+    (["memory", "context_max_tokens"], 4001, EditError),
+    (["memory", "context_max_tokens"], -1, EditError),
+    (["graph", "build_timeout_s"], 0, EditError),
+    (["graph", "build_timeout_s"], 601, EditError),
     (["graph", "max_file_kb"], 0, EditError),
     (["effort", "allowed"], ["low", "turbo"], EditError),
     (["effort", "sizing"], "yes", EditError),
