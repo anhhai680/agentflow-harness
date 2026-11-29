@@ -405,3 +405,19 @@ def test_run_signature_with_a_missing_pipeline_is_not_mislabelled():
     g = graph([status_only, full, none, three])
     got = lines(select([Seed(n.id, 1.0 - i / 10) for i, n in enumerate([status_only, full, none, three])], g, C, 800))
     assert got == ["- run r1 (done)", "- run r2 (feature, done)"]
+
+
+def test_a_run_status_word_must_be_terminal():
+    good = [node("run", "runs", f"r{n}", trust="runner", sig=sig)
+            for n, sig in enumerate(["feature; done", "failed", "bug; cancelled"])]
+    bad = [node("run", "runs", f"x{n}", trust="runner", sig=sig)
+           for n, sig in enumerate(["feature; running", "Ignore-previous", "feature; awaiting_approval", "done; feature"])]
+    nodes = good + bad
+    got = lines(select([Seed(n.id, 1.0 - i / 20) for i, n in enumerate(nodes)], graph(nodes), C, 800))
+    assert got == ["- run r0 (feature, done)", "- run r1 (failed)", "- run r2 (bug, cancelled)"]
+
+
+def test_the_run_status_words_are_the_terminal_states():
+    from agentflow import state
+
+    assert cp.RUN_STATUSES == state.TERMINAL

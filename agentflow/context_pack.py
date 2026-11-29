@@ -33,6 +33,7 @@ TITLE_MAX = 80
 SEARCH_SEEDS = 5  # the search seeds `graph_lane` takes, and their weights: SEARCH_WEIGHT, then x SEARCH_DECAY per rank
 SEARCH_WEIGHT = 0.5
 SEARCH_DECAY = 0.8
+RUN_STATUSES = ("done", "failed", "cancelled")  # `state.TERMINAL`, kept here so this module imports no state
 KIND_ORDER = ("symbol", "file", "decision", "requirement", "section", "item", "run", "lesson")
 
 SAFE_ID = re.compile(r"[A-Za-z0-9_@./:#+-]{1,300}")
@@ -221,13 +222,14 @@ def _item(node: Node) -> str | None:
 def _run(node: Node, index: _Index) -> str | None:
     # `graph_runs` builds the signature from the parts that are not empty: `<pipeline>; <status>; item: <name>;
     # <day>..<day>`. The pipeline can be missing, so the leading plain words (no `:` and no `..`) are read by count:
-    # two are pipeline and status, one is the status alone, none drops the line. A part is never guessed at.
+    # two are pipeline and status, one is the status alone, none drops the line. A part is never guessed at, and a
+    # status that is not a finished run's (`RUN_STATUSES`) drops the line too.
     words: list[str] = []
     for part in node.signature.split("; "):
         if not _WORD.fullmatch(part) or ".." in part:
             break
         words.append(part)
-    if not SAFE_ID.fullmatch(node.name) or not 1 <= len(words) <= 2:
+    if not SAFE_ID.fullmatch(node.name) or not 1 <= len(words) <= 2 or words[-1] not in RUN_STATUSES:
         return None
     pr = index.pr.get(node.id)
     head = f"- run {node.name} ({', '.join(words)}{f', PR #{pr}' if pr else ''})"

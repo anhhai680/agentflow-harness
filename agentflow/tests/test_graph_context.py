@@ -873,3 +873,23 @@ def test_feature_run_end_to_end_with_the_graph_on(flow_repo):
     assert not (run.dir / graph_pin.SNAPSHOT).exists()  # released at the end
     sig = run_signals(run.events.read(), {})
     assert "context_tokens:build" in sig and "questions_to_human" in sig
+
+
+@pytest.mark.parametrize("pipeline", ["feature; failed", "a b", "x:y", "", 7, None, "é"])
+def test_run_graph_signature_drops_a_pipeline_that_is_not_a_plain_word(pipeline):
+    nodes, _, _ = run_graph(RUN, fake_run_events(pipeline=pipeline), touched=[], item_docs=[])
+    [run] = [n for n in nodes if n.kind == "run"]
+    assert run.signature == "done; item: web; 2026-11-29..2026-11-30"
+
+
+def test_run_graph_signature_keeps_only_real_days():
+    events = fake_run_events(pr="https://github.com/o/r/pull/7")  # started, the PR opened, finished
+    events[0]["ts"] = "feature; x"  # not a day: left out
+    events[-1]["ts"] = 20261130  # not text: left out
+    nodes, _, _ = run_graph(RUN, events, touched=[], item_docs=[])
+    [run] = [n for n in nodes if n.kind == "run"]
+    assert run.signature == "feature; done; item: web; 2026-11-30..2026-11-30"
+    for event in events:
+        event["ts"] = "2026-1x-30T00"
+    nodes, _, _ = run_graph(RUN, events, touched=[], item_docs=[])
+    assert next(n for n in nodes if n.kind == "run").signature == "feature; done; item: web"

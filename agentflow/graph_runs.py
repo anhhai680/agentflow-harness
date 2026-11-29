@@ -35,6 +35,7 @@ STATE_MAX_BYTES = 4 * 1024 * 1024  # a `state.json` over this is not read
 ANSWER_MAX = 200  # characters of one answer kept
 
 _PLAIN = re.compile(r"[A-Za-z0-9_.-]{1,200}")
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _PULL = re.compile(r"/pull/(\d{1,9})\Z")
 _PR_URL = re.compile(r"^https://[A-Za-z0-9.-]+/[A-Za-z0-9_./-]+/pull/\d+$")
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -102,9 +103,11 @@ def _run_graph(run_id: str, events: Sequence[dict], touched: Sequence[str], item
     params = reduced.get("params") if isinstance(reduced.get("params"), dict) else {}
     module = params.get("module")
     module = module if isinstance(module, str) and _PLAIN.fullmatch(module) else ""
-    days = [d for d in (_day(e) for e in events) if d]
+    days = [d for d in (_day(e) for e in events) if _DAY.fullmatch(d)]
     first, last = (days[0], days[-1]) if days else ("", "")
-    signature = "; ".join(part for part in (str(reduced.get("pipeline") or ""), str(status),
+    pipeline = reduced.get("pipeline")
+    pipeline = pipeline if isinstance(pipeline, str) and _PLAIN.fullmatch(pipeline) else ""  # else the part is dropped
+    signature = "; ".join(part for part in (pipeline, str(status),
                                             f"item: {module}" if module else "", f"{first}..{last}" if days else "")
                           if part)
     nodes = [Node(me, "run", label, source, 1, 1, "runner", clean(signature, SIGNATURE_MAX), "")]
