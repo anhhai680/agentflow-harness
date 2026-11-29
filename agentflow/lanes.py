@@ -32,7 +32,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal, TextIO
 
-from agentflow import backlog_file, backlog_writes
+from agentflow import backlog_file, backlog_writes, graph_lane
 from agentflow import brief as brief_mod
 from agentflow import lessons as lessons_mod
 from agentflow import (doubt, gitops, overlays, pack, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
@@ -44,6 +44,7 @@ from agentflow.bug_eval import BugEvalLane, exhausted_kind
 from agentflow.ci_lane import CILane
 from agentflow.commit_checks import RUNNER_COMMITS, runner_head
 from agentflow.conditions import Ctx, fmt, skill_text
+from agentflow.context_pack import Pack
 from agentflow.config import (BRIEF_PLACEHOLDERS, EFFORT_BLOCK, PREAMBLE_SLOT, RUNNER_FLAGS, Config, Phase, Step, brief_partial,
                               resolve_model, resolve_turn_cap, session_budget)
 from agentflow.feature_lane import FeatureLane
@@ -61,6 +62,7 @@ from agentflow.gates import resolve as resolve_gates
 from agentflow.gitops import (CommitRejected, GitError, NothingToCommit, changed_since, commit, commit_artifact,
                               commits_between, git_state_changes, head, outside_only, reconcile_baseline, shown)
 from agentflow.governor_lane import GovernorLane
+from agentflow.graph_lane import GraphLane
 from agentflow.guards import Violation, changed_paths, check_step, path_matches, snapshot
 from agentflow.hitl import ResultError, StepResult, clean_fact, notify_run, raise_hitl, read_result
 from agentflow.route_lane import RouteLane
@@ -84,7 +86,7 @@ STEP_HEAD = "_step_head.md"
 DEFAULT_TEMPLATE = "step.md"
 DEFAULT_REFINE = "refine.md"
 DEFAULT_ROLE = "build"
-EMPTY_SLOT = re.compile(r"^\{(run_facts|code_map|lessons)\}\n\n", re.MULTILINE)  # a step head slot, dropped whole when empty
+EMPTY_SLOT = re.compile(r"^\{(run_facts|code_map|lessons|context)\}\n\n", re.MULTILINE)  # a step head slot, dropped whole when empty
 RESULT_REMINDER = ("When you finish, write your result JSON to `{result_file}` again (the runner removed the last "
                    "one), as the \"When you finish\" section of your instructions says.")
 CODE_MAP_LEAD = ("Earlier sessions of this run found where this code lives. Open it at the line given instead of "
@@ -184,6 +186,7 @@ def _values(cfg: Config, step: Step, ctx: Ctx, extra: dict) -> dict[str, str]:
     values["questions"] = str(agent_dir / "questions.md")
     values["run_facts"] = _run_facts(run)
     values["code_map"] = _code_map(run)
+    values["graph_cmd"] = graph_lane.graph_cmd(run) if cfg.graph.enabled else ""
     worktree = Path(run.state.get("worktree") or ctx.repo) if run is not None else ctx.repo
     values["self_checks"] = _self_checks(cfg, step, worktree)
     values["parallel_candidates"] = _parallel_candidates(cfg, ctx, worktree)
@@ -330,7 +333,7 @@ def _brief_pointer(skill: str | None, files: bool) -> str:
 
 
 def build_prompt(cfg: Config, step: Step, ctx: Ctx, rec: dict, extra: dict, mode: Mode,
-                 brief: dict | None = None, self_contained: bool = False, card: bool = False) -> str:
+                 brief: dict | None = None, self_contained: bool = False, card: bool = False, context: str = "") -> str:
     """`_preamble.md` + `_step_head.md` + the step's template (after the refine template in a refine round) +
     `_result.md`.
 
@@ -348,10 +351,13 @@ def build_prompt(cfg: Config, step: Step, ctx: Ctx, rec: dict, extra: dict, mode
 
     With `card` (a wave member's card: its parent session reports the result for it), `_result.md` is left out and the
     rest is built as for a fresh session with no brief pin.
+
+    `context` is the step's context pack (`graph_lane`), at `{context}` in the step head; empty, its slot goes whole.
     """
     values = _values(cfg, step, ctx, {})
     preamble = EFFORT_BLOCK.sub("", _template(cfg, PREAMBLE))
     values["lessons"] = _lessons(cfg, ctx.repo, extra.get("phase"), date.today()).text.rstrip("\n")
+    values["context"] = context.rstrip("\n")
     # A doubt reviewer judges the artifact on its own: no code map and no handoff, the author's account of the work.
     # The flag and role are tested first, so every other step's prompt is built exactly as before.
     doubter = (step.blocks_on_findings and step.role == "review" and extra.get("phase") is not None
@@ -627,6 +633,7 @@ class _StepRun:
     max_turns: int | None = None
     budget_usd: float | None = None  # this step's spend cap on every call (`config.session_budget`); None: none
     wrap_ups: int = 0  # wrap-up turns since the last approval or reopen (`session_capped` with `wrap_up: true`)
+    context_pack: Pack | None = None  # the pack `_prompt` put in the next call's prompt (`graph_lane`); None: none
 
 
 def _mtime(path: Path) -> float | None:
@@ -700,7 +707,8 @@ def _violation_text(violations: list[Violation]) -> str:
 # --------------------------------------------------------------------------- executor
 
 
-class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, SizingLane, RouteLane, GovernorLane):
+class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, SizingLane, RouteLane, GovernorLane,
+               GraphLane):
     """Runs a run's steps: `run_steps`/`run_step` (control flow, in `flow_control`), plan tasks and
     `finish` (in `feature_lane`), test expectations and fix-looping gate steps (in `bug_eval`) and the
     agent step lifecycle here. `dry_run` prints each agent's command line and calls nothing."""
@@ -1222,6 +1230,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
         if turn.resume is None:
             self._record_lessons(sr, turn)
+        self._record_context(sr, turn)  # any turn: a shared session's next task starts on a resumed turn
         outcome = self._metered(lambda: sr.agent.run(call, on_event))
         self._note_ignored_settings(sr, outcome)
         sr.session = outcome.session_id or turn.resume or sr.session
@@ -1668,8 +1677,12 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             self._decide_read_only(sr)
             self._decide_brief(sr)
             self._set_read_only_note(sr)
+        # The one builder of a step's whole prompt: a fix, continue, reminder or refine turn never gets a new pack.
+        sr.context_pack = (self.context_for(sr) if not (self.dry_run or sr.dry) and sr.role != "mechanical"
+                           and graph_lane.takes_context(self.cfg, sr.step, sr.key, sr.mode) else None)
         prompt = build_prompt(self.cfg, step, self.ctx, self._rec(sr), sr.extra, sr.mode, brief=sr.brief,
-                              self_contained=self._self_contained(sr))
+                              self_contained=self._self_contained(sr),
+                              context=sr.context_pack.text if sr.context_pack else "")
         return f"{sr.lead}\n\n{prompt}" if sr.lead else prompt
 
     # -- read-only roles (`agents.<name>.read_only_roles`)

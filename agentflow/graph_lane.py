@@ -1,0 +1,233 @@
+"""The `{context}` slot: which steps get the context pack, the pack read from the run's pinned snapshot, its events.
+
+`GraphLane` is a mixin of `Executor`, like `SizingLane` and `RouteLane`.
+
+- `takes_context` (pure) decides which prompts carry a pack. The key must be `<phase>/<step id>` of a top-level step
+  of that phase in `cfg.phases`, followed only by segments that match `CONTEXT_SEGMENT` (a plan task, a wave, its
+  implementer or its review). A resolver's session (`autonomy.RESOLVE_MARK`), a refine round, a `mechanical` role, a
+  reconcile step and a step that writes questions get none, and nothing does with the graph or the pack turned off.
+  So the record, resolve and retro steps, the sizer, `ship`'s `ci` fix and `finish` sync, and a nested step get none.
+- `Executor._prompt`, the one builder of a step's whole prompt, asks `context_for` for the pack and keeps it on the
+  step run; `Executor._call` records it with `_record_context` before the call. A fix, continue, reminder or refine
+  turn is built elsewhere, so it never carries a new pack.
+- `context_for` reads the run's own snapshot (`graph_pin.snapshot_path`) read-only, never the live store, so a resumed
+  run sees the index it started with. The seeds and their weights are the spec's: the task's `Files:` paths (quiet:
+  only a fact gives one a line) and the item at 1.0, the item's spec and plan docs at 0.9, the paths the run changed
+  since its fork commit at 0.8, then the top `SEARCH_SEEDS` hits for the task's title (else the item's) at
+  `SEARCH_WEIGHT`, `x SEARCH_DECAY` per rank. The subgraph is a breadth-first read of `neighbours` from the seeds,
+  `HOPS` deep, `FANOUT` rows a node, at most `CANDIDATES` nodes; the last level's nodes also get the edges a line
+  reads its facts from. `context_pack.select` renders it.
+- It fails open: a run that never pinned (the graph off at its start, or a run from before the graph was pinned) gets
+  nothing and records nothing; a snapshot gone at a prompt records one `graph_stale` (`snapshot missing`) per run and
+  gives no pack from then on; any other failure is a `graph_stale` with its reason (once per reason) and no pack.
+- `graph_cmd` is `{graph_cmd}`: `"<cmd> graph"` while the run has its snapshot and a pinned command, else `""`.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
+
+from agentflow import context_pack, doubt, graph_pin, graph_store, pack
+from agentflow.autonomy import RESOLVE_MARK
+from agentflow.context_pack import CANDIDATES, FANOUT, HOPS, SEARCH_DECAY, SEARCH_SEEDS, SEARCH_WEIGHT, Seed, Subgraph
+from agentflow.flow_control import writes_questions
+from agentflow.gitops import changed_since
+from agentflow.graph_backlog import item_id
+
+if TYPE_CHECKING:
+    from agentflow.config import Config, Step
+    from agentflow.graph_model import Edge, Node
+    from agentflow.state import Run
+
+CONTEXT_SEGMENT = re.compile(r"task-\d+|wave-\d+|implement|review")
+MISSING = "snapshot missing"
+REASON_MAX = 300
+TASK_WEIGHT = 1.0
+ITEM_WEIGHT = 1.0
+DOC_WEIGHT = 0.9
+CHANGED_WEIGHT = 0.8
+PATH_KINDS = ("file", "doc")  # the node a path seed becomes
+DOC_EDGES = ("specifies", "implements")
+# The edges a line reads its facts from (`context_pack._Index`): a node on the last level gets these as well.
+FACT_EDGES = frozenset({"references", "imports", "tests", "touches", "contains", "specifies"})
+_CMD = re.compile(r"[^\x00-\x1f\x7f`]{1,300}")
+
+
+def takes_context(cfg: Config, step: Step, key: str, mode: str) -> bool:
+    """Whether the prompt of `step`, run as `key` in `mode`, carries the context pack. Pure: it reads only `cfg`."""
+    if not cfg.graph.enabled or cfg.memory.context_max_tokens <= 0:
+        return False
+    if mode == "refine" or RESOLVE_MARK in key:
+        return False
+    if (step.role or "") == "mechanical" or step.reconciles or writes_questions(step):
+        return False
+    parts = key.split("/")
+    if len(parts) < 2:
+        return False
+    phase = cfg.phases.get(parts[0])
+    if phase is None or not any(top.id == parts[1] for top in phase.steps):
+        return False
+    return all(CONTEXT_SEGMENT.fullmatch(part) for part in parts[2:])
+
+
+def graph_cmd(run: Run | None) -> str:
+    """`{graph_cmd}`: the pinned command followed by `graph` while the run has its snapshot file, else `""`."""
+    if run is None:
+        return ""
+    pinned = run.state.get("graph")
+    if not isinstance(pinned, dict):
+        return ""
+    cmd = pinned.get("cmd")
+    if not isinstance(cmd, str) or not _CMD.fullmatch(cmd) or graph_pin.snapshot_path(run) is None:
+        return ""
+    return f"{cmd} graph"
+
+
+def _lines(value: object) -> list[str]:
+    return [line.strip() for line in str(value or "").splitlines() if line.strip()]
+
+
+def _code_map_paths(run: Run) -> list[str]:
+    """The paths the run's code map names: each entry's text up to its first `:`, its backticks taken off."""
+    paths: list[str] = []
+    for entry in run.state.get("code_map") or []:
+        text = str(entry.get("text") or "") if isinstance(entry, dict) else ""
+        path = text.strip().lstrip("`").split(":", 1)[0].strip()
+        if path and context_pack.SAFE_ID.fullmatch(path):
+            paths.append(path)
+    return paths
+
+
+class _Reader:
+    """The subgraph a pack is picked from, read from one open snapshot."""
+
+    def __init__(self, conn) -> None:
+        self.conn = conn
+        self.nodes: dict[str, Node] = {}
+        self.edges: dict[tuple[str, str, str, str], Edge] = {}
+
+    def node(self, node_id: str) -> Node | None:
+        if node_id not in self.nodes:
+            found = graph_store.node(self.conn, node_id)
+            if found is None:
+                return None
+            self.nodes[node_id] = found
+        return self.nodes[node_id]
+
+    def path_nodes(self, paths: Iterable[str]) -> list[str]:
+        """The `file` or `doc` node of each path, in the order given."""
+        out: list[str] = []
+        for path in dict.fromkeys(paths):
+            for found in graph_store.nodes_at(self.conn, path):
+                if found.kind in PATH_KINDS:
+                    self.nodes.setdefault(found.id, found)
+                    out.append(found.id)
+        return out
+
+    def expand(self, seeds: list[Seed]) -> Subgraph:
+        """A breadth-first read from the seeds: `HOPS` levels, `FANOUT` rows a node, at most `CANDIDATES` nodes. The
+        last level's nodes get their fact edges (`FACT_EDGES`) too, with the nodes at their far ends."""
+        frontier = sorted({seed.node_id for seed in seeds if self.node(seed.node_id) is not None})
+        seen = set(frontier)
+        for _ in range(HOPS):
+            following: list[str] = []
+            for here in frontier:
+                for edge, far in graph_store.neighbours(self.conn, here, 1)[:FANOUT]:
+                    if far.id not in seen:
+                        if len(seen) >= CANDIDATES:
+                            continue
+                        seen.add(far.id)
+                        following.append(far.id)
+                    self.nodes.setdefault(far.id, far)
+                    self.edges.setdefault((edge.src, edge.dst, edge.kind, edge.origin), edge)
+            frontier = sorted(following)
+        for here in frontier:
+            for edge, far in graph_store.neighbours(self.conn, here, 1)[:FANOUT]:
+                if edge.kind in FACT_EDGES:
+                    self.nodes.setdefault(far.id, far)
+                    self.edges.setdefault((edge.src, edge.dst, edge.kind, edge.origin), edge)
+        return Subgraph(dict(self.nodes), [self.edges[key] for key in sorted(self.edges)])
+
+
+class GraphLane:
+    """`context_for` and `_record_context` for `lanes.Executor`; relies on its `cfg`, `run`, `ctx` and `worktree`."""
+
+    def context_for(self, sr) -> context_pack.Pack | None:
+        """The pack for `sr`'s prompt from the run's pinned snapshot, or None (no pin, no snapshot, any failure)."""
+        run = self.run  # type: ignore[attr-defined]
+        pinned = run.state.get("graph")
+        if not isinstance(pinned, dict) or not pinned.get("path"):
+            return None  # never pinned, or pinned to no store: the pin already said why
+        if any(e["type"] == "graph_stale" and e.get("reason") == MISSING for e in run.events.read()):
+            return None
+        path = graph_pin.snapshot_path(run)
+        if path is None:
+            self._graph_stale(MISSING)
+            return None
+        try:
+            conn = graph_store.open_read(path, checkout=pack.checkout_root(self.ctx.repo))  # type: ignore[attr-defined]
+        except Exception as exc:  # fail open: an unreadable snapshot gives no pack, never a stop
+            self._graph_stale(f"the snapshot could not be read: {exc}")
+            return None
+        try:
+            return self._pick(sr, conn, str(pinned.get("commit") or ""))
+        except Exception as exc:
+            self._graph_stale(f"the context pack could not be read: {type(exc).__name__}: {exc}")
+            return None
+        finally:
+            conn.close()
+
+    def _pick(self, sr, conn, commit: str) -> context_pack.Pack:
+        run, cfg, ctx = self.run, self.cfg, self.ctx  # type: ignore[attr-defined]
+        reader = _Reader(conn)
+        seeds = [Seed(node_id, TASK_WEIGHT, quiet=True) for node_id in reader.path_nodes(_lines(sr.extra.get("task_files")))]
+        module = str(ctx.values.get("module") or "")
+        item = reader.node(item_id(module)) if module else None
+        if item is not None:
+            seeds.append(Seed(item.id, ITEM_WEIGHT))
+            for src in graph_store.incoming(conn, item.id, DOC_EDGES, origin_not_under=graph_store.RUN_SOURCE):
+                if reader.node(src) is not None:
+                    seeds.append(Seed(src, DOC_WEIGHT))
+        base = run.state.get("base_sha")
+        if isinstance(base, str) and base:
+            seeds.extend(Seed(node_id, CHANGED_WEIGHT)
+                         for node_id in reader.path_nodes(changed_since(self.worktree, base)))  # type: ignore[attr-defined]
+        query = str(sr.extra.get("task_title") or (item.text if item is not None else ""))
+        hits = [hit for hit in graph_store.search(conn, query, limit=SEARCH_SEEDS * 4)
+                if hit.node.trust != "model" and hit.node.kind not in ("answer", "pr")][:SEARCH_SEEDS] if query else []
+        for rank, hit in enumerate(hits):
+            reader.nodes.setdefault(hit.node.id, hit.node)
+            seeds.append(Seed(hit.node.id, SEARCH_WEIGHT * SEARCH_DECAY ** rank))
+        graph = reader.expand(seeds)
+        lane = str(ctx.values.get("lane") or "")
+        phase = sr.key.split("/")[0]
+        doubter = sr.step.blocks_on_findings and sr.step.role == "review" and doubt.is_doubt_reviewer(cfg, phase, sr.step, lane)
+        skip = () if doubter else _code_map_paths(run)  # a doubt reviewer's prompt has no code map to repeat
+        return context_pack.select(seeds, graph, commit, cfg.memory.context_max_tokens, graph_cmd=graph_cmd(run),
+                                   skip_paths=skip)
+
+    def _graph_stale(self, reason: str) -> None:
+        """One `graph_stale` per reason in the run: a snapshot that fails once fails the same way at every prompt."""
+        run = self.run  # type: ignore[attr-defined]
+        reason = " ".join(str(reason).split())[:REASON_MAX] or "unknown"
+        try:
+            if not any(e["type"] == "graph_stale" and e.get("reason") == reason for e in run.events.read()):
+                run.emit("graph_stale", reason=reason)
+        except Exception:  # the log is out of reach: the run goes on without this event
+            pass
+
+    def _record_context(self, sr, turn) -> None:
+        """Record the pack `_prompt` built for this turn's prompt, then forget it: `memory_truncated` (tier `context`)
+        for the lines the cap dropped, and `context_injected` only when the pack's text is in the prompt."""
+        picked, sr.context_pack = sr.context_pack, None
+        if picked is None:
+            return
+        run = self.run  # type: ignore[attr-defined]
+        if picked.dropped:
+            run.emit("memory_truncated", key=sr.key, tier="context", dropped=list(picked.dropped))
+        if picked.text and picked.text in turn.prompt:
+            pinned = run.state.get("graph") or {}
+            run.emit("context_injected", key=sr.key, ids=list(picked.ids), commit=pinned.get("commit"),
+                     digest=picked.digest, tokens=picked.tokens)

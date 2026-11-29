@@ -830,8 +830,9 @@ class FeatureLane:
                     self._set_forbidden_aside(key, aside)
 
     def _task_extra(self, task: sources.PlanTask, rel: str) -> dict[str, str]:
+        """A task's placeholder values; `task_files` (its `Files:` paths, one a line) seeds its context pack."""
         return {"task_n": str(task.n), "task_title": f"Task {task.n}: {task.title}", "task_text": task.text,
-                "plan": rel}
+                "plan": rel, "task_files": "\n".join(sources.task_files(task))}
 
     def _impl_step(self, step: Step, small: dict, task_text: str = "") -> Step:
         """The implementer's step: the `small_plan` variant when it is active, with the `task_briefs` the task names."""
@@ -894,7 +895,8 @@ class FeatureLane:
                 shown = (f"{batch[0].n}-{task.n}" if numbers == list(range(batch[0].n, task.n + 1))
                          else ", ".join(str(m) for m in numbers))
                 rextra = {**extra, "task_title": f"Tasks {shown} (" + "; ".join(t.title for t in batch) + ")",
-                          "task_text": "\n\n".join(t.text for t in batch)}
+                          "task_text": "\n\n".join(t.text for t in batch),
+                          "task_files": "\n".join(dict.fromkeys(p for t in batch for p in sources.task_files(t)))}
             outcome, open_findings = self._review_task(phase, impl_step, review, tkey, extra, rextra, start)
             if outcome != "done":
                 return "stopped"

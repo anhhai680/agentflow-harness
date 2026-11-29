@@ -92,6 +92,11 @@ FIX_NOTE = ("The runner ran the build gates once on the wave's combined tree, an
             "what failed. Wait for them all, then write your result file again with the whole `tasks` array.")
 
 
+def _members_files(members: list[sources.PlanTask]) -> str:
+    """Every member's `Files:` paths, one a line and each once: a wave session's `task_files`."""
+    return "\n".join(dict.fromkeys(path for task in members for path in sources.task_files(task)))
+
+
 class WaveLane:
     """`waves_on`, `wave_at`, `wave_held`, `wave_owned`, `wave_gated` and `wave_revert_strays` for `lanes.Executor`;
     relies on its `cfg`, `run`, `ctx`, `worktree`, `overrides`, `handled_waits`, `run_agent_step`, `_step_extra` and
@@ -377,7 +382,8 @@ class WaveLane:
             except (OSError, ValueError):  # `safeio` refuses a symlink or a non-file there
                 return CARDS
         extra = {"wave_title": "Tasks " + ", ".join(str(t.n) for t in members),
-                 "wave_cards": "\n".join(f"- Task {t.n}: {t.title}: `{cards[t.n]}`" for t in members)}
+                 "wave_cards": "\n".join(f"- Task {t.n}: {t.title}: `{cards[t.n]}`" for t in members),
+                 "task_files": _members_files(members)}  # one context pack for every member, under one cap
         return self.run_agent_step(phase, wave_step, session_key, extra=extra, size=False)
 
     def _write_cards(self, step: Step, prefix: str, members: list[sources.PlanTask], cards: dict[int, Path], rel: str,
@@ -622,7 +628,8 @@ class WaveLane:
             return CARDS
         wave_step = dataclasses.replace(review, prompt=REVIEW_WAVE_PROMPT, wave_size=len(members))
         extra = {"wave_title": "Tasks " + ", ".join(str(n) for n in numbers),
-                 "wave_cards": "\n".join(f"- Review Task {t.n}: {t.title}: `{cards[t.n]}`" for t in members)}
+                 "wave_cards": "\n".join(f"- Review Task {t.n}: {t.title}: `{cards[t.n]}`" for t in members),
+                 "task_files": _members_files(members)}
         return self.run_agent_step(phase, wave_step, session_key, extra=extra, size=False)
 
     def _write_review_cards(self, phase: Phase, review: Step, rel: str, prefix: str, members: list[sources.PlanTask],
