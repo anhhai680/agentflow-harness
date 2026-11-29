@@ -450,6 +450,22 @@ def test_a_new_engine_judges_every_path_again(repo_a, cfg, monkeypatch):
     assert json.loads(read(repo_a, graph_store.meta)["settings"])["engine"] == "99.0"
 
 
+def test_an_engine_upgrade_resolves_again_and_parses_nothing(tmp_path, cfg, monkeypatch):
+    repo = make_repo(tmp_path, {"web/a.js": b'import greet from "toy-greet";\nexport const a = greet;\n'})
+    need_grammars()
+    build(repo, cfg, download=False)
+    conn = sqlite3.connect(store_of(repo))  # a store an older engine built holds no npm key
+    conn.execute("DELETE FROM wants WHERE key LIKE 'pkg:npm/%'")
+    conn.commit()
+    conn.close()
+    assert not [r for r in read(repo, graph_store.dump)["wants"] if r[0].startswith("pkg:npm/")]
+    monkeypatch.setattr(pack, "ENGINE_VERSION", "9.9")
+    seen = spy_on_parser(monkeypatch)
+    upgraded = build(repo, cfg, download=False)
+    assert upgraded.full and seen == []
+    assert ("pkg:npm/toy-greet", "web/a.js") in [tuple(r) for r in read(repo, graph_store.dump)["wants"]]
+
+
 def test_a_nested_gitignore_applies_below_its_folder_only(tmp_path, cfg):
     repo = make_repo(tmp_path, {"pkg/.gitignore": b"gen_*.py\n", "pkg/gen_a.py": b"A = 1\n", "gen_b.py": b"B = 1\n",
                                 "pkg/sub/gen_c.py": b"C = 1\n"}, force=True)
