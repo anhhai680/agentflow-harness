@@ -67,7 +67,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import graph_git, graph_parse, graph_store, pack, safeio
+from agentflow import graph_backlog, graph_git, graph_parse, graph_store, pack, safeio
 from agentflow.graph_git import Entry
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import OVER_CAP, Ignore
@@ -259,10 +259,12 @@ class _Build:
         self.repo_id = pack.repo_id(pack.checkout_root(repo))
         self.doc_roots = doc_roots(cfg.project.docs)
         self.limit = cfg.graph.max_file_kb * 1024
+        source = cfg.work_source
+        self.backlog_path = source.path if source is not None and source.kind == "backlog" else ""
         self.exclude = Ignore({"": "\n".join(cfg.graph.exclude)})
         self.settings = json.dumps({"exclude": list(cfg.graph.exclude), "max_file_kb": cfg.graph.max_file_kb,
                                     "doc_roots": list(self.doc_roots), "repo_id": self.repo_id,
-                                    "engine": pack.ENGINE_VERSION}, sort_keys=True)
+                                    "backlog": self.backlog_path, "engine": pack.ENGINE_VERSION}, sort_keys=True)
         self.meta = graph_store.meta(conn)
         self.rows = graph_store.files(conn)  # as the last snapshot left them
         self.changed: dict[str, Entry | None] = {}  # None: deleted
@@ -275,6 +277,7 @@ class _Build:
         self.parsed = self.cached = self.removed = 0
         self.left_out_now = False  # a path that had nodes is left out now: its words leave the search index too
         self._listed: dict[str, Entry] | None = None
+        self.resolved_paths: set[str] = set()  # the paths `_resolve` made nodes for this build
 
     def run(self, started: float) -> Result:
         previous = self.meta.get("commit") or None
@@ -285,6 +288,7 @@ class _Build:
             self._place(path, ignore)
         offered = self._extract()
         resolved = self._resolve()
+        self._context_files()
         graph_store.set_meta(self.conn, commit=self.commit, built_at=f"{time.time():.0f}", engine=pack.ENGINE_VERSION,
                              languages=json.dumps(offered, sort_keys=True), settings=self.settings)
         graph_store.prune_facts(self.conn)
@@ -527,5 +531,40 @@ class _Build:
                 self.file_notes.append(f"{path}: its cached facts are missing, not resolved again")
                 continue
             graph_store.replace_graph(self.conn, path, nodes, edges)
+            self.resolved_paths.add(path)
             count += 1
         return count
+
+    # --- 5. the context files: the backlog's items and the pack's lessons ---
+
+    def _context_files(self) -> None:
+        """Give the backlog file and the lessons file their item and lesson nodes, when this build made them again.
+
+        A file is read only when `_resolve` just gave it its nodes (it changed, or was resolved again), and only when
+        it has nodes at all: an ignored, secret, over-the-cap or deleted file has none. What goes wrong is a note,
+        never a stop; the file keeps the node `_resolve` gave it.
+        """
+        wanted_paths = [path for path in (self.backlog_path, pack.LESSONS_FILE)
+                        if path and path in self.resolved_paths]
+        if not wanted_paths:
+            return
+        rows = graph_store.files(self.conn)
+        for path in wanted_paths:
+            row = rows.get(path)
+            if row is None or row.state not in HAS_NODES:
+                continue
+            data = next((got for _, got in graph_git.read_blobs(self.repo, [row.blob], self.limit)), None)
+            if data is None:
+                self.file_notes.append(f"{path}: over graph.max_file_kb, so its context was not read")
+                continue
+            try:
+                body = data.decode("utf-8")
+            except UnicodeDecodeError:
+                self.file_notes.append(f"{path}: is not UTF-8, so its context was not read")
+                continue
+            if path == self.backlog_path:
+                nodes, edges, notes = graph_backlog.backlog_graph(self.repo_id, path, body, self.doc_roots)
+            else:
+                nodes, edges, notes = graph_backlog.lessons_graph(path, body)
+            graph_store.replace_graph(self.conn, path, [file_node(self.repo_id, path, row.lang or None), *nodes], edges)
+            self.file_notes.extend(notes)
