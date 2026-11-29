@@ -230,7 +230,7 @@ def _links(cfg: Config, repo: Path, run: Run, deadline: float) -> dict | None:
         _stale(run, "links: this repository has no id to link")
         return None
     try:
-        graph_workspace.relink(rid, deadline=deadline)
+        result = graph_workspace.relink(rid, deadline=deadline)
     except graph_links.LinksBusy:
         _stale(run, "links: another relink is running")
     except graph_build.BuildError as exc:
@@ -239,6 +239,8 @@ def _links(cfg: Config, repo: Path, run: Run, deadline: float) -> dict | None:
         _stale(run, "links: the links file cannot be used")
     except Exception as exc:  # the type only: an error's text may quote a sibling's value or path
         _stale(run, f"links: the relink failed ({type(exc).__name__})")
+    else:
+        _skipped(run, getattr(result, "skipped", 0))
     try:
         held = graph_links.load(graph_links.links_path())
     except Exception:
@@ -253,6 +255,14 @@ def _links(cfg: Config, repo: Path, run: Run, deadline: float) -> dict | None:
         _remove(dest, run)
         return None
     return {"rows": len(pinned.rows), "repos": len({row.consumer for row in pinned.rows})}
+
+
+def _skipped(run: Run, count: object) -> None:
+    """One `graph_stale` naming how many of the workspace's repositories the relink skipped (a store that is
+    missing, damaged, of another schema or refused), as a count only: a note's text names a sibling."""
+    if type(count) is int and count > 0:
+        _stale(run, "links: 1 repository of the workspace was skipped" if count == 1
+               else f"links: {count} repositories of the workspace were skipped")
 
 
 def release(run: Run) -> None:

@@ -422,6 +422,7 @@ def test_a_corrupt_or_missing_sibling_store_is_skipped_with_a_note(workspace, da
     assert not [p for p in loaded.pairs if workspace.app_id in p]
     assert set(loaded.pairs) == {(workspace.lib_id, workspace.stray_id), (workspace.stray_id, workspace.lib_id)}
     assert [note for note in result.notes if note.startswith("app: ")], result.notes
+    assert result.skipped == 1  # a count the run's pin reports, never a note's text
     assert SENTENCE not in repr(result) and SENTENCE not in repr(loaded)
     assert not [note for note in result.notes if str(workspace.app) in note or "\\x" in note]
 

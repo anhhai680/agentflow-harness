@@ -61,6 +61,7 @@ class RelinkResult:
     unchanged: int  # pairs looked at whose two digests had not moved, kept as they were
     rows: int  # rows in the links file after the relink
     notes: tuple[str, ...] = ()
+    skipped: int = 0  # linked repositories whose store was refused, missing or could not be read
 
 
 def member_id(root: Path) -> str:
@@ -441,24 +442,27 @@ def relink(focus: str | None = None, *, deadline: float | None = None) -> Relink
             old = graph_links.EMPTY
             notes.append("the links file could not be read: it is written again")
         stores: dict[str, _Store] = {}
+        skipped = set(refused)
         try:
             for entry in linked:
                 _check(deadline)
                 store = _open(entry, notes, deadline)
                 if store is not None:
                     stores[entry.member.id] = store
-            links, joined, unchanged = _join(old, stores, focus, deadline, notes)
+                else:
+                    skipped.add(entry.member.id)
+            links, joined, unchanged, failed = _join(old, stores, focus, deadline, notes)
         finally:
             for store in stores.values():
                 store.conn.close()
         if links != old:
             graph_links.save(path, links)
-    return RelinkResult(joined, unchanged, len(links.rows), tuple(notes))
+    return RelinkResult(joined, unchanged, len(links.rows), tuple(notes), len(skipped | failed))
 
 
 def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None, deadline: float | None,
-          notes: list[str]) -> tuple[graph_links.LinkSet, int, int]:
-    """The new links from the open `stores`, and the counts of pairs joined and kept."""
+          notes: list[str]) -> tuple[graph_links.LinkSet, int, int, set[str]]:
+    """The new links from the open `stores`, the counts of pairs joined and kept, and the ids whose read failed."""
     ids = sorted(stores)
     old_rows: dict[tuple[str, str], list[graph_link.Row]] = {}
     for row in old.rows:
@@ -523,4 +527,4 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
         notes.append(f"{cut} pairs past the links file's cap of {graph_links.MAX_ROWS} rows are left out: "
                      "they are joined again at the next relink")
     repos = {ident: stores[ident].repo for ident in ids if ident not in failed}
-    return graph_links.LinkSet(repos, dict(sorted(pairs.items())), tuple(out)), joined, unchanged
+    return graph_links.LinkSet(repos, dict(sorted(pairs.items())), tuple(out)), joined, unchanged, failed

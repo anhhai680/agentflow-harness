@@ -558,6 +558,23 @@ def test_the_runs_links_do_not_move_after_the_sibling_does(workspace_run, worksp
     assert link_shape(run_links(workspace_run)) == lib_rows(workspace)
 
 
+@pytest.mark.parametrize("damage", ["missing", "not sqlite", "another schema"])
+def test_a_damaged_sibling_store_is_one_fixed_links_stale_and_the_rows_are_still_pinned(workspace, damage):
+    wks.DAMAGE[damage](workspace.app)  # criterion 4: a corrupt, missing or old-schema sibling store
+    run = lib_run(workspace)
+    assert stale_reasons(run) == ["links: 1 repository of the workspace was skipped"]
+    assert run.state["graph"]["links"] == {"rows": 0, "repos": 0}  # app is gone; lib's pin still happened
+    assert graph_pin.links_path(run) is not None and workspace.app_id not in run_links(run).repos
+    assert str(workspace.app) not in json_text(run) and "app:" not in json_text(run)
+
+
+def test_two_skipped_siblings_are_still_one_stale(workspace):
+    wks.DAMAGE["not sqlite"](workspace.app)
+    wks.DAMAGE["missing"](workspace.stray)
+    run = lib_run(workspace)
+    assert stale_reasons(run) == ["links: 2 repositories of the workspace were skipped"]
+
+
 def test_pin_links_off_without_the_key(workspace, monkeypatch):
     opened: list[str] = []
     real_open = graph_store.open_read
