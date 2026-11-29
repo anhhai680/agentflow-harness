@@ -1062,6 +1062,8 @@ Known limits, until later slices:
 
 **Turn it on.** It is off by default. Set `graph.enabled: true` in `.agentflow/config.yaml`, run `agentflow validate`, then `agentflow doctor` (it adds a `graph search` check, that this Python's SQLite has FTS5, and a `graph index` check, that an index exists and parses what it should). The keys are in section 14: `graph.enabled`, `graph.exclude`, `graph.max_file_kb` and `graph.build_timeout_s`, and `memory.context_max_tokens` caps what a step is given.
 
+Then run `agentflow graph build` once yourself, and again after upgrading to 3.21: that release moved the store's schema to 2, so the first build after it is a full rebuild. A run's start never finishes a first build that takes longer than `graph.build_timeout_s`; it records `graph_stale` (`timed out`) and runs with the store it finds, or with none. A `graph_stale: timed out` at every start means the build has to be run by hand.
+
 ```bash
 agentflow graph build                      # index the base branch's commit; the first build parses every file
 agentflow graph status                     # the indexed commit, node and edge counts, languages, what was left out
@@ -1144,7 +1146,7 @@ The index holds the work as well as the code. Three sources add nodes beside the
   - one `answer` node per answered question (`answer:<run id>#<seq>:<question id>`: the question id, the option and the question);
   - a `pr` node (`pr:<number>`) for its pull request.
 
-  A run and its PR are `runner` trust. An answer is `human` when a person gave it, and `model` when the runner settled the question itself.
+  A run and its PR are `runner` trust. An answer is `human` when a person gave it, and `model` when the runner settled the question itself. `human` on an answer means "not the runner" (the event's `by` is not the runner's own): it is not authenticated, and anything that can append to a run's event log can write one.
 
 The two files are git blobs like any other. They join the delta (an unchanged blob is not read again), `.gitignore` applies to them, and one that does not parse gives notes and no nodes. The runs are a delta too: a build reads the log of each terminal run it does not hold yet, and drops the nodes of a run whose folder is gone. A run that is still going is never indexed. The caps are 2,000 items, 2,000 runs and 200 answers a run. These files and the run logs are parsed in the engine process, as every run already parses them, while code is still parsed only in the worker. `agentflow graph status` prints a `context:` line with the counts: items, lessons, runs, answers by trust, and PRs.
 
@@ -1163,7 +1165,8 @@ A symbol is taken as its file. Each group is capped at 20 rows and says how many
 ### What a run is given
 
 With `graph.enabled` on:
-- **The pin.** When a run starts, after its worktree is made, the runner builds the live store at the run's fork commit (no download, at most `graph.build_timeout_s` seconds) and copies it to `<run dir>/graph.sqlite` (`0600`). That copy is the run's snapshot for its whole life. It is never rebuilt or refreshed, so a resumed run sees the index it started with, even after the base branch has moved on. The start records `graph_built`, or `graph_stale` with the reason (timed out, another build running, no FTS5, an unusable store), and then `graph_pinned` with the snapshot's commit. The snapshot is deleted when the run reaches a terminal status (`failed` included), and when it is cancelled or archived.
+- **The pin.** When a run starts, after its worktree is made, the runner builds the live store at the run's fork commit (no download, under a deadline of `graph.build_timeout_s` seconds) and copies it to `<run dir>/graph.sqlite` (`0600`). That copy is the run's snapshot for its whole life. It is never rebuilt or refreshed, so a resumed run sees the index it started with, even after the base branch has moved on. The start records `graph_built`, or `graph_stale` with the reason (timed out, another build running, no FTS5, an unusable store), and then `graph_pinned` with the snapshot's commit. The snapshot is deleted when the run reaches a terminal status (`failed` included), and when it is cancelled or archived.
+  - The deadline is checked per blob the build reads, per path it resolves and per run it reads, and a single parse is bounded by the worker's own 10-second limit. The parse worker's start-up is outside it: its handshake may take up to 20 seconds, and with no download it is tried twice (the offline worker, then the stdlib one). So a start can overrun `graph.build_timeout_s` by up to about a minute.
 - **`{context}`.** The engine's `_step_head.md` has a `{context}` line after `{lessons}`. A pack whose own `_step_head.md` has no `{context}` line gets a `validate` warning while the graph is on.
 - **Which steps get it.** The first prompt of a step's session carries a `## Where to look` block. Under the default workflow these steps get one:
   - `draft`, `debug` and `triage` in `define`;
@@ -1179,17 +1182,18 @@ With `graph.enabled` on:
   - doc sections and decisions, with their titles in quotes;
   - items, the runs that touched a file (with their PR), and lessons.
 
-  The runner picks the pointers, never a model. It starts from seeds (the task's `Files:` paths, the item, its spec and plan, the paths the run has changed, and a search for the task's title), follows two links over the snapshot, and ranks what it finds. The block never holds `model`-trust text, an answer or a question. A task's `Files:` path gets a line only when a fact adds one, such as a test of it or a file that imports it. The block is cut by whole lines to `memory.context_max_tokens` (800 by default, and `0` turns it off), and a cut records `memory_truncated` with `tier: context`. A prompt that carries a block records `context_injected`.
+  The runner picks the pointers, never a model. It starts from seeds (the task's `Files:` paths, the item, its spec and plan, the paths the run has changed, and a search for the task's title), follows two links over the snapshot, and ranks what it finds. The block never holds `model`-trust text, an answer or a question. A task's `Files:` path, or a path the run has changed, gets a line only when a fact adds one, such as a test of it or a file that imports it, so the runner's own backlog commit never adds a bare `- backlog.yml` line. Only the first 300 changed paths, in path order, are seeds. The block is cut by whole lines to `memory.context_max_tokens` (800 by default, and `0` turns it off), and a cut records `memory_truncated` with `tier: context`. A prompt that carries a block records `context_injected`.
 - **`{graph_cmd}`.** It is the absolute path of this engine's `agentflow`, followed by `graph`. A pack's own prompt can name it, and the block's last line uses it: "Ask the index: ...". Every session of a run that has a snapshot gets `AGENTFLOW_GRAPH_SNAPSHOT`, which has two effects:
   - `graph status|query|show|why` read the snapshot. They refuse a value that is not a run's `graph.sqlite` under this repository's runs root;
-  - `graph build` refuses to run.
+  - `graph build` refuses to run. It also refuses whenever `AGENTFLOW_RUN` is set, which every agent session of a run has, snapshot or not, and either variable counts even when empty.
 
   A read-only role (`agents.claude.read_only_roles`) gets five allow rules: `<path> graph status`, `status *`, `query *`, `show *` and `why *`. Every Claude call of the run denies edits under `<state dir>/graph/`. The command is named only when its path is plain: absolute, normalized, and made only of `[A-Za-z0-9._/-]`. An install path with a space or a non-ASCII character gets no `{graph_cmd}`, no "Ask the index" line and no allow rules, and the rest of the run is unchanged.
 - **Fail open.** Nothing the graph does stops a run.
-  - No store, a store that won't open, or a build past its deadline gives `graph_stale` and a run with an empty `{context}`.
-  - When the snapshot is gone at a later prompt, the run records one `graph_stale` (`snapshot missing`) and gets no more blocks. A retried failed run is one of these, because its snapshot was deleted with its terminal status.
+  - A build that fails or runs past its deadline gives `graph_stale` and leaves the published store as it was. The run is pinned to that store when it is usable, at the older commit `graph_pinned` names, and else to nothing, so its `{context}` is empty. No store, or a store that won't open, is the same: `graph_stale`, and an empty `{context}`.
+  - When the snapshot is gone at a later prompt, the run records one `graph_stale` (`snapshot missing`) and gets no more blocks.
+  - A failed run is final, so its snapshot is deleted with it. A run stopped at a failed step is not terminal and keeps its snapshot.
   - A run started before K2 never gets a pin.
-- **The boundary.** The read-only role's allow list is the only hard boundary that stops a session rebuilding the index. A build or plan session runs under `bypassPermissions` and can run any shell command, so `graph build`'s refusal under the variable and the edit deny are guard rails, not a sandbox.
+- **The boundary.** The read-only role's allow list is the only hard boundary that stops a session rebuilding the index. A build or plan session runs under `bypassPermissions` and can run any shell command, so `graph build`'s refusal under the variables and the edit deny are guard rails, not a sandbox.
 
 **Measure before you turn it on.** The three signals `turns_to_first_edit:<phase>`, `context_tokens:<phase>` and `questions_to_human` (section 15) are recorded with the graph on or off. To measure the block's effect:
 1. Run feature runs with `graph.enabled: false`.
@@ -1212,6 +1216,7 @@ The proposal's target is 20% fewer turns to the first edit over 10 feature runs.
 | The next build judges every path again after you edited `graph.*` or upgraded agentflow | expected: the rules may have changed. It re-judges, and parses again only what the new verdicts or extractors need |
 | `this Python's SQLite has no FTS5` | search needs SQLite's FTS5. Use a Python build whose `sqlite3` has it |
 | `status`, `query` or `show` say `no index yet` though you built one | the store file can't be used: it is not a graph store, has another schema version (after an upgrade), was changed by hand, or lies inside the checkout (`paths.state_dir`). They never show a traceback. Run `agentflow graph build`, which starts a new store when the old one fails SQLite's `quick_check` (`--full` always does); for a store inside the checkout, set `paths.state_dir` to a folder outside the repository |
-| `graph build cannot run inside an agentflow run (AGENTFLOW_GRAPH_SNAPSHOT is set)` | `build` was run from a run's session, or from a shell that inherited the variable. Only a person builds the index: unset the variable, outside any run |
+| `graph build cannot run inside an agentflow run (AGENTFLOW_GRAPH_SNAPSHOT is set)` or `(AGENTFLOW_RUN is set)` | `build` was run from a run's session, or from a shell that inherited the variable (present, even empty). Only a person builds the index: unset the variable, outside any run |
+| Every run's start records `graph_stale` with `timed out`, and its prompts have no `## Where to look` block or point at an old commit | the build at a run's start needs longer than `graph.build_timeout_s`, typically the first build after turning the graph on or after upgrading to 3.21 (schema 2, a full rebuild). A start never finishes it. Run `agentflow graph build` by hand once; later starts then build only the delta |
 | A run's prompts have no `## Where to look` block | the graph was off when the run started, the run started before K2, the pin found no usable store (see its `graph_stale` event), `memory.context_max_tokens` is `0`, or the step is not one that gets a block. A run never pins again, so start a new run after you fix the cause |
 | `graph why` says `nothing in the index explains it` | no doc links to the path and no finished run touched it. A finished run joins the index at the next `agentflow graph build` or the next run's start |

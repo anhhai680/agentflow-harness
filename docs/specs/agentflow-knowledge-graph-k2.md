@@ -119,10 +119,11 @@ Rules for the sources:
 the first phase. It does nothing when `graph.enabled` is off.
 
 1. **Build.** `graph_build.build(repo, cfg, commit=base_sha, download=False, deadline=…)`. The deadline is
-   `graph.build_timeout_s` from now. The build checks it before each blob it reads or parses and before each
-   resolution batch. Past it, the build raises `BuildError("timed out")`, which discards the copy, so the published
-   store stays whole. The worker's own time limit bounds a single parse. So a start waits at most the timeout plus
-   one parse limit.
+   `graph.build_timeout_s` from now. The build checks it per blob it reads, per path it resolves and per run it
+   reads. Past it, the build raises `BuildError("timed out")`, which discards the copy, so the published store stays
+   whole. The worker's own time limit bounds a single parse. The worker's start-up is outside the deadline (a
+   handshake of up to 20 s, tried twice with no download), so a start can overrun the timeout by up to about a
+   minute (as built, see item 16 below).
 2. **Copy.** The published store, whether this build made it or not, is copied (`safeio`, `0600`) to
    `<run dir>/graph.sqlite`. That file is the run's snapshot for its whole life. It is never rebuilt, refreshed or
    replaced, so a resumed session sees exactly the index the run started with.
@@ -434,8 +435,12 @@ in K2" list carries the same items.
 11. **A seed can be quiet.** `context_pack.Seed` has a `quiet` flag, set for a task's `Files:` paths: such a path is never a line unless a fact (tests it, imported by) adds one.
 12. **The prompt names the command only when the allow rules would accept it.** `{graph_cmd}` and the "Ask the index" line appear only when the pinned command passes `agents.graph_cmd_ok`, the predicate of the allow rules (absolute, normalized, only `[A-Za-z0-9._/-]`). An install path with a space or a non-ASCII character gets no command, no line and no rule, and the run is otherwise unaffected.
 13. **A rollover gets a pack; a resumed turn never does.** A rollover starts a fresh session, built by the one prompt builder, so it carries a pack. A resume, fix, continue, reminder or refine turn never does.
-14. **A failed run's snapshot is deleted at its terminal status,** like any terminal run's (spec §2, decision 8). A retry of it runs with no pack and records one `graph_stale` (`snapshot missing`).
-15. **Only the read-only role's allow list is a hard boundary against rebuilding the index.** A build-role session runs under `bypassPermissions` and can run shell commands, so `graph build` refusing under `AGENTFLOW_GRAPH_SNAPSHOT` and the graph `Edit` deny are guard rails, not a sandbox.
+14. **A failed run's snapshot is deleted at its terminal status,** like any terminal run's (spec §2, decision 8). A failed run is final, so its snapshot is deleted with it; a run stopped at a failed step is not terminal and keeps its snapshot. (`retry`, `resume` and `mark_done` refuse a terminal run, so there is no retry of a failed run to give a pack to.)
+15. **Only the read-only role's allow list is a hard boundary against rebuilding the index.** A build-role session runs under `bypassPermissions` and can run shell commands, so `graph build` refusing under `AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` (present, even empty) and the graph `Edit` deny are guard rails, not a sandbox.
+16. **A start can overrun `graph.build_timeout_s`.** The deadline is checked per blob, per path and per run; the parse worker's start-up (a handshake of up to 20 s, twice with no download) is outside it, so a start can overrun the timeout by up to about a minute. A first build (after turning the graph on, or the schema 2 rebuild after upgrading to 3.21) that takes longer than the timeout is never finished by a start: run `agentflow graph build` by hand.
+17. **The sizer's call has no graph-directory deny.** Its `AgentCall` carries no `graph_dir` deny rule, because it has no edit tool (only `Read`, `Grep` and `Glob`).
+18. **A changed path is a quiet seed, and at most `CANDIDATES` (300) of them are seeds.** Like a task's `Files:` path, a path the run changed gets a line only for a fact, so the runner's own backlog commit adds no bare `- backlog.yml` line.
+19. **Known limits (from the security audit).** The pinned snapshot and the live store are not authenticated: a build-role session (`bypassPermissions` Bash, the same OS user) can rewrite them, and the pinned digest (`graph_pinned.digest`) is recorded but not checked, so they are an integrity boundary only against the read-only roles. The allow-rule command comes from the run's event log (`graph_pinned.cmd`), which a build session can also append to. The run-log readers check a file and then open it (check-then-open, a race a process of the same user could use), as `lessons.run_logs` does. The pack's titles come from the repository's docs and are human-reviewed. An answer's `human` trust means "not the runner", not authenticated.
 
 ## Next step
 
