@@ -10,9 +10,11 @@ double the escapes).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
@@ -22,8 +24,10 @@ from agentflow.graph_store import HAS_NODES, WHY_GROUPS
 
 if TYPE_CHECKING:
     from agentflow.graph_build import Result
+    from agentflow.graph_links import LinkSet
     from agentflow.graph_model import Edge, Node
     from agentflow.graph_store import FileRow, Hit
+    from agentflow.graph_workspace import RelinkResult
 
 NO_INDEX = "graph: no index yet: run `agentflow graph build`"
 DISABLED = "graph.enabled is false: set it to true in .agentflow/config.yaml to build the index"
@@ -42,6 +46,9 @@ _QUOTE = "  | "  # every quoted line starts with this, so a line of the data nev
 _LEFT_OUT_NAMES = (("ignored", ".gitignore"), ("secret", "secret"), ("vendored", "vendored"), ("excluded", "excluded"))
 _OTHER_STATES = ("symlink", "submodule")
 _EXACT, _COARSE, _NOT_PARSED = "exact", "coarse", "not parsed"
+_REPO_LABEL = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # a repository's label from the links file, which is free text
+NOTE_CHARS = 200
+PAIRS_SHOWN = 50
 
 
 def sha12(commit: object) -> str:
@@ -207,6 +214,12 @@ def build_lines(result: Result) -> list[str]:
     return lines
 
 
+def relink_lines(result: RelinkResult) -> list[str]:
+    """The relink's summary: pairs joined and kept, rows, then its notes (fixed sentences, printed cleaned)."""
+    return [f"links: {_plural(result.joined, 'pair')} joined, {result.unchanged} unchanged, {_plural(result.rows, 'row')}",
+            *(f"note: {printable(note)}" for note in result.notes[:NOTES_SHOWN])]
+
+
 # --- status ---
 
 
@@ -280,6 +293,60 @@ def status_json(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
             "files": _int(counts.get("files")), "nodes": _int(counts.get("nodes")), "edges": _int(counts.get("edges")),
             "left_out": left_out_counts(states), "context": context_counts(counts),
             "languages": dict(languages) if languages is not None else _offered_states(meta)}
+
+
+def _repo_label(label: str, ident: str) -> str:
+    """The label the links file holds when it is of `[A-Za-z0-9_.-]{1,64}`, else `repo-<8 hex of sha256 of the id>`:
+    a label is the text of another repository's folder, so it is never printed raw."""
+    if isinstance(label, str) and _REPO_LABEL.fullmatch(label):
+        return label
+    return "repo-" + hashlib.sha256(str(ident).encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _clean_note(note: str) -> str:
+    """`note` with every character that does not print removed, cut to `NOTE_CHARS`."""
+    return "".join(ch for ch in str(note) if ch.isprintable())[:NOTE_CHARS]
+
+
+def _date(epoch: str) -> str:
+    try:
+        return time.strftime("%Y-%m-%d", time.gmtime(int(epoch)))
+    except (OverflowError, OSError, ValueError):
+        return "?"
+
+
+def links_status_lines(links: LinkSet, now: float) -> list[str]:
+    """The links file as `graph status --all` shows it: each repository's indexed commit and date, the oldest, then
+    each pair that has rows or a note. Every value comes from a file other builds wrote, so labels and notes are
+    cleaned (`_repo_label`, `_clean_note`) and nothing else of a repository's text is printed."""
+    if not links.repos:
+        return ["links: none yet: run `agentflow graph build --all`"]
+    names = {ident: _repo_label(repo.label, ident) for ident, repo in links.repos.items()}
+    lines = ["links:"]
+    oldest: tuple[int, str, str] | None = None
+    for ident, repo in sorted(links.repos.items(), key=lambda item: names[item[0]]):
+        built = int(repo.built_at) if repo.built_at.isdigit() else 0
+        age = f"  built {_age(max(now - built, 0.0))}" if built else ""
+        lines.append(f"  {names[ident]}  {sha12(repo.commit)}  {_date(repo.built_at)}{age}")
+        if built and (oldest is None or built < oldest[0]):
+            oldest = (built, names[ident], repo.built_at)
+    if oldest is not None:
+        lines.append(f"  oldest: {oldest[1]} ({_date(oldest[2])})")
+    counts: dict[tuple[str, str], int] = {}
+    for row in links.rows:
+        counts[(row.provider, row.consumer)] = counts.get((row.provider, row.consumer), 0) + 1
+    shown = [(key, pair) for key, pair in sorted(links.pairs.items(), key=lambda item: item[0])
+             if counts.get(key) or _clean_note(pair.note)]
+    for (provider, consumer), pair in shown[:PAIRS_SHOWN]:
+        left, right = (names.get(provider) or _repo_label("", provider), names.get(consumer) or _repo_label("", consumer))
+        lines.append(f"  {left} -> {right}: {_plural(counts.get((provider, consumer), 0), 'row')}")
+        if note := _clean_note(pair.note):
+            lines.append(f"    note: {note}")
+    if len(shown) > PAIRS_SHOWN:
+        lines.append(f"  and {len(shown) - PAIRS_SHOWN} more pairs")
+    if not counts:
+        lines.append("  no repository's package is used by another one")
+    return lines
 
 
 # --- query ---
