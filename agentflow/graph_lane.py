@@ -22,6 +22,13 @@
   gives no pack from then on; any other failure is a `graph_stale` with its reason (once per reason) and no pack.
 - `graph_cmd` is `{graph_cmd}`: `"<cmd> graph"` while the run has its snapshot and a pinned command that
   `agents.graph_cmd_ok` accepts (the same check the read-only allow rules use), else `""`.
+- The "Used outside this repository" group (K3a): a step that `takes_impact` (a pack step whose phase is `plan` or
+  whose role is `review`) of a run that pinned links (`state["graph"]["links"]`) reads the run's own `links.sqlite`
+  (`graph_pin.links_path`, never the live file) and gets `graph_impact.impact` of its paths: for a review, what the
+  run changed since its fork commit plus the task's `Files:`; for `plan`, the paths of the first `PLAN_PATHS` file and
+  symbol nodes the pack ranks. `impact_block` turns it into `context_pack.ImpactBlock` lines through
+  `graph_impact.row_text` and `label`. A run with no links gets no group (its pack is K2's, byte for byte), and a links
+  file that is gone or unusable gives no group and one `graph_stale` with a fixed reason, never an error's text.
 """
 
 from __future__ import annotations
@@ -30,7 +37,7 @@ import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from agentflow import agents, context_pack, doubt, graph_pin, graph_store, pack
+from agentflow import agents, context_pack, doubt, graph_impact, graph_links, graph_pin, graph_store, graph_workspace, pack
 from agentflow.autonomy import RESOLVE_MARK
 from agentflow.context_pack import CANDIDATES, FANOUT, HOPS, SEARCH_DECAY, SEARCH_SEEDS, SEARCH_WEIGHT, Seed, Subgraph
 from agentflow.flow_control import writes_questions
@@ -54,6 +61,13 @@ DOC_EDGES = ("specifies", "implements")
 # The edges a line reads its facts from (`context_pack._Index`): a node on the last level gets these as well.
 FACT_EDGES = frozenset({"references", "imports", "tests", "touches", "contains", "specifies"})
 _CMD = re.compile(r"[^\x00-\x1f\x7f`]{1,300}")
+PLAN_PATHS = 20  # the ranked file and symbol nodes whose paths a `plan` step's group is read for
+IMPACT_KINDS = ("file", "symbol")
+LINKS_MISSING = "links: the run's links file is missing"
+LINKS_UNREADABLE = "links: the run's links file cannot be read"
+LINKS_NO_ID = "links: this repository has no id to link"
+LINKS_FAILED = "links: the impact group could not be built"
+_COMMIT_DROP = re.compile(r"[^0-9a-f]")
 
 
 def takes_context(cfg: Config, step: Step, key: str, mode: str) -> bool:
@@ -71,6 +85,35 @@ def takes_context(cfg: Config, step: Step, key: str, mode: str) -> bool:
     if phase is None or not any(top.id == parts[1] for top in phase.steps):
         return False
     return all(CONTEXT_SEGMENT.fullmatch(part) for part in parts[2:])
+
+
+def takes_impact(cfg: Config, step: Step, key: str) -> bool:
+    """Whether the prompt of `step`, run as `key`, carries the "Used outside this repository" group when its run pinned
+    links: it takes the context pack, and its phase is `plan` or its role is `review`. Pure: it reads only `cfg`."""
+    if not takes_context(cfg, step, key, "first"):
+        return False
+    return key.split("/")[0] == "plan" or (step.role or "") == "review"
+
+
+def impact_block(result: graph_impact.Impact, links: graph_links.LinkSet, provider: str) -> context_pack.ImpactBlock:
+    """`result`'s rows as the group's lines, each `(link:<provider>:<consumer>:<n>, text)` with `n` the row's index in
+    `links.rows_of(provider)`, grouped by repository in `result`'s order and cut at `context_pack.IMPACT_LINES`. The
+    rows past the cut, the ones whose id fails `SAFE_ID` and the ones that failed `graph_impact.safe_row` are counted
+    in `more`. Pure."""
+    index: dict[int, int] = {}
+    for n, row in enumerate(links.rows_of(provider)):
+        index.setdefault(id(row), n)  # `impact` hands back the same row objects it was given
+    lines: list[tuple[str, str]] = []
+    total = 0
+    for group in result.outside:
+        total += len(group.rows) + group.more
+        commit = _COMMIT_DROP.sub("", str(group.commit))[:7]
+        for row in group.rows:
+            ident = f"link:{provider}:{row.consumer}:{index.get(id(row), -1)}"
+            if id(row) in index and context_pack.SAFE_ID.fullmatch(ident) and len(lines) < context_pack.IMPACT_LINES:
+                lines.append((ident, f"- {group.label} (index at {commit}): {graph_impact.row_text(row)}"))
+    more = total - len(lines) + result.dropped + result.repos_more
+    return context_pack.ImpactBlock(tuple(lines), more, len([rid for rid in links.repos if rid != provider]))
 
 
 def graph_cmd(run: Run | None) -> str:
@@ -195,10 +238,11 @@ class GraphLane:
                 if reader.node(src) is not None:
                     seeds.append(Seed(src, DOC_WEIGHT))
         base = run.state.get("base_sha")
+        changed: list[str] = []
         if isinstance(base, str) and base:
-            changed = sorted(changed_since(self.worktree, base))[:CANDIDATES]  # type: ignore[attr-defined]
+            changed = sorted(changed_since(self.worktree, base))  # type: ignore[attr-defined]
             # quiet: a changed path still lends its score to its tests and importers, but only a fact gives it a line
-            seeds.extend(Seed(node_id, CHANGED_WEIGHT, quiet=True) for node_id in reader.path_nodes(changed))
+            seeds.extend(Seed(node_id, CHANGED_WEIGHT, quiet=True) for node_id in reader.path_nodes(changed[:CANDIDATES]))
         query = str(sr.extra.get("task_title") or (item.text if item is not None else ""))
         hits = [hit for hit in graph_store.search(conn, query, limit=SEARCH_SEEDS * 4)
                 if hit.node.trust != "model" and hit.node.kind not in ("answer", "pr")][:SEARCH_SEEDS] if query else []
@@ -210,8 +254,46 @@ class GraphLane:
         phase = sr.key.split("/")[0]
         doubter = sr.step.blocks_on_findings and sr.step.role == "review" and doubt.is_doubt_reviewer(cfg, phase, sr.step, lane)
         skip = () if doubter else _code_map_paths(run)  # a doubt reviewer's prompt has no code map to repeat
+        impact = None
+        if takes_impact(cfg, sr.step, sr.key):
+            impact = self._impact(sr, seeds, graph, changed, commit)
         return context_pack.select(seeds, graph, commit, cfg.memory.context_max_tokens, graph_cmd=graph_cmd(run),
-                                   skip_paths=skip)
+                                   skip_paths=skip, impact=impact)
+
+    def _impact(self, sr, seeds: list[Seed], graph: Subgraph, changed: list[str],
+                commit: str) -> context_pack.ImpactBlock | None:
+        """The group for `sr` from the run's pinned links, or None: the run pinned none (nothing is read or recorded),
+        or the file is gone or unusable (one `graph_stale` with a fixed reason). Never raises."""
+        run = self.run  # type: ignore[attr-defined]
+        pinned = run.state.get("graph")
+        if not isinstance(pinned, dict) or not isinstance(pinned.get("links"), dict):
+            return None
+        path = graph_pin.links_path(run)
+        if path is None:
+            self._graph_stale(LINKS_MISSING)
+            return None
+        try:
+            links = graph_links.load(path)
+        except Exception:  # the reason is fixed: an error's text may quote a sibling's value or a path
+            self._graph_stale(LINKS_UNREADABLE)
+            return None
+        try:
+            provider = graph_workspace.member_id(pack.checkout_root(self.ctx.repo))  # type: ignore[attr-defined]
+        except Exception:
+            self._graph_stale(LINKS_NO_ID)
+            return None
+        try:
+            if (sr.step.role or "") == "review":
+                paths = sorted({*changed, *_lines(sr.extra.get("task_files"))})
+            else:  # `plan`: nothing is changed yet, so the files the pack points at
+                ranked = [graph.nodes[node_id] for node_id, _ in context_pack.rank(seeds, graph)]
+                paths = list(dict.fromkeys(n.path for n in ranked if n.kind in IMPACT_KINDS))[:PLAN_PATHS]
+            result = graph_impact.impact(paths[:graph_impact.PATHS_MAX], (), links, provider, commit=commit, off="",
+                                         rows_cap=context_pack.IMPACT_LINES, repos_cap=graph_links.MAX_REPOS)
+            return impact_block(result, links, provider)
+        except Exception:
+            self._graph_stale(LINKS_FAILED)
+            return None
 
     def _graph_stale(self, reason: str) -> None:
         """One `graph_stale` per reason in the run: a snapshot that fails once fails the same way at every prompt."""
