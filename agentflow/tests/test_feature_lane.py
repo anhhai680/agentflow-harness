@@ -2233,7 +2233,10 @@ def test_pr_body_names_no_local_path(workspace_run_after_build, workspace):   # 
 
     body = render_pr_body(workspace_run_after_build.run)
     assert "## Cross-repository impact" in body
-    for root in (workspace.lib, workspace.app, workspace.stray, Path.home(), workspace.lib.parent):
+    run = workspace_run_after_build.run
+    state_dir = run.dir.parent.parent
+    for root in (workspace.lib, workspace.app, workspace.stray, Path.home(), workspace.lib.parent, run.dir,
+                 run.dir.parent, state_dir):
         assert str(root) not in body
     section = impact_part(body)
     assert "~/" not in body and " -C " not in body and "file://" not in body
@@ -2328,7 +2331,8 @@ def test_ready_command_quotes_and_falls_back_to_a_hash_id():
         fallback = "impact-" + hashlib.sha256(odd.encode("utf-8")).hexdigest()[:8]
         words = shlex.split(graph_impact.ready_command("app", "lib", odd, ["a.py"], ["b.py"]).split(": ", 1)[1])
         assert words[3] == fallback, odd  # the id is a slug, so a run id that is not one gets a hash
-        assert words[5] == f"Check lib's change (agentflow run {odd})"  # the title still names the run, quoted
+        ref = odd if odd == "Run-ABC" else fallback  # the title names a run only by a plain id, else by the hash form
+        assert words[5] == f"Check lib's change (agentflow run {ref})"
         assert len(words) == 8  # nothing the run id holds split into another word
     assert shlex.split(graph_impact.ready_command("app", "lib", "r" * 57, ["a"], ["b"]).split(": ", 1)[1])[3] \
         == "impact-" + "r" * 57  # 64 characters is the longest id kept
@@ -2416,3 +2420,76 @@ def test_a_run_with_no_worktree_has_no_section_and_one_stale(workspace_run_after
     assert "Cross-repository" not in render_pr_body(lib.run)
     [stale] = impact_events(lib.run, "graph_stale")
     assert stale["reason"].startswith("links: ")
+
+
+def test_a_sibling_s_text_is_shown_only_in_code_spans(workspace_run_after_build, monkeypatch):
+    import dataclasses
+    import re
+
+    from agentflow import graph_links
+    from agentflow.feature_lane import render_pr_body
+
+    lib = workspace_run_after_build
+    real = graph_links.load(lib.run.dir / graph_links.RUN_FILE)
+    base = next(row for row in real.rows if row.grain == "module")
+    scoped = dataclasses.replace(base, grain="package", key="pkg:npm/@scope/name", consumer_path="@team/web.js", line=7)
+    init = dataclasses.replace(base, consumer_path="app/__init__.py", line=2)
+    backlink = dataclasses.replace(base, consumer_path="owner/repo#12/x.py", line=4)
+    changed = dataclasses.replace(real, rows=(scoped, init, backlink))
+    monkeypatch.setattr(graph_links, "load", lambda path: changed)
+    body = render_pr_body(lib.run)
+    section = impact_part(body)
+    assert "`@team/web.js:7 imports npm/@scope/name (package, exact)`" in section
+    assert "`app/__init__.py:2 imports toylib.greet (module, exact), from toylib/greet.py`" in section
+    assert "`owner/repo#12/x.py:4 imports toylib.greet (module, exact), from toylib/greet.py`" in section
+    outside = re.sub(r"```.*?```", "", section, flags=re.S)  # the fenced command
+    outside = re.sub(r"`[^`\n]*`", "", outside)  # the code spans
+    assert "@" not in outside and "#" not in outside.replace("### ", "") and "__" not in outside
+    assert "`" not in outside
+
+
+def test_a_row_text_with_a_backtick_is_left_out_and_counted(workspace_run_after_build, monkeypatch):
+    import dataclasses
+
+    from agentflow import graph_impact, graph_links
+    from agentflow.feature_lane import render_pr_body
+
+    lib = workspace_run_after_build
+    real = graph_links.load(lib.run.dir / graph_links.RUN_FILE)
+    base = next(row for row in real.rows if row.grain == "module")
+    monkeypatch.setattr(graph_links, "load", lambda path: dataclasses.replace(real, rows=(base,)))
+    monkeypatch.setattr(graph_impact, "row_text", lambda row: "a`b")
+    section = impact_part(render_pr_body(lib.run))
+    assert "a`b" not in section and "- and 1 more" in section
+
+
+def test_the_published_section_and_the_recorded_event_are_one_computation(workspace_run_after_build, monkeypatch):
+    import hashlib
+
+    from agentflow import feature_lane
+
+    lib = workspace_run_after_build
+    real = feature_lane._impact_section
+    calls: list[str] = []
+    monkeypatch.setattr(feature_lane, "_impact_section", lambda run: calls.append(run.id) or real(run))
+    path = impact_executor(lib).write_pr_body()
+    assert len(calls) == 1
+    text = path.read_text(encoding="utf-8")
+    section = impact_part(text)
+    [event] = impact_events(lib.run)
+    assert event["digest"] == hashlib.sha256(section.rstrip("\n").encode("utf-8")).hexdigest()
+    assert feature_lane._IMPACT_HELD == {}
+
+
+def test_a_failed_computation_leaves_no_section_and_no_event(workspace_run_after_build, monkeypatch):
+    from agentflow import feature_lane, graph_pin
+
+    lib = workspace_run_after_build
+
+    def broken(run):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(graph_pin, "links_path", broken)
+    text = impact_executor(lib).write_pr_body().read_text(encoding="utf-8")
+    assert "Cross-repository" not in text and impact_events(lib.run) == []
+    assert [e["reason"] for e in impact_events(lib.run, "graph_stale")] == [feature_lane.IMPACT_FAILED] * 1

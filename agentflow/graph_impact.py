@@ -32,6 +32,7 @@ PATHS_MAX = 500  # changed paths looked at: a link row is compared with each, an
 _MODULE_PREFIX = re.compile(r"(?:py|ns:[a-z]+|type:[a-z]+):")
 COMMAND_PATHS = 5  # paths `ready_command` names on each side
 ITEM_ID_MAX = 64
+RUN_REF = re.compile(r"[A-Za-z0-9._-]{1,64}")  # a run id the title may name
 
 
 @dataclass(frozen=True)
@@ -87,11 +88,13 @@ def ready_command(consumer_label: str, provider_label: str, run_id: str, consume
     `In app: agentflow backlog add impact-<run id> --title "Check lib's change (agentflow run <run id>)" --notes
     "<consumer paths> use <provider paths>"`, each value through `shlex.quote`, at most `COMMAND_PATHS` paths a side.
     The item id is `impact-<run id>` when that is a slug of at most 64 characters, else `impact-` and 8 hex of the run
-    id's sha256. Pure: the runner prints it and never runs it."""
+    id's sha256 (the title names the run by that same form when its id is not `[A-Za-z0-9._-]{1,64}`). Pure: the runner prints it and never runs it."""
+    hashed = "impact-" + hashlib.sha256(str(run_id).encode("utf-8", "replace")).hexdigest()[:8]
     ident = f"impact-{run_id}"
     if len(ident) > ITEM_ID_MAX or not sources.MODULE_ID.fullmatch(ident):
-        ident = "impact-" + hashlib.sha256(str(run_id).encode("utf-8", "replace")).hexdigest()[:8]
-    title = f"Check {provider_label}'s change (agentflow run {run_id})"
+        ident = hashed
+    ref = run_id if RUN_REF.fullmatch(str(run_id)) else hashed  # the title names the run only by a plain id
+    title = f"Check {provider_label}'s change (agentflow run {ref})"
     notes = f"{', '.join(consumer_paths[:COMMAND_PATHS])} use {', '.join(provider_paths[:COMMAND_PATHS])}"
     return (f"In {consumer_label}: agentflow backlog add {shlex.quote(ident)} --title {shlex.quote(title)} "
             f"--notes {shlex.quote(notes)}")

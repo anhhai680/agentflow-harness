@@ -1524,9 +1524,14 @@ class FeatureLane:
         than the run's last `impact_listed` did. Never raises for the section: it is left out and a `graph_stale`
         says why."""
         body = self.run.dir / "pr.md"
-        body.write_text(render_pr_body(self.run, plan=self.ctx.values.get("plan") or None, early=early),
-                        encoding="utf-8")
-        _record_impact(self.run)
+        section = _impact_section(self.run)  # computed once: the body and the event come from the same rows
+        _IMPACT_HELD[self.run.id] = section
+        try:
+            text = render_pr_body(self.run, plan=self.ctx.values.get("plan") or None, early=early)
+        finally:
+            _IMPACT_HELD.pop(self.run.id, None)
+        body.write_text(text, encoding="utf-8")
+        _record_impact(self.run, section[1])
         return body
 
     def runner_commits_only(self, key: str) -> bool:
@@ -1664,6 +1669,9 @@ IMPACT_NO_TREE = "links: the pull request's impact section has no work tree to r
 IMPACT_FAILED = "links: the pull request's impact section could not be built"
 
 
+_IMPACT_HELD: dict[str, tuple[str | None, dict | None]] = {}  # a run's section while `write_pr_body` renders its body
+
+
 def _impact_stale(run: Run, reason: str) -> None:
     """One `graph_stale` per reason in the run. Never raises."""
     try:
@@ -1679,12 +1687,12 @@ def _impact_section(run: Run) -> tuple[str | None, dict | None]:
     changed in its work tree since its fork commit: the users of those paths in the other repositories, as last indexed,
     each with the command to run there. It names no path of this machine and runs nothing. Never raises: a section that
     cannot be built is none, with a `graph_stale` of a fixed reason."""
-    from agentflow import graph_impact, graph_links, graph_pin, graph_workspace, pack
-
-    path = graph_pin.links_path(run)
-    if path is None:
-        return None, None
     try:
+        from agentflow import graph_impact, graph_links, graph_pin, graph_workspace, pack
+
+        path = graph_pin.links_path(run)
+        if path is None:
+            return None, None
         worktree, base = run.state.get("worktree"), run.state.get("base_sha")
         if not (isinstance(worktree, str) and worktree and isinstance(base, str) and base):
             _impact_stale(run, IMPACT_NO_TREE)
@@ -1714,26 +1722,32 @@ def _impact_section(run: Run) -> tuple[str | None, dict | None]:
 
 
 def _impact_group(group, run_id: str, provider_label: str) -> list[str]:
-    """One consuming repository's block: its label, its index, its rows, and the command to run there."""
+    """One consuming repository's block: its label, its index, its rows, and the command to run there. Everything a
+    sibling wrote (the label, each row's paths, key and line) is shown in a code span or the fenced command, so
+    GitHub never turns `@scope`, `owner/repo#12` or `__init__` into a mention, a backlink or emphasis. A row whose text
+    holds a backtick or a line break (none passes `safe_row`) is left out and counted in "more"."""
     from agentflow import graph_impact
 
     commit = group.commit if re.fullmatch(r"[0-9a-f]{7,64}", str(group.commit)) else ""
     date = graph_impact.indexed_on(group.built_at)
     index = f"index at {commit[:7]}" if commit else "index commit unknown"
-    lines = [f"### {group.label}", "", index + (f", {date}" if date else ""), ""]
-    lines += [f"- {graph_impact.row_text(row)}" for row in group.rows]
-    if group.more:
-        lines.append(f"- and {group.more} more")
-    mine = sorted({row.consumer_path for row in group.rows})
-    theirs = sorted({row.provider_path for row in group.rows})
+    lines = [f"### `{group.label}`", "", index + (f", {date}" if date else ""), ""]
+    texts = [graph_impact.row_text(row) for row in group.rows]
+    kept = [(row, text) for row, text in zip(group.rows, texts) if "`" not in text and "\n" not in text and "\r" not in text]
+    more = group.more + len(group.rows) - len(kept)
+    lines += [f"- `{text}`" for _, text in kept]
+    if more:
+        lines.append(f"- and {more} more")
+    mine = sorted({row.consumer_path for row, _ in kept})
+    theirs = sorted({row.provider_path for row, _ in kept})
     command = graph_impact.ready_command(group.label, provider_label, run_id, mine, theirs)
     return [*lines, "", "```", command, "```", ""]
 
 
-def _record_impact(run: Run) -> None:
-    """Record `impact_listed` for the section a body now carries, once per distinct digest. Never raises."""
+def _record_impact(run: Run, payload: dict | None) -> None:
+    """Record `impact_listed` for the section a body now carries (its `payload`), once per distinct digest. Never
+    raises."""
     try:
-        _, payload = _impact_section(run)
         if payload is None:
             return
         last = [e for e in run.events.read() if e["type"] == "impact_listed"]
@@ -1771,7 +1785,9 @@ def issue_line(params: dict) -> str | None:
 def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) -> str:
     """The draft pull request's body: plan link, spend vs budget, gate summary, the verification story, the conformance audit, skipped steps and reasons,
     effort changes with reasons, footer mismatches, refine rounds, then the attribution line. `early`: the body of a
-    draft opened before `finish` (`ci.early_pr_after`), whose first line says review is still running."""
+    draft opened before `finish` (`ci.early_pr_after`), whose first line says review is still running. It writes no
+    file and no event but one: for a run with pinned links, a Cross-repository impact section that cannot be built is
+    left out and recorded as a `graph_stale` (once per reason); `write_pr_body` records `impact_listed`."""
     run.refresh()
     state = run.state
     branch = state.get("branch") or "?"
@@ -1806,7 +1822,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) ->
         _section("Gates", _gate_lines(state)),
         _section("Verification", verification.render_pr(found, story, verification.stale_sha(events))),
         _conformance(run, events),
-        _impact_section(run)[0],
+        (_IMPACT_HELD[run.id] if run.id in _IMPACT_HELD else _impact_section(run))[0],
         _section("Skipped steps", _skipped_lines(state)),
         _section("Effort changes", efforts),
         _section("Footer mismatches", footers),
