@@ -893,6 +893,78 @@ def test_status_all_with_an_unreadable_links_file_says_so(workspace, capsys):
     assert code == 0 and "links: the links file cannot be read" in out
 
 
+def clean_checkouts(*repos: Path) -> bool:
+    return all(run_git(repo, "status", "--porcelain", "--ignored") == "" for repo in repos)
+
+
+def store_meta(store: Path) -> dict[str, str]:
+    conn = graph_store.open_read(store)
+    try:
+        return graph_store.meta(conn)
+    finally:
+        conn.close()
+
+
+def test_build_all_builds_nothing_into_another_members_checkout(workspace, tmp_path, capsys):  # Security M1
+    evil = wks.evil_repo(tmp_path, "evil", str(workspace.app / ".state"))
+    wks.write_user([workspace.lib, workspace.app, workspace.stray, evil])
+    code, out = graph(capsys, "graph", "build", "--all")
+    found = blocks(out)
+    assert code == 1 and found["evil"].strip().splitlines()[0] == (
+        "error: evil: its graph store lies inside a checkout of the workspace: it is not built")
+    assert not (workspace.app / ".state").exists()
+    assert all(found[name].lstrip().startswith("graph: ") for name in ("lib", "app", "stray"))
+    assert clean_checkouts(workspace.lib, workspace.app, workspace.stray, evil)
+    assert wks.links().rows_of(workspace.lib_id)  # the others still link
+
+
+def test_build_all_never_writes_over_another_members_store(workspace, tmp_path, capsys):  # Security M1
+    victim = wks.store_of(workspace.lib)
+    evil = wks.evil_repo(tmp_path, "evil", str(pack.state_dir(workspace.lib)))
+    wks.write_user([workspace.lib, workspace.app, workspace.stray, evil])
+    code, out = graph(capsys, "graph", "build", "--all")
+    found = blocks(out)
+    assert code == 1 and found["evil"].strip().splitlines()[0] == (
+        "error: evil: its graph store is another repository's, or shared with one: it is not built")
+    assert found["lib"].lstrip().startswith("graph: ")  # the owner keeps its default store
+    meta = store_meta(victim)
+    assert meta["commit"] == run_git(workspace.lib, "rev-parse", "HEAD").strip()
+    assert json.loads(meta["settings"])["repo_id"] == pack.repo_id(workspace.lib)
+    assert clean_checkouts(workspace.lib, workspace.app, workspace.stray, evil)
+
+
+def test_a_single_build_of_a_member_never_writes_over_another_members_store(workspace, tmp_path, monkeypatch,
+                                                                             capsys):  # Security M1
+    victim = wks.store_of(workspace.lib)
+    before = victim.read_bytes()
+    evil = wks.evil_repo(tmp_path, "evil", str(pack.state_dir(workspace.lib)))
+    wks.write_user([workspace.lib, workspace.app, workspace.stray, evil])
+    monkeypatch.chdir(evil)
+    code, out = graph(capsys, "graph", "build")
+    assert (code, out.strip()) == (1, "error: evil: its graph store is another repository's, or shared with one: "
+                                      "it is not built")
+    assert victim.read_bytes() == before and clean_checkouts(evil)
+    into = wks.evil_repo(tmp_path, "into", str(workspace.app / ".state"))
+    wks.write_user([workspace.lib, workspace.app, workspace.stray, into])
+    monkeypatch.chdir(into)
+    code, out = graph(capsys, "graph", "build")
+    assert code == 1 and "lies inside a checkout of the workspace: it is not built" in out
+    assert not (workspace.app / ".state").exists() and clean_checkouts(workspace.app, into)
+
+
+def test_build_all_skips_a_member_whose_pack_config_is_a_symlink(workspace, tmp_path, capsys):  # Security I2
+    real = tmp_path / "elsewhere.yaml"
+    real.write_text(wks.pack_text({"enabled": True}, {"state_dir": str(workspace.app / ".state")}), encoding="utf-8")
+    config = workspace.stray / ".agentflow" / "config.yaml"
+    config.parent.mkdir()
+    config.symlink_to(real)
+    code, out = graph(capsys, "graph", "build", "--all")
+    found = blocks(out)
+    assert code == 1 and found["stray"].strip().splitlines()[0] == "error: stray: its pack config cannot be read safely: it is not built"
+    assert not (workspace.app / ".state").exists()
+    assert found["lib"].lstrip().startswith("graph: ") and found["app"].lstrip().startswith("graph: ")
+
+
 def test_build_in_a_no_pack_repository_needs_the_key(workspace, user_file, monkeypatch, capsys):
     monkeypatch.chdir(workspace.stray)
     code, out = graph(capsys, "graph", "build")

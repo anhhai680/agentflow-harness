@@ -1751,11 +1751,16 @@ def _graph_build_here(repo: Path, args: argparse.Namespace, cfg, why: Exception 
     """`graph build` in one repository. A pack with `graph.enabled` builds as before. Otherwise, with the user's
     `workspace.graph` on and the checkout in the workspace, it builds (a pack that has it off, or no pack, from the
     engine's settings); else it says why not. A linked repository is relinked afterwards."""
-    from agentflow import graph_build, graph_report, graph_workspace
+    from agentflow import graph_build, graph_report, graph_store, graph_workspace, pack
     from agentflow.doctor import printable
 
     key = graph_workspace.enabled()
     member = _graph_member(repo) if key else None
+    if member is not None:  # a member's store may not land in another member's tree or over its store
+        refused = graph_workspace.refusal_at(member, graph_store.path_for(pack.state_dir(repo)))
+        if refused is not None:
+            print(f"error: {printable(refused)}")
+            return 1
     try:
         if cfg is not None and cfg.graph.enabled:
             result = graph_build.build(repo, cfg, full=args.full)
@@ -1794,7 +1799,8 @@ def _graph_all(args: argparse.Namespace) -> int:
         if given:
             print(f"error: --all cannot be combined with {why}")
             return 1
-    found, notes = graph_workspace.members()
+    placed, notes = graph_workspace.placements()
+    found = [place.member for place in placed]
     if not found:
         if _workspace_or_error() is None:
             return 1
@@ -1806,14 +1812,19 @@ def _graph_all(args: argparse.Namespace) -> int:
     failed = False
     first = True
     shown_lines: list[str] = []
-    for member in found:
+    for place in placed:
+        member = place.member
         if not member.indexed:
             continue
         print(("" if first else "\n") + f"== {printable(member.label)} (-C {shlex.quote(printable(member.path))}) ==")
         first = False
         try:
-            if building:
-                result = graph_build.build_with(member.path, graph_workspace.settings_for(member), full=args.full)
+            if building and place.note is not None:  # nothing is built where it would land in another member
+                print(f"error: {printable(place.note)}")
+                failed = True
+            elif building:
+                result = graph_build.build_with(member.path, graph_workspace.settings_for(member), full=args.full,
+                                                store=place.store)
                 print("\n".join(graph_report.build_lines(result)))
             else:
                 shown = _graph_read(member.path, args)

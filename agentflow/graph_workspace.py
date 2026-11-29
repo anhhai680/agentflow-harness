@@ -175,6 +175,7 @@ class _Found:
     # it cannot be resolved
     store: str | None  # the same, symlinks resolved (compared with the others)
     default: str  # the store at the default state dir, symlinks resolved
+    pack_state: str = "absent"  # `_pack_data`'s verdict on its pack config: absent, refused or read
 
 
 def _real(path: Path) -> str:
@@ -231,7 +232,7 @@ def _members() -> tuple[bool, list[_Found], list[str]]:
             store = _real(path) if path is not None else None
         except Exception:
             path, store, default = None, None, ""
-        out.append(_Found(member, path, store, default))
+        out.append(_Found(member, path, store, default, state))
     return key, out, notes
 
 
@@ -240,6 +241,41 @@ def members() -> tuple[list[Member], list[str]]:
     cannot be read. Never raises."""
     _, found, notes = _members()
     return [entry.member for entry in found], notes
+
+
+@dataclass(frozen=True)
+class Placement:
+    member: Member
+    store: Path | None  # the store its build writes, as its pack names it (read from the share gate's document)
+    note: str | None  # why it is not built, or None
+
+
+def placements() -> tuple[list[Placement], list[str]]:
+    """Each member with the store its build writes and, when it may not be built, the note saying why: its pack
+    config is a symlink or cannot be read as one (`_pack_data`), or its store breaks `_refusal`'s placement rules (a
+    store inside any member's checkout, or another member's own or default store). `graph build --all` builds
+    nothing for a refused member. Never raises."""
+    _, found, notes = _members()
+    out: list[Placement] = []
+    for entry in found:
+        if entry.pack_state == "refused":
+            note: str | None = f"{entry.member.label}: its pack config cannot be read safely: it is not built"
+        else:
+            note = _refusal(entry.member, entry.store, entry.default, found, building=True)
+        out.append(Placement(entry.member, entry.path, note))
+    return out, notes
+
+
+def refusal_at(member: Member, store: Path) -> str | None:
+    """The note refusing a build of `member` into `store` (`graph build` in one member of the workspace), by
+    `_refusal`'s rules against the other members; None when it may be built there. Never raises."""
+    try:
+        _, found, _ = _members()
+        entry = next((e for e in found if e.member.id == member.id), None)
+        real: str | None = _real(store)
+    except Exception:
+        found, entry, real = [], None, None
+    return _refusal(member, real, entry.default if entry is not None else "", found, building=True)
 
 
 def settings_for(member: Member) -> graph_build.Settings:
@@ -279,38 +315,45 @@ def _meta_value(conn: sqlite3.Connection, key: str) -> object:
     return None if row is None else row[0]
 
 
-def _refusals(found: list[_Found]) -> dict[str, str]:
-    """The linked members whose store may not be read, each with its note: a store path that cannot be resolved,
-    that lies inside any member's checkout, or that is another member's store (its own or its default one) or is
-    shared with one. A member keeps its own default store when another one names it. A pack's `paths.state_dir`
-    is the sibling's own text, so this is what stops one repository's pack presenting another's index as its own.
+def _refusal(member: Member, store: str | None, default: str, found: list[_Found], *,
+             building: bool = False) -> str | None:
+    """The note refusing `member`'s store `store` (symlinks resolved; None when it cannot be resolved), else None:
+    a store that lies inside any member's checkout, or that is another member's store (its own or its default one) or
+    is shared with one. A member keeps its own default store (`default`) when another one names it. A pack's
+    `paths.state_dir` is the sibling's own text, so this is what stops one repository's pack presenting another's
+    index as its own, or a build writing into another member's tree or over its store. `building` picks the
+    notes' ending (`it is not built` instead of the relink's).
 
     Paths are compared with `graph_store.within` and `graph_store.same_path` (inode, then a casefolded NFC text), so
     a case or normalization variant on an insensitive filesystem is no way around it. By design this can only deny:
     a member that keeps its store at a custom state dir another pack also names is refused with it, and its links
     are dropped until the two paths differ; a member's own default store is never taken from it this way."""
-    checkouts = [_real(entry.member.path) for entry in found]
+    label = member.label
+    if store is None:
+        return f"{label}: its state dir cannot be found: " + ("it is not built" if building else "its links are dropped")
+    tail = "it is not built" if building else "it is not read"
+    if any(graph_store.within(store, _real(entry.member.path)) for entry in found):
+        return f"{label}: its graph store lies inside a checkout of the workspace: {tail}"
+    for other in found:
+        if other.member.id == member.id or not any(
+                theirs and graph_store.same_path(store, theirs) for theirs in (other.store, other.default)):
+            continue
+        if default and graph_store.same_path(store, default) and not (
+                other.default and graph_store.same_path(store, other.default)):
+            continue  # the other one names this member's own default store: that one is refused, not this
+        return f"{label}: its graph store is another repository's, or shared with one: {tail}"
+    return None
+
+
+def _refusals(found: list[_Found]) -> dict[str, str]:
+    """The linked members whose store may not be read, each with its note (`_refusal`)."""
     refused: dict[str, str] = {}
     for entry in found:
-        member, store = entry.member, entry.store
-        if not member.linked:
+        if not entry.member.linked:
             continue
-        if store is None:
-            refused[member.id] = f"{member.label}: its state dir cannot be found: its links are dropped"
-            continue
-        if any(graph_store.within(store, root) for root in checkouts):
-            refused[member.id] = f"{member.label}: its graph store lies inside a checkout of the workspace: it is not read"
-            continue
-        for other in found:
-            if other.member.id == member.id or not any(
-                    theirs and graph_store.same_path(store, theirs) for theirs in (other.store, other.default)):
-                continue
-            if graph_store.same_path(store, entry.default) and not (
-                    other.default and graph_store.same_path(store, other.default)):
-                continue  # the other one names this member's own default store: that one is refused, not this
-            refused[member.id] = (f"{member.label}: its graph store is another repository's, or shared with one: "
-                                  "it is not read")
-            break
+        note = _refusal(entry.member, entry.store, entry.default, found)
+        if note is not None:
+            refused[entry.member.id] = note
     return refused
 
 

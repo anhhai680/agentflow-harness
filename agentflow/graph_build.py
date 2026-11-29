@@ -239,15 +239,16 @@ def build(repo: Path, cfg: Config, *, full: bool = False, download: bool = True,
 
 
 def build_with(repo: Path, settings: Settings, *, full: bool = False, download: bool = True,
-               commit: str | None = None, deadline: float | None = None) -> Result:
+               commit: str | None = None, deadline: float | None = None, store: Path | None = None) -> Result:
     """`build` from `settings`, whatever `graph.enabled` says: the caller decided the repository is built. The store
-    is at `pack.state_dir`'s place (the default for a repository with no pack); nothing is written in the checkout."""
+    is `store` when given (the path a workspace member's placement was checked at), else at `pack.state_dir`'s place
+    (the default for a repository with no pack); nothing is written in the checkout."""
     started = time.monotonic()
     if not graph_store.fts5_available():
         raise BuildError("this Python's SQLite has no FTS5: use a Python whose SQLite has FTS5")
     repo = Path(repo)
     target = _target(repo, settings.base_branch, commit)
-    store = graph_store.path_for(pack.state_dir(repo))
+    store = Path(store) if store is not None else graph_store.path_for(pack.state_dir(repo))
     checkout = pack.checkout_root(repo)
     try:  # before the lock: nothing is made inside the checkout
         graph_store.outside(store, checkout)
