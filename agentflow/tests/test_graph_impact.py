@@ -163,7 +163,7 @@ def test_json_has_the_same_rows_uncut(workspace, capsys, monkeypatch):
     [app] = [g for g in data["used_outside"] if g["repo"] == "app"]
     assert len(app["rows"]) == 29 and app["more"] == 0 and data["repos_more"] == 0 and data["dropped"] == 0
     assert set(shown) <= {row["text"] for row in app["rows"]}
-    assert data["used_here"] == [{"path": "toylib/cli.py", "kind": "imports", "target": GREET}]
+    assert data["used_here"] == [{"path": "toylib/cli.py", "kind": kind, "target": GREET} for kind in ("imports", "references")]
     assert data["commit"] == run_git(workspace.lib, "rev-parse", "HEAD").strip() and data["off"] == ""
     assert set(app["rows"][0]) == {"path", "line", "key", "grain", "confidence", "provider_path", "text"}
 
@@ -485,11 +485,13 @@ def test_an_unlisted_repository_in_a_link_status_line_uses_the_hash_label():
 def test_importers_lists_the_files_that_use_a_path(workspace):
     conn = graph_store.open_read(graph_store.path_for(pack.state_dir(workspace.lib)))
     try:
-        assert graph_store.importers(conn, [GREET], 10) == [("toylib/cli.py", "imports", GREET)]
-        assert graph_store.importers(conn, [GREET, "toylib/cli.py", "nope.py"], 10) == [("toylib/cli.py", "imports", GREET)]
+        used = [("toylib/cli.py", "imports", GREET), ("toylib/cli.py", "references", GREET)]  # `hello` is called there
+        assert graph_store.importers(conn, [GREET], 10) == used
+        assert graph_store.importers(conn, [GREET, "toylib/cli.py", "nope.py"], 10) == used
         assert graph_store.importers(conn, ["toylib/cli.py"], 10) == []  # nothing imports it
         assert graph_store.importers(conn, [], 10) == [] and graph_store.importers(conn, [GREET], 0) == []
-        assert graph_store.importers(conn, [f"p{n}.py" for n in range(1200)] + [GREET], 10) == [("toylib/cli.py", "imports", GREET)]
+        assert graph_store.importers(conn, [f"p{n}.py" for n in range(1200)] + [GREET], 10) == used
+        assert graph_store.importers(conn, [GREET], 1) == used[:1]
     finally:
         conn.close()
 
@@ -517,3 +519,44 @@ def test_importers_counts_references_and_tests_and_cuts_to_the_cap(tmp_path):
         assert graph_store.importers(conn, ["lib.py"], 2) == [("a.py", "imports", "lib.py"), ("b.py", "references", "lib.py")]
     finally:
         conn.close()
+
+
+def test_importers_finds_a_reference_that_has_no_import(tmp_path, monkeypatch):
+    """A same-package Java `references` edge ends at a symbol node, and no import edge backs it: a real resolved edge."""
+    from test_graph_cli import make_repo
+
+    from agentflow.config import load_config
+
+    root = make_repo(tmp_path / "repo")
+    folder = root / "src" / "org" / "acme"
+    folder.mkdir(parents=True)
+    (folder / "Tax.java").write_text("package org.acme;\n\npublic class Tax {\n    public int rate() { return 1; }\n}\n")
+    (folder / "Biller.java").write_text("package org.acme;\n\npublic class Biller {\n    public int bill() {\n"
+                                        "        Tax t = new Tax();\n        return t.rate();\n    }\n}\n")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "java")
+    graph_build.build(root, load_config(root / ".agentflow" / "config.yaml"), download=False)
+    conn = graph_store.open_read(graph_store.path_for(pack.state_dir(root)))
+    try:
+        edges = list(conn.execute("SELECT s.kind, d.kind, e.kind FROM edges e JOIN nodes s ON s.id = e.src JOIN nodes d ON d.id = e.dst"
+                                  " WHERE s.path = 'src/org/acme/Biller.java' AND e.kind != 'contains'"))
+        if not edges:
+            pytest.skip("the tree-sitter grammars are not in uv's cache: run `agentflow graph build` once with network access")
+        assert edges == [("symbol", "symbol", "references")]  # no `imports` edge, and the target is a symbol
+        found = graph_store.importers(conn, ["src/org/acme/Tax.java"], 10)
+        assert found == [("src/org/acme/Biller.java", "references", "src/org/acme/Tax.java")]  # the file, not the symbol id
+        assert graph_store.importers(conn, ["src/org/acme/Biller.java"], 10) == []
+    finally:
+        conn.close()
+    monkeypatch.chdir(root)
+    assert "- src/org/acme/Biller.java references src/org/acme/Tax.java" in _text_of(["--path", "src/org/acme/Tax.java"])
+
+
+def _text_of(argv: list[str]) -> str:
+    import contextlib
+    import io
+
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        assert flow.main(["graph", "impact", *argv]) == 0
+    return buffer.getvalue()

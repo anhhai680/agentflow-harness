@@ -791,7 +791,8 @@ IMPORT_EDGES = ("imports", "references", "tests")
 
 def importers(conn: sqlite3.Connection, paths: Sequence[str], cap: int) -> list[tuple[str, str, str]]:
     """`(source path, edge kind, target path)` for each `imports`, `references` or `tests` edge that ends at the file
-    node of one of `paths` and starts in another file, sorted and cut to `cap`; a row of another type is skipped.
+    node, or at a symbol node (a `references` edge ends at one), of one of `paths` and starts in another file, once
+    per source file, kind and target file, sorted and cut to `cap`; a row of another type is skipped.
 
     `sqlite3.Error` propagates: the caller catches it."""
     found: set[tuple[str, str, str]] = set()
@@ -800,7 +801,7 @@ def importers(conn: sqlite3.Connection, paths: Sequence[str], cap: int) -> list[
         part = list(paths[at:at + _CHUNK])
         marks = ", ".join("?" for _ in part)
         query = (f"SELECT DISTINCT s.path, e.kind, d.path FROM edges e JOIN nodes d ON d.id = e.dst"
-                 f" JOIN nodes s ON s.id = e.src WHERE e.kind IN ({kinds}) AND d.kind = 'file' AND d.path IN ({marks})"
+                 f" JOIN nodes s ON s.id = e.src WHERE e.kind IN ({kinds}) AND d.kind IN ('file', 'symbol') AND d.path IN ({marks})"
                  " AND s.path != d.path ORDER BY s.path, e.kind, d.path LIMIT ?")
         found.update(row for row in conn.execute(query, (*IMPORT_EDGES, *part, max(cap, 0))) if _typed(row, (str, str, str)))
     return sorted(found)[:max(cap, 0)]
