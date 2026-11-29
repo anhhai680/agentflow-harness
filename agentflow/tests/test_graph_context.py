@@ -833,3 +833,43 @@ def test_a_block_line_over_the_cap_ends_in_an_ellipsis():
     lines = graph_report.show_lines(node, [], "d" * 40)
     quoted = [line for line in lines if line.startswith("  | ")][-1]
     assert quoted == "  | " + "x" * (graph_report.BLOCK_CHARS - 1) + "…"
+
+
+# --- the run end to end ---
+
+
+def test_feature_run_end_to_end_with_the_graph_on(flow_repo):
+    """A backlog pack with the graph on, one earlier finished run that touched `src/a.py`, and a fake-agent feature
+    run for the item whose one task's `Files:` names `src/a.py`: the task's prompt names the earlier run and the
+    graph command, the run's snapshot is gone once it is done, and its signals carry the context layer's."""
+    from test_feature_lane import BIG, IMPL, plan_text
+    from test_graph_lane import CODE, GRAPH, HEADING, PLAN, SPEC, SPEC_TEXT, _commit, _walk, prompts
+
+    from agentflow.pipeline import RunOptions, start
+    from agentflow.signals import run_signals
+
+    flow_repo.configure({**BIG, **GRAPH})
+    base = _commit(flow_repo.root, {**CODE, "src/a.py": "def a():\n    return 1\n"})
+    last = _commit(flow_repo.root, {"src/a.py": "def a():\n    return 2\n"}, "change a")
+    earlier = flow_repo.new_run({"module": "demo"})
+    earlier.emit("run_updated", base_sha=base)
+    earlier.emit("step_committed", key="build/build/task-1/implement", sha=last, summary="changed a")
+    earlier.emit("run_finished")
+    done = {"status": "done", "summary": "did it"}
+    flow_repo.script({
+        "define/draft": [{"write": {SPEC: SPEC_TEXT}, "result": done}],
+        "plan/plan": [{"write": {PLAN: plan_text(count=1, files={1: ["src/a.py"]})}, "result": done}],
+        IMPL.format(n=1): [{"write": {"src/a.py": "def a():\n    return 3\n"}, "result": done}],
+    })
+
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"module": "demo"}, RunOptions(to_phase="review"))
+    assert run.id != earlier.id
+    _walk(flow_repo, run)
+    run.refresh()
+
+    assert run.state["status"] == "done"
+    prompt = prompts(flow_repo, IMPL.format(n=1))[0]
+    assert HEADING in prompt and f"run {earlier.id}" in prompt and "graph why" in prompt
+    assert not (run.dir / graph_pin.SNAPSHOT).exists()  # released at the end
+    sig = run_signals(run.events.read(), {})
+    assert "context_tokens:build" in sig and "questions_to_human" in sig
