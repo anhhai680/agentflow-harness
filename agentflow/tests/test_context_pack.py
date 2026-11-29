@@ -168,13 +168,26 @@ def test_file_imported_by_and_plain():
     assert "- i1.py" in got  # a file with no fact that is not a seed is a plain line
 
 
-def test_seed_file_without_a_fact_is_left_out_but_with_one_it_stays():
+def test_quiet_seed_file_needs_a_fact_but_a_loud_one_does_not():
     lib = node("file", "lib.py")
     other = node("file", "other.py")
     user = node("file", "user.py")
     g = graph([lib, other, user], [edge(other, lib, "references"), edge(user, lib, "imports", origin="user.py")])
-    got = lines(select([Seed(lib.id, 1.0), Seed(other.id, 0.9)], g, C, 800))
-    assert got == ["- lib.py — imported by user.py", "- user.py"]
+    quiet = [Seed(lib.id, 1.0, True), Seed(other.id, 0.9, True)]
+    assert lines(select(quiet, g, C, 800)) == ["- lib.py \u2014 imported by user.py", "- user.py"]
+    loud = [Seed(lib.id, 1.0), Seed(other.id, 0.9)]  # a search or changed-file seed: a bare path still helps
+    assert lines(select(loud, g, C, 800)) == ["- lib.py \u2014 imported by user.py", "- other.py", "- user.py"]
+    both = [Seed(other.id, 0.9, True), Seed(other.id, 0.8)]  # the same path named by a quiet and a loud seed
+    assert "- other.py" in lines(select(both, g, C, 800))
+    assert Seed("a", 1.0) == Seed("a", 1.0, False)
+
+
+def test_quiet_seed_file_with_a_test_keeps_its_line():
+    mod = node("file", "m.py")
+    test = node("file", "tests/test_m.py")
+    g = graph([mod, test], [edge(test, mod, "tests", origin=test.path)])
+    got = lines(select([Seed(test.id, 1.0, True), Seed(mod.id, 0.9, True)], g, C, 800))
+    assert got == ["- tests/test_m.py \u2014 tests m.py"]
 
 
 def test_render_each_context_kind_exactly():
@@ -347,3 +360,48 @@ def test_constants():
     assert (cp.HOPS, cp.EXACT, cp.HEURISTIC, cp.FANOUT, cp.CANDIDATES, cp.TITLE_MAX) == (2, 0.6, 0.3, 20, 300, 80)
     assert (cp.SEARCH_SEEDS, cp.SEARCH_WEIGHT, cp.SEARCH_DECAY) == (5, 0.5, 0.8)
     assert cp.KIND_ORDER == ("symbol", "file", "decision", "requirement", "section", "item", "run", "lesson")
+
+
+def test_rank_does_not_go_past_two_hops_through_a_seed_improved_in_the_same_hop():
+    b = node("symbol", "b.py", "b")
+    c = node("symbol", "c.py", "c")
+    x, y, z = (node("symbol", f"{n}.py", n) for n in "xyz")
+    g = graph([b, c, x, y, z], [edge(b, c), edge(c, x), edge(x, y), edge(y, z)])
+    got = dict(rank([Seed(b.id, 1.0), Seed(c.id, 0.5)], g))
+    assert got[c.id] == pytest.approx(0.6)  # improved by b in hop 1
+    assert got[x.id] == pytest.approx(cp.EXACT * cp.EXACT)  # b -> c -> x: two hops from b
+    assert got[y.id] == pytest.approx(0.5 * cp.EXACT * cp.EXACT)  # c's own seed weight, two hops; never b's three
+    assert z.id not in got
+    only_b = dict(rank([Seed(b.id, 1.0)], g))
+    assert y.id not in only_b
+
+
+def test_rank_is_the_same_whatever_the_ids_sort_as():
+    def build(names):  # the roles are fixed (seed, seed, then a chain); only how their ids sort changes
+        b, c, x, y, z = (node("symbol", f"{n}.py", n) for n in names)
+        g = graph([b, c, x, y, z], [edge(b, c), edge(c, x), edge(x, y), edge(y, z)])
+        got = dict(rank([Seed(b.id, 1.0), Seed(c.id, 0.5)], g))
+        return {role: round(got[n.id], 6) if n.id in got else None for role, n in zip("bcxyz", (b, c, x, y, z))}
+
+    forward = build("bcxyz")
+    assert forward == {"b": 1.0, "c": 0.6, "x": 0.36, "y": 0.18, "z": None}
+    assert build("cbzyx") == forward
+    assert build("zyxcb") == forward
+
+
+def test_lowest_pr_number_is_compared_as_a_number():
+    run = node("run", "runs", "r1", trust="runner", sig="feature; done")
+    p9 = Node("pr:9", "pr", "#9", "runs", 1, 1, "runner", "", "draft")
+    p10 = Node("pr:10", "pr", "#10", "runs", 1, 1, "runner", "", "draft")
+    g = graph([run, p9, p10], [edge(run, p10, "contains"), edge(run, p9, "contains")])
+    assert lines(select([Seed(run.id, 1.0)], g, C, 800)) == ["- run r1 (feature, done, PR #9)"]
+
+
+def test_run_signature_with_a_missing_pipeline_is_not_mislabelled():
+    status_only = node("run", "runs", "r1", trust="runner", sig="done; item: x; 2026-11-26..2026-11-27")
+    full = node("run", "runs", "r2", trust="runner", sig="feature; done; item: x; 2026-11-26..2026-11-26")
+    none = node("run", "runs", "r3", trust="runner", sig="; item: x")
+    three = node("run", "runs", "r4", trust="runner", sig="a; b; c")
+    g = graph([status_only, full, none, three])
+    got = lines(select([Seed(n.id, 1.0 - i / 10) for i, n in enumerate([status_only, full, none, three])], g, C, 800))
+    assert got == ["- run r1 (done)", "- run r2 (feature, done)"]

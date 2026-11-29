@@ -54,6 +54,7 @@ _NEVER = ("answer", "pr")
 class Seed:
     node_id: str
     weight: float
+    quiet: bool = False  # a path the step already names (a task's `Files:`): its file node needs a fact to get a line
 
 
 @dataclass(frozen=True)
@@ -105,10 +106,11 @@ def rank(seeds: Sequence[Seed], graph: Subgraph) -> list[tuple[str, float]]:
             best[seed.node_id] = seed.weight
     frontier = sorted(best)
     for _ in range(HOPS):
+        prev = dict(best)  # a node is expanded with its score as of the end of the last hop, so nothing goes past HOPS
         improved: set[str] = set()
         for current in frontier:
             for edge, other in adjacency.get(current, [])[:FANOUT]:
-                score = best[current] * _factor(edge)
+                score = prev[current] * _factor(edge)
                 if score > best.get(other, float("-inf")):
                     best[other] = score
                     improved.add(other)
@@ -143,7 +145,7 @@ class _Index:
         self.tested_by: dict[str, set[str]] = {}  # a path -> the origin paths of the tests edges to it
         self.subjects: dict[str, set[str]] = {}  # a node id -> the paths it tests
         self.touched: dict[str, set[str]] = {}
-        self.pr: dict[str, str] = {}  # a run id -> the number of the pr it contains
+        self.pr: dict[str, int] = {}  # a run id -> the number of the pr it contains
         self.items: dict[str, set[str]] = {}  # a doc's path -> the names of the items it specifies
         for edge in graph.edges:
             src, dst = graph.nodes.get(edge.src), graph.nodes.get(edge.dst)
@@ -158,7 +160,7 @@ class _Index:
                 self.touched.setdefault(edge.src, set()).add(dst.path)
             elif edge.kind == "contains" and src is not None and src.kind == "run" and dst is not None and dst.kind == "pr":
                 if _PR_NAME.fullmatch(dst.name):
-                    number = dst.name[1:]
+                    number = int(dst.name[1:])
                     if edge.src not in self.pr or number < self.pr[edge.src]:  # the lowest number, whatever the edge order
                         self.pr[edge.src] = number
             elif edge.kind == "specifies" and _usable(src) and dst is not None and dst.kind == "item" and _usable(dst):
@@ -182,7 +184,7 @@ def _symbol(node: Node, index: _Index) -> str | None:
     return line
 
 
-def _file(node: Node, index: _Index, seeds: Collection[str]) -> str | None:
+def _file(node: Node, index: _Index, quiet: Collection[str]) -> str | None:
     if not SAFE_ID.fullmatch(node.path):
         return None
     subject = _paths(index.subjects.get(node.id, ()))
@@ -191,7 +193,7 @@ def _file(node: Node, index: _Index, seeds: Collection[str]) -> str | None:
     importers = _paths(index.imports.get(node.id, set()) - {node.path})
     if importers:
         return f"- {node.path} — imported by {', '.join(importers)}"
-    return None if node.id in seeds else f"- {node.path}"  # a seed is a path the step names: only a fact earns a line
+    return None if node.id in quiet else f"- {node.path}"  # a path the step names: only a fact earns a line
 
 
 def _section(node: Node, index: _Index) -> str | None:
@@ -217,11 +219,18 @@ def _item(node: Node) -> str | None:
 
 
 def _run(node: Node, index: _Index) -> str | None:
-    parts = node.signature.split("; ")
-    if not SAFE_ID.fullmatch(node.name) or len(parts) < 2 or not all(_WORD.fullmatch(p) for p in parts[:2]):
+    # `graph_runs` builds the signature from the parts that are not empty: `<pipeline>; <status>; item: <name>;
+    # <day>..<day>`. The pipeline can be missing, so the leading plain words (no `:` and no `..`) are read by count:
+    # two are pipeline and status, one is the status alone, none drops the line. A part is never guessed at.
+    words: list[str] = []
+    for part in node.signature.split("; "):
+        if not _WORD.fullmatch(part) or ".." in part:
+            break
+        words.append(part)
+    if not SAFE_ID.fullmatch(node.name) or not 1 <= len(words) <= 2:
         return None
     pr = index.pr.get(node.id)
-    head = f"- run {node.name} ({parts[0]}, {parts[1]}{', PR #' + pr if pr else ''})"
+    head = f"- run {node.name} ({', '.join(words)}{f', PR #{pr}' if pr else ''})"
     touched = _paths(index.touched.get(node.id, ()))
     return f"{head} touched {', '.join(touched)}" if touched else head
 
@@ -232,11 +241,11 @@ def _lesson(node: Node) -> str | None:
     return f'- lesson {node.name} — "{_title(node.text.split(" — ", 1)[0])}"'
 
 
-def _line(node: Node, index: _Index, seeds: Collection[str]) -> str | None:
+def _line(node: Node, index: _Index, quiet: Collection[str]) -> str | None:
     if node.kind == "symbol":
         return _symbol(node, index)
     if node.kind == "file":
-        return _file(node, index, seeds)
+        return _file(node, index, quiet)
     if node.kind in ("section", "requirement"):
         return _section(node, index)
     if node.kind == "decision":
@@ -264,13 +273,15 @@ def select(seeds: Sequence[Seed], graph: Subgraph, commit: str, max_tokens: int,
            skip_paths: Collection[str] = ()) -> Pack:
     """The pointer block for `seeds`, whole lines only and at most `max_tokens` by `lessons.estimate_tokens`.
 
-    `skip_paths` are paths whose nodes never get a line (what the step already names). An empty `Pack` comes back
-    when `max_tokens` is not above 0 or no line fits.
+    `skip_paths` are paths whose nodes never get a line. A `quiet` seed's file node gets a line only for a fact (a
+    test of it or an importer) unless another seed is not quiet. An empty `Pack` comes back when `max_tokens` is not
+    above 0 or no line fits.
     """
     if max_tokens <= 0:
-        return Pack("", (), (), 0, "")
+        return Pack("", (), (), 0, "")  # the pack is off, so nothing is "dropped" (a cap too small for any line drops them all)
     index = _Index(graph)
-    seed_ids = {s.node_id for s in seeds}
+    loud = {s.node_id for s in seeds if not s.quiet}
+    quiet = {s.node_id for s in seeds if s.quiet} - loud
     skip = frozenset(skip_paths)
     ids: list[str] = []
     lines: list[str] = []
@@ -278,7 +289,7 @@ def select(seeds: Sequence[Seed], graph: Subgraph, commit: str, max_tokens: int,
         node = graph.nodes[node_id]
         if not _usable(node) or node.path in skip:
             continue
-        line = _line(node, index, seed_ids)
+        line = _line(node, index, quiet)
         if line is not None:
             ids.append(node_id)
             lines.append(line)
