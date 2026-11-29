@@ -71,6 +71,13 @@ BRIEF_ARG = "--append-system-prompt-file"  # a run session's brief (`lanes.build
 # other call has it dropped from the inherited environment and the pack's `defaults.env`, so its rules are never lost.
 NO_CLAUDE_MDS_ENV = "CLAUDE_CODE_DISABLE_CLAUDE_MDS"
 GRAPH_SNAPSHOT_ENV = "AGENTFLOW_GRAPH_SNAPSHOT"  # the run's pinned graph snapshot, for the `agentflow graph` commands a session runs
+# The `agentflow graph` subcommands a read-only role may run on the run's snapshot (`graph_allow`). Never `build`.
+GRAPH_READ = ("status", "query", "show", "why")
+# A `graph_allow` command: an absolute path of these characters only, so no shell word splitting, quoting, expansion or
+# option reaches the rule; `_rule_unsafe` is checked too. Anything else gets no rule, and the call runs as it would.
+GRAPH_CMD = re.compile(r"/[A-Za-z0-9._/-]{1,4095}")
+# The Claude tools that change a file: the first main-thread call of one is the session's first edit (`first_edit_turn`).
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 # A result that says the CLI stopped itself at a cap (`--max-turns`, `--max-budget-usd`): its `subtype`, or else its own
 # `terminal_reason`, mapped to what the runner calls the cap. Not a dead agent: the work it did stands (plan C4).
 CAP_SUBTYPES = {"error_max_turns": "turns", "error_max_budget_usd": "budget"}
@@ -133,6 +140,12 @@ class AgentCall:
     # Called with a copy of the stream's last window readings (`StreamAccumulator.last_readings`) whenever a
     # `rate_limit_event` changed them. A failure in it never reaches the call (the stream loop catches it).
     on_reading: Callable[[dict], None] | None = None
+    # The knowledge graph (all None with it off, so the argv and env stay as they were): the run's pinned snapshot
+    # (`GRAPH_SNAPSHOT_ENV`), the `agentflow` executable a read-only role may run its `GRAPH_READ` commands with
+    # (`graph_allow`, only with a snapshot), and the live store's directory, which no agent edits.
+    graph_snapshot: Path | None = None
+    graph_cmd: str | None = None
+    graph_dir: Path | None = None
 
 
 @dataclass
@@ -226,6 +239,8 @@ class StreamAccumulator:
     main_calls: int = 0  # main-thread assistant messages with usage, once per message id
     main_ids: set[str] = field(default_factory=set)
     prefix_write: int | None = None  # the first main-thread message's `cache_creation_input_tokens`
+    # `main_calls` once the message holding the first main-thread `EDIT_TOOLS` call was counted; None: no edit yet
+    first_edit_turn: int | None = None
     tool_output_chars: int = 0  # the text of main-thread `tool_result`s
     capped: str | None = None  # `turns` | `budget`: the first result of the invocation that says a cap ended it
     terminal_reason: str | None = None  # the first result's that has one: a trailing `api_error` hides nothing
@@ -273,6 +288,7 @@ class StreamAccumulator:
             "tool_output_chars": self.tool_output_chars,
             "auto_memory": self.auto_memory,
             "estimated": not measured,
+            "first_edit_turn": self.first_edit_turn,
         }
 
     def to_outcome(
@@ -603,6 +619,7 @@ def parse_claude_line(line: str, acc: StreamAccumulator) -> list[tuple[str, dict
         message = message if isinstance(message, dict) else {}
         acc.reached_model = acc.reached_model or message.get("model") != SYNTHETIC_MODEL
         last_tool = None
+        edits = False
         started: list[tuple[str, dict]] = []
         for block in _blocks(message):
             if block.get("type") != "tool_use":
@@ -610,6 +627,7 @@ def parse_claude_line(line: str, acc: StreamAccumulator) -> list[tuple[str, dict
             name = block.get("name")
             tool_input = block.get("input") if isinstance(block.get("input"), dict) else {}
             last_tool = name
+            edits = edits or (main_thread and isinstance(name, str) and name in EDIT_TOOLS)
             acc.tool_calls.append({"name": name, "input": tool_input, "id": block.get("id")})
             if main_thread:  # a subagent's own calls run inside the main thread's open `Agent` call
                 acc.open_tools.add(str(block.get("id")))
@@ -644,6 +662,8 @@ def parse_claude_line(line: str, acc: StreamAccumulator) -> list[tuple[str, dict
                 acc.main_calls += 1
                 if acc.prefix_write is None:
                     acc.prefix_write = _count(usage.get("cache_creation_input_tokens"))
+        if edits and acc.first_edit_turn is None:  # set once, after this message's call was counted
+            acc.first_edit_turn = max(acc.main_calls, 1)
         tokens = _usage_tokens(message.get("usage"))
         if main_thread:
             acc.line_type = "assistant"
@@ -822,6 +842,8 @@ class _CliAgent(abc.ABC):
         # Without this cap Claude reads `autocompact_pct` against the model's whole window (1M tokens for the
         # current models), so "60%" would mean 600k tokens. A number in config says which window the percentages mean.
         capped = {AUTOCOMPACT_WINDOW_ENV: str(window)} if isinstance(window, int) and not isinstance(window, bool) else {}
+        # the runner's own snapshot, after `defaults.env` so the pack can't point a session at another file
+        graph = {GRAPH_SNAPSHOT_ENV: str(call.graph_snapshot)} if call.graph_snapshot is not None else {}
         return {
             **call.env,
             "AGENTFLOW_RUN": call.run_id,
@@ -829,6 +851,7 @@ class _CliAgent(abc.ABC):
             "AGENTFLOW_RESULT": str(call.result_path),
             **capped,
             self.context.autocompact_env: str(self.context.autocompact_pct),
+            **graph,
         }
 
     def env_drop(self, call: AgentCall) -> tuple[str, ...]:
@@ -1027,6 +1050,15 @@ def read_only_allow(add_dirs: list[Path]) -> list[str]:
     return [*READ_ONLY_ALLOW, *(f"Edit(/{directory}/{READ_ONLY_WRITES}/**)" for directory in add_dirs)]
 
 
+def graph_allow(cmd: str) -> list[str]:
+    """The allow rules that let a read-only role run `<cmd> graph <sub>` for each of `GRAPH_READ` (`status` bare too,
+    so `status --json` matches as well), or `[]` when `cmd` is not a plain absolute path (`GRAPH_CMD`) or holds a
+    permission-rule character (`_rule_unsafe`): the call then runs as it would without the graph."""
+    if not isinstance(cmd, str) or not GRAPH_CMD.fullmatch(cmd) or _rule_unsafe(cmd) or os.path.normpath(cmd) != cmd:
+        return []
+    return [f"Bash({cmd} graph status)", *(f"Bash({cmd} graph {sub} *)" for sub in GRAPH_READ)]
+
+
 def _role_tools(call: AgentCall) -> tuple[str, ...]:
     """The tools of a `read_only_role` call: `REVIEW_TOOLS`, then `SUBAGENT_TOOLS` for a wave session that dispatches."""
     return (*REVIEW_TOOLS, *SUBAGENT_TOOLS) if call.dispatches else REVIEW_TOOLS
@@ -1076,6 +1108,8 @@ class ClaudeAgent(_CliAgent):
         deny = [*(f"Edit(./{path})" for path in call.forbidden_paths), *RUNNER_ONLY_DENY]
         if call.runs_root is not None:  # `//` + an absolute path is an absolute path in a permission rule
             deny.append(f"Edit(/{call.runs_root}/**)")
+        if call.graph_dir is not None:  # the live graph store: no session rebuilds or rewrites the index
+            deny.append(f"Edit(/{call.graph_dir}/**)")
         try:  # the user's own config file: a live run reloads it (`config.layer_files`), so no agent edits it
             deny.append(f"Edit(/{layers.user_config_path().parent}/**)")
             # the machine-wide usage window file, its lock and its temp files: a scheduling aid no agent writes
@@ -1084,7 +1118,8 @@ class ClaudeAgent(_CliAgent):
             pass
         permissions: dict = {"deny": deny}
         if call.read_only_role:  # deny rules win over the allow rules, so `git diff --output=` stays out of reach
-            permissions = {"allow": [*read_only_allow(call.add_dirs), *(DISPATCH_ALLOW if call.dispatches else ())],
+            graph = graph_allow(call.graph_cmd) if call.graph_cmd is not None and call.graph_snapshot is not None else []
+            permissions = {"allow": [*read_only_allow(call.add_dirs), *(DISPATCH_ALLOW if call.dispatches else ()), *graph],
                            "deny": [*deny, *READ_ONLY_DENY]}
         argv += ["--settings", json.dumps({"permissions": permissions})]
         if call.system_prompt_file is not None:

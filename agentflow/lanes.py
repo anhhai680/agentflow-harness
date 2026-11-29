@@ -32,7 +32,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal, TextIO
 
-from agentflow import backlog_file, backlog_writes, graph_lane
+from agentflow import backlog_file, backlog_writes, graph_lane, graph_pin, graph_store
 from agentflow import brief as brief_mod
 from agentflow import lessons as lessons_mod
 from agentflow import (doubt, gitops, overlays, pack, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
@@ -1177,7 +1177,25 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             max_turns=max_turns,
             budget_usd=budget_usd,
             on_reading=self._on_reading,
+            **self._graph_fields(),
         )
+
+    def _graph_fields(self) -> dict:
+        """The call's graph fields (`AgentCall.graph_*`): the run's snapshot file while it exists, the command pinned with
+        it, and with `graph.enabled` the live store's directory to deny edits to. Nothing with the graph off, so the call
+        is what it was; a state dir that can't be named gives no directory (the snapshot is under the denied runs root)."""
+        fields: dict = {}
+        snapshot = graph_pin.snapshot_path(self.run)
+        if snapshot is not None:
+            pinned = self.run.state.get("graph")
+            cmd = pinned.get("cmd") if isinstance(pinned, dict) else None
+            fields.update(graph_snapshot=snapshot, graph_cmd=cmd if isinstance(cmd, str) and cmd else None)
+        if self.cfg.graph.enabled:
+            try:
+                fields["graph_dir"] = graph_store.path_for(pack.state_dir(self.run.repo)).parent
+            except (OSError, RuntimeError, ValueError):
+                pass
+        return fields
 
     def _forbid(self, sr: _StepRun) -> list[str]:
         """What this step may not change on top of `guardrails.forbidden_paths`: its own `forbid`, plus the lane's
