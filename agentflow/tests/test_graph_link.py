@@ -13,6 +13,8 @@ from agentflow.graph_link import (
     import_line,
     link,
     matching,
+    nearest_package,
+    package_index,
     package_of,
     safe_path,
 )
@@ -208,6 +210,34 @@ def test_package_of_picks_the_nearest_manifest_of_the_ecosystem():
     assert package_of("sub/web/x.js", pkgs, "npm") == pkgs[2]
     assert package_of("other/x.js", pkgs, "npm") is None
     assert package_of("sub/a.cs", pkgs, "nuget") is None
+
+
+def test_the_package_index_gives_what_package_of_gives():
+    pkgs = [Package("pkg:pypi/root", "pyproject.toml"), Package("pkg:pypi/sub", "sub/pyproject.toml"),
+            Package("pkg:pypi/sub", "sub/setup.cfg"), Package("pkg:pypi/twin", "two/pyproject.toml"),
+            Package("pkg:pypi/other", "two/setup.cfg"), Package("pkg:npm/web", "sub/web/package.json"),
+            Package("pkg:pypi/deep", "sub/a/b/pyproject.toml")]
+    index = package_index(pkgs)
+    for path in ("sub/a/b.py", "sub/a/b/c/d.py", "top.py", "sub/web/x.js", "two/x.py", "subway/x.py", "", "sub/x.py",
+                 "sub/a/b/x.py", "other/x.js"):
+        for ecosystem in ("pypi", "npm", "nuget"):
+            assert nearest_package(path, index, ecosystem) == package_of(path, pkgs, ecosystem), (path, ecosystem)
+    assert nearest_package("sub/x.py", index, "pypi") == pkgs[1]  # the same key twice: the lowest path
+    assert nearest_package("two/x.py", index, "pypi") is None  # two keys at the nearest folder: none
+
+
+def test_one_key_offered_by_many_files_and_wanted_by_many_joins_in_linear_time():  # Security M2
+    import time
+
+    many = 20_000
+    offer = Offer("lib", (Package("pkg:pypi/lib", "pyproject.toml"),),
+                  tuple(Module("py:lib.x", f"m{i}.py", "pkg:pypi/lib", False) for i in range(many)))
+    ask = Ask("app", (Want("pkg:pypi/lib", "pyproject.toml", 1, False),),
+              tuple(Want("py:lib.x", f"w{i}.py", 1, False) for i in range(many)))
+    started = time.monotonic()
+    rows, _ = link(offer, ask)
+    assert time.monotonic() - started < 5
+    assert [r.grain for r in rows] == ["package"]  # a key two files offer gives no module row
 
 
 def test_import_line_finds_the_naming_import():

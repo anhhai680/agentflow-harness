@@ -16,6 +16,7 @@ written in a checkout, and with `workspace.graph` off nothing is opened and noth
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import os
 import re
@@ -412,11 +413,12 @@ def _open(entry: _Found, notes: list[str], deadline: float | None = None) -> _St
 
 
 def _read(store: _Store, what: str, deadline: float | None) -> object:
-    """The store's offer or ask, read once; raises what the read raises (the caller drops the store)."""
+    """The store's offer or ask, read once, with the deadline checked before it and every
+    `graph_store.CHECK_EVERY` rows of it; raises what the read raises (the caller drops the store)."""
     if what not in store.reads:
         _check(deadline)
         reader: Callable = graph_store.offer if what == "offer" else graph_store.ask
-        store.reads[what] = reader(store.conn, store.member.id)
+        store.reads[what] = reader(store.conn, store.member.id, check=functools.partial(_check, deadline))
     return store.reads[what]
 
 

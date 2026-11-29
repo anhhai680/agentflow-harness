@@ -31,13 +31,14 @@ import secrets
 import sqlite3
 import stat
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
 from agentflow import safeio
-from agentflow.graph_link import MODULE_ECOSYSTEMS, Ask, Module, Offer, Package, Want, import_line, package_of, safe_path
+from agentflow.graph_link import (MODULE_ECOSYSTEMS, Ask, Module, Offer, Package, Want, import_line, nearest_package,
+                                  package_index, safe_path)
 from agentflow.graph_model import ECOSYSTEMS, SCHEMA_VERSION, Edge, Facts, Node, check_facts, is_coarse, module, package_name, to_json
 
 HAS_NODES = ("indexed", "unparsed")  # the `files` states whose paths have nodes; every other state is left out
@@ -52,6 +53,8 @@ OFFER_MAX = ASK_MAX = 50_000  # most entries one `offer` or `ask` returns: a sib
 SCAN_FACTOR = 4  # each read of the offer or the ask takes at most this many times its cap of rows from SQLite
 LINE_MAX = 10_000_000  # a want's line read from the store is an int in 1..LINE_MAX, else the want drops
 WANTED_PACKAGES = ("pkg:npm/", "pkg:go/")  # the package keys a file wants (the package is the module)
+LINK_FACTS_MAX = 262_144  # the longest facts JSON a want's line is read from; a longer one gives line 1
+CHECK_EVERY = 1000  # rows an offer or an ask reads between two calls of its `check`
 CONTEXT_COUNTED = ("item", "lesson", "run", "pr")  # the context kinds `counts` reports (`answer` is split by trust)
 BM25 = "bm25(search, 0.0, 8.0, 6.0, 3.0, 1.0)"  # one weight per column: node_id, name, words, path, text
 _CHUNK = 500  # bound parameters per IN list
@@ -438,9 +441,15 @@ def _next_seen() -> str:
     return "COALESCE((SELECT MAX(seen) FROM facts), 0) + 1"
 
 
-def facts(conn: sqlite3.Connection, blob: str, lang: str, version: str) -> Facts | None:
-    """The cached facts of `blob`, or None on a miss or when the stored row no longer passes `check_facts`."""
-    row = conn.execute("SELECT json, lines FROM facts WHERE blob = ? AND lang = ? AND version = ?", (blob, lang, version)).fetchone()
+def facts(conn: sqlite3.Connection, blob: str, lang: str, version: str, *, max_json: int | None = None) -> Facts | None:
+    """The cached facts of `blob`, or None on a miss or when the stored row no longer passes `check_facts`; with
+    `max_json`, also None when its JSON is longer than that many bytes (SQLite measures it; it is never loaded)."""
+    query = "SELECT json, lines FROM facts WHERE blob = ? AND lang = ? AND version = ?"
+    params: tuple = (blob, lang, version)
+    if max_json is not None:
+        query += " AND length(CAST(json AS BLOB)) <= ?"
+        params = (*params, max_json)
+    row = conn.execute(query, params).fetchone()
     if row is None:
         return None
     try:
@@ -852,12 +861,27 @@ def _prefixed(column: str, prefixes: Sequence[str]) -> tuple[str, list[str]]:
     return f"({sql})", list(prefixes)
 
 
-def _manifest_rows(conn: sqlite3.Connection, kind: str, cap: int) -> list[tuple[str, str, bool]]:
+class _Ticks:
+    """Call `check` once every `CHECK_EVERY` rows (a deadline's test: it raises to stop the read)."""
+
+    def __init__(self, check: Callable[[], None] | None) -> None:
+        self.check, self.rows = check, 0
+
+    def __call__(self) -> None:
+        self.rows += 1
+        if self.check is not None and self.rows % CHECK_EVERY == 0:
+            self.check()
+
+
+def _manifest_rows(conn: sqlite3.Connection, kind: str, cap: int,
+                   tick: Callable[[], None] | None = None) -> list[tuple[str, str, bool]]:
     """`(key, path, coarse)` of each `provides` or `needs` node that passes its checks, at most `cap`, sorted."""
     found: dict[tuple[str, str], bool] = {}
     query = ("SELECT n.name, n.path, f.version FROM (SELECT name, path FROM nodes WHERE kind = ? LIMIT ?) n"
              " LEFT JOIN files f ON f.path = n.path ORDER BY n.path, n.name")
     for name, path, version in conn.execute(query, (kind, cap * SCAN_FACTOR)):
+        if tick is not None:
+            tick()
         key = _package_key(name)
         if key is None or not safe_path(path) or (key, path) in found:
             continue
@@ -867,13 +891,17 @@ def _manifest_rows(conn: sqlite3.Connection, kind: str, cap: int) -> list[tuple[
     return [(key, path, coarse) for (key, path), coarse in found.items()]
 
 
-def offer(conn: sqlite3.Connection, repo_id: str) -> Offer:
+def offer(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | None = None) -> Offer:
     """What the store's repository offers: the packages its manifests declare, and each module key a file provides
     under the nearest package of the key's ecosystem (a module with no package is left out); at most `OFFER_MAX`.
+    Packages are indexed by their manifest's folder, so a module costs its path's depth. `check` is called every
+    `CHECK_EVERY` rows read, and what it raises stops the read (a caller's deadline).
 
     `sqlite3.Error` propagates (a damaged page, invalid UTF-8 in a TEXT cell): the caller catches it."""
     cap = OFFER_MAX
-    packages = tuple(Package(key, path) for key, path, _ in _manifest_rows(conn, "provides", cap))
+    tick = _Ticks(check)
+    packages = tuple(Package(key, path) for key, path, _ in _manifest_rows(conn, "provides", cap, tick))
+    index = package_index(packages)
     where, params = _prefixed("key", list(MODULE_ECOSYSTEMS))
     modules: list[Module] = []
     seen: set[tuple[str, str]] = set()
@@ -881,10 +909,11 @@ def offer(conn: sqlite3.Connection, repo_id: str) -> Offer:
         query = (f"SELECT p.key, p.path, f.version FROM (SELECT key, path FROM provides WHERE {where} LIMIT ?) p"
                  " LEFT JOIN files f ON f.path = p.path ORDER BY p.path, p.key")
         for key, path, version in conn.execute(query, [*params, cap * SCAN_FACTOR]):
+            tick()
             if _module_key(key) is None or not safe_path(path) or (key, path) in seen:
                 continue
             ecosystem = next(eco for prefix, eco in MODULE_ECOSYSTEMS.items() if key.startswith(prefix))
-            package = package_of(path, packages, ecosystem)
+            package = nearest_package(path, index, ecosystem)
             if package is None:
                 continue
             seen.add((key, path))
@@ -895,14 +924,14 @@ def offer(conn: sqlite3.Connection, repo_id: str) -> Offer:
 
 
 def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts | None]) -> int | None:
-    """The line of the want `key` in the file `row` (`path, blob, lang, version`): the import that names it, else 1;
-    None when the line read is not an int in `1..LINE_MAX`."""
+    """The line of the want `key` in the file `row` (`path, blob, lang, version`): the import that names it, else 1
+    (also when the file's facts are past `LINK_FACTS_MAX`); None when the line read is not an int in `1..LINE_MAX`."""
     path, blob, lang, version = row
     if path not in cache:
         cache[path] = None
         if all(isinstance(value, str) for value in (blob, lang, version)):
             try:
-                cache[path] = facts(conn, blob, lang, version)
+                cache[path] = facts(conn, blob, lang, version, max_json=LINK_FACTS_MAX)
             except (TypeError, ValueError, RecursionError):
                 cache[path] = None
     found = cache[path]
@@ -910,15 +939,17 @@ def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts
     return line if type(line) is int and 1 <= line <= LINE_MAX else None
 
 
-def ask(conn: sqlite3.Connection, repo_id: str) -> Ask:
+def ask(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | None = None) -> Ask:
     """What the store's repository asks of others: each dependency its manifests declare (at line 1), and each key
     a file wants that may link and that no file of this store provides (at the import's line); at most `ASK_MAX`.
+    `check` is called every `CHECK_EVERY` rows read, and what it raises stops the read (a caller's deadline).
 
     The needs are not filtered against the store's own provides: a manifest that needs a package the repository
     also declares keeps that need. `sqlite3.Error` propagates (a damaged page, invalid UTF-8 in a TEXT cell): the
     caller catches it."""
     cap = ASK_MAX
-    needs = tuple(Want(key, path, 1, coarse) for key, path, coarse in _manifest_rows(conn, "needs", cap))
+    tick = _Ticks(check)
+    needs = tuple(Want(key, path, 1, coarse) for key, path, coarse in _manifest_rows(conn, "needs", cap, tick))
     where, params = _prefixed("v.key", [*MODULE_ECOSYSTEMS, *WANTED_PACKAGES])
     wants: list[Want] = []
     seen: set[tuple[str, str]] = set()
@@ -928,6 +959,7 @@ def ask(conn: sqlite3.Connection, repo_id: str) -> Ask:
                  f" WHERE {where} AND NOT EXISTS (SELECT 1 FROM provides p WHERE p.key = v.key) LIMIT ?) w"
                  " LEFT JOIN files f ON f.path = w.path ORDER BY w.path, w.key")
         for key, path, blob, lang, version in conn.execute(query, [*params, cap * SCAN_FACTOR]):
+            tick()
             if _wanted_key(key) is None or not safe_path(path) or (key, path) in seen:
                 continue
             line = _line(conn, (path, blob, lang, version), key, cache)

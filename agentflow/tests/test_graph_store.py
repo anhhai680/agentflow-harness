@@ -928,3 +928,81 @@ def test_same_path_by_inode_and_by_folded_text(tmp_path):
     assert gs.same_path(one, two) and not gs.same_path(one, three)
     assert gs.same_path(tmp_path / "café", tmp_path / "café")  # neither exists: the folded text decides
     assert gs.same_path(tmp_path / "Gone", tmp_path / "gone") and not gs.same_path(tmp_path / "a", tmp_path / "b")
+
+
+# --- a crafted store costs a bounded read (Security M2) ---
+
+
+def test_many_packages_and_modules_read_in_seconds(store):
+    import time
+
+    packages, modules = 25_000, 100_000
+    nodes = [("provides", f"pkg:pypi/p{i}", f"p{i}/pyproject.toml") for i in range(packages)]
+    provides = [(f"py:p{j % packages}.m{j}", f"p{j % packages}/m{j}.py") for j in range(modules)]
+    build(store, lambda c: _link_rows(c, nodes=nodes, provides=provides))
+    reader = gs.open_read(store)
+    try:
+        started = time.monotonic()
+        off = gs.offer(reader, "r")
+        took = time.monotonic() - started
+    finally:
+        reader.close()
+    assert took < 15, took
+    assert len(off.packages) == packages and len(off.modules) == gs.OFFER_MAX - packages
+    first = next(m for m in off.modules if m.path == "p0/m0.py")
+    assert first.package == "pkg:pypi/p0"  # each module under its own folder's package
+
+
+def test_a_want_whose_facts_are_too_long_is_at_line_1(store):
+    many = Facts(lang="python", imports=(Import("ext", "", "ext", 0, 5),
+                                         *(Import(f"other.{'m' * 150}{i}", "", "other", 0, 6 + i) for i in range(1900))))
+    small = Facts(lang="python", imports=(Import("ext", "", "ext", 0, 5),))
+
+    def fill(c):
+        _link_rows(c, wants=[("py:ext", "big.py"), ("py:ext", "small.py")], files=[("big.py", "1"), ("small.py", "1")])
+        gs.put_facts(c, "blob-big.py", "python", "1", many)
+        gs.put_facts(c, "blob-small.py", "python", "1", small)
+
+    build(store, fill)
+    reader = gs.open_read(store)
+    try:
+        size = reader.execute("SELECT length(CAST(json AS BLOB)) FROM facts WHERE blob = 'blob-big.py'").fetchone()[0]
+        assert size > gs.LINK_FACTS_MAX
+        assert gs.facts(reader, "blob-big.py", "python", "1") is not None  # the cap is the links' read only
+        wants = {w.path: w.line for w in gs.ask(reader, "r").wants}
+    finally:
+        reader.close()
+    assert wants == {"big.py": 1, "small.py": 5}
+
+
+class Stop(Exception):
+    pass
+
+
+@pytest.mark.parametrize("read", ["offer", "ask"])
+def test_check_runs_every_thousand_rows_and_stops_the_read(store, read):
+    rows = 3 * gs.CHECK_EVERY + 10
+    build(store, lambda c: _link_rows(c, nodes=[("provides", "pkg:pypi/lib", "pyproject.toml")],
+                                      provides=[(f"py:lib.m{i}", f"m{i}.py") for i in range(rows)],
+                                      wants=[(f"py:ext{i}", f"w{i}.py") for i in range(rows)]))
+    calls: list[int] = []
+
+    def counting() -> None:
+        calls.append(1)
+
+    def stop_at_two() -> None:
+        calls.append(1)
+        if len(calls) == 2:
+            raise Stop
+
+    reader = gs.open_read(store)
+    try:
+        reader_fn = getattr(gs, read)
+        reader_fn(reader, "r", check=counting)
+        assert len(calls) == 3  # every CHECK_EVERY rows, not before the first
+        calls.clear()
+        with pytest.raises(Stop):
+            reader_fn(reader, "r", check=stop_at_two)
+        assert reader_fn(reader, "r") == reader_fn(reader, "r", check=None)  # no check: as before
+    finally:
+        reader.close()

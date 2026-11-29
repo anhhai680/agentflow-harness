@@ -681,6 +681,31 @@ def test_a_deadline_that_passes_mid_relink_releases_the_lock_and_keeps_the_file(
         pass
 
 
+def test_the_deadline_is_checked_inside_an_offer_or_ask_read(workspace, monkeypatch):  # Security M2
+    relink()
+    before = links()
+    (workspace.app / "app" / "extra.py").write_text("from toylib.greet import hello\n", encoding="utf-8")
+    run_git(workspace.app, "add", "-A")
+    run_git(workspace.app, "commit", "-q", "-m", "extra")
+    build_all()
+    monkeypatch.setattr(graph_store, "CHECK_EVERY", 1)
+    raised: list[str] = []
+    real = graph_store.offer
+
+    def slow(conn, repo_id, **kwargs):
+        time.sleep(1.5)  # past the deadline after `_read`'s own check: only a check inside the read sees it
+        try:
+            return real(conn, repo_id, **kwargs)
+        except graph_build.BuildError as exc:
+            raised.append(str(exc))
+            raise
+
+    monkeypatch.setattr(graph_store, "offer", slow)
+    with pytest.raises(graph_build.BuildError, match=graph_build.TIMED_OUT):
+        relink(deadline=time.monotonic() + 1.0)
+    assert raised == [graph_build.TIMED_OUT] and links() == before
+
+
 # --- fix round 2: a case or normalization variant, or a hard link, is still the same path ---
 
 

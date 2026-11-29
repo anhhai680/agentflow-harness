@@ -18,7 +18,7 @@ Every value is data: nothing here is free text of a repository.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from agentflow.graph_model import Facts, Import
@@ -130,12 +130,12 @@ def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR) -> tuple[tuple[Row, .
         ecosystem = _ecosystem_of_package(want.key)
         if ecosystem in FILE_ECOSYSTEMS and want.key in packages:
             add(packages[want.key], packages[want.key], want, "package")
-    offered: dict[str, list[Module]] = {}
+    offered: dict[str, dict[str, Module]] = {}  # each key's files, grouped once (the last module of a path wins)
     for module in offer.modules:
-        offered.setdefault(module.key, []).append(module)
+        offered.setdefault(module.key, {})[module.path] = module
     for want in ask.wants:
         ecosystem = _module_ecosystem(want.key)
-        files = {module.path: module for module in offered.get(want.key, ())}
+        files = offered.get(want.key, {})
         if not ecosystem or len(files) != 1:
             continue
         module = next(iter(files.values()))
@@ -149,22 +149,34 @@ def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR) -> tuple[tuple[Row, .
 
 def package_of(path: str, packages: Sequence[Package], ecosystem: str) -> Package | None:
     """The nearest package of `ecosystem` whose manifest's folder holds `path`; None when none does or two differ."""
-    best: list[Package] = []
-    depth = -1
+    return nearest_package(path, package_index(packages), ecosystem)
+
+
+PackageIndex = Mapping[tuple[str, str], Sequence[Package]]
+
+
+def package_index(packages: Sequence[Package]) -> dict[tuple[str, str], list[Package]]:
+    """The packages by `(ecosystem, the folder of their manifest)`, for `nearest_package`."""
+    index: dict[tuple[str, str], list[Package]] = {}
     for package in packages:
-        if _ecosystem_of_package(package.key) != ecosystem:
-            continue
-        folder = _folder(package.path)
-        if not _holds(folder, path):
-            continue
-        size = len(folder.split("/")) if folder else 0
-        if size > depth:
-            best, depth = [package], size
-        elif size == depth:
-            best.append(package)
-    if not best or len({package.key for package in best}) > 1:
-        return None
-    return min(best, key=lambda package: package.path)
+        index.setdefault((_ecosystem_of_package(package.key), _folder(package.path)), []).append(package)
+    return index
+
+
+def nearest_package(path: str, index: PackageIndex, ecosystem: str) -> Package | None:
+    """`package_of` over `package_index(packages)`: the folders that hold `path` are its ancestors, so it walks them
+    from the deepest and stops at the first that has a manifest of `ecosystem` (cost: the path's depth). Two keys
+    there give None; one key in several manifests there gives the lowest path."""
+    folder = path
+    while True:
+        folder = _folder(folder)
+        found = index.get((ecosystem, folder))
+        if found:
+            if len({package.key for package in found}) > 1:
+                return None
+            return min(found, key=lambda package: package.path)
+        if not folder:
+            return None
 
 
 def _names(imp: Import, key: str) -> bool:
