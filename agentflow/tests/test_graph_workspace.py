@@ -759,3 +759,148 @@ def test_the_deadline_is_checked_after_each_commit_check(workspace, monkeypatch)
     with pytest.raises(graph_build.BuildError, match=graph_build.TIMED_OUT):
         relink(deadline=time.monotonic() + 0.25)
     assert len(calls) == 1 and not graph_links.links_path().exists()
+
+
+# --- the run end to end: a feature run in the provider, with the fake agent and the fake `gh` ---
+
+E2E_SPEC = "docs/specs/SPEC-demo.md"
+E2E_PLAN = "docs/plans/2026-11-29-demo.md"
+E2E_BACKLOG = ("version: 1\nitems:\n  - id: demo\n    title: Say hello from the toylib greet module\n"
+               "    status: ready\n    lane: feature\n    spec: docs/specs/SPEC-demo.md\n")
+
+
+@pytest.fixture
+def gh(tmp_path, monkeypatch) -> Path:
+    """The fake `gh` first on PATH, logging each call: the run's `finish` opens its draft pull request with it."""
+    log = tmp_path / "gh.jsonl"
+    monkeypatch.setenv("PATH", f"{ENGINE / 'tests' / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_GH_LOG", str(log))
+    monkeypatch.setenv("FAKE_GH_URL", "https://github.com/acme/lib/pull/7")
+    return log
+
+
+def e2e_provider(flow_repo, tmp_path: Path, graph: bool) -> tuple[Path, Path]:
+    """`flow_repo` as the workspace's provider: lib's files and a backlog item `demo` committed on `next` and `main`,
+    its pack with the graph on, installed in the checkout so `--all` reads it; `app` (graph off, with a planted
+    sentence in a doc) and `stray` (no pack) beside it; the user's `workspace.graph` set to `graph`. Returns
+    (app, stray)."""
+    from test_feature_lane import BIG
+    from test_graph_lane import GRAPH
+
+    root = flow_repo.root
+    shutil.copytree(WORKSPACE / "lib", root, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+    (root / "backlog.yml").write_text(E2E_BACKLOG, encoding="utf-8")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "the library")
+    run_git(root, "branch", "-f", "main", "next")  # the index is of the base branch, the run forks from `next`
+    run_git(root, "push", "-q", "origin", "main", "next")
+    flow_repo.configure({**BIG, **GRAPH})
+    flow_repo.install_pack()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    app_src = tmp_path / "app-src"
+    shutil.copytree(WORKSPACE / "app", app_src)
+    (app_src / "README.md").write_text(f"# App\n\n{SENTENCE}\n", encoding="utf-8")  # prose that must never cross
+    app = git_repo(app_src, ws / "app", pack_text({"enabled": False}))
+    stray = git_repo(WORKSPACE / "stray", ws / "stray", None)
+    write_user([root, app, stray], graph=graph)
+    return app, stray
+
+
+def e2e_script(flow_repo) -> None:
+    from test_feature_lane import IMPL, plan_text
+    from test_graph_lane import SPEC_TEXT
+
+    done = {"status": "done", "summary": "did it"}
+    greet = (WORKSPACE / "lib" / "toylib" / "greet.py").read_text(encoding="utf-8")
+    flow_repo.script({
+        "define/draft": [{"write": {E2E_SPEC: SPEC_TEXT}, "result": done}],
+        "plan/plan": [{"write": {E2E_PLAN: plan_text(count=1, files={1: ["toylib/greet.py"]})}, "result": done}],
+        IMPL.format(n=1): [{"write": {"toylib/greet.py": greet + "\n\nBYE = 'bye'\n"}, "result": done}],
+    })
+
+
+def e2e_walk(flow_repo, run, at_plan=None) -> None:
+    """Advance `run` to its end, approving each phase; `at_plan()` runs while the plan waits for its approval."""
+    from agentflow.hitl import approve
+    from agentflow.pipeline import RunOptions, advance
+
+    status = advance(run, flow_repo.cfg, RunOptions())
+    while status == "awaiting_approval":
+        phase = run.state["waiting"]["phase"]
+        if phase == "plan" and at_plan is not None:
+            at_plan()
+        approve(run, phase, by="me")
+        status = advance(run, flow_repo.cfg, RunOptions())
+    run.refresh()
+    assert status == "done" and run.state["status"] == "done", run.state["waiting"] or run.state["failure"]
+
+
+def first_prompt(flow_repo, key: str) -> str:
+    return next(c["argv"][-1] for c in flow_repo.calls() if c["step"] == key)
+
+
+def test_a_feature_run_names_the_consumers_end_to_end(flow_repo, gh, tmp_path):  # criteria 1, 3, 5
+    from agentflow import context_pack, flow, graph_pin
+    from agentflow.pipeline import RunOptions, start
+
+    app, stray = e2e_provider(flow_repo, tmp_path, graph=True)
+    assert flow.main(["graph", "build", "--all"]) == 0
+    e2e_script(flow_repo)
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"module": "demo"}, RunOptions())
+    assert run.state["graph"]["links"] == {"rows": 4, "repos": 1}
+
+    def the_consumer_moves_on() -> None:  # after the run's start: its links stay the ones it pinned
+        (app / "app" / "late.py").write_text("from toylib.greet import hello\n", encoding="utf-8")
+        run_git(app, "add", "-A")
+        run_git(app, "commit", "-q", "-m", "late")
+        assert flow.main(["graph", "build", "--all"]) == 0
+        assert ("app/late.py", 1) in {(r.consumer_path, r.line) for r in links().rows}
+
+    e2e_walk(flow_repo, run, at_plan=the_consumer_moves_on)
+    for key in ("plan/plan", "review/branch_review"):
+        prompt = first_prompt(flow_repo, key)
+        assert context_pack.IMPACT_HEADING in prompt, key
+        assert "app/main.py:3 imports toylib.greet (module, exact), from toylib/greet.py" in prompt, key
+        assert "pyproject.toml depends on pypi/toylib (package, exact)" in prompt, key
+        assert "stray" not in prompt.split(context_pack.IMPACT_HEADING, 1)[1].split("\n\n", 1)[0], key
+        assert "app/late.py" not in prompt, key  # pinned at the start
+    body = (run.dir / "pr.md").read_text(encoding="utf-8")
+    section = body.split("## Cross-repository impact\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert "`app/main.py:3 imports toylib.greet (module, exact), from toylib/greet.py`" in section
+    assert "In app: agentflow backlog add impact-" in section and "app/late.py" not in section
+    assert "stray" not in section
+    for path in (app, stray, flow_repo.root, tmp_path, Path.home(), run.dir):
+        assert str(path) not in body, path
+    assert "~/" not in body and " -C " not in body
+    for call in flow_repo.calls():  # no sibling prose and no sibling path reaches any session
+        assert SENTENCE not in " ".join(call["argv"]) and str(app) not in " ".join(call["argv"])
+    assert SENTENCE not in body
+    [listed] = [e for e in run.events.read() if e["type"] == "impact_listed"]
+    assert listed["repos"] == 1 and listed["rows"] >= 2
+    assert "graph_stale" not in {e["type"] for e in run.events.read()}
+    assert not (run.dir / graph_links.RUN_FILE).exists() and not (run.dir / graph_pin.SNAPSHOT).exists()  # released
+
+
+def test_with_the_key_off_the_run_is_k2s(flow_repo, gh, tmp_path):  # criterion 1's off half, and 8
+    from test_graph_lane import HEADING
+
+    from agentflow import context_pack, flow
+    from agentflow.pipeline import RunOptions, start
+
+    e2e_provider(flow_repo, tmp_path, graph=False)
+    assert flow.main(["graph", "build", "--all"]) == 0
+    e2e_script(flow_repo)
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"module": "demo"}, RunOptions())
+    assert run.state["graph"]["path"] and run.state["graph"]["links"] is None
+    [pinned] = [e for e in run.events.read() if e["type"] == "graph_pinned"]
+    assert pinned["links"] is None
+    e2e_walk(flow_repo, run)
+    prompts = [c["argv"][-1] for c in flow_repo.calls()]
+    assert any(HEADING in p for p in prompts)  # K2's pack is still there
+    assert not any(context_pack.IMPACT_HEADING in p for p in prompts)
+    body = (run.dir / "pr.md").read_text(encoding="utf-8")
+    assert "## Cross-repository impact" not in body and "app/main.py" not in body
+    assert "impact_listed" not in {e["type"] for e in run.events.read()}
+    assert not graph_links.links_path().exists() and not (run.dir / graph_links.RUN_FILE).exists()
+    assert not list(graph_links.links_path().parent.glob("*.sqlite*"))
