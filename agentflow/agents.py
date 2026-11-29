@@ -1059,6 +1059,13 @@ def graph_cmd_ok(cmd: object) -> bool:
         and os.path.normpath(cmd) == cmd
 
 
+def _workspace_graph() -> bool:
+    """The user's `workspace.graph` (`graph_workspace.enabled`); False on any error reading it."""
+    from agentflow import graph_workspace  # here: graph_workspace imports the build, which imports more of the engine
+
+    return graph_workspace.enabled()
+
+
 def graph_allow(cmd: str) -> list[str]:
     """The allow rules that let a read-only role run `<cmd> graph <sub>` for each of `GRAPH_READ`, with each of
     `GRAPH_BARE` bare too, right before its `<sub> *` rule, or `[]` when `graph_cmd_ok(cmd)` doesn't hold: the call
@@ -1124,7 +1131,9 @@ class ClaudeAgent(_CliAgent):
             deny.append(f"Edit(/{layers.user_config_path().parent}/**)")
             # the machine-wide usage window file, its lock and its temp files: a scheduling aid no agent writes
             deny.append(f"Edit(/{pack.user_state_root()}/usage_window.*)")
-            if call.graph_dir is not None:  # the workspace's links file and its lock: only the runner's relink writes them
+            # the workspace's links file and its lock: only the runner's relink writes them. A repository with the
+            # graph off is still linked under the user's `workspace.graph`, so that key adds the rule too.
+            if call.graph_dir is not None or _workspace_graph():
                 deny.append(f"Edit(/{pack.user_state_root()}/graph/**)")
         except RuntimeError:  # `Path.home()` with no home directory: there is no user file to protect
             pass

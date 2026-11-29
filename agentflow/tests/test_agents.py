@@ -1732,6 +1732,25 @@ def test_graph_off_argv_is_unchanged(claude, call, tmp_path):
         assert added == [f"Edit(/{tmp_path / 'graph'}/**)", user_graph_deny()]
 
 
+def test_the_user_graph_deny_holds_with_the_workspace_key_on_and_the_graph_off(claude, call, tmp_path):  # L3
+    from agentflow import layers
+
+    runs = tmp_path / "state/runs"
+    path = layers.user_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for base in (call, dataclasses.replace(call, read_only_role=True), dataclasses.replace(call, read_only=True)):
+        base = dataclasses.replace(base, runs_root=runs)  # no `graph_dir`: this repository's graph is off
+        path.write_text("workspace:\n  graph: true\n", encoding="utf-8")
+        deny = settings_of(claude.argv(base))["permissions"]["deny"]
+        assert user_graph_deny() in deny and not [r for r in deny if r.endswith("/graph/**)") and r != user_graph_deny()]
+        assert deny.count(user_graph_deny()) == 1
+        with_dir = settings_of(claude.argv(dataclasses.replace(base, graph_dir=tmp_path / "graph")))["permissions"]["deny"]
+        assert with_dir.count(user_graph_deny()) == 1  # both on: still one rule
+        path.write_text("workspace:\n  graph: false\n", encoding="utf-8")
+        assert user_graph_deny() not in settings_of(claude.argv(base))["permissions"]["deny"]
+    path.unlink()
+
+
 def test_graph_allow_skips_unsafe_path():
     assert graph_allow("/My Projects (x)/agentflow") == []
 
