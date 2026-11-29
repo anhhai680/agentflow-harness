@@ -801,8 +801,16 @@ def test_build_all_refuses_inside_a_run(workspace, monkeypatch, capsys):
     assert code == 1 and "cannot run inside" in out and "== " not in out
     monkeypatch.delenv("AGENTFLOW_RUN")
     monkeypatch.setenv(graph_pin.ENV, "")
-    assert graph(capsys, "graph", "status", "--all")[0] == 0  # status reads, so it is not refused
+    code, out = graph(capsys, "graph", "status", "--all")  # it would read the live stores and the live links
+    assert code == 1 and "graph status --all cannot run inside an agentflow run" in out and "== " not in out
     assert graph(capsys, "graph", "build", "--all")[0] == 1
+    monkeypatch.setenv("AGENTFLOW_RUN", "r1")
+    assert graph(capsys, "graph", "status", "--all")[0] == 1
+    monkeypatch.chdir(workspace.lib)
+    code, out = graph(capsys, "graph", "build")
+    assert code == 1 and "graph build cannot run inside an agentflow run" in out
+    code, out = graph(capsys, "graph", "status")  # the single status is still read from the pinned snapshot only
+    assert "cannot run inside" not in out
 
 
 def test_one_failing_repository_does_not_stop_the_others(workspace, capsys):
@@ -986,3 +994,22 @@ def test_status_all_prints_no_raw_text_of_the_links_file(workspace, capsys):
     code, out = graph(capsys, "graph", "status", "--all")
     assert code == 0 and "Mobile App" not in out and "<b>" not in out and "y" * 201 not in out
     assert "run `rm -rf` now" in out  # a note is shown, as cleaned text
+
+
+def test_all_says_so_when_no_repository_is_indexed(workspace, user_file, capsys):
+    wks.set_pack(workspace.lib, wks.pack_text({"enabled": False}))
+    user_file(graph=False)
+    for verb in ("build", "status"):
+        code, out = graph(capsys, "graph", verb, "--all")
+        assert (code, out.strip()) == (0, "graph: no repository in the workspace is indexed")
+
+
+def test_a_member_note_is_printed_once(workspace, capsys, monkeypatch):
+    from agentflow import graph_workspace
+
+    notes = ("lib: a sentence both the members and the relink give",)
+    real = graph_workspace.members
+    monkeypatch.setattr(graph_workspace, "members", lambda: (real()[0], list(notes)))
+    monkeypatch.setattr(graph_workspace, "relink", lambda focus=None, **kw: graph_workspace.RelinkResult(0, 0, 0, notes))
+    code, out = graph(capsys, "graph", "build", "--all")
+    assert code == 0 and out.count(f"note: {notes[0]}") == 1

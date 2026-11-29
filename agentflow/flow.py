@@ -1717,10 +1717,14 @@ def _graph_all(args: argparse.Namespace) -> int:
     if not found:
         if _workspace_or_error() is None:
             return 1
-        print("graph: the workspace holds no repository")
+        print("graph: no repository in the workspace is indexed")
+        return 0
+    if not any(member.indexed for member in found):
+        print("graph: no repository in the workspace is indexed")
         return 0
     failed = False
     first = True
+    shown_lines: list[str] = []
     for member in found:
         if not member.indexed:
             continue
@@ -1755,8 +1759,11 @@ def _graph_all(args: argparse.Namespace) -> int:
             except (graph_store.Unusable, OSError):
                 lines = ["links: the links file cannot be read: run `agentflow graph build --all`"]
         print("\n".join(lines))
+        shown_lines = lines
     for note in notes[:graph_report.NOTES_SHOWN]:
-        print(f"note: {printable(note)}")
+        line = f"note: {printable(note)}"
+        if line not in shown_lines:  # the relink repeats the notes the members gave
+            print(line)
     return 1 if failed else 0
 
 
@@ -1772,10 +1779,12 @@ def cmd_graph(args: argparse.Namespace) -> int:
     from agentflow.doctor import printable
     from agentflow.pack import PackError
 
-    if args.graph_command == "build":
+    every = getattr(args, "graph_all", False)
+    if args.graph_command == "build" or every:  # `status --all` reads live stores and the live links: never in a run
         for name in (graph_pin.ENV, "AGENTFLOW_RUN"):
             if name in os.environ:
-                print(f"error: graph build cannot run inside an agentflow run ({name} is set)")
+                print(f"error: graph {args.graph_command}{' --all' if every and args.graph_command != 'build' else ''} "
+                      f"cannot run inside an agentflow run ({name} is set)")
                 return 1
     if getattr(args, "graph_all", False):
         return _graph_all(args)
