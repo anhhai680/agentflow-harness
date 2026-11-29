@@ -940,9 +940,21 @@ def _on_item_claimed(state: dict, ev: dict) -> None:
 
 
 def _on_graph_pinned(state: dict, ev: dict) -> None:
-    """The run's pinned graph snapshot: each field is text or None (`graph_pin` pins nothing when no store is usable)."""
+    """The run's pinned graph snapshot: each field is text or None (`graph_pin` pins nothing when no store is usable),
+    and `links` the counts of its pinned cross-repository links, or None (not linked, or a run from before them)."""
     state["graph"] = {key: ev.get(key) if isinstance(ev.get(key), str) else None
                       for key in ("commit", "path", "digest", "cmd")}
+    state["graph"]["links"] = _link_counts(ev.get("links"))
+
+
+def _link_counts(value: object) -> dict | None:
+    """`{"rows": n, "repos": m}` when `value` holds both as non-negative whole numbers (not bools), else None."""
+    if not isinstance(value, dict):
+        return None
+    counts = {key: value.get(key) for key in ("rows", "repos")}
+    if all(type(n) is int and n >= 0 for n in counts.values()):
+        return counts
+    return None
 
 
 def _claim_row(state: dict) -> dict | None:
