@@ -364,5 +364,45 @@ def test_node_and_edge_are_frozen_records():
 
 def test_constants():
     assert gm.SCHEMA_VERSION == 1
-    assert set(gm.EXTRACTOR_VERSIONS) == set(gm.LANGUAGES)
+    assert set(gm.EXTRACTOR_VERSIONS) == set(gm.LANGUAGES) - set(gm.COARSE_ONLY)
     assert "file" in gm.NODE_KINDS and "imports" in gm.EDGE_KINDS
+
+
+def test_coarse_version_and_language_sets():
+    assert gm.COARSE_VERSION == "c1"
+    assert gm.is_coarse("c1") and not gm.is_coarse("1+0.23.5") and not gm.is_coarse("1")
+    assert set(gm.SYNTAX_LANGS) | set(gm.COARSE_ONLY) <= set(gm.LANGUAGES)
+    assert gm.EXTRACTOR_VERSIONS["csharp"] == gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "1"
+    assert not set(gm.COARSE_ONLY) & set(gm.EXTRACTOR_VERSIONS)
+    assert gm.EXTRACTOR_VERSIONS["python"] == "2" and gm.EXTRACTOR_VERSIONS["javascript"] == "2"
+    assert gm.ECOSYSTEMS == ("", "pypi", "npm", "nuget", "maven", "go")
+
+
+def test_manifest_names_may_hold_a_colon_and_imports_may_not():
+    assert gm.package_name("org.acme:billing") == "org.acme:billing" and gm.package_name("a/../b") is None
+    assert gm.package_name("") is None and gm.package_name("a" * 201) is None and gm.package_name(3) is None
+    assert gm.module("org.acme:billing") is None
+    raw = gm.to_json(
+        gm.Facts(lang="manifest", package="org.acme:billing", ecosystem="maven", deps=(gm.Dep("junit:junit", "4.13", "dev"),))
+    )
+    assert gm.check_facts(raw, "manifest", 1).package == "org.acme:billing"
+    assert gm.check_facts({**raw, "ecosystem": "cargo"}, "manifest", 1) is None
+    assert gm.check_facts({**raw, "package": "a/../b"}, "manifest", 1) is None
+    assert gm.check_facts({**raw, "deps": [{"name": "a b", "spec": "", "group": "dev"}]}, "manifest", 1) is None
+
+
+def test_a_colon_package_is_refused_outside_a_manifest():
+    raw = gm.to_json(gm.Facts(lang="java", package="a:b"))
+    assert gm.check_facts(raw, "java", 1) is None
+
+
+def test_the_new_languages_check_imports_as_modules():
+    raw = gm.to_json(gm.Facts(lang="java", imports=(gm.Import("a.b", "C", "", 0, 1),)))
+    assert gm.check_facts(raw, "java", 1) is not None
+    raw["imports"][0]["module"] = "a:b"
+    assert gm.check_facts(raw, "java", 1) is None
+
+
+def test_a_k1_manifest_still_passes():
+    raw = gm.to_json(gm.Facts(lang="manifest", package="agentflow", ecosystem="pypi", deps=(gm.Dep("pyyaml", ">=6", "runtime"),)))
+    assert gm.check_facts(raw, "manifest", 1) is not None

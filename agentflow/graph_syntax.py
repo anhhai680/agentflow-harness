@@ -1,10 +1,12 @@
-"""TypeScript, TSX and JavaScript facts from tree-sitter: definitions, imports and references, as `graph_model.Facts`.
+"""TypeScript, TSX, JavaScript, Java, C# and Go facts from tree-sitter: definitions, imports and references, as
+`graph_model.Facts`.
 
 Only the parser worker imports this module, and `tree_sitter` is imported lazily, the first time `available` or
 `extract` asks for a grammar: the engine never loads it. Under `uv run --locked --script` the worker has the exact
 `PINS` its header names and its hash lock holds; under `python -I -S` (the stdlib mode) the import fails, `available`
 is `{}` and `extract` gives the note `no_grammar`. A grammar is offered only when the installed distribution is the
-pinned version and its language loads.
+pinned version, its language loads and a walker for it exists (`_WALKERS`): a grammar pinned before its walker is
+written is not offered, so the worker reads that language coarsely.
 
 `extract` decodes the bytes as strict UTF-8 (a byte order mark is allowed) and hands them to tree-sitter. It never
 compiles, executes or evaluates anything, and it never raises: a file that does not decode gives
@@ -12,7 +14,8 @@ compiles, executes or evaluates anything, and it never raises: a file that does 
 `syntax_error`. Every walk keeps an explicit stack and reads each node a constant number of times (it never asks
 the tree for a parent, which costs the node's depth), so a deep or long tree costs linear time and not a crash.
 
-The rules. Top-level `function`, `class`, `interface`, `type` and `enum` declarations are definitions (`function`, or
+The JavaScript rules (`_Walk`; Java's and C#'s are `graph_syntax_java`'s and `graph_syntax_csharp`'s, and the helpers all use `graph_syntax_base`'s).
+Top-level `function`, `class`, `interface`, `type` and `enum` declarations are definitions (`function`, or
 `class` for the other four), as is a `const` or `let` bound to an arrow function or function expression (`function`)
 and any other top-level `const NAME` but a `require` (`constant`, with no signature, so a literal's value never reaches the store). A
 class's methods are `Class.method`. `exported` means declared under `export` (`export default` included, named
@@ -35,12 +38,10 @@ import codecs
 import dataclasses
 
 from agentflow.graph_model import (
-    DOC_MAX,
     EXTRACTOR_VERSIONS,
     MAX_DEFS,
     MAX_IMPORTS,
     MAX_REFS,
-    SIGNATURE_MAX,
     Def,
     Facts,
     Import,
@@ -48,33 +49,41 @@ from agentflow.graph_model import (
     empty,
     ident,
     specifier,
-    text,
 )
+from agentflow import graph_syntax_csharp, graph_syntax_go, graph_syntax_java
+from agentflow.graph_syntax_base import Base, cut_rows
+from agentflow.graph_syntax_base import field as _field
 
-PINS = {"tree-sitter": "0.27.0", "tree-sitter-javascript": "0.25.0", "tree-sitter-typescript": "0.23.2"}
+PINS = {"tree-sitter": "0.27.0", "tree-sitter-c-sharp": "0.24.0", "tree-sitter-go": "0.25.0", "tree-sitter-java": "0.23.5",
+        "tree-sitter-javascript": "0.25.0", "tree-sitter-typescript": "0.23.2"}
 # language -> (distribution, module, the function that returns its grammar)
 _GRAMMARS = {
     "javascript": ("tree-sitter-javascript", "tree_sitter_javascript", "language"),
     "typescript": ("tree-sitter-typescript", "tree_sitter_typescript", "language_typescript"),
     "tsx": ("tree-sitter-typescript", "tree_sitter_typescript", "language_tsx"),
+    "csharp": ("tree-sitter-c-sharp", "tree_sitter_c_sharp", "language"),
+    "java": ("tree-sitter-java", "tree_sitter_java", "language"),
+    "go": ("tree-sitter-go", "tree_sitter_go", "language"),
 }
-_NAME_SET = "[A-Za-z0-9_$.]"
 _FUNCTION_VALUES = frozenset(("arrow_function", "function_expression", "function", "generator_function"))
 _FUNCTIONS = frozenset(("function_declaration", "generator_function_declaration"))
 _CLASSES = frozenset(("class_declaration", "abstract_class_declaration"))
 _TYPES = frozenset(("interface_declaration", "type_alias_declaration", "enum_declaration"))
 _ASSIGNMENTS = frozenset(("assignment_expression", "augmented_assignment_expression"))
-_SIGNATURE_TAILS = ("=>", "=", "{")
 # the parameter forms that carry a default, and the field holding it: TypeScript's, then JavaScript's (and both's
 # destructuring defaults)
 _INITIALISERS = {"required_parameter": "value", "optional_parameter": "value", "assignment_pattern": "right",
                  "object_assignment_pattern": "right"}
+_NO_CUT: frozenset[str] = frozenset()
 
 _parsers: dict[str, object] | None = None
 
 
 def _load() -> dict[str, object]:
-    """One tree-sitter parser per language whose pinned grammar loads; `{}` without tree-sitter. Never raises."""
+    """One tree-sitter parser per language with a walker whose pinned grammar loads; `{}` without tree-sitter.
+
+    Never raises.
+    """
     global _parsers
     if _parsers is not None:
         return _parsers
@@ -90,6 +99,8 @@ def _load() -> dict[str, object]:
     except Exception:  # not installed (the stdlib worker), or not loadable: no grammar at all
         return _parsers
     for lang, (dist, mod, func) in _GRAMMARS.items():
+        if lang not in _WALKERS:  # pinned ahead of its walker: read coarsely until the walker exists
+            continue
         try:
             if importlib.metadata.version(dist) != PINS[dist]:
                 continue
@@ -118,50 +129,23 @@ def extract(path: str, data: bytes, lang: str) -> Facts:
         data.decode("utf-8-sig")  # strict: a file that is not UTF-8 is one note, as in the other extractors
         body = data[len(codecs.BOM_UTF8):] if data.startswith(codecs.BOM_UTF8) else data
         root = parser.parse(body).root_node
-        return _Walk(body, lang, data.count(b"\n") + 1).facts(root)
+        return _WALKERS[lang](body, lang, data.count(b"\n") + 1).facts(root)
     except Exception as exc:  # the contract is "never raises": whatever a parser bug throws is one note
         return empty(lang, type(exc).__name__)
 
 
-def _cut(rows: list, cap: int, kind: str, notes: list[str]) -> list:
-    if len(rows) <= cap:
-        return rows
-    notes.append(f"cut {kind} from {len(rows)} to {cap}")
-    return rows[:cap]
-
-
-def _field(node, name: str):
-    return node.child_by_field_name(name)
-
-
-class _Walk:
-    """One file's walk: the source bytes, the line count, and the records dropped on the way."""
+class _Walk(Base):
+    """One TypeScript, TSX or JavaScript file's walk."""
 
     def __init__(self, body: bytes, lang: str, lines: int) -> None:
-        self.body = body
-        self.lang = lang
-        self.lines = lines
-        self.drops = {"definitions": 0, "imports": 0, "references": 0}
-        self.clamped = 0
+        super().__init__(body, lang, lines)
         self.defs: list[Def] = []
         self.private: set[str] = set()  # methods that stay unexported with their class
         self.named: set[str] = set()  # local names an `export { }`, `export default x` or `module.exports` exports
         self.imports: list[Import] = []
         self.roots: list[tuple[object, str]] = []  # (node, scope) where the reference walk starts
-        self.chains: dict[tuple[str, str], int] = {}
 
     # --- small helpers ---
-
-    def text(self, node) -> str:
-        return self.body[node.start_byte : node.end_byte].decode("utf-8", "replace")
-
-    def line(self, row: int) -> int:
-        """A tree-sitter row as a line inside the file, clamped as `graph_python` does."""
-        line = row + 1
-        if line > self.lines:
-            self.clamped += 1
-            return self.lines
-        return max(line, 1)
 
     def string(self, node) -> str | None:
         """The text between a string literal's quotes, as written (an escape stays an escape), or None."""
@@ -169,13 +153,6 @@ class _Walk:
             return None
         raw = self.text(node)
         return raw[1:-1] if len(raw) >= 2 else None
-
-    def notes(self, root) -> list[str]:
-        out = ["syntax_error"] if root.has_error else []
-        out += [f"dropped {n} {kind} with names outside {_NAME_SET}" for kind, n in self.drops.items() if n]
-        if self.clamped:
-            out.append(f"clamped {self.clamped} line numbers to the file's {self.lines} lines")
-        return out
 
     # --- the whole file ---
 
@@ -189,9 +166,9 @@ class _Walk:
         refs.sort(key=lambda r: r.line)
         defs = [dataclasses.replace(d, exported=True) if self._named(d) else d for d in self.defs]
         notes = self.notes(root)
-        defs = _cut(defs, MAX_DEFS, "definitions", notes)
-        imports = _cut(imports, MAX_IMPORTS, "imports", notes)
-        refs = _cut(refs, MAX_REFS, "references", notes)
+        defs = cut_rows(defs, MAX_DEFS, "definitions", notes)
+        imports = cut_rows(imports, MAX_IMPORTS, "imports", notes)
+        refs = cut_rows(refs, MAX_REFS, "references", notes)
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), notes=tuple(notes))
 
     def _named(self, d: Def) -> bool:
@@ -239,8 +216,8 @@ class _Walk:
             return ""
         line = self.line(outer.start_point[0])
         end = max(self.line(node.end_point[0]), line)
-        signature = "" if kind == "constant" else self.signature(outer, body)
-        self.defs.append(Def(name, kind, line, end, signature, self.doc(outer) if doc else "", exported))
+        signature = "" if kind == "constant" else self.signature(outer, body, cut=_NO_CUT, elide=_INITIALISERS)
+        self.defs.append(Def(name, kind, line, end, signature, self.doc_block(outer) if doc else "", exported))
         return name
 
     def klass(self, node, outer, exported: bool, name: str | None) -> None:
@@ -286,50 +263,6 @@ class _Walk:
         """Whether `value` is a `require(...)` call: what it binds is an import, not a constant."""
         fn = _field(value, "function") if value is not None and value.type == "call_expression" else None
         return fn is not None and fn.type == "identifier" and self.text(fn) == "require"
-
-    def signature(self, outer, body) -> str:
-        """The first line of `outer` up to `body`, without the `=>`, `=` or `{` before it, and with each parameter's
-        `= initialiser` written `= ...`: a default can hold a secret, as a constant's value can."""
-        stop = body.start_byte if body is not None and body.start_byte > outer.start_byte else outer.end_byte
-        raw, at = b"", outer.start_byte
-        for start, end in self.initialisers(outer, stop):
-            raw += self.body[at:start] + b"..."
-            at = end
-        raw += self.body[at:stop]
-        head = raw.decode("utf-8", "replace").split("\n", 1)[0].rstrip()
-        for tail in _SIGNATURE_TAILS:
-            if head.endswith(tail):
-                head = head[: -len(tail)].rstrip()
-        return text(head, SIGNATURE_MAX)
-
-    def initialisers(self, outer, stop: int) -> list[tuple[int, int]]:
-        """The byte spans of the parameter initialisers in `outer` before `stop`, outermost only, in order. The walk
-        keeps an explicit stack, never enters a node that starts at `stop` or later (the body) nor an initialiser."""
-        spans: list[tuple[int, int]] = []
-        stack = [outer]
-        while stack:
-            node = stack.pop()
-            field = _INITIALISERS.get(node.type)
-            value = _field(node, field) if field is not None else None
-            if value is not None and value.end_byte <= stop:
-                spans.append((value.start_byte, value.end_byte))
-            stack.extend(child for child in reversed(node.children)
-                         if child.start_byte < stop and (value is None or child != value))
-        return sorted(spans)
-
-    def doc(self, outer) -> str:
-        """The first line of a `/** ... */` comment that ends on the line above `outer` (or on its own line)."""
-        comment = outer.prev_named_sibling
-        if comment is None or comment.type != "comment" or comment.end_point[0] < outer.start_point[0] - 1:
-            return ""
-        raw = self.text(comment)
-        if not raw.startswith("/**") or not raw.endswith("*/") or len(raw) < 5:
-            return ""
-        for row in raw[3:-2].split("\n"):
-            row = row.strip().lstrip("*").strip()
-            if row:
-                return text(row, DOC_MAX)
-        return ""
 
     # --- exports ---
 
@@ -487,16 +420,6 @@ class _Walk:
         parts.reverse()
         return parts, cur
 
-    def note(self, parts: list[str], node, scope: str) -> None:
-        name = ".".join(parts)
-        if ident(name) is None:
-            self.drops["references"] += 1
-            return
-        key = (name, scope)
-        line = self.line(node.start_point[0])
-        if key not in self.chains or line < self.chains[key]:
-            self.chains[key] = line
-
     def walk_references(self) -> None:
         """Every call and member chain under the roots, with their scopes; requires and `import()` on the way."""
         stack = list(reversed(self.roots))
@@ -540,3 +463,8 @@ class _Walk:
                     if base is not None:
                         stack.append((base, scope))
             stack.extend((child, scope) for child in reversed(node.named_children) if child != skip)
+
+
+# language -> the walker that reads its tree; a language with a grammar and no walker yet is not offered
+_WALKERS = {"typescript": _Walk, "tsx": _Walk, "javascript": _Walk, "java": graph_syntax_java.Walk,
+             "csharp": graph_syntax_csharp.Walk, "go": graph_syntax_go.Walk}

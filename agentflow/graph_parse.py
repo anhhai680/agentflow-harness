@@ -7,8 +7,9 @@ falls back to `stdlib` when the handshake does not arrive in time or the child e
 starts `stdlib` at once, and an `argv` override is tried once and never falls back.
 
 Everything the worker says is untrusted. The handshake must be exactly `ready`, a `pid` above 1 and a `languages` map
-of known language names to short version strings; an odd entry is dropped, and a `uv` worker left with no language
-counts as no handshake, so the next mode is tried. A reply must arrive within
+of known language names to short version strings; an odd entry is dropped, and a `uv` worker that offers no
+`SYNTAX_LANGS` language at an exact version (every worker offers them coarse) counts as no handshake, so the next mode
+is tried. A reply must arrive within
 `PARSE_TIMEOUT_S`, fit in `REPLY_MAX_BYTES`, carry the request's `id`, and hold facts `graph_model.check_facts`
 accepts for the language asked and the file's line count. While it waits the parent wakes every `WAKE_S` to check the
 clock and, at most that often, the worker's resident size (`ps`, read only for the handshake's pid and only while it
@@ -40,7 +41,7 @@ import threading
 import time
 from pathlib import Path
 
-from agentflow.graph_model import LANGUAGES, Facts, check_facts, empty
+from agentflow.graph_model import LANGUAGES, SYNTAX_LANGS, Facts, check_facts, empty, is_coarse
 
 PARSE_TIMEOUT_S, MAX_RESTARTS, RSS_MAX_MB, REPLY_MAX_BYTES = 10, 20, 1024, 4 * 1024 * 1024
 WORKER = Path(__file__).with_name("graph_worker.py")
@@ -107,6 +108,11 @@ def _languages(raw: object) -> dict[str, str]:
         return {}
     return {lang: version for lang, version in raw.items()
             if lang in LANGUAGES and isinstance(version, str) and _VERSION.fullmatch(version)}
+
+
+def _exact_syntax(languages: dict[str, str]) -> bool:
+    """Whether `languages` offers a tree-sitter language at an exact version, which only a `uv` worker can."""
+    return any(lang in SYNTAX_LANGS and not is_coarse(version) for lang, version in languages.items())
 
 
 def _ready(line: bytes) -> tuple[int, dict[str, str]] | None:
@@ -248,8 +254,8 @@ class Parser:
                 cmd = cmd if cmd is not None else worker_argv(mode)
                 timeout = HANDSHAKE_S.get(mode, HANDSHAKE_S["stdlib"])
                 languages = None if cmd is None else self._start(cmd, timeout)
-                if languages is not None and not languages and mode in ("locked", "offline"):
-                    self._drop()  # a uv worker that can parse nothing is no handshake: try the next mode
+                if languages is not None and mode in ("locked", "offline") and not _exact_syntax(languages):
+                    self._drop()  # a uv worker with no grammar gains nothing over stdlib: try the next mode
                     languages = None
                 if languages is not None:
                     self.mode, self.languages, self._argv, self._timeout = mode, languages, cmd, timeout

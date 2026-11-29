@@ -26,7 +26,12 @@ _VENDORED_NAMES = frozenset({"package-lock.json", "pnpm-lock.yaml"})
 _LANGUAGES = {
     ".py": "python", ".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "tsx",
     ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript", ".md": "markdown",
+    ".cs": "csharp", ".java": "java", ".go": "go", ".kt": "kotlin", ".kts": "kotlin", ".rs": "rust", ".rb": "ruby",
+    ".php": "php", ".swift": "swift", ".scala": "scala", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp",
+    ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp",
 }
+_MANIFEST_NAMES = frozenset({"pyproject.toml", "package.json", "go.mod", "Directory.Packages.props", "pom.xml",
+                             "build.gradle", "build.gradle.kts"})
 _SCRIPT_EXTENSIONS = frozenset({".ts", ".mts", ".cts", ".tsx", ".js", ".mjs", ".cjs", ".jsx"})
 _TEST_DIRS = frozenset({"tests", "__tests__"})
 
@@ -43,7 +48,7 @@ def _extension(name: str) -> str:
 def language(path: str) -> str | None:
     """The language a path is parsed as, from its name, or None."""
     name = _basename(path)
-    if name in ("pyproject.toml", "package.json") or (name.startswith("requirements") and name.endswith(".txt")):
+    if name in _MANIFEST_NAMES or name.endswith(".csproj") or (name.startswith("requirements") and name.endswith(".txt")):
         return "manifest"
     return _LANGUAGES.get(_extension(name))
 
@@ -57,7 +62,15 @@ def is_test(path: str) -> bool:
         return True
     ext = _extension(name)
     stem = name[: len(name) - len(ext)]
-    return ext in _SCRIPT_EXTENSIONS and stem.endswith((".test", ".spec"))
+    if ext in _SCRIPT_EXTENSIONS:
+        return stem.endswith((".test", ".spec"))
+    if ext == ".go":
+        return stem.endswith("_test")
+    if ext == ".java":
+        return stem.endswith(("Test", "Tests", "IT")) or ("src", "test") in zip(directories, directories[1:])
+    if ext == ".cs":
+        return stem.endswith(("Test", "Tests")) or any(part.endswith((".Tests", ".UnitTests")) for part in directories)
+    return False
 
 
 def _secret(name: str) -> bool:

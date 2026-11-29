@@ -52,18 +52,29 @@ def _group_gone(pgid: int, within: float = 3.0) -> bool:
 
 
 def test_stdlib_worker_parses_python_markdown_and_manifests(parser):
-    assert parser.mode == "stdlib" and set(parser.languages) == {"python", "markdown", "manifest"}
+    assert parser.mode == "stdlib" and {"python", "markdown", "manifest"} <= set(parser.languages)
     assert [d.name for d in parser.parse("a.py", "python", b"def f(): pass\n").defs] == ["f"]
     assert parser.parse("a.md", "markdown", b"# T\n").doc == "T"
     assert parser.parse("package.json", "manifest", b'{"name": "x"}').package == "x"
 
 
 def test_the_handshake_names_each_extractor_version(parser):
-    assert parser.languages == {lang: gm.EXTRACTOR_VERSIONS[lang] for lang in ("python", "markdown", "manifest")}
+    exact = {lang: gm.EXTRACTOR_VERSIONS[lang] for lang in ("python", "markdown", "manifest")}
+    assert parser.languages == {**exact, **{lang: gm.COARSE_VERSION for lang in (*gm.SYNTAX_LANGS, *gm.COARSE_ONLY)}}
 
 
-def test_a_language_without_a_grammar_is_a_note(parser):
-    assert parser.parse("a.ts", "typescript", b"export const a = 1").notes == ("no_grammar",)
+def test_the_stdlib_worker_offers_the_tree_sitter_languages_coarse(parser):
+    for lang in (*gm.SYNTAX_LANGS, *gm.COARSE_ONLY):
+        assert parser.languages[lang] == gm.COARSE_VERSION
+    f = parser.parse("a/b.go", "go", b"package a\nfunc F() {}\n")
+    assert [d.name for d in f.defs] == ["F"]
+
+
+def test_a_language_without_a_grammar_is_a_note(tmp_path):
+    # K1 asked the stdlib worker, which now offers TypeScript coarse: a worker that offers no syntax language at all
+    with _bad("extra", tmp_path / "starts") as p:
+        assert "typescript" not in p.languages
+        assert p.parse("a.ts", "typescript", b"export const a = 1").notes == ("no_grammar",)
 
 
 def test_the_stdlib_worker_imports_no_third_party_package(tmp_path):
@@ -244,7 +255,7 @@ def test_a_handshake_that_is_not_as_it_must_be_is_refused(hello):
 
 @pytest.mark.parametrize(("languages", "kept"), [
     (["python"], {}), ("python", {}), ({"python": 1}, {}), ({"cobol": "1"}, {}), ({"python": "1" * 41}, {}),
-    ({"python": "1\n"}, {}), ({"python": "1", "rust": "1"}, {"python": "1"}),
+    ({"python": "1\n"}, {}), ({"python": "1", "zig": "1"}, {"python": "1"}),
     ({"python": "1", "markdown": None, "manifest": "1 2", "tsx": "1+0.23.2"}, {"python": "1", "tsx": "1+0.23.2"}),
 ])
 def test_odd_handshake_languages_are_dropped_one_at_a_time(languages, kept):
@@ -325,12 +336,13 @@ def test_a_uv_mode_runs_the_worker_as_a_grandchild_and_kills_its_whole_group(mon
     fake.write_text(FAKE_UV)
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(graph_parse, "WORKER", BAD.with_name("exact_worker.py"))
     p = Parser(download=False)
     try:
-        assert p.mode == "offline" and set(p.languages) == {"python", "markdown", "manifest"}
+        assert p.mode == "offline" and p.languages == {"python": "1", "typescript": "2+0.23.2"}
         pgid, pid = p._worker.proc.pid, p._worker.pid
         assert pid != pgid  # the handshake names the worker, not the uv in front of it
-        assert p.parse("a.py", "python", b"def f(): pass\n").defs[0].name == "f"
+        assert p.parse("a.py", "python", b"def f(): pass\n").notes == ()
     finally:
         p.close()
     assert _group_gone(pgid)
@@ -468,6 +480,20 @@ def test_a_uv_worker_with_no_language_counts_as_no_handshake(monkeypatch, tmp_pa
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     with Parser(download=False) as p:
         assert p.mode == "stdlib" and "python" in p.languages and _starts(log) == 1
+
+
+def test_a_uv_worker_that_offers_no_syntax_language_exactly_is_dropped_for_stdlib(monkeypatch, tmp_path):
+    # the real worker under a stand-in uv offers TypeScript only coarse, as the stdlib worker would: no gain over it
+    fake = tmp_path / "uv"
+    fake.write_text(FAKE_UV)
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    procs, dirs = _record_starts(monkeypatch)
+    with Parser(download=False) as p:
+        started = [proc for proc in procs if proc.args[0] != "ps"]
+        assert p.mode == "stdlib" and p.languages["typescript"] == gm.COARSE_VERSION and len(started) == 2
+        assert started[0].poll() is not None  # the dropped uv worker is reaped
+    assert _nothing_left(procs, dirs)
 
 
 def test_an_override_with_no_language_is_kept_and_parses_nothing(tmp_path):

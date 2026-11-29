@@ -1,0 +1,133 @@
+# Hand-written from docs/specs/agentflow-knowledge-graph-k1b.md ("Design", "Testing strategy", "Success criteria"),
+# never generated from the code's output. A failure in test_graph_languages.py is a bug in the code, not in this file.
+#
+# Resolution cases (Testing strategy): a `using` of a namespace (Acme.Core.Money: only Amount is used, so Currency gets
+# no edge), a `using` of a namespace the repository does not declare (System: no edge), an alias (Clock), a
+# `using static` (Guard.NotNull), a file-scoped namespace (Amount.cs, Biller.cs) and a nested block namespace
+# (Guard.cs: Acme.Core.Checks), a partial type in two files (Biller: both files get each edge), and a reference to a
+# type of an enclosing namespace (Tax in Acme.Billing, from Acme.Billing.Api). Manifests: two .csproj files, one
+# with a ProjectReference and a PrivateAssets package, and a Directory.Packages.props with a GlobalPackageReference.
+language: csharp
+
+# Each source file: its namespace, its definitions in document order as [name, kind, exported], and its usings in order
+# as [module, name, alias, level].
+files:
+  Acme.Core/Amount.cs:
+    package: Acme.Core.Money
+    defs:
+      - [Amount, class, true]
+      - [Amount.Of, method, true]
+    imports: []
+  Acme.Core/Currency.cs:
+    package: Acme.Core.Money
+    defs:
+      - [Currency, class, true]
+    imports: []
+  Acme.Core/Clock.cs:
+    package: Acme.Core
+    defs:
+      - [SystemClock, class, true]
+      - [SystemClock.Now, method, true]
+    imports:
+      - [System, "*", "", 0]
+  Acme.Core/Guard.cs:
+    package: Acme.Core.Checks
+    defs:
+      - [Guard, class, true]
+      - [Guard.NotNull, method, true]
+    imports: []
+  Acme.Billing/Tax.cs:
+    package: Acme.Billing
+    defs:
+      - [Tax, class, false]
+      - [Tax.Rate, constant, false]
+      - [Tax.On, method, false]
+    imports: []
+  Acme.Billing/Biller.cs:
+    package: Acme.Billing.Api
+    defs:
+      - [Biller, class, true]
+      - [Biller.Bill, method, true]
+    imports:
+      - [System, "*", "", 0]
+      - [Acme.Core.Money, "*", "", 0]
+      - [Acme.Core, SystemClock, Clock, 0]
+      - [Acme.Core.Checks.Guard, "*", "", 1]
+  Acme.Billing/Biller.Audit.cs:
+    package: Acme.Billing.Api
+    defs:
+      - [Biller, class, true]
+      - [Biller.Audit, method, false]
+    imports: []
+  Acme.Billing/Invoice.cs:
+    package: Acme.Billing.Api
+    defs:
+      - [Invoice, class, true]
+    imports: []
+  Acme.Billing.Tests/BillerTests.cs:
+    package: Acme.Billing.Tests
+    defs:
+      - [BillerTests, class, true]
+      - [BillerTests.BillsInAmounts, method, true]
+    imports:
+      - [Acme.Billing.Api, "*", "", 0]
+
+# Each manifest: the package it provides ("" for none) and what it needs as [name, version as written].
+manifests:
+  Directory.Packages.props:
+    package: ""
+    needs:
+      - [Newtonsoft.Json, 13.0.3]
+      - [xunit, 2.7.0]
+      - [StyleCop.Analyzers, 1.1.118]
+  Acme.Core/Acme.Core.csproj:
+    package: Acme.Core
+    needs:
+      - [Newtonsoft.Json, ""]
+  Acme.Billing/Acme.Billing.csproj:
+    package: Acme.Billing
+    needs:
+      - [StyleCop.Analyzers, 1.1.118]
+
+# Every imports, references, tests and depends_on edge, as [kind, source, target, confidence], each node written as
+# <kind>:<path>#<name> (the store's id without the repository id). No other edge of these kinds may exist.
+edges:
+  # Biller.cs: the alias and the using static name their files; the namespace using names only the file used.
+  - [imports, "file:Acme.Billing/Biller.cs#", "file:Acme.Core/Clock.cs#", exact]
+  - [imports, "file:Acme.Billing/Biller.cs#", "file:Acme.Core/Guard.cs#", exact]
+  - [imports, "file:Acme.Billing/Biller.cs#", "file:Acme.Core/Amount.cs#", exact]
+  - [references, "symbol:Acme.Billing/Biller.cs#Biller.Bill", "symbol:Acme.Core/Amount.cs#Amount", heuristic]
+  - [references, "symbol:Acme.Billing/Biller.cs#Biller.Bill", "symbol:Acme.Core/Amount.cs#Amount.Of", heuristic]
+  - [references, "symbol:Acme.Billing/Biller.cs#Biller.Bill", "symbol:Acme.Core/Guard.cs#Guard.NotNull", heuristic]
+  - [references, "symbol:Acme.Billing/Biller.cs#Biller.Bill", "symbol:Acme.Core/Clock.cs#SystemClock.Now", heuristic]
+  # an enclosing namespace: a reference, and no import
+  - [references, "symbol:Acme.Billing/Biller.cs#Biller.Bill", "symbol:Acme.Billing/Tax.cs#Tax.On", heuristic]
+  # Amount.Of returns and builds an Amount: a reference inside its own file
+  - [references, "symbol:Acme.Core/Amount.cs#Amount.Of", "symbol:Acme.Core/Amount.cs#Amount", heuristic]
+  # the partial type, reached through the own namespace: both files
+  - [references, "symbol:Acme.Billing/Invoice.cs#Invoice", "symbol:Acme.Billing/Biller.cs#Biller", heuristic]
+  - [references, "symbol:Acme.Billing/Invoice.cs#Invoice", "symbol:Acme.Billing/Biller.Audit.cs#Biller", heuristic]
+  # the partial type, reached through a namespace using from a test: both files, each an import and a test subject
+  - [imports, "file:Acme.Billing.Tests/BillerTests.cs#", "file:Acme.Billing/Biller.cs#", exact]
+  - [imports, "file:Acme.Billing.Tests/BillerTests.cs#", "file:Acme.Billing/Biller.Audit.cs#", exact]
+  - [references, "symbol:Acme.Billing.Tests/BillerTests.cs#BillerTests.BillsInAmounts", "symbol:Acme.Billing/Biller.cs#Biller", heuristic]
+  - [references, "symbol:Acme.Billing.Tests/BillerTests.cs#BillerTests.BillsInAmounts", "symbol:Acme.Billing/Biller.Audit.cs#Biller", heuristic]
+  - [tests, "file:Acme.Billing.Tests/BillerTests.cs#", "file:Acme.Billing/Biller.cs#", heuristic]
+  - [tests, "file:Acme.Billing.Tests/BillerTests.cs#", "file:Acme.Billing/Biller.Audit.cs#", heuristic]
+  # manifests: exact, the ProjectReference included
+  - [depends_on, "file:Directory.Packages.props#", "needs:Directory.Packages.props#pkg:nuget/Newtonsoft.Json", exact]
+  - [depends_on, "file:Directory.Packages.props#", "needs:Directory.Packages.props#pkg:nuget/xunit", exact]
+  - [depends_on, "file:Directory.Packages.props#", "needs:Directory.Packages.props#pkg:nuget/StyleCop.Analyzers", exact]
+  - [depends_on, "package:Acme.Core/Acme.Core.csproj#Acme.Core", "needs:Acme.Core/Acme.Core.csproj#pkg:nuget/Newtonsoft.Json", exact]
+  - [depends_on, "package:Acme.Billing/Acme.Billing.csproj#Acme.Billing", "file:Acme.Core/Acme.Core.csproj#", exact]
+  - [depends_on, "package:Acme.Billing/Acme.Billing.csproj#Acme.Billing", "needs:Acme.Billing/Acme.Billing.csproj#pkg:nuget/StyleCop.Analyzers", exact]
+
+# Success criterion 5: a commit that adds a definition to `path` re-resolves `path` and the files that import its
+# namespace or type, and no others. Acme.Core.Checks holds only Guard, and only Biller.cs imports it.
+delta:
+  path: Acme.Core/Guard.cs
+  before: "            public static void NotNull(object value)\n"
+  insert: "            public static void Positive(decimal value)\n            {\n            }\n\n"
+  resolved:
+    - Acme.Core/Guard.cs
+    - Acme.Billing/Biller.cs

@@ -18,7 +18,10 @@ from dataclasses import dataclass, field
 SCHEMA_VERSION = 1
 NODE_KINDS = ("file", "symbol", "doc", "section", "decision", "question", "requirement", "package", "provides", "needs")
 EDGE_KINDS = ("contains", "imports", "references", "tests", "depends_on", "mentions")
-LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest")
+SYNTAX_LANGS = ("typescript", "tsx", "javascript", "csharp", "java", "go")  # the languages tree-sitter parses exactly
+COARSE_ONLY = ("kotlin", "rust", "ruby", "php", "swift", "scala", "c", "cpp")  # read only by the coarse extractor
+LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", *COARSE_ONLY)
+COARSE_VERSION = "c1"  # the version a worker reports for a language it reads only coarsely
 EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so cached facts are extracted again
     "python": "2",  # 2: no default's or class keyword's value in a signature
     "typescript": "2",  # 2: no parameter initialiser in a signature
@@ -26,12 +29,15 @@ EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so ca
     "javascript": "2",
     "markdown": "1",
     "manifest": "1",
-}
+    "csharp": "1",
+    "java": "1",
+    "go": "1",
+}  # COARSE_ONLY languages have none: their facts carry COARSE_VERSION
 
 DEF_KINDS = ("function", "class", "method", "constant")
 SECTION_KINDS = ("section", "decision", "question", "requirement")
 DEP_GROUPS = ("runtime", "dev", "optional")
-ECOSYSTEMS = ("", "pypi", "npm")
+ECOSYSTEMS = ("", "pypi", "npm", "nuget", "maven", "go")
 
 NAME_MAX, SIGNATURE_MAX, DOC_MAX, SECTION_TEXT_MAX = 200, 300, 200, 4000
 MAX_DEFS, MAX_IMPORTS, MAX_REFS, MAX_SECTIONS, MAX_LINKS, MAX_DEPS, MAX_NOTES = 5000, 2000, 20000, 2000, 2000, 2000, 20
@@ -40,6 +46,7 @@ SECTION_LEVEL_MAX = 6  # a Markdown heading is 1 to 6; 0 is for text that comes 
 
 _IDENT = re.compile(r"[A-Za-z_$][A-Za-z0-9_$.]{0,199}")
 _MODULE = re.compile(r"[A-Za-z0-9_@./-]{1,200}")
+_PACKAGE = re.compile(r"[A-Za-z0-9_@./:-]{1,200}")
 _BREAKS = "  "
 
 
@@ -164,6 +171,20 @@ def module(text: object) -> str | None:
     if ".." in text.split("/"):
         return None
     return text
+
+
+def package_name(text: object) -> str | None:
+    """`text` when it is `[A-Za-z0-9_@./:-]{1,200}` with no `..` segment, else None; a manifest's name may hold a colon."""
+    if not isinstance(text, str) or not _PACKAGE.fullmatch(text):
+        return None
+    if ".." in text.split("/"):
+        return None
+    return text
+
+
+def is_coarse(version: str) -> bool:
+    """Whether an extractor version is `COARSE_VERSION`, so the facts under it are heuristic."""
+    return version == COARSE_VERSION
 
 
 def specifier(text: object) -> str | None:
@@ -311,7 +332,7 @@ def _link(raw: object, lines: int) -> Link | None:
 
 def _dep(raw: object) -> Dep | None:
     r = _record(raw, _DEP_KEYS)
-    if r is None or module(r["name"]) is None or r["group"] not in DEP_GROUPS:
+    if r is None or package_name(r["name"]) is None or r["group"] not in DEP_GROUPS:
         return None
     return Dep(r["name"], text(r["spec"], NAME_MAX), r["group"])
 
@@ -340,7 +361,7 @@ def check_facts(raw: object, lang: str, lines: int) -> Facts | None:
         return None
     if raw["lang"] != lang or raw["ecosystem"] not in ECOSYSTEMS:
         return None
-    if raw["package"] != "" and module(raw["package"]) is None:
+    if raw["package"] != "" and (package_name if lang == "manifest" else module)(raw["package"]) is None:
         return None
     caps = (("defs", MAX_DEFS), ("imports", MAX_IMPORTS), ("refs", MAX_REFS), ("sections", MAX_SECTIONS), ("links", MAX_LINKS), ("deps", MAX_DEPS))
     rows = {name: _rows(raw[name], cap) for name, cap in caps}

@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["tree-sitter==0.27.0", "tree-sitter-javascript==0.25.0", "tree-sitter-typescript==0.23.2"]
+# dependencies = ["tree-sitter==0.27.0", "tree-sitter-c-sharp==0.24.0", "tree-sitter-go==0.25.0", "tree-sitter-java==0.23.5", "tree-sitter-javascript==0.25.0", "tree-sitter-typescript==0.23.2"]
 # ///
 """The parser process: it reads one file's bytes at a time on stdin and answers with that file's facts as JSON.
 
@@ -21,8 +21,10 @@ only: anything else written to stdout goes to stderr, which the parent sends to 
 
 It imports `graph_model` and the extractors and nothing else from the engine, and never `yaml`. The script header above
 names the exact tree-sitter packages, and `graph_worker.py.lock` beside it holds their hashes: under `uv run --locked
---script` the worker also offers `graph_syntax.available()` (TypeScript, TSX and JavaScript, each versioned
-`<extractor>+<grammar>`); under `python -I -S` that is `{}` and it offers the stdlib extractors only.
+--script` the worker also offers `graph_syntax.available()` (each language whose grammar loads and whose walker
+exists, versioned `<extractor>+<grammar>`; a grammar pinned ahead of its walker is not offered); under `python -I -S`
+that is `{}`. Every other language of `SYNTAX_LANGS` and `COARSE_ONLY` is offered at `COARSE_VERSION`, read by
+`graph_coarse`, so each worker offers each source language exact or coarse.
 """
 
 from __future__ import annotations
@@ -129,7 +131,7 @@ def main() -> int:
     sys.stdout = sys.stderr
     import functools
 
-    from agentflow import graph_manifest, graph_markdown, graph_model, graph_python, graph_syntax
+    from agentflow import graph_coarse, graph_manifest, graph_markdown, graph_model, graph_python, graph_syntax
 
     if os.path.dirname(os.path.abspath(graph_model.__file__)) != here:
         return 2  # some other `agentflow` came first: answer nothing rather than run code that is not ours
@@ -138,6 +140,10 @@ def main() -> int:
     for lang, version in graph_syntax.available().items():  # `{}` in the stdlib mode, which has no tree-sitter
         extractors[lang] = functools.partial(graph_syntax.extract, lang=lang)
         languages[lang] = version
+    for lang in (*graph_model.SYNTAX_LANGS, *graph_model.COARSE_ONLY):  # every source language no grammar parses here
+        if lang not in languages:
+            extractors[lang] = functools.partial(graph_coarse.extract, lang=lang)
+            languages[lang] = graph_model.COARSE_VERSION
     proto.write(_line({"ready": 1, "pid": os.getpid(), "languages": languages}))
     proto.flush()
     return serve(sys.stdin.buffer, proto, extractors)

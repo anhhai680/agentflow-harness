@@ -7,6 +7,18 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.20] - 2026-11-29
+
+### Added
+- The knowledge graph reads C#, Java and Go as `exact` (slice K1b; playbook §18): definitions, imports and exports, with references `heuristic`, as for Python, TypeScript and JavaScript. An import of a namespace, a package or a type names only the files that define what the importing file uses, never every file of the namespace, and a Go import names a file only inside a `go.mod` module of the repository. The references of one Java, C# or Go file stop resolving after 50,000 distinct lookups, keeping the edges made so far. Known gaps: a C# `global using` and implicit usings, a C# namespace alias, a Go package whose clause name differs from its folder, `replace` directives and `vendor/`.
+- The coarse extractor: a source file whose grammar is not installed is now indexed `coarse` (its top-level definitions and, for the five tree-sitter languages, its import lines; every edge made from it is `heuristic`; coarse facts hold no references, so a TypeScript or JavaScript import, a Java single-type or static import and a C# alias or `using static` still link files, while a Go import, a C# `using A.B;` and a Java `import a.b.*;` give no edge), and Kotlin, Rust, Ruby, PHP, Swift, Scala, C and C++ files are indexed `coarse` (definitions only). A later build that has the grammar reads the file exactly, without `--full`.
+- The graph reads `go.mod` (`go`), `*.csproj` and `Directory.Packages.props` (`nuget`), `pom.xml` and `build.gradle` / `build.gradle.kts` (`maven`) for the package a project declares and what it needs, and `ProjectReference` and Gradle `project(...)` entries become `depends_on` edges. Nothing is evaluated: a property, a version catalog, a variable and Gradle code are kept or skipped as written, a Gradle file's every edge is `heuristic`, a dependency name that is a URL is dropped, and an XML file that declares a DTD gives no facts.
+
+### Changed
+- The parser worker pins six tree-sitter packages instead of three (adding C#, Java and Go), locked with hashes in `graph_worker.py.lock`. The one download by `agentflow graph build` is now six packages, and the first build after upgrading judges every path again.
+- A TypeScript or JavaScript file whose grammar is missing is now indexed `coarse` instead of being a bare file node with the note `no grammar`.
+- `agentflow graph status` and `agentflow doctor` name each language `exact`, `coarse (no grammar)` or `not parsed`, and `--json` carries the same states (`exact`, `coarse`, `not parsed`). Kotlin, Rust, Ruby, PHP, Swift, Scala, C and C++, for which no grammar exists, read plain `coarse`, and `doctor` does not warn for them.
+
 ## [3.19] - 2026-11-28
 
 ### Added

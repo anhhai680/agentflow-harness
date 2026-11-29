@@ -16,6 +16,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from agentflow.doctor import printable
+from agentflow.graph_model import COARSE_ONLY, is_coarse
 from agentflow.graph_store import HAS_NODES
 
 if TYPE_CHECKING:
@@ -31,7 +32,7 @@ NOTES_SHOWN = 20
 TEXT_CHARS = 80  # a hit's text, and a node's in `show`
 _LEFT_OUT_NAMES = (("ignored", ".gitignore"), ("secret", "secret"), ("vendored", "vendored"), ("excluded", "excluded"))
 _OTHER_STATES = ("symlink", "submodule")
-_EXACT, _NOT_PARSED = "exact", "not parsed"
+_EXACT, _COARSE, _NOT_PARSED = "exact", "coarse", "not parsed"
 
 
 def sha12(commit: object) -> str:
@@ -52,15 +53,41 @@ def _text(value: object, limit: int | None = None) -> str:
 
 
 def language_states(rows: Iterable[FileRow], offered: Mapping[str, str]) -> dict[str, str]:
-    """Each language a file with nodes has, `exact` when the last build's parser offered it, else `not parsed`."""
-    langs = {row.lang for row in rows if row.state in HAS_NODES and isinstance(row.lang, str) and row.lang}
-    return {lang: _EXACT if lang in offered else _NOT_PARSED for lang in sorted(langs)}
+    """Each language a file with nodes has: `not parsed` when the last build's parser did not offer it, `exact` when
+    it offered it at an exact version, and `coarse` when it offered it only at `COARSE_VERSION`, unless every row of
+    that language that records a version still holds exact facts (a parser that lost its grammars turns nothing
+    coarse until the blob changes)."""
+    versions: dict[str, set[str]] = {}
+    for row in rows:
+        if row.state in HAS_NODES and isinstance(row.lang, str) and row.lang:
+            versions.setdefault(row.lang, set()).update([row.version] if isinstance(row.version, str) else [])
+    states = {}
+    for lang, seen in sorted(versions.items()):
+        if lang not in offered:
+            states[lang] = _NOT_PARSED
+        elif not is_coarse(offered[lang]):
+            states[lang] = _EXACT
+        else:
+            kept = {version for version in seen if version}
+            states[lang] = _EXACT if kept and not any(is_coarse(version) for version in kept) else _COARSE
+    return states
+
+
+def fully_read(languages: Mapping[str, str]) -> bool:
+    """Whether a build has nothing more to give: every language is `exact`, or is one of `COARSE_ONLY` (no grammar
+    exists for it) read `coarse`."""
+    return all(how == _EXACT or (how == _COARSE and lang in COARSE_ONLY) for lang, how in languages.items())
 
 
 def languages_line(languages: Mapping[str, str]) -> str:
-    """`languages: python exact · javascript not parsed (no grammar)`: the parsed languages first, then the others."""
+    """`languages: python exact · go coarse (no grammar) · kotlin coarse · javascript not parsed (no grammar)`: the
+    exact languages first, then the coarse ones, then the others. A `COARSE_ONLY` language is plain `coarse`: no
+    grammar exists for it, so none is missing."""
     shown = [f"{printable(lang)} exact" for lang, how in sorted(languages.items()) if how == _EXACT]
-    shown += [f"{printable(lang)} not parsed (no grammar)" for lang, how in sorted(languages.items()) if how != _EXACT]
+    shown += [f"{printable(lang)} coarse" + ("" if lang in COARSE_ONLY else " (no grammar)")
+              for lang, how in sorted(languages.items()) if how == _COARSE]
+    shown += [f"{printable(lang)} not parsed (no grammar)" for lang, how in sorted(languages.items())
+              if how not in (_EXACT, _COARSE)]
     return "languages: " + (" · ".join(shown) if shown else "none")
 
 
@@ -130,6 +157,11 @@ def offered(meta: Mapping[str, str]) -> dict[str, str]:
     return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
 
 
+def _offered_states(meta: Mapping[str, str]) -> dict[str, str]:
+    """The languages the last build's parser offered, each `exact` or `coarse`, when the stored files are not read."""
+    return {lang: _COARSE if is_coarse(version) else _EXACT for lang, version in offered(meta).items()}
+
+
 def status_lines(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
                  languages: Mapping[str, str] | None = None) -> list[str]:
     """The commit and its age, the counts, the languages and what is left out. `languages` is `language_states` of
@@ -137,7 +169,7 @@ def status_lines(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
     built = _built_at(meta)
     age = f", built {_age(max(now - built, 0.0))}" if built is not None else ""
     states = {key.partition(":")[2]: n for key, n in counts.items() if key.startswith("files:")}
-    shown = languages if languages is not None else {lang: _EXACT for lang in offered(meta)}
+    shown = languages if languages is not None else _offered_states(meta)
     lines = [f"graph: {sha12(meta.get('commit', ''))}{age}",
              f"files {_int(counts.get('files'))} · nodes {_int(counts.get('nodes'))} · edges {_int(counts.get('edges'))}",
              languages_line(shown)]
@@ -154,7 +186,7 @@ def status_json(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
             "age_s": None if built is None else max(now - built, 0.0), "engine": str(meta.get("engine", "")),
             "files": _int(counts.get("files")), "nodes": _int(counts.get("nodes")), "edges": _int(counts.get("edges")),
             "left_out": left_out_counts(states),
-            "languages": dict(languages) if languages is not None else {lang: _EXACT for lang in offered(meta)}}
+            "languages": dict(languages) if languages is not None else _offered_states(meta)}
 
 
 # --- query ---
