@@ -1685,20 +1685,24 @@ def _impact_section(run: Run) -> tuple[str | None, dict | None]:
     """The Cross-repository impact section and the `impact_listed` payload (`repos`, `rows`, `paths`, `digest`), for a
     run that pinned links; `(None, None)` for one that did not. It reads the run's own pinned links file and the paths
     changed in its work tree since its fork commit: the users of those paths in the other repositories, as last indexed,
-    each with the command to run there. It names no path of this machine and runs nothing. Never raises: a section that
-    cannot be built is none, with a `graph_stale` of a fixed reason."""
+    each with the command to run there. It names no path of this machine and runs nothing. With `workspace.graph` off
+    now it is none, and a consumer that is not linked now (`graph_workspace.linked_ids`) is left out. Never raises:
+    a section that cannot be built is none, with a `graph_stale` of a fixed reason."""
     try:
         from agentflow import graph_impact, graph_links, graph_pin, graph_workspace, pack
 
         path = graph_pin.links_path(run)
         if path is None:
             return None, None
+        if not graph_workspace.enabled():  # turned off since the pin: nothing of a sibling is published
+            return None, None
         worktree, base = run.state.get("worktree"), run.state.get("base_sha")
         if not (isinstance(worktree, str) and worktree and isinstance(base, str) and base):
             _impact_stale(run, IMPACT_NO_TREE)
             return None, None
-        links = graph_links.load(path)
         provider = graph_workspace.member_id(pack.checkout_root(run.repo))
+        # a consumer that stopped sharing, or left the workspace, since the pin is left out
+        links = graph_links.restricted(graph_links.load(path), graph_workspace.linked_ids() | {provider})
         paths = changed_since(Path(worktree), base)[:graph_impact.PATHS_MAX]
         result = graph_impact.impact(paths, (), links, provider, commit="", off="", rows_cap=IMPACT_ROWS,
                                      repos_cap=graph_links.MAX_REPOS)

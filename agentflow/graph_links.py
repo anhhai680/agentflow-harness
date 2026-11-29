@@ -234,6 +234,13 @@ def slice_for(links: LinkSet, provider: str) -> LinkSet:
     return LinkSet({rid: repo for rid, repo in links.repos.items() if rid in wanted}, pairs, rows)
 
 
+def restricted(links: LinkSet, keep: set[str] | frozenset[str]) -> LinkSet:
+    """`links` with only the repositories in `keep`: a pair or a row goes with either of its ends."""
+    return LinkSet({rid: repo for rid, repo in links.repos.items() if rid in keep},
+                   {ends: pair for ends, pair in links.pairs.items() if ends[0] in keep and ends[1] in keep},
+                   tuple(row for row in links.rows if row.provider in keep and row.consumer in keep))
+
+
 # --- writing ---
 
 

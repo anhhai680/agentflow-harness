@@ -282,6 +282,18 @@ def refusal_at(member: Member, store: Path) -> str | None:
     return _refusal(member, real, entry.default if entry is not None else "", found, building=True)
 
 
+def linked_ids() -> frozenset[str]:
+    """The ids of the members linked now (`workspace.graph` on, a share that is not `none`, within the cap), read
+    from the user file and each sibling's share gate only: no store is opened. Empty with the key off, and on any
+    error. Never raises."""
+    try:
+        if not enabled():
+            return frozenset()
+        return frozenset(member.id for member in members()[0] if member.linked)
+    except Exception:
+        return frozenset()
+
+
 def settings_for(member: Member) -> graph_build.Settings:
     """The build settings of `member`: its pack's, or the engine's when it has none; `BuildError` when its pack does
     not load."""

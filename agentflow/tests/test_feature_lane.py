@@ -2409,6 +2409,27 @@ def test_a_section_that_cannot_be_built_is_no_section_and_one_stale(workspace_ru
     assert impact_events(lib.run) == []
 
 
+def test_the_section_is_left_out_once_the_key_is_off(workspace_run_after_build, workspace):  # Security L2
+    import test_graph_workspace as wks
+    from agentflow.feature_lane import render_pr_body
+
+    lib = workspace_run_after_build
+    wks.write_user([workspace.lib, workspace.app, workspace.stray], graph=False)
+    assert "Cross-repository" not in render_pr_body(lib.run)
+    assert impact_events(lib.run, "graph_stale") == []
+
+
+def test_a_consumer_no_longer_linked_is_left_out_of_the_section(workspace_run_after_build, workspace):  # Security L2
+    import test_graph_workspace as wks
+    from agentflow.feature_lane import render_pr_body
+
+    lib = workspace_run_after_build
+    wks.set_pack(workspace.app, wks.pack_text({"enabled": False, "share": "none"}))
+    section = impact_part(render_pr_body(lib.run))
+    assert "In app:" not in section and "app/main.py" not in section
+    assert "No consumer in the 1 other repository of the workspace (as last indexed)." in section
+
+
 def test_a_run_with_no_worktree_has_no_section_and_one_stale(workspace_run_after_build):
     from agentflow.feature_lane import render_pr_body
 

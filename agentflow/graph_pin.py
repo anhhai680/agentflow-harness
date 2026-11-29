@@ -216,8 +216,10 @@ def _user_file_readable() -> bool:
 def _links(cfg: Config, repo: Path, run: Run, deadline: float) -> dict | None:
     """Relink the workspace with this repository as its focus and save the rows it provides as the run's links:
     `{"rows": n, "repos": m}` (`m` the consuming repositories), or None when the step does not run (`graph.share`
-    `none`, `workspace.graph` off or unreadable) or the run's file cannot be written. Never raises; each failure is
-    one `graph_stale` with a fixed reason."""
+    `none`, `workspace.graph` off or unreadable, this repository not among the members linked now) or the run's file
+    cannot be written. Only rows of consumers linked now are pinned, so a row the links file still holds after a
+    relink that did not finish is gated again. Never raises; each failure is one `graph_stale` with a fixed
+    reason."""
     if cfg.graph.share == "none":
         return None
     if not graph_workspace.enabled():
@@ -228,6 +230,9 @@ def _links(cfg: Config, repo: Path, run: Run, deadline: float) -> dict | None:
         rid = graph_workspace.member_id(pack.checkout_root(repo))  # the id the links file uses for this repository
     except Exception:
         _stale(run, "links: this repository has no id to link")
+        return None
+    linked = graph_workspace.linked_ids()
+    if rid not in linked:  # not in the workspace, past its cap, or its share read as `none`: nothing to pin
         return None
     try:
         result = graph_workspace.relink(rid, deadline=deadline)
@@ -248,7 +253,7 @@ def _links(cfg: Config, repo: Path, run: Run, deadline: float) -> dict | None:
         held = graph_links.EMPTY
     dest = run.dir / graph_links.RUN_FILE
     try:
-        pinned = graph_links.slice_for(held, rid)
+        pinned = graph_links.slice_for(graph_links.restricted(held, linked), rid)  # held rows: re-gated now
         graph_links.save(dest, pinned)  # a new file, mode 0600, renamed into place; a link there is replaced
     except Exception:
         _stale(run, "links: the run's links could not be written")

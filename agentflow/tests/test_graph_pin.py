@@ -636,6 +636,32 @@ def test_a_held_links_lock_copies_the_rows_already_held(workspace, monkeypatch):
     a_running_run(run, lib_cfg(workspace), monkeypatch)
 
 
+def test_held_rows_are_pinned_only_for_consumers_linked_now(workspace):  # Security L2
+    graph_workspace.relink()  # the live file holds lib's rows, all for app
+    wks.set_pack(workspace.app, wks.pack_text({"enabled": False, "share": "none"}))  # app opts out since
+    fd = hold_links_lock()
+    try:
+        run = lib_run(workspace)
+    finally:
+        os.close(fd)
+    assert stale_reasons(run) == ["links: another relink is running"]
+    pinned = run_links(run)
+    assert run.state["graph"]["links"] == {"rows": 0, "repos": 0}
+    assert workspace.app_id not in pinned.repos and not [p for p in pinned.pairs if workspace.app_id in p]
+
+
+def test_a_repository_the_workspace_does_not_link_pins_no_links(workspace, monkeypatch):  # Review Minor 2
+    def refuse(*args, **kwargs):
+        raise AssertionError("a repository that is not linked is not relinked")
+
+    monkeypatch.setattr(graph_workspace, "relink", refuse)
+    wks.write_user([workspace.app, workspace.stray])  # the key is on, but the workspace does not hold lib
+    run = lib_run(workspace)
+    assert events(run, "graph_pinned")[-1]["links"] is None and run.state["graph"]["links"] is None
+    assert graph_pin.links_path(run) is None and not (run.dir / graph_links.RUN_FILE).exists()
+    assert stale_reasons(run) == []
+
+
 def test_a_held_links_lock_with_no_links_yet_pins_none_of_them(workspace):
     fd = hold_links_lock()
     try:
