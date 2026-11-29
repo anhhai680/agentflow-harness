@@ -895,6 +895,23 @@ Where slice K1, as built, differs from or adds to the text above. The design is 
 
 The retrieval measurement (success criterion 1) scored 25 of 30 on the first run, with no ranking change, and is `agentflow/tests/test_graph_retrieval.py`. The build timings are in the pull request.
 
+## As built in K1b (2026-11-29)
+
+Slice K1b shipped in 3.20: C#, Java and Go as `exact`, the manifests `go.mod`, `*.csproj`, `Directory.Packages.props`,
+`pom.xml` and Gradle, and the `coarse` extractor. Its design and what building changed are in
+`docs/specs/agentflow-knowledge-graph-k1b.md` ("Amendments to the proposal" and "As built in K1b"). The three
+amendments to this proposal:
+
+1. **The coarse extractor reads definitions only for languages outside the six.** The text above says "top-level
+   definitions and import lines" for any other language; without a resolver for those languages their imports would
+   be stored and never used. For the six languages whose grammar is missing it reads definitions and import lines.
+2. **A namespace import names the files that define what is used,** not every file of the namespace.
+3. **Every edge from coarse facts is `heuristic`, `contains` included.**
+
+K1's item 8 is superseded: a TypeScript or JavaScript file without its grammar is now indexed `coarse` (definitions and
+import lines, every edge `heuristic`) and no longer gets only a file node and a note. The worker pins six packages
+(`tree-sitter` and five grammars) instead of three, and the first build after upgrading judges every path again.
+
 ## Next step
 
 Slice K1 is planned in `docs/plans/2026-11-28-knowledge-graph-k1.md` (named `<date>-<module>-<slice>.md`, which is how
