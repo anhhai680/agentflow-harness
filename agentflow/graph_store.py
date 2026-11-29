@@ -476,11 +476,15 @@ def held_runs(conn: sqlite3.Connection) -> set[str]:
                                                  (cut, RUN_SOURCE))}
 
 
-def incoming(conn: sqlite3.Connection, node_id: str, kinds: Sequence[str]) -> list[str]:
-    """The `src` of every edge of one of `kinds` that ends at `node_id`, sorted; an end that has no node is included."""
+def incoming(conn: sqlite3.Connection, node_id: str, kinds: Sequence[str], *, origin_not_under: str = "") -> list[str]:
+    """The `src` of every edge of one of `kinds` that ends at `node_id`, sorted; an end that has no node is included.
+
+    With `origin_not_under` set, an edge whose `origin` starts with it is left out (`RUN_SOURCE`: what runs said)."""
     marks = ", ".join("?" for _ in kinds)
-    return [row[0] for row in conn.execute(f"SELECT DISTINCT src FROM edges WHERE dst = ? AND kind IN ({marks}) ORDER BY src",
-                                           (node_id, *kinds))]
+    rows = conn.execute(f"SELECT DISTINCT src FROM edges WHERE dst = ? AND kind IN ({marks})"
+                        " AND (? = '' OR substr(origin, 1, length(?)) != ?) ORDER BY src",
+                        (node_id, *kinds, origin_not_under, origin_not_under, origin_not_under))
+    return [row[0] for row in rows]
 
 
 def drop_file(conn: sqlite3.Connection, path: str) -> None:

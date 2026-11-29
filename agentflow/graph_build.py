@@ -72,7 +72,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import graph_backlog, graph_git, graph_parse, graph_runs, graph_store, pack, safeio
+from agentflow import graph_backlog, graph_git, graph_parse, graph_runs, graph_store, lessons, pack, safeio
 from agentflow.graph_git import Entry
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import OVER_CAP, Ignore
@@ -632,11 +632,16 @@ class _Build:
         if events is None:
             self.file_notes.append(note or f"{run_id}: cannot be read")
             return
-        reduced = replay(events)
+        try:
+            reduced = replay(events)
+        except lessons.RUN_ERRORS as exc:
+            self.file_notes.append(f"{run_id}: its log cannot be replayed ({type(exc).__name__}), so the run is not indexed")
+            return
         module = (reduced.get("params") or {}).get("module") if isinstance(reduced.get("params"), dict) else None
         item = graph_backlog.item_id(module) if isinstance(module, str) else ""
         touched = self._touched(run_id, reduced.get("base_sha"), graph_runs.last_commit(events))
-        docs = graph_store.incoming(self.conn, item, ("specifies", "implements")) if item else []
+        docs = (graph_store.incoming(self.conn, item, ("specifies", "implements"), origin_not_under=graph_store.RUN_SOURCE)
+                if item else [])
         nodes, edges, notes = graph_runs.run_graph(run_id, events, touched=touched, item_docs=docs)
         self.file_notes.extend(notes)
         if nodes:

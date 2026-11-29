@@ -89,7 +89,7 @@ def run_graph(run_id: str, events: Sequence[dict], *, touched: Sequence[str], it
 
 
 def _run_graph(run_id: str, events: Sequence[dict], touched: Sequence[str], item_docs: Sequence[str]) -> Graph:
-    from agentflow.autonomy import AUTO_BY  # autonomy imports a great deal; the pure rules need only this one value
+    from agentflow.autonomy import AUTO_BY  # lazy: autonomy imports flow_control, and a later graph_lane import would make a cycle
 
     events = sorted((e for e in events if _seq(e) is not None), key=_seq)
     reduced = state.replay(events)

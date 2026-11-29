@@ -558,3 +558,22 @@ def test_a_symlinked_run_folder_is_a_note_and_the_real_run_is_indexed(graph_repo
     result = graph_repo.build()
     assert result.runs_added == 1 and graph_repo.read(held_runs) == {"20261129-0900-real"}
     assert [n for n in result.notes if "20261129-0901-link" in n] == ["20261129-0901-link: is a symbolic link, so the run is not indexed"]
+
+
+def test_two_runs_on_one_module_link_only_the_items_docs(graph_repo):
+    first = "20261129-0900-a"
+    make_run(graph_repo, first, "done")
+    graph_repo.build()
+    second = "20261129-0901-b"
+    make_run(graph_repo, second, "done")
+    graph_repo.build()
+    web_docs = {"item:web", f"{graph_repo.repo_id}:doc:docs/specs/web.md#", f"{graph_repo.repo_id}:doc:docs/plans/2026-01-01-web.md#"}
+    edges = graph_repo.edges()
+    for run_id in (first, second):
+        assert {dst for src, dst, kind in edges if src == f"run:{run_id}" and kind == "implements"} == web_docs
+    assert not [e for e in edges if e[0].startswith("run:") and e[1].startswith("run:")]
+    delta = graph_repo.read(graph_store.dump)
+    assert graph_repo.build(full=True).full  # the same runs, read again into a new store: the first run is built after the second
+    again = graph_repo.read(graph_store.dump)
+    for table in ("nodes", "edges"):
+        assert sorted(again[table]) == sorted(delta[table]), table
