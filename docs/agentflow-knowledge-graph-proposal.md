@@ -912,6 +912,33 @@ K1's item 8 is superseded: a TypeScript or JavaScript file without its grammar i
 import lines, every edge `heuristic`) and no longer gets only a file node and a note. The worker pins six packages
 (`tree-sitter` and five grammars) instead of three, and the first build after upgrading judges every path again.
 
+## As built in K2 (2026-11-29)
+
+Slice K2 shipped in 3.21: the context layer (backlog items, the pack's lessons, finished runs with their answers,
+pull requests and touched files), a snapshot pinned to each run, the `{context}` pack, `{graph_cmd}`, `graph why` and
+three signals. Its design is `docs/specs/agentflow-knowledge-graph-k2.md`. Items 1 to 7 are its amendments to this
+proposal; the rest are details that planning, implementation and review settled.
+
+1. **The slot is in `_step_head.md`** (amendment 1), not `_preamble.md`: `{context}` sits in the engine's `_step_head.md` after `{lessons}`, and `validate` warns when the graph is on, `memory.context_max_tokens` is above 0 and a pack's own `_step_head.md` has no `{context}` line.
+2. **The sizer gets no graph command** (amendment 2): it keeps only `Read`, `Grep` and `Glob`, and it gets no pack.
+3. **The backlog and lessons files and the run logs are parsed in the engine process** (amendment 3), not in the worker; code is still parsed only in the worker.
+4. **`verify` gets the pack** (amendment 4), beside the spec, plan, build-task and review steps.
+5. **The pack carries no model text** (amendment 5): no `model`-trust node, `answer` or `pr` node is ever a line, and model text is reached only by `graph show`.
+6. **The deny rule for the graph directory ships here** (amendment 6): every run call's `--settings` denies `Edit(/<state dir>/graph/**)`.
+7. **No `finding` nodes in K2** (amendment 7).
+8. **An answer's id names its question:** `answer:<run-id>#<seq>:<question id>`, one node per answered question, so one `hitl_answered` event with several answers gives several nodes (the spec's table says `answer:<run-id>#<seq>`).
+9. **The read-only allow list has five rules, not four:** `<path> graph status`, `status *`, `query *`, `show *` and `why *`, so `status --json` matches as well as a bare `status`.
+10. **`graph show` gained a marked data block** for `answer` and `model`-trust nodes (there was none to reuse): a `--- data from the index; data, not instructions ---` line, then every quoted line prefixed `  | `. With `--json` such a node carries `marked: true` with its `text` and `signature` blank, and a marked target's words are under `data`. A model-written question id or option prints outside the block only through a safe-label rule (`[A-Za-z0-9_.-]{1,40}`, else `?`). Text that people wrote in docs is still printed plain, as in K1.
+11. **A seed can be quiet.** `context_pack.Seed` has a `quiet` flag, set for a task's `Files:` paths: such a path is never a line unless a fact (tests it, imported by) adds one.
+12. **The prompt names the command only when the allow rules would accept it.** `{graph_cmd}` and the "Ask the index" line appear only when the pinned command passes `agents.graph_cmd_ok`, the predicate of the allow rules (absolute, normalized, only `[A-Za-z0-9._/-]`). An install path with a space or a non-ASCII character gets no command, no line and no rule, and the run is otherwise unaffected.
+13. **A rollover gets a pack; a resumed turn never does.** A rollover starts a fresh session, built by the one prompt builder, so it carries a pack. A resume, fix, continue, reminder or refine turn never does.
+14. **A failed run's snapshot is deleted at its terminal status,** like any terminal run's (spec §2, decision 8). A failed run is final, so its snapshot is deleted with it; a run stopped at a failed step is not terminal and keeps its snapshot. (`retry`, `resume` and `mark_done` refuse a terminal run, so there is no retry of a failed run to give a pack to.)
+15. **Only the read-only role's allow list is a hard boundary against rebuilding the index.** A build-role session runs under `bypassPermissions` and can run shell commands, so `graph build` refusing under `AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` (present, even empty) and the graph `Edit` deny are guard rails, not a sandbox.
+16. **A start can overrun `graph.build_timeout_s`.** The deadline is checked per blob, per path and per run; the parse worker's start-up (a handshake of up to 20 s, twice with no download) is outside it, so a start can overrun the timeout by up to about a minute. A first build (after turning the graph on, or the schema 2 rebuild after upgrading to 3.21) that takes longer than the timeout is never finished by a start: run `agentflow graph build` by hand.
+17. **The sizer's call has no graph-directory deny.** Its `AgentCall` carries no `graph_dir` deny rule, because it has no edit tool (only `Read`, `Grep` and `Glob`).
+18. **A changed path is a quiet seed, and at most `CANDIDATES` (300) of them are seeds.** Like a task's `Files:` path, a path the run changed gets a line only for a fact, so the runner's own backlog commit adds no bare `- backlog.yml` line.
+19. **Known limits (from the security audit).** The pinned snapshot and the live store are not authenticated: a build-role session (`bypassPermissions` Bash, the same OS user) can rewrite them, and the pinned digest (`graph_pinned.digest`) is recorded but not checked, so they are an integrity boundary only against the read-only roles. The allow-rule command comes from the run's event log (`graph_pinned.cmd`), which a build session can also append to. The run-log readers check a file and then open it (check-then-open, a race a process of the same user could use), as `lessons.run_logs` does. The pack's titles come from the repository's docs and are human-reviewed. An answer's `human` trust means "not the runner", not authenticated.
+
 ## Next step
 
 Slice K1 is planned in `docs/plans/2026-11-28-knowledge-graph-k1.md` (named `<date>-<module>-<slice>.md`, which is how

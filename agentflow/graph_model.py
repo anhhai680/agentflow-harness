@@ -15,9 +15,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-SCHEMA_VERSION = 1
-NODE_KINDS = ("file", "symbol", "doc", "section", "decision", "question", "requirement", "package", "provides", "needs")
-EDGE_KINDS = ("contains", "imports", "references", "tests", "depends_on", "mentions")
+SCHEMA_VERSION = 2  # 2: the context layer's kinds (item, lesson, run, answer, pr; specifies, implements, touches)
+NODE_KINDS = ("file", "symbol", "doc", "section", "decision", "question", "requirement", "package", "provides", "needs",
+              "item", "lesson", "run", "answer", "pr")
+EDGE_KINDS = ("contains", "imports", "references", "tests", "depends_on", "mentions", "specifies", "implements", "touches")
 SYNTAX_LANGS = ("typescript", "tsx", "javascript", "csharp", "java", "go")  # the languages tree-sitter parses exactly
 COARSE_ONLY = ("kotlin", "rust", "ruby", "php", "swift", "scala", "c", "cpp")  # read only by the coarse extractor
 LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", *COARSE_ONLY)

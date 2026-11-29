@@ -170,7 +170,7 @@ flowchart TB
         pipeline["pipeline.py<br/>phase loop (_Loop)"]
         flowctl["flow_control.py<br/>StepControl: next step, step kinds"]
         lanes["lanes.py<br/>Executor: agent step lifecycle"]
-        mixins["Executor mixins:<br/>feature_lane · bug_eval · sync_lane · ci_lane<br/>sizing_lane · route_lane · governor_lane"]
+        mixins["Executor mixins:<br/>feature_lane · bug_eval · sync_lane · ci_lane<br/>sizing_lane · route_lane · governor_lane · graph_lane"]
         autonomy["autonomy.py<br/>Resolver, refine rounds"]
         doubt["doubt.py<br/>spec/plan doubt review"]
         overlays["overlays.py<br/>security overlay"]
@@ -208,17 +208,23 @@ flowchart TB
         work["work_source.py · module_queue.py · backlog.py · finished.py"]
     end
 
-    subgraph Graph["Knowledge graph (not part of a run)"]
+    subgraph Graph["Knowledge graph"]
         gbuild["graph_build.py<br/>delta build of the base branch"]
         gparse["graph_parse.py → graph_worker.py<br/>child process: exact and coarse extractors"]
+        gctxsrc["graph_backlog.py · graph_runs.py<br/>items, lessons, finished runs (in-process)"]
         gstore["graph_store.py<br/>one SQLite file"]
         greport["graph_report.py<br/>text and JSON views"]
+        gpin["graph_pin.py<br/>a run's pinned snapshot"]
+        gpack["context_pack.py<br/>pure: seeds → pointer lines"]
     end
 
     flow --> pipeline
     flow --> gbuild
     gbuild --> gparse
+    gbuild --> gctxsrc
     gbuild --> gstore
+    pipeline --> gpin --> gbuild
+    mixins --> gpack
     flow --> greport
     dashboard --> views
     dashboard --> hitl
@@ -296,7 +302,12 @@ flowchart TB
 | | `graph_store.py` | The SQLite store (`<state dir>/graph/graph.sqlite`), built as a copy and swapped in by rename: tables, FTS5 search, `neighbours`. Every value is a bound parameter. |
 | | `graph_git.py` | The reads from git: a commit's tree, the difference of two commits and blobs by id, hardened and never touching a remote or a working tree. |
 | | `graph_build.py` | `build`: the delta over the last snapshot (change list, `.gitignore`, facts, resolution), parsing only changed blobs, under `build.lock`. |
-| | `graph_report.py` | Pure: the text and JSON views of `agentflow graph build`, `status`, `query` and `show`. |
+| | `graph_report.py` | Pure: the text and JSON views of `agentflow graph build`, `status`, `query`, `show` and `why`. Answer and `model`-trust text is printed only inside a marked data block, and a model-written id or option outside it through a safe-label rule. |
+| | `graph_backlog.py` | Pure: `backlog.yml` and `.agentflow/lessons.md` (blobs at the indexed commit) into `item` and `lesson` nodes, `depends_on`, `specifies` and `implements` edges. `human` trust; parsed in the engine process. |
+| | `graph_runs.py` | Pure: one terminal run's events into `run`, `answer` (`human` or `model`) and `pr` nodes and their edges, plus the size-capped, no-symlink readers of a run's `state.json` and log. |
+| | `graph_pin.py` | At a run's start, builds the live store at the fork commit under `graph.build_timeout_s` and copies it to `<run dir>/graph.sqlite`, the run's snapshot for life; releases it at a terminal status, cancel or archive. Fails open (`graph_stale`). `env_snapshot` checks `AGENTFLOW_GRAPH_SNAPSHOT` for the CLI. |
+| | `context_pack.py` | Pure: seeds and a bounded subgraph into the ranked, capped `## Where to look` pointer lines. No model text, no answer or PR line, an unsafe name drops its line. |
+| | `graph_lane.py` | Executor mixin: which steps get the pack (`takes_context`), the subgraph read from the pinned snapshot, the `{context}` and `{graph_cmd}` values, `context_injected` and `memory_truncated`. |
 
 `Executor` combines the step lifecycle with every lane behaviour through mixins:
 
@@ -409,7 +420,7 @@ sequenceDiagram
 
     R->>R: budget check (soft: notify, hard: stop)
     R->>R: model + effort (sizer session or effort.default)
-    R->>R: build prompt (template + placeholders + lessons) and run brief
+    R->>R: build prompt (template + placeholders + lessons + context pack) and run brief
     R->>W: prepare inputs (task.md, handoff.md, results/*.json …)
     R->>E: agent_started (session, pinned brief)
     R->>A: claude -p … --append-system-prompt-file brief
@@ -518,8 +529,10 @@ Runs live outside the repository, in `paths.state_dir`, which defaults to `~/.lo
 │   │   ├── inbox/                # pending human decisions
 │   │   ├── results/              # checked copies of each step's result.json
 │   │   ├── transcripts/          # agent stream logs
+│   │   ├── graph.sqlite          # the run's pinned graph snapshot (graph.enabled), deleted at a terminal status
 │   │   ├── handoff.md · issue.md · …
 │   ├── queue.json · done_marks.json
+├── graph/graph.sqlite · build.lock   # the live knowledge graph store (agentflow graph build); edits denied in runs
 ├── workspaces/<run-id>/          # the agent's ONLY writable dir besides its worktree
 │   ├── out/<step>.json           # result written by the agent (AGENTFLOW_RESULT)
 │   ├── progress.md               # agent notes

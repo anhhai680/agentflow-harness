@@ -1,0 +1,443 @@
+"""graph_pin: a run pins one snapshot of the graph at its start, under a deadline, and removes it when it ends."""
+
+from __future__ import annotations
+
+import dataclasses
+import fcntl
+import os
+import stat
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from conftest import PYTHON_CONFIG, run_git
+from test_graph_context import BACKLOG, LESSONS, GraphRepo, git_commit
+
+from agentflow import agents, graph_build, graph_parse, graph_pin, graph_store, pack, pipeline, run_control, state
+from agentflow.config import GraphPolicy, WorkSource, load_config
+from agentflow.pipeline import RunOptions, start
+from agentflow.state import Run
+
+
+@pytest.fixture
+def graph_repo(tmp_path) -> GraphRepo:
+    """`test_graph_context`'s repository: a backlog pack with `graph.enabled` on, a backlog, lessons and a spec."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    run_git(root, "init", "-q", "-b", "main")
+    run_git(root, "config", "user.name", "Test")
+    run_git(root, "config", "user.email", "test@example.com")
+    run_git(root, "config", "commit.gpgsign", "false")
+    git_commit(root, {"backlog.yml": BACKLOG.encode(), pack.LESSONS_FILE: LESSONS.encode(),
+                      "pkg/a.py": b"def a():\n    return 1\n", "docs/specs/web.md": b"# Web\n\nStatus: approved\n"})
+    base = load_config(PYTHON_CONFIG)
+    docs = {**base.project.docs, "specs": "docs/specs"}
+    cfg = dataclasses.replace(base, graph=GraphPolicy(enabled=True), work_source=WorkSource("backlog", "backlog.yml"),
+                              project=dataclasses.replace(base.project, docs=docs))
+    return GraphRepo(root, cfg, pack.repo_id(root))
+
+
+def started(repo_cfg, path: Path) -> Run:
+    return start(repo_cfg, path, "feature", {"module": "web"}, RunOptions())
+
+
+@pytest.fixture
+def graph_run(graph_repo) -> Run:
+    """A run started with `pipeline.start` in a repository whose `graph.enabled` is on."""
+    return started(graph_repo.cfg, graph_repo.path)
+
+
+@pytest.fixture
+def python_run(graph_repo) -> Run:
+    """The same run with the graph off (the default)."""
+    cfg = dataclasses.replace(graph_repo.cfg, graph=GraphPolicy(enabled=False))
+    return started(cfg, graph_repo.path)
+
+
+def types(run: Run) -> list[str]:
+    return [e["type"] for e in run.events.read()]
+
+
+def events(run: Run, kind: str) -> list[dict]:
+    return [e for e in run.events.read() if e["type"] == kind]
+
+
+def with_timeout(graph_repo, seconds: int) -> GraphRepo:
+    cfg = dataclasses.replace(graph_repo.cfg, graph=GraphPolicy(enabled=True, build_timeout_s=seconds))
+    return dataclasses.replace(graph_repo, cfg=cfg)
+
+
+def store_commit(graph_repo) -> str | None:
+    conn = graph_store.open_read(graph_store.path_for(pack.state_dir(graph_repo.path)))
+    try:
+        return graph_store.meta(conn).get("commit")
+    finally:
+        conn.close()
+
+
+def repin(graph_repo, cfg=None) -> Run:
+    """A run created with no pin, then pinned by hand: the setup for the tests that change the world first."""
+    cfg = cfg or graph_repo.cfg
+    run = Run.create(cfg, graph_repo.path, "feature", {"module": "web"})
+    run.emit("run_updated", base_sha=run_git(graph_repo.path, "rev-parse", "HEAD").strip())
+    graph_pin.pin(cfg, graph_repo.path, run)
+    return run
+
+
+def test_pin_builds_at_base_sha_and_copies(graph_run):
+    ev = types(graph_run)
+    assert "graph_built" in ev and "graph_pinned" in ev and "graph_stale" not in ev
+    pinned = graph_run.state["graph"]
+    assert pinned["commit"] == graph_run.state["base_sha"] and Path(pinned["path"]) == graph_run.dir / "graph.sqlite"
+    assert stat.S_IMODE(os.stat(pinned["path"]).st_mode) == 0o600
+    assert len(pinned["digest"]) == 16 and int(pinned["digest"], 16) >= 0
+    built = events(graph_run, "graph_built")[0]
+    assert built["to_commit"] == pinned["commit"] and {"parsed", "cached", "resolved", "runs_added", "ms"} <= built.keys()
+    assert ev.index("run_updated") < ev.index("graph_built") < ev.index("graph_pinned")
+    conn = graph_store.open_read(Path(pinned["path"]))  # a store of its own: readable, at the pinned commit
+    try:
+        assert graph_store.meta(conn)["commit"] == pinned["commit"]
+    finally:
+        conn.close()
+    assert graph_pin.snapshot_path(graph_run) == graph_run.dir / "graph.sqlite"
+    assert graph_pin.ENV == agents.GRAPH_SNAPSHOT_ENV == "AGENTFLOW_GRAPH_SNAPSHOT"
+
+
+def test_pinned_cmd_names_an_executable(graph_run):
+    cmd = graph_run.state["graph"]["cmd"]
+    assert cmd is not None and Path(cmd).name == "agentflow" and os.access(cmd, os.X_OK)
+
+
+def test_pin_does_nothing_with_the_graph_off(python_run):
+    assert not {"graph_built", "graph_stale", "graph_pinned"} & set(types(python_run))
+    assert python_run.state["graph"] is None
+    assert not (python_run.dir / "graph.sqlite").exists() and graph_pin.snapshot_path(python_run) is None
+
+
+def test_a_run_from_before_k2_keeps_graph_none(graph_repo):
+    run = Run.create(graph_repo.cfg, graph_repo.path, "feature", {"module": "web"})
+    assert run.state["graph"] is None
+    assert state.replay(run.events.read())["graph"] is None
+    assert graph_pin.snapshot_path(run) is None
+    graph_pin.release(run)  # nothing to remove, nothing raised
+
+
+def test_pin_past_deadline_is_stale_and_keeps_the_store(graph_repo, monkeypatch):
+    graph_repo.build()
+    before = store_commit(graph_repo)
+    graph_repo.commit({"pkg/b.py": b"def b():\n    return 2\n"})
+    real = time.monotonic
+    calls = []
+
+    def jumping() -> float:  # the first reading is the build's own start, every later one is far past the deadline
+        calls.append(1)
+        return real() if len(calls) == 1 else real() + 10_000
+
+    monkeypatch.setattr(graph_build, "time", SimpleNamespace(monotonic=jumping, time=time.time))
+    run = repin(with_timeout(graph_repo, 1))
+    stale = events(run, "graph_stale")
+    assert [e["reason"] for e in stale] == [graph_build.TIMED_OUT] == ["timed out"]
+    assert store_commit(graph_repo) == before  # the published store is unchanged
+    assert run.state["graph"]["commit"] == before and (run.dir / "graph.sqlite").is_file()
+    assert "graph_built" not in types(run)
+
+
+def test_pin_with_lock_held_copies_last_snapshot(graph_repo):
+    graph_repo.build()
+    before = store_commit(graph_repo)
+    graph_repo.commit({"pkg/b.py": b"def b():\n    return 2\n"})
+    store = graph_store.path_for(pack.state_dir(graph_repo.path))
+    fd = os.open(store.parent / graph_build.LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run = repin(graph_repo)
+    finally:
+        os.close(fd)
+    assert [e["reason"] for e in events(run, "graph_stale")] == ["another build is running"]
+    assert run.state["graph"]["commit"] == before and (run.dir / "graph.sqlite").is_file()
+
+
+def test_pin_with_no_fts5_is_stale_and_unpinned(graph_repo, monkeypatch):
+    monkeypatch.setattr(graph_store, "fts5_available", lambda: False)
+    run = repin(graph_repo)
+    assert "FTS5" in events(run, "graph_stale")[0]["reason"]
+    pinned = events(run, "graph_pinned")[0]
+    assert pinned["commit"] is None and pinned["path"] is None and pinned["digest"] is None
+    assert run.state["graph"] == {"commit": None, "path": None, "digest": None, "cmd": pinned["cmd"]}
+    assert graph_pin.snapshot_path(run) is None and not (run.dir / "graph.sqlite").exists()
+
+
+def test_pin_with_a_corrupt_store_is_stale_and_unpinned(graph_repo, monkeypatch):
+    store = graph_store.path_for(pack.state_dir(graph_repo.path))
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_bytes(b"this is not a database" * 100)
+
+    def refuse(*args, **kwargs):
+        raise graph_build.BuildError("cannot start a build")
+
+    monkeypatch.setattr(graph_build, "build", refuse)
+    run = repin(graph_repo)
+    assert [e["reason"] for e in events(run, "graph_stale")] == ["cannot start a build"]
+    assert events(run, "graph_pinned")[0]["commit"] is None and not (run.dir / "graph.sqlite").exists()
+
+
+def test_pin_never_raises_on_an_unexpected_error(graph_repo, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(graph_build, "build", boom)
+    run = repin(graph_repo)  # the run goes on
+    assert [e["reason"] for e in events(run, "graph_stale")] == ["RuntimeError: boom"]
+    assert events(run, "graph_pinned")[0]["commit"] is None
+
+
+def test_pin_never_raises_when_the_copy_fails(graph_repo, monkeypatch):
+    graph_repo.build()
+
+    def full_disk(*args, **kwargs):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(graph_pin.safeio, "replace_file", full_disk)
+    run = repin(graph_repo)
+    assert "no space" in events(run, "graph_stale")[-1]["reason"]
+    assert events(run, "graph_pinned")[0]["commit"] is None and not (run.dir / "graph.sqlite").exists()
+
+
+def test_pin_makes_no_download(graph_repo, monkeypatch):
+    seen = []
+    real = graph_parse.Parser
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(graph_parse, "Parser", spy)
+    repin(graph_repo)
+    assert seen and all(kw.get("download") is False for kw in seen)
+
+
+def test_the_deadline_is_passed_from_the_config(graph_repo, monkeypatch):
+    got = {}
+    real = graph_build.build
+
+    def spy(repo, cfg, **kwargs):
+        got.update(kwargs)
+        return real(repo, cfg, **kwargs)
+
+    monkeypatch.setattr(graph_build, "build", spy)
+    before = time.monotonic()
+    repin(with_timeout(graph_repo, 7))
+    assert before + 7 <= got["deadline"] <= time.monotonic() + 7 and got["download"] is False
+    assert got["commit"] == run_git(graph_repo.path, "rev-parse", "HEAD").strip()
+
+
+def test_snapshot_survives_base_branch_moving(graph_run, graph_repo):
+    path = graph_run.dir / "graph.sqlite"
+    before = path.read_bytes()
+    graph_repo.commit({"pkg/c.py": b"def c():\n    return 3\n"})
+    graph_repo.build()
+    assert store_commit(graph_repo) != graph_run.state["graph"]["commit"]
+    assert path.read_bytes() == before
+
+
+def test_build_deadline_in_the_past_raises_timed_out(graph_repo):
+    with pytest.raises(graph_build.BuildError, match="timed out"):
+        graph_repo.build(deadline=time.monotonic() - 1)
+    assert not graph_store.path_for(pack.state_dir(graph_repo.path)).exists()  # nothing was published
+    graph_repo.build(deadline=time.monotonic() + 600)  # a deadline far off changes nothing
+
+
+def test_release_removes_only_a_regular_file(graph_run):
+    snapshot = graph_run.dir / "graph.sqlite"
+    graph_pin.release(graph_run)
+    assert not snapshot.exists()
+    graph_pin.release(graph_run)  # gone already: nothing raised
+    target = graph_run.dir.parent / "elsewhere.sqlite"
+    target.write_bytes(b"keep")
+    snapshot.symlink_to(target)
+    graph_pin.release(graph_run)
+    assert snapshot.is_symlink() and target.read_bytes() == b"keep"
+    snapshot.unlink()
+    snapshot.mkdir()  # a folder is not a regular file either
+    graph_pin.release(graph_run)
+    assert snapshot.is_dir()
+
+
+def test_release_refuses_a_run_folder_that_is_a_link(graph_run, tmp_path):
+    real = graph_run.dir
+    moved = tmp_path / "moved"
+    real.rename(moved)
+    real.symlink_to(moved, target_is_directory=True)
+    graph_pin.release(graph_run)
+    assert (moved / "graph.sqlite").is_file()
+
+
+def test_release_never_raises(graph_run, monkeypatch):
+    def boom(*args, **kwargs):
+        raise OSError("denied")
+
+    monkeypatch.setattr(os, "lstat", boom)
+    graph_pin.release(graph_run)
+
+
+def snapshot_present(run: Run) -> bool:
+    return (run.dir / "graph.sqlite").is_file()
+
+
+def test_release_runs_at_done(graph_run, graph_repo, monkeypatch):
+    assert snapshot_present(graph_run)
+    monkeypatch.setattr(pipeline._Loop, "go", lambda self: "waiting_human")
+    pipeline.advance(graph_run, graph_repo.cfg, RunOptions())
+    assert snapshot_present(graph_run)  # a run that waits keeps its snapshot
+    monkeypatch.setattr(pipeline._Loop, "go", lambda self: "done")
+    assert pipeline.advance(graph_run, graph_repo.cfg, RunOptions()) == "done"
+    assert not snapshot_present(graph_run)
+
+
+@pytest.mark.parametrize("end", ["run_finished", "run_failed", "run_cancelled"])
+def test_release_runs_when_the_loop_raises_after_the_run_ended(graph_run, graph_repo, monkeypatch, end):
+    def go(self):
+        self.run.emit(end, **({"reason": "r"} if end == "run_failed" else {}))
+        raise RuntimeError("after the end")
+
+    monkeypatch.setattr(pipeline._Loop, "go", go)
+    with pytest.raises(RuntimeError, match="after the end"):
+        pipeline.advance(graph_run, graph_repo.cfg, RunOptions())
+    assert graph_run.refresh()["status"] in state.TERMINAL and not snapshot_present(graph_run)
+
+
+def test_a_loop_that_raises_mid_run_keeps_the_snapshot(graph_run, graph_repo, monkeypatch):
+    def go(self):
+        raise RuntimeError("mid run")
+
+    monkeypatch.setattr(pipeline._Loop, "go", go)
+    with pytest.raises(RuntimeError, match="mid run"):
+        pipeline.advance(graph_run, graph_repo.cfg, RunOptions())
+    assert graph_run.refresh()["status"] == "error" and snapshot_present(graph_run)  # `resume` goes on with it
+
+
+def test_the_release_after_a_raise_never_hides_the_exception(graph_run, graph_repo, monkeypatch):
+    def go(self):
+        self.run.emit("run_finished")
+        raise RuntimeError("the real one")
+
+    def broken(run):
+        raise OSError("release failed")
+
+    monkeypatch.setattr(pipeline._Loop, "go", go)
+    monkeypatch.setattr(graph_pin, "release", broken)
+    with pytest.raises(RuntimeError, match="the real one"):
+        pipeline.advance(graph_run, graph_repo.cfg, RunOptions())
+
+
+def test_release_runs_at_cancel(graph_run, graph_repo):
+    assert snapshot_present(graph_run)
+    run_control.cancel(graph_run, "tester", graph_repo.cfg, grace_s=0)
+    assert not snapshot_present(graph_run)
+
+
+def test_release_runs_at_archive(graph_run, graph_repo):
+    graph_run.emit("run_finished")
+    (graph_run.dir / "graph.sqlite").write_bytes(b"left behind")  # a finished run that still has its file
+    run_control.archive(graph_run, "tester", graph_repo.cfg)
+    assert not snapshot_present(graph_run)
+
+
+def test_entry_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(graph_pin.sys, "executable", str(tmp_path / "nowhere" / "python"))
+    engine = tmp_path / "engine" / "agentflow"
+    engine.mkdir(parents=True)
+    other = tmp_path / "x" / "bin"
+    other.mkdir(parents=True)
+    exe = other / "agentflow"
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    assert graph_pin.entry_command(str(exe), engine) == str(exe)  # executable, named agentflow
+    assert graph_pin.entry_command(str(tmp_path / "x" / "agentflow" / "flow.py"), engine) is None
+    bin_dir = tmp_path / "engine" / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "agentflow"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    assert graph_pin.entry_command("/x/agentflow/flow.py", engine) == str(script)
+    exe.chmod(0o644)  # named right but not executable: falls back to the checkout's script
+    assert graph_pin.entry_command(str(exe), engine) == str(script)
+    script.chmod(0o644)
+    assert graph_pin.entry_command(str(exe), engine) is None
+    script.unlink()
+    assert graph_pin.entry_command("/nope/agentflow", engine) is None
+    assert graph_pin.entry_command("", engine) is None
+    bin_dir.rmdir()
+    bin_dir.mkdir()
+    (bin_dir / "agentflow").mkdir()  # a folder is not an executable file
+    assert graph_pin.entry_command("/nope/agentflow", engine) is None
+
+
+def test_entry_command_finds_the_console_script_beside_the_interpreter(tmp_path, monkeypatch):
+    """A tool or venv install: the dashboard and the queue start `<python> .../agentflow/flow.py`, so argv0 is
+    flow.py, and the `agentflow` console script sits beside the interpreter."""
+    engine = tmp_path / "tool" / "lib" / "site-packages" / "agentflow"
+    engine.mkdir(parents=True)
+    venv_bin = tmp_path / "tool" / "bin"
+    venv_bin.mkdir()
+    python = venv_bin / "python"
+    python.write_text("")
+    monkeypatch.setattr(graph_pin.sys, "executable", str(python))
+    flow = str(engine / "flow.py")
+    assert graph_pin.entry_command(flow, engine) is None  # no console script yet
+    script = venv_bin / "agentflow"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    assert graph_pin.entry_command(flow, engine) == str(script)
+    named = tmp_path / "named" / "agentflow"  # argv0 named agentflow still comes first
+    named.parent.mkdir()
+    named.write_text("#!/bin/sh\n")
+    named.chmod(0o755)
+    assert graph_pin.entry_command(str(named), engine) == str(named)
+    checkout = tmp_path / "tool" / "lib" / "site-packages" / "bin"  # the console script comes before bin/agentflow
+    checkout.mkdir()
+    (checkout / "agentflow").write_text("#!/bin/sh\n")
+    (checkout / "agentflow").chmod(0o755)
+    assert graph_pin.entry_command(flow, engine) == str(script)
+    script.chmod(0o644)  # not executable: the checkout's script
+    assert graph_pin.entry_command(flow, engine) == str(checkout / "agentflow")
+    script.unlink()
+    script.mkdir()  # a folder is not an executable file
+    (checkout / "agentflow").unlink()
+    assert graph_pin.entry_command(flow, engine) is None
+    monkeypatch.setattr(graph_pin.sys, "executable", "")  # no interpreter path: that candidate is skipped
+    assert graph_pin.entry_command(flow, engine) is None
+
+
+def test_snapshot_path_needs_a_regular_file(graph_run):
+    path = graph_run.dir / "graph.sqlite"
+    assert graph_pin.snapshot_path(graph_run) == path
+    path.unlink()
+    assert graph_pin.snapshot_path(graph_run) is None
+    path.symlink_to(graph_run.dir / "events.jsonl")
+    assert graph_pin.snapshot_path(graph_run) is None
+
+
+def test_the_graph_events_are_in_the_activity_feed(graph_repo):
+    from agentflow import activity
+
+    text = activity.sentence({"type": "graph_stale", "reason": "timed out"})
+    assert text == ("index not refreshed: timed out", "")
+    assert activity.in_kind({"type": "graph_stale"}, "decisions")
+
+
+def test_a_graph_pinned_event_with_odd_fields_does_not_break_the_state(graph_repo):
+    run = Run.create(graph_repo.cfg, graph_repo.path, "feature", {"module": "web"})
+    run.emit("graph_pinned", commit=None, path=None, digest=None, cmd=None)
+    assert run.state["graph"] == {"commit": None, "path": None, "digest": None, "cmd": None}
+    assert state.replay(run.events.read())["graph"] == run.state["graph"]
+
+
+def test_the_runner_pins_whatever_the_cli_refuses(graph_repo, monkeypatch):
+    """The runner calls `graph_build.build` itself, never `agentflow graph build`, so the variables that make the
+    CLI refuse (a person's shell may hold them) never stop a run's own pin."""
+    monkeypatch.setenv("AGENTFLOW_RUN", "20261129-0900-web")
+    monkeypatch.setenv(graph_pin.ENV, "")
+    run = started(graph_repo.cfg, graph_repo.path)
+    assert "graph_built" in types(run) and "graph_stale" not in types(run) and run.state["graph"]["path"]

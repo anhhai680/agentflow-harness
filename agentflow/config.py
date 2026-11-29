@@ -172,6 +172,8 @@ PROMPT_PLACEHOLDERS = frozenset(
         "stop_report",
         "run_facts",
         "lessons",
+        "context",  # the context pack (`memory.context_max_tokens`): the files a step is likely to touch, from the graph
+        "graph_cmd",  # the command a step runs to ask the graph, or "" when the graph is off
         "code_map",
         "ci_report",
         "sync_report",
@@ -199,7 +201,8 @@ BRIEF_PLACEHOLDERS = frozenset({"run", "run_dir", "progress", "handoff", "questi
 BRIEF_FILES = ("_preamble.md", "_result.md")
 # A slot line in the preamble: only a pack's old copy of `_preamble.md` still has them (they moved to the step head),
 # so they are dropped whole, CRLF and end of file included, and the facts never show twice.
-PREAMBLE_SLOT = re.compile(r"^\{(run_facts|code_map|lessons)\}[ \t]*(?:\r?\n|\Z)", re.MULTILINE)
+PREAMBLE_SLOT = re.compile(r"^\{(run_facts|code_map|lessons|context)\}[ \t]*(?:\r?\n|\Z)", re.MULTILINE)
+CONTEXT_SLOT = re.compile(r"^\{context\}[ \t]*$", re.MULTILINE)
 EFFORT_BLOCK = re.compile(r"<!-- effort-check -->\n(.*?)<!-- /effort-check -->\n?", re.DOTALL)
 PERMISSION_FLAGS = ("--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools",
                     "--dangerously-skip-permissions", "--permission-mode")
@@ -437,11 +440,14 @@ class MemoryPolicy:
     lessons_max_tokens: int  # the most tokens of lessons a prompt carries; 0 turns lessons off
     digest_tokens: int  # the size a retro's digest of recent runs is cut to
     retro_every_days: int  # days between retros the runner proposes; 0 means manual only
+    context_max_tokens: int = 800  # the most tokens of context pack a prompt carries; 0 turns the pack off
 
 
 GRAPH_EXCLUDE_MAX = 64  # `graph.exclude` entries
 GRAPH_PATTERN_MAX = 200  # characters in one `graph.exclude` pattern
 GRAPH_FILE_KB = (1, 4096)  # the range of `graph.max_file_kb`
+GRAPH_TIMEOUT_S = (1, 600)  # the range of `graph.build_timeout_s`
+CONTEXT_TOKENS = (0, 4000)  # the range of `memory.context_max_tokens`
 
 
 @dataclass
@@ -449,6 +455,7 @@ class GraphPolicy:
     enabled: bool = False  # index this repository's code and docs for `agentflow graph`
     exclude: tuple[str, ...] = ()  # `.gitignore`-style patterns left out, on top of `.gitignore` and the fixed list
     max_file_kb: int = 512  # a larger file gets a file node and is not parsed
+    build_timeout_s: int = 30  # the longest a run's start waits for the graph to build; a slower build is left behind
 
 
 @dataclass
@@ -1758,11 +1765,13 @@ def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, .
             lessons_max_tokens=_optional(memory, "lessons_max_tokens", "memory", int, 1500),
             digest_tokens=_optional(memory, "digest_tokens", "memory", int, 15000),
             retro_every_days=_optional(memory, "retro_every_days", "memory", int, 7),
+            context_max_tokens=_optional(memory, "context_max_tokens", "memory", int, 800),
         ),
         graph=GraphPolicy(
             enabled=_optional(graph, "enabled", "graph", bool, False),
             exclude=tuple(_string_list(graph.get("exclude") or [], "graph.exclude")),
             max_file_kb=_optional(graph, "max_file_kb", "graph", int, 512),
+            build_timeout_s=_optional(graph, "build_timeout_s", "graph", int, 30),
         ),
         issues=IssuePolicy(
             in_progress_label=_optional(issues, "in_progress_label", "issues", str, "agentflow:in-progress"),
@@ -2936,7 +2945,8 @@ class _Validator:
         mem = self.cfg.memory
         for key, low, high, note in (("lessons_max_tokens", 0, 4000, " (0 turns lessons off)"),
                                      ("digest_tokens", 1000, 50000, ""),
-                                     ("retro_every_days", 0, 90, " (0 means manual only)")):
+                                     ("retro_every_days", 0, 90, " (0 means manual only)"),
+                                     ("context_max_tokens", *CONTEXT_TOKENS, " (0 turns the context pack off)")):
             value = getattr(mem, key)
             if isinstance(value, bool) or not low <= value <= high:
                 self.error(f"memory.{key}", f"must be from {low} to {high}{note}")
@@ -2947,12 +2957,32 @@ class _Validator:
         low, high = GRAPH_FILE_KB
         if isinstance(pol.max_file_kb, bool) or not low <= pol.max_file_kb <= high:
             self.error("graph.max_file_kb", f"must be a whole number of KB from {low} to {high}")
+        low, high = GRAPH_TIMEOUT_S
+        if isinstance(pol.build_timeout_s, bool) or not low <= pol.build_timeout_s <= high:
+            self.error("graph.build_timeout_s", f"must be a whole number of seconds from {low} to {high}")
         if len(pol.exclude) > GRAPH_EXCLUDE_MAX:
             self.error("graph.exclude", f"must hold at most {GRAPH_EXCLUDE_MAX} patterns")
         for i, pattern in enumerate(pol.exclude):
             problem = _graph_pattern_problem(pattern)
             if problem:
                 self.error(f"graph.exclude[{i}]", problem)
+        self.step_head_context()
+
+    def step_head_context(self) -> None:
+        """With the graph on and the context pack on, a pack's own `_step_head.md` needs a `{context}` line, or no step
+        gets the pack: the slot lives in the step head, and a pack copy replaces the engine's."""
+        if not self.cfg.graph.enabled or self.cfg.memory.context_max_tokens <= 0:
+            return
+        file = pack.prompt_path(self.cfg.path, "_step_head.md")
+        if file is None or file.parent == pack.ENGINE_PROMPTS:
+            return
+        try:
+            text = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return  # `templates` reports an unreadable prompt
+        if not CONTEXT_SLOT.search(text):
+            self.add("warning", "prompts._step_head.md", "the pack's `_step_head.md` has no `{context}` line, so no step "
+                     "gets the context pack: add `{context}` on its own line after `{lessons}`")
 
     def issue_policy(self) -> None:
         pol = self.cfg.issues

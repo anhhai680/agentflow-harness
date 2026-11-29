@@ -1484,7 +1484,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     from agentflow.graph_model import NODE_KINDS
 
-    gph = sub.add_parser("graph", help="the knowledge graph of the base branch's code and docs: build, status, query, show")
+    gph = sub.add_parser("graph", help="the knowledge graph of the base branch's code and docs: build, status, query, show, why")
     gph_sub = gph.add_subparsers(dest="graph_command", required=True)
 
     def _graph_arg(parser: argparse.ArgumentParser, with_json: bool = True) -> None:
@@ -1508,6 +1508,9 @@ def build_parser() -> argparse.ArgumentParser:
     gph_show.add_argument("--depth", type=_graph_number(1, 3), default=1, metavar="N",
                           help="how many links away to follow, 1 to 3 (default 1)")
     _graph_arg(gph_show)
+    gph_why = gph_sub.add_parser("why", help="what explains a file or a symbol: the docs, runs, items, specs, decisions and PRs")
+    gph_why.add_argument("target", metavar="TARGET", help="a file path or a node id (a symbol is taken as its file)")
+    _graph_arg(gph_why)
     return parser
 
 
@@ -1568,10 +1571,11 @@ def _graph_json(data: dict) -> str:
     return json.dumps(data, allow_nan=False)
 
 
-def _graph_read(repo: Path, args: argparse.Namespace) -> tuple[list[str], int] | None:
-    """What `graph status`, `query` or `show` print and exit with, read from the repository's index in one pass;
-    None when there is no index to read. The store is untrusted: a file that opens but fails at a query (a damaged
-    middle page, a table with other columns) raises `sqlite3.Error`, which also means "no index"."""
+def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = None) -> tuple[list[str], int] | None:
+    """What `graph status`, `query`, `show` or `why` print and exit with, read from the repository's index in one
+    pass (from the run's `snapshot` when there is one, never the live store then); None when there is no index to
+    read. The store is untrusted: a file that opens but fails at a query (a damaged middle page, a table with other
+    columns) raises `sqlite3.Error`, which also means "no index"."""
     import sqlite3
     import time
 
@@ -1579,7 +1583,8 @@ def _graph_read(repo: Path, args: argparse.Namespace) -> tuple[list[str], int] |
     from agentflow import graph_store, pack
 
     try:
-        conn = graph_store.open_read(graph_store.path_for(pack.state_dir(repo)), checkout=pack.checkout_root(repo))
+        live = snapshot if snapshot is not None else graph_store.path_for(pack.state_dir(repo))
+        conn = graph_store.open_read(live, checkout=pack.checkout_root(repo))
         try:
             meta = graph_store.meta(conn)
             if not meta.get("commit"):
@@ -1603,6 +1608,11 @@ def _graph_read(repo: Path, args: argparse.Namespace) -> tuple[list[str], int] |
             if target is None:
                 row = graph_store.files(conn).get(args.target)
                 return [report.no_node_line(args.target, row.state if row else None)], 1
+            if args.graph_command == "why":
+                groups = graph_store.why(conn, _why_nodes(conn, target))
+                if args.json:
+                    return [_graph_json(report.why_json(args.target, groups, commit))], 0
+                return report.why_lines(args.target, groups, commit), 0
             around = graph_store.neighbours(conn, target.id, args.depth)
             if args.json:
                 return [_graph_json(report.show_json(target, around, commit))], 0
@@ -1613,13 +1623,31 @@ def _graph_read(repo: Path, args: argparse.Namespace) -> tuple[list[str], int] |
         return None  # a store that opens but holds a value of another type is no index either; never a traceback
 
 
+def _why_nodes(conn, target) -> list[str]:
+    """The node ids `graph why` explains for `target`: itself when it is a file, a doc or a context node, else (a
+    symbol, a section) the file or doc at its path."""
+    from agentflow import graph_store
+
+    if target.kind in ("file", "doc", "item", "lesson", "run", "answer", "pr") or target.path.startswith("/"):
+        return [target.id]
+    files = [n.id for n in graph_store.nodes_at(conn, target.path) if n.kind in ("file", "doc")]
+    return files or [target.id]
+
+
 def cmd_graph(args: argparse.Namespace) -> int:
-    """`graph build` indexes the base branch; `status`, `query` and `show` read what it built, even when
-    `graph.enabled` has since been turned off. Every store byte and every message is printed through `printable`;
+    """`graph build` indexes the base branch; `status`, `query`, `show` and `why` read what it built, even when
+    `graph.enabled` has since been turned off. Inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` set) they read the run's
+    pinned snapshot. `build` refuses in any agent session: `AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` present, even
+    empty (the runner never sets either in its own process: its pin calls `graph_build.build`). Every store byte and every message is printed through `printable`;
     the `--json` views go through `json.dumps`, which writes every control and non-ASCII character as an escape."""
-    from agentflow import graph_build, graph_report
+    from agentflow import graph_build, graph_pin, graph_report
     from agentflow.doctor import printable
 
+    if args.graph_command == "build":
+        for name in (graph_pin.ENV, "AGENTFLOW_RUN"):
+            if name in os.environ:
+                print(f"error: graph build cannot run inside an agentflow run ({name} is set)")
+                return 1
     try:
         repo, cfg = _find_repo(), _load_cfg(args)
     except _human_errors() as exc:
@@ -1636,7 +1664,12 @@ def cmd_graph(args: argparse.Namespace) -> int:
             return 1
         print("\n".join(graph_report.build_lines(result)))
         return 0
-    found = _graph_read(repo, args)
+    try:
+        snapshot = graph_pin.env_snapshot(repo, os.environ)
+    except ValueError as exc:  # a refused value is an error, never a fall back to the live store
+        print(f"error: {printable(exc)}")
+        return 1
+    found = _graph_read(repo, args, snapshot)
     if found is None:
         print(graph_report.NO_INDEX)
         return 1

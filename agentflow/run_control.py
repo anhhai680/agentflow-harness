@@ -40,7 +40,7 @@ from pathlib import Path
 
 from agentflow.config import CONFORMANCE_FAILED, RETRO_PIPELINE, Config, ConfigError, load_config
 from agentflow.config_trust import run_config_path
-from agentflow import hitl, pack, safeio, sizing
+from agentflow import graph_pin, hitl, pack, safeio, sizing
 from agentflow.events import lock_state, parse_iso
 from agentflow.gitops import GitError, commits_between, dirty_paths, drop_shelves
 from agentflow.issue_status import link, release
@@ -160,6 +160,7 @@ def archive(run: Run, by: str, cfg: Config | None = None) -> None:
             raise ControlError(f"{run.id} is already archived")
         run.emit("run_archived", by=by)
     _sync_claim(run, cfg)
+    graph_pin.release(run)  # an archived run keeps no graph snapshot (a finished one already lost it; this never raises)
     drop_shelves(run.repo, run.id)
     # outside the lock, so a gh call never holds it: the second try for a link or a release that failed earlier
     link(run)
@@ -303,6 +304,7 @@ def cancel(run: Run, by: str, cfg: Config | None = None, grace_s: float = KILL_G
         try:
             _sync_claim(run, cfg)  # the claim is released after the agents are stopped, and it never raises
         finally:
+            graph_pin.release(run)  # the agents are stopped: nothing reads the snapshot now, and this never raises
             release(run)  # last, outside the lock: a slow gh call never delays stopping the agents
     return verified + late
 

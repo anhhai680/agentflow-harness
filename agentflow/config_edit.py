@@ -203,6 +203,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
     ]),
     ("Memory", "What runs learn from earlier runs.", [
         (("memory", "lessons_max_tokens"), "Lessons per prompt (tokens, 0 = off)", {"kind": "int", "min": 0, "max": 4000}),
+        (("memory", "context_max_tokens"), "Context pack per prompt (tokens, 0 = off)", {"kind": "int", "min": 0, "max": 4000}),
         (("memory", "digest_tokens"), "Retro digest size (tokens)", {"kind": "int", "min": 1000, "max": 50000}),
         (("memory", "retro_every_days"), "Days between retros (0 = manual only)", {"kind": "int", "min": 0, "max": 90}),
     ]),
@@ -210,6 +211,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("graph", "enabled"), "Index this repository", {"kind": "bool"}),
         (("graph", "exclude"), "Patterns left out (`.gitignore` syntax)", {"kind": "list"}),
         (("graph", "max_file_kb"), "Largest file parsed (KB)", {"kind": "int", "min": 1, "max": 4096}),
+        (("graph", "build_timeout_s"), "Build at a run's start (seconds)", {"kind": "int", "min": 1, "max": 600}),
     ]),
     ("Issues", "What a run started from an issue does on GitHub.", [
         (("issues", "in_progress_label"), "In-progress label (empty = off)", {"kind": "text", "allow_empty": True}),

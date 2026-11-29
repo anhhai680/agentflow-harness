@@ -7,6 +7,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.21] - 2026-11-29
+
+### Added
+- The knowledge graph's context layer and the context pack (slice K2; playbook §18). With `graph.enabled` on, the index also holds the backlog's items, the pack's lessons and the finished runs (their answers, pull requests and the files their commits touched), each with its trust; a run pins a snapshot of the index at its fork commit when it starts (`graph.build_timeout_s`, default 30, never a download) and deletes it when it ends; the first prompt of the spec, plan, build-task, verify and review steps carries a `## Where to look` block of pointers picked by the runner from that snapshot, with no model text, cut by whole lines to `memory.context_max_tokens` (default 800, `0` turns it off) through the new `{context}` line of `_step_head.md`; every session of the run gets `AGENTFLOW_GRAPH_SNAPSHOT`, read-only roles may run `graph status|query|show|why` on it (`{graph_cmd}`), `graph build` refuses inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` present), and edits to the live store are denied. `agentflow graph why <path>` lists the docs, runs, items, specs, decisions, human answers and PRs that explain a file, `graph status` prints a `context:` line, and `graph show` prints answers and model text only inside a marked data block. Three signals reach the scorecard with the graph on or off: `turns_to_first_edit:<phase>`, `context_tokens:<phase>` and `questions_to_human`. Nothing the graph does stops a run, and with it off every prompt and every agent argv is unchanged (`state.json` still gains `graph: null`, and `agent_exited`'s usage gains `first_edit_turn`). After turning the graph on, and after upgrading to 3.21 (the store's schema moved to 2, so the first build is a full rebuild), run `agentflow graph build` once by hand: a run's start never finishes a first build that takes longer than `graph.build_timeout_s`, and a `graph_stale: timed out` at every start means the build has to be run by hand.
+
 ## [3.20] - 2026-11-29
 
 ### Added

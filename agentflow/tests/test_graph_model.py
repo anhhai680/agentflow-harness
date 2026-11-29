@@ -363,9 +363,11 @@ def test_node_and_edge_are_frozen_records():
 
 
 def test_constants():
-    assert gm.SCHEMA_VERSION == 1
+    assert gm.SCHEMA_VERSION == 2
     assert set(gm.EXTRACTOR_VERSIONS) == set(gm.LANGUAGES) - set(gm.COARSE_ONLY)
     assert "file" in gm.NODE_KINDS and "imports" in gm.EDGE_KINDS
+    assert {"item", "lesson", "run", "answer", "pr"} <= set(gm.NODE_KINDS)
+    assert {"specifies", "implements", "touches"} <= set(gm.EDGE_KINDS)
 
 
 def test_coarse_version_and_language_sets():

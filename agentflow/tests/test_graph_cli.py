@@ -13,11 +13,12 @@ import pytest
 import yaml
 from conftest import SPARSE_PACK, run_git
 
-from agentflow import flow, graph_build, graph_parse, graph_report, graph_store, pack
+from agentflow import flow, graph_build, graph_parse, graph_pin, graph_report, graph_store, pack
 from agentflow.config import load_config
 from agentflow.graph_build import Result
 from agentflow.graph_model import Edge, Node
 from agentflow.graph_store import FileRow
+from agentflow.state import runs_root
 
 ESC_NAME = "a\x1b[31m.py"
 BIDI_NAME = "b\u202e.py"
@@ -51,6 +52,13 @@ def make_repo(root: Path, *, enabled: bool = True, base_branch: str = "main") ->
     run_git(root, "add", "-f", "generated/api.py")
     run_git(root, "commit", "-q", "-m", "initial")
     return root
+
+
+@pytest.fixture(autouse=True)
+def outside_a_run(monkeypatch):
+    """The suite may itself run inside an agentflow session: `graph build` refuses there, so no test inherits it."""
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv(graph_pin.ENV, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -555,3 +563,161 @@ def test_a_language_that_is_always_coarse_says_plain_coarse():
     assert graph_report.fully_read({"python": "exact", "kotlin": "coarse", "cpp": "coarse"})
     assert not graph_report.fully_read({"python": "exact", "go": "coarse"})
     assert not graph_report.fully_read({"kotlin": "not parsed"})
+
+
+# --- a run's pinned snapshot, through the environment ---
+
+RUN_ID = "20261129-0900-web"
+
+
+def pinned(root: Path, run_id: str = RUN_ID) -> Path:
+    """A copy of the live store as `<runs root>/<run id>/graph.sqlite`: what `graph_pin` leaves in a run."""
+    folder = runs_root(root) / run_id
+    folder.mkdir(parents=True)
+    target = folder / graph_pin.SNAPSHOT
+    shutil.copyfile(store_of(root), target)
+    return target
+
+
+def commit_file(root: Path, name: str, data: bytes) -> str:
+    (root / name).write_bytes(data)
+    run_git(root, "add", name)
+    run_git(root, "commit", "-q", "-m", name)
+    return run_git(root, "rev-parse", "HEAD").strip()
+
+
+def test_env_snapshot_is_none_when_unset_or_empty(repo):
+    assert graph_pin.env_snapshot(repo, {}) is None and graph_pin.env_snapshot(repo, {graph_pin.ENV: ""}) is None
+
+
+def test_env_snapshot_reads_the_pinned_file(repo, monkeypatch, capsys):
+    build_cfg = load_config(repo / ".agentflow" / "config.yaml")
+    first = graph_build.build(repo, build_cfg, download=False).commit
+    target = pinned(repo)
+    assert graph_pin.env_snapshot(repo, {graph_pin.ENV: str(target)}) == target.resolve()
+    second = commit_file(repo, "later.py", b"def later():\n    return 1\n")
+    assert graph_build.build(repo, build_cfg, download=False).commit == second
+    code, live = graph(capsys, "graph", "status")
+    assert code == 0 and second[:12] in live
+    monkeypatch.setenv(graph_pin.ENV, str(target))
+    code, out = graph(capsys, "graph", "status")
+    assert code == 0 and first[:12] in out and second[:12] not in out
+    code, out = graph(capsys, "graph", "query", "later")
+    assert code == 0 and "later.py" not in out  # the file is not in the pinned index
+    code, out = graph(capsys, "graph", "show", "pkg/cap.py")
+    assert code == 0 and first[:12] in out
+    code, out = graph(capsys, "graph", "why", "pkg/cap.py")
+    assert code == 0 and first[:12] in out
+
+
+@pytest.mark.parametrize("make", ["outside", "symlink", "wrong_name", "dir", "wrong_run_name", "missing", "relative",
+                                  "other_runs_root", "linked_folder"])
+def test_env_snapshot_refuses_what_is_not_a_run_snapshot(repo, tmp_path, monkeypatch, capsys, make):
+    graph_build.build(repo, load_config(repo / ".agentflow" / "config.yaml"), download=False)
+    good = pinned(repo)
+    folder = good.parent
+    value = {
+        "outside": lambda: shutil.copyfile(good, tmp_path / "graph.sqlite"),
+        "symlink": lambda: _link(folder.parent / "20261129-0901-link", good),
+        "wrong_name": lambda: shutil.copyfile(good, folder / "other.sqlite"),
+        "dir": lambda: _directory(folder.parent / "20261129-0902-dir"),
+        "wrong_run_name": lambda: shutil.copyfile(good, _run_dir(folder.parent / "latest") / graph_pin.SNAPSHOT),
+        "missing": lambda: folder / "gone" / graph_pin.SNAPSHOT,
+        "relative": lambda: Path("graph.sqlite"),
+        "other_runs_root": lambda: shutil.copyfile(good, _run_dir(tmp_path / "runs" / RUN_ID) / graph_pin.SNAPSHOT),
+        "linked_folder": lambda: _linked_folder(folder.parent / "20261129-0903-via", folder),
+    }[make]()
+    monkeypatch.setenv(graph_pin.ENV, str(value))
+    for argv in (("status",), ("query", "x"), ("show", "pkg/cap.py"), ("why", "pkg/cap.py")):
+        code, out = graph(capsys, "graph", *argv)
+        assert code == 1 and "not a run's graph snapshot" in out and "no index" not in out, (make, argv)
+
+
+def _link(link: Path, target: Path) -> Path:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.mkdir()
+    (link / graph_pin.SNAPSHOT).symlink_to(target)
+    return link / graph_pin.SNAPSHOT
+
+
+def _directory(folder: Path) -> Path:
+    (folder / graph_pin.SNAPSHOT).mkdir(parents=True)
+    return folder / graph_pin.SNAPSHOT
+
+
+def _run_dir(folder: Path) -> Path:
+    folder.mkdir(parents=True)
+    return folder
+
+
+def _linked_folder(link: Path, real: Path) -> Path:
+    link.symlink_to(real, target_is_directory=True)
+    return link / graph_pin.SNAPSHOT
+
+
+def test_a_refused_snapshot_never_falls_back_to_the_live_store(repo, tmp_path, monkeypatch, capsys):
+    graph_build.build(repo, load_config(repo / ".agentflow" / "config.yaml"), download=False)
+    assert graph(capsys, "graph", "status")[0] == 0
+    monkeypatch.setenv(graph_pin.ENV, str(tmp_path / "graph.sqlite"))
+    code, out = graph(capsys, "graph", "status")
+    assert code == 1 and "graph: " not in out.replace("not a run's graph snapshot", "")
+
+
+def test_a_refused_value_is_printed_escaped(repo, monkeypatch, capsys):
+    monkeypatch.setenv(graph_pin.ENV, "/x\x1b[31m\u202e")
+    code, out = graph(capsys, "graph", "status")
+    assert code == 1 and "\x1b" not in out and "\u202e" not in out and "not a run's graph snapshot" in out
+
+
+def test_build_refuses_with_env_set(repo, monkeypatch, capsys):
+    monkeypatch.setenv(graph_pin.ENV, "/anything")
+    code, out = graph(capsys, "graph", "build")
+    assert code == 1 and "inside an agentflow run" in out and "AGENTFLOW_GRAPH_SNAPSHOT is set" in out
+    assert not store_of(repo).exists()  # it touched nothing
+    monkeypatch.setenv(graph_pin.ENV, "")  # present, even empty: refused the same way
+    code, out = graph(capsys, "graph", "build")
+    assert (code, out.strip()) == (1, "error: graph build cannot run inside an agentflow run (AGENTFLOW_GRAPH_SNAPSHOT is set)")
+    assert not store_of(repo).exists()
+    monkeypatch.delenv(graph_pin.ENV)
+    assert graph(capsys, "graph", "build")[0] == 0  # a person's build, with neither variable, is unaffected
+
+
+@pytest.mark.parametrize("value", ["20261129-0900-web", ""])
+def test_build_refuses_inside_a_run_session(repo, monkeypatch, capsys, value):
+    """Every agent session has `AGENTFLOW_RUN` (`agents.Claude.env`), with or without a snapshot."""
+    monkeypatch.setenv("AGENTFLOW_RUN", value)
+    code, out = graph(capsys, "graph", "build")
+    assert (code, out.strip()) == (1, "error: graph build cannot run inside an agentflow run (AGENTFLOW_RUN is set)")
+    assert not store_of(repo).exists()
+    monkeypatch.delenv("AGENTFLOW_RUN")
+    assert graph(capsys, "graph", "build")[0] == 0
+
+
+def test_a_session_in_the_runs_worktree_reads_the_main_checkouts_snapshot(repo, tmp_path, monkeypatch, capsys):
+    """A run's agent has its cwd in the run's linked worktree: the runs root, the state dir and the pack are still the
+    main checkout's, so the snapshot the runner pinned is accepted and read."""
+    cfg = load_config(repo / ".agentflow" / "config.yaml")
+    first = graph_build.build(repo, cfg, download=False).commit
+    target = pinned(repo)
+    second = commit_file(repo, "later.py", b"def later():\n    return 1\n")
+    graph_build.build(repo, cfg, download=False)
+    tree = tmp_path / "worktree"
+    run_git(repo, "worktree", "add", "-q", "--detach", str(tree), second)
+    monkeypatch.chdir(tree)
+    assert graph_pin.env_snapshot(tree, {graph_pin.ENV: str(target)}) == target.resolve()
+    assert runs_root(tree) == runs_root(repo)
+    monkeypatch.setenv(graph_pin.ENV, str(target))
+    for argv in (("status",), ("show", "pkg/cap.py"), ("why", "pkg/cap.py")):
+        code, out = graph(capsys, "graph", *argv)
+        assert code == 0 and first[:12] in out and second[:12] not in out, argv
+    code, out = graph(capsys, "graph", "build")
+    assert code == 1 and "inside an agentflow run" in out
+
+
+@pytest.mark.parametrize("argv", [["graph", "query", "cap"], ["graph", "show", "pkg/cap.py"], ["graph", "why", "pkg/cap.py"],
+                                  ["graph", "show", "pkg/cap.py", "--json"]])
+def test_text_in_a_node_line_is_no_index(built, tmp_path, monkeypatch, capsys, argv):
+    monkeypatch.chdir(_planted(built, tmp_path, "UPDATE nodes SET line = 'abc'"))
+    code, out = graph(capsys, *argv)
+    assert (code, out.strip()) == (1, graph_report.NO_INDEX)
+    assert capsys.readouterr().err == ""

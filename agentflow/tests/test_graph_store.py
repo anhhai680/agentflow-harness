@@ -725,3 +725,54 @@ def test_begin_closes_the_source_when_it_cannot_make_the_temp_file(store, monkey
     assert len(opened) == 1
     with pytest.raises(sqlite3.ProgrammingError):
         opened[0].execute("SELECT 1")
+
+
+# --- a row of another type is no index ---
+
+
+def _planted_store(store, *statements: str):
+    a, b = node("a.py"), node("b.py")
+    build(store, lambda c: (gs.replace_graph(c, "a.py", [a], [edge(a, b, "a.py")]), gs.replace_graph(c, "b.py", [b], [])))
+    raw = sqlite3.connect(store)
+    for statement in statements:
+        raw.execute(statement)
+    raw.commit()
+    raw.close()
+    return a, b
+
+
+@pytest.mark.parametrize("statement", [
+    "UPDATE nodes SET line = 'abc'", "UPDATE nodes SET end_line = x'00'", "UPDATE nodes SET line = 1.5",
+    "UPDATE nodes SET name = x'4142'", "UPDATE nodes SET kind = x'45'", "UPDATE nodes SET trust = x'41'",
+    "UPDATE nodes SET signature = x'42'", "UPDATE nodes SET text = x'43'", "UPDATE nodes SET path = x'44'",
+])
+def test_a_node_row_of_another_type_is_unusable(store, statement):
+    """A TEXT column turns a number into text, so only a blob gets past it; an INTEGER column keeps text or a real."""
+    a, _ = _planted_store(store, statement)
+    reader = gs.open_read(store)
+    try:
+        with pytest.raises(gs.Unusable, match="a node row holds a value of another type"):
+            gs.node(reader, a.id)
+    finally:
+        reader.close()
+
+
+@pytest.mark.parametrize("statement", ["UPDATE edges SET kind = x'41'", "UPDATE edges SET confidence = x'46'",
+                                       "UPDATE edges SET origin = x'42'"])
+def test_an_edge_row_of_another_type_is_unusable(store, statement):
+    a, _ = _planted_store(store, statement)
+    reader = gs.open_read(store)
+    try:
+        with pytest.raises(gs.Unusable, match="an edge row holds a value of another type"):
+            gs.neighbours(reader, a.id)
+    finally:
+        reader.close()
+
+
+def test_rows_of_the_right_types_read_as_before(store):
+    a, b = _planted_store(store)
+    reader = gs.open_read(store)
+    try:
+        assert gs.node(reader, a.id) == a and [far for _, far in gs.neighbours(reader, a.id)] == [b]
+    finally:
+        reader.close()

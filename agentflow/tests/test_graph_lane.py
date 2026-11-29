@@ -1,0 +1,560 @@
+"""graph_lane: which steps get the context pack, the `{context}` slot, `{graph_cmd}`, and the events they record."""
+
+from __future__ import annotations
+
+import dataclasses
+from pathlib import Path
+
+import pytest
+from conftest import run_git, with_doubt
+from test_feature_lane import BIG, IMPL, REVIEW, TITLES, plan_text
+
+from agentflow import context_pack, graph_build, graph_lane, graph_pin, lanes, sources
+from agentflow.config import Phase, Step, load_config
+from agentflow.conditions import make_ctx
+from agentflow.hitl import approve
+from agentflow.pipeline import RunOptions, advance, start
+from agentflow.state import Run
+
+HEADING = "## Where to look (from the repository index at "
+BACKLOG = ("version: 1\nitems:\n  - id: demo\n    title: Widget parser\n    status: ready\n    lane: feature\n"
+           "    spec: docs/specs/SPEC-demo.md\n")
+CODE = {
+    "backlog.yml": BACKLOG,
+    "src/widget.py": "def parse_widget(text):\n    return text.split()\n",
+    "src/two.py": "def two():\n    return 2\n",
+    "tests/test_widget.py": ("from src.widget import parse_widget\nfrom src.two import two\n\n\n"
+                             "def test_parse_widget():\n    assert parse_widget('a b') == ['a', 'b'] and two() == 2\n"),
+}
+GRAPH = {"graph": {"enabled": True}, "work_source": {"kind": "backlog", "path": None}, "backlog": {"claims": False}}
+SPEC = "docs/specs/SPEC-demo.md"
+SPEC_TEXT = ("# Spec: `demo`\n\n**Status: proposed** (pending approval)\n\n## Objective\n\nParse widgets.\n\n"
+             "## Open Questions\n\nNone for this module.\n")
+PLAN = "docs/plans/2026-10-29-demo.md"
+FILES = {1: ["src/widget.py"], 2: ["src/two.py"]}
+DONE = {"status": "done", "summary": "did it"}
+
+
+# --------------------------------------------------------------------------- set-up
+
+
+def _commit(root: Path, files: dict[str, str], message: str = "code") -> str:
+    for rel, text in files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", message)
+    return run_git(root, "rev-parse", "HEAD").strip()
+
+
+@pytest.fixture
+def gflow(flow_repo):
+    """`flow_repo` as a backlog pack with the graph on, and a small codebase committed: item `demo` ("Widget parser"),
+    `src/widget.py`, `src/two.py` and a test that imports both."""
+    flow_repo.configure({**BIG, **GRAPH})
+    _commit(flow_repo.root, CODE)
+    return flow_repo
+
+
+def pinned(flow_repo, module: str = "demo") -> Run:
+    """A run whose fork commit is HEAD, with the graph pinned to it as `pipeline.start` does."""
+    run = flow_repo.new_run({"module": module})
+    run.emit("run_updated", base_sha=flow_repo.head())
+    graph_pin.pin(flow_repo.cfg, flow_repo.root, run)
+    run.refresh()
+    assert run.state["graph"] and run.state["graph"]["path"]
+    return run
+
+
+def verify_step(**kw) -> Step:
+    fields = {"id": "verify", "type": "agent", "skill": "verification-before-completion", "role": "build",
+              "prompt": "step.md"}
+    return Step(**(fields | kw))
+
+
+def run_verify(flow_repo, run, step: Step | None = None, **kw) -> str:
+    """`step` (by default a plain `verify`) run as `verify/verify`, a top-level step of the pack's `verify` phase."""
+    step = step or verify_step()
+    phase = Phase(name="verify", agent=None, model="sonnet", skip_if=None, steps=[step])
+    return flow_repo.executor(run).run_agent_step(phase, step, "verify/verify", **kw)
+
+
+def events(run: Run, etype: str) -> list[dict]:
+    return [e for e in run.events.read() if e["type"] == etype]
+
+
+def prompts(flow_repo, key: str) -> list[str]:
+    return [c["argv"][-1] for c in flow_repo.calls() if c["step"] == key]
+
+
+def _walk(flow_repo, run: Run) -> None:
+    status = advance(run, flow_repo.cfg, RunOptions())
+    while status == "awaiting_approval":
+        approve(run, run.state["waiting"]["phase"], by="me")
+        status = advance(run, flow_repo.cfg, RunOptions())
+    assert status == "done", run.state["waiting"] or run.state["failure"]
+
+
+@pytest.fixture
+def graph_feature_run(gflow):
+    """A whole feature run (to `review`) with the graph on, the doubt reviewers in `define` and `plan`, and a two-task
+    plan whose tasks each name a file."""
+    gflow.configure({**BIG, **GRAPH}, edit=with_doubt)
+    impl = {n: [{"write": {FILES[n][0]: f"{CODE[FILES[n][0]]}\n\nN = {n}\n"}, "result": DONE}] for n in FILES}
+    gflow.script({
+        "define/draft": [{"write": {SPEC: SPEC_TEXT}, "result": {"status": "done", "summary": "drafted"}}],
+        "plan/plan": [{"write": {PLAN: plan_text(count=2, files=FILES)}, "result": {"status": "done", "summary": "planned"}}],
+        **{IMPL.format(n=n): acts for n, acts in impl.items()},
+    })
+    run = start(gflow.cfg, gflow.root, "feature", {"module": "demo"}, RunOptions(to_phase="review"))
+    _walk(gflow, run)
+    run.refresh()
+    return run
+
+
+# --------------------------------------------------------------------------- which steps
+
+
+@pytest.fixture
+def python_cfg_with_graph(tmp_cfg):
+    def edit(data: dict) -> None:
+        with_doubt(data)
+        data["graph"] = {**(data.get("graph") or {}), "enabled": True}
+
+    return load_config(tmp_cfg(edit))
+
+
+def _step_for(cfg, key: str) -> Step:
+    """The step a key runs: its top-level step, or the review, `ci` fix or `finish` sync under it; the record and
+    resolve steps by their own ids."""
+    phase, top_id, *rest = key.split("/")
+    top = next((s for s in cfg.phases[phase].steps if s.id == top_id), None)
+    if top is None:
+        assert cfg.record_step is not None and top_id == cfg.record_step.id
+        return cfg.record_step
+    if any(part.startswith("resolve-") for part in rest):
+        return cfg.resolve_step
+    if rest and rest[-1] == "review" and top.review is not None:
+        return top.review
+    if rest and rest[-1] == "fix" and top.fix is not None:
+        return top.fix
+    if rest and rest[-1] == "sync" and top.sync is not None:
+        return top.sync
+    return top
+
+
+@pytest.mark.parametrize("key, mode, expected", [
+    ("define/draft", "first", True), ("define/grill", "first", False), ("define/spec_reconcile", "first", False),
+    ("define/spec_review", "first", True), ("plan/plan", "first", True), ("build/build/task-2", "first", True),
+    ("build/build/task-2/review", "first", True), ("build/build/wave-1/implement", "first", True),
+    ("verify/verify", "first", True), ("verify/plan_fixes", "refine", False), ("review/branch_review", "first", True),
+    ("ship/ci/fix", "first", False), ("ship/finish/sync", "first", False), ("plan/plan/resolve-1", "first", False),
+    ("define/record_decision", "first", False),
+])
+def test_takes_context(python_cfg_with_graph, key, mode, expected):
+    cfg = python_cfg_with_graph
+    if key == "define/grill":  # a nested step of `grill_open_questions`, which writes questions
+        step = next(s for s in cfg.phases["define"].steps if s.id == "grill_open_questions").steps[0]
+        assert graph_lane.takes_context(cfg, step, "define/grill_open_questions/grill", mode) is False
+    else:
+        step = _step_for(cfg, key)
+    assert graph_lane.takes_context(cfg, step, key, mode) is expected
+
+
+def test_a_questions_step_mechanical_role_and_reconcile_get_none_even_at_the_top(python_cfg_with_graph):
+    cfg = python_cfg_with_graph
+    draft = _step_for(cfg, "define/draft")
+    assert graph_lane.takes_context(cfg, draft, "define/draft", "first") is True
+    assert graph_lane.takes_context(cfg, dataclasses.replace(draft, output="runs/{run}/questions.md"),
+                                    "define/draft", "first") is False
+    assert graph_lane.takes_context(cfg, dataclasses.replace(draft, role="mechanical"), "define/draft", "first") is False
+    assert graph_lane.takes_context(cfg, dataclasses.replace(draft, reconciles=True), "define/draft", "first") is False
+    assert graph_lane.takes_context(cfg, draft, "define/draft/other", "first") is False  # a segment that is no task's
+    assert graph_lane.takes_context(cfg, draft, "nophase/draft", "first") is False
+
+
+def test_takes_context_is_off_with_the_graph_or_the_cap_off(python_cfg_with_graph):
+    cfg = python_cfg_with_graph
+    draft = _step_for(cfg, "define/draft")
+    off = dataclasses.replace(cfg, graph=dataclasses.replace(cfg.graph, enabled=False))
+    zero = dataclasses.replace(cfg, memory=dataclasses.replace(cfg.memory, context_max_tokens=0))
+    assert graph_lane.takes_context(off, draft, "define/draft", "first") is False
+    assert graph_lane.takes_context(zero, draft, "define/draft", "first") is False
+
+
+def test_context_segment_is_the_plan_names():
+    assert graph_lane.CONTEXT_SEGMENT.pattern == r"task-\d+|wave-\d+|implement|review"
+
+
+# --------------------------------------------------------------------------- a whole run
+
+
+WALKED = {"define/draft", "define/spec_review", "plan/plan", "plan/plan_review", IMPL.format(n=1), REVIEW.format(n=1),
+          IMPL.format(n=2), REVIEW.format(n=2), "verify/verify", "review/branch_review"}
+
+
+def test_feature_run_injects_context_in_the_right_steps(graph_feature_run, gflow):
+    run = graph_feature_run
+    called = {c["step"] for c in gflow.calls()}
+    assert WALKED <= called  # the run walked every step that takes a pack
+    injected = events(run, "context_injected")
+    assert {e["key"] for e in injected} == WALKED
+    assert all(not key.startswith("define/idea") for key in {e["key"] for e in injected})  # a nested step gets none
+    for e in injected:
+        assert e["tokens"] <= 800 and e["commit"] == run.state["graph"]["commit"] == run.state["base_sha"]
+        assert e["ids"] and len(e["digest"]) == 16
+    assert len(injected) == len({e["key"] for e in injected})  # one per step: no fix or continue turn adds one
+    for key in called - WALKED:
+        assert all(HEADING not in prompt for prompt in prompts(gflow, key)), key
+
+
+def test_prompt_holds_the_pack_and_graph_cmd(graph_feature_run, gflow):
+    run = graph_feature_run
+    cmd = run.state["graph"]["cmd"]
+    [prompt] = prompts(gflow, IMPL.format(n=1))
+    block = prompt[prompt.index(HEADING):]
+    assert block.startswith(f"{HEADING}{run.state['graph']['commit'][:12]}; verify before relying on it)")
+    assert f"`{cmd} graph why <path>`" in block
+    assert "- item demo — \"Widget parser\" (ready)" in block
+    assert "- src/widget.py — imported by tests/test_widget.py" in block  # a `Files:` path: a line for its fact only
+    # the slot sits after the lessons slot and before the step head
+    assert prompt.index(HEADING) < prompt.index("## Step `build`")
+    [injected] = [e for e in events(run, "context_injected") if e["key"] == IMPL.format(n=1)]
+    assert context_pack.HEADING.format(commit=injected["commit"][:12]) in prompt
+
+
+def test_a_doubt_reviewer_and_a_wave_get_one_pack(graph_feature_run, gflow):
+    [review] = prompts(gflow, "plan/plan_review")
+    assert review.count(HEADING) == 1
+
+
+# --------------------------------------------------------------------------- turns that carry no new pack
+
+
+def test_fix_turn_and_refine_turn_carry_no_new_pack(gflow):
+    run = pinned(gflow)
+    assert run_verify(gflow, run, verify_step(gates=["fail"], fix_loop=True)) == "stopped"
+    calls = prompts(gflow, "verify/verify")
+    assert len(calls) >= 2 and HEADING in calls[0]
+    assert all(HEADING not in prompt for prompt in calls[1:])  # each fix turn resumes the session that has the pack
+    assert [e["key"] for e in events(run, "context_injected")] == ["verify/verify"]
+
+    run2 = pinned(gflow)
+    before = len(gflow.calls())
+    assert run_verify(gflow, run2) == "done"
+    run2.emit("phase_approval_raised", phase="verify", summary="ok?")
+    run2.emit("phase_rejected", by="human", phase="verify", round=1, note="Rename the variable")
+    gflow.script({"verify/verify": [{"result": {"status": "unchanged", "summary": "about another step"}}]})
+    assert run_verify(gflow, run2, mode="refine") == "done"
+    refine = [c["argv"][-1] for c in gflow.calls()[before:] if c["step"] == "verify/verify"]
+    assert len(refine) == 2 and HEADING in refine[0] and HEADING not in refine[1] and "Rename the variable" in refine[1]
+    assert len(events(run2, "context_injected")) == 1
+
+
+def test_truncation_records_memory_truncated(gflow):
+    full = pinned(gflow)
+    assert run_verify(gflow, full) == "done"
+    [whole] = events(full, "context_injected")
+    assert events(full, "memory_truncated") == []
+    gflow.cfg.memory.context_max_tokens = whole["tokens"] - 1
+    small = pinned(gflow)
+    assert run_verify(gflow, small) == "done"
+    [cut] = [e for e in events(small, "memory_truncated") if e["tier"] == "context"]
+    assert cut["key"] == "verify/verify" and cut["dropped"] and set(cut["dropped"]) <= set(whole["ids"])
+    [injected] = events(small, "context_injected")
+    assert injected["tokens"] <= whole["tokens"] - 1
+    assert injected["ids"] + cut["dropped"] == whole["ids"]  # whole lines dropped from the bottom
+
+
+def test_a_cap_that_fits_no_line_drops_the_slot(gflow):
+    gflow.cfg.memory.context_max_tokens = 1
+    run = pinned(gflow)
+    assert run_verify(gflow, run) == "done"
+    assert events(run, "context_injected") == [] and HEADING not in prompts(gflow, "verify/verify")[0]
+    [cut] = events(run, "memory_truncated")
+    assert cut["tier"] == "context" and cut["dropped"]
+
+
+def test_resume_after_base_moves_gets_the_pinned_commit(gflow):
+    run = pinned(gflow)
+    commit = run.state["graph"]["commit"]
+    moved = _commit(gflow.root, {"src/three.py": "def three():\n    return 3\n"}, "more")
+    graph_build.build(gflow.root, gflow.cfg, download=False)  # the live store moves on; the run's snapshot does not
+    assert moved != commit
+    assert run_verify(gflow, run) == "done"
+    [injected] = events(run, "context_injected")
+    assert injected["commit"] == commit
+    prompt = prompts(gflow, "verify/verify")[0]
+    assert f"{HEADING}{commit[:12]};" in prompt and moved[:12] not in prompt and "src/three.py" not in prompt
+
+
+def test_missing_snapshot_is_one_stale_and_empty_context(gflow):
+    run = pinned(gflow)
+    (run.dir / graph_pin.SNAPSHOT).unlink()
+    stale_before = len(events(run, "graph_stale"))
+    assert run_verify(gflow, run) == "done"
+    other = verify_step(id="branch_review", role="review", prompt="step.md")
+    phase = Phase(name="review", agent=None, model="sonnet", skip_if=None, steps=[other])
+    assert gflow.executor(run).run_agent_step(phase, other, "review/branch_review") == "done"
+    stale = events(run, "graph_stale")[stale_before:]
+    assert [e["reason"] for e in stale] == ["snapshot missing"]
+    assert events(run, "context_injected") == []
+    assert all(HEADING not in c["argv"][-1] for c in gflow.calls())
+
+
+def test_an_unreadable_snapshot_is_stale_once_and_never_stops_the_run(gflow):
+    run = pinned(gflow)
+    (run.dir / graph_pin.SNAPSHOT).write_bytes(b"not a database")
+    assert run_verify(gflow, run) == "done"
+    stale = events(run, "graph_stale")
+    assert len(stale) == 1 and "could not be read" in stale[0]["reason"]
+    assert events(run, "context_injected") == []
+
+
+def test_run_from_before_k2_gets_nothing(gflow):
+    run = gflow.new_run({"module": "demo"})  # created with no `graph_pinned`, then resumed under K2
+    run.emit("run_updated", base_sha=gflow.head())
+    assert run.state["graph"] is None
+    assert run_verify(gflow, run) == "done"
+    assert not {"context_injected", "graph_stale", "graph_pinned", "memory_truncated"} & {e["type"] for e in run.events.read()}
+    assert HEADING not in prompts(gflow, "verify/verify")[0]
+    ctx = make_ctx(gflow.cfg, gflow.root, "feature", {"module": "demo"}, run)
+    assert lanes._values(gflow.cfg, verify_step(), ctx, {})["graph_cmd"] == ""
+
+
+def test_a_run_pinned_to_no_store_gets_nothing(gflow):
+    run = gflow.new_run({"module": "demo"})
+    run.emit("graph_pinned", commit=None, path=None, digest=None, cmd=None)
+    assert run_verify(gflow, run) == "done"
+    assert not {"context_injected", "graph_stale"} & {e["type"] for e in run.events.read()}
+
+
+# --------------------------------------------------------------------------- {graph_cmd}
+
+
+def test_graph_cmd_is_the_pinned_command_while_the_snapshot_is_there(gflow):
+    run = pinned(gflow)
+    cmd = run.state["graph"]["cmd"]
+    assert cmd and graph_lane.graph_cmd(run) == f"{cmd} graph"
+    ctx = make_ctx(gflow.cfg, gflow.root, "feature", {"module": "demo"}, run)
+    assert lanes._values(gflow.cfg, verify_step(), ctx, {})["graph_cmd"] == f"{cmd} graph"
+    off = dataclasses.replace(gflow.cfg, graph=dataclasses.replace(gflow.cfg.graph, enabled=False))
+    assert lanes._values(off, verify_step(), ctx, {})["graph_cmd"] == ""
+    (run.dir / graph_pin.SNAPSHOT).unlink()
+    assert graph_lane.graph_cmd(run) == "" and graph_lane.graph_cmd(None) == ""
+
+
+def test_graph_cmd_without_a_pinned_command_is_empty(gflow):
+    run = pinned(gflow)
+    run.emit("graph_pinned", **{**run.state["graph"], "cmd": None})
+    assert graph_lane.graph_cmd(run) == ""
+
+
+def test_a_pack_prompt_can_name_graph_cmd(gflow):
+    run = pinned(gflow)
+    (gflow.cfg.path.parent / "prompts" / "ask_graph.md").write_text("Run `{graph_cmd} status` first.\n", encoding="utf-8")
+    ctx = make_ctx(gflow.cfg, gflow.root, "feature", {"module": "demo"}, run)
+    prompt = lanes.build_prompt(gflow.cfg, verify_step(prompt="ask_graph.md"), ctx, {}, {"phase": "verify"}, "first")
+    assert f"Run `{run.state['graph']['cmd']} graph status` first." in prompt
+
+
+# --------------------------------------------------------------------------- task_files
+
+
+def test_a_tasks_extra_names_its_files(gflow, tmp_path):
+    path = tmp_path / "plan.md"
+    path.write_text(plan_text(count=1, files={1: ["src/widget.py", "tests/test_widget.py"]}), encoding="utf-8")
+    [task] = sources.parse_plan(path)
+    extra = gflow.executor(gflow.new_run({"module": "demo"}))._task_extra(task, PLAN)
+    assert extra["task_files"] == "src/widget.py\ntests/test_widget.py"
+
+
+def test_a_wave_session_gets_one_pack_for_its_members(gflow, monkeypatch):
+    from test_wave_lane import DEPENDS, GROUPS, RWAVE, WAVE, review_wave_act, wave_act
+    from test_feature_lane import begin_build, build
+
+    files = {1: ["src/one.py"], 2: ["src/widget.py"], 3: ["src/two.py"]}
+    gflow.configure({**BIG, **GRAPH, "parallel": {"max_subagents": 2}})
+    run = begin_build(gflow, plan_text(DEPENDS, count=3, files=files, groups=GROUPS))
+    run.emit("run_updated", base_sha=gflow.head())
+    graph_pin.pin(gflow.cfg, gflow.root, run)
+    subs = [{"description": f"Task {n}: {TITLES[n]}", "write": {files[n][0]: f"{CODE[files[n][0]]}\nN = {n}\n"}}
+            for n in (2, 3)]
+    tasks = [{"n": n, "status": "done", "summary": f"built task {n}", "files": files[n], "tests_run": []} for n in (2, 3)]
+    gflow.script({WAVE: [wave_act(subs, tasks)], RWAVE: [review_wave_act()]})
+    assert build(gflow, run) == ("done", True)
+    [prompt] = prompts(gflow, WAVE)
+    assert prompt.count(HEADING) == 1
+    block = prompt[prompt.index(HEADING):]
+    assert "src/widget.py — imported by" in block and "src/two.py — imported by" in block  # both members' files
+    assert WAVE in {e["key"] for e in events(run, "context_injected")}
+
+
+# --------------------------------------------------------------------------- the graph off
+
+
+def _head_without_context(cfg, name: str, real) -> str:
+    text = real(cfg, name)
+    return text.replace("{context}\n\n", "") if name == lanes.STEP_HEAD else text
+
+
+@pytest.mark.parametrize("graph_on", [False, True])
+def test_graph_off_prompts_are_unchanged(flow_repo, monkeypatch, graph_on):
+    """With the graph off (or on, for a run with no snapshot) every prompt is the one the head without `{context}`
+    gives, byte for byte."""
+    if graph_on:
+        flow_repo.configure(GRAPH)
+    run = flow_repo.new_run({"module": "crm"})
+    run.emit("code_noted", text="`a.py:1` `f()`: the entry", key="plan/plan")
+    ctx = make_ctx(flow_repo.cfg, flow_repo.root, "feature", {"module": "crm"}, run)
+    steps = [verify_step(), verify_step(role="review", prompt="step.md")]
+    built = [lanes.build_prompt(flow_repo.cfg, s, ctx, {}, {"phase": "verify"}, mode) for s in steps
+             for mode in ("first", "refine")]
+    real = lanes._template
+    monkeypatch.setattr(lanes, "_template", lambda cfg, name: _head_without_context(cfg, name, real))
+    before = [lanes.build_prompt(flow_repo.cfg, s, ctx, {}, {"phase": "verify"}, mode) for s in steps
+              for mode in ("first", "refine")]
+    assert built == before
+    assert all("{context}" not in text and "{graph_cmd}" not in text for text in built)
+
+
+def test_graph_off_run_records_nothing(flow_repo):
+    run = flow_repo.new_run({"module": "crm"})
+    assert run_verify(flow_repo, run) == "done"
+    assert not {"context_injected", "graph_stale", "memory_truncated"} & {e["type"] for e in run.events.read()}
+
+
+def test_the_engine_step_head_puts_context_after_lessons():
+    text = (Path(lanes.__file__).parent / "prompts" / "_step_head.md").read_text(encoding="utf-8")
+    assert text.startswith("{run_facts}\n\n{code_map}\n\n{lessons}\n\n{context}\n\n## Step `{step_id}`")
+
+
+
+# --------------------------------------------------------------------------- a command a session can't paste unquoted
+
+HOSTILE_CMDS = ["/Users/x/My Projects/bin/agentflow", "/u/bin;rm/agentflow", "/u/$HOME/agentflow", "/u/'q'/agentflow",
+                '/u/"q"/agentflow', "/u/café/agentflow", "/u/../bin/agentflow"]
+
+
+def _settings_allow(call: dict) -> list[str]:
+    import json
+
+    argv = call["argv"]
+    return json.loads(argv[argv.index("--settings") + 1])["permissions"].get("allow", [])
+
+
+@pytest.mark.parametrize("role", ["build", "review"])  # a build session, and a read-only role (which could get an allow rule)
+@pytest.mark.parametrize("cmd", HOSTILE_CMDS)
+def test_a_command_the_allow_rules_refuse_is_never_named_to_a_session(gflow, cmd, role):
+    run = pinned(gflow)
+    run.emit("graph_pinned", **{**run.state["graph"], "cmd": cmd})
+    run.refresh()
+    assert graph_lane.graph_cmd(run) == ""
+    ctx = make_ctx(gflow.cfg, gflow.root, "feature", {"module": "demo"}, run)
+    assert lanes._values(gflow.cfg, verify_step(), ctx, {})["graph_cmd"] == ""
+    assert run_verify(gflow, run, verify_step(role=role)) == "done"  # no error: the step runs without the command
+    [call] = [c for c in gflow.calls() if c["step"] == "verify/verify"]
+    assert HEADING in call["argv"][-1] and "Ask the index" not in call["argv"][-1]  # the pack, but no Ask line
+    assert all(cmd not in part for part in call["argv"])
+    assert not any(" graph " in rule for rule in _settings_allow(call))
+
+
+def test_a_plain_command_is_named_and_allowed(gflow):
+    run = pinned(gflow)
+    cmd = run.state["graph"]["cmd"]
+    assert graph_lane.graph_cmd(run) == f"{cmd} graph"
+    assert run_verify(gflow, run, verify_step(role="review")) == "done"
+    [call] = [c for c in gflow.calls() if c["step"] == "verify/verify"]
+    assert f"Ask the index: `{cmd} graph why <path>`" in call["argv"][-1]
+    assert f"Bash({cmd} graph query *)" in _settings_allow(call)
+
+
+# --------------------------------------------------------------------------- the paths the run changed
+
+
+LONE = {"notes/plain.py": "X = 1\n", "src/gadget.py": "def gadget():\n    return 0\n",
+        "tests/test_gadget.py": "from src.gadget import gadget\n\n\ndef test_gadget():\n    assert gadget() == 0\n"}
+
+
+def _pack_lines(prompt: str) -> list[str]:
+    """The pointer lines of the pack in `prompt`: from the heading to the Ask line or the next heading."""
+    block = prompt[prompt.index(HEADING):].split("\n## ", 1)[0].split("\nAsk the index", 1)[0]
+    return [line for line in block.splitlines() if line.startswith("- ")]
+
+
+def test_a_changed_path_with_no_fact_gets_no_line(gflow):
+    _commit(gflow.root, LONE, "lone files")
+    run = pinned(gflow)
+    for rel in ("backlog.yml", "notes/plain.py"):  # the runner's own backlog commit, and a plain file
+        (gflow.root / rel).write_text((gflow.root / rel).read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
+    assert run_verify(gflow, run) == "done"
+    lines = _pack_lines(prompts(gflow, "verify/verify")[0])
+    assert lines and "- backlog.yml" not in lines and "- notes/plain.py" not in lines  # no bare path line
+    assert "- notes/plain.py:1 `X` — defined here" in lines  # its symbol is a fact of its own
+
+
+def test_a_changed_path_with_a_tests_fact_gets_its_line(gflow):
+    _commit(gflow.root, LONE, "lone files")
+    run = pinned(gflow)
+    target = gflow.root / "tests/test_gadget.py"
+    target.write_text(target.read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
+    assert run_verify(gflow, run) == "done"
+    assert "- tests/test_gadget.py — tests src/gadget.py" in _pack_lines(prompts(gflow, "verify/verify")[0])
+
+
+def test_many_changed_paths_are_capped(gflow, monkeypatch):
+    import time
+
+    run = pinned(gflow)
+    many = [f"gen/f{n:05d}.py" for n in range(5000)] + ["src/widget.py"]
+    monkeypatch.setattr(graph_lane, "changed_since", lambda worktree, sha: list(reversed(many)))
+    asked: list[list[str]] = []
+    real = graph_lane._Reader.path_nodes
+
+    def spy(self, paths):
+        paths = list(paths)
+        asked.append(paths)
+        return real(self, paths)
+
+    monkeypatch.setattr(graph_lane._Reader, "path_nodes", spy)
+    began = time.monotonic()
+    assert run_verify(gflow, run) == "done"
+    assert time.monotonic() - began < 30
+    assert max(len(paths) for paths in asked) <= context_pack.CANDIDATES
+    assert sorted(many)[:context_pack.CANDIDATES] in asked  # sorted, then cut
+    assert events(run, "context_injected")
+
+
+# --------------------------------------------------------------------------- a head with no `{context}` slot
+
+
+@pytest.mark.parametrize("cap", ["one line short", "no line fits"])
+def test_a_head_without_the_slot_records_no_truncation(gflow, cap):
+    full = pinned(gflow)
+    assert run_verify(gflow, full) == "done"
+    [whole] = events(full, "context_injected")
+    engine_head = (Path(lanes.__file__).parent / "prompts" / lanes.STEP_HEAD).read_text(encoding="utf-8")
+    assert "{context}\n\n" in engine_head
+    (gflow.cfg.path.parent / "prompts").mkdir(exist_ok=True)
+    (gflow.cfg.path.parent / "prompts" / lanes.STEP_HEAD).write_text(engine_head.replace("{context}\n\n", ""),
+                                                                     encoding="utf-8")
+    gflow.cfg.memory.context_max_tokens = whole["tokens"] - 1 if cap == "one line short" else 1
+    run = pinned(gflow)
+    assert run_verify(gflow, run) == "done"
+    assert events(run, "context_injected") == [] and events(run, "memory_truncated") == []
+    assert HEADING not in prompts(gflow, "verify/verify")[-1]
+
+
+def test_a_snapshot_row_of_another_type_is_stale_and_gives_no_pack(gflow):
+    import sqlite3
+
+    run = pinned(gflow)
+    raw = sqlite3.connect(run.dir / graph_pin.SNAPSHOT)
+    raw.execute("UPDATE nodes SET line = 'abc'")
+    raw.commit()
+    raw.close()
+    assert run_verify(gflow, run) == "done"  # fail open: the step runs without a pack
+    [stale] = events(run, "graph_stale")
+    assert "a node row holds a value of another type" in stale["reason"]
+    assert events(run, "context_injected") == [] and HEADING not in prompts(gflow, "verify/verify")[0]

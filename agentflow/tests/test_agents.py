@@ -14,6 +14,9 @@ import pytest
 
 from agentflow.agents import (
     BASH_OUTPUT_ENV,
+    EDIT_TOOLS,
+    GRAPH_READ,
+    GRAPH_SNAPSHOT_ENV,
     READ_ONLY_ALLOW,
     READ_ONLY_DENY,
     READ_ONLY_WRITES,
@@ -26,6 +29,8 @@ from agentflow.agents import (
     CodexAgent,
     WATCHDOG_THREAD,
     StreamAccumulator,
+    graph_allow,
+    graph_cmd_ok,
     idle_limit,
     ignored_settings,
     make_agents,
@@ -39,6 +44,7 @@ from agentflow.layers import user_config_path
 from agentflow.pack import user_state_root
 from agentflow.state import runs_root
 from conftest import PYTHON_CONFIG
+from test_graph_pin import graph_repo as graph_repo, graph_run as graph_run, python_run as python_run  # shared fixtures
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 STEP = "build/build/task-3/implement"
@@ -1644,3 +1650,204 @@ def test_a_subagents_lines_stay_out_of_the_main_threads_numbers(cfg):
     assert acc.main_calls == plain.main_calls == 1 and acc.line_type == plain.line_type == "assistant"
     assert acc.context_pct == plain.context_pct
     assert acc.usage_payload()["turns"] == plain.usage_payload()["turns"] == 1
+
+
+# ------------------------------------------------------------------ the graph: snapshot env, allow and deny rules, first edit
+
+GRAPH_CMD = "/u/bin/agentflow"
+
+
+def settings_of(argv: list[str]) -> dict:
+    return json.loads(argv[argv.index("--settings") + 1])
+
+
+def graph_fields(tmp_path: Path, cmd: str = GRAPH_CMD) -> dict:
+    return {"graph_snapshot": tmp_path / "runs/r/graph.sqlite", "graph_cmd": cmd, "graph_dir": tmp_path / "graph"}
+
+
+def test_graph_allow_rules():
+    assert GRAPH_READ == ("status", "query", "show", "why")
+    assert graph_allow(GRAPH_CMD) == [
+        "Bash(/u/bin/agentflow graph status)", "Bash(/u/bin/agentflow graph status *)",
+        "Bash(/u/bin/agentflow graph query *)", "Bash(/u/bin/agentflow graph show *)",
+        "Bash(/u/bin/agentflow graph why *)"]
+
+
+def test_graph_allow_skips_unsafe_path():
+    assert graph_allow("/My Projects (x)/agentflow") == []
+
+
+@pytest.mark.parametrize("bad", [
+    "/My Projects/agentflow", "/u/bin/agentflow;rm", "/u/$HOME/agentflow", "/u/'q'/agentflow", '/u/"q"/agentflow',
+    "/u/*/agentflow", "/u/?/agentflow", "/u/[a]/agentflow", "/u/bin/agentflow\nrm", "-rf", "--help",
+    "relative/agentflow", "", "/u/`x`/agentflow", "/u/a&b/agentflow", "/u/a|b/agentflow", "/u/a>b/agentflow",
+    "/u/~/agentflow", "/u/bin/agentflow\t", "/u/bin/‮agentflow", "/u/café/agentflow", "/u/../bin/agentflow",
+    "/u/bin/agentflow graph build", "/" + "a" * 5000, None, 7])
+def test_graph_allow_gives_no_rule_for_a_hostile_command(bad):
+    assert graph_allow(bad) == []  # type: ignore[arg-type]
+    assert graph_cmd_ok(bad) is False  # the prompt's `{graph_cmd}` uses the same check (`graph_lane.graph_cmd`)
+
+
+def test_graph_cmd_ok_takes_a_plain_absolute_path():
+    assert graph_cmd_ok(GRAPH_CMD) is True and graph_cmd_ok("/opt/agent-flow_2.1/bin/agentflow") is True
+
+
+def test_read_only_role_argv_allows_graph_reads_and_denies_graph_edits(claude, call, tmp_path):
+    role = dataclasses.replace(call, read_only_role=True, **graph_fields(tmp_path))
+    perms = settings_of(claude.argv(role))["permissions"]
+    assert set(graph_allow(GRAPH_CMD)) <= set(perms["allow"])
+    assert f"Edit(/{tmp_path / 'graph'}/**)" in perms["deny"]
+    assert not any("graph build" in rule for rule in perms["allow"])
+    assert [r for r in perms["allow"] if " graph " in r] == graph_allow(GRAPH_CMD)  # the read subcommands, nothing else
+    wave = settings_of(claude.argv(dataclasses.replace(role, dispatches=True)))["permissions"]
+    assert set(graph_allow(GRAPH_CMD)) <= set(wave["allow"])
+
+
+def test_the_graph_deny_rule_follows_the_runs_root_rule(claude, call, tmp_path):
+    runs = tmp_path / "state/runs"
+    deny = settings_of(claude.argv(dataclasses.replace(call, runs_root=runs, graph_dir=tmp_path / "graph")))["permissions"]["deny"]
+    assert deny.index(f"Edit(/{tmp_path / 'graph'}/**)") == deny.index(f"Edit(/{runs}/**)") + 1
+
+
+def test_no_graph_fields_gives_todays_argv(claude, call, tmp_path):
+    for base in (call, dataclasses.replace(call, read_only_role=True), dataclasses.replace(call, read_only=True)):
+        argv = claude.argv(base)
+        assert " graph " not in json.dumps(argv) and "/graph/**" not in json.dumps(argv)
+        perms = settings_of(argv)["permissions"]
+        if base.read_only_role:
+            assert perms["allow"] == read_only_allow(base.add_dirs)
+        # a cmd alone (no snapshot) adds no allow rule, and the deny rule only comes with `graph_dir`
+        assert claude.argv(dataclasses.replace(base, graph_cmd=GRAPH_CMD)) == argv
+        assert claude.env(dataclasses.replace(base, graph_cmd=GRAPH_CMD, graph_dir=tmp_path / "g")) == claude.env(base)
+
+
+def test_build_role_gets_deny_but_no_allow(claude, call, tmp_path):
+    build = dataclasses.replace(call, **graph_fields(tmp_path))
+    perms = settings_of(claude.argv(build))["permissions"]
+    assert "allow" not in perms
+    assert f"Edit(/{tmp_path / 'graph'}/**)" in perms["deny"]
+    assert not any(" graph " in rule for rule in perms["deny"])
+
+
+def test_an_unsafe_graph_cmd_runs_the_role_call_as_today(claude, call, tmp_path):
+    role = dataclasses.replace(call, read_only_role=True)
+    hostile = dataclasses.replace(role, **graph_fields(tmp_path, cmd="/My Projects;x/agentflow"))
+    plain = dataclasses.replace(role, graph_dir=tmp_path / "graph")
+    assert claude.argv(hostile) == claude.argv(plain)  # no allow rule, no error
+
+
+def test_a_graph_allow_needs_a_snapshot(claude, call, tmp_path):
+    no_snapshot = dataclasses.replace(call, read_only_role=True, graph_cmd=GRAPH_CMD, graph_dir=tmp_path / "graph")
+    assert not any(" graph " in rule for rule in settings_of(claude.argv(no_snapshot))["permissions"]["allow"])
+
+
+def test_env_carries_the_snapshot_only_when_set(claude, codex, call, tmp_path):
+    snapshot = tmp_path / "runs/r/graph.sqlite"
+    for agent in (claude, codex):
+        assert GRAPH_SNAPSHOT_ENV not in agent.env(call)
+        with_graph = dataclasses.replace(call, **graph_fields(tmp_path))
+        assert agent.env(with_graph)[GRAPH_SNAPSHOT_ENV] == str(snapshot)
+        assert agent.env(with_graph) == {**agent.env(call), GRAPH_SNAPSHOT_ENV: str(snapshot)}
+        # the runner owns the variable: the pack's `defaults.env` can't point a session at another file
+        packed = dataclasses.replace(with_graph, env={GRAPH_SNAPSHOT_ENV: "/elsewhere.sqlite"})
+        assert agent.env(packed)[GRAPH_SNAPSHOT_ENV] == str(snapshot)
+
+
+def _editing(tool: str, msg_id: str, parent: str | None = None) -> str:
+    return json.dumps({"type": "assistant", "parent_tool_use_id": parent, "message": {
+        "id": msg_id, "model": OPUS, "usage": {"input_tokens": 10, "output_tokens": 5},
+        "content": [{"type": "tool_use", "id": f"t-{msg_id}", "name": tool, "input": {}}]}})
+
+
+def feed(lines: list[str]) -> StreamAccumulator:
+    acc = StreamAccumulator(default_window=200000)
+    for line in lines:
+        parse_claude_line(line, acc)
+    return acc
+
+
+def test_first_edit_turn_counts_main_api_calls():
+    assert EDIT_TOOLS == ("Edit", "Write", "MultiEdit", "NotebookEdit")
+    acc = feed([_editing("Read", "m1"), _editing("Grep", "m2"), _editing("Edit", "m3"), _editing("Write", "m4")])
+    assert acc.first_edit_turn == 3 and acc.usage_payload()["first_edit_turn"] == 3
+
+
+@pytest.mark.parametrize("tool", EDIT_TOOLS)
+def test_every_edit_tool_counts(tool):
+    assert feed([_editing("Bash", "m1"), _editing(tool, "m2")]).usage_payload()["first_edit_turn"] == 2
+
+
+def test_a_second_line_of_the_same_message_is_the_same_turn():
+    # the stream sends one line per content block, each carrying the message's id and usage: one API call
+    acc = feed([_editing("Read", "m1"), _editing("Read", "m2"), _editing("Edit", "m2")])
+    assert acc.first_edit_turn == 2
+
+
+def test_subagent_edit_is_not_a_first_edit():
+    acc = feed([_editing("Read", "m1"), _editing("Agent", "m2"), _editing("Edit", "s1", parent="t-m2"),
+                _editing("Write", "s2", parent="t-m2")])
+    assert acc.first_edit_turn is None and acc.usage_payload()["first_edit_turn"] is None
+    acc = feed([_editing("Edit", "s1", parent="t-x"), _editing("Read", "m1"), _editing("Edit", "m2")])
+    assert acc.first_edit_turn == 2  # the main thread's own edit, counted only in main-thread calls
+
+
+def test_no_edit_gives_none():
+    assert feed([]).usage_payload()["first_edit_turn"] is None
+    assert feed([_editing("Read", "m1"), _editing("Bash", "m2")]).usage_payload()["first_edit_turn"] is None
+
+
+def test_a_hostile_tool_name_is_not_an_edit():
+    lines = [json.dumps({"type": "assistant", "parent_tool_use_id": None, "message": {
+        "id": f"m{n}", "model": OPUS, "usage": {"input_tokens": 1},
+        "content": [{"type": "tool_use", "id": f"t{n}", "name": name, "input": {}}]}})
+        for n, name in enumerate((["Edit"], {"Edit": 1}, "edit", "Edit ", None, 3))]
+    assert feed(lines).first_edit_turn is None
+
+
+def _captured_call(cfg, run, monkeypatch) -> AgentCall:
+    from agentflow import lanes
+    from agentflow.conditions import make_ctx
+
+    seen: list[AgentCall] = []
+    made = lanes.Executor._agent_call
+
+    def spy(self, sr, turn, attempt):
+        seen.append(made(self, sr, turn, attempt))
+        return seen[-1]
+
+    monkeypatch.setattr(lanes.Executor, "_agent_call", spy)
+    ctx = make_ctx(cfg, run.repo, run.state["pipeline"], run.state["params"], run)
+    executor = lanes.Executor(cfg, run, make_agents(cfg), ctx, {})
+    phase, step = next((p, s) for p in cfg.phases.values() for s in p.steps if s.type == "agent")
+    executor.dry_agent_argv(phase, step, f"{phase.name}/{step.id}")
+    return seen[-1]
+
+
+def test_lanes_pass_graph_fields_only_with_a_snapshot(graph_repo, graph_run, python_run, monkeypatch):
+    from agentflow import graph_pin, graph_store, pack
+    from agentflow.config import GraphPolicy
+
+    pinned = _captured_call(graph_repo.cfg, graph_run, monkeypatch)
+    assert pinned.graph_snapshot == graph_pin.snapshot_path(graph_run) is not None
+    assert pinned.graph_cmd == graph_run.state["graph"]["cmd"] and pinned.graph_cmd
+    assert pinned.graph_dir == graph_store.path_for(pack.state_dir(graph_run.repo)).parent
+    off = _captured_call(dataclasses.replace(graph_repo.cfg, graph=GraphPolicy(enabled=False)), python_run, monkeypatch)
+    assert (off.graph_snapshot, off.graph_cmd, off.graph_dir) == (None, None, None)
+
+
+def test_lanes_pass_no_cmd_once_the_snapshot_is_gone(graph_repo, graph_run, monkeypatch):
+    from agentflow import graph_pin
+
+    graph_pin.snapshot_path(graph_run).unlink()
+    gone = _captured_call(graph_repo.cfg, graph_run, monkeypatch)
+    assert gone.graph_snapshot is None and gone.graph_cmd is None and gone.graph_dir is not None
+
+
+def test_a_resumed_run_with_the_graph_off_keeps_the_live_store_deny(graph_repo, graph_run, monkeypatch):
+    from agentflow import graph_store, pack
+    from agentflow.config import GraphPolicy
+
+    off = dataclasses.replace(graph_repo.cfg, graph=GraphPolicy(enabled=False))
+    resumed = _captured_call(off, graph_run, monkeypatch)  # pinned with the graph on, run on with it off
+    assert resumed.graph_snapshot is not None
+    assert resumed.graph_dir == graph_store.path_for(pack.state_dir(graph_run.repo)).parent

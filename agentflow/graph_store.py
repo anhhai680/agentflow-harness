@@ -38,12 +38,14 @@ from agentflow import safeio
 from agentflow.graph_model import SCHEMA_VERSION, Edge, Facts, Node, check_facts, to_json
 
 HAS_NODES = ("indexed", "unparsed")  # the `files` states whose paths have nodes; every other state is left out
+RUN_SOURCE = "/runs/"  # a run's nodes have this and its id as their `path`; no git tree path starts with `/`
 FACTS_KEEP = 2000  # cached facts kept for blobs no longer in the tree (a revert is then not parsed again)
 QUERY_TOKENS = 16
 TOKEN_MAX = 64  # a query token is cut to this many characters
 SEARCH_MAX = 200  # most hits one search returns
 NEIGHBOURS_MAX = 200  # most rows one `neighbours` returns
 DEPTH_MAX = 3
+CONTEXT_COUNTED = ("item", "lesson", "run", "pr")  # the context kinds `counts` reports (`answer` is split by trust)
 BM25 = "bm25(search, 0.0, 8.0, 6.0, 3.0, 1.0)"  # one weight per column: node_id, name, words, path, text
 _CHUNK = 500  # bound parameters per IN list
 _TABLES = ("meta", "files", "facts", "provides", "wants", "nodes", "edges", "ignore_files", "search")
@@ -72,7 +74,8 @@ _SCHEMA = (
 
 
 class Unusable(Exception):
-    """The store is missing, not SQLite, of another schema version, inside the checkout, or this SQLite has no FTS5."""
+    """The store is missing, not SQLite, of another schema version, inside the checkout, holds a node or edge row of
+    another type (found when the row is read), or this SQLite has no FTS5."""
 
 
 @functools.cache
@@ -463,6 +466,29 @@ def _drop_nodes(conn: sqlite3.Connection, path: str) -> None:
     conn.execute("DELETE FROM nodes WHERE path = ?", (path,))
 
 
+def run_source(run_id: str) -> str:
+    """The `path` that keys the nodes and edges of the run `run_id`."""
+    return RUN_SOURCE + run_id
+
+
+def held_runs(conn: sqlite3.Connection) -> set[str]:
+    """The ids of the runs that have nodes: the part after `RUN_SOURCE` of every `nodes.path` that starts with it."""
+    cut = len(RUN_SOURCE)
+    return {row[0][cut:] for row in conn.execute("SELECT DISTINCT path FROM nodes WHERE substr(path, 1, ?) = ?",
+                                                 (cut, RUN_SOURCE))}
+
+
+def incoming(conn: sqlite3.Connection, node_id: str, kinds: Sequence[str], *, origin_not_under: str = "") -> list[str]:
+    """The `src` of every edge of one of `kinds` that ends at `node_id`, sorted; an end that has no node is included.
+
+    With `origin_not_under` set, an edge whose `origin` starts with it is left out (`RUN_SOURCE`: what runs said)."""
+    marks = ", ".join("?" for _ in kinds)
+    rows = conn.execute(f"SELECT DISTINCT src FROM edges WHERE dst = ? AND kind IN ({marks})"
+                        " AND (? = '' OR substr(origin, 1, length(?)) != ?) ORDER BY src",
+                        (node_id, *kinds, origin_not_under, origin_not_under, origin_not_under))
+    return [row[0] for row in rows]
+
+
 def drop_file(conn: sqlite3.Connection, path: str) -> None:
     """Forget `path`: its row, its nodes and search rows, the edges it originated and its keys. Cached facts stay."""
     _drop_nodes(conn, path)
@@ -525,8 +551,28 @@ def purge_search(conn: sqlite3.Connection) -> None:
 _NODE = "id, kind, name, path, line, end_line, trust, signature, text"
 
 
+_NODE_TYPES = (str, str, str, str, int, int, str, str, str)
+_EDGE_TYPES = (str, str, str, str, str)
+
+
+def _typed(row: Sequence, types: tuple[type, ...]) -> bool:
+    """Whether `row` holds exactly one value of each of `types` (a `bool` is never an `int` here)."""
+    return len(row) == len(types) and all(type(value) is kind for value, kind in zip(row, types))
+
+
 def _node(row: Sequence) -> Node:
+    """A node from a row of `_NODE`. The store is untrusted, and SQLite keeps a value of another type in any column
+    (a blob anywhere, text in `line`): such a row makes the store `Unusable`, never a node of the wrong types."""
+    if not _typed(row, _NODE_TYPES):
+        raise Unusable("a node row holds a value of another type")
     return Node(*row)
+
+
+def _edge(row: Sequence) -> Edge:
+    """An edge from a `src, dst, kind, confidence, origin` row, checked as `_node` checks a node row."""
+    if not _typed(row, _EDGE_TYPES):
+        raise Unusable("an edge row holds a value of another type")
+    return Edge(*row)
 
 
 def node(conn: sqlite3.Connection, node_id: str) -> Node | None:
@@ -583,6 +629,7 @@ def neighbours(conn: sqlite3.Connection, node_id: str, depth: int = 1) -> list[t
                     f"SELECT src, dst, kind, confidence, origin FROM edges WHERE {column} = ? ORDER BY src, dst, kind, origin LIMIT ?",
                     (here, NEIGHBOURS_MAX),
                 ):
+                    _edge(row)  # checked before its ids are sorted or looked up
                     found.append((row, row[1] if other == "dst" else row[0]))
         next_frontier: list[str] = []
         for row, far in sorted(found):
@@ -593,7 +640,7 @@ def neighbours(conn: sqlite3.Connection, node_id: str, depth: int = 1) -> list[t
             if target is None:
                 continue
             seen_edges.add(key)
-            out.append((Edge(*row), target))
+            out.append((_edge(row), target))
             if len(out) >= NEIGHBOURS_MAX:
                 return out
             if far not in seen_nodes:
@@ -606,7 +653,8 @@ def neighbours(conn: sqlite3.Connection, node_id: str, depth: int = 1) -> list[t
 
 
 def counts(conn: sqlite3.Connection) -> dict[str, int]:
-    """`nodes`, `edges`, `files` (all) and `files:<state>` for each state in use."""
+    """`nodes`, `edges`, `files` (all), `files:<state>` for each state in use, `nodes:<kind>` for each context kind
+    (`CONTEXT_COUNTED`) in use, and `answers:human` / `answers:model` for each trust an answer node has."""
     out = {
         "nodes": conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0],
         "edges": conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0],
@@ -614,7 +662,72 @@ def counts(conn: sqlite3.Connection) -> dict[str, int]:
     }
     for state, number in conn.execute("SELECT state, COUNT(*) FROM files GROUP BY state"):
         out[f"files:{state}"] = number
+    for kind, number in conn.execute(f"SELECT kind, COUNT(*) FROM nodes WHERE kind IN ({', '.join('?' for _ in CONTEXT_COUNTED)})"
+                                     " GROUP BY kind", CONTEXT_COUNTED):
+        out[f"nodes:{kind}"] = number
+    for trust, number in conn.execute("SELECT trust, COUNT(*) FROM nodes WHERE kind = 'answer' AND trust IN ('human', 'model')"
+                                      " GROUP BY trust"):
+        out[f"answers:{trust}"] = number
     return out
+
+
+WHY_GROUPS = ("docs", "runs", "items", "specs", "plans", "decisions", "prs", "answers")
+WHY_CAP = 20
+
+
+def _sources(conn: sqlite3.Connection, dsts: Sequence[str], kind: str) -> set[str]:
+    """The `src` of every edge of `kind` that ends at one of `dsts`."""
+    found: set[str] = set()
+    for at in range(0, len(dsts), _CHUNK):
+        part = dsts[at:at + _CHUNK]
+        marks = ", ".join("?" for _ in part)
+        found.update(row[0] for row in conn.execute(f"SELECT DISTINCT src FROM edges WHERE kind = ? AND dst IN ({marks})", (kind, *part)))
+    return found
+
+
+def _targets(conn: sqlite3.Connection, srcs: Sequence[str], kind: str) -> set[str]:
+    """The `dst` of every edge of `kind` that starts at one of `srcs`."""
+    found: set[str] = set()
+    for at in range(0, len(srcs), _CHUNK):
+        part = srcs[at:at + _CHUNK]
+        marks = ", ".join("?" for _ in part)
+        found.update(row[0] for row in conn.execute(f"SELECT DISTINCT dst FROM edges WHERE kind = ? AND src IN ({marks})", (kind, *part)))
+    return found
+
+
+def _rows(conn: sqlite3.Connection, ids: Iterable[str], kinds: Sequence[str], *, trust: str | None = None) -> list[Node]:
+    """The nodes among `ids` that exist, are of one of `kinds` (and `trust`), sorted by id."""
+    found: list[Node] = []
+    for node_id in sorted(set(ids)):
+        row = node(conn, node_id)
+        if row is not None and row.kind in kinds and (trust is None or row.trust == trust):
+            found.append(row)
+    return found
+
+
+def why(conn: sqlite3.Connection, node_ids: Sequence[str], cap: int = WHY_CAP) -> dict[str, tuple[list[Node], int]]:
+    """What explains the nodes `node_ids` (a file's, or a doc's): each group of `WHY_GROUPS` as its rows, sorted by
+    id and cut to `cap`, with the number there were before the cut.
+
+    `docs`: the docs with a `mentions` edge to one of them. `runs`: the runs that `touches` one. `items`: those runs'
+    items. `specs` and `plans`: the docs that `specifies` and `implements` those items. `decisions`: the decision
+    nodes in the spec docs. `prs`: the pull requests those runs contain. `answers`: the `human` answers they contain
+    (a model's answer is not a precedent). Only an edge that has nodes at both ends counts."""
+    ids = list(dict.fromkeys(node_ids))
+    docs = _rows(conn, _sources(conn, ids, "mentions"), ("doc", "file"))
+    runs = _rows(conn, _sources(conn, ids, "touches"), ("run",))
+    run_ids = [r.id for r in runs]
+    items = _rows(conn, _targets(conn, run_ids, "implements"), ("item",))
+    item_ids = [i.id for i in items]
+    specs = _rows(conn, _sources(conn, item_ids, "specifies"), ("doc", "file"))
+    plans = _rows(conn, _sources(conn, item_ids, "implements"), ("doc", "file"))
+    decisions = sorted({d.id: d for spec in specs for d in nodes_at(conn, spec.path) if d.kind == "decision"}.values(),
+                       key=lambda d: d.id)
+    contained = _targets(conn, run_ids, "contains")
+    prs = _rows(conn, contained, ("pr",))
+    answers = _rows(conn, contained, ("answer",), trust="human")
+    groups = (docs, runs, items, specs, plans, decisions, prs, answers)
+    return {name: (rows[:max(cap, 0)], len(rows)) for name, rows in zip(WHY_GROUPS, groups, strict=True)}
 
 
 _DUMPED = {
