@@ -31,11 +31,15 @@ Every walk keeps an explicit stack and never asks a node for its parent, and not
 that `graph_model.check_facts` would refuse is dropped and counted in one note per kind, and each list is cut to its cap
 with a note, so the facts are always accepted.
 
+It also reads ASP.NET Core routes, `HttpClient` and `HttpRequestMessage` calls and Refit interfaces
+(`graph_http_csharp`, over the same tree, which the attribute rules above do not touch).
+
 The worker process imports this module, so it uses the standard library and `graph_model` only.
 """
 
 from __future__ import annotations
 
+from agentflow.graph_http_csharp import read as read_http
 from agentflow.graph_model import (
     DOC_MAX,
     MAX_DEFS,
@@ -155,8 +159,10 @@ class Walk(Base):
         defs = cut_rows(defs, MAX_DEFS, "definitions", notes)
         imports = cut_rows(imports, MAX_IMPORTS, "imports", notes)
         refs = cut_rows(refs, MAX_REFS, "references", notes)
+        http = read_http(self, root, imports)
+        notes.extend(http.notes())
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), package=package,
-                     notes=tuple(notes))
+                     notes=tuple(notes), routes=tuple(http.routes), calls=tuple(http.calls))
 
     def unique_defs(self) -> list[Def]:
         """The definitions in document order, an overload's later ones left out."""
