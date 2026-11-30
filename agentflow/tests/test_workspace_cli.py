@@ -25,9 +25,9 @@ def make_repo(parent: Path, name: str, with_pack: bool = True) -> Path:
     return path
 
 
-def write_user_file(roots: list[Path]) -> None:
+def write_user_file(roots: list[Path], **extra) -> None:
     path = user_config_file()
-    path.write_text(yaml.safe_dump({"workspace": {"roots": [str(r) for r in roots]}}), encoding="utf-8")
+    path.write_text(yaml.safe_dump({"workspace": {"roots": [str(r) for r in roots], **extra}}), encoding="utf-8")
 
 
 @pytest.fixture

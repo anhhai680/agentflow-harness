@@ -232,6 +232,9 @@ and would refresh the wrong card for a run id that two repositories share. The m
   and a greyed "not set up" group. The selection is kept in `location.hash`, as a `#/repo/<id>/…` prefix on every route (`#/repo/<id>/board`), and in
   `sessionStorage`. It
   only changes what the page shows; nothing is paused.
+  *(Amended 2026-11-30: the chips became a dropdown with a filter over the names, and a star that saves the selected
+  repository as `workspace.default` in the user file; a tab with no repository in its hash or session opens on it, and
+  the dashboard prefers it over the folder it starts in.)*
 - **Board, Workflow, Metrics, Lessons, run drawers**: per repository. `core.js`'s request helper prefixes paths with
   `/api/repos/<id>`.
 - **Inbox and Agents**: an **All repositories** chip lists every repository's items with the repository as the first

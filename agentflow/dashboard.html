@@ -25,14 +25,29 @@
 body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
 header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
 header h1 { font-size: 16px; margin: 0 8px 0 0; }
-/* The repository switcher: one chip per repository on a page of several; the ones not set up are greyed and last */
-#repos { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.repo-chip { font-size: 12px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--chip); color: inherit; cursor: pointer; }
-.repo-chip[aria-pressed=true] { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
-.repo-chip:disabled { cursor: not-allowed; color: var(--muted); }
-.repo-chip[data-state=error] { border-style: dashed; color: var(--bad); }
-.repo-chip.greyed { opacity: 0.55; }
-.repo-chip[aria-pressed=true]:disabled { background: var(--chip); color: var(--bad); border: 2px solid var(--bad); }  /* the selected one broke: it stays, and says so */
+/* The repository switcher on a page of several: a button naming the selected repository opens a list with a filter;
+   the ones not set up are greyed and last, and the star saves the selected one as the workspace's default */
+#repos { position: relative; display: flex; gap: 4px; align-items: center; }
+#repo-button { display: flex; gap: 6px; align-items: center; max-width: 320px; font-weight: 600; }
+#repo-button .repo-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#repo-button .repo-caret { color: var(--muted); font-size: 10px; }
+#repo-button.broken { color: var(--bad); border: 2px solid var(--bad); }  /* the selected one broke: it stays, and says so */
+#repo-default { padding: 4px 8px; color: var(--muted); }
+#repo-default[aria-pressed=true] { background: var(--chip); color: var(--warn); border-color: var(--line); }
+#repo-default:disabled { cursor: not-allowed; opacity: 0.5; }
+.repo-pop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 5; width: 340px; max-width: calc(100vw - 32px); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); padding: 8px; }
+.repo-pop input[type=search] { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.repo-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: min(60vh, 420px); overflow-y: auto; }
+.repo-opt { display: flex; gap: 6px; align-items: center; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.repo-opt .repo-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-opt[data-active=true] { background: var(--chip); }
+.repo-opt[aria-selected=true] .repo-name { color: var(--accent); font-weight: 600; }
+.repo-opt[aria-disabled=true] { cursor: not-allowed; color: var(--muted); }
+.repo-opt[data-state=error] .repo-name { color: var(--bad); }
+.repo-opt.greyed { opacity: 0.55; }
+.repo-opt .repo-note { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.repo-tag { font-size: 11px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--warn); color: var(--warn); white-space: nowrap; }
+.repo-none { margin: 8px 4px 2px; color: var(--muted); }
 .repo-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--warn); color: var(--bg); font-weight: 600; }
 #summary { flex: 1 1 260px; min-width: 0; color: var(--muted); }
 /* A usage note is a sentence: give it its own full-width line under the header's controls, not a share of the first row */
@@ -333,7 +348,15 @@ button.src { font-size: 11px; padding: 1px 6px; margin: 2px 4px 2px 0; }
 <body>
 <header>
   <h1>agentflow</h1>
-  <nav id="repos" hidden aria-label="Repositories"></nav>
+  <nav id="repos" hidden aria-label="Repositories">
+    <button id="repo-button" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="repo-pop"><span class="repo-current"></span><span class="repo-count"></span><span class="repo-caret" aria-hidden="true">▼</span></button>
+    <button id="repo-default" type="button" aria-pressed="false">☆</button>
+    <div id="repo-pop" class="repo-pop" hidden>
+      <input id="repo-filter" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="repo-list" aria-label="Filter repositories" placeholder="Filter repositories" autocomplete="off" spellcheck="false">
+      <ul id="repo-list" class="repo-list" role="listbox" aria-label="Repositories"></ul>
+      <p id="repo-none" class="repo-none" hidden>No repository matches.</p>
+    </div>
+  </nav>
   <span id="version" class="pill" hidden></span>
   <span id="usage" class="pill" hidden></span><span id="usage-note" class="pill usage-note" hidden></span>
   <div id="summary">loading…</div>

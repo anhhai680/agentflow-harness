@@ -60,7 +60,7 @@ from agentflow.layers import PHASE_FREE_KEYS
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
 
 __all__ = ["USER_FIELD_KEYS", "Conflict", "EditError", "Proposal", "Refused", "form_fields", "propose",
-           "propose_user", "read", "read_user", "save", "save_user", "user_form_fields"]
+           "propose_user", "read", "read_user", "save", "save_user", "user_form_fields", "user_sha256"]
 
 MAX_TEXT = layers.MAX_CONFIG_BYTES
 MERGE_TAG = "tag:yaml.org,2002:merge"
@@ -982,6 +982,8 @@ _USER_SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str | None, dic
         (("workspace", "depth"),
          f"Folder levels searched below each root for repositories (empty = {layers.DEFAULT_WORKSPACE_DEPTH})",
          {"kind": "int", "min": 1, "max": layers.MAX_WORKSPACE_DEPTH}),
+        (("workspace", "default"),
+         "Repository the dashboard opens on (its path; empty = the one you start it in)", {"kind": "text"}),
     ]),
     ("Across repositories", "Machine-wide, read by each run when it needs them; no restart.", [
         (("workspace", "max_active_runs"),
@@ -1078,6 +1080,11 @@ def read_user(path: Path) -> tuple[str, str, bool]:
     except UnicodeDecodeError as exc:
         raise EditError(f"{path} is not UTF-8 text; fix it by hand") from exc
     return text, sha256(text), True
+
+
+def user_sha256(path: Path | None = None) -> str:
+    """The user file's current SHA-256 (of `""` when it does not exist); `EditError` as `read_user` raises it."""
+    return read_user(_user_path(path))[1]
 
 
 def _parse_user(text: str, path: Path) -> dict:

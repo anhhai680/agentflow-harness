@@ -990,6 +990,76 @@ def test_chips_put_not_set_up_last_and_disable_what_is_not_live():
     assert js(["repos.js"], "chipModel(null, null)", None) == []
 
 
+def test_the_saved_default_comes_after_the_hash_and_the_session_and_before_the_servers():
+    view = {**REPOS, "preferred": "api-1a2b3c4d"}
+    assert js(["repos.js"], "pickRepo(args, null, null)", view) == "api-1a2b3c4d"
+    assert js(["repos.js"], "pickRepo(args, null, 'web-5e6f7a8b')", view) == "web-5e6f7a8b"
+    assert js(["repos.js"], "pickRepo(args, 'web-5e6f7a8b', null)", view) == "web-5e6f7a8b"
+    # a saved default that is not live is passed over
+    assert js(["repos.js"], "pickRepo(args, null, null)", {**REPOS, "preferred": "docs-9c0d1e2f"}) == "web-5e6f7a8b"
+    rows = js(["repos.js"], "chipModel(args, 'web-5e6f7a8b')", view)
+    assert [r["preferred"] for r in rows] == [True, False, False, False]
+    assert not any(r["preferred"] for r in js(["repos.js"], "chipModel(args, null)", REPOS))
+
+
+MANY = {"repos": [{"id": f"r{i}", "name": n, "state": s, "waiting": 0}
+                  for i, (n, s) in enumerate([("Tiva.PGB.Client", "live"), ("Tiva.PGB.Customer", "live"),
+                                              ("tivacare", "live"), ("Tiva.Core", "error"),
+                                              ("claude-howto", "not_set_up")])], "skipped": [], "default": "r0"}
+
+
+def test_the_filter_keeps_the_rows_whose_name_holds_every_word_in_any_case():
+    def names(query):
+        return [r["name"] for r in js(["repos.js"], "filterRepos(chipModel(args.view, null), args.q)", {"view": MANY, "q": query})]
+
+    assert names("") == names("   ") == names(None) == ["Tiva.PGB.Client", "Tiva.PGB.Customer", "tivacare", "Tiva.Core",
+                                                          "claude-howto"]
+    assert names("pgb") == ["Tiva.PGB.Client", "Tiva.PGB.Customer"]
+    assert names("client PGB") == ["Tiva.PGB.Client"]
+    assert names("TIVA c") == ["Tiva.PGB.Client", "Tiva.PGB.Customer", "tivacare", "Tiva.Core"]
+    assert names("howto") == ["claude-howto"] and names("nothing") == []
+    assert js(["repos.js"], "filterRepos(null, 'a')", None) == []
+
+
+def test_the_arrow_keys_skip_what_cant_be_selected_and_wrap():
+    def move(active, step, query=""):
+        return js(["repos.js"], "moveActive(filterRepos(chipModel(args.view, null), args.q), args.a, args.s)",
+                  {"view": MANY, "q": query, "a": active, "s": step})
+
+    assert move(None, 1) == "r0" and move(None, -1) == "r2"
+    assert move("r0", 1) == "r1" and move("r2", 1) == "r0" and move("r0", -1) == "r2"
+    assert move("r3", 1) == "r0"  # a row that can't be selected is never active: the move starts over
+    assert move("r0", 1, "core") is None and move(None, 1, "zzz") is None
+
+
+def test_enter_picks_the_active_row_or_the_only_one_that_can_be_picked():
+    def enter(active, query=""):
+        return js(["repos.js"], "enterPick(filterRepos(chipModel(args.view, null), args.q), args.a)",
+                  {"view": MANY, "q": query, "a": active})
+
+    assert enter("r1") == "r1" and enter(None) is None and enter("r3") is None
+    assert enter(None, "client") == "r0" and enter("r1", "client") == "r0"
+    assert enter(None, "tiva") is None and enter(None, "core") is None  # several, or only one that is broken
+
+
+def test_the_star_saves_or_clears_the_default_and_lists_the_repositories_again():
+    got = js_async(["repos.js"], """(async () => {
+      var asked = [], said = [], loads = 0;
+      api = async (path, body, repo) => { asked.push([path, body, repo]); return {ok: true}; };
+      toast = (text) => said.push(text); loadRepos = async () => { loads++; };
+      ui = {repos: {repos: [{id: "a", name: "api", state: "live"}, {id: "d", name: "docs", state: "not_set_up"}],
+                    preferred: null}, repo: "a"};
+      await toggleDefault();
+      ui.repos.preferred = "a"; await toggleDefault();
+      ui.repo = "d"; await toggleDefault();  // not live: nothing is asked
+      api = async () => { throw new Error("boom"); }; ui.repo = "a"; await toggleDefault();
+      return [asked, said, loads]; })()""", None)
+    asked, said, loads = got
+    assert asked == [["/api/user-config/default", {"repo": "a"}, None], ["/api/user-config/default", {"repo": None}, None]]
+    assert said[0] == "api is your default repository" and said[1].startswith("No default repository")
+    assert said[2] == "Could not save the default: boom" and loads == 2
+
+
 def test_the_tab_title_names_the_repository_or_counts_them():
     assert js(["repos.js"], "tabTitle(args)", REPOS) == "agentflow · 4 repositories"
     assert js(["repos.js"], "tabTitle(args)", {"repos": REPOS["repos"][:1], "skipped": [], "default": None}) == "agentflow · api"

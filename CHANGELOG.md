@@ -7,6 +7,14 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.25] - 2026-11-30
+
+### Added
+- `workspace.default` in your user file: the repository (the path of its main checkout) a workspace dashboard opens on, whichever folder you start it in. The dashboard's repository dropdown sets and clears it with a star, and it is a field under Workspace in Your settings. `/api/repos` names it as `preferred`, and `POST /api/user-config/default` saves it for a repository id.
+
+### Changed
+- The workspace dashboard's repository chips are now one dropdown: a button naming the selected repository opens a list of every repository with its waiting badge and a filter that keeps the names holding every word typed, with arrow keys, Enter and Escape. A long workspace no longer fills the header with rows of chips.
+
 ## [3.24] - 2026-11-30
 
 ### Added

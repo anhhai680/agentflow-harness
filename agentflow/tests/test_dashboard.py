@@ -4471,6 +4471,43 @@ def test_a_depth_change_rescans_a_workspace_and_asks_a_single_repository_server_
     assert data["restart"] == ["workspace.depth"] and data["rescanned"] is False
 
 
+def test_set_as_default_saves_the_repository_path_and_api_repos_names_it(two, monkeypatch):
+    monkeypatch.setenv("HOME", str(two.a.repo.resolve().parent))
+
+    def listed() -> dict:
+        return payload(two.dash.get("/api/repos")[2])
+
+    assert listed()["preferred"] is None
+    status, _, body = two.dash.post("/api/user-config/default", {"repo": two.a.id})
+    data = payload(body)
+    assert status == 200, data
+    assert data["ok"] is True and data["restart"] == [] and data["rescanned"] is False
+    saved = yaml.safe_load(layers.user_config_path().read_text(encoding="utf-8"))
+    assert saved == {"workspace": {"default": "~/" + two.a.repo.name}}
+    assert listed()["preferred"] == two.a.id and two.dash.server.default == two.b.id  # the legacy routes stay put
+    status, _, body = two.dash.post("/api/user-config/default", {"repo": None})
+    assert status == 200, body
+    assert listed()["preferred"] is None
+    assert yaml.safe_load(layers.user_config_path().read_text(encoding="utf-8")) in (None, {}, {"workspace": {}})
+
+
+def test_set_as_default_refuses_what_is_not_a_live_repository_of_the_server(two):
+    before = layers.user_config_path().exists()
+    for body, code in (({"repo": "nope-00000000"}, 404), ({"repo": ""}, 404), ({"repo": 3}, 400), ({}, 400),
+                       ({"repo": two.a.id, "path": "/tmp"}, 400)):
+        status, _, raw = two.dash.post("/api/user-config/default", body)
+        assert status == code, (body, raw)
+    assert two.dash.get("/api/user-config/default")[0] == 404
+    assert two.dash.post(f"/api/repos/{two.a.id}/user-config/default", {"repo": two.a.id})[0] == 404
+    two.dash.server.snap.repos[two.a.id].state = "not_set_up"
+    try:
+        status, _, raw = two.dash.post("/api/user-config/default", {"repo": two.a.id})
+        assert status == 409, raw
+    finally:
+        two.dash.server.snap.repos[two.a.id].state = "live"
+    assert layers.user_config_path().exists() is before
+
+
 def test_a_port_or_a_workspace_change_on_a_single_repository_server_asks_for_a_restart(dash, tmp_path):
     before = dict(dash.server.repos)
     status, data = user_save(dash, (["dashboard", "port"], 7799), (["workspace", "roots"], [str(tmp_path)]))

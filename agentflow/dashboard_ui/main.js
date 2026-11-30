@@ -58,7 +58,7 @@ async function refreshRunsNow() {
 
 const boardRefresh = throttle(refreshBoardNow, () => boardRefreshMs);
 const runRefresh = throttle(refreshRunsNow, () => boardRefreshMs);
-const repoRefresh = throttle(loadRepos, () => boardRefreshMs);  // the chips' counts, on a page of several
+const repoRefresh = throttle(loadRepos, () => boardRefreshMs);  // the dropdown's counts, on a page of several
 
 // After the page's own action: what it changed is fetched in the next round. `repo` is the run's repository
 // (undefined: the selected one); a run of another repository is not the open run or the peek, whatever its id.
@@ -71,7 +71,7 @@ function refreshAfter(runId, repo) {
 
 // One SSE message, `{repo, run_id, event}`. An agent's activity patches its card's line in place and rebuilds nothing;
 // anything else marks the Board and that run (one the page has not seen, or `backlog`, too) for the next round. On a
-// page of several, a message of another repository only refreshes the chips and an Inbox or Agents that show every
+// page of several, a message of another repository only refreshes the dropdown and an Inbox or Agents that show every
 // repository: never the selected repository's cards, open run or peek, even when a run id matches.
 function onStreamMessage(msg) {
   if (ui.multi) repoRefresh();
