@@ -62,7 +62,7 @@ def test_go(exact):
         ("fmt", "", ""), ("example.com/acme/money", "", "m"), ("example.com/acme/checks", "*", ""), ("example.com/acme/drivers", "", "_")]
     assert {(r.name, r.scope) for r in f.refs} >= {
         ("m.Parse", "Charge"), ("m.Amount", "Charge"), ("Require", "Charge"), ("fmt.Errorf", "Charge"), ("Ledger", "Service")}
-    assert exact.languages["go"] == "1+0.25.0"
+    assert exact.languages["go"] == "2+0.25.0"
 
 
 def test_go_lines_signatures_and_notes(exact):

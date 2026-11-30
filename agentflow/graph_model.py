@@ -24,21 +24,23 @@ COARSE_ONLY = ("kotlin", "rust", "ruby", "php", "swift", "scala", "c", "cpp")  #
 LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", "proto", "openapi", *COARSE_ONLY)
 COARSE_VERSION = "c1"  # the version a worker reports for a language it reads only coarsely
 EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so cached facts are extracted again
-    "python": "2",  # 2: no default's or class keyword's value in a signature
-    "typescript": "2",  # 2: no parameter initialiser in a signature
-    "tsx": "2",
-    "javascript": "2",
+    "python": "3",  # 2: no default's or class keyword's value in a signature; 3: code routes and HTTP client calls
+    "typescript": "3",  # 2: no parameter initialiser in a signature; 3: code routes and HTTP client calls
+    "tsx": "3",
+    "javascript": "3",
     "markdown": "1",
     "manifest": "1",
-    "csharp": "1",
-    "java": "1",
-    "go": "1",
+    "csharp": "2",  # 2: code routes
+    "java": "2",
+    "go": "2",
     "proto": "1",
     "openapi": "1",
 }  # COARSE_ONLY languages have none: their facts carry COARSE_VERSION
 
 ROUTE_KINDS = ("http", "rpc")
 HTTP_METHODS = ("GET", "PUT", "POST", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE")
+ROUTE_METHODS = (*HTTP_METHODS, "ANY")  # a route read from code may answer any method; a document's never does
+CALL_HOWS = ("client", "declared")  # a call made by an HTTP client, or one declared (a typed client's interface)
 DEF_KINDS = ("function", "class", "method", "constant")
 SECTION_KINDS = ("section", "decision", "question", "requirement")
 DEP_GROUPS = ("runtime", "dev", "optional")
@@ -47,6 +49,7 @@ ECOSYSTEMS = ("", "pypi", "npm", "nuget", "maven", "go")
 NAME_MAX, SIGNATURE_MAX, DOC_MAX, SECTION_TEXT_MAX = 200, 300, 200, 4000
 MAX_DEFS, MAX_IMPORTS, MAX_REFS, MAX_SECTIONS, MAX_LINKS, MAX_DEPS, MAX_NOTES = 5000, 2000, 20000, 2000, 2000, 2000, 20
 NOTE_MAX = SIGNATURE_MAX
+MAX_CALLS = 5000
 MAX_ROUTES, ROUTE_SEGMENTS_MAX, ROUTE_PATH_MAX, PROTO_CANDIDATES_MAX = 5000, 32, 200, 16
 SECTION_LEVEL_MAX = 6  # a Markdown heading is 1 to 6; 0 is for text that comes before the first heading
 
@@ -121,6 +124,14 @@ class Route:
 
 
 @dataclass(frozen=True)
+class Call:
+    method: str  # an HTTP method, or ANY
+    path: str  # a key template (`/users/:`)
+    line: int
+    how: str  # client | declared
+
+
+@dataclass(frozen=True)
 class Facts:
     lang: str
     doc: str = ""
@@ -135,6 +146,7 @@ class Facts:
     status: str = ""
     notes: tuple[str, ...] = field(default=())
     routes: tuple[Route, ...] = ()
+    calls: tuple[Call, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -330,6 +342,7 @@ def to_json(facts: Facts) -> dict:
         "status": facts.status,
         "notes": list(facts.notes),
         "routes": [vars(r).copy() for r in facts.routes],
+        "calls": [vars(c).copy() for c in facts.calls],
     }
 
 
@@ -341,6 +354,7 @@ _SECTION_KEYS = frozenset(("title", "level", "line", "end", "kind", "text"))
 _LINK_KEYS = frozenset(("target", "line"))
 _DEP_KEYS = frozenset(("name", "spec", "group"))
 _ROUTE_KEYS = frozenset(("kind", "method", "path", "name", "line", "signature", "doc"))
+_CALL_KEYS = frozenset(("method", "path", "line", "how"))
 JS_LANGS = ("typescript", "tsx", "javascript")
 
 
@@ -413,18 +427,27 @@ def _ref(raw: object, lang: str, lines: int) -> Ref | None:
     return Ref(r["name"], r["line"], r["scope"])
 
 
-def _route(raw: object, lines: int) -> Route | None:
+def _route(raw: object, lang: str, lines: int) -> Route | None:
     r = _record(raw, _ROUTE_KEYS)
     if r is None or r["kind"] not in ROUTE_KINDS or not _span(r["line"], r["line"], lines):
         return None
     if r["name"] != "" and ident(r["name"]) is None:
         return None
     if r["kind"] == "http":
-        if r["method"] not in HTTP_METHODS or not route_path_ok(r["path"]):
+        if r["method"] not in (HTTP_METHODS if lang == "openapi" else ROUTE_METHODS) or not route_path_ok(r["path"]):
             return None
     elif ident(r["method"]) is None or "." in r["method"] or not rpc_path_ok(r["path"]):
         return None
     return Route(r["kind"], r["method"], r["path"], r["name"], r["line"], text(r["signature"], SIGNATURE_MAX), text(r["doc"], DOC_MAX))
+
+
+def _call(raw: object, lines: int) -> Call | None:
+    r = _record(raw, _CALL_KEYS)
+    if r is None or r["method"] not in ROUTE_METHODS or r["how"] not in CALL_HOWS or not route_path_ok(r["path"]):
+        return None
+    if not _span(r["line"], r["line"], lines):
+        return None
+    return Call(r["method"], r["path"], r["line"], r["how"])
 
 
 def _section(raw: object, lines: int) -> Section | None:
@@ -468,11 +491,13 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
     identifier or module path, every `kind`, `group` and `ecosystem` known, every `Import.module` and
     `Link.target` valid for the language, and every line an int inside `1..lines`, with `line <= end`.
     Free text is cleaned with `text()` and cut to its limit, never refused. One bad record refuses the lot:
-    an extractor that wants to survive an odd record drops it first, with a note. A reply must carry `routes`;
-    only a `cached` row, written before routes existed, may lack it and then has none.
+    an extractor that wants to survive an odd record drops it first, with a note. A reply must carry `routes` and
+    `calls`; only a `cached` row, written before they existed, may lack either (or both) and then has none.
     """
-    if cached and isinstance(raw, dict) and set(raw) == _FACT_KEYS - {"routes"}:
-        raw = {**raw, "routes": []}
+    if cached and isinstance(raw, dict):
+        absent = _FACT_KEYS - set(raw)
+        if absent and absent <= {"routes", "calls"} and set(raw) <= _FACT_KEYS:
+            raw = {**raw, **{key: [] for key in absent}}
     if lang not in LANGUAGES or not _int(lines) or not isinstance(raw, dict) or set(raw) != _FACT_KEYS:
         return None
     if raw["lang"] != lang or raw["ecosystem"] not in ECOSYSTEMS:
@@ -480,7 +505,7 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
     if raw["package"] != "" and (package_name if lang == "manifest" else module)(raw["package"]) is None:
         return None
     caps = (("defs", MAX_DEFS), ("imports", MAX_IMPORTS), ("refs", MAX_REFS), ("sections", MAX_SECTIONS), ("links", MAX_LINKS), ("deps", MAX_DEPS),
-            ("routes", MAX_ROUTES))
+            ("routes", MAX_ROUTES), ("calls", MAX_CALLS))
     rows = {name: _rows(raw[name], cap) for name, cap in caps}
     if any(v is None for v in rows.values()) or not isinstance(raw["notes"], (list, tuple)):
         return None
@@ -490,8 +515,9 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
     sections = _each(rows["sections"], lambda r: _section(r, lines))
     links = _each(rows["links"], lambda r: _link(r, lines))
     deps = _each(rows["deps"], _dep)
-    routes = _each(rows["routes"], lambda r: _route(r, lines))
-    if any(v is None for v in (defs, imports, refs, sections, links, deps, routes)):
+    routes = _each(rows["routes"], lambda r: _route(r, lang, lines))
+    calls = _each(rows["calls"], lambda r: _call(r, lines))
+    if any(v is None for v in (defs, imports, refs, sections, links, deps, routes, calls)):
         return None
     return Facts(
         lang=lang,
@@ -507,4 +533,5 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
         status=text(raw["status"], DOC_MAX),
         notes=_clean_notes(raw["notes"]),
         routes=routes,
+        calls=calls,
     )

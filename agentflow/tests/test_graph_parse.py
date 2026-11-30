@@ -339,7 +339,7 @@ def test_a_uv_mode_runs_the_worker_as_a_grandchild_and_kills_its_whole_group(mon
     monkeypatch.setattr(graph_parse, "WORKER", BAD.with_name("exact_worker.py"))
     p = Parser(download=False)
     try:
-        assert p.mode == "offline" and p.languages == {"python": "1", "typescript": "2+0.23.2"}
+        assert p.mode == "offline" and p.languages == {"python": "3", "typescript": "3+0.23.2"}
         pgid, pid = p._worker.proc.pid, p._worker.pid
         assert pid != pgid  # the handshake names the worker, not the uv in front of it
         assert p.parse("a.py", "python", b"def f(): pass\n").notes == ()

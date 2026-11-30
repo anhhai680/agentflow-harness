@@ -61,7 +61,7 @@ def test_java(exact):
         ("org.acme.money", "Money", "Money", 0), ("org.acme.core", "*", "", 0), ("org.acme.core.Checks", "require", "require", 1)]
     assert {(r.name, r.scope) for r in f.refs} >= {
         ("Money.of", "Biller.bill"), ("Invoice", "Biller.bill"), ("Ledger", "Biller"), ("require", "Biller.bill"), ("Base", "Biller")}
-    assert exact.languages["java"] == "1+0.23.5"
+    assert exact.languages["java"] == "2+0.23.5"
 
 
 def test_java_lines_signature_and_notes(exact):

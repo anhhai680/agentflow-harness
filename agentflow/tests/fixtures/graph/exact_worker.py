@@ -8,12 +8,12 @@ import json
 import os
 import sys
 
-FACT_KEYS = ("doc", "defs", "imports", "refs", "sections", "links", "deps", "package", "ecosystem", "status", "notes", "routes")
+FACT_KEYS = ("doc", "defs", "imports", "refs", "sections", "links", "deps", "package", "ecosystem", "status", "notes", "routes", "calls")
 
 
 def main() -> int:
     out, inp = sys.stdout.buffer, sys.stdin.buffer
-    hello = {"ready": 1, "pid": os.getpid(), "languages": {"python": "1", "typescript": "2+0.23.2"}}
+    hello = {"ready": 1, "pid": os.getpid(), "languages": {"python": "3", "typescript": "3+0.23.2"}}
     out.write(json.dumps(hello).encode() + b"\n")
     out.flush()
     while True:

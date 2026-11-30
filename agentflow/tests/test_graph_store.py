@@ -10,7 +10,7 @@ import stat
 import pytest
 
 from agentflow import graph_store as gs
-from agentflow.graph_model import Def, Edge, Facts, Import, Link, Node, Route, Section, SCHEMA_VERSION, to_json
+from agentflow.graph_model import Call, Def, Edge, Facts, Import, Link, Node, Route, Section, SCHEMA_VERSION, to_json
 
 
 def node(path: str, name: str = "", kind: str = "file", text: str = "", line: int = 1, repo: str = "r") -> Node:
@@ -441,6 +441,20 @@ def test_cached_facts_from_before_k3b_are_read(conn):
     gs.put_facts(conn, "b1", "python", "1", FACTS)
     conn.execute("UPDATE facts SET json = ?", (json.dumps(old),))
     assert gs.facts(conn, "b1", "python", "1") == FACTS
+
+
+def test_cached_facts_from_before_k3c_are_read(conn):
+    old = to_json(FACTS)
+    del old["calls"]  # a row cached before K3c has no calls key
+    gs.put_facts(conn, "b1", "python", "1", FACTS)
+    conn.execute("UPDATE facts SET json = ?", (json.dumps(old),))
+    assert gs.facts(conn, "b1", "python", "1") == FACTS
+
+
+def test_a_cached_call_keeps_its_line_in_the_files_line_count(conn):
+    called = Facts(lang="python", calls=(Call("GET", "/a", 7, "client"),))
+    gs.put_facts(conn, "b3", "python", "3", called)
+    assert gs.facts(conn, "b3", "python", "3") == called
 
 
 def test_cached_routes_keep_their_line_in_the_files_line_count(conn):
