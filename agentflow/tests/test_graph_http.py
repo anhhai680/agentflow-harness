@@ -55,7 +55,7 @@ def test_join_never_leaves_a_trailing_slash():
     (["api/users"], "/api/users"),
     (["./users/", None], "/users/:"),
     (["/users/{id}"], "/users/:"),
-    (["/q?", None], None),
+    (["/q?", None], "/q"),
     ([None], None),
     ([None, "/", None], None),
 ])

@@ -66,8 +66,6 @@ def code_template(raw: str) -> str | None:
     Every parameter form (`{id}`, `{id:int}`, `{id?}`, `{*rest}`, `<int:id>`, a segment `:id`) is a parameter, a `/` is
     put in front when it is missing, and the result must fit K3b's grammar. A wildcard (`*`) or a regex that holds
     a `/` is not written, so it is refused."""
-    if not isinstance(raw, str):
-        return None
     text = _ANGLES.sub("{p}", _BRACES.sub("{p}", raw))
     text = "/".join("{p}" if _COLON_SEGMENT.fullmatch(seg) else seg for seg in text.split("/"))
     if not text.startswith("/"):
@@ -91,11 +89,11 @@ def call_template(parts: Sequence[str | None]) -> str | None:
     The scheme and authority (holes in it too), a leading hole with the text up to its first `/`, and everything from
     the first `?` or `#` are dropped, leading `./` and `../` segments go, a leading `/` is added, each hole is `:`
     (also inside a segment), a literal `{name}` is a parameter, and the token rule applies. None when the result
-    fails `route_path_ok`, has no literal segment, or is a lone segment left by a query (`/q?` and a hole)."""
+    fails `route_path_ok` or has no literal segment."""
     items = _drop_base(list(parts))
     if not items:
         return None
-    items, cut = _cut_query(items)
+    items = _cut_query(items)
     text = "".join("{h}" if p is None else p for p in items)
     while text.startswith(("./", "../")):
         text = text[text.index("/") + 1 :]
@@ -106,8 +104,6 @@ def call_template(parts: Sequence[str | None]) -> str | None:
         return None
     key = token_safe(key)
     if not route_path_ok(key) or not literal_segments(key):
-        return None
-    if cut and key.count("/") < 2:
         return None
     return key
 
@@ -147,15 +143,15 @@ def _after_authority(items: list[str | None], index: int, offset: int) -> list[s
     return []
 
 
-def _cut_query(items: list[str | None]) -> tuple[list[str | None], bool]:
-    """`items` up to the first `?` or `#` of literal text, and whether one cut it."""
+def _cut_query(items: list[str | None]) -> list[str | None]:
+    """`items` up to the first `?` or `#` of literal text."""
     for i, part in enumerate(items):
         if part is None:
             continue
         hit = min((part.find(c) for c in "?#" if c in part), default=-1)
         if hit >= 0:
-            return [*items[:i], part[:hit]], True
-    return items, False
+            return [*items[:i], part[:hit]]
+    return items
 
 
 def literal_segments(template: str) -> list[str]:
@@ -187,8 +183,6 @@ def split_key(key: object, prefix: str) -> tuple[str, str] | None:
 def key_text(key: str) -> str | None:
     """A key as text rebuilt from its checked parts: `GET /users/{}` for `http:GET:/users/:`, the RPC path for a
     `grpc:` key, None when the key fails its grammar. Nothing a repository wrote crosses but the checked values."""
-    if not isinstance(key, str):
-        return None
     for prefix in (HTTP, CALL):
         if key.startswith(prefix):
             pair = split_key(key, prefix)
