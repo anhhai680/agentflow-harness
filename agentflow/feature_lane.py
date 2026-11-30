@@ -1684,7 +1684,8 @@ def _impact_section(run: Run) -> tuple[str | None, dict | None]:
     run that pinned links; `(None, None)` for one that did not. It reads the run's own pinned links file and the paths
     changed in its work tree since its fork commit: the users of those paths in the other repositories, as last indexed,
     each with the command to run there. It names no path of this machine and runs nothing. With `workspace.graph` off
-    now it is none, and a consumer that is not linked now (`graph_workspace.linked_ids`) is left out. Never raises:
+    now it is none, a consumer that is not linked now (`graph_workspace.linked_ids`) is left out, and so is an HTTP
+    row whose `workspace.calls` line is gone now (`graph_workspace.allowed_calls`). Never raises:
     a section that cannot be built is none, with a `graph_stale` of a fixed reason."""
     try:
         from agentflow import graph_impact, graph_lane, graph_links, graph_pin, graph_workspace, pack
@@ -1710,6 +1711,7 @@ def _impact_section(run: Run) -> tuple[str | None, dict | None]:
             return None, None
         # a consumer that stopped sharing, or left the workspace, since the pin is left out
         links = graph_links.restricted(held, graph_workspace.linked_ids() | {provider})
+        links = graph_links.http_gated(links, graph_workspace.allowed_calls())  # a line removed since: no HTTP row
         paths = changed_since(Path(worktree), base)[:graph_impact.PATHS_MAX]
         result = graph_impact.impact(paths, (), links, provider, commit="", off="", rows_cap=IMPACT_ROWS,
                                      repos_cap=graph_links.MAX_REPOS)

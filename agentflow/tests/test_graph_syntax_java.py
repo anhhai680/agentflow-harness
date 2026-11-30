@@ -294,6 +294,13 @@ def test_a_route_has_its_lines_signature_and_doc(exact):
         "http", "GET", "/ping/:", "PingController.ping", 4, "GET /ping/{n}", "Pings once.")
 
 
+def test_a_token_in_a_mapping_never_reaches_the_signature(exact):  # final audit L2
+    src = f"{WEB}@RestController\nclass HookController {{\n  @GetMapping(\"/plain/ghp0123456789abcdefABCDEF0123\") void plain() {{}}\n}}\n"
+    (r,) = _http(exact, src).routes
+    assert (r.path, r.signature) == ("/plain/:", "GET /plain/{}")
+    assert "ghp0123456789" not in json.dumps(gm.to_json(_http(exact, src)))
+
+
 @pytest.mark.parametrize("imp, on", [
     ("import org.springframework.web.bind.annotation.*;", True),
     ("import org.springframework.web.bind.annotation.GetMapping;", True),

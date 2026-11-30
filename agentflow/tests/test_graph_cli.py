@@ -1140,7 +1140,7 @@ def test_status_has_no_routes_word_without_a_route(indexed, capsys):
 def test_show_lists_a_files_calls(workspace, capsys, monkeypatch):
     monkeypatch.chdir(workspace.app)
     code, out = graph(capsys, "graph", "show", "web.js")
-    assert code == 0 and out.splitlines()[-2:] == ["  calls GET /users/{} (line 5)", "  calls GET /invoices (line 6)"]
+    assert code == 0 and out.splitlines()[-2:] == ["  calls GET /v1/users/{} (line 5)", "  calls GET /invoices (line 6)"]
     code, out = graph(capsys, "graph", "show", "app/client.py")
     assert code == 0 and out.splitlines()[-1] == "  calls POST /v1/greetings (line 9)"
     code, out = graph(capsys, "graph", "show", "app/main.py")

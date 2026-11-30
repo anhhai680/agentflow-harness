@@ -750,10 +750,10 @@ def test_routes_at_is_bounded_and_a_hostile_store_is_read_as_data(tmp_path):
 def test_calls_of_reads_a_files_stored_calls(workspace):
     conn = graph_store.open_read(graph_store.path_for(pack.state_dir(workspace.app)))
     try:
-        assert graph_store.calls_of(conn, "web.js") == [("call:GET:/users/:", 5), ("call:GET:/invoices", 6)]
+        assert graph_store.calls_of(conn, "web.js") == [("call:GET:/v1/users/:", 5), ("call:GET:/invoices", 6)]
         assert graph_store.calls_of(conn, "app/client.py") == [("call:POST:/v1/greetings", 9)]
         assert graph_store.calls_of(conn, "app/main.py") == [] and graph_store.calls_of(conn, "nope.py") == []
-        assert graph_store.calls_of(conn, "web.js", 1) == [("call:GET:/users/:", 5)]
+        assert graph_store.calls_of(conn, "web.js", 1) == [("call:GET:/v1/users/:", 5)]
     finally:
         conn.close()
 
@@ -797,6 +797,33 @@ def test_the_routes_group_holds_20_lines_in_text_and_500_in_json():
     wide = impact(["a.py"], [], None, "lib-1", commit="c", off="", rows_cap=graph_impact.JSON_CAP, repos_cap=graph_impact.JSON_CAP,
                   routes=rows)
     assert len(wide.routes) == 500 and wide.routes_more == 100
+
+
+def test_a_routes_read_that_hit_its_cap_says_at_least():  # final review: past 501 routes the count is a floor
+    rows = [route(f"http:GET:/v1/r{n:03}", "a.py", n + 1) for n in range(graph_impact.JSON_CAP + 1)]
+    capped = impact(["a.py"], [], None, "lib-1", commit="c", off="", routes=rows, routes_capped=True)
+    assert capped.routes_more == graph_impact.JSON_CAP + 1 - 20 and capped.routes_capped
+    assert graph_report.impact_lines(capped)[-2:] == [f"- and at least {capped.routes_more} more", ROUTES_TAIL]
+    assert graph_report.impact_json(capped)["routes_more_at_least"] is True
+    exact = impact(["a.py"], [], None, "lib-1", commit="c", off="", routes=rows[:30])
+    assert graph_report.impact_lines(exact)[-2:] == ["- and 10 more", ROUTES_TAIL]
+    assert graph_report.impact_json(exact)["routes_more_at_least"] is False
+
+
+def test_graph_impact_reads_one_route_past_the_json_cap_and_says_at_least(workspace, capsys, monkeypatch):
+    import sqlite3
+
+    monkeypatch.chdir(workspace.lib)
+    conn = sqlite3.connect(graph_store.path_for(pack.state_dir(workspace.lib)))
+    conn.executemany("INSERT INTO nodes (id, kind, name, path, line, end_line, trust, signature, text, blob)"
+                     " VALUES (?, 'route', ?, 'toylib/api.py', ?, ?, 'code', '', '', '')",
+                     [(f"r:route:toylib/api.py#{n}", f"http:GET:/v1/r{n:04}", 100 + n, 100 + n) for n in range(600)])
+    conn.commit()
+    conn.close()
+    code, out = impact_cli(capsys, "--path", "toylib/api.py")
+    assert code == 0 and routes_part(out)[-2:] == [f"- and at least {graph_impact.JSON_CAP + 1 - 20} more", ROUTES_TAIL]
+    code, out = impact_cli(capsys, "--path", "openapi.yaml")
+    assert code == 0 and "at least" not in out
 
 
 def test_impact_lines_end_with_the_routes_group():

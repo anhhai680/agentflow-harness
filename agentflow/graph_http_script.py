@@ -28,8 +28,9 @@ from agentflow.graph_http import (
     code_template,
     imports_any,
     join,
+    signature,
 )
-from agentflow.graph_model import ROUTE_METHODS, SIGNATURE_MAX, Call, Import, Route, ident, text
+from agentflow.graph_model import ROUTE_METHODS, Call, Import, Route, ident
 
 NEST_MODULE = "@nestjs/common"
 NEST_METHODS = {"Get": "GET", "Post": "POST", "Put": "PUT", "Delete": "DELETE", "Patch": "PATCH", "Head": "HEAD",
@@ -195,7 +196,7 @@ def _handler(walk, method, cname: str, pending, first_deco, before, over: bool, 
                 continue
             seen.add((method_name, template))
             found.routes.append(Route("http", method_name, template, name, line,
-                                      text(f"{method_name} {join(prefix, written)}", SIGNATURE_MAX), doc))
+                                      signature(method_name, join(prefix, written)), doc))
 
 
 def _paths(walk, deco, found: Found) -> list[str | None]:

@@ -75,6 +75,7 @@ class Impact:
     paths_more: int = 0  # changed paths past the cap, never looked at
     routes: tuple[RouteAt, ...] = ()  # the routes the changed paths define (this repository's store), cut to the cap
     routes_more: int = 0  # routes past the cap, plus those whose key, path or line failed their checks
+    routes_capped: bool = False  # the read of the routes stopped at its own cap: `routes_more` is a floor
 
 
 def label(repo: RepoRow) -> str:
@@ -179,19 +180,22 @@ def route_ok(route: object) -> bool:
 
 
 def impact(paths: Sequence[str], here: Sequence[Here], links: LinkSet | None, provider: str, *, commit: str, off: str,
-           rows_cap: int = ROWS_CAP, repos_cap: int = REPOS_CAP, routes: Sequence[tuple[str, str, int]] = ()) -> Impact:
+           rows_cap: int = ROWS_CAP, repos_cap: int = REPOS_CAP, routes: Sequence[tuple[str, str, int]] = (),
+           routes_capped: bool = False) -> Impact:
     """The users of `paths`: `here` (cut to `rows_cap`), and, from `links`, the rows of `provider` that a path
     touches (`graph_link.matching`, after `safe_row`; a row that fails it is counted in `dropped` only when a path
     touches it), grouped by consuming repository in label order. A group holds at most
     `rows_cap` rows, and at most `repos_cap` groups are kept; the rest are counted. `links` None means there are none
     to read, and `off` says why. `routes` are the `graph_store.routes_at` rows of the paths: those that fail `route_ok`
-    are left out, the first `rows_cap` of the others are kept, and every other one is counted in `routes_more`."""
+    are left out, the first `rows_cap` of the others are kept, and every other one is counted in `routes_more`;
+    `routes_capped` says the read of them stopped at its cap, so more may exist than were counted."""
     kept = tuple(here[:rows_cap])
     good = [RouteAt(*r) for r in routes if route_ok(r)]
     shown_routes = tuple(good[:rows_cap])
     cut = len(routes) - len(shown_routes)
     if links is None:
-        return Impact(commit, tuple(paths), kept, len(here) - len(kept), (), 0, off, 0, 0, shown_routes, cut)
+        return Impact(commit, tuple(paths), kept, len(here) - len(kept), (), 0, off, 0, 0, shown_routes, cut,
+                      routes_capped)
     own = links.rows_of(provider)
     wanted = set(paths)
     checked: list[Row] = []
@@ -214,4 +218,4 @@ def impact(paths: Sequence[str], here: Sequence[Here], links: LinkSet | None, pr
     groups.sort(key=lambda g: (g.label, g.repo))
     shown = tuple(groups[:repos_cap])
     return Impact(commit, tuple(paths), kept, len(here) - len(kept), shown, len(groups) - len(shown), off, dropped, 0,
-                  shown_routes, cut)
+                  shown_routes, cut, routes_capped)

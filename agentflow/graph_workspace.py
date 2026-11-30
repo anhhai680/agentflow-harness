@@ -342,6 +342,17 @@ def call_pairs(found: Sequence[_Found], lines: Sequence[tuple[str, str]],
     return frozenset(pairs), out, notes
 
 
+def allowed_calls() -> frozenset[tuple[str, str]]:
+    """The `(consumer id, provider id)` pairs the user's `workspace.calls` lines declare now (`call_pairs`): an `http`
+    row is shown only for one of them wherever rows are read (`graph_links.http_gated`). Empty with no workspace, the
+    graph off, no line, or on any error. Never raises."""
+    try:
+        _, found, _, calls = _members()
+        return call_pairs(found, calls)[0]
+    except Exception:
+        return frozenset()
+
+
 def call_lines() -> list[CallLine]:
     """Each `workspace.calls` line with its verdict; empty with no workspace, no line, or on any error. Never
     raises."""

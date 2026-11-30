@@ -1088,7 +1088,9 @@ def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts
 def ask(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | None = None) -> Ask:
     """What the store's repository asks of others: each dependency its manifests declare (at line 1), and each key
     a file wants that may link and that no file of this store provides (at the import's line; a `call:` key, which no
-    file provides, at its lowest call's line); at most `ASK_MAX`.
+    file provides, at its lowest call's line); at most `ASK_MAX`. The `call:` keys are read last, in a query of their
+    own, for what the needs and the other wants leave of `ASK_MAX` (as `offer` reads routes last), so a repository's
+    many calls never crowd out its package, module and proto wants.
     `check` is called every `CHECK_EVERY` rows read, and what it raises stops the read (a caller's deadline).
 
     The needs are not filtered against the store's own provides: a manifest that needs a package the repository
@@ -1097,13 +1099,15 @@ def ask(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | N
     cap = ASK_MAX
     tick = _Ticks(check)
     needs = tuple(Want(key, path, 1, coarse) for key, path, coarse in _manifest_rows(conn, "needs", cap, tick))
-    where, params = _prefixed("v.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, *WANTED_PACKAGES, CALL])
     wants: list[Want] = []
     seen: set[tuple[str, str]] = set()
     cache: dict[str, Facts | None] = {}
     protos: dict[str, dict[str, int]] = {}
     calls: dict[str, dict[str, int]] = {}
-    if len(needs) < cap:
+    for prefixes in ([*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, *WANTED_PACKAGES], [CALL]):
+        if len(needs) + len(wants) >= cap:
+            break
+        where, params = _prefixed("v.key", prefixes)
         query = ("SELECT w.key, w.path, f.blob, f.lang, f.version FROM (SELECT key, path FROM wants v"
                  f" WHERE {where} AND NOT EXISTS (SELECT 1 FROM provides p WHERE p.key = v.key) LIMIT ?) w"
                  " LEFT JOIN files f ON f.path = w.path ORDER BY w.path, w.key")

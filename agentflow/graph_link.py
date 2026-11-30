@@ -14,8 +14,10 @@ Pure: the offer and the ask go in as values, rows come out. It reads no file, no
    the qualification, applied where the keys are read (`graph_store._proto_key`: 2 segments or more), not here. A
    `proto:` row is dropped when a `protofile:` row joins the same two files. Rows are `exact`.
 5. HTTP rows (grain `http`), only when `link` is given `http=True` (the user's `workspace.calls` declares C -> P): each
-   `call:` want of C reaches the `http:` routes of P that `graph_http.match` accepts, one row a route, at the call's
-   line, with P's own route key and P's file as both paths. Rows are always `heuristic`. See `_HttpJoins`.
+   `call:` want of C reaches the `http:` routes of P that `graph_http.match` accepts with at least `CROSS_LITERALS`
+   equal literal positions (a provider's route key tells it the call's matched suffix, so one shared word is not
+   enough), one row a route, at the call's line, with P's own route key and P's file as both paths. Rows are always
+   `heuristic`. See `_HttpJoins`.
 
 A row is `heuristic` when the consumer's want or the provider's module was read coarsely, else `exact`. Rows are
 sorted by consumer path, line, key and provider path, then cut to the cap; the pair's note counts what was cut. Only
@@ -33,7 +35,18 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import groupby
 
-from agentflow.graph_http import CALL, HTTP, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, literal_segments, match, split_key
+from agentflow.graph_http import (
+    CALL,
+    CROSS_LITERALS,
+    HTTP,
+    HTTP_CANDIDATES,
+    ROUTES_PER_CALL,
+    SEGMENT_LOOKUPS,
+    equal_literals,
+    literal_segments,
+    match,
+    split_key,
+)
 from agentflow.graph_model import Facts, Import, proto_candidates
 
 ROWS_PER_PAIR = 5000
@@ -268,11 +281,13 @@ class _HttpJoins:
     each literal segment (lower-cased) to the files that hold it, in path order. Each distinct checked `call:` key of
     the ask, in key order, looks up the buckets of its last `SEGMENT_LOOKUPS` literal segments; the files found are
     ranked by how many of those segments each holds (most first), then by path, and cut to `HTTP_CANDIDATES`. Their
-    routes whose last segment can equal the call's are scored with `match`, ranked by segments compared (most first),
-    then provider path, then key, and the first `ROUTES_PER_CALL` are kept (a want whose call matched more is
-    counted). Every unit of that work (a route and its segments indexed, a bucket entry read, a candidate, a route
-    scored) is charged to `HTTP_WORK` for the pair, the index included: past it, the wants whose call was not matched
-    yet are counted and give no row. A want's rows are made only when `first` takes them."""
+    routes whose last segment can equal the call's are scored with `match`, and a route that shares fewer than
+    `CROSS_LITERALS` equal literal positions with the call is refused (a want whose call had one refused is counted).
+    The rest are ranked by segments compared (most first), then provider path, then key, and the first
+    `ROUTES_PER_CALL` are kept (a want whose call matched more is counted). Every unit of that work (a route and its
+    segments indexed, a bucket entry read, a candidate, a route scored) is charged to `HTTP_WORK` for the pair, the
+    index included: past it, the wants whose call was not matched yet are counted and give no row. A want's rows are
+    made only when `first` takes them."""
 
     def __init__(self, offer: Offer, ask: Ask) -> None:
         self.provider, self.consumer = offer.repo, ask.repo
@@ -281,6 +296,7 @@ class _HttpJoins:
         self.files: dict[str, list[str]] = {}  # literal segment -> the files whose routes hold it, by path
         self.kept: dict[str, list[tuple[str, str]]] = {}  # call key -> its routes `(provider path, key)`, ranked
         wide: set[str] = set()  # the call keys that matched more than `ROUTES_PER_CALL` routes
+        self.narrow: set[str] = set()  # the call keys that matched a route on fewer than `CROSS_LITERALS` literals
         calls = sorted({want.key for want in ask.wants if split_key(want.key, CALL) is not None})
         try:
             if calls:
@@ -295,6 +311,7 @@ class _HttpJoins:
         known = set(calls)
         wants = sorted({(want.path, want.line, want.key) for want in ask.wants if want.key in known})
         self.wide = sum(1 for _, _, key in wants if key in wide)
+        self.one_literal = sum(1 for _, _, key in wants if key in self.narrow)
         self.spent = sum(1 for _, _, key in wants if key not in self.kept)
         self.blocks = [(head, [key for _, _, key in group])
                        for head, group in groupby((w for w in wants if self.kept.get(w[2])), key=lambda w: w[:2])]
@@ -337,8 +354,12 @@ class _HttpJoins:
             for bucket in buckets:
                 for key, route_method, route_template in bucket:
                     compared = match(method, template, route_method, route_template)
-                    if compared:
-                        scored.append((-compared, path, key))
+                    if not compared:
+                        continue
+                    if equal_literals(template, route_template) < CROSS_LITERALS:
+                        self.narrow.add(f"{CALL}{method}:{template}")
+                        continue
+                    scored.append((-compared, path, key))
         scored.sort()
         return [(path, key) for _, path, key in scored[:ROUTES_PER_CALL]], len(scored) > ROUTES_PER_CALL
 
@@ -363,6 +384,8 @@ class _HttpJoins:
         notes = []
         if self.wide:
             notes.append(f"{self.wide} calls matched more than {ROUTES_PER_CALL} routes")
+        if self.one_literal:
+            notes.append(f"{self.one_literal} calls matched routes on one literal only, which were not linked")
         if self.spent:
             notes.append(f"{self.spent} calls past the work bound of {HTTP_WORK} were not matched")
         return notes

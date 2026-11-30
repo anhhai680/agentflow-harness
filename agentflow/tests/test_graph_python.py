@@ -225,7 +225,7 @@ def test_the_module_imports_only_the_standard_library_and_graph_model():
         http_lines = fh.read().splitlines()
     assert not any("yaml" in line for line in http_lines)
     assert [line for line in http_lines if line.startswith(("from agentflow", "import agentflow"))] == [
-        "from agentflow.graph_http import (", "from agentflow.graph_model import DOC_MAX, ROUTE_METHODS, SIGNATURE_MAX, Call, Import, Route, ident, text"]
+        "from agentflow.graph_http import (", "from agentflow.graph_model import DOC_MAX, ROUTE_METHODS, Call, Import, Route, ident, text"]
 
 
 FASTAPI = '''
@@ -248,6 +248,17 @@ def test_fastapi_routes_join_the_router_prefix():
         ("PUT", "/v1/greetings", "add_greeting", 9)]
     assert facts.routes[0].doc == "Read one greeting."
     assert facts.routes[0].signature == "GET /v1/greetings/{name}"
+
+
+def test_a_token_in_a_written_path_reaches_neither_the_key_nor_the_signature():  # final audit L1, L2
+    src = ('from fastapi import APIRouter\nr = APIRouter(prefix="/hooks")\n'
+           '@r.post("/{team}xoxb4711a1b2c3d4e5f6a7b8c9d0e1f2")\ndef hook(team): ...\n'
+           '@r.get("/plain/ghp0123456789abcdefABCDEF0123")\ndef plain(): ...\n')
+    facts = graph_python.extract("h.py", src.encode())
+    assert [(r.method, r.path, r.signature) for r in facts.routes] == [
+        ("POST", "/hooks/:", "POST /hooks/{}"), ("GET", "/hooks/plain/:", "GET /hooks/plain/{}")]
+    dumped = json.dumps(gm.to_json(facts))
+    assert "xoxb4711" not in dumped and "ghp0123456789" not in dumped
 
 
 def test_flask_blueprint_converters_and_default_method():

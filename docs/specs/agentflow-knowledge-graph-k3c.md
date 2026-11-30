@@ -105,8 +105,10 @@ Not in K3c:
 **The token rule.** Before a literal path is written as a template, each of its literal segments that could be a
 secret becomes a parameter (`:`): a segment of 16 characters or more that holds both a letter and a digit, and any
 segment of more than 40 characters. `/services/T0123/B0456/XyZ8…` (a webhook URL's token) is kept as
-`/services/T0123/B0456/:`, and `/v1/users/2024-01` is kept as it is. The rule applies to routes and calls alike, in the
-worker, before `check_facts`.
+`/services/T0123/B0456/:`, and `/v1/users/2024-01` is kept as it is. A segment that holds a hole is judged piece by
+piece between its holes (as built, item 22): `{team}xoxb4711…` becomes `:`, and `:.json` stays. The rule applies to
+routes and calls alike, in the worker, before `check_facts`, and a route node's signature prints such a segment `{}`
+(item 23).
 
 **Keys** (what `graph_resolve.provided` and `wanted` add; the `provides` and `wants` tables are unchanged):
 
@@ -302,7 +304,9 @@ share gate, K3a section 1) gives nothing, with no note. `graph status --all` lis
 **The link.** `graph_link.link` gains `http: bool`, and a fifth step after K3b's four:
 
 5. **HTTP rows** (grain `http`), only when `http` is true. For each `call:` want of C, the `http:` keys of P that
-   `match` accepts, ranked and cut to `ROUTES_PER_CALL`, give one row each:
+   `match` accepts with at least 2 compared positions that are equal literals on both sides (as built, item 21: a
+   matched provider key reveals the consumer's matched suffix, so one shared literal is not enough across
+   repositories), ranked and cut to `ROUTES_PER_CALL`, give one row each:
    - provider P's file that provides the key, as the provider path and the package path;
    - the key, which is the provider's route key, not the consumer's call;
    - consumer C's file and the call's line;
@@ -317,7 +321,8 @@ share gate, K3a section 1) gives nothing, with no note. `graph status --all` lis
 A relink joins a pair again when either digest moved, or when its `calls` differs from what the lines now say. A links
 file without the column (written before K3c, or a run's pinned copy) reads every pair as 0, so a run pinned before K3c
 reads its file as it did. A change to `workspace.calls` takes effect at the next relink on the pair's side, and
-`graph build --all` joins it at once (with no new commit, it parses nothing).
+`graph build --all` joins it at once (with no new commit, it parses nothing). A removed line takes effect at once
+where rows are read (as built, item 24).
 
 **The other K3a code** takes the grain with one rule each, as K3b's `proto` grain did:
 - `graph_links.GRAINS` gains `http`;
@@ -332,7 +337,11 @@ change.
 
 **What crosses.** An HTTP row carries what K3a's rows carry: a label, a path, a line, the provider's own key, a grain, a
 confidence, a commit and a date. The consumer's call literal never leaves the consumer's store. No route node,
-signature, handler name or docstring of a sibling is read for a row. K3a's Assumption 4 holds as written.
+signature, handler name or docstring of a sibling is read for a row. K3a's Assumption 4 holds as written. The
+provider's key does tell the provider the suffix of the consumer's call it matched, and the consumer's file path and
+line reach the provider's prompts and PR body, which may be public while the consumer is private: hence the user's
+own `workspace.calls` line, and the floor of 2 equal literal positions across repositories (as built, item 21), so a
+broad route (`ANY /{x}/charges`) cannot learn the consumer's calls to a third service.
 
 ### 7. What the views show
 
@@ -633,7 +642,7 @@ carries the same items. The final review's findings (the security audit) are add
 11. **The in-repository cuts are silent, and bounded by work.** Section 5 said the candidate files past `HTTP_CANDIDATES` are counted, and section 4 that the routes past `ROUTES_PER_CALL` are. `graph_resolve.resolve` returns no notes (K1's `MAX_LOOKUPS` cut is silent too), so neither cut is counted anywhere in the repository. A new bound, `graph_resolve.MAX_HTTP_WORK` (1,000,000 units a calling file: a provider path read, a candidate file visited, a route of a candidate read into its table, a route scored), stops matching the rest of that file's calls, silently, and keeps the edges already made. In the linker, the candidate files past `HTTP_CANDIDATES` are not counted either; the routes past `ROUTES_PER_CALL` are, in the pair's note (`<n> calls matched more than 10 routes`).
 12. **The linker's HTTP step has a work bound.** `graph_link.HTTP_WORK` (1,000,000 units a pair: a route and its segments indexed, a bucket entry read, a candidate, a route scored, the index included) stops the step; the calls not matched by then give no row and are counted in the pair's note: `<n> calls past the work bound of 1000000 were not matched`. A known limit of recall: when many of a provider's files share a common segment (`api`, `v1`), a pair with many calls can reach the bound. The rows are capped at `ROWS_PER_PAIR` before they are merged, with the same output.
 13. **The linker indexes the offer's routes by each literal segment** (the spec's Security section said "by their last literal segment"; its sentence now says what was built). Indexing by the last segment alone would miss a real suffix match: the call `/b/:` matches the route `/a/b/c`, whose last literal segment is `c`. Each literal segment of a route names the files that hold it, and a file's routes are kept in buckets by their last segment, which only filters what is scored and is exact with respect to `match`.
-14. **A consumer's calls share the ask's budget.** `call:` wants are read in the same `graph_store.ask` query as K3a's and K3b's wants and count toward `ASK_MAX`. Past 50,000 wants, a consumer with many calls can crowd out its module and proto wants, even with no `workspace.calls` line. A known limit.
+14. **A consumer's calls take what is left of the ask's budget.** `call:` wants are read in a second `graph_store.ask` query, after K3a's and K3b's wants, for what the needs and those wants leave of `ASK_MAX` (as `offer` reads routes last), so a consumer with many calls never crowds out its module and proto wants. The final review found the first build read them in one query on equal terms (security audit L6).
 15. **`counts()["calls"]` is absent at 0.** `graph_store.counts` gives `calls` only above 0; the views read it with a default, so `graph status --json` always carries `"calls"` (0 when there is none) and the text line shows `calls <n>` only above 0, as section 7 says.
 16. **What the readers do where the spec is silent:**
     - a C# interpolated string with no hole in a route attribute is read as a literal;
@@ -648,6 +657,19 @@ carries the same items. The final review's findings (the security audit) are add
 18. **`graph query` takes a query's words as alternatives**, as K1's search does. `graph query read_greeting --kind route` gives the handler's route first, and also the other `greeting` route and the OpenAPI operation whose summary says "Read"; `graph query greetings --kind route` gives exactly the two FastAPI routes (success criterion 2, `test_query_finds_a_code_route_by_its_handler_and_its_path`).
 19. **The walker tests run on the `exact` worker fixture.** The plan named a `syntax_lang` fixture that does not exist, so the TypeScript, C#, Java and Go readers' tests were written against each test file's existing `exact` worker fixture; they ran, and none was skipped.
 20. **The prompt group's text check admits `{}`.** `context_pack._IMPACT_TEXT` had no `{` or `}`, so an `http` row whose key holds a parameter (`web.js:5 calls GET /v1/users/{} …`) failed the check and was counted in "and N more" instead of shown in the plan and review prompts. It now admits `{}` as a pair, and only as a pair. The end-to-end test of success criterion 1 on `openapi.yaml` found it.
+21. **Across repositories a match needs 2 equal literal positions** (security audit M1, ruling 8). `graph_link` refuses a route that `match` accepts but that shares fewer than 2 compared positions holding the same literal on both sides (`graph_http.equal_literals`, `CROSS_LITERALS`), and the pair's note counts the calls refused (`<n> calls matched routes on one literal only, which were not linked`). A matched provider key reveals the consumer's matched suffix, so a hostile provider's broad routes (`ANY /:/charges`, `ANY /keys/:`) were an oracle for the consumer's calls to other services. The in-repository match is unchanged. The cost is recall: `/users/{id}` no longer reaches `/v1/users/{id}` across repositories, and the workspace fixture's `web.js` call is written `${API}/v1/users/${id}`.
+22. **The token rule judges each piece of a segment that holds a hole** (security audit L1, ruling 9). A segment such as `:T0123456789abcdefXYZ` (a hole, then a token) was kept, since only a segment with no `:` was judged; now each piece between its `:`s is, so it becomes `:`, and `:.json` stays. The leading `./` and `../` of a call are stripped in one linear pass (security audit L5: a long run of them was quadratic).
+23. **A route's signature is built from the checked path** (security audit L2, ruling 9). The signature kept the path as the framework wrote it, before the token rule, so a token-shaped literal reached the store there. `graph_http.signature`, shared by the four readers, prints each segment the token rule would write `:` as `{}` and keeps every other segment, parameter names included, as written.
+24. **`workspace.calls` is checked again where rows are read** (security audit L3, ruling 10). `graph_links.load` drops an `http` row whose pair was joined without `calls`, and `graph impact`, the run's pin, the prompts' group and the PR section drop the `http` rows of a pair no line declares now (`graph_workspace.allowed_calls`, `graph_links.http_gated`), so a removed line takes effect before the relink. The routes group says `and at least N more` when its read stopped at its cap of 501, where the count is a floor (`--json`: `routes_more_at_least`).
+25. **Known limits, parked** (ruling 11):
+    - the in-repository match has no build-wide HTTP budget, only `graph_resolve.MAX_HTTP_WORK` a calling file, so a hostile repository can slow its own `graph build --all`; a run's pin is bounded by `graph.build_timeout_s`;
+    - a schemeless host literal (`api.internal.corp/v1/x`) keeps its host as a path segment, in the consumer's own store only;
+    - a secret of 16 to 40 characters of letters only or digits only, and a short mixed one, pass the token rule's thresholds, as the spec sets them;
+    - `graph_store.routes_at` applies its SQL `LIMIT` before the key checks (item 17);
+    - `graph status --all` can print `(linked)` for a `workspace.calls` line of a member that the relink refuses; the relink's refusal note is printed too;
+    - every edit to a router file resolves again the callers that share a common `httpseg:` key with it, a cost of the delta;
+    - the linker's recall drops when many of a provider's files share a common segment (item 12);
+    - a Java type with more than 64 modifiers loses its type-level prefix (item 16).
 
 ## Next step
 

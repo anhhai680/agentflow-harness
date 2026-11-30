@@ -452,6 +452,14 @@ def test_a_route_has_its_lines_signature_and_doc(exact):
         "http", "GET", "/ping/:", "PingController.Ping", 5, "GET /ping/{n}", "Pings once.")
 
 
+def test_a_token_in_a_route_template_never_reaches_the_signature(exact):  # final audit L2
+    src = ('[ApiController]\npublic class HookController : ControllerBase {\n'
+           '    [HttpGet("plain/ghp0123456789abcdefABCDEF0123")] public IActionResult Plain() => Ok();\n}\n')
+    (r,) = _http(exact, src).routes
+    assert (r.path, r.signature) == ("/plain/:", "GET /plain/{}")
+    assert "ghp0123456789" not in json.dumps(gm.to_json(_http(exact, src)))
+
+
 def test_the_controller_gate(exact):
     plain = 'public class Helper { [HttpGet("a/b")] public int X() => 1; }\n'
     assert _http(exact, plain).routes == ()
@@ -835,6 +843,6 @@ def test_the_csharp_http_reader_imports_only_the_standard_library_and_the_graph_
     assert not any("yaml" in line or "tree_sitter" in line for line in lines)
     engine = [line for line in lines if line.startswith(("from agentflow", "import agentflow"))]
     assert engine[0] == "from agentflow.graph_http import ("
-    assert engine[1:] == ["from agentflow.graph_model import NAME_MAX, ROUTE_METHODS, SIGNATURE_MAX, Call, Import, Route, ident, text"]
+    assert engine[1:] == ["from agentflow.graph_model import NAME_MAX, ROUTE_METHODS, Call, Import, Route, ident"]
     with open(graph_syntax.__file__.replace("graph_syntax.py", "graph_syntax_csharp.py"), encoding="utf-8") as fh:
         assert "from agentflow.graph_http_csharp import read as read_http" in fh.read().splitlines()

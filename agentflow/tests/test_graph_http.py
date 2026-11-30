@@ -149,3 +149,58 @@ def test_imports_any():
     assert imports_any(imports, ["@nestjs"])
     assert not imports_any(imports, ["fast"])
     assert not imports_any(imports, [])
+
+
+# --- the final audit's findings ---
+
+
+@pytest.mark.parametrize("parts", [
+    ["/hook/", None, "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4"],
+    ["/hook/", None, "T0123456789abcdefXYZ"],
+])
+def test_the_token_rule_judges_each_piece_of_a_segment_with_a_hole(parts):  # audit L1
+    assert call_template(parts) == "/hook/:"
+
+
+def test_a_written_parameter_beside_a_token_does_not_keep_the_token():  # audit L1
+    assert code_template("/hook/{id}T0123456789abcdefXYZ") == "/hook/:"
+    assert token_safe("/files/:.json") == "/files/:.json"
+    assert token_safe("/v1/:x/:") == "/v1/:x/:"
+    assert call_template(["/files/", None, ".json"]) == "/files/:.json"
+
+
+@pytest.mark.parametrize("parts, key", [
+    (["./a/b"], "/a/b"), (["../../a"], "/a"), (["././x"], "/x"), (["./../a/./b"], "/a/./b"), (["a/b"], "/a/b"), (["./."], "/."),
+])
+def test_leading_dot_segments_are_stripped(parts, key):  # audit L5: the same result as the old loop
+    assert call_template(parts) == key
+
+
+def test_a_megabyte_of_leading_dot_segments_is_stripped_in_linear_time():  # audit L5
+    import time
+
+    started = time.monotonic()
+    assert call_template(["./" * 500_000 + "a/b"]) == "/a/b"
+    assert time.monotonic() - started < 1.0
+
+
+@pytest.mark.parametrize("call, route, n", [
+    (("GET", "/v1/greetings/:"), ("GET", "/v1/greetings/:"), 2),
+    (("POST", "/v1/stripe/charges"), ("ANY", "/:/charges"), 1),
+    (("GET", "/users/:"), ("GET", "/v1/users/:"), 1),
+    (("GET", "/API/Users/42"), ("GET", "/api/users/:"), 2),
+    (("GET", "/files/:.json"), ("GET", "/files/:.json"), 1),  # a segment holding `:` is no literal
+    (("GET", "/a/b"), ("ANY", "/a/b"), 2),
+])
+def test_equal_literals_counts_the_compared_literal_positions(call, route, n):  # audit M1
+    assert graph_http.equal_literals(call[1], route[1]) == n
+
+
+def test_a_signature_never_shows_a_token_shaped_segment():  # audit L2
+    sig = graph_http.signature
+    assert sig("GET", "/plain/ghp0123456789abcdefABCDEF0123") == "GET /plain/{}"
+    assert sig("POST", "/hooks/{team}xoxb4711a1b2c3d4e5f6a7b8c9d0e1f2") == "POST /hooks/{}"
+    assert sig("GET", "/v1/greetings/{name}") == "GET /v1/greetings/{name}"
+    assert sig("GET", "/users/:id/orders") == "GET /users/:id/orders"
+    assert sig("GET", "/u/<int:id>/" + "a" * 41) == "GET /u/<int:id>/{}"
+    assert len(sig("GET", "/" + "/".join(["abc"] * 400))) == graph_http.SIGNATURE_MAX

@@ -19,16 +19,19 @@ from agentflow.graph_model import (
     MAX_CALLS,
     MAX_ROUTES,
     ROUTE_METHODS,
+    SIGNATURE_MAX,
     Call,
     Import,
     Route,
     route_path_ok,
     route_template,
     rpc_path_ok,
+    text,
 )
 
 TOKEN_MIN, TOKEN_MAX = 16, 40  # a literal segment this long that mixes letters and digits, or longer than the max, is a token
 ROUTES_PER_CALL = 10  # the matches kept for one call
+CROSS_LITERALS = 2  # equal literal positions a match across repositories needs (`equal_literals`)
 SEGMENT_LOOKUPS = 8  # `httpseg:` keys a call wants (its last literal segments)
 HTTP_CANDIDATES = 200  # candidate files a call is matched against
 OPERANDS_MAX = 16  # operands of a concatenation a reader follows
@@ -41,23 +44,35 @@ _BRACES = re.compile(r"\{[^{}/]*\}")  # `{id}`, `{id:int}`, `{id?}`, `{*rest}`, 
 _ANGLES = re.compile(r"<[^<>/]*>")  # `<id>`, `<int:id>`
 _COLON_SEGMENT = re.compile(r":[A-Za-z_][A-Za-z0-9_]*\??")  # a whole segment: `:id`
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+_DOT_LEAD = re.compile(r"(?:\.\.?/)*")  # leading `./` and `../` segments
 
 
 def token_safe(template: str) -> str:
-    """`template` with each literal segment that looks like a token written `:`: 16 characters or more holding both a
-    letter and a digit, or more than 40 characters. A segment that holds `:` is left as it is."""
+    """`template` with each segment that looks like a token written `:` (`token_shaped`). A segment that holds `:` is
+    judged by its pieces, so `:T0123456789abcdefXYZ` (a hole, then a token) is `:` and `:.json` stays."""
     if template == "/":
         return template
-    out = []
-    for seg in template.split("/")[1:]:
-        if ":" not in seg and (len(seg) > TOKEN_MAX or (len(seg) >= TOKEN_MIN and _mixed(seg))):
-            seg = ":"
-        out.append(seg)
-    return "/" + "/".join(out)
+    return "/" + "/".join(":" if token_shaped(seg) else seg for seg in template.split("/")[1:])
+
+
+def token_shaped(seg: str) -> bool:
+    """Whether a piece of `seg` between its `:`s looks like a token: 16 characters or more holding both a letter and a
+    digit, or more than 40 characters."""
+    return any(len(piece) > TOKEN_MAX or (len(piece) >= TOKEN_MIN and _mixed(piece)) for piece in seg.split(":"))
 
 
 def _mixed(seg: str) -> bool:
     return any(c.isalpha() for c in seg) and any(c.isdigit() for c in seg)
+
+
+def signature(method: str, written: str) -> str:
+    """A route node's signature: `method` and the path as the framework wrote it (parameter names kept), with each
+    segment the token rule would write `:` printed `{}`, cut to `SIGNATURE_MAX`. A token never reaches it."""
+    segs = []
+    for seg in written.split("/"):
+        shape = ":" if _COLON_SEGMENT.fullmatch(seg) else _ANGLES.sub(":", _BRACES.sub(":", seg))
+        segs.append("{}" if token_shaped(shape) else seg)
+    return text(f"{method} {'/'.join(segs)}", SIGNATURE_MAX)
 
 
 def code_template(raw: str) -> str | None:
@@ -95,8 +110,8 @@ def call_template(parts: Sequence[str | None]) -> str | None:
         return None
     items = _cut_query(items)
     text = "".join("{h}" if p is None else p for p in items)
-    while text.startswith(("./", "../")):
-        text = text[text.index("/") + 1 :]
+    lead = _DOT_LEAD.match(text)  # one linear pass: a loop of slices is quadratic on a long run of `./`
+    text = text[lead.end() :] if lead else text
     if not text.startswith("/"):
         text = "/" + text
     key = route_template(text)
@@ -219,6 +234,16 @@ def match(call_method: str, call_path: str, route_method: str, route_path: str) 
         if ":" not in x:
             literal = True
     return n if literal else 0
+
+
+def equal_literals(call_path: str, route_path: str) -> int:
+    """The positions `match` compares (from the end, until the shorter template runs out) whose segments are literal
+    on both sides (neither holds `:`) and equal ignoring ASCII case. A row across repositories needs `CROSS_LITERALS`:
+    a broad route such as `/:/charges` would otherwise tell its provider the segments of a consumer's calls to other
+    services."""
+    a, b = _segments(call_path), _segments(route_path)
+    return sum(1 for i in range(1, min(len(a), len(b)) + 1)
+               if ":" not in a[-i] and ":" not in b[-i] and a[-i].lower() == b[-i].lower())
 
 
 @dataclass

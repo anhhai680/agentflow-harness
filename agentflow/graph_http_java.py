@@ -41,8 +41,9 @@ from agentflow.graph_http import (
     code_template,
     imports_any,
     join,
+    signature,
 )
-from agentflow.graph_model import NAME_MAX, ROUTE_METHODS, SIGNATURE_MAX, Call, Import, Route, ident, text
+from agentflow.graph_model import NAME_MAX, ROUTE_METHODS, Call, Import, Route, ident
 
 WEB_GATE = ("org.springframework.web.bind.annotation",)
 FEIGN_GATE = ("org.springframework.cloud.openfeign",)
@@ -499,7 +500,7 @@ def _emit(walk, attrs: list, prefixes: list, kind: str, found: Found, line: int,
         if kind == "calls":
             found.calls.append(Call(verb, template, line, "declared"))
         else:
-            found.routes.append(Route("http", verb, template, handler, line, text(f"{verb} {written}", SIGNATURE_MAX), doc))
+            found.routes.append(Route("http", verb, template, handler, line, signature(verb, written), doc))
 
 
 # --- calls ---

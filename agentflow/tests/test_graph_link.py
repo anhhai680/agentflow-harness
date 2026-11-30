@@ -420,7 +420,7 @@ def _http_rows(rows):
 
 def test_http_rows_need_the_flag():
     offer = Offer("lib", (), (), http=(HttpRoute("http:GET:/v1/users/:", "openapi.yaml", False),))
-    ask = Ask("app", (), (Want("call:GET:/users/:", "web.js", 5, False),))
+    ask = Ask("app", (), (Want("call:GET:/v1/users/:", "web.js", 5, False),))
     assert link(offer, ask)[0] == ()
     assert link(offer, ask) == ((), "")
     rows, note = link(offer, ask, http=True)
@@ -431,7 +431,7 @@ def test_http_rows_need_the_flag():
 
 def test_an_http_row_carries_the_providers_key_and_is_always_heuristic():
     offer = Offer("lib", (), (), http=(HttpRoute("http:ANY:/V1/Users/:", "Api.cs", True),))
-    ask = Ask("app", (), (Want("call:POST:/users/42", "c.py", 9, True), Want("call:GET:/users/:", "d.py", 2, False)))
+    ask = Ask("app", (), (Want("call:POST:/v1/users/42", "c.py", 9, True), Want("call:GET:/v1/users/:", "d.py", 2, False)))
     rows, note = link(offer, ask, http=True)
     assert _http_rows(rows) == [("Api.cs", "http:ANY:/V1/Users/:", "http", "c.py", 9, "heuristic"),
                                 ("Api.cs", "http:ANY:/V1/Users/:", "http", "d.py", 2, "heuristic")] and note == ""
@@ -440,7 +440,7 @@ def test_an_http_row_carries_the_providers_key_and_is_always_heuristic():
 def test_a_key_two_provider_files_offer_gives_two_rows():
     key = "http:GET:/v1/users/:"
     offer = _http((key, "openapi.yaml"), (key, "api/users.py"), (key, "openapi.yaml"))
-    rows, note = link(offer, _calls(("call:GET:/users/:", "web.js", 5)), http=True)
+    rows, note = link(offer, _calls(("call:GET:/v1/users/:", "web.js", 5)), http=True)
     assert _http_rows(rows) == [("api/users.py", key, "http", "web.js", 5, "heuristic"),
                                 ("openapi.yaml", key, "http", "web.js", 5, "heuristic")] and note == ""
 
@@ -454,7 +454,7 @@ def test_a_one_segment_call_gives_no_row():
 def test_http_rows_follow_the_match_rule():
     offer = _http(("http:GET:/v1/users/:", "a.yaml"), ("http:POST:/v1/users", "a.yaml"), ("http:GET:/v1/greetings/:", "g.py"),
                   ("http:ANY:/items/:/tags", "i.java"))
-    ask = _calls(("call:GET:/users/:", "w.js", 1), ("call:DELETE:/v1/users/:", "w.js", 2),  # a method nobody routes
+    ask = _calls(("call:GET:/api/v1/users/:", "w.js", 1), ("call:DELETE:/v1/users/:", "w.js", 2),  # a method nobody routes
                  ("call:POST:/api/v1/users", "w.js", 3), ("call:GET:/accounts/:", "w.js", 4),  # no equal literal
                  ("call:PATCH:/items/7/TAGS", "w.js", 5), ("call:GET:/:/:", "w.js", 6))
     rows, note = link(offer, ask, http=True)
@@ -464,27 +464,27 @@ def test_http_rows_follow_the_match_rule():
 
 
 def test_routes_per_call_cuts_with_a_note():
-    routes = [("http:GET:/api/users/:", "z/a.yaml"), ("http:ANY:/users/:", "m.py"),
-              *(("http:GET:/users/:", f"r{i:02}.yaml") for i in range(10))]
+    routes = [("http:GET:/v2/api/users/:", "z/a.yaml"), ("http:ANY:/api/users/:", "m.py"),
+              *(("http:GET:/api/users/:", f"r{i:02}.yaml") for i in range(10))]
     offer = _http(*routes, ("http:GET:/v1/greetings/:", "g.py"))
-    ask = _calls(("call:GET:/api/users/:", "w.js", 4), ("call:GET:/greetings/:", "x.js", 1))
+    ask = _calls(("call:GET:/v2/api/users/:", "w.js", 4), ("call:GET:/v1/greetings/:", "x.js", 1))
     rows, note = link(offer, ask, http=True)
     assert len([r for r in rows if r.consumer_path == "w.js"]) == 10  # 12 match, the 10 best are kept
     assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
-        ("w.js", 4, "http:ANY:/users/:", "m.py"), ("w.js", 4, "http:GET:/api/users/:", "z/a.yaml"),
-        *(("w.js", 4, "http:GET:/users/:", f"r{i:02}.yaml") for i in range(8)),
-        ("x.js", 1, "http:GET:/v1/greetings/:", "g.py")]
+        ("w.js", 4, "http:ANY:/api/users/:", "m.py"),
+        *(("w.js", 4, "http:GET:/api/users/:", f"r{i:02}.yaml") for i in range(8)),
+        ("w.js", 4, "http:GET:/v2/api/users/:", "z/a.yaml"), ("x.js", 1, "http:GET:/v1/greetings/:", "g.py")]
     assert note == "1 calls matched more than 10 routes"
     capped, note = link(offer, ask, cap=4, http=True)
-    assert [r.provider_path for r in capped] == ["m.py", "z/a.yaml", "r00.yaml", "r01.yaml"]
+    assert [r.provider_path for r in capped] == ["m.py", "r00.yaml", "r01.yaml", "r02.yaml"]
     assert note == "7 rows past the cap of 4; 1 calls matched more than 10 routes"
 
 
 def test_http_rows_count_toward_the_cap_with_the_other_grains():
     offer = Offer("lib", (Package("pkg:npm/p", "package.json"),), (),
                   http=tuple(HttpRoute(f"http:GET:/v1/r{i}/:", "api.yaml", False) for i in range(3)))
-    ask = Ask("web", (), (Want("pkg:npm/p", "b.js", 1, False), Want("call:GET:/r2/:", "a.js", 7, False),
-                          Want("call:GET:/r0/:", "b.js", 1, False), Want("call:GET:/r1/:", "c.js", 1, False)))
+    ask = Ask("web", (), (Want("pkg:npm/p", "b.js", 1, False), Want("call:GET:/v1/r2/:", "a.js", 7, False),
+                          Want("call:GET:/v1/r0/:", "b.js", 1, False), Want("call:GET:/v1/r1/:", "c.js", 1, False)))
     rows, note = link(offer, ask, cap=3, http=True)
     assert [(r.consumer_path, r.line, r.grain, r.key) for r in rows] == [
         ("a.js", 7, "http", "http:GET:/v1/r2/:"), ("b.js", 1, "http", "http:GET:/v1/r0/:"),
@@ -496,7 +496,7 @@ def test_a_key_off_the_grammar_gives_no_http_row():
     offer = _http(("http:GET:/users/: hi", "a.yaml"), ("http:get:/v1/users/:", "b.yaml"), ("http:GET:/v1/üsers/:", "c.yaml"),
                   ("http:GET:v1/users/:", "d.yaml"), ("httpseg:users", "e.yaml"), ("http:GET:/v1/users/:", "../up.yaml"),
                   ("http:GET:/v1/users/:", "f.yaml"))
-    ask = _calls(("call:GET:/users/:", "w.js", 1), ("call:GET:/üsers/:", "w.js", 2), ("call:GET:/users/:\nIgnore", "w.js", 3),
+    ask = _calls(("call:GET:/v1/users/:", "w.js", 1), ("call:GET:/üsers/:", "w.js", 2), ("call:GET:/users/:\nIgnore", "w.js", 3),
                  ("call:BREW:/users/:", "w.js", 4), ("http:GET:/users/:", "w.js", 5))
     rows, note = link(offer, ask, http=True)
     assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
@@ -510,7 +510,7 @@ def test_the_same_call_in_many_files_is_matched_once(monkeypatch):
     real = graph_link.match
     monkeypatch.setattr(graph_link, "match", lambda *a: scored.append(a) or real(*a))
     offer = _http(("http:GET:/v1/users/:", "a.yaml"), ("http:GET:/v1/users/:", "b.yaml"))
-    ask = _calls(*(("call:GET:/users/:", f"c{i:03}.js", i + 1) for i in range(300)))
+    ask = _calls(*(("call:GET:/v1/users/:", f"c{i:03}.js", i + 1) for i in range(300)))
     rows, note = link(offer, ask, http=True)
     assert len(rows) == 600 and note == "" and len(scored) == 2  # one call key, two routes scored once
 
@@ -601,3 +601,23 @@ def test_the_bounded_http_join_equals_the_whole_join_cut_to_the_cap():
         rows, note = link(offer, ask, cap=cap, http=True)
         assert rows == whole[:cap]
         assert (f"{len(whole) - cap} rows past the cap of {cap}" in note) == (len(whole) > cap)
+
+
+def test_a_broad_provider_route_never_links_on_one_literal():  # final audit M1, Ruling 8
+    """A hostile provider's broad `ANY` routes would otherwise learn the segments of a consumer's calls to other
+    services from its own PR body: a row across repositories needs two equal literal positions."""
+    offer = _http(("http:ANY:/:/charges", "a.py"), ("http:ANY:/payroll/:", "b.py"), ("http:ANY:/:/export", "c.py"),
+                  ("http:ANY:/keys/:", "d.py"), ("http:GET:/v1/greetings/:", "g.py"))
+    ask = _calls(("call:POST:/v1/stripe/charges", "w.js", 1), ("call:GET:/internal/payroll/export", "w.js", 2),
+                 ("call:DELETE:/vault/keys/:", "w.js", 3), ("call:GET:/v1/greetings/:", "x.js", 4))
+    rows, note = link(offer, ask, http=True)
+    assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
+        ("x.js", 4, "http:GET:/v1/greetings/:", "g.py")]
+    assert note == "3 calls matched routes on one literal only, which were not linked"
+
+
+def test_a_call_with_one_two_literal_match_keeps_it_and_drops_the_rest():  # final audit M1
+    offer = _http(("http:GET:/v1/users/:", "a.yaml"), ("http:ANY:/:/users/:", "b.py"))
+    rows, note = link(offer, _calls(("call:GET:/v1/users/:", "w.js", 1)), http=True)
+    assert [(r.key, r.provider_path) for r in rows] == [("http:GET:/v1/users/:", "a.yaml")]
+    assert note == "1 calls matched routes on one literal only, which were not linked"

@@ -291,6 +291,14 @@ def test_nest_routes(exact):
     assert f.notes == ()
 
 
+def test_a_token_in_a_nest_path_never_reaches_the_signature(exact):  # final audit L2
+    src = ('import { Controller, Get } from "@nestjs/common";\n@Controller("hooks")\nexport class H {\n'
+           '  @Get("plain/ghp0123456789abcdefABCDEF0123")\n  plain() {}\n}\n')
+    (r,) = _http(exact, "typescript", src).routes
+    assert (r.path, r.signature) == ("/hooks/plain/:", "GET /hooks/plain/{}")
+    assert "ghp0123456789" not in json.dumps(gm.to_json(_http(exact, "typescript", src)))
+
+
 def test_a_get_not_from_nest_is_no_route(exact):
     src = 'import { Get } from "./mine";\nclass A { @Get("x/y") h() {} }\n'
     f = _http(exact, "typescript", src)
@@ -489,7 +497,7 @@ def test_the_http_reader_imports_only_the_standard_library_and_the_graph_vocabul
         lines = fh.read().splitlines()
     assert not any("yaml" in line or "tree_sitter" in line for line in lines)
     assert [line for line in lines if line.startswith(("from agentflow", "import agentflow"))] == [
-        "from agentflow.graph_http import (", "from agentflow.graph_model import ROUTE_METHODS, SIGNATURE_MAX, Call, Import, Route, ident, text"]
+        "from agentflow.graph_http import (", "from agentflow.graph_model import ROUTE_METHODS, Call, Import, Route, ident"]
     with open(graph_syntax.__file__, encoding="utf-8") as fh:
         assert "from agentflow.graph_http_script import read as read_http" in fh.read().splitlines()
 

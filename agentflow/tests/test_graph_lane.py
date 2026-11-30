@@ -11,7 +11,7 @@ from conftest import run_git, with_doubt
 from test_feature_lane import BIG, IMPL, REVIEW, TITLES, plan_text
 from test_graph_workspace import HTTP_CASES
 
-from agentflow import context_pack, graph_build, graph_impact, graph_lane, graph_pin, lanes, sources
+from agentflow import context_pack, graph_build, graph_impact, graph_lane, graph_links, graph_pin, lanes, sources
 from agentflow.config import Phase, Step, load_config
 from agentflow.conditions import make_ctx
 from agentflow.hitl import approve
@@ -759,6 +759,16 @@ def test_a_route_change_names_its_http_callers_in_the_plan_prompt(workspace, fak
     lib = http_lib_run(workspace, fake, setup, change)
     assert lib.step("plan/plan", "plan") == "done"
     check_http_group(lib, lib.prompt("plan/plan"), setup, change)
+
+
+def test_a_line_removed_after_the_pin_drops_the_http_rows_from_the_plan_prompt(workspace, fake):  # audit L3
+    import test_graph_workspace as wks
+
+    lib = http_lib_run(workspace, fake, "declared", "toylib/api.py")
+    wks.write_user([workspace.lib, workspace.app, workspace.stray], graph=True)  # the pinned links keep the HTTP rows
+    assert any(row.grain == "http" for row in graph_links.load(graph_pin.links_path(lib.run)).rows)
+    assert lib.step("plan/plan", "plan") == "done"
+    check_http_group(lib, lib.prompt("plan/plan"), "line removed", "toylib/api.py")
 
 
 @pytest.mark.parametrize("setup,change", HTTP_CASES)

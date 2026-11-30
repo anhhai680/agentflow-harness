@@ -392,7 +392,7 @@ def impact_lines(result: Impact) -> list[str]:
     lines += ["", "Routes in the changed paths:"]
     lines += [_route_line(route) for route in result.routes] or ["- none"]
     if result.routes_more:
-        lines.append(f"- and {result.routes_more} more")
+        lines.append(f"- and {'at least ' if result.routes_capped else ''}{result.routes_more} more")
     lines.append(ROUTES_TAIL)
     if result.dropped:
         lines += ["", f"note: left out {_plural(result.dropped, 'link row')} that failed their checks"]
@@ -416,7 +416,7 @@ def impact_json(result: Impact) -> dict:
                              for group in result.outside],
             "repos_more": result.repos_more, "off": result.off, "dropped": result.dropped,
             "routes": [{"route": key_text(route.key) or "?", "path": route.path, "line": route.line} for route in result.routes],
-            "routes_more": result.routes_more}
+            "routes_more": result.routes_more, "routes_more_at_least": result.routes_capped}
 
 
 # --- query ---

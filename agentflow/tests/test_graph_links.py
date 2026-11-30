@@ -342,7 +342,7 @@ def test_a_calls_value_of_the_wrong_type_drops_the_pair(tmp_path):
 
 def test_an_http_row_loads_only_when_its_key_fits(tmp_path):
     path = tmp_path / "links.sqlite"
-    save(path, sample())
+    save(path, dataclasses.replace(sample(), pairs={("a", "b"): Pair("a", "b", "d1", "d2", "", True)}))
     for key, grain in [("http:GET:/users/: hi", "http"), ("call:GET:/a/b", "http"), ("http:get:/a/b", "http"),
                        ("http:GET:/a/b", "module"), ("http:GET:/a/b", "proto"), ("httpseg:a", "http"),
                        ("py:a.b", "http"), ("grpc:a.b/C", "http")]:
@@ -353,3 +353,24 @@ def test_an_http_row_loads_only_when_its_key_fits(tmp_path):
     assert gl.GRAINS == ("package", "module", "proto", "http")
     assert [(r.key, r.grain, r.consumer_path, r.line) for r in got.rows[1:]] == [
         ("http:ANY:/v1/users/:", "http", "web.js", 5)]
+
+
+HTTP_ROW = Row("a", "openapi.yaml", "openapi.yaml", "http:ANY:/v1/users/:", "http", "b", "web.js", 5, "heuristic")
+
+
+def test_an_http_row_of_a_pair_joined_without_calls_is_dropped_on_load(tmp_path):  # final audit L3, Ruling 10
+    path = tmp_path / "links.sqlite"
+    repos = sample().repos
+    save(path, LinkSet(repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", True)}, (ROW, HTTP_ROW)))
+    assert load(path).rows == (ROW, HTTP_ROW)
+    save(path, LinkSet(repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", False)}, (ROW, HTTP_ROW)))
+    assert load(path).rows == (ROW,)
+    save(path, LinkSet(repos, {}, (ROW, HTTP_ROW)))  # no pair at all: no consent either
+    assert load(path).rows == (ROW,)
+
+
+def test_http_gated_keeps_the_http_rows_of_the_allowed_pairs_only():  # final audit L3, Ruling 10
+    links = LinkSet(sample().repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", True)}, (ROW, HTTP_ROW))
+    assert gl.http_gated(links, frozenset()).rows == (ROW,)
+    assert gl.http_gated(links, frozenset({("a", "b")})).rows == (ROW,)  # the pairs are (consumer, provider)
+    assert gl.http_gated(links, frozenset({("b", "a")})) == links

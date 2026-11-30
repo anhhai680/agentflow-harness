@@ -2283,6 +2283,22 @@ def test_a_route_change_names_its_http_callers_in_the_pr_body(workspace, fake, s
             assert "### `app`" not in section and "In app: " not in section
 
 
+def test_a_line_removed_after_the_pin_drops_the_http_rows_from_the_pr_body(workspace, fake):  # final audit L3
+    import test_graph_lane as tgl
+    import test_graph_workspace as wks
+
+    from agentflow.feature_lane import render_pr_body
+
+    lib = tgl.http_lib_run(workspace, fake, "declared", "toylib/api.py")
+    wks.write_user([workspace.lib, workspace.app, workspace.stray], graph=True)  # the pinned links keep the HTTP rows
+    lib.run.emit("run_updated", worktree=str(workspace.lib))
+    lib.run.refresh()
+    body = render_pr_body(lib.run)
+    section = impact_part(body)
+    assert "(http, " not in body and "app/client.py" not in body and "web.js:5" not in body
+    assert "`pyproject.toml depends on pypi/toylib (package, exact)`" in section and "In app: " in section
+
+
 def test_pr_body_names_no_local_path(workspace_run_after_build, workspace):   # success criterion 5
     from agentflow.feature_lane import render_pr_body
 

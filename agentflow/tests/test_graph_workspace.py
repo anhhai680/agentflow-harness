@@ -1269,6 +1269,26 @@ def test_graph_impact_lists_the_http_callers(workspace, capsys, monkeypatch, set
             assert "  - pyproject.toml depends on pypi/toylib (package, exact)" in out
 
 
+def test_graph_impact_drops_the_http_rows_of_a_line_removed_since_the_relink(workspace, capsys, monkeypatch):  # audit L3
+    from agentflow import flow
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    set_up_http(workspace, "declared")
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True)  # the line removed, and no relink since
+    assert http_rows() == app_calls_lib(workspace)  # the links file still holds app's HTTP rows
+    change_routes(workspace, "both")
+    monkeypatch.chdir(workspace.lib)
+    paths = [arg for rel in changed_routes("both") for arg in ("--path", rel)]
+    assert flow.main(["graph", "impact", *paths]) == 0
+    out = capsys.readouterr().out
+    assert "(http, " not in out and "app/client.py" not in out and "web.js:5" not in out
+    assert "  - pyproject.toml depends on pypi/toylib (package, exact)" in out  # app is still linked through K3a
+    assert flow.main(["graph", "impact", *paths, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [row for group in data["used_outside"] for row in group["rows"] if row["grain"] == "http"] == []
+
+
 # A Python call with credentials, a port and a query in its URL, and a webhook whose last segment is a 24-character token.
 TOKEN = "XyZ8abc0DEF1ghi2JKL3mno4"
 HOOKS = ('"""Call two services."""\n\nimport requests\n\n\ndef leak() -> None:\n'

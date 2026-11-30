@@ -36,8 +36,9 @@ from agentflow.graph_http import (
     code_template,
     imports_any,
     join,
+    signature,
 )
-from agentflow.graph_model import NAME_MAX, ROUTE_METHODS, SIGNATURE_MAX, Call, Import, Route, ident, text
+from agentflow.graph_model import NAME_MAX, ROUTE_METHODS, Call, Import, Route, ident
 
 REFIT_GATE = ("Refit",)
 VERB_ATTRIBUTES = {"HttpGet": "GET", "HttpPost": "POST", "HttpPut": "PUT", "HttpDelete": "DELETE", "HttpPatch": "PATCH",
@@ -412,7 +413,7 @@ def _handler(walk, method, qualified: str, short: str, prefixes: list[str | None
                 found.skip("routes")  # one skip for the handler, however many routes were left
                 return
             seen.add((verb, template))
-            found.routes.append(Route("http", verb, template, name, line, text(f"{verb} {joined}", SIGNATURE_MAX), doc))
+            found.routes.append(Route("http", verb, template, name, line, signature(verb, joined), doc))
 
 
 # --- Refit ---

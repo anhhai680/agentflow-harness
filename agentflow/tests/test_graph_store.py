@@ -902,6 +902,22 @@ def test_the_offer_and_the_ask_are_capped(store, monkeypatch):
     assert len(off.packages) + len(off.modules) == 3 and len(ask.needs) + len(ask.wants) == 2
 
 
+def test_calls_take_only_what_the_other_wants_leave_of_the_ask(store, monkeypatch):  # final review, audit L6
+    """A heavy HTTP consumer never crowds out K3a/K3b wants: `call:` keys are read last, for the rest of `ASK_MAX`."""
+    monkeypatch.setattr(gs, "ASK_MAX", 4)
+    _, ask, _ = _planted(
+        store,
+        nodes=[("needs", "pkg:pypi/d", "pyproject.toml")],
+        wants=[*((f"call:GET:/a{i}/b", "a.py") for i in range(5)), ("py:ext", "z.py"), ("proto:acme.v1", "z.proto")],
+    )
+    assert [w.key for w in ask.needs] == ["pkg:pypi/d"]
+    assert [w.key for w in ask.wants] == ["proto:acme.v1", "py:ext", "call:GET:/a0/b"]
+    monkeypatch.setattr(gs, "ASK_MAX", 3)
+    _, ask, _ = _planted(gs.path_for(store.parent / "full"), wants=[("call:GET:/a/b", "a.py"), ("py:e1", "z.py"),
+                                                                    ("py:e2", "z.py"), ("py:e3", "z.py")])
+    assert [w.key for w in ask.wants] == ["py:e1", "py:e2", "py:e3"]
+
+
 def test_link_digest_is_sixteen_hex_and_follows_the_keys(store, tmp_path):
     rows = dict(nodes=[("provides", "pkg:pypi/lib", "pyproject.toml")], wants=[("py:ext", "lib/a.py")])
     *_, first = _planted(store, **rows)

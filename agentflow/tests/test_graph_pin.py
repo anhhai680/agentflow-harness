@@ -718,6 +718,18 @@ def test_an_unreadable_links_file_after_a_failed_relink_pins_empty_links(workspa
     assert run.state["graph"]["links"] == {"rows": 0, "repos": 0} and run_links(run) == graph_links.EMPTY
 
 
+def test_a_failed_relink_pins_no_http_row_of_a_line_removed_since(workspace, monkeypatch):  # final audit L3
+    wks.set_up_http(workspace, "declared")  # the links file holds app's two HTTP rows
+    wks.write_user([workspace.lib, workspace.app, workspace.stray], graph=True)  # the line removed, not relinked
+    assert wks.http_rows() == wks.app_calls_lib(workspace)
+    monkeypatch.setattr(graph_workspace, "relink",
+                        lambda *a, **k: (_ for _ in ()).throw(graph_links.LinksBusy("held")))
+    run = lib_run(workspace)
+    assert stale_reasons(run) == ["links: another relink is running"]
+    pinned = run_links(run)
+    assert [row for row in pinned.rows if row.grain == "http"] == [] and run.state["graph"]["links"] == {"rows": 5, "repos": 1}
+
+
 def test_a_links_file_that_cannot_be_written_pins_no_links(workspace, monkeypatch):
     real = graph_links.save
 

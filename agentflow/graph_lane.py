@@ -290,6 +290,7 @@ class GraphLane:
         except Exception:  # the reason is fixed: an error's text may quote a sibling's value or a path
             self._graph_stale(LINKS_UNREADABLE)
             return None
+        links = graph_links.http_gated(links, graph_workspace.allowed_calls())  # a line removed since the pin
         try:
             provider = graph_workspace.member_id(pack.checkout_root(self.ctx.repo))  # type: ignore[attr-defined]
         except Exception:

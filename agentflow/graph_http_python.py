@@ -24,8 +24,9 @@ from agentflow.graph_http import (
     code_template,
     imports_any,
     join,
+    signature,
 )
-from agentflow.graph_model import DOC_MAX, ROUTE_METHODS, SIGNATURE_MAX, Call, Import, Route, ident, text
+from agentflow.graph_model import DOC_MAX, ROUTE_METHODS, Call, Import, Route, ident, text
 
 ROUTE_GATE = ("fastapi", "flask")
 CALL_GATE = ("requests", "httpx", "aiohttp", "fastapi.testclient", "starlette.testclient")
@@ -143,7 +144,7 @@ def _routes(fn: ast.FunctionDef | ast.AsyncFunctionDef, prefixes: dict[str, str]
                 found.skip("routes")
                 continue
             made += 1
-            found.routes.append(Route("http", method, template, name, line, text(f"{method} {joined}", SIGNATURE_MAX), doc))
+            found.routes.append(Route("http", method, template, name, line, signature(method, joined), doc))
 
 
 def _route_path(deco: ast.Call) -> str | None:

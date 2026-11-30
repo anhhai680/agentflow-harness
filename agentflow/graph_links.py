@@ -190,8 +190,9 @@ def load(path: Path) -> LinkSet:
     """The links at `path`: `EMPTY` when there is no file, `Unusable` when it is not a links file of this schema.
 
     Rows that fail a check drop out, and a pair or row naming a repository that is not among the valid `repos` goes
-    with it. At most `MAX_REPOS` repositories, `MAX_PAIRS` pairs, `ROWS_PER_PAIR` rows for one
-    provider and consumer and `MAX_ROWS` rows in all are read."""
+    with it. An `http` row loads only when its pair was joined with `calls` (a `workspace.calls` line's consent). At
+    most `MAX_REPOS` repositories, `MAX_PAIRS` pairs, `ROWS_PER_PAIR` rows for one provider and consumer and
+    `MAX_ROWS` rows in all are read."""
     path = Path(path)
     try:
         os.lstat(path)
@@ -221,6 +222,8 @@ def load(path: Path) -> LinkSet:
             row = _row(raw)
             if row is None or row.provider not in repos or row.consumer not in repos:
                 continue  # a row of a repository that was dropped (or never listed) is dropped with it
+            if row.grain == "http" and not getattr(pairs.get((row.provider, row.consumer)), "calls", False):
+                continue  # an HTTP row needs the consent its pair was joined with
             ends = (row.provider, row.consumer)
             if per_pair.get(ends, 0) >= ROWS_PER_PAIR:
                 continue
@@ -249,6 +252,13 @@ def restricted(links: LinkSet, keep: set[str] | frozenset[str]) -> LinkSet:
     return LinkSet({rid: repo for rid, repo in links.repos.items() if rid in keep},
                    {ends: pair for ends, pair in links.pairs.items() if ends[0] in keep and ends[1] in keep},
                    tuple(row for row in links.rows if row.provider in keep and row.consumer in keep))
+
+
+def http_gated(links: LinkSet, calls: set[tuple[str, str]] | frozenset[tuple[str, str]]) -> LinkSet:
+    """`links` without the `http` rows whose `(consumer, provider)` is not in `calls` (`graph_workspace.allowed_calls`):
+    a `workspace.calls` line removed since the rows were joined takes its consent with it where they are read."""
+    rows = tuple(row for row in links.rows if row.grain != "http" or (row.consumer, row.provider) in calls)
+    return links if len(rows) == len(links.rows) else LinkSet(links.repos, links.pairs, rows)
 
 
 # --- writing ---
