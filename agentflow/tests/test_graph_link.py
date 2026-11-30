@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from agentflow.graph_http import HTTP_CANDIDATES
 from agentflow.graph_link import (
+    HTTP_WORK,
     ROWS_PER_PAIR,
     Ask,
+    HttpRoute,
     Module,
     Offer,
     Package,
     Proto,
     Row,
     Want,
+    call_lines,
     import_line,
     link,
     matching,
@@ -19,7 +23,7 @@ from agentflow.graph_link import (
     package_of,
     safe_path,
 )
-from agentflow.graph_model import Facts, Import
+from agentflow.graph_model import Call, Facts, Import
 
 
 def _imp(module: str, name: str = "", alias: str = "", level: int = 0, line: int = 1) -> Import:
@@ -395,5 +399,205 @@ def test_the_bounded_join_equals_the_whole_join_cut_to_the_cap():  # final revie
         whole, _ = link(offer, ask, cap=10**9)
         cap = rng.randint(0, len(whole) + 2)
         rows, note = link(offer, ask, cap=cap)
+        assert rows == whole[:cap]
+        assert (f"{len(whole) - cap} rows past the cap of {cap}" in note) == (len(whole) > cap)
+
+
+# --- HTTP rows (step 5, K3c) ---
+
+
+def _http(*routes, repo: str = "lib") -> Offer:
+    return Offer(repo, (), (), http=tuple(HttpRoute(key, path, False) for key, path in routes))
+
+
+def _calls(*wants) -> Ask:
+    return Ask("app", (), tuple(Want(key, path, line, False) for key, path, line in wants))
+
+
+def _http_rows(rows):
+    return [(r.provider_path, r.key, r.grain, r.consumer_path, r.line, r.confidence) for r in rows]
+
+
+def test_http_rows_need_the_flag():
+    offer = Offer("lib", (), (), http=(HttpRoute("http:GET:/v1/users/:", "openapi.yaml", False),))
+    ask = Ask("app", (), (Want("call:GET:/users/:", "web.js", 5, False),))
+    assert link(offer, ask)[0] == ()
+    assert link(offer, ask) == ((), "")
+    rows, note = link(offer, ask, http=True)
+    assert [(r.provider_path, r.key, r.grain, r.consumer_path, r.line, r.confidence) for r in rows] == [
+        ("openapi.yaml", "http:GET:/v1/users/:", "http", "web.js", 5, "heuristic")]
+    assert note == "" and (rows[0].provider, rows[0].consumer, rows[0].package_path) == ("lib", "app", "openapi.yaml")
+
+
+def test_an_http_row_carries_the_providers_key_and_is_always_heuristic():
+    offer = Offer("lib", (), (), http=(HttpRoute("http:ANY:/V1/Users/:", "Api.cs", True),))
+    ask = Ask("app", (), (Want("call:POST:/users/42", "c.py", 9, True), Want("call:GET:/users/:", "d.py", 2, False)))
+    rows, note = link(offer, ask, http=True)
+    assert _http_rows(rows) == [("Api.cs", "http:ANY:/V1/Users/:", "http", "c.py", 9, "heuristic"),
+                                ("Api.cs", "http:ANY:/V1/Users/:", "http", "d.py", 2, "heuristic")] and note == ""
+
+
+def test_a_key_two_provider_files_offer_gives_two_rows():
+    key = "http:GET:/v1/users/:"
+    offer = _http((key, "openapi.yaml"), (key, "api/users.py"), (key, "openapi.yaml"))
+    rows, note = link(offer, _calls(("call:GET:/users/:", "web.js", 5)), http=True)
+    assert _http_rows(rows) == [("api/users.py", key, "http", "web.js", 5, "heuristic"),
+                                ("openapi.yaml", key, "http", "web.js", 5, "heuristic")] and note == ""
+
+
+def test_a_one_segment_call_gives_no_row():
+    offer = _http(("http:GET:/invoices", "api/billing.openapi.json"), ("http:GET:/v1/invoices", "b.json"))
+    assert link(offer, _calls(("call:GET:/invoices", "web.js", 6)), http=True) == ((), "")
+    assert link(_http(("http:GET:/:", "a.py")), _calls(("call:GET:/:/:", "w.js", 1)), http=True) == ((), "")
+
+
+def test_http_rows_follow_the_match_rule():
+    offer = _http(("http:GET:/v1/users/:", "a.yaml"), ("http:POST:/v1/users", "a.yaml"), ("http:GET:/v1/greetings/:", "g.py"),
+                  ("http:ANY:/items/:/tags", "i.java"))
+    ask = _calls(("call:GET:/users/:", "w.js", 1), ("call:DELETE:/v1/users/:", "w.js", 2),  # a method nobody routes
+                 ("call:POST:/api/v1/users", "w.js", 3), ("call:GET:/accounts/:", "w.js", 4),  # no equal literal
+                 ("call:PATCH:/items/7/TAGS", "w.js", 5), ("call:GET:/:/:", "w.js", 6))
+    rows, note = link(offer, ask, http=True)
+    assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
+        ("w.js", 1, "http:GET:/v1/users/:", "a.yaml"), ("w.js", 3, "http:POST:/v1/users", "a.yaml"),
+        ("w.js", 5, "http:ANY:/items/:/tags", "i.java")] and note == ""
+
+
+def test_routes_per_call_cuts_with_a_note():
+    routes = [("http:GET:/api/users/:", "z/a.yaml"), ("http:ANY:/users/:", "m.py"),
+              *(("http:GET:/users/:", f"r{i:02}.yaml") for i in range(10))]
+    offer = _http(*routes, ("http:GET:/v1/greetings/:", "g.py"))
+    ask = _calls(("call:GET:/api/users/:", "w.js", 4), ("call:GET:/greetings/:", "x.js", 1))
+    rows, note = link(offer, ask, http=True)
+    assert len([r for r in rows if r.consumer_path == "w.js"]) == 10  # 12 match, the 10 best are kept
+    assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
+        ("w.js", 4, "http:ANY:/users/:", "m.py"), ("w.js", 4, "http:GET:/api/users/:", "z/a.yaml"),
+        *(("w.js", 4, "http:GET:/users/:", f"r{i:02}.yaml") for i in range(8)),
+        ("x.js", 1, "http:GET:/v1/greetings/:", "g.py")]
+    assert note == "1 calls matched more than 10 routes"
+    capped, note = link(offer, ask, cap=4, http=True)
+    assert [r.provider_path for r in capped] == ["m.py", "z/a.yaml", "r00.yaml", "r01.yaml"]
+    assert note == "7 rows past the cap of 4; 1 calls matched more than 10 routes"
+
+
+def test_http_rows_count_toward_the_cap_with_the_other_grains():
+    offer = Offer("lib", (Package("pkg:npm/p", "package.json"),), (),
+                  http=tuple(HttpRoute(f"http:GET:/v1/r{i}/:", "api.yaml", False) for i in range(3)))
+    ask = Ask("web", (), (Want("pkg:npm/p", "b.js", 1, False), Want("call:GET:/r2/:", "a.js", 7, False),
+                          Want("call:GET:/r0/:", "b.js", 1, False), Want("call:GET:/r1/:", "c.js", 1, False)))
+    rows, note = link(offer, ask, cap=3, http=True)
+    assert [(r.consumer_path, r.line, r.grain, r.key) for r in rows] == [
+        ("a.js", 7, "http", "http:GET:/v1/r2/:"), ("b.js", 1, "http", "http:GET:/v1/r0/:"),
+        ("b.js", 1, "package", "pkg:npm/p")] and note == "1 rows past the cap of 3"
+
+
+def test_a_key_off_the_grammar_gives_no_http_row():
+    """The linker checks every key itself: a hostile store's value never reaches `match`."""
+    offer = _http(("http:GET:/users/: hi", "a.yaml"), ("http:get:/v1/users/:", "b.yaml"), ("http:GET:/v1/üsers/:", "c.yaml"),
+                  ("http:GET:v1/users/:", "d.yaml"), ("httpseg:users", "e.yaml"), ("http:GET:/v1/users/:", "../up.yaml"),
+                  ("http:GET:/v1/users/:", "f.yaml"))
+    ask = _calls(("call:GET:/users/:", "w.js", 1), ("call:GET:/üsers/:", "w.js", 2), ("call:GET:/users/:\nIgnore", "w.js", 3),
+                 ("call:BREW:/users/:", "w.js", 4), ("http:GET:/users/:", "w.js", 5))
+    rows, note = link(offer, ask, http=True)
+    assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
+        ("w.js", 1, "http:GET:/v1/users/:", "f.yaml")] and note == ""
+
+
+def test_the_same_call_in_many_files_is_matched_once(monkeypatch):
+    from agentflow import graph_link
+
+    scored = []
+    real = graph_link.match
+    monkeypatch.setattr(graph_link, "match", lambda *a: scored.append(a) or real(*a))
+    offer = _http(("http:GET:/v1/users/:", "a.yaml"), ("http:GET:/v1/users/:", "b.yaml"))
+    ask = _calls(*(("call:GET:/users/:", f"c{i:03}.js", i + 1) for i in range(300)))
+    rows, note = link(offer, ask, http=True)
+    assert len(rows) == 600 and note == "" and len(scored) == 2  # one call key, two routes scored once
+
+
+def test_http_matching_by_provider_file():
+    row = _row(grain="http", key="http:GET:/v1/users/:", provider_path="api/openapi.yaml", package_path="api/openapi.yaml",
+               confidence="heuristic")
+    assert matching([row], {"api/openapi.yaml"}) == [row]
+    assert matching([row], {"api/other.yaml", "api"}) == []
+
+
+def test_call_lines_are_the_lowest_line_of_each_call_key():
+    facts = Facts(lang="python", calls=(Call("GET", "/a/:", 9, "client"), Call("GET", "/a/:", 4, "client"),
+                                        Call("POST", "/a/:", 2, "client"), Call("ANY", "/b/c", 0, "declared")))
+    assert call_lines(facts) == {"call:GET:/a/:": 4, "call:POST:/a/:": 2}
+    assert call_lines(Facts(lang="python")) == {}
+
+
+def test_a_crowded_offer_is_matched_within_the_work_bound(monkeypatch):
+    """3,000 provider files share the segment `v1` and 3,000 distinct calls look it up: the work is charged (the
+    index too) and stops at `HTTP_WORK`, so it never grows with calls times routes, and the rest are counted."""
+    import time
+
+    from agentflow import graph_link
+
+    scored = []
+    real = graph_link.match
+    monkeypatch.setattr(graph_link, "match", lambda *a: scored.append(1) or real(*a))
+    n = 3000
+    offer = _http(*((f"http:GET:/v1/x{i}/:", f"r{i:04}.py") for i in range(n)), ("http:GET:/v1/y0007/:", "zz.py"))
+    ask = _calls(*((f"call:GET:/v1/y{j:04}/:", "c.js", j + 1) for j in range(n)))
+    started = time.monotonic()
+    rows, note = link(offer, ask, http=True)
+    took = time.monotonic() - started
+    work, done = (n + 1) * 3, 0  # the index: each route, and its two literal segments
+    for j in range(n):  # the calls in key order: the `v1` bucket, the `y<j>` bucket, the candidates, their routes
+        cost = (n + 1) + (j == 7) + HTTP_CANDIDATES + HTTP_CANDIDATES
+        if work + cost > HTTP_WORK:
+            break
+        work, done = work + cost, done + 1
+    assert 7 < done < n
+    assert note == f"{n - done} calls past the work bound of {HTTP_WORK} were not matched"
+    assert len(scored) == done * HTTP_CANDIDATES <= HTTP_WORK
+    # the one call that matches is within the bound, and `zz.py` shares both of its segments: it ranks first
+    assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
+        ("c.js", 8, "http:GET:/v1/y0007/:", "zz.py")]
+    assert took < 10, took
+
+
+def test_a_call_of_the_crowd_that_matches_still_gets_its_row():
+    n = 1000
+    offer = _http(*((f"http:GET:/v1/x{i}/:", f"r{i:04}.py") for i in range(n)), ("http:GET:/v1/y0007/:", "zz.py"))
+    rows, note = link(offer, _calls(("call:GET:/v1/y0007/:", "c.js", 8)), http=True)
+    assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
+        ("c.js", 8, "http:GET:/v1/y0007/:", "zz.py")] and note == ""  # it shares two segments: ranked first
+
+
+def test_a_huge_offer_spends_the_bound_on_its_index(monkeypatch):
+    from agentflow import graph_link
+
+    monkeypatch.setattr(graph_link, "HTTP_WORK", 30)
+    offer = _http(*((f"http:GET:/a/b{i:02}", f"r{i:02}.py") for i in range(20)))
+    ask = _calls(("call:GET:/a/b00", "c.js", 1), ("call:GET:/a/b19", "c.js", 2))
+    rows, note = link(offer, ask, http=True)
+    assert rows == () and note == "2 calls past the work bound of 30 were not matched"  # 10 routes indexed, then spent
+
+
+def test_the_bounded_http_join_equals_the_whole_join_cut_to_the_cap():
+    import random
+
+    rng = random.Random(5)
+    segments = ["v1", "users", "Users", ":", "items", "x.json"]
+    for _ in range(300):
+        def template() -> str:
+            return "/" + "/".join(rng.choice(segments) for _ in range(rng.randint(1, 4)))
+
+        methods = ["GET", "POST", "ANY"]
+        offer = Offer("lib", (Package("pkg:npm/x", "package.json"),), (),
+                      http=tuple(HttpRoute(f"http:{rng.choice(methods)}:{template()}", f"p/f{rng.randint(0, 6)}.yaml", False)
+                                 for _ in range(rng.randint(0, 30))))
+        wants = tuple(Want(rng.choice([f"call:{rng.choice(methods)}:{template()}", "pkg:npm/x"]), f"c{rng.randint(0, 2)}.js",
+                           rng.randint(1, 3), False) for _ in range(rng.randint(0, 20)))
+        ask = Ask("app", (Want("pkg:npm/x", "package.json", 1, False),), wants)
+        whole, _ = link(offer, ask, cap=10**9, http=True)
+        assert len(set(whole)) == len(whole) and list(whole) == sorted(whole, key=lambda r: (
+            r.consumer_path, r.line, r.key, r.provider_path, r.grain))
+        cap = rng.randint(0, len(whole) + 2)
+        rows, note = link(offer, ask, cap=cap, http=True)
         assert rows == whole[:cap]
         assert (f"{len(whole) - cap} rows past the cap of {cap}" in note) == (len(whole) > cap)

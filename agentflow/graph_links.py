@@ -1,11 +1,13 @@
 """The workspace's links file: `<user state root>/graph/links.sqlite`, written whole under a lock and read hardened.
 
-The file holds the repositories a relink joined (`repos`), one note per joined pair (`pairs`) and the rows of every
-pair (`rows`). It is written like a store (`graph_store`): under its own lock (`links.lock` beside it), to a temp copy
-that is synced and renamed over the file, mode 0600. It is read `mode=ro` with `graph_store.harden`, and it is
-untrusted at read time, since anything that can write the user's state dir can rewrite it: a symlink or a file of
-another schema is `Unusable`, and a value of the wrong type, a row that is not one this module writes, or a row past a
-cap is dropped, never a crash. The rows are data (labels, repo-relative paths, keys), never text a sibling wrote.
+The file holds the repositories a relink joined (`repos`), one note per joined pair (`pairs`, with the `calls` flag the
+pair was joined with: 1 when a `workspace.calls` line let HTTP rows join it) and the rows of every pair (`rows`). A
+file written before that column (the schema is still 1) reads every pair's `calls` as 0. It is written like a store
+(`graph_store`): under its own lock (`links.lock` beside it), to a temp copy that is synced and renamed over the file,
+mode 0600. It is read `mode=ro` with `graph_store.harden`, and it is untrusted at read time, since anything that can
+write the user's state dir can rewrite it: a symlink or a file of another schema is `Unusable`, and a value of the
+wrong type, a row that is not one this module writes, or a row past a cap is dropped, never a crash. The rows are data
+(labels, repo-relative paths, keys), never text a sibling wrote.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ MAX_REPOS = 50  # repositories in a workspace's links
 MAX_PAIRS = MAX_REPOS * (MAX_REPOS - 1)  # an ordered pair of two different repositories
 MAX_ROWS = 250_000  # rows read in all: 50 repositories' worth of pairs rarely hold more, and 250k rows are some 50 MB
 MAX_TEXT = 500  # the longest value a row, repository or pair may hold
-GRAINS = ("package", "module", "proto")
+GRAINS = ("package", "module", "proto", "http")
 CONFIDENCES = ("exact", "heuristic")
 # C0 and C1 controls, bidi overrides and isolates, and the line and paragraph separators.
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
@@ -44,7 +46,7 @@ _TABLES = (
     "repos (id TEXT PRIMARY KEY, label TEXT NOT NULL, commit_id TEXT NOT NULL, built_at TEXT NOT NULL, "
     "digest TEXT NOT NULL)",
     "pairs (provider TEXT NOT NULL, consumer TEXT NOT NULL, provider_digest TEXT NOT NULL, "
-    "consumer_digest TEXT NOT NULL, note TEXT NOT NULL, PRIMARY KEY (provider, consumer))",
+    "consumer_digest TEXT NOT NULL, note TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (provider, consumer))",
     "rows (provider TEXT NOT NULL, provider_path TEXT NOT NULL, package_path TEXT NOT NULL, key TEXT NOT NULL, "
     "grain TEXT NOT NULL, consumer TEXT NOT NULL, consumer_path TEXT NOT NULL, line INTEGER NOT NULL, "
     "confidence TEXT NOT NULL)",
@@ -72,6 +74,7 @@ class Pair:
     provider_digest: str
     consumer_digest: str
     note: str
+    calls: bool = False  # the `http` the pair was joined with (`graph_link.link`)
 
 
 @dataclass(frozen=True)
@@ -161,9 +164,12 @@ def _repo(raw: Sequence) -> RepoRow | None:
 def _pair(raw: Sequence) -> Pair | None:
     provider, consumer = _fullmatch(ID, raw[0]), _fullmatch(ID, raw[1])
     digests, note = [_text(value) for value in raw[2:4]], _optional_text(raw[4])  # the note is the relink's own count
+    calls = raw[5]
     if provider is None or consumer is None or provider == consumer or None in digests or note is None:
         return None
-    return Pair(provider, consumer, digests[0], digests[1], note)  # type: ignore[arg-type]
+    if type(calls) is not int or calls not in (0, 1):
+        return None
+    return Pair(provider, consumer, digests[0], digests[1], note, calls == 1)  # type: ignore[arg-type]
 
 
 def _row(raw: Sequence) -> Row | None:
@@ -175,7 +181,7 @@ def _row(raw: Sequence) -> Row | None:
         return None
     if not 0 <= line < 2**31 or grain not in GRAINS or confidence not in CONFIDENCES:
         return None
-    if not graph_store.link_key_fits(key, grain):  # a `pkg:` key is a package row, a module key a module row, a proto key a proto row
+    if not graph_store.link_key_fits(key, grain):  # a `pkg:` key is a package row, a module key a module row, and so on
         return None
     return Row(provider, paths[0], paths[1], key, grain, consumer, paths[2], line, confidence)  # type: ignore[arg-type]
 
@@ -201,8 +207,10 @@ def load(path: Path) -> LinkSet:
             if repo is not None and repo.id not in repos and len(repos) < MAX_REPOS:
                 repos[repo.id] = repo
         pairs: dict[tuple[str, str], Pair] = {}
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(pairs)")}
+        calls = "calls" if "calls" in columns else "0"  # a file written before K3c: every pair was joined with none
         for raw in conn.execute(
-            "SELECT provider, consumer, provider_digest, consumer_digest, note FROM pairs LIMIT ?", (MAX_PAIRS * 2,)
+            f"SELECT provider, consumer, provider_digest, consumer_digest, note, {calls} FROM pairs LIMIT ?", (MAX_PAIRS * 2,)
         ):
             pair = _pair(raw)
             if pair is not None and pair.provider in repos and pair.consumer in repos and len(pairs) < MAX_PAIRS:
@@ -353,8 +361,9 @@ def save(path: Path, links: LinkSet) -> None:
             [(r.id, r.label, r.commit, r.built_at, r.digest) for r in links.repos.values()],
         )
         conn.executemany(
-            "INSERT INTO pairs VALUES (?, ?, ?, ?, ?)",
-            [(p.provider, p.consumer, p.provider_digest, p.consumer_digest, p.note) for p in links.pairs.values()],
+            "INSERT INTO pairs VALUES (?, ?, ?, ?, ?, ?)",
+            [(p.provider, p.consumer, p.provider_digest, p.consumer_digest, p.note, int(p.calls))
+             for p in links.pairs.values()],
         )
         conn.executemany(
             f"INSERT INTO rows ({_ROW_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",

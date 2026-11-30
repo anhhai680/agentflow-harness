@@ -1,7 +1,7 @@
 """The cross-repository linker: one repository's offer, another's ask, and the rows that join them.
 
 Pure: the offer and the ask go in as values, rows come out. It reads no file, no store and no clock, and imports only
-`graph_model`. For a provider P and a consumer C (C is not P) the join is, in order:
+`graph_model` and `graph_http`. For a provider P and a consumer C (C is not P) the join is, in order:
 
 1. Package rows: each need of C whose key P offers as a package (grain `package`, C's manifest, P's manifest).
 2. Package rows for the files of C that want a `pkg:npm/` or `pkg:go/` key P offers (the package is the module), one
@@ -13,19 +13,27 @@ Pure: the offer and the ask go in as values, rows come out. It reads no file, no
    (at most `PROTO_FILES_PER_KEY` a key; the pair's note counts the rest), needing no package dependency. Its gate is
    the qualification, applied where the keys are read (`graph_store._proto_key`: 2 segments or more), not here. A
    `proto:` row is dropped when a `protofile:` row joins the same two files. Rows are `exact`.
+5. HTTP rows (grain `http`), only when `link` is given `http=True` (the user's `workspace.calls` declares C -> P): each
+   `call:` want of C reaches the `http:` routes of P that `graph_http.match` accepts, one row a route, at the call's
+   line, with P's own route key and P's file as both paths. Rows are always `heuristic`. See `_HttpJoins`.
 
 A row is `heuristic` when the consumer's want or the provider's module was read coarsely, else `exact`. Rows are
 sorted by consumer path, line, key and provider path, then cut to the cap; the pair's note counts what was cut. Only
-the rows under the cap are built: a proto want's rows past it are counted, never made.
-Every value is data: nothing here is free text of a repository.
+the rows under the cap are built: a proto want's rows past it are counted, never made, and only the first `cap` HTTP
+rows (in the same order) are made. Every key is checked again here (`graph_http.split_key` for `http:` and `call:`),
+so `match` only ever sees a template of the grammar. Every value is data: nothing here is free text of a repository.
 """
 
 from __future__ import annotations
 
+import heapq
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import groupby
 
+from agentflow.graph_http import CALL, HTTP, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, literal_segments, match, split_key
 from agentflow.graph_model import Facts, Import, proto_candidates
 
 ROWS_PER_PAIR = 5000
@@ -39,6 +47,7 @@ MODULE_ECOSYSTEMS = {
     "type:csharp:": "nuget",
 }
 FILE_ECOSYSTEMS = ("npm", "go")  # the package is the module: a file's import of it is a package row
+HTTP_WORK = 1_000_000  # step 5's units for one pair: routes and segments indexed, bucket entries, candidates, routes scored
 SAFE = re.compile(r"[A-Za-z0-9_@./:#+-]{1,300}")  # context_pack.SAFE_ID, copied so the store need not import it
 
 
@@ -71,11 +80,19 @@ class Proto:
 
 
 @dataclass(frozen=True)
+class HttpRoute:
+    key: str  # http:<METHOD>:<template>
+    path: str  # the file that provides it (an OpenAPI document, or code)
+    coarse: bool
+
+
+@dataclass(frozen=True)
 class Offer:
     repo: str
     packages: tuple[Package, ...]
     modules: tuple[Module, ...]
     protos: tuple[Proto, ...] = ()
+    http: tuple[HttpRoute, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -91,7 +108,7 @@ class Row:
     provider_path: str
     package_path: str
     key: str
-    grain: str  # package | module | proto
+    grain: str  # package | module | proto | http
     consumer: str
     consumer_path: str
     line: int
@@ -122,8 +139,9 @@ def _holds(folder: str, path: str) -> bool:
     return not folder or path.startswith(folder + "/")
 
 
-def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR) -> tuple[tuple[Row, ...], str]:
-    """The rows that join the offer to the ask, sorted and cut to `cap`, and the pair's note; never links a repository to itself."""
+def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, http: bool = False) -> tuple[tuple[Row, ...], str]:
+    """The rows that join the offer to the ask, sorted and cut to `cap`, and the pair's note; never links a repository
+    to itself. Step 5 (HTTP rows) runs only with `http`: the caller's gate, a resolved `workspace.calls` line."""
     if offer.repo == ask.repo:
         return (), ""
     packages: dict[str, str] = {}  # the key to the manifest of lowest path, when several declare it
@@ -163,7 +181,8 @@ def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR) -> tuple[tuple[Row, .
     past = {want.key for want in ask.wants  # the keys that have more provider files than the cap
             if want.key.startswith(PROTO_PREFIXES) and want.key in protos and len(protos[want.key]) > PROTO_FILES_PER_KEY}
     joins = _ProtoJoins(offer.repo, ask, protos)
-    total = len(rows) + joins.count
+    calls = _HttpJoins(offer, ask) if http else None
+    total = len(rows) + joins.count + (calls.count if calls is not None else 0)
     # Only the first `cap` rows are built: groups (a row, or one proto want's provider files) are walked by the
     # sort key's head, and every group that shares the head of the last one taken is taken too, so the exact sort
     # below picks the same rows a sort of all of them would.
@@ -175,13 +194,21 @@ def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR) -> tuple[tuple[Row, .
             break
         taken.extend([what] if isinstance(what, Row) else joins.rows(*head))
         count, last = count + size, head
-    ordered = sorted(taken, key=lambda r: (r.consumer_path, r.line, r.key, r.provider_path, r.grain))
+    if calls is not None:  # the first `cap` HTTP rows: the first `cap` of all rows are among these and the others
+        taken.extend(calls.first(cap))
+    ordered = sorted(taken, key=_order)
     cut = max(total - cap, 0)
     notes = [f"{cut} rows past the cap of {cap}"] if cut else []
     cut_files = sum(len(protos[key]) - PROTO_FILES_PER_KEY for key in past)
     if cut_files:
         notes.append(f"{cut_files} proto provider files past the cap of {PROTO_FILES_PER_KEY}")
+    if calls is not None:
+        notes.extend(calls.notes())
     return tuple(ordered[:cap]), "; ".join(notes)
+
+
+def _order(row: Row) -> tuple[str, int, str, str, str]:
+    return row.consumer_path, row.line, row.key, row.provider_path, row.grain
 
 
 class _ProtoJoins:
@@ -221,6 +248,134 @@ class _ProtoJoins:
             self.last = (path, self._joined(path))
         return [Row(self.repo, file, file, key, "proto", self.consumer, path, line, "exact")
                 for file in self._files(key, self.last[1])]
+
+
+class _Spent(Exception):
+    """Step 5 spent `HTTP_WORK` units on one pair."""
+
+
+def _last(template: str) -> str:
+    """The bucket of a template's last segment: `:` for a parameter, else the segment lower-cased. A route can match a
+    call only when their last segments share a bucket, or either is `:` (`graph_http.match` compares them first)."""
+    last = template.rpartition("/")[2]
+    return last if last == ":" else last.lower()
+
+
+class _HttpJoins:
+    """Step 5 as counts, built only when `link` is given `http=True`.
+
+    The offer's checked routes are indexed once a pair: each file's routes by the bucket of their last segment, and
+    each literal segment (lower-cased) to the files that hold it, in path order. Each distinct checked `call:` key of
+    the ask, in key order, looks up the buckets of its last `SEGMENT_LOOKUPS` literal segments; the files found are
+    ranked by how many of those segments each holds (most first), then by path, and cut to `HTTP_CANDIDATES`. Their
+    routes whose last segment can equal the call's are scored with `match`, ranked by segments compared (most first),
+    then provider path, then key, and the first `ROUTES_PER_CALL` are kept (a want whose call matched more is
+    counted). Every unit of that work (a route and its segments indexed, a bucket entry read, a candidate, a route
+    scored) is charged to `HTTP_WORK` for the pair, the index included: past it, the wants whose call was not matched
+    yet are counted and give no row. A want's rows are made only when `first` takes them."""
+
+    def __init__(self, offer: Offer, ask: Ask) -> None:
+        self.provider, self.consumer = offer.repo, ask.repo
+        self.work = 0
+        self.tables: dict[str, dict[str, list[tuple[str, str, str]]]] = {}  # file -> last bucket -> (key, method, template)
+        self.files: dict[str, list[str]] = {}  # literal segment -> the files whose routes hold it, by path
+        self.kept: dict[str, list[tuple[str, str]]] = {}  # call key -> its routes `(provider path, key)`, ranked
+        wide: set[str] = set()  # the call keys that matched more than `ROUTES_PER_CALL` routes
+        calls = sorted({want.key for want in ask.wants if split_key(want.key, CALL) is not None})
+        try:
+            if calls:
+                self._index(offer.http)
+            for key in calls:
+                method, template = split_key(key, CALL)  # type: ignore[misc]
+                self.kept[key], more = self._match(method, template)
+                if more:
+                    wide.add(key)
+        except _Spent:
+            pass
+        known = set(calls)
+        wants = sorted({(want.path, want.line, want.key) for want in ask.wants if want.key in known})
+        self.wide = sum(1 for _, _, key in wants if key in wide)
+        self.spent = sum(1 for _, _, key in wants if key not in self.kept)
+        self.blocks = [(head, [key for _, _, key in group])
+                       for head, group in groupby((w for w in wants if self.kept.get(w[2])), key=lambda w: w[:2])]
+        self.count = sum(len(self._pairs(keys)) for _, keys in self.blocks)
+
+    def _spend(self, units: int) -> None:
+        if self.work + units > HTTP_WORK:
+            raise _Spent
+        self.work += units
+
+    def _index(self, routes: Iterable[HttpRoute]) -> None:
+        checked: dict[tuple[str, str], tuple[str, str]] = {}  # (path, key) -> (method, template), once a pair
+        for route in routes:
+            pair = split_key(route.key, HTTP)
+            if pair is not None and safe_path(route.path):
+                checked[(route.path, route.key)] = pair
+        for (path, key), (method, template) in sorted(checked.items()):
+            segments = dict.fromkeys(literal_segments(template))
+            self._spend(1 + len(segments))
+            self.tables.setdefault(path, {}).setdefault(_last(template), []).append((key, method, template))
+            for segment in segments:
+                files = self.files.setdefault(segment, [])
+                if not files or files[-1] != path:  # the routes come by path: a file is listed once a segment
+                    files.append(path)
+
+    def _match(self, method: str, template: str) -> tuple[list[tuple[str, str]], bool]:
+        shared: Counter[str] = Counter()  # each provider file, and how many of the call's segments it holds
+        for segment in dict.fromkeys(literal_segments(template)[-SEGMENT_LOOKUPS:]):
+            files = self.files.get(segment, ())
+            self._spend(len(files))
+            shared.update(files)
+        candidates = heapq.nsmallest(HTTP_CANDIDATES, shared, key=lambda path: (-shared[path], path))
+        self._spend(len(candidates))
+        last = _last(template)
+        scored: list[tuple[int, str, str]] = []
+        for path in candidates:
+            table = self.tables[path]
+            buckets = list(table.values()) if last == ":" else [table.get(last, []), table.get(":", [])]
+            self._spend(sum(len(bucket) for bucket in buckets))
+            for bucket in buckets:
+                for key, route_method, route_template in bucket:
+                    compared = match(method, template, route_method, route_template)
+                    if compared:
+                        scored.append((-compared, path, key))
+        scored.sort()
+        return [(path, key) for _, path, key in scored[:ROUTES_PER_CALL]], len(scored) > ROUTES_PER_CALL
+
+    def _pairs(self, keys: Sequence[str]) -> set[tuple[str, str]]:
+        """The distinct `(route key, provider path)` of one `(consumer path, line)`'s calls: two calls on one line may
+        reach one route, and that is one row."""
+        return {(key, path) for call in keys for path, key in self.kept[call]}
+
+    def first(self, cap: int) -> list[Row]:
+        """The first `cap` HTTP rows in row order: the blocks come by `(consumer path, line)`, and a block's rows by
+        key and provider path, so only the rows under the cap are made."""
+        out: list[Row] = []
+        for (path, line), keys in self.blocks:
+            if len(out) >= cap:
+                break
+            for key, provider_path in sorted(self._pairs(keys))[:cap - len(out)]:
+                out.append(Row(self.provider, provider_path, provider_path, key, "http", self.consumer, path, line,
+                               "heuristic"))
+        return out
+
+    def notes(self) -> list[str]:
+        notes = []
+        if self.wide:
+            notes.append(f"{self.wide} calls matched more than {ROUTES_PER_CALL} routes")
+        if self.spent:
+            notes.append(f"{self.spent} calls past the work bound of {HTTP_WORK} were not matched")
+        return notes
+
+
+def call_lines(facts: Facts) -> dict[str, int]:
+    """Each `call:` key of `facts`' calls, with the lowest line of a call that has it (a line of 1 or more)."""
+    lines: dict[str, int] = {}
+    for call in facts.calls:
+        key = f"{CALL}{call.method}:{call.path}"
+        if call.line >= 1 and (key not in lines or call.line < lines[key]):
+            lines[key] = call.line
+    return lines
 
 
 def package_of(path: str, packages: Sequence[Package], ecosystem: str) -> Package | None:
@@ -309,10 +464,11 @@ def import_line(facts: Facts, key: str, protos: Mapping[str, int] | None = None)
 
 
 def matching(rows: Sequence[Row], paths: Collection[str]) -> list[Row]:
-    """The rows a changed path touches: a module or proto row's own file, or a package row whose manifest's folder holds it."""
+    """The rows a changed path touches: a module, proto or http row's own file, or a package row whose manifest's
+    folder holds it."""
     found = []
     for row in rows:
-        if row.grain in ("module", "proto"):
+        if row.grain in ("module", "proto", "http"):
             hit = row.provider_path in paths
         else:
             folder = _folder(row.package_path)

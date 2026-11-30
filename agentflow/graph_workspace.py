@@ -514,15 +514,17 @@ def _read(store: _Store, what: str, deadline: float | None) -> object:
 
 def relink(focus: str | None = None, *, deadline: float | None = None) -> RelinkResult:
     """Join again the pairs of linked repositories with `focus` on one side (every pair when None) whose provider's
-    or consumer's link digest moved, keep the rest, drop the repositories that are gone, not linked or unreadable,
-    and save the links file when it changed, all under `graph_links.locked`. Nothing is opened with
-    `workspace.graph` off. Raises `graph_links.LinksBusy` when the lock is held, `graph_store.Unusable` when the
-    links directory cannot be used, and `graph_build.BuildError(TIMED_OUT)` past `deadline` (nothing is saved)."""
+    or consumer's link digest moved or whose `workspace.calls` gate changed (`call_pairs`, whose notes it records),
+    keep the rest, drop the repositories that are gone, not linked or unreadable, and save the links file when it
+    changed, all under `graph_links.locked`. Nothing is opened with `workspace.graph` off. Raises
+    `graph_links.LinksBusy` when the lock is held, `graph_store.Unusable` when the links directory cannot be used, and `graph_build.BuildError(TIMED_OUT)` past `deadline` (nothing is saved)."""
     if not enabled():  # before any sibling's pack is read
         return RelinkResult(0, 0, 0, ())
-    key, found, notes, _ = _members()
+    key, found, notes, lines = _members()
     if not key:
         return RelinkResult(0, 0, 0, ())
+    calls, _, call_notes = call_pairs(found, lines)
+    notes.extend(call_notes)
     refused = _refusals(found)
     notes.extend(refused[entry.member.id] for entry in found if entry.member.id in refused)
     linked = [entry for entry in found if entry.member.linked and entry.member.id not in refused]
@@ -543,7 +545,7 @@ def relink(focus: str | None = None, *, deadline: float | None = None) -> Relink
                     stores[entry.member.id] = store
                 else:
                     skipped.add(entry.member.id)
-            links, joined, unchanged, failed = _join(old, stores, focus, deadline, notes)
+            links, joined, unchanged, failed = _join(old, stores, focus, deadline, notes, calls)
         finally:
             for store in stores.values():
                 store.conn.close()
@@ -553,8 +555,12 @@ def relink(focus: str | None = None, *, deadline: float | None = None) -> Relink
 
 
 def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None, deadline: float | None,
-          notes: list[str]) -> tuple[graph_links.LinkSet, int, int, set[str]]:
-    """The new links from the open `stores`, the counts of pairs joined and kept, and the ids whose read failed."""
+          notes: list[str], calls: frozenset[tuple[str, str]] = frozenset(),
+          ) -> tuple[graph_links.LinkSet, int, int, set[str]]:
+    """The new links from the open `stores`, the counts of pairs joined and kept, and the ids whose read failed.
+
+    `calls` holds the `(consumer id, provider id)` pairs a `workspace.calls` line declares (`call_pairs`): only those
+    are joined with HTTP rows, and a pair whose recorded `calls` differs from it is joined again."""
     ids = sorted(stores)
     old_rows: dict[tuple[str, str], list[graph_link.Row]] = {}
     for row in old.rows:
@@ -569,7 +575,8 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
             ends = (provider, consumer)
             before = old.pairs.get(ends)
             same = (before is not None and before.provider_digest == stores[provider].repo.digest
-                    and before.consumer_digest == stores[consumer].repo.digest)
+                    and before.consumer_digest == stores[consumer].repo.digest
+                    and before.calls == ((consumer, provider) in calls))
             if focus is not None and focus not in ends:
                 if before is not None:
                     kept.append(ends)  # joined at another repository's relink: left as it was
@@ -602,9 +609,11 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
         if not failed.isdisjoint(ends):
             continue
         provider, consumer = ends
-        rows, note = graph_link.link(stores[provider].reads["offer"], stores[consumer].reads["ask"])  # type: ignore[arg-type]
+        http = (consumer, provider) in calls
+        rows, note = graph_link.link(stores[provider].reads["offer"], stores[consumer].reads["ask"],  # type: ignore[arg-type]
+                                     http=http)
         pairs[ends] = graph_links.Pair(provider, consumer, stores[provider].repo.digest,
-                                       stores[consumer].repo.digest, note)
+                                       stores[consumer].repo.digest, note, http)
         rows_of[ends] = rows
         joined += 1
     out: list[graph_link.Row] = []

@@ -3,6 +3,7 @@ and the relink into the workspace's links file."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -15,6 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 from conftest import ENGINE, PYTHON_CONFIG, run_git, user_config_file
+from test_graph_build import need_grammars, spy_on_parser
 
 from agentflow import graph_build, graph_links, graph_store, layers, pack
 from agentflow import graph_workspace
@@ -1090,3 +1092,101 @@ def test_calls_with_the_graph_off_link_nothing(workspace):
     write_user([workspace.lib, workspace.app, workspace.stray], graph=False, calls=["app -> lib"])
     assert verdicts() == [("app", "lib", "not linked")]
 
+
+
+# --------------------------------------------------------------------------- HTTP rows (K3c)
+
+HTTP_ROWS_OF_APP = {
+    ("web.js", 5, "openapi.yaml", "http:GET:/v1/users/:"),
+    ("app/client.py", 9, "toylib/api.py", "http:POST:/v1/greetings")}
+
+
+def http_rows() -> set[tuple]:
+    return {(r.provider, r.consumer, r.consumer_path, r.line, r.provider_path, r.key, r.package_path, r.confidence)
+            for r in links().rows if r.grain == "http"}
+
+
+def app_calls_lib(ws: Workspace) -> set[tuple]:
+    return {(ws.lib_id, ws.app_id, path, line, provider_path, key, provider_path, "heuristic")
+            for path, line, provider_path, key in HTTP_ROWS_OF_APP}
+
+
+def other_rows() -> set[tuple]:
+    return {dataclasses.astuple(r) for r in links().rows if r.grain != "http"}
+
+
+def test_app_calls_lib_when_declared(workspace):
+    need_grammars()  # web.js's `fetch` is read by the TypeScript-family walker
+    APP = workspace.app_id
+    relink()
+    before = other_rows()
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
+    build_all()
+    result = relink()
+    http = {(r.consumer, r.consumer_path, r.provider_path, r.key) for r in links().rows if r.grain == "http"}
+    assert http == {
+        (APP, "web.js", "openapi.yaml", "http:GET:/v1/users/:"),
+        (APP, "app/client.py", "toylib/api.py", "http:POST:/v1/greetings")}
+    assert http_rows() == app_calls_lib(workspace)  # web.js:5 and app/client.py:9, heuristic, the provider's own key
+    assert other_rows() == before  # K3a's and K3b's rows are unchanged
+    assert result.joined == 1 and result.unchanged == 5 and result.notes == ()  # only (lib, app) is joined again
+    pairs = links().pairs
+    assert {ends for ends, pair in pairs.items() if pair.calls} == {(workspace.lib_id, workspace.app_id)}
+    assert pairs[(workspace.lib_id, workspace.app_id)].note == ""
+
+
+def test_removing_the_line_drops_the_rows_and_adding_it_joins_them_with_no_parse(workspace, capsys, monkeypatch):
+    need_grammars()
+    from agentflow import flow
+
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
+    assert relink().joined == 6 and http_rows() == app_calls_lib(workspace)
+    with_line = other_rows()
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True)
+    dropped = relink()
+    assert (dropped.joined, dropped.unchanged) == (1, 5) and http_rows() == set()
+    assert not any(pair.calls for pair in links().pairs.values()) and other_rows() == with_line
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
+    seen = spy_on_parser(monkeypatch)
+    monkeypatch.chdir(workspace.lib)
+    assert flow.main(["graph", "build", "--all"]) == 0
+    out = capsys.readouterr().out
+    assert seen == []  # no commit moved: nothing is parsed, and the line alone joins the pair again
+    assert "links: 1 pair joined, 5 unchanged, " in out
+    assert http_rows() == app_calls_lib(workspace) and other_rows() == with_line
+    assert links().pairs[(workspace.lib_id, workspace.app_id)].calls is True
+
+
+def test_no_http_row_without_a_line_or_with_share_none(workspace):
+    need_grammars()
+    everyone = [workspace.lib, workspace.app, workspace.stray]
+    relink()
+    assert http_rows() == set() and not any(pair.calls for pair in links().pairs.values())
+    # stray calls lib's `GET /v1/greetings/{}` with no line, and `lib -> stray` names the wrong direction
+    write_user(everyone, graph=True, calls=["app -> lib", "lib -> stray", "stray -> nope"])
+    result = relink()
+    assert http_rows() == app_calls_lib(workspace)  # none for stray
+    assert result.notes == ("workspace.calls: stray -> nope names no single repository of the workspace",)
+    assert {ends for ends, pair in links().pairs.items() if pair.calls} == {
+        (workspace.lib_id, workspace.app_id), (workspace.stray_id, workspace.lib_id)}
+    set_pack(workspace.app, pack_text({"enabled": False, "share": "none"}))
+    relink()
+    assert http_rows() == set()
+    set_pack(workspace.app, pack_text({"enabled": False}))
+    set_pack(workspace.lib, pack_text({"enabled": True, "share": "none"}))
+    relink()
+    assert http_rows() == set()
+    set_pack(workspace.lib, pack_text({"enabled": True}))
+    build_all()
+    relink()
+    assert http_rows() == app_calls_lib(workspace)
+    write_user(everyone, graph=False, calls=["app -> lib"])
+    assert relink() == RelinkResult(0, 0, 0, ())
+
+
+def test_a_line_that_names_no_single_repository_gives_a_note_and_no_row(workspace):
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> nope", "web -> lib"])
+    result = relink()
+    assert result.notes == ("workspace.calls: app -> nope names no single repository of the workspace",
+                            "workspace.calls: web -> lib names no single repository of the workspace")
+    assert http_rows() == set() and not any(pair.calls for pair in links().pairs.values())

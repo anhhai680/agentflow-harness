@@ -18,6 +18,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from agentflow import graph_links, graph_store, sources
+from agentflow.graph_http import key_text
 from agentflow.graph_link import Row, matching, safe_path
 from agentflow.graph_links import CONFIDENCES, GRAINS, LinkSet, RepoRow
 from agentflow.graph_select import language
@@ -138,9 +139,12 @@ def _touched(row: Row, paths: set[str]) -> bool:
 
 
 def row_text(row: Row) -> str:
-    """The row as one line: `app/main.py:3 imports toylib.greet (module, exact), from toylib/greet.py`, or
-    `pyproject.toml depends on pypi/toylib (package, exact)`. The row must have passed `safe_row`."""
+    """The row as one line: `app/main.py:3 imports toylib.greet (module, exact), from toylib/greet.py`,
+    `pyproject.toml depends on pypi/toylib (package, exact)`, or `web.js:5 calls GET /v1/users/{} (http, heuristic),
+    from openapi.yaml` (rebuilt from the checked key, each `:` shown as `{}`). The row must have passed `safe_row`."""
     how = f"({row.grain}, {row.confidence})"
+    if row.grain == "http":
+        return f"{row.consumer_path}:{row.line} calls {key_text(row.key) or row.key} {how}, from {row.provider_path}"
     if row.grain == "module":
         name = _MODULE_PREFIX.sub("", row.key, count=1)
         return f"{row.consumer_path}:{row.line} imports {name} {how}, from {row.provider_path}"

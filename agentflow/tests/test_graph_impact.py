@@ -661,3 +661,35 @@ def test_a_changed_proto_file_matches_its_rows():
     [group] = result.outside
     assert [r.key for r in group.rows] == ["protofile:a/b.proto"]
     assert impact(["p/other.proto"], [], links_of(rows), "lib-1", commit="c", off="").outside == ()
+
+
+# --- HTTP rows (K3c) ---
+
+
+def http_row(**over) -> Row:
+    base = dict(grain="http", key="http:GET:/v1/users/:", provider_path="openapi.yaml", package_path="openapi.yaml",
+                path="web.js", line=5, confidence="heuristic")
+    return row(**{**base, **over})
+
+
+def test_the_http_row_text():
+    assert row_text(http_row()) == "web.js:5 calls GET /v1/users/{} (http, heuristic), from openapi.yaml"
+    code = http_row(key="http:ANY:/v1/:/items/:.json", provider_path="src/Api.cs", path="app/client.py", line=12)
+    assert row_text(code) == "app/client.py:12 calls ANY /v1/{}/items/{}.json (http, heuristic), from src/Api.cs"
+
+
+def test_an_http_row_passes_safe_row_only_when_its_key_fits():
+    repos = {"app-1": repo_row()}
+    assert safe_row(http_row(), repos)
+    for key in ("http:GET:/users/: hi", "call:GET:/v1/users/:", "http:get:/v1/users", "httpseg:users", "grpc:a.v1.G/M",
+                "py:a.b"):
+        assert not safe_row(http_row(key=key), repos), key
+
+
+def test_a_changed_route_file_matches_its_http_rows():
+    rows = [http_row(), http_row(key="http:POST:/v1/greetings", provider_path="toylib/api.py",
+                                 package_path="toylib/api.py", path="app/client.py", line=7)]
+    [group] = impact(["toylib/api.py"], [], links_of(rows), "lib-1", commit="c", off="").outside
+    assert [row_text(r) for r in group.rows] == [
+        "app/client.py:7 calls POST /v1/greetings (http, heuristic), from toylib/api.py"]
+    assert impact(["toylib"], [], links_of(rows), "lib-1", commit="c", off="").outside == ()

@@ -37,8 +37,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 from agentflow import safeio
-from agentflow.graph_link import (MODULE_ECOSYSTEMS, PROTO_PREFIXES, Ask, Module, Offer, Package, Proto, Want, import_line,
-                                  nearest_package, package_index, proto_lines, safe_path)
+from agentflow.graph_http import CALL, HTTP, split_key
+from agentflow.graph_link import (MODULE_ECOSYSTEMS, PROTO_PREFIXES, Ask, HttpRoute, Module, Offer, Package, Proto, Want,
+                                  call_lines, import_line, nearest_package, package_index, proto_lines, safe_path)
 from agentflow.graph_model import (ECOSYSTEMS, SCHEMA_VERSION, Edge, Facts, Node, check_facts, ident, is_coarse, module,
                                    package_name, specifier, to_json)
 
@@ -877,12 +878,26 @@ def _proto_key(value: object) -> str | None:
     return None
 
 
+def _http_key(value: object) -> str | None:
+    """`value` when it is a route key `http:<METHOD>:<template>`: a method of `ROUTE_METHODS` and a template of K3b's
+    grammar (ASCII only, `graph_http.split_key`), else None."""
+    return value if isinstance(value, str) and split_key(value, HTTP) is not None else None
+
+
+def _call_key(value: object) -> str | None:
+    """`value` when it is a call key `call:<METHOD>:<template>`, checked as `_http_key` checks a route key, else None."""
+    return value if isinstance(value, str) and split_key(value, CALL) is not None else None
+
+
 def _wanted_key(value: object) -> str | None:
-    """A want's key that may link: a module key, a proto key, or a `pkg:npm/` or `pkg:go/` package key."""
+    """A want's key that may link: a module key, a proto key, a call key, or a `pkg:npm/` or `pkg:go/` package key."""
     key = _module_key(value)
     if key is not None:
         return key
     key = _proto_key(value)
+    if key is not None:
+        return key
+    key = _call_key(value)
     if key is not None:
         return key
     key = _package_key(value)
@@ -891,14 +906,17 @@ def _wanted_key(value: object) -> str | None:
 
 def link_key_fits(key: object, grain: object) -> bool:
     """Whether a link row's `key` is of the store's grammar for its `grain`: a package key (`_package_key`) for
-    `package`, a module key (`_module_key`) for `module`, a proto key (`_proto_key`) for `proto`. A links file is read again with this, since anything that
-    can write the user's state dir can rewrite it."""
+    `package`, a module key (`_module_key`) for `module`, a proto key (`_proto_key`) for `proto`, a route key
+    (`_http_key`) for `http`. A links file is read again with this, since anything that can write the user's state dir
+    can rewrite it."""
     if grain == "package":
         return _package_key(key) is not None
     if grain == "module":
         return _module_key(key) is not None
     if grain == "proto":
         return _proto_key(key) is not None
+    if grain == "http":
+        return _http_key(key) is not None
     return False
 
 
@@ -940,8 +958,9 @@ def _manifest_rows(conn: sqlite3.Connection, kind: str, cap: int,
 
 def offer(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | None = None) -> Offer:
     """What the store's repository offers: the packages its manifests declare, and each module key a file provides
-    under the nearest package of the key's ecosystem (a module with no package is left out), and each proto key a
-    file provides (`_proto_key`); at most `OFFER_MAX`.
+    under the nearest package of the key's ecosystem (a module with no package is left out), each proto key a file
+    provides (`_proto_key`), and each HTTP route key a file provides (`_http_key`: an OpenAPI document's or code's);
+    at most `OFFER_MAX` in all.
     Packages are indexed by their manifest's folder, so a module costs its path's depth. `check` is called every
     `CHECK_EVERY` rows read, and what it raises stops the read (a caller's deadline).
 
@@ -980,14 +999,27 @@ def offer(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] |
             protos.append(Proto(key, path))
             if len(packages) + len(modules) + len(protos) >= cap:
                 break
-    return Offer(repo_id, packages, tuple(modules), tuple(protos))
+    routes: list[HttpRoute] = []
+    if len(packages) + len(modules) + len(protos) < cap:
+        query = ("SELECT p.key, p.path, f.version FROM (SELECT key, path FROM provides WHERE substr(key, 1, ?) = ? LIMIT ?) p"
+                 " LEFT JOIN files f ON f.path = p.path ORDER BY p.path, p.key")
+        for key, path, version in conn.execute(query, [len(HTTP), HTTP, cap * SCAN_FACTOR]):
+            tick()
+            if _http_key(key) is None or not safe_path(path) or (key, path) in seen:
+                continue
+            seen.add((key, path))
+            routes.append(HttpRoute(key, path, is_coarse(version)))
+            if len(packages) + len(modules) + len(protos) + len(routes) >= cap:
+                break
+    return Offer(repo_id, packages, tuple(modules), tuple(protos), tuple(routes))
 
 
 def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts | None],
-          protos: dict[str, dict[str, int]]) -> int | None:
-    """The line of the want `key` in the file `row` (`path, blob, lang, version`): the import that names it, else 1
-    (also when the file's facts are past `LINK_FACTS_MAX`); None when the line read is not an int in `1..LINE_MAX`.
-    `protos` holds the last file's `proto_lines`, so its `proto:` wants cost one lookup each."""
+          protos: dict[str, dict[str, int]], calls: dict[str, dict[str, int]] | None = None) -> int | None:
+    """The line of the want `key` in the file `row` (`path, blob, lang, version`): the import that names it (for a
+    `call:` key, the lowest line of a call with that key), else 1 (also when the file's facts are past
+    `LINK_FACTS_MAX`); None when the line read is not an int in `1..LINE_MAX`. `protos` holds the last file's
+    `proto_lines` and `calls` its `call_lines`, so its `proto:` and `call:` wants cost one lookup each."""
     path, blob, lang, version = row
     if path not in cache:
         cache[path] = None
@@ -997,6 +1029,14 @@ def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts
             except (TypeError, ValueError, RecursionError):
                 cache[path] = None
     found = cache[path]
+    if found is not None and key.startswith(CALL):
+        if calls is None:
+            calls = {}
+        if path not in calls:
+            calls.clear()  # the wants come by path: only the file being read is kept
+            calls[path] = call_lines(found)
+        line = calls[path].get(key, 1)
+        return line if type(line) is int and 1 <= line <= LINE_MAX else None
     lines = None
     if found is not None and key.startswith("proto:"):
         if path not in protos:
@@ -1009,7 +1049,8 @@ def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts
 
 def ask(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | None = None) -> Ask:
     """What the store's repository asks of others: each dependency its manifests declare (at line 1), and each key
-    a file wants that may link and that no file of this store provides (at the import's line); at most `ASK_MAX`.
+    a file wants that may link and that no file of this store provides (at the import's line; a `call:` key, which no
+    file provides, at its lowest call's line); at most `ASK_MAX`.
     `check` is called every `CHECK_EVERY` rows read, and what it raises stops the read (a caller's deadline).
 
     The needs are not filtered against the store's own provides: a manifest that needs a package the repository
@@ -1018,11 +1059,12 @@ def ask(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | N
     cap = ASK_MAX
     tick = _Ticks(check)
     needs = tuple(Want(key, path, 1, coarse) for key, path, coarse in _manifest_rows(conn, "needs", cap, tick))
-    where, params = _prefixed("v.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, *WANTED_PACKAGES])
+    where, params = _prefixed("v.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, *WANTED_PACKAGES, CALL])
     wants: list[Want] = []
     seen: set[tuple[str, str]] = set()
     cache: dict[str, Facts | None] = {}
     protos: dict[str, dict[str, int]] = {}
+    calls: dict[str, dict[str, int]] = {}
     if len(needs) < cap:
         query = ("SELECT w.key, w.path, f.blob, f.lang, f.version FROM (SELECT key, path FROM wants v"
                  f" WHERE {where} AND NOT EXISTS (SELECT 1 FROM provides p WHERE p.key = v.key) LIMIT ?) w"
@@ -1031,7 +1073,7 @@ def ask(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | N
             tick()
             if _wanted_key(key) is None or not safe_path(path) or (key, path) in seen:
                 continue
-            line = _line(conn, (path, blob, lang, version), key, cache, protos)
+            line = _line(conn, (path, blob, lang, version), key, cache, protos, calls)
             if line is None:
                 continue
             seen.add((key, path))
@@ -1045,9 +1087,10 @@ def link_digest(conn: sqlite3.Connection) -> str:
     """16 hex of the sha256 over the sorted `(key, path, blob, version)` rows the offer and the ask are read from, in
     one query, each with its file's blob id and extractor version: it moves when a package, a module, a need or a
     linkable want comes or goes, and on any edit to a file that holds one (a moved import line, a coarse or exact
-    read of it), since those set a want's line and a row's confidence. An edit to a file with none leaves it."""
-    modules, module_params = _prefixed("x.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES])
-    wanted, wanted_params = _prefixed("x.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, *WANTED_PACKAGES])
+    read of it), since those set a want's line and a row's confidence. An edit to a file with none leaves it. HTTP
+    route keys (provided) and call keys (wanted) count; `httpseg:` keys never do."""
+    modules, module_params = _prefixed("x.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, HTTP])
+    wanted, wanted_params = _prefixed("x.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, *WANTED_PACKAGES, CALL])
     file = "LEFT JOIN files f ON f.path = x.path"
     query = (
         f"SELECT 'p', x.name, x.path, f.blob, f.version FROM nodes x {file} WHERE x.kind = 'provides'"
@@ -1059,8 +1102,12 @@ def link_digest(conn: sqlite3.Connection) -> str:
     )
     digest = hashlib.sha256()
     for row in conn.execute(query, [*module_params, *wanted_params]):
-        if row[0] in ("m", "w") and str(row[1]).startswith(PROTO_PREFIXES) and _proto_key(row[1]) is None:
+        key = str(row[1])
+        if row[0] in ("m", "w") and key.startswith(PROTO_PREFIXES) and _proto_key(row[1]) is None:
             continue  # a proto key under the floor or off the grammar is never read, so it moves nothing
+        if (row[0] == "m" and key.startswith(HTTP) and _http_key(row[1]) is None) or (
+                row[0] == "w" and key.startswith(CALL) and _call_key(row[1]) is None):
+            continue  # nor does a route or call key off the grammar
         digest.update(json.dumps([str(value) for value in row]).encode("utf-8") + b"\n")
     return digest.hexdigest()[:16]
 
