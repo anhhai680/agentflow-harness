@@ -357,3 +357,43 @@ def test_import_line_for_a_proto_import_and_a_proto_type():
     assert import_line(facts, "proto:app.v1.greet.v1") == 7  # the enclosing scope's candidate
     assert import_line(facts, "proto:nobody.here") == 1
     assert import_line(facts, "grpc:greet.v1.G/M") == 1
+
+
+def test_a_million_proto_rows_keep_only_the_cap_in_memory():  # final review, security low
+    import time
+    import tracemalloc
+
+    offer = _offer(*((f"proto:p{k}.v1", f"p{k}/f{j:02}.proto") for k in range(2500) for j in range(20)))
+    ask = Ask("app", (), tuple(Want(f"proto:p{k}.v1", f"c{j:02}/x.proto", 1 + k, False) for k in range(2500) for j in range(20)))
+    tracemalloc.start()
+    try:
+        started = time.monotonic()
+        rows, note = link(offer, ask)
+        took = time.monotonic() - started
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(rows) == ROWS_PER_PAIR and note == f"{1_000_000 - ROWS_PER_PAIR} rows past the cap of {ROWS_PER_PAIR}"
+    assert peak < 64 * 2**20, peak  # once ~337 MB: the rows past the cap are counted, never built
+    assert took < 30, took  # traced: a generous linearity guard
+    assert (rows[0].consumer_path, rows[0].line, rows[0].provider_path) == ("c00/x.proto", 1, "p0/f00.proto")
+    assert (rows[-1].consumer_path, rows[-1].line, rows[-1].provider_path) == ("c00/x.proto", 250, "p249/f19.proto")
+
+
+def test_the_bounded_join_equals_the_whole_join_cut_to_the_cap():  # final review, security low
+    import random
+
+    rng = random.Random(11)
+    for _ in range(300):
+        keys = [f"proto:k{i}.v1" for i in range(4)] + [f"protofile:k{i}.proto" for i in range(4)]
+        offer = Offer("lib", (Package("pkg:npm/x", "package.json"),),
+                      (Module("py:lib.a", "lib/a.py", "pkg:pypi/lib", False),),
+                      tuple(Proto(rng.choice(keys), f"p/f{rng.randint(0, 25)}.proto") for _ in range(rng.randint(0, 60))))
+        wants = tuple(Want(rng.choice([*keys, "pkg:npm/x"]), f"c{rng.randint(0, 3)}.proto", rng.randint(1, 4), rng.random() < 0.2)
+                      for _ in range(rng.randint(0, 30)))
+        ask = Ask("app", (Want("pkg:npm/x", "package.json", 1, False),), wants)
+        whole, _ = link(offer, ask, cap=10**9)
+        cap = rng.randint(0, len(whole) + 2)
+        rows, note = link(offer, ask, cap=cap)
+        assert rows == whole[:cap]
+        assert (f"{len(whole) - cap} rows past the cap of {cap}" in note) == (len(whole) > cap)

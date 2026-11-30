@@ -424,8 +424,8 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
     if facts.lang == "go":
         keys |= _go_wanted(path, facts)
     if facts.lang == "proto":
-        for ref in facts.refs:
-            keys.update(f"proto:{c}" for c in proto_candidates(ref.name, facts.package))
+        for name in dict.fromkeys(ref.name for ref in facts.refs):  # once a type name, however often it is written
+            keys.update(f"proto:{c}" for c in proto_candidates(name, facts.package))
     return frozenset(keys)
 
 

@@ -8,7 +8,8 @@ anything else the document names, and it never expands a YAML alias (`graph_yaml
 What is read: the root's `openapi` (`3.x`) or `swagger` (`2.0`), OpenAPI's first four `servers[].url` or Swagger's
 `basePath`, and under `paths` each template that starts with `/`, its eight lower-case method keys, and each
 operation's `operationId` and `summary`. Of a server URL only its path survives, so no scheme, host, user, password,
-query or fragment can reach the facts. When the (up to four) servers give one shared prefix it is joined to each
+query or fragment can reach the facts (a URL with an empty host, a bad port or an `@` in its path gives no path at
+all). When the (up to four) servers give one shared prefix it is joined to each
 template; otherwise no prefix is joined. A route's key path is the prefix and template in the key form of
 `graph_model.route_template`; its signature keeps them as written.
 
@@ -82,15 +83,24 @@ def server_prefix(urls: Sequence[str]) -> str:
 
 
 def _path_part(url: object) -> str | None:
-    """A server URL's path and nothing else, or None when it is not text or cannot be split."""
+    """A server URL's path and nothing else, or None when it is not text, cannot be split or may hide credentials.
+
+    A URL with an empty host (`https:///token@host/v1`), a bad port, or an `@` left in its path (`https://u:p/w@host/v1`)
+    gives None, so credentials a URL writes where its path would be never reach a prefix.
+    """
     if not isinstance(url, str):
         return None
     if "://" not in url and not url.startswith("//"):
-        return url  # a relative URL is its own path
-    try:
-        return urlsplit(url).path
-    except ValueError:
-        return None
+        part = url  # a relative URL is its own path
+    else:
+        try:
+            split = urlsplit(url)
+            if not split.netloc or split.port == 0:  # `.port` raises ValueError on one that is not a number in range
+                return None
+        except ValueError:
+            return None
+        part = split.path
+    return None if "@" in part else part
 
 
 def _prefix(urls: Sequence[str]) -> tuple[str, str]:

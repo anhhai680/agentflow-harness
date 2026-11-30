@@ -591,6 +591,7 @@ class _Build:
         given = sorted(path for path in self.changed if path in self.fresh)
         touched: set[str] = set().union(*self.old_keys.values())
         for path in given:
+            self._check_deadline()
             facts = self.fresh[path]
             keys = provided(path, facts)
             touched |= keys

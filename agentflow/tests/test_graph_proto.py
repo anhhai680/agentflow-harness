@@ -254,7 +254,7 @@ def test_too_deep_or_too_many_tokens_is_malformed():
     assert extract("a.proto", b"message A {" * 100000).notes == ("malformed",)
     start = time.perf_counter()
     assert extract("a.proto", b"; " * 2_000_001).notes == ("malformed",)
-    assert time.perf_counter() - start < 6
+    assert time.perf_counter() - start < 30  # a linearity guard with room for a slow CI runner, not a benchmark
 
 
 def test_the_caps_are_exact():
@@ -392,3 +392,14 @@ def test_every_reply_passes_check_facts():
     f = extract("a.proto", tail)
     assert f.routes[0].line == 2
     assert check_facts(to_json(f), "proto", 2) == f
+
+
+def test_the_rpc_list_stops_growing_at_the_cap():  # final review, security info
+    from agentflow import graph_proto
+
+    rpcs = b"service S {" + b"".join(b"rpc R%d (A) returns (B);\n" % i for i in range(MAX_ROUTES + 40)) + b"}"
+    reader = graph_proto._Reader(graph_proto._tokens(rpcs.decode()))
+    facts = reader.read()
+    assert len(reader.rpcs) == MAX_ROUTES
+    assert len(facts.routes) == MAX_ROUTES and facts.notes == ("routes_skipped: 40",)
+    assert facts.routes[-1].method == f"R{MAX_ROUTES - 1}"

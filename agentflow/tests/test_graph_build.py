@@ -16,7 +16,7 @@ from conftest import PYTHON_CONFIG, run_git
 
 from agentflow import graph_git, graph_parse, graph_select, graph_store, pack
 from agentflow.config import GraphPolicy, load_config
-from agentflow.graph_build import BuildError, build, doc_roots
+from agentflow.graph_build import TIMED_OUT, BuildError, build, doc_roots
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import MAX_LINES
 from agentflow.graph_model import COARSE_VERSION, MAX_ROUTES, is_coarse
@@ -989,3 +989,65 @@ def test_hostile_contract_documents_cost_a_note(tmp_path, cfg, monkeypatch):
         assert stored[path].note, path
     long_routes = [n for n in read(repo, graph_store.dump)["nodes"] if n[1] == "route" and n[3] == "long/openapi.yaml"]
     assert len(long_routes) == MAX_ROUTES and "routes_cut" in stored["long/openapi.yaml"].note
+
+
+# --- the final review's fixes ---
+
+
+def test_the_deadline_is_checked_while_the_keys_are_set(tmp_path, cfg, monkeypatch):  # final review C2
+    import time
+
+    from agentflow import graph_build
+
+    repo = make_repo(tmp_path, {f"m{i}.py": b"import os\n" for i in range(5)})
+    builds = []
+    real_init = graph_build._Build.__init__
+
+    def init(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        builds.append(self)
+
+    calls = []
+    real_wanted = graph_build.wanted
+
+    def wanted(path, facts):
+        calls.append(path)
+        builds[-1].deadline = time.monotonic() - 1  # the deadline passes while the first path's keys are set
+        return real_wanted(path, facts)
+
+    monkeypatch.setattr(graph_build._Build, "__init__", init)
+    monkeypatch.setattr(graph_build, "wanted", wanted)
+    with pytest.raises(BuildError, match=graph_build.TIMED_OUT):
+        build(repo, cfg, download=False, deadline=time.monotonic() + 600)
+    assert calls == ["m0.py"]
+
+
+def test_a_proto_of_100_segment_names_builds_within_its_deadline(tmp_path, cfg, monkeypatch):  # final review C2
+    import time
+
+    stdlib_only(monkeypatch)
+    package = ".".join(["a"] * 100)
+    fields = b"".join(b"  %s f%d = %d;\n" % (".".join(["x"] * 98 + [chr(97 + i // 26), chr(97 + i % 26)]).encode(), i, i + 1)
+                      for i in range(150))
+    repo = make_repo(tmp_path, {"p.proto": b'syntax = "proto3";\npackage %s;\nmessage M {\n%s}\n' % (package.encode(), fields)})
+    started = time.monotonic()
+    try:
+        build(repo, cfg, download=False, deadline=started + 2)
+    except BuildError as error:
+        assert str(error) == TIMED_OUT
+    took = time.monotonic() - started
+    assert took < 2 + 8, took  # once ~27 s of candidates past a 2 s deadline
+
+
+def test_a_lone_surrogate_in_a_summary_or_a_docstring_builds(tmp_path, cfg, monkeypatch):  # final review, security low
+    stdlib_only(monkeypatch)
+    repo = make_repo(tmp_path, {
+        "openapi.json": b'{"openapi": "3.0.0", "paths": {"/x": {"get": {"summary": "s\\ud800t"}}}}\n',
+        "m.py": b'def f():\n    "a\\ud800b"\n',
+    })
+    result = build(repo, cfg, download=False)
+    assert result.parsed == 2
+    texts = {(n[1], n[3]): n for n in read(repo, graph_store.dump)["nodes"]}
+    dumped = json.dumps(read(repo, graph_store.dump), ensure_ascii=False)
+    assert "\ud800" not in dumped and "s t" in dumped
+    assert ("route", "openapi.json") in texts

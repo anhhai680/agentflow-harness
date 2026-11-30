@@ -38,7 +38,7 @@ from urllib.parse import quote
 
 from agentflow import safeio
 from agentflow.graph_link import (MODULE_ECOSYSTEMS, PROTO_PREFIXES, Ask, Module, Offer, Package, Proto, Want, import_line,
-                                  nearest_package, package_index, safe_path)
+                                  nearest_package, package_index, proto_lines, safe_path)
 from agentflow.graph_model import (ECOSYSTEMS, SCHEMA_VERSION, Edge, Facts, Node, check_facts, ident, is_coarse, module,
                                    package_name, specifier, to_json)
 
@@ -978,9 +978,11 @@ def offer(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] |
     return Offer(repo_id, packages, tuple(modules), tuple(protos))
 
 
-def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts | None]) -> int | None:
+def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts | None],
+          protos: dict[str, dict[str, int]]) -> int | None:
     """The line of the want `key` in the file `row` (`path, blob, lang, version`): the import that names it, else 1
-    (also when the file's facts are past `LINK_FACTS_MAX`); None when the line read is not an int in `1..LINE_MAX`."""
+    (also when the file's facts are past `LINK_FACTS_MAX`); None when the line read is not an int in `1..LINE_MAX`.
+    `protos` holds the last file's `proto_lines`, so its `proto:` wants cost one lookup each."""
     path, blob, lang, version = row
     if path not in cache:
         cache[path] = None
@@ -990,7 +992,13 @@ def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts
             except (TypeError, ValueError, RecursionError):
                 cache[path] = None
     found = cache[path]
-    line = import_line(found, key) if found is not None else 1
+    lines = None
+    if found is not None and key.startswith("proto:"):
+        if path not in protos:
+            protos.clear()  # the wants come by path: only the file being read is kept
+            protos[path] = proto_lines(found)
+        lines = protos[path]
+    line = import_line(found, key, lines) if found is not None else 1
     return line if type(line) is int and 1 <= line <= LINE_MAX else None
 
 
@@ -1009,6 +1017,7 @@ def ask(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | N
     wants: list[Want] = []
     seen: set[tuple[str, str]] = set()
     cache: dict[str, Facts | None] = {}
+    protos: dict[str, dict[str, int]] = {}
     if len(needs) < cap:
         query = ("SELECT w.key, w.path, f.blob, f.lang, f.version FROM (SELECT key, path FROM wants v"
                  f" WHERE {where} AND NOT EXISTS (SELECT 1 FROM provides p WHERE p.key = v.key) LIMIT ?) w"
@@ -1017,7 +1026,7 @@ def ask(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | N
             tick()
             if _wanted_key(key) is None or not safe_path(path) or (key, path) in seen:
                 continue
-            line = _line(conn, (path, blob, lang, version), key, cache)
+            line = _line(conn, (path, blob, lang, version), key, cache, protos)
             if line is None:
                 continue
             seen.add((key, path))

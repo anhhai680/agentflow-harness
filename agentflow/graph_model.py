@@ -168,13 +168,14 @@ def node_id(repo_id: str, kind: str, path: str, name: str = "") -> str:
 
 
 def text(value: object, limit: int) -> str:
-    """`value` as a str with every C0/C1 control, DEL and line break replaced by one space, cut to `limit`.
+    """`value` as a str with every C0/C1 control, DEL, line break and lone surrogate replaced by one space, cut to `limit`.
 
     Anything that is not a str becomes "".
     """
     if not isinstance(value, str):
         return ""
-    out = "".join(" " if (ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or ch in _BREAKS) else ch for ch in value)
+    out = "".join(" " if (ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or 0xD800 <= ord(ch) <= 0xDFFF or ch in _BREAKS) else ch
+                  for ch in value)
     return out[: max(limit, 0)]
 
 
@@ -266,7 +267,8 @@ def proto_candidates(type_name: str, package: str, cap: int = PROTO_CANDIDATES_M
     `greet.v1.HelloRequest` written in package `acme.app.v1` is looked for in each enclosing scope (`acme.app.v1`, then
     `acme.app`, then `acme`, then the root) in front of each prefix of the name that is not the type itself; only names
     of two segments or more are kept. A name with a leading dot is rooted: only the root scope applies. Anything that
-    is not an identifier gives `()`.
+    is not an identifier gives `()`. The walk stops at the `cap`-th name, so a 100-segment name costs `cap` names, not
+    every scope times every prefix.
     """
     if not isinstance(type_name, str) or not isinstance(package, str):
         return ()
@@ -279,12 +281,18 @@ def proto_candidates(type_name: str, package: str, cap: int = PROTO_CANDIDATES_M
     pkg = package.split(".") if package and not absolute else []
     scopes = [".".join(pkg[:k]) for k in range(len(pkg), 0, -1)] + [""]
     out: list[str] = []
+    seen: set[str] = set()
+    if cap <= 0:
+        return ()
     for scope in scopes:
         for prefix in prefixes:
             name = f"{scope}.{prefix}" if scope else prefix
-            if "." in name and name not in out:
+            if "." in name and name not in seen:
+                seen.add(name)
                 out.append(name)
-    return tuple(out[: max(cap, 0)])
+                if len(out) >= cap:
+                    return tuple(out)
+    return tuple(out)
 
 
 # --- Facts to and from JSON ---
@@ -361,8 +369,9 @@ def _import_module_ok(lang: str, mod: object, level: int) -> bool:
         return module(mod) is not None or (mod == "" and level > 0)
     if lang in JS_LANGS:
         return specifier(mod) is not None
-    if lang == "proto":
-        return specifier(mod) is not None and isinstance(mod, str) and mod.endswith(".proto")
+    if lang == "proto":  # the extractor's rule: no "", "." or ".." segment
+        return (specifier(mod) is not None and isinstance(mod, str) and mod.endswith(".proto")
+                and not any(part in ("", ".", "..") for part in mod.split("/")))
     return module(mod) is not None
 
 

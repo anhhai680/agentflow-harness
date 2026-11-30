@@ -3,7 +3,9 @@
 `scan(text, wanted, max_items)` walks the lines once with a stack of open blocks and keeps no tree. It asks
 `wanted(path)` of each mapping key and each sequence entry it meets (a path element is a key, or an entry's int
 index), reports an `Item` for each one wanted and reads below it, and skips every line indented deeper than one not
-wanted without looking at it. So a part of the document no one asked for costs one indent count a line.
+wanted without looking at it. An unwanted key with no inline value also skips the `- ` entries at its own column (a
+sequence may sit at its key's column, as PyYAML and go-yaml write it), up to the first line at or left of that column
+that is not one. So a part of the document no one asked for costs one indent count a line.
 
 What it knows: block mappings and sequences (an entry's `- key: value` opens a mapping at the column of `key`, and a
 sequence may sit at its key's own column), plain, single-quoted and double-quoted scalars (a quoted key reads as its
@@ -192,6 +194,7 @@ class _Walk:
         self.blocks: list[_Block] = []
         self.pending: tuple[int, Path] | None = None  # a wanted key or entry with no inline value: its column, its path
         self.skip_col: int | None = None  # skip every non-blank line indented deeper than this column
+        self.skip_seq = False  # also skip `- ` entries at exactly skip_col: the same-column block of an unwanted key
         self.fill: int | None = None  # the item of a block scalar that still waits for its first content line
         self.plain: int | None = None  # the item of a plain scalar that a deeper line would continue (fold)
         self.quote: tuple[str, int] | None = None  # an open multi-line quoted scalar: its quote, its owner's column
@@ -216,7 +219,7 @@ class _Walk:
         bare = s.lstrip(" \t")
         if not bare:
             return
-        if self.skip_col is not None and indent > self.skip_col:
+        if self.skip_col is not None and (indent > self.skip_col or (self.skip_seq and indent == self.skip_col and _is_entry(s))):
             if self.fill is not None:
                 self.items[self.fill] = replace(self.items[self.fill], value=bare.rstrip(" \t"))
                 self.fill = None
@@ -227,6 +230,7 @@ class _Walk:
         if bare[0] == "#":
             return
         self.skip_col = self.fill = self.plain = None
+        self.skip_seq = False
         if indent == 0 and self.document_line(s):
             return
         if s[0] == "\t":
@@ -326,6 +330,8 @@ class _Walk:
         path = (*block.path, key)
         if self.ask(path, col):
             self.value(rest, path, col, lineno)
+        elif rest.lstrip(" \t")[:1] in ("", "#"):
+            self.skip_seq = True  # its value may be a sequence written at the key's own column
 
     def ask(self, path: Path, col: int) -> bool:
         """Ask whether a path is wanted; skip the lines below it when it is not."""

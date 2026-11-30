@@ -373,6 +373,9 @@ class _Reader:
             raise _Malformed("rpc end")
         if end == "{":
             self._skip_block()
+        if len(self.rpcs) >= MAX_ROUTES:
+            self.skipped["routes"] += 1  # a list past its cap, counted as it grows
+            return
         service = self.stack[-1][1]
         signature = f"{method}({'stream ' if arg_stream else ''}{arg}) returns ({'stream ' if result_stream else ''}{result})"
         self.rpcs.append((service, method, line, signature[:SIGNATURE_MAX]))

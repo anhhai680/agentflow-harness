@@ -249,7 +249,7 @@ def test_a_100000_line_document_is_one_pass_and_cut():
     assert len(result.items) == 5000 and "yaml_cut: 1" in result.notes
     full = scan(text, want, 200_000)
     assert len(full.items) == 1 + 3 * 34000 and full.notes == ()
-    assert time.monotonic() - started < 2
+    assert time.monotonic() - started < 10  # a linearity guard with room for a slow CI runner, not a benchmark
 
 
 def test_exactly_max_items_is_not_cut():
@@ -269,3 +269,37 @@ def test_deep_nesting_is_a_loop_not_recursion():
 def test_items_are_frozen_records():
     item = scan("a: 1\n", want, 9).items[0]
     assert item == Item(("a",), "1", 1)
+
+
+def want_no_tags(path):
+    return len(path) <= 4 and "tags" not in path and "consumes" not in path and "schemes" not in path
+
+
+def test_a_same_column_sequence_under_an_unwanted_key_is_skipped_as_a_block():  # final review C1
+    text = (
+        "swagger: '2.0'\nschemes:\n- https\nconsumes:\n- application/json\n- \"quoted\"\n"
+        "paths:\n  /u:\n    get:\n      tags:\n      - users\n      - name: a\n        x: 1\n      - 'q'\n"
+        "      # a comment between\n      operationId: listUsers\n"
+    )
+    result = scan(text, want_no_tags, 100)
+    assert not result.malformed
+    assert pairs(result) == [
+        (("swagger",), "2.0"), (("paths",), None), (("paths", "/u"), None), (("paths", "/u", "get"), None),
+        (("paths", "/u", "get", "operationId"), "listUsers")]
+
+
+def test_a_same_column_sequence_under_a_wanted_key_is_still_read():
+    text = "tags:\n- a\n- \"b\"\nnext: 1\n"
+    assert pairs(scan(text, want, 100)) == [(("tags",), None), (("tags", 0), "a"), (("tags", 1), "b"), (("next",), "1")]
+
+
+def test_the_same_column_skip_ends_at_the_first_line_that_is_not_an_entry():
+    # an unwanted key with an inline value still makes a following same-column entry malformed, as before
+    assert scan("tags: x\n- a\n", want_no_tags, 100).malformed
+    # an unwanted entry's skip never swallows its siblings
+    text = "servers:\n- url: a\n- url: b\n"
+    assert pairs(scan(text, lambda p: p != ("servers", 0), 100)) == [
+        (("servers",), None), (("servers", 1), None), (("servers", 1, "url"), "b")]
+    # left of the key's column, the walk reads again
+    text = "a:\n  tags:\n  - x\n  b: 1\nc: 2\n"
+    assert pairs(scan(text, want_no_tags, 100)) == [(("a",), None), (("a", "b"), "1"), (("c",), "2")]

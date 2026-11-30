@@ -507,3 +507,70 @@ def test_the_new_languages_and_kind_are_known():
     assert gm.EXTRACTOR_VERSIONS["proto"] == "1" and gm.EXTRACTOR_VERSIONS["openapi"] == "1"
     assert "proto" in gm.LANGUAGES and "openapi" in gm.LANGUAGES and "route" in gm.NODE_KINDS
     assert gm.is_coarse("c1") and "proto" not in gm.COARSE_ONLY and "openapi" not in gm.COARSE_ONLY
+
+
+# --- the final review's fixes ---
+
+
+def _full_scope_chain(type_name, package, cap=gm.PROTO_CANDIDATES_MAX):
+    """proto_candidates as first written (every scope and prefix, then the cut): the reference the early cut must equal."""
+    if not isinstance(type_name, str) or not isinstance(package, str):
+        return ()
+    absolute = type_name.startswith(".")
+    bare = type_name[1:] if absolute else type_name
+    if gm.ident(bare) is None or not all(bare.split(".")) or (package != "" and (gm.ident(package) is None or not all(package.split(".")))):
+        return ()
+    parts = bare.split(".")
+    prefixes = [".".join(parts[:k]) for k in range(len(parts) - 1, 0, -1)]
+    pkg = package.split(".") if package and not absolute else []
+    scopes = [".".join(pkg[:k]) for k in range(len(pkg), 0, -1)] + [""]
+    out = []
+    for scope in scopes:
+        for prefix in prefixes:
+            name = f"{scope}.{prefix}" if scope else prefix
+            if "." in name and name not in out:
+                out.append(name)
+    return tuple(out[: max(cap, 0)])
+
+
+def test_proto_candidates_equal_the_full_scope_chain_cut_to_the_cap():  # final review C2
+    import random
+
+    rng = random.Random(7)
+    for _ in range(4000):
+        name = ".".join(rng.choice("ab") for _ in range(rng.randint(1, 7)))
+        package = ".".join(rng.choice("ab") for _ in range(rng.randint(0, 6)))
+        name = "." + name if rng.random() < 0.2 else name
+        cap = rng.choice((0, 1, 2, 5, gm.PROTO_CANDIDATES_MAX, 40))
+        assert gm.proto_candidates(name, package, cap) == _full_scope_chain(name, package, cap), (name, package, cap)
+
+
+def test_proto_candidates_of_100_segment_names_stop_at_the_cap():  # final review C2
+    import time
+
+    package = ".".join(["a"] * 100)
+    names = [".".join(["x"] * 98 + [chr(97 + i // 26), chr(97 + i % 26)]) for i in range(50)]
+    started = time.monotonic()
+    got = [gm.proto_candidates(name, package) for name in names]
+    assert time.monotonic() - started < 1.0  # once 0.18 s a call: a linearity guard, not a benchmark
+    assert all(len(g) == gm.PROTO_CANDIDATES_MAX for g in got)
+    assert got[0] == _full_scope_chain(names[0], package)
+
+
+def test_a_proto_import_with_a_dot_or_empty_segment_is_refused():  # final review, security info
+    raw = gm.to_json(gm.Facts(lang="proto", imports=(gm.Import("acme/v1/a.proto", "", "", 0, 1),)))
+    assert gm.check_facts(raw, "proto", 1) is not None
+    for module in ("./a/b.proto", "../a.proto", "a/./b.proto", "a//b.proto", "a/b/../c.proto"):
+        bad = json.loads(json.dumps(raw))
+        bad["imports"][0]["module"] = module
+        assert gm.check_facts(bad, "proto", 1) is None, module
+    ts = gm.to_json(gm.Facts(lang="typescript", imports=(gm.Import("../a", "", "", 0, 1),)))
+    assert gm.check_facts(ts, "typescript", 1) is not None  # other languages keep their rule
+
+
+def test_text_replaces_a_lone_surrogate():  # final review, security low
+    assert gm.text("a\ud800b\udfffc", 20) == "a b c"
+    assert gm.text("a\U0001f600b", 20) == "a\U0001f600b"  # a real astral character stays
+    raw = gm.to_json(gm.Facts(lang="openapi", routes=(gm.Route("http", "GET", "/x", "", 1, "GET /x", "s\ud800"),)))
+    checked = gm.check_facts(json.loads(json.dumps(raw)), "openapi", 1)
+    assert checked.routes[0].doc == "s " and checked.routes[0].doc.encode("utf-8")

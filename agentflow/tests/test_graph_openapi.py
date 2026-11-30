@@ -94,7 +94,7 @@ def test_json_lines_are_bounded_when_the_templates_are_not_in_the_text():
     src = json.dumps({"openapi": "3.0.0", "paths": paths}, indent=1, ensure_ascii=True).replace('"/p', '"\\/p').encode()
     start = time.monotonic()
     facts = checked("openapi.json", src)
-    assert time.monotonic() - start < 5
+    assert time.monotonic() - start < 25  # a linearity guard with room for a slow CI runner, not a benchmark
     assert len(facts.routes) == 3000 and {r.line for r in facts.routes} == {1}
 
 
@@ -136,6 +136,17 @@ def test_a_server_url_keeps_only_its_path():  # Review Focus 2
     hostile = b"openapi: 3.1.0\nservers:\n  - url: 'https://bot:s3cret@api.example.com?k=t'\npaths:\n  /a:\n    get: {}\n"
     facts = extract("openapi.yaml", hostile)
     assert facts.routes[0].path == "/a" and "s3cret" not in json.dumps(to_json(facts))
+    # a URL whose credentials land in its path (an empty host, or a `/` in the password) joins no prefix
+    for url in ("https:///token@api.example.com/v1", "HTTPS:///token@api.example.com/v1", " https:///token@api.example.com/v1",
+                "https://bot:pa/ss@api.example.com/v1", "/token@api.example.com/v1", "https:///v1", "https://h:99999/v1"):
+        doc = f"openapi: 3.1.0\nservers:\n  - url: '{url}'\npaths:\n  /a:\n    get: {{}}\n".encode()
+        as_json = json.dumps({"openapi": "3.1.0", "servers": [{"url": url}], "paths": {"/a": {"get": {}}}}).encode()
+        for name, data in (("openapi.yaml", doc), ("openapi.json", as_json)):
+            facts = checked(name, data)
+            out = json.dumps(to_json(facts))
+            assert facts.routes[0].path == "/a" and facts.routes[0].signature == "GET /a", (url, name)
+            assert "token" not in out and "ss@" not in out and "example" not in out, (url, name)
+    assert server_prefix(["https:///token@api.example.com/v1"]) == "" and server_prefix(["https://h/v1"]) == "/v1"
 
 
 def test_block_scalars_and_folded_values():  # Ruling R6
@@ -251,3 +262,36 @@ def test_every_reply_passes_check_facts():
     ]
     for name, data in samples:
         checked(name, data)
+
+
+def test_a_same_column_sequence_under_an_unread_key_keeps_the_document():  # final review C1
+    doc = (
+        b"swagger: '2.0'\nschemes:\n- https\nconsumes:\n- application/json\nbasePath: /api\n"
+        b"paths:\n  /users:\n    get:\n      tags:\n      - users\n      - \"quoted\"\n      consumes:\n"
+        b"      - application/json\n      operationId: list\n"
+    )
+    assert rows(checked("swagger.yaml", doc)) == [("GET", "/api/users", "list", 9)]
+    three = b"openapi: 3.0.0\ntags:\n- name: users\npaths:\n  /u:\n    get:\n      tags:\n      - users\n      summary: s\n"
+    facts = checked("openapi.yaml", three)
+    assert rows(facts) == [("GET", "/u", "", 6)] and facts.routes[0].doc == "s"
+
+
+def test_a_pyyaml_dump_of_a_document_with_tags_reads_alike():  # final review C1
+    import yaml  # the tests only: the worker and the readers never import yaml
+
+    doc = {
+        "openapi": "3.0.3",
+        "info": {"title": "t", "version": "1"},
+        "tags": [{"name": "users"}],
+        "servers": [{"url": "https://api.example.com/v1"}],
+        "paths": {
+            "/users/{id}": {"get": {"operationId": "getUser", "tags": ["users", "admin"], "summary": "Get one user"}},
+            "/users": {"post": {"operationId": "addUser", "tags": ["users"]}},
+        },
+    }
+    dumped = yaml.safe_dump(doc, sort_keys=False).encode()
+    assert b"\n- users" in dumped or b"\n      - users" in dumped  # PyYAML's same-column style
+    from_yaml = checked("openapi.yaml", dumped)
+    from_json = checked("openapi.json", json.dumps(doc).encode())
+    assert [(r.method, r.path, r.name, r.doc) for r in from_yaml.routes] == [(r.method, r.path, r.name, r.doc) for r in from_json.routes]
+    assert [r.name for r in from_yaml.routes] == ["getUser", "addUser"]

@@ -574,3 +574,22 @@ def test_a_proto_import_goes_to_the_provider_sharing_the_longest_directory():
     facts["a/svc/c.proto"] = _contract("a/svc/c.proto", importer)
     edges = resolve("r", "a/svc/c.proto", facts["a/svc/c.proto"], Idx(facts))[1]
     assert [(e.kind, e.dst) for e in edges if e.kind == "imports"] == [("imports", "r:file:a/v1/greet.proto#")]
+
+
+def test_wanted_asks_once_per_proto_type_name_and_stays_fast(monkeypatch):  # final review C2
+    import time
+
+    from agentflow import graph_resolve
+
+    package = ".".join(["a"] * 100)
+    names = [".".join(["x"] * 98 + [chr(97 + i // 26), chr(97 + i % 26)]) for i in range(60)]
+    refs = tuple(Ref(name, 2 + i, "") for i, name in enumerate(names * 20))
+    facts = Facts(lang="proto", package=package, refs=refs)
+    started = time.monotonic()
+    keys = wanted("p.proto", facts)
+    assert time.monotonic() - started < 1.0  # once 0.18 s a name, 1200 times: a linearity guard
+    real = graph_resolve.proto_candidates
+    assert keys == frozenset(f"proto:{c}" for name in names for c in real(name, package))
+    calls = []
+    monkeypatch.setattr(graph_resolve, "proto_candidates", lambda *a: calls.append(a) or real(*a))
+    assert wanted("p.proto", facts) == keys and len(calls) == 60

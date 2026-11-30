@@ -1079,3 +1079,30 @@ def test_link_key_fits_proto():
                 "protofile:../a/b.proto", "proto:a b", "proto:", "protofile:", "grpc:a.b/C", None, 3):
         assert not gs.link_key_fits(bad, "proto")
     assert not gs.link_key_fits("proto:acme.v1", "module") and not gs.link_key_fits("py:a.b", "proto")
+
+
+def test_a_proto_files_wants_read_its_type_references_once(store, monkeypatch):  # final review I1
+    from agentflow import graph_link
+    from agentflow.graph_model import Ref
+
+    proto = Facts(lang="proto", package="app.v1", refs=tuple(Ref(f"g{i}.v1.T", 3 + i, "") for i in range(40)))
+    wanted = [f"proto:g{i}.v1" for i in range(40)] + [f"proto:app.v1.g{i}.v1" for i in range(40)] + ["proto:no.where"]
+
+    def fill(c):
+        c.executemany("INSERT INTO wants (key, path) VALUES (?, ?)", [(key, "p.proto") for key in wanted])
+        c.execute("INSERT INTO files (path, blob, mode, lang, state, version, note)"
+                  " VALUES ('p.proto', 'blob-p', '100644', 'proto', 'indexed', '1', '')")
+        gs.put_facts(c, "blob-p", "proto", "1", proto)
+
+    build(store, fill)
+    calls = []
+    real = graph_link.proto_candidates
+    monkeypatch.setattr(graph_link, "proto_candidates", lambda *a: calls.append(a) or real(*a))
+    reader = gs.open_read(store)
+    try:
+        lines = {w.key: w.line for w in gs.ask(reader, "r").wants}
+    finally:
+        reader.close()
+    assert len(calls) == 40  # once a type name, not once a want and a name
+    assert lines == {**{f"proto:g{i}.v1": 3 + i for i in range(40)}, **{f"proto:app.v1.g{i}.v1": 3 + i for i in range(40)},
+                     "proto:no.where": 1}
