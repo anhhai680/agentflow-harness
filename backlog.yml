@@ -100,3 +100,9 @@ items:
     status: done
     spec: docs/specs/agentflow-knowledge-graph-k3a.md
     depends_on: [knowledge-graph]
+  - id: agentflow-knowledge-graph-k3b
+    plan: docs/plans/2026-11-29-knowledge-graph-k3b.md
+    title: "Spec: knowledge graph slice K3b — contracts: OpenAPI and proto documents, and proto links"
+    status: ready
+    spec: docs/specs/agentflow-knowledge-graph-k3b.md
+    depends_on: [knowledge-graph]
