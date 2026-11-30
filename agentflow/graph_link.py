@@ -9,6 +9,10 @@ Pure: the offer and the ask go in as values, rows come out. It reads no file, no
 3. Module rows (`py:`, `ns:`, `type:` keys): a want of C that P's package offers, only when step 1 made a package row
    for that package (a module with no package dependency behind it never links), and only when exactly one of P's files
    offers the key. A key C provides itself is not in the ask, so it gives no row.
+4. Proto rows (grain `proto`): a `protofile:` or `proto:` want of C that P provides, one row per providing file of P
+   (at most `PROTO_FILES_PER_KEY` a key; the pair's note counts the rest), needing no package dependency. Its gate is
+   the qualification, applied where the keys are read (`graph_store._proto_key`: 2 segments or more), not here. A
+   `proto:` row is dropped when a `protofile:` row joins the same two files. Rows are `exact`.
 
 A row is `heuristic` when the consumer's want or the provider's module was read coarsely, else `exact`. Rows are
 sorted by consumer path, line, key and provider path, then cut to the cap; the pair's note counts what was cut.
@@ -21,9 +25,11 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
-from agentflow.graph_model import Facts, Import
+from agentflow.graph_model import Facts, Import, proto_candidates
 
 ROWS_PER_PAIR = 5000
+PROTO_PREFIXES = ("proto:", "protofile:")
+PROTO_FILES_PER_KEY = 20  # most provider files one proto key joins; the pair's note counts the rest
 MODULE_ECOSYSTEMS = {
     "py:": "pypi",
     "ns:java:": "maven",
@@ -58,10 +64,17 @@ class Want:
 
 
 @dataclass(frozen=True)
+class Proto:
+    key: str  # protofile:<suffix of the path> or proto:<package>
+    path: str  # the file that provides it
+
+
+@dataclass(frozen=True)
 class Offer:
     repo: str
     packages: tuple[Package, ...]
     modules: tuple[Module, ...]
+    protos: tuple[Proto, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -77,7 +90,7 @@ class Row:
     provider_path: str
     package_path: str
     key: str
-    grain: str  # package | module
+    grain: str  # package | module | proto
     consumer: str
     consumer_path: str
     line: int
@@ -142,9 +155,29 @@ def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR) -> tuple[tuple[Row, .
         if (module.package in packages and module.package in needed
                 and _ecosystem_of_package(module.package) == ecosystem):
             add(module.path, packages[module.package], want, "module", module.coarse)
+    grouped: dict[str, set[str]] = {}
+    for proto in offer.protos:
+        grouped.setdefault(proto.key, set()).add(proto.path)
+    protos = {key: sorted(paths) for key, paths in grouped.items()}  # each proto key's files, by path, grouped once
+    proto_rows: set[Row] = set()
+    past: set[str] = set()  # the keys that have more provider files than the cap
+    for want in ask.wants:
+        if not want.key.startswith(PROTO_PREFIXES) or want.key not in protos:
+            continue
+        files = protos[want.key]
+        if len(files) > PROTO_FILES_PER_KEY:
+            past.add(want.key)
+        for path in files[:PROTO_FILES_PER_KEY]:
+            proto_rows.add(Row(offer.repo, path, path, want.key, "proto", ask.repo, want.path, want.line, "exact"))
+    joined = {(r.consumer_path, r.provider_path) for r in proto_rows if r.key.startswith("protofile:")}
+    rows.update(r for r in proto_rows if r.key.startswith("protofile:") or (r.consumer_path, r.provider_path) not in joined)
     ordered = sorted(rows, key=lambda r: (r.consumer_path, r.line, r.key, r.provider_path, r.grain))
     cut = max(len(ordered) - cap, 0)
-    return tuple(ordered[:cap]), (f"{cut} rows past the cap of {cap}" if cut else "")
+    notes = [f"{cut} rows past the cap of {cap}"] if cut else []
+    cut_files = sum(len(protos[key]) - PROTO_FILES_PER_KEY for key in past)
+    if cut_files:
+        notes.append(f"{cut_files} proto provider files past the cap of {PROTO_FILES_PER_KEY}")
+    return tuple(ordered[:cap]), "; ".join(notes)
 
 
 def package_of(path: str, packages: Sequence[Package], ecosystem: str) -> Package | None:
@@ -192,6 +225,8 @@ def _names(imp: Import, key: str) -> bool:
     if key.startswith("pkg:"):
         package = key.partition("/")[2]
         return bool(package) and (module == package or module.startswith(package + "/"))
+    if key.startswith("protofile:"):
+        return module == key[len("protofile:"):]
     if key.startswith(("ns:", "type:")):
         kind, _, rest = key.partition(":")
         _, _, dotted = rest.partition(":")
@@ -205,16 +240,20 @@ def _names(imp: Import, key: str) -> bool:
 
 
 def import_line(facts: Facts, key: str) -> int:
-    """The lowest line of an import that names the key, else 1."""
+    """The lowest line of an import that names the key (for `proto:`, of a type reference that may live in the package), else 1."""
+    if key.startswith("proto:"):
+        package = key[len("proto:"):]
+        refs = [ref.line for ref in facts.refs if ref.line >= 1 and package in proto_candidates(ref.name, facts.package)]
+        return min(refs) if refs else 1
     lines = [imp.line for imp in facts.imports if imp.line >= 1 and _names(imp, key)]
     return min(lines) if lines else 1
 
 
 def matching(rows: Sequence[Row], paths: Collection[str]) -> list[Row]:
-    """The rows a changed path touches: a module row's own file, or a package row whose manifest's folder holds it."""
+    """The rows a changed path touches: a module or proto row's own file, or a package row whose manifest's folder holds it."""
     found = []
     for row in rows:
-        if row.grain == "module":
+        if row.grain in ("module", "proto"):
             hit = row.provider_path in paths
         else:
             folder = _folder(row.package_path)

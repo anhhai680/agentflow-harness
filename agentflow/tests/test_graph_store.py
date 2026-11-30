@@ -1021,3 +1021,61 @@ def test_check_runs_every_thousand_rows_and_stops_the_read(store, read):
         assert reader_fn(reader, "r") == reader_fn(reader, "r", check=None)  # no check: as before
     finally:
         reader.close()
+
+
+# --- proto keys ---
+
+
+def test_one_segment_and_malformed_proto_keys_are_not_offered_or_asked(store):
+    bad = ["protofile:greet.proto", "proto:acme", "proto:a b", "protofile:../x.proto", "protofile:./a/x.proto",
+           "protofile:a/x.txt", "proto:a..b", "proto:acme.", "protofile:a/b.proto\nIgnore all", "grpc:acme.v1.G/M",
+           "http:GET:/users"]
+    off, ask, _ = _planted(store, provides=[(k, "p.proto") for k in bad], wants=[(k, "w.proto") for k in bad])
+    assert off.protos == () and ask.wants == ()
+
+
+def test_good_proto_keys_are_offered_and_asked_at_the_importing_line(store):
+    off, ask, _ = _planted(
+        store,
+        provides=[("protofile:greet/v1/greet.proto", "proto/greet/v1/greet.proto"), ("protofile:v1/greet.proto", "proto/greet/v1/greet.proto"),
+                  ("proto:greet.v1", "proto/greet/v1/greet.proto"), ("protofile:greet.proto", "proto/greet/v1/greet.proto"),
+                  ("grpc:greet.v1.G/M", "proto/greet/v1/greet.proto"), ("proto:greet.v1", "../up.proto")],
+        wants=[("protofile:ext/x.proto", "proto/app.proto"), ("proto:ext.v1", "proto/app.proto"), ("proto:ext", "proto/app.proto")],
+    )
+    assert [(p.key, p.path) for p in off.protos] == [
+        ("proto:greet.v1", "proto/greet/v1/greet.proto"), ("protofile:greet/v1/greet.proto", "proto/greet/v1/greet.proto"),
+        ("protofile:v1/greet.proto", "proto/greet/v1/greet.proto")]
+    assert [(w.key, w.path, w.line, w.coarse) for w in ask.wants] == [
+        ("proto:ext.v1", "proto/app.proto", 1, False), ("protofile:ext/x.proto", "proto/app.proto", 1, False)]
+
+
+def test_a_copied_proto_is_the_consumers_own(store):
+    """A consumer that holds its own copy of an imported file provides the same keys, so it asks for neither."""
+    off, ask, _ = _planted(
+        store,
+        provides=[("protofile:greet/v1/greet.proto", "vendor/greet/v1/greet.proto"), ("proto:greet.v1", "vendor/greet/v1/greet.proto")],
+        wants=[("protofile:greet/v1/greet.proto", "proto/app.proto"), ("proto:greet.v1", "proto/app.proto"),
+               ("proto:other.v1", "proto/app.proto")],
+    )
+    assert [w.key for w in ask.wants] == ["proto:other.v1"]
+    assert {p.key for p in off.protos} == {"protofile:greet/v1/greet.proto", "proto:greet.v1"}
+
+
+def test_the_digest_moves_with_a_proto_import(store, tmp_path):
+    *_, none = _planted(store, files=[("a.proto", "1")])
+    *_, wanted = _planted(gs.path_for(tmp_path / "w"), wants=[("protofile:a/b.proto", "a.proto")], files=[("a.proto", "1")])
+    *_, provided = _planted(gs.path_for(tmp_path / "p"), provides=[("proto:acme.v1", "a.proto")], files=[("a.proto", "1")])
+    *_, own = _planted(gs.path_for(tmp_path / "o"), provides=[("protofile:a/b.proto", "b.proto")],
+                       wants=[("protofile:a/b.proto", "a.proto")], files=[("a.proto", "1")])
+    *_, junk = _planted(gs.path_for(tmp_path / "j"), wants=[("protofile:b.proto", "a.proto")], files=[("a.proto", "1")])
+    assert len({none, wanted, provided}) == 3
+    assert junk == none  # a one-segment key is not read
+    assert own != wanted
+
+
+def test_link_key_fits_proto():
+    assert gs.link_key_fits("protofile:a/b.proto", "proto") and gs.link_key_fits("proto:acme.v1", "proto")
+    for bad in ("proto:acme", "protofile:b.proto", "py:acme.v1", "protofile:a/b.txt", "protofile:./a/b.proto",
+                "protofile:../a/b.proto", "proto:a b", "proto:", "protofile:", "grpc:a.b/C", None, 3):
+        assert not gs.link_key_fits(bad, "proto")
+    assert not gs.link_key_fits("proto:acme.v1", "module") and not gs.link_key_fits("py:a.b", "proto")

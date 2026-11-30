@@ -606,3 +606,27 @@ def _text_of(argv: list[str]) -> str:
     with contextlib.redirect_stdout(buffer):
         assert flow.main(["graph", "impact", *argv]) == 0
     return buffer.getvalue()
+
+
+def test_proto_row_text():
+    file_row = Row("lib", "proto/g.proto", "proto/g.proto", "protofile:toylib/g.proto", "proto", "app", "a.proto", 3, "exact")
+    assert row_text(file_row) == "a.proto:3 imports toylib/g.proto (proto, exact), from proto/g.proto"
+    use_row = Row("lib", "proto/g.proto", "proto/g.proto", "proto:toylib.greet.v1", "proto", "app", "a.proto", 12, "exact")
+    assert row_text(use_row) == "a.proto:12 uses toylib.greet.v1 (proto, exact), from proto/g.proto"
+
+
+def test_a_proto_row_passes_safe_row_only_when_its_key_fits():
+    repos = {"app-1": repo_row()}
+    good = row(grain="proto", key="protofile:a/b.proto", provider_path="p/b.proto", package_path="p/b.proto", path="a.proto")
+    assert safe_row(good, repos)
+    for key in ("protofile:b.proto", "proto:acme", "py:a.b", "grpc:a.v1.G/M"):
+        assert not safe_row(replace(good, key=key), repos)
+
+
+def test_a_changed_proto_file_matches_its_rows():
+    rows = [row(grain="proto", key="protofile:a/b.proto", provider_path="p/b.proto", package_path="p/b.proto", path="a.proto"),
+            row(grain="proto", key="proto:acme.v1", provider_path="p/c.proto", package_path="p/c.proto", path="a.proto", line=8)]
+    result = impact(["p/b.proto"], [], links_of(rows), "lib-1", commit="c", off="")
+    [group] = result.outside
+    assert [r.key for r in group.rows] == ["protofile:a/b.proto"]
+    assert impact(["p/other.proto"], [], links_of(rows), "lib-1", commit="c", off="").outside == ()
