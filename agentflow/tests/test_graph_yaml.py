@@ -139,13 +139,67 @@ def test_a_block_scalar_keeps_its_first_line():
         "      summary: >\n"
     )
     result = scan(text, want, 100)
-    assert [(i.path, i.value, i.line) for i in result.items] == [
-        (("paths",), None, 1), (("paths", "/a"), None, 2), (("paths", "/a", "get"), None, 3),
-        (("paths", "/a", "get", "summary"), "First line", 4), (("paths", "/a", "get", "operationId"), "op", 9),
-        (("paths", "/a", "put"), None, 10), (("paths", "/a", "put", "summary"), "# hash first", 11),
-        (("paths", "/a", "post"), None, 13), (("paths", "/a", "post", "summary"), "", 14),
-        (("paths", "/a", "delete"), None, 15), (("paths", "/a", "delete", "summary"), "", 16)]
+    assert [(i.path, i.value, i.line, i.folded) for i in result.items] == [
+        (("paths",), None, 1, False), (("paths", "/a"), None, 2, False), (("paths", "/a", "get"), None, 3, False),
+        (("paths", "/a", "get", "summary"), "First line", 4, True), (("paths", "/a", "get", "operationId"), "op", 9, False),
+        (("paths", "/a", "put"), None, 10, False), (("paths", "/a", "put", "summary"), "# hash first", 11, True),
+        (("paths", "/a", "post"), None, 13, False), (("paths", "/a", "post", "summary"), "", 14, True),
+        (("paths", "/a", "delete"), None, 15, False), (("paths", "/a", "delete", "summary"), "", 16, True)]
+    assert result.notes == ("yaml_block: 4",) and not result.malformed
+
+
+def test_a_block_scalar_identifier_is_folded_and_counted():
+    result = scan("operationId: |\n  getA\n  more\n", want, 9)
+    assert result.items == (Item(("operationId",), "getA", 1, True),) and result.notes == ("yaml_block: 1",)
+
+
+def test_a_scalar_over_several_lines_is_folded():
+    text = (
+        "a: one line  # c\n"
+        "b: \"one line\"\n"
+        "c: plain\n  continued\n"
+        "d: \"get\n  User\"\n"
+        "e: 'x\n\n  y'\n"
+        "f: plain\n  # a comment, not a continuation\n"
+        "g:\n- entry\n  continued\n"
+    )
+    result = scan(text, want, 100)
+    assert [(i.path, i.value, i.folded) for i in result.items] == [
+        (("a",), "one line", False), (("b",), "one line", False), (("c",), "plain", True), (("d",), "get", True),
+        (("e",), "x", True), (("f",), "plain", False), (("g",), None, False), (("g", 0), "entry", True)]
     assert result.notes == () and not result.malformed
+
+
+def test_a_scalar_may_start_on_the_next_line():
+    text = (
+        "paths:\n"
+        "  /a:\n"
+        "    get:\n"
+        "      summary:\n"
+        "        Get a user\n"
+        "      operationId:\n"
+        "        \"getA\"  # c\n"
+        "      description:\n"
+        "        Two\n"
+        "        lines\n"
+        "    put:\n"
+        "      summary:\n"
+        "        |\n"
+        "          Block\n"
+        "      operationId:\n"
+        "        'put\n"
+        "         A'\n"
+        "      tags:\n"
+        "      -\n"
+        "        x\n"
+    )
+    result = scan(text, want_all, 100)
+    assert [(i.path[2:], i.value, i.line, i.folded) for i in result.items[2:]] == [
+        (("get",), None, 3, False), (("get", "summary"), "Get a user", 4, False),
+        (("get", "operationId"), "getA", 6, False), (("get", "description"), "Two", 8, True),
+        (("put",), None, 11, False), (("put", "summary"), "Block", 12, True), (("put", "operationId"), "put", 15, True),
+        (("put", "tags"), None, 18, False), (("put", "tags", 0), "x", 19, False)]
+    assert result.notes == ("yaml_block: 1",) and not result.malformed
 
 
 def test_a_tab_indent_or_a_bad_dedent_is_malformed():

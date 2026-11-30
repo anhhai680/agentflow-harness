@@ -7,21 +7,26 @@ wanted without looking at it. So a part of the document no one asked for costs o
 
 What it knows: block mappings and sequences (an entry's `- key: value` opens a mapping at the column of `key`, and a
 sequence may sit at its key's own column), plain, single-quoted and double-quoted scalars (a quoted key reads as its
-plain form; a quoted scalar may run over lines, and its value is the text on its first line), comments (a `#` at the
-start of a line or after white space, outside quotes), a block scalar (`|`, `>`, with any indicators: its value is
-its first non-empty content line, and its lines are never read as keys), and a leading `---`. Only the first
-document is read: a later `---` or `...` at column 0 ends the walk, as does a `---` that carries a node.
+plain form; a key's scalar may also start on the next, deeper line), comments (a `#` at the start of a line or after
+white space, outside quotes), and a leading `---`. A scalar's value is always the text of its first line: a plain
+scalar with continuation lines, or a quoted scalar closed on a later line, is reported with `folded=True`, so a
+caller that needs a whole value (an identifier) can refuse it. Only the first document is read: a later `---` or
+`...` at column 0 ends the walk, as does a `---` that carries a node.
 
 What it refuses, on a path it reads: an anchor, an alias, a tag, a flow collection and a complex key. Each is counted
 in a note (`yaml_anchor: <n>`, `yaml_alias: <n>`, `yaml_tag: <n>`, `yaml_flow: <n>`, `yaml_complex_key: <n>`; the
 first construct a value starts with names its note), the key's own `Item` is still reported with the value `None`,
-and the value or block it starts is skipped. No alias is ever followed, so no input makes the walk longer than its
-lines. Past `max_items` reported items the walk stops with the note `yaml_cut: 1`. A path longer than `MAX_DEPTH` is
-never asked about and is skipped as an unwanted one, which bounds the work a line of nested `- - -` can make.
+and the value or block it starts is skipped. A block scalar (`|`, `>`, with any indicators) is counted too
+(`yaml_block: <n>`), but its `Item` keeps its first non-empty content line as its value, with `folded=True`, and its
+lines are never read as keys: the caller decides by key whether a first line will do (a `summary`) or not. No alias
+is ever followed, so no input makes the walk longer than its lines. Past `max_items` reported items the walk stops
+with the note `yaml_cut: 1`. A path longer than `MAX_DEPTH` is never asked about and is skipped as an unwanted one,
+which bounds the work a line of nested `- - -` can make.
 
 A tab in an indent, a line at a column no open block has (or that its block cannot hold, such as a key in a
 sequence), an unterminated quoted scalar or text after a closed one, all on a path it reads, make the scan
-`malformed`: then it carries no items and no notes, and the caller names the file malformed.
+`malformed` (a deeper line under a key with no inline value is a block when it is a key or an entry, and that key's
+scalar otherwise): then it carries no items and no notes, and the caller names the file malformed.
 
 Lines are split on `\\n` only (a `\\r` before it is dropped), as `graph_model.check_facts` counts them, and a leading
 BOM is dropped. The parser worker imports this module, so it uses the standard library only and never `yaml`.
@@ -30,11 +35,11 @@ BOM is dropped. The parser worker imports this module, so it uses the standard l
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 Path = tuple[str | int, ...]
 MAX_DEPTH = 64
-_NOTE_ORDER = ("yaml_anchor", "yaml_alias", "yaml_tag", "yaml_flow", "yaml_complex_key", "yaml_cut")
+_NOTE_ORDER = ("yaml_anchor", "yaml_alias", "yaml_tag", "yaml_flow", "yaml_complex_key", "yaml_block", "yaml_cut")
 _REFUSED = {"&": "yaml_anchor", "*": "yaml_alias", "!": "yaml_tag", "{": "yaml_flow", "[": "yaml_flow"}
 _ESCAPES = {'"': '"', "\\": "\\", "/": "/", "n": "\n", "t": "\t", "r": "\r", "0": "\0", " ": " ", "\t": "\t"}
 
@@ -44,6 +49,7 @@ class Item:
     path: Path
     value: str | None  # a scalar, or None for a key or entry that opens a block (or whose value was refused)
     line: int
+    folded: bool = False  # the value came from a block scalar or a scalar over several lines: it is the first line only
 
 
 @dataclass(frozen=True)
@@ -155,6 +161,14 @@ def _entry_key(s: str) -> tuple[str, str] | None:
     return _plain_key(s)
 
 
+def _holds_scalar(s: str) -> bool:
+    """Say whether a line under a key with no inline value is that key's scalar rather than a block's first line."""
+    head = s[0]
+    if _is_entry(s) or head in _REFUSED or (head == "?" and s[1:2] in ("", " ", "\t")):
+        return False
+    return _entry_key(s) is None
+
+
 def _plain_value(s: str) -> str:
     """Return a plain scalar's text, without a trailing comment."""
     for i, c in enumerate(s):
@@ -179,6 +193,7 @@ class _Walk:
         self.pending: tuple[int, Path] | None = None  # a wanted key or entry with no inline value: its column, its path
         self.skip_col: int | None = None  # skip every non-blank line indented deeper than this column
         self.fill: int | None = None  # the item of a block scalar that still waits for its first content line
+        self.plain: int | None = None  # the item of a plain scalar that a deeper line would continue (fold)
         self.quote: tuple[str, int] | None = None  # an open multi-line quoted scalar: its quote, its owner's column
         self.started = False  # a `---` or the first content line has been seen
 
@@ -203,18 +218,26 @@ class _Walk:
             return
         if self.skip_col is not None and indent > self.skip_col:
             if self.fill is not None:
-                item = self.items[self.fill]
-                self.items[self.fill] = Item(item.path, bare.rstrip(" \t"), item.line)
+                self.items[self.fill] = replace(self.items[self.fill], value=bare.rstrip(" \t"))
                 self.fill = None
+            elif self.plain is not None and bare[0] != "#":
+                self.items[self.plain] = replace(self.items[self.plain], folded=True)
+                self.plain = None
             return
         if bare[0] == "#":
             return
-        self.skip_col = self.fill = None
+        self.skip_col = self.fill = self.plain = None
         if indent == 0 and self.document_line(s):
             return
         if s[0] == "\t":
             raise _Malformed
         self.started = True
+        if self.pending is not None and indent > self.pending[0] and _holds_scalar(s):
+            col, path = self.pending
+            self.pending = None
+            key_line = self.items.pop().line  # the pending key's own item, reported last with no value
+            self.value(s, path, col, key_line)
+            return
         self.place(s, indent)
         self.read(s, indent, lineno)
 
@@ -327,12 +350,13 @@ class _Walk:
             self.note("yaml_complex_key")  # a `- ? key` entry
             self.report(path, None, lineno)
         elif head in ("|", ">"):
-            self.report(path, "", lineno)
+            self.note("yaml_block")
+            self.report(path, "", lineno, folded=True)
             self.fill = len(self.items) - 1
         elif head in ("'", '"'):
             end = _quote_end(r, 1, head)
             if end < 0:
-                self.report(path, _unquote(r[1:], head).rstrip(" \t"), lineno)
+                self.report(path, _unquote(r[1:], head).rstrip(" \t"), lineno, folded=True)
                 self.quote, self.skip_col = (head, col), None
             elif not _only_comment(r[end:]):
                 raise _Malformed
@@ -340,6 +364,7 @@ class _Walk:
                 self.report(path, _unquote(r[1 : end - 1], head), lineno)
         else:
             self.report(path, _plain_value(r), lineno)
+            self.plain = len(self.items) - 1
 
     def continue_quote(self, s: str, indent: int, quote: str, col: int) -> None:
         """Read a line inside an open multi-line quoted scalar owned by a key or entry at column `col`."""
@@ -354,13 +379,13 @@ class _Walk:
             raise _Malformed
         self.quote, self.skip_col = None, col
 
-    def report(self, path: Path, value: str | None, lineno: int) -> None:
+    def report(self, path: Path, value: str | None, lineno: int, folded: bool = False) -> None:
         """Add an item, or stop the walk when the cap is reached."""
         if len(self.items) >= self.max_items:
             self.counts["yaml_cut"] = 1
             raise _Stop
-        self.items.append(Item(path, value, lineno))
+        self.items.append(Item(path, value, lineno, folded))
 
     def note(self, name: str) -> None:
-        """Count one refused construct."""
+        """Count one refused construct or block scalar."""
         self.counts[name] = self.counts.get(name, 0) + 1
