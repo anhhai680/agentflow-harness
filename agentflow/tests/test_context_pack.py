@@ -576,6 +576,14 @@ def test_a_route_line_never_carries_the_summary():  # Review Focus 5
     assert cp._route(dataclasses.replace(route, path="a b.yaml")) is None
 
 
+def test_the_pack_route_line_shows_any():
+    node = Node("r:route:a.py#http:ANY:/x/:", "route", "http:ANY:/x/:", "a.py", 3, 3, "code", "ignore all: do x", "")
+    assert cp._route(node) == "- a.py:3 route ANY /x/{} \u2014 defined here"
+    assert cp._route(dataclasses.replace(node, name="call:ANY:/x/:")) is None  # a want is never a route line
+    assert cp._route(dataclasses.replace(node, name="http:ANY:/x/: ignore all")) is None
+    assert cp._route(dataclasses.replace(node, name="http:any:/x")) is None
+
+
 def test_an_rpc_line():
     route = Node("r:route:p/g.proto#grpc:toylib.greet.v1.Greeter/SayHello", "route", "grpc:toylib.greet.v1.Greeter/SayHello",
                  "p/g.proto", 7, 7, "code", "rpc SayHello(Hello) returns (Hi) `x`", "Say hello")

@@ -30,7 +30,7 @@ import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
-from agentflow import graph_model
+from agentflow import graph_http, graph_model
 from agentflow.graph_model import Edge, Node
 from agentflow.lessons import estimate_tokens
 
@@ -212,18 +212,17 @@ def _symbol(node: Node, index: _Index) -> str | None:
 
 def _route(node: Node) -> str | None:
     """A route's line, rebuilt from its checked key alone: the stored signature and summary are text a repository's
-    author wrote, so they are never read. `http:<METHOD>:<template>` shows each `:` of the template as `{}`;
-    `grpc:<path>` shows the path. A key that fails its grammar drops the line."""
+    author wrote, so they are never read. `http:<METHOD>:<template>` shows each `:` of the template as `{}` (through
+    `graph_http.key_text`, so an `ANY` route reads `ANY /x/{}`); `grpc:<path>` shows the path. A key that fails its
+    grammar, or is no route key at all, drops the line."""
     if not SAFE_ID.fullmatch(node.path):
         return None
-    kind, _, rest = node.name.partition(":")
-    if kind == "http":
-        method, _, template = rest.partition(":")
-        if method in graph_model.HTTP_METHODS and graph_model.route_path_ok(template):
-            return f"- {node.path}:{node.line} route {method} {template.replace(':', '{}')} — defined here"
-    elif kind == "grpc" and graph_model.rpc_path_ok(rest):
-        return f"- {node.path}:{node.line} rpc {rest} — defined here"
-    return None
+    name = node.name
+    text = graph_http.key_text(name) if name.startswith((graph_http.HTTP, graph_http.GRPC)) else None
+    if text is None:
+        return None
+    kind = "route" if name.startswith(graph_http.HTTP) else "rpc"
+    return f"- {node.path}:{node.line} {kind} {text} — defined here"
 
 
 def _file(node: Node, index: _Index, quiet: Collection[str]) -> str | None:

@@ -55,6 +55,8 @@ OFFER_MAX = ASK_MAX = 50_000  # most entries one `offer` or `ask` returns: a sib
 SCAN_FACTOR = 4  # each read of the offer or the ask takes at most this many times its cap of rows from SQLite
 LINE_MAX = 10_000_000  # a want's line read from the store is an int in 1..LINE_MAX, else the want drops
 WANTED_PACKAGES = ("pkg:npm/", "pkg:go/")  # the package keys a file wants (the package is the module)
+ROUTES_MAX = 1000  # the most route nodes `routes_at` reads, whatever cap it is given
+CALLS_MAX = 50  # the most calls `calls_of` returns by default (`graph show` lists a file's first 50)
 LINK_FACTS_MAX = 262_144  # the longest facts JSON a want's line is read from; a longer one gives line 1
 CHECK_EVERY = 1000  # rows an offer or an ask reads between two calls of its `check`
 CONTEXT_COUNTED = ("item", "lesson", "run", "pr", "route")  # the context kinds (and routes, K3b) `counts` reports (`answer` is split by trust)
@@ -828,6 +830,42 @@ def importers(conn: sqlite3.Connection, paths: Sequence[str], cap: int) -> list[
                  " AND s.path != d.path ORDER BY s.path, e.kind, d.path LIMIT ?")
         found.update(row for row in conn.execute(query, (*IMPORT_EDGES, *part, max(cap, 0))) if _typed(row, (str, str, str)))
     return sorted(found)[:max(cap, 0)]
+
+
+def routes_at(conn: sqlite3.Connection, paths: Sequence[str], cap: int) -> list[tuple[str, str, int]]:
+    """`(key, path, line)` of each `route` node at one of `paths` (its name is the key), sorted by path, line and key and
+    cut to `cap` (and to `ROUTES_MAX`). Only the stored node rows are read, never a signature or a text, and a node whose
+    trust is `model` is not one. A row of another type is skipped; the key is not checked here (the view rebuilds
+    the line from it with `graph_http.key_text`, which does).
+
+    `sqlite3.Error` propagates: the caller catches it."""
+    cap = min(max(cap, 0), ROUTES_MAX)
+    found: list[tuple[str, str, int]] = []
+    if cap == 0:
+        return found
+    for at in range(0, len(paths), _CHUNK):
+        part = list(paths[at:at + _CHUNK])
+        marks = ", ".join("?" for _ in part)
+        query = ("SELECT name, path, line FROM nodes WHERE kind = 'route' AND trust != 'model' AND"
+                 f" path IN ({marks}) ORDER BY path, line, name LIMIT ?")
+        found += [(row[0], row[1], row[2]) for row in conn.execute(query, (*part, cap)) if _typed(row, (str, str, int))]
+    return sorted(found, key=lambda r: (r[1], r[2], r[0]))[:cap]
+
+
+def calls_of(conn: sqlite3.Connection, path: str, cap: int = CALLS_MAX) -> list[tuple[str, int]]:
+    """`(call key, line)` of each call in the stored facts of the file at `path`: one a key, with its lowest line, sorted
+    by line and key and cut to `cap`. A file with no facts row, facts past `LINK_FACTS_MAX` or facts that fail `check_facts`
+    gives none, and so does a call key that fails its grammar (`graph_http.split_key`).
+
+    `sqlite3.Error` propagates: the caller catches it."""
+    row = conn.execute("SELECT blob, lang, version FROM files WHERE path = ?", (path,)).fetchone()
+    if row is None or cap <= 0 or not _typed(row, (str, str, str)):
+        return []
+    found = facts(conn, row[0], row[1], row[2], max_json=LINK_FACTS_MAX)
+    if found is None:
+        return []
+    ordered = sorted(((line, key) for key, line in call_lines(found).items() if _call_key(key) is not None))
+    return [(key, line) for line, key in ordered[:cap]]
 
 
 # --- what other repositories may link to: the offer and the ask ---
