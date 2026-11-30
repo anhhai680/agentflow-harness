@@ -1125,7 +1125,7 @@ SEVEN = {
     "README.md": b"# Toy\n",
     "pyproject.toml": b'[project]\nname = "toy"\nversion = "1.0"\n',
     "proto/x/v1/x.proto": b'syntax = "proto3";\npackage x.v1;\n',
-    "openapi.yaml": b"openapi: 3.0.0\npaths:\n  /a:\n    get: {}\n",
+    "openapi.yaml": b"openapi: 3.0.0\npaths:\n  /v1/a/{id}:\n    get: {}\n",
 }
 BEFORE_K3C = {"python": "2", "typescript": "2", "tsx": "2", "javascript": "2", "csharp": "1", "java": "1", "go": "1"}
 
@@ -1134,15 +1134,27 @@ def test_the_upgrade_reparses_the_seven_languages_only(tmp_path, cfg, monkeypatc
     need_grammars()
     repo = make_repo(tmp_path, SEVEN)
     build(repo, cfg, download=False)
-    conn = sqlite3.connect(store_of(repo))  # as the engine before K3c left it: its extractor versions, its engine
+    rid = pack.repo_id(repo)
+    route = f"{rid}:route:openapi.yaml#http:GET:/v1/a/:"
+    callers = {(f"{rid}:file:{p}#", route, "references") for p in ("a.py", "web/a.ts")}
+    assert callers <= {tuple(e[:3]) for e in read(repo, graph_store.dump)["edges"]}  # what a full build gives
+    # as the engine before K3c left it: its extractor versions, its engine (in `meta.engine` and in `meta.settings`),
+    # no HTTP key of K3c's and no call edge
+    conn = sqlite3.connect(store_of(repo))
     for lang, old in BEFORE_K3C.items():
         for table in ("files", "facts"):
             conn.execute(f"UPDATE {table} SET version = ? || substr(version, instr(version || '+', '+')) WHERE lang = ?",
                          (old, lang))
     conn.execute("UPDATE meta SET value = '0.0' WHERE key = 'engine'")
+    settings = json.loads(conn.execute("SELECT value FROM meta WHERE key = 'settings'").fetchone()[0])
+    conn.execute("UPDATE meta SET value = ? WHERE key = 'settings'", (json.dumps({**settings, "engine": "0.0"}, sort_keys=True),))
+    for table in ("provides", "wants"):
+        conn.execute(f"DELETE FROM {table} WHERE key LIKE 'httpseg:%' OR key LIKE 'call:%'")
+    conn.execute("DELETE FROM edges WHERE dst LIKE ? AND kind = 'references'", (f"{rid}:route:%",))
     conn.commit()
     conn.close()
     assert {row.version.split("+")[0] for row in rows(repo).values() if row.lang in BEFORE_K3C} == {"1", "2"}
+    assert not [k for k, p in read(repo, graph_store.dump)["provides"] if p == "openapi.yaml" and k.startswith("httpseg:")]
     seen = spy_on_parser(monkeypatch)
     upgraded = build(repo, cfg, download=False)
     assert sorted(seen) == [("a.py", "python"), ("go/a.go", "go"), ("src/A.cs", "csharp"), ("src/A.java", "java"),
@@ -1151,6 +1163,10 @@ def test_the_upgrade_reparses_the_seven_languages_only(tmp_path, cfg, monkeypatc
     assert {row.lang: row.version.split("+")[0] for row in rows(repo).values() if row.lang in BEFORE_K3C} == {
         "python": "3", "typescript": "3", "tsx": "3", "javascript": "3", "csharp": "2", "java": "2", "go": "2"}
     assert read(repo, graph_store.counts)["calls"] == 2  # the Python and the TypeScript call, read by the new extractors
+    dumped = read(repo, graph_store.dump)
+    assert upgraded.full is True  # the settings name the engine: an upgrade resolves every path again
+    assert {k for k, p in dumped["provides"] if p == "openapi.yaml" and k.startswith("httpseg:")} == {"httpseg:v1", "httpseg:a"}
+    assert callers <= {tuple(e[:3]) for e in dumped["edges"]}  # an unparsed OpenAPI file's route is reached as in a full build
     seen.clear()
     assert build(repo, cfg, download=False).parsed == 0 and seen == []
 

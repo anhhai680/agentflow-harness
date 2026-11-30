@@ -70,9 +70,10 @@ that provide them, `path` left out, are ranked by how many of those keys each pr
 cut to `HTTP_CANDIDATES`. Their routes are scored with `graph_http.match` (only those whose last segment can equal the
 call's: the same lower-cased, or either `:`), ranked by segments compared (most first), then provider path, then key,
 and the first `ROUTES_PER_CALL` each get a `references` edge, `heuristic`, from the file node to the route node. One
-file's calls spend at most `MAX_HTTP_WORK` units (a provider path read, a candidate file visited, a route scored): past
-it the rest of its calls are not matched, and the edges already made stay. As with `MAX_LOOKUPS`, the cut is silent,
-and so are the candidate files past `HTTP_CANDIDATES`. Coarse facts make no call edge.
+file's calls spend at most `MAX_HTTP_WORK` units (a provider path read, a candidate file visited, a route of a candidate
+read into its table, a route scored): past it the rest of its calls are not matched, and the edges already made stay.
+As with `MAX_LOOKUPS`, the cut is silent, and so are the candidate files past `HTTP_CANDIDATES`. Coarse facts make no
+call edge.
 
 It imports only `graph_model`, `graph_http` and `graph_select`, and the parser worker does not import it.
 """
@@ -96,7 +97,7 @@ NAMESPACE_LANGS = ("java", "csharp")  # resolved by namespace and type keys
 MAX_SAME_NAME = 8  # the most files that define one name and still get an edge for it
 MAX_LOOKUPS = 50_000  # distinct provider lookups one Java, C# or Go file's references may make
 MAX_GO_SEGMENTS = 32  # a Go import path with more segments names no directory and wants no key
-MAX_HTTP_WORK = 1_000_000  # provider paths read, candidate files visited and routes scored for one file's calls
+MAX_HTTP_WORK = 1_000_000  # provider paths read, candidate files visited, routes tabled and scored for one file's calls
 _GO_PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _GO_VERSION = re.compile(r"v[0-9]+")
 
@@ -874,7 +875,9 @@ def _call_targets(path: str, facts: Facts, index: Index) -> list[tuple[str, str]
             scored: list[tuple[int, str, str]] = []
             for file in files:
                 if file not in tables:
-                    tables[file] = _route_table(index.facts(file))
+                    other = index.facts(file)
+                    spend(len(other.routes) if other is not None else 0)  # each route read into the table, once a file
+                    tables[file] = _route_table(other)
                 table = tables[file]
                 routes = list(chain.from_iterable(table.values())) if last == ":" else [*table.get(last, ()), *table.get(":", ())]
                 spend(len(routes))

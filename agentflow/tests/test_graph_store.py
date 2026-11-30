@@ -401,7 +401,6 @@ def test_counts_by_state(conn):
     assert gs.counts(conn) == {"nodes": 0, "edges": 0, "files": 3, "files:parsed": 2, "files:skipped": 1}
 
 
-
 def test_counts_hold_the_calls_when_a_file_wants_one(conn):
     gs.set_keys(conn, "a.py", ["http:GET:/v1/a", "httpseg:v1"], ["call:GET:/v1/b", "httpseg:v1", "httpseg:b", "py:x"])
     gs.set_keys(conn, "b.py", [], ["call:GET:/v1/b", "call:POST:/x/y"])

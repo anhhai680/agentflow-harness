@@ -737,8 +737,10 @@ def test_a_crowded_repository_stays_bounded(monkeypatch):
     _, edges = resolve("r", "c.py", calls, Idx(files))
     assert time.monotonic() - started < 10
     # each call scores only the routes its last segment can equal (`r<j>` never equals `c<i>`; `:` does): one a file,
-    # in the HTTP_CANDIDATES files of the 220 that provide `httpseg:api`; 1,000 calls spend 620 units each
-    assert len(scored) == 1000 * HTTP_CANDIDATES and 1000 * (220 + 2 * HTTP_CANDIDATES) <= graph_resolve.MAX_HTTP_WORK
+    # in the HTTP_CANDIDATES files of the 220 that provide `httpseg:api`; 1,000 calls spend 620 units each, and the
+    # candidates' tables 201 routes each, once
+    assert len(scored) == 1000 * HTTP_CANDIDATES
+    assert 1000 * (220 + 2 * HTTP_CANDIDATES) + HTTP_CANDIDATES * 201 <= graph_resolve.MAX_HTTP_WORK
     assert {e.dst for e in edges if e.kind == "references"} == {f"r:route:svc/{i:03d}.py#http:GET:/api/:" for i in range(ROUTES_PER_CALL)}
 
 
@@ -748,8 +750,24 @@ def test_the_work_budget_cuts_a_files_later_calls(monkeypatch):
     files = {"api.py": _routes("python", _route("/v1/a"), _route("/v1/b"))}
     files["c.py"] = _calls("python", ("GET", "/v1/a"), ("GET", "/v1/b"))
     assert len(_call_edges("c.py", files["c.py"], Idx(files))) == 2
-    monkeypatch.setattr(graph_resolve, "MAX_HTTP_WORK", 4)  # the first call's two lookups, its file and its route
+    # the first call's two lookups, its file, the file's two routes tabled and its one route scored
+    monkeypatch.setattr(graph_resolve, "MAX_HTTP_WORK", 6)
     assert {dst for _, dst, _, _ in _call_edges("c.py", files["c.py"], Idx(files))} == {"r:route:api.py#http:GET:/v1/a"}
+
+
+def test_a_large_candidate_that_matches_nothing_is_charged_for_its_table(monkeypatch):
+    from agentflow import graph_resolve
+
+    files = {"api.py": _routes("python", _route("/v1/a"), _route("/v1/c")),
+             "big.py": _routes("python", *(_route(f"/v1/x{j}") for j in range(50)))}  # shares `v1`, matches nothing
+    files["c.py"] = _calls("python", ("GET", "/v1/a"), ("GET", "/v1/c"))
+    both = {"r:route:api.py#http:GET:/v1/a", "r:route:api.py#http:GET:/v1/c"}
+    assert {dst for _, dst, _, _ in _call_edges("c.py", files["c.py"], Idx(files))} == both
+    # the first call: 3 provider paths, 2 files, 2 + 50 routes tabled, 1 scored = 58; the second: 3 + 2 + 1 more
+    monkeypatch.setattr(graph_resolve, "MAX_HTTP_WORK", 63)
+    assert {dst for _, dst, _, _ in _call_edges("c.py", files["c.py"], Idx(files))} == {"r:route:api.py#http:GET:/v1/a"}
+    monkeypatch.setattr(graph_resolve, "MAX_HTTP_WORK", 57)  # big.py's table alone takes the first call past the bound
+    assert _call_edges("c.py", files["c.py"], Idx(files)) == set()
 
 
 def test_coarse_facts_make_no_call_edge():
