@@ -548,11 +548,21 @@ def test_workspace_settings_reads_the_cap_and_the_digest():
     ({"max_active_runs": -1}, "workspace.max_active_runs"), ({"max_active_runs": True}, "workspace.max_active_runs"),
     ({"max_active_runs": False}, "workspace.max_active_runs"), ({"max_active_runs": "3"}, "workspace.max_active_runs"),
     ({"max_active_runs": 2.0}, "workspace.max_active_runs"), ({"max_active_runs": [3]}, "workspace.max_active_runs"),
+    ({"depth": 0}, "workspace.depth"), ({"depth": 5}, "workspace.depth"), ({"depth": True}, "workspace.depth"),
+    ({"depth": "2"}, "workspace.depth"), ({"depth": 2.0}, "workspace.depth"),
     ({"digest": "yes"}, "workspace.digest"), ({"digest": 1}, "workspace.digest"), ({"digest": []}, "workspace.digest")])
 def test_workspace_settings_refuses_a_bad_cap_or_digest(block, path):
     with pytest.raises(LayerError) as err:
         workspace_settings(block)
     assert err.value.path == path
+
+
+def test_workspace_settings_reads_the_depth():
+    assert workspace_settings(None).depth == 3 == layers.DEFAULT_WORKSPACE_DEPTH
+    assert workspace_settings({"depth": None}).depth == 3 and workspace_settings({"depth": 1}).depth == 1
+    assert workspace_settings({"depth": 3}).depth == 3
+    assert workspace_settings({"depth": layers.MAX_WORKSPACE_DEPTH}).depth == layers.MAX_WORKSPACE_DEPTH == 4
+    check_user({"workspace": {"roots": ["/a"], "depth": 2}}, {}, USER_FILE)
 
 
 def test_workspace_settings_reads_three_lists():

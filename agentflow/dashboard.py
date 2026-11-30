@@ -68,10 +68,10 @@ Routes:
   (`config_edit.propose_user`: it must load there, and pass `validate` wherever it passed), so an edit that breaks
   one is a 400 naming it; 409 when the file changed since the page read it. A save answers
   `{ok, sha256, restart, rescanned}`: every live repository's config is loaded again
-  (`DashboardServer.user_saved`), a workspace dashboard rescans at once on a `workspace.roots`, `repos` or `exclude`
-  change, or when the user file did not load or a repository was in `error` before the save (the save may have
+  (`DashboardServer.user_saved`), a workspace dashboard rescans at once on a `workspace.roots`, `repos`, `exclude`
+  or `depth` change, or when the user file did not load or a repository was in `error` before the save (the save may have
   mended either), and `restart`
-  lists what needs a restart (`dashboard.port`, and those three `workspace` lists on a server that does not rescan;
+  lists what needs a restart (`dashboard.port`, and those four `workspace` keys on a server that does not rescan;
   `workspace.max_active_runs`, `workspace.digest` and `workspace.graph` are read per use and need neither).
 - `GET /api/repos`: every repository the server holds (`repo_context.repos_view`, from one snapshot: its id, name,
   state, counts and load error, the skipped settings entries, the default's id), with no checkout path in it.
@@ -201,7 +201,7 @@ CONFIG_MAX_BODY = config_edit.MAX_TEXT + 64 * 1024  # the YAML tab sends the who
 USER_ROUTES = ("/api/user-config", "/api/user-config/preview", "/api/user-config/save")  # Your settings: no repository
 RESTART_KEYS = ("dashboard.port",)  # a user-file key the running server reads only at start-up
 # the user-file keys that change which repositories the workspace holds: a save of one rescans, or needs a restart
-WORKSPACE_LIST_KEYS = frozenset(f"workspace.{k}" for k in layers.WORKSPACE_LISTS)
+WORKSPACE_LIST_KEYS = frozenset(f"workspace.{k}" for k in layers.WORKSPACE_SCAN)
 BACKLOG_LOG = "backlog"  # the `run_id` the live stream gives backlog events
 REFRESH_EVERY_S = 60.0
 SSE_POLL_S = 0.25
@@ -596,7 +596,8 @@ class DashboardServer(ThreadingHTTPServer):
         """After Your settings saved the user file: load every live context's config again (stored on the context
         the current snapshot holds, as a pack save stores it) and the snapshot's `user`, under `_scan_lock`, so a
         rescan publishes either before (and this lands on what it published) or after (and it read the new file).
-        Then a workspace server rescans at once when `keys` holds a `workspace.roots`, `repos` or `exclude` key, or
+        Then a workspace server rescans at once when `keys` holds a `workspace.roots`, `repos`, `exclude` or `depth`
+        key, or
         when the snapshot before the save had a user file that did not load (`user_error`) or a repository in
         `error`: the save may have mended either, and the page lists the repositories again right after it. True when
         it rescanned. A context whose reload fails is logged with its name and keeps its config. Never raises."""

@@ -189,6 +189,17 @@ def test_workspace_list_text_and_json(ws, cli, tmp_path):
     assert data["skipped"] == [{"entry": str(tmp_path / "nowhere"), "reason": "is not a folder"}]
 
 
+def test_workspace_list_finds_deeper_repositories_and_names_the_depth(ws, cli):
+    root, _ = ws
+    deep = make_repo(root / "group" / "team", "delta")
+    code, out = cli("workspace", "list")
+    assert code == 0 and "depth:" not in out  # the default, 3
+    assert str(deep.resolve()) in next(ln for ln in out.splitlines() if ln.startswith("delta"))
+    user_config_file().write_text(yaml.safe_dump({"workspace": {"roots": [str(root)], "depth": 1}}), encoding="utf-8")
+    code, out = cli("workspace", "list")
+    assert code == 0 and "depth: 1" in out.splitlines() and "delta" not in out
+
+
 def test_workspace_list_with_no_workspace_returns_the_all_message(tmp_path, monkeypatch, cli):
     monkeypatch.chdir(tmp_path)
     code, out = cli("workspace", "list")

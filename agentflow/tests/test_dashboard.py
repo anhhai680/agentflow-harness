@@ -4462,6 +4462,15 @@ def test_a_cap_or_digest_change_needs_no_restart_and_no_rescan(two, dash, tmp_pa
     assert data["restart"] == [] and data["rescanned"] is False
 
 
+def test_a_depth_change_rescans_a_workspace_and_asks_a_single_repository_server_for_a_restart(two, dash):
+    status, data = user_save(two.dash, (["workspace", "depth"], 2))
+    assert status == 200, data
+    assert data["rescanned"] is True and data["restart"] == []
+    status, data = user_save(dash, (["workspace", "depth"], 3), base=data["sha256"])
+    assert status == 200, data
+    assert data["restart"] == ["workspace.depth"] and data["rescanned"] is False
+
+
 def test_a_port_or_a_workspace_change_on_a_single_repository_server_asks_for_a_restart(dash, tmp_path):
     before = dict(dash.server.repos)
     status, data = user_save(dash, (["dashboard", "port"], 7799), (["workspace", "roots"], [str(tmp_path)]))

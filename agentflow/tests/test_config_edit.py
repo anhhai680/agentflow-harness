@@ -1658,6 +1658,22 @@ def test_the_cap_and_the_digest_save_to_the_user_file():
     assert yaml.safe_load(path.read_text(encoding="utf-8")) == {"workspace": {"digest": True}}
 
 
+def test_the_depth_saves_to_the_user_file():
+    from agentflow import layers
+
+    fields = _user_fields()
+    field = fields[("workspace", "depth")]
+    assert (field["kind"], field["min"], field["max"]) == ("int", 1, 4)
+    _user_save((["workspace", "depth"], 3))
+    path = layers.user_config_path()
+    assert yaml.safe_load(path.read_text(encoding="utf-8")) == {"workspace": {"depth": 3}}
+    for bad in (0, 5, True, "3"):
+        with pytest.raises(config_edit.EditError):
+            _user_propose((["workspace", "depth"], bad))
+    _user_save((["workspace", "depth"], None))
+    assert yaml.safe_load(path.read_text(encoding="utf-8")) in (None, {}, {"workspace": {}})
+
+
 def test_a_missing_user_file_is_an_empty_form_and_the_first_save_creates_it_private(tmp_path):
     import hashlib
     import stat
