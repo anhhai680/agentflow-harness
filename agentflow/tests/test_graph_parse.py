@@ -59,7 +59,7 @@ def test_stdlib_worker_parses_python_markdown_and_manifests(parser):
 
 
 def test_the_handshake_names_each_extractor_version(parser):
-    exact = {lang: gm.EXTRACTOR_VERSIONS[lang] for lang in ("python", "markdown", "manifest")}
+    exact = {lang: gm.EXTRACTOR_VERSIONS[lang] for lang in ("python", "markdown", "manifest", "proto", "openapi")}
     assert parser.languages == {**exact, **{lang: gm.COARSE_VERSION for lang in (*gm.SYNTAX_LANGS, *gm.COARSE_ONLY)}}
 
 

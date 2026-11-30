@@ -28,8 +28,10 @@ _LANGUAGES = {
     ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript", ".md": "markdown",
     ".cs": "csharp", ".java": "java", ".go": "go", ".kt": "kotlin", ".kts": "kotlin", ".rs": "rust", ".rb": "ruby",
     ".php": "php", ".swift": "swift", ".scala": "scala", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp",
-    ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp",
+    ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp", ".proto": "proto",
 }
+_CONTRACT_SUFFIXES = (".yaml", ".yml", ".json")
+_CONTRACT_STEMS = ("openapi", "swagger")
 _MANIFEST_NAMES = frozenset({"pyproject.toml", "package.json", "go.mod", "Directory.Packages.props", "pom.xml",
                              "build.gradle", "build.gradle.kts"})
 _SCRIPT_EXTENSIONS = frozenset({".ts", ".mts", ".cts", ".tsx", ".js", ".mjs", ".cjs", ".jsx"})
@@ -50,6 +52,9 @@ def language(path: str) -> str | None:
     name = _basename(path)
     if name in _MANIFEST_NAMES or name.endswith(".csproj") or (name.startswith("requirements") and name.endswith(".txt")):
         return "manifest"
+    low = name.lower()
+    if low.endswith(_CONTRACT_SUFFIXES) and (low.startswith(_CONTRACT_STEMS) or any(f".{s}." in low for s in _CONTRACT_STEMS)):
+        return "openapi"
     return _LANGUAGES.get(_extension(name))
 
 

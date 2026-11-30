@@ -11,6 +11,12 @@ provides; a Java `*` import also wants its module's `type:` key, for a type's ne
 are narrowed to the one that shares the longest leading directory with the importing file, and a tie gives no edge. A
 target that is absolute, empty, or climbs past the repository root wants nothing.
 
+Contract files (K3b) are keyed too. An OpenAPI file provides `http:<METHOD>:<template>` for each route. A `.proto` file
+provides `protofile:<s>` for every suffix `s` of its path, and, when it has a package, `proto:<package>` and
+`grpc:<path>` for each RPC; it wants `protofile:<module>` for each import (resolved like any import, with the same
+narrowing) and `proto:<package>` for each type name it uses, which only another repository's link can answer, so it makes
+no `references` edge. Every route is a `route` node named by its key (`http:<METHOD>:<template>`, or `grpc:<path>`).
+
 Ids and values the caller can rely on:
 
 - A parsed code or manifest file is a `file` node and a Markdown file is a `doc` node. Both have `line` 1 and `end` 1, so
@@ -66,7 +72,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from agentflow.graph_model import JS_LANGS, Def, Edge, Facts, Import, Node, Ref, module, node_id
+from agentflow.graph_model import JS_LANGS, Def, Edge, Facts, Import, Node, Ref, Route, module, node_id, proto_candidates
 from agentflow.graph_select import is_test, language
 
 _JS_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js")
@@ -146,8 +152,19 @@ def _python_keys(path: str) -> set[str]:
     return keys
 
 
+def protofile_keys(path: str) -> frozenset[str]:
+    """`protofile:` keys: every suffix of the path made of whole segments, as a proto import names a file."""
+    parts = path.split("/")
+    return frozenset("protofile:" + "/".join(parts[k:]) for k in range(len(parts)))
+
+
+def route_key(route: Route) -> str:
+    """The key a route is found by: `http:<METHOD>:<template>`, or `grpc:<path>` for an RPC."""
+    return f"http:{route.method}:{route.path}" if route.kind == "http" else f"grpc:{route.path}"
+
+
 def provided(path: str, facts: Facts | None) -> frozenset[str]:
-    """The keys other files may resolve to: its path, its Python module names, the package a manifest declares."""
+    """The keys other files may resolve to: its path, its module or package names, and a contract file's route keys."""
     keys = {f"path:{path}"}
     if facts is None:
         return frozenset(keys)
@@ -155,6 +172,13 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
         keys |= _python_keys(path)
     if facts.lang == "manifest" and facts.package:
         keys.add(_package_key(facts.ecosystem, facts.package))
+    if facts.lang == "openapi":
+        keys.update(route_key(r) for r in facts.routes if r.kind == "http")
+    if facts.lang == "proto":
+        keys |= protofile_keys(path)
+        if facts.package:  # a package-less file has routes but no key a link could use
+            keys.add(f"proto:{facts.package}")
+            keys.update(route_key(r) for r in facts.routes if r.kind == "rpc")
     if facts.lang in NAMESPACE_LANGS:
         keys.add(_ns_key(facts.lang, facts.package))
         keys.update(_type_key(facts.lang, facts.package, d.name) for d in facts.defs if d.kind == "class")
@@ -354,6 +378,8 @@ def _plan(path: str, lang: str, imp: Import) -> _Plan | None:
         return _python_plan(path, imp)
     if lang in JS_LANGS:
         return _script_plan(path, imp)
+    if lang == "proto":
+        return _Plan((_Cand((f"protofile:{imp.module}",), "", ()),), True)
     return None
 
 
@@ -388,6 +414,9 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
         keys |= _namespace_wanted(facts)
     if facts.lang == "go":
         keys |= _go_wanted(path, facts)
+    if facts.lang == "proto":
+        for ref in facts.refs:
+            keys.update(f"proto:{c}" for c in proto_candidates(ref.name, facts.package))
     return frozenset(keys)
 
 
@@ -506,6 +535,9 @@ def _own_nodes(repo_id: str, path: str, facts: Facts, defs: dict[str, Def]) -> l
         for dep in facts.deps:
             key = _package_key(facts.ecosystem, dep.name)
             nodes.append(Node(node_id(repo_id, "needs", path, key), "needs", key, path, 1, 1, "code", dep.spec, ""))
+    for route in facts.routes:
+        key = route_key(route)
+        nodes.append(Node(node_id(repo_id, "route", path, key), "route", key, path, route.line, route.line, "code", route.signature, route.doc))
     return nodes
 
 
@@ -768,6 +800,8 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
         add(me, node_id(repo_id, "symbol", path, d.name), "contains", "exact")
     for section, name in zip(facts.sections, _section_names(facts)):
         add(me, node_id(repo_id, section.kind, path, name), "contains", "exact")
+    for route in facts.routes:
+        add(me, node_id(repo_id, "route", path, route_key(route)), "contains", "exact")
     gradle = _basename(path).startswith("build.gradle")  # Gradle is code matched by line: every edge from it is a guess
     if facts.lang == "manifest":
         owner = node_id(repo_id, "package", path, facts.package) if facts.package else me
@@ -832,7 +866,7 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             if not is_test(file):
                 add(me, target(file), "tests", "heuristic")
 
-    for ref in facts.refs:
+    for ref in facts.refs if facts.lang != "proto" else ():  # a proto type is answered by a link, never by a file here
         found = _reference_target(ref.name, path, own, bound, index, cache)
         if found is None:
             continue
