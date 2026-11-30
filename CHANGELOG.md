@@ -7,6 +7,8 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.23] - 2026-11-30
+
 ### Added
 - `workspace.depth` in your user file (1 to 4): how many folder levels below each `workspace.roots` entry are searched for repositories. A repository's own folder is never searched further, and neither is a hidden folder, a symlink or a folder `workspace.exclude` names; a scan lists at most 5000 folders below one root. It is a field under Workspace in the dashboard's Your settings, a change rescans a workspace dashboard at once, and `agentflow workspace list` prints `depth: N` when it is not the default.
 
