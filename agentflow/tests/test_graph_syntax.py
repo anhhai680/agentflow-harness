@@ -256,3 +256,247 @@ def test_the_locked_worker_offers_all_five_tree_sitter_languages_exactly(exact):
     assert exact.languages["java"] == "2+0.23.5" and exact.languages["csharp"] == "2+0.24.0"
     assert exact.languages["go"] == "2+0.25.0"
     assert not any(gm.is_coarse(exact.languages[lang]) for lang in ("typescript", "tsx", "javascript", "java", "csharp", "go"))
+
+
+# --- K3c: NestJS routes and TypeScript and JavaScript client calls ---
+# `exact.parse` runs the locked worker and `check_facts` on its reply; the brief's `syntax_lang` is this file's `exact`.
+
+NEST = b'''
+import { Controller, Get, All as Any } from "@nestjs/common";
+@Controller("users")
+export class UsersController {
+  /** Lists the orders. */
+  @Get(":id/orders")
+  orders() {}
+  @Get()
+  list() {}
+  @Any(["a/b", "c/d"])
+  any() {}
+}
+'''
+
+
+def _http(exact, lang: str, src: str | bytes, name: str = "u.ts") -> gm.Facts:
+    f = exact.parse(name, lang, src.encode() if isinstance(src, str) else src)
+    assert f.lang == lang and "syntax_error" not in f.notes and not any(n.startswith("parser_") for n in f.notes), f.notes
+    return f
+
+
+def test_nest_routes(exact):
+    f = _http(exact, "typescript", NEST)
+    assert [(r.kind, r.method, r.path, r.name, r.line) for r in f.routes] == [
+        ("http", "GET", "/users/:/orders", "UsersController.orders", 6), ("http", "GET", "/users", "UsersController.list", 8),
+        ("http", "ANY", "/users/a/b", "UsersController.any", 10), ("http", "ANY", "/users/c/d", "UsersController.any", 10)]
+    assert f.routes[0].signature == "GET /users/:id/orders" and f.routes[0].doc == "Lists the orders."
+    assert f.notes == ()
+
+
+def test_a_get_not_from_nest_is_no_route(exact):
+    src = 'import { Get } from "./mine";\nclass A { @Get("x/y") h() {} }\n'
+    f = _http(exact, "typescript", src)
+    assert f.routes == () and f.notes == ()
+    assert _http(exact, "typescript", 'class A { @Get("x/y") h() {} }\n').routes == ()  # no import at all
+
+
+def test_controller_forms_and_export_default_and_javascript(exact):
+    src = '''import { Controller, Post, Delete } from "@nestjs/common";
+@Controller()
+class A { @Post("a/b") x() {} }
+@Controller({ path: "no/prefix" })
+class B { @Delete(":id/x") y() {} }
+@Controller("v1")
+export default class { @Post("c/d") z() {} }
+'''
+    f = _http(exact, "typescript", src)
+    assert [(r.method, r.path, r.name) for r in f.routes] == [
+        ("POST", "/a/b", "A.x"), ("DELETE", "/:/x", "B.y"), ("POST", "/v1/c/d", "default.z")]
+    js = 'import { Controller, Get } from "@nestjs/common";\n@Controller("js")\nclass J { @Get("p/q") h() {} }\n'
+    assert [(r.path, r.name) for r in _http(exact, "javascript", js, "j.js").routes] == [("/js/p/q", "J.h")]
+
+
+def test_stacked_method_decorators_each_give_routes_at_the_first_decorator_line(exact):
+    src = 'import { Get, Post } from "@nestjs/common";\nclass A {\n  @Get("a/b")\n  @Post("a/b")\n  h() {}\n}\n'
+    f = _http(exact, "typescript", src)
+    assert [(r.method, r.path, r.line) for r in f.routes] == [("GET", "/a/b", 3), ("POST", "/a/b", 3)]
+
+
+def test_unreadable_nest_paths_are_counted(exact):
+    src = '''import { Get } from "@nestjs/common";
+const P = "x/y";
+class A {
+  @Get(P) a() {}
+  @Get(`${P}/z`) b() {}
+  @Get(["a/b", P]) c() {}
+  @Get([]) d() {}
+}
+'''
+    f = _http(exact, "typescript", src)
+    assert [(r.path, r.name) for r in f.routes] == [("/a/b", "A.c")]
+    assert f.notes == ("routes_skipped: 4",)
+
+
+def test_the_paths_a_decorator_reads_are_at_most_eight(exact):
+    def routes(n: int):
+        paths = ", ".join(f'"a/p{i}"' for i in range(n))
+        return _http(exact, "typescript", f'import {{ Get }} from "@nestjs/common";\nclass A {{ @Get([{paths}]) h() {{}} }}\n')
+    f = routes(8)
+    assert len(f.routes) == 8 and f.notes == ()
+    f = routes(9)
+    assert [r.path for r in f.routes] == [f"/a/p{i}" for i in range(8)] and f.notes == ("routes_skipped: 1",)
+
+
+def test_a_huge_path_array_is_cut_fast_and_counts_one_skip(exact):
+    paths = ", ".join('"a/b"' for _ in range(20000))
+    t0 = time.monotonic()
+    f = _http(exact, "typescript", f'import {{ Get }} from "@nestjs/common";\nclass A {{ @Get([{paths}]) h() {{}} }}\n')
+    assert time.monotonic() - t0 < LINEAR_S
+    assert len(f.routes) == 1 and f.notes == ("routes_skipped: 1",)  # one distinct template; the cut is one skip
+
+
+def test_a_handler_gives_at_most_sixteen_routes(exact):
+    decos = "".join(f'@Get("a/p{n}") ' for n in range(20))
+    f = _http(exact, "typescript", f'import {{ Get }} from "@nestjs/common";\nclass A {{ {decos}h() {{}} }}\n')
+    assert len(f.routes) == 16 and f.notes == ("routes_skipped: 4",)
+
+
+def test_thousands_of_stacked_decorators_are_bounded(exact):
+    decos = "".join(f'@Get("a/p{n}") ' for n in range(5000))
+    t0 = time.monotonic()
+    f = _http(exact, "typescript", f'import {{ Get }} from "@nestjs/common";\nclass A {{ {decos}h() {{}} }}\n')
+    assert time.monotonic() - t0 < LINEAR_S
+    assert len(f.routes) == 16 and any(n.startswith("routes_skipped: ") for n in f.notes)
+
+
+@pytest.mark.parametrize("src, want", [
+    ("fetch(`${API}/users/${id}`)", ("GET", "/users/:")),
+    ('fetch("/a/b", { method: "post" })', ("POST", "/a/b")),
+    ('fetch("/a/b", { method: "PUT", body })', ("PUT", "/a/b")),
+    ('fetch("/a/b", { headers: {} })', ("GET", "/a/b")),
+    ('fetch("/a/b", { method: m })', ("ANY", "/a/b")),
+    ('fetch("/a/b", { method })', ("ANY", "/a/b")),
+    ('fetch("/a/b", { ...opts })', ("ANY", "/a/b")),
+    ('fetch("/a/b", opts)', ("ANY", "/a/b")),
+    ('fetch("https://h:8080/a/b?k=v#f")', ("GET", "/a/b")),
+])
+def test_fetch_calls(exact, src, want):
+    f = _http(exact, "javascript", src, "w.js")
+    assert [(c.method, c.path, c.how) for c in f.calls] == [(*want, "client")] and f.notes == ()
+
+
+def test_fetch_lines_and_other_path_shapes(exact):
+    src = 'const a = 1;\nfetch("/a/b");\nawait fetch("/u/" + id + "/x");\nfetch(url);\nfetch(obj.url);\nfetch(build());\nfetch(...args);\nfoo`a/b`;\n'
+    f = _http(exact, "javascript", src, "w.js")
+    assert [(c.method, c.path, c.line) for c in f.calls] == [("GET", "/a/b", 2), ("GET", "/u/:/x", 3)]
+    assert f.notes == ()  # a bare name, member, call or spread is silent
+
+
+def test_a_path_with_no_literal_text_is_counted(exact):
+    f = _http(exact, "javascript", 'fetch(`${x}`);\nfetch(a + b);\nfetch(`${a}${b}`);\nfetch(url);\n', "w.js")
+    assert f.calls == () and f.notes == ("calls_skipped: 3",)
+
+
+def test_axios_and_supertest_need_their_import(exact):
+    gated = 'import axios from "axios";\naxios.put("/users/" + id);\n'
+    assert [(c.method, c.path) for c in _http(exact, "typescript", gated).calls] == [("PUT", "/users/:")]
+    assert _http(exact, "typescript", 'cache.get("/users/1/x");\n').calls == ()
+    st = 'import request from "supertest";\nrequest(app).get("/v1/greetings/ann");\n'
+    assert [(c.method, c.path) for c in _http(exact, "javascript", st, "t.js").calls] == [("GET", "/v1/greetings/ann")]
+
+
+@pytest.mark.parametrize("mod", ["axios", "ky", "@angular/common/http", "supertest"])
+def test_every_client_import_opens_the_gate(exact, mod):
+    f = _http(exact, "typescript", f'import x from "{mod}";\nx.delete("/a/b/1");\nx?.post<T>("/a/c", {{}});\n')
+    assert [(c.method, c.path) for c in f.calls] == [("DELETE", "/a/b/1"), ("POST", "/a/c")]
+
+
+def test_a_required_client_opens_the_gate(exact):
+    f = _http(exact, "javascript", 'const axios = require("axios");\naxios.get("/a/b");\n', "c.js")
+    assert [(c.method, c.path) for c in f.calls] == [("GET", "/a/b")]
+
+
+def test_a_client_call_keeps_no_secret(exact):
+    src = ('import axios from "axios";\naxios.get("https://bot:s3cret@h:8080/v1/x?key=abc");\n'
+           'fetch("https://h/services/T0123/B0456/XyZ8aBc9dEf0gHi1jKl2");\n')
+    f = _http(exact, "typescript", src)
+    assert [c.path for c in f.calls] == ["/v1/x", "/services/T0123/B0456/:"]
+    assert "s3cret" not in json.dumps(gm.to_json(f))
+
+
+def test_the_concatenation_boundary_is_sixteen_operands(exact):
+    def facts(n: int):
+        chain = " + ".join(['"/a/b"'] + ['"b"'] * (n - 1))
+        return _http(exact, "javascript", f"fetch({chain});\n", "w.js")
+    f = facts(16)
+    assert [c.path for c in f.calls] == ["/a/b" + "b" * 15] and f.notes == ()
+    over = facts(17)
+    assert over.calls == () and over.notes == ("calls_skipped: 1",)
+
+
+def test_a_long_concatenation_chain_is_skipped_not_walked_deep(exact):
+    chain = " + ".join(['"/a"'] * 5000)
+    t0 = time.monotonic()
+    f = _http(exact, "javascript", f"fetch({chain});\n", "w.js")
+    assert time.monotonic() - t0 < LINEAR_S
+    assert f.calls == () and f.notes == ("calls_skipped: 1",)
+
+
+def test_a_template_with_many_parts_is_skipped(exact):
+    f = _http(exact, "javascript", "fetch(`/a" + "${x}/b" * 40 + "`);\n", "w.js")
+    assert f.calls == () and f.notes == ("calls_skipped: 1",)
+
+
+def test_only_a_plus_chain_is_a_path_and_a_non_literal_method_value_is_any(exact):
+    f = _http(exact, "javascript", 'fetch("/a/b" - x);\nfetch("/c/d", { method: `P${x}` });\nfetch("/e/f", { "method": "delete" });\n', "w.js")
+    assert [(c.method, c.path) for c in f.calls] == [("ANY", "/c/d"), ("DELETE", "/e/f")] and f.notes == ()
+
+
+def test_an_unknown_literal_method_is_counted(exact):
+    f = _http(exact, "javascript", 'fetch("/a/b", { method: "FROB" });\n', "w.js")
+    assert f.calls == () and f.notes == ("calls_skipped: 1",)
+
+
+def test_a_huge_options_object_is_scanned_boundedly(exact):
+    pairs = ", ".join(f"k{n}: 1" for n in range(20000))
+    t0 = time.monotonic()
+    f = _http(exact, "javascript", f'fetch("/a/b", {{ {pairs} }});\n', "w.js")
+    assert time.monotonic() - t0 < LINEAR_S
+    assert [(c.method, c.path) for c in f.calls] == [("ANY", "/a/b")]  # the method could be past what is read
+
+
+def test_hostile_nesting_around_calls_is_linear_and_still_found(exact):
+    deep = "fetch(" + "(" * 3000 + '"/a/b"' + ")" * 3000 + ");\nfetch('/c/d');\n"
+    t0 = time.monotonic()
+    f = _http(exact, "javascript", deep, "w.js")
+    assert time.monotonic() - t0 < LINEAR_S
+    assert [c.path for c in f.calls] == ["/c/d"] and f.notes == ()  # a parenthesised path is no path expression
+    nest = "fetch(" * 3000 + '"/a/b"' + ")" * 3000 + ";\n"
+    f = _http(exact, "javascript", nest, "w.js")
+    assert f.calls == () or all(c.path == "/a/b" for c in f.calls)
+
+
+def test_a_file_of_many_calls_is_cut_at_the_cap(exact):
+    src = "".join(f'fetch("/a/p{n}");\n' for n in range(gm.MAX_CALLS + 1))
+    t0 = time.monotonic()
+    f = _http(exact, "javascript", src, "w.js")
+    assert time.monotonic() - t0 < 5 * LINEAR_S
+    assert len(f.calls) == gm.MAX_CALLS and f.notes == ("calls_cut: 1",)
+
+
+def test_the_http_reader_imports_only_the_standard_library_and_the_graph_vocabulary():
+    import agentflow.graph_http_script as hs
+
+    with open(hs.__file__, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    assert not any("yaml" in line or "tree_sitter" in line for line in lines)
+    assert [line for line in lines if line.startswith(("from agentflow", "import agentflow"))] == [
+        "from agentflow.graph_http import (", "from agentflow.graph_model import ROUTE_METHODS, SIGNATURE_MAX, Call, Import, Route, ident, text"]
+    with open(graph_syntax.__file__, encoding="utf-8") as fh:
+        assert "from agentflow.graph_http_script import read as read_http" in fh.read().splitlines()
+
+
+def test_javascript_decorators_inside_a_method_and_a_doc_above_them(exact):
+    js = ('import { Controller, Get, Post } from "@nestjs/common";\n@Controller("js")\nclass J {\n  /** Reads one. */\n  @Get("p/q")\n  @Post("p/q")\n  h() {}\n'
+          '  @Get("not/this") x = 1;\n  g() {}\n}\n')
+    f = _http(exact, "javascript", js, "j.js")
+    assert [(r.method, r.path, r.name, r.line, r.doc) for r in f.routes] == [
+        ("GET", "/js/p/q", "J.h", 5, "Reads one."), ("POST", "/js/p/q", "J.h", 5, "Reads one.")]
