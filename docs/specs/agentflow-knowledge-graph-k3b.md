@@ -1,6 +1,6 @@
 # Spec: knowledge graph slice K3b — contracts: OpenAPI and proto documents, and proto links
 
-Status: approved (2026-11-29; decisions settled in the spec session and its grilling, see "Decisions")
+Status: approved (2026-11-29; decisions settled in the spec session and its grilling, see "Decisions"; built in 3.23, see "As built in K3b")
 
 Slice K3b of `docs/agentflow-knowledge-graph-proposal.md` (status `approved`). That proposal is the design, and this
 spec does not repeat it. The model, the worker, the delta build, the `.gitignore` rule and the store are K1's and K1b's.
@@ -450,6 +450,28 @@ No new config key, event or signal.
 ## Open Questions
 
 None open.
+
+## As built in K3b (2026-11-30)
+
+Where slice K3b, as built (release 3.23), differs from or adds to the text above. Items 1 to 6 are the amendments
+above, as built; the rest are details that planning and implementation settled. The proposal's "As built in K3b" list
+carries the same items.
+
+1. **K3b is split from K3c** (amendment 1): K3b reads contract documents and links proto; K3c reads routes from attributes and decorators and links HTTP. The proposal's rollout table has the K3c row.
+2. **OpenAPI YAML is read by a stdlib subset reader in the worker** (amendment 2): `graph_yaml.py`, one pass over the lines with an indent stack. The worker never imports `yaml`, and no package joined its header or lock.
+3. **Proto rows link without a package dependency** (amendment 3), as an exception to K3a's decision 2. Their gate is a whole match on an import path or a package name of 2 segments or more, applied where the offer and the ask read their keys (`graph_store._proto_key`), so a one-segment key never enters an offer, an ask, a row or the digest.
+4. **An HTTP route is a consumer's want only from K3c on** (amendment 4): `http:` and `grpc:` keys are stored and link nothing.
+5. **A parameter in a route key is written `:`** (amendment 5), and the context pack shows it as `{}`.
+6. **Proto `option` statements, `google.api.http`, `buf` dependencies, AsyncAPI and GraphQL are out** (amendment 6).
+7. **A route node's signature carries its operationId, and a route is searched by its signature's words.** An operation's node signature is `<operationId>: <METHOD> <template as written>` (`getUser: GET /v1/users/{id}`), or the plain form when it has no operationId; the `Route` record's own signature is section 1's. The search index adds a route node's signature words to its name's, so `graph query` finds an operation by its operationId and by its template as written (success criterion 2). Section 1 had given the node no place for the operationId.
+8. **A value over several YAML lines is `folded`.** A block scalar (`|`, `>`) on a read path counts `yaml_block: <n>`, and it or a plain or quoted scalar that runs onto later lines keeps its first line with a `folded` mark. The OpenAPI reader keeps such a value only for `summary`, and treats a folded `operationId`, `url`, `openapi`, `swagger` or `basePath` as absent.
+9. **The YAML reader stops descending past 64 levels** (`MAX_DEPTH`), which keeps the pass linear on lines of nested `- - -`. A key's scalar may start on the next, deeper line.
+10. **A YAML path item written as a flow mapping is `yaml_flow`.** `/x: {$ref: …}` counts under `yaml_flow`, since the reader never reads a flow body; the block form (`/x:` then `$ref: …`) and a JSON path item holding `"$ref"` count under `refs_skipped`.
+11. **A proto file with no `package` keeps its RPC routes** (`Service/Method`, a node named `grpc:Service/Method`), its `protofile:` keys and its import edges, but provides no `proto:` and no `grpc:` key.
+12. **The proto reader counts what it drops and refuses what it cannot read.** An import whose path has a `.`, `..` or empty segment is `imports_skipped: <n>`, beside `defs_skipped`, `refs_skipped` and `routes_skipped`. A `package`, `import` or `rpc` statement that is cut short, a second `package`, or bytes that are not UTF-8 make the file `malformed`.
+13. **A JSON template's line is found by a bounded forward search.** After 16 templates it cannot find (escaped `\/` keys, say), every later one is line 1.
+14. **A copied proto in a sibling is a provider too.** `stray`'s copy of `lib`'s `greet.proto` provides the same keys, so `app`'s import gives a row with `stray` as its provider as well as one with `lib`. Only a repository's own keys leave its ask, so `stray` as a consumer gets no row (success criterion 1).
+15. **`graph status --json` always carries `"routes"`** (0 when there is none), and the text line shows `routes <n>` only above 0, so a repository with no contract prints what it printed before.
 
 ## Next step
 

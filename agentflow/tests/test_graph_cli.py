@@ -867,7 +867,9 @@ def test_status_all_prints_each_repository_and_the_links(workspace, capsys):
     assert code == 0
     tail = out[out.index("links:"):]
     assert f"lib  {sha}" in tail and "oldest: " in tail
-    assert re.search(r"lib -> app: \d+ rows", tail) and "stray ->" not in tail.replace("-> stray", "")
+    assert re.search(r"lib -> app: \d+ rows", tail)
+    # stray provides only its copy of lib's greet.proto, which app's proto file imports (ruling R5)
+    assert [line.strip() for line in tail.splitlines() if line.strip().startswith("stray ->")] == ["stray -> app: 1 row"]
     assert str(workspace.lib) not in tail  # the links block names no path
 
 

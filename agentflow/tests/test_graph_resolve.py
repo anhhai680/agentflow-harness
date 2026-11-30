@@ -554,7 +554,8 @@ def test_openapi_routes_are_nodes_and_http_keys():
     assert set(routes) == {"http:GET:/v1/users/:", "http:DELETE:/v1/users/:", "http:GET:/v1/users"}
     get = routes["http:GET:/v1/users/:"]
     assert (get.id, get.line, get.end, get.trust, get.signature, get.text) == (
-        f"r:route:{path}#http:GET:/v1/users/:", 4, 4, "code", "GET /v1/users/{id}", "Get one")
+        f"r:route:{path}#http:GET:/v1/users/:", 4, 4, "code", "getUser: GET /v1/users/{id}", "Get one")
+    assert routes["http:DELETE:/v1/users/:"].signature == "DELETE /v1/users/{id}"  # no operationId, nothing in front
     assert {e.dst for e in edges if e.kind == "contains"} == {n.id for n in routes.values()}
 
 

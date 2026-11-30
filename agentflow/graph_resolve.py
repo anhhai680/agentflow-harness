@@ -72,7 +72,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from agentflow.graph_model import JS_LANGS, Def, Edge, Facts, Import, Node, Ref, Route, module, node_id, proto_candidates
+from agentflow.graph_model import (JS_LANGS, SIGNATURE_MAX, Def, Edge, Facts, Import, Node, Ref, Route, module, node_id,
+                                   proto_candidates, text)
 from agentflow.graph_select import is_test, language
 
 _JS_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js")
@@ -156,6 +157,14 @@ def protofile_keys(path: str) -> frozenset[str]:
     """`protofile:` keys: every suffix of the path made of whole segments, as a proto import names a file."""
     parts = path.split("/")
     return frozenset("protofile:" + "/".join(parts[k:]) for k in range(len(parts)))
+
+
+def _route_signature(route: Route) -> str:
+    """A route node's signature: an HTTP operation's operationId in front of its own (`getUser: GET /users/{id}`), so
+    `graph query` finds it by that name; an RPC's signature already starts with its method."""
+    if route.kind == "http" and route.name:
+        return text(f"{route.name}: {route.signature}", SIGNATURE_MAX)
+    return route.signature
 
 
 def route_key(route: Route) -> str:
@@ -537,7 +546,8 @@ def _own_nodes(repo_id: str, path: str, facts: Facts, defs: dict[str, Def]) -> l
             nodes.append(Node(node_id(repo_id, "needs", path, key), "needs", key, path, 1, 1, "code", dep.spec, ""))
     for route in facts.routes:
         key = route_key(route)
-        nodes.append(Node(node_id(repo_id, "route", path, key), "route", key, path, route.line, route.line, "code", route.signature, route.doc))
+        nodes.append(Node(node_id(repo_id, "route", path, key), "route", key, path, route.line, route.line, "code",
+                          _route_signature(route), route.doc))
     return nodes
 
 

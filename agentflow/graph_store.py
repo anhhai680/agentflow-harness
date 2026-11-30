@@ -575,6 +575,12 @@ def _tokens(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
+def _words(n: Node) -> list[str]:
+    """The words a node is searched by: its name's, and for a route its signature's too (its operationId, its
+    template as written, an RPC's argument types)."""
+    return _tokens(n.name) + (_tokens(n.signature) if n.kind == "route" else [])
+
+
 def replace_graph(conn: sqlite3.Connection, path: str, nodes: Sequence[Node], edges: Sequence[Edge]) -> None:
     """Make `nodes` the nodes of `path` and `edges` the edges `path` originated, replacing what was there.
 
@@ -598,7 +604,7 @@ def replace_graph(conn: sqlite3.Connection, path: str, nodes: Sequence[Node], ed
         )
         conn.execute(
             "INSERT INTO search (rowid, node_id, name, words, path, text) VALUES (?, ?, ?, ?, ?, ?)",
-            (cursor.lastrowid, n.id, n.name, " ".join(_tokens(n.name)), n.path, n.text),
+            (cursor.lastrowid, n.id, n.name, " ".join(_words(n)), n.path, n.text),
         )
     conn.executemany(
         "INSERT OR REPLACE INTO edges (src, dst, kind, confidence, origin) VALUES (?, ?, ?, ?, ?)",

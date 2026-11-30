@@ -608,7 +608,7 @@ def _lib_run(workspace, fake, **memory) -> LibRun:
     run.emit("run_updated", base_sha=run_git(workspace.lib, "rev-parse", "HEAD").strip())
     graph_pin.pin(cfg, workspace.lib, run)
     run.refresh()
-    assert run.state["graph"]["links"] == {"rows": 4, "repos": 1}
+    assert run.state["graph"]["links"] == {"rows": 5, "repos": 1}  # app's four of K3a, and its proto import (K3b)
     greet = workspace.lib / "toylib" / "greet.py"  # the run changes the module app imports
     greet.write_text(greet.read_text(encoding="utf-8") + "\n\nBYE = 'bye'\n", encoding="utf-8")
     return LibRun(workspace, cfg, run, fake)
@@ -654,7 +654,10 @@ def test_takes_impact(python_cfg_with_graph):
 
 def test_plan_and_review_prompts_get_the_group(workspace_run):
     lib = workspace_run
-    ids = lib.link_ids()
+    every = lib.link_ids()
+    proto = {ident for ident, path in every.items() if path == "proto/app/v1/app.proto"}
+    assert len(proto) == 1  # the proto row's provider file is lib's greet.proto, which this change does not touch
+    ids = {ident: path for ident, path in every.items() if ident not in proto}
     by_path = {path: ident for ident, path in ids.items()}
     app = lib.links().repos[lib.workspace.app_id]
     commit = f"{app.commit[:7]}, {graph_impact.indexed_on(app.built_at)}"  # the index's commit and date
@@ -673,8 +676,35 @@ def test_plan_and_review_prompts_get_the_group(workspace_run):
         [injected] = [e for e in events(lib.run, "context_injected") if e["key"] == key]
         assert set(injected["ids"][:4]) == set(ids)  # the rows' ids come first, in the lines' order
         assert injected["ids"][:4] == [by_path[p] for p in ("app/main.py", "package.json", "pyproject.toml", "web.js")] and by_path["app/main.py"] in injected["ids"]
-        assert not any(i.startswith("link:") for i in injected["ids"][4:])
+        assert not any(i.startswith("link:") for i in injected["ids"][4:]) and not proto & set(injected["ids"])
     assert "graph_stale" not in {e["type"] for e in lib.run.events.read()}
+
+
+PROTO_LINE = ("proto/app/v1/app.proto:3 imports toylib/greet/v1/greet.proto (proto, exact), "
+              "from proto/toylib/greet/v1/greet.proto")
+
+
+def change_the_proto(lib: LibRun) -> None:
+    """The run's change is lib's proto file, not the Python module."""
+    root = lib.workspace.lib
+    run_git(root, "checkout", "--", "toylib/greet.py")
+    proto = root / "proto" / "toylib" / "greet" / "v1" / "greet.proto"
+    proto.write_text(proto.read_text(encoding="utf-8") + "\nmessage Goodbye {\n  string name = 1;\n}\n", encoding="utf-8")
+
+
+def test_plan_and_review_prompts_name_the_proto_consumer(workspace_run):  # K3b success criterion 1
+    lib = workspace_run
+    change_the_proto(lib)
+    app = lib.links().repos[lib.workspace.app_id]
+    commit = f"{app.commit[:7]}, {graph_impact.indexed_on(app.built_at)}"
+    task_files = {"task_files": "proto/toylib/greet/v1/greet.proto", "task_title": "Task 1: Say goodbye"}
+    for key, role, extra in [("plan/plan", "plan", None), ("review/branch_review", "review", None),
+                             ("build/build/task-1/review", "review", task_files)]:
+        assert lib.step(key, role, extra) == "done"
+        group = _group_lines(lib.prompt(key))
+        assert [line for line in group if "(package, " not in line] == [f"- app (index at {commit}): {PROTO_LINE}"], key
+        assert len(group) == 4, group  # with K3a's three package rows: the proto file lies in lib's packages
+        assert "stray" not in lib.prompt(key).split(context_pack.IMPACT_HEADING, 1)[1].split("\n\n", 1)[0]
 
 
 def test_a_plan_with_no_path_users_gets_the_none_line(workspace, fake):
@@ -745,7 +775,7 @@ def test_a_planted_sibling_value_never_reaches_a_prompt(workspace_run, monkeypat
     ]
     in_file = dataclasses.replace(pinned_links, rows=(*pinned_links.rows, *planted))
     graph_links.save(lib.run.dir / graph_links.RUN_FILE, in_file)  # the run's own file, rewritten under the runs root
-    assert len(lib.links().rows) == 5  # the load drops three planted rows; the line-0 row passes it, not `safe_row`
+    assert len(lib.links().rows) == 6  # five real rows; the load drops three planted rows, the line-0 row passes it
     real = graph_links.load
     monkeypatch.setattr(graph_links, "load", lambda path: in_file if Path(path).name == graph_links.RUN_FILE
                         else real(path))  # a load that let them all through: the render check still drops them

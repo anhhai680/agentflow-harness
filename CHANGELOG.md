@@ -7,6 +7,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.23] - 2026-11-30
+
+### Added
+- The knowledge graph reads OpenAPI and proto documents into route nodes, and names the sibling `.proto` files that import or use a repository's proto contracts.
+
 ## [3.22] - 2026-11-29
 
 ### Added

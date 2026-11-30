@@ -711,7 +711,8 @@ No test calls a real model or GitHub. New tests:
 | **K1b — the other three languages** | C#, Java and Go in the `syntax` extractor, the XML manifests (`.csproj`, `Directory.Packages.props`, `pom.xml`) with the DTD refusal, Gradle by regular expression, the `coarse` fallback. | K1 |
 | **K2 — the context layer and the context pack** | the `backlog` and `runs` extractors, `graph why`, `context_pack`, the `{context}` slot, snapshot pinning, `memory.context_max_tokens`, `graph.build_timeout_s`, `context_injected`, the new signals, `{graph_cmd}` and the read-only allow rule. *(security overlay: `agents.py`)* | K1 |
 | **K3a — across repositories: links, impact and the PR section** (shipped in 3.22, `docs/specs/agentflow-knowledge-graph-k3a.md`) | `graph_link`, `graph_links`, `graph_workspace`, `graph_impact`, `workspace.graph`, `graph.share` (`none`, `interface`), no-pack and graph-off repositories as siblings, `graph impact`, the impact group in plan and review, the PR body section with its ready commands, `graph build --all` and `graph status --all`. *(security overlay: `layers.py`, `agents.py`)* | K1b; the group needs K2 |
-| **K3b — contracts** | the `contract` extractor (OpenAPI, proto, attribute and decorator routes) as `route` nodes and `provides` keys, which K3a's linker, `graph impact`, the group and the PR section take with no change but a table row. | K3a |
+| **K3b — contracts: documents and proto links** (shipped in 3.23, `docs/specs/agentflow-knowledge-graph-k3b.md`) | `graph_yaml`, `graph_openapi` and `graph_proto` in the worker: OpenAPI and proto documents as `route` nodes with their `http:`, `grpc:`, `proto:` and `protofile:` keys, proto import edges, and proto rows (grain `proto`) that K3a's linker, `graph impact`, the group and the PR section take. | K3a |
+| **K3c — routes in code and HTTP links** | routes from ASP.NET, Spring, FastAPI, Flask and NestJS attributes and decorators, client calls with a literal path as `heuristic` wants, a declared service dependency (`workspace.calls`) as the gate, and HTTP rows across repositories, joined by template suffix against the keys K3b stores. | K3b |
 | **K4 — precedents** | `precedent.py`, the `precedent_step` session, `autonomy.precedent` with `off` and `observe` only, the inbox line, `precedent_agreed` on the scorecard. | K2 |
 | **K5 — precedents, `auto`** | the `auto` mode and its `validate` warning. Conditional on K4's observed agreement on real runs. | K4 |
 | **K6 — diagrams and the Graph tab** | `graph_diagram`, `graph diagram`, `graph_view`, `graph.js`, the trace view on a run's page. | K1; `trace` needs K2, `repos` needs K3 |
@@ -721,7 +722,7 @@ No test calls a real model or GitHub. New tests:
 K1 is useful on its own to a person and to an interactive session, and proves the worker on two grammar families
 before three more extractors are written. K2 is the first slice that changes what an agent sees, and the first whose
 effect the scorecard can measure. No cross-repository result is shown until every language is in (K1b before K3).
-K3 (K3a, then K3b), K4 and K6 are independent of each other.
+K3 (K3a, then K3b, then K3c), K4 and K6 are independent of each other.
 
 ## Success criteria
 
@@ -979,6 +980,29 @@ details that planning, implementation and review settled.
 24. **Held rows are gated again.** A run pins only the rows of consumers linked at its start, also when its relink did not finish, and pins no links when the workspace does not link its own repository; the PR section is left out with `workspace.graph` off and leaves out a consumer that is no longer linked. A relink that skips a sibling's store is one `graph_stale` (`links: <n> repositories of the workspace were skipped`), and a pinned links file gone or unreadable at the PR body is the prompts' fixed `graph_stale`.
 25. **The extra deny follows the key.** `Edit(/<user state root>/graph/**)` is in every agent call's `--settings` while `workspace.graph` is on, even in a repository with the graph off; with both off the argv is K2's.
 26. **A links row is read against the store's grammar.** A row whose key is not a package key for grain `package`, or a module key for grain `module`, is dropped at load and fails `safe_row`; "and N more" counts only the dropped rows a changed path touches. Inside a run `graph impact` reads no pack, so it never opens a `--config` it is given.
+
+## As built in K3b (2026-11-30)
+
+Slice K3b shipped in 3.23: OpenAPI and proto documents read in the worker into `route` nodes and their keys, proto
+import edges, and proto rows across the workspace's repositories through K3a's linker, `graph impact`, the "Used
+outside this repository" group and the PR section. Its design is `docs/specs/agentflow-knowledge-graph-k3b.md`.
+Items 1 to 6 are its amendments to this proposal; the rest are details that planning and implementation settled.
+
+1. **K3b is split from K3c** (amendment 1): K3b reads contract documents and links proto; K3c reads routes from attributes and decorators and links HTTP. The proposal's rollout table has the K3c row.
+2. **OpenAPI YAML is read by a stdlib subset reader in the worker** (amendment 2): `graph_yaml.py`, one pass over the lines with an indent stack. The worker never imports `yaml`, and no package joined its header or lock.
+3. **Proto rows link without a package dependency** (amendment 3), as an exception to K3a's decision 2. Their gate is a whole match on an import path or a package name of 2 segments or more, applied where the offer and the ask read their keys (`graph_store._proto_key`), so a one-segment key never enters an offer, an ask, a row or the digest.
+4. **An HTTP route is a consumer's want only from K3c on** (amendment 4): `http:` and `grpc:` keys are stored and link nothing.
+5. **A parameter in a route key is written `:`** (amendment 5), and the context pack shows it as `{}`.
+6. **Proto `option` statements, `google.api.http`, `buf` dependencies, AsyncAPI and GraphQL are out** (amendment 6).
+7. **A route node's signature carries its operationId, and a route is searched by its signature's words.** An operation's node signature is `<operationId>: <METHOD> <template as written>` (`getUser: GET /v1/users/{id}`), or the plain form when it has no operationId; the `Route` record's own signature is section 1's. The search index adds a route node's signature words to its name's, so `graph query` finds an operation by its operationId and by its template as written (success criterion 2). Section 1 had given the node no place for the operationId.
+8. **A value over several YAML lines is `folded`.** A block scalar (`|`, `>`) on a read path counts `yaml_block: <n>`, and it or a plain or quoted scalar that runs onto later lines keeps its first line with a `folded` mark. The OpenAPI reader keeps such a value only for `summary`, and treats a folded `operationId`, `url`, `openapi`, `swagger` or `basePath` as absent.
+9. **The YAML reader stops descending past 64 levels** (`MAX_DEPTH`), which keeps the pass linear on lines of nested `- - -`. A key's scalar may start on the next, deeper line.
+10. **A YAML path item written as a flow mapping is `yaml_flow`.** `/x: {$ref: …}` counts under `yaml_flow`, since the reader never reads a flow body; the block form (`/x:` then `$ref: …`) and a JSON path item holding `"$ref"` count under `refs_skipped`.
+11. **A proto file with no `package` keeps its RPC routes** (`Service/Method`, a node named `grpc:Service/Method`), its `protofile:` keys and its import edges, but provides no `proto:` and no `grpc:` key.
+12. **The proto reader counts what it drops and refuses what it cannot read.** An import whose path has a `.`, `..` or empty segment is `imports_skipped: <n>`, beside `defs_skipped`, `refs_skipped` and `routes_skipped`. A `package`, `import` or `rpc` statement that is cut short, a second `package`, or bytes that are not UTF-8 make the file `malformed`.
+13. **A JSON template's line is found by a bounded forward search.** After 16 templates it cannot find (escaped `\/` keys, say), every later one is line 1.
+14. **A copied proto in a sibling is a provider too.** `stray`'s copy of `lib`'s `greet.proto` provides the same keys, so `app`'s import gives a row with `stray` as its provider as well as one with `lib`. Only a repository's own keys leave its ask, so `stray` as a consumer gets no row (success criterion 1).
+15. **`graph status --json` always carries `"routes"`** (0 when there is none), and the text line shows `routes <n>` only above 0, so a repository with no contract prints what it printed before.
 
 ## Next step
 
