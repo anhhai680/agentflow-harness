@@ -12,7 +12,7 @@ import yaml
 from agentflow import layers, pack, repo_set
 from agentflow.layers import WorkspaceSettings
 from agentflow.repo_set import NoWorkspace, RepoRef, Skipped, resolve
-from agentflow.tests.conftest import run_git
+from agentflow.tests.conftest import run_git, user_config_file
 
 
 def make_repo(parent: Path, name: str, with_pack: bool = True) -> Path:
@@ -45,7 +45,7 @@ def test_a_root_lists_its_child_repositories_one_level_deep_in_name_order(tmp_pa
     make_repo(root / "c", "nested")
     (root / "docs").mkdir()
     (root / "f.txt").write_text("x\n", encoding="utf-8")
-    result = resolve(settings([root]))
+    result = resolve(settings([root])._replace(depth=1))
     assert names(result) == ["a", "b"]
     for ref in result.repos:
         assert isinstance(ref, RepoRef)
@@ -205,8 +205,7 @@ def test_resolve_starts_only_git_rev_parse(tmp_path, monkeypatch):
 def test_from_user_config_reads_the_user_file(tmp_path):
     root = tmp_path / "root"
     make_repo(root, "a")
-    path = layers.user_config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = user_config_file()
     path.write_text(yaml.safe_dump({"workspace": {"roots": [str(root)]}}), encoding="utf-8")
     assert names(repo_set.from_user_config()) == ["a"]
 
@@ -292,3 +291,55 @@ def test_a_submodule_is_not_a_checkout(tmp_path, monkeypatch):
     only_root = resolve(settings([root])).skipped
     assert [s.entry for s in only_root] == [str(root)]
     assert only_root[0].reason.startswith("sub:")
+
+
+def test_depth_reaches_folders_below_a_root_and_never_inside_a_repository(tmp_path):
+    root = tmp_path / "root"
+    make_repo(root, "top")
+    make_repo(root / "group", "mid")
+    make_repo(root / "group" / "team", "deep")
+    make_repo(root / "top" / "vendor", "inner")  # inside a repository: never searched, at any depth
+    base = settings([root])
+    assert base.depth == layers.DEFAULT_WORKSPACE_DEPTH == 3
+    found = resolve(base)
+    assert names(found) == ["mid", "deep", "top"] and found.skipped == ()
+    assert names(resolve(base._replace(depth=1))) == ["top"]
+    assert names(resolve(base._replace(depth=2))) == ["mid", "top"]
+    assert resolve(base._replace(depth=4)).repos == found.repos
+    assert [r.path for r in found.repos] == [(root / "group" / "mid").resolve(),
+                                             (root / "group" / "team" / "deep").resolve(), (root / "top").resolve()]
+
+
+def test_depth_never_enters_a_hidden_folder_a_symlink_or_an_excluded_folder(tmp_path):
+    root = tmp_path / "root"
+    make_repo(root / ".cache", "hidden")
+    outside = tmp_path / "elsewhere"
+    make_repo(outside, "real")
+    (root / "link").symlink_to(outside, target_is_directory=True)
+    make_repo(root / "archive", "old")
+    make_repo(root / "archive" / "keep", "older")
+    make_repo(root / "work", "new")
+    found = resolve(settings([root], exclude=["archive"])._replace(depth=3))
+    assert names(found) == ["new"] and found.skipped == ()
+    by_path = resolve(settings([root], exclude=[root / "archive" / "keep"])._replace(depth=3))
+    assert names(by_path) == ["old", "new"]
+
+
+def test_depth_keeps_a_linked_worktree_whose_main_checkout_is_deeper_in_the_root(tmp_path):
+    root = tmp_path / "root"
+    main = make_repo(root / "group", "main")
+    commit(main)
+    run_git(main, "worktree", "add", "-q", str(root / "other" / "wt"), "-b", "wt")
+    found = resolve(settings([root])._replace(depth=2))
+    assert [r.path for r in found.repos] == [main.resolve()] and found.skipped == ()
+
+
+def test_a_deep_scan_stops_at_max_folders(tmp_path, monkeypatch):
+    monkeypatch.setattr(repo_set, "MAX_FOLDERS", 3)
+    root = tmp_path / "root"
+    for group in "abcd":
+        make_repo(root / group, "r" + group)
+    found = resolve(settings([root]))
+    assert names(found) == ["ra", "rb", "rc"]
+    assert [(s.entry, s.reason) for s in found.skipped] == [
+        (str(root), "more than 3 folders searched; the rest are ignored")]

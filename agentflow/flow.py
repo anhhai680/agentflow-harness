@@ -1917,6 +1917,7 @@ def cmd_graph(args: argparse.Namespace) -> int:
 
 def cmd_workspace_list(args: argparse.Namespace) -> int:
     """The roots, every repository found (live, or not set up) and each entry that was skipped."""
+    from agentflow import layers
     from agentflow.doctor import printable
 
     found = _workspace_or_error()
@@ -1934,6 +1935,8 @@ def cmd_workspace_list(args: argparse.Namespace) -> int:
             print(f"{label}:")
             for entry in entries:
                 print(f"  {printable(entry)}")
+    if found.settings.depth != layers.DEFAULT_WORKSPACE_DEPTH:
+        print(f"depth: {found.settings.depth}")
     rows = [[printable(r.name), "live" if r.state == "live" else "not set up", printable(r.path)] for r in found.repos]
     if rows:
         print("\n".join(_table(rows)))

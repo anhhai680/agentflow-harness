@@ -14,7 +14,8 @@ from typing import Literal
 
 from . import layers, pack
 
-MAX_CHILDREN = 2000  # the children of one root that a scan examines; the rest are ignored
+MAX_CHILDREN = 2000  # the children of one folder that a scan examines; the rest are ignored
+MAX_FOLDERS = 5000  # the folders below one root that a scan lists; the rest are ignored
 
 
 @dataclass(frozen=True)
@@ -61,28 +62,57 @@ def _probe(check, path: Path) -> bool:
         return False
 
 
-def _children(root: Path, skipped: list[Skipped], entry: str) -> list[Path]:
-    """The child folders of `root` that look like repositories: not hidden, not a symlink, holding `.git`.
-    The listing is read whole, but at most `MAX_CHILDREN` of its names are examined, in name order."""
-    try:
-        with os.scandir(root) as scan:
-            found = sorted(scan, key=lambda e: e.name)
-    except OSError as exc:
-        skipped.append(Skipped(entry, f"cannot be read: {exc.strerror or exc}"))
-        return []
-    if len(found) > MAX_CHILDREN:
-        skipped.append(Skipped(entry, f"more than {MAX_CHILDREN} entries; the rest are ignored"))
-        found = found[:MAX_CHILDREN]
+def _children(root: Path, skipped: list[Skipped], entry: str, depth: int = layers.DEFAULT_WORKSPACE_DEPTH,
+              exclude: tuple[str, ...] = ()) -> list[Path]:
+    """The folders below `root`, at most `depth` levels down, that look like repositories: not hidden, not a
+    symlink, holding `.git`. A repository's folder is never searched further, and neither is a folder below the root
+    that `exclude` names. Each listing is read whole, but at most `MAX_CHILDREN` of its names are examined, in name
+    order, and at most `MAX_FOLDERS` folders are listed below the root. An unreadable folder below the root is
+    simply not searched."""
     out: list[Path] = []
-    for child in found:
+    listed = 0
+
+    def walk(folder: Path, level: int) -> None:
+        nonlocal listed
+        if folder != root:
+            listed += 1
+            if listed > MAX_FOLDERS:
+                if listed == MAX_FOLDERS + 1:
+                    skipped.append(Skipped(entry, f"more than {MAX_FOLDERS} folders searched; the rest are ignored"))
+                return
         try:
-            if child.name.startswith(".") or child.is_symlink() or not child.is_dir(follow_symlinks=False):
+            with os.scandir(folder) as scan:
+                found = sorted(scan, key=lambda e: e.name)
+        except OSError as exc:
+            if folder == root:
+                skipped.append(Skipped(entry, f"cannot be read: {exc.strerror or exc}"))
+            return
+        if len(found) > MAX_CHILDREN:
+            where = entry if folder == root else f"{entry}: {_label(folder)}"
+            skipped.append(Skipped(where, f"more than {MAX_CHILDREN} entries; the rest are ignored"))
+            found = found[:MAX_CHILDREN]
+        for child in found:
+            try:
+                if child.name.startswith(".") or child.is_symlink() or not child.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
                 continue
-        except OSError:
-            continue
-        if _probe(_is_checkout, Path(child.path)):  # an unreadable child is not a candidate
-            out.append(Path(child.path))
+            path = Path(child.path)
+            if _probe(_is_checkout, path):  # an unreadable child is not a candidate
+                out.append(path)
+            elif level < depth and not _excluded_folder(path, exclude):
+                walk(path, level + 1)
+
+    walk(root, 1)
     return out
+
+
+def _excluded_folder(folder: Path, exclude: tuple[str, ...]) -> bool:
+    """`folder` (below a root, not a repository) is named by `exclude`, so a deeper scan does not enter it."""
+    try:
+        return _excluded(folder.resolve(), exclude)
+    except _UNREADABLE:  # a folder that cannot be resolved is not entered either
+        return True
 
 
 def _excluded(checkout: Path, exclude: tuple[str, ...]) -> bool:
@@ -136,8 +166,9 @@ def root_folders(settings: layers.WorkspaceSettings) -> tuple[Path, ...]:
 
 
 def resolve(settings: layers.WorkspaceSettings) -> RepoSet:
-    """The repositories of `settings`: each root's child repositories in name order, then the `repos` entries,
-    each as its main checkout and once, with `exclude` applied last. An entry that cannot be read is `Skipped`
+    """The repositories of `settings`: each root's repositories in name order, up to `settings.depth` folder
+    levels down (1: its children only), then the `repos` entries, each as
+    its main checkout and once, with `exclude` applied last. An entry that cannot be read is `Skipped`
     (a root's unreadable child is simply not a candidate); nothing here raises for one bad path."""
     skipped: list[Skipped] = []
     # the path; the `repos` entry that named it (None for a root's child); and for a root's child, its root
@@ -154,7 +185,8 @@ def resolve(settings: layers.WorkspaceSettings) -> RepoSet:
         if not is_folder:
             skipped.append(Skipped(entry, "is not a folder"))
             continue
-        candidates.extend((child, None, (resolved_root, entry)) for child in _children(root, skipped, entry))
+        candidates.extend((child, None, (resolved_root, entry))
+                          for child in _children(root, skipped, entry, settings.depth, settings.exclude))
     for entry in settings.repos:
         try:
             path = Path(entry).expanduser()  # named by the developer, so a symlink is followed
@@ -180,7 +212,7 @@ def resolve(settings: layers.WorkspaceSettings) -> RepoSet:
         if not _is_utf8(checkout):  # such a name can't be put in JSON or addressed in a URL
             skipped.append(Skipped(entry or from_root[1], f"{_label(candidate)}: its path is not valid UTF-8"))
             continue
-        if from_root is not None and checkout.parent != from_root[0]:
+        if from_root is not None and (checkout == from_root[0] or not checkout.is_relative_to(from_root[0])):
             skipped.append(Skipped(
                 from_root[1], f"{_label(candidate)}: its main checkout {checkout} is outside this root"))
             continue

@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from agentflow import dashboard, flow, layers, pack, repo_set, views
-from agentflow.tests.conftest import SPARSE_PACK, run_git
+from agentflow.tests.conftest import SPARSE_PACK, run_git, user_config_file
 
 
 def make_repo(parent: Path, name: str, with_pack: bool = True) -> Path:
@@ -26,8 +26,7 @@ def make_repo(parent: Path, name: str, with_pack: bool = True) -> Path:
 
 
 def write_user_file(roots: list[Path]) -> None:
-    path = layers.user_config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = user_config_file()
     path.write_text(yaml.safe_dump({"workspace": {"roots": [str(r) for r in roots]}}), encoding="utf-8")
 
 
@@ -188,6 +187,17 @@ def test_workspace_list_text_and_json(ws, cli, tmp_path):
     assert set(data["repos"][0]) == {"id", "name", "path", "state"}
     assert data["repos"][0]["path"] == str(made["alpha"].resolve())
     assert data["skipped"] == [{"entry": str(tmp_path / "nowhere"), "reason": "is not a folder"}]
+
+
+def test_workspace_list_finds_deeper_repositories_and_names_the_depth(ws, cli):
+    root, _ = ws
+    deep = make_repo(root / "group" / "team", "delta")
+    code, out = cli("workspace", "list")
+    assert code == 0 and "depth:" not in out  # the default, 3
+    assert str(deep.resolve()) in next(ln for ln in out.splitlines() if ln.startswith("delta"))
+    user_config_file().write_text(yaml.safe_dump({"workspace": {"roots": [str(root)], "depth": 1}}), encoding="utf-8")
+    code, out = cli("workspace", "list")
+    assert code == 0 and "depth: 1" in out.splitlines() and "delta" not in out
 
 
 def test_workspace_list_with_no_workspace_returns_the_all_message(tmp_path, monkeypatch, cli):
