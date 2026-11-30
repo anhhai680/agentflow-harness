@@ -15,7 +15,7 @@ import os
 import sys
 import time
 
-FACT_KEYS = ("doc", "defs", "imports", "refs", "sections", "links", "deps", "package", "ecosystem", "status", "notes")
+FACT_KEYS = ("doc", "defs", "imports", "refs", "sections", "links", "deps", "package", "ecosystem", "status", "notes", "routes")
 
 
 def facts(lang: str, **fields: object) -> dict:

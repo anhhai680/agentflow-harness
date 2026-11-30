@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 from conftest import PYTHON_CONFIG, run_git
 
-from agentflow import graph_git, graph_parse, graph_store, pack
+from agentflow import graph_git, graph_parse, graph_select, graph_store, pack
 from agentflow.config import GraphPolicy, load_config
-from agentflow.graph_build import BuildError, build, doc_roots
+from agentflow.graph_build import TIMED_OUT, BuildError, build, doc_roots
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import MAX_LINES
-from agentflow.graph_model import COARSE_VERSION, is_coarse
+from agentflow.graph_model import COARSE_VERSION, MAX_ROUTES, is_coarse
 
 REPO_A = {
     "pkg/slots.py": b"def lease():\n    return 1\n",
@@ -924,3 +924,130 @@ def test_build_and_build_with_of_settings_give_the_same_graph(tmp_path, cfg, mon
                 for table, found in graph_of(repo).items()}
 
     assert strip(a) == strip(b)
+
+
+# --- contract files: OpenAPI and proto (K3b) ---
+
+CONTRACTS = {
+    "proto/toylib/greet/v1/greet.proto": b'syntax = "proto3";\npackage toylib.greet.v1;\nmessage Hello {}\n',
+    "proto/app/v1/app.proto": b'syntax = "proto3";\nimport "toylib/greet/v1/greet.proto";\npackage app.v1;\nmessage App {}\n',
+    "api/openapi.yaml": b"openapi: 3.0.0\npaths:\n  /a:\n    get: {}\n",
+}
+
+
+def test_the_upgrade_parses_only_the_contract_files(tmp_path, cfg, monkeypatch):
+    repo = make_repo(tmp_path, {"a.py": b"A = 1\n", "proto/x/v1/x.proto": b'syntax = "proto3";\npackage x.v1;\n',
+                                "openapi.yaml": b"openapi: 3.0.0\npaths:\n  /a:\n    get: {}\n"})
+    real = graph_select.language
+    monkeypatch.setattr(graph_select, "language", lambda p: None if p.endswith((".proto", ".yaml")) else real(p))
+    build(repo, cfg, download=False)  # as an engine before K3b saw them: no language
+    monkeypatch.setattr(graph_select, "language", real)
+    monkeypatch.setattr(pack, "ENGINE_VERSION", "99.0")
+    seen = spy_on_parser(monkeypatch)
+    upgraded = build(repo, cfg, download=False)
+    assert sorted(seen) == [("openapi.yaml", "openapi"), ("proto/x/v1/x.proto", "proto")] and upgraded.cached == 1
+    assert build(repo, cfg, download=False).parsed == 0
+
+
+def test_a_proto_change_re_resolves_its_importers_only(tmp_path, cfg, monkeypatch):
+    repo = make_repo(tmp_path, {**CONTRACTS, "a.py": b"A = 1\n"})
+    first = build(repo, cfg, download=False)
+    assert first.resolved == 4
+    commit(repo, {"proto/toylib/greet/v1/greet.proto": CONTRACTS["proto/toylib/greet/v1/greet.proto"] + b"message Bye {}\n"})
+    seen = spy_on_parser(monkeypatch)
+    result = build(repo, cfg, download=False)
+    assert seen == [("proto/toylib/greet/v1/greet.proto", "proto")] and result.resolved == 2
+    edges = read(repo, graph_store.dump)["edges"]
+    assert [e for e in edges if e[2] == "imports" and "app.proto" in e[0] and "greet.proto" in e[1]]
+
+
+def test_a_vendored_proto_and_an_ignored_openapi_are_never_handed_over(tmp_path, cfg, monkeypatch):
+    repo = make_repo(tmp_path, {"third_party/x.proto": b'syntax = "proto3";\npackage x.v1;\n', "gen/openapi.yaml": b"openapi: 3.0.0\n",
+                                ".gitignore": b"gen/\n", "ok/y.proto": b'syntax = "proto3";\npackage y.v1;\n'}, force=True)
+    seen = spy_on_parser(monkeypatch)
+    result = build(repo, cfg, download=False)
+    assert seen == [("ok/y.proto", "proto")] and result.left_out == {"ignored": 1, "vendored": 1}
+    assert read(repo, graph_store.nodes_at, "third_party/x.proto") == [] and read(repo, graph_store.nodes_at, "gen/openapi.yaml") == []
+
+
+def test_hostile_contract_documents_cost_a_note(tmp_path, cfg, monkeypatch):
+    stdlib_only(monkeypatch)
+    paths = b"".join(b"  /p%d:\n    get:\n" % i for i in range(50_000))  # 100,000 lines, far past MAX_ROUTES
+    hostile = {
+        "bomb/openapi.yaml": b"openapi: 3.0.0\npaths:\n  /a: &a\n    get:\n" + b"".join(b"  /b%d: *a\n" % i for i in range(300)),
+        "long/openapi.yaml": b"openapi: 3.0.0\npaths:\n" + paths,
+        "flow/openapi.yaml": b"openapi: 3.0.0\npaths: {/a: {get: {}}}\n",
+        "deep/openapi.json": b"[" * 10_000 + b"]" * 10_000,
+        "open/x.proto": b'syntax = "proto3";\n/* never closed\nmessage A {}\n',
+        "braces/x.proto": b'syntax = "proto3";\nmessage A ' + b"{" * 100_000 + b"}" * 100_000 + b"\n",
+    }
+    repo = make_repo(tmp_path, hostile)
+    result = build(repo, dataclasses.replace(cfg, graph=GraphPolicy(enabled=True, max_file_kb=4096)), download=False)
+    assert result.parsed == len(hostile)
+    stored = rows(repo)
+    for path in hostile:
+        assert stored[path].note, path
+    long_routes = [n for n in read(repo, graph_store.dump)["nodes"] if n[1] == "route" and n[3] == "long/openapi.yaml"]
+    assert len(long_routes) == MAX_ROUTES and "routes_cut" in stored["long/openapi.yaml"].note
+
+
+# --- the final review's fixes ---
+
+
+def test_the_deadline_is_checked_while_the_keys_are_set(tmp_path, cfg, monkeypatch):  # final review C2
+    import time
+
+    from agentflow import graph_build
+
+    repo = make_repo(tmp_path, {f"m{i}.py": b"import os\n" for i in range(5)})
+    builds = []
+    real_init = graph_build._Build.__init__
+
+    def init(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        builds.append(self)
+
+    calls = []
+    real_wanted = graph_build.wanted
+
+    def wanted(path, facts):
+        calls.append(path)
+        builds[-1].deadline = time.monotonic() - 1  # the deadline passes while the first path's keys are set
+        return real_wanted(path, facts)
+
+    monkeypatch.setattr(graph_build._Build, "__init__", init)
+    monkeypatch.setattr(graph_build, "wanted", wanted)
+    with pytest.raises(BuildError, match=graph_build.TIMED_OUT):
+        build(repo, cfg, download=False, deadline=time.monotonic() + 600)
+    assert calls == ["m0.py"]
+
+
+def test_a_proto_of_100_segment_names_builds_within_its_deadline(tmp_path, cfg, monkeypatch):  # final review C2
+    import time
+
+    stdlib_only(monkeypatch)
+    package = ".".join(["a"] * 100)
+    fields = b"".join(b"  %s f%d = %d;\n" % (".".join(["x"] * 98 + [chr(97 + i // 26), chr(97 + i % 26)]).encode(), i, i + 1)
+                      for i in range(150))
+    repo = make_repo(tmp_path, {"p.proto": b'syntax = "proto3";\npackage %s;\nmessage M {\n%s}\n' % (package.encode(), fields)})
+    started = time.monotonic()
+    try:
+        build(repo, cfg, download=False, deadline=started + 2)
+    except BuildError as error:
+        assert str(error) == TIMED_OUT
+    took = time.monotonic() - started
+    assert took < 2 + 8, took  # once ~27 s of candidates past a 2 s deadline
+
+
+def test_a_lone_surrogate_in_a_summary_or_a_docstring_builds(tmp_path, cfg, monkeypatch):  # final review, security low
+    stdlib_only(monkeypatch)
+    repo = make_repo(tmp_path, {
+        "openapi.json": b'{"openapi": "3.0.0", "paths": {"/x": {"get": {"summary": "s\\ud800t"}}}}\n',
+        "m.py": b'def f():\n    "a\\ud800b"\n',
+    })
+    result = build(repo, cfg, download=False)
+    assert result.parsed == 2
+    texts = {(n[1], n[3]): n for n in read(repo, graph_store.dump)["nodes"]}
+    dumped = json.dumps(read(repo, graph_store.dump), ensure_ascii=False)
+    assert "\ud800" not in dumped and "s t" in dumped
+    assert ("route", "openapi.json") in texts

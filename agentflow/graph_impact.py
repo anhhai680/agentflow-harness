@@ -144,6 +144,10 @@ def row_text(row: Row) -> str:
     if row.grain == "module":
         name = _MODULE_PREFIX.sub("", row.key, count=1)
         return f"{row.consumer_path}:{row.line} imports {name} {how}, from {row.provider_path}"
+    if row.grain == "proto":
+        if row.key.startswith("protofile:"):
+            return f"{row.consumer_path}:{row.line} imports {row.key[len('protofile:'):]} {how}, from {row.provider_path}"
+        return f"{row.consumer_path}:{row.line} uses {row.key[len('proto:'):]} {how}, from {row.provider_path}"
     name = row.key[4:] if row.key.startswith("pkg:") else row.key
     if language(row.consumer_path) == "manifest":
         return f"{row.consumer_path} depends on {name} {how}"

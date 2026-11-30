@@ -132,3 +132,13 @@ def test_new_test_names(path):
 @pytest.mark.parametrize("path", ["x/attest.go", "a/Testing.java", "src/main/java/Test/A.java", "App/Test.cs.txt", "src/test.java/A.java"])
 def test_not_tests(path):
     assert not gs.is_test(path)
+
+
+@pytest.mark.parametrize(
+    "path, lang",
+    [("api/openapi.yaml", "openapi"), ("Swagger.JSON", "openapi"), ("docs/billing.openapi.yml", "openapi"),
+     ("openapi-v2.yml", "openapi"), ("a/b.proto", "proto"), ("api.yaml", None), ("openapi.txt", None),
+     ("my-openapi.yaml", None)],
+)
+def test_contract_names(path, lang):
+    assert gs.language(path) == lang

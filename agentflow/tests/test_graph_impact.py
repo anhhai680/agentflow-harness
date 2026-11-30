@@ -90,6 +90,37 @@ def test_impact_lists_here_and_outside(workspace, capsys, monkeypatch):
     assert str(workspace.lib) not in out and str(workspace.app) not in out  # no local path
 
 
+GREET_PROTO = "proto/toylib/greet/v1/greet.proto"
+PROTO_LINE = "proto/app/v1/app.proto:3 imports toylib/greet/v1/greet.proto (proto, exact), from " + GREET_PROTO
+
+
+def test_impact_lists_the_proto_consumer(workspace, capsys, monkeypatch):  # K3b success criterion 1
+    monkeypatch.chdir(workspace.lib)
+    code, out = impact_cli(capsys, "--path", GREET_PROTO)
+    assert code == 0 and out.startswith("Impact of 1 changed path (index at ")
+    assert "Used here:\n- none" in out  # nothing in lib imports it
+    app = rows_of(out.split("- app (index at ")[1])
+    assert [r for r in app if "(package, " not in r] == [PROTO_LINE]  # the `proto:` row of the same files is dropped
+    assert [r for r in app if "(package, " in r] == [  # K3a's package rows: the proto file lies in lib's packages
+        "package.json depends on npm/toy-greet (package, exact)", "pyproject.toml depends on pypi/toylib (package, exact)",
+        "web.js:1 imports npm/toy-greet (package, exact)"]
+    assert "- stray" not in out  # stray holds its own copy of the file
+    assert MODULE_LINE not in out
+    code, out = impact_cli(capsys, "--path", GREET_PROTO, "--json")
+    [group] = json.loads(out)["used_outside"]
+    [proto] = [r for r in group["rows"] if r["grain"] == "proto"]
+    assert group["repo"] == "app" and proto["text"] == PROTO_LINE and proto["key"] == "protofile:toylib/greet/v1/greet.proto"
+    assert (proto["path"], proto["line"], proto["provider_path"], proto["confidence"]) == (
+        "proto/app/v1/app.proto", 3, GREET_PROTO, "exact")
+
+
+def test_with_the_key_off_impact_lists_no_proto_consumer(workspace, user_file, capsys, monkeypatch):
+    monkeypatch.chdir(workspace.lib)
+    user_file(graph=False)
+    code, out = impact_cli(capsys, "--path", GREET_PROTO)
+    assert code == 0 and "cross-repository links are off (workspace.graph)" in out and PROTO_LINE not in out
+
+
 def test_a_path_nothing_uses_prints_none(workspace, capsys, monkeypatch):
     monkeypatch.chdir(workspace.lib)
     code, out = impact_cli(capsys, "--path", "toylib/cli.py")
@@ -606,3 +637,27 @@ def _text_of(argv: list[str]) -> str:
     with contextlib.redirect_stdout(buffer):
         assert flow.main(["graph", "impact", *argv]) == 0
     return buffer.getvalue()
+
+
+def test_proto_row_text():
+    file_row = Row("lib", "proto/g.proto", "proto/g.proto", "protofile:toylib/g.proto", "proto", "app", "a.proto", 3, "exact")
+    assert row_text(file_row) == "a.proto:3 imports toylib/g.proto (proto, exact), from proto/g.proto"
+    use_row = Row("lib", "proto/g.proto", "proto/g.proto", "proto:toylib.greet.v1", "proto", "app", "a.proto", 12, "exact")
+    assert row_text(use_row) == "a.proto:12 uses toylib.greet.v1 (proto, exact), from proto/g.proto"
+
+
+def test_a_proto_row_passes_safe_row_only_when_its_key_fits():
+    repos = {"app-1": repo_row()}
+    good = row(grain="proto", key="protofile:a/b.proto", provider_path="p/b.proto", package_path="p/b.proto", path="a.proto")
+    assert safe_row(good, repos)
+    for key in ("protofile:b.proto", "proto:acme", "py:a.b", "grpc:a.v1.G/M"):
+        assert not safe_row(replace(good, key=key), repos)
+
+
+def test_a_changed_proto_file_matches_its_rows():
+    rows = [row(grain="proto", key="protofile:a/b.proto", provider_path="p/b.proto", package_path="p/b.proto", path="a.proto"),
+            row(grain="proto", key="proto:acme.v1", provider_path="p/c.proto", package_path="p/c.proto", path="a.proto", line=8)]
+    result = impact(["p/b.proto"], [], links_of(rows), "lib-1", commit="c", off="")
+    [group] = result.outside
+    assert [r.key for r in group.rows] == ["protofile:a/b.proto"]
+    assert impact(["p/other.proto"], [], links_of(rows), "lib-1", commit="c", off="").outside == ()

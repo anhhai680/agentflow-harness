@@ -408,3 +408,169 @@ def test_the_new_languages_check_imports_as_modules():
 def test_a_k1_manifest_still_passes():
     raw = gm.to_json(gm.Facts(lang="manifest", package="agentflow", ecosystem="pypi", deps=(gm.Dep("pyyaml", ">=6", "runtime"),)))
     assert gm.check_facts(raw, "manifest", 1) is not None
+
+
+# --- routes, proto and openapi (K3b) ---
+
+
+def test_route_template_writes_parameters_as_colons():
+    assert gm.route_template("/users/{id}/orders/") == "/users/:/orders"
+    assert gm.route_template("/files/{name}.json") == "/files/:.json"
+    assert gm.route_template("/") == "/"
+    for bad in ("users", "/a b", "/x/{", "/things:batch", "/" + "a/" * 33, "/" + "a" * 201, "/é"):
+        assert gm.route_template(bad) is None
+
+
+def test_route_path_ok_takes_only_written_key_templates():
+    for good in ("/", "/users/:/orders", "/files/:.json", "/a/b@c+d-e_f"):
+        assert gm.route_path_ok(good), good
+    for bad in ("users", "/users/", "/a b", "/a/{id}", "/é", "/" + "a" * 200, "/" + "a/" * 33, 5, None, ""):
+        assert not gm.route_path_ok(bad), bad
+
+
+def test_rpc_path_ok_takes_an_optional_package_service_and_method():
+    for good in ("acme.v1.Greeter/SayHello", "Greeter/SayHello", "a.B/C"):
+        assert gm.rpc_path_ok(good), good
+    for bad in ("acme.v1.Greeter/Say.Hello", "acme.v1.Greeter", "/SayHello", "Greeter/", "a b/C", "a/b/c", 5, None):
+        assert not gm.rpc_path_ok(bad), bad
+
+
+def test_proto_candidates_follow_the_scope_chain():
+    assert gm.proto_candidates("greet.v1.HelloRequest", "acme.app.v1") == (
+        "acme.app.v1.greet.v1", "acme.app.v1.greet", "acme.app.greet.v1", "acme.app.greet",
+        "acme.greet.v1", "acme.greet", "greet.v1")
+    assert gm.proto_candidates(".acme.greet.v1.HelloRequest", "acme.app.v1") == ("acme.greet.v1", "acme.greet")
+    assert gm.proto_candidates("Hello", "acme.v1") == ()
+    assert len(gm.proto_candidates("a.b.c.d.e.f.T", "p.q.r.s.t")) == 16
+    assert gm.proto_candidates("a b.T", "acme") == ()
+
+
+def test_check_facts_routes():
+    route = gm.Route("http", "GET", "/users/:", "listUsers", 3, "GET /users/{id}", "List")
+    ok = gm.to_json(gm.Facts(lang="openapi", routes=(route,)))
+    assert gm.check_facts(ok, "openapi", 5).routes[0].path == "/users/:"
+    assert gm.check_facts(json.loads(json.dumps(ok)), "openapi", 5).routes == (route,)
+    for field, bad in (("kind", "ws"), ("method", "FETCH"), ("path", "/a b"), ("name", "a b"), ("line", 9), ("line", 0), ("line", True)):
+        raw = json.loads(json.dumps(ok))
+        raw["routes"][0][field] = bad
+        assert gm.check_facts(raw, "openapi", 5) is None, field
+    extra = json.loads(json.dumps(ok))
+    extra["routes"][0]["extra"] = 1
+    assert gm.check_facts(extra, "openapi", 5) is None
+    rpc = gm.to_json(gm.Facts(lang="proto", routes=(gm.Route("rpc", "SayHello", "acme.v1.Greeter/SayHello", "SayHello", 2, "", ""),)))
+    assert gm.check_facts(rpc, "proto", 5) is not None
+    rpc["routes"][0]["path"] = "acme.v1.Greeter/Say.Hello"
+    assert gm.check_facts(rpc, "proto", 5) is None
+    bare = gm.to_json(gm.Facts(lang="proto", routes=(gm.Route("rpc", "SayHello", "Greeter/SayHello", "", 2, "", ""),)))
+    assert gm.check_facts(bare, "proto", 5) is not None  # a package-less proto's RPC is Service/Method
+
+
+def test_route_free_text_is_cleaned_and_cut_not_refused():
+    wire = gm.to_json(gm.Facts(lang="openapi", routes=(gm.Route("http", "GET", "/a", "", 1, "x" * 400, "a\nb" + "y" * 400),)))
+    route = gm.check_facts(wire, "openapi", 1).routes[0]
+    assert len(route.signature) == gm.SIGNATURE_MAX
+    assert route.doc.startswith("a b") and len(route.doc) == gm.DOC_MAX
+
+
+def test_routes_are_capped_and_a_method_is_checked_for_its_kind():
+    one = gm.to_json(gm.Facts(lang="openapi", routes=(gm.Route("http", "GET", "/a", "", 1, "", ""),)))["routes"][0]
+    assert gm.check_facts({**gm.to_json(gm.Facts(lang="openapi")), "routes": [one] * gm.MAX_ROUTES}, "openapi", 1) is not None
+    assert gm.check_facts({**gm.to_json(gm.Facts(lang="openapi")), "routes": [one] * (gm.MAX_ROUTES + 1)}, "openapi", 1) is None
+    mixed = {**one, "kind": "http", "method": "SayHello"}
+    assert gm.check_facts({**gm.to_json(gm.Facts(lang="openapi")), "routes": [mixed]}, "openapi", 1) is None
+    rpc_dot = {**one, "kind": "rpc", "method": "A.B", "path": "p.S/B"}
+    assert gm.check_facts({**gm.to_json(gm.Facts(lang="proto")), "routes": [rpc_dot]}, "proto", 1) is None
+
+
+def test_a_cached_row_without_routes_reads_as_none():
+    raw = gm.to_json(gm.Facts(lang="python"))
+    del raw["routes"]
+    assert gm.check_facts(raw, "python", 1) is None
+    assert gm.check_facts(raw, "python", 1, cached=True).routes == ()
+    assert gm.check_facts(gm.to_json(gm.Facts(lang="python")), "python", 1, cached=True) is not None
+
+
+def test_proto_imports_and_dotted_refs():
+    raw = gm.to_json(gm.Facts(lang="proto", imports=(gm.Import("acme/v1/a.proto", "", "", 0, 1),), refs=(gm.Ref(".acme.v1.A", 1, ""),)))
+    assert gm.check_facts(raw, "proto", 1) is not None
+    for module in ("/abs/a.proto", "a/../b.proto", "a/b.txt"):
+        bad = json.loads(json.dumps(raw))
+        bad["imports"][0]["module"] = module
+        assert gm.check_facts(bad, "proto", 1) is None, module
+    python = json.loads(json.dumps(raw))
+    python["lang"] = "python"
+    python["imports"] = []
+    assert gm.check_facts(python, "python", 1) is None  # a leading dot is proto's only
+
+
+def test_the_new_languages_and_kind_are_known():
+    assert gm.EXTRACTOR_VERSIONS["proto"] == "1" and gm.EXTRACTOR_VERSIONS["openapi"] == "1"
+    assert "proto" in gm.LANGUAGES and "openapi" in gm.LANGUAGES and "route" in gm.NODE_KINDS
+    assert gm.is_coarse("c1") and "proto" not in gm.COARSE_ONLY and "openapi" not in gm.COARSE_ONLY
+
+
+# --- the final review's fixes ---
+
+
+def _full_scope_chain(type_name, package, cap=gm.PROTO_CANDIDATES_MAX):
+    """proto_candidates as first written (every scope and prefix, then the cut): the reference the early cut must equal."""
+    if not isinstance(type_name, str) or not isinstance(package, str):
+        return ()
+    absolute = type_name.startswith(".")
+    bare = type_name[1:] if absolute else type_name
+    if gm.ident(bare) is None or not all(bare.split(".")) or (package != "" and (gm.ident(package) is None or not all(package.split(".")))):
+        return ()
+    parts = bare.split(".")
+    prefixes = [".".join(parts[:k]) for k in range(len(parts) - 1, 0, -1)]
+    pkg = package.split(".") if package and not absolute else []
+    scopes = [".".join(pkg[:k]) for k in range(len(pkg), 0, -1)] + [""]
+    out = []
+    for scope in scopes:
+        for prefix in prefixes:
+            name = f"{scope}.{prefix}" if scope else prefix
+            if "." in name and name not in out:
+                out.append(name)
+    return tuple(out[: max(cap, 0)])
+
+
+def test_proto_candidates_equal_the_full_scope_chain_cut_to_the_cap():  # final review C2
+    import random
+
+    rng = random.Random(7)
+    for _ in range(4000):
+        name = ".".join(rng.choice("ab") for _ in range(rng.randint(1, 7)))
+        package = ".".join(rng.choice("ab") for _ in range(rng.randint(0, 6)))
+        name = "." + name if rng.random() < 0.2 else name
+        cap = rng.choice((0, 1, 2, 5, gm.PROTO_CANDIDATES_MAX, 40))
+        assert gm.proto_candidates(name, package, cap) == _full_scope_chain(name, package, cap), (name, package, cap)
+
+
+def test_proto_candidates_of_100_segment_names_stop_at_the_cap():  # final review C2
+    import time
+
+    package = ".".join(["a"] * 100)
+    names = [".".join(["x"] * 98 + [chr(97 + i // 26), chr(97 + i % 26)]) for i in range(50)]
+    started = time.monotonic()
+    got = [gm.proto_candidates(name, package) for name in names]
+    assert time.monotonic() - started < 1.0  # once 0.18 s a call: a linearity guard, not a benchmark
+    assert all(len(g) == gm.PROTO_CANDIDATES_MAX for g in got)
+    assert got[0] == _full_scope_chain(names[0], package)
+
+
+def test_a_proto_import_with_a_dot_or_empty_segment_is_refused():  # final review, security info
+    raw = gm.to_json(gm.Facts(lang="proto", imports=(gm.Import("acme/v1/a.proto", "", "", 0, 1),)))
+    assert gm.check_facts(raw, "proto", 1) is not None
+    for module in ("./a/b.proto", "../a.proto", "a/./b.proto", "a//b.proto", "a/b/../c.proto"):
+        bad = json.loads(json.dumps(raw))
+        bad["imports"][0]["module"] = module
+        assert gm.check_facts(bad, "proto", 1) is None, module
+    ts = gm.to_json(gm.Facts(lang="typescript", imports=(gm.Import("../a", "", "", 0, 1),)))
+    assert gm.check_facts(ts, "typescript", 1) is not None  # other languages keep their rule
+
+
+def test_text_replaces_a_lone_surrogate():  # final review, security low
+    assert gm.text("a\ud800b\udfffc", 20) == "a b c"
+    assert gm.text("a\U0001f600b", 20) == "a\U0001f600b"  # a real astral character stays
+    raw = gm.to_json(gm.Facts(lang="openapi", routes=(gm.Route("http", "GET", "/x", "", 1, "GET /x", "s\ud800"),)))
+    checked = gm.check_facts(json.loads(json.dumps(raw)), "openapi", 1)
+    assert checked.routes[0].doc == "s " and checked.routes[0].doc.encode("utf-8")
