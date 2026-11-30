@@ -1097,3 +1097,36 @@ def test_a_member_note_is_printed_once(workspace, capsys, monkeypatch):
     monkeypatch.setattr(graph_workspace, "relink", lambda focus=None, **kw: graph_workspace.RelinkResult(0, 0, 0, notes))
     code, out = graph(capsys, "graph", "build", "--all")
     assert code == 0 and out.count(f"note: {notes[0]}") == 1
+
+
+# --- routes (K3b) ---
+
+OPENAPI = (b"openapi: 3.0.0\nservers:\n  - url: https://api.example.com/v1\npaths:\n  /users:\n    get:\n      summary: List users\n"
+           b"    post:\n      summary: Add a user\n  /users/{id}:\n    get:\n      summary: Get one user\n")
+
+
+def test_query_and_show_find_a_route(repo, capsys):
+    (repo / "api").mkdir()
+    (repo / "api" / "openapi.yaml").write_bytes(OPENAPI)
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", "add a contract")
+    assert graph(capsys, "graph", "build")[0] == 0
+    code, out = graph(capsys, "graph", "status")
+    assert code == 0 and "routes 3" in out.splitlines()[1] and "openapi exact" in out.splitlines()[2]
+    assert graph(capsys, "graph", "status", "--json")[1].count('"routes": 3') == 1
+    code, out = graph(capsys, "graph", "query", "users", "--kind", "route", "--json")
+    hits = json.loads(out)["hits"]
+    assert code == 0 and len(hits) == 3 and {h["kind"] for h in hits} == {"route"}
+    names = {h["name"] for h in hits}
+    assert "http:GET:/v1/users/:" in names
+    node_id = next(h["id"] for h in hits if h["name"] == "http:GET:/v1/users/:")
+    assert "route" in graph(capsys, "graph", "query", "users")[1]
+    code, out = graph(capsys, "graph", "show", node_id)
+    assert code == 0 and "http:GET:/v1/users/:" in out and "Get one user" in out and "api/openapi.yaml" in out
+    code, out = graph(capsys, "graph", "show", "api/openapi.yaml")
+    assert code == 0 and out.count("route") >= 3
+
+
+def test_status_has_no_routes_word_without_a_route(indexed, capsys):
+    assert "routes" not in graph(capsys, "graph", "status")[1]
+    assert json.loads(graph(capsys, "graph", "status", "--json")[1])["routes"] == 0

@@ -253,8 +253,10 @@ def status_lines(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
     age = f", built {_age(max(now - built, 0.0))}" if built is not None else ""
     states = {key.partition(":")[2]: n for key, n in counts.items() if key.startswith("files:")}
     shown = languages if languages is not None else _offered_states(meta)
+    routes = _int(counts.get("nodes:route"))
     lines = [f"graph: {sha12(meta.get('commit', ''))}{age}",
-             f"files {_int(counts.get('files'))} · nodes {_int(counts.get('nodes'))} · edges {_int(counts.get('edges'))}",
+             f"files {_int(counts.get('files'))} · nodes {_int(counts.get('nodes'))} · edges {_int(counts.get('edges'))}"
+             + (f" · routes {routes}" if routes else ""),
              languages_line(shown)]
     if (left := left_out_line(left_out_counts(states))) is not None:
         lines.append(left)
@@ -292,7 +294,7 @@ def status_json(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
     return {"commit": str(meta.get("commit", "")), "built_at": built,
             "age_s": None if built is None else max(now - built, 0.0), "engine": str(meta.get("engine", "")),
             "files": _int(counts.get("files")), "nodes": _int(counts.get("nodes")), "edges": _int(counts.get("edges")),
-            "left_out": left_out_counts(states), "context": context_counts(counts),
+            "routes": _int(counts.get("nodes:route")), "left_out": left_out_counts(states), "context": context_counts(counts),
             "languages": dict(languages) if languages is not None else _offered_states(meta)}
 
 

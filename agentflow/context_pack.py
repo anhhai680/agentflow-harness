@@ -44,7 +44,7 @@ SEARCH_SEEDS = 5  # the search seeds `graph_lane` takes, and their weights: SEAR
 SEARCH_WEIGHT = 0.5
 SEARCH_DECAY = 0.8
 RUN_STATUSES = ("done", "failed", "cancelled")  # `state.TERMINAL`, kept here so this module imports no state
-KIND_ORDER = ("symbol", "file", "decision", "requirement", "section", "item", "run", "lesson")
+KIND_ORDER = ("symbol", "route", "file", "decision", "requirement", "section", "item", "run", "lesson")
 
 SAFE_ID = re.compile(r"[A-Za-z0-9_@./:#+-]{1,300}")
 SAFE_SIGNATURE = re.compile(r"[A-Za-z0-9_$.,:()\[\]<>*&|=' -]{1,120}")
@@ -210,6 +210,22 @@ def _symbol(node: Node, index: _Index) -> str | None:
     return line
 
 
+def _route(node: Node) -> str | None:
+    """A route's line, rebuilt from its checked key alone: the stored signature and summary are text a repository's
+    author wrote, so they are never read. `http:<METHOD>:<template>` shows each `:` of the template as `{}`;
+    `grpc:<path>` shows the path. A key that fails its grammar drops the line."""
+    if not SAFE_ID.fullmatch(node.path):
+        return None
+    kind, _, rest = node.name.partition(":")
+    if kind == "http":
+        method, _, template = rest.partition(":")
+        if method in graph_model.HTTP_METHODS and graph_model.route_path_ok(template):
+            return f"- {node.path}:{node.line} route {method} {template.replace(':', '{}')} — defined here"
+    elif kind == "grpc" and graph_model.rpc_path_ok(rest):
+        return f"- {node.path}:{node.line} rpc {rest} — defined here"
+    return None
+
+
 def _file(node: Node, index: _Index, quiet: Collection[str]) -> str | None:
     if not SAFE_ID.fullmatch(node.path):
         return None
@@ -271,6 +287,8 @@ def _lesson(node: Node) -> str | None:
 def _line(node: Node, index: _Index, quiet: Collection[str]) -> str | None:
     if node.kind == "symbol":
         return _symbol(node, index)
+    if node.kind == "route":
+        return _route(node)
     if node.kind == "file":
         return _file(node, index, quiet)
     if node.kind in ("section", "requirement"):
