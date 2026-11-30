@@ -17,6 +17,7 @@ import yaml
 from agentflow import flow, flow_control, gates, inbox_view, layers, lanes, pack, pipeline, run_cap, views
 from agentflow.sizing_lane import SizingLane
 from agentflow.state import Run
+from agentflow.tests.conftest import user_config_file
 from test_agent_step import DONE, KEY, run_step
 from test_governor_flow import SOON, after_hold, held_then
 from test_pipeline import begin, go
@@ -32,8 +33,7 @@ def _fast(monkeypatch):
 
 def cap_of(n: int | None) -> None:
     """Write the user file with `workspace.max_active_runs: n` (no key for None)."""
-    path = layers.user_config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = user_config_file()
     path.write_text(yaml.safe_dump({"workspace": {"max_active_runs": n}} if n is not None else {}), encoding="utf-8")
 
 

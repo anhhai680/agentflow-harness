@@ -109,6 +109,9 @@ workspace:
   are git checkouts. Hidden folders and symlinks are skipped, like `layers.starter_names`. Every entry goes through
   `pack.checkout_root`, so a linked worktree resolves to its main checkout, and entries that resolve to one checkout
   collapse to one. `exclude` is applied last.
+  *(Amended 2026-11-30: `workspace.depth`, 1 to 4, default 3, searches that many folder levels below each root, so
+  a root is no longer one level deep unless `depth: 1` is set; a repository's folder is never searched further, and
+  a folder `exclude` names is not entered.)*
 - **Identity.** A repository's key is `pack.repo_id(root)` (name + 8-hex path hash): stable, unique, filesystem-safe
   and already the state dir's name. The display name is the folder name; two repositories with one name show
   `name (parent)`. URLs carry the id.

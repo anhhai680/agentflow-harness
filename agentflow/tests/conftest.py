@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import copy
 import json
 import os
@@ -27,6 +28,34 @@ PYTHON_SKILLS = PYTHON_PACK / ".claude" / "skills"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+# Isolation that holds before any fixture: a test file run without this directory's autouse fixtures (a copy in a
+# scratch folder that imports a helper from here, or `--noconftest`) still never reaches the developer's own user
+# file, state dir or Claude settings. The autouse fixtures below give each test its own dirs on top of these. A dir
+# already inside the temp dir is kept: a child process a test starts inherits that test's dirs and must share them.
+def _in_temp_dir(value: str) -> bool:
+    return os.path.isabs(value) and Path(value).resolve().is_relative_to(Path(tempfile.gettempdir()).resolve())
+
+
+_SESSION_HOME = Path(tempfile.mkdtemp(prefix="agentflow-tests-"))
+atexit.register(shutil.rmtree, _SESSION_HOME, True)
+for _var, _sub in (("XDG_CONFIG_HOME", "xdg-config"), ("XDG_STATE_HOME", "xdg"), ("CLAUDE_CONFIG_DIR", "claude-config")):
+    if not _in_temp_dir(os.environ.get(_var, "")):
+        (_SESSION_HOME / _sub).mkdir()
+        os.environ[_var] = str(_SESSION_HOME / _sub)
+
+
+def user_config_file() -> Path:
+    """The user config file a test writes (`layers.user_config_path()`, its folder made), refused unless it lies
+    under the temp dir, so a helper that writes it can never overwrite the developer's own file."""
+    from agentflow import layers
+
+    path = layers.user_config_path()
+    if not path.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve()):
+        raise RuntimeError(f"refusing to write the user file {path}: it is outside the temp dir (run the test "
+                           "from agentflow/tests, so conftest.py's fixtures isolate it)")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 collect_ignore_glob = ["fixtures/*"]  # the fixture packs' own tests belong to their toy repositories, not this suite
 

@@ -1,6 +1,6 @@
 # Spec: knowledge graph slice K3b — contracts: OpenAPI and proto documents, and proto links
 
-Status: approved (2026-11-29; decisions settled in the spec session and its grilling, see "Decisions"; built in 3.23, see "As built in K3b")
+Status: approved (2026-11-29; decisions settled in the spec session and its grilling, see "Decisions"; built in 3.24, see "As built in K3b")
 
 Slice K3b of `docs/agentflow-knowledge-graph-proposal.md` (status `approved`). That proposal is the design, and this
 spec does not repeat it. The model, the worker, the delta build, the `.gitignore` rule and the store are K1's and K1b's.
@@ -453,7 +453,7 @@ None open.
 
 ## As built in K3b (2026-11-30)
 
-Where slice K3b, as built (release 3.23), differs from or adds to the text above. Items 1 to 6 are the amendments
+Where slice K3b, as built (release 3.24), differs from or adds to the text above. Items 1 to 6 are the amendments
 above, as built; the rest are details that planning and implementation settled. The proposal's "As built in K3b" list
 carries the same items.
 

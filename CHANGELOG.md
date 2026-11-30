@@ -7,10 +7,18 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.24] - 2026-11-30
+
+### Added
+- The knowledge graph reads OpenAPI and proto documents into route nodes, and names the sibling `.proto` files that import or use a repository's proto contracts. After upgrading, run `agentflow graph build --all` once: a sibling's store built before 3.24 holds no proto keys until it is rebuilt.
+
 ## [3.23] - 2026-11-30
 
 ### Added
-- The knowledge graph reads OpenAPI and proto documents into route nodes, and names the sibling `.proto` files that import or use a repository's proto contracts. After upgrading, run `agentflow graph build --all` once: a sibling's store built before 3.23 holds no proto keys until it is rebuilt.
+- `workspace.depth` in your user file (1 to 4): how many folder levels below each `workspace.roots` entry are searched for repositories. A repository's own folder is never searched further, and neither is a hidden folder, a symlink or a folder `workspace.exclude` names; a scan lists at most 5000 folders below one root. It is a field under Workspace in the dashboard's Your settings, a change rescans a workspace dashboard at once, and `agentflow workspace list` prints `depth: N` when it is not the default.
+
+### Changed
+- A `workspace.roots` entry now finds repositories up to 3 folder levels below it (`workspace.depth`'s default), not only its immediate children, so one root such as `~/work` also finds `~/work/team/app` and `~/work/org/team/app`. Set `workspace.depth: 1` to keep the old behaviour.
 
 ## [3.22] - 2026-11-29
 

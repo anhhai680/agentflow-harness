@@ -979,6 +979,9 @@ _USER_SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str | None, dic
         (("workspace", "roots"), "Folders that hold repositories (absolute or ~/ paths)", _LINES),
         (("workspace", "repos"), "Single repositories (absolute or ~/ paths)", _LINES),
         (("workspace", "exclude"), "Leave out (a path, or a bare folder name)", _LINES),
+        (("workspace", "depth"),
+         f"Folder levels searched below each root for repositories (empty = {layers.DEFAULT_WORKSPACE_DEPTH})",
+         {"kind": "int", "min": 1, "max": layers.MAX_WORKSPACE_DEPTH}),
     ]),
     ("Across repositories", "Machine-wide, read by each run when it needs them; no restart.", [
         (("workspace", "max_active_runs"),

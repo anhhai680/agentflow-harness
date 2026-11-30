@@ -711,7 +711,7 @@ No test calls a real model or GitHub. New tests:
 | **K1b — the other three languages** | C#, Java and Go in the `syntax` extractor, the XML manifests (`.csproj`, `Directory.Packages.props`, `pom.xml`) with the DTD refusal, Gradle by regular expression, the `coarse` fallback. | K1 |
 | **K2 — the context layer and the context pack** | the `backlog` and `runs` extractors, `graph why`, `context_pack`, the `{context}` slot, snapshot pinning, `memory.context_max_tokens`, `graph.build_timeout_s`, `context_injected`, the new signals, `{graph_cmd}` and the read-only allow rule. *(security overlay: `agents.py`)* | K1 |
 | **K3a — across repositories: links, impact and the PR section** (shipped in 3.22, `docs/specs/agentflow-knowledge-graph-k3a.md`) | `graph_link`, `graph_links`, `graph_workspace`, `graph_impact`, `workspace.graph`, `graph.share` (`none`, `interface`), no-pack and graph-off repositories as siblings, `graph impact`, the impact group in plan and review, the PR body section with its ready commands, `graph build --all` and `graph status --all`. *(security overlay: `layers.py`, `agents.py`)* | K1b; the group needs K2 |
-| **K3b — contracts: documents and proto links** (shipped in 3.23, `docs/specs/agentflow-knowledge-graph-k3b.md`) | `graph_yaml`, `graph_openapi` and `graph_proto` in the worker: OpenAPI and proto documents as `route` nodes with their `http:`, `grpc:`, `proto:` and `protofile:` keys, proto import edges, and proto rows (grain `proto`) that K3a's linker, `graph impact`, the group and the PR section take. | K3a |
+| **K3b — contracts: documents and proto links** (shipped in 3.24, `docs/specs/agentflow-knowledge-graph-k3b.md`) | `graph_yaml`, `graph_openapi` and `graph_proto` in the worker: OpenAPI and proto documents as `route` nodes with their `http:`, `grpc:`, `proto:` and `protofile:` keys, proto import edges, and proto rows (grain `proto`) that K3a's linker, `graph impact`, the group and the PR section take. | K3a |
 | **K3c — routes in code and HTTP links** | routes from ASP.NET, Spring, FastAPI, Flask and NestJS attributes and decorators, client calls with a literal path as `heuristic` wants, a declared service dependency (`workspace.calls`) as the gate, and HTTP rows across repositories, joined by template suffix against the keys K3b stores. | K3b |
 | **K4 — precedents** | `precedent.py`, the `precedent_step` session, `autonomy.precedent` with `off` and `observe` only, the inbox line, `precedent_agreed` on the scorecard. | K2 |
 | **K5 — precedents, `auto`** | the `auto` mode and its `validate` warning. Conditional on K4's observed agreement on real runs. | K4 |
@@ -983,7 +983,7 @@ details that planning, implementation and review settled.
 
 ## As built in K3b (2026-11-30)
 
-Slice K3b shipped in 3.23: OpenAPI and proto documents read in the worker into `route` nodes and their keys, proto
+Slice K3b shipped in 3.24: OpenAPI and proto documents read in the worker into `route` nodes and their keys, proto
 import edges, and proto rows across the workspace's repositories through K3a's linker, `graph impact`, the "Used
 outside this repository" group and the PR section. Its design is `docs/specs/agentflow-knowledge-graph-k3b.md`.
 Items 1 to 6 are its amendments to this proposal; the rest are details that planning and implementation settled.
