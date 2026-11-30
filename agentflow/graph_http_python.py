@@ -161,16 +161,15 @@ def _methods(deco: ast.Call, verb: str) -> list[str] | None:
     given = _keyword(deco, _METHODS_ARG)
     if given is None:
         return ["GET"]
-    if not isinstance(given, (ast.List, ast.Tuple, ast.Set)):
-        return None
-    out: list[str] = []
+    if not isinstance(given, (ast.List, ast.Tuple, ast.Set)) or not 0 < len(given.elts) <= ROUTES_PER_HANDLER + 1:
+        return None  # not a literal list, an empty one, or one longer than a handler may give routes for: one skip
+    out: dict[str, None] = {}
     for item in given.elts:
         method = _str(item)
         if method is None:
             return None
-        if method.upper() not in out:
-            out.append(method.upper())
-    return out
+        out[method.upper()] = None
+    return list(out)
 
 
 def _doc(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
@@ -198,17 +197,24 @@ def _call(node: ast.Call, lines: int, found: Found) -> None:
     target = rest[0] if rest else _keyword(node, ("url",))
     if target is None:
         return
-    parts = _parts(target)
-    if parts is None:  # more than OPERANDS_MAX operands: an expression the reader refuses
-        found.skip("calls")
+    if not _is_path_expression(target):  # a plain variable, an attribute or a call's result is not a call
         return
-    if all(p is None for p in parts):  # a plain variable or an expression with no literal text is not a call
+    parts = _parts(target)
+    if parts is None or all(p is None for p in parts):  # too many operands, or no literal text at all: counted
+        found.skip("calls")
         return
     template = call_template(parts)
     if template is None or method not in ROUTE_METHODS:
         found.skip("calls")
         return
     found.calls.append(Call(method, template, _line(node.lineno, lines), "client"))
+
+
+def _is_path_expression(node: ast.AST) -> bool:
+    """Whether `node` is one of the shapes a path is read from: a string literal, an f-string or a `+` expression."""
+    if isinstance(node, ast.BinOp):
+        return isinstance(node.op, ast.Add)
+    return isinstance(node, ast.JoinedStr) or _str(node) is not None
 
 
 def _parts(expr: ast.AST) -> list[str | None] | None:

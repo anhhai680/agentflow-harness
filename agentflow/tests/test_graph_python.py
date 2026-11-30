@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from agentflow import graph_model, graph_python
+from agentflow import graph_python
 from agentflow import graph_model as gm
 from agentflow.graph_python import extract
 
@@ -293,7 +293,7 @@ def test_a_call_url_keeps_no_secret():
     src = 'import httpx\nhttpx.get("https://bot:s3cret@h:8080/v1/x?key=abc")\nhttpx.get("https://h/services/T0123/B0456/XyZ8aBc9dEf0gHi1jKl2")\n'
     facts = graph_python.extract("c.py", src.encode())
     assert [c.path for c in facts.calls] == ["/v1/x", "/services/T0123/B0456/:"]
-    assert "s3cret" not in json.dumps(graph_model.to_json(facts))
+    assert "s3cret" not in json.dumps(gm.to_json(facts))
 
 
 def test_route_and_call_facts_pass_check_facts_and_a_route_decorator_is_not_a_call():
@@ -308,5 +308,44 @@ def test_hostile_http_shapes_never_raise_and_stay_bounded():
     src = f'import requests\nfrom flask import Flask\napp = Flask(__name__)\nrequests.get({chain})\n@app.route(methods=["GET"])\ndef h(): ...\n'
     facts = _roundtrip(src.encode())
     assert facts.calls == () and "calls_skipped: 1" in facts.notes and "routes_skipped: 1" in facts.notes
-    deep = "import requests\nrequests.get(" + "(" * 300 + '"/a/b"' + ")" * 300 + ")\n"
-    _roundtrip(deep.encode())
+
+
+def test_a_long_concatenation_chain_parses_and_is_skipped_not_walked_deep():
+    chain = "+".join(['"/a"'] * 500)
+    facts = _roundtrip(f"import requests\nrequests.get({chain})\n".encode())
+    assert facts.lang == "python" and facts.calls == () and "calls_skipped: 1" in facts.notes
+
+
+def test_the_operand_boundary_is_sixteen():
+    def calls(n: int):
+        chain = "+".join(['"/a"'] + ['"/b"'] * (n - 1))
+        return _roundtrip(f"import requests\nrequests.get({chain})\n".encode())
+    assert [c.path for c in calls(16).calls] == ["/a/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b"]
+    over = calls(17)
+    assert over.calls == () and "calls_skipped: 1" in over.notes
+
+
+def test_a_huge_methods_list_is_cut_fast_and_counts_one_skip():
+    import time
+
+    methods = ", ".join(f'"M{n}"' for n in range(20000))
+    src = f'from flask import Flask\napp = Flask(__name__)\n@app.route("/a/b", methods=[{methods}])\ndef h(): ...\n'
+    start = time.monotonic()
+    facts = _roundtrip(src.encode())
+    assert time.monotonic() - start < 3
+    assert facts.routes == () and "routes_skipped: 1" in facts.notes
+
+
+def test_a_handler_gives_at_most_sixteen_routes():
+    decos = "".join(f'@app.get("/a/p{n}")\n' for n in range(20))
+    facts = _roundtrip(f"from fastapi import FastAPI\napp = FastAPI()\n{decos}def h(): ...\n".encode())
+    assert len(facts.routes) == 16 and "routes_skipped: 4" in facts.notes
+
+
+def test_an_empty_methods_list_and_a_pathless_call_are_counted():
+    empty = b'from flask import Flask\napp = Flask(__name__)\n@app.route("/a/b", methods=[])\ndef h(): ...\n'
+    facts = _roundtrip(empty)
+    assert facts.routes == () and "routes_skipped: 1" in facts.notes
+    src = b'import requests\nrequests.get(f"{x}")\nrequests.get(a + b)\nrequests.get(url)\nrequests.get(obj.url)\nrequests.get(build())\n'
+    facts = _roundtrip(src)
+    assert facts.calls == () and "calls_skipped: 2" in facts.notes
