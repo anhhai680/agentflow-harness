@@ -728,7 +728,8 @@ def neighbours(conn: sqlite3.Connection, node_id: str, depth: int = 1) -> list[t
 
 def counts(conn: sqlite3.Connection) -> dict[str, int]:
     """`nodes`, `edges`, `files` (all), `files:<state>` for each state in use, `nodes:<kind>` for each context kind
-    (`CONTEXT_COUNTED`) in use, and `answers:human` / `answers:model` for each trust an answer node has."""
+    (`CONTEXT_COUNTED`) in use, `answers:human` / `answers:model` for each trust an answer node has, and `calls` (the
+    `wants` rows whose key starts `call:`, one a file and key) when there is one."""
     out = {
         "nodes": conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0],
         "edges": conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0],
@@ -742,6 +743,9 @@ def counts(conn: sqlite3.Connection) -> dict[str, int]:
     for trust, number in conn.execute("SELECT trust, COUNT(*) FROM nodes WHERE kind = 'answer' AND trust IN ('human', 'model')"
                                       " GROUP BY trust"):
         out[f"answers:{trust}"] = number
+    calls = conn.execute("SELECT COUNT(*) FROM wants WHERE key >= 'call:' AND key < 'call;'").fetchone()[0]  # the key index
+    if calls:
+        out["calls"] = calls
     return out
 
 
@@ -809,7 +813,7 @@ IMPORT_EDGES = ("imports", "references", "tests")
 
 def importers(conn: sqlite3.Connection, paths: Sequence[str], cap: int) -> list[tuple[str, str, str]]:
     """`(source path, edge kind, target path)` for each `imports`, `references` or `tests` edge that ends at the file
-    node, or at a symbol node (a `references` edge ends at one), of one of `paths` and starts in another file, once
+    node, or at a symbol or route node (a `references` edge ends at one), of one of `paths` and starts in another file, once
     per source file, kind and target file, sorted and cut to `cap`; a row of another type is skipped.
 
     `sqlite3.Error` propagates: the caller catches it."""
@@ -819,7 +823,7 @@ def importers(conn: sqlite3.Connection, paths: Sequence[str], cap: int) -> list[
         part = list(paths[at:at + _CHUNK])
         marks = ", ".join("?" for _ in part)
         query = (f"SELECT DISTINCT s.path, e.kind, d.path FROM edges e JOIN nodes d ON d.id = e.dst"
-                 f" JOIN nodes s ON s.id = e.src WHERE e.kind IN ({kinds}) AND d.kind IN ('file', 'symbol') AND d.path IN ({marks})"
+                 f" JOIN nodes s ON s.id = e.src WHERE e.kind IN ({kinds}) AND d.kind IN ('file', 'symbol', 'route') AND d.path IN ({marks})"
                  " AND s.path != d.path ORDER BY s.path, e.kind, d.path LIMIT ?")
         found.update(row for row in conn.execute(query, (*IMPORT_EDGES, *part, max(cap, 0))) if _typed(row, (str, str, str)))
     return sorted(found)[:max(cap, 0)]

@@ -401,6 +401,26 @@ def test_counts_by_state(conn):
     assert gs.counts(conn) == {"nodes": 0, "edges": 0, "files": 3, "files:parsed": 2, "files:skipped": 1}
 
 
+
+def test_counts_hold_the_calls_when_a_file_wants_one(conn):
+    gs.set_keys(conn, "a.py", ["http:GET:/v1/a", "httpseg:v1"], ["call:GET:/v1/b", "httpseg:v1", "httpseg:b", "py:x"])
+    gs.set_keys(conn, "b.py", [], ["call:GET:/v1/b", "call:POST:/x/y"])
+    assert gs.counts(conn)["calls"] == 3  # one `wants` row a file and key: a template called twice in a file is one
+    gs.set_keys(conn, "a.py", [], [])
+    gs.set_keys(conn, "b.py", [], ["py:x"])
+    assert "calls" not in gs.counts(conn)
+
+
+def test_importers_take_an_edge_that_ends_at_a_route(conn):
+    api, t, other = node("api.py"), node("tests/t.py"), node("other.py")
+    route = node("api.py", "http:GET:/v1/a", "route")
+    gs.replace_graph(conn, "api.py", [api, route], [edge(api, route, "api.py", "contains")])
+    gs.replace_graph(conn, "tests/t.py", [t], [edge(t, route, "tests/t.py", "references")])
+    gs.replace_graph(conn, "other.py", [other], [edge(other, route, "other.py", "mentions")])
+    assert gs.importers(conn, ["api.py"], 10) == [("tests/t.py", "references", "api.py")]
+    assert gs.importers(conn, ["tests/t.py"], 10) == []
+
+
 # --- the facts cache ---
 
 FACTS = Facts(

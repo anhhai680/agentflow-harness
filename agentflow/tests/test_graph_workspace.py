@@ -345,7 +345,8 @@ def test_lib_routes_are_indexed(workspace, capsys, monkeypatch):  # K3b success 
     assert routes == {
         ("http:GET:/v1/users/:", "openapi.yaml", 9), ("http:POST:/v1/users", "openapi.yaml", 13),
         ("http:GET:/invoices", "api/billing.openapi.json", 5),
-        ("grpc:toylib.greet.v1.Greeter/SayHello", GREET_PROTO, 6)}
+        ("grpc:toylib.greet.v1.Greeter/SayHello", GREET_PROTO, 6),
+        ("http:GET:/v1/greetings/:", "toylib/api.py", 8), ("http:POST:/v1/greetings", "toylib/api.py", 14)}  # K3c
     monkeypatch.chdir(workspace.lib)
 
     def query(*words: str) -> list[dict]:
@@ -354,7 +355,8 @@ def test_lib_routes_are_indexed(workspace, capsys, monkeypatch):  # K3b success 
 
     get, post, invoices = "http:GET:/v1/users/:", "http:POST:/v1/users", "http:GET:/invoices"
     assert {h["name"] for h in query("users")} == {get, post}  # a word of its path
-    assert [h["name"] for h in query("addUser")] == [post, get]  # its operationId: `add` is in no other word
+    # its operationId: `add` is in no other word of the OpenAPI routes (K3c: `add_greeting`'s route holds it, ranked last)
+    assert [h["name"] for h in query("addUser")] == [post, get, "http:POST:/v1/greetings"]
     assert query("getUser")[0]["name"] == get
     assert [h["name"] for h in query("list")] == [invoices]  # a word only `listInvoices` holds
     assert {h["name"] for h in query("account")} == {get, post, invoices}  # a word of its summary

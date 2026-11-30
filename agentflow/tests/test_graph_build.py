@@ -1051,3 +1051,118 @@ def test_a_lone_surrogate_in_a_summary_or_a_docstring_builds(tmp_path, cfg, monk
     dumped = json.dumps(read(repo, graph_store.dump), ensure_ascii=False)
     assert "\ud800" not in dumped and "s t" in dumped
     assert ("route", "openapi.json") in texts
+
+
+# --- K3c: routes in code and the calls that reach them ---
+
+LIB = Path(__file__).parent / "fixtures" / "workspace" / "lib"
+
+
+@pytest.fixture
+def lib_repo(tmp_path):
+    files = {p.relative_to(LIB).as_posix(): p.read_bytes() for p in sorted(LIB.rglob("*"))
+             if p.is_file() and "__pycache__" not in p.parts}
+    return make_repo(tmp_path, files, "lib")
+
+
+def spy_on_resolve(monkeypatch) -> list[str]:
+    from agentflow import graph_build
+
+    seen: list[str] = []
+    real = graph_build.resolve
+
+    def resolve(repo_id, path, facts, index, **kwargs):
+        seen.append(path)
+        return real(repo_id, path, facts, index, **kwargs)
+
+    monkeypatch.setattr(graph_build, "resolve", resolve)
+    return seen
+
+
+def test_the_testclient_test_is_used_here_of_the_route_file(lib_repo, cfg):
+    build(lib_repo, cfg, download=False)
+    rid = pack.repo_id(lib_repo)
+    used = read(lib_repo, graph_store.importers, ["toylib/api.py"], 50)
+    assert used == [("tests/test_api.py", "references", "toylib/api.py")]
+    assert read(lib_repo, graph_store.counts)["calls"] == 1
+    edges = {(e[0], e[1], e[2], e[3]) for e in read(lib_repo, graph_store.dump)["edges"] if e[4] == "tests/test_api.py"}
+    assert (f"{rid}:file:tests/test_api.py#", f"{rid}:route:toylib/api.py#http:GET:/v1/greetings/:", "references",
+            "heuristic") in edges
+    assert not [e for e in edges if "http:POST:" in e[1]]  # the POST route is another method
+
+
+CALLER = b'import requests\n\n\ndef load(i):\n    return requests.get(f"/API/Users/{i}")\n'
+UNRELATED = b'import requests\n\n\ndef bill():\n    return requests.get("/billing/invoices")\n'
+ROUTES = (b'from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n@router.get("/api/users/{id}")\ndef user(id):\n'
+          b'    return id\n')
+
+
+def test_a_delta_finds_a_caller_written_in_another_case(tmp_path, cfg, monkeypatch):
+    repo = make_repo(tmp_path, {"caller.py": CALLER, "billing.py": UNRELATED, "a.py": b"A = 1\n"})
+    build(repo, cfg, download=False)
+    rid = pack.repo_id(repo)
+    assert read(repo, graph_store.importers, ["caller.py", "billing.py"], 50) == []
+    commit(repo, {"routes.py": ROUTES})
+    resolved = spy_on_resolve(monkeypatch)
+    result = build(repo, cfg, download=False)
+    assert sorted(resolved) == ["caller.py", "routes.py"] and result.resolved == 2  # billing.py shares no segment
+    route = f"{rid}:route:routes.py#http:GET:/api/users/:"
+    assert (f"{rid}:file:caller.py#", route, "references", "heuristic") in {
+        tuple(e[:4]) for e in read(repo, graph_store.dump)["edges"]}
+    assert read(repo, graph_store.importers, ["routes.py"], 50) == [("caller.py", "references", "routes.py")]
+    full = full_graph_of(repo, cfg, monkeypatch, tmp_path / "full")
+    assert graph_of(repo)["edges"] == full["edges"]  # the delta equals a full build
+
+
+SEVEN = {
+    "a.py": b'import requests\n\nrequests.get("/v1/a/b")\n',
+    "web/a.ts": b'export const a = fetch("/v1/a/b");\n',
+    "web/b.tsx": b"export const B = () => null;\n",
+    "web/c.js": b"export const c = 1;\n",
+    "src/A.cs": b"namespace A { public class B {} }\n",
+    "src/A.java": b"package a;\npublic class A {}\n",
+    "go/a.go": b"package a\n\nfunc F() {}\n",
+    "README.md": b"# Toy\n",
+    "pyproject.toml": b'[project]\nname = "toy"\nversion = "1.0"\n',
+    "proto/x/v1/x.proto": b'syntax = "proto3";\npackage x.v1;\n',
+    "openapi.yaml": b"openapi: 3.0.0\npaths:\n  /a:\n    get: {}\n",
+}
+BEFORE_K3C = {"python": "2", "typescript": "2", "tsx": "2", "javascript": "2", "csharp": "1", "java": "1", "go": "1"}
+
+
+def test_the_upgrade_reparses_the_seven_languages_only(tmp_path, cfg, monkeypatch):
+    need_grammars()
+    repo = make_repo(tmp_path, SEVEN)
+    build(repo, cfg, download=False)
+    conn = sqlite3.connect(store_of(repo))  # as the engine before K3c left it: its extractor versions, its engine
+    for lang, old in BEFORE_K3C.items():
+        for table in ("files", "facts"):
+            conn.execute(f"UPDATE {table} SET version = ? || substr(version, instr(version || '+', '+')) WHERE lang = ?",
+                         (old, lang))
+    conn.execute("UPDATE meta SET value = '0.0' WHERE key = 'engine'")
+    conn.commit()
+    conn.close()
+    assert {row.version.split("+")[0] for row in rows(repo).values() if row.lang in BEFORE_K3C} == {"1", "2"}
+    seen = spy_on_parser(monkeypatch)
+    upgraded = build(repo, cfg, download=False)
+    assert sorted(seen) == [("a.py", "python"), ("go/a.go", "go"), ("src/A.cs", "csharp"), ("src/A.java", "java"),
+                            ("web/a.ts", "typescript"), ("web/b.tsx", "tsx"), ("web/c.js", "javascript")]
+    assert upgraded.parsed == 7
+    assert {row.lang: row.version.split("+")[0] for row in rows(repo).values() if row.lang in BEFORE_K3C} == {
+        "python": "3", "typescript": "3", "tsx": "3", "javascript": "3", "csharp": "2", "java": "2", "go": "2"}
+    assert read(repo, graph_store.counts)["calls"] == 2  # the Python and the TypeScript call, read by the new extractors
+    seen.clear()
+    assert build(repo, cfg, download=False).parsed == 0 and seen == []
+
+
+def test_coarse_facts_hold_no_route_or_call(tmp_path, cfg, monkeypatch):
+    stdlib_only(monkeypatch)
+    kt = (b'package a\n\nimport org.springframework.web.bind.annotation.GetMapping\n\nclass C {\n'
+          b'    @GetMapping("/a/b")\n    fun f() = client.get("/a/b")\n}\n')
+    repo = make_repo(tmp_path, {"a/C.kt": kt, "a/D.java": b'package a;\nclass D { void g() { rest.getForObject("/a/b", String.class); } }\n'})
+    result = build(repo, cfg, download=False)
+    assert result.languages == {"java": "coarse", "kotlin": "coarse"}
+    dumped = read(repo, graph_store.dump)
+    assert [n for n in dumped["nodes"] if n[1] == "route"] == []
+    keys = [k for k, _ in (*dumped["provides"], *dumped["wants"]) if k.startswith(("http:", "call:", "httpseg:"))]
+    assert keys == [] and "calls" not in read(repo, graph_store.counts)

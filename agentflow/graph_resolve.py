@@ -62,16 +62,31 @@ A manifest's links (a `.csproj` `ProjectReference`, a Gradle `project(":a:b")`) 
 one with a provider is a `depends_on` edge from the manifest's package node (or its file node when it has none), `exact`.
 Every edge from a file whose name starts with `build.gradle` is `heuristic`, its dependencies' edges included.
 
-It imports only `graph_model` and `graph_select`, and the parser worker does not import it.
+HTTP (K3c). An HTTP route, from code or an OpenAPI file, provides its `http:<METHOD>:<template>` key and an `httpseg:<s>`
+key for each literal segment `s` of its template, lower-cased; a call wants its `call:<METHOD>:<template>` key (which no
+file provides) and the `httpseg:` keys of its last `SEGMENT_LOOKUPS` literal segments. Only a key that passes
+`graph_http.split_key` is made or matched. In any language, each distinct call looks its `httpseg:` keys up; the files
+that provide them, `path` left out, are ranked by how many of those keys each provides (most first), then by path, and
+cut to `HTTP_CANDIDATES`. Their routes are scored with `graph_http.match` (only those whose last segment can equal the
+call's: the same lower-cased, or either `:`), ranked by segments compared (most first), then provider path, then key,
+and the first `ROUTES_PER_CALL` each get a `references` edge, `heuristic`, from the file node to the route node. One
+file's calls spend at most `MAX_HTTP_WORK` units (a provider path read, a candidate file visited, a route scored): past
+it the rest of its calls are not matched, and the edges already made stay. As with `MAX_LOOKUPS`, the cut is silent,
+and so are the candidate files past `HTTP_CANDIDATES`. Coarse facts make no call edge.
+
+It imports only `graph_model`, `graph_http` and `graph_select`, and the parser worker does not import it.
 """
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import chain
 from typing import Protocol
 
+from agentflow.graph_http import CALL, HTTP, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, match, seg_keys, split_key
 from agentflow.graph_model import (JS_LANGS, SIGNATURE_MAX, Def, Edge, Facts, Import, Node, Ref, Route, module, node_id,
                                    proto_candidates, text)
 from agentflow.graph_select import is_test, language
@@ -81,6 +96,7 @@ NAMESPACE_LANGS = ("java", "csharp")  # resolved by namespace and type keys
 MAX_SAME_NAME = 8  # the most files that define one name and still get an edge for it
 MAX_LOOKUPS = 50_000  # distinct provider lookups one Java, C# or Go file's references may make
 MAX_GO_SEGMENTS = 32  # a Go import path with more segments names no directory and wants no key
+MAX_HTTP_WORK = 1_000_000  # provider paths read, candidate files visited and routes scored for one file's calls
 _GO_PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _GO_VERSION = re.compile(r"v[0-9]+")
 
@@ -172,8 +188,32 @@ def route_key(route: Route) -> str:
     return f"http:{route.method}:{route.path}" if route.kind == "http" else f"grpc:{route.path}"
 
 
+def _http_routes(facts: Facts) -> list[tuple[str, str, str]]:
+    """`(key, method, template)` of each HTTP route of `facts` whose key passes `split_key`, in order."""
+    out = []
+    for route in facts.routes:
+        if route.kind == "http":
+            key = route_key(route)
+            pair = split_key(key, HTTP)
+            if pair is not None:
+                out.append((key, *pair))
+    return out
+
+
+def _http_calls(facts: Facts) -> list[tuple[str, str, str]]:
+    """`(key, method, template)` of each distinct call of `facts` whose `call:` key passes `split_key`, sorted."""
+    out = set()
+    for call in facts.calls:
+        key = f"{CALL}{call.method}:{call.path}"
+        pair = split_key(key, CALL)
+        if pair is not None:
+            out.add((key, *pair))
+    return sorted(out)
+
+
 def provided(path: str, facts: Facts | None) -> frozenset[str]:
-    """The keys other files may resolve to: its path, its module or package names, and a contract file's route keys."""
+    """The keys other files may resolve to: its path, its module or package names, and its route keys (an HTTP route's
+    `http:` key and an `httpseg:` key for each of its literal segments, from code or a contract file)."""
     keys = {f"path:{path}"}
     if facts is None:
         return frozenset(keys)
@@ -181,8 +221,9 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
         keys |= _python_keys(path)
     if facts.lang == "manifest" and facts.package:
         keys.add(_package_key(facts.ecosystem, facts.package))
-    if facts.lang == "openapi":
-        keys.update(route_key(r) for r in facts.routes if r.kind == "http")
+    for key, _, template in _http_routes(facts):
+        keys.add(key)
+        keys.update(seg_keys(template))
     if facts.lang == "proto":
         keys |= protofile_keys(path)
         if facts.package:  # a package-less file has routes but no key a link could use
@@ -426,6 +467,9 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
     if facts.lang == "proto":
         for name in dict.fromkeys(ref.name for ref in facts.refs):  # once a type name, however often it is written
             keys.update(f"proto:{c}" for c in proto_candidates(name, facts.package))
+    for key, _, template in _http_calls(facts):
+        keys.add(key)
+        keys.update(seg_keys(template, last=SEGMENT_LOOKUPS))
     return frozenset(keys)
 
 
@@ -787,6 +831,63 @@ def _go_reach(path: str, facts: Facts, own: dict[str, Def], index: Index) -> tup
     return imported, reached
 
 
+def _last(template: str) -> str:
+    """The bucket of a template's last segment: `:` for a parameter, else the segment lower-cased."""
+    last = template.rpartition("/")[2]
+    return last if last == ":" else last.lower()
+
+
+def _route_table(facts: Facts | None) -> dict[str, list[tuple[str, str, str]]]:
+    """A file's checked HTTP routes `(key, method, template)` by the bucket of their last segment (`_last`)."""
+    table: dict[str, list[tuple[str, str, str]]] = {}
+    for route in _http_routes(facts) if facts is not None else ():
+        table.setdefault(_last(route[2]), []).append(route)
+    return table
+
+
+def _call_targets(path: str, facts: Facts, index: Index) -> list[tuple[str, str]]:
+    """`(file, route key)` of each route of another file that a call of `facts` reaches, at most `ROUTES_PER_CALL` a
+    distinct call, ranked by segments compared, then file, then key. Bounded by `MAX_HTTP_WORK` (module docstring)."""
+    work = 0
+
+    def spend(units: int) -> None:
+        nonlocal work
+        if work + units > MAX_HTTP_WORK:
+            raise _Spent
+        work += units
+
+    memo: dict[str, Sequence[str]] = {}
+    tables: dict[str, dict[str, list[tuple[str, str, str]]]] = {}
+    found: list[tuple[str, str]] = []
+    try:
+        for _, method, template in _http_calls(facts):
+            shared: Counter[str] = Counter()  # each other file, and how many of the call's segment keys it provides
+            for key in seg_keys(template, last=SEGMENT_LOOKUPS):
+                providers = memo.get(key)
+                if providers is None:
+                    providers = memo[key] = index.providers(key)
+                spend(len(providers))
+                shared.update(p for p in providers if p != path)
+            files = sorted(shared, key=lambda p: (-shared[p], p))[:HTTP_CANDIDATES]
+            spend(len(files))
+            last = _last(template)
+            scored: list[tuple[int, str, str]] = []
+            for file in files:
+                if file not in tables:
+                    tables[file] = _route_table(index.facts(file))
+                table = tables[file]
+                routes = list(chain.from_iterable(table.values())) if last == ":" else [*table.get(last, ()), *table.get(":", ())]
+                spend(len(routes))
+                for key, route_method, route_template in routes:
+                    compared = match(method, template, route_method, route_template)
+                    if compared:
+                        scored.append((-compared, file, key))
+            found.extend((file, key) for _, file, key in sorted(scored)[:ROUTES_PER_CALL])
+    except _Spent:
+        pass  # the calls so far keep their edges; the rest of this file's are not matched
+    return found
+
+
 def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             coarse: bool = False) -> tuple[list[Node], list[Edge]]:
     """The nodes and edges `facts` (the facts of `path`) make, looking other files up in `index`; both sorted.
@@ -831,6 +932,8 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             matched, file = _provider(path, (key,), index) if key else (False, None)
             if matched and file is not None:
                 add(owner, target(file), "depends_on", confidence)
+    for file, key in _call_targets(path, facts, index) if facts.calls and not coarse else ():  # every language, Go too
+        add(me, node_id(repo_id, "route", file, key), "references", "heuristic")
 
     def scope(ref: Ref) -> str:
         return node_id(repo_id, "symbol", path, ref.scope) if ref.scope in own else me
