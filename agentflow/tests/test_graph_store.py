@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import stat
@@ -9,7 +10,7 @@ import stat
 import pytest
 
 from agentflow import graph_store as gs
-from agentflow.graph_model import Def, Edge, Facts, Import, Link, Node, Section, SCHEMA_VERSION
+from agentflow.graph_model import Def, Edge, Facts, Import, Link, Node, Route, Section, SCHEMA_VERSION, to_json
 
 
 def node(path: str, name: str = "", kind: str = "file", text: str = "", line: int = 1, repo: str = "r") -> Node:
@@ -432,6 +433,20 @@ def test_stored_facts_that_fail_the_check_read_as_a_miss(conn):
     assert gs.facts(conn, "b1", "python", "1") is None
     conn.execute("UPDATE facts SET lines = 'many'")
     assert gs.facts(conn, "b1", "python", "1") is None
+
+
+def test_cached_facts_from_before_k3b_are_read(conn):
+    old = to_json(FACTS)
+    del old["routes"]  # a row cached before K3b has no routes key
+    gs.put_facts(conn, "b1", "python", "1", FACTS)
+    conn.execute("UPDATE facts SET json = ?", (json.dumps(old),))
+    assert gs.facts(conn, "b1", "python", "1") == FACTS
+
+
+def test_cached_routes_keep_their_line_in_the_files_line_count(conn):
+    routed = Facts(lang="openapi", routes=(Route("http", "GET", "/a", "", 7, "", ""),))
+    gs.put_facts(conn, "b2", "openapi", "1", routed)
+    assert gs.facts(conn, "b2", "openapi", "1") == routed
 
 
 def test_facts_with_nothing_in_them_round_trip(conn):

@@ -434,6 +434,7 @@ def _max_line(facts: Facts) -> int:
     lines += [i.line for i in facts.imports]
     lines += [r.line for r in facts.refs]
     lines += [link.line for link in facts.links]
+    lines += [route.line for route in facts.routes]
     return max(lines)
 
 
@@ -453,7 +454,7 @@ def facts(conn: sqlite3.Connection, blob: str, lang: str, version: str, *, max_j
     if row is None:
         return None
     try:
-        found = check_facts(json.loads(row[0]), lang, row[1])
+        found = check_facts(json.loads(row[0]), lang, row[1], cached=True)
     except (ValueError, RecursionError):
         return None
     if found is not None:

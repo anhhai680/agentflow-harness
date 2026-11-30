@@ -8,7 +8,7 @@ import json
 import os
 import sys
 
-FACT_KEYS = ("doc", "defs", "imports", "refs", "sections", "links", "deps", "package", "ecosystem", "status", "notes")
+FACT_KEYS = ("doc", "defs", "imports", "refs", "sections", "links", "deps", "package", "ecosystem", "status", "notes", "routes")
 
 
 def main() -> int:

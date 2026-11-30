@@ -17,11 +17,11 @@ from dataclasses import dataclass, field
 
 SCHEMA_VERSION = 2  # 2: the context layer's kinds (item, lesson, run, answer, pr; specifies, implements, touches)
 NODE_KINDS = ("file", "symbol", "doc", "section", "decision", "question", "requirement", "package", "provides", "needs",
-              "item", "lesson", "run", "answer", "pr")
+              "item", "lesson", "run", "answer", "pr", "route")
 EDGE_KINDS = ("contains", "imports", "references", "tests", "depends_on", "mentions", "specifies", "implements", "touches")
 SYNTAX_LANGS = ("typescript", "tsx", "javascript", "csharp", "java", "go")  # the languages tree-sitter parses exactly
 COARSE_ONLY = ("kotlin", "rust", "ruby", "php", "swift", "scala", "c", "cpp")  # read only by the coarse extractor
-LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", *COARSE_ONLY)
+LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", "proto", "openapi", *COARSE_ONLY)
 COARSE_VERSION = "c1"  # the version a worker reports for a language it reads only coarsely
 EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so cached facts are extracted again
     "python": "2",  # 2: no default's or class keyword's value in a signature
@@ -33,8 +33,12 @@ EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so ca
     "csharp": "1",
     "java": "1",
     "go": "1",
+    "proto": "1",
+    "openapi": "1",
 }  # COARSE_ONLY languages have none: their facts carry COARSE_VERSION
 
+ROUTE_KINDS = ("http", "rpc")
+HTTP_METHODS = ("GET", "PUT", "POST", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE")
 DEF_KINDS = ("function", "class", "method", "constant")
 SECTION_KINDS = ("section", "decision", "question", "requirement")
 DEP_GROUPS = ("runtime", "dev", "optional")
@@ -43,11 +47,15 @@ ECOSYSTEMS = ("", "pypi", "npm", "nuget", "maven", "go")
 NAME_MAX, SIGNATURE_MAX, DOC_MAX, SECTION_TEXT_MAX = 200, 300, 200, 4000
 MAX_DEFS, MAX_IMPORTS, MAX_REFS, MAX_SECTIONS, MAX_LINKS, MAX_DEPS, MAX_NOTES = 5000, 2000, 20000, 2000, 2000, 2000, 20
 NOTE_MAX = SIGNATURE_MAX
+MAX_ROUTES, ROUTE_SEGMENTS_MAX, ROUTE_PATH_MAX, PROTO_CANDIDATES_MAX = 5000, 32, 200, 16
 SECTION_LEVEL_MAX = 6  # a Markdown heading is 1 to 6; 0 is for text that comes before the first heading
 
 _IDENT = re.compile(r"[A-Za-z_$][A-Za-z0-9_$.]{0,199}")
 _MODULE = re.compile(r"[A-Za-z0-9_@./-]{1,200}")
 _PACKAGE = re.compile(r"[A-Za-z0-9_@./:-]{1,200}")
+_ROUTE_RAW = re.compile(r"(?:[A-Za-z0-9._@+/-]|\{[^{}/]+\})*")  # a written template: a parameter is `{name}`
+_ROUTE_PARAM = re.compile(r"\{[^{}/]+\}")
+_ROUTE_KEY = re.compile(r"[A-Za-z0-9._@+:/-]*")  # a key template: a parameter is `:`
 _BREAKS = "  "
 
 
@@ -102,6 +110,17 @@ class Dep:
 
 
 @dataclass(frozen=True)
+class Route:
+    kind: str  # http | rpc
+    method: str  # an HTTP method, or an RPC's method name
+    path: str  # a key template (`/users/:`), or `[<package>.]<Service>/<Method>`
+    name: str  # an operationId, or ""
+    line: int
+    signature: str
+    doc: str
+
+
+@dataclass(frozen=True)
 class Facts:
     lang: str
     doc: str = ""
@@ -115,6 +134,7 @@ class Facts:
     ecosystem: str = ""
     status: str = ""
     notes: tuple[str, ...] = field(default=())
+    routes: tuple[Route, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -207,6 +227,66 @@ def specifier(text: object) -> str | None:
     return text
 
 
+def route_template(raw: str) -> str | None:
+    """A written URL template (`/users/{id}/`) in its key form (`/users/:`), or None when it cannot be written so.
+
+    It starts with `/`, drops a trailing `/` except for `/` itself, writes each `{name}` as `:`, and holds nothing but
+    `[A-Za-z0-9._@+-]` otherwise, in at most `ROUTE_SEGMENTS_MAX` segments and `ROUTE_PATH_MAX` characters.
+    """
+    if not isinstance(raw, str) or not raw.startswith("/") or not _ROUTE_RAW.fullmatch(raw):
+        return None
+    path = raw[:-1] if raw != "/" and raw.endswith("/") else raw
+    key = _ROUTE_PARAM.sub(":", path)
+    return key if route_path_ok(key) else None
+
+
+def route_path_ok(path: object) -> bool:
+    """Whether `path` is an already-written key template: it starts with `/`, has no empty segment or trailing `/`
+    (`/` alone is fine), at most `ROUTE_SEGMENTS_MAX` segments and `ROUTE_PATH_MAX` characters, and holds only
+    `[A-Za-z0-9._@+:-]` between its slashes."""
+    if not isinstance(path, str) or not path.startswith("/") or len(path) > ROUTE_PATH_MAX or not _ROUTE_KEY.fullmatch(path):
+        return False
+    if path == "/":
+        return True
+    segments = path[1:].split("/")
+    return len(segments) <= ROUTE_SEGMENTS_MAX and all(segments)
+
+
+def rpc_path_ok(path: object) -> bool:
+    """Whether `path` is `[<package>.]<Service>/<Method>`: identifiers, the method without a dot, no empty dotted part."""
+    if not isinstance(path, str) or path.count("/") != 1:
+        return False
+    owner, method = path.split("/")
+    return ident(owner) is not None and all(owner.split(".")) and ident(method) is not None and "." not in method
+
+
+def proto_candidates(type_name: str, package: str, cap: int = PROTO_CANDIDATES_MAX) -> tuple[str, ...]:
+    """The packages a proto type name may live in, as `proto:` keys, most specific first, at most `cap`.
+
+    `greet.v1.HelloRequest` written in package `acme.app.v1` is looked for in each enclosing scope (`acme.app.v1`, then
+    `acme.app`, then `acme`, then the root) in front of each prefix of the name that is not the type itself; only names
+    of two segments or more are kept. A name with a leading dot is rooted: only the root scope applies. Anything that
+    is not an identifier gives `()`.
+    """
+    if not isinstance(type_name, str) or not isinstance(package, str):
+        return ()
+    absolute = type_name.startswith(".")
+    bare = type_name[1:] if absolute else type_name
+    if ident(bare) is None or not all(bare.split(".")) or (package != "" and (ident(package) is None or not all(package.split(".")))):
+        return ()
+    parts = bare.split(".")
+    prefixes = [".".join(parts[:k]) for k in range(len(parts) - 1, 0, -1)]
+    pkg = package.split(".") if package and not absolute else []
+    scopes = [".".join(pkg[:k]) for k in range(len(pkg), 0, -1)] + [""]
+    out: list[str] = []
+    for scope in scopes:
+        for prefix in prefixes:
+            name = f"{scope}.{prefix}" if scope else prefix
+            if "." in name and name not in out:
+                out.append(name)
+    return tuple(out[: max(cap, 0)])
+
+
 # --- Facts to and from JSON ---
 
 
@@ -241,6 +321,7 @@ def to_json(facts: Facts) -> dict:
         "ecosystem": facts.ecosystem,
         "status": facts.status,
         "notes": list(facts.notes),
+        "routes": [vars(r).copy() for r in facts.routes],
     }
 
 
@@ -251,6 +332,7 @@ _REF_KEYS = frozenset(("name", "line", "scope"))
 _SECTION_KEYS = frozenset(("title", "level", "line", "end", "kind", "text"))
 _LINK_KEYS = frozenset(("target", "line"))
 _DEP_KEYS = frozenset(("name", "spec", "group"))
+_ROUTE_KEYS = frozenset(("kind", "method", "path", "name", "line", "signature", "doc"))
 JS_LANGS = ("typescript", "tsx", "javascript")
 
 
@@ -279,6 +361,8 @@ def _import_module_ok(lang: str, mod: object, level: int) -> bool:
         return module(mod) is not None or (mod == "" and level > 0)
     if lang in JS_LANGS:
         return specifier(mod) is not None
+    if lang == "proto":
+        return specifier(mod) is not None and isinstance(mod, str) and mod.endswith(".proto")
     return module(mod) is not None
 
 
@@ -306,13 +390,32 @@ def _import(raw: object, lang: str, lines: int) -> Import | None:
     return Import(r["module"], r["name"], r["alias"], r["level"], r["line"])
 
 
-def _ref(raw: object, lines: int) -> Ref | None:
+def _ref(raw: object, lang: str, lines: int) -> Ref | None:
     r = _record(raw, _REF_KEYS)
-    if r is None or ident(r["name"]) is None or (r["scope"] != "" and ident(r["scope"]) is None):
+    if r is None or (r["scope"] != "" and ident(r["scope"]) is None):
+        return None
+    name = r["name"]
+    if lang == "proto" and isinstance(name, str) and name.startswith("."):  # proto writes a rooted type name with a dot
+        name = name[1:]
+    if ident(name) is None:
         return None
     if not _span(r["line"], r["line"], lines):
         return None
     return Ref(r["name"], r["line"], r["scope"])
+
+
+def _route(raw: object, lines: int) -> Route | None:
+    r = _record(raw, _ROUTE_KEYS)
+    if r is None or r["kind"] not in ROUTE_KINDS or not _span(r["line"], r["line"], lines):
+        return None
+    if r["name"] != "" and ident(r["name"]) is None:
+        return None
+    if r["kind"] == "http":
+        if r["method"] not in HTTP_METHODS or not route_path_ok(r["path"]):
+            return None
+    elif ident(r["method"]) is None or "." in r["method"] or not rpc_path_ok(r["path"]):
+        return None
+    return Route(r["kind"], r["method"], r["path"], r["name"], r["line"], text(r["signature"], SIGNATURE_MAX), text(r["doc"], DOC_MAX))
 
 
 def _section(raw: object, lines: int) -> Section | None:
@@ -348,7 +451,7 @@ def _each(rows: list, make) -> tuple | None:
     return tuple(out)
 
 
-def check_facts(raw: object, lang: str, lines: int) -> Facts | None:
+def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> Facts | None:
     """The `Facts` in `raw` (JSON from an extractor), or None when anything in it is not as it must be.
 
     `raw` must be a mapping of exactly the `Facts` fields for `lang`, every list within its cap (`notes` are
@@ -356,25 +459,30 @@ def check_facts(raw: object, lang: str, lines: int) -> Facts | None:
     identifier or module path, every `kind`, `group` and `ecosystem` known, every `Import.module` and
     `Link.target` valid for the language, and every line an int inside `1..lines`, with `line <= end`.
     Free text is cleaned with `text()` and cut to its limit, never refused. One bad record refuses the lot:
-    an extractor that wants to survive an odd record drops it first, with a note.
+    an extractor that wants to survive an odd record drops it first, with a note. A reply must carry `routes`;
+    only a `cached` row, written before routes existed, may lack it and then has none.
     """
+    if cached and isinstance(raw, dict) and set(raw) == _FACT_KEYS - {"routes"}:
+        raw = {**raw, "routes": []}
     if lang not in LANGUAGES or not _int(lines) or not isinstance(raw, dict) or set(raw) != _FACT_KEYS:
         return None
     if raw["lang"] != lang or raw["ecosystem"] not in ECOSYSTEMS:
         return None
     if raw["package"] != "" and (package_name if lang == "manifest" else module)(raw["package"]) is None:
         return None
-    caps = (("defs", MAX_DEFS), ("imports", MAX_IMPORTS), ("refs", MAX_REFS), ("sections", MAX_SECTIONS), ("links", MAX_LINKS), ("deps", MAX_DEPS))
+    caps = (("defs", MAX_DEFS), ("imports", MAX_IMPORTS), ("refs", MAX_REFS), ("sections", MAX_SECTIONS), ("links", MAX_LINKS), ("deps", MAX_DEPS),
+            ("routes", MAX_ROUTES))
     rows = {name: _rows(raw[name], cap) for name, cap in caps}
     if any(v is None for v in rows.values()) or not isinstance(raw["notes"], (list, tuple)):
         return None
     defs = _each(rows["defs"], lambda r: _def(r, lines))
     imports = _each(rows["imports"], lambda r: _import(r, lang, lines))
-    refs = _each(rows["refs"], lambda r: _ref(r, lines))
+    refs = _each(rows["refs"], lambda r: _ref(r, lang, lines))
     sections = _each(rows["sections"], lambda r: _section(r, lines))
     links = _each(rows["links"], lambda r: _link(r, lines))
     deps = _each(rows["deps"], _dep)
-    if any(v is None for v in (defs, imports, refs, sections, links, deps)):
+    routes = _each(rows["routes"], lambda r: _route(r, lines))
+    if any(v is None for v in (defs, imports, refs, sections, links, deps, routes)):
         return None
     return Facts(
         lang=lang,
@@ -389,4 +497,5 @@ def check_facts(raw: object, lang: str, lines: int) -> Facts | None:
         ecosystem=raw["ecosystem"],
         status=text(raw["status"], DOC_MAX),
         notes=_clean_notes(raw["notes"]),
+        routes=routes,
     )
