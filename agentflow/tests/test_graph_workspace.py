@@ -3,6 +3,7 @@ and the relink into the workspace's links file."""
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -297,6 +298,71 @@ def test_relink_names_the_consumers(workspace):
     assert lib.label == "lib" and lib.commit == run_git(workspace.lib, "rev-parse", "HEAD").strip()
     assert lib.built_at.isdigit() and lib.digest == read_meta(workspace.lib)["link_digest"]
     assert result.joined == 6 and result.unchanged == 0 and result.rows == len(loaded.rows)
+
+
+PROTO_KEY = "protofile:toylib/greet/v1/greet.proto"
+GREET_PROTO = "proto/toylib/greet/v1/greet.proto"
+
+
+def test_relink_names_the_proto_consumer_and_not_the_copy(workspace):  # K3b success criteria 1 and 5
+    relink()
+    rows = [r for r in links().rows_of(workspace.lib_id) if r.grain == "proto"]
+    assert {(r.consumer, r.consumer_path, r.line, r.key, r.provider_path, r.confidence) for r in rows} == {
+        (workspace.app_id, "proto/app/v1/app.proto", 3, PROTO_KEY, GREET_PROTO, "exact")}  # the proto: row is dropped
+    assert not [r for r in rows if r.consumer == workspace.stray_id]  # its own copy provides both keys
+    assert not [r for r in links().rows if r.grain == "proto" and r.consumer == workspace.stray_id]
+    assert {r.grain for r in links().rows} <= {"package", "module", "proto"}  # no HTTP row crosses
+    assert not [r for r in links().rows if r.key.startswith(("http:", "grpc:"))]
+
+
+def test_share_none_or_the_key_off_gives_no_proto_row(workspace, user_file):  # K3b success criterion 1's off half
+    relink()
+    assert [r for r in links().rows_of(workspace.lib_id) if r.grain == "proto"]
+    set_pack(workspace.app, pack_text({"enabled": False, "share": "none"}))
+    relink()
+    assert not [r for r in links().rows if r.grain == "proto" and r.consumer == workspace.app_id]
+    set_pack(workspace.app, pack_text({"enabled": False}))
+    set_pack(workspace.lib, pack_text({"enabled": True, "share": "none"}))
+    relink()
+    assert not [r for r in links().rows if r.grain == "proto" and workspace.lib_id in (r.provider, r.consumer)]
+    set_pack(workspace.lib, pack_text({"enabled": True}))
+    relink()
+    assert [r for r in links().rows_of(workspace.lib_id) if r.grain == "proto"]
+    user_file(graph=False)
+    assert relink() == RelinkResult(0, 0, 0, ())
+    found = {m.label: m for m in members()[0]}
+    assert not found["app"].linked and not found["lib"].linked  # nothing is linked, so no row is read or written
+
+
+def test_lib_routes_are_indexed(workspace, capsys, monkeypatch):  # K3b success criterion 2
+    from agentflow import flow
+
+    conn = graph_store.open_read(store_of(workspace.lib))
+    try:
+        routes = set(conn.execute("SELECT name, path, line FROM nodes WHERE kind = 'route'"))
+    finally:
+        conn.close()
+    assert routes == {
+        ("http:GET:/v1/users/:", "openapi.yaml", 9), ("http:POST:/v1/users", "openapi.yaml", 13),
+        ("http:GET:/invoices", "api/billing.openapi.json", 5),
+        ("grpc:toylib.greet.v1.Greeter/SayHello", GREET_PROTO, 6)}
+    monkeypatch.chdir(workspace.lib)
+
+    def query(*words: str) -> list[dict]:
+        assert flow.main(["graph", "query", *words, "--kind", "route", "--json"]) == 0
+        return json.loads(capsys.readouterr().out)["hits"]
+
+    get, post, invoices = "http:GET:/v1/users/:", "http:POST:/v1/users", "http:GET:/invoices"
+    assert {h["name"] for h in query("users")} == {get, post}  # a word of its path
+    assert [h["name"] for h in query("addUser")] == [post, get]  # its operationId: `add` is in no other word
+    assert query("getUser")[0]["name"] == get
+    assert [h["name"] for h in query("list")] == [invoices]  # a word only `listInvoices` holds
+    assert {h["name"] for h in query("account")} == {get, post, invoices}  # a word of its summary
+    assert [h["name"] for h in query("SayHello")] == ["grpc:toylib.greet.v1.Greeter/SayHello"]
+    assert flow.main(["graph", "show", query("getUser")[0]["id"]]) == 0
+    out = capsys.readouterr().out
+    assert "getUser: GET /v1/users/{id}" in out and "Read one account" in out and "openapi.yaml" in out
+    assert "example.com" not in out
 
 
 def read_meta(repo: Path) -> dict[str, str]:
@@ -890,7 +956,7 @@ def test_a_feature_run_names_the_consumers_end_to_end(flow_repo, gh, tmp_path): 
     assert flow.main(["graph", "build", "--all"]) == 0
     e2e_script(flow_repo)
     run = start(flow_repo.cfg, flow_repo.root, "feature", {"module": "demo"}, RunOptions())
-    assert run.state["graph"]["links"] == {"rows": 4, "repos": 1}
+    assert run.state["graph"]["links"] == {"rows": 5, "repos": 1}  # K3a's four, and app's proto import
 
     def the_consumer_moves_on() -> None:  # after the run's start: its links stay the ones it pinned
         (app / "app" / "late.py").write_text("from toylib.greet import hello\n", encoding="utf-8")

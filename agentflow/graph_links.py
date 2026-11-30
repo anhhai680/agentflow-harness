@@ -31,7 +31,7 @@ MAX_REPOS = 50  # repositories in a workspace's links
 MAX_PAIRS = MAX_REPOS * (MAX_REPOS - 1)  # an ordered pair of two different repositories
 MAX_ROWS = 250_000  # rows read in all: 50 repositories' worth of pairs rarely hold more, and 250k rows are some 50 MB
 MAX_TEXT = 500  # the longest value a row, repository or pair may hold
-GRAINS = ("package", "module")
+GRAINS = ("package", "module", "proto")
 CONFIDENCES = ("exact", "heuristic")
 # C0 and C1 controls, bidi overrides and isolates, and the line and paragraph separators.
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
@@ -175,7 +175,7 @@ def _row(raw: Sequence) -> Row | None:
         return None
     if not 0 <= line < 2**31 or grain not in GRAINS or confidence not in CONFIDENCES:
         return None
-    if not graph_store.link_key_fits(key, grain):  # a `pkg:` key is a package row, a module key a module row
+    if not graph_store.link_key_fits(key, grain):  # a `pkg:` key is a package row, a module key a module row, a proto key a proto row
         return None
     return Row(provider, paths[0], paths[1], key, grain, consumer, paths[2], line, confidence)  # type: ignore[arg-type]
 

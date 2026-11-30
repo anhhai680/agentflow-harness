@@ -1,0 +1,9 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "Billing", "version": "1.0"},
+  "paths": {
+    "/invoices": {
+      "get": {"operationId": "listInvoices", "summary": "Every invoice of the account"}
+    }
+  }
+}

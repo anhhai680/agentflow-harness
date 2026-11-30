@@ -1086,7 +1086,7 @@ workspace:
 2. a repository-relative path;
 3. a line;
 4. the key that joins the two sides (`py:toylib.greet`, `pkg:pypi/toylib`);
-5. the grain (`package` or `module`);
+5. the grain (`package`, `module` or `proto`);
 6. the confidence (`exact`, or `heuristic` when the consumer's file was read `coarse`);
 7. the commit the repository was indexed at;
 8. the date it was indexed.
@@ -1095,13 +1095,15 @@ Each value is checked against a fixed character set and length, and a row whose 
 
 **What links two repositories.** A consumer is a file that imports a package or a module of the provider, and a module is linked only through a package dependency: the consumer's manifest has to depend on the provider's package (a `pyproject.toml` dependency, a `package.json` dependency, a `go.mod` `require`, a Maven or Gradle dependency, a `PackageReference`). A repository that imports a module of the same name with no such dependency (a common `config`, `utils` or `tests`) is never linked. A repository never links itself. Section 18 has the table per ecosystem.
 
+**Proto rows cross like package rows.** A `.proto` file of another repository that imports one of this repository's `.proto` files, or names a type of one of its proto packages, is a row of grain `proto`, with the same eight values, gates and caps; its import is its dependency, so it needs no manifest (section 18, "Contracts").
+
 **The pull request is published.** The "Cross-repository impact" section puts the other repository's label, paths and line numbers into this repository's pull request on GitHub, whatever either repository's visibility, so a public repository's pull request can name files of a private one. Set `graph.share: none` in a repository that must not appear in the pull requests (or the prompts) of the others. The section names no local path: no absolute or `~` path, no `-C`, nothing of your machine outside the two repositories' trees. The command for the other repository names it by its label (`In app: agentflow backlog add impact-<run id> --title … --notes …`), every value is shell-quoted, and the runner never runs it. It works only in a repository whose pack uses the `backlog` kind (section 16). Every row and label in the section is inside a code span, so a path or a key such as `npm/@scope/name` or `owner/repo#12` never becomes a mention, an issue link or emphasis.
 
 **A sibling's store is hostile input.** The runner opens another repository's published store read-only with the store's hardening, checks every value it reads, and caps every read. It refuses a store, with a note, when its pack's `paths.state_dir` puts it inside any member's checkout, when it is another member's store (or its default store), when two members name the same one (symlinks, case and Unicode spellings, and hard links included), when the build settings it holds name another repository's id, or when the commit it says it indexed is not in that repository. A read is bounded too: each offer and ask stops at its cap, a file's facts past 256 KB give line 1, and the relink's deadline is checked every 1,000 rows. So a pack can't pass another repository's store off as its own, which would get round that repository's `share: none`. The known cost: a member with its own `paths.state_dir` that a hostile sibling also names is refused along with it. That denies a link, and never shows a row.
 
 ## 18. The knowledge graph
 
-`agentflow graph` indexes a repository's code and docs into one SQLite file, so you can search it by name, path and text and follow the links between files, symbols, docs and dependencies. It is slices K1, K1b, K2 and K3a of `docs/agentflow-knowledge-graph-proposal.md` (K1b: `docs/specs/agentflow-knowledge-graph-k1b.md`, K2: `docs/specs/agentflow-knowledge-graph-k2.md`, K3a: `docs/specs/agentflow-knowledge-graph-k3a.md`). It reads git only, runs no model and executes nothing from the repository. It also holds the work: the backlog's items, the pack's lessons and the finished runs ("The context layer" below). With it on, each run pins a snapshot of it and its steps are given pointers from it ("What a run is given"); with it off, no run builds, pins or reads anything, and every prompt is as before. With `workspace.graph` in your user file, it also links the repositories of your workspace, so a run is told which files of the others use what it changes ("Across repositories").
+`agentflow graph` indexes a repository's code and docs into one SQLite file, so you can search it by name, path and text and follow the links between files, symbols, docs and dependencies. It is slices K1, K1b, K2, K3a and K3b of `docs/agentflow-knowledge-graph-proposal.md` (K1b: `docs/specs/agentflow-knowledge-graph-k1b.md`, K2: `docs/specs/agentflow-knowledge-graph-k2.md`, K3a: `docs/specs/agentflow-knowledge-graph-k3a.md`, K3b: `docs/specs/agentflow-knowledge-graph-k3b.md`). It reads git only, runs no model and executes nothing from the repository. It also holds the work: the backlog's items, the pack's lessons and the finished runs ("The context layer" below). With it on, each run pins a snapshot of it and its steps are given pointers from it ("What a run is given"); with it off, no run builds, pins or reads anything, and every prompt is as before. With `workspace.graph` in your user file, it also links the repositories of your workspace, so a run is told which files of the others use what it changes ("Across repositories").
 
 **Turn it on.** It is off by default. Set `graph.enabled: true` in `.agentflow/config.yaml`, run `agentflow validate`, then `agentflow doctor` (it adds a `graph search` check, that this Python's SQLite has FTS5, and a `graph index` check, that an index exists and parses what it should). The keys are in section 14: `graph.enabled`, `graph.exclude`, `graph.max_file_kb` and `graph.build_timeout_s`, and `memory.context_max_tokens` caps what a step is given.
 
@@ -1126,6 +1128,7 @@ Every command takes `--json` (except `build`) and `--config PATH`. `build --full
 - Dependencies from the manifests listed under "Manifests" below. A credential in a dependency's URL is stripped before it is stored.
 - TypeScript, TSX, JavaScript, C#, Java and Go, through tree-sitter in the parser worker (below).
 - Kotlin, Rust, Ruby, PHP, Swift, Scala, C and C++, by the coarse extractor (below).
+- OpenAPI and proto documents, chosen by their names, as `route` nodes ("Contracts" below).
 - Any other tracked file is listed as a file node and not parsed. A file over `graph.max_file_kb` is listed and not parsed.
 
 **Languages: exact and coarse.** `agentflow graph status` and `agentflow doctor` name each language `exact`, `coarse (no grammar)`, `coarse` or `not parsed`. `coarse (no grammar)` is a tree-sitter language (TypeScript, TSX, JavaScript, C#, Java or Go) read without its grammar, and `doctor` warns for it, since `agentflow graph build` can get the grammar. A plain `coarse` is Kotlin, Rust, Ruby, PHP, Swift, Scala, C or C++, for which no grammar exists, so it is never a warning.
@@ -1263,7 +1266,7 @@ agentflow graph impact --path agentflow/graph_model.py --json
 - **`graph build`** in one repository builds it as before, and then relinks the pairs it is on when it is linked. With `workspace.graph` on, it also builds a repository with no pack, or whose pack has the graph off, when the workspace holds it (a linked worktree counts as its main checkout); otherwise it says why not. In a member of the workspace it refuses the same store placements `--all` does.
 - Both `--all` forms refuse inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` present, even empty), because they read and write the live files, and they refuse `-C`, `--config` and `--json`. `query`, `show`, `why` and `impact` take no `--all`.
 
-**How a link is made.** From each store the linker reads what the repository offers (each package its manifests declare, and each module key a code file provides, tagged with the package of the nearest manifest above it) and what it asks for (each manifest dependency, and each key a code file imports that no file of the same repository provides, with the import's line). It never reads a file of the repository.
+**How a link is made.** From each store the linker reads what the repository offers (each package its manifests declare, each module key a code file provides, tagged with the package of the nearest manifest above it, and each proto key a `.proto` file provides) and what it asks for (each manifest dependency, and each key a code file imports that no file of the same repository provides, with the import's line). It never reads a file of the repository.
 
 | Ecosystem | Package row: the consumer's manifest depends on | Module row: the consumer's file imports | A consumer file is found by |
 |---|---|---|---|
@@ -1319,7 +1322,51 @@ Writing a body whose section differs from the last one listed records `impact_li
 - A sibling's rows are as old as its last build: run `agentflow graph build --all` to bring them up. The run's start builds only its own repository.
 - A consumer is a file, not a symbol: the row says that `app/main.py` imports `toylib.greet`, not which function it calls. A package row matches any change inside the provider's package.
 - The `Edit` deny on `<state root>/graph/` is added only to the calls of a run with the graph on (`graph.enabled`), as K2's deny is. A build-role session runs under `bypassPermissions` and can rewrite any file you can, so the deny rules are guard rails; a store or links file it rewrote is read as hostile input (above), and the read-only roles' allow list is the hard boundary.
-- No HTTP or proto link yet (slice K3b adds routes), and no link through container images, compose services, submodules or workflow `uses:`.
+- No HTTP link yet (slice K3c), and no link through container images, compose services, submodules or workflow `uses:`. Proto links are in "Contracts" below.
+
+### Contracts
+
+The index reads contract documents too: OpenAPI and proto. It is slice K3b (`docs/specs/agentflow-knowledge-graph-k3b.md`). There is no key for it: with `graph.enabled` on, the next build reads them, and with `workspace.graph` on, the next `graph build --all` links the proto files.
+
+**The names that are read.** A document is chosen by its name alone, and nothing is opened to decide.
+- Every `.proto` file is read as `proto`.
+- An OpenAPI document is a `.yaml`, `.yml` or `.json` file whose lower-cased name starts with `openapi` or `swagger`, or holds `.openapi.` or `.swagger.`: `openapi.yaml`, `swagger.json`, `openapi-v2.yml`, `billing.openapi.json`. A document named otherwise (`api.yaml`) is not read: rename it to one of these forms. A file with such a name whose root holds neither `openapi: 3.x` nor `swagger: "2.0"` keeps its file node, with the note `not_openapi`.
+- The rules of "What is left out" come first, so a `.proto` under `third_party/` or a `.gitignore`d `openapi.yaml` is never read.
+
+**What is kept.** Both readers run in the parser worker with the stdlib, and their replies are checked as every other reply is.
+- **OpenAPI 3 and Swagger 2.** Each template under `paths` that starts with `/`, and each of its eight method keys, is one `route` node, with its `operationId`, the first line of its `summary` (at most 200 characters) and its line: the method key's line in YAML, the template key's line in JSON. The prefix is the path part of `servers[].url` (the first four) or of `basePath`, and it is joined to each template only when every server gives the same one. Of a server URL only the path is kept: no scheme, host, user, password, query or fragment is stored, and a URL with an empty host (`https:///…`), a port that isn't a number in range, or an `@` left in its path joins no prefix at all. Nothing else is read (no `components`, `parameters`, `x-` keys or `webhooks`), and no `$ref` is followed: a path item that is a `$ref` is counted as `refs_skipped: <n>`.
+- **YAML** is read by a reader of the block style only, in one pass over the lines. On a key it reads, an anchor, an alias, a tag, a flow collection (`{…}`, `[…]`) or a block scalar is a counted note (`yaml_alias: <n>`, `yaml_flow: <n>`, …) and its part is skipped. An alias is never expanded, so an alias bomb costs one pass. A sequence written at its key's own column (`tags:` then `- users`, as PyYAML and go-yaml write it) is read, or skipped as one block under a key that isn't read. A tab in an indent is `malformed`.
+- **Proto** (proto2, proto3 and editions). The `package`, each `import` (`public` and `weak` too), each `message`, `enum` and `service` (a `class` symbol; a nested one is named `Outer.Inner`), each `rpc` (a `route` node) and the qualified types that fields, map values, `extend` targets and RPC arguments name. `option` statements are skipped, and no `import` is ever opened. An unterminated comment or string, more than 64 open braces or more than 2,000,000 tokens make the file `malformed`.
+- **Keys.** A route node is named by its key: `http:<METHOD>:<template>`, with each parameter written `:` (`GET /users/{id}` under the prefix `/v1` is `http:GET:/v1/users/:`), or `grpc:<package>.<Service>/<Method>`. A template outside the grammar (it starts with `/`, at most 32 segments and 200 characters, made of `[A-Za-z0-9._@+-]` and parameters) is counted as `routes_skipped: <n>`, and a file keeps at most 5,000 routes (`routes_cut: <n>`).
+- **Inside the repository** a proto `import` is an `imports` edge to the file it names (the longest shared folder wins, and a tie gives no edge), so `graph impact`'s "Used here" lists the proto files that import a changed one.
+
+**Where a route shows.** `graph query` finds a route by a word of its key, of its signature and of its summary. An operation's signature is written with its operationId in front (`getUser: GET /v1/users/{id}`), so `graph query getUser` finds it; an RPC's is `SayHello(HelloRequest) returns (HelloReply)`. `graph show` prints a route's key, signature, line and summary, `graph status` adds `routes <n>` to its counts when the index holds a route (never `routes 0`) and lists `proto` and `openapi` as `exact`, and the `## Where to look` block can hold a route line beside the symbols:
+
+```
+- openapi.yaml:9 route GET /v1/users/{} — defined here
+- proto/toylib/greet/v1/greet.proto:6 rpc toylib.greet.v1.Greeter/SayHello — defined here
+```
+
+The line is rebuilt from the checked key, so a summary or a signature never reaches a prompt.
+
+**The proto link.** With `workspace.graph` on, a `.proto` file of another repository is a consumer of this one's proto contracts in two ways, each a row of grain `proto`:
+
+```
+proto/app/v1/app.proto:3 imports toylib/greet/v1/greet.proto (proto, exact), from proto/toylib/greet/v1/greet.proto
+proto/app/v1/app.proto:12 uses toylib.greet.v1 (proto, exact), from proto/toylib/greet/v1/greet.proto
+```
+
+- **The gate.** No package dependency is needed: to use a type of another file, protoc needs an `import` of it, so the import is the dependency, written in the contract. The match is whole instead: an import path of 2 segments or more that ends one of this repository's proto paths, or a package name of 2 segments or more. A one-segment import (`import "greet.proto";`) never links.
+- **The rows.** One row for each file of the provider that provides the key, at most 20 a key (the pair's note counts the rest). A `uses` row is dropped when an `imports` row already joins the same two files. Rows are `exact`, and the share gate, the caps, the relink and the pinning are the ones above.
+- **A copied proto.** A repository that holds its own copy of a file (the same path, or the same package) provides that key itself, so its own files get no row for it. A sibling that holds a copy is a provider of it too, so a consumer that imports the path gets a row from each repository that has the file.
+- **Where it shows.** In `graph impact`, the plan and review prompts' "Used outside this repository" group and the pull request's "Cross-repository impact" section, as every other row. A changed `.proto` file matches the rows whose provider file it is; the package rows of the folder it lies in match too.
+- **A qualified type** names its package exactly when it is written with a leading dot (`.acme.greet.v1.HelloRequest`). Without one it is looked up the way protoc looks it up, from the file's own package outward, at most 16 candidate packages, each of 2 segments or more. Only a candidate that a sibling provides gives a row.
+
+**What K3c adds.** Routes declared in code (ASP.NET, Spring, FastAPI, Flask and NestJS attributes and decorators), the client side of HTTP (a call with a literal path, linked only to a service the user names as a dependency) and HTTP rows across repositories. Until then the `http:` and `grpc:` keys are stored but link nothing, and no route, signature or summary of another repository is ever read.
+
+**After upgrading to 3.24**, the first build judges every path again but parses only the contract files; every other file's facts come from the cache. With `workspace.graph` on, run `agentflow graph build --all` once so the proto rows join the links.
+
+**Known limits.** `google.api.http` options, `buf.yaml` and `buf.lock` dependencies, AsyncAPI and GraphQL are not read, and a document named otherwise than above is not read at all.
 
 ### Troubleshooting
 

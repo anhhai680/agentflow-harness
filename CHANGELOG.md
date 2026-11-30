@@ -13,6 +13,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Changed
 - The workspace dashboard's repository chips are now one dropdown: a button naming the selected repository opens a list of every repository with its waiting badge and a filter that keeps the names holding every word typed, with arrow keys, Enter and Escape. A long workspace no longer fills the header with rows of chips.
 
+## [3.24] - 2026-11-30
+
+### Added
+- The knowledge graph reads OpenAPI and proto documents into route nodes, and names the sibling `.proto` files that import or use a repository's proto contracts. After upgrading, run `agentflow graph build --all` once: a sibling's store built before 3.24 holds no proto keys until it is rebuilt.
+
 ## [3.23] - 2026-11-30
 
 ### Added

@@ -179,6 +179,19 @@ def test_a_row_whose_key_breaks_the_store_grammar_or_its_grain_drops_out(tmp_pat
                                                        ("pkg:npm/@s/n", "package")]
 
 
+def test_a_planted_proto_row_off_the_grammar_is_dropped_at_load(tmp_path):
+    path = tmp_path / "links.sqlite"
+    save(path, sample())
+    for key, grain in [("protofile:b.proto", "proto"), ("proto:acme", "proto"), ("proto:a b", "proto"),
+                       ("protofile:../a/b.proto", "proto"), ("protofile:a/b.txt", "proto"), ("py:a.b", "proto"),
+                       ("protofile:a/b.proto", "module"), ("protofile:a/b.proto", "package")]:
+        _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', ?, ?, 'b', 'q', 4, 'exact')", (key, grain))
+    for key in ("protofile:a/b.proto", "proto:acme.v1"):
+        _plant(path, "INSERT INTO rows VALUES ('a', 'p.proto', 'p.proto', ?, 'proto', 'b', 'q.proto', 5, 'exact')", (key,))
+    got = load(path)
+    assert [(r.key, r.grain) for r in got.rows[1:]] == [("protofile:a/b.proto", "proto"), ("proto:acme.v1", "proto")]
+
+
 def test_a_repo_or_pair_of_the_wrong_type_drops_out(tmp_path):
     path = tmp_path / "links.sqlite"
     save(path, sample())

@@ -2178,7 +2178,7 @@ def workspace(tmp_path):
 
 @pytest.fixture
 def workspace_run_after_build(workspace, fake):
-    """A run started in the workspace's `lib` with its links pinned (4 rows, all for `app`), and `toylib/greet.py`
+    """A run started in the workspace's `lib` with its links pinned (5 rows, all for `app`), and `toylib/greet.py`
     changed in its work tree since the run's fork commit."""
     import test_graph_lane as tgl
 
@@ -2226,6 +2226,23 @@ def test_pr_body_has_the_cross_repository_section(workspace_run_after_build):
     assert argv[6] == "--notes" and " use " in argv[7] and "toylib/greet.py" in argv[7]
     assert argv[7].startswith("app/main.py, ") and "workspace" not in argv[7]
     assert len(argv) == 8
+
+
+def test_pr_body_names_the_proto_consumer(workspace_run_after_build, workspace):  # K3b success criterion 1
+    import test_graph_lane as tgl
+
+    from agentflow.feature_lane import render_pr_body
+
+    lib = workspace_run_after_build
+    tgl.change_the_proto(lib)
+    section = impact_part(render_pr_body(lib.run))
+    assert f"`{tgl.PROTO_LINE}`" in section
+    assert "app/main.py" not in section and "stray" not in section  # only the proto file changed
+    [command] = [line for line in section.splitlines() if line.startswith("In app: ")]
+    argv = shlex.split(command.split(": ", 1)[1])
+    assert argv[:4] == ["agentflow", "backlog", "add", f"impact-{lib.run.id}"]
+    assert argv[6:] == ["--notes", "package.json, proto/app/v1/app.proto, pyproject.toml, web.js use package.json, "
+                                   "proto/toylib/greet/v1/greet.proto, pyproject.toml"]  # with K3a's package rows
 
 
 def test_pr_body_names_no_local_path(workspace_run_after_build, workspace):   # success criterion 5

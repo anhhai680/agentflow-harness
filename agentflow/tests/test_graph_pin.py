@@ -483,10 +483,12 @@ def link_shape(links: graph_links.LinkSet) -> set[tuple]:
 
 
 def lib_rows(workspace: wks.Workspace) -> set[tuple]:
-    """What the fixture workspace gives for provider lib: app's module import, its two manifests and its npm import."""
+    """What the fixture workspace gives for provider lib: app's module import, its two manifests, its npm import and
+    its proto file's import of lib's proto."""
     lib, app = workspace.lib_id, workspace.app_id
     return {(lib, app, "app/main.py", 3, "module"), (lib, app, "pyproject.toml", 1, "package"),
-            (lib, app, "package.json", 1, "package"), (lib, app, "web.js", 1, "package")}
+            (lib, app, "package.json", 1, "package"), (lib, app, "web.js", 1, "package"),
+            (lib, app, "proto/app/v1/app.proto", 3, "proto")}
 
 
 def stale_reasons(run: Run) -> list[str]:
@@ -510,8 +512,9 @@ def a_running_run(run: Run, cfg, monkeypatch) -> None:
 
 def test_pin_writes_the_runs_links(workspace_run, workspace):
     ev = events(workspace_run, "graph_pinned")[-1]
-    # the fixture gives provider lib four rows, all to app: app/main.py:3, pyproject.toml, package.json, web.js:1
-    assert ev["links"] == {"rows": 4, "repos": 1} == workspace_run.state["graph"]["links"]
+    # the fixture gives provider lib five rows, all to app: app/main.py:3, pyproject.toml, package.json, web.js:1 and
+    # proto/app/v1/app.proto:3
+    assert ev["links"] == {"rows": 5, "repos": 1} == workspace_run.state["graph"]["links"]
     assert graph_pin.links_path(workspace_run) == workspace_run.dir / graph_links.RUN_FILE
     assert stat.S_IMODE(os.stat(graph_pin.links_path(workspace_run)).st_mode) == 0o600
     assert stale_reasons(workspace_run) == []
@@ -631,7 +634,7 @@ def test_a_held_links_lock_copies_the_rows_already_held(workspace, monkeypatch):
     finally:
         os.close(fd)
     assert stale_reasons(run) == ["links: another relink is running"]
-    assert run.state["graph"]["links"] == {"rows": len(held.rows), "repos": 1} == {"rows": 4, "repos": 1}
+    assert run.state["graph"]["links"] == {"rows": len(held.rows), "repos": 1} == {"rows": 5, "repos": 1}
     assert run_links(run) == held
     a_running_run(run, lib_cfg(workspace), monkeypatch)
 
@@ -681,7 +684,7 @@ def test_a_past_deadline_gives_links_stale_and_a_running_run(workspace, monkeypa
     monkeypatch.setattr(graph_workspace, "time", SimpleNamespace(monotonic=lambda: real() + 10_000, time=time.time))
     run = lib_run(workspace)
     assert stale_reasons(run) == ["links: timed out"]
-    assert run.state["graph"]["links"] == {"rows": 4, "repos": 1} and run_links(run) == held
+    assert run.state["graph"]["links"] == {"rows": 5, "repos": 1} and run_links(run) == held
     assert "graph_built" in types(run)
     a_running_run(run, lib_cfg(workspace), monkeypatch)
 

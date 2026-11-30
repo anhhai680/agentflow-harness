@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from agentflow import graph_markdown, graph_python
+from agentflow import graph_markdown, graph_openapi, graph_proto, graph_python
 from agentflow.graph_manifest import extract as extract_manifest
 from agentflow.graph_model import Def, Facts, Import, Link, Ref, Section
 from agentflow.graph_resolve import file_node, npm_package, provided, resolve, wanted
@@ -485,3 +485,111 @@ def test_bare_specifier_makes_no_edge():  # a package.json of the same repositor
     index._keys["pkg:npm/toy-greet"] = {"package.json"}
     _, edges = resolve("r", "web.ts", facts, index)
     assert not [e for e in edges if e.kind == "imports"]
+
+
+# --- contract files: OpenAPI routes and proto keys ---
+
+GREET = (
+    b'syntax = "proto3";\npackage toylib.greet.v1;\nmessage HelloRequest {}\nmessage HelloReply {}\n'
+    b"service Greeter {\n  rpc SayHello(HelloRequest) returns (HelloReply);\n}\n"
+)
+GREET_PATH = "proto/toylib/greet/v1/greet.proto"
+APP_PATH = "proto/app/v1/app.proto"
+APP = (
+    b'syntax = "proto3";\nimport "toylib/greet/v1/greet.proto";\npackage app.v1;\n'
+    b"message Wrap { toylib.greet.v1.HelloRequest req = 1; }\n"
+)
+OPENAPI = (
+    b"openapi: 3.0.0\npaths:\n  /v1/users/{id}:\n    get:\n      operationId: getUser\n      summary: Get one\n"
+    b"    delete: {}\n  /v1/users:\n    get: {}\n"
+)
+
+
+def _contract(path: str, data: bytes) -> Facts:
+    return graph_proto.extract(path, data) if path.endswith(".proto") else graph_openapi.extract(path, data)
+
+
+def test_proto_keys_nodes_and_import_edges():
+    facts = {GREET_PATH: _contract(GREET_PATH, GREET), APP_PATH: _contract(APP_PATH, APP)}
+    index = Idx(facts)
+    greet, app = facts[GREET_PATH], facts[APP_PATH]
+    assert provided(GREET_PATH, greet) >= {
+        "proto:toylib.greet.v1", "grpc:toylib.greet.v1.Greeter/SayHello", "protofile:greet.proto",
+        "protofile:v1/greet.proto", "protofile:proto/toylib/greet/v1/greet.proto",
+    }
+    assert wanted(APP_PATH, app) >= {"protofile:toylib/greet/v1/greet.proto", "proto:toylib.greet.v1"}
+    assert {(k, d, c) for k, _, d, c in _edges(APP_PATH, app, index)} == {
+        ("imports", f"{GREET_PATH}#", "exact"), ("contains", f"{APP_PATH}#Wrap", "exact"),
+    }
+    nodes, edges = resolve("r", GREET_PATH, greet, index)
+    route = f"r:route:{GREET_PATH}#grpc:toylib.greet.v1.Greeter/SayHello"
+    [node] = [n for n in nodes if n.kind == "route"]
+    assert (node.id, node.name, node.line, node.end, node.trust) == (route, "grpc:toylib.greet.v1.Greeter/SayHello", 6, 6, "code")
+    assert node.signature == "SayHello(HelloRequest) returns (HelloReply)"
+    assert ("contains", f"r:file:{GREET_PATH}#", route) in {(e.kind, e.src, e.dst) for e in edges}
+    assert {n.name for n in nodes if n.kind == "symbol"} == {"HelloRequest", "HelloReply", "Greeter"}
+    assert not [e for e in resolve("r", APP_PATH, app, index)[1] if e.kind == "references"]
+
+
+def test_a_package_less_proto_has_route_nodes_and_import_edges_but_no_proto_or_grpc_keys():
+    path = "proto/loose/v1/loose.proto"
+    data = b'syntax = "proto3";\nimport "toylib/greet/v1/greet.proto";\nservice S {\n  rpc Ping(Req) returns (Req);\n}\nmessage Req {}\n'
+    loose = _contract(path, data)
+    index = Idx({GREET_PATH: _contract(GREET_PATH, GREET), path: loose})
+    keys = provided(path, loose)
+    assert "protofile:loose.proto" in keys and not [k for k in keys if k.startswith(("proto:", "grpc:"))]
+    nodes, edges = resolve("r", path, loose, index)
+    [node] = [n for n in nodes if n.kind == "route"]
+    assert node.name == "grpc:S/Ping" and node.id == f"r:route:{path}#grpc:S/Ping"
+    assert {(e.kind, e.dst) for e in edges} >= {("imports", f"r:file:{GREET_PATH}#"), ("contains", node.id)}
+
+
+def test_openapi_routes_are_nodes_and_http_keys():
+    path = "api/openapi.yaml"
+    facts = _contract(path, OPENAPI)
+    assert provided(path, facts) >= {"http:GET:/v1/users/:", "http:DELETE:/v1/users/:", "http:GET:/v1/users"}
+    assert wanted(path, facts) == frozenset()
+    nodes, edges = resolve("r", path, facts, Idx({path: facts}))
+    routes = {n.name: n for n in nodes if n.kind == "route"}
+    assert set(routes) == {"http:GET:/v1/users/:", "http:DELETE:/v1/users/:", "http:GET:/v1/users"}
+    get = routes["http:GET:/v1/users/:"]
+    assert (get.id, get.line, get.end, get.trust, get.signature, get.text) == (
+        f"r:route:{path}#http:GET:/v1/users/:", 4, 4, "code", "getUser: GET /v1/users/{id}", "Get one")
+    assert routes["http:DELETE:/v1/users/:"].signature == "DELETE /v1/users/{id}"  # no operationId, nothing in front
+    assert {e.dst for e in edges if e.kind == "contains"} == {n.id for n in routes.values()}
+
+
+def test_an_import_two_files_match_gives_no_edge():
+    twin = b'syntax = "proto3";\npackage x.v1;\n'
+    importer = b'syntax = "proto3";\nimport "v1/greet.proto";\npackage c.v1;\n'
+    facts = {p: _contract(p, twin) for p in ("a/v1/greet.proto", "b/v1/greet.proto")}
+    facts["c/other/c.proto"] = _contract("c/other/c.proto", importer)
+    assert not [e for e in resolve("r", "c/other/c.proto", facts["c/other/c.proto"], Idx(facts))[1] if e.kind == "imports"]
+
+
+def test_a_proto_import_goes_to_the_provider_sharing_the_longest_directory():
+    twin = b'syntax = "proto3";\npackage x.v1;\n'
+    importer = b'syntax = "proto3";\nimport "v1/greet.proto";\npackage c.v1;\n'
+    facts = {p: _contract(p, twin) for p in ("a/v1/greet.proto", "b/v1/greet.proto")}
+    facts["a/svc/c.proto"] = _contract("a/svc/c.proto", importer)
+    edges = resolve("r", "a/svc/c.proto", facts["a/svc/c.proto"], Idx(facts))[1]
+    assert [(e.kind, e.dst) for e in edges if e.kind == "imports"] == [("imports", "r:file:a/v1/greet.proto#")]
+
+
+def test_wanted_asks_once_per_proto_type_name_and_stays_fast(monkeypatch):  # final review C2
+    import time
+
+    from agentflow import graph_resolve
+
+    package = ".".join(["a"] * 100)
+    names = [".".join(["x"] * 98 + [chr(97 + i // 26), chr(97 + i % 26)]) for i in range(60)]
+    refs = tuple(Ref(name, 2 + i, "") for i, name in enumerate(names * 20))
+    facts = Facts(lang="proto", package=package, refs=refs)
+    started = time.monotonic()
+    keys = wanted("p.proto", facts)
+    assert time.monotonic() - started < 1.0  # once 0.18 s a name, 1200 times: a linearity guard
+    real = graph_resolve.proto_candidates
+    assert keys == frozenset(f"proto:{c}" for name in names for c in real(name, package))
+    calls = []
+    monkeypatch.setattr(graph_resolve, "proto_candidates", lambda *a: calls.append(a) or real(*a))
+    assert wanted("p.proto", facts) == keys and len(calls) == 60

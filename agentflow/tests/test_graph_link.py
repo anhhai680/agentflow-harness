@@ -8,6 +8,7 @@ from agentflow.graph_link import (
     Module,
     Offer,
     Package,
+    Proto,
     Row,
     Want,
     import_line,
@@ -269,3 +270,130 @@ def test_safe_path_refuses_traversal_and_text():
     for bad in ("../x", "/x", "a//b", "a\nb", "a b", "", ".", "a/./b", "a/../b", "a/", "x" * 301, "é", None, 3):
         assert not safe_path(bad), bad
     assert safe_path("x" * 300)
+
+
+# --- proto rows (step 4) ---
+
+
+def _offer(*protos):
+    return Offer("lib", (), (), tuple(Proto(k, p) for k, p in protos))
+
+
+def test_an_import_of_two_segments_gives_a_proto_row():
+    offer = _offer(("protofile:toylib/greet/v1/greet.proto", "proto/toylib/greet/v1/greet.proto"))
+    ask = Ask("app", (), (Want("protofile:toylib/greet/v1/greet.proto", "proto/app.proto", 3, False),))
+    rows, note = link(offer, ask)
+    assert [(r.grain, r.provider_path, r.package_path, r.consumer_path, r.line, r.confidence) for r in rows] == [
+        ("proto", "proto/toylib/greet/v1/greet.proto", "proto/toylib/greet/v1/greet.proto", "proto/app.proto", 3,
+         "exact")] and note == ""
+
+
+def test_a_package_row_is_dropped_beside_an_import_row_of_the_same_files():
+    file_key, package_key = "protofile:toylib/greet/v1/greet.proto", "proto:toylib.greet.v1"
+    path = "proto/toylib/greet/v1/greet.proto"
+    offer = _offer((file_key, path), (package_key, path))
+    ask = Ask("app", (), (Want(file_key, "a.proto", 3, False), Want(package_key, "a.proto", 9, False),
+                          Want(package_key, "b.proto", 4, False)))
+    rows, _ = link(offer, ask)
+    assert [(r.key, r.consumer_path, r.line) for r in rows] == [(file_key, "a.proto", 3), (package_key, "b.proto", 4)]
+
+
+def test_one_import_two_provider_files_gives_two_rows():  # Review Focus 4
+    key = "protofile:proto/v1/greet.proto"
+    offer = _offer((key, "b/proto/v1/greet.proto"), (key, "a/proto/v1/greet.proto"))
+    ask = Ask("app", (), (Want(key, "app.proto", 2, False),))
+    rows, note = link(offer, ask)
+    assert [(r.provider_path, r.consumer_path, r.line) for r in rows] == [
+        ("a/proto/v1/greet.proto", "app.proto", 2), ("b/proto/v1/greet.proto", "app.proto", 2)] and note == ""
+
+
+def test_a_package_of_25_files_gives_20_rows_and_a_note():
+    offer = _offer(*(("proto:acme.v1", f"p/f{i:02}.proto") for i in range(25)))
+    ask = Ask("app", (), (Want("proto:acme.v1", "a.proto", 5, False),))
+    rows, note = link(offer, ask)
+    assert [r.provider_path for r in rows] == [f"p/f{i:02}.proto" for i in range(20)]
+    assert note == "5 proto provider files past the cap of 20"
+    capped, note = link(offer, ask, cap=3)
+    assert len(capped) == 3 and note == "17 rows past the cap of 3; 5 proto provider files past the cap of 20"
+
+
+def test_http_and_grpc_wants_give_no_row():
+    offer = _offer(("http:GET:/users", "api.yaml"), ("grpc:acme.v1.Greeter/SayHello", "g.proto"),
+                   ("proto:acme.v1", "g.proto"))
+    ask = Ask("app", (), (Want("http:GET:/users", "c.ts", 1, False), Want("grpc:acme.v1.Greeter/SayHello", "c.proto", 2, False)))
+    assert link(offer, ask) == ((), "")
+
+
+def test_a_want_nobody_offers_and_a_self_link_give_no_proto_row():
+    ask = Ask("app", (), (Want("protofile:a/b.proto", "x.proto", 1, False),))
+    assert link(_offer(("protofile:a/c.proto", "c.proto")), ask) == ((), "")
+    assert link(Offer("app", (), (), (Proto("protofile:a/b.proto", "b.proto"),)), ask) == ((), "")
+
+
+def test_the_proto_join_needs_no_package_dependency_and_is_deterministic():
+    offer = _offer(("proto:acme.v1", "z.proto"), ("proto:acme.v1", "y.proto"), ("proto:acme.v1", "y.proto"))
+    ask = Ask("app", (), (Want("proto:acme.v1", "b.proto", 2, False), Want("proto:acme.v1", "a.proto", 7, False)))
+    rows, _ = link(offer, ask)
+    assert [(r.consumer_path, r.provider_path) for r in rows] == [("a.proto", "y.proto"), ("a.proto", "z.proto"),
+                                                                  ("b.proto", "y.proto"), ("b.proto", "z.proto")]
+    assert link(Offer("lib", (), (), tuple(reversed(offer.protos))), ask)[0] == rows
+
+
+def test_matching_a_proto_row_is_by_its_provider_file():
+    row = _row(grain="proto", key="protofile:a/b.proto", provider_path="proto/a/b.proto", package_path="proto/a/b.proto")
+    assert matching([row], {"proto/a/b.proto"}) == [row]
+    assert matching([row], {"proto/a/c.proto", "proto/x.py"}) == []
+    assert matching([row], {"proto"}) == []
+
+
+def test_import_line_for_a_proto_import_and_a_proto_type():
+    from agentflow.graph_model import Ref
+    facts = Facts(lang="proto", package="app.v1",
+                  imports=(_imp("a/b.proto", line=9), _imp("a/b.proto", line=4), _imp("a/c.proto", line=2)),
+                  refs=(Ref("greet.v1.Hello", 12, ""), Ref("greet.v1.Bye", 7, ""), Ref("other.Thing", 3, "")))
+    assert import_line(facts, "protofile:a/b.proto") == 4
+    assert import_line(facts, "protofile:a/d.proto") == 1
+    assert import_line(facts, "proto:greet.v1") == 7
+    assert import_line(facts, "proto:app.v1.greet.v1") == 7  # the enclosing scope's candidate
+    assert import_line(facts, "proto:nobody.here") == 1
+    assert import_line(facts, "grpc:greet.v1.G/M") == 1
+
+
+def test_a_million_proto_rows_keep_only_the_cap_in_memory():  # final review, security low
+    import time
+    import tracemalloc
+
+    offer = _offer(*((f"proto:p{k}.v1", f"p{k}/f{j:02}.proto") for k in range(2500) for j in range(20)))
+    ask = Ask("app", (), tuple(Want(f"proto:p{k}.v1", f"c{j:02}/x.proto", 1 + k, False) for k in range(2500) for j in range(20)))
+    tracemalloc.start()
+    try:
+        started = time.monotonic()
+        rows, note = link(offer, ask)
+        took = time.monotonic() - started
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(rows) == ROWS_PER_PAIR and note == f"{1_000_000 - ROWS_PER_PAIR} rows past the cap of {ROWS_PER_PAIR}"
+    assert peak < 64 * 2**20, peak  # once ~337 MB: the rows past the cap are counted, never built
+    assert took < 30, took  # traced: a generous linearity guard
+    assert (rows[0].consumer_path, rows[0].line, rows[0].provider_path) == ("c00/x.proto", 1, "p0/f00.proto")
+    assert (rows[-1].consumer_path, rows[-1].line, rows[-1].provider_path) == ("c00/x.proto", 250, "p249/f19.proto")
+
+
+def test_the_bounded_join_equals_the_whole_join_cut_to_the_cap():  # final review, security low
+    import random
+
+    rng = random.Random(11)
+    for _ in range(300):
+        keys = [f"proto:k{i}.v1" for i in range(4)] + [f"protofile:k{i}.proto" for i in range(4)]
+        offer = Offer("lib", (Package("pkg:npm/x", "package.json"),),
+                      (Module("py:lib.a", "lib/a.py", "pkg:pypi/lib", False),),
+                      tuple(Proto(rng.choice(keys), f"p/f{rng.randint(0, 25)}.proto") for _ in range(rng.randint(0, 60))))
+        wants = tuple(Want(rng.choice([*keys, "pkg:npm/x"]), f"c{rng.randint(0, 3)}.proto", rng.randint(1, 4), rng.random() < 0.2)
+                      for _ in range(rng.randint(0, 30)))
+        ask = Ask("app", (Want("pkg:npm/x", "package.json", 1, False),), wants)
+        whole, _ = link(offer, ask, cap=10**9)
+        cap = rng.randint(0, len(whole) + 2)
+        rows, note = link(offer, ask, cap=cap)
+        assert rows == whole[:cap]
+        assert (f"{len(whole) - cap} rows past the cap of {cap}" in note) == (len(whole) > cap)

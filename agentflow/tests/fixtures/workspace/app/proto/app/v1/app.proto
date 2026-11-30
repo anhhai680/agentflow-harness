@@ -1,0 +1,7 @@
+syntax = "proto3";
+package app.v1;
+import "toylib/greet/v1/greet.proto";
+
+message Wrap {
+  toylib.greet.v1.HelloRequest request = 1;
+}

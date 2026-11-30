@@ -1,0 +1,15 @@
+openapi: 3.0.3
+info:
+  title: Toy greet API
+  version: "1.0"
+servers:
+  - url: https://api.example.com/v1
+paths:
+  /users/{id}:
+    get:
+      operationId: getUser
+      summary: Read one account
+  /users:
+    post:
+      operationId: addUser
+      summary: Create an account

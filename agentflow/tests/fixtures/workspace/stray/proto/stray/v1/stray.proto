@@ -1,0 +1,7 @@
+syntax = "proto3";
+package stray.v1;
+import "toylib/greet/v1/greet.proto";
+
+message Echo {
+  toylib.greet.v1.HelloRequest request = 1;
+}

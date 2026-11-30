@@ -19,8 +19,9 @@ every other import waits for `_import_root`. It sets `RLIMIT_AS` to 1 GiB where 
 allows (macOS refuses), writes no bytecode, opens no file and no socket, and keeps file descriptor 1 for protocol lines
 only: anything else written to stdout goes to stderr, which the parent sends to /dev/null.
 
-It imports `graph_model` and the extractors and nothing else from the engine, and never `yaml`. The script header above
-names the exact tree-sitter packages, and `graph_worker.py.lock` beside it holds their hashes: under `uv run --locked
+It imports `graph_model` and the extractors (`graph_python`, `graph_markdown`, `graph_manifest`, `graph_proto`,
+`graph_openapi`, `graph_coarse` and `graph_syntax`) and nothing else from the engine, and never `yaml`. The script
+header above names the exact tree-sitter packages, and `graph_worker.py.lock` beside it holds their hashes: under `uv run --locked
 --script` the worker also offers `graph_syntax.available()` (each language whose grammar loads and whose walker
 exists, versioned `<extractor>+<grammar>`; a grammar pinned ahead of its walker is not offered); under `python -I -S`
 that is `{}`. Every other language of `SYNTAX_LANGS` and `COARSE_ONLY` is offered at `COARSE_VERSION`, read by
@@ -131,11 +132,23 @@ def main() -> int:
     sys.stdout = sys.stderr
     import functools
 
-    from agentflow import graph_coarse, graph_manifest, graph_markdown, graph_model, graph_python, graph_syntax
+    from agentflow import (
+        graph_coarse,
+        graph_manifest,
+        graph_markdown,
+        graph_model,
+        graph_openapi,
+        graph_proto,
+        graph_python,
+        graph_syntax,
+    )
 
     if os.path.dirname(os.path.abspath(graph_model.__file__)) != here:
         return 2  # some other `agentflow` came first: answer nothing rather than run code that is not ours
-    extractors = {"python": graph_python.extract, "markdown": graph_markdown.extract, "manifest": graph_manifest.extract}
+    extractors = {
+        "python": graph_python.extract, "markdown": graph_markdown.extract, "manifest": graph_manifest.extract,
+        "proto": graph_proto.extract, "openapi": graph_openapi.extract,
+    }
     languages = {lang: graph_model.EXTRACTOR_VERSIONS[lang] for lang in extractors}
     for lang, version in graph_syntax.available().items():  # `{}` in the stdlib mode, which has no tree-sitter
         extractors[lang] = functools.partial(graph_syntax.extract, lang=lang)
