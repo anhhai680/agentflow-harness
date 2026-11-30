@@ -1674,6 +1674,22 @@ def test_the_depth_saves_to_the_user_file():
     assert yaml.safe_load(path.read_text(encoding="utf-8")) in (None, {}, {"workspace": {}})
 
 
+def test_the_default_repository_saves_to_the_user_file():
+    from agentflow import layers
+
+    field = _user_fields()[("workspace", "default")]
+    assert field["kind"] == "text" and field["target"] == "user"
+    _user_save((["workspace", "default"], "~/code/app"))
+    path = layers.user_config_path()
+    assert yaml.safe_load(path.read_text(encoding="utf-8")) == {"workspace": {"default": "~/code/app"}}
+    assert config_edit.user_sha256() == config_edit.read_user(path)[1]
+    for bad in ("code/app", "~bob/app", "", 3, ["~/a"]):
+        with pytest.raises(config_edit.EditError):
+            _user_propose((["workspace", "default"], bad))
+    _user_save((["workspace", "default"], None))
+    assert yaml.safe_load(path.read_text(encoding="utf-8")) in (None, {}, {"workspace": {}})
+
+
 def test_a_missing_user_file_is_an_empty_form_and_the_first_save_creates_it_private(tmp_path):
     import hashlib
     import stat

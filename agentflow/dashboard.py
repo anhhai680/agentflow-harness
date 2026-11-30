@@ -72,9 +72,15 @@ Routes:
   or `depth` change, or when the user file did not load or a repository was in `error` before the save (the save may have
   mended either), and `restart`
   lists what needs a restart (`dashboard.port`, and those four `workspace` keys on a server that does not rescan;
-  `workspace.max_active_runs`, `workspace.digest` and `workspace.graph` are read per use and need neither).
+  `workspace.max_active_runs`, `workspace.digest`, `workspace.graph` and `workspace.default` are read per use and
+  need neither).
+- `POST /api/user-config/default` with `{repo}`: the repository dropdown's "Set as default". `repo` is an id the
+  server's map holds as a usable repository (else 404 or 409), or null to clear; the server writes that context's
+  own checkout path (`~/` when under the home directory) as `workspace.default` through the same check and save as
+  `/api/user-config/save`, from the file's current hash (409 when it changes meanwhile), and answers the same.
 - `GET /api/repos`: every repository the server holds (`repo_context.repos_view`, from one snapshot: its id, name,
-  state, counts and load error, the skipped settings entries, the default's id), with no checkout path in it.
+  state, counts and load error, the skipped settings entries, the default's id, and `preferred`: the id the user's
+  `workspace.default` names, or null), with no checkout path in it.
   The counts are cached for `repo_context.COUNTS_TTL_S` seconds per context object (`DashboardServer.counts`).
 - `/api/repos/<id>/<rest>` (GET and POST) is the legacy `/api/<rest>` served for the repository `<id>`: the id is
   percent-decoded and looked up in the server's own map, never joined to a path; one the map does not hold (or an
@@ -198,7 +204,8 @@ BACKLOG_ROUTES = ("/api/backlog", "/api/backlog/start", "/api/backlog/remove", "
 FILE_OPS = {"add": ("item",), "edit": ("id", "fields"), "move": ("id", "direction"), "add_issue": ("number",)}  # each op's keys, with sha256
 CONFIG_ROUTES = ("/api/config/preview", "/api/config/save")
 CONFIG_MAX_BODY = config_edit.MAX_TEXT + 64 * 1024  # the YAML tab sends the whole file
-USER_ROUTES = ("/api/user-config", "/api/user-config/preview", "/api/user-config/save")  # Your settings: no repository
+USER_ROUTES = ("/api/user-config", "/api/user-config/preview", "/api/user-config/save",  # Your settings: no repository
+               "/api/user-config/default")
 RESTART_KEYS = ("dashboard.port",)  # a user-file key the running server reads only at start-up
 # the user-file keys that change which repositories the workspace holds: a save of one rescans, or needs a restart
 WORKSPACE_LIST_KEYS = frozenset(f"workspace.{k}" for k in layers.WORKSPACE_SCAN)
@@ -632,6 +639,17 @@ class DashboardServer(ThreadingHTTPServer):
         self.server_close()
 
 
+def home_path(path: Path) -> str:
+    """`path` as a user file writes it: `~` or `~/...` under the home directory, else as it is."""
+    try:
+        home, path = Path.home().resolve(), Path(path).resolve()
+    except (OSError, RuntimeError):
+        return str(path)
+    if path == home:
+        return "~"
+    return "~/" + path.relative_to(home).as_posix() if path.is_relative_to(home) else str(path)
+
+
 def _checked_bind(host: str, token: str) -> None:
     """Refuse a host other than 127.0.0.1 and a token of under 128 bits."""
     if host != "127.0.0.1":
@@ -932,8 +950,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._scoped = False
             if path == "/api/repos":
                 if self.command == "GET":
+                    preferred = repo_context.saved_default(snap.repos.values(), snap.user.workspace.default)
                     self._json(200, repo_context.repos_view(snap.repos.values(), snap.skipped, snap.default,
-                                                            snap.user_error, count=self.server.counts.get))
+                                                            snap.user_error, count=self.server.counts.get,
+                                                            preferred=preferred))
                 else:
                     self.close_connection = True  # a POST's body is left unread
                     self._error(404, "not found")
@@ -1309,10 +1329,42 @@ class _Handler(BaseHTTPRequestHandler):
         body = self._body()
         if body is None:
             return
+        if path == "/api/user-config/default":
+            self._user_default(body)
+            return
         base, changes = body.get("base_sha256"), body.get("changes")
         if "text" in body or not isinstance(base, str) or not isinstance(changes, list):
             self._error(400, "send base_sha256 and changes (your user config takes form changes only)")
             return
+        self._user_save(path, base, changes)
+
+    def _user_default(self, body: dict) -> None:
+        """"Set as default": `workspace.default` becomes the checkout path of the repository `repo` names in the
+        request's snapshot (null clears it). The path is the server's own, never a request value, and the save is
+        Your settings' save from the file's current hash."""
+        repo = body.get("repo")
+        if set(body) != {"repo"} or not (repo is None or isinstance(repo, str)):
+            self._error(400, "send repo: a repository id, or null to clear the default")
+            return
+        value = None
+        if repo is not None:
+            ctx = self._snap.repos.get(repo) if 0 < len(repo) <= REPO_ID_MAX else None
+            if ctx is None:
+                self._error(404, "no such repository")
+                return
+            if not usable(ctx):
+                self._error(409, f"{ctx.name} is not set up; only a live repository can be the default")
+                return
+            value = home_path(ctx.repo)
+        try:
+            base = config_edit.user_sha256()
+        except config_edit.EditError as exc:
+            self._error(400, str(exc))
+            return
+        self._user_save("/api/user-config/save", base, [{"key": ["workspace", "default"], "value": value}])
+
+    def _user_save(self, path: str, base: str, changes: list) -> None:
+        """Propose `changes` from `base`, and on the save route write them; answers the request either way."""
         packs = [(ctx.name, Path(ctx.cfg.path), ctx.repo) for ctx in self.server.live_contexts(self._snap)]
         try:
             proposal = config_edit.propose_user(base, changes, packs)

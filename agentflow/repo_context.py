@@ -277,11 +277,27 @@ def reconcile(current: dict[str, RepoContext], found: RepoSet,
     return {ctx.id: ctx for ctx in settle_dirs(built + missing, repo_set.root_folders(found.settings))}
 
 
+def saved_default(contexts: Iterable[RepoContext], entry: str | None) -> str | None:
+    """The id of the context whose main checkout the user's `workspace.default` entry names, whatever its state;
+    None with no entry, or one that names no context (a path outside the workspace, a linked worktree, one that
+    can't be resolved). Only `~` is expanded and the path resolved: nothing is opened and nothing is run."""
+    if not entry:
+        return None
+    try:
+        wanted = pack.repo_id(Path(entry).expanduser())
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return next((ctx.id for ctx in contexts if ctx.id == wanted), None)
+
+
 def repos_view(contexts: Iterable[RepoContext], skipped: Iterable[Skipped], default: str | None,
-               user_error: str | None, count: Callable[[RepoContext], dict] | None = None) -> dict:
+               user_error: str | None, count: Callable[[RepoContext], dict] | None = None,
+               preferred: str | None = None) -> dict:
     """The `/api/repos` body. No context's checkout path is a field of it; a `skipped` entry is the setting as
     written, and a skipped reason (a root child's main checkout outside that root) or an `error` text may name a
-    path, both for the token holder. `count` gives each context's counts (`counts` by default, read when called)."""
+    path, both for the token holder. `count` gives each context's counts (`counts` by default, read when called).
+    `default` is the server's default (what the legacy routes serve) and `preferred` the user's saved default
+    (`saved_default` of `workspace.default`), which the page opens on."""
     count = count or counts
     rows = []
     for ctx in contexts:
@@ -296,6 +312,7 @@ def repos_view(contexts: Iterable[RepoContext], skipped: Iterable[Skipped], defa
         "repos": rows,
         "skipped": [{"entry": s.entry, "reason": s.reason} for s in skipped],
         "default": default,
+        "preferred": preferred,
         "user_config_error": user_error,
     }
 
@@ -312,7 +329,8 @@ def engine_user_settings() -> layers.UserSettings:
 class StartPlan(NamedTuple):
     """What `agentflow dashboard` serves, decided before it binds. `workspace` False is the single-repository
     dashboard of before (`contexts` holds its one context); True serves `contexts` (perhaps none) as a workspace.
-    `prefer` is the start repository's id when it is served; `left_out` is its name when a workspace is served
+    `prefer` is the user's saved default when it is usable, else the start repository's id when it is served;
+    `left_out` is its name when a workspace is served
     without it; `skipped` is the workspace's skipped entries; `user_error` is why the user file could not be used."""
 
     contexts: list[RepoContext]
@@ -335,7 +353,8 @@ def plan_start(start: Path | None, config: Path | None) -> StartPlan:
 
     With `config`, the one repository `start` with that pack, and the user's workspace is not read. Else the user
     file decides: with no workspace in it, `start` alone as today (and nothing when there is no `start`); with one,
-    every repository it resolves to, through `settle_dirs`, preferring `start` only when it is one of them. A user
+    every repository it resolves to, through `settle_dirs`, preferring the user's `workspace.default` when it names
+    a usable one of them, else `start` only when it is one of them. A user
     file that can't be used is `user_error`: with `start`, its pack is loaded as today (and raises as `load_config`
     does); without, nothing is served. Raises `ConfigError` and `PackError` as the CLI does."""
     if config is not None:
@@ -364,4 +383,7 @@ def plan_start(start: Path | None, config: Path | None) -> StartPlan:
             prefer = pack.repo_id(root)
         else:
             left_out = root.name
+    saved = saved_default(contexts, user.workspace.default)
+    if saved is not None and any(ctx.id == saved and usable(ctx) for ctx in contexts):
+        prefer = saved
     return StartPlan(contexts, prefer, True, user, None, found.skipped, left_out)

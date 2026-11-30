@@ -26,13 +26,13 @@ USER_KEYS = (  # dotted patterns of the settings that are personal; `*` matches 
     "agents.*.models", "agents.claude.user_settings", "defaults.run_budget_usd", "defaults.run_budget_hard_usd",
     "defaults.task_budget_usd", "hitl.notify", "hitl.remind_after_h", "dashboard.port", "usage.*",
     "workspace.roots", "workspace.repos", "workspace.exclude", "workspace.depth", "workspace.max_active_runs",
-    "workspace.digest", "workspace.graph",
+    "workspace.digest", "workspace.graph", "workspace.default",
     "dashboard.board_refresh_s", "dashboard.done_shown",
 )
 MAX_WORKSPACE_ENTRIES = 256  # per list of `workspace`: a hand-written file never nears it, a hostile one is cut off
 WORKSPACE_LISTS = ("roots", "repos", "exclude")  # the lists that say which repositories the workspace holds
 WORKSPACE_SCAN = (*WORKSPACE_LISTS, "depth")  # the keys that decide which repositories the workspace holds
-WORKSPACE_KEYS = (*WORKSPACE_SCAN, "max_active_runs", "digest", "graph")
+WORKSPACE_KEYS = (*WORKSPACE_SCAN, "max_active_runs", "digest", "graph", "default")
 MAX_WORKSPACE_DEPTH = 4  # the deepest `workspace.depth`: how many folder levels below a root are searched
 DEFAULT_WORKSPACE_DEPTH = 3  # `workspace.depth` when the user file sets none
 MAX_ACTIVE_RUNS = 64  # the largest `workspace.max_active_runs`: one lock file per slot, so it is bounded
@@ -436,6 +436,7 @@ class WorkspaceSettings(NamedTuple):
     graph: bool = False  # index and link every repository of the workspace (each pack's `graph.enabled` decides
     # only its own runs; `graph.share: none` keeps one out of the links)
     depth: int = DEFAULT_WORKSPACE_DEPTH  # how many folder levels below each root are searched (1: its children)
+    default: str | None = None  # the repository (a path to its main checkout) a workspace dashboard opens on
 
 
 class UserSettings(NamedTuple):
@@ -458,7 +459,8 @@ def workspace_settings(block: object) -> WorkspaceSettings:
     with `~`, is an absolute path or one under the home directory (`~`, `~/...`); an `exclude` entry with neither is
     a bare folder name. `depth` is a whole number from 1 to `MAX_WORKSPACE_DEPTH` (a bool is not one) or absent
     (`DEFAULT_WORKSPACE_DEPTH`). `max_active_runs` is a whole number from 1 to `MAX_ACTIVE_RUNS` (a bool is not one) or
-    absent, and `digest` and `graph` are true or false (absent: false). A `LayerError` names `workspace.<key>`."""
+    absent, and `digest` and `graph` are true or false (absent: false). `default` is one path with the shape of a
+    `repos` entry, or absent. A `LayerError` names `workspace.<key>`."""
     if block is None:
         return WorkspaceSettings((), (), ())
     if not isinstance(block, dict):
@@ -498,8 +500,17 @@ def workspace_settings(block: object) -> WorkspaceSettings:
     graph = block.get("graph")
     if graph is not None and not isinstance(graph, bool):
         raise LayerError("workspace.graph", "must be true or false")
+    default = block.get("default")
+    if default is not None:
+        if not isinstance(default, str) or not default:
+            raise LayerError("workspace.default", "must be the path of a repository")
+        if not default.isprintable():
+            raise LayerError("workspace.default", f"{default!r} holds a control character")
+        if not _path_shaped(default):
+            raise LayerError("workspace.default",
+                             f"{default!r} must be an absolute path or start with ~/ (never `~user` or relative)")
     return WorkspaceSettings(lists["roots"], lists["repos"], lists["exclude"], cap, bool(digest), bool(graph),
-                             depth if depth is not None else DEFAULT_WORKSPACE_DEPTH)
+                             depth if depth is not None else DEFAULT_WORKSPACE_DEPTH, default)
 
 
 def load_user_settings(path: Path | None = None) -> UserSettings:

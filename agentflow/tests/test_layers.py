@@ -557,6 +557,17 @@ def test_workspace_settings_refuses_a_bad_cap_or_digest(block, path):
     assert err.value.path == path
 
 
+def test_workspace_settings_reads_the_default():
+    assert workspace_settings(None).default is None and workspace_settings({"default": None}).default is None
+    assert workspace_settings({"default": "~/code/app"}).default == "~/code/app"
+    assert workspace_settings({"default": "/srv/app"}).default == "/srv/app"
+    check_user({"workspace": {"roots": ["/a"], "default": "/a/app"}}, {}, USER_FILE)
+    for bad in ("", "code/app", "~bob/app", "/a\napp", 3, True, ["/a"]):
+        with pytest.raises(LayerError) as err:
+            workspace_settings({"default": bad})
+        assert err.value.path == "workspace.default"
+
+
 def test_workspace_settings_reads_the_depth():
     assert workspace_settings(None).depth == 3 == layers.DEFAULT_WORKSPACE_DEPTH
     assert workspace_settings({"depth": None}).depth == 3 and workspace_settings({"depth": 1}).depth == 1

@@ -2,8 +2,8 @@
 
 // ------------------------------------------------------------------ the workspace: which repository the page shows
 
-// `/api/repos` lists every repository the server holds. On a page of several, the header draws one chip per
-// repository and the page shows one of them (`ui.repo`): its id prefixes every per-repository request (`repoPath`) and
+// `/api/repos` lists every repository the server holds. On a page of several, the header draws a dropdown of every
+// repository (with a filter, and a star that saves one as the workspace's default) and the page shows one of them (`ui.repo`): its id prefixes every per-repository request (`repoPath`) and
 // every route (`#/repo/<id>/…`). On a page of one, `ui.repo` stays null and the page works as it always has. The page
 // only ever selects an id `/api/repos` lists as live; any other id (a stale bookmark, a typed one) is never sent.
 // The pure helpers come first and touch no DOM, so a node test loads this file alone.
@@ -17,9 +17,10 @@ const isMulti = (view) => !!view && Array.isArray(view.repos) && view.repos.leng
 const selectable = (row) => !!row && row.state === "live";
 const repoRow = (view, id) => (view && Array.isArray(view.repos) && typeof id === "string" ? view.repos.find((r) => r.id === id) || null : null);
 
-// The repository to show: the first live one of the hash's, the stored one, the server's default, then the first live row.
+// The repository to show: the first live one of the hash's, the stored one, the user's saved default (`preferred`), the
+// server's default, then the first live row.
 function pickRepo(view, hashRepo, stored) {
-  for (const id of [hashRepo, stored, view && view.default]) if (selectable(repoRow(view, id))) return id;
+  for (const id of [hashRepo, stored, view && view.preferred, view && view.default]) if (selectable(repoRow(view, id))) return id;
   const live = ((view && view.repos) || []).find(selectable);
   return live ? live.id : null;
 }
@@ -32,12 +33,36 @@ function routeRepo(view, hashRepo, current, stored) {
   return pickRepo(view, null, stored);
 }
 
-// The chips, as data: the live, broken and missing repositories in the server's order, then the ones not set up.
+// The dropdown's rows, as data: the live, broken and missing repositories in the server's order, then the ones not set
+// up. `preferred` marks the user's saved default.
 function chipModel(view, selected) {
   const rows = (view && Array.isArray(view.repos)) ? view.repos : [];
   const ordered = [...rows.filter((r) => r.state !== "not_set_up"), ...rows.filter((r) => r.state === "not_set_up")];
   return ordered.map((r) => ({ id: r.id, name: r.name || r.id, waiting: typeof r.waiting === "number" ? r.waiting : 0, state: r.state,
-    selected: r.id === selected, disabled: !selectable(r), note: r.error || null }));
+    selected: r.id === selected, disabled: !selectable(r), note: r.error || null, preferred: !!view.preferred && r.id === view.preferred }));
+}
+
+// The rows whose name holds every word of `query`, in any case and any order ("pgb client" finds "Tiva.PGB.Client").
+function filterRepos(rows, query) {
+  const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+  return (rows || []).filter((r) => words.every((w) => String(r.name).toLowerCase().includes(w)));
+}
+
+// The row an arrow key moves to from `active` (`step` 1 or -1), skipping the ones that can't be selected and wrapping
+// around; with no `active` in `rows`, the first (or, going up, the last) that can. Null when none can.
+function moveActive(rows, active, step) {
+  const open = (rows || []).filter((r) => !r.disabled);
+  if (!open.length) return null;
+  const at = open.findIndex((r) => r.id === active);
+  if (at === -1) return (step < 0 ? open[open.length - 1] : open[0]).id;
+  return open[(at + step + open.length) % open.length].id;
+}
+
+// The row Enter picks: the active one when it is shown and can be selected, else the only one that can.
+function enterPick(rows, active) {
+  const open = (rows || []).filter((r) => !r.disabled);
+  if (open.some((r) => r.id === active)) return active;
+  return open.length === 1 ? open[0].id : null;
 }
 
 function tabTitle(view) {
@@ -112,11 +137,11 @@ function storeRepo(id) {
   try { if (typeof id === "string") sessionStorage.setItem(REPO_KEY, id); } catch (err) { console.warn("agentflow: session storage unavailable", err); }
 }
 
-// ---- the page: the list, the chips and a switch
+// ---- the page: the list, the dropdown and a switch
 
 let reposTried = false;  // the first /api/repos answer (or failure) came: until then route() waits
 
-// Fetch `/api/repos` (a workspace route), then settle the selection, the tab title, the chips and, on a page of several,
+// Fetch `/api/repos` (a workspace route), then settle the selection, the tab title, the dropdown and, on a page of several,
 // the header's Inbox count. When the set changes under an open page the view stays: a second repository appearing
 // selects the default (the one the page already showed), and a selected repository that stops being live stays selected.
 async function loadRepos() {
@@ -181,22 +206,130 @@ function setAllRepos(on) {
   boardRefresh();
 }
 
-function repoChipNode(chip) {
-  const title = chip.disabled ? chip.note || REPO_NOTE[chip.state] || chip.state : (chip.waiting ? chip.waiting + " waiting on you" : null);
-  return el("button", { type: "button", class: "repo-chip" + (chip.state === "not_set_up" ? " greyed" : ""), "aria-pressed": String(chip.selected),
-    disabled: chip.disabled ? "disabled" : null, title: title, "data-state": chip.state, onclick: () => selectRepo(chip.id) },
-  chip.name, chip.waiting > 0 ? el("span", { class: "repo-badge", text: String(chip.waiting) }) : null);
+// ---- the dropdown
+
+const picker = { open: false, active: null, wired: false };
+
+const rowTitle = (row) => (row.disabled ? row.note || REPO_NOTE[row.state] || row.state : (row.waiting ? row.waiting + " waiting on you" : null));
+
+function repoOptionNode(row) {
+  return el("li", { role: "option", id: "repo-opt-" + row.id.replace(/[^A-Za-z0-9_-]/g, "_"), class: "repo-opt" + (row.state === "not_set_up" ? " greyed" : ""),
+    "aria-selected": String(row.selected), "aria-disabled": row.disabled ? "true" : null, "data-state": row.state,
+    "data-active": String(row.id === picker.active), "data-id": row.id, title: rowTitle(row),
+    onclick: () => { if (!row.disabled) pickFromList(row.id); } },
+  el("span", { class: "repo-name", text: row.name }),
+  row.preferred ? el("span", { class: "repo-tag", text: "default" }) : null,
+  row.disabled ? el("span", { class: "repo-note", text: row.state === "not_set_up" ? "not set up" : row.state }) : null,
+  row.waiting > 0 ? el("span", { class: "repo-badge", text: String(row.waiting) }) : null);
+}
+
+// The list as the filter shows it, with the active row kept in view and named to assistive technology.
+function renderRepoList() {
+  const list = $("repo-list");
+  if (!list) return;
+  const shown = filterRepos(chipModel(ui.repos, ui.repo), $("repo-filter").value);
+  if (!shown.some((r) => r.id === picker.active && !r.disabled)) picker.active = enterPick(shown, ui.repo) || moveActive(shown, null, 1);
+  list.replaceChildren(...shown.map(repoOptionNode));
+  $("repo-none").hidden = shown.length > 0;
+  const active = list.querySelector('[data-active="true"]');
+  if (active) { $("repo-filter").setAttribute("aria-activedescendant", active.id); active.scrollIntoView({ block: "nearest" }); }
+  else $("repo-filter").removeAttribute("aria-activedescendant");
+}
+
+function openPicker() {
+  if (picker.open) return;
+  picker.open = true;
+  picker.active = ui.repo;
+  $("repo-filter").value = "";
+  $("repo-pop").hidden = false;
+  $("repo-button").setAttribute("aria-expanded", "true");
+  renderRepoList();
+  $("repo-filter").focus();
+}
+
+function closePicker(refocus) {
+  if (!picker.open) return;
+  picker.open = false;
+  $("repo-pop").hidden = true;
+  $("repo-button").setAttribute("aria-expanded", "false");
+  if (refocus) $("repo-button").focus();
+}
+
+function pickFromList(id) {
+  closePicker(true);
+  selectRepo(id);
+}
+
+function pickerKey(ev) {
+  const shown = filterRepos(chipModel(ui.repos, ui.repo), $("repo-filter").value);
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    ev.preventDefault();
+    picker.active = moveActive(shown, picker.active, ev.key === "ArrowUp" ? -1 : 1);
+    renderRepoList();
+  } else if (ev.key === "Enter") {
+    ev.preventDefault();
+    const id = enterPick(shown, picker.active);
+    if (id !== null) pickFromList(id);
+  } else if (ev.key === "Escape") {
+    ev.preventDefault();
+    ev.stopPropagation();  // the page's Escape closes a peek: this one only closes the list
+    closePicker(true);
+  } else if (ev.key === "Tab") closePicker(false);
+}
+
+// The star: saves the selected repository as `workspace.default` in the user file (pressed: clears it). The server
+// writes the repository's own path; the page only names its id.
+async function toggleDefault() {
+  const view = ui.repos;
+  if (!view || !selectable(repoRow(view, ui.repo))) return;
+  const clear = view.preferred === ui.repo;
+  try {
+    await api("/api/user-config/default", { repo: clear ? null : ui.repo }, null);
+    toast(clear ? "No default repository: the dashboard opens on the one you start it in" : repoName(ui.repo) + " is your default repository");
+  } catch (err) {
+    toast("Could not save the default: " + err.message);
+    return;
+  }
+  await loadRepos();
+  if (typeof userSettings !== "undefined" && userSettings.data && !userSettings.edits.size) loadUserSettings();  // the file's hash moved
+}
+
+function wirePicker() {
+  if (picker.wired || !$("repo-button")) return;
+  picker.wired = true;
+  $("repo-button").addEventListener("click", () => (picker.open ? closePicker(true) : openPicker()));
+  $("repo-button").addEventListener("keydown", (ev) => { if (ev.key === "ArrowDown") { ev.preventDefault(); openPicker(); } });
+  $("repo-filter").addEventListener("input", () => { picker.active = null; renderRepoList(); });
+  $("repo-filter").addEventListener("keydown", pickerKey);
+  $("repo-default").addEventListener("click", toggleDefault);
+  document.addEventListener("mousedown", (ev) => { if (picker.open && !$("repos").contains(ev.target)) closePicker(false); });
 }
 
 function renderRepos() {
   const nav = $("repos");
   if (!nav) return;
+  wirePicker();
   nav.hidden = !ui.multi;
-  nav.replaceChildren(...(ui.multi ? chipModel(ui.repos, ui.repo).map(repoChipNode) : []));
+  if (!ui.multi) { closePicker(false); return; }
+  const row = chipModel(ui.repos, ui.repo).find((r) => r.selected) || null;
+  const button = $("repo-button");
+  button.querySelector(".repo-current").textContent = row ? row.name : "Choose a repository";
+  button.querySelector(".repo-count").replaceChildren(...(row && row.waiting > 0 ? [el("span", { class: "repo-badge", text: String(row.waiting) })] : []));
+  button.classList.toggle("broken", !!row && row.disabled);
+  button.title = row ? (row.disabled ? rowTitle(row) : "Switch repository (" + ui.repos.repos.length + " in the workspace)") : "";
+  const star = $("repo-default");
+  const isDefault = !!row && row.preferred;
+  star.textContent = isDefault ? "★" : "☆";
+  star.setAttribute("aria-pressed", String(isDefault));
+  star.disabled = !row || row.disabled;
+  const label = !row ? "Choose a repository first" : isDefault ? row.name + " is your default repository: click to clear it" : "Make " + row.name + " your default repository";
+  star.title = label;
+  star.setAttribute("aria-label", label);
+  if (picker.open) renderRepoList();
 }
 
 // Whether the page may leave the selected repository: Settings holds no unsaved edit, or the reader lets them go (then
-// they are dropped here, so the route that follows does not ask again). A chip click and a route both ask.
+// they are dropped here, so the route that follows does not ask again). A pick from the list and a route both ask.
 function settingsMayLeave() {
   if (!settings.edits.size && !settings.yamlDirty) return true;
   if (!confirm("Discard the unsaved Settings changes in " + repoName(ui.repo) + "?")) return false;
@@ -205,7 +338,7 @@ function settingsMayLeave() {
   return true;
 }
 
-// A chip click: the same view under the new prefix (a Run page goes to the Board). Nothing on the server changes.
+// A pick from the list: the same view under the new prefix (a Run page goes to the Board). Nothing on the server changes.
 function selectRepo(id) {
   if (id === ui.repo || !selectable(repoRow(ui.repos, id))) return;
   if (!settingsMayLeave()) return;

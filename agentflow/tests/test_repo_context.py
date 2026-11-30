@@ -519,7 +519,21 @@ def test_repos_view(tmp_path):
     text = json.dumps(view)
     assert str(live.resolve()) not in text and str(bare.resolve()) not in text and str(left.resolve()) not in text
     empty = repo_context.repos_view([], [], None, None)
-    assert empty == {"repos": [], "skipped": [], "default": None, "user_config_error": None}
+    assert empty == {"repos": [], "skipped": [], "default": None, "preferred": None, "user_config_error": None}
+    assert repo_context.repos_view(contexts.values(), [], None, None, preferred=ref_of(bare).id)["preferred"] == \
+        ref_of(bare).id
+
+
+def test_saved_default_names_the_context_whose_checkout_the_entry_names(tmp_path, monkeypatch):
+    live = make_repo(tmp_path, "live").resolve()
+    bare = make_repo(tmp_path, "bare", with_pack=False).resolve()
+    contexts = list(repo_context.reconcile({}, found(live, bare)).values())
+    assert repo_context.saved_default(contexts, str(live)) == pack.repo_id(live)
+    assert repo_context.saved_default(contexts, str(bare) + "/") == pack.repo_id(bare)  # whatever its state
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert repo_context.saved_default(contexts, "~/live") == pack.repo_id(live)
+    for entry in (None, "", str(tmp_path / "elsewhere"), str(live / "sub"), "~/nope"):
+        assert repo_context.saved_default(contexts, entry) is None
 
 
 # --------------------------------------------------------------------------- plan_start
@@ -570,6 +584,17 @@ def test_plan_start_in_a_workspace_repository_serves_the_workspace_and_prefers_i
         plan = repo_context.plan_start(start, None)
         ctx = next(c for c in plan.contexts if c.repo == start)
         assert ctx.state == state_ and plan.prefer == ctx.id == pack.repo_id(start) and plan.left_out is None
+
+
+def test_plan_start_prefers_the_saved_default_over_the_folder_it_starts_in(tmp_path):
+    made = workspace_of(tmp_path)
+    write_user_file([tmp_path / "ws"], default=str(made["alpha"]))
+    assert repo_context.plan_start(made["beta"], None).prefer == pack.repo_id(made["alpha"])
+    assert repo_context.plan_start(None, None).prefer == pack.repo_id(made["alpha"])
+    # a saved default that can't be served (not set up, or outside the workspace) leaves the start folder's
+    for entry in (str(made["gamma"]), str(tmp_path / "elsewhere")):
+        write_user_file([tmp_path / "ws"], default=entry)
+        assert repo_context.plan_start(made["beta"], None).prefer == pack.repo_id(made["beta"])
 
 
 def test_plan_start_applies_the_shared_runs_directory_rule_from_the_first_request(tmp_path):
