@@ -8,7 +8,8 @@ a note and not a crash.
 A record that `graph_model.check_facts` would refuse (a name outside ASCII, a path too long, an odd shape) is dropped
 and counted in one note per kind, and each list is cut to its cap with a note, so the facts are always accepted.
 
-The worker process imports this module, so it uses the standard library and `graph_model` only.
+It also reads HTTP routes and calls (`graph_http_python`). The worker process imports this module, so it uses the
+standard library and `graph_model` (and `graph_http`) only.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import ast
 import re
 import warnings
 
+from agentflow.graph_http_python import read as read_http
 from agentflow.graph_model import (
     DOC_MAX,
     MAX_DEFS,
@@ -84,10 +86,12 @@ def _facts(tree: ast.Module, lines: int) -> Facts:
     imports, aliases = _imports(tree, drops)
     known = aliases | {d.name.split(".", 1)[0] for d in defs}
     refs = _references(tree, known, drops)
+    http = read_http(tree, imports, lines)
     notes = drops.notes()
     defs = _cut(defs, MAX_DEFS, "definitions", notes)
     imports = _cut(imports, MAX_IMPORTS, "imports", notes)
     refs = _cut(refs, MAX_REFS, "references", notes)
+    notes.extend(http.notes())
     return Facts(
         lang="python",
         doc=text(_first_line(tree), DOC_MAX),
@@ -95,6 +99,8 @@ def _facts(tree: ast.Module, lines: int) -> Facts:
         imports=tuple(imports),
         refs=tuple(refs),
         notes=tuple(notes),
+        routes=tuple(http.routes),
+        calls=tuple(http.calls),
     )
 
 
