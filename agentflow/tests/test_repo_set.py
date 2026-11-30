@@ -12,7 +12,7 @@ import yaml
 from agentflow import layers, pack, repo_set
 from agentflow.layers import WorkspaceSettings
 from agentflow.repo_set import NoWorkspace, RepoRef, Skipped, resolve
-from agentflow.tests.conftest import run_git
+from agentflow.tests.conftest import run_git, user_config_file
 
 
 def make_repo(parent: Path, name: str, with_pack: bool = True) -> Path:
@@ -205,8 +205,7 @@ def test_resolve_starts_only_git_rev_parse(tmp_path, monkeypatch):
 def test_from_user_config_reads_the_user_file(tmp_path):
     root = tmp_path / "root"
     make_repo(root, "a")
-    path = layers.user_config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = user_config_file()
     path.write_text(yaml.safe_dump({"workspace": {"roots": [str(root)]}}), encoding="utf-8")
     assert names(repo_set.from_user_config()) == ["a"]
 

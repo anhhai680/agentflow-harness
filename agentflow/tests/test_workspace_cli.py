@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from agentflow import dashboard, flow, layers, pack, repo_set, views
-from agentflow.tests.conftest import SPARSE_PACK, run_git
+from agentflow.tests.conftest import SPARSE_PACK, run_git, user_config_file
 
 
 def make_repo(parent: Path, name: str, with_pack: bool = True) -> Path:
@@ -26,8 +26,7 @@ def make_repo(parent: Path, name: str, with_pack: bool = True) -> Path:
 
 
 def write_user_file(roots: list[Path]) -> None:
-    path = layers.user_config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = user_config_file()
     path.write_text(yaml.safe_dump({"workspace": {"roots": [str(r) for r in roots]}}), encoding="utf-8")
 
 

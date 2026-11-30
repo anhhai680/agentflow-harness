@@ -1081,10 +1081,9 @@ def test_an_unchanged_digest_is_not_sent_again(repo, run, cfg, macos_calls):
 
 
 def write_user_file(text: str) -> None:
-    from agentflow import layers
+    from conftest import user_config_file
 
-    path = layers.user_config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = user_config_file()
     path.write_text(text, encoding="utf-8")
 
 

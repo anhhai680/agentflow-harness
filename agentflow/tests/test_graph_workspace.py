@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import ENGINE, PYTHON_CONFIG, run_git
+from conftest import ENGINE, PYTHON_CONFIG, run_git, user_config_file
 
 from agentflow import graph_build, graph_links, graph_store, layers, pack
 from agentflow.graph_workspace import RelinkResult, enabled, member_id, members, relink, settings_for, share_of
@@ -45,8 +45,7 @@ class Workspace:
 
 def write_user(repos: list[Path], graph: bool | None = True, text: str | None = None,
                roots: tuple[Path, ...] = ()) -> Path:
-    path = layers.user_config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = user_config_file()
     if text is None:
         block: dict = {"roots": [str(r) for r in roots]} if roots else {"repos": [str(r) for r in repos]}
         if graph is not None:
