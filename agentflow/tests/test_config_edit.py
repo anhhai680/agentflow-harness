@@ -420,6 +420,18 @@ def test_workspace_is_protected(shipped):
         config_edit.propose(shipped, sha, text=SHIPPED + 'workspace: {roots: ["/x"]}\n', repo=REPO)
 
 
+def test_the_settings_page_never_writes_workspace_calls(shipped):
+    assert ("workspace", "calls") not in config_edit.USER_FIELD_KEYS
+    assert ("workspace", "calls") not in _user_fields()
+    with pytest.raises(Refused):  # the user form has no field for it
+        _user_propose((["workspace", "calls"], ["web -> api"]))
+    _, sha = config_edit.read(shipped)
+    with pytest.raises(Refused):  # nor has the pack form
+        config_edit.propose(shipped, sha, changes=[{"key": ["workspace", "calls"], "value": ["web -> api"]}], repo=REPO)
+    with pytest.raises(Refused, match="protected"):
+        config_edit.propose(shipped, sha, text=SHIPPED + 'workspace: {calls: ["web -> api"]}\n', repo=REPO)
+
+
 def test_the_pack_form_cannot_set_the_cap(shipped):
     _, sha = config_edit.read(shipped)
     with pytest.raises(Refused):  # the form has no such field

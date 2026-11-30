@@ -867,3 +867,25 @@ def test_workspace_graph_must_be_a_bool(tmp_path):
     with pytest.raises(LayerError) as err:
         load_user_settings(user)
     assert "workspace.graph" in str(err.value) and "true or false" in str(err.value)
+
+
+def test_workspace_calls_shape():
+    s = workspace_settings({"calls": ["web -> api", " api->billing ", "web -> api"]})
+    assert s.calls == (("web", "api"), ("api", "billing"))
+    assert workspace_settings(None).calls == () and workspace_settings({"calls": None}).calls == ()
+    for bad in (["web api"], ["web -> web"], ["we b -> api"], [3], "web -> api", ["a -> b"] * 257, ["a -> b -> c"],
+                [" -> b"], ["a -> "], ["a" * 65 + " -> b"], ["a\n -> b"], [{"a": "b"}], {"a": "b"}, ["a => b"]):
+        with pytest.raises(LayerError) as exc:
+            workspace_settings({"calls": bad})
+        assert exc.value.path == "workspace.calls", bad
+
+
+def test_workspace_calls_is_a_personal_key_of_the_user_file(tmp_path):
+    assert "workspace.calls" in layers.USER_KEYS and "calls" in layers.WORKSPACE_KEYS
+    user = tmp_path / "u.yaml"
+    user.write_text("workspace:\n  calls:\n    - web -> api\n")
+    assert load_user_settings(user).workspace.calls == (("web", "api"),)
+    user.write_text("workspace:\n  calls: web -> api\n")
+    with pytest.raises(LayerError) as err:
+        load_user_settings(user)
+    assert "workspace.calls" in str(err.value) and str(user) in str(err.value)

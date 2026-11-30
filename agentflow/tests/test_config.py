@@ -1645,6 +1645,17 @@ def test_workspace_graph_in_a_pack_warns(tmp_cfg):
     assert errors(found) == []
 
 
+def test_a_pack_that_sets_workspace_calls_is_warned(tmp_cfg):
+    found = issues_for(tmp_cfg, {"workspace": {"calls": ["web -> api"]}})
+    warn = [i for i in found if i.path == "workspace.calls"]
+    assert [i.level for i in warn] == ["warning"]
+    assert "is a personal setting and is ignored in a pack" in warn[0].message
+    assert errors(found) == []
+    bad = issues_for(tmp_cfg, {"workspace": {"calls": ["web -> web"]}})
+    assert [(i.level, i.path) for i in bad if i.path == "workspace.calls" and i.level == "error"] == [
+        ("error", "workspace.calls")]
+
+
 # --------------------------------------------------------------------------- the retro step
 
 

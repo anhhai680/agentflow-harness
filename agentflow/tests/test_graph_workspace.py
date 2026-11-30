@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 import time
@@ -16,6 +17,7 @@ import yaml
 from conftest import ENGINE, PYTHON_CONFIG, run_git, user_config_file
 
 from agentflow import graph_build, graph_links, graph_store, layers, pack
+from agentflow import graph_workspace
 from agentflow.graph_workspace import RelinkResult, enabled, member_id, members, relink, settings_for, share_of
 
 WORKSPACE = ENGINE / "tests" / "fixtures" / "workspace"
@@ -45,12 +47,14 @@ class Workspace:
 
 
 def write_user(repos: list[Path], graph: bool | None = True, text: str | None = None,
-               roots: tuple[Path, ...] = ()) -> Path:
+               roots: tuple[Path, ...] = (), calls: list[str] | None = None) -> Path:
     path = user_config_file()
     if text is None:
         block: dict = {"roots": [str(r) for r in roots]} if roots else {"repos": [str(r) for r in repos]}
         if graph is not None:
             block["graph"] = graph
+        if calls is not None:
+            block["calls"] = calls
         text = yaml.safe_dump({"workspace": block})
     path.write_text(text, encoding="utf-8")
     return path
@@ -1014,3 +1018,75 @@ def test_with_the_key_off_the_run_is_k2s(flow_repo, gh, tmp_path):  # criterion 
     assert "impact_listed" not in {e["type"] for e in run.events.read()}
     assert not graph_links.links_path().exists() and not (run.dir / graph_links.RUN_FILE).exists()
     assert not list(graph_links.links_path().parent.glob("*.sqlite*"))
+
+
+# --------------------------------------------------------------------------- workspace.calls
+
+
+def verdicts() -> list[tuple[str, str, str]]:
+    return [(c.consumer, c.provider, c.verdict) for c in graph_workspace.call_lines()]
+
+
+def test_call_lines_resolve_against_members(workspace):
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib", "app -> nope"])
+    assert verdicts() == [("app", "lib", "linked"), ("app", "nope", "no such repository")]
+
+
+def test_call_lines_are_empty_with_no_workspace_and_never_raise(tmp_path):
+    user_config_file().write_text("{}\n", encoding="utf-8")
+    assert graph_workspace.call_lines() == []
+    user_config_file().write_text("workspace: [not, a, mapping]\n", encoding="utf-8")
+    assert graph_workspace.call_lines() == []
+
+
+def test_call_pairs_hold_the_linked_ids_and_the_notes_are_fixed(workspace):
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True,
+               calls=["app -> lib", "app -> nope", "lib -> app"])
+    _, found, _, calls = graph_workspace._members()
+    assert calls == (("app", "lib"), ("app", "nope"), ("lib", "app"))
+    pairs, lines, notes = graph_workspace.call_pairs(found, calls)
+    assert pairs == frozenset({(workspace.app_id, workspace.lib_id), (workspace.lib_id, workspace.app_id)})
+    assert [c.verdict for c in lines] == ["linked", "no such repository", "linked"]
+    assert notes == ["workspace.calls: app -> nope names no single repository of the workspace"]
+
+
+def test_a_name_two_members_share_resolves_to_nothing(tmp_path):
+    first = git_repo(WORKSPACE / "lib", tmp_path / "one" / "api", pack_text({"enabled": True}))
+    second = git_repo(WORKSPACE / "app", tmp_path / "two" / "api", pack_text({"enabled": True}))
+    other = git_repo(WORKSPACE / "stray", tmp_path / "two" / "web", None)
+    write_user([first, second, other], graph=True, calls=["web -> api", "api -> web"])
+    assert first.name == second.name == "api"
+    assert verdicts() == [("web", "api", "two repositories have this name"),
+                          ("api", "web", "two repositories have this name")]
+    _, found, _, calls = graph_workspace._members()
+    pairs, _, notes = graph_workspace.call_pairs(found, calls)
+    assert pairs == frozenset()
+    assert notes == ["workspace.calls: web -> api names no single repository of the workspace",
+                     "workspace.calls: api -> web names no single repository of the workspace"]
+
+
+def test_a_hashed_label_resolves(tmp_path):
+    odd = git_repo(WORKSPACE / "lib", tmp_path / "ws" / "Mobile App", pack_text({"enabled": True}))
+    plain = git_repo(WORKSPACE / "app", tmp_path / "ws" / "web", pack_text({"enabled": True}))
+    ident = member_id(odd)
+    assert re.fullmatch(r"repo-[0-9a-f]{8}", ident)
+    write_user([odd, plain], graph=True, calls=[f"web -> {ident}", f"{ident} -> web", "web -> Mobile"])
+    assert verdicts() == [("web", ident, "linked"), (ident, "web", "linked"), ("web", "Mobile", "no such repository")]
+    _, found, _, calls = graph_workspace._members()
+    pairs, _, _ = graph_workspace.call_pairs(found, calls)
+    assert pairs == frozenset({(member_id(plain), ident), (ident, member_id(plain))})
+
+
+def test_a_share_of_none_is_not_linked(workspace):
+    set_pack(workspace.lib, pack_text({"enabled": True, "share": "none"}))
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib", "lib -> app"])
+    assert verdicts() == [("app", "lib", "not linked"), ("lib", "app", "not linked")]
+    _, found, _, calls = graph_workspace._members()
+    pairs, _, notes = graph_workspace.call_pairs(found, calls)
+    assert pairs == frozenset() and notes == []  # no note for a line whose repository is not linked
+
+
+def test_calls_with_the_graph_off_link_nothing(workspace):
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=False, calls=["app -> lib"])
+    assert verdicts() == [("app", "lib", "not linked")]
+
