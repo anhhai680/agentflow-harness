@@ -977,7 +977,7 @@ With the `backlog` kind the old hand marks are gone: `done` and `undone` edit `s
 
 ## 17. Several repositories
 
-Your workspace is the set of repositories you name once in your user file (`$XDG_CONFIG_HOME/agentflow/config.yaml`, else `~/.config/agentflow/config.yaml`). It is personal: a pack can't set it, and nothing in a repository reads it. Section 14 has each key (`workspace.roots`, `workspace.repos`, `workspace.exclude`, `workspace.depth`, `workspace.default`, `workspace.max_active_runs`, `workspace.digest`) and section 10 has the command lines. The design and its decisions are in `docs/specs/agentflow-workspace-proposal.md`.
+Your workspace is the set of repositories you name once in your user file (`$XDG_CONFIG_HOME/agentflow/config.yaml`, else `~/.config/agentflow/config.yaml`). It is personal: a pack can't set it, and nothing in a repository reads it. Section 14 has each key (`workspace.roots`, `workspace.repos`, `workspace.exclude`, `workspace.depth`, `workspace.default`, `workspace.max_active_runs`, `workspace.digest`, `workspace.graph`, `workspace.calls`) and section 10 has the command lines. The design and its decisions are in `docs/specs/agentflow-workspace-proposal.md`.
 
 ```yaml
 # ~/.config/agentflow/config.yaml
@@ -1077,18 +1077,21 @@ With `workspace.graph: true` in your user file, the knowledge graph links the re
 workspace:
   roots: [~/work]
   graph: true
+  calls:                     # optional: who calls whom over HTTP (section 18, "Routes in code and HTTP calls")
+    - web -> api
 ```
 
 - **`workspace.graph`** (user file only, default `false`). With it on, every repository of the workspace is indexed, including one with no pack and one whose pack keeps `graph.enabled: false`. Such a repository is read from git only, and nothing is written in its checkout: a repository with no pack is built with the engine's defaults, and its store sits at the default state dir (`<state root>/<repo-id>/graph/`). `graph.enabled` decides only what a repository's own runs do (the pinned snapshot, the `## Where to look` block, the impact group and the PR section). A pack that sets `workspace.graph` gets a `validate` warning and the value is ignored. It is not on the Settings page, because it widens what crosses between repositories: edit it in the file.
 - **`graph.share`** (in a pack, default `interface`; protected on the Settings page). `none` keeps the repository out of every link, both ways: no other repository's run is told about its files, and its own runs are told nothing about the others. The runner reads a sibling's value from its main checkout's `.agentflow/config.yaml` with a size-capped reader that follows no symlink, and never loads that pack for it. Only `graph build --all` loads a sibling's pack, to build it, and only when its `.agentflow/config.yaml` is a regular file. A missing key, or no pack at all, gives `interface`. A file it can't read, or any other value (`all` included), gives `none`, so the gate fails closed. `validate` refuses any value but `none` and `interface`, and says that `all` isn't built yet.
+- **`workspace.calls`** (user file only, default none). Lines `<consumer> -> <provider>`, each naming two repositories of the workspace by their label: `web -> api` says that `web` calls `api` over HTTP. An HTTP row exists only for a pair a line declares, because nothing in either repository says that one calls the other, and a common path (`/health`, `/users/{id}`) would otherwise link every pair of services. A name that matches no repository, or two (a planted folder with a sibling's name), gives nothing, with the relink note `workspace.calls: <line> names no single repository of the workspace`; a line whose two repositories are not both linked (the share gate above) gives nothing too. `graph status --all` lists each line with its verdict: `linked`, `no such repository`, `two repositories have this name` or `not linked`. A pack that sets it gets a `validate` warning and the value is ignored, and it is not on the Settings page, for the reason `workspace.graph` is not. After a change, run `agentflow graph build --all`: it joins the pairs again with no parse.
 
 **What crosses.** A row from another repository carries eight values and nothing else:
 1. the repository's label (its folder name, or `repo-<8 hex>` when the name isn't 1 to 64 of `[A-Za-z0-9_.-]`);
 2. a repository-relative path;
 3. a line;
-4. the key that joins the two sides (`py:toylib.greet`, `pkg:pypi/toylib`);
-5. the grain (`package`, `module` or `proto`);
-6. the confidence (`exact`, or `heuristic` when the consumer's file was read `coarse`);
+4. the key that joins the two sides (`py:toylib.greet`, `pkg:pypi/toylib`, or the provider's own route key `http:POST:/v1/greetings`);
+5. the grain (`package`, `module`, `proto` or `http`);
+6. the confidence (`exact`, or `heuristic` when the consumer's file was read `coarse`, and always `heuristic` for an `http` row);
 7. the commit the repository was indexed at;
 8. the date it was indexed.
 
@@ -1097,6 +1100,8 @@ Each value is checked against a fixed character set and length, and a row whose 
 **What links two repositories.** A consumer is a file that imports a package or a module of the provider, and a module is linked only through a package dependency: the consumer's manifest has to depend on the provider's package (a `pyproject.toml` dependency, a `package.json` dependency, a `go.mod` `require`, a Maven or Gradle dependency, a `PackageReference`). A repository that imports a module of the same name with no such dependency (a common `config`, `utils` or `tests`) is never linked. A repository never links itself. Section 18 has the table per ecosystem.
 
 **Proto rows cross like package rows.** A `.proto` file of another repository that imports one of this repository's `.proto` files, or names a type of one of its proto packages, is a row of grain `proto`, with the same eight values, gates and caps; its import is its dependency, so it needs no manifest (section 18, "Contracts").
+
+**HTTP rows cross only for a declared pair.** A file of another repository with a client call whose path matches one of this repository's routes is a row of grain `http`, with the same eight values, gates and caps, but only when a `workspace.calls` line names that repository as the consumer and this one as the provider. The row's key is this repository's route key; the consumer's own call literal (its path as written, its host, its query) never leaves the consumer's store (section 18, "Routes in code and HTTP calls").
 
 **The pull request is published.** The "Cross-repository impact" section puts the other repository's label, paths and line numbers into this repository's pull request on GitHub, whatever either repository's visibility, so a public repository's pull request can name files of a private one. Set `graph.share: none` in a repository that must not appear in the pull requests (or the prompts) of the others. The section names no local path: no absolute or `~` path, no `-C`, nothing of your machine outside the two repositories' trees. The command for the other repository names it by its label (`In app: agentflow backlog add impact-<run id> --title … --notes …`), every value is shell-quoted, and the runner never runs it. It works only in a repository whose pack uses the `backlog` kind (section 16). Every row and label in the section is inside a code span, so a path or a key such as `npm/@scope/name` or `owner/repo#12` never becomes a mention, an issue link or emphasis.
 
@@ -1281,9 +1286,10 @@ A module row needs a package row for the same package behind it, and a module ke
 
 **Where the links live.** `<state root>/graph/links.sqlite` (`~/.local/state/agentflow/graph/links.sqlite` by default; the folder `0700`, the file `0600`), beside its `links.lock`. It holds every linked pair's rows, the repositories it linked (id, label, indexed commit and date, and a digest of what each offers and asks for) and a note per pair. It is written whole to a copy and swapped in by rename, read read-only, and checked like a store. A relink joins a pair again only when either side's digest moved; the digest covers each linkable file's blob and extractor version, so a moved import line joins the pair again too. A repository that left the workspace, or whose share became `none`, loses its rows at the next relink, and so does one whose store is missing, unusable, of another schema or not that repository's (its build settings name another repository's id), each with a note; a run whose relink skips any records one `graph_stale` (`links: <n> repositories of the workspace were skipped`). The links move only with `graph build`, `graph build --all` and a run's start; the dashboard's rescan never relinks.
 
-**`graph impact [--base <commit>] [--path <path> ...] [--json]`** lists the users of a change in two groups, each with the commit it was read at:
-- **Used here:** the files of this repository with an `imports`, `references` or `tests` edge into a changed path, from the store. It is shown with `workspace.graph` off too.
-- **Used outside this repository:** for each consuming repository, its label, its indexed commit and date, then its rows. A changed path matches a module row when it is the row's provider file, and a package row when it lies in the row's package (at or below its manifest's folder, or the manifest itself).
+**`graph impact [--base <commit>] [--path <path> ...] [--json]`** lists the users of a change in three groups, each with the commit it was read at:
+- **Used here:** the files of this repository with an `imports`, `references` or `tests` edge into a changed path, or into a route node of a changed file (an HTTP call of this repository that matches the route), from the store. It is shown with `workspace.graph` off too.
+- **Used outside this repository:** for each consuming repository, its label, its indexed commit and date, then its rows. A changed path matches a module, proto or `http` row when it is the row's provider file, and a package row when it lies in the row's package (at or below its manifest's folder, or the manifest itself).
+- **Routes in the changed paths:** each HTTP and gRPC route a changed path defines (from code, OpenAPI or proto), rebuilt from its checked key: `- GET /v1/greetings/{} (toylib/api.py:8)`. It is shown with `workspace.graph` off too, holds at most 20 lines then `and N more`, and ends with a line saying that a caller in another repository is listed above only when `workspace.calls` declares it. `--json` gives `routes` (up to 500) and `routes_more`. The group is in no prompt and no pull request body.
 
 ```
 Impact of 1 changed path (index at 4411eac)
@@ -1295,6 +1301,10 @@ Used outside this repository (each repository as it was last indexed; nothing th
 - app (index at 9f1c2ab, 2026-11-26)
   - app/main.py:3 imports toylib.greet (module, exact), from toylib/greet.py
   - pyproject.toml depends on pypi/toylib (package, exact)
+
+Routes in the changed paths:
+- none
+A caller in another repository is listed above only when `workspace.calls` declares it.
 ```
 
 The changed paths are the `--path` values, else the tracked paths `git diff --name-only <base>` gives in the current checkout or worktree. `--base` defaults to the commit the index was built at and must be a full commit id this repository has. Each group shows at most 20 rows, a repository at most 20 and at most 10 repositories, each with `and N more`; `--json` gives the same rows, up to 500. With `workspace.graph` off, no links yet, or this repository not in the links, the second group is one line that says which. The exit code is 0 either way, since impact is information, never a verdict (1 only for a refused `--base` or a diff git can't make). Inside a run it reads only the run's pinned snapshot and the `links.sqlite` beside it, never the live files (`no links are pinned for this run` when it has none).
@@ -1323,7 +1333,7 @@ Writing a body whose section differs from the last one listed records `impact_li
 - A sibling's rows are as old as its last build: run `agentflow graph build --all` to bring them up. The run's start builds only its own repository.
 - A consumer is a file, not a symbol: the row says that `app/main.py` imports `toylib.greet`, not which function it calls. A package row matches any change inside the provider's package.
 - The `Edit` deny on `<state root>/graph/` is added only to the calls of a run with the graph on (`graph.enabled`), as K2's deny is. A build-role session runs under `bypassPermissions` and can rewrite any file you can, so the deny rules are guard rails; a store or links file it rewrote is read as hostile input (above), and the read-only roles' allow list is the hard boundary.
-- No HTTP link yet (slice K3c), and no link through container images, compose services, submodules or workflow `uses:`. Proto links are in "Contracts" below.
+- No link through container images, compose services, submodules or workflow `uses:`. Proto links are in "Contracts" below, and HTTP links, only for the pairs `workspace.calls` declares, in "Routes in code and HTTP calls".
 
 ### Contracts
 
@@ -1363,11 +1373,67 @@ proto/app/v1/app.proto:12 uses toylib.greet.v1 (proto, exact), from proto/toylib
 - **Where it shows.** In `graph impact`, the plan and review prompts' "Used outside this repository" group and the pull request's "Cross-repository impact" section, as every other row. A changed `.proto` file matches the rows whose provider file it is; the package rows of the folder it lies in match too.
 - **A qualified type** names its package exactly when it is written with a leading dot (`.acme.greet.v1.HelloRequest`). Without one it is looked up the way protoc looks it up, from the file's own package outward, at most 16 candidate packages, each of 2 segments or more. Only a candidate that a sibling provides gives a row.
 
-**What K3c adds.** Routes declared in code (ASP.NET, Spring, FastAPI, Flask and NestJS attributes and decorators), the client side of HTTP (a call with a literal path, linked only to a service the user names as a dependency) and HTTP rows across repositories. Until then the `http:` and `grpc:` keys are stored but link nothing, and no route, signature or summary of another repository is ever read.
+**Routes in code.** Since 3.26 a route declared in code has the same `http:` key an OpenAPI operation has, and an OpenAPI route is matched by HTTP calls (next section). `grpc:` keys are stored and link nothing, and no route, signature or summary of another repository is ever read for a row.
 
 **After upgrading to 3.24**, the first build judges every path again but parses only the contract files; every other file's facts come from the cache. With `workspace.graph` on, run `agentflow graph build --all` once so the proto rows join the links.
 
 **Known limits.** `google.api.http` options, `buf.yaml` and `buf.lock` dependencies, AsyncAPI and GraphQL are not read, and a document named otherwise than above is not read at all.
+
+### Routes in code and HTTP calls
+
+The index reads the HTTP routes a repository declares in code and the HTTP calls it makes. It is slice K3c (`docs/specs/agentflow-knowledge-graph-k3c.md`). With `graph.enabled` on, the next build reads them; a call that matches a route of its own repository is an edge, and with `workspace.graph` on and a `workspace.calls` line, a call that matches a route of another repository is a row.
+
+**Routes.** Each framework's routes are read by the walker that already reads its language, and only in a file that passes the framework's gate. A route's prefix is read only from the same file.
+
+| Framework | Gate | Prefix | Routes |
+|---|---|---|---|
+| FastAPI | an import of `fastapi` | `<name> = APIRouter(prefix="…")` at module level | `@<name>.get("…")` and the other verbs, `@<name>.api_route("…", methods=[…])` |
+| Flask | an import of `flask` | `<name> = Blueprint(…, url_prefix="…")` at module level | `@<name>.route("…", methods=[…])` (no `methods`: `GET`), `@<name>.get("…")` and the other verbs |
+| NestJS | the decorator is imported from `@nestjs/common` (an alias too) | `@Controller("…")` | `@Get("…")` and the other verbs; `@All` is `ANY` |
+| ASP.NET Core | a class with `[ApiController]`, or whose name ends `Controller` | the class's `[Route("…")]` | `[HttpGet("…")]` and the other verbs, `[AcceptVerbs(…)]`; a method's `[Route]` with no verb is `ANY`; `[controller]` and `[action]` are replaced |
+| Spring MVC and WebFlux | an import from `org.springframework.web.bind.annotation` | the type's `@RequestMapping` | `@GetMapping("…")` and the other verbs; `@RequestMapping` with no `method` is `ANY` |
+
+A route's path must be a string literal, or a `+` concatenation of literals in Java and C#. A constant, an f-string or any other expression drops that route with a count (`routes_skipped: <n>`). Each framework's parameter (`{id}`, `{id:int}`, `<int:id>`, `:id`, `{*rest}`) is written `:`, a list of paths or methods gives one route each (at most 8 paths a declaration and 16 routes a handler), and a route's line is its handler's first decorator, attribute or annotation. Imperative routers (Express, Fastify, Go's `net/http` mux, ASP.NET minimal APIs, Starlette's `Route` lists, Spring's `RouterFunction`) are not read, and neither is a prefix declared in another file (`include_router(prefix=…)`, `setGlobalPrefix`, `MapGroup`, a context path): the match below is built to work without them.
+
+**Calls.** A call is read in a file that passes its language's gate:
+
+| Language | Gate | Calls |
+|---|---|---|
+| Python | an import of `requests`, `httpx`, `aiohttp`, `fastapi.testclient` or `starlette.testclient` | `<x>.get(…)` and the other verbs, `<x>.request("<METHOD>", …)` |
+| TypeScript, JavaScript | none for `fetch`; else an import of `axios`, `ky`, `@angular/common/http` or `supertest` | `fetch(…)` (its `method` from a literal options object: none is `GET`, a variable is `ANY`), `<x>.get(…)` and the other verbs |
+| C# | none | `HttpClient`'s `GetAsync`, `PostAsync`, the `…AsJsonAsync` forms and the rest, `new HttpRequestMessage(HttpMethod.<Verb>, …)`; Refit interfaces (`using Refit;`) |
+| Java | an import of Spring's client or MockMvc packages | RestTemplate, RestClient, WebClient and MockMvc; Feign (`@FeignClient`) and `@HttpExchange` interfaces |
+| Go | the name `net/http` or `net/http/httptest` is imported as | `http.Get`, `http.Head`, `http.Post`, `http.PostForm`, `http.NewRequest`, `http.NewRequestWithContext`, `httptest.NewRequest` |
+
+The test clients are there on purpose: they are how a repository tests its own routes, so its route's tests are named. A declarative client's methods (Feign, `@HttpExchange`, Refit) are calls, never routes. A call's path may be a string literal, a template literal, an f-string, a C# interpolated string, a Go `fmt.Sprintf` with a literal format, or a `+` concatenation of at most 16 operands, and each placeholder or non-literal operand is a hole, written `:`. A variable alone is not a call.
+
+**What is kept of a call.** Before anything is stored:
+- the `scheme://authority` is dropped, so no host, port, user or password is stored, and so is a leading hole (the base URL) up to its first `/`;
+- everything from the first `?` or `#` is dropped, so no query string is stored;
+- the **token rule**: a literal segment of 16 characters or more that holds a letter and a digit, or of more than 40, becomes `:`, in a route too. A webhook's `/services/T0123/B0456/XyZ8…` is kept as `/services/T0123/B0456/:`, and `/v1/users/2024-01` as it is;
+- the result must pass K3b's template grammar and keep a literal segment, else it is dropped and counted (`calls_skipped: <n>`). A file keeps at most 5,000 calls (`calls_cut: <n>`).
+
+**The match.** A call reaches a route when, compared segment by segment from the end, the shorter template is a suffix of the longer, the segments are equal ignoring ASCII case or either is `:`, at least 2 segments are compared and at least one of them is the same literal on both sides, and the methods are equal or either is `ANY`. So `${API}/users/${id}` (`GET /users/:`) matches an OpenAPI `GET /v1/users/{id}`, and a route whose prefix sits in another file still matches a call that writes it. `/` and `/health` never match anything. A call keeps its 10 best matches, ranked by segments compared, then path, then key; past that, its pair's note counts it (`<n> calls matched more than 10 routes`). A suffix match is a lead, never proof, so every HTTP edge and row is `heuristic`.
+
+**Inside the repository** a call that matches a route of another file of its repository is a `references` edge, `heuristic`, from the calling file to the route node, so `graph impact`'s "Used here" and the `## Where to look` block name the test and the frontend file that call a changed route. A file that calls its own route gets no edge.
+
+**Across repositories**, with `workspace.graph` on, neither share `none`, and a `workspace.calls` line `<consumer> -> <provider>` (section 17), each call of the consumer that matches a route of the provider is a row of grain `http`:
+
+```
+app/client.py:9 calls POST /v1/greetings (http, heuristic), from toylib/api.py
+web.js:5 calls GET /v1/users/{} (http, heuristic), from openapi.yaml
+```
+
+It shows where every other row shows: `graph impact`, the plan and review prompts' "Used outside this repository" group, and the pull request's "Cross-repository impact" section with its ready command. A changed route file matches the rows whose provider file it is. The row's key is the provider's route key and its text is rebuilt from that key; the consumer's call literal stays in the consumer's store. With no line for a pair, it has no HTTP row, whatever matches. The pair records the gate it was joined with, so removing or adding a line takes effect at the next relink on either side, and `graph build --all` joins it at once with no parse. A pair whose HTTP step does too much work (1,000,000 units: routes indexed, candidates and routes scored) stops matching and says so in its note (`<n> calls past the work bound of 1000000 were not matched`).
+
+**Where else it shows.** `graph query` finds a route in code by a word of its key and of its signature, which carries the handler's name (`read_greeting: GET /v1/greetings/{name}`), so `graph query read_greeting --kind route` finds it. `graph show <file>` lists the file's calls, each distinct one once at its first line and at most 50, as `calls GET /users/{} (line 5)`, rebuilt from the checked key, and `graph show` of a route node lists its callers in the repository. `graph status` adds `calls <n>` when there is one (`--json` always carries `"calls"`), and `graph status --all` ends with one `calls: <line> (<verdict>)` line per `workspace.calls` line.
+
+**After upgrading to 3.26**, the extractor versions of Python, TypeScript, TSX, JavaScript, C#, Java and Go move, so the first build parses every file of those languages again: about the cost of a first build, which a run's start may not finish within `graph.build_timeout_s`. Run `agentflow graph build --all` once after upgrading (or `agentflow graph build` in a repository with `workspace.graph` off). Markdown, manifests, contracts and the coarse languages are not parsed again, and a second build parses nothing.
+
+**Known limits.**
+- A path that is not written in the call (a URL from config, a constant of another file or even of the same one, a builder chain such as `UriComponentsBuilder`, a generated OpenAPI client's methods) is not read.
+- A call looks up only its last 8 literal segments (`httpseg:` keys), so after a delta build a call with more than 8 can miss a route that matches only on an earlier segment until its own file is resolved again (`calls_long: <n>`). Inside the repository each call reads at most 200 candidate files and each calling file spends at most 1,000,000 units; both cuts are silent.
+- gRPC calls in code, GraphQL, WebSocket and server-sent-event routes are not read. A file read `coarse` has no route and no call.
 
 ### Troubleshooting
 
@@ -1387,6 +1453,7 @@ proto/app/v1/app.proto:12 uses toylib.greet.v1 (proto, exact), from proto/toylib
 | Every run's start records `graph_stale` with `timed out`, and its prompts have no `## Where to look` block or point at an old commit | the build at a run's start needs longer than `graph.build_timeout_s`, typically the first build after turning the graph on or after upgrading to 3.21 (schema 2, a full rebuild). A start never finishes it. Run `agentflow graph build` by hand once; later starts then build only the delta |
 | A run's prompts have no `## Where to look` block | the graph was off when the run started, the run started before K2, the pin found no usable store (see its `graph_stale` event), `memory.context_max_tokens` is `0`, or the step is not one that gets a block. A run never pins again, so start a new run after you fix the cause |
 | `graph why` says `nothing in the index explains it` | no doc links to the path and no finished run touched it. A finished run joins the index at the next `agentflow graph build` or the next run's start |
+| A repository that calls this one's HTTP API is not listed in `graph impact`, the prompts or the pull request | HTTP rows need a `workspace.calls` line `<consumer> -> <provider>` in your user file, naming each side by its label. `agentflow graph status --all` shows each line's verdict (`no such repository`, `two repositories have this name`, `not linked`). The call's path must be written in the call (not a config value or a constant) and share a suffix of 2 segments with one equal literal with the route. After editing the line, run `agentflow graph build --all` |
 | `graph impact` says `Used outside this repository: cross-repository links are off (workspace.graph)` | `workspace.graph` is not `true` in your user file (or the file can't be read). Set it, then run `agentflow graph build --all` |
 | `graph impact` says `no links yet: run `agentflow graph build --all`` or `this repository is not in the workspace's links` | no relink has run since the key was turned on, or this repository is not in the workspace, has `graph.share: none`, or was skipped (see the `note:` lines of `graph build --all`) |
 | `note: <label>: its graph store was built before cross-repository links: rebuild it` | the store predates 3.22. Run `agentflow graph build --all` (or `agentflow graph build` in that repository) |

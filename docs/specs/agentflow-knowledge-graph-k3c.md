@@ -1,6 +1,6 @@
 # Spec: knowledge graph slice K3c — routes in code and HTTP links
 
-Status: approved (2026-11-30; four decisions asked in the spec session, see "Decisions")
+Status: approved (2026-11-30; four decisions asked in the spec session, see "Decisions"; built in 3.26, see "As built in K3c")
 
 Slice K3c of `docs/agentflow-knowledge-graph-proposal.md` (status `approved`). That proposal is the design, and this
 spec does not repeat it. The model, the worker, the delta build, the `.gitignore` rule and the store are K1's and K1b's.
@@ -375,7 +375,8 @@ an HTTP call, told to the provider's run. The rules, each tested:
   name.
 - **Bounded work.** `match` is linear in the segments (at most 32). A call looks up at most 8 `httpseg:` keys and 200
   candidate files, keeps at most 10 routes, and a file holds at most 5,000 calls. The linker's HTTP step indexes the
-  offer's routes by their last literal segment once a pair, and its rows count toward `ROWS_PER_PAIR`.
+  offer's routes once a pair by each of their literal segments, and a file's routes by their last segment, which only
+  filters what `match` scores (as built, item 13); its work is bounded a pair, and its rows count toward `ROWS_PER_PAIR`.
 - **Touched security paths:** `layers.py` (`USER_KEYS`, `workspace_settings`) is on the overlay's list
   (`overlays.security.when_paths`). The plan and the review use `security-and-hardening` and the `security-auditor`
   agent.
@@ -612,6 +613,41 @@ case, its `_PROTECTED_KEYS` cover and its playbook §14 line.
 ## Open Questions
 
 None open. Decision 1's note (the Settings page) is the one point to confirm at approval.
+
+## As built in K3c (2026-11-30)
+
+Where slice K3c, as built (release 3.26), differs from or adds to the text above. Items 1 to 7 are the amendments
+above, as built; the rest are details that planning and implementation settled. The proposal's "As built in K3c" list
+carries the same items. The final review's findings (the security audit) are added to both lists as they are settled.
+
+1. **A route's method may be `ANY`** (amendment 1), for a route from code and for a call. `check_facts` refuses `ANY` on an OpenAPI route, which still carries only the eight methods.
+2. **K3b's sketch is completed** (amendment 2): Go's extractor version moved for its `net/http` and `httptest` calls, the test clients are calls on purpose, and Feign, `@HttpExchange` and Refit interfaces give `declared` calls and never a route.
+3. **A call matching a route of its own repository is an edge** (amendment 3): a `heuristic` `references` edge from the calling file to the route node, and none from a file to its own route. "Used here" in `graph impact` counts an edge that ends at a route node of a changed file.
+4. **`graph impact` lists the routes in the changed paths** (amendment 4), with `workspace.graph` off too, in no prompt and no PR body. The group is always printed: `- none` when no changed path defines a route, then its closing line about `workspace.calls`.
+5. **The token rule** (amendment 5) applies to every route and call path, in the worker, before `check_facts`.
+6. **`workspace.calls` is a user key off the Settings page** (amendment 6). The proposal's §11 table has its row, and playbook §14 its line; playbook §17's list of the workspace keys names it.
+7. **The pairs of `links.sqlite` gain a `calls` column** (amendment 7), which a file without it reads as 0.
+8. **The readers are modules of their own.** The project structure put the routes and calls in `graph_python.py` and the `graph_syntax*.py` walkers. They are `graph_http_python.py`, `graph_http_script.py`, `graph_http_csharp.py`, `graph_http_java.py` and `graph_http_go.py`, each called by its walker in the worker, over `graph_http.py`, which also holds the shared `Found` record and its notes (`routes_skipped`, `calls_skipped`, `routes_cut`, `calls_cut`, and `calls_long` for the calls with more than 8 literal segments that section 5 said would be a note).
+9. **An in-repository edge carries no line.** Section 5 put the edge "at the call's line", but an `Edge` has no line field, so the `references` edge from a calling file to a route node has none. A cross-repository row carries the call's line as section 6 says: the lowest line of the file's calls with that key (`graph_link.call_lines`).
+10. **Candidate files are ranked before they are cut.** Inside the repository and in the linker alike, the files that provide one of a call's `httpseg:` keys are ranked by how many of those keys each provides (most first), then by path, and cut to `HTTP_CANDIDATES` (200); only their routes whose last segment can equal the call's (the same lower-cased, or either `:`) are scored with `match`.
+11. **The in-repository cuts are silent, and bounded by work.** Section 5 said the candidate files past `HTTP_CANDIDATES` are counted, and section 4 that the routes past `ROUTES_PER_CALL` are. `graph_resolve.resolve` returns no notes (K1's `MAX_LOOKUPS` cut is silent too), so neither cut is counted anywhere in the repository. A new bound, `graph_resolve.MAX_HTTP_WORK` (1,000,000 units a calling file: a provider path read, a candidate file visited, a route of a candidate read into its table, a route scored), stops matching the rest of that file's calls, silently, and keeps the edges already made. In the linker, the candidate files past `HTTP_CANDIDATES` are not counted either; the routes past `ROUTES_PER_CALL` are, in the pair's note (`<n> calls matched more than 10 routes`).
+12. **The linker's HTTP step has a work bound.** `graph_link.HTTP_WORK` (1,000,000 units a pair: a route and its segments indexed, a bucket entry read, a candidate, a route scored, the index included) stops the step; the calls not matched by then give no row and are counted in the pair's note: `<n> calls past the work bound of 1000000 were not matched`. A known limit of recall: when many of a provider's files share a common segment (`api`, `v1`), a pair with many calls can reach the bound. The rows are capped at `ROWS_PER_PAIR` before they are merged, with the same output.
+13. **The linker indexes the offer's routes by each literal segment** (the spec's Security section said "by their last literal segment"; its sentence now says what was built). Indexing by the last segment alone would miss a real suffix match: the call `/b/:` matches the route `/a/b/c`, whose last literal segment is `c`. Each literal segment of a route names the files that hold it, and a file's routes are kept in buckets by their last segment, which only filters what is scored and is exact with respect to `match`.
+14. **A consumer's calls share the ask's budget.** `call:` wants are read in the same `graph_store.ask` query as K3a's and K3b's wants and count toward `ASK_MAX`. Past 50,000 wants, a consumer with many calls can crowd out its module and proto wants, even with no `workspace.calls` line. A known limit.
+15. **`counts()["calls"]` is absent at 0.** `graph_store.counts` gives `calls` only above 0; the views read it with a default, so `graph status --json` always carries `"calls"` (0 when there is none) and the text line shows `calls <n>` only above 0, as section 7 says.
+16. **What the readers do where the spec is silent:**
+    - a C# interpolated string with no hole in a route attribute is read as a literal;
+    - a `methods` list of 18 items or more is skipped whole, with one count, even when it would come to fewer methods without its repeats;
+    - a router or controller prefix that is not a literal (`APIRouter(prefix=PREFIX)`, `@Controller(PREFIX)`, `[Route(Prefix)]`) gives no prefix, and it is not counted; the routes are kept without it;
+    - a Java type with more than 64 modifiers loses its type-level prefix, and its routes are kept without it;
+    - a method that is not a literal or a named constant in Python's `request(…)`, Java's `exchange(…)` and `.method(…)` and C#'s `new HttpRequestMessage(…)` makes no call at all, where section 1 says a non-literal method is `ANY`; JavaScript's `fetch` and Go's `NewRequest` give `ANY` as written;
+    - a literal method that is not a verb (`"ANY"` included) drops the call in C#, Java and Go;
+    - an escape in a string literal of a call is a counted skip in Go and a hole in Java;
+    - a call's line is the line its invocation starts on in C#, and the line of its method name in Java (a chained `client\n    .get()` gives `.get`'s line).
+17. **`graph_store.routes_at` applies its SQL `LIMIT` before the key checks**, so 501 or more planted route nodes that sort before the valid ones can hide those from the routes group; they are counted in its "and N more". It is bounded, and a planted node never reaches the output.
+18. **`graph query` takes a query's words as alternatives**, as K1's search does. `graph query read_greeting --kind route` gives the handler's route first, and also the other `greeting` route and the OpenAPI operation whose summary says "Read"; `graph query greetings --kind route` gives exactly the two FastAPI routes (success criterion 2, `test_query_finds_a_code_route_by_its_handler_and_its_path`).
+19. **The walker tests run on the `exact` worker fixture.** The plan named a `syntax_lang` fixture that does not exist, so the TypeScript, C#, Java and Go readers' tests were written against each test file's existing `exact` worker fixture; they ran, and none was skipped.
+20. **The prompt group's text check admits `{}`.** `context_pack._IMPACT_TEXT` had no `{` or `}`, so an `http` row whose key holds a parameter (`web.js:5 calls GET /v1/users/{} …`) failed the check and was counted in "and N more" instead of shown in the plan and review prompts. It now admits `{}` as a pair, and only as a pair. The end-to-end test of success criterion 1 on `openapi.yaml` found it.
 
 ## Next step
 

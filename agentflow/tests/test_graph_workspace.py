@@ -1190,3 +1190,130 @@ def test_a_line_that_names_no_single_repository_gives_a_note_and_no_row(workspac
     assert result.notes == ("workspace.calls: app -> nope names no single repository of the workspace",
                             "workspace.calls: web -> lib names no single repository of the workspace")
     assert http_rows() == set() and not any(pair.calls for pair in links().pairs.values())
+
+
+# --------------------------------------------------------------------------- K3c end to end (success criteria 1 and 4)
+
+API_CALLER = "app/client.py:9 calls POST /v1/greetings (http, heuristic), from toylib/api.py"
+OPENAPI_CALLER = "web.js:5 calls GET /v1/users/{} (http, heuristic), from openapi.yaml"
+ROUTE_CALLERS = {"toylib/api.py": API_CALLER, "openapi.yaml": OPENAPI_CALLER}  # each route file lib's change touches
+ROUTE_EDITS = {"toylib/api.py": "\n\n# Greetings are kept in memory.\n", "openapi.yaml": "# The accounts API.\n"}
+HTTP_OFF = ("line removed", "workspace.graph off", "share none on app")
+# A declared case changes one route file. An off case changes both, so an HTTP row of either would show.
+HTTP_CASES = [("declared", "toylib/api.py"), ("declared", "openapi.yaml"), *((off, "both") for off in HTTP_OFF)]
+
+
+def set_up_http(ws: Workspace, setup: str) -> None:
+    """The user file and packs of one of `HTTP_CASES`' setups. Each starts from `app -> lib` linked, so app's HTTP rows
+    exist in the links file before an off setup takes them away at the next relink."""
+    need_grammars()  # web.js's `fetch` is read by the TypeScript-family walker
+    everyone = [ws.lib, ws.app, ws.stray]
+    write_user(everyone, graph=True, calls=["app -> lib"])
+    relink()
+    assert http_rows() == app_calls_lib(ws)  # the positive control of every off setup
+    if setup == "line removed":
+        write_user(everyone, graph=True)
+    elif setup == "workspace.graph off":
+        write_user(everyone, graph=False, calls=["app -> lib"])
+    elif setup == "share none on app":
+        set_pack(ws.app, pack_text({"enabled": False, "share": "none"}))
+    else:
+        assert setup == "declared", setup
+
+
+def changed_routes(change: str) -> list[str]:
+    return list(ROUTE_CALLERS) if change == "both" else [change]
+
+
+def change_routes(ws: Workspace, change: str) -> None:
+    """lib's work tree changes its route file (`toylib/api.py` or `openapi.yaml`), or both."""
+    for rel in changed_routes(change):
+        target = ws.lib / rel
+        target.write_text(target.read_text(encoding="utf-8") + ROUTE_EDITS[rel], encoding="utf-8")
+
+
+@pytest.mark.parametrize("setup,change", HTTP_CASES)
+def test_graph_impact_lists_the_http_callers(workspace, capsys, monkeypatch, setup, change):  # K3c criterion 1
+    from agentflow import flow
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    set_up_http(workspace, setup)
+    relink()
+    change_routes(workspace, change)
+    monkeypatch.chdir(workspace.lib)
+    paths = [arg for rel in changed_routes(change) for arg in ("--path", rel)]
+    assert flow.main(["graph", "impact", *paths]) == 0
+    out = capsys.readouterr().out
+    assert "- stray" not in out and "stray" not in out
+    assert flow.main(["graph", "impact", *paths, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    http = [(group["repo"], row) for group in data["used_outside"] for row in group["rows"] if row["grain"] == "http"]
+    if setup == "declared":
+        caller = ROUTE_CALLERS[change]
+        assert [line for line in out.splitlines() if "(http, " in line] == [f"  - {caller}"]
+        assert out.index("- app (index at ") < out.index(caller) < out.index("Routes in the changed paths:")
+        [(repo, row)] = http
+        path, line = caller.split(" ", 1)[0].split(":")
+        key = {"toylib/api.py": "http:POST:/v1/greetings", "openapi.yaml": "http:GET:/v1/users/:"}[change]
+        assert repo == "app" and row["text"] == caller and row["key"] == key
+        assert (row["path"], row["line"], row["provider_path"], row["confidence"]) == (path, int(line), change, "heuristic")
+    else:
+        assert "(http, " not in out and http == []
+        assert "app/client.py" not in out and "web.js:5" not in out
+        if setup == "workspace.graph off":
+            assert "cross-repository links are off (workspace.graph)" in out
+        elif setup == "share none on app":
+            assert "- app (index at " not in out
+        else:  # the line removed: app is still linked, through K3a's package rows
+            assert "  - pyproject.toml depends on pypi/toylib (package, exact)" in out
+
+
+# A Python call with credentials, a port and a query in its URL, and a webhook whose last segment is a 24-character token.
+TOKEN = "XyZ8abc0DEF1ghi2JKL3mno4"
+HOOKS = ('"""Call two services."""\n\nimport requests\n\n\ndef leak() -> None:\n'
+         '    requests.get("https://user:pass@host:8080/v1/x?key=abc")\n'
+         f'    requests.post("https://hooks.example.com/services/T0123/B0456/{TOKEN}")\n')
+SECRET_WORDS = ("user", "pass", "host", "abc", "8080", "example")  # not `hooks`: the file is `hooks.py`
+SECRET_TEXT = (TOKEN, "user:pass", "pass@host", "host:8080", "key=abc", "?key", "hooks.example.com")
+
+
+def secrets_in(text: str) -> list[str]:
+    """Each secret of `HOOKS` that `text` holds: a word of the URL standing alone (not inside `users` or a hex digest),
+    or a run of its characters."""
+    words = [w for w in SECRET_WORDS if re.search(rf"(?<![A-Za-z0-9]){w}(?![A-Za-z0-9])", text)]
+    return words + [t for t in SECRET_TEXT if t in text]
+
+
+def test_no_secret_reaches_a_store_show_or_links(workspace, capsys, monkeypatch):  # K3c success criterion 4
+    from agentflow import flow
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    assert secrets_in(HOOKS) == [*SECRET_WORDS, *SECRET_TEXT]  # the check finds every one where it is
+    (workspace.app / "app" / "hooks.py").write_text(HOOKS, encoding="utf-8")
+    run_git(workspace.app, "add", "-A")
+    run_git(workspace.app, "commit", "-q", "-m", "hooks")
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
+    build_all()
+    relink()
+    with sqlite3.connect(store_of(workspace.app)) as conn:
+        dump = "\n".join(conn.iterdump())
+    conn.close()
+    assert "'call:GET:/v1/x','app/hooks.py'" in dump and "'call:POST:/services/T0123/B0456/:','app/hooks.py'" in dump
+    assert secrets_in(dump) == []
+    store = store_of(workspace.app).read_bytes().decode("latin-1")
+    assert "call:GET:/v1/x" in store and secrets_in(store) == []
+    monkeypatch.chdir(workspace.app)
+    assert flow.main(["graph", "show", "app/hooks.py"]) == 0
+    shown = capsys.readouterr().out
+    assert shown.splitlines()[-2:] == ["  calls GET /v1/x (line 7)", "  calls POST /services/T0123/B0456/{} (line 8)"]
+    assert secrets_in(shown) == []
+    assert flow.main(["graph", "show", "app/hooks.py", "--json"]) == 0
+    assert secrets_in(capsys.readouterr().out) == []
+    assert http_rows() == app_calls_lib(workspace)  # the links file holds app's HTTP rows
+    with sqlite3.connect(graph_links.links_path()) as conn:
+        linked = "\n".join(conn.iterdump())
+    conn.close()
+    assert "http:POST:/v1/greetings" in linked and secrets_in(linked) == []
+    assert secrets_in(graph_links.links_path().read_bytes().decode("latin-1")) == []

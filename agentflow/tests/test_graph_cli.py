@@ -1149,6 +1149,20 @@ def test_show_lists_a_files_calls(workspace, capsys, monkeypatch):
     assert code == 0 and set(json.loads(out)) == {"commit", "node", "edges"}  # the JSON view is unchanged
 
 
+def test_query_finds_a_code_route_by_its_handler_and_its_path(workspace, capsys, monkeypatch):  # K3c criterion 2
+    monkeypatch.chdir(workspace.lib)
+    code, out = graph(capsys, "graph", "query", "read_greeting", "--kind", "route")
+    hits = [line.split() for line in out.splitlines()[1:] if line.startswith("route ")]
+    assert code == 0 and hits[0][:3] == ["route", "toylib/api.py:8", "http:GET:/v1/greetings/:"]  # its handler: first
+    # the words are OR'd: `greeting` finds the other handler's route, and `read` the OpenAPI summary "Read one account"
+    assert {hit[2] for hit in hits} == {"http:GET:/v1/greetings/:", "http:POST:/v1/greetings", "http:GET:/v1/users/:"}
+    code, out = graph(capsys, "graph", "query", "greetings", "--kind", "route", "--json")
+    found = {(h["name"], h["path"], h["line"], h["signature"]) for h in json.loads(out)["hits"]}
+    assert code == 0 and found == {
+        ("http:GET:/v1/greetings/:", "toylib/api.py", 8, "read_greeting: GET /v1/greetings/{name}"),
+        ("http:POST:/v1/greetings", "toylib/api.py", 14, "add_greeting: POST /v1/greetings")}
+
+
 def test_show_of_a_route_node_lists_no_calls_line(workspace, capsys, monkeypatch):
     monkeypatch.chdir(workspace.lib)
     code, out = graph(capsys, "graph", "query", "read_greeting", "--kind", "route", "--json")

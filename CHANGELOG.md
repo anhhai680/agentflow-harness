@@ -7,6 +7,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.26] - 2026-11-30
+
+### Added
+- The knowledge graph reads HTTP routes declared in code (ASP.NET Core, Spring, FastAPI, Flask and NestJS) and HTTP calls (the client libraries, test clients and declarative clients of Python, TypeScript, JavaScript, C#, Java and Go), keeping only a call's path, never its host, credentials or query, and turning a segment that could be a token into a parameter. A call that matches a route of its own repository is named under "Used here"; `workspace.calls` in your user file (`web -> api` lines) names the repositories that call each other, and a sibling's call to a changed route is then listed in `graph impact`, the plan and review prompts and the pull request. `graph impact` also lists the routes in the changed paths, `graph show` a file's calls and `graph status` their count. After upgrading, run `agentflow graph build --all` once: the first build parses every Python, TypeScript, JavaScript, C#, Java and Go file again.
+
 ## [3.25] - 2026-11-30
 
 ### Added
