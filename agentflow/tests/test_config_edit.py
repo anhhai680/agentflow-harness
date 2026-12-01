@@ -1942,6 +1942,29 @@ def test_graph_share_is_protected(shipped):
         form(shipped, (["graph", "share"], "none"))
 
 
+def test_ci_auto_merge_is_protected(shipped):
+    assert "ci.auto_merge" in config_edit._PROTECTED_KEYS
+    with pytest.raises(Refused):
+        form(shipped, (["ci", "auto_merge"], ["bug"]))
+
+
+def test_ci_merge_method_field(shipped):
+    shipped.write_text(SHIPPED.replace("  sync_rounds:", "  merge_method: squash  # how the PR merges\n  sync_rounds:", 1),
+                       encoding="utf-8")
+    fields = {tuple(f["key"]): f for s in config_edit.form_fields(shipped)["sections"] for f in s["fields"]}
+    field = fields[("ci", "merge_method")]
+    assert field["kind"] == "enum" and field["options"] == ["merge", "squash", "rebase"]
+    proposal = form(shipped, (["ci", "merge_method"], "rebase"))
+    assert not proposal.errors, proposal.errors
+    assert changed_lines(proposal.diff) == ["-  merge_method: squash  # how the PR merges",
+                                            "+  merge_method: rebase  # how the PR merges"]
+    config_edit.save(shipped, proposal)
+    assert load_config(shipped).ci["merge_method"] == "rebase"
+    assert "# how the PR merges" in shipped.read_text(encoding="utf-8")
+    with pytest.raises(EditError, match="merge, squash, rebase"):
+        form(shipped, (["ci", "merge_method"], "admin"))
+
+
 def test_workspace_graph_is_not_on_the_user_form():
     assert ("workspace", "graph") not in config_edit.USER_FIELD_KEYS
     with pytest.raises(Refused):

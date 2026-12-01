@@ -24,6 +24,7 @@ from typing import Any, Literal
 import yaml
 
 from agentflow import layers, pack
+from agentflow.auto_merge import MERGE_METHODS
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
 
 KNOWN_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
@@ -69,9 +70,11 @@ RAMP_SAMPLES_MIN, RAMP_SAMPLES_MAX = 3, 50
 # The `kind` of a `needs_human` question. `boundary`: the repository's docs reserve the decision for a human.
 QUESTION_KINDS = ("spec_gap", "ambiguity", "conflict", "review_dispute", "boundary", "other")
 CI_KEYS = ("poll_s", "appear_min", "timeout_min", "fix_rounds", "rerun_rounds", "sync_rounds", "watch_max_h",
-           "early_pr_after")
-CI_OPTIONAL = ("watch_max_h", "early_pr_after")  # missing from a pack that writes its own `ci` block: off
-CI_TEXT = ("early_pr_after",)  # the `ci` keys that are not numbers
+           "early_pr_after", "auto_merge", "merge_method")
+# missing from a pack that writes its own `ci` block: off
+CI_OPTIONAL = ("watch_max_h", "early_pr_after", "auto_merge", "merge_method")
+CI_TEXT = ("early_pr_after", "merge_method")  # the `ci` keys that are not numbers
+CI_LISTS = ("auto_merge",)  # ...and the ones that are lists
 CI_WATCH_MAX_H = 720  # `ci.watch_max_h` above this (30 days) is a typo, not a plan
 FLOOR_BLOCKING = ("critical", "high", "medium")  # severities that always block, whatever `non_blocking_severities` lists
 STEP_KEYS = (
@@ -227,7 +230,8 @@ RECONCILE_CHANGED = "reconcile_changed_conditions"  # a reconcile edit changed w
 NEVER_RESOLVED = ("budget_exceeded", "phase_approval", "checkpoint", "condition", "max_rounds", "agent_unavailable",
                   CONFORMANCE_FAILED, RECONCILE_CHANGED, "preflight_failed", "environment",
                   "new_advisory", "dependency_review_failed",  # a person accepts a head the dependency review stopped
-                  "claim_lost")  # a person decides whose claim the backlog item is
+                  "claim_lost",  # a person decides whose claim the backlog item is
+                  "merge_failed")  # a person decides what to do with a PR the auto-merge could not merge
 PREFLIGHT_KEYS = ("enabled",)
 WATCHDOG_KEYS = ("no_progress_min", "read_only_idle_min")
 PARALLEL_KEYS = ("max_subagents", "serial_paths")
@@ -3453,7 +3457,7 @@ class _Validator:
                 self.error(f"autonomy.resolve_kinds.{kind}", "attempts must be a whole number of at least 1")
         for key in CI_KEYS:
             value = cfg.ci.get(key)
-            if key in CI_TEXT:
+            if key in CI_TEXT or key in CI_LISTS:
                 continue
             if value is None and key in CI_OPTIONAL:  # a pack that writes its own `ci` block may leave it out: off
                 continue
@@ -3467,6 +3471,24 @@ class _Validator:
             if key not in CI_KEYS:
                 self.error(f"ci.{key}", "unknown ci key")
         self.early_pr_after()
+        self.auto_merge()
+
+    def auto_merge(self) -> None:
+        """`ci.auto_merge` and `ci.merge_method`: one error per key; a lane the pack lacks is only a warning."""
+        ci = self.cfg.ci
+        listed = ci.get("auto_merge")
+        if listed is not None:
+            if not isinstance(listed, list) or any(not isinstance(lane, str) for lane in listed):
+                self.error("ci.auto_merge", "auto_merge must be a list of lane names")
+            else:
+                for lane in listed:
+                    if lane not in self.cfg.lanes:
+                        self.add("warning", "ci.auto_merge",
+                                 f"{lane!r} is not a lane of this pack, so it never auto-merges; "
+                                 f"known: {', '.join(self.cfg.lanes)}")
+        method = ci.get("merge_method")
+        if method is not None and method not in MERGE_METHODS:
+            self.error("ci.merge_method", f"merge_method must be one of {', '.join(MERGE_METHODS)}")
 
     def ramp(self) -> None:
         """`autonomy.speculate`, `autonomy.approvals` and `autonomy.ramp_samples`: one error per key path."""

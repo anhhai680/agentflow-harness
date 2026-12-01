@@ -236,7 +236,7 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
     - `merge_method` outside `auto_merge.MERGE_METHODS`.
 - Consumes: `auto_merge.MERGE_METHODS` (Task 1). If Task 1 isn't merged yet, inline the tuple and replace it later. Prefer importing it.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_config.py::test_ci_auto_merge_defaults`: the effective config of the `python` fixture pack has `ci["auto_merge"] == []` and `ci["merge_method"] == "squash"`.
   - `test_config.py::test_ci_block_without_auto_merge_keys`: a pack whose own `ci:` block names only `poll_s` etc. validates with 0 errors and 0 warnings.
   - `test_config.py::test_ci_auto_merge_validate`:
@@ -247,10 +247,10 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
   - `test_config.py::test_merge_failed_never_resolved`.
   - `test_config_edit.py::test_ci_auto_merge_is_protected`: `propose` with `{"ci.auto_merge": ["bug"]}` is refused like the other protected keys.
   - `test_config_edit.py::test_ci_merge_method_field`: the form lists `ci.merge_method` as an enum with options `["merge","squash","rebase"]`. Saving `rebase` keeps the file's comments. Saving `admin` is refused.
-- [ ] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_config.py agentflow/tests/test_config_edit.py -k "auto_merge or merge_method or merge_failed"`. Expected: they fail.
-- [ ] **Step 3: Implement** the defaults (`auto_merge: []` with a comment saying it is protected and lists lanes, and `merge_method: squash`), the key tuples, `auto_merge_problems`, `NEVER_RESOLVED`, the `_PROTECTED_KEYS` entry, the enum field, and the `hitl.py` help text for `merge_failed`. The help text says: "The PR was not merged. `approve` waits for CI once more and tries the merge once; `reject` ends the run with the PR ready for review." Then add the two §14 lines in the playbook.
-- [ ] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_config.py agentflow/tests/test_config_edit.py agentflow/tests/test_hitl.py`, then `bin/agentflow validate` (expected: `0 warnings`), then `uvx ruff@0.17.4 check .`.
-- [ ] **Step 5: Commit**: "Add ci.auto_merge and ci.merge_method".
+- [x] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_config.py agentflow/tests/test_config_edit.py -k "auto_merge or merge_method or merge_failed"`. Expected: they fail.
+- [x] **Step 3: Implement** the defaults (`auto_merge: []` with a comment saying it is protected and lists lanes, and `merge_method: squash`), the key tuples, `auto_merge_problems`, `NEVER_RESOLVED`, the `_PROTECTED_KEYS` entry, the enum field, and the `hitl.py` help text for `merge_failed`. The help text says: "The PR was not merged. `approve` waits for CI once more and tries the merge once; `reject` ends the run with the PR ready for review." Then add the two §14 lines in the playbook.
+- [x] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_config.py agentflow/tests/test_config_edit.py agentflow/tests/test_hitl.py`, then `bin/agentflow validate` (expected: `0 warnings`), then `uvx ruff@0.17.4 check .`.
+- [x] **Step 5: Commit**: "Add ci.auto_merge and ci.merge_method".
 
 ### Task 4: Factor `sync_and_push` out of `confirm_mergeable`
 
