@@ -79,9 +79,13 @@ def held_then(waiter: tuple[threading.Thread, dict]) -> None:
 
 
 def write_file(text: str) -> None:
+    """Replace the file under the lock the heartbeat takes. A held run's `wait` reads the file and renames a new one
+    over it, so an unlocked write that lands between the two is lost (the garbage vanishes, and the test fails)."""
     path = governor.window_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    with governor.WindowFile()._locked() as held:
+        assert held, "could not take the usage window lock"
+        path.write_text(text, encoding="utf-8")
 
 
 def prime_one_second() -> None:
