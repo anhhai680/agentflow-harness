@@ -19,6 +19,9 @@ work_source: {kind: backlog, path: backlog.yml}   # one module per item of `back
 backlog:
   ignore_specs: ["agentflow-playbook.md", "agentflow-harness-issue-status.md"]   # docs in `project.docs.specs` that are not backlog items
 
+issues:
+  sync_label: "*"   # every open GitHub issue becomes a Backlog card (issues labelled `bug` go to the bug lane)
+
 skills:
   map:                          # the skill `agentflow next` names for each kind of next step
     decide: grilling

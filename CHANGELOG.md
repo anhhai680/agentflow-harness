@@ -7,6 +7,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.27] - 2026-12-01
+
+### Changed
+- This repository's pack turns on the GitHub issue sync (`issues.sync_label: "*"`), so every open issue of agentflow-harness shows as a Backlog card on the dashboard.
+
 ## [3.26] - 2026-11-30
 
 ### Added
