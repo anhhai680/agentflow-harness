@@ -13,7 +13,7 @@ from conftest import run_git
 from test_ci import PASS, PIPE, go, position, to_ship
 
 from agentflow import auto_merge, ci_lane, overlays, run_control
-from agentflow.gitops import MergeState
+from agentflow.gitops import GitError, MergeState
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance
 
@@ -164,6 +164,36 @@ def test_eligible_bug_run_merges(flow_repo, gh, notified):
     assert run.id in " ".join(comment) and pushed in " ".join(comment)
     assert f"merged {test_ci.URL}" in " ".join(notified)
     assert not skips(flow_repo, run)
+
+
+def _assert_merged_despite(flow_repo, run, failure: str) -> None:
+    [failed] = flow_repo.events(run, failure)
+    assert failed["error"]
+    assert position(run, "pr_merged") < position(run, failure)
+    assert position(run, failure) < position(run, "step_finished", key="ship/ci", summary=f"merged: {test_ci.URL}")
+    assert run.state["status"] == "done"
+
+
+def test_failed_pr_comment_is_an_event_not_a_stop(flow_repo, gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_FAIL_ON", "pr comment")
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    _assert_merged_despite(flow_repo, run, "pr_comment_failed")
+    assert not flow_repo.events(run, "branch_delete_failed")
+
+
+def test_failed_branch_delete_is_an_event_not_a_stop(flow_repo, gh, monkeypatch):
+    def refuse(worktree, branch, protect):
+        raise GitError("remote: refusing to delete the branch")
+
+    monkeypatch.setattr(ci_lane, "delete_remote_branch", refuse)
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    _assert_merged_despite(flow_repo, run, "branch_delete_failed")
+    assert not flow_repo.events(run, "pr_comment_failed")
+    assert [c for c in gh.calls() if c[:2] == ["pr", "comment"]]
 
 
 def test_unlisted_lane_never_merges(flow_repo, gh):
