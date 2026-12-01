@@ -266,11 +266,11 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
   - It returns `("done", sha)` or `("stopped", "")`. Each failure raises its stop exactly as the loop body does today, with the same summaries.
 - `confirm_mergeable` keeps its signature, its rounds and its final `blocked` text, and calls `sync_and_push` in its loop.
 
-- [ ] **Step 1: Write the failing test.** `test_sync.py::test_sync_and_push_returns_pushed_sha`: on a branch behind `origin/main` with no conflict, `sync_and_push(phase, finish_step, key)` returns `("done", sha)`, where `sha` equals `git rev-parse origin/<branch>` afterwards. Base it on the existing `confirm_mergeable` test setup in that file.
-- [ ] **Step 2: Run it and see it fail.** Run `PYTEST agentflow/tests/test_sync.py -k sync_and_push`. Expected: `AttributeError`.
-- [ ] **Step 3: Implement** the method, and make `confirm_mergeable` call it.
-- [ ] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_sync.py agentflow/tests/test_ci.py`, then `uvx ruff@0.17.4 check .`. Expected: every existing `confirm_mergeable` test passes unchanged.
-- [ ] **Step 5: Commit**: "Factor the sync-and-push round out of confirm_mergeable".
+- [x] **Step 1: Write the failing test.** `test_sync.py::test_sync_and_push_returns_pushed_sha`: on a branch behind `origin/main` with no conflict, `sync_and_push(phase, finish_step, key)` returns `("done", sha)`, where `sha` equals `git rev-parse origin/<branch>` afterwards. Base it on the existing `confirm_mergeable` test setup in that file.
+- [x] **Step 2: Run it and see it fail.** Run `PYTEST agentflow/tests/test_sync.py -k sync_and_push`. Expected: `AttributeError`.
+- [x] **Step 3: Implement** the method, and make `confirm_mergeable` call it.
+- [x] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_sync.py agentflow/tests/test_ci.py`, then `uvx ruff@0.17.4 check .`. Expected: every existing `confirm_mergeable` test passes unchanged.
+- [x] **Step 5: Commit**: "Factor the sync-and-push round out of confirm_mergeable".
 
 ### Task 5: The merge in the `ci` step: eligibility, the merge, after the merge, re-entry and the claim
 

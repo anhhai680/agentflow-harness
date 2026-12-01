@@ -324,6 +324,19 @@ def test_a_merge_after_the_audit_runs_the_sync_gates_in_full(flow_repo, gh, git,
     assert remerge and all("tier" not in e and e["passed"] for e in remerge)
 
 
+def test_sync_and_push_returns_pushed_sha(flow_repo, gh, git):
+    run = begin(flow_repo)
+    own_work(flow_repo, run, {"mine.txt": "mine\n"})
+    target_moves(flow_repo, git, {"upstream.txt": "theirs\n"})
+    phase = flow_repo.cfg.phases["ship"]
+    finish = next(s for s in phase.steps if s.id == "finish")
+    executor = flow_repo.executor(run)
+    outcome, sha = executor.sync_and_push(phase, finish, "ship/finish")
+    assert outcome == "done"
+    assert sha == git(flow_repo.origin, "rev-parse", run.state["branch"]).strip()
+    assert on_origin(git, flow_repo, run, "upstream.txt") == "theirs\n"
+
+
 def test_an_unclear_verdict_is_left_to_ci(flow_repo, gh, git, monkeypatch):
     monkeypatch.setenv("FAKE_GH_MERGEABLE", "UNKNOWN")
     run = begin(flow_repo)

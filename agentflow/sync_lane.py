@@ -293,32 +293,39 @@ class SyncLane:
         gates check it at the full tier, whatever its `gate_tier`, and in a vuln run the probe checks it before the
         push (`conformance.probe_before_push`): a resolution that took the target's vulnerable lockfile stops there."""
         rounds = int(self.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS))
-        full = replace(step, sync=replace(step.sync, gate_tier="full")) if step.sync is not None else step
-        branch = str(self.run.state.get("branch") or "")
         for attempt in range(rounds + 1):
             if self._mergeable(url) != "CONFLICTING":
                 return "done"
             if attempt == rounds:
                 break
-            if self.run_sync(phase, full, key) != "done":
-                return "stopped"
-            if not self.runner_commits_only(key):
-                return "stopped"
-            try:
-                sha = head(self.worktree)
-            except (GitError, subprocess.CalledProcessError) as exc:
-                raise_hitl(self.cfg, self.run, "blocked", key, f"Could not read HEAD of {self.worktree}: {exc}")
-                return "stopped"
-            if not probe_before_push(self.cfg, self.run, self.worktree, key):
-                return "stopped"
-            try:
-                push(self.worktree, branch, sha=sha)
-            except GitError as exc:
-                raise_hitl(self.cfg, self.run, "blocked", key, f"Could not push {branch} after syncing it: {exc}")
+            if self.sync_and_push(phase, step, key)[0] != "done":
                 return "stopped"
         raise_hitl(self.cfg, self.run, "blocked", key,
                    f"{url} still conflicts with origin/{self.cfg.project.fork_from} after {rounds} sync(s).")
         return "stopped"
+
+    def sync_and_push(self, phase: Phase, step: Step, key: str) -> tuple[str, str]:
+        """One round of bringing the target in and pushing the result, with the `sync` gates at the full tier and the
+        vuln probe before the push. Returns `("done", pushed sha)`, or `("stopped", "")` once a stop is raised."""
+        full = replace(step, sync=replace(step.sync, gate_tier="full")) if step.sync is not None else step
+        branch = str(self.run.state.get("branch") or "")
+        if self.run_sync(phase, full, key) != "done":
+            return "stopped", ""
+        if not self.runner_commits_only(key):
+            return "stopped", ""
+        try:
+            sha = head(self.worktree)
+        except (GitError, subprocess.CalledProcessError) as exc:
+            raise_hitl(self.cfg, self.run, "blocked", key, f"Could not read HEAD of {self.worktree}: {exc}")
+            return "stopped", ""
+        if not probe_before_push(self.cfg, self.run, self.worktree, key):
+            return "stopped", ""
+        try:
+            push(self.worktree, branch, sha=sha)
+        except GitError as exc:
+            raise_hitl(self.cfg, self.run, "blocked", key, f"Could not push {branch} after syncing it: {exc}")
+            return "stopped", ""
+        return "done", sha
 
     def _mergeable(self, url: str) -> str:
         pause = min(float(self.cfg.ci.get("poll_s", 0) or 0), 3.0)
