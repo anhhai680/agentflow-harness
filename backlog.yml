@@ -143,6 +143,7 @@ items:
     issue: 78
     notes: "Proposal §13. Optional: built when asked for."
   - id: issue-79
+    spec: docs/agentflow-issue-79-proposal.md
     title: "GitHub issue #79"
     status: ready
     issue: 79
