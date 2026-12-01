@@ -270,7 +270,7 @@ flowchart TB
 | | `bug_eval.py` | Red/green expectations: the regression test must fail, then the fix must make it pass. |
 | | `intake.py` | What a bug or eval run starts from (`--issue`, `--log`, `--task`). |
 | | `sync_lane.py` | `finish` merges `origin/<fork_from>` and resolves conflicts in an agent session. |
-| | `ci_lane.py` | Waits for CI, fixes failures, marks the PR ready. It never merges. |
+| | `ci_lane.py` | Waits for CI, fixes failures, marks the PR ready. It merges only for a lane `ci.auto_merge` lists, inside the `ci` step (rules in `auto_merge.py`). |
 | | `sizing.py` / `sizing_lane.py` | A read-only sizer session answers a checklist, and a pure rule picks `low`/`medium`/`high` effort. |
 | | `route.py` / `route_lane.py` | Triages a run at its start into an `XS`/`S`/`M`/`L` route profile, which can drop ceremony but never an obligation. |
 | | `governor.py` / `governor_lane.py` | Holds runs against Claude's 5-hour and 7-day usage windows, using a machine-wide file. It fails open. |
@@ -280,7 +280,8 @@ flowchart TB
 | | `doubt.py` | Adversarial review of a spec or plan before approval, reconcile rounds, dispositions and stop rules. |
 | | `overlays.py` | The security overlay: extra skills, a review agent and an approval note when `security_path` holds. |
 | **Safety** | `guards.py` | Refuses forbidden paths, `.agentflow/**`, moving `HEAD`, user-only skills and rejected trailers. |
-| | `gitops.py`, `commit_checks.py` | The only code that commits and pushes. Includes the hardened `read_blob` / `verified_tree_paths`. |
+| | `gitops.py`, `commit_checks.py` | The only code that commits, pushes and (for `ci.auto_merge`) merges, always through `gh` in the runner: `pr_merge_state`, `pr_merge`, `pr_comment`, `delete_remote_branch`. Includes the hardened `read_blob` / `verified_tree_paths`. |
+| | `auto_merge.py` | Pure rules of the auto-merge: eligibility, the skip reasons, the merge state's next action and the `gh pr merge` argv. Reads no file and no clock. |
 | | `workspace.py`, `run_env.py`, `safeio.py` | The one writable dir outside the worktree, the agent and gate environment, and writes that never follow symlinks. |
 | | `policy.py`, `conformance.py` | Obligations (`verified`, `reviewed`, `plan_approved`, `red_then_green`, plus the pack's), audited at `finish`. |
 | **State** | `events.py` | Append-only `events.jsonl` (`seq`, `ts`, `type`, `by`) with a file lock, plus `RunLock`. |
@@ -481,10 +482,17 @@ flowchart LR
     C1 -->|failure| C2["ci_fix session<br/>(.github/workflows/** forbidden)"]
     C2 --> C1
     C1 -->|green| C3["mark PR ready for review"]
-    C3 --> Done(["Human reviews and merges"])
+    C3 -->|lane not in ci.auto_merge| Done(["Human reviews and merges"])
+    C3 -->|lane in ci.auto_merge| M1{"eligible and<br/>mergeable?"}
+    M1 -->|conflicts or base moved| M2["sync_and_push, back to CI"]
+    M2 --> C1
+    M1 -->|skip: reason in auto_merge_skipped| Done
+    M1 -->|yes| M3["gh pr merge --match-head-commit<br/>(runner only)"]
+    M3 -->|refused| MF["merge_failed → human"]
+    M3 -->|merged| M4["pr_merged, claim release,<br/>branch delete, comment"]
 ```
 
-The runner **never merges**. Merging is always a human decision.
+The runner merges **only** for a lane that `ci.auto_merge` lists (default none), inside the `ci` step, after CI passed on the current base and the conformance audit passed (`auto_merge.py` holds the pure rules). Everything else is a skip with a reason (`auto_merge_skipped`): the PR stays ready for a human. The merge is pinned to the pushed sha, never uses `--admin`, `--auto` or `--delete-branch`, and a refusal stops the run as `merge_failed` (a human decides). Without the setting, merging is always a human decision.
 
 ---
 
@@ -508,6 +516,8 @@ flowchart TB
     K -->|no, has recommended answer| Auto["runner takes the recommendation"]
     K -->|yes| Inbox
 ```
+
+**`merge_failed`** (a stop of the `ci` step, `config.NEVER_RESOLVED`): GitHub refused the auto-merge for a reason other than a moved head (a disallowed method, permissions, an outage). No resolver session retries a merge. `approve` waits for CI once more and tries the merge once; `reject` ends the run with the PR left ready for review.
 
 **Doubt review** (`doubt.py`): before a human sees a spec or a plan, a fresh `role: review` session reviews it adversarially. Its `critical`, `high` and `medium` findings open **reconcile rounds**, in which only the reconcile step (which may change only its `output` file) and the review run again. Findings are numbered `R<round>-F<n>`, each one gets a disposition, and stop rules (`unchanged`, `disputed`, `theater`, `bounded`) end the rounds. The approval page shows every finding's disposition.
 
@@ -594,7 +604,7 @@ flowchart TB
 |---|---|
 | **Engine floor** (a pack can't remove it) | non-empty `gate_sets.verify`; `.agentflow/**` always forbidden in a run; no user-only skills; at least one refine round for `critical`/`high`/`medium` findings; budget is a hard stop |
 | **Guards** (`guards.py`) | forbidden paths, pack edits, `HEAD` moves, user-only skills, `reject_trailers` (for example, `Constraints-Approved-By`). Checked after every call and again before each commit and the push |
-| **Git** (`gitops.py`) | only the runner commits and pushes, only on top of the `HEAD` it recorded, push by sha, never `--force`, never merge |
+| **Git** (`gitops.py`) | only the runner commits and pushes, only on top of the `HEAD` it recorded, push by sha, never `--force`, merge only a PR of a lane `ci.auto_merge` lists (never an agent, never `--admin`) |
 | **Filesystem** (`workspace.py`, `safeio.py`) | one writable dir outside the worktree; input copies replaced rather than written through; no symlink following |
 | **Brief integrity** (`brief.py`) | repo rules and skills read at the fork commit through hardened, verified git reads, never from the worktree |
 | **Config trust** (`config_trust.py`) | decides which config a resumed run may use |

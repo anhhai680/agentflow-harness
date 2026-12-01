@@ -480,14 +480,14 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Write the docs above.** Read each file by section (`grep -n '^## '`). Don't change any engine prompt (`agentflow/prompts/*.md`), so no `pack_fix.Retired` entry is needed. If one does change, add the entry.
-- [ ] **Step 2: Bump the version.** Read the current `ENGINE_VERSION`, raise both files to the next minor, rename `## [Unreleased]` to `## [<new>] - 2026-12-01`, and open a fresh empty `## [Unreleased]`. If `main` moved past that version, bump past it.
-- [ ] **Step 3: Verify.** Run these:
+- [x] **Step 1: Write the docs above.** Read each file by section (`grep -n '^## '`). Don't change any engine prompt (`agentflow/prompts/*.md`), so no `pack_fix.Retired` entry is needed. If one does change, add the entry.
+- [x] **Step 2: Bump the version.** Read the current `ENGINE_VERSION`, raise both files to the next minor, rename `## [Unreleased]` to `## [<new>] - 2026-12-01`, and open a fresh empty `## [Unreleased]`. If `main` moved past that version, bump past it.
+- [x] **Step 3: Verify.** Run these:
   - `PYTEST agentflow/tests/test_portability.py agentflow/tests/test_packaging.py`
   - `bin/agentflow validate` (expected: `0 warnings`)
   - `git diff --exit-code agentflow/tests/fixtures/explain/` (expected: no output)
   - `uvx ruff@0.17.4 check .` (expected: `All checks passed!`)
-- [ ] **Step 4: Commit**: "Document auto-merge and release it".
+- [x] **Step 4: Commit**: "Document auto-merge and release it".
 
 ---
 
