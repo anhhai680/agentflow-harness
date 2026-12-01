@@ -14,6 +14,7 @@ from test_ci import PASS, PIPE, go, position, to_ship
 
 from agentflow import auto_merge, ci_lane, overlays, run_control
 from agentflow.gitops import MergeState
+from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance
 
 URL = "https://github.com/o/r/pull/42"
@@ -481,3 +482,74 @@ def test_no_finish_sync_blocks(flow_repo, gh, monkeypatch):
     assert "no `sync:`" in run.state["waiting"]["summary"]
     assert not [e for e in flow_repo.events(run, "agent_started") if "sync" in (e.get("step") or "")]  # no session
     assert not merges(gh) and not flow_repo.events(run, "auto_merge_synced")
+
+
+# ---------------------------------------------------------------- when the merge fails
+
+
+REFUSED = "Merge commits are not allowed"
+
+
+def resolver_sessions(flow_repo) -> list[str]:
+    return [c["step"] for c in flow_repo.calls() if "resolve" in c["step"]]
+
+
+def test_head_moved_on_merge_refusal(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    monkeypatch.setenv("FAKE_GH_HEAD_AFTER_MERGE", "c" * 40)  # a person pushes just as the merge is asked for
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    [refused] = flow_repo.events(run, "auto_merge_refused")
+    assert refused["head"] == "c" * 40
+    [skipped] = skips(flow_repo, run)
+    assert (skipped["reason"], skipped["detail"]) == ("head_moved", "c" * 40)
+    assert position(run, "auto_merge_refused") < position(run, "auto_merge_skipped")
+    assert len(merges(gh)) == 1 and not flow_repo.events(run, "pr_merged")
+
+
+def test_merge_failed_stops_and_approve_retries_once(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    monkeypatch.setenv("FAKE_GH_MERGE_FAIL", REFUSED)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "waiting_human"
+    waiting = run.state["waiting"]
+    assert waiting["kind"] == "merge_failed" and REFUSED in waiting["summary"] and "(squash)" in waiting["summary"]
+    assert len(merges(gh)) == 1 and not resolver_sessions(flow_repo)
+    watching = len(flow_repo.events(run, "ci_watching"))
+    monkeypatch.delenv("FAKE_GH_MERGE_FAIL")
+    approve(run, "ship/ci", by="me")
+    assert go(flow_repo, run) == "done"
+    assert len(flow_repo.events(run, "ci_watching")) == watching + 1
+    assert len(merges(gh)) == 2 and flow_repo.events(run, "pr_merged") and not skips(flow_repo, run)
+
+
+def test_merge_failed_twice_is_a_new_stop(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    monkeypatch.setenv("FAKE_GH_MERGE_FAIL", REFUSED)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "waiting_human"
+    approve(run, "ship/ci", by="me")
+    assert go(flow_repo, run) == "waiting_human"
+    assert run.state["waiting"]["kind"] == "merge_failed" and REFUSED in run.state["waiting"]["summary"]
+    assert len(merges(gh)) == 2 and not resolver_sessions(flow_repo)
+    assert not flow_repo.events(run, "pr_merged")
+
+
+def test_merge_failed_approve_rechecks_base(flow_repo, gh, monkeypatch, tmp_path):
+    from conftest import land_on_origin
+
+    gh.play(PASS)
+    monkeypatch.setenv("FAKE_GH_MERGE_FAIL", REFUSED)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "waiting_human"
+    assert run.state["waiting"]["kind"] == "merge_failed"
+    monkeypatch.delenv("FAKE_GH_MERGE_FAIL")
+    land_on_origin(flow_repo, tmp_path, {"docs/landed-after-failure.md": "landed\n"}, fetch=False)
+    approve(run, "ship/ci", by="me")
+    assert go(flow_repo, run) == "done"
+    [synced] = flow_repo.events(run, "auto_merge_synced")
+    assert synced["reason"] == "base_moved"
+    first, second = merges(gh)
+    assert second[second.index("--match-head-commit") + 1] == synced["sha"]
+    assert first[first.index("--match-head-commit") + 1] != synced["sha"]
+    assert position(run, "auto_merge_synced") < position(run, "pr_merged")

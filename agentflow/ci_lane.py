@@ -407,10 +407,25 @@ class CILane:
         try:
             pr_merge(self.worktree, args)
         except GhError as exc:
-            self._ci_raise("blocked", key, f"CI passed, but {url} could not be merged: {exc}")
-            return "stopped"
+            return self._merge_refused(key, url, sha, exc)
         self._after_merge(key, url, sha)
         return "done"
+
+    def _merge_refused(self, key: str, url: str, sha: str, error: GhError) -> MergeOutcome:
+        """`gh pr merge` failed. A head GitHub now has other than the pushed one means a person pushed since the
+        merge state was read (`--match-head-commit` refused it): the pull request stays ready, never merged, never
+        watched again. Any other failure is a `merge_failed` stop; an approve re-enters the wait loop for one more
+        try, and a second failure is a new stop."""
+        try:
+            head = pr_merge_state(self.worktree, url).head
+        except GhError:
+            head = sha  # unreadable: the refusal itself is what a person must look at
+        if head != sha:
+            self.run.emit("auto_merge_refused", key=key, head=head)
+            return self._merge_skip(key, "head_moved", head)
+        method = auto_merge.method(self.cfg)
+        self._ci_raise("merge_failed", key, f"{url} could not be merged ({method}): {str(error)[:EVENT_EXTRA_MAX]}")
+        return "stopped"
 
     def _merge_state(self, url: str) -> MergeState:
         """GitHub's merge state of the pull request; an `UNKNOWN` verdict (GitHub is still working it out) is read

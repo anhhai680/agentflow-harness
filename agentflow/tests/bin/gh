@@ -46,6 +46,8 @@ exits 1. `api advisories?<query>` (the query URL-decoded) prints the advisories 
 `title` is `$FAKE_GH_TITLE` (default `Fix it`), `number` is 42 and `state` is `$FAKE_GH_STATE` (default OPEN).
 `pr merge` is logged and prints nothing; it fails with exit 1 and `$FAKE_GH_MERGE_FAIL` as stderr when that is set, and
 with `Head branch was modified` when `$FAKE_GH_HEAD` is set and differs from its `--match-head-commit` value.
+`$FAKE_GH_HEAD_AFTER_MERGE` (a sha) makes `pr merge` fail with `Head branch was modified` and every later merge-state view
+report that sha as `headRefOid` (the place is kept in `$FAKE_GH_LOG.moved`): a person pushed just before the merge.
 `pr comment` is logged and prints nothing (`$FAKE_GH_FAIL_ON="pr comment"` makes it fail).
 `api repos/{owner}/{repo}` (nothing after the repository) prints `$FAKE_GH_REPO`, by default
 `{"allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true}`.
@@ -99,6 +101,11 @@ if args[:2] == ["pr", "view"] and os.environ.get("FAKE_GH_VIEW_JSON") is not Non
     print(os.environ["FAKE_GH_VIEW_JSON"])
     sys.exit(0)
 if args[:2] == ["pr", "merge"]:
+    if os.environ.get("FAKE_GH_HEAD_AFTER_MERGE"):  # a person pushed just before: the merge is refused, the head moved
+        with open((log or "/tmp/fake_gh") + ".moved", "w", encoding="utf-8") as handle:
+            handle.write("1")
+        sys.stderr.write("Head branch was modified. Review the latest commit and try again.\n")
+        sys.exit(1)
     if os.environ.get("FAKE_GH_MERGE_FAIL"):
         sys.stderr.write(os.environ["FAKE_GH_MERGE_FAIL"] + "\n")
         sys.exit(1)
@@ -225,6 +232,8 @@ elif args[:2] == ["pr", "view"] and "--json" in args and args[args.index("--json
     with open(cursor, "w", encoding="utf-8") as handle:
         handle.write(str(at + 1))
     head = os.environ.get("FAKE_GH_HEAD")
+    if os.environ.get("FAKE_GH_HEAD_AFTER_MERGE") and os.path.exists((log or "/tmp/fake_gh") + ".moved"):
+        head = os.environ["FAKE_GH_HEAD_AFTER_MERGE"]
     if not head:  # as the `headRefOid` view: the sha `origin` has for the branch checked out here, else 40 `a`
         import subprocess
 

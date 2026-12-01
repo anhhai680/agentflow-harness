@@ -394,7 +394,7 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
   - `approve` on that stop re-enters `run_ci`. The re-entry rule from Task 5 sends it to the wait loop: one poll, then eligibility, pre-merge and one merge.
   - A second failure is a new `merge_failed`. `merge_failed` is in `NEVER_RESOLVED` (Task 3), so the resolver never takes it.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_head_moved_on_merge_refusal`:
     - The fake `gh` reports the pushed head on the first view, then `"c"*40` once `pr merge` was called.
     - To do that, add `FAKE_GH_HEAD_AFTER_MERGE` to the fake `gh` and document it in its header.
@@ -404,10 +404,10 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
     - Clear the variable and `approve`. There is one more `ci_watching`, then exactly one more `pr merge`, then `pr_merged`, and the run is `done`.
   - `test_merge_failed_twice_is_a_new_stop`: keep the variable set across the approve. The run waits with a second `merge_failed`, after two `pr merge` calls in total.
   - `test_merge_failed_approve_rechecks_base`: after the first `merge_failed`, push a commit to origin `main`, then `approve`. Expected: `auto_merge_synced(reason="base_moved")` before the second `pr merge`, whose `--match-head-commit` is the new synced sha.
-- [ ] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_auto_merge.py -k "merge_failed or head_moved"`.
-- [ ] **Step 3: Implement** the behaviour above.
-- [ ] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_auto_merge.py agentflow/tests/test_ci.py agentflow/tests/test_hitl.py`, then `uvx ruff@0.17.4 check .`.
-- [ ] **Step 5: Commit**: "Stop as merge_failed, or skip a moved head, when the merge fails".
+- [x] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_auto_merge.py -k "merge_failed or head_moved"`.
+- [x] **Step 3: Implement** the behaviour above.
+- [x] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_auto_merge.py agentflow/tests/test_ci.py agentflow/tests/test_hitl.py`, then `uvx ruff@0.17.4 check .`.
+- [x] **Step 5: Commit**: "Stop as merge_failed, or skip a moved head, when the merge fails".
 
 ### Task 8: The signals `auto_merged` and `auto_merge_skipped:<reason>`
 
