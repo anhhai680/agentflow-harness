@@ -5,9 +5,15 @@ from __future__ import annotations
 import types
 
 import pytest
+import test_ci
+import test_conformance
+import test_vuln_lane
+from conftest import run_git
+from test_ci import PASS, PIPE, go, position, to_ship
 
-from agentflow import auto_merge
+from agentflow import auto_merge, ci_lane, overlays, run_control
 from agentflow.gitops import MergeState
+from agentflow.pipeline import RunOptions, advance
 
 URL = "https://github.com/o/r/pull/42"
 SHA = "a" * 40
@@ -117,3 +123,187 @@ def test_method_and_listed():
     assert auto_merge.method(_cfg(merge_method="rebase")) == "rebase"
     assert auto_merge.listed(_cfg(auto_merge=["bug"]), "bug")
     assert not auto_merge.listed(_cfg(auto_merge=None), "bug")
+
+
+# --------------------------------------------------------------------------- the merge in the `ci` step
+
+gh = test_ci.gh
+notified = test_ci.notified
+ci_gh = test_conformance.ci_gh
+
+
+def merging(*lanes: str) -> dict:
+    return {**PIPE, "ci": {**PIPE["ci"], "auto_merge": list(lanes)}}
+
+
+def merges(gh) -> list[list[str]]:
+    return [c for c in gh.calls() if c[:2] == ["pr", "merge"]]
+
+
+def skips(flow, run) -> list[dict]:
+    return flow.events(run, "auto_merge_skipped")
+
+
+def test_eligible_bug_run_merges(flow_repo, gh, notified):
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    pushed = [e["sha"] for e in run.events.read() if e["type"] in ("pr_updated", "pr_opened") and e.get("sha")][-1]
+    [call] = merges(gh)
+    [trailer] = [a for a in call if a.startswith("--body=")]
+    assert call == ["pr", "merge", test_ci.URL, "--squash", "--match-head-commit", pushed,
+                    "--subject=Fix it (#42)", trailer]
+    assert trailer != "--body=" and "Co-Authored-By" in trailer
+    [merged] = flow_repo.events(run, "pr_merged")
+    assert (merged["url"], merged["sha"], merged["method"]) == (test_ci.URL, pushed, "squash")
+    assert position(run, "pr_merged") < position(run, "step_finished", key="ship/ci", summary=f"merged: {test_ci.URL}")
+    assert run_git(flow_repo.origin, "branch", "--list", run.state["branch"]).strip() == ""
+    [comment] = [c for c in gh.calls() if c[:2] == ["pr", "comment"]]
+    assert run.id in " ".join(comment) and pushed in " ".join(comment)
+    assert f"merged {test_ci.URL}" in " ".join(notified)
+    assert not skips(flow_repo, run)
+
+
+def test_unlisted_lane_never_merges(flow_repo, gh):
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("feature"))
+    assert go(flow_repo, run) == "done"
+    assert not merges(gh) and not skips(flow_repo, run)
+    [finished] = [e for e in flow_repo.events(run, "step_finished") if e["key"] == "ship/ci"]
+    assert finished["summary"] == f"ready for review: {test_ci.URL}"
+
+
+def test_pack_ci_block_without_keys_never_merges(flow_repo, gh):
+    gh.play(PASS)
+    run = to_ship(flow_repo, PIPE)
+    assert go(flow_repo, run) == "done"
+    assert not merges(gh) and not skips(flow_repo, run)
+
+
+def _fail_conformance(monkeypatch, passed: bool = False) -> None:
+    """The audit at `finish` records `passed` as its verdict, whatever the hand-made evidence of the run shows."""
+    from agentflow import feature_lane
+
+    real = feature_lane.audit
+
+    def failing(cfg, run, worktree, ctx, key):
+        ok = real(cfg, run, worktree, ctx, key)
+        run.emit("conformance_checked", key=key, tree="x", enforce="report", passed=passed, missing=[])
+        return ok
+
+    monkeypatch.setattr(feature_lane, "audit", failing)
+
+
+def test_skip_conformance(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    _fail_conformance(monkeypatch)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    [skip] = skips(flow_repo, run)
+    assert skip["reason"] == "conformance"
+    assert not merges(gh)
+    [finished] = [e for e in flow_repo.events(run, "step_finished") if e["key"] == "ship/ci"]
+    assert finished["summary"] == f"ready for review: {test_ci.URL}"
+
+
+def test_skip_security_path(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    monkeypatch.setattr(overlays, "security_path", lambda cfg, ctx: True)
+    assert go(flow_repo, run) == "done"
+    assert [s["reason"] for s in skips(flow_repo, run)] == ["security_path"]
+    assert not merges(gh)
+
+
+def test_skip_human_override(flow_repo, gh):
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    run.emit("hitl_approved", by="me", kind="dependency_review_failed", key="ship/ci")
+    assert go(flow_repo, run) == "done"
+    assert [s["reason"] for s in skips(flow_repo, run)] == ["human_override"]
+    assert not merges(gh)
+
+
+def test_skip_vuln_code_change(flow_repo, gh_alerts, monkeypatch, tmp_path):
+    vl = test_vuln_lane
+    vl._ci_checks(monkeypatch, tmp_path, vl.CI_PASS)
+    _fail_conformance(monkeypatch, passed=True)  # so that the vuln rule, not conformance, is what stops the merge
+    patch = {**vl.CI_PATCH, "ci": {**vl.CI_PATCH["ci"], "auto_merge": ["vuln"]}}
+    run = vl._at_ship(flow_repo, write={"app.py": "import requests\n"}, patch=patch, autopilot=True)
+    assert advance(run, flow_repo.cfg, RunOptions()) == "done"
+    [scope] = flow_repo.events(run, "vuln_scope")
+    assert scope["code_paths"] == ["app.py"]
+    [skip] = skips(flow_repo, run)
+    assert skip["reason"] == "vuln_code_change"
+    assert not [c for c in vl._gh_calls(gh_alerts) if c[:2] == ["pr", "merge"]]
+
+
+def _vuln_executor(flow_repo, monkeypatch, tmp_path, write=None):
+    """The `ci` lane of a vuln run whose patch ran (and wrote `write` beside `requirements.txt`), and its head."""
+    vl = test_vuln_lane
+    vl._ci_checks(monkeypatch, tmp_path, vl.CI_PASS)
+    run = vl._at_ship(flow_repo, write=write, patch=vl.CI_PATCH)
+    return flow_repo.executor(run), run_git(run.state["worktree"], "rev-parse", "HEAD").strip()
+
+
+def test_vuln_changed_names_a_code_path(flow_repo, gh_alerts, monkeypatch, tmp_path):
+    lane, sha = _vuln_executor(flow_repo, monkeypatch, tmp_path, {"app.py": "import requests\n"})
+    assert lane._vuln_changed(sha) == ["app.py"]
+
+
+def test_vuln_changed_is_empty_for_a_manifest_only_change(flow_repo, gh_alerts, monkeypatch, tmp_path):
+    lane, sha = _vuln_executor(flow_repo, monkeypatch, tmp_path)
+    assert lane._vuln_changed(sha) == []
+
+
+def test_vuln_changed_is_empty_for_another_lane(flow_repo):
+    run = flow_repo.new_run()  # a feature run
+    assert flow_repo.executor(run)._vuln_changed("0" * 40) == []
+
+
+def test_vuln_changed_counts_an_unreadable_diff_as_a_code_change(flow_repo, gh_alerts, monkeypatch, tmp_path):
+    lane, _ = _vuln_executor(flow_repo, monkeypatch, tmp_path, {"app.py": "import requests\n"})
+    assert lane._vuln_changed("f" * 40) == ["(unreadable)"]
+
+
+def test_vuln_changed_starts_at_the_last_merge_the_runner_pushed(flow_repo, gh_alerts, monkeypatch, tmp_path):
+    lane, sha = _vuln_executor(flow_repo, monkeypatch, tmp_path, {"app.py": "import requests\n"})
+    lane.run.emit("auto_merge_synced", key="ship/ci", sha=sha, target=sha)  # nothing is left to diff from there
+    assert lane._vuln_changed(sha) == []
+
+
+def test_paused_before_merge_never_merges(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    real = ci_lane.pr_merge_state
+
+    def pausing(worktree, url):
+        run_control.pause(run, "me")
+        return real(worktree, url)
+
+    monkeypatch.setattr(ci_lane, "pr_merge_state", pausing)
+    assert go(flow_repo, run) == "paused"
+    assert not merges(gh)
+
+
+def test_reentry_after_ready_still_merges(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    real = ci_lane.CILane._auto_merge
+    calls = {"n": 0}
+
+    def once(self, phase, key, url):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("boom")
+        return real(self, phase, key, url)
+
+    monkeypatch.setattr(ci_lane.CILane, "_auto_merge", once)
+    with pytest.raises(RuntimeError):
+        go(flow_repo, run)
+    assert len(flow_repo.events(run, "pr_marked_ready")) == 1 and not merges(gh)
+    assert go(flow_repo, run) == "done"
+    assert len(merges(gh)) == 1
+    assert len(flow_repo.events(run, "pr_marked_ready")) == 1
+    assert len([e for e in flow_repo.events(run, "step_finished") if e["key"] == "ship/ci"]) == 1
+    assert flow_repo.events(run, "pr_merged")

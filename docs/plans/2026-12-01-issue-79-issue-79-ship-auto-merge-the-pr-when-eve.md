@@ -310,7 +310,7 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
   - `_pushed_sha` also reads `auto_merge_synced`.
   - In `pipeline.advance`'s `finally`, right after `claim_sync.sync_quietly(cfg, run)`: when `run.refresh()["status"] == "done"` and `auto_merge.merged_here(run.events.read())`, call `claim_sync.release_merged(cfg, Path(run.repo), fetch=True)`. Wrap it so it never raises, the same way the code around it does.
 
-- [ ] **Step 1: Write the failing tests** in `test_auto_merge.py`. Reuse `test_ci.py`'s helpers: import `Gh`, `PIPE`, `PASS`, `URL`, `go` and `to_ship`, or move the shared ones to a small module-level helper in `test_ci.py` that both files import. The setup patch is `{**PIPE, "ci": {**PIPE["ci"], "auto_merge": ["bug"]}}`.
+- [x] **Step 1: Write the failing tests** in `test_auto_merge.py`. Reuse `test_ci.py`'s helpers: import `Gh`, `PIPE`, `PASS`, `URL`, `go` and `to_ship`, or move the shared ones to a small module-level helper in `test_ci.py` that both files import. The setup patch is `{**PIPE, "ci": {**PIPE["ci"], "auto_merge": ["bug"]}}`.
   - `test_eligible_bug_run_merges`:
     - The run ends `done`.
     - `gh.calls` has exactly one `pr merge`, with argv `["pr","merge",URL,"--squash","--match-head-commit",<pushed sha>,"--subject=Fix it (#42)","--body=<trailer>"]`.
@@ -330,10 +330,10 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
     - Expected: the step goes back to the wait loop and then merges. There is exactly one `pr_marked_ready` and one `step_finished` for the key.
   - `test_ci.py::test_nothing_is_ever_merged` stays as it is and passes, because the lane isn't listed.
   - `test_claim_runs.py::test_auto_merged_run_releases_claim`: a backlog pack with claims on and an auto-merged bug run. After `advance` returns `done`, the run's claim ref is gone from origin and the events hold `claim_released(reason="merged")`.
-- [ ] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_auto_merge.py agentflow/tests/test_claim_runs.py -k "merge or merged"`. Expected: the integration tests fail.
-- [ ] **Step 3: Implement** the behaviour above.
-- [ ] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_ci.py agentflow/tests/test_auto_merge.py agentflow/tests/test_claim_runs.py agentflow/tests/test_sync.py`, then `git diff --exit-code agentflow/tests/fixtures/explain/`, then `uvx ruff@0.17.4 check .`.
-- [ ] **Step 5: Commit**: "Merge an eligible PR in the ci step".
+- [x] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_auto_merge.py agentflow/tests/test_claim_runs.py -k "merge or merged"`. Expected: the integration tests fail.
+- [x] **Step 3: Implement** the behaviour above.
+- [x] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_ci.py agentflow/tests/test_auto_merge.py agentflow/tests/test_claim_runs.py agentflow/tests/test_sync.py`, then `git diff --exit-code agentflow/tests/fixtures/explain/`, then `uvx ruff@0.17.4 check .`.
+- [x] **Step 5: Commit**: "Merge an eligible PR in the ci step".
 
 ### Task 6: Before the merge: closed, conflicts, a moved base, and the unmergeable states
 

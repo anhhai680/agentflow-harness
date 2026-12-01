@@ -1,4 +1,5 @@
-"""The `ci` step: wait for GitHub CI on the run's pull request, fix what fails, mark it ready. Never merge.
+"""The `ci` step: wait for GitHub CI on the run's pull request, fix what fails, mark it ready. Never merge, except
+for a lane `ci.auto_merge` lists (`_auto_merge`).
 
 The runner does every `gh` call and every push; an agent only edits the tree, under the same guards as any
 step, plus the step's `forbid`. Each round is:
@@ -13,7 +14,9 @@ step, plus the step's `forbid`. Each round is:
 2. All passing or skipped: in a vuln run with `vuln.dependency_review`, GitHub's dependency review of the pushed head
    must name no new advisory at or above `vuln.min_severity` (`vuln.review_dependencies`); a hit is a `new_advisory`
    stop and a review that cannot be read a `dependency_review_failed` one, and a person's approval accepts that head
-   only. Then refresh the pull request's body, mark it ready, and finish.
+   only. Then refresh the pull request's body and mark it ready. A run of a lane `ci.auto_merge` lists then merges
+   the pull request itself when it is eligible and mergeable (`_auto_merge`, `auto_merge.py`); every other run, and
+   an eligible one that is not mergeable, finishes with the pull request ready for review.
 
 A draft opened early (`ci.early_pr_after`, `pr_opened` with `early`) is watched only once `finish` has audited and
 updated it (`pr_updated`); before that the step stops as if no pull request were open. Its checks are read only while
@@ -36,7 +39,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import claim_sync
+from agentflow import auto_merge, claim_sync, overlays
 from agentflow.autonomy import AUTO_BY
 from agentflow.config import Config, Phase, Step
 from agentflow.conformance import probe_before_push
@@ -45,23 +48,30 @@ from agentflow.gates import gates_ok, run_gates
 from agentflow.gitops import (
     GhError,
     GitError,
+    base_contained,
+    delete_remote_branch,
     head,
     job_log,
     mark_pr_ready,
     pr_checks,
+    pr_comment,
     pr_head,
+    pr_merge,
+    pr_merge_state,
     push,
     rerun_failed,
     update_pr_body,
 )
+from agentflow.guards import changed_paths
 from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
 from agentflow.issue_status import link
-from agentflow.vuln import REVIEW_STOPS, review_dependencies
+from agentflow.vuln import REVIEW_STOPS, code_change_paths, review_dependencies
 
 if TYPE_CHECKING:
     from agentflow.state import Run
 
 Outcome = Literal["done", "skipped", "stopped"]
+MergeOutcome = Literal["done", "stopped", "wait"]
 Verdict = Literal["pass", "fail", "stopped"]
 GOOD = ("pass", "skipping")
 PENDING = ("pending",)
@@ -99,7 +109,12 @@ class CILane:
         url = str(opened[-1]["url"])
         self._early = bool(opened[-1].get("early"))
         link(self.run)  # a link that failed at `finish` gets another try; a no-op once `issue_linked` is logged
-        if any(e["type"] == "pr_marked_ready" for e in events):
+        ready = [i for i, e in enumerate(events) if e["type"] == "pr_marked_ready"]
+        lane = str(self.run.state.get("pipeline") or "")
+        if ready and not (
+            auto_merge.listed(self.cfg, lane)
+            and not any(e["type"] in ("pr_merged", "auto_merge_skipped") for e in events[ready[-1] :])
+        ):
             self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
             return "done"
         first = True
@@ -117,7 +132,15 @@ class CILane:
                 if review in REVIEW_STOPS:
                     self._ci_raise(review, key, summary)
                     return "stopped"
-                return self._ready(key, url)
+                if self._ready(key, url) != "done":
+                    return "stopped"
+                if not auto_merge.listed(self.cfg, lane):
+                    self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
+                    return "done"
+                outcome = self._auto_merge(phase, key, url)
+                if outcome != "wait":
+                    return outcome
+                continue
             if fixes >= int(self.cfg.ci["fix_rounds"]):
                 return self._ci_stop(key, f"CI is still failing after {fixes} fix round(s): {detail}.", self._report(key, checks))
             before = head(self.worktree)
@@ -143,11 +166,12 @@ class CILane:
 
     def _pushed_sha(self) -> str:
         """The sha the runner pushed last to the pull request: of the `pr_updated`, `pr_opened`, `ci_round` and
-        `base_synced` events (the merge `confirm_mergeable` pushes when GitHub calls the PR conflicting) that carry
-        one, the latest by seq; "" when none does. `finish`'s own merge comes before its `pr_updated`, so it never
+        `base_synced` events (the merge `confirm_mergeable` pushes when GitHub calls the PR conflicting) and
+        `auto_merge_synced` events (the merge the auto-merge pushes before it merges) that carry one, the latest by seq; "" when none does. `finish`'s own merge comes before its `pr_updated`, so it never
         shadows it. A merge committed but never pushed names a sha GitHub does not show: that is stale, never a pass."""
         shas = [str(e["sha"]) for e in self.run.events.read()
-                if e["type"] in ("pr_updated", "pr_opened", "ci_round", "base_synced") and e.get("sha")]
+                if e["type"] in ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced")
+                and e.get("sha")]
         return shas[-1] if shas else ""
 
     def _stale_head(self, url: str) -> str:
@@ -343,9 +367,85 @@ class CILane:
         except GhError as exc:
             self._ci_raise("blocked", key, f"CI passed, but {url} could not be marked ready: {exc}")
             return "stopped"
-        self.run.emit("pr_marked_ready", by=AUTO_BY, url=url, key=key)
+        if not any(e["type"] == "pr_marked_ready" for e in self.run.events.read()):
+            self.run.emit("pr_marked_ready", by=AUTO_BY, url=url, key=key)
+        return "done"
+
+    def _auto_merge(self, phase: Phase, key: str, url: str) -> MergeOutcome:
+        """Merge the ready pull request when its lane is listed and it is eligible and mergeable: "done" (merged,
+        or skipped with `auto_merge_skipped`, the step finished either way), "stopped", or "wait" (CI must pass again
+        first). Nothing is merged for a run that is paused or ended by now."""
+        sha = self._pushed_sha()
+        lane = str(self.run.state.get("pipeline") or "")
+        security = overlays.security_path(self.cfg, self.ctx)
+        reason = auto_merge.eligibility(self.cfg, self.run.events.read(), lane, security, self._vuln_changed(sha))
+        if reason:
+            return self._merge_skip(key, reason)
+        try:
+            state = pr_merge_state(self.worktree, url)
+        except GhError as exc:
+            return self._merge_skip(key, "unknown", f"GitHub's merge state could not be read: {exc}")
+        action = auto_merge.pre_merge(state, base_contained(self.worktree, self.cfg.project.fork_from, sha))
+        if action.kind == "sync":  # the pre-merge sync is not built yet: leave the pull request for review
+            return self._merge_skip(key, "unknown", action.reason)
+        if action.kind == "skip":
+            return self._merge_skip(key, action.reason, action.detail)
+        self.run.refresh()
+        if halted(self.run.state["status"]):  # a pause or a cancel since the wait: the merge waits for a person
+            return "stopped"
+        args = auto_merge.merge_args(auto_merge.method(self.cfg), url, sha, state.title, state.number,
+                                     self.cfg.project.commit_trailer)
+        try:
+            pr_merge(self.worktree, args)
+        except GhError as exc:
+            self._ci_raise("blocked", key, f"CI passed, but {url} could not be merged: {exc}")
+            return "stopped"
+        self._after_merge(key, url, sha)
+        return "done"
+
+    def _after_merge(self, key: str, url: str, sha: str) -> None:
+        """Everything after a merge that landed, none of it a stop: each failure is an event and the next step goes on."""
+        method = auto_merge.method(self.cfg)
+        self.run.emit("pr_merged", key=key, url=url, sha=sha, method=method)
+        claim_sync.release_merged(self.cfg, Path(self.run.repo), fetch=True)
+        branch = str(self.run.state.get("branch") or "")
+        try:
+            delete_remote_branch(self.worktree, branch, self.cfg.project.fork_from)
+        except GitError as exc:
+            self.run.emit("branch_delete_failed", key=key, branch=branch, error=str(exc)[:EVENT_EXTRA_MAX])
+        notify_run(self.cfg, self.run, f"merged {url} at {sha} ({method})")
+        try:
+            pr_comment(self.worktree, url, f"Merged by agentflow run {self.run.id} after CI passed on {sha}")
+        except GhError as exc:
+            self.run.emit("pr_comment_failed", key=key, url=url, error=str(exc)[:EVENT_EXTRA_MAX])
+        self.run.emit("step_finished", key=key, status="done", summary=f"merged: {url}")
+
+    def _merge_skip(self, key: str, reason: str, detail: str = "") -> MergeOutcome:
+        """The pull request stays ready for review: record why it was not merged, and finish the step."""
+        opened = [e for e in self.run.events.read() if e["type"] == "pr_opened"]
+        url = str(opened[-1]["url"]) if opened else ""
+        self.run.emit("auto_merge_skipped", key=key, reason=reason, detail=detail[:EVENT_EXTRA_MAX])
         self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
         return "done"
+
+    def _vuln_code_paths(self, sha: str) -> list[str]:
+        """The paths `sha` changes since the run's base (or the last merge it pushed) that are no dependency file.
+        Raises `GitError` or `subprocess.CalledProcessError` when git cannot list them."""
+        events = self.run.events.read()
+        synced = [str(e["target"]) for e in events if e["type"] in ("base_synced", "auto_merge_synced") and e.get("target")]
+        start = synced[-1] if synced else str(self.run.state.get("base_sha") or "")
+        changed = changed_paths(self.worktree, f"{start}^{{tree}}", f"{sha}^{{tree}}")
+        return code_change_paths(self.cfg, changed)
+
+    def _vuln_changed(self, sha: str) -> list[str]:
+        """What a vuln run changed beside dependency files, for `auto_merge.eligibility`; none for any other run.
+        Paths git cannot list count as a code change: no merge rests on a diff nobody read."""
+        if self.run.state.get("pipeline") != "vuln":
+            return []
+        try:
+            return self._vuln_code_paths(sha)
+        except (GitError, subprocess.CalledProcessError):
+            return ["(unreadable)"]
 
     def _ci_stop(self, key: str, summary: str, extra: str = "") -> Outcome:
         self._ci_raise(STOP, key, summary, extra)
@@ -353,6 +453,23 @@ class CILane:
 
     def _ci_raise(self, kind: str, key: str, summary: str, extra: str = "") -> None:
         raise_hitl(self.cfg, self.run, kind, key, summary, extra=extra)
+
+
+def _ci_finish_step(cfg: Config, phase: Phase) -> Step | None:
+    """The phase's first `type: finish` step that has a `sync:` sub-step (inside groups too): the one whose session
+    the pre-merge sync runs. None when the phase has none."""
+    del cfg  # the phase carries its own steps
+
+    def walk(steps: list[Step]) -> Step | None:
+        for step in steps:
+            if step.type == "finish" and step.sync is not None:
+                return step
+            found = walk(step.steps)
+            if found is not None:
+                return found
+        return None
+
+    return walk(phase.steps)
 
 
 def _finish_keys(cfg: Config) -> set[str]:
