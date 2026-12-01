@@ -160,17 +160,19 @@ FAMILIES: dict[str, tuple[str, bool]] = {
     "turns_to_first_edit": ("lower", True),   # a phase: mean API call of a fresh session that first edited a file
     "context_tokens": ("lower", True),        # a phase: mean tokens of the graph context a prompt carried
     "questions_to_human": ("lower", False),   # answers a person gave to the run's questions
+    "auto_merged": ("higher", False),         # pull requests the runner merged itself, present only for a run that did
+    "auto_merge_skipped": ("lower", True),    # a reason: times the runner left a pull request for a person to merge
 }
 # Families that count events: a run with none has a true 0, so a key absent from a run's signals reads as 0 here.
 # The plain ones (`ci_rounds`, `rollovers`, `progress_not_updated`) are always present, and `fix_attempts` and
 # `human_rejections` are present for every phase of the run; the open-parameter ones (`guard_trips`,
-# `permission_denied`, `stop`) are present only for a parameter that occurred.
+# `permission_denied`, `stop`, `auto_merge_skipped`) are present only for a parameter that occurred.
 COUNT_FAMILIES = frozenset({"fix_attempts", "guard_trips", "permission_denied", "stop", "human_rejections",
                             "ci_rounds", "rollovers", "progress_not_updated", "conformance_missing", "conformance_waived",
                             "gate_reruns", "refine_rounds", "effort_escalations", "undersized",
                             "sizer_fallbacks", "full_suite_runs", "route_upgrades", "compactions", "usage_holds",
                             "parked_units", "park_resume_rework", "waves", "parallel_demoted", "scope_violations",
-                            "waves_dissolved", "parallel_candidates", "questions_to_human"})
+                            "waves_dissolved", "parallel_candidates", "questions_to_human", "auto_merge_skipped"})
 DOUBT_FIELDS = (("doubt_blocking", "first_blocking"), ("doubt_rounds", "rounds"), ("doubt_noise", "noise"),
                 ("doubt_misread", "misread"), ("doubt_open", "open"), ("doubt_actionable", "actionable"))
 RECONCILE = "reconcile"  # `phase_rejected.kind` of a round the runner opens on a doubt review's findings
@@ -533,7 +535,7 @@ def run_signals(events: list[dict], metrics: dict, *, full_suite: Collection[str
     out: dict[str, float] = _first_pass(events)
     counts: dict[str, Counter[str]] = {name: Counter() for name in (
         "fix_attempts", "guard_trips", "permission_denied", "stop", "human_rejections", "review_blocking",
-        "refine_rounds", "effort_escalations", "undersized", "sizer_fallbacks")}
+        "refine_rounds", "effort_escalations", "undersized", "sizer_fallbacks", "auto_merge_skipped")}
     decided: dict[str, tuple[Any, Any]] = {}
     plain: Counter[str] = Counter()
     audit: dict | None = None
@@ -599,6 +601,11 @@ def run_signals(events: list[dict], metrics: dict, *, full_suite: Collection[str
             plain[{"ci_round": "ci_rounds", "rolled_over": "rollovers", "compacted": "compactions"}.get(etype, etype)] += 1
         elif etype == "run_held" and ev.get("reason") == USAGE_HOLD:
             plain["usage_holds"] += 1
+        elif etype == "pr_merged":
+            plain["auto_merged"] += 1
+        elif etype == "auto_merge_skipped":
+            if ev.get("reason"):
+                counts["auto_merge_skipped"][str(ev["reason"])] += 1
     for key, (_level, source) in decided.items():  # a step's last decision: a retried plan sizer counts once
         if source == "fallback" and (phase := _phase_of(key)):
             counts["sizer_fallbacks"][phase] += 1
@@ -606,6 +613,8 @@ def run_signals(events: list[dict], metrics: dict, *, full_suite: Collection[str
         out.update({f"{family}:{param}": n for param, n in found.items()})
     out.update({name: plain[name] for name in ("ci_rounds", "rollovers", "progress_not_updated", "compactions",
                                                "usage_holds")})
+    if plain["auto_merged"]:  # only a run whose pull request the runner merged
+        out["auto_merged"] = plain["auto_merged"]
     if routed:  # only a run that was triaged has a route to upgrade
         out["route_upgrades"] = plain["route_upgrades"]
     if speculated:  # only a run that planned ahead has a plan to redo

@@ -424,15 +424,15 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
   - `"auto_merge_skipped"` in `COUNT_FAMILIES`
   - A run's signals hold `auto_merged: 1` for each `pr_merged` event, and `auto_merge_skipped:<reason>: n` for each reason.
 
-- [ ] **Step 1: Write the failing test.** `test_signals.py::test_auto_merge_signals`:
+- [x] **Step 1: Write the failing test.** `test_signals.py::test_auto_merge_signals`:
   - Events `[pr_merged]` give `signals["auto_merged"] == 1`.
   - Events with two `auto_merge_skipped(reason="blocked")` give `signals["auto_merge_skipped:blocked"] == 2`.
   - A run with neither has no `auto_merged` key, as the other plain families behave. Copy whichever convention `ci_rounds` follows.
   - `lessons` accepts `auto_merge_skipped:blocked` as a valid `target`.
-- [ ] **Step 2: Run it and see it fail.** Run `PYTEST agentflow/tests/test_signals.py -k auto_merge`.
-- [ ] **Step 3: Implement** the two families and the counting.
-- [ ] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_signals.py agentflow/tests/test_lessons.py`, then `uvx ruff@0.17.4 check .`.
-- [ ] **Step 5: Commit**: "Count auto-merges and their skips as signals".
+- [x] **Step 2: Run it and see it fail.** Run `PYTEST agentflow/tests/test_signals.py -k auto_merge`.
+- [x] **Step 3: Implement** the two families and the counting.
+- [x] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_signals.py agentflow/tests/test_lessons.py`, then `uvx ruff@0.17.4 check .`.
+- [x] **Step 5: Commit**: "Count auto-merges and their skips as signals".
 
 ### Task 9: `doctor` checks the merge method against the repository's settings
 

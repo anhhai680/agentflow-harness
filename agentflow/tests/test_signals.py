@@ -107,7 +107,7 @@ def test_open_parameter_counts_stay_absent_and_count_families_are_lower_is_bette
     out = run_signals([], EMPTY_METRICS)
     assert not [k for k in out if k.split(":")[0] in ("guard_trips", "permission_denied", "stop")]
     assert COUNT_FAMILIES <= set(FAMILIES) and all(FAMILIES[f][0] == "lower" for f in COUNT_FAMILIES - {"waves"})
-    assert isinstance(COUNT_FAMILIES, frozenset) and len(COUNT_FAMILIES) == 27
+    assert isinstance(COUNT_FAMILIES, frozenset) and len(COUNT_FAMILIES) == 28
 
 
 def test_cost_per_task_divides_by_the_steps_that_called_an_agent():
@@ -151,7 +151,23 @@ def test_parse_target_accepts_only_the_vocabulary():
 def test_every_family_has_a_direction_and_a_parameter_flag():
     assert all(d in ("lower", "higher") and isinstance(p, bool) for d, p in FAMILIES.values())
     assert FAMILIES["gate_first_pass"] == ("higher", True) and FAMILIES["rework_pct"] == ("lower", False)
-    assert len(FAMILIES) == 56
+    assert len(FAMILIES) == 58
+
+
+def test_auto_merge_signals():
+    merged = run_signals([_ev("pr_merged", key="ship/ci", url="u", method="squash")], EMPTY_METRICS)
+    assert merged["auto_merged"] == 1 and not [k for k in merged if k.startswith("auto_merge_skipped")]
+    skipped = run_signals([_ev("auto_merge_skipped", key="ship/ci", reason="blocked", detail="x"),
+                           _ev("auto_merge_skipped", key="ship/ci", reason="blocked", detail="y"),
+                           _ev("auto_merge_skipped", key="ship/ci", reason="head_moved", detail="z")], EMPTY_METRICS)
+    assert skipped["auto_merge_skipped:blocked"] == 2 and skipped["auto_merge_skipped:head_moved"] == 1
+    assert "auto_merged" not in skipped
+    bare = run_signals([], EMPTY_METRICS)  # a run with neither has neither key: it never tried
+    assert "auto_merged" not in bare and not [k for k in bare if k.startswith("auto_merge_skipped")]
+    assert FAMILIES["auto_merged"] == ("higher", False) and FAMILIES["auto_merge_skipped"] == ("lower", True)
+    assert "auto_merge_skipped" in COUNT_FAMILIES and "auto_merged" not in COUNT_FAMILIES
+    assert parse_target("auto_merge_skipped:blocked") == ("auto_merge_skipped", "blocked")
+    assert parse_target("auto_merged") == ("auto_merged", None) and parse_target("auto_merged:x") is None
 
 
 def test_aggregate_means_over_runs_that_have_the_key():
