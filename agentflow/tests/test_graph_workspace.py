@@ -3,8 +3,10 @@ and the relink into the workspace's links file."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
+import re
 import shutil
 import sqlite3
 import time
@@ -14,8 +16,10 @@ from pathlib import Path
 import pytest
 import yaml
 from conftest import ENGINE, PYTHON_CONFIG, run_git, user_config_file
+from test_graph_build import need_grammars, spy_on_parser
 
 from agentflow import graph_build, graph_links, graph_store, layers, pack
+from agentflow import graph_workspace
 from agentflow.graph_workspace import RelinkResult, enabled, member_id, members, relink, settings_for, share_of
 
 WORKSPACE = ENGINE / "tests" / "fixtures" / "workspace"
@@ -45,12 +49,14 @@ class Workspace:
 
 
 def write_user(repos: list[Path], graph: bool | None = True, text: str | None = None,
-               roots: tuple[Path, ...] = ()) -> Path:
+               roots: tuple[Path, ...] = (), calls: list[str] | None = None) -> Path:
     path = user_config_file()
     if text is None:
         block: dict = {"roots": [str(r) for r in roots]} if roots else {"repos": [str(r) for r in repos]}
         if graph is not None:
             block["graph"] = graph
+        if calls is not None:
+            block["calls"] = calls
         text = yaml.safe_dump({"workspace": block})
     path.write_text(text, encoding="utf-8")
     return path
@@ -345,7 +351,8 @@ def test_lib_routes_are_indexed(workspace, capsys, monkeypatch):  # K3b success 
     assert routes == {
         ("http:GET:/v1/users/:", "openapi.yaml", 9), ("http:POST:/v1/users", "openapi.yaml", 13),
         ("http:GET:/invoices", "api/billing.openapi.json", 5),
-        ("grpc:toylib.greet.v1.Greeter/SayHello", GREET_PROTO, 6)}
+        ("grpc:toylib.greet.v1.Greeter/SayHello", GREET_PROTO, 6),
+        ("http:GET:/v1/greetings/:", "toylib/api.py", 8), ("http:POST:/v1/greetings", "toylib/api.py", 14)}  # K3c
     monkeypatch.chdir(workspace.lib)
 
     def query(*words: str) -> list[dict]:
@@ -354,7 +361,8 @@ def test_lib_routes_are_indexed(workspace, capsys, monkeypatch):  # K3b success 
 
     get, post, invoices = "http:GET:/v1/users/:", "http:POST:/v1/users", "http:GET:/invoices"
     assert {h["name"] for h in query("users")} == {get, post}  # a word of its path
-    assert [h["name"] for h in query("addUser")] == [post, get]  # its operationId: `add` is in no other word
+    # its operationId: `add` is in no other word of the OpenAPI routes (K3c: `add_greeting`'s route holds it, ranked last)
+    assert [h["name"] for h in query("addUser")] == [post, get, "http:POST:/v1/greetings"]
     assert query("getUser")[0]["name"] == get
     assert [h["name"] for h in query("list")] == [invoices]  # a word only `listInvoices` holds
     assert {h["name"] for h in query("account")} == {get, post, invoices}  # a word of its summary
@@ -1012,3 +1020,321 @@ def test_with_the_key_off_the_run_is_k2s(flow_repo, gh, tmp_path):  # criterion 
     assert "impact_listed" not in {e["type"] for e in run.events.read()}
     assert not graph_links.links_path().exists() and not (run.dir / graph_links.RUN_FILE).exists()
     assert not list(graph_links.links_path().parent.glob("*.sqlite*"))
+
+
+# --------------------------------------------------------------------------- workspace.calls
+
+
+def verdicts() -> list[tuple[str, str, str]]:
+    return [(c.consumer, c.provider, c.verdict) for c in graph_workspace.call_lines()]
+
+
+def test_call_lines_resolve_against_members(workspace):
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib", "app -> nope"])
+    assert verdicts() == [("app", "lib", "linked"), ("app", "nope", "no such repository")]
+
+
+def test_call_lines_are_empty_with_no_workspace_and_never_raise(tmp_path):
+    user_config_file().write_text("{}\n", encoding="utf-8")
+    assert graph_workspace.call_lines() == []
+    user_config_file().write_text("workspace: [not, a, mapping]\n", encoding="utf-8")
+    assert graph_workspace.call_lines() == []
+
+
+def test_call_pairs_hold_the_linked_ids_and_the_notes_are_fixed(workspace):
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True,
+               calls=["app -> lib", "app -> nope", "lib -> app"])
+    _, found, _, calls = graph_workspace._members()
+    assert calls == (("app", "lib"), ("app", "nope"), ("lib", "app"))
+    pairs, lines, notes = graph_workspace.call_pairs(found, calls)
+    assert pairs == frozenset({(workspace.app_id, workspace.lib_id), (workspace.lib_id, workspace.app_id)})
+    assert [c.verdict for c in lines] == ["linked", "no such repository", "linked"]
+    assert notes == ["workspace.calls: app -> nope names no single repository of the workspace"]
+
+
+def test_a_name_two_members_share_resolves_to_nothing(tmp_path):
+    first = git_repo(WORKSPACE / "lib", tmp_path / "one" / "api", pack_text({"enabled": True}))
+    second = git_repo(WORKSPACE / "app", tmp_path / "two" / "api", pack_text({"enabled": True}))
+    other = git_repo(WORKSPACE / "stray", tmp_path / "two" / "web", None)
+    write_user([first, second, other], graph=True, calls=["web -> api", "api -> web"])
+    assert first.name == second.name == "api"
+    assert verdicts() == [("web", "api", "two repositories have this name"),
+                          ("api", "web", "two repositories have this name")]
+    _, found, _, calls = graph_workspace._members()
+    pairs, _, notes = graph_workspace.call_pairs(found, calls)
+    assert pairs == frozenset()
+    assert notes == ["workspace.calls: web -> api names no single repository of the workspace",
+                     "workspace.calls: api -> web names no single repository of the workspace"]
+
+
+def test_a_hashed_label_resolves(tmp_path):
+    odd = git_repo(WORKSPACE / "lib", tmp_path / "ws" / "Mobile App", pack_text({"enabled": True}))
+    plain = git_repo(WORKSPACE / "app", tmp_path / "ws" / "web", pack_text({"enabled": True}))
+    ident = member_id(odd)
+    assert re.fullmatch(r"repo-[0-9a-f]{8}", ident)
+    write_user([odd, plain], graph=True, calls=[f"web -> {ident}", f"{ident} -> web", "web -> Mobile"])
+    assert verdicts() == [("web", ident, "linked"), (ident, "web", "linked"), ("web", "Mobile", "no such repository")]
+    _, found, _, calls = graph_workspace._members()
+    pairs, _, _ = graph_workspace.call_pairs(found, calls)
+    assert pairs == frozenset({(member_id(plain), ident), (ident, member_id(plain))})
+
+
+def test_a_share_of_none_is_not_linked(workspace):
+    set_pack(workspace.lib, pack_text({"enabled": True, "share": "none"}))
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib", "lib -> app"])
+    assert verdicts() == [("app", "lib", "not linked"), ("lib", "app", "not linked")]
+    _, found, _, calls = graph_workspace._members()
+    pairs, _, notes = graph_workspace.call_pairs(found, calls)
+    assert pairs == frozenset() and notes == []  # no note for a line whose repository is not linked
+
+
+def test_calls_with_the_graph_off_link_nothing(workspace):
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=False, calls=["app -> lib"])
+    assert verdicts() == [("app", "lib", "not linked")]
+
+
+
+# --------------------------------------------------------------------------- HTTP rows (K3c)
+
+HTTP_ROWS_OF_APP = {
+    ("web.js", 5, "openapi.yaml", "http:GET:/v1/users/:"),
+    ("app/client.py", 9, "toylib/api.py", "http:POST:/v1/greetings")}
+
+
+def http_rows() -> set[tuple]:
+    return {(r.provider, r.consumer, r.consumer_path, r.line, r.provider_path, r.key, r.package_path, r.confidence)
+            for r in links().rows if r.grain == "http"}
+
+
+def app_calls_lib(ws: Workspace) -> set[tuple]:
+    return {(ws.lib_id, ws.app_id, path, line, provider_path, key, provider_path, "heuristic")
+            for path, line, provider_path, key in HTTP_ROWS_OF_APP}
+
+
+def other_rows() -> set[tuple]:
+    return {dataclasses.astuple(r) for r in links().rows if r.grain != "http"}
+
+
+def test_app_calls_lib_when_declared(workspace):
+    need_grammars()  # web.js's `fetch` is read by the TypeScript-family walker
+    APP = workspace.app_id
+    relink()
+    before = other_rows()
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
+    build_all()
+    result = relink()
+    http = {(r.consumer, r.consumer_path, r.provider_path, r.key) for r in links().rows if r.grain == "http"}
+    assert http == {
+        (APP, "web.js", "openapi.yaml", "http:GET:/v1/users/:"),
+        (APP, "app/client.py", "toylib/api.py", "http:POST:/v1/greetings")}
+    assert http_rows() == app_calls_lib(workspace)  # web.js:5 and app/client.py:9, heuristic, the provider's own key
+    assert other_rows() == before  # K3a's and K3b's rows are unchanged
+    assert result.joined == 1 and result.unchanged == 5 and result.notes == ()  # only (lib, app) is joined again
+    pairs = links().pairs
+    assert {ends for ends, pair in pairs.items() if pair.calls} == {(workspace.lib_id, workspace.app_id)}
+    assert pairs[(workspace.lib_id, workspace.app_id)].note == ""
+
+
+def test_removing_the_line_drops_the_rows_and_adding_it_joins_them_with_no_parse(workspace, capsys, monkeypatch):
+    need_grammars()
+    from agentflow import flow
+
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
+    assert relink().joined == 6 and http_rows() == app_calls_lib(workspace)
+    with_line = other_rows()
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True)
+    dropped = relink()
+    assert (dropped.joined, dropped.unchanged) == (1, 5) and http_rows() == set()
+    assert not any(pair.calls for pair in links().pairs.values()) and other_rows() == with_line
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
+    seen = spy_on_parser(monkeypatch)
+    monkeypatch.chdir(workspace.lib)
+    assert flow.main(["graph", "build", "--all"]) == 0
+    out = capsys.readouterr().out
+    assert seen == []  # no commit moved: nothing is parsed, and the line alone joins the pair again
+    assert "links: 1 pair joined, 5 unchanged, " in out
+    assert http_rows() == app_calls_lib(workspace) and other_rows() == with_line
+    assert links().pairs[(workspace.lib_id, workspace.app_id)].calls is True
+
+
+def test_no_http_row_without_a_line_or_with_share_none(workspace):
+    need_grammars()
+    everyone = [workspace.lib, workspace.app, workspace.stray]
+    relink()
+    assert http_rows() == set() and not any(pair.calls for pair in links().pairs.values())
+    # stray calls lib's `GET /v1/greetings/{}` with no line, and `lib -> stray` names the wrong direction
+    write_user(everyone, graph=True, calls=["app -> lib", "lib -> stray", "stray -> nope"])
+    result = relink()
+    assert http_rows() == app_calls_lib(workspace)  # none for stray
+    assert result.notes == ("workspace.calls: stray -> nope names no single repository of the workspace",)
+    assert {ends for ends, pair in links().pairs.items() if pair.calls} == {
+        (workspace.lib_id, workspace.app_id), (workspace.stray_id, workspace.lib_id)}
+    set_pack(workspace.app, pack_text({"enabled": False, "share": "none"}))
+    relink()
+    assert http_rows() == set()
+    set_pack(workspace.app, pack_text({"enabled": False}))
+    set_pack(workspace.lib, pack_text({"enabled": True, "share": "none"}))
+    relink()
+    assert http_rows() == set()
+    set_pack(workspace.lib, pack_text({"enabled": True}))
+    build_all()
+    relink()
+    assert http_rows() == app_calls_lib(workspace)
+    write_user(everyone, graph=False, calls=["app -> lib"])
+    assert relink() == RelinkResult(0, 0, 0, ())
+
+
+def test_a_line_that_names_no_single_repository_gives_a_note_and_no_row(workspace):
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> nope", "web -> lib"])
+    result = relink()
+    assert result.notes == ("workspace.calls: app -> nope names no single repository of the workspace",
+                            "workspace.calls: web -> lib names no single repository of the workspace")
+    assert http_rows() == set() and not any(pair.calls for pair in links().pairs.values())
+
+
+# --------------------------------------------------------------------------- K3c end to end (success criteria 1 and 4)
+
+API_CALLER = "app/client.py:9 calls POST /v1/greetings (http, heuristic), from toylib/api.py"
+OPENAPI_CALLER = "web.js:5 calls GET /v1/users/{} (http, heuristic), from openapi.yaml"
+ROUTE_CALLERS = {"toylib/api.py": API_CALLER, "openapi.yaml": OPENAPI_CALLER}  # each route file lib's change touches
+ROUTE_EDITS = {"toylib/api.py": "\n\n# Greetings are kept in memory.\n", "openapi.yaml": "# The accounts API.\n"}
+HTTP_OFF = ("line removed", "workspace.graph off", "share none on app")
+# A declared case changes one route file. An off case changes both, so an HTTP row of either would show.
+HTTP_CASES = [("declared", "toylib/api.py"), ("declared", "openapi.yaml"), *((off, "both") for off in HTTP_OFF)]
+
+
+def set_up_http(ws: Workspace, setup: str) -> None:
+    """The user file and packs of one of `HTTP_CASES`' setups. Each starts from `app -> lib` linked, so app's HTTP rows
+    exist in the links file before an off setup takes them away at the next relink."""
+    need_grammars()  # web.js's `fetch` is read by the TypeScript-family walker
+    build_all()  # a fixture built before the grammars reached uv's cache read web.js coarse: the build reads it again
+    everyone = [ws.lib, ws.app, ws.stray]
+    write_user(everyone, graph=True, calls=["app -> lib"])
+    relink()
+    assert http_rows() == app_calls_lib(ws)  # the positive control of every off setup
+    if setup == "line removed":
+        write_user(everyone, graph=True)
+    elif setup == "workspace.graph off":
+        write_user(everyone, graph=False, calls=["app -> lib"])
+    elif setup == "share none on app":
+        set_pack(ws.app, pack_text({"enabled": False, "share": "none"}))
+    else:
+        assert setup == "declared", setup
+
+
+def changed_routes(change: str) -> list[str]:
+    return list(ROUTE_CALLERS) if change == "both" else [change]
+
+
+def change_routes(ws: Workspace, change: str) -> None:
+    """lib's work tree changes its route file (`toylib/api.py` or `openapi.yaml`), or both."""
+    for rel in changed_routes(change):
+        target = ws.lib / rel
+        target.write_text(target.read_text(encoding="utf-8") + ROUTE_EDITS[rel], encoding="utf-8")
+
+
+@pytest.mark.parametrize("setup,change", HTTP_CASES)
+def test_graph_impact_lists_the_http_callers(workspace, capsys, monkeypatch, setup, change):  # K3c criterion 1
+    from agentflow import flow
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    set_up_http(workspace, setup)
+    relink()
+    change_routes(workspace, change)
+    monkeypatch.chdir(workspace.lib)
+    paths = [arg for rel in changed_routes(change) for arg in ("--path", rel)]
+    assert flow.main(["graph", "impact", *paths]) == 0
+    out = capsys.readouterr().out
+    assert "- stray" not in out and "stray" not in out
+    assert flow.main(["graph", "impact", *paths, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    http = [(group["repo"], row) for group in data["used_outside"] for row in group["rows"] if row["grain"] == "http"]
+    if setup == "declared":
+        caller = ROUTE_CALLERS[change]
+        assert [line for line in out.splitlines() if "(http, " in line] == [f"  - {caller}"]
+        assert out.index("- app (index at ") < out.index(caller) < out.index("Routes in the changed paths:")
+        [(repo, row)] = http
+        path, line = caller.split(" ", 1)[0].split(":")
+        key = {"toylib/api.py": "http:POST:/v1/greetings", "openapi.yaml": "http:GET:/v1/users/:"}[change]
+        assert repo == "app" and row["text"] == caller and row["key"] == key
+        assert (row["path"], row["line"], row["provider_path"], row["confidence"]) == (path, int(line), change, "heuristic")
+    else:
+        assert "(http, " not in out and http == []
+        assert "app/client.py" not in out and "web.js:5" not in out
+        if setup == "workspace.graph off":
+            assert "cross-repository links are off (workspace.graph)" in out
+        elif setup == "share none on app":
+            assert "- app (index at " not in out
+        else:  # the line removed: app is still linked, through K3a's package rows
+            assert "  - pyproject.toml depends on pypi/toylib (package, exact)" in out
+
+
+def test_graph_impact_drops_the_http_rows_of_a_line_removed_since_the_relink(workspace, capsys, monkeypatch):  # audit L3
+    from agentflow import flow
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    set_up_http(workspace, "declared")
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True)  # the line removed, and no relink since
+    assert http_rows() == app_calls_lib(workspace)  # the links file still holds app's HTTP rows
+    change_routes(workspace, "both")
+    monkeypatch.chdir(workspace.lib)
+    paths = [arg for rel in changed_routes("both") for arg in ("--path", rel)]
+    assert flow.main(["graph", "impact", *paths]) == 0
+    out = capsys.readouterr().out
+    assert "(http, " not in out and "app/client.py" not in out and "web.js:5" not in out
+    assert "  - pyproject.toml depends on pypi/toylib (package, exact)" in out  # app is still linked through K3a
+    assert flow.main(["graph", "impact", *paths, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [row for group in data["used_outside"] for row in group["rows"] if row["grain"] == "http"] == []
+
+
+# A Python call with credentials, a port and a query in its URL, and a webhook whose last segment is a 24-character token.
+TOKEN = "XyZ8abc0DEF1ghi2JKL3mno4"
+HOOKS = ('"""Call two services."""\n\nimport requests\n\n\ndef leak() -> None:\n'
+         '    requests.get("https://user:pass@host:8080/v1/x?key=abc")\n'
+         f'    requests.post("https://hooks.example.com/services/T0123/B0456/{TOKEN}")\n')
+SECRET_WORDS = ("user", "pass", "host", "abc", "8080", "example")  # not `hooks`: the file is `hooks.py`
+SECRET_TEXT = (TOKEN, "user:pass", "pass@host", "host:8080", "key=abc", "?key", "hooks.example.com")
+
+
+def secrets_in(text: str) -> list[str]:
+    """Each secret of `HOOKS` that `text` holds: a word of the URL standing alone (not inside `users` or a hex digest),
+    or a run of its characters."""
+    words = [w for w in SECRET_WORDS if re.search(rf"(?<![A-Za-z0-9]){w}(?![A-Za-z0-9])", text)]
+    return words + [t for t in SECRET_TEXT if t in text]
+
+
+def test_no_secret_reaches_a_store_show_or_links(workspace, capsys, monkeypatch):  # K3c success criterion 4
+    from agentflow import flow
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    assert secrets_in(HOOKS) == [*SECRET_WORDS, *SECRET_TEXT]  # the check finds every one where it is
+    (workspace.app / "app" / "hooks.py").write_text(HOOKS, encoding="utf-8")
+    run_git(workspace.app, "add", "-A")
+    run_git(workspace.app, "commit", "-q", "-m", "hooks")
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
+    build_all()
+    relink()
+    with sqlite3.connect(store_of(workspace.app)) as conn:
+        dump = "\n".join(conn.iterdump())
+    conn.close()
+    assert "'call:GET:/v1/x','app/hooks.py'" in dump and "'call:POST:/services/T0123/B0456/:','app/hooks.py'" in dump
+    assert secrets_in(dump) == []
+    store = store_of(workspace.app).read_bytes().decode("latin-1")
+    assert "call:GET:/v1/x" in store and secrets_in(store) == []
+    monkeypatch.chdir(workspace.app)
+    assert flow.main(["graph", "show", "app/hooks.py"]) == 0
+    shown = capsys.readouterr().out
+    assert shown.splitlines()[-2:] == ["  calls GET /v1/x (line 7)", "  calls POST /services/T0123/B0456/{} (line 8)"]
+    assert secrets_in(shown) == []
+    assert flow.main(["graph", "show", "app/hooks.py", "--json"]) == 0
+    assert secrets_in(capsys.readouterr().out) == []
+    assert http_rows() == app_calls_lib(workspace)  # the links file holds app's HTTP rows
+    with sqlite3.connect(graph_links.links_path()) as conn:
+        linked = "\n".join(conn.iterdump())
+    conn.close()
+    assert "http:POST:/v1/greetings" in linked and secrets_in(linked) == []
+    assert secrets_in(graph_links.links_path().read_bytes().decode("latin-1")) == []

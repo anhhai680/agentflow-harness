@@ -6,7 +6,8 @@ import pytest
 
 from agentflow import graph_markdown, graph_openapi, graph_proto, graph_python
 from agentflow.graph_manifest import extract as extract_manifest
-from agentflow.graph_model import Def, Facts, Import, Link, Ref, Section
+from agentflow.graph_http import HTTP_CANDIDATES, ROUTES_PER_CALL
+from agentflow.graph_model import Call, Def, Facts, Import, Link, Ref, Route, Section
 from agentflow.graph_resolve import file_node, npm_package, provided, resolve, wanted
 
 FILES = {
@@ -593,3 +594,183 @@ def test_wanted_asks_once_per_proto_type_name_and_stays_fast(monkeypatch):  # fi
     calls = []
     monkeypatch.setattr(graph_resolve, "proto_candidates", lambda *a: calls.append(a) or real(*a))
     assert wanted("p.proto", facts) == keys and len(calls) == 60
+
+
+# --- K3c: HTTP routes in code and the calls that reach them ---
+
+
+def _route(path: str, method: str = "GET", name: str = "h", line: int = 1) -> Route:
+    return Route("http", method, path, name, line, "", "")
+
+
+def _routes(lang: str, *routes: Route) -> Facts:
+    return Facts(lang=lang, routes=tuple(routes))
+
+
+def _calls(lang: str, *calls: tuple[str, str]) -> Facts:
+    return Facts(lang=lang, calls=tuple(Call(m, p, i + 1, "client") for i, (m, p) in enumerate(calls)))
+
+
+def _call_edges(path: str, facts: Facts, index: Idx) -> set[tuple[str, str, str, str]]:
+    _, edges = resolve("r", path, facts, index)
+    return {(e.src, e.dst, e.kind, e.confidence) for e in edges if e.dst.startswith("r:route:") and e.kind != "contains"}
+
+
+def test_code_routes_provide_http_and_segment_keys():
+    facts = Facts(lang="python", routes=(Route("http", "GET", "/v1/Greetings/:", "h", 1, "", ""),))
+    assert {"http:GET:/v1/Greetings/:", "httpseg:v1", "httpseg:greetings"} <= provided("a.py", facts)
+    assert not [k for k in provided("a.py", facts) if k.startswith("httpseg:") and k not in ("httpseg:v1", "httpseg:greetings")]
+    any_route = provided("A.cs", _routes("csharp", _route("/api/Orders", "ANY")))
+    assert {"http:ANY:/api/Orders", "httpseg:api", "httpseg:orders"} <= any_route
+
+
+def test_openapi_routes_provide_segment_keys_too():
+    facts = _contract("api/openapi.yaml", OPENAPI)
+    assert {"httpseg:v1", "httpseg:users"} <= provided("api/openapi.yaml", facts)
+
+
+def test_calls_want_call_and_their_last_eight_segments():
+    facts = Facts(lang="python", calls=(Call("GET", "/a/b/c/d/e/f/g/h/i/:", 1, "client"),))
+    keys = wanted("c.py", facts)
+    assert "call:GET:/a/b/c/d/e/f/g/h/i/:" in keys and "httpseg:b" in keys and "httpseg:a" not in keys
+    assert {k for k in keys if k.startswith("httpseg:")} == {f"httpseg:{s}" for s in "bcdefghi"}
+    assert not [k for k in keys if k.startswith(("http:", "httpseg::"))]  # a call provides nothing and wants no route key
+
+
+def test_a_call_gets_a_heuristic_edge_to_the_route_it_matches():
+    route = Facts(lang="python", routes=(Route("http", "GET", "/v1/greetings/:", "read_greeting", 3, "", ""),))
+    call = Facts(lang="python", calls=(Call("GET", "/v1/greetings/ann", 4, "client"),))
+    index = Idx({"toylib/api.py": route, "tests/test_api.py": call})
+    _, edges = resolve("r", "tests/test_api.py", call, index)
+    assert ("r:file:tests/test_api.py#", "r:route:toylib/api.py#http:GET:/v1/greetings/:", "references", "heuristic") in {
+        (e.src, e.dst, e.kind, e.confidence) for e in edges}
+    assert [e for e in edges if e.dst.startswith("r:route:")] == [e for e in edges if e.kind == "references"]
+    assert {e.origin for e in edges} == {"tests/test_api.py"}
+
+
+def test_no_edge_for_a_call_that_matches_nothing_or_only_itself():
+    both = Facts(lang="python", routes=(_route("/v1/greetings/:"),), calls=(Call("GET", "/v1/greetings/ann", 4, "client"),))
+    other_method = _routes("python", _route("/v1/greetings/:", "POST"))
+    stray = _calls("python", ("GET", "/v1/farewells/ann"), ("GET", "/greetings"))  # another word; one segment
+    index = Idx({"toylib/api.py": both, "other.py": other_method, "stray.py": stray})
+    assert _call_edges("toylib/api.py", both, index) == set()  # its own route, and a POST
+    assert _call_edges("stray.py", stray, index) == set()
+
+
+def test_java_and_go_files_get_call_edges_too():  # the early return is after the call edges
+    routes = _routes("python", _route("/v1/greetings/:"))
+    java = _calls("java", ("ANY", "/v1/greetings/ann"))
+    go = _calls("go", ("GET", "/api/v1/greetings/:"))
+    csharp = _calls("csharp", ("GET", "/V1/GREETINGS/x"))
+    index = Idx({"toylib/api.py": routes, "a/A.java": java, "b/b.go": go, "c/C.cs": csharp})
+    dst = "r:route:toylib/api.py#http:GET:/v1/greetings/:"
+    assert _call_edges("a/A.java", java, index) == {("r:file:a/A.java#", dst, "references", "heuristic")}
+    assert _call_edges("b/b.go", go, index) == {("r:file:b/b.go#", dst, "references", "heuristic")}
+    assert _call_edges("c/C.cs", csharp, index) == {("r:file:c/C.cs#", dst, "references", "heuristic")}
+
+
+def test_a_call_keeps_the_ten_best_routes_by_segments_then_path_then_key():
+    files = {f"f{i:02d}.py": _routes("python", _route("/a/:"), _route("/a/:", "ANY")) for i in range(8)}
+    files["z.py"] = _routes("python", _route("/v1/a/:"))  # three segments compared: first, whatever its path
+    files["c.py"] = _calls("python", ("GET", "/v1/a/b"))
+    got = sorted(dst for _, dst, _, _ in _call_edges("c.py", files["c.py"], Idx(files)))
+    kept = ["r:route:z.py#http:GET:/v1/a/:"] + [f"r:route:f{i:02d}.py#http:{m}:/a/:" for i in range(5) for m in ("ANY", "GET")]
+    assert len(kept) == 1 + 10 and ROUTES_PER_CALL == 10
+    assert got == sorted(kept[:ROUTES_PER_CALL])
+
+
+def test_a_route_or_a_call_off_the_grammar_gives_no_edge():
+    index = Idx({"bad.py": _routes("python", _route("v1/greetings/:"), _route("/v1/greetings/:", "FETCH")),
+                 "c.py": _calls("python", ("GET", "/v1/greetings/ann"))})
+    assert _call_edges("c.py", index.facts("c.py"), index) == set()
+    planted = Facts(lang="python", calls=(Call("GET", "v1/greetings", 1, "client"), Call("BREW", "/v1/greetings", 2, "client")))
+    index = Idx({"api.py": _routes("python", _route("/v1/greetings"), _route("/v1/greetings", "ANY")), "c.py": planted})
+    assert _call_edges("c.py", planted, index) == set()
+
+
+def test_resolve_asks_only_the_segment_keys_a_call_wants():
+    class Spy(Idx):
+        asked: set[str] = set()
+
+        def providers(self, key: str) -> list[str]:
+            self.asked.add(key)
+            return super().providers(key)
+
+    call = _calls("go", ("GET", "/a/b/c/d/e/f/g/h/i/j/:"), ("POST", "/v1/x"))
+    spy = Spy({"api.py": _routes("python", _route("/v1/x", "POST")), "c.go": call})
+    resolve("r", "c.go", call, spy)
+    assert {k for k in spy.asked if k.startswith("httpseg:")} == {k for k in wanted("c.go", call) if k.startswith("httpseg:")}
+    assert spy.asked <= wanted("c.go", call)
+
+
+def test_the_candidate_files_of_a_call_are_cut_to_those_sharing_most_segments():
+    files = {f"m/{i:03d}.py": _routes("python", _route(f"/api/x{i}")) for i in range(HTTP_CANDIDATES + 50)}
+    files["z/users.py"] = _routes("python", _route("/api/users/:"))  # sorts last, but shares two segments with the call
+    files["c.py"] = _calls("python", ("GET", "/api/users/7"))
+
+    class Spy(Idx):
+        opened: list[str] = []
+
+        def facts(self, path: str) -> Facts | None:
+            self.opened.append(path)
+            return super().facts(path)
+
+    spy = Spy(files)
+    assert _call_edges("c.py", files["c.py"], spy) == {("r:file:c.py#", "r:route:z/users.py#http:GET:/api/users/:", "references", "heuristic")}
+    scored = [p for p in spy.opened if p != "c.py"]
+    assert len(scored) == HTTP_CANDIDATES and scored[0] == "z/users.py" and scored[1:] == sorted(scored[1:])
+
+
+def test_a_crowded_repository_stays_bounded(monkeypatch):
+    import time
+
+    from agentflow import graph_http, graph_resolve
+
+    routes = tuple(_route(f"/api/:/r{j}") for j in range(200)) + (_route("/api/:"),)
+    files = {f"svc/{i:03d}.py": Facts(lang="python", routes=routes) for i in range(HTTP_CANDIDATES + 20)}
+    calls = Facts(lang="python", calls=tuple(Call("GET", f"/api/c{i}", i + 1, "client") for i in range(1000)))
+    files["c.py"] = calls
+    scored = []
+    real = graph_http.match
+    monkeypatch.setattr(graph_resolve, "match", lambda *a: scored.append(a) or real(*a))
+    started = time.monotonic()
+    _, edges = resolve("r", "c.py", calls, Idx(files))
+    assert time.monotonic() - started < 10
+    # each call scores only the routes its last segment can equal (`r<j>` never equals `c<i>`; `:` does): one a file,
+    # in the HTTP_CANDIDATES files of the 220 that provide `httpseg:api`; 1,000 calls spend 620 units each, and the
+    # candidates' tables 201 routes each, once
+    assert len(scored) == 1000 * HTTP_CANDIDATES
+    assert 1000 * (220 + 2 * HTTP_CANDIDATES) + HTTP_CANDIDATES * 201 <= graph_resolve.MAX_HTTP_WORK
+    assert {e.dst for e in edges if e.kind == "references"} == {f"r:route:svc/{i:03d}.py#http:GET:/api/:" for i in range(ROUTES_PER_CALL)}
+
+
+def test_the_work_budget_cuts_a_files_later_calls(monkeypatch):
+    from agentflow import graph_resolve
+
+    files = {"api.py": _routes("python", _route("/v1/a"), _route("/v1/b"))}
+    files["c.py"] = _calls("python", ("GET", "/v1/a"), ("GET", "/v1/b"))
+    assert len(_call_edges("c.py", files["c.py"], Idx(files))) == 2
+    # the first call's two lookups, its file, the file's two routes tabled and its one route scored
+    monkeypatch.setattr(graph_resolve, "MAX_HTTP_WORK", 6)
+    assert {dst for _, dst, _, _ in _call_edges("c.py", files["c.py"], Idx(files))} == {"r:route:api.py#http:GET:/v1/a"}
+
+
+def test_a_large_candidate_that_matches_nothing_is_charged_for_its_table(monkeypatch):
+    from agentflow import graph_resolve
+
+    files = {"api.py": _routes("python", _route("/v1/a"), _route("/v1/c")),
+             "big.py": _routes("python", *(_route(f"/v1/x{j}") for j in range(50)))}  # shares `v1`, matches nothing
+    files["c.py"] = _calls("python", ("GET", "/v1/a"), ("GET", "/v1/c"))
+    both = {"r:route:api.py#http:GET:/v1/a", "r:route:api.py#http:GET:/v1/c"}
+    assert {dst for _, dst, _, _ in _call_edges("c.py", files["c.py"], Idx(files))} == both
+    # the first call: 3 provider paths, 2 files, 2 + 50 routes tabled, 1 scored = 58; the second: 3 + 2 + 1 more
+    monkeypatch.setattr(graph_resolve, "MAX_HTTP_WORK", 63)
+    assert {dst for _, dst, _, _ in _call_edges("c.py", files["c.py"], Idx(files))} == {"r:route:api.py#http:GET:/v1/a"}
+    monkeypatch.setattr(graph_resolve, "MAX_HTTP_WORK", 57)  # big.py's table alone takes the first call past the bound
+    assert _call_edges("c.py", files["c.py"], Idx(files)) == set()
+
+
+def test_coarse_facts_make_no_call_edge():
+    index = Idx({"api.py": _routes("python", _route("/v1/a")), "c.kt": _calls("kotlin", ("GET", "/v1/a"))})
+    _, edges = resolve("r", "c.kt", index.facts("c.kt"), index, coarse=True)
+    assert not [e for e in edges if e.dst.startswith("r:route:")]

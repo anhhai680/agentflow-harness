@@ -24,11 +24,11 @@ import re
 import sqlite3
 import stat
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agentflow import graph_build, graph_git, graph_link, graph_links, graph_store, layers, pack, repo_set
+from agentflow import graph_build, graph_git, graph_impact, graph_link, graph_links, graph_store, layers, pack, repo_set
 from agentflow.config import GRAPH_SHARES, load_config
 
 SHARES = GRAPH_SHARES
@@ -200,15 +200,15 @@ def _stores(checkout: Path, state: str, data: object) -> tuple[Path | None, str]
         return None, default
 
 
-def _members() -> tuple[bool, list[_Found], list[str]]:
-    """`workspace.graph`, the workspace's members deduplicated by id with their store paths, and notes. Never
-    raises."""
+def _members() -> tuple[bool, list[_Found], list[str], tuple[tuple[str, str], ...]]:
+    """`workspace.graph`, the workspace's members deduplicated by id with their store paths, notes, and the
+    `workspace.calls` lines as the user file gave them. Never raises."""
     try:
         found = repo_set.from_user_config()
     except repo_set.NoWorkspace:
-        return False, [], []
+        return False, [], [], ()
     except Exception:
-        return False, [], [_NO_USER_FILE]
+        return False, [], [_NO_USER_FILE], ()
     key = found.settings.graph is True
     out: list[_Found] = []
     notes: list[str] = []
@@ -235,13 +235,13 @@ def _members() -> tuple[bool, list[_Found], list[str]]:
         except Exception:
             path, store, default = None, None, ""
         out.append(_Found(member, path, store, default, state))
-    return key, out, notes
+    return key, out, notes, found.settings.calls
 
 
 def members() -> tuple[list[Member], list[str]]:
     """The workspace's members, deduplicated by id, and notes; no members when there is no workspace or the user file
     cannot be read. Never raises."""
-    _, found, notes = _members()
+    _, found, notes, _ = _members()
     return [entry.member for entry in found], notes
 
 
@@ -257,7 +257,7 @@ def placements() -> tuple[list[Placement], list[str]]:
     config is a symlink or cannot be read as one (`_pack_data`), or its store breaks `_refusal`'s placement rules (a
     store inside any member's checkout, or another member's own or default store). `graph build --all` builds
     nothing for a refused member. Never raises."""
-    _, found, notes = _members()
+    _, found, notes, _ = _members()
     out: list[Placement] = []
     for entry in found:
         if entry.pack_state == "refused":
@@ -272,7 +272,7 @@ def refusal_at(member: Member, store: Path) -> str | None:
     """The note refusing a build of `member` into `store` (`graph build` in one member of the workspace), by
     `_refusal`'s rules against the other members; None when it may be built there. Never raises."""
     try:
-        _, found, _ = _members()
+        _, found, _, _ = _members()
         entry = next((e for e in found if e.member.id == member.id), None)
         real: str | None = _real(store)
     except Exception:
@@ -290,6 +290,77 @@ def linked_ids() -> frozenset[str]:
         return frozenset(member.id for member in members()[0] if member.linked)
     except Exception:
         return frozenset()
+
+
+# --- workspace.calls: which repository a line names ---
+
+CALL_VERDICTS = ("linked", "no such repository", "two repositories have this name", "not linked")
+
+
+@dataclass(frozen=True)
+class CallLine:
+    consumer: str  # a name of `layers.CALL_NAME`'s shape, as the user wrote it
+    provider: str
+    verdict: str  # one of `CALL_VERDICTS`
+
+
+def _names(member: Member) -> frozenset[str]:
+    """What a line may call `member`: its label, its folder name and the label `graph impact` prints for it."""
+    shown = graph_impact.label(graph_links.RepoRow(member.id, member.label, "", "", ""))
+    return frozenset({member.label, member.path.name, shown})
+
+
+def call_pairs(found: Sequence[_Found], lines: Sequence[tuple[str, str]],
+               ) -> tuple[frozenset[tuple[str, str]], list[CallLine], list[str]]:
+    """Resolve each `(consumer, provider)` name pair against the members: the `(consumer id, provider id)` pairs of
+    the lines whose two names each match exactly one member and both are linked, a verdict for every line, and a
+    fixed note for each line that names no single repository (the names are `layers.CALL_NAME`'s, so nothing
+    untrusted is echoed). A line that names the same member on both sides gives nothing. Never raises."""
+    pairs: set[tuple[str, str]] = set()
+    out: list[CallLine] = []
+    notes: list[str] = []
+    try:
+        names = [(entry.member, _names(entry.member)) for entry in found]
+    except Exception:
+        names = []
+    for consumer, provider in lines:
+        sides = [[member for member, known in names if name in known] for name in (consumer, provider)]
+        if any(not side for side in sides):
+            verdict = "no such repository"
+        elif any(len(side) > 1 for side in sides):
+            verdict = "two repositories have this name"
+        elif sides[0][0].id == sides[1][0].id:
+            verdict = "no such repository"
+        elif sides[0][0].linked and sides[1][0].linked:
+            verdict = "linked"
+            pairs.add((sides[0][0].id, sides[1][0].id))
+        else:
+            verdict = "not linked"
+        out.append(CallLine(consumer, provider, verdict))
+        if verdict in CALL_VERDICTS[1:3]:
+            notes.append(f"workspace.calls: {consumer} -> {provider} names no single repository of the workspace")
+    return frozenset(pairs), out, notes
+
+
+def allowed_calls() -> frozenset[tuple[str, str]]:
+    """The `(consumer id, provider id)` pairs the user's `workspace.calls` lines declare now (`call_pairs`): an `http`
+    row is shown only for one of them wherever rows are read (`graph_links.http_gated`). Empty with no workspace, the
+    graph off, no line, or on any error. Never raises."""
+    try:
+        _, found, _, calls = _members()
+        return call_pairs(found, calls)[0]
+    except Exception:
+        return frozenset()
+
+
+def call_lines() -> list[CallLine]:
+    """Each `workspace.calls` line with its verdict; empty with no workspace, no line, or on any error. Never
+    raises."""
+    try:
+        _, found, _, calls = _members()
+        return call_pairs(found, calls)[1]
+    except Exception:
+        return []
 
 
 def settings_for(member: Member) -> graph_build.Settings:
@@ -454,15 +525,17 @@ def _read(store: _Store, what: str, deadline: float | None) -> object:
 
 def relink(focus: str | None = None, *, deadline: float | None = None) -> RelinkResult:
     """Join again the pairs of linked repositories with `focus` on one side (every pair when None) whose provider's
-    or consumer's link digest moved, keep the rest, drop the repositories that are gone, not linked or unreadable,
-    and save the links file when it changed, all under `graph_links.locked`. Nothing is opened with
-    `workspace.graph` off. Raises `graph_links.LinksBusy` when the lock is held, `graph_store.Unusable` when the
-    links directory cannot be used, and `graph_build.BuildError(TIMED_OUT)` past `deadline` (nothing is saved)."""
+    or consumer's link digest moved or whose `workspace.calls` gate changed (`call_pairs`, whose notes it records),
+    keep the rest, drop the repositories that are gone, not linked or unreadable, and save the links file when it
+    changed, all under `graph_links.locked`. Nothing is opened with `workspace.graph` off. Raises
+    `graph_links.LinksBusy` when the lock is held, `graph_store.Unusable` when the links directory cannot be used, and `graph_build.BuildError(TIMED_OUT)` past `deadline` (nothing is saved)."""
     if not enabled():  # before any sibling's pack is read
         return RelinkResult(0, 0, 0, ())
-    key, found, notes = _members()
+    key, found, notes, lines = _members()
     if not key:
         return RelinkResult(0, 0, 0, ())
+    calls, _, call_notes = call_pairs(found, lines)
+    notes.extend(call_notes)
     refused = _refusals(found)
     notes.extend(refused[entry.member.id] for entry in found if entry.member.id in refused)
     linked = [entry for entry in found if entry.member.linked and entry.member.id not in refused]
@@ -483,7 +556,7 @@ def relink(focus: str | None = None, *, deadline: float | None = None) -> Relink
                     stores[entry.member.id] = store
                 else:
                     skipped.add(entry.member.id)
-            links, joined, unchanged, failed = _join(old, stores, focus, deadline, notes)
+            links, joined, unchanged, failed = _join(old, stores, focus, deadline, notes, calls)
         finally:
             for store in stores.values():
                 store.conn.close()
@@ -493,8 +566,12 @@ def relink(focus: str | None = None, *, deadline: float | None = None) -> Relink
 
 
 def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None, deadline: float | None,
-          notes: list[str]) -> tuple[graph_links.LinkSet, int, int, set[str]]:
-    """The new links from the open `stores`, the counts of pairs joined and kept, and the ids whose read failed."""
+          notes: list[str], calls: frozenset[tuple[str, str]] = frozenset(),
+          ) -> tuple[graph_links.LinkSet, int, int, set[str]]:
+    """The new links from the open `stores`, the counts of pairs joined and kept, and the ids whose read failed.
+
+    `calls` holds the `(consumer id, provider id)` pairs a `workspace.calls` line declares (`call_pairs`): only those
+    are joined with HTTP rows, and a pair whose recorded `calls` differs from it is joined again."""
     ids = sorted(stores)
     old_rows: dict[tuple[str, str], list[graph_link.Row]] = {}
     for row in old.rows:
@@ -509,7 +586,8 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
             ends = (provider, consumer)
             before = old.pairs.get(ends)
             same = (before is not None and before.provider_digest == stores[provider].repo.digest
-                    and before.consumer_digest == stores[consumer].repo.digest)
+                    and before.consumer_digest == stores[consumer].repo.digest
+                    and before.calls == ((consumer, provider) in calls))
             if focus is not None and focus not in ends:
                 if before is not None:
                     kept.append(ends)  # joined at another repository's relink: left as it was
@@ -542,9 +620,11 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
         if not failed.isdisjoint(ends):
             continue
         provider, consumer = ends
-        rows, note = graph_link.link(stores[provider].reads["offer"], stores[consumer].reads["ask"])  # type: ignore[arg-type]
+        http = (consumer, provider) in calls
+        rows, note = graph_link.link(stores[provider].reads["offer"], stores[consumer].reads["ask"],  # type: ignore[arg-type]
+                                     http=http)
         pairs[ends] = graph_links.Pair(provider, consumer, stores[provider].repo.digest,
-                                       stores[consumer].repo.digest, note)
+                                       stores[consumer].repo.digest, note, http)
         rows_of[ends] = rows
         joined += 1
     out: list[graph_link.Row] = []

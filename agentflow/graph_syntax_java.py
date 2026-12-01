@@ -16,7 +16,8 @@ Imports: `import a.b.C;` is `Import("a.b", "C", "C", 0, line)`, `import a.b.*;` 
 `Import("a.b.C", "*", "", 1, line)`. A `Ref` is a type name used in a declaration, a parameter, a generic argument,
 `extends` or `implements`, a cast or a `new` (a type parameter is not one), a call or field chain whose head starts with
 an upper-case letter (`Money.of`, `Status.OPEN`), or a plain call whose name a named static import binds; once per
-`(name, scope)`, scoped to the enclosing definition (a constant's to its type). Annotations are not read.
+`(name, scope)`, scoped to the enclosing definition (a constant's to its type). Annotations are not read here; the
+Spring routes, HTTP client calls and declarative clients a file holds are read from the same tree by `graph_http_java`.
 
 Every walk keeps an explicit stack and never asks a node for its parent, and nothing raises on a strange tree. A record
 that `graph_model.check_facts` would refuse is dropped and counted in one note per kind, and each list is cut to its cap
@@ -27,6 +28,7 @@ The worker process imports this module, so it uses the standard library and `gra
 
 from __future__ import annotations
 
+from agentflow.graph_http_java import read as read_http
 from agentflow.graph_model import MAX_DEFS, MAX_IMPORTS, MAX_REFS, NAME_MAX, Def, Facts, Import, Ref, ident, module
 from agentflow.graph_syntax_base import Base, cut_rows, field
 
@@ -84,8 +86,10 @@ class Walk(Base):
         defs = cut_rows(defs, MAX_DEFS, "definitions", notes)
         imports = cut_rows(imports, MAX_IMPORTS, "imports", notes)
         refs = cut_rows(refs, MAX_REFS, "references", notes)
+        http = read_http(self, root, imports)
+        notes.extend(http.notes())
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), package=self.package,
-                     notes=tuple(notes))
+                     notes=tuple(notes), routes=tuple(http.routes), calls=tuple(http.calls))
 
     def unique_defs(self) -> list[Def]:
         """The definitions in document order, an overload's later ones left out."""

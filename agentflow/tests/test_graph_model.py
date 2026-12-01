@@ -374,9 +374,9 @@ def test_coarse_version_and_language_sets():
     assert gm.COARSE_VERSION == "c1"
     assert gm.is_coarse("c1") and not gm.is_coarse("1+0.23.5") and not gm.is_coarse("1")
     assert set(gm.SYNTAX_LANGS) | set(gm.COARSE_ONLY) <= set(gm.LANGUAGES)
-    assert gm.EXTRACTOR_VERSIONS["csharp"] == gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "1"
+    assert gm.EXTRACTOR_VERSIONS["csharp"] == gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "2"
     assert not set(gm.COARSE_ONLY) & set(gm.EXTRACTOR_VERSIONS)
-    assert gm.EXTRACTOR_VERSIONS["python"] == "2" and gm.EXTRACTOR_VERSIONS["javascript"] == "2"
+    assert all(gm.EXTRACTOR_VERSIONS[lang] == "3" for lang in ("python", "typescript", "tsx", "javascript"))
     assert gm.ECOSYSTEMS == ("", "pypi", "npm", "nuget", "maven", "go")
 
 
@@ -574,3 +574,41 @@ def test_text_replaces_a_lone_surrogate():  # final review, security low
     raw = gm.to_json(gm.Facts(lang="openapi", routes=(gm.Route("http", "GET", "/x", "", 1, "GET /x", "s\ud800"),)))
     checked = gm.check_facts(json.loads(json.dumps(raw)), "openapi", 1)
     assert checked.routes[0].doc == "s " and checked.routes[0].doc.encode("utf-8")
+
+
+def test_check_facts_calls():
+    Call, Facts, to_json, check_facts = gm.Call, gm.Facts, gm.to_json, gm.check_facts
+    ok = to_json(Facts(lang="python", calls=(Call("GET", "/users/:", 2, "client"),)))
+    assert check_facts(ok, "python", 3).calls == (Call("GET", "/users/:", 2, "client"),)
+    for field, bad in (("method", "FETCH"), ("path", "users"), ("path", "/a b"), ("line", 9), ("how", "maybe")):
+        raw = json.loads(json.dumps(ok))
+        raw["calls"][0][field] = bad
+        assert check_facts(raw, "python", 3) is None, field
+    any_call = json.loads(json.dumps(ok))
+    any_call["calls"][0]["method"] = "ANY"
+    assert check_facts(any_call, "python", 3) is not None
+
+
+def test_any_is_a_code_route_method_only():
+    code = gm.to_json(gm.Facts(lang="java", routes=(gm.Route("http", "ANY", "/users", "list", 1, "", ""),)))
+    assert gm.check_facts(code, "java", 1) is not None
+    doc = json.loads(json.dumps(code))
+    doc["lang"] = "openapi"
+    assert gm.check_facts(doc, "openapi", 1) is None
+
+
+def test_a_cached_row_may_lack_routes_and_calls():
+    raw = gm.to_json(gm.Facts(lang="python"))
+    for missing in (("calls",), ("routes", "calls")):
+        row = {k: v for k, v in raw.items() if k not in missing}
+        assert gm.check_facts(row, "python", 1) is None
+        assert gm.check_facts(row, "python", 1, cached=True).calls == ()
+    row = {k: v for k, v in raw.items() if k not in ("calls", "doc")}
+    assert gm.check_facts(row, "python", 1, cached=True) is None  # nothing else may be missing
+
+
+def test_calls_are_capped():
+    raw = gm.to_json(gm.Facts(lang="python"))
+    raw["calls"] = [{"method": "GET", "path": "/a", "line": 1, "how": "client"}] * (gm.MAX_CALLS + 1)
+    assert gm.check_facts(raw, "python", 1) is None
+    assert gm.CALL_HOWS == ("client", "declared") and gm.ROUTE_METHODS == (*gm.HTTP_METHODS, "ANY")

@@ -106,3 +106,39 @@ items:
     status: done
     spec: docs/specs/agentflow-knowledge-graph-k3b.md
     depends_on: [knowledge-graph]
+  - id: agentflow-knowledge-graph-k3c
+    plan: docs/plans/2026-11-30-knowledge-graph-k3c.md
+    title: "Spec: knowledge graph slice K3c — routes in code and HTTP links"
+    status: done
+    spec: docs/specs/agentflow-knowledge-graph-k3c.md
+    depends_on: [knowledge-graph]
+  - id: agentflow-knowledge-graph-k4
+    title: "Spec: knowledge graph slice K4 — precedents (observe mode)"
+    status: backlog
+    depends_on: [agentflow-knowledge-graph-k2]
+    issue: 74
+    notes: "Proposal §6. Ships autonomy.precedent off|observe only."
+  - id: agentflow-knowledge-graph-k5
+    title: "Spec: knowledge graph slice K5 — precedents, auto mode"
+    status: backlog
+    depends_on: [agentflow-knowledge-graph-k4]
+    issue: 75
+    notes: "Proposal §6. Conditional on K4's observed agreement on real runs."
+  - id: agentflow-knowledge-graph-k6
+    title: "Spec: knowledge graph slice K6 — diagrams and the Graph tab"
+    status: backlog
+    depends_on: [knowledge-graph, agentflow-knowledge-graph-k2, agentflow-knowledge-graph-k3a]
+    issue: 76
+    notes: "Proposal §7."
+  - id: agentflow-knowledge-graph-k7
+    title: "Spec: knowledge graph slice K7 — agentflow ask"
+    status: backlog
+    depends_on: [agentflow-knowledge-graph-k2]
+    issue: 77
+    notes: "Proposal §8. Conditional: built only once K2 shows what graph query|why|show cannot answer."
+  - id: agentflow-knowledge-graph-k8
+    title: "Spec: knowledge graph slice K8 — the MCP server"
+    status: backlog
+    depends_on: [agentflow-knowledge-graph-k2, agentflow-knowledge-graph-k3a, agentflow-knowledge-graph-k6]
+    issue: 78
+    notes: "Proposal §13. Optional: built when asked for."

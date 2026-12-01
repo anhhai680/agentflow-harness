@@ -18,6 +18,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from agentflow import graph_links, graph_store, sources
+from agentflow.graph_http import GRPC, HTTP, key_text
 from agentflow.graph_link import Row, matching, safe_path
 from agentflow.graph_links import CONFIDENCES, GRAINS, LinkSet, RepoRow
 from agentflow.graph_select import language
@@ -45,6 +46,13 @@ class Here:
 
 
 @dataclass(frozen=True)
+class RouteAt:
+    key: str  # a route key that passed `route_ok`: `http:<METHOD>:<template>` or `grpc:<path>`
+    path: str  # the changed path that defines it
+    line: int
+
+
+@dataclass(frozen=True)
 class Group:
     repo: str  # the repository's id in the links file
     label: str  # what `label` shows
@@ -65,6 +73,9 @@ class Impact:
     off: str  # why there is no second group; empty when links were read
     dropped: int  # rows that failed `safe_row` and that a changed path touches (`graph_link.matching`)
     paths_more: int = 0  # changed paths past the cap, never looked at
+    routes: tuple[RouteAt, ...] = ()  # the routes the changed paths define (this repository's store), cut to the cap
+    routes_more: int = 0  # routes past the cap, plus those whose key, path or line failed their checks
+    routes_capped: bool = False  # the read of the routes stopped at its own cap: `routes_more` is a floor
 
 
 def label(repo: RepoRow) -> str:
@@ -138,9 +149,12 @@ def _touched(row: Row, paths: set[str]) -> bool:
 
 
 def row_text(row: Row) -> str:
-    """The row as one line: `app/main.py:3 imports toylib.greet (module, exact), from toylib/greet.py`, or
-    `pyproject.toml depends on pypi/toylib (package, exact)`. The row must have passed `safe_row`."""
+    """The row as one line: `app/main.py:3 imports toylib.greet (module, exact), from toylib/greet.py`,
+    `pyproject.toml depends on pypi/toylib (package, exact)`, or `web.js:5 calls GET /v1/users/{} (http, heuristic),
+    from openapi.yaml` (rebuilt from the checked key, each `:` shown as `{}`). The row must have passed `safe_row`."""
     how = f"({row.grain}, {row.confidence})"
+    if row.grain == "http":
+        return f"{row.consumer_path}:{row.line} calls {key_text(row.key) or row.key} {how}, from {row.provider_path}"
     if row.grain == "module":
         name = _MODULE_PREFIX.sub("", row.key, count=1)
         return f"{row.consumer_path}:{row.line} imports {name} {how}, from {row.provider_path}"
@@ -154,16 +168,34 @@ def row_text(row: Row) -> str:
     return f"{row.consumer_path}:{row.line} imports {name} {how}"
 
 
+def route_ok(route: object) -> bool:
+    """Whether a `(key, path, line)` row of the store is one a view may show: a key that `graph_http.key_text` rebuilds
+    (`http:` or `grpc:`, never a `call:`), a path that passes `graph_link.safe_path` and a line int in `1..LINE_MAX`."""
+    try:
+        key, path, line = route
+        return (isinstance(key, str) and key.startswith((HTTP, GRPC)) and key_text(key) is not None and safe_path(path)
+                and type(line) is int and 1 <= line <= LINE_MAX)
+    except (TypeError, ValueError):
+        return False
+
+
 def impact(paths: Sequence[str], here: Sequence[Here], links: LinkSet | None, provider: str, *, commit: str, off: str,
-           rows_cap: int = ROWS_CAP, repos_cap: int = REPOS_CAP) -> Impact:
+           rows_cap: int = ROWS_CAP, repos_cap: int = REPOS_CAP, routes: Sequence[tuple[str, str, int]] = (),
+           routes_capped: bool = False) -> Impact:
     """The users of `paths`: `here` (cut to `rows_cap`), and, from `links`, the rows of `provider` that a path
     touches (`graph_link.matching`, after `safe_row`; a row that fails it is counted in `dropped` only when a path
     touches it), grouped by consuming repository in label order. A group holds at most
     `rows_cap` rows, and at most `repos_cap` groups are kept; the rest are counted. `links` None means there are none
-    to read, and `off` says why."""
+    to read, and `off` says why. `routes` are the `graph_store.routes_at` rows of the paths: those that fail `route_ok`
+    are left out, the first `rows_cap` of the others are kept, and every other one is counted in `routes_more`;
+    `routes_capped` says the read of them stopped at its cap, so more may exist than were counted."""
     kept = tuple(here[:rows_cap])
+    good = [RouteAt(*r) for r in routes if route_ok(r)]
+    shown_routes = tuple(good[:rows_cap])
+    cut = len(routes) - len(shown_routes)
     if links is None:
-        return Impact(commit, tuple(paths), kept, len(here) - len(kept), (), 0, off, 0)
+        return Impact(commit, tuple(paths), kept, len(here) - len(kept), (), 0, off, 0, 0, shown_routes, cut,
+                      routes_capped)
     own = links.rows_of(provider)
     wanted = set(paths)
     checked: list[Row] = []
@@ -185,4 +217,5 @@ def impact(paths: Sequence[str], here: Sequence[Here], links: LinkSet | None, pr
                             max(len(ordered) - rows_cap, 0)))
     groups.sort(key=lambda g: (g.label, g.repo))
     shown = tuple(groups[:repos_cap])
-    return Impact(commit, tuple(paths), kept, len(here) - len(kept), shown, len(groups) - len(shown), off, dropped)
+    return Impact(commit, tuple(paths), kept, len(here) - len(kept), shown, len(groups) - len(shown), off, dropped, 0,
+                  shown_routes, cut, routes_capped)

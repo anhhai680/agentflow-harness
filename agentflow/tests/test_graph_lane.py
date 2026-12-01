@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 from conftest import run_git, with_doubt
 from test_feature_lane import BIG, IMPL, REVIEW, TITLES, plan_text
+from test_graph_workspace import HTTP_CASES
 
-from agentflow import context_pack, graph_build, graph_impact, graph_lane, graph_pin, lanes, sources
+from agentflow import context_pack, graph_build, graph_impact, graph_lane, graph_links, graph_pin, lanes, sources
 from agentflow.config import Phase, Step, load_config
 from agentflow.conditions import make_ctx
 from agentflow.hitl import approve
@@ -599,7 +600,8 @@ class LibRun:
                 for n, row in enumerate(self.links().rows_of(lib))}
 
 
-def _lib_run(workspace, fake, **memory) -> LibRun:
+def _pinned_lib_run(workspace, fake, **memory) -> LibRun:
+    """A run started in the workspace's `lib` at its HEAD, its graph and links pinned, with nothing changed yet."""
     cfg = load_config(workspace.lib / ".agentflow" / "config.yaml")
     cfg.agents["claude"] = dataclasses.replace(cfg.agents["claude"], command=fake.command)
     for name, value in memory.items():
@@ -608,10 +610,16 @@ def _lib_run(workspace, fake, **memory) -> LibRun:
     run.emit("run_updated", base_sha=run_git(workspace.lib, "rev-parse", "HEAD").strip())
     graph_pin.pin(cfg, workspace.lib, run)
     run.refresh()
+    return LibRun(workspace, cfg, run, fake)
+
+
+def _lib_run(workspace, fake, **memory) -> LibRun:
+    lib = _pinned_lib_run(workspace, fake, **memory)
+    run = lib.run
     assert run.state["graph"]["links"] == {"rows": 5, "repos": 1}  # app's four of K3a, and its proto import (K3b)
     greet = workspace.lib / "toylib" / "greet.py"  # the run changes the module app imports
     greet.write_text(greet.read_text(encoding="utf-8") + "\n\nBYE = 'bye'\n", encoding="utf-8")
-    return LibRun(workspace, cfg, run, fake)
+    return lib
 
 
 @pytest.fixture
@@ -705,6 +713,73 @@ def test_plan_and_review_prompts_name_the_proto_consumer(workspace_run):  # K3b 
         assert [line for line in group if "(package, " not in line] == [f"- app (index at {commit}): {PROTO_LINE}"], key
         assert len(group) == 4, group  # with K3a's three package rows: the proto file lies in lib's packages
         assert "stray" not in lib.prompt(key).split(context_pack.IMPACT_HEADING, 1)[1].split("\n\n", 1)[0]
+
+
+# K3c success criterion 1: a route file's HTTP callers in app, through `workspace.calls: [app -> lib]`.
+HTTP_LINKS = {"declared": {"rows": 7, "repos": 1}, "line removed": {"rows": 5, "repos": 1},
+              "workspace.graph off": None, "share none on app": {"rows": 0, "repos": 0}}
+
+
+def http_lib_run(workspace, fake, setup: str, change: str) -> LibRun:
+    """A run in `lib` pinned under one of `HTTP_CASES`' setups, whose work tree changes `change`'s route files."""
+    import test_graph_workspace as wks
+
+    wks.set_up_http(workspace, setup)
+    lib = _pinned_lib_run(workspace, fake)
+    assert lib.run.state["graph"]["links"] == HTTP_LINKS[setup]  # declared: K3a's five rows and app's two HTTP rows
+    wks.change_routes(workspace, change)
+    return lib
+
+
+def check_http_group(lib: LibRun, prompt: str, setup: str, change: str) -> None:
+    """The group names the route file's caller in app under a declared line, and no HTTP row in any off setup;
+    never stray, which calls lib's route with no line."""
+    import test_graph_workspace as wks
+
+    group = _group_lines(prompt)
+    assert not any("stray" in line for line in group), group
+    if setup == "declared":
+        app = lib.links().repos[lib.workspace.app_id]
+        commit = f"{app.commit[:7]}, {graph_impact.indexed_on(app.built_at)}"
+        assert [line for line in group if "(http, " in line] == [f"- app (index at {commit}): {wks.ROUTE_CALLERS[change]}"], group
+        assert len(group) == 4, group  # with K3a's three package rows: each route file lies in lib's packages
+    else:
+        assert "(http, " not in prompt and "app/client.py:9" not in prompt and "web.js:5" not in prompt
+        if setup == "workspace.graph off":
+            assert group == [] and context_pack.IMPACT_HEADING not in prompt  # no links pinned: no group
+        elif setup == "line removed":  # app is still linked, through K3a's package rows
+            assert len(group) == 3 and all(line.startswith("- app (index at ") and "(package, exact)" in line
+                                           for line in group), group
+        else:  # app is not linked at all; stray, the one other linked repository, uses nothing of lib's routes
+            assert group == ["- none in the 1 other repository of the workspace (as last indexed)"], group
+
+
+@pytest.mark.parametrize("setup,change", HTTP_CASES)
+def test_a_route_change_names_its_http_callers_in_the_plan_prompt(workspace, fake, setup, change):
+    lib = http_lib_run(workspace, fake, setup, change)
+    assert lib.step("plan/plan", "plan") == "done"
+    check_http_group(lib, lib.prompt("plan/plan"), setup, change)
+
+
+def test_a_line_removed_after_the_pin_drops_the_http_rows_from_the_plan_prompt(workspace, fake):  # audit L3
+    import test_graph_workspace as wks
+
+    lib = http_lib_run(workspace, fake, "declared", "toylib/api.py")
+    wks.write_user([workspace.lib, workspace.app, workspace.stray], graph=True)  # the pinned links keep the HTTP rows
+    assert any(row.grain == "http" for row in graph_links.load(graph_pin.links_path(lib.run)).rows)
+    assert lib.step("plan/plan", "plan") == "done"
+    check_http_group(lib, lib.prompt("plan/plan"), "line removed", "toylib/api.py")
+
+
+@pytest.mark.parametrize("setup,change", HTTP_CASES)
+def test_a_route_change_names_its_http_callers_in_the_review_prompts(workspace, fake, setup, change):
+    import test_graph_workspace as wks
+
+    lib = http_lib_run(workspace, fake, setup, change)
+    task_files = {"task_files": ", ".join(wks.changed_routes(change)), "task_title": "Task 1: Touch the routes"}
+    for key, extra in [("review/branch_review", None), ("build/build/task-1/review", task_files)]:
+        assert lib.step(key, "review", extra) == "done"
+        check_http_group(lib, lib.prompt(key), setup, change)
 
 
 def test_a_plan_with_no_path_users_gets_the_none_line(workspace, fake):

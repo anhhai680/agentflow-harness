@@ -15,7 +15,7 @@ import os
 import sys
 import time
 
-FACT_KEYS = ("doc", "defs", "imports", "refs", "sections", "links", "deps", "package", "ecosystem", "status", "notes", "routes")
+FACT_KEYS = ("doc", "defs", "imports", "refs", "sections", "links", "deps", "package", "ecosystem", "status", "notes", "routes", "calls")
 
 
 def facts(lang: str, **fields: object) -> dict:
@@ -38,7 +38,7 @@ def main() -> int:
     if behaviour == "no_handshake":
         return 0
     out, inp = sys.stdout.buffer, sys.stdin.buffer
-    languages = {"cobol": "1"} if behaviour == "no_languages" else {"python": "1"}
+    languages = {"cobol": "1"} if behaviour == "no_languages" else {"python": "3"}
     write(out, json.dumps({"ready": 1, "pid": os.getpid(), "languages": languages}).encode() + b"\n")
     if behaviour == "flood":
         line = b"x" * (4 * 1024 * 1024 - 1) + b"\n"

@@ -29,6 +29,8 @@ part is an import binding or a top-level definition, once per `(name, scope)`, s
 A record that `graph_model.check_facts` would refuse is dropped and counted in one note per kind, and each list is cut
 to its cap with a note, so the facts are always accepted.
 
+It also reads NestJS routes and `fetch`, axios, ky, Angular and supertest calls (`graph_http_script`, over the same tree).
+
 The worker process imports this module, so it uses the standard library and `graph_model` only.
 """
 
@@ -51,6 +53,7 @@ from agentflow.graph_model import (
     specifier,
 )
 from agentflow import graph_syntax_csharp, graph_syntax_go, graph_syntax_java
+from agentflow.graph_http_script import read as read_http
 from agentflow.graph_syntax_base import Base, cut_rows
 from agentflow.graph_syntax_base import field as _field
 
@@ -169,7 +172,10 @@ class _Walk(Base):
         defs = cut_rows(defs, MAX_DEFS, "definitions", notes)
         imports = cut_rows(imports, MAX_IMPORTS, "imports", notes)
         refs = cut_rows(refs, MAX_REFS, "references", notes)
-        return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), notes=tuple(notes))
+        http = read_http(self, root, imports)
+        notes.extend(http.notes())
+        return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), notes=tuple(notes),
+                     routes=tuple(http.routes), calls=tuple(http.calls))
 
     def _named(self, d: Def) -> bool:
         return not d.exported and d.name.split(".", 1)[0] in self.named and d.name not in self.private

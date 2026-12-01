@@ -1643,7 +1643,8 @@ def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = No
             around = graph_store.neighbours(conn, target.id, args.depth)
             if args.json:
                 return [_graph_json(report.show_json(target, around, commit))], 0
-            return report.show_lines(target, around, commit), 0
+            calls = graph_store.calls_of(conn, target.path, graph_store.CALLS_MAX) if target.kind == "file" else ()
+            return report.show_lines(target, around, commit, calls), 0
         finally:
             conn.close()
     except (graph_store.Unusable, sqlite3.Error, TypeError, ValueError, OverflowError):
@@ -1653,7 +1654,8 @@ def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = No
 def _impact_links(repo: Path, snapshot: Path | None):
     """`(the links, the provider's id, why there are none)` for `graph impact`: inside a run, only the run's pinned
     `links.sqlite` beside the snapshot, and no links at all when the run has none (the live file is never read);
-    outside a run, the live links file, and only with the user's `workspace.graph` on."""
+    outside a run, the live links file, and only with the user's `workspace.graph` on. Either way an HTTP row shows only
+    for a pair a `workspace.calls` line declares now."""
     import sqlite3
 
     from agentflow import graph_links, graph_store, graph_workspace, pack
@@ -1672,6 +1674,7 @@ def _impact_links(repo: Path, snapshot: Path | None):
         links = graph_links.load(path)
     except (graph_store.Unusable, sqlite3.Error, OSError, ValueError):
         return None, "", none
+    links = graph_links.http_gated(links, graph_workspace.allowed_calls())  # a `workspace.calls` line removed since
     ident = graph_workspace.member_id(pack.checkout_root(repo))
     if not links.repos:  # no file at all reads as no links
         return None, ident, none
@@ -1700,10 +1703,13 @@ def _graph_impact(conn, repo: Path, args: argparse.Namespace, commit: str, snaps
     cut = max(len(paths) - graph_impact.PATHS_MAX, 0)
     paths = paths[:graph_impact.PATHS_MAX]
     used = [graph_impact.Here(*row) for row in graph_store.importers(conn, paths, graph_impact.JSON_CAP)]
+    limit = graph_impact.JSON_CAP + 1  # one more than `--json` shows: "and N more"
+    routes = graph_store.routes_at(conn, paths, limit)
+    capped = len(routes) >= min(limit, graph_store.ROUTES_MAX)  # the read stopped at its cap: "and at least N more"
     links, provider, off = _impact_links(repo, snapshot)
     caps = {"rows_cap": graph_impact.JSON_CAP, "repos_cap": graph_impact.JSON_CAP} if args.json else {}
-    result = dataclasses.replace(graph_impact.impact(paths, used, links, provider, commit=commit, off=off, **caps),
-                                 paths_more=cut)
+    result = dataclasses.replace(graph_impact.impact(paths, used, links, provider, commit=commit, off=off, routes=routes,
+                                                     routes_capped=capped, **caps), paths_more=cut)
     if args.json:
         return [_graph_json(graph_report.impact_json(result))], 0
     return graph_report.impact_lines(result), 0
@@ -1851,6 +1857,8 @@ def _graph_all(args: argparse.Namespace) -> int:
                 lines = graph_report.links_status_lines(graph_links.load(graph_links.links_path()), time.time())
             except (graph_store.Unusable, OSError):
                 lines = ["links: the links file cannot be read: run `agentflow graph build --all`"]
+        if not building:  # each `workspace.calls` line of the user file, with what it resolved to
+            lines = [*lines, *graph_report.calls_lines(graph_workspace.call_lines())]
         print("\n".join(lines))
         shown_lines = lines
     for note in notes[:graph_report.NOTES_SHOWN]:

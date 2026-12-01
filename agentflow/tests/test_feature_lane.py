@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from conftest import run_git
+from test_graph_workspace import HTTP_CASES
 
 from agentflow import lanes
 from agentflow.flow import main
@@ -2243,6 +2244,59 @@ def test_pr_body_names_the_proto_consumer(workspace_run_after_build, workspace):
     assert argv[:4] == ["agentflow", "backlog", "add", f"impact-{lib.run.id}"]
     assert argv[6:] == ["--notes", "package.json, proto/app/v1/app.proto, pyproject.toml, web.js use package.json, "
                                    "proto/toylib/greet/v1/greet.proto, pyproject.toml"]  # with K3a's package rows
+
+
+HTTP_NOTES = {  # the ready command's notes: app's files that use lib's, with K3a's package rows beside the HTTP one
+    "toylib/api.py": "app/client.py, package.json, pyproject.toml, web.js use package.json, pyproject.toml, toylib/api.py",
+    "openapi.yaml": "package.json, pyproject.toml, web.js use openapi.yaml, package.json, pyproject.toml"}
+
+
+@pytest.mark.parametrize("setup,change", HTTP_CASES)
+def test_a_route_change_names_its_http_callers_in_the_pr_body(workspace, fake, setup, change):  # K3c criterion 1
+    import test_graph_lane as tgl
+    import test_graph_workspace as wks
+
+    from agentflow.feature_lane import render_pr_body
+
+    lib = tgl.http_lib_run(workspace, fake, setup, change)
+    lib.run.emit("run_updated", worktree=str(workspace.lib))
+    lib.run.refresh()
+    body = render_pr_body(lib.run)
+    assert "stray" not in body
+    if setup == "workspace.graph off":
+        assert "Cross-repository" not in body and "(http, " not in body
+        return
+    section = impact_part(body)
+    http = [line for line in section.splitlines() if "(http, " in line]
+    if setup == "declared":
+        assert http == [f"- `{wks.ROUTE_CALLERS[change]}`"]
+        [command] = [line for line in section.splitlines() if line.startswith("In app: ")]
+        assert command.startswith(f"In app: agentflow backlog add impact-{lib.run.id} --title ")
+        argv = shlex.split(command.split(": ", 1)[1])
+        assert argv == ["agentflow", "backlog", "add", f"impact-{lib.run.id}",
+                        "--title", f"Check lib's change (agentflow run {lib.run.id})", "--notes", HTTP_NOTES[change]]
+    else:
+        assert http == [] and "(http, " not in body and "app/client.py" not in body and "web.js:5" not in body
+        if setup == "line removed":  # app is still linked, through K3a's package rows
+            assert "`pyproject.toml depends on pypi/toylib (package, exact)`" in section and "In app: " in section
+        else:
+            assert "### `app`" not in section and "In app: " not in section
+
+
+def test_a_line_removed_after_the_pin_drops_the_http_rows_from_the_pr_body(workspace, fake):  # final audit L3
+    import test_graph_lane as tgl
+    import test_graph_workspace as wks
+
+    from agentflow.feature_lane import render_pr_body
+
+    lib = tgl.http_lib_run(workspace, fake, "declared", "toylib/api.py")
+    wks.write_user([workspace.lib, workspace.app, workspace.stray], graph=True)  # the pinned links keep the HTTP rows
+    lib.run.emit("run_updated", worktree=str(workspace.lib))
+    lib.run.refresh()
+    body = render_pr_body(lib.run)
+    section = impact_part(body)
+    assert "(http, " not in body and "app/client.py" not in body and "web.js:5" not in body
+    assert "`pyproject.toml depends on pypi/toylib (package, exact)`" in section and "In app: " in section
 
 
 def test_pr_body_names_no_local_path(workspace_run_after_build, workspace):   # success criterion 5

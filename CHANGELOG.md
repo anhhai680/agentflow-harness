@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.26] - 2026-11-30
+
+### Added
+- The knowledge graph reads HTTP routes declared in code (ASP.NET Core, Spring, FastAPI, Flask and NestJS) and HTTP calls (the client libraries, test clients and declarative clients of Python, TypeScript, JavaScript, C#, Java and Go), keeping only a call's path, never its host, credentials or query, and turning a segment that could be a token into a parameter. A call that matches a route of its own repository is named under "Used here"; `workspace.calls` in your user file (`web -> api` lines) names the repositories that call each other, and a sibling's call to a changed route is then listed in `graph impact`, the plan and review prompts and the pull request. `graph impact` also lists the routes in the changed paths, `graph show` a file's calls and `graph status` their count. After upgrading, run `agentflow graph build --all` once: the first build parses every Python, TypeScript, JavaScript, C#, Java and Go file again.
+- An HTTP row across repositories needs 2 equal literal segments with the route (`/v1/users/{id}`, not only `/users/{id}`), so a broad route of one repository can't learn another's calls to a third service; the pair's note counts the calls refused. Removing a `workspace.calls` line drops its HTTP rows at once in `graph impact`, a run's prompts and its pull request body, before the next relink. The token rule also judges a segment that holds a parameter (`{team}xoxb…`), a route's stored signature never shows a token-shaped segment, and `graph impact` says `and at least N more` routes when its read stopped at its cap.
+
 ## [3.25] - 2026-11-30
 
 ### Added

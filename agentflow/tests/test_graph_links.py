@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import sqlite3
 import stat
@@ -197,7 +198,7 @@ def test_a_repo_or_pair_of_the_wrong_type_drops_out(tmp_path):
     save(path, sample())
     _plant(path, "INSERT INTO repos VALUES ('z', X'00', 'abc1234', '1', 'd')")
     _plant(path, "INSERT INTO repos VALUES (X'0102', 'l', 'abc1234', '1', 'd')")
-    _plant(path, "INSERT INTO pairs VALUES ('a', 'z', 'd', X'00', '')")
+    _plant(path, "INSERT INTO pairs (provider, consumer, provider_digest, consumer_digest, note) VALUES ('a', 'z', 'd', X'00', '')")
     got = load(path)
     assert set(got.repos) == {"a", "b"} and set(got.pairs) == {("a", "b")}
 
@@ -249,7 +250,7 @@ def test_a_planted_sentence_in_an_id_of_a_row_or_pair_drops_it(tmp_path):
     path = tmp_path / "links.sqlite"
     save(path, sample())
     _plant(path, "INSERT INTO repos VALUES (?, 'l', 'abc1234', '1', 'd')", (sentence,))
-    _plant(path, "INSERT INTO pairs VALUES ('a', ?, 'd', 'd', '')", (sentence,))
+    _plant(path, "INSERT INTO pairs (provider, consumer, provider_digest, consumer_digest, note) VALUES ('a', ?, 'd', 'd', '')", (sentence,))
     got = load(path)
     assert sentence not in repr(got) and set(got.repos) == {"a", "b"} and set(got.pairs) == {("a", "b")}
 
@@ -258,7 +259,7 @@ def test_a_row_of_an_unlisted_repository_drops_out(tmp_path):
     path = tmp_path / "links.sqlite"
     save(path, sample())
     _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'zz', 'q', 4, 'exact')")
-    _plant(path, "INSERT INTO pairs VALUES ('a', 'zz', 'd', 'd', '')")
+    _plant(path, "INSERT INTO pairs (provider, consumer, provider_digest, consumer_digest, note) VALUES ('a', 'zz', 'd', 'd', '')")
     got = load(path)
     assert got.rows == (ROW,) and set(got.pairs) == {("a", "b")}
 
@@ -283,3 +284,93 @@ def test_a_control_or_bidi_character_in_a_label_or_note_drops_the_row(tmp_path, 
     _plant(path, "UPDATE pairs SET note = ?", (bad,))
     got = load(path)
     assert set(got.repos) == {"a", "b"} and got.pairs == {}
+
+
+# --- the `calls` flag of a pair, and HTTP rows (K3c) ---
+
+
+def test_a_pair_records_its_calls_flag(tmp_path):
+    path = tmp_path / "links.sqlite"
+    base = sample()
+    links = LinkSet(base.repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", calls=True),
+                                 ("b", "a"): Pair("b", "a", "d2", "d1", "")}, base.rows)
+    save(path, links)
+    got = load(path)
+    assert got == links and got.pairs[("a", "b")].calls is True and got.pairs[("b", "a")].calls is False
+    assert [f.name for f in dataclasses.fields(Pair)][-1] == "calls"
+    with sqlite3.connect(path) as conn:
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(pairs)")]
+    assert columns == ["provider", "consumer", "provider_digest", "consumer_digest", "note", "calls"]
+
+
+def test_a_links_file_without_the_calls_column_loads(tmp_path):
+    """A schema-1 file written before K3c (or a run's pinned copy) has five pair columns: every pair reads as 0."""
+    path = tmp_path / "links.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("CREATE TABLE repos (id TEXT PRIMARY KEY, label TEXT NOT NULL, commit_id TEXT NOT NULL, "
+                     "built_at TEXT NOT NULL, digest TEXT NOT NULL)")
+        conn.execute("CREATE TABLE pairs (provider TEXT NOT NULL, consumer TEXT NOT NULL, provider_digest TEXT NOT NULL, "
+                     "consumer_digest TEXT NOT NULL, note TEXT NOT NULL, PRIMARY KEY (provider, consumer))")
+        conn.execute("CREATE TABLE rows (provider TEXT NOT NULL, provider_path TEXT NOT NULL, package_path TEXT NOT NULL, "
+                     "key TEXT NOT NULL, grain TEXT NOT NULL, consumer TEXT NOT NULL, consumer_path TEXT NOT NULL, "
+                     "line INTEGER NOT NULL, confidence TEXT NOT NULL)")
+        conn.execute("INSERT INTO meta VALUES ('schema', '1')")
+        conn.execute("INSERT INTO repos VALUES ('a', 'lib', 'abc1234', '1700000000', 'd1')")
+        conn.execute("INSERT INTO repos VALUES ('b', 'app', 'def5678', '1700000001', 'd2')")
+        conn.execute("INSERT INTO pairs VALUES ('a', 'b', 'd1', 'd2', '')")
+        conn.execute("INSERT INTO pairs VALUES ('b', 'a', 'd2', 'd1', 'a note')")
+        conn.execute("INSERT INTO rows VALUES ('a', 'src/a.py', 'pyproject.toml', 'py:a.core', 'module', 'b', "
+                     "'app/main.py', 3, 'exact')")
+    got = load(path)
+    assert got.pairs == {("a", "b"): Pair("a", "b", "d1", "d2", "", False),
+                         ("b", "a"): Pair("b", "a", "d2", "d1", "a note", False)}
+    assert got.rows == (ROW,) and set(got.repos) == {"a", "b"}
+
+
+def test_a_calls_value_of_the_wrong_type_drops_the_pair(tmp_path):
+    path = tmp_path / "links.sqlite"
+    save(path, sample())
+    _plant(path, "DELETE FROM pairs")
+    # an INTEGER column turns '1' and 1.0 into 1, so only these get past it as something else
+    for value in (2, -1, "yes", 1.5, b"\x01"):
+        _plant(path, "INSERT OR REPLACE INTO pairs VALUES ('a', 'b', 'd', 'd', '', ?)", (value,))
+        assert load(path).pairs == {}, value
+    _plant(path, "INSERT OR REPLACE INTO pairs VALUES ('a', 'b', 'd', 'd', '', 1)")
+    assert load(path).pairs == {("a", "b"): Pair("a", "b", "d", "d", "", True)}
+
+
+def test_an_http_row_loads_only_when_its_key_fits(tmp_path):
+    path = tmp_path / "links.sqlite"
+    save(path, dataclasses.replace(sample(), pairs={("a", "b"): Pair("a", "b", "d1", "d2", "", True)}))
+    for key, grain in [("http:GET:/users/: hi", "http"), ("call:GET:/a/b", "http"), ("http:get:/a/b", "http"),
+                       ("http:GET:/a/b", "module"), ("http:GET:/a/b", "proto"), ("httpseg:a", "http"),
+                       ("py:a.b", "http"), ("grpc:a.b/C", "http")]:
+        _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', ?, ?, 'b', 'q', 4, 'heuristic')", (key, grain))
+    _plant(path, "INSERT INTO rows VALUES ('a', 'openapi.yaml', 'openapi.yaml', 'http:ANY:/v1/users/:', 'http', 'b', "
+                 "'web.js', 5, 'heuristic')")
+    got = load(path)
+    assert gl.GRAINS == ("package", "module", "proto", "http")
+    assert [(r.key, r.grain, r.consumer_path, r.line) for r in got.rows[1:]] == [
+        ("http:ANY:/v1/users/:", "http", "web.js", 5)]
+
+
+HTTP_ROW = Row("a", "openapi.yaml", "openapi.yaml", "http:ANY:/v1/users/:", "http", "b", "web.js", 5, "heuristic")
+
+
+def test_an_http_row_of_a_pair_joined_without_calls_is_dropped_on_load(tmp_path):  # final audit L3, Ruling 10
+    path = tmp_path / "links.sqlite"
+    repos = sample().repos
+    save(path, LinkSet(repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", True)}, (ROW, HTTP_ROW)))
+    assert load(path).rows == (ROW, HTTP_ROW)
+    save(path, LinkSet(repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", False)}, (ROW, HTTP_ROW)))
+    assert load(path).rows == (ROW,)
+    save(path, LinkSet(repos, {}, (ROW, HTTP_ROW)))  # no pair at all: no consent either
+    assert load(path).rows == (ROW,)
+
+
+def test_http_gated_keeps_the_http_rows_of_the_allowed_pairs_only():  # final audit L3, Ruling 10
+    links = LinkSet(sample().repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", True)}, (ROW, HTTP_ROW))
+    assert gl.http_gated(links, frozenset()).rows == (ROW,)
+    assert gl.http_gated(links, frozenset({("a", "b")})).rows == (ROW,)  # the pairs are (consumer, provider)
+    assert gl.http_gated(links, frozenset({("b", "a")})) == links

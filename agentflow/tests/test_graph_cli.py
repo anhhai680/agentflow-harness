@@ -1132,3 +1132,96 @@ def test_query_and_show_find_a_route(repo, capsys):
 def test_status_has_no_routes_word_without_a_route(indexed, capsys):
     assert "routes" not in graph(capsys, "graph", "status")[1]
     assert json.loads(graph(capsys, "graph", "status", "--json")[1])["routes"] == 0
+
+
+# --- calls and the routes group (K3c) ---
+
+
+def test_show_lists_a_files_calls(workspace, capsys, monkeypatch):
+    monkeypatch.chdir(workspace.app)
+    code, out = graph(capsys, "graph", "show", "web.js")
+    assert code == 0 and out.splitlines()[-2:] == ["  calls GET /v1/users/{} (line 5)", "  calls GET /invoices (line 6)"]
+    code, out = graph(capsys, "graph", "show", "app/client.py")
+    assert code == 0 and out.splitlines()[-1] == "  calls POST /v1/greetings (line 9)"
+    code, out = graph(capsys, "graph", "show", "app/main.py")
+    assert code == 0 and "calls " not in out
+    code, out = graph(capsys, "graph", "show", "web.js", "--json")
+    assert code == 0 and set(json.loads(out)) == {"commit", "node", "edges"}  # the JSON view is unchanged
+
+
+def test_query_finds_a_code_route_by_its_handler_and_its_path(workspace, capsys, monkeypatch):  # K3c criterion 2
+    monkeypatch.chdir(workspace.lib)
+    code, out = graph(capsys, "graph", "query", "read_greeting", "--kind", "route")
+    hits = [line.split() for line in out.splitlines()[1:] if line.startswith("route ")]
+    assert code == 0 and hits[0][:3] == ["route", "toylib/api.py:8", "http:GET:/v1/greetings/:"]  # its handler: first
+    # the words are OR'd: `greeting` finds the other handler's route, and `read` the OpenAPI summary "Read one account"
+    assert {hit[2] for hit in hits} == {"http:GET:/v1/greetings/:", "http:POST:/v1/greetings", "http:GET:/v1/users/:"}
+    code, out = graph(capsys, "graph", "query", "greetings", "--kind", "route", "--json")
+    found = {(h["name"], h["path"], h["line"], h["signature"]) for h in json.loads(out)["hits"]}
+    assert code == 0 and found == {
+        ("http:GET:/v1/greetings/:", "toylib/api.py", 8, "read_greeting: GET /v1/greetings/{name}"),
+        ("http:POST:/v1/greetings", "toylib/api.py", 14, "add_greeting: POST /v1/greetings")}
+
+
+def test_show_of_a_route_node_lists_no_calls_line(workspace, capsys, monkeypatch):
+    monkeypatch.chdir(workspace.lib)
+    code, out = graph(capsys, "graph", "query", "read_greeting", "--kind", "route", "--json")
+    [hit] = [h for h in json.loads(out)["hits"] if h["name"] == "http:GET:/v1/greetings/:"]
+    code, out = graph(capsys, "graph", "show", hit["id"])
+    assert code == 0 and "tests/test_api.py" in out and "calls " not in out  # the caller is an edge, not a calls line
+
+
+def test_show_prints_no_call_from_facts_that_fail_their_check(workspace, capsys, monkeypatch):
+    monkeypatch.chdir(workspace.app)
+    conn = sqlite3.connect(graph_store.path_for(pack.state_dir(workspace.app)))
+    conn.execute("UPDATE facts SET json = replace(json, '/invoices', '/inv oices\\u001b') WHERE json LIKE '%/invoices%'")
+    assert conn.total_changes == 1
+    conn.commit()
+    conn.close()
+    code, out = graph(capsys, "graph", "show", "web.js")
+    assert code == 0 and "calls " not in out and "\x1b" not in out and "inv" not in out
+
+
+def test_status_counts_calls(workspace, capsys, monkeypatch):
+    monkeypatch.chdir(workspace.app)
+    code, out = graph(capsys, "graph", "status")
+    assert code == 0 and out.splitlines()[1].endswith(" · calls 3")
+    assert json.loads(graph(capsys, "graph", "status", "--json")[1])["calls"] == 3
+    monkeypatch.chdir(workspace.lib)
+    code, out = graph(capsys, "graph", "status")
+    assert code == 0 and re.fullmatch(r"files \d+ · nodes \d+ · edges \d+ · routes \d+ · calls 1", out.splitlines()[1])
+
+
+def test_status_always_carries_calls_in_json_and_has_no_word_for_none(indexed, capsys):
+    code, out = graph(capsys, "graph", "status")
+    assert code == 0 and "calls" not in out
+    data = json.loads(graph(capsys, "graph", "status", "--json")[1])
+    assert data["calls"] == 0 and data["routes"] == 0
+
+
+def test_status_all_prints_the_calls_lines(workspace, capsys):
+    graph(capsys, "graph", "build", "--all")
+    code, out = graph(capsys, "graph", "status", "--all")
+    assert code == 0 and "calls: " not in out  # no `workspace.calls` line: no such line
+    wks.write_user([workspace.lib, workspace.app, workspace.stray], True, calls=["app -> lib", "app -> ghost"])
+    code, out = graph(capsys, "graph", "status", "--all")
+    assert code == 0
+    tail = out.splitlines()
+    assert tail[-2:] == ["calls: app -> lib (linked)", "calls: app -> ghost (no such repository)"]
+    assert tail.index("links:") < len(tail) - 2 and any(line.startswith("  oldest: ") for line in tail[:-2])  # after the links
+
+
+def test_status_all_with_the_key_off_prints_no_calls_lines(workspace, capsys):
+    graph(capsys, "graph", "build", "--all")
+    wks.write_user([workspace.lib, workspace.app, workspace.stray], False, calls=["app -> lib"])
+    code, out = graph(capsys, "graph", "status", "--all")
+    assert code == 0 and "calls: " not in out
+
+
+def test_calls_lines_are_one_line_each_and_none_for_none():
+    from agentflow.graph_workspace import CallLine
+
+    assert graph_report.calls_lines([]) == []
+    shown = graph_report.calls_lines([CallLine("app", "lib", "linked"), CallLine("a-b", "c.d", "two repositories have this name")])
+    assert shown == ["calls: app -> lib (linked)", "calls: a-b -> c.d (two repositories have this name)"]
+    assert graph_report.calls_lines([CallLine("app\x1b[31m", "lib", "linked")]) == ["calls: app\\x1b[31m -> lib (linked)"]

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+
+from agentflow import graph_python
 from agentflow import graph_model as gm
 from agentflow.graph_python import extract
 
@@ -215,4 +218,145 @@ def test_the_module_imports_only_the_standard_library_and_graph_model():
         lines = fh.read().splitlines()
     assert not any("yaml" in line for line in lines)
     engine = [line for line in lines if line.startswith(("from agentflow", "import agentflow"))]
-    assert engine == ["from agentflow.graph_model import ("]
+    assert engine == ["from agentflow.graph_http_python import read as read_http", "from agentflow.graph_model import ("]
+    import agentflow.graph_http_python as hp
+
+    with open(hp.__file__, encoding="utf-8") as fh:
+        http_lines = fh.read().splitlines()
+    assert not any("yaml" in line for line in http_lines)
+    assert [line for line in http_lines if line.startswith(("from agentflow", "import agentflow"))] == [
+        "from agentflow.graph_http import (", "from agentflow.graph_model import DOC_MAX, ROUTE_METHODS, Call, Import, Route, ident, text"]
+
+
+FASTAPI = '''
+from fastapi import APIRouter
+router = APIRouter(prefix="/v1")
+
+@router.get("/greetings/{name}")
+def read_greeting(name: str) -> str:
+    """Read one greeting."""
+
+@router.api_route("/greetings", methods=["POST", "put"])
+async def add_greeting(): ...
+'''
+
+
+def test_fastapi_routes_join_the_router_prefix():
+    facts = graph_python.extract("api.py", FASTAPI.encode())
+    assert [(r.method, r.path, r.name, r.line) for r in facts.routes] == [
+        ("GET", "/v1/greetings/:", "read_greeting", 5), ("POST", "/v1/greetings", "add_greeting", 9),
+        ("PUT", "/v1/greetings", "add_greeting", 9)]
+    assert facts.routes[0].doc == "Read one greeting."
+    assert facts.routes[0].signature == "GET /v1/greetings/{name}"
+
+
+def test_a_token_in_a_written_path_reaches_neither_the_key_nor_the_signature():  # final audit L1, L2
+    src = ('from fastapi import APIRouter\nr = APIRouter(prefix="/hooks")\n'
+           '@r.post("/{team}xoxb4711a1b2c3d4e5f6a7b8c9d0e1f2")\ndef hook(team): ...\n'
+           '@r.get("/plain/ghp0123456789abcdefABCDEF0123")\ndef plain(): ...\n')
+    facts = graph_python.extract("h.py", src.encode())
+    assert [(r.method, r.path, r.signature) for r in facts.routes] == [
+        ("POST", "/hooks/:", "POST /hooks/{}"), ("GET", "/hooks/plain/:", "GET /hooks/plain/{}")]
+    dumped = json.dumps(gm.to_json(facts))
+    assert "xoxb4711" not in dumped and "ghp0123456789" not in dumped
+
+
+def test_flask_blueprint_converters_and_default_method():
+    src = 'from flask import Blueprint\nbp = Blueprint("u", __name__, url_prefix="/users")\n@bp.route("/<int:id>")\ndef one(id): ...\n'
+    assert [(r.method, r.path) for r in graph_python.extract("u.py", src.encode()).routes] == [("GET", "/users/:")]
+
+
+def test_an_empty_or_slash_path_is_the_prefix_alone():
+    src = 'from flask import Blueprint\nbp = Blueprint("u", __name__, url_prefix="/users")\n@bp.route("/")\ndef all(): ...\n'
+    assert graph_python.extract("u.py", src.encode()).routes[0].path == "/users"
+
+
+def test_stacked_decorators_and_async_handlers():
+    src = ('from fastapi import FastAPI\napp = FastAPI()\nclass X:\n    pass\n'
+           '@app.get("/a/b")\n@app.get("/c/d")\nasync def h(): ...\n')
+    assert [(r.path, r.line) for r in graph_python.extract("m.py", src.encode()).routes] == [("/a/b", 5), ("/c/d", 5)]
+
+
+def test_no_route_without_the_gate_and_none_from_an_fstring():
+    assert graph_python.extract("m.py", b'@router.get("/a/b")\ndef h(): ...\n').routes == ()
+    facts = graph_python.extract("m.py", b'from fastapi import APIRouter\nr = APIRouter()\nP = "/x"\n@r.get(f"{P}/y")\ndef h(): ...\n')
+    assert facts.routes == () and "routes_skipped: 1" in facts.notes
+
+
+def test_python_calls():
+    src = ('import requests\nBASE = "http://lib"\n'
+           'requests.post(f"{BASE}/v1/greetings", json={})\n'
+           's = requests.Session()\ns.get("/users/" + uid)\n'
+           'requests.request("delete", url="/users/1/x")\n'
+           'requests.get(url_var)\n')
+    calls = graph_python.extract("c.py", src.encode()).calls
+    assert [(c.method, c.path, c.line, c.how) for c in calls] == [
+        ("POST", "/v1/greetings", 3, "client"), ("GET", "/users/:", 5, "client"), ("DELETE", "/users/1/x", 6, "client")]
+
+
+def test_test_client_calls_and_the_call_gate():
+    src = 'from fastapi.testclient import TestClient\nclient = TestClient(None)\nclient.get("/v1/greetings/ann")\n'
+    assert graph_python.extract("t.py", src.encode()).calls[0].path == "/v1/greetings/ann"
+    assert graph_python.extract("t.py", b'd = {}\nd.get("/a/b")\n').calls == ()
+
+
+def test_a_call_url_keeps_no_secret():
+    src = 'import httpx\nhttpx.get("https://bot:s3cret@h:8080/v1/x?key=abc")\nhttpx.get("https://h/services/T0123/B0456/XyZ8aBc9dEf0gHi1jKl2")\n'
+    facts = graph_python.extract("c.py", src.encode())
+    assert [c.path for c in facts.calls] == ["/v1/x", "/services/T0123/B0456/:"]
+    assert "s3cret" not in json.dumps(gm.to_json(facts))
+
+
+def test_route_and_call_facts_pass_check_facts_and_a_route_decorator_is_not_a_call():
+    src = (FASTAPI + "from fastapi.testclient import TestClient\nc = TestClient(None)\nc.get('/v1/greetings/x')\n").encode()
+    facts = _roundtrip(src)
+    assert len(facts.routes) == 3
+    assert [c.path for c in facts.calls] == ["/v1/greetings/x"]  # the decorators' `.get(...)` are routes only
+
+
+def test_hostile_http_shapes_never_raise_and_stay_bounded():
+    chain = "+".join(['"/a"'] * 40)
+    src = f'import requests\nfrom flask import Flask\napp = Flask(__name__)\nrequests.get({chain})\n@app.route(methods=["GET"])\ndef h(): ...\n'
+    facts = _roundtrip(src.encode())
+    assert facts.calls == () and "calls_skipped: 1" in facts.notes and "routes_skipped: 1" in facts.notes
+
+
+def test_a_long_concatenation_chain_parses_and_is_skipped_not_walked_deep():
+    chain = "+".join(['"/a"'] * 500)
+    facts = _roundtrip(f"import requests\nrequests.get({chain})\n".encode())
+    assert facts.lang == "python" and facts.calls == () and "calls_skipped: 1" in facts.notes
+
+
+def test_the_operand_boundary_is_sixteen():
+    def calls(n: int):
+        chain = "+".join(['"/a"'] + ['"/b"'] * (n - 1))
+        return _roundtrip(f"import requests\nrequests.get({chain})\n".encode())
+    assert [c.path for c in calls(16).calls] == ["/a/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b"]
+    over = calls(17)
+    assert over.calls == () and "calls_skipped: 1" in over.notes
+
+
+def test_a_huge_methods_list_is_cut_fast_and_counts_one_skip():
+    import time
+
+    methods = ", ".join(f'"M{n}"' for n in range(20000))
+    src = f'from flask import Flask\napp = Flask(__name__)\n@app.route("/a/b", methods=[{methods}])\ndef h(): ...\n'
+    start = time.monotonic()
+    facts = _roundtrip(src.encode())
+    assert time.monotonic() - start < 3
+    assert facts.routes == () and "routes_skipped: 1" in facts.notes
+
+
+def test_a_handler_gives_at_most_sixteen_routes():
+    decos = "".join(f'@app.get("/a/p{n}")\n' for n in range(20))
+    facts = _roundtrip(f"from fastapi import FastAPI\napp = FastAPI()\n{decos}def h(): ...\n".encode())
+    assert len(facts.routes) == 16 and "routes_skipped: 4" in facts.notes
+
+
+def test_an_empty_methods_list_and_a_pathless_call_are_counted():
+    empty = b'from flask import Flask\napp = Flask(__name__)\n@app.route("/a/b", methods=[])\ndef h(): ...\n'
+    facts = _roundtrip(empty)
+    assert facts.routes == () and "routes_skipped: 1" in facts.notes
+    src = b'import requests\nrequests.get(f"{x}")\nrequests.get(a + b)\nrequests.get(url)\nrequests.get(obj.url)\nrequests.get(build())\n'
+    facts = _roundtrip(src)
+    assert facts.calls == () and "calls_skipped: 2" in facts.notes

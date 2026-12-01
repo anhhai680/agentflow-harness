@@ -253,7 +253,8 @@ def _links(cfg: Config, repo: Path, run: Run, deadline: float) -> dict | None:
         held = graph_links.EMPTY
     dest = run.dir / graph_links.RUN_FILE
     try:
-        pinned = graph_links.slice_for(graph_links.restricted(held, linked), rid)  # held rows: re-gated now
+        held = graph_links.http_gated(graph_links.restricted(held, linked), graph_workspace.allowed_calls())
+        pinned = graph_links.slice_for(held, rid)  # held rows: re-gated now, HTTP rows by the lines declared now
         graph_links.save(dest, pinned)  # a new file, mode 0600, renamed into place; a link there is replaced
     except Exception:
         _stale(run, "links: the run's links could not be written")

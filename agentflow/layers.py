@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -26,13 +27,14 @@ USER_KEYS = (  # dotted patterns of the settings that are personal; `*` matches 
     "agents.*.models", "agents.claude.user_settings", "defaults.run_budget_usd", "defaults.run_budget_hard_usd",
     "defaults.task_budget_usd", "hitl.notify", "hitl.remind_after_h", "dashboard.port", "usage.*",
     "workspace.roots", "workspace.repos", "workspace.exclude", "workspace.depth", "workspace.max_active_runs",
-    "workspace.digest", "workspace.graph", "workspace.default",
+    "workspace.digest", "workspace.graph", "workspace.default", "workspace.calls",
     "dashboard.board_refresh_s", "dashboard.done_shown",
 )
 MAX_WORKSPACE_ENTRIES = 256  # per list of `workspace`: a hand-written file never nears it, a hostile one is cut off
 WORKSPACE_LISTS = ("roots", "repos", "exclude")  # the lists that say which repositories the workspace holds
 WORKSPACE_SCAN = (*WORKSPACE_LISTS, "depth")  # the keys that decide which repositories the workspace holds
-WORKSPACE_KEYS = (*WORKSPACE_SCAN, "max_active_runs", "digest", "graph", "default")
+WORKSPACE_KEYS = (*WORKSPACE_SCAN, "max_active_runs", "digest", "graph", "default", "calls")
+CALL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # a repository's label, as `graph impact` prints it
 MAX_WORKSPACE_DEPTH = 4  # the deepest `workspace.depth`: how many folder levels below a root are searched
 DEFAULT_WORKSPACE_DEPTH = 3  # `workspace.depth` when the user file sets none
 MAX_ACTIVE_RUNS = 64  # the largest `workspace.max_active_runs`: one lock file per slot, so it is bounded
@@ -437,6 +439,7 @@ class WorkspaceSettings(NamedTuple):
     # only its own runs; `graph.share: none` keeps one out of the links)
     depth: int = DEFAULT_WORKSPACE_DEPTH  # how many folder levels below each root are searched (1: its children)
     default: str | None = None  # the repository (a path to its main checkout) a workspace dashboard opens on
+    calls: tuple[tuple[str, str], ...] = ()  # (consumer, provider) names: the first calls the second over HTTP
 
 
 class UserSettings(NamedTuple):
@@ -460,7 +463,9 @@ def workspace_settings(block: object) -> WorkspaceSettings:
     a bare folder name. `depth` is a whole number from 1 to `MAX_WORKSPACE_DEPTH` (a bool is not one) or absent
     (`DEFAULT_WORKSPACE_DEPTH`). `max_active_runs` is a whole number from 1 to `MAX_ACTIVE_RUNS` (a bool is not one) or
     absent, and `digest` and `graph` are true or false (absent: false). `default` is one path with the shape of a
-    `repos` entry, or absent. A `LayerError` names `workspace.<key>`."""
+    `repos` entry, or absent. `calls` is a list of at most `MAX_WORKSPACE_ENTRIES` lines, each `<name> -> <name>` (spaces
+    around the names allowed, each of `CALL_NAME`, the two different), repeats dropped, or absent. A `LayerError`
+    names `workspace.<key>`."""
     if block is None:
         return WorkspaceSettings((), (), ())
     if not isinstance(block, dict):
@@ -510,7 +515,28 @@ def workspace_settings(block: object) -> WorkspaceSettings:
             raise LayerError("workspace.default",
                              f"{default!r} must be an absolute path or start with ~/ (never `~user` or relative)")
     return WorkspaceSettings(lists["roots"], lists["repos"], lists["exclude"], cap, bool(digest), bool(graph),
-                             depth if depth is not None else DEFAULT_WORKSPACE_DEPTH, default)
+                             depth if depth is not None else DEFAULT_WORKSPACE_DEPTH, default,
+                             _call_lines(block.get("calls")))
+
+
+def _call_lines(value: object) -> tuple[tuple[str, str], ...]:
+    """`workspace.calls` as `(consumer, provider)` pairs in file order, repeats dropped."""
+    where = "workspace.calls"
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise LayerError(where, "must be a list of `<consumer> -> <provider>` lines")
+    if len(value) > MAX_WORKSPACE_ENTRIES:
+        raise LayerError(where, f"holds {len(value)} entries; at most {MAX_WORKSPACE_ENTRIES}")
+    pairs: dict[tuple[str, str], None] = {}
+    for entry in value:
+        names = entry.split("->") if isinstance(entry, str) else []
+        pair = tuple(name.strip(" ") for name in names)
+        if len(pair) != 2 or not all(CALL_NAME.fullmatch(name) for name in pair) or pair[0] == pair[1]:
+            raise LayerError(where, "every entry is `<consumer> -> <provider>`: two different repository names of "
+                                    "letters, digits, `_`, `.` and `-` (at most 64 each)")
+        pairs[pair[0], pair[1]] = None
+    return tuple(pairs)
 
 
 def load_user_settings(path: Path | None = None) -> UserSettings:

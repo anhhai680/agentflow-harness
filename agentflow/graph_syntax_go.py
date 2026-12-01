@@ -20,7 +20,8 @@ import binds its alias, or the last segment of its path with a trailing `/vN` dr
 identifier), and a call, composite literal or type use of a plain name (`F()`, `T{}`, `var x T`), once per
 `(name, scope)`, scoped to the enclosing definition (a constant's to its own name, and the first of a group of names).
 A predeclared name (`string`, `error`, `nil`, `len`, ...) is not a reference, nor is a type parameter inside the
-declaration that declares it; a method's receiver and a declaration's own name are not read.
+declaration that declares it; a method's receiver and a declaration's own name are not read. The `net/http` and
+`net/http/httptest` client calls a file holds are read from the same tree by `graph_http_go` (Go has no route reader).
 
 Every walk keeps an explicit stack and never asks a node for its parent, and nothing raises on a strange tree. A record
 that `graph_model.check_facts` would refuse is dropped and counted in one note per kind, and each list is cut to its cap
@@ -33,6 +34,7 @@ from __future__ import annotations
 
 import re
 
+from agentflow.graph_http_go import read as read_http
 from agentflow.graph_model import DOC_MAX, MAX_DEFS, MAX_IMPORTS, MAX_REFS, Def, Facts, Import, Ref, ident, module, text
 from agentflow.graph_syntax_base import Base, cut_rows, field
 
@@ -109,8 +111,10 @@ class Walk(Base):
         defs = cut_rows(defs, MAX_DEFS, "definitions", notes)
         imports = cut_rows(imports, MAX_IMPORTS, "imports", notes)
         refs = cut_rows(refs, MAX_REFS, "references", notes)
+        http = read_http(self, root, imports)
+        notes.extend(http.notes())
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), package=self.package,
-                     notes=tuple(notes))
+                     notes=tuple(notes), calls=tuple(http.calls))
 
     def unique_defs(self) -> list[Def]:
         """The definitions in document order, a repeated name's later ones left out."""

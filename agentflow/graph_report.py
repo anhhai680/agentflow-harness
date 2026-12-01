@@ -18,18 +18,19 @@ from typing import TYPE_CHECKING
 
 from agentflow import graph_impact
 from agentflow.doctor import printable
+from agentflow.graph_http import CALL, HTTP, key_text
 from agentflow.graph_model import COARSE_ONLY, is_coarse
 from agentflow.graph_links import RepoRow
 from agentflow.graph_store import HAS_NODES, WHY_GROUPS
 
 if TYPE_CHECKING:
     from agentflow.graph_build import Result
-    from agentflow.graph_impact import Impact
+    from agentflow.graph_impact import Impact, RouteAt
     from agentflow.graph_link import Row
     from agentflow.graph_links import LinkSet
     from agentflow.graph_model import Edge, Node
     from agentflow.graph_store import FileRow, Hit
-    from agentflow.graph_workspace import RelinkResult
+    from agentflow.graph_workspace import CallLine, RelinkResult
 
 NO_INDEX = "graph: no index yet: run `agentflow graph build`"
 DISABLED = "graph.enabled is false: set it to true in .agentflow/config.yaml to build the index"
@@ -253,10 +254,10 @@ def status_lines(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
     age = f", built {_age(max(now - built, 0.0))}" if built is not None else ""
     states = {key.partition(":")[2]: n for key, n in counts.items() if key.startswith("files:")}
     shown = languages if languages is not None else _offered_states(meta)
-    routes = _int(counts.get("nodes:route"))
+    routes, calls = _int(counts.get("nodes:route")), _int(counts.get("calls"))
     lines = [f"graph: {sha12(meta.get('commit', ''))}{age}",
              f"files {_int(counts.get('files'))} · nodes {_int(counts.get('nodes'))} · edges {_int(counts.get('edges'))}"
-             + (f" · routes {routes}" if routes else ""),
+             + (f" · routes {routes}" if routes else "") + (f" · calls {calls}" if calls else ""),
              languages_line(shown)]
     if (left := left_out_line(left_out_counts(states))) is not None:
         lines.append(left)
@@ -294,7 +295,8 @@ def status_json(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
     return {"commit": str(meta.get("commit", "")), "built_at": built,
             "age_s": None if built is None else max(now - built, 0.0), "engine": str(meta.get("engine", "")),
             "files": _int(counts.get("files")), "nodes": _int(counts.get("nodes")), "edges": _int(counts.get("edges")),
-            "routes": _int(counts.get("nodes:route")), "left_out": left_out_counts(states), "context": context_counts(counts),
+            "routes": _int(counts.get("nodes:route")), "calls": _int(counts.get("calls")),
+            "left_out": left_out_counts(states), "context": context_counts(counts),
             "languages": dict(languages) if languages is not None else _offered_states(meta)}
 
 
@@ -342,11 +344,27 @@ def links_status_lines(links: LinkSet, now: float) -> list[str]:
     return lines
 
 
+def calls_lines(lines: Sequence[CallLine]) -> list[str]:
+    """`calls: app -> lib (linked)`, one line for each `workspace.calls` line of the user file, as `graph status --all`
+    shows them after the links; none for none. The names are `layers.CALL_NAME`'s and the verdict one of a fixed set,
+    and both are printed cleaned all the same."""
+    return [f"calls: {printable(line.consumer)} -> {printable(line.provider)} ({printable(line.verdict)})" for line in lines]
+
+
 # --- impact ---
 
 
 def _short(commit: object) -> str:
     return printable(str(commit)[:7])
+
+
+ROUTES_TAIL = "A caller in another repository is listed above only when `workspace.calls` declares it."
+
+
+def _route_line(route: RouteAt) -> str:
+    """`- GET /v1/greetings/{} (toylib/api.py:12)`, rebuilt from the checked key (`graph_http.key_text`), the path and the
+    line: nothing else of the route node (its signature, handler or text) is read."""
+    return f"- {key_text(route.key) or '?'} ({printable(route.path)}:{_int(route.line)})"
 
 
 def impact_lines(result: Impact) -> list[str]:
@@ -371,6 +389,11 @@ def impact_lines(result: Impact) -> list[str]:
                 lines.append(f"  - and {group.more} more")
         if result.repos_more:
             lines.append(f"- and {_plural(result.repos_more, 'more repository', 'more repositories')}")
+    lines += ["", "Routes in the changed paths:"]
+    lines += [_route_line(route) for route in result.routes] or ["- none"]
+    if result.routes_more:
+        lines.append(f"- and {'at least ' if result.routes_capped else ''}{result.routes_more} more")
+    lines.append(ROUTES_TAIL)
     if result.dropped:
         lines += ["", f"note: left out {_plural(result.dropped, 'link row')} that failed their checks"]
     if result.paths_more:
@@ -391,7 +414,9 @@ def impact_json(result: Impact) -> dict:
             "used_outside": [{"repo": group.label, "commit": group.commit, "built_at": graph_impact.indexed_on(group.built_at),
                               "rows": [_row_json(row) for row in group.rows], "more": group.more}
                              for group in result.outside],
-            "repos_more": result.repos_more, "off": result.off, "dropped": result.dropped}
+            "repos_more": result.repos_more, "off": result.off, "dropped": result.dropped,
+            "routes": [{"route": key_text(route.key) or "?", "path": route.path, "line": route.line} for route in result.routes],
+            "routes_more": result.routes_more, "routes_more_at_least": result.routes_capped}
 
 
 # --- query ---
@@ -428,7 +453,19 @@ def _edge_line(edge: Edge, far: Node) -> str:
     return f"  {arrow} {printable(edge.kind)} [{printable(edge.confidence)}]  {_node_line(far)}"
 
 
-def show_lines(target: Node, around: Sequence[tuple[Edge, Node]], commit: str) -> list[str]:
+def call_line(key: str, line: int) -> str | None:
+    """`calls GET /v1/users/{} (line 12)` for a stored `call:<METHOD>:<template>` key and its line: built with
+    `graph_http.key_text` on the key's `http:` form, so a key that fails its grammar, or a line that is no int of 1 or
+    more, gives None and nothing a repository wrote crosses but the checked method, template and number."""
+    if not isinstance(key, str) or not key.startswith(CALL) or not isinstance(line, int) or isinstance(line, bool) or line < 1:
+        return None
+    text = key_text(HTTP + key[len(CALL):])
+    return None if text is None else f"calls {text} (line {line})"
+
+
+def show_lines(target: Node, around: Sequence[tuple[Edge, Node]], commit: str,
+               calls: Sequence[tuple[str, int]] = ()) -> list[str]:
+    """The node, its text and its edges, then (for a file) its calls from `graph_store.calls_of`, `call_line` each."""
     lines = [f"# index at {sha12(commit)}", _node_line(target)]
     if _marked(target):
         lines += _block(target)
@@ -438,6 +475,7 @@ def show_lines(target: Node, around: Sequence[tuple[Edge, Node]], commit: str) -
         if text := _text(target.text, TEXT_CHARS):
             lines.append(f"  {printable(text)}")
     lines += [_edge_line(edge, far) for edge, far in around]
+    lines += [f"  {text}" for text in (call_line(key, line) for key, line in calls) if text is not None]
     return lines
 
 
