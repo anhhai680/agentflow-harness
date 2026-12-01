@@ -146,5 +146,5 @@ items:
     plan: docs/plans/2026-12-01-issue-79-issue-79-ship-auto-merge-the-pr-when-eve.md
     spec: docs/agentflow-issue-79-proposal.md
     title: "GitHub issue #79"
-    status: ready
+    status: done
     issue: 79
