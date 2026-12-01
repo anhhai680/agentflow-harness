@@ -1507,15 +1507,17 @@ def test_status_of_one_run_does_not_name_a_retro(fr, capsys):
     assert "Retro due" not in capsys.readouterr().out
 
 
-def _retro_before(fr, days: int = 20) -> str:
-    """A retro that finished `days` days ago: the queue starts a retro only after one has finished."""
+def _retro_before(fr, days: int = 20, start=None) -> str:
+    """A retro that finished `days` days ago, or at `start` when given: the queue starts a retro only after one has
+    finished. A test whose runs sit at `test_retro`'s fixed times passes a fixed `start` before them, because an
+    anchor read from the real clock moves past those runs as the calendar does."""
     from datetime import UTC, datetime, timedelta
 
     from test_retro import _finished
 
     from agentflow.config import RETRO_PIPELINE
 
-    return _finished(fr.root, lane=RETRO_PIPELINE, start=datetime.now(UTC) - timedelta(days=days))
+    return _finished(fr.root, lane=RETRO_PIPELINE, start=start or datetime.now(UTC) - timedelta(days=days))
 
 
 def _retro_queue(qrepo, monkeypatch, outcome=None, error=None):
@@ -1616,10 +1618,10 @@ def test_a_failed_retro_never_stops_the_queue_and_is_tried_once(qrepo, monkeypat
 
 
 def test_queue_opens_the_retro_pr_then_starts_the_module(qrepo, monkeypatch, tmp_path):
-    from test_retro import KEY, PR_URL, SEQ, _add, _created, _retro_result, _retro_runs, _two_runs_failing
+    from test_retro import EARLY, KEY, PR_URL, SEQ, _add, _created, _retro_result, _retro_runs, _two_runs_failing
 
     monkeypatch.setenv("FAKE_GH_URL", PR_URL)
-    earlier = _retro_before(qrepo, days=30)  # it finished before the two runs ended
+    earlier = _retro_before(qrepo, start=EARLY)  # it finished before the two runs started
     a, _b = _two_runs_failing(qrepo, "unit")
     qrepo.fake.script({KEY: [_retro_result(add=[_add(sources=[f"{a}#{SEQ}"])])]})
     messages: list[str] = []
@@ -1633,10 +1635,10 @@ def test_queue_opens_the_retro_pr_then_starts_the_module(qrepo, monkeypatch, tmp
 def test_a_retro_that_stays_open_is_not_started_again_by_each_cron_run(qrepo, monkeypatch, tmp_path):
     import subprocess as sp
 
-    from test_retro import KEY, SEQ, _add, _retro_result, _retro_runs, _two_runs_failing
+    from test_retro import EARLY, KEY, SEQ, _add, _retro_result, _retro_runs, _two_runs_failing
 
     monkeypatch.setenv("FAKE_GH_FAIL", "1")  # the PR cannot open: the retro stops blocked
-    earlier = _retro_before(qrepo, days=30)  # it finished before the two runs ended
+    earlier = _retro_before(qrepo, start=EARLY)  # it finished before the two runs started
     a, _b = _two_runs_failing(qrepo, "unit")
     qrepo.fake.script({KEY: [_retro_result(add=[_add(sources=[f"{a}#{SEQ}"])])]})
     logs: list[list[str]] = []
