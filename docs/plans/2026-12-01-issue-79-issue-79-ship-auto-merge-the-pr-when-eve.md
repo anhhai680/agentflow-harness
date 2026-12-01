@@ -202,17 +202,17 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
   - `pr comment`: logged, and it fails when `FAKE_GH_FAIL_ON` matches `comment`.
   - `api repos/<o>/<r>`: prints `FAKE_GH_REPO`, defaulting to `{"allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true}`.
 
-- [ ] **Step 1: Write the failing tests** in `test_gitops.py`. They use the fake `gh` on `PATH`, as `test_ci.py`'s `gh` fixture does.
+- [x] **Step 1: Write the failing tests** in `test_gitops.py`. They use the fake `gh` on `PATH`, as `test_ci.py`'s `gh` fixture does.
   - `test_pr_merge_state_reads_all_fields`: with `FAKE_GH_MERGEABLE=MERGEABLE`, `FAKE_GH_MERGE_STATE=BLOCKED` and `FAKE_GH_HEAD="b"*40`, the result is `MergeState("MERGEABLE","BLOCKED","b"*40,"Fix it",42,"OPEN")`.
   - `test_pr_merge_state_rejects_partial_reply`: with `FAKE_GH_VIEW_JSON='{"mergeable":"MERGEABLE"}'` (a new fake hook: when set, it replaces the whole `pr view` reply), the call raises `GhError`.
   - `test_pr_mergeable_unchanged`: it returns `"CONFLICTING"` and `"UNKNOWN"` as before.
   - `test_pr_merge_refuses_forbidden_flags`: `pr_merge(wt, ["pr","merge",URL,"--squash","--admin"])` raises `ValueError`, and `gh` is never logged.
   - `test_delete_remote_branch`: on a toy repo with a bare origin (`flow_repo`/`git` fixtures), the branch is gone from `git ls-remote origin`. `branch="main"` with `protect="main"` raises `GitError`, and so does `branch="--force"`.
   - `test_base_contained`: true after the branch merged `origin/main`. False once a new commit lands on origin `main`. False when the fetch fails (origin removed).
-- [ ] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_gitops.py -k "merge_state or mergeable or pr_merge or delete_remote or base_contained"`. Expected: `ImportError` or `AttributeError`.
-- [ ] **Step 3: Implement** the functions and the fake `gh` branches above. Change `mark_pr_ready`'s docstring from "a human merges" to "a human merges, unless the lane is in `ci.auto_merge`".
-- [ ] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_gitops.py agentflow/tests/test_sync.py agentflow/tests/test_ci.py`, then `uvx ruff@0.17.4 check .`. Expected: the tests pass, which proves `pr_mergeable`'s callers are unchanged, and ruff prints `All checks passed!`.
-- [ ] **Step 5: Commit**: "Add the gh and git calls an auto-merge needs".
+- [x] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_gitops.py -k "merge_state or mergeable or pr_merge or delete_remote or base_contained"`. Expected: `ImportError` or `AttributeError`.
+- [x] **Step 3: Implement** the functions and the fake `gh` branches above. Change `mark_pr_ready`'s docstring from "a human merges" to "a human merges, unless the lane is in `ci.auto_merge`".
+- [x] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_gitops.py agentflow/tests/test_sync.py agentflow/tests/test_ci.py`, then `uvx ruff@0.17.4 check .`. Expected: the tests pass, which proves `pr_mergeable`'s callers are unchanged, and ruff prints `All checks passed!`.
+- [x] **Step 5: Commit**: "Add the gh and git calls an auto-merge needs".
 
 ### Task 3: The config keys, the `merge_failed` stop kind, and their four obligations
 

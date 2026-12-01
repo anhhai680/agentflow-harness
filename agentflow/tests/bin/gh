@@ -39,6 +39,16 @@ exits 1. `api advisories?<query>` (the query URL-decoded) prints the advisories 
 (all of them when it has none).
 `api repos/{owner}/{repo}/dependency-graph/compare/<basehead>` prints the file `$FAKE_GH_COMPARE` (`[]` when unset);
 `$FAKE_GH_COMPARE_STATUS=403|404` writes the matching `gh: … (HTTP 403|404)` to stderr and exits 1.
+`$FAKE_GH_VIEW_JSON`, when set, is the whole reply of every `pr view` (it replaces what is described above). The
+`pr view ... --json mergeable,...` reply is `{"mergeable", "mergeStateStatus", "headRefOid", "title", "number",
+"state"}`: `mergeStateStatus` plays the next entry of the comma-separated `$FAKE_GH_MERGE_STATE` like `mergeable`
+(default CLEAN; the place is kept in `$FAKE_GH_LOG.mergestate`), `headRefOid` is `$FAKE_GH_HEAD` (else 40 `a`),
+`title` is `$FAKE_GH_TITLE` (default `Fix it`), `number` is 42 and `state` is `$FAKE_GH_STATE` (default OPEN).
+`pr merge` is logged and prints nothing; it fails with exit 1 and `$FAKE_GH_MERGE_FAIL` as stderr when that is set, and
+with `Head branch was modified` when `$FAKE_GH_HEAD` is set and differs from its `--match-head-commit` value.
+`pr comment` is logged and prints nothing (`$FAKE_GH_FAIL_ON="pr comment"` makes it fail).
+`api repos/{owner}/{repo}` (nothing after the repository) prints `$FAKE_GH_REPO`, by default
+`{"allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true}`.
 """
 
 import json
@@ -85,6 +95,24 @@ if os.environ.get("FAKE_GH_NO_LABEL") and args[:2] == ["issue", "edit"] and "--a
         label = args[args.index("--add-label") + 1]
         sys.stderr.write(f"could not add label: '{label}' not found\n")
         sys.exit(1)
+if args[:2] == ["pr", "view"] and os.environ.get("FAKE_GH_VIEW_JSON") is not None:
+    print(os.environ["FAKE_GH_VIEW_JSON"])
+    sys.exit(0)
+if args[:2] == ["pr", "merge"]:
+    if os.environ.get("FAKE_GH_MERGE_FAIL"):
+        sys.stderr.write(os.environ["FAKE_GH_MERGE_FAIL"] + "\n")
+        sys.exit(1)
+    pinned = args[args.index("--match-head-commit") + 1] if "--match-head-commit" in args else None
+    if os.environ.get("FAKE_GH_HEAD") is not None and pinned is not None and pinned != os.environ["FAKE_GH_HEAD"]:
+        sys.stderr.write("Head branch was modified. Review the latest commit and try again.\n")
+        sys.exit(1)
+    sys.exit(0)
+if args[:2] == ["pr", "comment"]:
+    sys.exit(0)
+if args[:1] == ["api"] and len(args) > 1 and args[1] == "repos/{owner}/{repo}":
+    print(os.environ.get("FAKE_GH_REPO")
+          or '{"allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true}')
+    sys.exit(0)
 ALERTS_API = "repos/{owner}/{repo}/dependabot/alerts"
 if args[:1] == ["api"] and len(args) > 1 and args[1].startswith(ALERTS_API):
     from urllib.parse import parse_qs, urlsplit
@@ -191,7 +219,15 @@ elif args[:2] == ["pr", "view"] and "--json" in args and args[args.index("--json
     place = int(open(cursor, encoding="utf-8").read()) if os.path.exists(cursor) else 0
     with open(cursor, "w", encoding="utf-8") as handle:
         handle.write(str(place + 1))
-    print(json.dumps({"mergeable": verdicts[min(place, len(verdicts) - 1)], "mergeStateStatus": "CLEAN"}))
+    states = os.environ.get("FAKE_GH_MERGE_STATE", "CLEAN").split(",")
+    cursor = (log or "/tmp/fake_gh") + ".mergestate"
+    at = int(open(cursor, encoding="utf-8").read()) if os.path.exists(cursor) else 0
+    with open(cursor, "w", encoding="utf-8") as handle:
+        handle.write(str(at + 1))
+    print(json.dumps({
+        "mergeable": verdicts[min(place, len(verdicts) - 1)], "mergeStateStatus": states[min(at, len(states) - 1)],
+        "headRefOid": os.environ.get("FAKE_GH_HEAD") or "a" * 40, "title": os.environ.get("FAKE_GH_TITLE", "Fix it"),
+        "number": 42, "state": os.environ.get("FAKE_GH_STATE", "OPEN")}))
 elif args[:2] == ["pr", "view"] and "--json" in args and "state" in args[args.index("--json") + 1:][:1]:
     print(json.dumps({"state": os.environ.get("FAKE_GH_STATE", "OPEN")}))
 elif args[:2] == ["issue", "list"]:

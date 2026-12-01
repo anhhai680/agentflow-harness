@@ -1,6 +1,7 @@
 """`gitops.blobs_at`: a bounded, streamed read of the files of one directory at a git ref."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -1593,3 +1594,134 @@ def test_merged_blob_is_empty_for_a_conflicted_path(tmp_git):
     subprocess.run(["git", "merge", "-q", "--no-commit", "--no-ff", "other"], cwd=tmp_git, capture_output=True,
                    check=False)
     assert gitops.unmerged_paths(tmp_git) == ["README.md"] and gitops.merged_blob(tmp_git, "README.md") == ""
+
+
+# --- the calls an auto-merge makes -------------------------------------------------------------------------------
+
+PR_URL = "https://github.com/example/repo/pull/42"
+
+
+@pytest.fixture
+def fake_gh(monkeypatch, tmp_path):
+    log = tmp_path / "gh.jsonl"
+    log.touch()
+    monkeypatch.setenv("PATH", f"{Path(__file__).parent / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_GH_LOG", str(log))
+    return log
+
+
+def test_pr_merge_state_reads_all_fields(tmp_path, fake_gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_MERGEABLE", "MERGEABLE")
+    monkeypatch.setenv("FAKE_GH_MERGE_STATE", "BLOCKED")
+    monkeypatch.setenv("FAKE_GH_HEAD", "b" * 40)
+    got = gitops.pr_merge_state(tmp_path, PR_URL)
+    assert got == gitops.MergeState("MERGEABLE", "BLOCKED", "b" * 40, "Fix it", 42, "OPEN")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"mergeable":"MERGEABLE"}',
+        "not json",
+        '{"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"abc","title":"t","number":1,"state":"OPEN"}',
+        '{"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"%s","title":7,"number":1,"state":"OPEN"}' % ("a" * 40),
+        '{"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"%s","title":"t","number":"1","state":"OPEN"}' % ("a" * 40),
+        '{"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"%s","title":"t","number":1,"state":"WAT"}' % ("a" * 40),
+    ],
+)
+def test_pr_merge_state_rejects_partial_reply(tmp_path, fake_gh, monkeypatch, reply):
+    monkeypatch.setenv("FAKE_GH_VIEW_JSON", reply)
+    with pytest.raises(gitops.GhError):
+        gitops.pr_merge_state(tmp_path, PR_URL)
+
+
+def test_pr_merge_state_raises_when_gh_fails(tmp_path, fake_gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_FAIL", "1")
+    with pytest.raises(gitops.GhError):
+        gitops.pr_merge_state(tmp_path, PR_URL)
+
+
+def test_pr_mergeable_unchanged(tmp_path, fake_gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_MERGEABLE", "CONFLICTING")
+    assert gitops.pr_mergeable(tmp_path, PR_URL) == "CONFLICTING"
+    monkeypatch.setenv("FAKE_GH_FAIL", "1")
+    assert gitops.pr_mergeable(tmp_path, PR_URL) == "UNKNOWN"  # a failed call is no verdict
+    monkeypatch.delenv("FAKE_GH_FAIL")
+    monkeypatch.setenv("FAKE_GH_VIEW_JSON", "{}")
+    assert gitops.pr_mergeable(tmp_path, PR_URL) == "UNKNOWN"
+
+
+def test_pr_merge_runs_gh_with_the_given_argv(tmp_path, fake_gh):
+    args = ["pr", "merge", PR_URL, "--squash", "--match-head-commit", "a" * 40]
+    gitops.pr_merge(tmp_path, args)
+    assert fake_gh.read_text(encoding="utf-8").splitlines() == [json.dumps(args)]
+
+
+def test_pr_merge_failure_is_a_gh_error(tmp_path, fake_gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_MERGE_FAIL", "not allowed")
+    with pytest.raises(gitops.GhError, match="not allowed"):
+        gitops.pr_merge(tmp_path, ["pr", "merge", PR_URL, "--squash"])
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["pr", "merge", PR_URL, "--squash", "--admin"],
+        ["pr", "merge", PR_URL, "--squash", "--auto"],
+        ["pr", "merge", PR_URL, "--squash", "--delete-branch"],
+        ["pr", "close", PR_URL],
+        [],
+    ],
+)
+def test_pr_merge_refuses_forbidden_flags(tmp_path, fake_gh, args):
+    with pytest.raises(ValueError):
+        gitops.pr_merge(tmp_path, args)
+    assert fake_gh.read_text(encoding="utf-8") == ""
+
+
+def test_pr_comment_runs_gh_and_raises_on_failure(tmp_path, fake_gh, monkeypatch):
+    gitops.pr_comment(tmp_path, PR_URL, "hello --admin")
+    assert json.loads(fake_gh.read_text(encoding="utf-8")) == ["pr", "comment", PR_URL, "--body=hello --admin"]
+    monkeypatch.setenv("FAKE_GH_FAIL_ON", "pr comment")
+    with pytest.raises(gitops.GhError):
+        gitops.pr_comment(tmp_path, PR_URL, "x")
+
+
+def test_delete_remote_branch(tmp_git, tmp_path):
+    origin = _with_origin(tmp_path, tmp_git)
+    run_git(tmp_git, "checkout", "-q", "-b", "work")
+    gitops.push(tmp_git, "work")
+    assert "refs/heads/work" in run_git(origin, "for-each-ref", "--format=%(refname)")
+    gitops.delete_remote_branch(tmp_git, "work", "main")
+    assert "refs/heads/work" not in run_git(tmp_git, "ls-remote", "origin")
+    assert "refs/heads/main" in run_git(tmp_git, "ls-remote", "origin")
+
+
+@pytest.mark.parametrize("branch", ["main", "--force", "", "-d"])
+def test_delete_remote_branch_refuses_the_base_and_option_like_names(tmp_git, tmp_path, branch):
+    _with_origin(tmp_path, tmp_git)
+    before = run_git(tmp_git, "ls-remote", "origin")
+    with pytest.raises(gitops.GitError):
+        gitops.delete_remote_branch(tmp_git, branch, "main")
+    assert run_git(tmp_git, "ls-remote", "origin") == before
+
+
+def test_base_contained(tmp_git, tmp_path):
+    origin = _with_origin(tmp_path, tmp_git)
+    run_git(tmp_git, "checkout", "-q", "-b", "work")
+    _write(tmp_git, "x.txt", "x\n")
+    _commit(tmp_git, "work")
+    assert gitops.base_contained(tmp_git, "main", _head(tmp_git))
+    other = tmp_path / "other"
+    run_git(tmp_path, "clone", "-q", str(origin), str(other))
+    run_git(other, "config", "user.email", "t@example.com")
+    run_git(other, "config", "user.name", "T")
+    _write(other, "y.txt", "y\n")
+    _commit(other, "moved")
+    run_git(other, "push", "-q", "origin", "main")
+    assert not gitops.base_contained(tmp_git, "main", _head(tmp_git))
+    run_git(tmp_git, "merge", "-q", "--no-edit", "origin/main")
+    assert gitops.base_contained(tmp_git, "main", _head(tmp_git))
+    assert not gitops.base_contained(tmp_git, "main", "f" * 40)  # an unknown commit is never "contained"
+    run_git(tmp_git, "remote", "remove", "origin")
+    assert not gitops.base_contained(tmp_git, "main", _head(tmp_git))

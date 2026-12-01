@@ -158,21 +158,73 @@ def pr_head(worktree: Path, url: str) -> str:
     return str((data or {}).get("headRefOid") or "") if isinstance(data, dict) else ""
 
 
-def pr_mergeable(worktree: Path, url: str) -> str:
-    """GitHub's verdict on merging the pull request into its target: `MERGEABLE`, `CONFLICTING` or `UNKNOWN`
-    (GitHub has not worked it out yet). Reads only."""
-    proc = _gh(["pr", "view", url, "--json", "mergeable,mergeStateStatus"], Path(worktree))
+_PR_STATES = ("OPEN", "MERGED", "CLOSED")
+_HEAD_SHA = re.compile(r"[0-9a-fA-F]{40}")
+
+
+def pr_merge_state(worktree: Path, url: str) -> MergeState:
+    """What GitHub says about merging the pull request, in one `gh pr view`. Reads only.
+
+    Raises `GhError` for a failed call and for any reply that is not exactly what a merge decision needs: JSON
+    with a 40-hex `headRefOid`, a str `title`, an int `number` and a `state` of OPEN, MERGED or CLOSED. The two
+    enums GitHub may leave out (`mergeable`, `mergeStateStatus`) become `UNKNOWN`."""
+    proc = _gh(["pr", "view", url, "--json", "mergeable,mergeStateStatus,headRefOid,title,number,state"],
+               Path(worktree))
     if proc.returncode != 0:
         raise GhError(proc.stderr.strip() or f"gh exited {proc.returncode}")
     try:
         data = json.loads(proc.stdout)
     except ValueError as exc:
         raise GhError(f"gh printed invalid JSON: {exc}") from exc
-    return str((data or {}).get("mergeable") or "UNKNOWN").upper() if isinstance(data, dict) else "UNKNOWN"
+    if not isinstance(data, dict):
+        raise GhError("gh pr view did not print an object")
+    head_sha, title, number = data.get("headRefOid"), data.get("title"), data.get("number")
+    state = str(data.get("state") or "").upper()
+    if not isinstance(head_sha, str) or not _HEAD_SHA.fullmatch(head_sha):
+        raise GhError("gh pr view printed no 40-hex head commit")
+    if not isinstance(title, str):
+        raise GhError("gh pr view printed no title")
+    if not isinstance(number, int) or isinstance(number, bool):
+        raise GhError("gh pr view printed no pull request number")
+    if state not in _PR_STATES:
+        raise GhError("gh pr view printed an unknown state")
+    return MergeState(str(data.get("mergeable") or "UNKNOWN").upper(),
+                      str(data.get("mergeStateStatus") or "UNKNOWN").upper(), head_sha, title, number, state)
+
+
+def pr_mergeable(worktree: Path, url: str) -> str:
+    """GitHub's verdict on merging the pull request into its target: `MERGEABLE`, `CONFLICTING` or `UNKNOWN`
+    (GitHub has not worked it out yet, or the call failed). Reads only."""
+    try:
+        return pr_merge_state(worktree, url).mergeable
+    except GhError:
+        return "UNKNOWN"
+
+
+_MERGE_FORBIDDEN = ("--admin", "--auto", "--delete-branch")
+
+
+def pr_merge(worktree: Path, args: list[str]) -> None:
+    """Run `gh <args>`, which must be a `pr merge`. Raises `ValueError`, before `gh` runs, for anything else and for
+    `--admin` (skips branch protection), `--auto` (merges later, unattended) and `--delete-branch` (the runner
+    deletes the branch itself, after a check). Raises `GhError` when the merge fails."""
+    if args[:2] != ["pr", "merge"] or any(flag in args for flag in _MERGE_FORBIDDEN):
+        raise ValueError("pr_merge runs only `gh pr merge`, never with --admin, --auto or --delete-branch")
+    proc = _gh(args, Path(worktree))
+    if proc.returncode != 0:
+        raise GhError(proc.stderr.strip() or f"gh exited {proc.returncode}")
+
+
+def pr_comment(worktree: Path, url: str, body: str) -> None:
+    """Add a comment to the pull request. `body` is one argv element (`--body=`), so it is never read as a flag."""
+    proc = _gh(["pr", "comment", url, f"--body={body}"], Path(worktree))
+    if proc.returncode != 0:
+        raise GhError(proc.stderr.strip() or f"gh exited {proc.returncode}")
 
 
 def mark_pr_ready(worktree: Path, url: str) -> None:
-    """Take the pull request out of draft. This is as far as the runner goes: a human merges."""
+    """Take the pull request out of draft. This is as far as the runner goes: a human merges, unless the lane is in
+    `ci.auto_merge`."""
     proc = _gh(["pr", "ready", url], Path(worktree))
     if proc.returncode != 0:
         raise GhError(proc.stderr.strip() or f"gh exited {proc.returncode}")
@@ -1392,6 +1444,30 @@ def push(worktree: Path, branch: str, sha: str | None = None) -> None:
         _git_or_raise(Path(worktree), *HARDENED, "push", "--no-verify", "-q", "origin", f"{sha}:{ref}")
         return
     _git_or_raise(Path(worktree), *HARDENED, "push", "--no-verify", "-q", "-u", "origin", f"{ref}:{ref}")
+
+
+def delete_remote_branch(worktree: Path, branch: str, protect: str) -> None:
+    """Delete `branch` on `origin` (`refs/heads/<branch>`, no hook runs). Raises `GitError` without pushing for an
+    empty name, one that starts with `-` (it would be read as an option) or `protect` (the base branch)."""
+    if not branch or branch.startswith("-") or branch == protect:
+        raise GitError(f"refusing to delete the remote branch {branch!r}")
+    _git_or_raise(Path(worktree), *HARDENED, "push", "--no-verify", "-q", "origin", "--delete", f"refs/heads/{branch}")
+
+
+def base_contained(worktree: Path, target: str, sha: str) -> bool:
+    """True when `origin/<target>` (fetched now) is an ancestor of `sha`. Any failure counts as False, which leads
+    to a sync and never to a merge."""
+    worktree = Path(worktree)
+    if not target or target.startswith("-") or not _HEAD_SHA.fullmatch(sha):
+        return False
+    if not fetch_remote_branch(worktree, target):
+        return False
+    try:
+        proc = subprocess.run(["git", *HARDENED, "merge-base", "--is-ancestor", f"origin/{target}", sha],
+                              cwd=worktree, capture_output=True, timeout=60, stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
 
 
 def restore_paths(worktree: Path, paths: list[str], sha: str) -> None:
