@@ -1207,6 +1207,7 @@ def set_up_http(ws: Workspace, setup: str) -> None:
     """The user file and packs of one of `HTTP_CASES`' setups. Each starts from `app -> lib` linked, so app's HTTP rows
     exist in the links file before an off setup takes them away at the next relink."""
     need_grammars()  # web.js's `fetch` is read by the TypeScript-family walker
+    build_all()  # a fixture built before the grammars reached uv's cache read web.js coarse: the build reads it again
     everyone = [ws.lib, ws.app, ws.stray]
     write_user(everyone, graph=True, calls=["app -> lib"])
     relink()
