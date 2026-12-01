@@ -55,6 +55,18 @@ class GhError(Exception):
     """`gh` is missing, exited non-zero, timed out or printed something that is not JSON."""
 
 
+@dataclass(frozen=True)
+class MergeState:
+    """What `gh pr view` says about a pull request's merge state, upper-cased."""
+
+    mergeable: str  # MERGEABLE | CONFLICTING | UNKNOWN
+    merge_state: str  # CLEAN | HAS_HOOKS | BEHIND | BLOCKED | UNSTABLE | DIRTY | UNKNOWN | DRAFT
+    head: str
+    title: str
+    number: int
+    state: str  # OPEN | MERGED | CLOSED
+
+
 def gh_json(args: list[str], cwd: Path | None = None) -> Any:
     """Run `gh <args>` and return its parsed JSON output."""
     try:

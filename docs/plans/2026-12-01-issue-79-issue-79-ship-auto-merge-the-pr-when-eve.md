@@ -147,7 +147,7 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
   - `merged_here(events: list[dict]) -> bool`: true when there is a `pr_merged`, or an `auto_merge_skipped` with `reason == "closed"` and `detail == "MERGED"`.
 - Consumes: `config.Config` (only `cfg.ci`), `gitops.MergeState`. `auto_merge.py` imports nothing else from the engine. `gitops` never imports `auto_merge`.
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_auto_merge.py`. Build a `Config` stand-in as `types.SimpleNamespace(ci={...})`.
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_auto_merge.py`. Build a `Config` stand-in as `types.SimpleNamespace(ci={...})`.
   - `test_unlisted_lane_is_none`: with `ci={"auto_merge": ["bug"]}`, `eligibility(cfg, [], "feature", False, []) is None`. With `ci={}` it is `None` for `"bug"` too.
   - `test_eligibility_order`:
     - With no `conformance_checked`: `"conformance"`.
@@ -169,10 +169,10 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
   - `test_merge_args_title_is_one_element`: with title `"--admin\n; rm -rf ~"`, there is exactly one element starting with `--subject=`, and the result contains no element `== "--admin"`, `"--auto"` or `"--delete-branch"`.
   - `test_merge_args_refuses_bad_input`: `ValueError` for the method `"admin"` and for the sha `"HEAD"`.
   - `test_merged_here`: `pr_merged` gives true; `closed`/`MERGED` gives true; `closed`/`CLOSED` gives false; `[]` gives false.
-- [ ] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_auto_merge.py`. Expected: they fail with `ModuleNotFoundError: agentflow.auto_merge`.
-- [ ] **Step 3: Implement** `MergeState` in `gitops.py` and the module `auto_merge.py` with the signatures above. Give the module a docstring that says it is pure and lists the events it reads.
-- [ ] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_auto_merge.py agentflow/tests/test_portability.py`, then `uvx ruff@0.17.4 check .`. Expected: the tests pass and ruff prints `All checks passed!`.
-- [ ] **Step 5: Commit** `agentflow/auto_merge.py agentflow/gitops.py agentflow/tests/test_auto_merge.py`: "Add the pure auto-merge rules".
+- [x] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_auto_merge.py`. Expected: they fail with `ModuleNotFoundError: agentflow.auto_merge`.
+- [x] **Step 3: Implement** `MergeState` in `gitops.py` and the module `auto_merge.py` with the signatures above. Give the module a docstring that says it is pure and lists the events it reads.
+- [x] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_auto_merge.py agentflow/tests/test_portability.py`, then `uvx ruff@0.17.4 check .`. Expected: the tests pass and ruff prints `All checks passed!`.
+- [x] **Step 5: Commit** `agentflow/auto_merge.py agentflow/gitops.py agentflow/tests/test_auto_merge.py`: "Add the pure auto-merge rules".
 
 ### Task 2: The gitops calls for the merge, and the fake `gh`
 
