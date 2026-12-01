@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import types
+from dataclasses import replace
 
 import pytest
 import test_ci
@@ -307,3 +308,176 @@ def test_reentry_after_ready_still_merges(flow_repo, gh, monkeypatch):
     assert len(flow_repo.events(run, "pr_marked_ready")) == 1
     assert len([e for e in flow_repo.events(run, "step_finished") if e["key"] == "ship/ci"]) == 1
     assert flow_repo.events(run, "pr_merged")
+
+
+# ---------------------------------------------------------------- before the merge: closed, conflicts, a moved base
+
+
+def play_states(monkeypatch, *states: tuple[str, str]) -> list[int]:
+    """GitHub's `(mergeable, mergeStateStatus)` for each read of the merge state, the last pair repeating; the count of
+    reads is the returned list's one element. The head, title and state stay what the fake `gh` says."""
+    real = ci_lane.pr_merge_state
+    reads = [0]
+
+    def read(worktree, url):
+        mergeable, merge_state = states[min(reads[0], len(states) - 1)]
+        reads[0] += 1
+        return replace(real(worktree, url), mergeable=mergeable, merge_state=merge_state)
+
+    monkeypatch.setattr(ci_lane, "pr_merge_state", read)
+    return reads
+
+
+def land_after_ready(monkeypatch, flow_repo, tmp_path, times: int | None = 1) -> None:
+    """The base branch moves on `origin` each time the pull request is marked ready (`times` times, or always)."""
+    from conftest import land_on_origin
+
+    real = ci_lane.CILane._ready
+    landed = [0]
+
+    def ready(self, key, url):
+        outcome = real(self, key, url)
+        if times is None or landed[0] < times:
+            landed[0] += 1
+            land_on_origin(flow_repo, tmp_path, {f"docs/landed-{landed[0]}.md": "landed\n"}, fetch=False)
+        return outcome
+
+    monkeypatch.setattr(ci_lane.CILane, "_ready", ready)
+
+
+def pushed_by_sync(flow_repo, run) -> str:
+    """The sha the sync pushed: what its `base_synced` event recorded (the branch itself is gone once merged)."""
+    return flow_repo.events(run, "base_synced")[-1]["sha"]
+
+
+@pytest.mark.parametrize("state", ["MERGED", "CLOSED"])
+def test_closed_pr_is_left_alone(flow_repo, gh, monkeypatch, state):
+    monkeypatch.setenv("FAKE_GH_STATE", state)
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    [skipped] = skips(flow_repo, run)
+    assert (skipped["reason"], skipped["detail"]) == ("closed", state)
+    assert not merges(gh) and not flow_repo.events(run, "pr_merged")
+    assert not [c for c in gh.calls() if c[:2] == ["pr", "comment"]]
+    assert run_git(flow_repo.origin, "branch", "--list", run.state["branch"]).strip() != ""
+    assert not flow_repo.events(run, "auto_merge_synced")
+
+
+def test_already_merged_skips_closed(flow_repo, gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_STATE", "MERGED")
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    released = []  # the status the run had at each release: the step's own call comes while the run still runs
+    monkeypatch.setattr(ci_lane.claim_sync, "release_merged",
+                        lambda cfg, repo, fetch=False: released.append((fetch, run.refresh()["status"])))
+    assert go(flow_repo, run) == "done"
+    assert released[0] == (True, "running")  # the merge a person made frees the claim at once, as a merge here does
+
+
+def test_conflicts_sync_then_merge(flow_repo, gh, monkeypatch, tmp_path):
+    gh.play(PASS)
+    states = play_states(monkeypatch, ("CONFLICTING", "DIRTY"), ("MERGEABLE", "CLEAN"))
+    land_after_ready(monkeypatch, flow_repo, tmp_path)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    [synced] = flow_repo.events(run, "auto_merge_synced")
+    assert (synced["round"], synced["reason"]) == (1, "conflicts")
+    assert synced["sha"] == pushed_by_sync(flow_repo, run)
+    assert len(flow_repo.events(run, "ci_watching")) == 2 and states[0] == 2
+    assert len([e for e in flow_repo.events(run, "ci_watching") if e["seq"] > synced["seq"]]) == 1  # CI is watched again
+    [call] = merges(gh)
+    assert call[call.index("--match-head-commit") + 1] == synced["sha"]
+    assert flow_repo.events(run, "pr_merged") and not skips(flow_repo, run)
+
+
+def test_conflicts_exhausted_blocks(flow_repo, gh, monkeypatch, tmp_path):
+    gh.play(PASS)
+    play_states(monkeypatch, ("CONFLICTING", "DIRTY"))
+    land_after_ready(monkeypatch, flow_repo, tmp_path)
+    run = to_ship(flow_repo, {**merging("bug"), "ci": {**merging("bug")["ci"], "sync_rounds": 1}})
+    assert go(flow_repo, run) == "waiting_human"
+    assert run.state["waiting"]["kind"] == "blocked"
+    assert "still conflicts" in run.state["waiting"]["summary"] and "1 sync(s)" in run.state["waiting"]["summary"]
+    assert len(flow_repo.events(run, "auto_merge_synced")) == 1 and not merges(gh)
+
+
+def test_base_moved_resyncs(flow_repo, gh, monkeypatch, tmp_path):
+    gh.play(PASS)
+    land_after_ready(monkeypatch, flow_repo, tmp_path)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    [synced] = flow_repo.events(run, "auto_merge_synced")
+    assert (synced["round"], synced["reason"]) == (1, "base_moved")
+    [call] = merges(gh)
+    sha = call[call.index("--match-head-commit") + 1]
+    assert sha == synced["sha"] == pushed_by_sync(flow_repo, run)
+    run_git(flow_repo.root, "merge-base", "--is-ancestor", f"origin/{flow_repo.cfg.project.fork_from}", sha)
+    assert len(flow_repo.events(run, "ci_watching")) == 2 and not skips(flow_repo, run)
+
+
+def test_base_moving_skips(flow_repo, gh, monkeypatch, tmp_path):
+    gh.play(PASS)
+    land_after_ready(monkeypatch, flow_repo, tmp_path, times=None)
+    run = to_ship(flow_repo, {**merging("bug"), "ci": {**merging("bug")["ci"], "sync_rounds": 1}})
+    assert go(flow_repo, run) == "done"
+    [skipped] = skips(flow_repo, run)
+    assert skipped["reason"] == "base_moving"
+    assert len(flow_repo.events(run, "auto_merge_synced")) == 1 and not merges(gh)
+
+
+@pytest.mark.parametrize(
+    ("mergeable", "merge_state", "reason"),
+    [("MERGEABLE", "BLOCKED", "blocked"), ("MERGEABLE", "UNSTABLE", "unstable"), ("UNKNOWN", "UNKNOWN", "unknown")],
+)
+def test_unmergeable_states_skip(flow_repo, gh, monkeypatch, mergeable, merge_state, reason):
+    from agentflow.sync_lane import MERGEABLE_TRIES
+
+    gh.play(PASS)
+    reads = play_states(monkeypatch, (mergeable, merge_state))
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    [skipped] = skips(flow_repo, run)
+    assert skipped["reason"] == reason
+    assert reads[0] == (MERGEABLE_TRIES if reason == "unknown" else 1)  # an UNKNOWN verdict is read again, no more
+    assert not merges(gh) and not flow_repo.events(run, "auto_merge_synced")
+
+
+def test_unknown_then_mergeable_merges(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    reads = play_states(monkeypatch, ("UNKNOWN", "UNKNOWN"), ("UNKNOWN", "UNKNOWN"), ("MERGEABLE", "CLEAN"))
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    assert reads[0] == 3 and len(merges(gh)) == 1 and not skips(flow_repo, run)
+
+
+def test_unreadable_merge_state_skips_unknown(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    monkeypatch.setenv("FAKE_GH_VIEW_JSON", '{"mergeable": "MERGEABLE"}')  # no mergeStateStatus, head, title or number
+    assert go(flow_repo, run) == "done"
+    [skipped] = skips(flow_repo, run)
+    assert skipped["reason"] == "unknown" and not merges(gh)
+
+
+def test_foreign_head_skips_head_moved(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    monkeypatch.setenv("FAKE_GH_HEAD", "c" * 40)  # someone else pushed to the branch
+    assert go(flow_repo, run) == "done"
+    [skipped] = skips(flow_repo, run)
+    assert (skipped["reason"], skipped["detail"]) == ("head_moved", "c" * 40)
+    assert not merges(gh)
+
+
+def test_no_finish_sync_blocks(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    play_states(monkeypatch, ("CONFLICTING", "DIRTY"))
+    run = to_ship(flow_repo, merging("bug"))
+    for step in flow_repo.cfg.phases["ship"].steps:
+        step.sync = None
+    assert go(flow_repo, run) == "waiting_human"
+    assert run.state["waiting"]["kind"] == "blocked"
+    assert "no `sync:`" in run.state["waiting"]["summary"]
+    assert not [e for e in flow_repo.events(run, "agent_started") if "sync" in (e.get("step") or "")]  # no session
+    assert not merges(gh) and not flow_repo.events(run, "auto_merge_synced")

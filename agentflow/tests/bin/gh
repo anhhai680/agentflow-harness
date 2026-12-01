@@ -42,7 +42,7 @@ exits 1. `api advisories?<query>` (the query URL-decoded) prints the advisories 
 `$FAKE_GH_VIEW_JSON`, when set, is the whole reply of every `pr view` (it replaces what is described above). The
 `pr view ... --json mergeable,...` reply is `{"mergeable", "mergeStateStatus", "headRefOid", "title", "number",
 "state"}`: `mergeStateStatus` plays the next entry of the comma-separated `$FAKE_GH_MERGE_STATE` like `mergeable`
-(default CLEAN; the place is kept in `$FAKE_GH_LOG.mergestate`), `headRefOid` is `$FAKE_GH_HEAD` (else 40 `a`),
+(default CLEAN; the place is kept in `$FAKE_GH_LOG.mergestate`), `headRefOid` is `$FAKE_GH_HEAD` (else the sha `origin` has for the branch checked out where `gh` runs, else 40 `a`),
 `title` is `$FAKE_GH_TITLE` (default `Fix it`), `number` is 42 and `state` is `$FAKE_GH_STATE` (default OPEN).
 `pr merge` is logged and prints nothing; it fails with exit 1 and `$FAKE_GH_MERGE_FAIL` as stderr when that is set, and
 with `Head branch was modified` when `$FAKE_GH_HEAD` is set and differs from its `--match-head-commit` value.
@@ -224,9 +224,16 @@ elif args[:2] == ["pr", "view"] and "--json" in args and args[args.index("--json
     at = int(open(cursor, encoding="utf-8").read()) if os.path.exists(cursor) else 0
     with open(cursor, "w", encoding="utf-8") as handle:
         handle.write(str(at + 1))
+    head = os.environ.get("FAKE_GH_HEAD")
+    if not head:  # as the `headRefOid` view: the sha `origin` has for the branch checked out here, else 40 `a`
+        import subprocess
+
+        branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
+        remote = subprocess.run(["git", "ls-remote", "origin", f"refs/heads/{branch}"], capture_output=True, text=True)
+        head = (remote.stdout.split() or ["a" * 40])[0]
     print(json.dumps({
         "mergeable": verdicts[min(place, len(verdicts) - 1)], "mergeStateStatus": states[min(at, len(states) - 1)],
-        "headRefOid": os.environ.get("FAKE_GH_HEAD") or "a" * 40, "title": os.environ.get("FAKE_GH_TITLE", "Fix it"),
+        "headRefOid": head, "title": os.environ.get("FAKE_GH_TITLE", "Fix it"),
         "number": 42, "state": os.environ.get("FAKE_GH_STATE", "OPEN")}))
 elif args[:2] == ["pr", "view"] and "--json" in args and "state" in args[args.index("--json") + 1:][:1]:
     print(json.dumps({"state": os.environ.get("FAKE_GH_STATE", "OPEN")}))

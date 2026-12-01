@@ -48,6 +48,7 @@ from agentflow.gates import gates_ok, run_gates
 from agentflow.gitops import (
     GhError,
     GitError,
+    MergeState,
     base_contained,
     delete_remote_branch,
     head,
@@ -65,6 +66,7 @@ from agentflow.gitops import (
 from agentflow.guards import changed_paths
 from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
 from agentflow.issue_status import link
+from agentflow.sync_lane import DEFAULT_ROUNDS, MERGEABLE_TRIES
 from agentflow.vuln import REVIEW_STOPS, code_change_paths, review_dependencies
 
 if TYPE_CHECKING:
@@ -175,9 +177,10 @@ class CILane:
         return shas[-1] if shas else ""
 
     def _stale_head(self, url: str) -> str:
-        """For an early draft only: why its checks cannot be read yet ("" when they can). GitHub's head for it must
-        be the sha the runner pushed last, or its checks may still be the early push's."""
-        if not self._early:
+        """Why the checks cannot be read yet ("" when they can): for an early draft, and for a pull request the
+        auto-merge synced (`auto_merge_synced`). GitHub's head for it must be the sha the runner pushed last, or its
+        checks may still be an older push's, and a pass for that head never counts."""
+        if not self._early and not any(e["type"] == "auto_merge_synced" for e in self.run.events.read()):
             return ""
         want = self._pushed_sha()
         if not want:  # `_finish_took` guarantees one for a real early PR: none is never read as a match
@@ -382,12 +385,18 @@ class CILane:
         if reason:
             return self._merge_skip(key, reason)
         try:
-            state = pr_merge_state(self.worktree, url)
+            state = self._merge_state(url)
         except GhError as exc:
             return self._merge_skip(key, "unknown", f"GitHub's merge state could not be read: {exc}")
         action = auto_merge.pre_merge(state, base_contained(self.worktree, self.cfg.project.fork_from, sha))
-        if action.kind == "sync":  # the pre-merge sync is not built yet: leave the pull request for review
-            return self._merge_skip(key, "unknown", action.reason)
+        if action.kind == "skip" and action.reason == "closed":  # merged or closed by a person: no merge, no sync
+            if state.state == "MERGED":  # the item it carried is done: its claim goes, as for a merge made here
+                claim_sync.release_merged(self.cfg, Path(self.run.repo), fetch=True)
+            return self._merge_skip(key, action.reason, action.detail)
+        if state.head != sha:  # a person pushed to the branch: that head was never checked here
+            return self._merge_skip(key, "head_moved", state.head)
+        if action.kind == "sync":
+            return self._merge_sync(phase, key, url, action.reason)
         if action.kind == "skip":
             return self._merge_skip(key, action.reason, action.detail)
         self.run.refresh()
@@ -402,6 +411,50 @@ class CILane:
             return "stopped"
         self._after_merge(key, url, sha)
         return "done"
+
+    def _merge_state(self, url: str) -> MergeState:
+        """GitHub's merge state of the pull request; an `UNKNOWN` verdict (GitHub is still working it out) is read
+        again, as `SyncLane._mergeable` does, and is left for `pre_merge` to turn into a skip once the tries run out.
+        Raises `GhError` when it cannot be read."""
+        pause = min(float(self.cfg.ci.get("poll_s", 0) or 0), 3.0)
+        state = pr_merge_state(self.worktree, url)
+        for _ in range(MERGEABLE_TRIES - 1):
+            if state.mergeable != "UNKNOWN" or state.state != "OPEN":
+                break
+            time.sleep(pause)
+            state = pr_merge_state(self.worktree, url)
+        return state
+
+    def _merge_syncs(self, key: str) -> int:
+        """The syncs the auto-merge made since a human last approved a stop on this step."""
+        events = self.run.events.read()
+        for index in range(len(events) - 1, -1, -1):
+            if events[index]["type"] == "hitl_approved" and events[index].get("key") == key:
+                events = events[index + 1 :]
+                break
+        return sum(1 for e in events if e["type"] == "auto_merge_synced" and e.get("key") == key)
+
+    def _merge_sync(self, phase: Phase, key: str, url: str, reason: str) -> MergeOutcome:
+        """Bring the target in and push it, because the pull request conflicts with it (`conflicts`) or the target
+        moved on since the last push (`base_moved`): "wait" (CI must pass on the new head), or "stopped", or "done"
+        (skipped, the target kept moving). At most `ci.sync_rounds` syncs a stop; a person's approval earns fresh ones."""
+        used, limit = self._merge_syncs(key), int(self.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS))
+        target = self.cfg.project.fork_from
+        if used >= limit:
+            if reason == "base_moved":
+                return self._merge_skip(key, "base_moving", f"origin/{target} moved again after {used} sync(s)")
+            self._ci_raise("blocked", key, f"{url} still conflicts with origin/{target} after {used} sync(s).")
+            return "stopped"
+        step = _ci_finish_step(self.cfg, phase)
+        if step is None:
+            self._ci_raise("blocked", key, f"{url} needs origin/{target} merged in ({reason}), but this pipeline's "
+                                           "finish step has no `sync:` to do it.")
+            return "stopped"
+        status, sha = self.sync_and_push(phase, step, key)
+        if status != "done":
+            return "stopped"
+        self.run.emit("auto_merge_synced", key=key, sha=sha, round=used + 1, reason=reason)
+        return "wait"
 
     def _after_merge(self, key: str, url: str, sha: str) -> None:
         """Everything after a merge that landed, none of it a stop: each failure is an event and the next step goes on."""

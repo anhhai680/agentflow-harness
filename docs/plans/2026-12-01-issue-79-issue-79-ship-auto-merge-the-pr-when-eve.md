@@ -358,7 +358,7 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
   - A `GhError` from `pr_merge_state` skips with `unknown`.
   - A `mergeable` of `UNKNOWN` is read again up to `sync_lane.MERGEABLE_TRIES` times, with the same delay `SyncLane._mergeable` uses, before `pre_merge` turns it into a skip `unknown`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_already_merged_skips_closed`: `FAKE_GH_STATE=MERGED`. The result is `auto_merge_skipped(reason="closed", detail="MERGED")`, no `pr merge`, no `pr_merged`, no branch deletion (the remote branch still exists), no `pr comment`, and the run is `done`.
   - `test_closed_pr_skips_closed`: `CLOSED`, with the same checks.
   - `test_conflicts_sync_then_merge`:
@@ -373,10 +373,10 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
   - `test_unreadable_merge_state_skips_unknown`: `FAKE_GH_VIEW_JSON='{"mergeable":"MERGEABLE"}'` gives `unknown` and no merge.
   - `test_foreign_head_skips_head_moved`: `FAKE_GH_HEAD="c"*40` before the merge check gives `head_moved` with detail `"c"*40`, and no `pr merge` call.
   - `test_no_finish_sync_blocks`: a pack whose ship phase's finish step has no `sync:`, with `CONFLICTING`. The run stops `blocked`, and `fake_agent` started no session.
-- [ ] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_auto_merge.py`. Expected: the new tests fail.
-- [ ] **Step 3: Implement** the behaviour above.
-- [ ] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_auto_merge.py agentflow/tests/test_ci.py agentflow/tests/test_sync.py`, then `uvx ruff@0.17.4 check .`.
-- [ ] **Step 5: Commit**: "Sync or skip before an auto-merge".
+- [x] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_auto_merge.py`. Expected: the new tests fail.
+- [x] **Step 3: Implement** the behaviour above.
+- [x] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_auto_merge.py agentflow/tests/test_ci.py agentflow/tests/test_sync.py`, then `uvx ruff@0.17.4 check .`.
+- [x] **Step 5: Commit**: "Sync or skip before an auto-merge".
 
 ### Task 7: When the merge fails: a moved head, and `merge_failed`
 
