@@ -142,3 +142,7 @@ items:
     depends_on: [agentflow-knowledge-graph-k2, agentflow-knowledge-graph-k3a, agentflow-knowledge-graph-k6]
     issue: 78
     notes: "Proposal §13. Optional: built when asked for."
+  - id: issue-79
+    title: "GitHub issue #79"
+    status: ready
+    issue: 79
