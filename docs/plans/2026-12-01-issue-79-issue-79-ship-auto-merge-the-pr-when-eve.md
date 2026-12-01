@@ -449,15 +449,15 @@ Test command prefix, written `PYTEST` below: `uv run --no-project --with pyyaml 
   - It returns `"warn"` with a fix line naming `ci.merge_method` when the flag is false. It also returns `"warn"` on a failed call or a reply that isn't JSON.
   - `run_checks` calls it only when `cfg.ci.get("auto_merge")` is non-empty and `shutil.which("gh")` finds `gh`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_merge_method_allowed`: `auto_merge: [bug]` with the default `FAKE_GH_REPO` gives an `ok` check, and the `gh` log shows one `api repos/{owner}/{repo}` call.
   - `test_merge_method_disallowed`: `FAKE_GH_REPO='{"allow_squash_merge":false}'` gives `warn`, and the fix names `ci.merge_method`.
   - `test_merge_method_api_fails_warns`: `FAKE_GH_FAIL_ON=api` gives `warn`, not an error.
   - `test_no_auto_merge_no_api_call`: with `auto_merge: []`, no `api repos/` call appears in the log.
-- [ ] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_doctor.py -k merge_method`.
-- [ ] **Step 3: Implement** the check above, and add a docstring line listing this as the one read-only call it makes.
-- [ ] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_doctor.py`, then `uvx ruff@0.17.4 check .`.
-- [ ] **Step 5: Commit**: "Check the merge method in doctor".
+- [x] **Step 2: Run them and see them fail.** Run `PYTEST agentflow/tests/test_doctor.py -k merge_method`.
+- [x] **Step 3: Implement** the check above, and add a docstring line listing this as the one read-only call it makes.
+- [x] **Step 4: Run them and see them pass.** Run `PYTEST agentflow/tests/test_doctor.py`, then `uvx ruff@0.17.4 check .`.
+- [x] **Step 5: Commit**: "Check the merge method in doctor".
 
 ### Task 10: Docs, changelog and the release bump
 

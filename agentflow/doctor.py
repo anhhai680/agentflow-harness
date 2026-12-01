@@ -2,7 +2,8 @@
 
 It looks at the agent CLIs and their logins, `gh`, Dependabot alert access (when the pack can run the `vuln` lane: `vuln` in
 `lanes`, `vuln.source` `dependabot` and a `vuln.probe`; one read-only `gh api` call), the dependency review API (with
-`vuln.dependency_review`; one more read-only `gh api` call), the `origin` remote, the claims on it (with `backlog.claims` in a `backlog` pack; one read-only `git ls-remote`), Docker (when a gate runs it), the state dir and the programs each gate
+`vuln.dependency_review`; one more read-only `gh api` call), the merge method (with `ci.auto_merge`; one more read-only
+`gh api repos/{owner}/{repo}` call), the `origin` remote, the claims on it (with `backlog.claims` in a `backlog` pack; one read-only `git ls-remote`), Docker (when a gate runs it), the state dir and the programs each gate
 and the vuln probe run. Every external command is bounded by `TIMEOUT_S`. It changes nothing except
 creating the state dir and a probe file there that it removes at once.
 """
@@ -230,6 +231,25 @@ def _dependabot_check(repo: Path) -> Check:
     return Check("dependabot alerts", "warn", f"could not read the alerts: {detail}", "check `gh auth status` and the network")
 
 
+MERGE_METHOD_FLAGS = {"merge": "allow_merge_commit", "squash": "allow_squash_merge", "rebase": "allow_rebase_merge"}
+
+
+def _merge_method_check(repo: Path, method: str) -> Check:
+    """Whether the repository allows `ci.merge_method`: one read-only `GET` of the repository. A warning, never a failure."""
+    fix = "set `ci.merge_method` to a method the repository's settings allow, or allow this one there"
+    code, output = run_bounded(["gh", "api", "repos/{owner}/{repo}"], repo)
+    if code != 0:
+        detail = "timed out" if code is None and output == "timed out" else (_last_line(output) or f"exit {code}")
+        return Check("merge method", "warn", f"could not read the repository's settings: {detail}", fix)
+    try:
+        allowed = json.loads(output).get(MERGE_METHOD_FLAGS.get(method, ""))
+    except (ValueError, AttributeError):
+        return Check("merge method", "warn", "the repository's settings were not JSON", fix)
+    if allowed is True:
+        return Check("merge method", "ok", f"the repository allows the {method} merge")
+    return Check("merge method", "warn", f"the repository does not allow the {method} merge", fix)
+
+
 def _dependency_review_check(repo: Path, fork_from: str) -> Check:
     """Whether the token reads the dependency review API: one read-only `GET` comparing the base branch with itself, so it
     answers the same permission and dependency-graph questions as a real review."""
@@ -438,7 +458,7 @@ def _gate_checks(cfg: Config) -> tuple[list[Check], bool]:
 
 
 def run_checks(cfg: Config, repo: Path) -> list[Check]:
-    """Every check, in order: the agents, the user's Claude settings a run skips, `gh`, its issue fields (with `issues.sync_label`), Dependabot alerts (when the pack can run the vuln lane), the dependency review API (with `vuln.dependency_review`), the remote, the claims on it (a `backlog` pack with `backlog.claims`), Docker (when a gate runs it), the state dir, the workspace (when the user's settings name one), keeping the
+    """Every check, in order: the agents, the user's Claude settings a run skips, `gh`, its issue fields (with `issues.sync_label`), Dependabot alerts (when the pack can run the vuln lane), the dependency review API (with `vuln.dependency_review`), the merge method (with `ci.auto_merge`), the remote, the claims on it (a `backlog` pack with `backlog.claims`), Docker (when a gate runs it), the state dir, the workspace (when the user's settings name one), keeping the
     machine awake, the inherited environment, the knowledge graph (with `graph.enabled`), the gates and the vuln probe."""
     gate_checks, uses_docker = _gate_checks(cfg)
     checks = [*_agent_checks(cfg, repo)]
@@ -451,6 +471,8 @@ def run_checks(cfg: Config, repo: Path) -> list[Check]:
         checks.append(_dependabot_check(repo))
     if cfg.vuln.dependency_review and "vuln" in cfg.lanes and shutil.which("gh"):
         checks.append(_dependency_review_check(repo, cfg.project.fork_from))
+    if cfg.ci.get("auto_merge") and shutil.which("gh"):
+        checks.append(_merge_method_check(repo, str(cfg.ci.get("merge_method") or "squash")))
     checks.append(_remote_check(repo))
     if claims.enabled(cfg, repo):
         checks.append(_claims_check(cfg, repo))
