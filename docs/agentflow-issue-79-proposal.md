@@ -176,6 +176,11 @@ The issue's "`enforce: warn`" is `report` in the code (`conformance.py:388`); th
 `gh pr view`, retried while `UNKNOWN` up to `sync_lane.MERGEABLE_TRIES` times. `gitops.base_contained` fetches
 `origin/<fork_from>` and asks whether its tip is an ancestor of `_pushed_sha()`.
 
+0. **`state` is `MERGED` or `CLOSED`** (a person merged or closed the PR while CI ran): make no merge call and no
+   sync. Skip with `closed` (detail: `MERGED` or `CLOSED`); for a `MERGED` PR also run
+   `claim_sync.release_merged(cfg, repo, fetch=True)`, and the Backlog's Done comes from the existing
+   `finished.MERGED` evidence. The run ends `done`, with no `pr_merged`, branch deletion, PR comment or merge
+   notification, because the runner didn't merge (q6).
 1. **Conflicts (`CONFLICTING` or `DIRTY`): never merge.** Run the shared `sync_and_push` with the `ship` phase's
    `finish` step (its `sync:` sub-step, at the full gate tier, as `confirm_mergeable` does): conflicts on security or
    protected paths, or with no conflict markers, go to a person exactly as today; `probe_before_push` runs in a vuln
@@ -205,7 +210,11 @@ never `--admin`, never `--auto`, never `--delete-branch`. The subject and body a
 only (q1). The title is GitHub's PR title, passed as one argv element (no shell), so its text needs no escaping.
 
 - **The head moved** (GitHub refuses, and a fresh `pr_merge_state` shows a head other than `_pushed_sha()`): emit
-  `auto_merge_refused` (head) and never merge on the stale pass. What happens next is Open Question 1.
+  `auto_merge_refused` (head), then skip with `head_moved` (detail: the head GitHub now shows); the run ends `done`
+  with the PR left ready for review and unmerged, and whoever pushed takes it from there (q5). The step never goes
+  back to the wait loop for this: the next merge would stay pinned to `_pushed_sha()`, which GitHub's head can't
+  return to, and a foreign commit never passed the runner's conformance audit or guards. Never merge on the stale
+  pass.
 - **Any other failure** (a disallowed method, permissions, an outage): a `merge_failed` stop, added to
   `config.NEVER_RESOLVED`, so the resolver never retries a merge on its own. A person's `approve` re-enters the step,
   which waits for CI once more (one poll on an unchanged head), re-checks eligibility and the merge state, and tries
@@ -241,7 +250,7 @@ Follow the existing split of a pure rule module beside the lane mixin that acts 
 
 ```python
 SKIP_REASONS = ("conformance", "security_path", "vuln_code_change", "human_override",
-                "base_moving", "blocked", "unstable", "unknown")
+                "base_moving", "blocked", "unstable", "unknown", "head_moved", "closed")
 HUMAN_OVERRIDE_STOPS = ("new_advisory", "dependency_review_failed", "conformance_failed")
 
 
@@ -277,8 +286,10 @@ End to end (`test_auto_merge.py`, on the `python` fixture pack with `ci.auto_mer
 - The base moved after CI passed: synced and CI run again before the merge; after `sync_rounds` of this, skip with
   `base_moving`.
 - `BLOCKED`, `UNSTABLE`, `UNKNOWN`: each gives `auto_merge_skipped` with its reason, and the run ends ready.
-- The head moved between the pass and the merge: GitHub refuses, no merge on the stale verdict (then as Open
-  Question 1 settles).
+- The head moved between the pass and the merge: GitHub refuses, `auto_merge_refused` then `auto_merge_skipped` with
+  `head_moved`, no merge on the stale verdict, and the run ends `done` with the PR ready and unmerged (q5).
+- The PR is `MERGED` or `CLOSED` before the merge: no `pr merge` call, `auto_merge_skipped` with `closed`; a merged PR
+  also releases its claim; no `pr_merged`, branch deletion, PR comment or notification; the run ends `done` (q6).
 - Any other `gh pr merge` failure: `merge_failed`; the resolver never resolves it; `approve` retries once.
 - Skips: `security_path`, `conformance` (a miss under `enforce: report`), `vuln_code_change`, `human_override`.
 - `validate`: a non-list or an unknown lane in `ci.auto_merge`, a bad `ci.merge_method`. `doctor` warns when the
@@ -314,16 +325,17 @@ This change touches no file on the security overlay's path list, but it widens w
 
 ## Open Questions
 
-1. **After GitHub refuses the merge because the head moved, what does the step do?** Only someone other than the
-   runner can move the head during the `ci` step (a push, or GitHub's "Update branch" button). The issue says the step
-   "goes back to watching CI", but the next merge is pinned to `_pushed_sha()`, which no longer matches, so watching
-   again can never end in a merge; and the foreign commit never passed the runner's conformance audit or guards.
-   - A (recommended): skip with a new reason `head_moved`; the run ends `done`, the PR ready for review, and the
-     person who pushed takes it from there.
-   - B: go back to the wait loop with the stale-head check on (as for an early draft); since GitHub's head never
-     returns to the pushed sha, it ends as a `ci_failed` stop after `ci.appear_min`.
-2. **What if GitHub reports the PR already `MERGED` or `CLOSED` when the step is about to merge** (a person merged or
-   closed it while CI ran)?
-   - A (recommended): no merge call; skip with a new reason `closed` (for a merged PR, also run
-     `claim_sync.release_merged`), and the run ends `done`.
-   - B: treat it as a `merge_failed` stop for a person.
+None open.
+
+**Resolved (2026-12-01, each as recommended)**
+
+- **q5 — The head moved after GitHub refused the merge.** Skip with the new reason `head_moved` after the
+  `auto_merge_refused` event; the run ends `done`, the PR left ready for review and unmerged (see "The merge",
+  Testing Strategy; acceptance criterion 4 already covers it). This departs from the issue's "goes back to watching
+  CI" on purpose: the merge is pinned to `_pushed_sha()`, so watching again can't end in a merge, and the foreign
+  commit never passed the conformance audit or guards. Rejected: going back to the wait loop (ends as a `ci_failed`
+  stop that doesn't name the cause) and a new `head_moved` stop kind.
+- **q6 — The PR is already `MERGED` or `CLOSED` before the merge.** No merge call; skip with the new reason `closed`
+  (detail `MERGED` or `CLOSED`); a merged PR also releases its claim through `release_merged`, and Done comes from
+  `finished.MERGED`. The run ends `done`, with no `pr_merged`, branch deletion, comment or notification (see "Before
+  the merge", row 0). Rejected: a `merge_failed` stop, and a split where a closed-unmerged PR stops the run.
