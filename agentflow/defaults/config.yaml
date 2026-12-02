@@ -226,6 +226,7 @@ retro_step:                    # the one session of a retro run (`agentflow retr
 autonomy:
   non_blocking_severities: [minor, low, info, nit]
   finding_rounds: 2
+  residual_findings: human  # human | carry: `carry` lets a phase with no approval go on with only `medium` findings left after its rounds
   answer_recommended: true  # in every phase, except kinds in human_question_kinds
   human_question_kinds: [boundary]  # never answered by the runner
   revert_forbidden: 1

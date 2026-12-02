@@ -3,7 +3,7 @@
 # Edit behaviour here, not in code. `agentflow validate` checks it.
 # A string value that starts with "@" is a reference to another key ("@overlays.security.when_paths").
 version: 2
-engine: ">=3,<4"               # the engine versions that may run this pack
+engine: ">=3.28,<4"            # the engine versions that may run this pack (3.28: `autonomy.residual_findings`)
 
 project:
   base_branch: main            # the base the changed-path conditions compare against (`origin/<base_branch>`)
@@ -165,7 +165,8 @@ resolve_step:                   # a stop in a `resolve: true` phase, run as <key
 autonomy:                       # what the runner does on its own; which phases it applies to is on each phase
   non_blocking_severities: [minor, low, info, nit]   # any other severity, or none, blocks: findings fail closed
   finding_rounds: 2             # refine rounds the runner opens on blocking findings, then the phase goes to a human
-  answer_recommended: true      # a `needs_human` whose questions all have a recommended option takes it
+  residual_findings: carry      # only `medium` findings left after those rounds: go on and list them in the PR
+  answer_recommended: true      # questions (a `needs_human`, a questions.md checkpoint) that all have a recommended option take it
   revert_forbidden: 1           # put a forbidden path back and tell the step, this often per step
   resolve_kinds:                # stop kind: resolver sessions per step. Any kind not here stops for a human
     blocked: 2
@@ -193,8 +194,8 @@ phases:                         # the main workflow, in order; --from/--to on th
   # brief: repo files the runner puts in the prompt at `{brief}`. task_briefs: the same for one plan task.
   # role: review is read-only and always a fresh session, also in a refine round
   # blocks_on_findings: true: the step's blocking `findings` hold back a phase with needs_approval: false
-  define:                                    # the deciding steps on opus; `apply` files answers a human already gave
-    needs_approval: true
+  define:                                    # the deciding steps on opus; `apply` files the answers given
+    needs_approval: false                    # the spec goes on to plan by itself; `boundary` questions still ask you
     model: {default: opus, build: sonnet}
     steps:
       - id: idea
@@ -220,9 +221,9 @@ phases:                         # the main workflow, in order; --from/--to on th
              brief: [.claude/skills/domain-modeling/SKILL.md, .claude/skills/domain-modeling/ADR-FORMAT.md],
              commit: true, message: "Resolve open questions in the {module} proposal"}
       - {id: spec_approval, lanes: [feature], gates: [], when: spec_awaits_approval}  # no agent: it only keeps `define`
-                                                                     # from being skipped, so its approval is the human's
+                                                                     # from being skipped
   plan:                                      # the plan on opus; `record_step` files a human's answer on sonnet
-    needs_approval: true
+    needs_approval: false                    # the plan goes on to build by itself
     approval_note: {when: security_path, human_skill: doubt-driven-development}  # a human runs it, never the runner
     model: {default: opus, build: sonnet}
     skip_if: plan_exists_unchecked
@@ -312,10 +313,11 @@ phase_approval:                  # raised after a phase with needs_approval: tru
   show: [handoff, diff, step_results, skipped_steps, gates, review_findings]
 
 checkpoints:                     # inner checkpoints, inside a phase
-  idea_answers:       human      # always: product questions
+  idea_answers:       runner     # recommended answers taken; a `boundary` question still asks you
 
 policy:                          # the engine's four obligations apply as they are; this pack adds one more
   obligations:
+    plan_approved: {lanes: [feature], require: ["step:plan"]}  # `plan` approves itself: the evidence is its finished step
     security_reviewed: {when: security_path, require: ["step:security_review"]}
 
 hitl:

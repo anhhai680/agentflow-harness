@@ -7,6 +7,17 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.28] - 2026-12-02
+
+### Added
+- `autonomy.residual_findings`: `human` (the default, as before) or `carry`. With `carry`, a phase with `needs_approval: false` whose refine rounds leave only `medium` findings goes on by itself (`findings_carried`, a `phase_approved` with `carried`, one notification line) and the pull request lists them; `critical`, `high` and unknown severities still go to a human. A Settings form field, and `validate` refuses any other value.
+
+### Fixed
+- An `answered_file` checkpoint (the `define` grill rounds and the idea questions) now takes its questions' recommended answers by itself under `autonomy.answer_recommended`, as a `needs_human` result already did, so a run no longer stops at every grill round. `boundary` questions, a question the runner already answered there, and a checkpoint the pack's `checkpoints:` lists with any value but `runner` still go to a human. Answers a person already wrote in questions.md stand, and the runner fills only the blanks, so a run stopped at a checkpoint under an older engine and resumed under this one keeps them.
+
+### Changed
+- This repository's pack: `define` and `plan` approve themselves (`needs_approval: false`), the idea questions take their recommended answers (`checkpoints.idea_answers: runner`), `medium` findings left after the refine rounds are carried to the pull request, `plan_approved` takes the finished plan step as its evidence, and `engine:` is `>=3.28,<4`, so an older engine says it is too old instead of refusing `residual_findings` as an unknown key.
+
 ## [3.27] - 2026-12-01
 
 ### Added

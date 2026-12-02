@@ -17,11 +17,15 @@ Nothing here names a phase. A phase's `needs_approval` and `resolve`, a step's `
   When they pass, the step reopens as usual. When they fail, the stop becomes one `environment` inbox item for a human
   (`_hand_over`), told once per distinct problem; `approve` checks the machine again first (`recheck_environment`), and
   the queue and the dashboard approve it themselves once the checks pass (`preflight.recheck_waiting`).
-- **Questions** (`needs_human`): with `autonomy.answer_recommended`, the runner takes the one recommended option of
-  every question in **any** phase, `resolve: true` or not, parked or not, records it as `by: runner` and notifies
-  one line. A question whose `kind` is in `autonomy.human_question_kinds` (`boundary` by default: the docs reserve
-  the decision for a human) makes the whole set a human's, as does one the runner already answered on that step
-  (`asked_again`), so a step that keeps asking never loops.
+- **Questions** (`needs_human`, and an `answered_file` checkpoint's questions.md): with `autonomy.answer_recommended`,
+  the runner takes the one recommended option of every question in **any** phase, `resolve: true` or not, parked or
+  not, records it as `by: runner` and notifies one line. A checkpoint with no questions, or one the pack's
+  `checkpoints:` lists with any value but `runner`, stays a human's. A question whose `kind` is in
+  `autonomy.human_question_kinds` (`boundary` by default: the docs reserve the decision for a human) makes the whole
+  set a human's, as does one the runner already answered on that step (`asked_again`), so a step that keeps asking
+  never loops.
+- **Findings left after the refine rounds**: `autonomy.residual_findings: carry` lets a phase with no approval go on
+  when every one left is `medium` (`carries`); the default `human` raises the phase's approval.
 
 What stays a human's: every other kind not in `autonomy.resolve_kinds`, any stop outside a `resolve: true` phase
 that is not a question, a resolver's own stop, and any stop once its attempts are used.
@@ -33,11 +37,21 @@ from typing import TYPE_CHECKING
 
 from agentflow import preflight, route
 from agentflow.commit_checks import runner_head
-from agentflow.config import FLOOR_BLOCKING, QUESTION_KINDS, Config, Phase, Step
+from agentflow.config import FLOOR_BLOCKING, QUESTION_KINDS, RESIDUAL_MODES, Config, Phase, Step
 from agentflow.flow_control import halted
 from agentflow.gates import run_gates
 from agentflow.gitops import GitError, restore_paths, tree_state
-from agentflow.hitl import ENVIRONMENT, ResultError, answer, clean_fact, notice_text, notify_run, raise_hitl, read_result
+from agentflow.hitl import (
+    ENVIRONMENT,
+    ResultError,
+    answer,
+    clean_fact,
+    notice_text,
+    notify_run,
+    parse_answers,
+    raise_hitl,
+    read_result,
+)
 from agentflow.state import Run
 
 if TYPE_CHECKING:
@@ -49,6 +63,7 @@ RESOLVE_MARK = "/resolve-"
 GUARD_KIND = "guard_violation"
 FORBIDDEN = "forbidden_path"
 QUESTIONS_KIND = "needs_human"
+CHECKPOINT_KIND = "checkpoint"  # with questions: an `answered_file` checkpoint, settled like a `needs_human` set
 DEFAULT_HUMAN_KINDS = ("boundary",)  # `autonomy.human_question_kinds` when no layer sets it
 QUESTION_CMP_MAX = 2000  # characters of a question's text `asked_again` compares
 OPTION_SHOWN = 40  # characters of an option key in the notification of an answer the runner took
@@ -140,6 +155,24 @@ def findings_note(findings: list[dict]) -> str:
     return f"These findings hold the phase back:\n\n{lines}"
 
 
+CARRY_SEVERITIES = ("medium",)  # the only severity `residual_findings: carry` lets go on: never critical or high
+
+
+def residual_mode(cfg: Config) -> str:
+    """`autonomy.residual_findings`: `carry` or `human`. Anything that is not exactly a mode (which `validate`
+    refuses) is `human`, so a broken setting never lets a finding go on unseen."""
+    mode = cfg.autonomy.get("residual_findings")
+    return mode if isinstance(mode, str) and mode in RESIDUAL_MODES else "human"
+
+
+def carries(cfg: Config, blocking: list[dict]) -> bool:
+    """Whether the blocking findings a phase's refine rounds left open go on to the pull request instead of a human:
+    `residual_findings: carry`, and every one of them is exactly `medium`. A `critical`, a `high`, an unknown, an empty
+    or a missing severity still goes to a human (fails closed)."""
+    return (residual_mode(cfg) == "carry" and bool(blocking)
+            and all(str(f.get("severity") or "").strip().lower() in CARRY_SEVERITIES for f in blocking))
+
+
 def finding_rounds(run: Run, phase: str) -> int:
     """How many refine rounds the runner has opened on `phase` for findings (a `replan` round is not one: it follows a
     change to the spec the phase was planned on, not a finding)."""
@@ -166,6 +199,31 @@ def recommended_answers(questions: list[dict]) -> dict[str, str] | None:
     return answers or None
 
 
+def asks(kind: str, questions: list[dict]) -> bool:
+    """Whether this stop is a set of questions the runner may answer: a `needs_human` result, or a checkpoint that
+    waits on questions.md. A checkpoint with no questions is a decision with nothing to pick, so never one."""
+    return kind == QUESTIONS_KIND or (kind == CHECKPOINT_KIND and bool(questions))
+
+
+def _find_step(steps: list[Step], step_id: str) -> Step | None:
+    for step in steps:
+        if step.id == step_id:
+            return step
+        found = _find_step(step.steps, step_id)
+        if found is not None:
+            return found
+    return None
+
+
+def human_checkpoint(cfg: Config, phase: Phase, key: str) -> bool:
+    """Whether the pack's `checkpoints:` keeps the checkpoint at `key` a human's: an entry under its `name` (or its
+    `id`) whose value is anything but `runner`. Fails closed: a typo in a listed entry still asks a human."""
+    step = _find_step(phase.steps, key.rsplit("/", 1)[-1])
+    names = [n for n in ((step.name, step.id) if step is not None else ()) if n]
+    entries = cfg.checkpoints if isinstance(cfg.checkpoints, dict) else {}
+    return any(name in entries and entries[name] != "runner" for name in names)
+
+
 def human_kinds(cfg: Config) -> tuple[str, ...]:
     """The question kinds only a human answers. Unset is the engine's default; a value that is not a list (which
     `validate` refuses) is every kind, so a broken setting never lets the runner answer a reserved decision."""
@@ -187,7 +245,9 @@ def eligible(cfg: Config, kind: str, key: str, questions: list[dict]) -> bool:
     phase = _phase_of(cfg, key)
     if phase is None or RESOLVE_MARK in key:
         return False
-    if kind == QUESTIONS_KIND:
+    if asks(kind, questions):
+        if kind == CHECKPOINT_KIND and human_checkpoint(cfg, phase, key):
+            return False  # the pack's `checkpoints:` keeps this one a human's
         if any(step.reconciles and key == f"{phase.name}/{step.id}" for step in phase.steps):
             return False  # what a reconcile step asks is a human's, whatever its kind: nothing is filed into the spec unseen
         reserved = human_kinds(cfg)
@@ -227,7 +287,7 @@ def runner_settles(cfg: Config, run: Run, kind: str, key: str, questions: list[d
     for questions not a set it already answered on this step."""
     if not eligible(cfg, kind, key, questions):
         return False
-    return kind != QUESTIONS_KIND or not asked_again(run, key, questions)
+    return not asks(kind, questions) or not asked_again(run, key, questions)
 
 
 def _since_human(events: list[dict], key: str) -> list[dict]:
@@ -301,11 +361,13 @@ class Resolver:
         kind, key = wait["kind"], wait["key"]
         if not runner_settles(self.cfg, self.run, kind, key, wait["questions"]):
             return False  # `raise_hitl` told a human already
-        if kind == QUESTIONS_KIND:
-            answers = recommended_answers(wait["questions"]) or {}
-            if not answer(self.run, key, answers, AUTO_BY):
+        if asks(kind, wait["questions"]):
+            recommended = recommended_answers(wait["questions"]) or {}
+            given = self._given(kind, recommended)
+            if not answer(self.run, key, {**recommended, **given}, AUTO_BY):
                 return False
-            taken = ", ".join(f"{qid}={clean_fact(option)[:OPTION_SHOWN]}" for qid, option in answers.items())  # model text
+            taken = ", ".join(f"{qid}={clean_fact(option)[:OPTION_SHOWN]}"  # model text
+                              for qid, option in recommended.items() if qid not in given)
             notify_run(self.cfg, self.run, f"took the recommended answer(s) {taken} in {key}; the decision is recorded")
             return True
         settled = self._revert(key) if kind == GUARD_KIND else self._resolve(wait)
@@ -316,6 +378,17 @@ class Resolver:
                 notify_run(self.cfg, self.run, notice_text(wait) or f"{key} needs a decision")
                 self.run.emit("hitl_notified", key=key)
         return settled
+
+    def _given(self, kind: str, recommended: dict[str, str]) -> dict[str, str]:
+        """A checkpoint's answers a person already wrote in questions.md: they stand, and the runner fills only the
+        blanks (a run that stopped there before the runner took checkpoint answers, then resumed)."""
+        if kind != CHECKPOINT_KIND:
+            return {}
+        try:
+            written = parse_answers(self.run.questions_path())
+        except OSError:
+            return {}
+        return {qid: text for qid, text in written.items() if qid in recommended and text.strip()}
 
     def _attempts(self, key: str) -> int:
         return sum(1 for e in _since_human(self.run.events.read(), key)
