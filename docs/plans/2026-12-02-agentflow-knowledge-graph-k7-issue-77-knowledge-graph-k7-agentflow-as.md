@@ -110,7 +110,7 @@ runs by `state.list_runs`, and they are refused wherever a retro record is refus
   - `render_text(answer: Answer) -> str`.
   - `render_json(answer: Answer) -> str`.
 
-- [ ] **Step 1: Write the failing tests in `agentflow/tests/test_ask.py`.**
+- [x] **Step 1: Write the failing tests in `agentflow/tests/test_ask.py`.**
 
   Build the nodes with `graph_model.Node` and pass a dict-backed `lookup`. Use one helper
   `node(id, kind="function", path="pkg/a.py", line=1, trust="exact")`.
@@ -132,13 +132,13 @@ runs by `state.list_runs`, and they are refused wherever a retro record is refus
   | `test_render_json_shape` | The keys are exactly `{"question_sha", "commit", "claims", "dropped", "found", "cost", "record"}`. Each claim is `{"text", "cites": [{"id", "path", "line"}]}`. Each dropped entry is exactly `{"reason"}`, so no dropped text appears anywhere in the output string. |
   | `test_format_cost` | `{"usd": 0.123, "tokens": 41234, "turns": 9}` gives `"cost: $0.12 · 41k tokens · 9 turns"`. `tokens: 800` gives `"800 tokens"`. |
 
-- [ ] **Step 2: Run the tests and watch them fail.**
+- [x] **Step 2: Run the tests and watch them fail.**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ask.py --import-mode=prepend -q`
 
   Expected: FAIL with `ModuleNotFoundError: agentflow.ask`.
 
-- [ ] **Step 3: Implement `agentflow/ask.py` with the Interfaces above.**
+- [x] **Step 3: Implement `agentflow/ask.py` with the Interfaces above.**
 
   `check_claims` checks the first `cap` items in order and drops the rest as `over_cap`. Per claim, the first check
   that fails gives the reason:
@@ -153,13 +153,13 @@ runs by `state.list_runs`, and they are refused wherever a retro record is refus
   `DROP_REASONS` order. The token figure is `f"{round(t / 1000)}k"` when `t >= 1000`. `render_json` uses
   `json.dumps(..., ensure_ascii=False)`. The module docstring states that it reads no file and no clock.
 
-- [ ] **Step 4: Run the tests and see them pass.**
+- [x] **Step 4: Run the tests and see them pass.**
 
   Run the Step 2 command, then `uvx ruff@0.17.4 check .`
 
   Expected: the tests PASS, and ruff prints `All checks passed!`.
 
-- [ ] **Step 5: Commit** `agentflow/ask.py` and `agentflow/tests/test_ask.py`. The runner makes the commit.
+- [x] **Step 5: Commit** `agentflow/ask.py` and `agentflow/tests/test_ask.py`. The runner makes the commit.
 
 ---
 
