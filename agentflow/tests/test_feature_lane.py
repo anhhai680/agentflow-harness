@@ -250,6 +250,41 @@ def test_review_findings_back_once_then_hitl(lane, git):
     assert "Open review findings accepted by a human" in body and FINDING["text"] in body
 
 
+MEDIUM_F = {"severity": "medium", "file": "src/one.py", "line": 3, "text": "Mật khẩu mặc định còn trong tệp"}
+CRITICAL_F = {**MEDIUM_F, "severity": "critical", "text": "Khóa bí mật nằm trong mã"}
+
+
+def issuing(flow_repo) -> None:
+    flow_repo.configure({**BIG, "autonomy": {"residual_findings": "issue"}})
+
+
+def test_issue_mode_queues_a_tasks_unresolved_findings_and_commits(flow_repo, git):
+    issuing(flow_repo)
+    run = begin_build(flow_repo, plan_text(count=1))
+    review_key = REVIEW.format(n=1)
+    flow_repo.script({review_key: [review(MEDIUM_F), review(MEDIUM_F)]})
+    assert build(flow_repo, run) == ("done", True)
+    (queued,) = flow_repo.events(run, "findings_queued")
+    assert queued["key"] == review_key and queued["findings"][0]["text"] == MEDIUM_F["text"]
+    assert queued["findings"][0]["key"] == review_key and len(queued["findings"][0]["digest"]) == 16
+    assert not [e for e in flow_repo.events(run, "hitl_raised") if e.get("kind") == "review_unresolved"]
+    body = git(flow_repo.root, "log", "-1", "--format=%B", commit_of(git, flow_repo.root, "Task 1: First thing"))
+    assert MEDIUM_F["text"] in body
+    assert "Open review findings to be filed as issues:" in body
+    assert "accepted by a human" not in body
+
+
+def test_issue_mode_still_stops_a_task_on_a_critical(flow_repo, git):
+    issuing(flow_repo)
+    run = begin_build(flow_repo, plan_text(count=1))
+    review_key = REVIEW.format(n=1)
+    flow_repo.script({review_key: [review(MEDIUM_F, CRITICAL_F), review(MEDIUM_F, CRITICAL_F)]})
+    assert build(flow_repo, run) == ("stopped", True)
+    assert run.state["waiting"]["kind"] == "review_unresolved"
+    assert not flow_repo.events(run, "findings_queued")
+    assert "Task 1: First thing" not in subjects(git, flow_repo.root)
+
+
 def test_review_clean_after_fix_commits(lane, git):
     run = begin_build(lane, plan_text(count=1))
     lane.script({REVIEW.format(n=1): [review(FINDING), review(MINOR)]})

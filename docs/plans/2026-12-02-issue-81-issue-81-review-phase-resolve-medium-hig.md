@@ -364,7 +364,7 @@ Commit message: "Queue medium and high findings left after the refine rounds ins
 - Consumes: `autonomy.queues(cfg, lane, security, findings)`, `autonomy.blocking_of(cfg, findings)`, `finding_issues.digest`, `overlays.security_path(self.cfg, self.ctx)`.
 - Produces: at each place where `_review_task` would call `_raise_unresolved(review_key, tkey, findings)` (round 2 with no approver, and round 3 after a runner approval), when `queues(cfg, run.state["pipeline"], security, blocking)` holds, it emits `findings_queued(key=review_key, findings=[{**f, "key": review_key, "digest": digest(run.id, {**f, "key": review_key})}])` and returns `"done", findings`. The existing `_commit_task` → `_task_message` then lists them in the commit body. The digest key of a per-task finding is `review_key` (`<tkey>/review`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_issue_mode_queues_a_tasks_unresolved_findings_and_commits(flow_repo, git):
@@ -385,19 +385,19 @@ def test_human_mode_task_review_is_unchanged(lane, git): ...      # the existing
 
 `MEDIUM_F = {"severity": "medium", "file": "src/one.py", "line": 3, "text": "<text>"}`. Copy `FINDING`'s shape at the top of the file.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_lane.py -k "issue_mode or review_findings_back" --import-mode=prepend -q`
 Expected: FAIL (`("stopped", True)`, no `findings_queued`)
 
-- [ ] **Step 3: Implement** the two branches in `_review_task`. Do not change `_raise_unresolved` or `_unresolved_approver`. `_task_message` (`feature_lane.py:1247-1259`) hardcodes the heading "Open review findings accepted by a human:", which would be false for a queued finding. When the run's events hold a `findings_queued` with `key == f"{tkey}/review"`, write the heading "Open review findings to be filed as issues:" instead. In every other case the message stays byte-identical. This is a private method, so the change adds no interface. Add the assertion `"Open review findings to be filed as issues:" in body` to the first test of Step 1.
+- [x] **Step 3: Implement** the two branches in `_review_task`. Do not change `_raise_unresolved` or `_unresolved_approver`. `_task_message` (`feature_lane.py:1247-1259`) hardcodes the heading "Open review findings accepted by a human:", which would be false for a queued finding. When the run's events hold a `findings_queued` with `key == f"{tkey}/review"`, write the heading "Open review findings to be filed as issues:" instead. In every other case the message stays byte-identical. This is a private method, so the change adds no interface. Add the assertion `"Open review findings to be filed as issues:" in body` to the first test of Step 1.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_lane.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint, then commit**
+- [x] **Step 5: Lint, then commit**
 
 Run: `uvx ruff@0.17.4 check .`, which must print `All checks passed!`.
 Commit message: "Queue a task review's unresolved medium and high findings in issue mode"

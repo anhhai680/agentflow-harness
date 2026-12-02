@@ -100,9 +100,9 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import (backlog_file, backlog_writes, carry, constraint, overlays, park, route, sizing, sources,
-                       verification, vuln, waves)
-from agentflow.autonomy import AUTO_BY, FORBIDDEN, GUARD_KIND, Resolver, as_finding, blocking_of, finding_line
+from agentflow import (backlog_file, backlog_writes, carry, constraint, finding_issues, overlays, park, route, sizing,
+                       sources, verification, vuln, waves)
+from agentflow.autonomy import AUTO_BY, FORBIDDEN, GUARD_KIND, Resolver, as_finding, blocking_of, finding_line, queues
 from agentflow.commit_checks import foreign_commits, runner_head
 from agentflow.conditions import Ctx, fmt, forbidden_plan_files, skill_text
 from agentflow.config import Config, Phase, Step, brief_files, carry_limits, for_lane
@@ -981,15 +981,34 @@ class FeatureLane:
             return "done", []
         approved_by = self._unresolved_approver(phase, review_key)
         if approved_by is None:
+            queued = self._queue_unresolved(review_key, second)
+            if queued is not None:
+                return "done", queued
             self._raise_unresolved(review_key, tkey, second)
             return "stopped", []
         last = self._review_round(phase, review, review_key, rextra, 3)
         if last is None:
             return "stopped", []
         if last and approved_by == AUTO_BY:  # the runner may ask for one more look; only a human accepts findings
+            queued = self._queue_unresolved(review_key, last)
+            if queued is not None:
+                return "done", queued
             self._raise_unresolved(review_key, tkey, last)
             return "stopped", []
         return "done", last
+
+    def _queue_unresolved(self, review_key: str, findings: list[dict]) -> list[dict] | None:
+        """`residual_findings: issue`: the findings a task's review still holds, when `autonomy.queues` lets them go
+        on, are recorded as `findings_queued` (each with its digest, keyed by the review step) for `finish` to file as
+        issues, and returned for the task's commit. None when a person has to decide."""
+        blocking = blocking_of(self.cfg, findings)
+        security = overlays.security_path(self.cfg, self.ctx)
+        if not queues(self.cfg, self.run.state["pipeline"], security, blocking):
+            return None
+        keyed = [{**f, "key": review_key} for f in blocking]
+        self.run.emit("findings_queued", key=review_key,
+                      findings=[{**f, "digest": finding_issues.digest(self.run.id, f)} for f in keyed])
+        return findings
 
     def _raise_unresolved(self, review_key: str, tkey: str, findings: list[dict]) -> None:
         if not self._waiting_on(review_key):
@@ -1253,7 +1272,10 @@ class FeatureLane:
         if decisions:
             parts.append("Decisions:\n" + "\n".join(decisions))
         if open_findings:
-            parts.append("Open review findings accepted by a human:\n" + "\n".join(finding_line(f) for f in open_findings))
+            queued = any(e["type"] == "findings_queued" and e.get("key") == f"{tkey}/review"
+                         for e in self.run.events.read())
+            heading = "Open review findings to be filed as issues:" if queued else "Open review findings accepted by a human:"
+            parts.append(heading + "\n" + "\n".join(finding_line(f) for f in open_findings))
         if refine is not None:
             parts.append(refine_note_block(refine))
         return "\n\n".join(parts)
