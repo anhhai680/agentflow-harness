@@ -142,7 +142,8 @@ def test_info_names_the_engine_version(dash):
     status, headers, body = dash.get("/api/info")
     assert status == 200 and headers["content-type"].startswith("application/json")
     assert json.loads(body) == {"name": "agentflow-harness", "version": pack.ENGINE_VERSION, "board_refresh_s": 2.0,
-                               "inbox_legacy": False, "done_shown": 10}
+                               "inbox_legacy": False, "done_shown": 10,
+                               "graph": {"enabled": False, "repos": False}}
     assert dash.get("/api/info", token=None)[0] == 403
     page = page_source()
     assert 'id="version"' in page and "/api/info" in page
@@ -2855,7 +2856,8 @@ def test_with_no_default_a_legacy_route_is_404_and_info_still_answers(empty_dash
     assert status == 404 and payload(body)["error"] == "no repository"
     status, _, body = empty_dash.get("/api/info")
     assert status == 200 and payload(body) == {"name": "agentflow-harness", "version": pack.ENGINE_VERSION,
-                                                "board_refresh_s": 2.0, "inbox_legacy": False, "done_shown": 10}
+                                                "board_refresh_s": 2.0, "inbox_legacy": False, "done_shown": 10,
+                                                "graph": {"enabled": False, "repos": False}}
     assert empty_dash.get("/api/workflow")[0] == 404
     assert empty_dash.post("/api/backlog", {"lane": "feature"})[0] == 404
     assert empty_dash.get("/api/board", token=None)[0] == 403  # the token is still checked first

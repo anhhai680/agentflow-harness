@@ -400,7 +400,7 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
     - `repos` is `graph_workspace.enabled()` and a usable links file.
   - A 200 answer is `as_json(d)`. An `Ambiguous` answer is 200 `{"candidates": [...]}`. An error is `self._error(status, msg)`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - Drive `diagram(...)` directly, plus a few calls through the server, the way the dashboard tests do (token header).
   - Build stores with `test_graph_walk`'s fixture helpers and `test_graph_context.graph_repo_with_runs`.
   - `test_graph_route_param_checks`. Each case is a 400 with its exact message:
@@ -437,17 +437,17 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
     - `test_run_trace_refuses_params`: `/api/runs/<id>/trace?x=1` gives 400 `unknown parameter x`.
     - Graph off gives 409, and no index gives 404 NO_INDEX.
 
-- [ ] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_view.py --import-mode=prepend -q`.
+- [x] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_view.py --import-mode=prepend -q`.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - **Parameter checks.** Check the allowed parameter names per view first (`view`, `target`, `max`, plus `depth` for module and flow). A key `parse_qs` gives with more than one value, or that is present but blank, is "send exactly one <name>". Use `keep_blank_values=True` in the dashboard's call to `graph_view` only, so a blank value is seen. Do not change `_get`'s shared parse.
   - **Integers.** Parse with `str.isdigit()` and no sign, then check the bounds.
   - **The chain.** It mirrors Task 6: `_links(repo)`, open the store, NO_INDEX, `resolve`, walk, then `build(sub, max_nodes, target=target)` **(q1)**. `run_trace` passes no target.
   - **The run trace.** The item comes from `run.state.params.get("module")` and only when `graph_runs._PLAIN.fullmatch` passes. `<date>` is `graph_impact.indexed_on(meta["built_at"])`. Always close the connection.
 
-- [ ] **Step 4: Run to verify pass.** Also run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py --import-mode=prepend -q`, since `/api/info` changed shape; existing keys must stay. Then ruff.
+- [x] **Step 4: Run to verify pass.** Also run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py --import-mode=prepend -q`, since `/api/info` changed shape; existing keys must stay. Then ruff.
 
-- [ ] **Step 5: Commit.** The message is "Serve graph diagrams and the run trace on the dashboard".
+- [x] **Step 5: Commit.** The message is "Serve graph diagrams and the run trace on the dashboard".
 
 **Depends on:** Task 6
 
