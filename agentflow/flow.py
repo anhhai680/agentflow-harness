@@ -856,6 +856,25 @@ def cmd_retro(args: argparse.Namespace) -> int:
         return 1
 
 
+def cmd_ask(args: argparse.Namespace) -> int:
+    """Answer a question about the repository from the base branch's knowledge graph: one metered, read-only
+    session, its claims checked against the index. Exit 2 means it was refused and nothing was created (the line
+    is on stderr). Never inside an agentflow run: an ask starts a session of its own."""
+    from agentflow import ask_run, graph_pin
+    from agentflow.doctor import printable
+
+    for name in (graph_pin.ENV, "AGENTFLOW_RUN"):  # present, even when empty: this process is inside a run
+        if name in os.environ:
+            print("ask is refused inside an agentflow run", file=sys.stderr)
+            return ask_run.REFUSED_EXIT
+    try:
+        cfg, repo = _load_cfg(args), _find_repo()
+    except _human_errors() as exc:
+        print(f"error: {printable(exc)}")
+        return 1
+    return ask_run.run_ask(cfg, repo, args.question, as_json=args.json)
+
+
 def cmd_backlog(args: argparse.Namespace) -> int:
     """`backlog done <module>` marks a module finished by hand; `backlog undone <module>` takes that mark off, or
     (with none) vetoes the origin evidence or closed issue that says it is done. With a `backlog` work source those
@@ -1455,6 +1474,12 @@ def build_parser() -> argparse.ArgumentParser:
     ret_o.add_argument("--dry-run", action="store_true", help="print the digest and the prompt; create nothing")
     ret_o.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
     ret_o.set_defaults(func=cmd_retro)
+
+    ask_o = sub.add_parser("ask", help="answer a question about the repository from its knowledge graph: one "
+                                       "read-only session, its claims checked against the index")
+    ask_o.add_argument("question", help="what to ask (1 to 2000 characters)")
+    ask_o.add_argument("--json", action="store_true", help="the answer and its checked claims as JSON")
+    ask_o.set_defaults(func=cmd_ask)
 
     pau = sub.add_parser("pause", help="stop a run before its next step (a live agent finishes its step)")
     pau.add_argument("run")

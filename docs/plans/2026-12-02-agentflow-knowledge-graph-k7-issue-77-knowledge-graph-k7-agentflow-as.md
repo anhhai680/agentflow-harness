@@ -314,7 +314,7 @@ runs by `state.list_runs`, and they are refused wherever a retro record is refus
     loads the config, as `cmd_graph` does (line 1871), and refuses with `ask is refused inside an agentflow run`.
     Then it calls `ask_run.run_ask(cfg, repo, args.question, as_json=args.json)`.
 
-- [ ] **Step 1: Write the failing tests, driving `flow.main([...])`.**
+- [x] **Step 1: Write the failing tests, driving `flow.main([...])`.**
 
   Each case asserts:
   - exit code `2`;
@@ -334,19 +334,19 @@ runs by `state.list_runs`, and they are refused wherever a retro record is refus
   | `test_governor_observe_does_not_refuse` | `usage.governor: observe` and the same window | not refused. Assert only that there is no `usage governor:` line; the session runs in Task 5. |
   | `test_a_second_ask_is_refused` | hold `ask.lock` from the test | `another ask is running` |
 
-- [ ] **Step 2: Run the refusal tests and watch them fail.**
+- [x] **Step 2: Run the refusal tests and watch them fail.**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ask_cli.py -k refused --import-mode=prepend -q`
 
   Expected: FAIL (`invalid choice: 'ask'`).
 
-- [ ] **Step 3: Implement the changes.**
+- [x] **Step 3: Implement the changes.**
   - `doctor.agent_check` keeps today's labels and details, and `test_doctor.py` stays green.
   - The Claude refusal fails closed. The reason is the check's `detail` when the check is not `ok`, or
     `review is not a read-only role` when `"review" not in cfg.agents["claude"].read_only_roles`.
   - `run_ask` takes the lock, calls `refusal`, and returns 2 with the line on stderr. The session path is Task 5.
 
-- [ ] **Step 4: Run the tests and see them pass.**
+- [x] **Step 4: Run the tests and see them pass.**
 
   Run:
   - the Step 2 command;
@@ -355,7 +355,7 @@ runs by `state.list_runs`, and they are refused wherever a retro record is refus
 
   Expected: PASS, and ruff prints `All checks passed!`.
 
-- [ ] **Step 5: Commit.**
+- [x] **Step 5: Commit.**
 
 ---
 

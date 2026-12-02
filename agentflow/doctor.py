@@ -114,32 +114,29 @@ def _failed(name: str, code: int | None, output: str, fix: str) -> Check:
     return Check(name, "fail", detail, fix)
 
 
+def agent_check(cfg: Config, repo: Path, name: str) -> Check:
+    """One agent's check: its command is a bare program on PATH, and (where known) logged in."""
+    spec = cfg.agents[name]
+    label = f"agent:{name}"
+    program = spec.command[0] if spec.command else ""
+    install = f"install `{program}`, or set `agents.{name}.enabled: false`"
+    if not program or "/" in program or os.sep in program:
+        return Check(label, "fail", f"{program or 'no command'!r} is not a bare command name",
+                     f"set `agents.{name}.command` to a program on PATH, or set `agents.{name}.enabled: false`")
+    found = shutil.which(program)
+    if not found:
+        return Check(label, "fail", f"`{program}` is not on PATH", install)
+    login = LOGIN_CHECKS.get(program)
+    if login is None:
+        return Check(label, "warn", f"{found} found; login not checked")
+    code, output = run_bounded([*spec.command, login[0], login[1]], repo)
+    if code == 0:
+        return Check(label, "ok", f"{found}, logged in")
+    return _failed(label, code, output, login[2])
+
+
 def _agent_checks(cfg: Config, repo: Path) -> list[Check]:
-    checks: list[Check] = []
-    for name, spec in cfg.agents.items():
-        if not spec.enabled:
-            continue
-        label = f"agent:{name}"
-        program = spec.command[0] if spec.command else ""
-        install = f"install `{program}`, or set `agents.{name}.enabled: false`"
-        if not program or "/" in program or os.sep in program:
-            checks.append(Check(label, "fail", f"{program or 'no command'!r} is not a bare command name",
-                                f"set `agents.{name}.command` to a program on PATH, or set `agents.{name}.enabled: false`"))
-            continue
-        found = shutil.which(program)
-        if not found:
-            checks.append(Check(label, "fail", f"`{program}` is not on PATH", install))
-            continue
-        login = LOGIN_CHECKS.get(program)
-        if login is None:
-            checks.append(Check(label, "warn", f"{found} found; login not checked"))
-            continue
-        code, output = run_bounded([*spec.command, login[0], login[1]], repo)
-        if code == 0:
-            checks.append(Check(label, "ok", f"{found}, logged in"))
-        else:
-            checks.append(_failed(label, code, output, login[2]))
-    return checks
+    return [agent_check(cfg, repo, name) for name, spec in cfg.agents.items() if spec.enabled]
 
 
 def claude_config_dir() -> Path:
