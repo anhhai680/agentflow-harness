@@ -427,21 +427,21 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
 - Consumes: `precedent.applied_events(events, "")`, `cite_source`, `clean_fact`, and the question text and option label from the run's questions (the inbox file's parsed questions, or the `hitl_raised` payload).
 - Produces: `feature_lane._precedent_lines(events) -> list[str]`, one `` - `<key>` <qid> (option <X>): <question> → <label>, from <cite_source> `` per event, with the question, label and cite cleaned by `clean_fact`. The PR body adds `_section("Precedents applied", lines)` right after "Decisions the runner took", only when `lines` is non-empty, the way the sync section is added.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_feature_lane.py::test_pr_body_lists_precedents_applied`: the body holds `## Precedents applied` and the exact line for q1.
   - `test_feature_lane.py::test_pr_body_unchanged_without_precedents`: there is no `Precedents applied` heading, and the text after `"## Decisions the runner took\n\n"` is the K4 value.
   - `test_feature_lane.py::test_pr_precedent_line_cleans_model_text` (Review Focus 5): a question with `"\n## Injected"` and a backtick label renders on one line with no new heading.
   - `test_scorecard.py::test_precedents_applied_signal_compared`: `precedents_applied` appears in the comparison when present.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_lane.py --import-mode=prepend -q`, then the same command with `agentflow/tests/test_scorecard.py`.
 
-- [ ] **Step 3: Implement `_precedent_lines` and the conditional section**
+- [x] **Step 3: Implement `_precedent_lines` and the conditional section**
 
-- [ ] **Step 4: Run both files and see them pass**
+- [x] **Step 4: Run both files and see them pass**
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 ---
 

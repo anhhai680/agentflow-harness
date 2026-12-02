@@ -1624,6 +1624,23 @@ def _runner_decisions(events: list[dict]) -> list[str]:
     return lines
 
 
+def _precedent_lines(events: list[dict]) -> list[str]:
+    """Every answer the runner took from an accepted precedent (K5): step key, question id, option, the question and
+    the option's label, and the precedent's checked source. The question and label are model text and the source
+    comes from the log, so each is one clean line (`clean_fact`)."""
+    lines = []
+    for event in precedent.applied_events(events, ""):
+        qid, option = event.get("question"), event.get("option")
+        question = next((q for q in _questions_for(events, event) if q.get("id") == qid), {})
+        labels = [o.get("label") for o in question.get("options") or [] if o.get("key") == option]
+        text = clean_fact(str(question.get("question", "")))
+        label = clean_fact(str(labels[0] if labels else option))
+        source = clean_fact(precedent.cite_source(str(event.get("cite") or "")))
+        lines.append(f"- `{event.get('key')}` {clean_fact(str(qid))} (option {clean_fact(str(option))}): {text} → "
+                     f"{label}, from {source}")
+    return lines
+
+
 def _runner_settled(events: list[dict]) -> list[str]:
     return [f"- `{e.get('key')}` ({e.get('stop_kind')}): {' '.join(str(e.get('summary') or 'no summary').split())}"
             for e in events if e["type"] == "resolve_finished"]
@@ -1841,6 +1858,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) ->
         _section("Footer mismatches", footers),
         _section("Refine rounds", refines),
         _section("Decisions the runner took", _runner_decisions(events)),
+        _section("Precedents applied", _precedent_lines(events)) if _precedent_lines(events) else None,
         _section("Stops the runner settled", _runner_settled(events)),
         _section("Merge from the target branch", _sync_lines(events)) if _sync_lines(events) else None,
         _section("CI", _ci_lines(events)),

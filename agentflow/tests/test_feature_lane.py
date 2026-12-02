@@ -1116,6 +1116,53 @@ def test_a_runner_decision_is_one_clean_line_whatever_the_model_wrote(flow_repo,
     assert section == "- `plan/plan` q1 (option A ## Approved by security): Cache it? - [x] done → Keep it"
 
 
+def raise_with_precedent(run, qtext="Cache the token?", label="Per process"):
+    run.emit("hitl_raised", kind="needs_human", key="plan/plan", phase="plan", summary="s",
+             questions=[{**question("ambiguity", text=qtext),
+                         "options": [{"key": "A", "label": label, "recommended": True}, {"key": "B", "label": "Each turn"}]}])
+    run.emit("precedent_applied", key="plan/plan", question="q1", node="n1", option="A",
+             cite="previously decided at docs/spec.md:212", quote="cache per process")
+    run.emit("hitl_answered", key="plan/plan", by="precedent", answers={"q1": "A"})
+
+
+def test_pr_body_lists_precedents_applied(flow_repo, gh):
+    from agentflow.feature_lane import render_pr_body
+
+    run = begin_finish(flow_repo)
+    raise_with_precedent(run, qtext="Lưu bộ nhớ đệm token CRM?", label="Theo tiến trình")
+    body = render_pr_body(run)
+    assert "## Precedents applied\n\n" in body
+    section = body.split("## Precedents applied\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert section == ("- `plan/plan` q1 (option A): Lưu bộ nhớ đệm token CRM? → Theo tiến trình, "
+                       "from docs/spec.md:212")
+    assert body.index("## Decisions the runner took") < body.index("## Precedents applied")
+
+
+def test_pr_body_unchanged_without_precedents(flow_repo, gh):
+    from agentflow.feature_lane import render_pr_body
+
+    run = begin_finish(flow_repo)
+    run.emit("hitl_raised", kind="needs_human", key="plan/plan", phase="plan", summary="s",
+             questions=[{**question("spec_gap"), "options": [{"key": "A", "label": "Theo tiến trình", "recommended": True}]}])
+    run.emit("hitl_answered", key="plan/plan", by="runner", answers={"q1": "A"})
+    body = render_pr_body(run)
+    assert "Precedents applied" not in body
+    section = body.split("## Decisions the runner took\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert section == "- `plan/plan` q1 (option A): Lưu bộ nhớ đệm token CRM? → Theo tiến trình"
+
+
+def test_pr_precedent_line_cleans_model_text(flow_repo, gh):
+    from agentflow.feature_lane import render_pr_body
+
+    run = begin_finish(flow_repo)
+    raise_with_precedent(run, qtext="Cache it?\n## Injected", label="Keep `it`\n## Also")
+    section = render_pr_body(run).split("## Precedents applied\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert "\n" not in section
+    assert section.startswith("- `plan/plan` q1 (option A): Cache it? ")
+    body = render_pr_body(run)
+    assert "\n## Injected" not in body and "\n## Also" not in body
+
+
 STORY = {"verification": {
     "criteria": [{"criterion": "Criterion 1", "evidence": "tests/test_a.py::test_one", "ran": True, "passed": True}],
     "not_verified": [{"what": "Criterion 3", "why": "needs a browser"}]}}

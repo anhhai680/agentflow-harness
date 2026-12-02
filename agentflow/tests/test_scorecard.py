@@ -266,3 +266,14 @@ def test_scorecard_shows_precedent_agreement(tmp_git, fake_runs):
     by = {r["signal"]: r for r in rows}
     assert (by["precedent_agreement"]["baseline"], by["precedent_agreement"]["current"]) == (0.5, 1.0)
     assert by["precedent_agreement"]["verdict"] == "better"
+
+
+def test_precedents_applied_signal_compared(tmp_git, fake_runs):
+    fake_runs["r1"] = ("feature", "2026-11-01T10:00:00+00:00", {"precedents_applied": 1})
+    scorecard.freeze(tmp_git, None, None, None, False, NOW)
+    fake_runs["r2"] = ("feature", "2026-11-05T10:00:00+00:00", {"precedents_applied": 3})
+    rows = scorecard.scorecard_view(tmp_git, None, None, None, NOW)["lanes"]["feature"]
+    by = {r["signal"]: r for r in rows}
+    assert (by["precedents_applied"]["baseline"], by["precedents_applied"]["current"]) == (1.0, 3.0)
+    assert by["precedents_applied"]["verdict"] == "better"
+    assert "precedents_applied" in scorecard.scorecard_table({"baseline": True, "lanes": {"feature": rows}})
