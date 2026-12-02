@@ -14,7 +14,19 @@ from conftest import run_git
 from test_backlog_runs import DONE_ACT, PLAN_TEXT, SPEC, SPEC_TEXT, BacklogFlow
 from test_claims import OTHER, remote_refs, run_git_input, second_clone
 
-from agentflow import backlog, claim_sync, claims, conditions, gitops, hitl, pipeline, run_control, slots, work_source
+from agentflow import (
+    backlog,
+    ci_lane,
+    claim_sync,
+    claims,
+    conditions,
+    gitops,
+    hitl,
+    pipeline,
+    run_control,
+    slots,
+    work_source,
+)
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance, start
 from agentflow.state import Run, list_runs, runs_root
@@ -742,6 +754,28 @@ def test_the_claimants_refresh_releases_a_merged_item(cflow, ci_gh, tmp_path):
     assert run.refresh()["claim"]["released"] is True
     assert claim_sync.release_merged(cflow.cfg, cflow.repo.root) == []  # released once, never twice
     assert _types(run).count("claim_released") == 1
+
+
+def test_auto_merged_run_releases_claim(cflow, ci_gh, tmp_path, monkeypatch):
+    """`ci.auto_merge` merges the run's PR in the `ci` step; the run ends `done` after that, and the turn's end frees
+    the claim of the item that is now `done` on `origin/<fork_from>`."""
+    from test_backlog_runs import _walk, _whole
+
+    monkeypatch.setitem(test_ci.PIPE, "ci", {**test_ci.PIPE["ci"], "auto_merge": ["feature"]})
+    real = ci_lane.pr_merge
+
+    def merging(worktree, args):
+        out = real(worktree, args)
+        _merge_b(cflow, tmp_path)  # what the merge does on origin
+        return out
+
+    monkeypatch.setattr(ci_lane, "pr_merge", merging, raising=False)
+    run, _ = _whole(cflow, claims=True)
+    assert _walk(cflow, run) == "done", run.state["waiting"]
+    assert [e["type"] for e in run.events.read() if e["type"] in ("pr_merged", "auto_merge_skipped")] == ["pr_merged"]
+    assert claims.read(cflow.cfg, cflow.repo.root, "b") is None and _claim_refs(cflow.repo) == {}
+    assert [e["reason"] for e in run.events.read() if e["type"] == "claim_released"] == ["merged"]
+    assert run.refresh()["claim"]["released"] is True
 
 
 def test_a_second_clone_pushes_nothing(cflow, ci_gh, tmp_path, monkeypatch):

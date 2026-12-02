@@ -226,6 +226,7 @@ retro_step:                    # the one session of a retro run (`agentflow retr
 autonomy:
   non_blocking_severities: [minor, low, info, nit]
   finding_rounds: 2
+  residual_findings: human  # human | carry: `carry` lets a phase with no approval go on with only `medium` findings left after its rounds
   answer_recommended: true  # in every phase, except kinds in human_question_kinds
   human_question_kinds: [boundary]  # never answered by the runner
   revert_forbidden: 1
@@ -261,6 +262,8 @@ ci:
   sync_rounds: 2
   watch_max_h: 0  # hours to watch checks still pending after timeout_min (a hold, no queue slot); 0 = stop for a human
   early_pr_after: ""  # a phase: push and open the draft PR once it is approved, so CI runs while review does; "" = at finish
+  auto_merge: []  # lanes whose runs merge their PR when every check passes (protected: lists lanes, and a run never changes it); [] = never
+  merge_method: squash  # merge | squash | rebase: the method the auto-merge uses
 
 phases:
   define:

@@ -52,6 +52,7 @@ from agentflow.autonomy import (
     AUTO_BY,
     Resolver,
     blocking_of,
+    carries,
     finding_line,
     finding_rounds,
     findings_note,
@@ -60,7 +61,7 @@ from agentflow.autonomy import (
     runner_settles,
 )
 from agentflow import (
-    backlog_writes, claim_sync, constraint, doubt, governor, graph_pin, pack, preflight, route_lane, run_env, safeio, slots, speculation,
+    auto_merge, backlog_writes, claim_sync, constraint, doubt, governor, graph_pin, pack, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source,
 )
 from agentflow.commit_checks import runner_head
@@ -347,10 +348,21 @@ def advance(run: Run, cfg: Config, opts: RunOptions | None = None) -> str:
     finally:
         try:
             claim_sync.sync_quietly(cfg, run)  # never raises, so it cannot hide the exception on its way out
+            _release_after_merge(cfg, run)
         finally:
             _release_snapshot(run)  # a run that ended before the loop raised keeps none either; it never raises
             lock.release()
             release(run)  # after the lock, and it never raises, so it cannot hide the exception on its way out
+
+
+def _release_after_merge(cfg: Config, run: Run) -> None:
+    """A run that merged its own pull request is `done` only now, and `release_merged` frees the claim of a `done`
+    run: the `ci` step's own call comes too early for the run's own item. Never raises."""
+    try:
+        if run.refresh()["status"] == "done" and auto_merge.merged_here(run.events.read()):
+            claim_sync.release_merged(cfg, Path(run.repo), fetch=True)
+    except Exception:  # the claim stays; `agentflow backlog release` or the next refresh frees it
+        pass
 
 
 def _release_snapshot(run: Run) -> None:
@@ -636,6 +648,12 @@ class _Loop:
             return self.phase(names, index)
         if self.held_back(name):
             return "awaiting_approval"
+        if carries(self.cfg, blocking):  # `residual_findings: carry`: the PR's Open findings list them for its reviewer
+            self.run.emit("findings_carried", phase=name, findings=blocking)
+            self.run.emit("phase_approved", by=AUTO_BY, phase=name, sha=head(self.worktree), carried=len(blocking))
+            notify_run(self.cfg, self.run, f"carried {len(blocking)} medium finding(s) of {name} to the pull request")
+            self.hand_off(names, index, executor)
+            return None
         raise_phase_approval(self.cfg, self.run, name)
         return self.speculate(names, index, executor)
 

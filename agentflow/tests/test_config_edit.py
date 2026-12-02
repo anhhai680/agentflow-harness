@@ -801,6 +801,22 @@ def test_the_settings_form_has_the_question_kinds_only_a_human_answers(shipped, 
     assert sparse[("autonomy", "answer_recommended")]["help"] == "in every phase, except kinds in human_question_kinds"
 
 
+def test_the_settings_form_has_who_takes_the_findings_left_after_the_rounds(shipped, sparse_repo):
+    from agentflow.config import RESIDUAL_MODES
+
+    field = _fields(shipped)[("autonomy", "residual_findings")]
+    assert field["label"] == "Medium findings left after the rounds"
+    assert (field["kind"], field["options"], field["value"]) == ("enum", list(RESIDUAL_MODES), None)  # unset here
+    proposal = form(shipped, (["autonomy", "residual_findings"], "carry"))
+    assert not proposal.errors, proposal.errors
+    config_edit.save(shipped, proposal)
+    assert load_config(shipped).autonomy["residual_findings"] == "carry"
+    with pytest.raises(EditError):
+        form(shipped, (["autonomy", "residual_findings"], "ignore"))  # not a mode
+    sparse = _fields(_sparse(sparse_repo))
+    assert sparse[("autonomy", "residual_findings")]["help"].startswith("human | carry")  # the engine's comment
+
+
 def test_a_hard_budget_set_in_the_user_file_is_read_only(sparse_repo):
     path = _sparse(sparse_repo)
     user = _user_file({"defaults": {"run_budget_hard_usd": 90}})
@@ -1940,6 +1956,29 @@ def test_graph_share_is_protected(shipped):
     assert "graph.share" in config_edit._PROTECTED_KEYS
     with pytest.raises(Refused):
         form(shipped, (["graph", "share"], "none"))
+
+
+def test_ci_auto_merge_is_protected(shipped):
+    assert "ci.auto_merge" in config_edit._PROTECTED_KEYS
+    with pytest.raises(Refused):
+        form(shipped, (["ci", "auto_merge"], ["bug"]))
+
+
+def test_ci_merge_method_field(shipped):
+    shipped.write_text(SHIPPED.replace("  sync_rounds:", "  merge_method: squash  # how the PR merges\n  sync_rounds:", 1),
+                       encoding="utf-8")
+    fields = {tuple(f["key"]): f for s in config_edit.form_fields(shipped)["sections"] for f in s["fields"]}
+    field = fields[("ci", "merge_method")]
+    assert field["kind"] == "enum" and field["options"] == ["merge", "squash", "rebase"]
+    proposal = form(shipped, (["ci", "merge_method"], "rebase"))
+    assert not proposal.errors, proposal.errors
+    assert changed_lines(proposal.diff) == ["-  merge_method: squash  # how the PR merges",
+                                            "+  merge_method: rebase  # how the PR merges"]
+    config_edit.save(shipped, proposal)
+    assert load_config(shipped).ci["merge_method"] == "rebase"
+    assert "# how the PR merges" in shipped.read_text(encoding="utf-8")
+    with pytest.raises(EditError, match="merge, squash, rebase"):
+        form(shipped, (["ci", "merge_method"], "admin"))
 
 
 def test_workspace_graph_is_not_on_the_user_form():

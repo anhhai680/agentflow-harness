@@ -840,6 +840,9 @@ def _way_on(run: Run, kind: str, key: str, has_questions: bool, cfg: Config, tim
                 f"has not caught up). `agentflow retry {run.id} {key}` asks GitHub again about the same head, "
                 f"`agentflow approve {run.id} {key}` accepts this head unchecked and marks the PR ready, or set "
                 f"`vuln.dependency_review: false`.")
+    if kind == "merge_failed":
+        return (f"The PR was not merged. `agentflow approve {run.id} {key}` waits for CI once more and tries the "
+                f"merge once; `agentflow reject {run.id} {key}` ends the run with the PR ready for review.")
     if kind == "claim_lost":
         item = (run.state.get("claim") or {}).get("item")
         item = item if isinstance(item, str) and MODULE_ID.fullmatch(item) else "<id>"

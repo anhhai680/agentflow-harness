@@ -142,3 +142,9 @@ items:
     depends_on: [agentflow-knowledge-graph-k2, agentflow-knowledge-graph-k3a, agentflow-knowledge-graph-k6]
     issue: 78
     notes: "Proposal §13. Optional: built when asked for."
+  - id: issue-79
+    plan: docs/plans/2026-12-01-issue-79-issue-79-ship-auto-merge-the-pr-when-eve.md
+    spec: docs/agentflow-issue-79-proposal.md
+    title: "GitHub issue #79"
+    status: done
+    issue: 79

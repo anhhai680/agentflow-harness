@@ -93,10 +93,24 @@ def test_the_runner_never_names_a_phase(path):
     assert not re.search(r"""["'](define|plan|build|verify|review|ship)["']""", text)
 
 
+# The runner merges only for a lane in `ci.auto_merge` (off by default), and only through these modules: the argv
+# builder, the ci step that calls it, the guarded `gh pr merge` wrapper, and `doctor`'s read of the repository's
+# merge-method settings. Nothing else in the engine, no prompt and no pack config may name a merge.
+MERGE_MODULES = {"auto_merge.py", "ci_lane.py", "doctor.py", "gitops.py"}
+
+
 def test_nothing_in_agentflow_can_merge():
     merge = re.compile(r"""["']merge["']|pr\s+merge|--auto\b|--admin\b""")
-    for path in [*AGENTFLOW.glob("*.py"), *AGENTFLOW.glob("prompts/*.md"), PYTHON_CONFIG]:
+    others = [p for p in AGENTFLOW.glob("*.py") if p.name not in MERGE_MODULES]
+    for path in [*others, *AGENTFLOW.glob("prompts/*.md"), PYTHON_CONFIG]:
         assert not merge.search(path.read_text(encoding="utf-8")), path
+
+
+def test_no_merge_module_builds_a_forbidden_flag():
+    # `--admin`, `--auto` and `--delete-branch` are named only in `gitops.pr_merge`, which refuses them.
+    flag = re.compile(r"""["']--(admin|auto|delete-branch)["']""")
+    for name in MERGE_MODULES - {"gitops.py"}:
+        assert not flag.search((AGENTFLOW / name).read_text(encoding="utf-8")), name
 
 
 def test_phase_missing_needs_approval_fails_validate(tmp_cfg):
@@ -283,6 +297,66 @@ def test_findings_that_never_clear_reach_a_human_with_the_findings_shown(auto, n
     assert any("Phase review is done" in text for text in notified)
     approve(run, "review", by="me")
     assert go(auto, run) == "done"
+
+
+def carrying(flow) -> None:
+    flow.configure({**PIPE, "autonomy": {"residual_findings": "carry"}}, autopilot=True)
+
+
+def test_medium_findings_left_after_the_rounds_are_carried_to_the_pull_request(flow_repo, notified):
+    carrying(flow_repo)
+    flow_repo.script({RED: [GOOD_TEST], "build/fix": [FIXED],
+                      "review/branch_review": [done("vẫn còn", findings=[MEDIUM, MINOR])] * 3})
+    run = begin_bug(flow_repo)
+    assert go(flow_repo, run) == "done"  # no approval page: the run went on by itself
+    assert len(flow_repo.events(run, "phase_rejected")) == 2  # the refine rounds still ran first
+    assert [e["phase"] for e in flow_repo.events(run, "phase_approval_raised")] == ["define"]
+    (carried,) = flow_repo.events(run, "findings_carried")
+    assert carried["phase"] == "review" and [f["text"] for f in carried["findings"]] == [MEDIUM["text"]]
+    approved = [e for e in flow_repo.events(run, "phase_approved") if e["phase"] == "review"]
+    assert [(e["by"], e.get("carried")) for e in approved] == [("runner", 1)]
+    assert any("carried 1 medium finding(s) of review" in text for text in notified)
+    assert not any("Phase review is done" in text for text in notified)
+    from agentflow import conformance
+
+    reviewed = conformance._step(flow_repo.cfg, run.events.read(), "branch_review", [])
+    assert not reviewed.ok  # a carried finding is no human's approval: the audit misses it, and no auto-merge follows
+
+
+@pytest.mark.parametrize("finding", [BLOCKING, {**MEDIUM, "severity": "high"}, {**MEDIUM, "severity": "critical"},
+                                     {**MEDIUM, "severity": ""}, {"text": "no severity"}])
+def test_only_medium_findings_are_ever_carried(flow_repo, finding):
+    carrying(flow_repo)
+    flow_repo.script({RED: [GOOD_TEST], "build/fix": [FIXED],
+                      "review/branch_review": [done("vẫn còn", findings=[MEDIUM, finding])] * 3})
+    run = begin_bug(flow_repo)
+    assert go(flow_repo, run) == "awaiting_approval"
+    assert run.state["waiting"]["phase"] == "review"
+    assert not flow_repo.events(run, "findings_carried")
+
+
+def test_carry_still_runs_every_refine_round_first(flow_repo):
+    carrying(flow_repo)
+    flow_repo.script({RED: [GOOD_TEST], "build/fix": [FIXED],
+                      "review/branch_review": [done("ổn", findings=[MEDIUM]), done("sạch")]})
+    run = begin_bug(flow_repo)
+    assert go(flow_repo, run) == "done"
+    assert len(flow_repo.events(run, "phase_rejected")) == 1  # fixed in round 1: nothing left to carry
+    assert not flow_repo.events(run, "findings_carried")
+
+
+def test_residual_findings_default_to_a_human(auto):
+    assert autonomy.residual_mode(auto.cfg) == "human"
+    assert not autonomy.carries(auto.cfg, [MEDIUM])
+
+
+@pytest.mark.parametrize(("mode", "ok"), [("human", True), ("carry", True), ("Carry", False), (True, False), (1, False)])
+def test_residual_findings_must_be_human_or_carry(tmp_cfg, mode, ok):
+    cfg = load_config(tmp_cfg(lambda data: data["autonomy"].update(residual_findings=mode)))
+    issues = [i for i in validate(cfg, REPO) if i.path == "autonomy.residual_findings"]
+    assert (not issues) is ok
+    if not ok:
+        assert autonomy.residual_mode(cfg) == "human"  # a broken value never carries
 
 
 def test_an_unreadable_result_is_no_clean_review(auto):
@@ -883,6 +957,85 @@ def test_a_question_asked_again_after_the_runner_answered_it_goes_to_a_human(aut
     assert [e["by"] for e in auto.events(run, "hitl_answered")] == ["runner"]
     assert any("cần quyết định" in text for text in notified)
     assert answer(run, "plan/plan", {"q1": "B"}, by="me")  # a human's answer goes on as usual
+
+
+# --------------------------------------------------------------------------- questions at an answered_file checkpoint
+
+ASK_AT_CHECKPOINT = {"phases": {"define": {"steps": [
+    {"id": "ask", "skill": "grilling", "role": "plan", "prompt": "idea.md", "output": "runs/{run}/questions.md"},
+    {"id": "asked", "type": "checkpoint", "wait_for": "answered_file"},
+]}}}
+ASKED = "define/asked"
+
+
+def begin_asking(flow, questions: list[dict], patch: dict | None = None) -> Run:
+    """A feature run whose `define` asks `questions` in questions.md and waits at an `answered_file` checkpoint."""
+    flow.configure({**PIPE, **ASK_AT_CHECKPOINT, **(patch or {})}, autopilot=True)
+    flow.script({"define/ask": [done("asked", questions=questions)]})
+    return start(flow.cfg, flow.root, "feature", {"module": "demo"}, RunOptions(to_phase="define"))
+
+
+def test_a_checkpoint_question_with_a_recommended_option_is_answered_by_the_runner(flow_repo, notified):
+    run = begin_asking(flow_repo, [question("ambiguity"), {**question("spec_gap"), "id": "q2"}])
+    assert go(flow_repo, run) == "awaiting_approval"
+    assert run.state["waiting"]["phase"] == "define"  # past the checkpoint, at the phase's own approval
+    answered = flow_repo.events(run, "hitl_answered")
+    assert [(e["key"], e["by"], e["answers"]) for e in answered] == [(ASKED, "runner", {"q1": "A", "q2": "A"})]
+    (cleared,) = flow_repo.events(run, "checkpoint_cleared")
+    assert cleared["key"] == ASKED and cleared["answers"] == {"q1": "A", "q2": "A"}
+    assert hitl.parse_answers(run.questions_path()) == {"q1": "A", "q2": "A"}  # what the next step reads
+    assert f"took the recommended answer(s) q1=A, q2=A in {ASKED}; the decision is recorded" in notified
+    assert not any("Answer the questions" in text for text in notified)
+
+
+@pytest.mark.parametrize(("questions", "patch"), [
+    ([question("boundary")], None),
+    ([question("ambiguity"), {**question("boundary"), "id": "q2"}], None),
+    ([question(recommended=False)], None),
+    ([question("ambiguity")], {"autonomy": {"answer_recommended": False}}),
+    ([question("ambiguity")], {"checkpoints": {"asked": "human"}}),
+    ([question("ambiguity")], {"checkpoints": {"asked": "humans"}}),  # a typo in a listed entry still asks a person
+])
+def test_a_checkpoint_the_runner_may_not_answer_stops_for_a_human(flow_repo, notified, questions, patch):
+    run = begin_asking(flow_repo, questions, patch)
+    assert go(flow_repo, run) == "waiting_human"
+    assert run.state["waiting"]["key"] == ASKED and run.state["waiting"]["kind"] == "checkpoint"
+    assert not flow_repo.events(run, "hitl_answered")
+    assert any("Answer the questions" in text for text in notified)
+
+
+def test_a_persons_partial_answers_in_questions_md_stand_when_the_runner_fills_the_rest(flow_repo, notified):
+    """A run that stopped at the checkpoint before the runner answered checkpoints (an older engine, or
+    `answer_recommended` turned on later), half answered by a person, then resumed: the person's answer wins."""
+    questions = [question("ambiguity"), {**question("spec_gap"), "id": "q2"}]
+    run = begin_asking(flow_repo, questions, {"autonomy": {"answer_recommended": False}})
+    assert go(flow_repo, run) == "waiting_human"
+    hitl.write_answers(run.questions_path(), {"q1": "B — một ngày"})  # the person answered q1 only
+    flow_repo.configure({**PIPE, **ASK_AT_CHECKPOINT}, autopilot=True)  # now the runner takes recommendations
+    assert go(flow_repo, run) == "awaiting_approval"
+    (answered,) = flow_repo.events(run, "hitl_answered")
+    assert answered["by"] == "runner" and answered["answers"] == {"q1": "B — một ngày", "q2": "A"}
+    assert hitl.parse_answers(run.questions_path()) == {"q1": "B — một ngày", "q2": "A"}
+    assert f"took the recommended answer(s) q2=A in {ASKED}; the decision is recorded" in notified
+
+
+def test_a_checkpoint_listed_as_the_runners_is_answered_by_the_runner(flow_repo, notified):
+    run = begin_asking(flow_repo, [question("ambiguity")], {"checkpoints": {"asked": "runner"}})
+    assert go(flow_repo, run) == "awaiting_approval"
+    assert [e["by"] for e in flow_repo.events(run, "hitl_answered")] == ["runner"]
+
+
+def test_a_checkpoint_named_human_in_the_pack_is_a_humans(auto):
+    phase = auto.cfg.phases["define"]  # the fixture pack: `idea_answers: human`, on the step named idea_answers
+    assert autonomy.human_checkpoint(auto.cfg, phase, "define/idea/idea_answers")
+    assert not autonomy.human_checkpoint(auto.cfg, phase, "define/grill_open_questions/r1/answers")
+    assert not eligible(auto.cfg, "checkpoint", "define/idea/idea_answers", [question()])
+
+
+def test_a_checkpoint_without_questions_is_never_the_runners_to_settle(auto):
+    cfg = auto.cfg
+    assert not eligible(cfg, "checkpoint", ASKED, [])  # a plain checkpoint is a person's decision
+    assert eligible(cfg, "checkpoint", ASKED, [question()])
 
 
 @pytest.mark.parametrize(("questions", "want"), [

@@ -1496,15 +1496,12 @@ class FeatureLane:
         merged in (`base_synced`), else the fork commit, to `sha`. Other lanes record nothing. False = stopped."""
         if self.run.state.get("pipeline") != "vuln":
             return True
-        events = self.run.events.read()
-        synced = [str(e["target"]) for e in events if e["type"] == "base_synced" and e.get("target")]
-        start = synced[-1] if synced else str(self.run.state.get("base_sha") or "")
         try:
-            changed = changed_paths(self.worktree, f"{start}^{{tree}}", f"{sha}^{{tree}}")
+            code_paths = self._vuln_code_paths(sha)  # `ci_lane` holds the one computation, which auto-merge reads too
         except (GitError, subprocess.CalledProcessError) as exc:
             raise_hitl(self.cfg, self.run, "blocked", key, f"Could not list the paths {key} would push: {exc}")
             return False
-        self.run.emit("vuln_scope", key=key, sha=sha, code_paths=vuln.code_change_paths(self.cfg, changed))
+        self.run.emit("vuln_scope", key=key, sha=sha, code_paths=code_paths)
         return True
 
     def _unmoved(self, key: str, sha: str) -> bool:

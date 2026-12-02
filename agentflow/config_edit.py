@@ -52,8 +52,9 @@ import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from agentflow import layers, safeio
+from agentflow.auto_merge import MERGE_METHODS
 from agentflow.config import (
-    CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, QUESTION_KINDS, ROUTE_MODES, Config, ConfigError,
+    CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config, ConfigError,
     Issue, load_config, validate,
 )
 from agentflow.layers import PHASE_FREE_KEYS
@@ -73,6 +74,7 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "hitl.notify", "dashboard.host", "work_source", "skills", "starter", "policy",
     "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples",
     "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "workspace", "graph.share",
+    "ci.auto_merge",
 )
 PROTECTED = (
     *_PROTECTED_KEYS,
@@ -231,6 +233,8 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
     ("Autonomy", "What the runner settles by itself before a human hears of it.", [
         (("autonomy", "non_blocking_severities"), "Non-blocking severities", {"kind": "list"}),
         (("autonomy", "finding_rounds"), "Finding rounds", _POS),
+        (("autonomy", "residual_findings"), "Medium findings left after the rounds",
+         {"kind": "enum", "options": list(RESIDUAL_MODES)}),
         (("autonomy", "answer_recommended"), "Take recommended answers", {"kind": "bool"}),
         (("autonomy", "human_question_kinds"), "Question kinds only a human answers",
          {"kind": "list", "options": list(QUESTION_KINDS)}),
@@ -251,6 +255,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
          {"kind": "number", "min": 0, "max": 720}),
         (("ci", "early_pr_after"), "Open the draft PR after phase (empty = at finish)",
          {"kind": "text", "allow_empty": True}),
+        (("ci", "merge_method"), "Auto-merge method", {"kind": "enum", "options": list(MERGE_METHODS)}),
     ]),
     ("Human in the loop", "Reminders and parking.", [
         (("hitl", "remind_after_h"), "Remind after (h)", _NUM),

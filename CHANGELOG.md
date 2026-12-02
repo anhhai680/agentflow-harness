@@ -7,10 +7,26 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.27] - 2026-12-01
+## [3.29] - 2026-12-02
 
 ### Changed
 - This repository's pack turns on the GitHub issue sync (`issues.sync_label: "*"`), so every open issue of agentflow-harness shows as a Backlog card on the dashboard.
+
+## [3.28] - 2026-12-02
+
+### Added
+- `autonomy.residual_findings`: `human` (the default, as before) or `carry`. With `carry`, a phase with `needs_approval: false` whose refine rounds leave only `medium` findings goes on by itself (`findings_carried`, a `phase_approved` with `carried`, one notification line) and the pull request lists them; `critical`, `high` and unknown severities still go to a human. A Settings form field, and `validate` refuses any other value.
+
+### Fixed
+- An `answered_file` checkpoint (the `define` grill rounds and the idea questions) now takes its questions' recommended answers by itself under `autonomy.answer_recommended`, as a `needs_human` result already did, so a run no longer stops at every grill round. `boundary` questions, a question the runner already answered there, and a checkpoint the pack's `checkpoints:` lists with any value but `runner` still go to a human. Answers a person already wrote in questions.md stand, and the runner fills only the blanks, so a run stopped at a checkpoint under an older engine and resumed under this one keeps them.
+
+### Changed
+- This repository's pack: `define` and `plan` approve themselves (`needs_approval: false`), the idea questions take their recommended answers (`checkpoints.idea_answers: runner`), `medium` findings left after the refine rounds are carried to the pull request, `plan_approved` takes the finished plan step as its evidence, and `engine:` is `>=3.28,<4`, so an older engine says it is too old instead of refusing `residual_findings` as an unknown key.
+
+## [3.27] - 2026-12-01
+
+### Added
+- `ci.auto_merge`: a list of lanes (default none) whose runs merge their own pull request inside the `ci` step, once CI passed on the current base and the conformance audit passed. The runner merges with `ci.merge_method` (`squash` by default, `merge` or `rebase`), pinned to the sha it pushed, and never uses `--admin`, `--auto` or `--delete-branch`. A conflicting or behind PR is synced and pushed first. A run that only marks the PR ready records `auto_merge_skipped` with a reason (`conformance`, `security_path`, `vuln_code_change`, `human_override`, `base_moving`, `blocked`, `unstable`, `unknown`, `head_moved`, `closed`), a merge GitHub refuses stops the run as `merge_failed`, and a merged run records `pr_merged`, releases its claim, deletes its remote branch and comments on the PR. The signals `auto_merged` and `auto_merge_skipped:<reason>` count them, and `doctor` warns when the repository's settings disallow the method. Only a person lists lanes in the pack file: the Settings page cannot change it.
 
 ## [3.26] - 2026-11-30
 
