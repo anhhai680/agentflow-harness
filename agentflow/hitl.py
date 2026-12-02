@@ -18,7 +18,7 @@ import subprocess
 import sys
 import unicodedata
 import urllib.request
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -269,8 +269,13 @@ def _one_line(text: str) -> str:
     return re.sub(r"\s*\n\s*", " ", text).strip()
 
 
-def render_inbox(path: Path, title: str, summary: str, questions: list[Question], extra: str = "") -> None:
-    """Write the inbox Markdown: title, summary, `extra`, then one `###` block per question."""
+def render_inbox(path: Path, title: str, summary: str, questions: list[Question], extra: str = "",
+                 precedents: Mapping[str, Sequence[str]] | None = None) -> None:
+    """Write the inbox Markdown: title, summary, `extra`, then one `###` block per question.
+
+    `precedents` maps a question id to the lines of its accepted precedent (`precedent.shown`), which sit after the
+    options and before the `Answer:` line. A line is collapsed to one line here, so it can never read as a heading or
+    an answer; an id no question has is dropped."""
     parts = [f"# {_one_line(title)}", summary.strip()]
     if extra.strip():
         parts.append(extra.strip())
@@ -280,6 +285,7 @@ def render_inbox(path: Path, title: str, summary: str, questions: list[Question]
             block += ["Evidence:", *[f"- {e}" for e in q.evidence]]
         if q.options:
             block += ["Options:", *[f"- {o.key}: {o.label}{' (recommended)' if o.recommended else ''}" for o in q.options]]
+        block += [_one_line(line) for line in (precedents or {}).get(q.id, ())]
         block += ["", "Answer: "]
         parts.append("\n".join(block))
     path = Path(path)
@@ -647,20 +653,23 @@ EVENT_EXTRA_MAX = 4000  # the stop report kept in `hitl_raised`: the last charac
 
 
 def raise_hitl(cfg: Config, run: Run, kind: str, key: str, summary: str, questions: list[Question] | tuple = (),
-               extra: str = "", notify: bool | None = None) -> Path:
+               extra: str = "", notify: bool | None = None,
+               precedents: Mapping[str, Sequence[str]] | None = None) -> Path:
     """Stop the run for a human: write the inbox file, record `hitl_raised`, notify. Returns the inbox path.
 
     `notify`: None is the usual rule (quiet while the runner settles the stop itself, while a plan task's stop may
     still park, or for a wave's stop, which dissolves the wave: the runner tells a human if it cannot settle, park or
     dissolve it); True always tells a human, False never does (a stop a human was already told of). A stop under the
     phase the runner is speculating on is raised quietly and marked `speculative`, whatever `notify` says: it is queued
-    behind the approval it waits for, and a person is told once it becomes the run's wait."""
+    behind the approval it waits for, and a person is told once it becomes the run's wait. `precedents` are the
+    lines of each question's accepted precedent (`precedent.shown`), written into the inbox file."""
     questions = list(questions)
     counted = {"times": _times_back(run, key)} if kind == "blocked_repeat" else {}
     how = [f"Run `{run.id}` is waiting on `{key}` ({kind}).",
            _how_to_go_on(run, kind, key, bool(questions), cfg, **counted)]
     path = run.inbox_path(key)
-    render_inbox(path, f"{run.id}: {key}", summary, questions, extra="\n\n".join(["\n".join(how), extra]))
+    render_inbox(path, f"{run.id}: {key}", summary, questions, extra="\n\n".join(["\n".join(how), extra]),
+                 precedents=precedents)
     speculative = (record := speculating(run.state)) is not None and key.split("/")[0] == record["phase"]
     if speculative:
         notify = False
@@ -977,7 +986,10 @@ def answer(run: Run, key: str, answers: dict[str, str], by: str, record: bool = 
             raise ValueError(f"unknown question id(s) {', '.join(unknown)}; the questions are {', '.join(ids)}")
         path = run.inbox_path(key)
         if not path.exists():
-            render_inbox(path, f"{run.id}: {key}", waiting["summary"], _questions_from_state(waiting["questions"]))
+            from . import precedent  # precedent imports context_pack, which imports this module
+
+            render_inbox(path, f"{run.id}: {key}", waiting["summary"], _questions_from_state(waiting["questions"]),
+                         precedents=precedent.shown(precedent.current_found(run.events.read(), key)))
         if answers:
             write_answers(path, answers)
         recorded = parse_answers(path)

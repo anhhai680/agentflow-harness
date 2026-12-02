@@ -282,6 +282,26 @@ def open_session(events: list[dict], key: str) -> dict | None:
     return events[at]
 
 
+CITE_MAX = 400  # characters of a stored citation line shown
+OPTION_MAX = 40
+
+
+def shown(found: dict | None) -> dict[str, list[str]]:
+    """The inbox lines of each accepted entry of a `precedent_found`, by question id. Every value passes `quote` again
+    here, so a line stays one clean line and can never read as a `###` heading or an `Answer:` line, whatever the log
+    holds. A refused or empty entry gives none."""
+    out: dict[str, list[str]] = {}
+    for entry in _entries(found) if isinstance(found, dict) else []:
+        qid = entry.get("question")
+        proposed = entry.get("proposed") if isinstance(entry.get("proposed"), dict) else {}
+        if entry.get("verdict") != "accepted" or not isinstance(qid, str) or not isinstance(proposed.get("option"), str):
+            continue
+        out[qid] = inbox_lines(quote(proposed["option"], OPTION_MAX), quote(entry.get("cite") or "", CITE_MAX),
+                               quote(entry.get("quote") or "", SECTION_TEXT_MAX),
+                               quote(entry.get("why") or "", PRECEDENT_WHY_MAX))
+    return out
+
+
 def answer_key(answer: str, keys: Sequence[str]) -> str | None:
     """The option key a free-text answer starts with (`b.`, `B, because ...`), as the key is written; None otherwise."""
     words = answer.split() if isinstance(answer, str) else []

@@ -1508,3 +1508,15 @@ def test_removing_every_row_of_a_user_models_map_deletes_your_key():
     assert got[0] == [{"key": ["agents", "codex", "models"], "value": None}]  # your key is deleted, and its empty parents
     assert got[1] == []  # your file does not set it: there is nothing to delete
     assert got[2] == [{"key": ["agents", "codex", "models"], "value": {}}]  # the pack form is as before
+
+
+def test_the_inbox_card_draws_each_precedent_line_as_text():
+    item = {"precedents": [{"question": "q1", "lines": ["Precedent: option B, <b>run</b>", "> x", "Model's reason: y"]}]}
+    node = js(["inbox.js"], FAKE_EL + "inboxPrecedents(args)", item)
+    (one,) = node["c"]
+    assert one["p"]["data-question"] == "q1"
+    rows = one["c"]
+    assert [r["p"]["text"] for r in rows] == ["Precedent: option B, <b>run</b>", "> x", "Model's reason: y"]
+    assert all("innerHTML" not in r["p"] for r in rows)
+    assert js(["inbox.js"], FAKE_EL + "inboxPrecedents(args)", {"precedents": []}) is None
+    assert js(["inbox.js"], FAKE_EL + "inboxPrecedents(args)", {}) is None

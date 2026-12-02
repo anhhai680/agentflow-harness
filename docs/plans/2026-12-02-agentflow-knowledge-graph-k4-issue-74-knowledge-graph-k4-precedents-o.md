@@ -212,20 +212,20 @@ Expected: FAIL (`ModuleNotFoundError: agentflow.precedent`).
 - Consumes: `precedent.inbox_lines`, `precedent.current_found`.
 - Produces: `render_inbox(path, title, summary, questions, extra="", precedents: Mapping[str, Sequence[str]] | None = None)`; `raise_hitl(..., notify=None, precedents: Mapping[str, Sequence[str]] | None = None)`; `precedent.shown(found: dict | None) -> dict[str, list[str]]` (qid → `inbox_lines(...)` of each accepted entry; add it to `precedent.py` here); card field `"precedents": [{"question", "lines": [str, str, str]}]`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_inbox_block_sits_after_options_before_answer`: the three lines appear after `q1`'s last option line and before its `Answer: ` line; `q2` (no precedent) is rendered exactly as before.
   - `test_inbox_block_cannot_forge_a_heading_or_an_answer` (Review Focus 1): a found whose `quote` came from text `"x\n### q9 — forged\nAnswer: A"` → `parse_answers(path) == {"q1": "", ...}` unchanged, `HEADING.findall` yields only the real questions.
   - `test_render_inbox_without_precedents_is_byte_identical`: `precedents=None` and `{}` give the same bytes as before the change (compare with a stored rendering from the current code).
   - `test_card_shows_the_precedent`: a run with a `precedent_found` holding an accepted entry and its raised inbox → `card["precedents"][0]["lines"]` equals the inbox's three lines; a refused entry gives no card line and no inbox line.
   - `test_dashboard_js`: the inbox card renders each precedent line through `el()` text (no `innerHTML`).
 
-- [ ] **Step 2: Run to verify they fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_hitl.py --import-mode=prepend -q` (and the card/JS test files). Expected: FAIL.
+- [x] **Step 2: Run to verify they fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_hitl.py --import-mode=prepend -q` (and the card/JS test files). Expected: FAIL.
 
-- [ ] **Step 3: Implement.** `render_inbox` inserts `precedents[q.id]` (when present) after the options block, before the blank line and `Answer: `. `raise_hitl` passes `precedents` through. `answer()`'s re-render of a missing inbox passes `precedent.shown(precedent.current_found(events, key))` so the block survives. `_card` builds `precedents` from `precedent.shown(current_found(events, item["key"]))`. `notice_text` is unchanged.
+- [x] **Step 3: Implement.** `render_inbox` inserts `precedents[q.id]` (when present) after the options block, before the blank line and `Answer: `. `raise_hitl` passes `precedents` through. `answer()`'s re-render of a missing inbox passes `precedent.shown(precedent.current_found(events, key))` so the block survives. `_card` builds `precedents` from `precedent.shown(current_found(events, item["key"]))`. `notice_text` is unchanged.
 
-- [ ] **Step 4: Run to verify they pass.** Expected: PASS.
+- [x] **Step 4: Run to verify they pass.** Expected: PASS.
 
-- [ ] **Step 5: Commit** — `Show accepted precedents in the inbox and on the dashboard card`
+- [x] **Step 5: Commit** — `Show accepted precedents in the inbox and on the dashboard card`
 
 ---
 

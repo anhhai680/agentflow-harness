@@ -18,7 +18,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from agentflow import hitl
+from agentflow import hitl, precedent
 from agentflow.artifacts import PHASE_KINDS, NotFound, artifact_max_bytes, run_artifacts, run_findings
 from agentflow.config import Config, ConfigError, load_config
 from agentflow.config_trust import run_config_path
@@ -172,6 +172,13 @@ def _constraint_offered(run: Run, item: dict, events: list[dict]) -> bool:
         return False
 
 
+def _precedents(events: list[dict], item: dict) -> list[dict]:
+    """The accepted precedents of an unanswered raise, as `{question, lines}` in the order of its questions: the same
+    lines the inbox file holds (`precedent.shown`), read from the run's own log and not from the released snapshot."""
+    shown = precedent.shown(precedent.current_found(events, str(item.get("key") or "")))
+    return [{"question": q["id"], "lines": shown[q["id"]]} for q in item.get("questions") or [] if q.get("id") in shown]
+
+
 def _card(run: Run, repo: Path, cfg: Config, item: dict, events: list[dict], now: datetime, limit: int) -> dict:
     parked = item["kind"] == "parked"
     actions = [a for a in available_actions(run) if a in DECISIONS]
@@ -188,7 +195,7 @@ def _card(run: Run, repo: Path, cfg: Config, item: dict, events: list[dict], now
             "age_s": max(0, int((now - since).total_seconds())) if since else 0,
             "approve_note": approve_note(item), "actions": actions, "text": body, "cli": cli,
             "text_truncated": truncated, "facts": list(run.state.get("facts") or []), "artifacts": [],
-            "findings": {}, "blast_radius": None}
+            "findings": {}, "blast_radius": None, "precedents": _precedents(events, item)}
     try:
         if item["kind"] == "phase_approval":
             phase = item["phase"]
