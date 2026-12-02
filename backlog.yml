@@ -133,7 +133,7 @@ items:
     status: done
     depends_on: [knowledge-graph, agentflow-knowledge-graph-k2, agentflow-knowledge-graph-k3a]
     issue: 76
-    notes: "Proposal §7."
+    notes: "Proposal §7. Also takes the Graph tab's ask box (K7 spec Amendments, q2): K7 ships the CLI only."
   - id: agentflow-knowledge-graph-k7
     title: "Spec: knowledge graph slice K7 — agentflow ask"
     status: backlog
