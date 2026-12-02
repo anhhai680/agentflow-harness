@@ -336,7 +336,7 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
   graph diagram trace TARGET [--max-nodes N] [--json]
   ```
 
-- [ ] **Step 1: Write the failing tests** in `test_graph_cli.py` (fixtures `built`/`indexed`, helper `graph(capsys, *argv)`):
+- [x] **Step 1: Write the failing tests** in `test_graph_cli.py` (fixtures `built`/`indexed`, helper `graph(capsys, *argv)`):
   - `test_diagram_module_prints_mermaid`:
     - `graph diagram module pkg/cap.py` gives exit 0.
     - Line 1 is `%% agentflow graph diagram module pkg/cap.py` **(q1)**, line 2 starts `%% indexed: `, and line 3 is `flowchart LR`.
@@ -355,9 +355,9 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
       - With `workspace.graph` off: `error: cross-repository links are off (workspace.graph)`.
       - With the links file removed: ``error: no links yet: run `agentflow graph build --all` ``.
 
-- [ ] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_workspace.py --import-mode=prepend -q -k diagram`.
+- [x] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_workspace.py --import-mode=prepend -q -k diagram`.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - **Parser.** `diagram` becomes a subparser of `graph` with `dest="diagram_view"`, required, holding one parser per view.
     - `module` and `flow` take a positional `target` and `--depth` (`_graph_number(1, 3)` default 1; `_graph_number(1, 8)` default 4).
     - All four take `--max-nodes` (`_graph_number(1, 300)`, default 60) and go through `_graph_arg`.
@@ -371,9 +371,9 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
     6. It prints `mermaid(d)` or `json.dumps(as_json(d), indent=2)`, every line through `printable`.
     7. It closes the connection in `finally`.
 
-- [ ] **Step 4: Run to verify pass**, then run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py --import-mode=prepend -q` in full (the existing graph commands are unchanged), then ruff.
+- [x] **Step 4: Run to verify pass**, then run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py --import-mode=prepend -q` in full (the existing graph commands are unchanged), then ruff.
 
-- [ ] **Step 5: Commit.** The message is "Add agentflow graph diagram for the repos, module, flow and trace views".
+- [x] **Step 5: Commit.** The message is "Add agentflow graph diagram for the repos, module, flow and trace views".
 
 **Depends on:** Tasks 3, 4, 5
 

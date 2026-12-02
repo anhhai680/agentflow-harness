@@ -1464,3 +1464,38 @@ def test_repos_drops_a_share_none_member_read_now(workspace):
     assert f"repo:{workspace.lib_id}" not in {n.key for n in sub.nodes}
     assert not any(workspace.lib_id in e.src or workspace.lib_id in e.dst for e in sub.edges)
     assert "lib" not in {i.repo for i in sub.indexed}
+
+
+def diagram_repos(capsys, *extra: str) -> tuple[int, str]:
+    from agentflow import flow
+
+    code = flow.main(["graph", "diagram", "repos", *extra])
+    return code, capsys.readouterr().out
+
+
+def test_diagram_repos_byte_stable(workspace, monkeypatch, capsys):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    monkeypatch.chdir(workspace.app)
+    set_up_http(workspace, "declared")
+    first = diagram_repos(capsys)
+    assert first[0] == 0 and first[1].splitlines()[:1] == ["%% agentflow graph diagram repos"]
+    assert "flowchart LR" in first[1] and "repo lib" in first[1] and "repo stray" in first[1]
+    assert diagram_repos(capsys) == first
+    as_json = diagram_repos(capsys, "--json")
+    assert as_json[0] == 0 and json.loads(as_json[1])["view"] == "repos"
+    assert diagram_repos(capsys, "--json") == as_json
+
+
+def test_diagram_repos_refusals(workspace, monkeypatch, capsys):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    monkeypatch.chdir(workspace.app)
+    relink()
+    assert diagram_repos(capsys)[0] == 0
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=False)
+    assert diagram_repos(capsys) == (1, "error: cross-repository links are off (workspace.graph)\n")
+    assert diagram_repos(capsys, "--json") == (1, "error: cross-repository links are off (workspace.graph)\n")
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True)
+    graph_links.links_path().unlink()
+    assert diagram_repos(capsys) == (1, "error: no links yet: run `agentflow graph build --all`\n")
