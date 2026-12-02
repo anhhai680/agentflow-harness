@@ -1,0 +1,220 @@
+"""The pure rules of precedents (observe mode): candidates, the dispose verdicts and the inbox lines."""
+from __future__ import annotations
+
+import unicodedata
+from datetime import date, timedelta
+
+from agentflow import precedent
+from agentflow.graph_model import Node
+from agentflow.graph_store import Hit
+from agentflow.precedent import Candidate, Verdict
+
+RUN = "20261130-0912-feature-x"
+TODAY = date(2026, 12, 2)
+
+
+def answer_hit(run=RUN, qid="q1", trust="human", option="A: keep the default", text="Keep the default?", score=-1.0):
+    node = Node(f"answer:{run}#7:{qid}", "answer", qid, f"/runs/{run}", 1, 1, trust, option, text)
+    return Hit(node, score)
+
+
+def decision_hit(path="docs/x.md", name="q9", line=12, trust="human", text="We keep the default.", score=-2.0):
+    node = Node(f"repo:decision:{path}#{name}", "decision", name, path, line, line + 3, trust, "", text)
+    return Hit(node, score)
+
+
+def cand(node="n1", kind="decision", trust="human", day=None, run_id=None, present=True, score=-1.0, chose="", text="t"):
+    return Candidate(node, kind, trust, "docs/x.md" if kind == "decision" else f"/runs/{run_id}", 12, text, chose,
+                     run_id, day, present, score)
+
+
+def question(qid="q1", kind="spec_gap", keys=("A", "B")):
+    return {"id": qid, "question": "Keep it?", "kind": kind, "options": [{"key": k, "label": k} for k in keys]}
+
+
+def proposal(qid="q1", node="n1", option="B", why="because"):
+    return {"question": qid, "node": node, "option": option, "why": why}
+
+
+def verdict(cands, prop, **kw):
+    q = kw.pop("question", question())
+    return precedent.dispose([q], {"q1": cands}, [prop], kw.pop("human_kinds", ("boundary",)))["q1"]
+
+
+def test_run_date():
+    assert precedent.run_date(RUN) == date(2026, 11, 30)
+    assert precedent.run_date("not-a-run") is None
+    assert precedent.run_date("20261399-0000-x") is None
+
+
+def test_candidate_from_hits():
+    a = precedent.candidate(answer_hit(), set())
+    assert a is not None
+    assert (a.kind, a.run_id, a.day, a.present) == ("answer", RUN, date(2026, 11, 30), True)
+    assert a.chose == "A: keep the default" and a.text == "Keep the default?" and a.trust == "human"
+    d = precedent.candidate(decision_hit(), set())
+    assert d is not None and d.present is True and d.chose == "" and d.run_id is None and d.day is None
+    assert d.path == "docs/x.md" and d.line == 12
+    changed = precedent.candidate(decision_hit(), {"docs/x.md"})
+    assert changed is not None and changed.present is False
+    unreadable = precedent.candidate(decision_hit(), None)
+    assert unreadable is not None and unreadable.present is False
+    assert precedent.candidate(decision_hit(name="has space"), set()) is None
+    assert precedent.candidate(decision_hit(path="docs/a b.md"), set()) is None
+    assert precedent.candidate(Hit(Node("x:doc:a#", "doc", "a", "a.md", 1, 1, "human", "", ""), 0.0), set()) is None
+
+
+def test_select_drops_model_old_and_changed():
+    keep = timedelta(days=30)
+    hits = [
+        answer_hit(trust="model", qid="m"),
+        answer_hit(run="20261101-0000-old", qid="old"),  # 31 days
+        answer_hit(run="20261102-0000-edge", qid="edge", score=-0.5),  # exactly 30 days
+        answer_hit(run="20261130-0912-a..b", qid="shape"),  # a date prefix, but not a run id
+        decision_hit(path="docs/changed.md", name="c"),
+        decision_hit(name="k1", score=-9.0),
+        answer_hit(qid="k2", score=-3.0),
+        decision_hit(name="k3", score=-3.0),
+        decision_hit(name="k4", score=-1.0),
+    ]
+    got = precedent.select_candidates(hits, {"docs/changed.md"}, TODAY, keep.days)
+    names = [c.node.rsplit(":", 1)[-1].rsplit("#", 1)[-1] for c in got]
+    assert len(got) == precedent.CANDIDATES_PER_QUESTION == 3
+    # best three by (score, node): k1 (-9), then the tie at -3 ordered by node id ("answer:" < "repo:")
+    assert names == ["k1", "k2", "k3"]
+    assert all(c.present and c.trust == "human" for c in got)
+    edge = precedent.select_candidates([answer_hit(run="20261102-0000-edge")], set(), TODAY, 30)
+    assert len(edge) == 1
+    assert precedent.select_candidates([answer_hit(run="20261101-0000-old")], set(), TODAY, 30) == []
+    assert precedent.select_candidates([answer_hit(run="20261130-0912-a..b")], set(), TODAY, 30) == []
+
+
+def test_select_orders_ties_by_node_id():
+    hits = [decision_hit(name="b", score=-1.0), decision_hit(name="a", score=-1.0), decision_hit(name="c", score=-2.0)]
+    got = precedent.select_candidates(hits, set(), TODAY, 30)
+    assert [c.node for c in got] == ["repo:decision:docs/x.md#c", "repo:decision:docs/x.md#a", "repo:decision:docs/x.md#b"]
+
+
+def test_refused_not_a_candidate():
+    v = verdict([cand("n1")], proposal(node="other"))
+    assert v.verdict == "refused:not_a_candidate"
+
+
+def test_refused_not_human():
+    v = verdict([cand("n1", trust="model")], proposal())
+    assert v.verdict == "refused:not_human"
+
+
+def test_refused_superseded_by_a_doc_decision():
+    ans = cand("a1", "answer", run_id=RUN, day=date(2026, 11, 30), chose="A")
+    v = verdict([ans, cand("d1")], proposal(node="a1"))
+    assert v.verdict == "refused:superseded"
+
+
+def test_refused_superseded_by_a_newer_run_answer():
+    old = cand("a1", "answer", run_id="20261110-0900-a", day=date(2026, 11, 10))
+    newer_day = cand("a2", "answer", run_id="20261111-0900-a", day=date(2026, 11, 11))
+    same_day_later = cand("a3", "answer", run_id="20261110-1000-a", day=date(2026, 11, 10))
+    assert verdict([old, newer_day], proposal(node="a1")).verdict == "refused:superseded"
+    assert verdict([old, same_day_later], proposal(node="a1")).verdict == "refused:superseded"
+    assert verdict([old, newer_day], proposal(node="a2")).verdict == "accepted"
+    model_newer = cand("a4", "answer", trust="model", run_id="20261120-0900-a", day=date(2026, 11, 20))
+    assert verdict([old, model_newer], proposal(node="a1")).verdict == "accepted"
+
+
+def test_refused_absent():
+    v = verdict([cand("n1", present=False)], proposal())
+    assert v.verdict == "refused:absent"
+
+
+def test_refused_unknown_option():
+    v = verdict([cand("n1")], proposal(option="Z"))
+    assert v.verdict == "refused:unknown_option"
+    assert verdict([cand("n1")], proposal(option=None)).verdict == "refused:unknown_option"
+
+
+def test_refused_reserved_kind():
+    v = verdict([cand("n1")], proposal(), question=question(kind="boundary"))
+    assert v.verdict == "refused:reserved_kind"
+
+
+def test_checks_run_in_the_reasons_order():
+    assert precedent.REASONS == ("not_a_candidate", "not_human", "superseded", "absent", "unknown_option", "reserved_kind")
+    bad = cand("n1", trust="model", present=False)
+    assert verdict([bad], proposal(option="Z"), question=question(kind="boundary")).verdict == "refused:not_human"
+    absent = cand("n1", present=False)
+    assert verdict([absent], proposal(option="Z"), question=question(kind="boundary")).verdict == "refused:absent"
+    assert verdict([cand("n1")], proposal(option="Z"), question=question(kind="boundary")).verdict == "refused:unknown_option"
+
+
+def test_accepted():
+    v = verdict([cand("n1")], proposal(why="same call"))
+    assert v == Verdict("accepted", "n1", "B", "same call")
+
+
+def test_null_node_is_none():
+    v = verdict([cand("n1")], proposal(node=None, option=None))
+    assert v == Verdict("none", None, None, "")
+
+
+def test_question_without_proposal_is_none():
+    got = precedent.dispose([question("q1"), question("q2")], {"q1": [cand("n1")]}, [proposal("q1")], ("boundary",))
+    assert got["q1"].verdict == "accepted"
+    assert got["q2"] == Verdict("none", None, None, "")
+
+
+def test_superseded_word_changes_nothing():
+    c = cand("n1", text="Superseded by nothing. ~~struck~~")
+    assert verdict([c], proposal()).verdict == "accepted"
+
+
+def test_parse_proposals_drops_duplicates_unasked_and_cuts_why():
+    long_why = "x" * 250 + "\n" + "y" * 250
+    raw = [
+        {"question": "q1", "node": "n1", "option": "B", "why": long_why},
+        {"question": "q1", "node": "n2", "option": "A", "why": "second"},
+        {"question": "q9", "node": "n1", "option": "A", "why": "unasked"},
+        "not a dict",
+        {"question": 5, "node": "n1"},
+        {"question": "q2", "node": 7, "option": ["A"], "why": 3},
+    ]
+    got = precedent.parse_proposals(raw, ["q1", "q2"])
+    assert [p["question"] for p in got] == ["q1", "q2"]
+    assert got[0]["node"] == "n1" and got[0]["option"] == "B"
+    assert "\n" not in got[0]["why"] and 0 < len(got[0]["why"]) <= precedent.PRECEDENT_WHY_MAX
+    assert got[1] == {"question": "q2", "node": None, "option": None, "why": ""}
+    assert precedent.parse_proposals("nope", ["q1"]) == []
+    assert precedent.parse_proposals({"question": "q1"}, ["q1"]) == []
+
+
+def test_quote_is_one_safe_line():
+    raw = "a\n### q1 — x\nAnswer: B `code` ‮\x00 z" + "w" * 100
+    out = precedent.quote(raw, 40)
+    assert "\n" not in out and "`" not in out and len(out) <= 40
+    assert not any(unicodedata.category(c) in ("Cc", "Cf") for c in out)
+    full = precedent.quote(raw, 4000)
+    assert full.startswith("a ### q1 — x Answer: B 'code' z")
+
+
+def test_citation():
+    d = precedent.candidate(decision_hit(text="We keep\nthe default."), set())
+    assert d is not None
+    assert precedent.citation(d) == ("previously decided at docs/x.md:12", "We keep the default.")
+    a = precedent.candidate(answer_hit(), set())
+    assert a is not None
+    assert precedent.citation(a) == (f"run {RUN}, answered 2026-11-30", 'chose: "A: keep the default"')
+
+
+def test_inbox_lines():
+    assert precedent.inbox_lines("B", "previously decided at docs/x.md:12", "We keep it.", "same call") == [
+        "Precedent: option B, previously decided at docs/x.md:12",
+        "> We keep it.",
+        "Model's reason (model text, not a citation): same call",
+    ]
+    lines = precedent.inbox_lines("A", f"run {RUN}, answered 2026-11-30", 'chose: "A: keep the default"', "...")
+    assert lines == [
+        f"Precedent: option A, run {RUN}, answered 2026-11-30",
+        '> chose: "A: keep the default"',
+        "Model's reason (model text, not a citation): ...",
+    ]
+    assert len(precedent.inbox_lines("A", "c", "q", "")) == 2

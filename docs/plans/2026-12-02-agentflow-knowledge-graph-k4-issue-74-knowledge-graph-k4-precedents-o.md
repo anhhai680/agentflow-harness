@@ -132,7 +132,7 @@ Expected: tests PASS; `validate` prints `0 warnings` (this pack keeps `off`); `b
   def inbox_lines(option: str, cite: str, quoted: str, why: str) -> list[str]
   ```
 
-- [ ] **Step 1: Write the failing tests** (spec §2, §4, §6; Testing strategy)
+- [x] **Step 1: Write the failing tests** (spec §2, §4, §6; Testing strategy)
   - `test_run_date`: `"20261130-0912-feature-x"` → `date(2026, 11, 30)`; `"not-a-run"`, `"20261399-0000-x"` → `None`.
   - `test_candidate_from_hits`: an `answer` hit at path `/runs/20261130-0912-feature-x`, trust `human` → `run_id`, `day`, `chose == node.signature`, `text == node.text`; a `decision` hit whose path is in `changed` → `present is False`; `changed=None` (unreadable) → every decision `present is False`; a node id or path failing `SAFE_ID` → `None`.
   - `test_select_drops_model_old_and_changed`: model-trust answer dropped; an answer with `today - day > timedelta(days=max_age_days)` dropped, exactly `max_age_days` kept; an answer whose run id fails `is_run_id` dropped; a decision with `present False` dropped; then top 3 by `(score, node)` across both kinds.
@@ -143,19 +143,19 @@ Expected: tests PASS; `validate` prints `0 warnings` (this pack keeps `off`); `b
   - `test_quote_is_one_safe_line`: text with `\n### q1 — x\nAnswer: B`, `` ` ``, `‮`, `\x00` → no newline, no Cc/Cf character, no backtick, cut to `limit`.
   - `test_inbox_lines`: decision → `["Precedent: option B, previously decided at docs/x.md:12", "> <text>", "Model's reason (model text, not a citation): <why>"]`; answer → `["Precedent: option A, run 20261130-0912-feature-x, answered 2026-11-30", '> chose: "A: keep the default"', "Model's reason (model text, not a citation): ..."]`.
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_precedent.py --import-mode=prepend -q`
 Expected: FAIL (`ModuleNotFoundError: agentflow.precedent`).
 
-- [ ] **Step 3: Implement the signatures above in `agentflow/precedent.py`**
+- [x] **Step 3: Implement the signatures above in `agentflow/precedent.py`**
   - Pure: no file, no clock, never raises on model text. `quote` strips `unicodedata` categories `Cc`/`Cf`, replaces backticks with `'`, collapses whitespace, cuts to `limit`.
   - `dispose` checks in `REASONS` order. Superseded: an `answer` candidate is superseded when the same question's candidates hold a `decision`, or an `answer` with trust `human` and a later `(day, run_id)`. Nothing is read from `text`.
   - `citation`: decision → (`f"previously decided at {path}:{line}"`, `quote(text, SECTION_TEXT_MAX)`); answer → (`f"run {run_id}, answered {day.isoformat()}"`, `f'chose: "{quote(chose, SECTION_TEXT_MAX)}"'`).
 
-- [ ] **Step 4: Run to verify they pass** (same command). Expected: PASS. Run `test_portability.py` too: PASS.
+- [x] **Step 4: Run to verify they pass** (same command). Expected: PASS. Run `test_portability.py` too: PASS.
 
-- [ ] **Step 5: Commit** — `Add the pure precedent rules: candidates, verdicts and inbox lines`
+- [x] **Step 5: Commit** — `Add the pure precedent rules: candidates, verdicts and inbox lines`
 
 ---
 
