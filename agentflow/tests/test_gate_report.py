@@ -1,8 +1,10 @@
 """`gate_report.failed_paths`: the failed files of a gate, read from its test report or its output tail."""
 from __future__ import annotations
 
+from agentflow.config import Affected, Gate
 from agentflow.gate_report import REPORT_MAX_BYTES, failed_paths
-from agentflow.gates import MAX_AFFECTED_PATHS
+from agentflow.gates import MAX_AFFECTED_PATHS, run_gates
+from test_gates import cfg_with
 
 TRACKED = {"tests/test_a.py", "tests/pkg/test_b.py", "src/a.py"}
 PATTERNS = ["tests/**"]
@@ -63,3 +65,53 @@ def test_capped():
 
 def test_never_raises():
     assert failed_paths(b"\xff\xfe<", "\x00", set(), []) == []
+
+
+# --------------------------------------------------------------------------- the report a gate leaves behind
+
+
+def report_cfg(run: str, report: str = "report.xml"):
+    return cfg_with({"t": Gate("t", run, report=report, affected=Affected(run="true {paths}", paths=["**"]))})
+
+
+def test_report_read_and_removed(tmp_git, tmp_path):
+    junit = '<testsuite><testcase file="tests/test_a.py" name="t"><failure/></testcase></testsuite>'
+    cfg = report_cfg(f"printf '%s' '{junit}' > report.xml; exit 1")
+    (result,) = run_gates(cfg, ["t"], tmp_git, tmp_path / "logs")
+    assert result.report == junit.encode() and not result.passed
+    assert not (tmp_git / "report.xml").exists()  # the file is gone once it has been read
+    assert "report=" not in repr(result)  # the bytes never reach a log line
+
+
+def test_a_gate_without_a_report_setting_reads_none(tmp_git, tmp_path):
+    cfg = cfg_with({"t": Gate("t", "echo x > report.xml")})
+    (result,) = run_gates(cfg, ["t"], tmp_git, tmp_path / "logs")
+    assert result.report is None and (tmp_git / "report.xml").exists()
+
+
+def test_report_symlink_fifo_and_stale_file_give_no_paths(tmp_git, tmp_path):
+    outside = tmp_path / "outside.xml"
+    outside.write_text("<testsuite/>", encoding="utf-8")
+    # a stale report from an earlier run is removed before the gate runs, so a gate that writes none reports none
+    (tmp_git / "report.xml").write_text("<testsuite>stale</testsuite>", encoding="utf-8")
+    (result,) = run_gates(report_cfg("exit 1"), ["t"], tmp_git, tmp_path / "logs")
+    assert result.report is None and not (tmp_git / "report.xml").exists()
+    # a symlink the gate plants is never followed, and the file it points at is left alone
+    (result,) = run_gates(report_cfg(f"ln -s {outside} report.xml; exit 1"), ["t"], tmp_git, tmp_path / "logs")
+    assert result.report is None and outside.read_text(encoding="utf-8") == "<testsuite/>"
+    assert not (tmp_git / "report.xml").is_symlink()
+    # a FIFO nobody writes to is refused, not waited on
+    (result,) = run_gates(report_cfg("mkfifo report.xml; exit 1"), ["t"], tmp_git, tmp_path / "logs")
+    assert result.report is None and not (tmp_git / "report.xml").exists()
+    # a directory, too
+    (result,) = run_gates(report_cfg("mkdir report.xml; exit 1"), ["t"], tmp_git, tmp_path / "logs")
+    assert result.report is None and not (tmp_git / "report.xml").exists()
+
+
+def test_a_report_path_outside_the_gate_directory_is_neither_read_nor_removed(tmp_git, tmp_path):
+    victim = tmp_git.parent / "victim.xml"
+    victim.write_text("<testsuite>mine</testsuite>", encoding="utf-8")
+    cfg = report_cfg("exit 1", report="../victim.xml")  # `validate` refuses this path; built here by hand
+    (result,) = run_gates(cfg, ["t"], tmp_git, tmp_path / "logs")
+    assert result.report is None
+    assert victim.read_text(encoding="utf-8") == "<testsuite>mine</testsuite>"

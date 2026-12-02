@@ -63,11 +63,11 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, TextIO
 
-from agentflow import gate_registry, pack, run_cap, run_env, safeio
+from agentflow import gate_registry, gate_report, pack, run_cap, run_env, safeio
 from agentflow.config import GATE_LABEL, Config, Gate, gate_timeout_s, unquoted_paths_word
 from agentflow.guards import HARDENED, path_matches, snapshot
 
@@ -105,6 +105,9 @@ class GateResult:
     exit_code: int | None = None  # the command's exit code; None for a skip, a gate that didn't start, or a timeout
     timed_out: bool = False  # killed at its timeout (`exit_code` is None then)
     raw_tail: str = ""  # the last `TAIL_MAX_BYTES` bytes of its output, decoded with replacement; "" when it never ran
+    # the bytes of the test report the gate left at its `report` path (read once, then the file is removed); None when
+    # there was none. Untrusted, large, and never in a log line or event.
+    report: bytes | None = field(default=None, repr=False, compare=False)
 
 
 def _resolve(cfg: Config, names: str | list[str]) -> list[Gate]:
@@ -425,6 +428,34 @@ def _run_one(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_s: f
     return replace(result, duration_s=round(time.monotonic() - started, 3), cmd=command_digest(gate, env))
 
 
+def _report_path(gate: Gate, run_dir: Path) -> Path | None:
+    """Where the gate leaves its test report: `gate.report` under `run_dir`, or None when none is set or the path
+    leaves `run_dir` (an absolute one, a `..` part, or a folder that is a symlink out of it). The file itself is
+    never followed (`safeio`), so a symlink planted there is neither read nor removed through."""
+    if not gate.report or posixpath.isabs(gate.report) or ".." in gate.report.split("/"):
+        return None
+    path = run_dir / gate.report
+    try:
+        if not path.parent.resolve().is_relative_to(run_dir.resolve()):
+            return None
+    except (OSError, ValueError):
+        return None
+    return path
+
+
+def _read_report(path: Path | None) -> bytes | None:
+    """The bytes of the report the gate wrote (at most `REPORT_MAX_BYTES`), then the file is removed; None when there
+    is none, it is no regular file, or it is too large. Never raises."""
+    if path is None:
+        return None
+    report = None
+    with contextlib.suppress(OSError, ValueError):
+        report = safeio.read_bytes(path, gate_report.REPORT_MAX_BYTES)
+    with contextlib.suppress(OSError, ValueError):
+        safeio.remove(path)
+    return report
+
+
 def _run_gate(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_s: float,
               env: dict[str, str] | None, env_base: Mapping[str, str] | None = None,
               live: _Live | None = None) -> GateResult:
@@ -442,8 +473,13 @@ def _run_gate(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_s: 
         log = safeio.open_append(log_path)
     except (OSError, ValueError) as exc:
         return GateResult(gate.name, False, False, f"cannot write its log: {exc}", None, "")
+    report_path = _report_path(gate, run_dir)
+    if report_path is not None:  # a stale report of an earlier run must not read as this run's
+        with contextlib.suppress(OSError, ValueError):
+            safeio.remove(report_path)
     with log:
         code, output = _shell(gate.run, run_dir, timeout_s, env, env_base, live, log)
+        report = _read_report(report_path)
         marker = f"[agentflow: killed after {shown}]" if code is None else ""
         if marker:
             with contextlib.suppress(OSError, ValueError):
@@ -453,10 +489,10 @@ def _run_gate(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_s: 
         if marker and tail_lines > 0:
             tail = "\n".join([*output.splitlines(), "", marker][-tail_lines:])
         return GateResult(gate.name, False, False, f"timed out after {shown}", log_path, tail,
-                          timed_out=True, raw_tail=output)
+                          timed_out=True, raw_tail=output, report=report)
     passed = code == 0
     return GateResult(gate.name, passed, False, "" if passed else f"exit {code}", log_path, tail, exit_code=code,
-                      raw_tail=output)
+                      raw_tail=output, report=report)
 
 
 class _Left(Exception):

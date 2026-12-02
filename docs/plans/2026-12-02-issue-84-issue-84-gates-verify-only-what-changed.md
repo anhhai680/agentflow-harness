@@ -434,7 +434,7 @@ Expected: the new tests FAIL.
   - `Executor._failed_first(sr, failed: list[GateResult], tree: str) -> list[GateResult] | None`: the affected-tier round. It returns the failed affected results, or None when it ran nothing or everything passed.
   - `fix_attempt` gains `failed_paths: {<gate>: {"count": n, "paths": [first MAX_FAILED_SHOWN]}}`.
 
-- [ ] **Step 1: Write the failing tests**:
+- [x] **Step 1: Write the failing tests**:
   - In `test_gate_report.py` (gates.py I/O):
     - `test_report_symlink_fifo_and_stale_file_give_no_paths`: a stale report file is removed before the gate runs. A gate that writes a symlink, a FIFO, or a directory at `report` gives `report is None` without blocking or following it. A report path `../x.xml` (refused by validate; built directly here) is never read or removed.
     - `test_report_read_and_removed`: a gate writing a JUnit file gives `GateResult.report` with those bytes, and the file is gone afterwards.
@@ -448,12 +448,12 @@ Expected: the new tests FAIL.
     - `test_bad_report_falls_back_to_tail`: a DOCTYPE report and an output tail naming `tests/test_a.py` give that path (acceptance 5: no crash).
     - `test_affected_results_not_evidence`: an affected-tier pass is never reused as a full-tier pass by `reusable_passes` (keep the existing guard, and pin it).
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_report.py agentflow/tests/test_agent_step.py --import-mode=prepend -q`
 Expected: the new tests FAIL.
 
-- [ ] **Step 3: Implement**:
+- [x] **Step 3: Implement**:
   - In the step loop, before a fix attempt, compute `sr.failed_paths[g]` for each failed full-tier result `r` whose gate has `affected`, with `failed_paths(r.report, r.raw_tail, tracked, gate.affected.paths)`. `tracked` comes from `git ls-files -z` with `HARDENED`, run once per round.
   - After the fix session, when `sr.fixes > 0` and the gates the last fix named are G2 gates, `_failed_gates` first calls `_failed_first`:
     - Its paths are the union of `changed_paths(worktree, <tree of the latest full failure>, tree)` and `sr.failed_paths[g]`, filtered by `_affected_paths`. The fallback for `sr.failed_paths` is the last `fix_attempt` event's `failed_paths`.
@@ -462,12 +462,12 @@ Expected: the new tests FAIL.
   - Before any full run of a G2 gate, if `_full_failures(sr, g) >= 2` was reached by the run that just failed, stop `exhausted_kind(sr.step)` with the summary `"<gate> failed its full run twice in this step."` and the gate report.
   - A timed-out result goes through `_settle_timeouts` first, never through G2.
 
-- [ ] **Step 4: Run the tests and see them pass**, plus Task 7's:
+- [x] **Step 4: Run the tests and see them pass**, plus Task 7's:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_report.py agentflow/tests/test_agent_step.py agentflow/tests/test_gate_timeout.py agentflow/tests/test_gates.py --import-mode=prepend -q`
 Expected: all pass.
 
-- [ ] **Step 5: Commit** the changed files, with the message "Start fix rounds with the failed tests and cap full runs at two per step".
+- [x] **Step 5: Commit** the changed files, with the message "Start fix rounds with the failed tests and cap full runs at two per step".
 
 ---
 

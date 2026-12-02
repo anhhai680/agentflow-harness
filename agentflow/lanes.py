@@ -35,7 +35,7 @@ from typing import Literal, TextIO
 from agentflow import backlog_file, backlog_writes, graph_lane, graph_pin, graph_store
 from agentflow import brief as brief_mod
 from agentflow import lessons as lessons_mod
-from agentflow import (doubt, gate_registry, gitops, overlays, pack, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
+from agentflow import (doubt, gate_registry, gate_report, gitops, overlays, pack, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
                        waves, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
                               ignored_settings, read_only_allow)
@@ -63,7 +63,7 @@ from agentflow.gitops import (CommitRejected, GitError, NothingToCommit, changed
                               commits_between, git_state_changes, head, outside_only, reconcile_baseline, shown)
 from agentflow.governor_lane import GovernorLane
 from agentflow.graph_lane import GraphLane
-from agentflow.guards import Violation, changed_paths, check_step, path_matches, snapshot
+from agentflow.guards import HARDENED, Violation, changed_paths, check_step, path_matches, snapshot
 from agentflow.hitl import ResultError, StepResult, clean_fact, notify_run, raise_hitl, read_result
 from agentflow.route_lane import RouteLane
 from agentflow.run_control import wait_for_agents
@@ -611,6 +611,8 @@ class _StepRun:
     resume_tree: str | None = None  # the tree when a human's approval resumed the session
     progress_mtime: float | None = None
     fixes: int = 0
+    # G2: for each gate with an `affected` command that failed its last full run, the files that run named
+    failed_paths: dict[str, list[str]] = dataclasses.field(default_factory=dict)
     rollovers: int = 0
     reminded: bool = False
     holds: int = 0  # since the last result; these three reset once the agent can work again
@@ -1114,10 +1116,20 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                 return "stopped"
             failed = [*failed, *expected]
             if failed:
+                twice = next((r.name for r in failed if r.tier == "full" and not r.skipped and not r.timed_out
+                              and (g := self.cfg.gates.get(r.name)) is not None and g.affected is not None
+                              and self._full_failures(sr, r.name) >= 2), None)
+                if twice is not None:  # G2: at most two full runs of a gate per step, however many attempts are left
+                    return self._stop(sr, exhausted_kind(sr.step), f"{twice} failed its full run twice in this step.",
+                                      extra=self._gate_report(failed))
                 if (sr.step.fix_loop or sr.step.checks) and sr.fixes < self.cfg.defaults.fix_attempts:
                     sr.fixes += 1
                     self.escalate_effort(sr, "gate")  # once per step; the fix resumes the session one level up
-                    self.run.emit("fix_attempt", key=sr.key, attempt=sr.fixes, gates=[r.name for r in failed])
+                    self._note_failed_paths(sr, failed)
+                    shown = {r.name: {"count": len(sr.failed_paths[r.name]), "paths": sr.failed_paths[r.name][:gate_report.MAX_FAILED_SHOWN]}
+                             for r in failed if r.name in sr.failed_paths}
+                    self.run.emit("fix_attempt", key=sr.key, attempt=sr.fixes, gates=[r.name for r in failed],
+                                  **({"failed_paths": shown} if shown else {}))
                     turn = _Turn(self._fix_prompt(sr, failed), sr.session)
                     continue
                 names = ", ".join(r.name for r in failed)
@@ -1423,6 +1435,9 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                 return self._settle_timeouts(sr, got, tree)
 
             if first:
+                affected_failed = self._failed_first(sr, first, tree)
+                if affected_failed:  # the failed tests still fail: another fix attempt, with no full run in between
+                    return affected_failed
                 settled = run_set(first)
                 if settled is None:
                     return None
@@ -1502,6 +1517,65 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         """The gates the step's latest `fix_attempt` named: the ones its fix was for."""
         attempts = [e for e in self.run.events.read() if e["type"] == "fix_attempt" and e.get("key") == sr.key]
         return [str(name) for name in (attempts[-1].get("gates") or [])] if attempts else []
+
+    # -- G2: a fix round starts with the failed tests, and a step runs a gate's full set at most twice
+
+    def _full_failures(self, sr: _StepRun, gate: str) -> int:
+        """How many full-tier runs of `gate` failed (not skipped, not timed out) at `sr.key` since the step's latest
+        `step_started`. Read from the events, so the count survives a restart."""
+        events = self.run.events.read()
+        started = max((e["seq"] for e in events if e["type"] == "step_started" and e.get("key") == sr.key), default=0)
+        return sum(1 for e in events if e["type"] == "gate_result" and e.get("key") == sr.key and e["seq"] > started
+                   and e.get("gate") == gate and e.get("tier", "full") == "full" and not e.get("passed")
+                   and not e.get("skipped") and not e.get("timed_out"))
+
+    def _note_failed_paths(self, sr: _StepRun, failed: list[GateResult]) -> None:
+        """Fill `sr.failed_paths` for each failed full-tier result of a gate that has an `affected` command: the
+        files its report (else its output tail) names (`gate_report.failed_paths`). `[]` when none is named."""
+        runs = [(r, g.affected.paths) for r in failed if r.tier == "full" and not r.skipped and not r.timed_out
+                and (g := self.cfg.gates.get(r.name)) is not None and g.affected is not None]
+        if not runs:
+            return
+        tracked = self._tracked_paths()
+        for r, patterns in runs:
+            sr.failed_paths[r.name] = gate_report.failed_paths(r.report, r.raw_tail, tracked, patterns)
+
+    def _tracked_paths(self) -> set[str]:
+        """The files of the work tree as it is now (a snapshot, so a file the session added counts), or none."""
+        tree = snapshot(self.worktree)
+        proc = subprocess.run(["git", *HARDENED, "ls-tree", "-r", "-z", "--name-only", tree], cwd=self.worktree,
+                              capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", check=False)
+        return {p for p in proc.stdout.split("\0") if p} if proc.returncode == 0 else set()
+
+    def _failed_first(self, sr: _StepRun, names: list[str], tree: str) -> list[GateResult] | None:
+        """The affected-tier round of a fix attempt: each of `names` (the gates the last fix was for) that has an
+        `affected` command and failed files on record runs on those files plus what changed since its latest full
+        failure, one gate at a time. Returns the results that failed, or None when nothing ran or all passed (the
+        full set follows then: an affected pass is never evidence). A timed-out result is no G2 failure: it is
+        dropped, and the full run that follows deals with the timeout (`_settle_timeouts`)."""
+        events = self.run.events.read()
+        last = next((e for e in reversed(events) if e["type"] == "fix_attempt" and e.get("key") == sr.key), None)
+        recorded = (last or {}).get("failed_paths") or {}
+        failed: list[GateResult] = []
+        for name in names:
+            gate = self.cfg.gates.get(name)
+            if gate is None or gate.affected is None:
+                continue
+            paths = list(sr.failed_paths.get(name) or (recorded.get(name) or {}).get("paths") or [])
+            if not paths:
+                continue
+            base = next((e.get("tree") for e in reversed(events) if e["type"] == "gate_result" and e.get("key") == sr.key
+                         and e.get("gate") == name and e.get("tier", "full") == "full" and not e.get("passed")
+                         and not e.get("skipped") and not e.get("timed_out") and e.get("tree")), None)
+            try:
+                since = changed_paths(self.worktree, str(base), tree) if base else []
+            except (subprocess.CalledProcessError, OSError):
+                since = []
+            got = run_gates_reusing(self.cfg, self.run, sr.key, [name], self.worktree, self.run.gate_log_dir(sr.key),
+                                    tree, tier="affected", changed=[*dict.fromkeys([*paths, *since])])
+            record_results(self.run, sr.key, got, tree, with_tail=True)
+            failed += [r for r in got if not (r.passed or r.skipped or r.timed_out)]
+        return failed or None
 
     def _finish(self, sr: _StepRun, result: StepResult) -> Outcome:
         if self._fenced(sr.step, sr.key):  # checked again after the gates, before any snapshot or commit
