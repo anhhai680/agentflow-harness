@@ -63,7 +63,8 @@ REMOVED_DEFAULTS = {  # keys that were read but never acted on: a value here wou
 }
 AUTONOMY_KEYS = ("non_blocking_severities", "finding_rounds", "resolve_kinds", "answer_recommended", "revert_forbidden",
                  "human_question_kinds", "speculate", "approvals", "ramp_samples", "residual_findings", "precedent")
-PRECEDENT_MODES = ("off", "observe")  # `autonomy.precedent`: `off` looks for nothing; `observe` cites earlier human decisions
+PRECEDENT_MODES = ("off", "observe", "auto")  # `autonomy.precedent`: `off` looks for nothing; `observe` cites earlier
+# human decisions; `auto` answers a question set from accepted precedents
 RESIDUAL_MODES = ("human", "carry")  # `autonomy.residual_findings`: who takes the findings the refine rounds left open
 # `autonomy.approvals`: how far the runner goes with a phase's approval. `observe` only records what it would have done.
 APPROVAL_MODES = ("off", "observe", "auto")
@@ -3470,10 +3471,9 @@ class _Validator:
         precedent = cfg.autonomy.get("precedent", "off")
         if not isinstance(precedent, str) or precedent not in PRECEDENT_MODES:
             hint = " (quote it: YAML reads a bare `off` as false)" if precedent is False else ""
-            self.error("autonomy.precedent", "precedent must be off or observe "
-                       f"(auto comes with K5, the knowledge graph's precedent auto mode){hint}")
-        elif precedent == "observe" and not cfg.graph.enabled:
-            self.add("warning", "autonomy.precedent", "precedent: observe has nothing to read while graph.enabled is false")
+            self.error("autonomy.precedent", f"precedent must be off, observe or auto{hint}")
+        else:
+            self.precedent_mode(precedent)
         self.non_blocking_severities()
         residual =cfg.autonomy.get("residual_findings", "human")
         if not isinstance(residual, str) or residual not in RESIDUAL_MODES:
@@ -3604,6 +3604,34 @@ class _Validator:
         if not holding or names.index(after) >= holding[0]:
             self.error("ci.early_pr_after", "the early draft pull request opens after this phase, so it must come "
                        "before the phase that holds the `finish` step")
+
+    def precedent_mode(self, mode: str) -> None:
+        """The rows of `autonomy.precedent` for a known `mode`. Only `auto` reads the finished runs' logs."""
+        if mode == "off":
+            return
+        if mode == "auto":
+            lanes = self.cfg.ci.get("auto_merge") or []
+            if lanes:
+                self.error("autonomy.precedent", "precedent: auto needs a person to review every PR; "
+                           f"ci.auto_merge lists {', '.join(str(lane) for lane in lanes)}")
+        if not self.cfg.graph.enabled:
+            self.add("warning", "autonomy.precedent",
+                     f"precedent: {mode} has nothing to read while graph.enabled is false")
+        if mode == "auto":
+            from . import lessons, precedent, retro  # imported here: `retro` imports this module
+
+            try:
+                logs = []
+                for run in retro.finished_runs(self.repo, None):
+                    try:
+                        logs.append(run.events.read())
+                    except lessons.RUN_ERRORS:
+                        continue  # an unreadable log counts for nothing
+            except lessons.RUN_ERRORS:
+                logs = []
+            warning = precedent.evidence_warning(*precedent.evidence(logs))
+            if warning:
+                self.add("warning", "autonomy.precedent", warning)
 
     def non_blocking_severities(self) -> None:
         """The floor: `critical`, `high`, `medium`, an empty severity and a missing one always block."""

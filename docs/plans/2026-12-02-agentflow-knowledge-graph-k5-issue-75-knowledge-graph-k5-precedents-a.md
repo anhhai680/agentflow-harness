@@ -247,7 +247,7 @@ Expected: the new cases FAIL.
   3. `auto` or `observe` with `graph.enabled` false is the warning `precedent: <mode> has nothing to read while graph.enabled is false`. The `observe` text stays byte-identical.
   4. `auto` with too little evidence gives the `evidence_warning` text.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_config.py::test_precedent_rejects_unknown_mode_naming_all_three`: `precedent: sometimes` gives an error containing `off`, `observe` and `auto`.
   - `test_config.py::test_precedent_auto_with_auto_merge_is_an_error`: `auto` with `ci.auto_merge: [bug]` gives exactly `precedent: auto needs a person to review every PR; ci.auto_merge lists bug`.
   - `test_config.py::test_precedent_auto_graph_off_warns`: the warning names `auto`.
@@ -256,17 +256,17 @@ Expected: the new cases FAIL.
   - `test_config.py::test_precedent_observe_unchanged`: the `observe` + graph-off warning is the K4 string.
   - `test_config_edit.py::test_settings_cannot_set_precedent_auto`: `propose` (or the save path) with `autonomy.precedent: auto` is refused as a protected key.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py --import-mode=prepend -q`, then the same command with `agentflow/tests/test_config_edit.py`.
 
-- [ ] **Step 3: Implement the four rows listed under Interfaces and set `PRECEDENT_MODES = ("off", "observe", "auto")`**
+- [x] **Step 3: Implement the four rows listed under Interfaces and set `PRECEDENT_MODES = ("off", "observe", "auto")`**
 
 Count the evidence only when the mode is `auto`, so `observe` and `off` packs read no run logs. Update the playbook §14 `autonomy.precedent` line to read "`off`, `observe` or `auto` (K5: answers a set from accepted precedents; refused with `ci.auto_merge`; warns until 20 observed at 90%)".
 
-- [ ] **Step 4: Run both files and see them pass. Run `bin/agentflow validate` and expect `0 warnings`.**
+- [x] **Step 4: Run both files and see them pass. Run `bin/agentflow validate` and expect `0 warnings`.**
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 ---
 
