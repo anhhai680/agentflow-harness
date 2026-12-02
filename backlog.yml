@@ -133,6 +133,7 @@ items:
     issue: 76
     notes: "Proposal §7."
   - id: agentflow-knowledge-graph-k7
+    plan: docs/plans/2026-12-02-agentflow-knowledge-graph-k7-issue-77-knowledge-graph-k7-agentflow-as.md
     spec: docs/agentflow-agentflow-knowledge-graph-k7-proposal.md
     title: "Spec: knowledge graph slice K7 — agentflow ask"
     status: ready
