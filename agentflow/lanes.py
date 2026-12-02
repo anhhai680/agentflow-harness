@@ -1522,9 +1522,11 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     def _full_failures(self, sr: _StepRun, gate: str) -> int:
         """How many full-tier runs of `gate` failed (not skipped, not timed out) at `sr.key` since the step's latest
-        `step_started`. Read from the events, so the count survives a restart."""
+        `step_started` or approval (an approved stop starts the step's budget again, as it does `fix_attempts`).
+        Read from the events, so the count survives a restart."""
         events = self.run.events.read()
-        started = max((e["seq"] for e in events if e["type"] == "step_started" and e.get("key") == sr.key), default=0)
+        started = max((e["seq"] for e in events if e["type"] in ("step_started", "hitl_approved")
+                       and e.get("key") == sr.key), default=0)
         return sum(1 for e in events if e["type"] == "gate_result" and e.get("key") == sr.key and e["seq"] > started
                    and e.get("gate") == gate and e.get("tier", "full") == "full" and not e.get("passed")
                    and not e.get("skipped") and not e.get("timed_out"))
