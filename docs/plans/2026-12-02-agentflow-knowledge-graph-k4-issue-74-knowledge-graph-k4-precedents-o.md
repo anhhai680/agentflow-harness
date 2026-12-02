@@ -350,7 +350,7 @@ Expected: FAIL (`ModuleNotFoundError: agentflow.precedent`).
 - Modify: `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`
 - Test: `agentflow/tests/test_packaging.py`
 
-- [ ] **Step 1:** Write the doc lines (grep `'^## '` and edit only the named sections). CHANGELOG `[Unreleased]` → `Added`: K4 precedents in observe mode (`autonomy.precedent`, `graph.precedent_max_age_days`, `precedent_found`/`precedent_agreed`, `precedent_agreement`).
-- [ ] **Step 2:** Bump `pyproject.toml` `version` and `pack.ENGINE_VERSION` to `3.29` (past whatever `main` holds then), rename `[Unreleased]` to `## [3.29] - <today>` and add an empty `## [Unreleased]` above it.
-- [ ] **Step 3: Verify.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q` → PASS; `uvx ruff@0.17.4 check .` → `All checks passed!`; `bin/agentflow validate` → `0 warnings`.
-- [ ] **Step 4: Commit** — `Document K4 precedents and release 3.29`
+- [x] **Step 1:** Write the doc lines (grep `'^## '` and edit only the named sections). CHANGELOG `[Unreleased]` → `Added`: K4 precedents in observe mode (`autonomy.precedent`, `graph.precedent_max_age_days`, `precedent_found`/`precedent_agreed`, `precedent_agreement`).
+- [x] **Step 2:** Bump `pyproject.toml` `version` and `pack.ENGINE_VERSION` to `3.29` (past whatever `main` holds then), rename `[Unreleased]` to `## [3.29] - <today>` and add an empty `## [Unreleased]` above it.
+- [x] **Step 3: Verify.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q` → PASS; `uvx ruff@0.17.4 check .` → `All checks passed!`; `bin/agentflow validate` → `0 warnings`.
+- [x] **Step 4: Commit** — `Document K4 precedents and release 3.29`
