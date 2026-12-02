@@ -139,7 +139,7 @@ agentflow-harness/
 │   ├── prompts/               # default prompt templates
 │   ├── skills/                # bundled generic skills (agentflow-define, -plan, -build, …)
 │   ├── dashboard.html         # dashboard shell
-│   ├── dashboard_ui/*.js      # dashboard scripts (board, inbox, run, plan, metrics, settings, …)
+│   ├── dashboard_ui/*.js      # dashboard scripts (board, inbox, run, plan, metrics, graph, settings, …)
 │   ├── lessons.md             # engine lessons (E-NNNN)
 │   └── tests/                 # pytest suite, fake agent, fake gh, fixture packs and repos
 ├── .agentflow/                # this repository's own pack (agentflow working on itself)
@@ -330,6 +330,9 @@ flowchart TB
 | | `graph_links.py` | The workspace's `links.sqlite` (`<state root>/graph/`, and a run's pinned copy beside its snapshot): load (read-only, hardened, every value checked, capped), save (a copy swapped in by rename, `0600`), `locked`, and `slice_for` a provider. |
 | | `graph_workspace.py` | Which repositories of the user's workspace are indexed and linked (`workspace.graph`, the fail-closed `graph.share` reader), their build settings (`settings_for`, the engine's for a repository with no pack), and `relink`: each sibling store opened as hostile input (a store another member's or inside a checkout is refused), pairs joined again only when a digest moved or the pair's `workspace.calls` gate changed. It resolves the user's `workspace.calls` lines against the members (`call_lines`, `call_pairs`). |
 | | `graph_impact.py` | Pure: changed paths, the store's importers and the pinned or live rows into `graph impact`'s three groups (used here, used outside, and the HTTP and gRPC routes in the changed paths); `safe_row`, `row_text`, the safe `label` (`repo-<8 hex>` otherwise) and the PR section's `ready_command`. |
+| | `graph_walk.py` | K6's reads of the live store, as data: `resolve` (a target looked up, never opened: `Target`, `Missing` or `Ambiguous`) and the four walks `module`, `flow`, `trace` and `repos`, each returning a `Subgraph` (nodes with a layer, edges, the `Indexed` commit and date, a hard stop at `HARD_STOP` times the cap). It draws nothing; a flow's `link` nodes come from the already gated links, only the eight checked values of a row. |
+| | `graph_diagram.py` | Pure: a `Subgraph` into a `Diagram` (`build`: the 60-node cap with the "and N more" node, ids `n0…`, layer and order by one barycentre pass), its Mermaid text (`mermaid`: two `%%` header lines, no `click`, no style, no HTML) and its JSON (`as_json`). `clean` is the one label cleaner: ASCII only, `"`, `#`, `<`, brackets and the rest become `_`. |
+| | `graph_view.py` | The dashboard's reads of a diagram: `diagram` (`/api/graph`, params checked first, 400/404/409 with an engine-text message) and `run_trace` (a run's page, from the live store, with its note), and the `graph` key of `/api/info`. It opens the store per request and writes nothing. |
 | | `ask.py` | Pure (K7): the question's limits (`check_question`, `question_sha`), `parse_claims` over the session's untrusted `signals.claims`, `check_claims` (each cited id resolved through a lookup on the pinned copy; a claim with any bad citation is dropped whole, with one reason), and the text and `--json` renderers. Dropped text is never rendered. |
 | | `ask_run.py` | `agentflow ask`: the one-at-a-time lock, `refusal` (every reason an ask does not start, before anything is created), then one metered read-only `review` session over a pinned copy of the store (`graph_pin.pin_copy`) in a detached worktree at its commit. It compares the git and tree state after, checks the claims against the same copy, prints, and ends the `ask` engine pipeline record terminal on every path (`retro.py`'s lock and signal pattern). |
 
@@ -693,7 +696,7 @@ flowchart LR
 
 `agentflow dashboard` starts a stdlib `ThreadingHTTPServer` on `127.0.0.1` and prints `http://127.0.0.1:<port>/#token=<token>`.
 
-- **Shell**: `dashboard.html` plus `dashboard_ui/*.js` (board, inbox, run, plan, sessions, activity, artifacts, metrics, lessons, settings, …), served from a fixed list.
+- **Shell**: `dashboard.html` plus `dashboard_ui/*.js` (board, inbox, run, plan, sessions, activity, artifacts, metrics, lessons, graph, settings, …), served from a fixed list. `dashboard_ui/graph.js` is the Graph tab and the run page's Trace tab: it turns a diagram's layer and order into SVG coordinates (up to 60 nodes; more are Mermaid text with a Copy button), sets every label as text and routes a click on a node by its kind.
 - **API**: JSON routes (`/api/board`, `/api/runs/<id>`, `/api/inbox`, `/api/metrics`, `/api/scorecard`, `/api/lessons`, artifacts and diffs read from git, …) built on the read-only view modules.
 - **Live updates**: Server-Sent Events (`/api/events`) stream every run's new events.
 - **Actions**: approve, answer, reject, pause, resume, cancel, and start a run from the Backlog. Each action appends events the same way the CLI does.

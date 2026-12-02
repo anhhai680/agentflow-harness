@@ -1225,3 +1225,82 @@ def test_calls_lines_are_one_line_each_and_none_for_none():
     shown = graph_report.calls_lines([CallLine("app", "lib", "linked"), CallLine("a-b", "c.d", "two repositories have this name")])
     assert shown == ["calls: app -> lib (linked)", "calls: a-b -> c.d (two repositories have this name)"]
     assert graph_report.calls_lines([CallLine("app\x1b[31m", "lib", "linked")]) == ["calls: app\\x1b[31m -> lib (linked)"]
+
+
+# --- K6: `graph diagram` ---
+
+
+def test_diagram_module_prints_mermaid(indexed, capsys):
+    code, out = graph(capsys, "graph", "diagram", "module", "pkg/cap.py")
+    lines = out.splitlines()
+    assert code == 0
+    assert lines[0] == "%% agentflow graph diagram module pkg/cap.py"
+    assert lines[1].startswith("%% indexed: ") and lines[2] == "flowchart LR"
+    code, out = graph(capsys, "graph", "diagram", "module", "pkg/cap.py", "--json")
+    assert code == 0 and json.loads(out)["view"] == "module"
+
+
+@pytest.mark.parametrize("name,value", [("AGENTFLOW_RUN", ""), ("AGENTFLOW_RUN", "20261129-0900-web"),
+                                        (graph_pin.ENV, "/elsewhere/graph.sqlite")])
+def test_diagram_refuses_inside_a_run(indexed, monkeypatch, capsys, name, value):
+    monkeypatch.setenv(name, value)
+    for tail in (["module", "pkg/cap.py"], ["repos"], ["module", "pkg/cap.py", "--json"]):
+        code, out = graph(capsys, "graph", "diagram", *tail)
+        assert (code, out.strip()) == (1, f"error: graph diagram cannot run inside an agentflow run ({name} is set)")
+    monkeypatch.delenv(name)
+    assert graph(capsys, "graph", "diagram", "module", "pkg/cap.py")[0] == 0
+
+
+def test_diagram_no_index(repo, capsys):
+    assert not store_of(repo).exists()
+    code, out = graph(capsys, "graph", "diagram", "module", "pkg/cap.py")
+    assert (code, out.strip()) == (1, graph_report.NO_INDEX.strip())
+
+
+@pytest.mark.parametrize("tail", [
+    ["module", "pkg/cap.py", "--max-nodes", "0"], ["module", "pkg/cap.py", "--max-nodes", "301"],
+    ["repos", "--max-nodes", "0"], ["module", "pkg/cap.py", "--depth", "4"], ["flow", "lease", "--depth", "9"],
+    ["flow", "lease", "--depth", "0"], ["repos", "pkg"], ["module"], [],
+])
+def test_diagram_argparse_bounds(indexed, tail):
+    with pytest.raises(SystemExit) as raised:
+        flow.main(["graph", "diagram", *tail])
+    assert raised.value.code == 2
+
+
+def test_diagram_argparse_accepts_the_bounds(indexed, capsys):
+    assert graph(capsys, "graph", "diagram", "module", "pkg/cap.py", "--depth", "3", "--max-nodes", "300")[0] == 0
+    assert graph(capsys, "graph", "diagram", "flow", "lease", "--depth", "8", "--max-nodes", "1")[0] == 0
+
+
+def test_diagram_missing_and_ambiguous(repo, capsys):
+    assert graph(capsys, "graph", "build")[0] == 0
+    code, out = graph(capsys, "graph", "diagram", "module", "nope.py")
+    assert (code, out.strip()) == (1, "error: no such target in the index: nope.py")
+    code, out = graph(capsys, "graph", "diagram", "module", "nope.py", "--json")
+    assert (code, out.strip()) == (1, "error: no such target in the index: nope.py")
+    (repo / "pkg" / "other.py").write_bytes(b"def lease():\n    return 2\n")
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", "second lease")
+    assert graph(capsys, "graph", "build")[0] == 0
+    for extra in ([], ["--json"]):  # a refusal is text, even with --json
+        code, out = graph(capsys, "graph", "diagram", "flow", "lease", *extra)
+        lines = out.splitlines()
+        assert code == 1 and lines[0] == "error: more than one node matches; name one of:"
+        assert len(lines) == 3 and lines[1:] == sorted(lines[1:]) and all("#lease" in line for line in lines[1:])
+
+
+def test_diagram_dash_C(indexed, tmp_path, monkeypatch, capsys):
+    inside = graph(capsys, "graph", "diagram", "module", "pkg/cap.py")
+    monkeypatch.chdir(tmp_path)
+    outside = graph(capsys, "-C", str(indexed), "graph", "diagram", "module", "pkg/cap.py")
+    assert inside[0] == outside[0] == 0 and inside == outside and inside[1].startswith("%% agentflow graph diagram")
+
+
+def test_diagram_off_still_reads(built, tmp_path, monkeypatch, capsys):
+    copy = copy_of(built, tmp_path)
+    path = copy / ".agentflow" / "config.yaml"
+    path.write_text(path.read_text().replace("enabled: true", "enabled: false"), encoding="utf-8")
+    monkeypatch.chdir(copy)
+    code, out = graph(capsys, "graph", "diagram", "module", "pkg/cap.py")
+    assert code == 0 and out.splitlines()[2] == "flowchart LR"

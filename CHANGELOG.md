@@ -15,6 +15,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ## [3.30] - 2026-12-02
 
 ### Added
+- `agentflow graph diagram` (repos, module, flow, trace) as Mermaid, the dashboard's Graph tab and a run page Trace tab (K6).
 - A gate's output goes to its `gates/<step>/<gate>.log` as the command prints it, and `status`, `agents` and the dashboard run card show a running-gate line (gate, tier, minutes against its timeout, the median of its last passing durations, the log's last line) from the new `gate_started` event; `doctor` and `metrics` warn when a gate's median is above 70 % of its timeout.
 - `gates.<name>.timeout_min` sets one gate's timeout in place of `defaults.gate_timeout_min`, and `gates.<name>.report` names the JUnit file a gate writes.
 - A fix round starts with the failed tests: a gate with `affected` and a `report` (or a readable output tail) first runs on the files it failed on, and the full set only runs when that passes.

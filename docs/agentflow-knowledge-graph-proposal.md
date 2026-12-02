@@ -1063,6 +1063,18 @@ implementation settled. The final review's findings (the security audit) are add
     - the linker's recall drops when many of a provider's files share a common segment (item 12);
     - a Java type with more than 64 modifiers loses its type-level prefix (item 16).
 
+## As built in K6 (2026-12-02)
+
+Slice K6 shipped in 3.30: `agentflow graph diagram repos|module|flow|trace` prints a Mermaid diagram of the index, the dashboard has a Graph tab (with `graph.enabled`) and each run's page a Trace tab. It adds no config key, no prompt text and no PR text, and the context pack, the agents' allow list and the golden `explain` files are unchanged. Its design is `docs/agentflow-agentflow-knowledge-graph-k6-proposal.md`, whose Amendments and Decisions hold the changes to section 7 and section 9 of this proposal. In short:
+
+1. **The trace has no plan-task layer.** The index has no `task` node and no `satisfies` edge, so the trace runs item, spec, requirements and sections, plan, runs, PRs and touched files.
+2. **A run's trace is read from the live store**, never the pinned snapshot (which is gone when the run ends and holds no node for the run itself). A live run shows its item's spec and plan with a note; a run with no backlog item draws from its own run node.
+3. **The `repos` and `flow` views read the gated links**: the share gate is read now (`graph_links.restricted`), as is the `workspace.calls` gate (`http_gated`), one step stricter than `graph impact`. Only the eight checked values of a row reach a diagram.
+4. **A diagram is text, never a file.** Labels are cleaned to an ASCII allow-list, the text has no `click`, style or URL, and the cap is 60 nodes (`--max-nodes` 1 to 300) with an "and N more" node.
+5. **`graph diagram` has no `--all`** (the `repos` view is the workspace view) and refuses inside a run. A command of this CLI is a flow target by its handler symbol; there is no command node.
+6. **The Graph tab shows with `graph.enabled`, and offers `repos` with `workspace.graph`.** More than 60 nodes are Mermaid text with a Copy button; a click on a file, doc, package, symbol, route or item draws its view, other nodes do nothing.
+7. **Reading, shaping and drawing are three modules**: `graph_walk.py` reads the store, the pure `graph_diagram.py` shapes (layer and order are computed in Python and tested there), and `graph.js` only turns them into coordinates.
+
 ## Next step
 
 Slice K1 is planned in `docs/plans/2026-11-28-knowledge-graph-k1.md` (named `<date>-<module>-<slice>.md`, which is how

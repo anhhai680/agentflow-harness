@@ -6,7 +6,9 @@ Routes:
   prints `http://127.0.0.1:<port>/#token=<token>`; the fragment never reaches the server or its log, and
   the page keeps the token in `sessionStorage`, so a reload works. Every other route needs the token.
 - `GET /ui/<name>.js`, the page's scripts, from a fixed list; they hold no run data, so they need no token.
-- `GET /api/info` (the harness name and the engine version the page shows in its header),
+- `GET /api/info` (the harness name, the engine version the page shows in its header and the `graph` flags),
+  `GET /api/graph` (a diagram of the knowledge graph: `?view=repos|module|flow|trace`, `&target=`, `&depth=`, `&max=`;
+  `graph_view.py`) and `GET /api/runs/<id>/trace` (the trace of the run's backlog item, no parameters),
   `GET /api/board` (every lane, or `?lane=<name>`), `GET /api/workflow`, `GET /api/agents`,
   `GET /api/runs/<id>` (the run's facts, steps, actions, stage rail, time and cost; `?raw=1` adds its whole `state.json`), `GET /api/scorecard` (the Metrics tab's scorecard), `GET /api/metrics` (time and cost over
   the runs started in `?from=YYYY-MM-DD&to=YYYY-MM-DD`, this month by default, or `?all=1`; `&lane=<name>`
@@ -142,6 +144,7 @@ from agentflow import (
     backlog_file,
     config_edit,
     doctor,
+    graph_view,
     hitl,
     layers,
     module_queue,
@@ -180,7 +183,7 @@ PAGE = Path(__file__).resolve().with_name("dashboard.html")
 UI_DIR = Path(__file__).resolve().with_name("dashboard_ui")
 # in load order: core.js first (the token, `$`, `el`, `api`), main.js last (the boot)
 UI_SCRIPTS = ("core.js", "repos.js", "dialogs.js", "markdown.js", "board.js", "drawer.js", "run.js", "artifact.js", "plan.js", "files.js",
-              "sessions.js", "inbox.js", "activity.js", "workflow.js", "agents.js", "tokens.js", "metrics.js", "lessons.js", "settings.js",
+              "sessions.js", "inbox.js", "activity.js", "workflow.js", "agents.js", "tokens.js", "metrics.js", "lessons.js", "graph.js", "settings.js",
               "user_settings.js", "main.js")
 UI_ROUTE = re.compile(r"^/ui/([a-z_]+\.js)$")
 MAX_BODY = 64 * 1024
@@ -191,7 +194,7 @@ MIN_TOKEN_CHARS = 22  # 128 bits of token_urlsafe
 RUN_ID = re.compile(r"^[0-9]{8}-[0-9]{4}-[a-z0-9]+(?:-[a-z0-9]+)*$")
 RUN_ID_MAX = 120
 RUN_ROUTE = re.compile(r"^/api/runs/([^/]+)$")
-ARTIFACT_ROUTE = re.compile(r"^/api/runs/([^/]+)/(artifacts|artifact|artifact/diff|findings|plan|files|changes|sessions|events)$")
+ARTIFACT_ROUTE = re.compile(r"^/api/runs/([^/]+)/(artifacts|artifact|artifact/diff|findings|plan|files|changes|sessions|events|trace)$")
 TRANSCRIPT_ROUTE = re.compile(r"^/api/runs/([^/]+)/sessions/([^/]+)/transcript$")
 CURSOR = re.compile(r"[0-9]{1,15}")
 EVENTS_LIMIT_DEFAULT = 200
@@ -1034,9 +1037,16 @@ class _Handler(BaseHTTPRequestHandler):
             ctx = self._ctx
             settings = ctx.cfg.dashboard if ctx is not None and ctx.cfg is not None else self._snap.user.dashboard
             refresh, shown = info_numbers(settings)
+            graph = (graph_view.info(ctx.repo, ctx.cfg) if ctx is not None and ctx.cfg is not None
+                     else {"enabled": False, "repos": False})
             self._json(200, {"name": "agentflow-harness", "version": pack.ENGINE_VERSION,
                              "board_refresh_s": refresh, "done_shown": shown,
-                             "inbox_legacy": isinstance(settings, dict) and settings.get("inbox_legacy") is True})
+                             "inbox_legacy": isinstance(settings, dict) and settings.get("inbox_legacy") is True,
+                             "graph": graph})
+        elif path == "/api/graph":  # a blank value counts, so the shared parse is not used
+            status, body = graph_view.diagram(self._ctx.repo, self._ctx.cfg,
+                                              parse_qs(urlsplit(self.path).query, keep_blank_values=True))
+            self._json(status, body)
         elif path == "/api/workflow":
             self._json(200, workflow_view(self._ctx.cfg))
         elif path == "/api/agents":
@@ -1096,6 +1106,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if what == "events":
             self._events_get(run, query)
+            return
+        if what == "trace":
+            if query:
+                self._error(400, f"unknown parameter {sorted(query)[0]}")
+                return
+            self._json(*graph_view.run_trace(run, self._ctx.repo, self._ctx.cfg))
             return
         wanted = {"artifact": ("path", "sha"), "artifact/diff": ("path", "from", "to"),
                   "files": ("name",) if "name" in query else (),
