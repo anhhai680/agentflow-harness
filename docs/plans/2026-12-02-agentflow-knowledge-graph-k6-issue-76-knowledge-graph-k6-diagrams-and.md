@@ -147,7 +147,7 @@ The gated-links chain (spec §2, steps 1 to 3) is a small private helper in each
 
 The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixture), so every id form is one the build really writes (`item:<id>`, `run:<id>`, `pr:<n>`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_resolve_forms`:
     - A node id (the text holds `:`) resolves to that node.
     - `http:GET:/users/:id` resolves to the route, found by search with `kind="route"`, `limit=SEARCH_MAX`, name equal to the text, and trust not model.
@@ -168,9 +168,9 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
   - `test_module_walk_stops_at_the_hard_stop`: monkeypatch `graph_walk.HARD_STOP` to 1 and `max_nodes=2`. The result has `stopped=True` and at most 2 nodes recorded past the roots.
   - `test_indexed_line`: `sub.indexed == (Indexed(<label>, <first 8 of meta commit>, <indexed_on(built_at)>),)`.
 
-- [ ] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py --import-mode=prepend -q`. Expected: FAIL (no `resolve`).
+- [x] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py --import-mode=prepend -q`. Expected: FAIL (no `resolve`).
 
-- [ ] **Step 3: Implement `resolve` and `module`.**
+- [x] **Step 3: Implement `resolve` and `module`.**
   - `resolve` follows the spec §5 order and its kinds per view:
     - module: file, doc, package or prefix;
     - flow: route, symbol or file;
@@ -186,9 +186,9 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
     - Stop recording at `HARD_STOP * max_nodes` and set `stopped`.
     - No new SQL.
 
-- [ ] **Step 4: Run to verify pass** (the same command), then ruff.
+- [x] **Step 4: Run to verify pass** (the same command), then ruff.
 
-- [ ] **Step 5: Commit.** The message is "Resolve diagram targets by lookup and walk the module view".
+- [x] **Step 5: Commit.** The message is "Resolve diagram targets by lookup and walk the module view".
 
 **Depends on:** Task 1
 
