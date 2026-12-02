@@ -159,9 +159,10 @@ class Diagram:
     more: int                  # nodes cut, 0 when none
     more_plus: bool            # Subgraph.stopped
     indexed: tuple[Indexed, ...]
+    target: str = ""           # the target as typed, for §6's header only; "" for `repos` and the run page's trace
 
 def clean(text: str, limit: int = 80) -> str
-def build(sub: Subgraph, max_nodes: int = MAX_NODES) -> Diagram
+def build(sub: Subgraph, max_nodes: int = MAX_NODES, *, target: str = "") -> Diagram
 def mermaid(d: Diagram) -> str
 def as_json(d: Diagram) -> dict
 ```
@@ -315,7 +316,8 @@ inside a run (assumption 3), no index (`graph_report.NO_INDEX`, for every view b
 §2, and `Missing` and `Ambiguous` (§5).
 
 **The header.** The first line is `%% agentflow graph diagram <view>` followed, for a view with a target, by one space
-and the cleaned target (`clean`, §3). The second is `%% indexed: ` and the `indexed` list joined by `, `: for one
+and the cleaned target (`clean`, §3) of `Diagram.target`, which the command and the route pass to `build(..., target=)`;
+an empty `target` writes no space and no target. The second is `%% indexed: ` and the `indexed` list joined by `, `: for one
 repository `<commit> <indexed_on>`, and for several `<label> <commit> <indexed_on>` (the `Indexed.repo` label, sorted
 by it). An empty `Indexed.commit` is written `unknown`.
 
@@ -635,6 +637,11 @@ None.
 - **Q1 — `--all`.** No `--all` on `graph diagram` (decision 10; §6 text, Amendment 8).
 - **Q2 — The run page's trace when the run has no backlog item.** Draw from the run's indexed `run` node, else the
   note (decision 11; §8, a new bullet).
+
+**Resolved (2026-12-02, human answer during build)**
+- **Q3 — How the target reaches the Mermaid header.** `Diagram` gains a last field `target: str = ""` and `build` a
+  keyword-only `target: str = ""`; `mermaid(d)` writes the header from `d.target` (cleaned, and only when non-empty;
+  §1, §6). The run page's trace passes none.
 
 **Resolved (2026-12-02, API review)**
 - Checked every contract against the code it calls and found no new open question. §1's interfaces now use only
