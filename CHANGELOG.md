@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.31] - 2026-12-02
+
+### Added
+
+- Knowledge graph K5: `autonomy.precedent: auto` answers a question set from accepted precedents, cites them in the spec and the PR body, and never lets the approval ramp auto-approve that phase; `validate` refuses it with `ci.auto_merge` and warns until 20 observed questions agree at 90%.
+
 ## [3.30] - 2026-12-02
 
 ### Added

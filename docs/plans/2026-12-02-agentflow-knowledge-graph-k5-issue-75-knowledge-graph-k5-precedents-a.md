@@ -461,7 +461,7 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
 
 **Interfaces:** none (docs and release).
 
-- [ ] **Step 1: Write the docs listed under Files**
+- [x] **Step 1: Write the docs listed under Files**
 
 Find each section with `grep -n '^## '` and edit only the sections named. The CLAUDE.md K5 paragraph says:
 - `autonomy.precedent: auto` reuses K4's sites;
@@ -472,15 +472,15 @@ Find each section with `grep -n '^## '` and edit only the sections named. The CL
 - the ramp has a `no_precedent_applied` check;
 - `validate` has the auto-merge error and the evidence warning.
 
-- [ ] **Step 2: Add one `Added` line under `## [Unreleased]` in `CHANGELOG.md`**
+- [x] **Step 2: Add one `Added` line under `## [Unreleased]` in `CHANGELOG.md`**
 
 The line: "Knowledge graph K5: `autonomy.precedent: auto` answers a question set from accepted precedents, cites them in the spec and the PR body, and never lets the approval ramp auto-approve that phase; `validate` refuses it with `ci.auto_merge` and warns until 20 observed questions agree at 90%."
 
-- [ ] **Step 3: Bump the version 3.30 → 3.31**
+- [x] **Step 3: Bump the version 3.30 → 3.31**
 
 Set it in `pyproject.toml` `[project] version` and in `agentflow/pack.py` `ENGINE_VERSION`. Rename `## [Unreleased]` to `## [3.31] - <today>` and add a fresh empty `## [Unreleased]` above it. If `main` has moved past 3.30 by then, bump past `main`'s version instead.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run:
 - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q`, expecting it to pass;
@@ -488,4 +488,4 @@ Run:
 - `bin/agentflow validate`, expecting `0 warnings`;
 - `uvx ruff@0.17.4 check .`, expecting `All checks passed!`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
