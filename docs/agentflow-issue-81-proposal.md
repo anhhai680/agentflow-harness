@@ -162,6 +162,7 @@ bin/agentflow validate          # must print "0 warnings"
 | `agentflow/config.py` | `RESIDUAL_MODES = ("human", "carry", "issue")`; `finding_untracked` joins `NEVER_RESOLVED`; `validate` accepts the new value. |
 | `agentflow/config_edit.py` | The enum field's label is reworded ("Medium and high findings left after the rounds"); its options come from `RESIDUAL_MODES`. |
 | `agentflow/defaults/config.yaml` | `autonomy.residual_findings: issue`; `issues.lane_labels` gains `"agentflow:review-finding": bug`. |
+| `agentflow/auto_merge.py` | A `findings_filed` skip reason joins `SKIP_REASONS`: `eligibility` returns it when the run has a `findings_queued` event, whatever the audit says (Resolved 2). `conformance.py` is unchanged (Resolved 1). |
 | `agentflow/hitl.py` | The `finding_untracked` way-on text (approve ships the findings as PR text; retry files again), beside `review_unresolved`'s. |
 | `agentflow/state.py` | Reduces `findings_queued` and `finding_issue_opened` so the views and the PR body read them. |
 | `agentflow/signals.py` | A `findings_filed` signal (count per run). |
@@ -213,6 +214,12 @@ later task may touch a security path.
    records a person's approval and `finish` goes on with them as PR text; `retry` re-enters `finish`, which files only
    what is still pending.
 
+Filing stays after the push and the PR, so under `policy.enforce: block` the order is audit, push, PR, filing. The audit
+stops the run with `conformance_failed` before any issue is filed (Resolved 1); the queued findings then live in the
+run's events and on the approval page. A person's approval of that stop lets `finish` push and open the PR, and
+`file_findings()` then files them as above. A `retry` of the review step would only queue the same findings again
+(Resolved 4).
+
 The `ci` step's `_ready` rewrites the body again before `gh pr ready`, so the links survive.
 
 ### The issue
@@ -240,9 +247,12 @@ for a person searching GitHub; idempotency itself rests on the run's own events,
 
 ### Conformance and auto-merge
 
-A queued finding is approved by the runner, never by a person, so the conformance audit treats it as it treats a
-carried one today: the `verified` or `reviewed` obligation is reported missed, and `ci.auto_merge` skips the merge with
-reason `conformance` (see Open Questions 1 and 2).
+A queued finding is approved by the runner, never by a person, so the conformance audit is unchanged and treats it as it
+treats a carried one today: the `verified` or `reviewed` obligation is reported missed (Resolved 1). With
+`policy.enforce: block` the run stops with `conformance_failed` at `finish`, which a person may approve (it is in
+`auto_merge.HUMAN_OVERRIDE_STOPS`). `ci.auto_merge` skips the merge with reason `conformance`, and also with the new
+explicit reason `findings_filed` whenever the run has a `findings_queued` event, so the skip survives any later change
+to the audit (Resolved 2).
 
 ## Code Style
 
@@ -289,7 +299,8 @@ def eligible(lane: str, security: bool, finding: dict) -> bool:
 - **Always:** resolve first and file only what is left; file through `gitops._gh` with an argv list and a body file;
   record every GitHub failure as an event; keep `human` and `carry` byte-for-byte as today; run ruff and the touched
   tests.
-- **Ask first:** changing the conformance audit or `auto_merge.py`'s skip rules; filing for any phase other than the
+- **Ask first:** changing the conformance audit or `auto_merge.py`'s skip rules beyond the `findings_filed` reason
+  decided in Resolved 2; renaming an event, stop kind, signal or module after the build starts (Resolved 3); filing for any phase other than the
   per-task review, `verify` and `review`; filing `critical` findings.
 - **Never:** let a run edit `.agentflow/**` (moving this repository's pack from `carry` to `issue`, and raising its
   `engine:` range to the new version, are a person's edits outside the run); file an issue for a `vuln` run or a
@@ -306,18 +317,23 @@ def eligible(lane: str, security: bool, finding: dict) -> bool:
 
 ## Open Questions
 
-1. **Conformance for a filed finding.** A finding filed as an issue is approved by the runner, so `conformance._step`
-   reports `verified`/`reviewed` missed, as it does for `carry` today, and `policy.enforce: block` would stop such a run
-   at `finish` (before the issues are filed). Options: (A) keep the audit unchanged, so filed findings are reported as
-   a miss, consistent with `carry` (recommended: the audit's rule that only a person clears blocking findings stays
-   intact); (B) count a finding with a `finding_issue_opened` as satisfying the obligation.
-2. **Auto-merge with filed findings.** Under option 1A the conformance skip already stops `ci.auto_merge` for such a
-   run. Should `auto_merge.py` also gain an explicit skip reason (`findings_filed`), so the reason survives any later
-   change to the audit? (A) yes, add the explicit skip (recommended, the safe option); (B) no, rely on conformance.
-3. **Event and file names.** The names above (`findings_queued`, `finding_issue_opened`, `finding_issue_failed`,
-   `finding_label_failed`, `finding_issue_lane.py`) are proposals; the plan may rename them before the build, but not
-   after.
-4. **`block` mode ordering.** With `policy.enforce: block`, the audit runs before the push and would stop the run
-   before any issue is filed, leaving the findings only in the run's events. Under option 1A, is that acceptable (the
-   person who chose `block` sees the stop and the queued findings on the approval page), or should filing move before
-   the audit? Recommended: keep the order, since filing needs the PR, which needs the push.
+None.
+
+## Resolved
+
+**Resolved (2026-12-02, each as recommended)**
+
+- **Q1 — Conformance for a filed finding.** Keep the audit unchanged (option A): a finding filed as an issue is approved
+  by the runner, so `verified`/`reviewed` is reported missed as for `carry`, the gap stays visible on the PR, and only
+  a person clears blocking findings (Design > Conformance and auto-merge; Project Structure lists no `conformance.py`
+  change).
+- **Q2 — Auto-merge with filed findings.** Add the explicit `findings_filed` skip reason to `auto_merge.SKIP_REASONS`
+  (option A), returned by `eligibility` when the run has a `findings_queued` event (Design > Conformance and
+  auto-merge; Project Structure; Boundaries).
+- **Q3 — Event, stop and file names.** Adopt the proposed names as written (option A): `findings_queued`,
+  `finding_issue_opened`, `finding_issue_failed`, `finding_label_failed`, `finding_untracked`, `findings_filed`,
+  `finding_issues.py`, `finding_issue_lane.py`. The plan may rename one only before the build starts, never after
+  (they are persisted in `events.jsonl`; Boundaries).
+- **Q4 — `block` mode ordering.** Keep the order audit, push, PR, filing (option A): filing needs the PR link, a
+  `conformance_failed` stop shows the queued findings on the approval page, and approving it files them after the PR
+  opens (Design > Filing; the playbook's §8 text says so).
