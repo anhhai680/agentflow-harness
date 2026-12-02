@@ -1338,3 +1338,77 @@ def test_no_secret_reaches_a_store_show_or_links(workspace, capsys, monkeypatch)
     conn.close()
     assert "http:POST:/v1/greetings" in linked and secrets_in(linked) == []
     assert secrets_in(graph_links.links_path().read_bytes().decode("latin-1")) == []
+
+
+# --------------------------------------------------------------------------- K6: the flow view's link nodes
+
+
+def gated_links() -> graph_links.LinkSet:
+    """The links a reader of the flow view holds: only the linked members, and only the HTTP pairs a line declares."""
+    linked = graph_links.restricted(links(), graph_workspace.linked_ids())
+    return graph_links.http_gated(linked, graph_workspace.allowed_calls())
+
+
+def flow_of_app(ws: Workspace, path: str, linked: graph_links.LinkSet | None, here: str | None = None):
+    from agentflow import graph_walk
+
+    conn = graph_store.open_read(store_of(ws.app))
+    try:
+        found = graph_walk.resolve(conn, "flow", path)
+        assert isinstance(found, graph_walk.Target), found
+        return graph_walk.flow(conn, found, 4, 60, linked, ws.app_id if here is None else here)
+    finally:
+        conn.close()
+
+
+def test_flow_link_node_only_through_the_gates(workspace, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    set_up_http(workspace, "declared")
+    sub = flow_of_app(workspace, "app/client.py", gated_links())
+    [link] = [n for n in sub.nodes if n.kind == "link"]
+    key = "http:POST:/v1/greetings"
+    assert link.key == f"link:{workspace.lib_id}:toylib/api.py:{key}"
+    assert link.label == f"lib: toylib/api.py {key}"
+    [edge] = [e for e in sub.edges if e.dst == link.key]
+    assert (edge.kind, edge.label, edge.heuristic) == ("link", "http", True)  # dashed: an http row is heuristic
+    mine = graph_store.open_read(store_of(workspace.app))
+    lib = graph_store.open_read(store_of(workspace.lib))
+    try:
+        assert all(graph_store.node(mine, n.key) is not None for n in sub.nodes if n.kind != "link")  # app's own nodes
+        assert all(graph_store.node(lib, n.key) is None for n in sub.nodes)  # and none of lib's store
+    finally:
+        mine.close()
+        lib.close()
+    assert {i.repo for i in sub.indexed} == {"", "lib"}  # the sibling a link node names has its own index line
+    # a line removed since the relink: the links file still holds the row, and the gate drops it
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True)
+    assert http_rows() == app_calls_lib(workspace)
+    gone = flow_of_app(workspace, "app/client.py", gated_links())
+    assert [n for n in gone.nodes if n.kind == "link"] == [] and {i.repo for i in gone.indexed} == {""}
+    # a repository other than the consumer reads no link node, whatever the rows say
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
+    assert [n for n in flow_of_app(workspace, "app/client.py", gated_links(), workspace.lib_id).nodes
+            if n.kind == "link"] == []
+    assert [n for n in flow_of_app(workspace, "app/client.py", None).nodes if n.kind == "link"] == []
+
+
+def test_link_node_label_is_cleaned(workspace, monkeypatch):
+    from agentflow.graph_link import Row
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    set_up_http(workspace, "declared")
+    held = gated_links()
+
+    def row(provider_path: str) -> Row:
+        return Row(workspace.lib_id, provider_path, provider_path, "http:GET:/v1/x", "http", workspace.app_id,
+                   "app/client.py", 9, "heuristic")
+
+    long_path = "d/" * 30 + "api.py"
+    odd = dataclasses.replace(held, rows=(row('a"]b.py'), row(long_path)))
+    sub = flow_of_app(workspace, "app/client.py", odd)
+    [link] = [n for n in sub.nodes if n.kind == "link"]  # the row with `"]` in its path fails safe_row and is dropped
+    assert link.key == f"link:{workspace.lib_id}:{long_path}:http:GET:/v1/x"
+    assert len(link.label) == 80 and link.label.endswith("...") and link.label.startswith("lib: d/d/")
+    assert all('"' not in n.label and "]" not in n.label for n in sub.nodes)

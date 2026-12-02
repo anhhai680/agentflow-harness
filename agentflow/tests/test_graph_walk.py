@@ -242,6 +242,55 @@ def test_module_walk_that_fits_is_not_stopped(conn):
     assert not graph_walk.module(conn, target(conn, "module", "pkg/"), 3, 60).stopped
 
 
+# --- flow ---
+
+
+def symbol_id(conn, path: str, name: str) -> str:
+    """The id of the symbol `name` defined in `path` (the name alone is ambiguous: `misc/dup.py` has a `get_user`)."""
+    hits = graph_store.search(conn, name, kind="symbol", limit=graph_store.SEARCH_MAX)
+    return next(h.node.id for h in hits if h.node.name == name and h.node.path == path)
+
+
+def by_label(sub) -> dict[str, graph_walk.DNode]:
+    return {n.label: n for n in sub.nodes}
+
+
+def label_edges(sub) -> set[tuple[str, str, str, bool]]:
+    name = {n.key: n.label for n in sub.nodes}
+    return {(name[e.src], name[e.dst], e.kind, e.heuristic) for e in sub.edges}
+
+
+def test_flow_from_a_route_steps_to_its_file(conn):
+    sub = graph_walk.flow(conn, target(conn, "flow", ROUTE), 4, 60, None, "")
+    nodes, edges = by_label(sub), label_edges(sub)
+    assert nodes["route GET /users/_"].layer == 0 and nodes["file api/routes.py"].layer == 0
+    assert ("file api/routes.py", "route GET /users/_", "contains", False) in edges
+    assert ("symbol get_user", "symbol RunCapHold", "references", True) in edges  # dashed: a heuristic edge
+    assert nodes["symbol RunCapHold"].layer == 1
+    assert ("file api/routes.py", "file pkg/slots.py", "imports", False) in edges
+    assert not sub.stopped
+    shallow = graph_walk.flow(conn, target(conn, "flow", ROUTE), 0, 60, None, "")  # the walk stops at depth
+    assert {n.layer for n in shallow.nodes} == {0} and "symbol RunCapHold" not in by_label(shallow)
+    keys = {n.key for n in shallow.nodes}
+    assert all(e.src in keys and e.dst in keys for e in shallow.edges)
+
+
+def test_flow_from_a_symbol_and_a_file(conn):
+    from_symbol = graph_walk.flow(conn, target(conn, "flow", symbol_id(conn, "api/routes.py", "get_user")), 4, 60, None, "")
+    from_file = graph_walk.flow(conn, target(conn, "flow", "api/routes.py"), 4, 60, None, "")
+    assert by_label(from_symbol)["symbol get_user"].layer == 0
+    assert by_label(from_file)["file api/routes.py"].layer == 0
+    for sub in (from_symbol, from_file):
+        assert ("file api/routes.py", "file pkg/slots.py", "imports", False) in label_edges(sub)  # an exact edge
+    assert "file misc/dup.py" not in by_label(from_symbol)  # the other `get_user` is not this one's file
+
+
+def test_flow_without_links_stops_at_the_edge(conn):
+    sub = graph_walk.flow(conn, target(conn, "flow", ROUTE), 4, 60, None, "app")
+    assert {n.kind for n in sub.nodes} <= {"route", "file", "symbol", "doc"}
+    assert [i.repo for i in sub.indexed] == [""]
+
+
 # --- the index's own line ---
 
 

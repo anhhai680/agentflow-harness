@@ -8,7 +8,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from agentflow import graph_impact, graph_links, graph_store
+from agentflow import graph_http, graph_impact, graph_links, graph_store
 from agentflow.doctor import printable
 from agentflow.graph_model import Node
 
@@ -249,6 +249,135 @@ def module(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int) -
         edges.setdefault((src, dst, "references"), DEdge(src, dst, "references", "references", True))
     kept = tuple(e for k, e in sorted(edges.items()) if e.src in nodes and e.dst in nodes and e.src != e.dst)
     return Subgraph("module", tuple(nodes.values()), kept, (_indexed(conn, ""),), stopped)
+
+
+def _flow_label(node: Node) -> str:
+    """A flow node's label: `route <METHOD> <path>` rebuilt from the checked key (never the stored name), `symbol
+    <name>`, or the file's own label."""
+    from agentflow.graph_diagram import clean
+
+    if node.kind == "route":
+        text = graph_http.key_text(node.name)
+        return clean(f"route {text}" if text else "route")
+    if node.kind == "symbol":
+        return clean(f"symbol {node.name}")
+    return _label(node)
+
+
+def _calls_out(conn: sqlite3.Connection, here: Node) -> list[tuple[DEdge, Node]]:
+    """What `here` reaches in one flow step: a file's exact `imports` and a file's or symbol's `references` of
+    symbols and routes, each with its edge. Both directions are read; only the outgoing ones are kept."""
+    out: list[tuple[DEdge, Node]] = []
+    for edge, far in graph_store.neighbours(conn, here.id, 1):
+        if edge.src != here.id:
+            continue
+        step = (here.kind in FILE_KINDS and edge.kind == "imports" and far.kind in FILE_KINDS) or (
+            here.kind in (*FILE_KINDS, "symbol") and edge.kind == "references" and far.kind in ("symbol", "route"))
+        if step:
+            out.append((DEdge(here.id, far.id, edge.kind, edge.kind, edge.confidence == "heuristic"), far))
+    return out
+
+
+def _flow_roots(conn: sqlite3.Connection, start: Node) -> tuple[list[Node], list[DEdge]]:
+    """The layer-0 nodes of a flow walk and the `contains` edges between them: the start; its file when it is a
+    symbol or a route; and, from a file or a route, the file's symbols that reference something."""
+    home = _lifted(conn, start)
+    roots: dict[str, Node] = {start.id: start}
+    edges: list[DEdge] = []
+    if home is not None and home.id != start.id:
+        roots[home.id] = home
+        edges.append(DEdge(home.id, start.id, "contains", "", False))
+    if home is not None and start.kind != "symbol":
+        for edge, symbol in graph_store.neighbours(conn, home.id, 1):
+            if edge.kind != "contains" or edge.src != home.id or symbol.kind != "symbol" or symbol.id in roots:
+                continue
+            if any(e.kind == "references" for e, _ in _calls_out(conn, symbol)):
+                roots[symbol.id] = symbol
+                edges.append(DEdge(home.id, symbol.id, "contains", "", False))
+    return list(roots.values()), edges
+
+
+def _link_nodes(walked: dict[str, Node], layers: dict[str, int], links: graph_links.LinkSet, here: str,
+                limit: int, room: int) -> tuple[dict[str, DNode], dict[tuple[str, str, str], DEdge], set[str], bool]:
+    """The `link` nodes of a flow walk (§2): the rows of `links` whose consumer is this repository and whose
+    consumer path is a file the walk reached, each row passing `graph_impact.safe_row`, grouped by provider, provider
+    path and key. A node and its label are rebuilt from the checked values; a sibling's store is never opened.
+    Returns the nodes, the edges, the providers named, and whether `room` cut the nodes."""
+    from agentflow.graph_diagram import clean
+
+    files = {n.path: key for key, n in walked.items() if n.kind in FILE_KINDS}
+    rows = [r for r in links.rows if r.consumer == here and r.consumer_path in files and r.provider != here
+            and r.provider in links.repos and graph_impact.safe_row(r, links.repos)]
+    rows.sort(key=lambda r: (r.provider, r.provider_path, r.key, r.consumer_path, r.line))
+    nodes: dict[str, DNode] = {}
+    grains: dict[tuple[str, str], list[tuple[str, bool]]] = {}
+    providers: set[str] = set()
+    cut = False
+    for row in rows:
+        key = f"link:{row.provider}:{row.provider_path}:{row.key}"
+        src = files[row.consumer_path]
+        layer = layers[src] + 1
+        if key not in nodes:
+            if len(nodes) >= room or len(walked) + len(nodes) >= limit:
+                cut = True
+                continue
+            label = f"{graph_impact.label(links.repos[row.provider])}: {row.provider_path} {row.key}"
+            nodes[key] = DNode(key, "link", clean(label), layer)
+        elif layer < nodes[key].layer:
+            nodes[key] = DNode(key, "link", nodes[key].label, layer)
+        providers.add(row.provider)
+        grains.setdefault((src, key), []).append((row.grain, row.confidence == "heuristic"))
+    edges = {(src, key, "link"): DEdge(src, key, "link", ", ".join(sorted({g for g, _ in found})),
+                                       all(h for _, h in found))
+             for (src, key), found in sorted(grains.items())}
+    return nodes, edges, providers, cut
+
+
+def flow(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int, links: graph_links.LinkSet | None,
+         here: str) -> Subgraph:
+    """The flow view (§2): the start and its file at layer 0, then by layer what each node imports or references,
+    up to `depth`; with `links`, a `link` node for each place a file of the walk reaches into another repository of
+    the workspace (`here` is this repository's member id). Stops at `HARD_STOP * max_nodes` nodes."""
+    limit = HARD_STOP * max_nodes
+    stopped = False
+    start = root.node
+    if start is None:
+        return Subgraph("flow", (), (), (_indexed(conn, ""),), False)
+    roots, contains = _flow_roots(conn, start)
+    walked: dict[str, Node] = {n.id: n for n in roots[:limit]}
+    stopped = len(roots) > limit
+    layers = {key: 0 for key in walked}
+    edges: dict[tuple[str, str, str], DEdge] = {(e.src, e.dst, e.kind): e for e in contains}
+    frontier = [n for n in roots if n.id in walked]
+    for layer in range(1, depth + 1):
+        found: dict[str, Node] = {}
+        for node in frontier:
+            for edge, far in _calls_out(conn, node):
+                edges.setdefault((edge.src, edge.dst, edge.kind), edge)
+                if far.id not in walked:
+                    found.setdefault(far.id, far)
+        frontier = []
+        for far in sorted(found.values(), key=lambda n: n.id):
+            if len(walked) >= limit:
+                stopped = True
+                break
+            walked[far.id] = far
+            layers[far.id] = layer
+            frontier.append(far)
+    nodes = {key: DNode(key, n.kind, _flow_label(n), layers[key]) for key, n in walked.items()}
+    indexed = [_indexed(conn, "")]
+    if links is not None:
+        extra, link_edges, providers, cut = _link_nodes(walked, layers, links, here, limit, max(limit - len(nodes), 0))
+        nodes.update(extra)
+        edges.update(link_edges)
+        stopped = stopped or cut
+        for provider in sorted(providers):
+            repo = links.repos[provider]
+            commit = repo.commit if isinstance(repo.commit, str) else ""
+            indexed.append(Indexed(graph_impact.label(repo), commit[:8] if graph_links.COMMIT.fullmatch(commit) else "",
+                                   graph_impact.indexed_on(repo.built_at)))
+    kept = tuple(e for k, e in sorted(edges.items()) if e.src in nodes and e.dst in nodes and e.src != e.dst)
+    return Subgraph("flow", tuple(nodes.values()), kept, tuple(sorted(indexed, key=lambda i: i.repo)), stopped)
 
 
 def _group(name: str) -> str:

@@ -204,7 +204,7 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
 - Consumes: `resolve`; `graph_links.LinkSet` and its rows (`consumer`, `provider`, `consumer_path`, `provider_path`, `key`, `grain`, `confidence`); `graph_impact.safe_row(row, repos) -> bool`; `graph_impact.label(repo)`.
 - Produces: `flow(conn, root: Target, depth: int, max_nodes: int, links: LinkSet | None, here: str) -> Subgraph`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_flow_from_a_route_steps_to_its_file`: from `http:GET:/users/:id`, the route (layer 0) has a `contains` edge from `api/routes.py`, and `get_user` → `pkg.cap.RunCapHold` is a dashed `references` edge. The walk stops at `depth`.
   - `test_flow_from_a_symbol_and_a_file`: each start yields its own layer 0 and reaches `pkg/slots.py` by `imports` (an exact edge).
   - `test_flow_without_links_stops_at_the_edge`: `links=None` gives no node of kind `link`.
@@ -217,17 +217,17 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
     - With `here` set to `lib`'s id, no link nodes appear.
   - `test_link_node_label_is_cleaned`: a hand-made `LinkSet` row whose `provider_path` holds `"]` is dropped by `safe_row`. A row with a safe but long path is cut by `clean`.
 
-- [ ] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_workspace.py --import-mode=prepend -q -k "flow"`. Expected: FAIL.
+- [x] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_workspace.py --import-mode=prepend -q -k "flow"`. Expected: FAIL.
 
-- [ ] **Step 3: Implement `flow`.**
+- [x] **Step 3: Implement `flow`.**
   - Breadth first over outgoing `references` and `imports` (from `neighbours`, filtered to `src == id`).
   - A route root first adds `incoming(route, ["contains"])`'s file.
   - Link rows have `row.consumer == here` and `row.consumer_path` equal to a file path on the walk, and pass `safe_row(row, links.repos)`. Rows grouped by `(provider, provider_path, key)` make one node. Edges are grouped per (file, link node) and are `heuristic` only when all their rows are.
   - Labels are `file <path>`, `symbol <qualified name>` and `route <key rebuilt from the checked key>`.
 
-- [ ] **Step 4: Run to verify pass**, then ruff.
+- [x] **Step 4: Run to verify pass**, then ruff.
 
-- [ ] **Step 5: Commit.** The message is "Walk the flow view and end it at checked link nodes".
+- [x] **Step 5: Commit.** The message is "Walk the flow view and end it at checked link nodes".
 
 **Depends on:** Task 2
 
