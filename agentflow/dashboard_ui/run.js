@@ -7,8 +7,8 @@
 // several repositories each route starts with the selected one, `#/repo/<id>/…`: `repo` in a route is its decoded id,
 // or null with no prefix (a page of one, or an old link).
 
-const RUN_TABS = ["overview", "spec", "plan", "agents", "activity", "gates", "files"];
-const RUN_TAB_LABEL = { overview: "Overview", spec: "Spec", plan: "Plan", agents: "Agents", activity: "Activity", gates: "Gates", files: "Files" };
+const RUN_TABS = ["overview", "spec", "plan", "agents", "activity", "gates", "files", "trace"];
+const RUN_TAB_LABEL = { overview: "Overview", spec: "Spec", plan: "Plan", agents: "Agents", activity: "Activity", gates: "Gates", files: "Files", trace: "Trace" };
 const DECISION_ACTIONS = ["approve", "answer", "reject"];
 const RAIL_MARK = { done: "✓", approved: "✓", failed: "✗", waiting: "◆", awaiting_approval: "◆", running: "●", refining: "●", skipped: "–" };
 
@@ -250,6 +250,7 @@ function runTabEntries(detail, tab, sub) {
     return fileEntries(detail, sub);
   }
   if (tab === SESSIONS_TAB) return sessionEntries(detail, sub);
+  if (tab === TRACE_TAB) return traceEntries(detail);
   const current = sub ? null : detail.facts.phase;  // with nothing named, the phase the run is in starts open
   const asked = decisionData(detail);
   const decision = asked.waiting || asked.actions.length ? [entry("decision", asked, () => decisionNode(detail))] : [];
@@ -314,6 +315,7 @@ function openRun(id, tab, sub) {
     if (tab === FILES_TAB && ui.files && ui.files.runId === id) { ui.files.error = null; loadFiles(id); }  // a first-load error gets its retry here
     if (tab === SESSIONS_TAB && ui.sessions && ui.sessions.runId === id) { ui.sessions.error = null; loadSessions(id); }  // sessions that started meanwhile
     if (tab === ACTIVITY_TAB) loadActivity(id, false);  // the events that came meanwhile: the newest page, merged
+    if (tab === TRACE_TAB && ui.trace && ui.trace.runId === id) loadRunTrace(id);  // the index may have changed meanwhile
   }
 }
 

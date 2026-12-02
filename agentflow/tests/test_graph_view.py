@@ -1,0 +1,317 @@
+"""graph_view: the dashboard's diagram route (`/api/graph`), the run page's trace (`/api/runs/<id>/trace`) and the
+`graph` flags of `/api/info`. Parameters are checked before anything is read, and no answer carries a key of another
+repository or a path of this machine."""
+
+from __future__ import annotations
+
+import dataclasses
+import http.client
+import json
+import threading
+
+import pytest
+import test_graph_context
+import test_graph_workspace
+
+from agentflow import dashboard, graph_report, graph_store, graph_view, pack, repo_context
+from agentflow.config import GraphPolicy, load_config
+from agentflow.dashboard import make_server, make_workspace_server
+from agentflow.graph_impact import indexed_on
+from agentflow.state import Run
+from test_graph_context import RUN, make_run
+
+TOKEN = "k3y-" + "x" * 40
+
+# Fixtures and helpers of the modules this one builds on, reached as attributes so no import is shadowed.
+graph_repo = test_graph_context.graph_repo
+graph_repo_with_runs = test_graph_context.graph_repo_with_runs
+workspace = test_graph_workspace.workspace
+
+
+def ask(repo, cfg, **query: str | list[str]) -> tuple[int, dict]:
+    return graph_view.diagram(repo.path if hasattr(repo, "path") else repo, cfg,
+                              {k: v if isinstance(v, list) else [v] for k, v in query.items()})
+
+
+def serve(server):
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return thread
+
+
+def fetch(server, path: str) -> tuple[int, dict]:
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+    try:
+        conn.request("GET", path, headers={"X-Agentflow-Token": TOKEN})
+        response = conn.getresponse()
+        return response.status, json.loads(response.read().decode("utf-8"))
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def served(graph_repo_with_runs):
+    server = make_server(graph_repo_with_runs.path, graph_repo_with_runs.cfg, "127.0.0.1", 0, TOKEN)
+    thread = serve(server)
+    yield server
+    server.close()
+    thread.join(timeout=5)
+
+
+def graph_off(cfg):
+    return dataclasses.replace(cfg, graph=GraphPolicy(enabled=False))
+
+
+# --- the diagram route ---
+
+
+def test_graph_route_serves_each_view(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    status, module = ask(repo, repo.cfg, view="module", target="pkg/a.py")
+    assert status == 200 and module["view"] == "module" and "\nflowchart LR\n" in module["mermaid"]
+    assert module["indexed"][0]["commit"] and "nodes" in module and "more" in module
+    status, flow = ask(repo, repo.cfg, view="flow", target="pkg/a.py", depth="2", max="10")
+    assert status == 200 and flow["view"] == "flow"
+    status, trace = ask(repo, repo.cfg, view="trace", target="web")
+    assert status == 200 and trace["view"] == "trace"
+    assert {n["label"] for n in trace["nodes"] if n["kind"] == "item"} == {"item web", "item core"}
+    assert {n["key"] for n in trace["nodes"] if n["kind"] == "item"} == {"item:web", "item:core"}
+
+
+@pytest.mark.parametrize("query, message", [
+    ({"view": "x"}, "view must be one of repos, module, flow, trace"),
+    ({"view": ["module", "flow"]}, "send exactly one view"),
+    ({"view": ""}, "send exactly one view"),
+    ({}, "send exactly one view"),
+    ({"view": "module", "target": "pkg", "foo": "1"}, "unknown parameter foo"),
+    ({"foo": "1"}, "unknown parameter foo"),
+    ({"view": "repos", "target": "a"}, "the repos view takes no target"),
+    ({"view": "module"}, "send exactly one target"),
+    ({"view": "module", "target": ["a", "b"]}, "send exactly one target"),
+    ({"view": "module", "target": "pkg", "depth": "0"}, "depth must be a whole number from 1 to 3"),
+    ({"view": "module", "target": "pkg", "depth": "4"}, "depth must be a whole number from 1 to 3"),
+    ({"view": "module", "target": "pkg", "depth": "+1"}, "depth must be a whole number from 1 to 3"),
+    ({"view": "module", "target": "pkg", "depth": "١"}, "depth must be a whole number from 1 to 3"),
+    ({"view": "flow", "target": "pkg", "depth": "9"}, "depth must be a whole number from 1 to 8"),
+    ({"view": "trace", "target": "web", "depth": "1"}, "unknown parameter depth"),
+    ({"view": "module", "target": "pkg", "max": "0"}, "max must be a whole number from 1 to 300"),
+    ({"view": "module", "target": "pkg", "max": "301"}, "max must be a whole number from 1 to 300"),
+    ({"view": "module", "target": "pkg", "max": "1e2"}, "max must be a whole number from 1 to 300"),
+    ({"view": "module", "target": "x" * 513}, "target must be 1 to 512 characters"),
+    # more digits than int() will read (4300): a 400, never an unhandled ValueError
+    ({"view": "module", "target": "pkg", "max": "9" * 5000}, "max must be a whole number from 1 to 300"),
+    ({"view": "module", "target": "pkg", "depth": "9" * 5000}, "depth must be a whole number from 1 to 3"),
+    ({"view": "module", "target": "pkg", "max": "0" * 5000 + "1"}, "max must be a whole number from 1 to 300"),
+])
+def test_graph_route_param_checks(graph_repo_with_runs, query, message):
+    repo = graph_repo_with_runs
+    assert ask(repo, repo.cfg, **query) == (400, {"error": message})
+    assert ask(repo, graph_off(repo.cfg), **query) == (400, {"error": message})  # before graph.enabled is looked at
+
+
+def test_graph_route_a_kind_refusal_is_a_400(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    assert ask(repo, repo.cfg, view="trace", target="pkg/a.py") == (
+        400, {"error": "a file node is not a target of the trace view"})
+
+
+def test_graph_route_no_index(graph_repo):
+    assert ask(graph_repo, graph_repo.cfg, view="module", target="pkg") == (404, {"error": graph_report.NO_INDEX})
+
+
+def test_graph_route_statuses(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    assert ask(repo, graph_off(repo.cfg), view="module", target="pkg") == (409, {"error": "graph.enabled is off"})
+    assert ask(repo, None, view="module", target="pkg") == (409, {"error": "graph.enabled is off"})
+    assert ask(repo, repo.cfg, view="module", target="nothing/here") == (
+        404, {"error": "no such target in the index: nothing/here"})
+
+
+def test_graph_route_path_like_target_is_a_lookup(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    assert ask(repo, repo.cfg, view="module", target="../../etc/passwd") == (
+        404, {"error": "no such target in the index: ../../etc/passwd"})
+    assert ask(repo, repo.cfg, view="flow", target="/etc/passwd")[0] == 404
+
+
+def test_graph_route_ambiguous_target_is_a_200_of_candidates(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    repo.commit({"pkg/b.py": b"def shared_name():\n    return 1\n", "pkg/c.py": b"def shared_name():\n    return 2\n"})
+    repo.build()
+    status, body = ask(repo, repo.cfg, view="flow", target="shared_name")
+    assert status == 200 and list(body) == ["candidates"]
+    assert len(body["candidates"]) == 2 and all(c.endswith("#shared_name") for c in body["candidates"])
+
+
+def test_graph_route_unreadable_index_is_no_index(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    store = graph_store.path_for(pack.state_dir(repo.path))
+    store.write_bytes(b"this is not a database")
+    assert ask(repo, repo.cfg, view="module", target="pkg") == (404, {"error": graph_report.NO_INDEX})
+
+
+def test_graph_route_repos_refusals(workspace, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    cfg = dataclasses.replace(load_config(pack.pack_config(workspace.app)), graph=GraphPolicy(enabled=True))
+    everyone = [workspace.lib, workspace.app, workspace.stray]
+    test_graph_workspace.write_user(everyone, graph=False)
+    assert ask(workspace.app, cfg, view="repos") == (409, {"error": "cross-repository links are off (workspace.graph)"})
+    test_graph_workspace.write_user(everyone, graph=True)
+    assert not (graph_view.info(workspace.app, cfg)["repos"])  # no links file yet
+    assert ask(workspace.app, cfg, view="repos") == (409, {"error": "no links yet: run `agentflow graph build --all`"})
+    test_graph_workspace.relink()
+    status, body = ask(workspace.app, cfg, view="repos")
+    assert status == 200 and body["view"] == "repos" and {"lib", "app", "stray"} <= {
+        n["label"].removeprefix("repo ") for n in body["nodes"]}
+    assert all(n["key"] == "" for n in body["nodes"])  # a repo node is no store key
+    assert ask(workspace.app, graph_off(cfg), view="repos")[0] == 409  # graph.enabled is off, whatever the links say
+
+
+def test_graph_route_json_never_sends_sibling_keys(workspace, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    test_graph_workspace.set_up_http(workspace, "declared")
+    cfg = dataclasses.replace(load_config(pack.pack_config(workspace.app)), graph=GraphPolicy(enabled=True))
+    status, body = ask(workspace.app, cfg, view="flow", target="app/client.py")
+    assert status == 200
+    [link] = [n for n in body["nodes"] if n["kind"] == "link"]
+    assert link["key"] == ""
+    assert not any(isinstance(v, str) and v.startswith(("repo:", "link:")) for n in body["nodes"] for v in n.values())
+    assert str(workspace.lib) not in json.dumps(body) and workspace.lib_id not in json.dumps(body)
+
+
+def test_graph_routes_by_repository(graph_repo_with_runs, sparse_repo):
+    a = repo_context.single_context(graph_repo_with_runs.path.resolve(), graph_repo_with_runs.cfg)
+    b_cfg = load_config(pack.pack_config(sparse_repo))
+    b = repo_context.single_context(sparse_repo.resolve(), b_cfg)
+    a = dataclasses.replace(a, runs=repo_context.runs_dir(a))
+    b = dataclasses.replace(b, runs=repo_context.runs_dir(b))
+    server = make_workspace_server([a, b], repo_context.engine_user_settings(), "127.0.0.1", 0, TOKEN, prefer=a.id)
+    thread = serve(server)
+    try:
+        query = "?view=module&target=pkg/a.py"
+        assert fetch(server, "/api/graph" + query)[0] == 200  # the default repository
+        assert fetch(server, f"/api/repos/{a.id}/graph{query}")[0] == 200
+        assert fetch(server, f"/api/repos/{b.id}/graph{query}") == (409, {"error": "graph.enabled is off"})
+        assert fetch(server, "/api/repos/nope/graph" + query)[0] == 404
+    finally:
+        server.close()
+        thread.join(timeout=5)
+
+
+def test_graph_route_over_http(served):
+    status, body = fetch(served, "/api/graph?view=trace&target=web")
+    assert status == 200 and body["view"] == "trace" and body["mermaid"]
+    assert fetch(served, "/api/graph?view=trace&target=web&depth=1") == (400, {"error": "unknown parameter depth"})
+    assert fetch(served, "/api/graph?view=")[1] == {"error": "send exactly one view"}  # a blank value still counts
+
+
+# --- /api/info ---
+
+
+def test_info_graph_flags(workspace, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    cfg = load_config(pack.pack_config(workspace.lib))
+    on, off = dataclasses.replace(cfg, graph=GraphPolicy(enabled=True)), graph_off(cfg)
+    everyone = [workspace.lib, workspace.app, workspace.stray]
+    test_graph_workspace.write_user(everyone, graph=True)
+    test_graph_workspace.relink()
+    assert graph_view.info(workspace.lib, on) == {"enabled": True, "repos": True}
+    assert graph_view.info(workspace.lib, off) == {"enabled": False, "repos": True}
+    assert graph_view.info(workspace.lib, None) == {"enabled": False, "repos": True}
+    test_graph_workspace.write_user(everyone, graph=False)
+    assert graph_view.info(workspace.lib, on) == {"enabled": True, "repos": False}
+    assert graph_view.info(workspace.lib, off) == {"enabled": False, "repos": False}
+    test_graph_workspace.write_user(everyone, graph=True)
+    test_graph_workspace.graph_links.links_path().unlink()  # on, but no links file yet
+    assert graph_view.info(workspace.lib, on) == {"enabled": True, "repos": False}
+
+
+def test_info_route_carries_the_graph_flags(served):
+    status, body = fetch(served, "/api/info")
+    assert status == 200 and body["graph"] == {"enabled": True, "repos": False}
+    assert {"name", "version", "board_refresh_s", "done_shown", "inbox_legacy"} <= set(body)  # the old keys stay
+
+
+# --- the run page's trace ---
+
+
+def run_of(repo, run_id: str = RUN) -> Run:
+    return Run.load(repo.path, run_id)
+
+
+def test_run_trace_finished_indexed_run(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    status, body = graph_view.run_trace(run_of(repo), repo.path, repo.cfg)
+    assert status == 200 and "candidates" not in body and body["note"] == ""
+    assert body["view"] == "trace" and body["indexed"]
+    by_key = {n["key"]: n for n in body["nodes"] if n["key"]}
+    assert "item:web" in by_key
+    current = {n["label"] for n in body["nodes"] if n["current"]}
+    assert f"run {RUN}" in current and "PR _7" in current
+    assert not by_key["item:web"]["current"]
+    other = [n for n in body["nodes"] if n["kind"] == "run" and not n["current"]]
+    assert [n["label"] for n in other] == ["run 20261129-0901-other"]
+
+
+def test_run_trace_live_run_note(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    live = make_run(repo, "20261202-1200-web", "running")
+    status, body = graph_view.run_trace(live, repo.path, repo.cfg)
+    assert status == 200 and body["note"] == (
+        "This run joins the index after it ends and the next `agentflow graph build`.")
+    assert {n["key"] for n in body["nodes"] if n["key"]} >= {"item:web"}
+    assert max(n["layer"] for n in body["nodes"]) <= 4  # no run layers: runs=False
+    assert not any(n["kind"] in ("run", "pr") for n in body["nodes"])
+    assert not any(n["current"] for n in body["nodes"])
+
+
+@pytest.mark.parametrize("module", ["../x", None])
+def test_run_trace_odd_module_is_no_item(graph_repo_with_runs, module):
+    repo = graph_repo_with_runs
+    live = make_run(repo, "20261202-1201-odd", "running")
+    live.state["params"] = {} if module is None else {"module": module}
+    built = indexed_on(graph_store_meta(repo)["built_at"])
+    status, body = graph_view.run_trace(live, repo.path, repo.cfg)
+    assert status == 200 and body["note"] == f"This run's item is not in the index (built {built})."
+    assert body["nodes"] == [] and body["groups"] == [] and body["edges"] == []
+    assert body["mermaid"] == "" and body["more"] == 0
+
+
+def graph_store_meta(repo) -> dict:
+    return repo.read(graph_store.meta)
+
+
+def test_run_trace_no_item_indexed_run(graph_repo):
+    repo = graph_repo
+    repo.commit({"pkg/b.py": b"x = 1\n"})
+    make_run(repo, "20261202-1202-odd", "done", module="../x")
+    repo.build()
+    status, body = graph_view.run_trace(Run.load(repo.path, "20261202-1202-odd"), repo.path, repo.cfg)
+    assert status == 200 and body["note"] == ""
+    assert [n["key"] for n in body["nodes"] if n["kind"] == "run"] == [""]  # a run node is no clickable key
+    assert [n["label"] for n in body["nodes"] if n["current"]] == ["run 20261202-1202-odd"]
+
+
+def test_run_trace_refuses_params(served, graph_repo_with_runs):
+    assert fetch(served, f"/api/runs/{RUN}/trace?x=1") == (400, {"error": "unknown parameter x"})
+    status, body = fetch(served, f"/api/runs/{RUN}/trace")
+    assert status == 200 and body["note"] == "" and "indexed" in body
+    assert fetch(served, "/api/runs/nope/trace")[0] == 404
+
+
+def test_run_trace_graph_off(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    assert graph_view.run_trace(run_of(repo), repo.path, graph_off(repo.cfg)) == (409, {"error": "graph.enabled is off"})
+    assert graph_view.run_trace(run_of(repo), repo.path, None) == (409, {"error": "graph.enabled is off"})
+
+
+def test_run_trace_no_index(graph_repo):
+    live = make_run(graph_repo, "20261202-1203-web", "running")
+    assert graph_view.run_trace(live, graph_repo.path, graph_repo.cfg) == (404, {"error": graph_report.NO_INDEX})
+
+
+def test_dashboard_names_the_trace_route():
+    assert dashboard.ARTIFACT_ROUTE.match("/api/runs/20261129-0900-web/trace")

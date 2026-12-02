@@ -535,6 +535,10 @@ agentflow graph build --all                         # build each indexed reposit
                                                     #   (`workspace.graph` in your user file; sections 17 and 18)
 agentflow graph status --all                        # each indexed repository's status, then the links: each repository's
                                                     #   indexed commit and date, the oldest, each pair's rows
+agentflow graph diagram repos [--max-nodes N] [--json]       # the workspace's repositories and the links between them, as Mermaid
+agentflow graph diagram module TARGET [--depth N] [--max-nodes N] [--json]   # a file, folder or package: what it imports and what imports it
+agentflow graph diagram flow TARGET [--depth N] [--max-nodes N] [--json]     # from a route, symbol or file: what it references and imports
+agentflow graph diagram trace TARGET [--max-nodes N] [--json]                # a backlog item, its spec and plan, runs, PRs and touched files
 ```
 
 **A `merge_failed` stop** (`ci.auto_merge` lists the run's lane): GitHub refused the runner's merge for a reason other than a moved head, and no session retries it. `agentflow approve <run> <step-key>` waits for CI once more and tries the merge once; `agentflow reject <run> <step-key>` ends the run with the PR ready for you to merge. The reasons a run only marks the PR ready instead of merging are in §8, "Auto-merge".
@@ -1474,6 +1478,39 @@ It shows where every other row shows: `graph impact`, the plan and review prompt
 - A call looks up only its last 8 literal segments (`httpseg:` keys), so after a delta build a call with more than 8 can miss a route that matches only on an earlier segment until its own file is resolved again (`calls_long: <n>`). Inside the repository each call reads at most 200 candidate files and each calling file spends at most 1,000,000 units; both cuts are silent.
 - gRPC calls in code, GraphQL, WebSocket and server-sent-event routes are not read. A file read `coarse` has no route and no call.
 
+### Diagrams
+
+Slice K6 draws what the graph holds around one thing as a Mermaid flowchart. It reads the index and never changes it, and its text goes to your terminal or your browser: **a diagram is never written to a file**.
+
+```bash
+agentflow graph diagram repos [--max-nodes N] [--json]
+agentflow graph diagram module TARGET [--depth N] [--max-nodes N] [--json]   # --depth 1 to 3, default 1
+agentflow graph diagram flow TARGET [--depth N] [--max-nodes N] [--json]     # --depth 1 to 8, default 4
+agentflow graph diagram trace TARGET [--max-nodes N] [--json]
+```
+
+| View | Target | What it draws |
+|---|---|---|
+| `repos` | none | the repositories of your workspace and the rows the linker found between them: one edge per consumer, provider, grain and confidence, labelled `package x3` or `http x1`. It needs `workspace.graph` in your user file (section 17) and a links file (`agentflow graph build --all`); it reads no store of this repository, so it works where this one has no index. Only the two repositories, the grain and the confidence of a row reach it, and a repository whose `graph.share` is `none` is left out |
+| `module` | a file, a folder, or a `package` node | the module's files in one box, what they import, and what imports or tests them, as many links out as `--depth` says. A symbol's `references` shows as one edge between two files |
+| `flow` | a route key (`http:GET:/users/:id`), a symbol, or a file | outgoing `references` and `imports` from the entry point, breadth first. With `workspace.graph` on, a file whose rows reach a sibling repository ends in one node there; the sibling's own store is never opened. A command of this CLI is named by its handler symbol |
+| `trace` | a backlog item id, or its spec's path | the item, its spec and the spec's sections and requirements, its plan, the runs that implemented them, each run's PRs and the files they touched. The index has no task level, so there is no plan-task layer |
+
+**The target is looked up, never opened.** `TARGET` is matched against the index (a node id, a path, a key, or a name that `graph query` finds exactly once) and nothing is read from your working tree. A name that matches more than one node prints `error: more than one match` and one candidate per line; run the command again with one of them. A name that matches nothing, or matches a kind the view cannot start from, prints `error: <why>`.
+
+**The first two lines** of the text are comments: `%% agentflow graph diagram <view> <target>` and `%% indexed: <commit> <date>` (with a label before each commit when the diagram reads several repositories), so a diagram carries the age of what it shows. The text holds only `flowchart`, node lines, edges and a `subgraph` for a module: no `click`, no style, no HTML and no URL. Every label is cleaned to ASCII letters, digits and a few punctuation marks (anything else becomes `_`) and cut at 80 characters, so a file name or a spec's heading can't close a label or start a directive.
+
+**The cap.** A diagram draws at most 60 nodes (`--max-nodes`, 1 to 300). The nodes kept are the nearest ones, then by kind and key; the starting node is always kept. The rest are one node labelled `and 12 more` (`and 12+ more` when the walk stopped before counting them all), with no edge. With `--json`, `more` and `more_plus` carry the count and `mermaid` the same text.
+
+**Solid and dashed.** A solid edge is `exact` (an import, a test link, a spec-to-run link). A dashed edge is `heuristic` or a guess made from names: a `references` edge, an edge from a language read `coarse`, an HTTP row between repositories.
+
+**Where it runs.** The command reads the live index, so a run's agent may not call it: it refuses inside a run (`AGENTFLOW_RUN` set) with `error: …` and exit 1. Other refusals exit 1 too (``graph: no index yet: run `agentflow graph build` `` and the `repos` messages), always as one text line, even with `--json`. Like `graph show`, it reads the index when `graph.enabled` is off. It takes no `--all`: `repos` is the workspace view.
+
+**The Graph tab.** With `graph.enabled: true`, the dashboard has a Graph tab after Lessons (hidden otherwise). Pick a view, type a target, and press Draw. `repos` is offered when `workspace.graph` is on, and the target box is hidden for it. Up to 60 nodes are drawn as SVG; more than 60 show only the Mermaid text with a Copy button, which sits under every drawing too. The index's commit and date are written over the drawing. Click a file, doc or package to see its module, a symbol or route to see its flow, an item to see its trace; other nodes do nothing. A name with several matches shows its candidates as buttons. The tab has no edit and no build button, and the server reads the index per request.
+
+**The Trace tab.** Each run's page has a Trace tab: the trace of the run's backlog item, read from the live index, with this run's own run and PR nodes marked. A run that is still live, or that the index hasn't seen yet, shows its item's spec and plan with the note "This run joins the index after it ends and the next `agentflow graph build`." (the pinned snapshot never holds the run itself). A run with no backlog item shows the run, its PRs and the files it touched. A run whose item is not in the index shows a note with the index's date and no drawing. With `graph.enabled` off the page answers `graph.enabled is off`.
+
+**Costs and limits.** A diagram adds no model call, no prompt text and no PR text. A walk stops at ten times the cap in nodes (then the count says `N+`), so a big module shows its nearest part. The knowledge graph's trust rules hold: a model-written answer or a sibling's text is never a label.
 ### Precedents
 
 K4 (`docs/agentflow-agentflow-knowledge-graph-k4-proposal.md`) lets a run cite what a person decided before. It is observe only: with `autonomy.precedent: observe` and `graph.enabled: true`, the runner never answers for you, it shows the earlier decision beside the question. `auto` comes with K5.
