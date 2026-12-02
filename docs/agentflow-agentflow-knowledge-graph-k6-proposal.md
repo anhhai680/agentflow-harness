@@ -302,7 +302,7 @@ agentflow graph diagram trace TARGET [--max-nodes N] [--json]
 
 It prints the Mermaid text (or, with `--json`, `json.dumps(as_json(d), indent=2)`, §7's diagram shape). `-C <path>` and `--config` work as for every `graph` command (`_graph_arg`), and like `show` it loads
 the pack and reads the store even when `graph.enabled` is off. Like `query`, `show` and `why`, it has no `--all`: the
-`repos` view is the workspace view (see Open Questions). Every line printed goes through `printable`.
+`repos` view is the workspace view (decision 10). Every line printed goes through `printable`.
 
 **Arguments.** `diagram` is a parser under `graph` with one subparser per view (`dest="diagram_view"`, required):
 `repos` takes no `TARGET`; `module`, `flow` and `trace` take one `TARGET`. `--depth` exists on `module`
@@ -431,7 +431,13 @@ repository's **live** store only (decision 2). The run's item is the run state's
 passes the check `graph_runs.py` makes of it (`_PLAIN`), so the item node looked up is `item:<module>` and nothing else:
 - If the store has the run's `run` node (`run:<run id>`), the trace is `graph_walk.trace(conn, root, MAX_NODES,
   run_id=<run id>)` of the `item` that run `implements` (outgoing), with the run's `run` node and the `pr` nodes it `contains`
-  marked `"current": true`. A run that implements no item is drawn from its `run` node as Open Question 2 says.
+  marked `"current": true`.
+- A run whose `params.module` is empty or fails `_PLAIN` has no `implements` edge to an item (and no `item_docs`
+  edges). If the store has its `run` node, the route draws from that node as the root (decision 11): the run (layer 1),
+  the `pr` nodes it `contains` (layer 2), the files it `touches` (layer 3), plus any `doc` it `implements` (a spec or
+  plan, usually none), with the run and its PRs marked `"current": true`. `graph_walk.trace` takes a `run` root only
+  for this route (the CLI's `trace` still takes an item or a spec doc, §5). If the store lacks the run node, nothing
+  is drawn and the "not in the index" note below shows. The Trace tab is never hidden.
 - Otherwise (a live run, or a finished run the store hasn't indexed yet), the trace of the run's item with
   `runs=False`, whose layers stop after the plan docs (layers 0 to 4 of §2), and the note "This run joins the index after it ends and the next
   `agentflow graph build`."
@@ -599,6 +605,8 @@ To the proposal (`docs/agentflow-knowledge-graph-proposal.md` §7, §9 and the r
    that Mermaid renders in a PR body stays true for a person pasting it.
 6. The run page's trace reads the live store, not the run's pinned snapshot (decision 2).
 7. `graph diagram` refuses inside a run, unlike the other read views, which a run's read-only roles may call.
+8. `graph diagram` has no `--all`, though proposal §9 says `-C` and `--all` work as for the existing views: only
+   `build` and `status` take `--all` today, and the `repos` view is the workspace view (decision 10).
 
 ## Decisions
 
@@ -613,16 +621,20 @@ Asked before this spec (the run's `idea_questions` step), each answered with its
 8. **What the tab does:** picker, looked-up target, SVG or Mermaid with Copy, click-through by node id (A).
 9. **`flow`'s targets:** route key, symbol or file; no `command` node (A).
 
+Asked in the spec's grill step (`grill_open_questions`), each answered with its recommended option:
+10. **`--all` on `graph diagram`:** none; only `-C` works, like `query`, `show` and `why`; the `repos` view is the
+    workspace view (A).
+11. **The run page's trace for a run with no backlog item:** draw from its indexed `run` node (run, its PRs, its files,
+    any doc it `implements`), else the "not in the index" note; the tab stays (A).
+
 ## Open Questions
 
-1. **`--all`.** The idea step took "read-only with `-C`/`--all`" as settled from proposal §9 ("`-C` and `--all` work as
-   for the existing views"), but the existing read views (`query`, `show`, `why`, `impact`) take no `--all`; only
-   `build` and `status` do. Recommended: no `--all` on `graph diagram` (the `repos` view is the workspace view), as this
-   spec says in §6. The other option is `module|flow|trace --all`, which draws the same target in each indexed
-   repository in turn.
-2. **The run page's trace when the run has no backlog item** (a run started from `--issue` or `--task` with no item).
-   Recommended: draw from the run's `run` node when it is indexed (its spec and plan through `implements`), and
-   otherwise show the "not in the index" note.
+None.
+
+**Resolved (2026-12-02, grill, each as recommended)**
+- **Q1 — `--all`.** No `--all` on `graph diagram` (decision 10; §6 text, Amendment 8).
+- **Q2 — The run page's trace when the run has no backlog item.** Draw from the run's indexed `run` node, else the
+  note (decision 11; §8, a new bullet).
 
 **Resolved (2026-12-02, API review)**
 - Checked every contract against the code it calls and found no new open question. §1's interfaces now use only
