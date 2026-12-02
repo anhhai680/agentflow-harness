@@ -122,7 +122,7 @@ items:
     notes: "Proposal §6. Ships autonomy.precedent off|observe only."
   - id: agentflow-knowledge-graph-k5
     title: "Spec: knowledge graph slice K5 — precedents, auto mode"
-    status: backlog
+    status: ready
     depends_on: [agentflow-knowledge-graph-k4]
     issue: 75
     notes: "Proposal §6. Conditional on K4's observed agreement on real runs."
