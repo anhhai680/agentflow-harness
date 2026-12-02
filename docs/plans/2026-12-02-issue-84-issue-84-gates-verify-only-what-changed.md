@@ -145,19 +145,19 @@ Expected: FAIL, module not found.
   - `"gate_timeout"` is a known stop kind, absent from the default `autonomy.resolve_kinds`.
   - `config.gate_timeout_s(cfg: Config, gate: Gate) -> float`, which returns `(gate.timeout_min or cfg.defaults.gate_timeout_min) * 60`.
 
-- [ ] **Step 1: Write the failing tests**:
+- [x] **Step 1: Write the failing tests**:
   - In `test_gates.py`:
     - `test_gate_timeout_min_and_report_parse`: a pack gate with `timeout_min: 90` and `report: build/junit.xml` loads as `Gate.timeout_min == 90` and `Gate.report == "build/junit.xml"`, and `gate_timeout_s` returns `5400`. A gate without them gives `defaults.gate_timeout_min * 60`.
     - `test_validate_gate_timeout_and_report`: `validate` reports these as errors: `timeout_min: 0`, `timeout_min: -1`, `timeout_min: "x"`, `timeout_min: true`, `report: /abs.xml`, `report: ../x.xml` and `report: .git/x.xml`. `report` without `affected` is a warning. A valid pair gives no finding.
     - `test_gate_timeout_not_default_resolve_kind`: `"gate_timeout" not in cfg.autonomy.resolve_kinds` on the fixture pack, and `resolve_kinds: [gate_timeout]` validates with no "unknown kind" error.
   - In `test_config_edit.py`, `test_gate_timeout_and_report_are_protected`: proposing a change to `gates.<name>.timeout_min` or `gates.<name>.report` through the Settings form is refused as protected (follow the existing protected-key case pattern).
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gates.py agentflow/tests/test_config_edit.py --import-mode=prepend -q`
 Expected: the four new tests FAIL.
 
-- [ ] **Step 3: Implement**:
+- [x] **Step 3: Implement**:
   - The fields and their parsing in `_build_gates` (`_optional`).
   - `gate_timeout_s`.
   - The `validate` checks: an error for a non-number, a bool or a value ≤ 0; for `report`, an error for an absolute path, a `..` part or a first part `.git`; a warning for `report` set and `affected` unset.
@@ -166,9 +166,9 @@ Expected: the four new tests FAIL.
     - "`gates.<name>.timeout_min`: this gate's timeout in minutes, overriding `defaults.gate_timeout_min`. It must be a positive number."
     - "`gates.<name>.report`: a JUnit XML file the gate writes, relative to the gate's cwd. The runner removes it before the gate runs and reads it after, to start fix rounds with the failed tests. It needs `affected`."
 
-- [ ] **Step 4: Run the tests and see them pass** (the same command). Then run `bin/agentflow validate` and expect `0 warnings`.
+- [x] **Step 4: Run the tests and see them pass** (the same command). Then run `bin/agentflow validate` and expect `0 warnings`.
 
-- [ ] **Step 5: Commit** the changed files, with the message "Add per-gate timeout_min and report keys".
+- [x] **Step 5: Commit** the changed files, with the message "Add per-gate timeout_min and report keys".
 
 ---
 

@@ -1086,3 +1086,67 @@ def test_results_table_is_empty_without_results():
 
     assert results_table([]) == ""
     assert results_table([{"type": "step_started", "key": "x"}]) == ""
+
+
+def _gate_patch(**keys):
+    def patch(data: dict) -> None:
+        data["gates"]["py_lint"].update(keys)
+
+    return patch
+
+
+def test_gate_timeout_min_and_report_parse(tmp_cfg):
+    from agentflow.config import gate_timeout_s
+
+    cfg = load_config(tmp_cfg(_gate_patch(timeout_min=90, report="build/junit.xml")))
+    gate = cfg.gates["py_lint"]
+    assert gate.timeout_min == 90 and gate.report == "build/junit.xml"
+    assert gate_timeout_s(cfg, gate) == 5400
+    plain = cfg.gates["py_types"]
+    assert plain.timeout_min is None and plain.report is None
+    assert gate_timeout_s(cfg, plain) == cfg.defaults.gate_timeout_min * 60
+
+
+def _gate_issues(tmp_cfg, **keys):
+    from agentflow.config import validate
+
+    path = tmp_cfg(_gate_patch(**keys))
+    return [i for i in validate(load_config(path), path.parent.parent) if i.path.startswith("gates.py_lint")]
+
+
+_AFFECTED = {"run": "true {paths}", "paths": ["**/*.py"]}
+
+
+@pytest.mark.parametrize("keys", [
+    {"timeout_min": 0}, {"timeout_min": -1}, {"timeout_min": True},
+    {"report": "/abs.xml", "affected": _AFFECTED}, {"report": "../x.xml", "affected": _AFFECTED},
+    {"report": ".git/x.xml", "affected": _AFFECTED}, {"report": "./.git/hooks/x.xml", "affected": _AFFECTED},
+    {"report": ".GIT/x.xml", "affected": _AFFECTED}, {"report": "a/./../x.xml", "affected": _AFFECTED},
+    {"report": "./", "affected": _AFFECTED},
+])
+def test_validate_refuses_a_bad_gate_timeout_or_report(tmp_cfg, keys):
+    key = "timeout_min" if "timeout_min" in keys else "report"
+    found = _gate_issues(tmp_cfg, **keys)
+    assert [i.path for i in found if i.level == "error"] == [f"gates.py_lint.{key}"]
+
+
+def test_a_non_numeric_gate_timeout_is_a_load_error(tmp_cfg):
+    from agentflow.config import ConfigError
+
+    with pytest.raises(ConfigError, match="timeout_min"):
+        load_config(tmp_cfg(_gate_patch(timeout_min="x")))
+
+
+def test_validate_gate_timeout_and_report(tmp_cfg):
+    assert not [i for i in _gate_issues(tmp_cfg, timeout_min=90, report="build/junit.xml", affected=_AFFECTED)]
+    only_report = _gate_issues(tmp_cfg, report="build/junit.xml")
+    assert [(i.level, i.path) for i in only_report] == [("warning", "gates.py_lint.report")]
+
+
+def test_gate_timeout_not_default_resolve_kind(tmp_cfg):
+    from agentflow.config import validate
+
+    assert "gate_timeout" not in load_config(PYTHON_CONFIG).autonomy.get("resolve_kinds", {})
+    path = tmp_cfg({"autonomy": {"resolve_kinds": {"gate_timeout": 1}}})
+    found = validate(load_config(path), path.parent.parent)
+    assert not [i for i in found if i.path == "autonomy.resolve_kinds.gate_timeout"]
