@@ -25,7 +25,8 @@ Nothing here names a phase. A phase's `needs_approval` and `resolve`, a step's `
   set a human's, as does one the runner already answered on that step (`asked_again`), so a step that keeps asking
   never loops.
 - **Findings left after the refine rounds**: `autonomy.residual_findings: carry` lets a phase with no approval go on
-  when every one left is `medium` (`carries`); the default `human` raises the phase's approval.
+  when every one left is `medium` (`carries`); `issue` queues every one left, `medium` or `high`, for a GitHub issue
+  each and lets the phase go on (`queues`); `human` raises the phase's approval.
 
 What stays a human's: every other kind not in `autonomy.resolve_kinds`, any stop outside a `resolve: true` phase
 that is not a question, a resolver's own stop, and any stop once its attempts are used.
@@ -35,7 +36,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from agentflow import preflight, route
+from agentflow import finding_issues, preflight, route
 from agentflow.commit_checks import runner_head
 from agentflow.config import FLOOR_BLOCKING, QUESTION_KINDS, RESIDUAL_MODES, Config, Phase, Step
 from agentflow.flow_control import halted
@@ -162,7 +163,7 @@ CARRY_SEVERITIES = ("medium",)  # the only severity `residual_findings: carry` l
 
 
 def residual_mode(cfg: Config) -> str:
-    """`autonomy.residual_findings`: `carry` or `human`. Anything that is not exactly a mode (which `validate`
+    """`autonomy.residual_findings`: `human`, `carry` or `issue`. Anything that is not exactly a mode (which `validate`
     refuses) is `human`, so a broken setting never lets a finding go on unseen."""
     mode = cfg.autonomy.get("residual_findings")
     return mode if isinstance(mode, str) and mode in RESIDUAL_MODES else "human"
@@ -174,6 +175,15 @@ def carries(cfg: Config, blocking: list[dict]) -> bool:
     or a missing severity still goes to a human (fails closed)."""
     return (residual_mode(cfg) == "carry" and bool(blocking)
             and all(str(f.get("severity") or "").strip().lower() in CARRY_SEVERITIES for f in blocking))
+
+
+def queues(cfg: Config, lane: str, security: bool, blocking: list[dict]) -> bool:
+    """Whether the blocking findings a phase's refine rounds left open are queued for a GitHub issue each instead of a
+    human: `residual_findings: issue`, and every one of them is `medium` or `high` in a lane and run that
+    `finding_issues.eligible` allows. A `critical`, an unknown, an empty or a missing severity, a `vuln` run or a run
+    under the security overlay still goes to a human (fails closed)."""
+    return (residual_mode(cfg) == "issue" and bool(blocking)
+            and all(finding_issues.eligible(lane, security, f) for f in blocking))
 
 
 def finding_rounds(run: Run, phase: str) -> int:

@@ -57,11 +57,12 @@ from agentflow.autonomy import (
     finding_rounds,
     findings_note,
     phase_findings,
+    queues,
     round_limit,
     runner_settles,
 )
 from agentflow import (
-    auto_merge, backlog_writes, claim_sync, constraint, doubt, governor, graph_pin, pack, preflight, route_lane, run_env, safeio, slots, speculation,
+    auto_merge, backlog_writes, claim_sync, constraint, doubt, finding_issues, governor, graph_pin, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source,
 )
 from agentflow.commit_checks import runner_head
@@ -653,6 +654,14 @@ class _Loop:
             self.run.emit("findings_carried", phase=name, findings=blocking)
             self.run.emit("phase_approved", by=AUTO_BY, phase=name, sha=head(self.worktree), carried=len(blocking))
             notify_run(self.cfg, self.run, f"carried {len(blocking)} medium finding(s) of {name} to the pull request")
+            self.hand_off(names, index, executor)
+            return None
+        security = overlays.security_path(self.cfg, executor.ctx)
+        if queues(self.cfg, self.run.state["pipeline"], security, blocking):  # `residual_findings: issue`: filed at `finish`
+            self.run.emit("findings_queued", phase=name,
+                          findings=[{**f, "digest": finding_issues.digest(self.run.id, f)} for f in blocking])
+            self.run.emit("phase_approved", by=AUTO_BY, phase=name, sha=head(self.worktree), queued=len(blocking))
+            notify_run(self.cfg, self.run, f"queued {len(blocking)} finding(s) of {name} to file as issues")
             self.hand_off(names, index, executor)
             return None
         raise_phase_approval(self.cfg, self.run, name)

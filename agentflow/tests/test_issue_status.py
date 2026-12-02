@@ -80,7 +80,9 @@ def test_validate_refuses_bad_issue_keys(flow_repo, patch, path):
 
 def test_the_issue_sync_keys_default_to_off(flow_repo):
     cfg = flow_repo.cfg
-    assert (cfg.issues.sync_label, cfg.issues.sync_lane, cfg.issues.lane_labels) == ("", "feature", {"bug": "bug"})
+    # the engine default also maps the label the runner puts on the issues it files for leftover review findings
+    assert (cfg.issues.sync_label, cfg.issues.sync_lane, cfg.issues.lane_labels) == (
+        "", "feature", {"bug": "bug", "agentflow:review-finding": "bug"})
 
 
 def _warnings(flow_repo, patch: dict) -> list[str]:

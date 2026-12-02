@@ -738,6 +738,16 @@ def add_vuln_lane(data: dict) -> None:
 GH_BIN = ENGINE / "tests" / "bin"  # the fake `gh` (`tests/bin/gh`)
 
 
+@pytest.fixture
+def gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The fake `gh` first on `PATH`; returns the file that logs each call's argv (one JSON list per line)."""
+    log = tmp_path / "gh.jsonl"
+    monkeypatch.setenv("PATH", f"{GH_BIN}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_GH_LOG", str(log))
+    monkeypatch.setenv("FAKE_GH_URL", "https://github.com/acme/repo/pull/42")
+    return log
+
+
 class GhAlerts:
     """The Dependabot alerts the fake `gh` serves (`$FAKE_GH_ALERTS`) and the argv of every `gh` call (`log`)."""
 

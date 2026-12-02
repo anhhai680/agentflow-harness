@@ -44,6 +44,15 @@ def test_eligibility_order():
     assert auto_merge.eligibility(cfg, [CONFORMED], "feature", False, []) == ""
 
 
+def test_a_run_with_queued_findings_never_auto_merges():
+    cfg = _cfg(auto_merge=["feature"])
+    queued = {"type": "findings_queued", "phase": "review", "findings": [{"digest": "a" * 12}]}
+    assert auto_merge.eligibility(cfg, [queued, CONFORMED], "feature", False, []) == "findings_filed"
+    assert auto_merge.eligibility(cfg, [queued], "feature", True, []) == "findings_filed"  # before conformance
+    assert auto_merge.eligibility(_cfg(auto_merge=["bug"]), [queued, CONFORMED], "feature", False, []) is None
+    assert "findings_filed" in auto_merge.SKIP_REASONS
+
+
 def test_latest_conformance_wins():
     cfg = _cfg(auto_merge=["feature"])
     events = [CONFORMED, {"type": "conformance_checked", "passed": False}]

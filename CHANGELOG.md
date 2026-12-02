@@ -7,15 +7,20 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.32] - 2026-12-03
+
+### Added
+- Knowledge graph K5: `autonomy.precedent: auto` answers a question set from accepted precedents, cites them in the spec and the PR body, and never lets the approval ramp auto-approve that phase; `validate` refuses it with `ci.auto_merge` and warns until 20 observed questions agree at 90%.
+
 ## [3.31] - 2026-12-02
 
 ### Added
-
-- Knowledge graph K5: `autonomy.precedent: auto` answers a question set from accepted precedents, cites them in the spec and the PR body, and never lets the approval ramp auto-approve that phase; `validate` refuses it with `ci.auto_merge` and warns until 20 observed questions agree at 90%.
+- `autonomy.residual_findings: issue`, now the engine's default for a pack with no `autonomy:` block: the `medium` and `high` findings a phase's refine rounds or a plan task's review leave open no longer stop the run. The runner queues them and, once `finish` has opened the pull request, files one GitHub issue per finding (labels `agentflow:review-finding` and `severity:<level>`) and links them under the PR's open findings. `critical` and unknown severities, and any finding of a `vuln` run or one under the security overlay, still go to a human. A finding that cannot be filed stops the run as `finding_untracked` (`retry` files it again, `approve` ships it as text in the PR). A run that filed issues is never auto-merged (`auto_merge_skipped` reason `findings_filed`), and the conformance audit reports its unapproved findings as missed.
 
 ## [3.30] - 2026-12-02
 
 ### Added
+- `agentflow graph diagram` (repos, module, flow, trace) as Mermaid, the dashboard's Graph tab and a run page Trace tab (K6).
 - A gate's output goes to its `gates/<step>/<gate>.log` as the command prints it, and `status`, `agents` and the dashboard run card show a running-gate line (gate, tier, minutes against its timeout, the median of its last passing durations, the log's last line) from the new `gate_started` event; `doctor` and `metrics` warn when a gate's median is above 70 % of its timeout.
 - `gates.<name>.timeout_min` sets one gate's timeout in place of `defaults.gate_timeout_min`, and `gates.<name>.report` names the JUnit file a gate writes.
 - A fix round starts with the failed tests: a gate with `affected` and a `report` (or a readable output tail) first runs on the files it failed on, and the full set only runs when that passes.

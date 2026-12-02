@@ -1,0 +1,413 @@
+"""graph_walk: resolving a target by lookup and the module view, over a real built index."""
+
+from __future__ import annotations
+
+import builtins
+import os
+import re
+import sqlite3
+
+import pytest
+import test_graph_cli as cli
+import test_graph_context as ctx
+from conftest import run_git
+
+from agentflow import graph_build, graph_impact, graph_store, graph_walk
+from agentflow.config import load_config
+from agentflow.graph_walk import Ambiguous, Indexed, Missing, Target
+
+graph_repo = ctx.graph_repo  # the trace tests build on the context layer's repositories (backlog, specs, runs)
+graph_repo_with_runs = ctx.graph_repo_with_runs
+
+EXTRA = {
+    "pkg/pyproject.toml": b'[project]\nname = "toypkg"\nversion = "1"\n',
+    "api/routes.py": (b"from fastapi import FastAPI\n\nfrom pkg.cap import RunCapHold\nfrom pkg.slots import lease\n\n"
+                      b"app = FastAPI()\n\n\n@app.get(\"/users/{id}\")\ndef get_user(id: str):\n"
+                      b"    lease()\n    return RunCapHold().hold()\n"),
+    "misc/dup.py": b"def get_user():\n    return 0\n",  # a second `get_user`, which nothing calls
+}
+ROUTE = "http:GET:/users/:"  # the key the build gives `@app.get("/users/{id}")`
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    """The K1 toy repository plus a package, a FastAPI route and a duplicated name, indexed once."""
+    root = cli.make_repo(tmp_path_factory.mktemp("walk") / "repo")
+    for path, data in EXTRA.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(data)
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "more")
+    graph_build.build(root, load_config(root / ".agentflow" / "config.yaml"), download=False)
+    return root
+
+
+@pytest.fixture(scope="module")
+def conn(built):
+    handle = graph_store.open_read(cli.store_of(built))
+    yield handle
+    handle.close()
+
+
+def file_id(conn, path: str) -> str:
+    return next(n.id for n in graph_store.nodes_at(conn, path) if n.kind in ("file", "doc"))
+
+
+def paths_of(conn, sub) -> dict[str, graph_walk.DNode]:
+    """The walk's nodes by file path (every key is a store node id)."""
+    out = {}
+    for node in sub.nodes:
+        found = graph_store.node(conn, node.key)
+        assert found is not None
+        out[found.path] = node
+    return out
+
+
+def edges_of(conn, sub) -> set[tuple[str, str, str, str, bool]]:
+    def path(key: str) -> str:
+        return graph_store.node(conn, key).path
+
+    return {(path(e.src), path(e.dst), e.kind, e.label, e.heuristic) for e in sub.edges}
+
+
+def target(conn, view: str, text: str) -> Target:
+    found = graph_walk.resolve(conn, view, text)
+    assert isinstance(found, Target), found
+    return found
+
+
+# --- resolve ---
+
+
+def test_resolve_forms(conn):
+    cap = file_id(conn, "pkg/cap.py")
+    assert target(conn, "module", cap).node.id == cap
+    assert target(conn, "flow", cap).node.id == cap
+    route = target(conn, "flow", ROUTE).node
+    assert (route.kind, route.name, route.path) == ("route", ROUTE, "api/routes.py")
+    assert target(conn, "module", "pkg/cap.py").node.id == cap
+    assert target(conn, "module", "pkg") == Target(None, "pkg/")
+    assert target(conn, "module", "pkg/") == Target(None, "pkg/")
+    assert target(conn, "module", "docs/guide.md").node.kind == "doc"
+    package = next(n for n in graph_store.nodes_at(conn, "pkg/pyproject.toml") if n.kind == "package")
+    assert target(conn, "module", package.id).node.id == package.id
+    symbol = target(conn, "flow", "RunCapHold").node
+    assert (symbol.kind, symbol.id) == ("symbol", f"{cap.rsplit(':', 2)[0]}:symbol:pkg/cap.py#RunCapHold")
+    assert target(conn, "flow", "pkg/cap.py").node.id == cap
+
+
+def test_resolve_refusals(conn):
+    assert isinstance(graph_walk.resolve(conn, "module", ""), Missing)
+    assert isinstance(graph_walk.resolve(conn, "module", "x" * 513), Missing)
+    assert graph_walk.resolve(conn, "trace", "pkg/cap.py") == Missing("a file node is not a target of the trace view")
+    assert graph_walk.resolve(conn, "module", "nope.py") == Missing("no such target in the index: nope.py")
+    assert graph_walk.resolve(conn, "flow", "pkg") == Missing("no such target in the index: pkg")  # a prefix is module only
+    assert graph_walk.resolve(conn, "trace", "web") == Missing("no such target in the index: web")
+    route = graph_store.nodes_at(conn, "api/routes.py")
+    route_id = next(n.id for n in route if n.kind == "route")
+    assert graph_walk.resolve(conn, "module", route_id) == Missing("a route node is not a target of the module view")
+    package = next(n for n in graph_store.nodes_at(conn, "pkg/pyproject.toml") if n.kind == "package")
+    assert graph_walk.resolve(conn, "flow", package.id) == Missing("a package node is not a target of the flow view")
+    found = graph_walk.resolve(conn, "flow", "get_user")
+    assert isinstance(found, Ambiguous)
+    assert len(found.candidates) == 2 and list(found.candidates) == sorted(found.candidates)
+    assert all(c.endswith("#get_user") for c in found.candidates)
+
+
+def test_resolve_cuts_the_text_in_a_missing_message(conn):
+    found = graph_walk.resolve(conn, "module", "n\x1b[31m" + "o" * 200)
+    assert isinstance(found, Missing)
+    assert found.message.startswith("no such target in the index: n\\x1b[31m")
+    assert "\x1b" not in found.message
+    assert len(found.message) == len("no such target in the index: ") + 80
+
+
+@pytest.mark.parametrize("view", ["module", "flow", "trace"])
+@pytest.mark.parametrize("text", ["../../etc/passwd", "pkg/../pkg/cap.py", "/etc/passwd", "%2e%2e/x", "C:\\x", "pkg/cap.py/"])
+def test_resolve_never_treats_text_as_a_path(conn, monkeypatch, view, text):
+    def refuse(*args, **kwargs):
+        raise AssertionError("resolve touched the file system")
+
+    monkeypatch.setattr(builtins, "open", refuse)
+    monkeypatch.setattr(os, "stat", refuse)
+    found = graph_walk.resolve(conn, view, text)
+    if text == "pkg/cap.py/" and view != "trace":
+        assert isinstance(found, Target)  # one trailing slash is dropped: the path is the file's own
+    else:
+        assert isinstance(found, Missing)
+        assert found.message.startswith("no such target in the index: ") or found.message.endswith(f"of the {view} view")
+
+
+def test_resolve_trace_item_and_spec_doc(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    assert repo.node("item:web") is not None
+    assert repo.read(lambda c: target(c, "trace", "web").node.id) == "item:web"
+    assert repo.read(lambda c: target(c, "trace", "item:web").node.id) == "item:web"
+    assert repo.read(lambda c: target(c, "trace", "docs/specs/web.md").node.id) == "item:web"
+    assert repo.read(graph_walk.resolve, "trace", "run:20261129-0900-web") == Missing(
+        "a run node is not a target of the trace view")
+
+
+def test_resolve_trace_doc_specifying_two_items_is_ambiguous(graph_repo):
+    both = ctx.BACKLOG.replace("docs/specs/core.md", "docs/specs/web.md")
+    graph_repo.commit({"backlog.yml": both.encode()})
+    graph_repo.build()
+    found = graph_repo.read(graph_walk.resolve, "trace", "docs/specs/web.md")
+    assert found == Ambiguous(("item:core", "item:web"))
+
+
+# --- the module view ---
+
+
+def test_module_of_a_file_depth_1(conn):
+    sub = graph_walk.module(conn, target(conn, "module", "pkg/cap.py"), 1, 60)
+    assert sub.view == "module" and not sub.stopped
+    nodes = paths_of(conn, sub)
+    assert set(nodes) == {"pkg/cap.py", "pkg/slots.py", "tests/test_cap.py", "api/routes.py"}
+    assert nodes["pkg/cap.py"].layer == 0 and nodes["pkg/cap.py"].group == "module pkg/cap.py"
+    for path in ("pkg/slots.py", "tests/test_cap.py", "api/routes.py"):
+        assert (nodes[path].layer, nodes[path].group) == (1, "")
+    assert all(n.kind == "file" and n.label.startswith("file ") for n in sub.nodes)
+    assert nodes["pkg/cap.py"].label == "file pkg/cap.py"
+    assert edges_of(conn, sub) == {
+        ("pkg/cap.py", "pkg/slots.py", "imports", "imports", False),
+        ("pkg/cap.py", "pkg/slots.py", "references", "references", True),  # RunCapHold.hold calls lease
+        ("api/routes.py", "pkg/cap.py", "imports", "imports", False),
+        ("api/routes.py", "pkg/cap.py", "references", "references", True),  # get_user uses RunCapHold
+        ("tests/test_cap.py", "pkg/cap.py", "imports", "imports", False),
+        ("tests/test_cap.py", "pkg/cap.py", "tests", "tests", True),
+        ("tests/test_cap.py", "pkg/cap.py", "references", "references", True),  # test_hold uses RunCapHold
+    }  # api/routes.py imports pkg/slots.py too, but neither end is in the module: no edge
+    assert {i.repo for i in sub.indexed} == {""} and len(sub.indexed) == 1
+
+
+def test_module_of_a_doc_is_one_labelled_node(conn):
+    sub = graph_walk.module(conn, target(conn, "module", "README.md"), 1, 60)
+    assert [(n.kind, n.label, n.group) for n in sub.nodes] == [("doc", "doc README.md", "module README.md")]
+    assert sub.edges == ()
+
+
+def test_module_of_a_directory_and_a_package(conn):
+    package = next(n for n in graph_store.nodes_at(conn, "pkg/pyproject.toml") if n.kind == "package")
+    by_dir = graph_walk.module(conn, target(conn, "module", "pkg/"), 1, 60)
+    by_package = graph_walk.module(conn, target(conn, "module", package.id), 1, 60)
+    assert by_dir == by_package
+    nodes = paths_of(conn, by_dir)
+    inside = {p for p, n in nodes.items() if n.group}
+    assert inside == {"pkg/cap.py", "pkg/pyproject.toml", "pkg/slots.py"}
+    assert {nodes[p].group for p in inside} == {"module pkg"}
+    assert {p for p, n in nodes.items() if not n.group} == {"api/routes.py", "tests/test_cap.py"}
+    assert ("pkg/cap.py", "pkg/slots.py", "imports", "imports", False) in edges_of(conn, by_dir)  # inside the module
+
+
+def test_module_depth_2_repeats_from_the_files_depth_1_added(conn):
+    root = target(conn, "module", "pkg/slots.py")
+    one = graph_walk.module(conn, root, 1, 60)
+    assert set(paths_of(conn, one)) == {"pkg/slots.py", "pkg/cap.py", "api/routes.py"}
+    assert ("api/routes.py", "pkg/cap.py", "imports", "imports", False) not in edges_of(conn, one)  # both ends outside
+    two = graph_walk.module(conn, root, 2, 60)
+    nodes = paths_of(conn, two)
+    assert set(nodes) == {"pkg/slots.py", "pkg/cap.py", "api/routes.py", "tests/test_cap.py"}
+    assert nodes["tests/test_cap.py"].layer == 2
+    assert ("api/routes.py", "pkg/cap.py", "imports", "imports", False) in edges_of(conn, two)
+    assert ("tests/test_cap.py", "pkg/cap.py", "tests", "tests", True) in edges_of(conn, two)
+    assert graph_walk.module(conn, root, 3, 60) == two  # nothing is left to add
+
+
+def test_module_edges_name_only_nodes_of_the_walk(conn):
+    for text in ("pkg/cap.py", "pkg/", "tests/test_cap.py"):
+        sub = graph_walk.module(conn, target(conn, "module", text), 2, 60)
+        keys = {n.key for n in sub.nodes}
+        assert len(keys) == len(sub.nodes)
+        assert all(e.src in keys and e.dst in keys and e.src != e.dst for e in sub.edges)
+
+
+def test_module_labels_are_clean(conn):
+    sub = graph_walk.module(conn, target(conn, "module", "b\u202e.py"), 1, 60)
+    assert [n.label for n in sub.nodes] == ["file b_.py"]
+    assert [n.group for n in sub.nodes] == ["module b_.py"]
+
+
+def test_module_walk_stops_at_the_hard_stop(conn, monkeypatch):
+    monkeypatch.setattr(graph_walk, "HARD_STOP", 1)
+    sub = graph_walk.module(conn, target(conn, "module", "pkg/cap.py"), 3, 2)
+    assert sub.stopped and len(sub.nodes) == 2
+    keys = {n.key for n in sub.nodes}
+    assert all(e.src in keys and e.dst in keys for e in sub.edges)
+    wide = graph_walk.module(conn, target(conn, "module", "pkg/"), 1, 2)  # three files are in the module itself
+    assert wide.stopped and len(wide.nodes) == 2
+
+
+def test_module_walk_that_fits_is_not_stopped(conn):
+    assert not graph_walk.module(conn, target(conn, "module", "pkg/"), 3, 60).stopped
+
+
+# --- flow ---
+
+
+def symbol_id(conn, path: str, name: str) -> str:
+    """The id of the symbol `name` defined in `path` (the name alone is ambiguous: `misc/dup.py` has a `get_user`)."""
+    hits = graph_store.search(conn, name, kind="symbol", limit=graph_store.SEARCH_MAX)
+    return next(h.node.id for h in hits if h.node.name == name and h.node.path == path)
+
+
+def by_label(sub) -> dict[str, graph_walk.DNode]:
+    return {n.label: n for n in sub.nodes}
+
+
+def label_edges(sub) -> set[tuple[str, str, str, bool]]:
+    name = {n.key: n.label for n in sub.nodes}
+    return {(name[e.src], name[e.dst], e.kind, e.heuristic) for e in sub.edges}
+
+
+def test_flow_from_a_route_steps_to_its_file(conn):
+    sub = graph_walk.flow(conn, target(conn, "flow", ROUTE), 4, 60, None, "")
+    nodes, edges = by_label(sub), label_edges(sub)
+    assert nodes["route GET /users/_"].layer == 0 and nodes["file api/routes.py"].layer == 0
+    assert ("file api/routes.py", "route GET /users/_", "contains", False) in edges
+    assert ("symbol get_user", "symbol RunCapHold", "references", True) in edges  # dashed: a heuristic edge
+    assert nodes["symbol RunCapHold"].layer == 1
+    assert ("file api/routes.py", "file pkg/slots.py", "imports", False) in edges
+    assert not sub.stopped
+    shallow = graph_walk.flow(conn, target(conn, "flow", ROUTE), 0, 60, None, "")  # the walk stops at depth
+    assert {n.layer for n in shallow.nodes} == {0} and "symbol RunCapHold" not in by_label(shallow)
+    keys = {n.key for n in shallow.nodes}
+    assert all(e.src in keys and e.dst in keys for e in shallow.edges)
+
+
+def test_flow_from_a_symbol_and_a_file(conn):
+    from_symbol = graph_walk.flow(conn, target(conn, "flow", symbol_id(conn, "api/routes.py", "get_user")), 4, 60, None, "")
+    from_file = graph_walk.flow(conn, target(conn, "flow", "api/routes.py"), 4, 60, None, "")
+    assert by_label(from_symbol)["symbol get_user"].layer == 0
+    assert by_label(from_file)["file api/routes.py"].layer == 0
+    for sub in (from_symbol, from_file):
+        assert ("file api/routes.py", "file pkg/slots.py", "imports", False) in label_edges(sub)  # an exact edge
+    assert "file misc/dup.py" not in by_label(from_symbol)  # the other `get_user` is not this one's file
+
+
+def test_flow_without_links_stops_at_the_edge(conn):
+    sub = graph_walk.flow(conn, target(conn, "flow", ROUTE), 4, 60, None, "app")
+    assert {n.kind for n in sub.nodes} <= {"route", "file", "symbol", "doc"}
+    assert [i.repo for i in sub.indexed] == [""]
+
+
+# --- the trace view ---
+
+RUN_ID = ctx.RUN
+SPEC_DOC = "docs/specs/web.md"
+PLAN_DOC = "docs/plans/2026-01-01-web.md"
+
+
+def layers_of(sub) -> dict[int, set[str]]:
+    out: dict[int, set[str]] = {}
+    for node in sub.nodes:
+        out.setdefault(node.layer, set()).add(node.label)
+    return out
+
+
+def trace_item(repo, **kwargs):
+    def walk(conn):
+        return graph_walk.trace(conn, target(conn, "trace", "web"), 60, **kwargs)
+
+    return repo.read(walk)
+
+
+def test_trace_from_an_item(graph_repo_with_runs):
+    sub = trace_item(graph_repo_with_runs)
+    layers = layers_of(sub)
+    assert sub.view == "trace" and not sub.stopped
+    assert layers[0] == {"item core"} and layers[1] == {"item web"}
+    assert layers[2] == {f"doc {SPEC_DOC}"}
+    assert layers[3] == {"section Web", "section Decisions"}  # the "Use SQLite" decision is not drawn
+    assert layers[4] == {f"doc {PLAN_DOC}"}
+    assert layers[5] == {f"run {RUN_ID}", "run 20261129-0901-other"}  # both runs are on module `web`
+    assert layers[6] == {"PR _7"}  # `#` is not a label character (§3), so clean() gives `_`
+    assert layers[7] == {"file pkg/a.py"}
+    assert sorted(layers) == list(range(8))
+    assert {n.kind for n in sub.nodes}.isdisjoint({"answer", "decision", "question"})
+    assert all(not e.heuristic for e in sub.edges)
+    assert not any(n.current for n in sub.nodes)
+    keys = {n.key for n in sub.nodes}
+    assert all(e.src in keys and e.dst in keys for e in sub.edges)
+    kinds = {(e.src, e.dst, e.kind) for e in sub.edges}
+    repo = graph_repo_with_runs.repo_id
+    assert ("item:web", "item:core", "depends_on") in kinds
+    assert (f"{repo}:doc:{SPEC_DOC}#", "item:web", "specifies") in kinds
+    assert (f"{repo}:doc:{PLAN_DOC}#", "item:web", "implements") in kinds
+    assert (f"run:{RUN_ID}", f"{repo}:doc:{PLAN_DOC}#", "implements") in kinds
+    assert (f"run:{RUN_ID}", "pr:7", "contains") in kinds
+    assert (f"run:{RUN_ID}", f"{repo}:file:pkg/a.py#", "touches") in kinds
+    from agentflow import graph_diagram
+
+    text = graph_diagram.mermaid(graph_diagram.build(sub, 60, target="web"))
+    assert "flowchart TD" in text
+
+
+def test_trace_from_a_spec_doc(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    root = repo.read(lambda conn: target(conn, "trace", SPEC_DOC))
+    assert root.node.id == "item:web"
+    assert repo.read(lambda conn: graph_walk.trace(conn, root, 60)) == trace_item(repo)
+
+
+def test_trace_run_id_marks_current(graph_repo_with_runs):
+    sub = trace_item(graph_repo_with_runs, run_id=RUN_ID)
+    assert {n.key for n in sub.nodes if n.current} == {f"run:{RUN_ID}", "pr:7"}
+    other = trace_item(graph_repo_with_runs, run_id="20261129-0901-other")
+    assert {n.key for n in other.nodes if n.current} == {"run:20261129-0901-other"}  # it holds no PR
+
+
+def test_trace_runs_false_stops_after_plans(graph_repo_with_runs):
+    sub = trace_item(graph_repo_with_runs, runs=False)
+    assert max(n.layer for n in sub.nodes) == 4
+    assert {n.kind for n in sub.nodes}.isdisjoint({"run", "pr", "file"})
+    assert "touches" not in {e.kind for e in sub.edges}
+
+
+def test_trace_from_a_run_root(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+
+    def walk(conn):
+        root = Target(graph_store.node(conn, f"run:{RUN_ID}"))
+        return graph_walk.trace(conn, root, 60, run_id=RUN_ID)
+
+    sub = repo.read(walk)
+    layers = layers_of(sub)
+    assert layers[0] == {f"doc {SPEC_DOC}", f"doc {PLAN_DOC}"}
+    assert layers[1] == {f"run {RUN_ID}"} and layers[2] == {"PR _7"} and layers[3] == {"file pkg/a.py"}
+    assert sorted(layers) == [0, 1, 2, 3]
+    assert "answer" not in {n.kind for n in sub.nodes}
+    assert {n.key for n in sub.nodes if n.current} == {f"run:{RUN_ID}", "pr:7"}
+    assert all(not e.heuristic for e in sub.edges)
+
+
+def test_trace_hard_stop_keeps_the_root_and_says_so(graph_repo_with_runs, monkeypatch):
+    repo = graph_repo_with_runs
+    monkeypatch.setattr(graph_walk, "HARD_STOP", 4)
+    sub = repo.read(lambda conn: graph_walk.trace(conn, target(conn, "trace", "web"), 1))
+    assert sub.stopped and len(sub.nodes) == 4
+    assert "item:web" in {n.key for n in sub.nodes}
+    keys = {n.key for n in sub.nodes}
+    assert all(e.src in keys and e.dst in keys for e in sub.edges)
+
+
+# --- the index's own line ---
+
+
+def test_indexed_line(conn, built):
+    commit = run_git(built, "rev-parse", "HEAD").strip()
+    line = graph_walk._indexed(conn, "")
+    assert line.repo == "" and line.commit == commit[:8]
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", line.indexed_on)
+    assert line.indexed_on == graph_impact.indexed_on(graph_store.meta(conn)["built_at"])
+    assert graph_walk._indexed(conn, "app").repo == "app"
+
+
+def test_indexed_line_of_an_odd_store():
+    odd = sqlite3.connect(":memory:")
+    odd.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    odd.executemany("INSERT INTO meta VALUES (?, ?)", [("commit", "not hex!\n"), ("built_at", "soon")])
+    assert graph_walk._indexed(odd, "lib") == Indexed("lib", "", "date unknown")
+    empty = sqlite3.connect(":memory:")
+    empty.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    assert graph_walk._indexed(empty, "") == Indexed("", "", "date unknown")

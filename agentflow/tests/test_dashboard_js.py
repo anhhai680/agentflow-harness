@@ -1553,6 +1553,124 @@ def test_removing_every_row_of_a_user_models_map_deletes_your_key():
     assert got[2] == [{"key": ["agents", "codex", "models"], "value": {}}]  # the pack form is as before
 
 
+# ---- the Graph tab and the run page's Trace tab (K6)
+# A page with no DOM: `el` and `document` record what they build, and an `innerHTML` write throws.
+GRAPH_DOM = r"""
+globalThis.Node = Object;
+var made = (tag, ns) => {
+  const n = {tag, ns, attrs: {}, c: [], on: {}, textContent: "", p: {}, setAttribute(k, v) { n.attrs[k] = String(v); },
+             append(...k) { n.c.push(...k.flat()); }, replaceChildren(...k) { n.c = k.flat(); }, addEventListener(t, f) { n.on[t] = f; }};
+  Object.defineProperty(n, "innerHTML", {set() { throw new Error("innerHTML written"); }, enumerable: false});
+  return n;
+};
+document = {createElementNS: (ns, tag) => made(tag, ns), createElement: (tag) => made(tag, null), createTextNode: (t) => t};
+el = (tag, p, ...c) => { const n = made(tag, null); n.p = p || {}; n.c = c.flat().filter((x) => x); if (n.p.onclick) n.on.click = n.p.onclick; return n; };
+var walkAll = (n) => (typeof n === "object" && n ? [n, ...(n.c || []).flatMap(walkAll)] : []);
+var texts = (n) => walkAll(n).flatMap((x) => [x.p && x.p.text, x.textContent]).concat(
+  walkAll(n).flatMap((x) => (x.c || []).filter((k) => typeof k === "string"))).filter((t) => t);
+var dump = (n) => (typeof n === "object" && n ? {tag: n.tag, attrs: n.attrs, p: n.p, text: n.textContent, c: n.c.map(dump)} : n);
+var boxes = (count) => Array.from({length: count}, (_, i) => ({id: "n" + i, key: "", kind: "file", label: "f" + i, layer: i % 3, order: Math.floor(i / 3), group: "", current: false}));
+"""
+
+
+def test_graph_tab_hidden_when_disabled():
+    shown = js(["graph.js"], "args.map(graphTabShown)", [
+        {"graph": {"enabled": False, "repos": False}}, {"graph": {"enabled": True, "repos": False}}, {}, None, {"graph": None}])
+    assert shown == [False, True, False, False, False]
+
+
+def test_graph_picker_without_repos():
+    assert js(["graph.js"], "graphViewNames(false)", None) == ["module", "flow", "trace"]
+    assert js(["graph.js"], "graphViewNames(true)", None) == ["module", "flow", "trace", "repos"]
+    assert js(["graph.js"], "args.map(graphShows)", ["repos", "module", "flow", "trace"]) == [
+        {"target": False, "depth": False}, {"target": True, "depth": True}, {"target": True, "depth": True},
+        {"target": True, "depth": False}]
+    # each parameter once, a target the repos view does not take, a depth only where the server takes one, no target no request
+    assert js(["graph.js"], "graphQuery('repos', 'x', '3')", None) == "view=repos"
+    assert js(["graph.js"], "graphQuery('module', 'a b&c', '2')", None) == "view=module&target=a+b%26c&depth=2"
+    assert js(["graph.js"], "graphQuery('trace', 'item:web', '2')", None) == "view=trace&target=item%3Aweb"
+    assert js(["graph.js"], "graphQuery('flow', 'x', '')", None) == "view=flow&target=x"
+    assert js(["graph.js"], "[graphQuery('module', '', ''), graphQuery('flow', '   ', '2')]", None) == [None, None]
+
+
+def test_graph_js_labels_are_text():
+    label = "<img onerror=a()>"  # short: a longer label is cut for the box, and this one must arrive whole
+    answer = {"view": "module", "indexed": [{"repo": "web", "commit": "abc1234", "indexed_on": "2026-12-01"}],
+              "nodes": [{"id": "n0", "key": "a.py", "kind": "file", "label": label, "layer": 0, "order": 0, "group": "", "current": True}],
+              "groups": [], "edges": [], "more": 0, "more_plus": False, "mermaid": "flowchart LR\n"}
+    got = js(["graph.js"], GRAPH_DOM + "const into = made('div'); drawGraph(args, into); walkAll(into).map(dump)", answer)
+    rects = [n for n in got if n["tag"] == "rect"]
+    words = [n for n in got if n["tag"] == "text"]
+    assert len(rects) == 1 and words[0]["text"] == label  # the label is a text node's content, set as text
+    for n in got:  # and is no attribute, id or class
+        assert all("<" not in value for value in n["attrs"].values()), n
+        assert all("<" not in str(value) for key, value in n["p"].items() if key != "text"), n
+    assert {name for n in got for name in n["attrs"]} <= {
+        "viewBox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "class", "stroke-dasharray", "text-anchor", "data-kind"}
+
+
+def test_graph_svg_up_to_60_mermaid_above():
+    def draw(count, extra=""):
+        answer = {"view": "module", "indexed": [], "nodes": [], "groups": [], "edges": [], "more": 0, "more_plus": False,
+                  "mermaid": "flowchart LR\n  n0[\"f0\"]\n"}
+        return js(["graph.js"], GRAPH_DOM + f"""const a = {{...args, nodes: boxes({count})}}; {extra}
+          const into = made('div'); drawGraph(a, into); const all = walkAll(into);
+          [all.filter((n) => n.tag === 'svg').length, all.filter((n) => n.tag === 'pre').map((n) => n.textContent || n.p.text),
+           all.filter((n) => n.tag === 'button').map((n) => n.p.text), all.filter((n) => n.tag === 'rect').map((n) => [n.attrs.x, n.attrs.y]),
+           all.filter((n) => n.tag === 'line').map((n) => [n.attrs.x1, n.attrs.y1, n.attrs.x2, n.attrs.y2, n.attrs['stroke-dasharray'] || null])]""", answer)
+    svg, pre, buttons, rects, lines = draw(60, "a.edges = [{src: 'n0', dst: 'n1', label: 'imports', dashed: false}, {src: 'n1', dst: 'n4', label: '', dashed: true}, {src: 'n0', dst: 'gone', label: '', dashed: false}];")
+    assert svg == 1 and len(rects) == 60
+    assert rects[:5] == [["0", "0"], ["200", "0"], ["400", "0"], ["0", "60"], ["200", "60"]]  # layer * 200, order * 60
+    assert pre == ["flowchart LR\n  n0[\"f0\"]\n"] and "Copy" in buttons  # Mermaid and Copy sit under the drawing too
+    assert lines == [["160", "18", "200", "18", None], ["360", "18", "200", "78", "4 3"]]  # the edge to no node is not drawn
+    svg, pre, buttons, rects, lines = draw(61)
+    assert svg == 0 and rects == [] and lines == []  # too many to draw: the text and its Copy button
+    assert pre == ["flowchart LR\n  n0[\"f0\"]\n"] and "Copy" in buttons
+    assert draw(0)[0] == 0  # nothing to draw: no svg
+
+
+def test_graph_trace_runs_top_down():
+    answer = {"view": "trace", "indexed": [], "nodes": [], "groups": [], "edges": [], "more": 0, "more_plus": False, "mermaid": ""}
+    got = js(["graph.js"], GRAPH_DOM + """const into = made('div'); drawGraph({...args, nodes: [
+      {id: 'a', key: '', kind: 'item', label: 'i', layer: 1, order: 0, group: '', current: false},
+      {id: 'b', key: '', kind: 'run', label: 'r', layer: 2, order: 1, group: '', current: false}], edges: [{src: 'a', dst: 'b', label: '', dashed: false}]}, into);
+      walkAll(into).filter((n) => n.tag === 'rect' || n.tag === 'line').map((n) => [n.tag, n.attrs.x, n.attrs.y, n.attrs.x1, n.attrs.y1, n.attrs.x2, n.attrs.y2])""", answer)
+    assert got == [["line", None, None, "80", "96", "280", "120"],  # the lines first, under the boxes
+                   ["rect", "0", "60", None, None, None, None], ["rect", "200", "120", None, None, None, None]]  # layer * 60 down, order * 200 across
+
+
+def test_graph_click_routes():
+    nodes = [{"kind": kind, "key": "k"} for kind in ("file", "doc", "package", "symbol", "route", "item", "run", "pr", "repo", "link",
+                                                     "section", "requirement", "more")]
+    got = js(["graph.js"], "args.map(graphClick)", [*nodes, {"kind": "file", "key": ""}, {"kind": "symbol"}])
+    assert got == [{"view": "module", "target": "k"}] * 3 + [{"view": "flow", "target": "k"}] * 2 + [{"view": "trace", "target": "k"}] + \
+        [None] * 9
+
+
+def test_graph_candidates_are_buttons():
+    answer = {"candidates": ["web:file:a.py", "web:file:b.py"]}
+    got = js(["graph.js"], GRAPH_DOM + """var sent = []; graphGo = (query) => sent.push(query); graphUi.view = 'flow';
+      const into = made('div'); drawGraph(args, into);
+      const buttons = walkAll(into).filter((n) => n.tag === 'button'); buttons[1].on.click();
+      [buttons.map((n) => n.p.text), sent, walkAll(into).filter((n) => n.tag === 'svg').length]""", answer)
+    assert got == [["web:file:a.py", "web:file:b.py"], [{"view": "flow", "target": "web:file:b.py"}], 0]
+
+
+def test_run_trace_tab_shows_note_and_indexed():
+    assert js([VIEWS_STUB, "run.js"], "[RUN_TABS.includes('trace'), RUN_TAB_LABEL.trace]", None) == [True, "Trace"]
+    empty = {"view": "trace", "indexed": [{"repo": "web", "commit": "abc1234", "indexed_on": "2026-12-01"}], "nodes": [], "groups": [],
+             "edges": [], "more": 0, "more_plus": False, "mermaid": "", "note": "This run's item is not in the index."}
+    got = js(["graph.js"], GRAPH_DOM + "const n = traceNode(args); [texts(n), walkAll(n).filter((x) => x.tag === 'svg').length]", empty)
+    assert any("This run's item is not in the index." in t for t in got[0])
+    assert any("abc1234" in t and "2026-12-01" in t for t in got[0]) and got[1] == 0  # no nodes: no drawing
+    full = {**empty, "nodes": [{"id": "n0", "key": "", "kind": "item", "label": "web", "layer": 1, "order": 0, "group": "", "current": True}]}
+    assert js(["graph.js"], GRAPH_DOM + "walkAll(traceNode(args)).filter((x) => x.tag === 'svg').length", full) == 1
+    # the tab asks for the run's trace once, keeps it, and redraws only while it is the open tab
+    seen = js_async(["graph.js"], GRAPH_DOM + """var paths = [], drawn = 0; runPath = (id) => '/api/runs/' + id;
+      api = async (path) => { paths.push(path); return args; }; renderRun = () => { drawn++; };
+      ui = {run: {id: 'r1', tab: 'trace', detail: {run_id: 'r1'}}};
+      loadRunTrace('r1').then(() => [paths, ui.trace.runId, ui.trace.data.note, drawn])""", empty)
+    assert seen == [["/api/runs/r1/trace"], "r1", "This run's item is not in the index.", 1]
 def test_the_inbox_card_draws_each_precedent_line_as_text():
     item = {"precedents": [{"question": "q1", "lines": ["Precedent: option B, <b>run</b>", "> x", "Model's reason: y"]}]}
     node = js(["inbox.js"], FAKE_EL + "inboxPrecedents(args)", item)
