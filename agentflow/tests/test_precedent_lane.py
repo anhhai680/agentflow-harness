@@ -1,0 +1,361 @@
+"""precedent_lane: retrieval from the pinned snapshot, the read-only session, `precedent_found`, and both raise sites."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+
+import pytest
+from test_autonomy import ASK_AT_CHECKPOINT, ASKED, PIPE, done
+from test_feature_lane import BIG
+from test_graph_lane import CODE, GRAPH, _commit, events, pinned, prompts
+
+from agentflow import graph_pin, graph_store, pack, precedent, precedent_lane
+from agentflow.config import Phase, Step
+from agentflow.hitl import approve
+from agentflow.pipeline import RunOptions, advance, start
+from agentflow.state import Run
+
+KEY = "verify/verify"
+SESSION = KEY + precedent.PRECEDENT_MARK
+DECISIONS = {"docs/decisions.md": "# Decisions log\n\n## Decisions\n\n- widget-config-format-yaml\n"}
+TEXT = "Which widget config format should the parser read?"
+QUESTION = {"id": "q1", "question": TEXT, "kind": "ambiguity",
+            "options": [{"key": "A", "label": "YAML", "recommended": True}, {"key": "B", "label": "TOML"}]}
+OBSERVE = {"autonomy": {"precedent": "observe"}}
+
+
+@pytest.fixture
+def prepo(flow_repo):
+    flow_repo.configure({**BIG, **GRAPH, **OBSERVE})
+    _commit(flow_repo.root, {**CODE, **DECISIONS})
+    return flow_repo
+
+
+def _decision(flow_repo, run) -> str:
+    conn = graph_store.open_read(graph_pin.snapshot_path(run), checkout=pack.checkout_root(flow_repo.root))
+    try:
+        hits = graph_store.search(conn, TEXT, kind="decision")
+    finally:
+        conn.close()
+    assert hits, "the decision is indexed"
+    return hits[0].node.id
+
+
+def _reply(node: str | None, option: str | None, why: str = "the log decided it") -> dict:
+    entry = {"question": "q1", "node": node, "option": option, "why": why}
+    return {"final_text": json.dumps({"status": "done", "summary": "s", "signals": {"precedents": [entry]}})}
+
+
+def look(flow_repo, run, questions=(QUESTION,), kind="needs_human", key=KEY):
+    return flow_repo.executor(run).look_for_precedents(kind, key, list(questions))
+
+
+def test_an_accepted_precedent_is_recorded_and_shown(prepo):
+    run = pinned(prepo)
+    node = _decision(prepo, run)
+    prepo.script({SESSION: [_reply(node, "A")]})
+    shown = look(prepo, run)
+    found = events(run, "precedent_found")
+    assert len(found) == 1 and found[0]["key"] == KEY
+    entry = found[0]["entries"][0]
+    assert entry["verdict"] == "accepted" and entry["proposed"] == {"node": node, "option": "A"}
+    assert entry["cite"].startswith("previously decided at docs/decisions.md:") and entry["quote"]
+    assert shown["q1"][0].startswith("Precedent: option A, previously decided at docs/decisions.md:")
+    assert events(run, "precedent_started")[0]["key"] == SESSION
+    assert not events(run, "sizer_started") and not events(run, "sizer_finished")
+
+
+def test_the_session_prompt_marks_candidates_as_data(prepo):
+    run = pinned(prepo)
+    node = _decision(prepo, run)
+    prepo.script({SESSION: [_reply(None, None)]})
+    look(prepo, run)
+    (prompt,) = prompts(prepo, SESSION)
+    assert precedent_lane.DATA_LEAD in prompt and f"node={node}" in prompt and "Change nothing" in prompt
+    assert events(run, "precedent_found")[0]["entries"][0]["verdict"] == "none"
+
+
+def test_no_candidate_no_session(prepo):
+    run = pinned(prepo)
+    q = {**QUESTION, "question": "Should the queue retry on timeout?"}
+    assert look(prepo, run, [q]) == {}
+    assert not prompts(prepo, SESSION) and not events(run, "precedent_started")
+    (found,) = events(run, "precedent_found")  # looked and found nothing: the log says so
+    assert found["key"] == KEY and "error" not in found
+    assert found["entries"] == [{"question": "q1", "candidates": [], "proposed": None, "verdict": "none"}]
+    assert look(prepo, run, [q]) == {} and len(events(run, "precedent_found")) == 1  # a resume does not look again
+
+
+def test_a_proposal_off_the_list_is_refused(prepo):
+    run = pinned(prepo)
+    prepo.script({SESSION: [_reply("x:decision:other.md#made-up", "A")]})
+    assert look(prepo, run) == {}
+    assert events(run, "precedent_found")[0]["entries"][0]["verdict"] == "refused:not_a_candidate"
+
+
+def test_a_boundary_question_gets_no_retrieval(prepo):
+    run = pinned(prepo)
+    assert look(prepo, run, [{**QUESTION, "kind": "boundary"}]) == {}
+    assert not prompts(prepo, SESSION) and not events(run, "precedent_started")  # the question is in no prompt
+    (found,) = events(run, "precedent_found")
+    assert found["entries"] == [{"question": "q1", "candidates": [], "proposed": None, "verdict": "none"}]
+
+
+NO_SIGNAL = {"final_text": json.dumps({"status": "done", "summary": "s"})}
+
+
+@pytest.mark.parametrize("act", [{"final_text": "not json"}, {"exit": 1, "stderr": "boom"}, NO_SIGNAL],
+                         ids=["not json", "non-zero exit", "no signals.precedents"])
+def test_a_failed_session_is_an_error_and_todays_path(prepo, act):
+    run = pinned(prepo)
+    prepo.script({SESSION: [act]})
+    assert look(prepo, run) == {}
+    (found,) = events(run, "precedent_found")
+    assert found["error"] and found["entries"][0]["verdict"] == "none" and found["entries"][0]["candidates"]
+    assert not events(run, "guard_tripped") and run.refresh()["status"] != "waiting_human"
+
+
+def test_an_edit_in_the_session_stops_the_run(prepo):
+    run = pinned(prepo)
+    node = _decision(prepo, run)
+    prepo.script({SESSION: [{"write": {"src/widget.py": "x = 1\n"}, **_reply(node, "A")}]})
+    ex = prepo.executor(run)
+    assert ex.look_for_precedents("needs_human", KEY, [QUESTION]) == precedent_lane.STOPPED
+    (tripped,) = events(run, "guard_tripped")
+    assert tripped["violations"][0]["kind"] == precedent.PRECEDENT_EDIT
+    assert run.refresh()["waiting"]["kind"] == "guard_violation"
+    assert not events(run, "precedent_found")
+
+
+def test_an_edit_in_the_session_refuses_a_restart_until_the_tree_is_back(prepo):
+    run = pinned(prepo)
+    node = _decision(prepo, run)
+    asks = {"result": {"status": "needs_human", "summary": "pick", "questions": [QUESTION]}}
+    prepo.script({SESSION: [{"write": {"src/widget.py": "x = 1\n"}, **_reply(node, "A")}], KEY: [asks, asks]})
+    step = Step(id="verify", type="agent", skill="verification-before-completion", role="build", prompt="step.md")
+    phase = Phase(name="verify", agent=None, model="sonnet", skip_if=None, steps=[step])
+    assert prepo.executor(run).run_agent_step(phase, step, KEY) == "stopped"
+    assert run.refresh()["waiting"]["kind"] == "guard_violation"
+    assert [e["violations"][0]["kind"] for e in events(run, "guard_tripped")] == [precedent.PRECEDENT_EDIT]
+    assert len(prompts(prepo, KEY)) == 1
+    approve(run, KEY, by="me")
+    assert prepo.executor(run).run_agent_step(phase, step, KEY) == "stopped"  # refused: src/widget.py is still edited
+    tripped = events(run, "guard_tripped")
+    assert len(tripped) == 2 and "reset src/widget.py first" in tripped[-1]["violations"][0]["detail"]
+    assert len(prompts(prepo, KEY)) == 1 and len(prompts(prepo, SESSION)) == 1  # nothing ran
+
+    (prepo.root / "src" / "widget.py").write_text("def parse_widget(text):\n    return text.split()\n", encoding="utf-8")
+    approve(run, KEY, by="me")
+    assert prepo.executor(run).run_agent_step(phase, step, KEY) == "stopped"  # the tree is back: the step runs again
+    assert len(prompts(prepo, KEY)) == 2
+
+
+def test_an_interrupted_session_is_compared_and_never_run_again(prepo):
+    run = pinned(prepo)
+    ex = prepo.executor(run)
+    run.emit("precedent_started", key=SESSION, **ex._repo_state())
+    assert look(prepo, run) == {}
+    (found,) = events(run, "precedent_found")
+    assert found["error"] == "interrupted" and not prompts(prepo, SESSION)
+    assert len(events(run, "precedent_started")) == 1
+
+
+def test_an_interrupted_session_that_edited_the_tree_stops_the_run(prepo):
+    run = pinned(prepo)
+    ex = prepo.executor(run)
+    run.emit("precedent_started", key=SESSION, **ex._repo_state())
+    (prepo.root / "src" / "widget.py").write_text("x = 1\n", encoding="utf-8")
+    assert look(prepo, run) == precedent_lane.STOPPED
+    (tripped,) = events(run, "guard_tripped")
+    assert tripped["violations"][0]["kind"] == precedent.PRECEDENT_EDIT and "src/widget.py" in tripped["violations"][0]["detail"]
+    assert run.refresh()["waiting"]["kind"] == "guard_violation"
+    assert not events(run, "precedent_found") and not prompts(prepo, SESSION) and len(events(run, "precedent_started")) == 1
+
+
+def test_resume_reuses_precedent_found(prepo):
+    run = pinned(prepo)
+    node = _decision(prepo, run)
+    prepo.script({SESSION: [_reply(node, "A")]})
+    first = look(prepo, run)
+    again = look(prepo, run)
+    assert again == first and len(prompts(prepo, SESSION)) == 1 and len(events(run, "precedent_found")) == 1
+
+
+def test_a_doc_decision_the_run_changed_is_not_a_candidate(prepo):
+    run = pinned(prepo)
+    ex = prepo.executor(run)
+    conn = graph_store.open_read(graph_pin.snapshot_path(run), checkout=pack.checkout_root(prepo.root))
+    try:
+        today = date.today()
+        assert ex.candidates(conn, QUESTION, [], today)
+        assert ex.candidates(conn, QUESTION, ["docs/decisions.md"], today) == []
+        assert ex.candidates(conn, QUESTION, None, today) == []  # unreadable changed paths drop every doc decision
+    finally:
+        conn.close()
+
+
+def test_unreadable_changed_paths_drop_every_doc_decision(prepo, monkeypatch):
+    run = pinned(prepo)
+
+    def unreadable(worktree, sha):
+        raise RuntimeError("git is gone")
+
+    monkeypatch.setattr(precedent_lane, "changed_since", unreadable)
+    assert look(prepo, run) == {}
+    assert not prompts(prepo, SESSION) and not events(run, "precedent_started")
+    (found,) = events(run, "precedent_found")
+    assert found["entries"][0]["candidates"] == [] and "error" not in found
+    assert not events(run, "graph_stale")
+
+
+def test_an_unreadable_snapshot_is_graph_stale_and_todays_path(prepo):
+    run = pinned(prepo)
+    graph_pin.snapshot_path(run).write_bytes(b"not a database")
+    assert look(prepo, run) == {}
+    assert events(run, "graph_stale") and not events(run, "precedent_found") and not prompts(prepo, SESSION)
+
+
+def test_resolver_reconcile_and_no_snapshot_do_not_look(prepo):
+    run = pinned(prepo)
+    reconcile = Step(id="reconcile", type="agent", role="plan", reconciles=True)
+    prepo.cfg.phases["define"] = Phase(name="define", agent=None, model="sonnet", skip_if=None, steps=[reconcile])
+    for key in (f"{KEY}/resolve-1", "define/reconcile", SESSION):
+        assert look(prepo, run, key=key) == {}
+    bare = prepo.new_run({"module": "demo"})
+    assert look(prepo, bare) == {}
+    assert look(prepo, run, [], kind="checkpoint") == {}  # a checkpoint with no questions asks nothing
+    assert not events(run, "precedent_found") and not prompts(prepo, SESSION)
+
+
+def test_off_writes_no_event(flow_repo):
+    flow_repo.configure({**BIG, **GRAPH})
+    _commit(flow_repo.root, {**CODE, **DECISIONS})
+    run = pinned(flow_repo)
+    before = [e["type"] for e in run.events.read()]
+    assert look(flow_repo, run) == {}
+    assert [e["type"] for e in run.events.read()] == before  # no event of K4's, and nothing else either
+    assert not prompts(flow_repo, SESSION)
+
+
+@pytest.fixture
+def holding(flow_repo):
+    """`prepo` with the runner allowed to take recommended answers: what observe mode must keep from a human."""
+    flow_repo.configure({**BIG, **GRAPH, "autonomy": {"precedent": "observe", "answer_recommended": True}})
+    _commit(flow_repo.root, {**CODE, **DECISIONS})
+    return flow_repo
+
+
+def _ask(flow_repo, run, reply: dict) -> None:
+    flow_repo.script({SESSION: [reply],
+                      KEY: [{"result": {"status": "needs_human", "summary": "pick", "questions": [QUESTION]}}]})
+    step = Step(id="verify", type="agent", skill="verification-before-completion", role="build", prompt="step.md")
+    phase = Phase(name="verify", agent=None, model="sonnet", skip_if=None, steps=[step])
+    assert flow_repo.executor(run).run_agent_step(phase, step, KEY) == "stopped"
+
+
+def test_an_accepted_precedent_reaches_a_human_and_the_inbox(holding):
+    run = pinned(holding)
+    _ask(holding, run, _reply(_decision(holding, run), "A"))
+    assert run.refresh()["waiting"]["kind"] == "needs_human"
+    (raised,) = events(run, "hitl_raised")
+    assert raised["notified"] is True  # `answer_recommended` would have settled it quietly: a person is told
+    assert events(run, "precedent_found")[0]["entries"][0]["verdict"] == "accepted"
+    inbox = run.inbox_path(KEY).read_text(encoding="utf-8").splitlines()
+    at = next(i for i, line in enumerate(inbox) if line.startswith("Precedent: option A, previously decided at docs/decisions.md:"))
+    assert inbox[at + 1].startswith("> ") and inbox[at + 2].startswith("Model's reason (model text, not a citation): the log")
+
+
+def test_a_set_with_no_accepted_precedent_is_still_the_runners(holding):
+    run = pinned(holding)
+    _ask(holding, run, _reply(None, None))
+    (raised,) = events(run, "hitl_raised")
+    assert raised["notified"] is False and "Precedent:" not in run.inbox_path(KEY).read_text(encoding="utf-8")
+
+
+ANSWERED_TODAY = (date.today() - timedelta(days=5)).strftime("%Y%m%d")
+OLD_DAY = (date.today() - timedelta(days=60)).strftime("%Y%m%d")
+
+
+def _finished_run(repo, run_id: str, qid: str, by: str, option: str = "B") -> None:
+    earlier = Run.create(repo.cfg, repo.root, "feature", {"module": "demo"}, run_id=run_id)
+    key = "plan/ask-0"
+    earlier.emit("hitl_raised", kind="needs_human", key=key, phase="plan", summary="s",
+                 questions=[{"id": qid, "question": f"Which {qid}?", "options": [], "evidence": [], "kind": "ambiguity"}])
+    earlier.emit("hitl_answered", by=by, key=key, answers={qid: option})
+    earlier.emit("run_finished")
+
+
+def test_model_answers_and_old_answers_are_never_candidates(flow_repo):
+    flow_repo.configure({**BIG, **GRAPH, "graph": {"enabled": True, "precedent_max_age_days": 30}, **OBSERVE})
+    _commit(flow_repo.root, {**CODE, **DECISIONS})
+    _finished_run(flow_repo, f"{ANSWERED_TODAY}-0900-new", "retrypolicy", "alice")
+    _finished_run(flow_repo, f"{ANSWERED_TODAY}-0901-bot", "cachettl", "runner")
+    _finished_run(flow_repo, f"{OLD_DAY}-0900-old", "oldtopic", "alice")
+    run = pinned(flow_repo)
+    ex = flow_repo.executor(run)
+    conn = graph_store.open_read(graph_pin.snapshot_path(run), checkout=pack.checkout_root(flow_repo.root))
+    try:
+        def found(qid: str) -> list[str]:
+            q = {**QUESTION, "question": qid}  # the text is the search: only the word that names this answer
+            return [c.node for c in ex.candidates(conn, q, [], date.today())]
+
+        assert [n.split("#")[0] for n in found("retrypolicy")] == [f"answer:{ANSWERED_TODAY}-0900-new"]
+        assert found("cachettl") == []  # the runner's own answer is never a precedent
+        assert found("oldtopic") == []  # older than `graph.precedent_max_age_days`
+    finally:
+        conn.close()
+
+
+def test_a_run_answer_is_proposed_and_shown(flow_repo):
+    flow_repo.configure({**BIG, **GRAPH, **OBSERVE})
+    _commit(flow_repo.root, {**CODE, **DECISIONS})
+    _finished_run(flow_repo, f"{ANSWERED_TODAY}-0900-new", "retrypolicy", "alice")
+    run = pinned(flow_repo)
+    q = {**QUESTION, "question": "Which retrypolicy should apply?"}
+    node = f"answer:{ANSWERED_TODAY}-0900-new#"
+    conn = graph_store.open_read(graph_pin.snapshot_path(run), checkout=pack.checkout_root(flow_repo.root))
+    try:
+        (chosen,) = [c.node for c in flow_repo.executor(run).candidates(conn, q, [], date.today())]
+    finally:
+        conn.close()
+    assert chosen.startswith(node)
+    entry = {"question": "q1", "node": chosen, "option": "B", "why": "asked before"}
+    flow_repo.script({SESSION: [{"final_text": json.dumps({"status": "done", "summary": "s",
+                                                           "signals": {"precedents": [entry]}})}]})
+    shown = look(flow_repo, run, [q])
+    assert shown["q1"][0].startswith("Precedent: option B, ") and ANSWERED_TODAY in shown["q1"][0]
+
+
+ASKED_SESSION = ASKED + precedent.PRECEDENT_MARK
+
+
+def _asking(flow_repo, option: str | None) -> Run:
+    """A run whose `define` asks QUESTION in questions.md and waits at an `answered_file` checkpoint, with a snapshot;
+    the precedent session proposes the doc decision with `option` (or nothing)."""
+    flow_repo.configure({**PIPE, **ASK_AT_CHECKPOINT, **GRAPH, **OBSERVE}, autopilot=True)
+    _commit(flow_repo.root, {**CODE, **DECISIONS})
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"module": "demo"}, RunOptions(to_phase="define"))
+    assert run.state["graph"]["path"]
+    reply = _reply(_decision(flow_repo, run), option) if option else _reply(None, None)
+    flow_repo.script({"define/ask": [done("asked", questions=[QUESTION])], ASKED_SESSION: [reply]})
+    return run
+
+
+def test_the_checkpoint_raise_site_shows_the_precedent_and_keeps_the_question_from_the_runner(flow_repo):
+    run = _asking(flow_repo, "A")
+    assert advance(run, flow_repo.cfg, RunOptions()) == "waiting_human"  # `answer_recommended` would have taken A
+    assert run.state["waiting"]["key"] == ASKED and run.state["waiting"]["kind"] == "checkpoint"
+    assert not flow_repo.events(run, "hitl_answered")
+    (found,) = flow_repo.events(run, "precedent_found")
+    assert found["key"] == ASKED and found["entries"][0]["verdict"] == "accepted"
+    (raised,) = flow_repo.events(run, "hitl_raised")
+    assert raised["notified"] is True
+    assert "Precedent: option A, previously decided at docs/decisions.md:" in run.inbox_path(ASKED).read_text(encoding="utf-8")
+
+
+def test_the_checkpoint_raise_site_with_no_precedent_is_todays_path(flow_repo):
+    run = _asking(flow_repo, None)
+    assert advance(run, flow_repo.cfg, RunOptions()) == "awaiting_approval"  # the runner took the recommended answer
+    assert [e["by"] for e in flow_repo.events(run, "hitl_answered")] == ["runner"]
+    assert flow_repo.events(run, "precedent_found")[0]["entries"][0]["verdict"] == "none"

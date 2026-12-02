@@ -23,6 +23,8 @@ CANDIDATES_PER_QUESTION = 3
 PRECEDENT_WHY_MAX = 200  # characters of a model's one-line reason kept
 PRECEDENT_MARK = "/precedent"  # the precedent session's key is f"{key}{PRECEDENT_MARK}"
 PRECEDENT_EDIT = "precedent_edit"  # the guard violation of a precedent session that changed the tree
+PRECEDENT_MAX_TURNS = 8  # turns of the read-only precedent session
+PRECEDENT_TIMEOUT_S = 180  # seconds it may run
 
 # The reasons a proposal is refused, in the order `dispose` checks them (the first failing check names the verdict).
 REASONS = ("not_a_candidate", "not_human", "superseded", "absent", "unknown_option", "reserved_kind")

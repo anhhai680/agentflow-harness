@@ -732,9 +732,12 @@ class StepControl:
             return "done"
         if self._waiting_on(key):
             return "stopped"
+        shown = self.look_for_precedents("checkpoint", key, questions)
+        if not isinstance(shown, dict):  # the precedent session changed the repository: the run is already stopped
+            return "stopped"
         raise_hitl(self.cfg, self.run, "checkpoint", key,
                    f"Answer the questions in {path} (every `Answer:` line), or run `agentflow answer {self.run.id}`.",
-                   questions)
+                   questions, precedents=shown)
         return "stopped"
 
     # ------------------------------------------------------------------ gates and commits
