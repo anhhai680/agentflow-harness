@@ -35,7 +35,7 @@ from typing import Literal, TextIO
 from agentflow import backlog_file, backlog_writes, graph_lane, graph_pin, graph_store
 from agentflow import brief as brief_mod
 from agentflow import lessons as lessons_mod
-from agentflow import (doubt, gitops, overlays, pack, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
+from agentflow import (doubt, gate_registry, gitops, overlays, pack, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
                        waves, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
                               ignored_settings, read_only_allow)
@@ -46,7 +46,7 @@ from agentflow.commit_checks import RUNNER_COMMITS, runner_head
 from agentflow.conditions import Ctx, fmt, skill_text
 from agentflow.context_pack import Pack
 from agentflow.config import (BRIEF_PLACEHOLDERS, EFFORT_BLOCK, PREAMBLE_SLOT, RUNNER_FLAGS, Config, Phase, Step, brief_partial,
-                              resolve_model, resolve_turn_cap, session_budget)
+                              gate_timeout_s, resolve_model, resolve_turn_cap, session_budget)
 from agentflow.feature_lane import FeatureLane
 from agentflow.flow_control import (
     StepControl,
@@ -76,6 +76,7 @@ Outcome = Literal["done", "skipped", "stopped"]
 Mode = Literal["first", "refine"]
 
 HOLD_POLL_S = 30.0  # short sleeps against the wall clock: a machine asleep must not stretch a wait
+TIMEOUT_POLL_S = 10.0  # how often a timed-out gate looks again for the other gates it waits on (`_settle_timeouts`)
 HOLD_SLACK_S = 60.0  # past `resetsAt`: clock drift must not spend the first call after a limit
 BACKOFF_START_S = 60.0
 BACKOFF_MAX_S = 900.0
@@ -636,6 +637,11 @@ class _StepRun:
     context_pack: Pack | None = None  # the pack `_prompt` put in the next call's prompt (`graph_lane`); None: none
 
 
+def _seconds(seconds: float) -> str:
+    """A gate's timeout for a stop summary: `1.2 s`, or minutes from a minute on (`30 min`)."""
+    return f"{seconds / 60:g} min" if seconds >= 60 else f"{seconds:g} s"
+
+
 def _mtime(path: Path) -> float | None:
     try:
         return path.stat().st_mtime
@@ -1100,6 +1106,8 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                 return "done"
 
             failed = self._failed_gates(sr)
+            if failed is None:  # a gate timed out twice (stopped), or a human paused or ended the run while it waited
+                return "stopped"
             sr.lead, sr.lead_fix = "", None  # the gate output it carried is stale now; fix prompts carry the new output
             expected = self.check_expect(sr, result, gates_failed=bool(failed))
             if expected == "stopped":
@@ -1128,14 +1136,16 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     def _idle_s(self, read_only: bool = False) -> tuple[float | None, float | None]:
         """The watchdog's two limits (`agents.idle_limit`): `watchdog.no_progress_min`, and while a tool call is open
-        at least `defaults.gate_timeout_min`, since a gate-length command writes nothing until it returns. 0: off.
+        at least the longest gate timeout (`defaults.gate_timeout_min`, or a gate's own `timeout_min` when larger),
+        since a gate-length command writes nothing until it returns. 0: off.
         A `read_only` session with no tool call open ends sooner, after `watchdog.read_only_idle_min` (0: no sooner);
         while one is open it keeps the same limit, since a reviewer may run a long command."""
         minutes = self.cfg.watchdog.no_progress_min
         if not minutes > 0:  # 0, and a value `validate` refuses, never arm a watchdog that fires at once
             return None, None
         idle = minutes * 60
-        tool = max(idle, self.cfg.defaults.gate_timeout_min * 60)
+        longest = max([self.cfg.defaults.gate_timeout_min, *(g.timeout_min or 0 for g in self.cfg.gates.values())])
+        tool = max(idle, longest * 60)
         quiet = self.cfg.watchdog.read_only_idle_min
         if read_only and quiet > 0:
             return min(minutes, quiet) * 60, tool
@@ -1390,8 +1400,9 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         )
         return _Turn(f"{lead}\n\n{self._prompt(sr)}", None)
 
-    def _failed_gates(self, sr: _StepRun) -> list[GateResult]:
+    def _failed_gates(self, sr: _StepRun) -> list[GateResult] | None:
         """The step's gates, then its doc checks (`checks:`, on the diff since the step started); the failed ones.
+        None when the step stopped or the run was halted while a timed-out gate waited (`_settle_timeouts`).
 
         A gate that already passed in this run on the tree the step has now, with the same command, is not run
         again (`run_gates_reusing`): that covers a `gates_first` step whose session changed nothing, and a step that
@@ -1405,22 +1416,80 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             first = [n for n in dict.fromkeys(self._last_fix_gates(sr)) if n in names] if sr.fixes else []
             log_dir = self.run.gate_log_dir(sr.key)
             tiered = self._gate_tier(sr, tree)
+
+            def run_set(which: list[str]) -> list[GateResult] | None:
+                got = run_gates_reusing(self.cfg, self.run, sr.key, which, self.worktree, log_dir, tree, **tiered)
+                record_results(self.run, sr.key, got, tree, with_tail=True)
+                return self._settle_timeouts(sr, got, tree)
+
             if first:
-                results = run_gates_reusing(self.cfg, self.run, sr.key, first, self.worktree, log_dir, tree, **tiered)
+                settled = run_set(first)
+                if settled is None:
+                    return None
+                results = settled
                 if gates_ok(results):
                     rest = [n for n in names if n not in first]
-                    if rest:
-                        results += run_gates_reusing(self.cfg, self.run, sr.key, rest, self.worktree, log_dir, tree,
-                                                     **tiered)
+                    more = run_set(rest) if rest else []
+                    if more is None:
+                        return None
+                    results += more
                 else:
                     self.run.emit("gates_deferred", key=sr.key, tree=tree, gates=[n for n in names if n not in first])
             else:
-                results = run_gates_reusing(self.cfg, self.run, sr.key, names, self.worktree, log_dir, tree, **tiered)
+                settled = run_set(names)
+                if settled is None:
+                    return None
+                results = settled
         if sr.step.checks:
             docs = self.cfg.project.docs
-            results += run_doc_checks(sr.step.checks, self.worktree, sr.start_head, docs["idea"], docs["decisions"])
-        record_results(self.run, sr.key, results, tree, with_tail=True)
+            checks = run_doc_checks(sr.step.checks, self.worktree, sr.start_head, docs["idea"], docs["decisions"])
+            record_results(self.run, sr.key, checks, tree, with_tail=True)
+            results += checks
         return [] if gates_ok(results) else [r for r in results if not (r.passed or r.skipped)]
+
+    def _settle_timeouts(self, sr: _StepRun, results: list[GateResult], tree: str) -> list[GateResult] | None:
+        """A gate that timed out is no fault of the code the session wrote, so it costs no fix attempt: the runner
+        waits (up to the longest timeout among the timed-out gates) for the full-tier gates other runs had running
+        when it timed out (`gate_registry`), then runs just the timed-out gates once more.
+
+        Returns `results` with each timed-out gate replaced by its retry's result (a retry that fails is an
+        ordinary failure). None when the step stopped as `gate_timeout` (a retry timed out too) or a human paused
+        or ended the run during the wait. Every result is recorded: the first ones by the caller, the retry here."""
+        timed = [r for r in results if r.timed_out]
+        if not timed:
+            return results
+        names = [r.name for r in timed]
+        max_wait_s = max(gate_timeout_s(self.cfg, g) for g in resolve_gates(self.cfg, names))
+        others = gate_registry.running(exclude_run=self.run.id)
+        self.run.emit("gate_timeout_wait", key=sr.key, gates=names, max_wait_s=max_wait_s,
+                      waited_on=[f"{e.repo}/{e.run}/{e.gate}" for e in others])
+        deadline = time.monotonic() + max_wait_s
+        pending = set(others)
+        while pending:
+            if halted(self.run.refresh()["status"]):
+                return None
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            time.sleep(min(TIMEOUT_POLL_S, left))
+            pending &= set(gate_registry.running(exclude_run=self.run.id))
+        if halted(self.run.refresh()["status"]):
+            return None
+        retry = run_gates_reusing(self.cfg, self.run, sr.key, names, self.worktree, self.run.gate_log_dir(sr.key), tree,
+                                  **self._gate_tier(sr, tree))
+        record_results(self.run, sr.key, retry, tree, with_tail=True)
+        again = [r for r in retry if r.timed_out]
+        if again:
+            limits = {g.name: gate_timeout_s(self.cfg, g) for g in resolve_gates(self.cfg, [r.name for r in again])}
+            what = ", ".join(f"`{r.name}` (timeout {_seconds(limits[r.name])})" for r in again)
+            waited = (f"; it waited on {', '.join(f'{e.repo}/{e.run}/{e.gate}' for e in others)}"
+                      if others else "; no other gate was running")
+            self._stop(sr, "gate_timeout",
+                       f"Gate timed out twice, once more after waiting for the other gates: {what}{waited}. "
+                       "Raise the gate's `timeout_min`, or look at why it is slow.", extra=self._gate_report(again))
+            return None
+        by_name = {r.name: r for r in retry}
+        return [by_name.get(r.name, r) if r.timed_out else r for r in results]
 
     def _gate_tier(self, sr: _StepRun, tree: str) -> dict:
         """`run_gates_reusing`'s `tier` and `changed` for the step: at `gate_tier: affected`, the paths that differ

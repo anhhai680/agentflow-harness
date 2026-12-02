@@ -336,7 +336,7 @@ Expected: the new tests FAIL.
   - The event `gate_timeout_wait {key, gates, waited_on, max_wait_s}`. Here `waited_on` is a list of `"<repo>/<run>/<gate>"`, and `max_wait_s` is the largest `gate_timeout_s` of the timed-out gates (q5).
   - The stop kind `gate_timeout`, whose summary names each gate, its timeout and the gates waited on.
 
-- [ ] **Step 1: Write the failing tests** in `test_gate_timeout.py`:
+- [x] **Step 1: Write the failing tests** in `test_gate_timeout.py`:
   - `test_timeout_retries_once_without_fix_session`: the gate times out once, then passes, using a marker file. The step finishes `done`. The events hold one `gate_result` with `timed_out: true`, one `gate_timeout_wait` and a passing retry, and no `fix_attempt`. The fake agent was called once.
   - `test_second_timeout_stops_gate_timeout`: the gate always times out. The run stops with kind `gate_timeout`, the summary names the gate and its timeout, and there is no `fix_attempt` and no second agent call (acceptance 3).
   - `test_timeout_waits_for_running_gates`: a registry entry of another live pid exists (the test's own child process `sleep 3`). `waited_on` names it, and the retry starts only after that entry leaves, or after `max_wait_s`.
@@ -346,12 +346,12 @@ Expected: the new tests FAIL.
   - `test_idle_s_covers_longest_gate_timeout`: a pack gate with `timeout_min: 120` makes `_idle_s()`'s tool limit ≥ `120*60`.
   - `test_gate_timeout_not_auto_resolved`: with the default `autonomy.resolve_kinds`, a `gate_timeout` stop opens no resolver session.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_timeout.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement**:
+- [x] **Step 3: Implement**:
   - `_failed_gates` records the first results (with `timed_out`). If any result timed out, it calls `_settle_timeouts`, which:
     1. snapshots `running(exclude_run=self.run.id)`;
     2. emits `gate_timeout_wait`;
@@ -362,12 +362,12 @@ Expected: FAIL.
   - Timed-out results never reach the `fix_attempt` branch.
   - `_idle_s` uses `max(cfg.defaults.gate_timeout_min, *(g.timeout_min or 0 for g in cfg.gates.values())) * 60`.
 
-- [ ] **Step 4: Run the tests and see them pass**, plus the step-loop suite:
+- [x] **Step 4: Run the tests and see them pass**, plus the step-loop suite:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_timeout.py agentflow/tests/test_agent_step.py --import-mode=prepend -q`
 Expected: all pass.
 
-- [ ] **Step 5: Commit** the changed files, with the message "Wait and retry a timed-out gate instead of starting a fix session".
+- [x] **Step 5: Commit** the changed files, with the message "Wait and retry a timed-out gate instead of starting a fix session".
 
 ---
 
