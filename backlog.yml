@@ -138,7 +138,7 @@ items:
     plan: docs/plans/2026-12-02-agentflow-knowledge-graph-k7-issue-77-knowledge-graph-k7-agentflow-as.md
     spec: docs/agentflow-agentflow-knowledge-graph-k7-proposal.md
     title: "Spec: knowledge graph slice K7 — agentflow ask"
-    status: ready
+    status: done
     depends_on: [agentflow-knowledge-graph-k2]
     issue: 77
     notes: "Proposal §8. Conditional: built only once K2 shows what graph query|why|show cannot answer."
