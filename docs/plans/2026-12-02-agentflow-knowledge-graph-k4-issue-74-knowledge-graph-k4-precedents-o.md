@@ -60,7 +60,7 @@
 **Interfaces:**
 - Produces: `cfg.autonomy.get("precedent", "off")` → `"off" | "observe"`; `cfg.graph.precedent_max_age_days: int` (default 180); `config.PRECEDENT_MODES = ("off", "observe")`; `config.PRECEDENT_AGE_DAYS = (1, 3650)`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_precedent_defaults`: a pack that sets neither key loads `cfg.autonomy["precedent"] == "off"` and `cfg.graph.precedent_max_age_days == 180`.
   - `test_precedent_auto_is_an_error_naming_k5`: `autonomy.precedent: auto` → one error at `autonomy.precedent` whose text contains `K5`.
   - `test_precedent_unknown_value_is_an_error` (`"on"`, `true`, `1`) → error at `autonomy.precedent`.
@@ -68,23 +68,23 @@
   - `test_precedent_max_age_range`: `0`, `3651`, `true`, `"30"` → error at `graph.precedent_max_age_days`; `1` and `3650` pass.
   - `test_config_edit.py`: `test_precedent_is_protected` (the Settings save of `autonomy.precedent` is refused like other `_PROTECTED_KEYS`), `test_precedent_max_age_days_field` (the graph section lists it as `{"kind": "int", "min": 1, "max": 3650}` and a save of `90` round-trips with comments kept).
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py --import-mode=prepend -q` and the validate test file.
 Expected: FAIL (unknown autonomy key, missing attribute).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - Add `"precedent"` to `AUTONOMY_KEYS`; in `Validator.autonomy` check the value is in `PRECEDENT_MODES`, with the error `"precedent must be off or observe (auto comes with K5, the knowledge graph's precedent auto mode)"` for `auto`; warn `"precedent: observe has nothing to read while graph.enabled is false"` when `observe` and not `cfg.graph.enabled`.
   - `GraphPolicy.precedent_max_age_days: int = 180`, loaded with `_optional(graph, "precedent_max_age_days", "graph", int, 180)`, range-checked beside `build_timeout_s` (bool refused).
   - `_PROTECTED_KEYS += "autonomy.precedent"`; graph field `(("graph", "precedent_max_age_days"), "Oldest run answer cited as a precedent (days)", {"kind": "int", "min": 1, "max": 3650})`.
   - `defaults/config.yaml`: `precedent: off  # off | observe: look for earlier human decisions when a run asks (K4)` under `autonomy:`; `precedent_max_age_days: 180  # a run answer older than this is never a precedent` under `graph:`.
   - Playbook §14: one line per key, values and defaults as in Global Constraints.
 
-- [ ] **Step 4: Run the tests and `bin/agentflow validate`**
+- [x] **Step 4: Run the tests and `bin/agentflow validate`**
 
 Expected: tests PASS; `validate` prints `0 warnings` (this pack keeps `off`); `bin/agentflow config show --effective autonomy.precedent` shows `off` from the engine defaults; explain goldens untouched.
 
-- [ ] **Step 5: Commit** — `Add the autonomy.precedent and graph.precedent_max_age_days keys`
+- [x] **Step 5: Commit** — `Add the autonomy.precedent and graph.precedent_max_age_days keys`
 
 ---
 

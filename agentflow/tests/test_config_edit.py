@@ -1958,6 +1958,28 @@ def test_graph_share_is_protected(shipped):
         form(shipped, (["graph", "share"], "none"))
 
 
+def test_precedent_is_protected(shipped):
+    assert "autonomy.precedent" in config_edit._PROTECTED_KEYS
+    with pytest.raises(Refused):
+        form(shipped, (["autonomy", "precedent"], "observe"))
+
+
+def test_precedent_max_age_days_field(shipped):
+    fields = {tuple(f["key"]): f for s in config_edit.form_fields(shipped)["sections"] for f in s["fields"]}
+    field = fields[("graph", "precedent_max_age_days")]
+    assert field["kind"] == "int" and field["min"] == 1 and field["max"] == 3650
+    comments = shipped.read_text(encoding="utf-8").count("#")
+    proposal = form(shipped, (["graph", "precedent_max_age_days"], 90))
+    assert not proposal.errors, proposal.errors
+    config_edit.save(shipped, proposal)
+    assert load_config(shipped).graph.precedent_max_age_days == 90
+    assert shipped.read_text(encoding="utf-8").count("#") == comments  # the pack's comments are kept
+    with pytest.raises(EditError):
+        form(shipped, (["graph", "precedent_max_age_days"], 0))
+    with pytest.raises(EditError):
+        form(shipped, (["graph", "precedent_max_age_days"], 3651))
+
+
 def test_ci_auto_merge_is_protected(shipped):
     assert "ci.auto_merge" in config_edit._PROTECTED_KEYS
     with pytest.raises(Refused):
