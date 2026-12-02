@@ -128,7 +128,7 @@ items:
     plan: docs/plans/2026-12-02-agentflow-knowledge-graph-k6-issue-76-knowledge-graph-k6-diagrams-and.md
     spec: docs/agentflow-agentflow-knowledge-graph-k6-proposal.md
     title: "Spec: knowledge graph slice K6 — diagrams and the Graph tab"
-    status: ready
+    status: done
     depends_on: [knowledge-graph, agentflow-knowledge-graph-k2, agentflow-knowledge-graph-k3a]
     issue: 76
     notes: "Proposal §7."
