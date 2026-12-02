@@ -764,6 +764,49 @@ def test_the_run_card_shows_its_local_only_note_as_text():
     assert len(notes) == 1
 
 
+
+def _gate_texts(n):
+    if isinstance(n, dict):
+        yield n["p"].get("text")
+        for child in n["c"]:
+            yield from _gate_texts(child)
+
+
+def _gate_tags(n):
+    if isinstance(n, dict):
+        yield n["tag"]
+        for child in n["c"]:
+            yield from _gate_tags(child)
+
+
+def test_running_line_is_text():
+    gate = {"key": "verify/verify", "gate": "engine_tests", "tier": "full", "elapsed_s": 3780, "timeout_s": 5400,
+            "expected_s": 4200, "last": "<img src=x onerror=alert(1)>"}
+    card = {"run_id": "r", "module": "m", "status": "running", "badge": "b", "gates": [], "strip": [], "agent": None,
+            "agents": [], "time_in_phase_s": 1, "wall_s": 1, "running_gate": gate}
+    node = js(["board.js"], FAKE_EL + "ui = {}; money = limits = arrow = ago = dur = () => ''; goRun = openPeek = () => {}; cardNode(args)",
+              card)
+    lines = [t for t in _gate_texts(node) if t and t.startswith("engine_tests")]
+    assert lines == ['engine_tests · full · 63 / 90 min · ~70 min expected · last: "<img src=x onerror=alert(1)>"']
+    assert "img" not in set(_gate_tags(node))
+    quiet = js(["board.js"], FAKE_EL + "ui = {}; money = limits = arrow = ago = dur = () => ''; goRun = openPeek = () => {}; cardNode(args)",
+               {**card, "running_gate": None})
+    assert not [t for t in _gate_texts(quiet) if t and t.startswith("engine_tests")]
+    bare = {**gate, "expected_s": None, "last": ""}
+    assert js(["board.js"], "gateLine(args)", bare) == "engine_tests · full · 63 / 90 min"
+
+
+def test_the_agents_table_shows_the_running_line_as_text():
+    gate = {"key": "verify/verify", "gate": "lint", "tier": "full", "elapsed_s": 60, "timeout_s": 600,
+            "expected_s": None, "last": "<b>x</b>"}
+    row = {"run_id": "r", "module": "m", "label": "s", "place": "p", "idle": False, "subagents": [], "age_s": 1,
+           "running_gate": gate}
+    table = js(["board.js", "agents.js"], FAKE_EL + "ui = {}; money = ago = arrow = () => ''; routeHash = () => '#'; goRun = () => {}; SESSIONS_TAB = 'sessions'; agentTable(args, false, false)", [row])
+    lines = [t for t in _gate_texts(table) if t and t.startswith("lint")]
+    assert lines == ['lint · full · 1 / 10 min · last: "<b>x</b>"']
+    assert "b" not in set(_gate_tags(table))
+
+
 # A write carries the sha of the render that drew what the person acted on, not the one a later refresh brought.
 CLICK_STUBS = (BOARD + "var sent = []; toast = () => {}; refreshAfter = () => {}; dialog = () => {};"
                "api = async (url, body) => { sent.push(body); return {ok: true}; };")
@@ -1628,3 +1671,13 @@ def test_run_trace_tab_shows_note_and_indexed():
       ui = {run: {id: 'r1', tab: 'trace', detail: {run_id: 'r1'}}};
       loadRunTrace('r1').then(() => [paths, ui.trace.runId, ui.trace.data.note, drawn])""", empty)
     assert seen == [["/api/runs/r1/trace"], "r1", "This run's item is not in the index.", 1]
+def test_the_inbox_card_draws_each_precedent_line_as_text():
+    item = {"precedents": [{"question": "q1", "lines": ["Precedent: option B, <b>run</b>", "> x", "Model's reason: y"]}]}
+    node = js(["inbox.js"], FAKE_EL + "inboxPrecedents(args)", item)
+    (one,) = node["c"]
+    assert one["p"]["data-question"] == "q1"
+    rows = one["c"]
+    assert [r["p"]["text"] for r in rows] == ["Precedent: option B, <b>run</b>", "> x", "Model's reason: y"]
+    assert all("innerHTML" not in r["p"] for r in rows)
+    assert js(["inbox.js"], FAKE_EL + "inboxPrecedents(args)", {"precedents": []}) is None
+    assert js(["inbox.js"], FAKE_EL + "inboxPrecedents(args)", {}) is None

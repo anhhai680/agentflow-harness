@@ -1958,6 +1958,28 @@ def test_graph_share_is_protected(shipped):
         form(shipped, (["graph", "share"], "none"))
 
 
+def test_precedent_is_protected(shipped):
+    assert "autonomy.precedent" in config_edit._PROTECTED_KEYS
+    with pytest.raises(Refused):
+        form(shipped, (["autonomy", "precedent"], "observe"))
+
+
+def test_precedent_max_age_days_field(shipped):
+    fields = {tuple(f["key"]): f for s in config_edit.form_fields(shipped)["sections"] for f in s["fields"]}
+    field = fields[("graph", "precedent_max_age_days")]
+    assert field["kind"] == "int" and field["min"] == 1 and field["max"] == 3650
+    comments = shipped.read_text(encoding="utf-8").count("#")
+    proposal = form(shipped, (["graph", "precedent_max_age_days"], 90))
+    assert not proposal.errors, proposal.errors
+    config_edit.save(shipped, proposal)
+    assert load_config(shipped).graph.precedent_max_age_days == 90
+    assert shipped.read_text(encoding="utf-8").count("#") == comments  # the pack's comments are kept
+    with pytest.raises(EditError):
+        form(shipped, (["graph", "precedent_max_age_days"], 0))
+    with pytest.raises(EditError):
+        form(shipped, (["graph", "precedent_max_age_days"], 3651))
+
+
 def test_ci_auto_merge_is_protected(shipped):
     assert "ci.auto_merge" in config_edit._PROTECTED_KEYS
     with pytest.raises(Refused):
@@ -1985,3 +2007,13 @@ def test_workspace_graph_is_not_on_the_user_form():
     assert ("workspace", "graph") not in config_edit.USER_FIELD_KEYS
     with pytest.raises(Refused):
         _user_propose((["workspace", "graph"], True))
+
+
+def test_gate_timeout_and_report_are_protected(shipped):
+    _, sha = config_edit.read(shipped)
+    old = 'floor:        {run: "true"}'
+    assert old in SHIPPED
+    for extra in ('timeout_min: 90', 'report: build/junit.xml'):
+        with pytest.raises(Refused, match="protected"):
+            config_edit.propose(shipped, sha, text=SHIPPED.replace(old, f'floor:        {{run: "true", {extra}}}', 1),
+                                repo=REPO)

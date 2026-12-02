@@ -62,7 +62,8 @@ REMOVED_DEFAULTS = {  # keys that were read but never acted on: a value here wou
     "pr": "`finish` always opens a draft pull request, and the `ci` step marks it ready",
 }
 AUTONOMY_KEYS = ("non_blocking_severities", "finding_rounds", "resolve_kinds", "answer_recommended", "revert_forbidden",
-                 "human_question_kinds", "speculate", "approvals", "ramp_samples", "residual_findings")
+                 "human_question_kinds", "speculate", "approvals", "ramp_samples", "residual_findings", "precedent")
+PRECEDENT_MODES = ("off", "observe")  # `autonomy.precedent`: `off` looks for nothing; `observe` cites earlier human decisions
 RESIDUAL_MODES = ("human", "carry")  # `autonomy.residual_findings`: who takes the findings the refine rounds left open
 # `autonomy.approvals`: how far the runner goes with a phase's approval. `observe` only records what it would have done.
 APPROVAL_MODES = ("off", "observe", "auto")
@@ -452,6 +453,7 @@ GRAPH_EXCLUDE_MAX = 64  # `graph.exclude` entries
 GRAPH_PATTERN_MAX = 200  # characters in one `graph.exclude` pattern
 GRAPH_FILE_KB = (1, 4096)  # the range of `graph.max_file_kb`
 GRAPH_TIMEOUT_S = (1, 600)  # the range of `graph.build_timeout_s`
+PRECEDENT_AGE_DAYS = (1, 3650)  # the range of `graph.precedent_max_age_days`
 GRAPH_SHARES = ("none", "interface")  # what `graph.share` tells the other repositories of a workspace
 CONTEXT_TOKENS = (0, 4000)  # the range of `memory.context_max_tokens`
 
@@ -463,6 +465,7 @@ class GraphPolicy:
     max_file_kb: int = 512  # a larger file gets a file node and is not parsed
     build_timeout_s: int = 30  # the longest a run's start waits for the graph to build; a slower build is left behind
     share: str = "interface"  # what the workspace's other repositories are told: `none`, or `interface`
+    precedent_max_age_days: int = 180  # a run answer older than this is never cited as a precedent
 
 
 @dataclass
@@ -676,6 +679,8 @@ class Gate:
     affected: Affected | None = None  # the command a `gate_tier: affected` step runs instead, on the files it changed
     ok_exit: tuple[int, ...] = (0,)  # a probe gate: the exit codes of a clean scan that found nothing
     found_exit: tuple[int, ...] = (1,)  # a probe gate: the exit codes of a clean scan that found something
+    timeout_min: float | None = None  # this gate's timeout in minutes; None = `defaults.gate_timeout_min`
+    report: str | None = None  # a JUnit XML file the gate writes (relative to its cwd): fix rounds start from its failed tests
 
 
 @dataclass
@@ -1337,8 +1342,15 @@ def _build_gates(data: dict) -> dict[str, Gate]:
             affected=_gate_affected(raw.get("affected"), path, inputs),
             ok_exit=_exit_codes(raw, "ok_exit", path, (0,)),
             found_exit=_exit_codes(raw, "found_exit", path, (1,)),
+            timeout_min=_optional(raw, "timeout_min", path, (int, float), None),  # `validate` refuses a bool or <= 0
+            report=_optional(raw, "report", path, str, None),
         )
     return out
+
+
+def gate_timeout_s(cfg: Config, gate: Gate) -> float:
+    """The seconds a gate may run: its own `timeout_min`, else `defaults.gate_timeout_min`."""
+    return (gate.timeout_min or cfg.defaults.gate_timeout_min) * 60
 
 
 def _check_format(raw: dict) -> None:
@@ -1780,6 +1792,7 @@ def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, .
             max_file_kb=_optional(graph, "max_file_kb", "graph", int, 512),
             build_timeout_s=_optional(graph, "build_timeout_s", "graph", int, 30),
             share=_optional(graph, "share", "graph", str, "interface"),
+            precedent_max_age_days=_optional(graph, "precedent_max_age_days", "graph", int, 180),
         ),
         issues=IssuePolicy(
             in_progress_label=_optional(issues, "in_progress_label", "issues", str, "agentflow:in-progress"),
@@ -2705,6 +2718,17 @@ class _Validator:
                                "inside the repository with no `..` part")
             if gate.affected is not None:
                 self.affected(gate.affected, _join(path, "affected"))
+            if gate.timeout_min is not None and (not _finite(gate.timeout_min) or gate.timeout_min <= 0):
+                self.error(_join(path, "timeout_min"), "timeout_min must be a positive number of minutes")
+            if gate.report is not None:
+                parts = [p for p in gate.report.split("/") if p not in ("", ".")]  # `./.git/x` and `a//b` spell paths too
+                if (not gate.report.strip() or posixpath.isabs(gate.report) or ".." in parts or not parts
+                        or parts[0].lower() == ".git"):  # a case-insensitive file system reads `.GIT` as `.git`
+                    self.error(_join(path, "report"), "report must be a file inside the gate's directory: relative, "
+                               "with no `..` part and not under `.git`")
+                elif gate.affected is None:
+                    self.add("warning", _join(path, "report"), "report is read only to start a fix round from the failed "
+                             "tests of an `affected` run: add `affected`, or drop `report`")
             if gate.baseline is None:
                 continue
             if gate.baseline not in BASELINES:
@@ -2968,6 +2992,9 @@ class _Validator:
         low, high = GRAPH_TIMEOUT_S
         if isinstance(pol.build_timeout_s, bool) or not low <= pol.build_timeout_s <= high:
             self.error("graph.build_timeout_s", f"must be a whole number of seconds from {low} to {high}")
+        low, high = PRECEDENT_AGE_DAYS
+        if isinstance(pol.precedent_max_age_days, bool) or not low <= pol.precedent_max_age_days <= high:
+            self.error("graph.precedent_max_age_days", f"must be a whole number of days from {low} to {high}")
         if pol.share == "all":
             self.error("graph.share", "`all` is not built yet: use `none` or `interface`")
         elif pol.share not in GRAPH_SHARES:
@@ -3440,8 +3467,15 @@ class _Validator:
         if not isinstance(human, list) or any(kind not in QUESTION_KINDS for kind in human):
             self.error("autonomy.human_question_kinds",
                        f"human_question_kinds must be a list of question kinds: {', '.join(QUESTION_KINDS)}")
+        precedent = cfg.autonomy.get("precedent", "off")
+        if not isinstance(precedent, str) or precedent not in PRECEDENT_MODES:
+            hint = " (quote it: YAML reads a bare `off` as false)" if precedent is False else ""
+            self.error("autonomy.precedent", "precedent must be off or observe "
+                       f"(auto comes with K5, the knowledge graph's precedent auto mode){hint}")
+        elif precedent == "observe" and not cfg.graph.enabled:
+            self.add("warning", "autonomy.precedent", "precedent: observe has nothing to read while graph.enabled is false")
         self.non_blocking_severities()
-        residual = cfg.autonomy.get("residual_findings", "human")
+        residual =cfg.autonomy.get("residual_findings", "human")
         if not isinstance(residual, str) or residual not in RESIDUAL_MODES:
             self.error("autonomy.residual_findings", f"residual_findings must be one of {', '.join(RESIDUAL_MODES)}")
         if "finding_rounds" in cfg.autonomy:

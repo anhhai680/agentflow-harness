@@ -3,8 +3,9 @@
 A gate is a named shell command from `config.yaml`. It passes when it exits 0. A gate whose
 `when_exists` target is missing is reported **skipped**, never passed: the check it stands
 for did not run. Each gate runs in its own process group with stdin closed; past
-`defaults.gate_timeout_min` the whole group is killed and the gate fails ("timed out after N min"),
-and the group is killed too whenever the runner leaves early. A missing `cwd` fails the gate (the
+its timeout (`timeout_min`, else `defaults.gate_timeout_min`) the whole group is killed and the gate fails
+("timed out after N min", `GateResult.timed_out`), and the group is killed too whenever the runner leaves early.
+Its output streams to `<gate>.log` as it arrives; `GateResult.raw_tail` keeps the last `TAIL_MAX_BYTES`. A missing `cwd` fails the gate (the
 reason names the path). Gate logs are written fresh and never through a symlink (`safeio`). `gates_ok` treats skipped gates as not failing, so a missing optional code
 root does not block a step, but the summary always shows them.
 
@@ -45,6 +46,7 @@ as an ordinary full-tier result; so does one whose `{paths}` is not its own unqu
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import fcntl
 import fnmatch
@@ -61,12 +63,12 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TextIO
 
-from agentflow import pack, run_cap, run_env, safeio
-from agentflow.config import GATE_LABEL, Config, Gate, unquoted_paths_word
+from agentflow import gate_registry, gate_report, pack, run_cap, run_env, safeio
+from agentflow.config import GATE_LABEL, Config, Gate, gate_timeout_s, unquoted_paths_word
 from agentflow.guards import HARDENED, path_matches, snapshot
 
 if TYPE_CHECKING:
@@ -80,6 +82,9 @@ MAX_AFFECTED_PATHS = 200
 # A rendered `affected` command longer than this (bytes) runs the whole `run` instead: one argv string has a limit
 # (about 128 KiB on Linux), and `Popen` would raise E2BIG rather than fail the gate.
 MAX_AFFECTED_COMMAND_BYTES = 64 * 1024
+# A gate's output is read in chunks of this size, and `GateResult.raw_tail` keeps the last `TAIL_MAX_BYTES` of it.
+STREAM_CHUNK_BYTES = 8 * 1024
+TAIL_MAX_BYTES = 64 * 1024
 _AFFECTED_FIELD = re.compile(r"\{\{|\}\}|\{paths\}")
 
 
@@ -98,6 +103,11 @@ class GateResult:
     tier: str = "full"  # "affected": its `affected` command ran (or it skipped for no affected path); never evidence
     waited_s: float = 0.0  # seconds the gate waited for its `resource` lock (not in `duration_s`); 0 when it was free
     exit_code: int | None = None  # the command's exit code; None for a skip, a gate that didn't start, or a timeout
+    timed_out: bool = False  # killed at its timeout (`exit_code` is None then)
+    raw_tail: str = ""  # the last `TAIL_MAX_BYTES` bytes of its output, decoded with replacement; "" when it never ran
+    # the bytes of the test report the gate left at its `report` path (read once, then the file is removed); None when
+    # there was none. Untrusted, large, and never in a log line or event.
+    report: bytes | None = field(default=None, repr=False, compare=False)
 
 
 def _resolve(cfg: Config, names: str | list[str]) -> list[Gate]:
@@ -179,34 +189,87 @@ class _Live:
             return self._closed
 
 
+class _Stream:
+    """Reads a gate's output in chunks: each decoded chunk goes to the log (flushed), and the last `TAIL_MAX_BYTES`
+    bytes are kept. A log write that fails stops further writes without ending the read, so the gate still finishes."""
+
+    def __init__(self, pipe, log: TextIO | None) -> None:
+        self._pipe = pipe
+        self._log = log
+        self._lock = threading.Lock()
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._tail = bytearray()
+
+    def _write(self, text: str) -> None:
+        with self._lock:
+            if self._log is None or not text:
+                return
+            try:
+                self._log.write(text)
+                self._log.flush()
+            except (OSError, ValueError):
+                self._log = None
+
+    def stop_writing(self) -> None:
+        """No chunk read after this reaches the log (the caller writes its own last lines there)."""
+        with self._lock:
+            self._log = None
+
+    def pump(self) -> None:
+        while True:
+            try:
+                chunk = self._pipe.read1(STREAM_CHUNK_BYTES)
+            except (OSError, ValueError):
+                break
+            if not chunk:
+                break
+            self._tail += chunk
+            if len(self._tail) > TAIL_MAX_BYTES:
+                del self._tail[:-TAIL_MAX_BYTES]
+            self._write(self._decoder.decode(chunk))
+        self._write(self._decoder.decode(b"", final=True))
+
+    @property
+    def tail(self) -> str:
+        return bytes(self._tail).decode("utf-8", errors="replace")
+
+
 def _shell(command: str, cwd: Path, timeout_s: float, env: dict[str, str] | None = None,
-           env_base: Mapping[str, str] | None = None, live: _Live | None = None) -> tuple[int | None, str]:
-    """`(exit code, output)` of `command` run by the shell in its own process group; `(None, output)` when
-    it was killed at `timeout_s`. The group is killed whenever this is left with it still running. The
-    environment is `env_base` (default: this process's) with `env` on top. A `live` registry holds the process
-    while it runs."""
+           env_base: Mapping[str, str] | None = None, live: _Live | None = None,
+           log: TextIO | None = None) -> tuple[int | None, str]:
+    """`(exit code, tail)` of `command` run by the shell in its own process group; `(None, tail)` when
+    it was killed at `timeout_s`. The tail is the last `TAIL_MAX_BYTES` bytes of the output, decoded with
+    replacement; all of the output goes to `log` as it arrives, when there is one. The group is killed whenever
+    this is left with it still running. The environment is `env_base` (default: this process's) with `env` on top.
+    A `live` registry holds the process while it runs."""
     base = os.environ if env_base is None else env_base
     proc = subprocess.Popen(command, shell=True, cwd=cwd, env={**base, **(env or {})}, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                            errors="replace", start_new_session=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     if live is not None:
         live.add(proc)
+    stream = _Stream(proc.stdout, log)
+    reader = threading.Thread(target=stream.pump, name="gate-output", daemon=True)
+    reader.start()
     try:
+        timed_out = False
         try:
-            output, _ = proc.communicate(timeout=timeout_s)
-            return proc.returncode, output or ""
+            proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
+            timed_out = True
             _kill_group(proc)
-            try:
-                output, _ = proc.communicate(timeout=KILL_WAIT_S)
-            except subprocess.TimeoutExpired:
-                output = ""
-            return None, output or ""
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=KILL_WAIT_S)
+        reader.join(KILL_WAIT_S)
+        if reader.is_alive():  # a child that left the group still holds the pipe: stop waiting for it
+            stream.stop_writing()
+        return (None if timed_out else proc.returncode), stream.tail
     finally:
-        if proc.returncode is None:  # left early (timeout, an exception, Ctrl-C): take its children too
+        if proc.returncode is None:  # left early (an exception, Ctrl-C): take its children too
             _kill_group(proc)
         if live is not None:
             live.remove(proc)
+        if proc.stdout is not None and not reader.is_alive():
+            proc.stdout.close()
 
 
 def _minutes(value: float) -> str:
@@ -329,15 +392,71 @@ def deferred_full(events: list[dict]) -> bool:
     return any(e.get("type") == "gate_result" and e.get("tier") == "affected" for e in events)
 
 
-def _run_one(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_min: float,
+@dataclass(frozen=True)
+class GateStart:
+    """What `run_gates` tells `on_start` as a gate's command is about to start: the gate, its tier, the `cmd` digest
+    its `gate_result` will carry, and the seconds it may run."""
+    gate: str
+    tier: str
+    cmd: str
+    timeout_s: float
+
+
+def started_emitter(run: Run, key: str) -> Callable[[GateStart], None]:
+    """An `on_start` that writes the run's `gate_started` event: `key`, `gate`, `tier`, `cmd`, `timeout_s` and
+    `expected_s`, the median of the last passing durations of the same command across the repository's runs
+    (`metrics.expected_gate_s`), for a full-tier start only; None for an affected one, or when it can't be read.
+    It never raises on the estimate."""
+    from agentflow import metrics
+
+    def emit(start: GateStart) -> None:
+        expected = None
+        if start.tier == "full":
+            with contextlib.suppress(Exception):  # only the estimate is lost
+                expected = metrics.expected_gate_s(metrics.passing_durations(run.dir.parent, start.cmd))
+        run.emit("gate_started", key=key, gate=start.gate, tier=start.tier, cmd=start.cmd, timeout_s=start.timeout_s,
+                 expected_s=expected)
+
+    return emit
+
+
+def _run_one(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_s: float,
              env: dict[str, str] | None = None, env_base: Mapping[str, str] | None = None,
              live: _Live | None = None) -> GateResult:
     started = time.monotonic()
-    result = _run_gate(gate, cwd, log_dir, tail_lines, timeout_min, env, env_base, live)
+    result = _run_gate(gate, cwd, log_dir, tail_lines, timeout_s, env, env_base, live)
     return replace(result, duration_s=round(time.monotonic() - started, 3), cmd=command_digest(gate, env))
 
 
-def _run_gate(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_min: float,
+def _report_path(gate: Gate, run_dir: Path) -> Path | None:
+    """Where the gate leaves its test report: `gate.report` under `run_dir`, or None when none is set or the path
+    leaves `run_dir` (an absolute one, a `..` part, or a folder that is a symlink out of it). The file itself is
+    never followed (`safeio`), so a symlink planted there is neither read nor removed through."""
+    if not gate.report or posixpath.isabs(gate.report) or ".." in gate.report.split("/"):
+        return None
+    path = run_dir / gate.report
+    try:
+        if not path.parent.resolve().is_relative_to(run_dir.resolve()):
+            return None
+    except (OSError, ValueError):
+        return None
+    return path
+
+
+def _read_report(path: Path | None) -> bytes | None:
+    """The bytes of the report the gate wrote (at most `REPORT_MAX_BYTES`), then the file is removed; None when there
+    is none, it is no regular file, or it is too large. Never raises."""
+    if path is None:
+        return None
+    report = None
+    with contextlib.suppress(OSError, ValueError):
+        report = safeio.read_bytes(path, gate_report.REPORT_MAX_BYTES)
+    with contextlib.suppress(OSError, ValueError):
+        safeio.remove(path)
+    return report
+
+
+def _run_gate(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_s: float,
               env: dict[str, str] | None, env_base: Mapping[str, str] | None = None,
               live: _Live | None = None) -> GateResult:
     if gate.when_exists and not (cwd / gate.when_exists).exists():
@@ -346,19 +465,34 @@ def _run_gate(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_min
     if not run_dir.is_dir():
         reason = f"cwd {gate.cwd} does not exist in {cwd}"
         return GateResult(gate.name, False, False, reason, None, f"The gate did not run: {reason}.")
-    code, output = _shell(gate.run, run_dir, max(1.0, timeout_min * 60), env, env_base, live)
-    if code is None:
-        output += f"\n[agentflow: killed after {_minutes(timeout_min)}]\n"
+    shown = _minutes(timeout_s / 60)  # as configured: the run itself waits at least a second
+    timeout_s = max(1.0, timeout_s)
     log_path = log_dir / f"{gate.name}.log"
     try:
-        safeio.write_text(log_path, f"$ {gate.run}\n{output}")
-    except OSError as exc:
-        return GateResult(gate.name, False, False, f"cannot write its log: {exc}", None, output[-2000:])
+        safeio.write_text(log_path, f"$ {gate.run}\n")  # truncates; refuses a symlink, and the gate never starts
+        log = safeio.open_append(log_path)
+    except (OSError, ValueError) as exc:
+        return GateResult(gate.name, False, False, f"cannot write its log: {exc}", None, "")
+    report_path = _report_path(gate, run_dir)
+    if report_path is not None:  # a stale report of an earlier run must not read as this run's
+        with contextlib.suppress(OSError, ValueError):
+            safeio.remove(report_path)
+    with log:
+        code, output = _shell(gate.run, run_dir, timeout_s, env, env_base, live, log)
+        report = _read_report(report_path)
+        marker = f"[agentflow: killed after {shown}]" if code is None else ""
+        if marker:
+            with contextlib.suppress(OSError, ValueError):
+                log.write(f"\n{marker}\n")
     tail = "\n".join(output.splitlines()[-tail_lines:]) if tail_lines > 0 else ""
     if code is None:
-        return GateResult(gate.name, False, False, f"timed out after {_minutes(timeout_min)}", log_path, tail)
+        if marker and tail_lines > 0:
+            tail = "\n".join([*output.splitlines(), "", marker][-tail_lines:])
+        return GateResult(gate.name, False, False, f"timed out after {shown}", log_path, tail,
+                          timed_out=True, raw_tail=output, report=report)
     passed = code == 0
-    return GateResult(gate.name, passed, False, "" if passed else f"exit {code}", log_path, tail, exit_code=code)
+    return GateResult(gate.name, passed, False, "" if passed else f"exit {code}", log_path, tail, exit_code=code,
+                      raw_tail=output, report=report)
 
 
 class _Left(Exception):
@@ -409,7 +543,8 @@ def _collect(futures: list[Future]) -> None:
 
 def run_gates(cfg: Config, names: str | list[str], cwd: Path, log_dir: Path, *,
               env_base: Mapping[str, str] | None = None, tier: str = "full",
-              changed: Sequence[str] = ()) -> list[GateResult]:
+              changed: Sequence[str] = (), on_start: Callable[[GateStart], None] | None = None,
+              run_id: str | None = None) -> list[GateResult]:
     """Run gates (all of them, even after a failure) with `cwd` as the worktree root.
 
     A `str` names a `gate_sets` entry. Each gate's full output goes to `<log_dir>/<gate>.log`
@@ -425,6 +560,10 @@ def run_gates(cfg: Config, names: str | list[str], cwd: Path, log_dir: Path, *,
     At `tier="affected"` a gate with `affected` runs that command on the paths of `changed` it takes (`_tiered`), and
     its result has `tier="affected"`; a gate without one runs its `run`, at the full tier.
 
+    `on_start` gets a `GateStart` as each gate's command is about to start, after its resource lock is held (an
+    exception it raises is ignored). A full-tier gate is on the machine-wide running list (`gate_registry`, under
+    `run_id`) while its command runs; an affected-tier one is never listed.
+
     Inside an `advance` turn a set that resolves to at least one gate holds a `run_cap` slot while it runs; past the
     cap it waits, and a pause or cancel during the wait lets this one set run without a slot.
     """
@@ -437,27 +576,51 @@ def run_gates(cfg: Config, names: str | list[str], cwd: Path, log_dir: Path, *,
     turn = run_cap.current()
     phase = (turn.run.state.get("phase") if turn is not None else None) or "run"
     with run_cap.working(f"{phase}/{run_cap.CAP_STEP}", stop_on_halt=False):  # a pause ends the wait: the set runs
-        return _run_resolved(cfg, gates, cwd, log_dir, env_base, tier, changed)
+        return _run_resolved(cfg, gates, cwd, log_dir, env_base, tier, changed, on_start, run_id)
+
+
+def _repo_id(cwd: Path) -> str:
+    """The state dir's repository id of the main checkout holding `cwd`; `""` when git cannot say."""
+    try:
+        return pack.repo_id(pack.main_checkout(cwd))
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def _run_resolved(cfg: Config, gates: list[Gate], cwd: Path, log_dir: Path, env_base: Mapping[str, str], tier: str,
-                  changed: Sequence[str]) -> list[GateResult]:
+                  changed: Sequence[str], on_start: Callable[[GateStart], None] | None = None,
+                  run_id: str | None = None) -> list[GateResult]:
     """`run_gates`' work on the gates its names resolved to."""
-    timeout = cfg.defaults.gate_timeout_min
     jobs = [_tiered(g, tier, changed, cwd) for g in gates]
     groups: dict[str | None, list[int]] = {}
     for i, gate in enumerate(gates):
         groups.setdefault(gate.group, []).append(i)
 
+    repo = _repo_id(cwd) if any(not isinstance(job, GateResult) and tier_ == "full" for job, tier_ in jobs) else ""
+
+    def run_listed(job: Gate, job_tier: str, args: tuple) -> GateResult:
+        """`_run_one`, told to `on_start` just before and, at the full tier, on the machine-wide list while it runs."""
+        timeout_s = args[4]
+        if on_start is not None:
+            with contextlib.suppress(Exception):  # a listener never stops the gate
+                on_start(GateStart(job.name, job_tier, command_digest(job, cfg.defaults.env), timeout_s))
+        if job_tier != "full":
+            return _run_one(*args)
+        entry = gate_registry.enter(repo, run_id or "", job.name)
+        try:
+            return _run_one(*args)
+        finally:
+            gate_registry.leave(entry)
+
     def run(i: int, live: _Live | None = None) -> GateResult:
         job, job_tier = jobs[i]
         if isinstance(job, GateResult):  # nothing to run at this tier
             return job
-        args = (job, cwd, log_dir, cfg.context.gate_output_lines, timeout, cfg.defaults.env, env_base, live)
+        args = (job, cwd, log_dir, cfg.context.gate_output_lines, gate_timeout_s(cfg, job), cfg.defaults.env, env_base, live)
         if not job.resource:
-            return replace(_run_one(*args), tier=job_tier)
+            return replace(run_listed(job, job_tier, args), tier=job_tier)
         with resource_lock(cwd, job.resource, live) as waited:  # only the command is held, never `_tiered`'s choice
-            result = _run_one(*args)
+            result = run_listed(job, job_tier, args)
         return replace(result, tier=job_tier, waited_s=round(waited, 3))
 
     if len(groups) <= 1:  # no `group` anywhere, or all in one: today's plain loop
@@ -564,7 +727,8 @@ def run_gates_reusing(cfg: Config, run: Run, key: str, names: str | list[str], c
     reused = reusable_passes(events, gates, tree, digests, setup_gate_names(cfg), hashes)
     trees = carried_trees(events, tree)
     fresh = iter(run_gates(cfg, [g.name for g in gates if g.name not in reused], cwd, log_dir, tier=tier,
-                           changed=changed) if len(reused) < len(gates) else [])
+                           changed=changed, on_start=started_emitter(run, key), run_id=run.id)
+                 if len(reused) < len(gates) else [])
     results: list[GateResult] = []
     for g in gates:
         e = reused.get(g.name)
@@ -651,6 +815,8 @@ def record_results(run: Run, key: str, results: list[GateResult], tree: str, *, 
             data["resource_wait_s"] = round(r.waited_s, 3)
         if r.tier == "affected":  # written only for these: a result with no `tier` is a full one, as it always was
             data["tier"] = "affected"
+        if r.timed_out:  # written only for these
+            data["timed_out"] = True
         if with_tail:  # "" for a gate that passed or was skipped
             data["tail"] = "" if (r.passed or r.skipped) else r.tail
         run.emit("gate_result", **data)

@@ -145,6 +145,17 @@ function parkedLabels(card) {
   return ((card && card.parked) || []).map((p) => ({ text: "parked: " + (p.label || p.key), title: p.summary || "" }));
 }
 
+// The line for the gate a run is running now, the same words as the terminal's: `engine_tests · full · 63 / 90 min ·
+// ~70 min expected · last: "[ 91%]"`. It leaves out what is not known. Its `last` is command output: only ever text.
+function gateLine(info) {
+  const minutes = (s) => Math.max(1, Math.round(s / 60));
+  const elapsed = Math.floor((info.elapsed_s || 0) / 60);
+  const parts = [info.gate, info.tier, info.timeout_s ? elapsed + " / " + minutes(info.timeout_s) + " min" : elapsed + " min"];
+  if (info.expected_s) parts.push("~" + minutes(info.expected_s) + " min expected");
+  if (info.last) parts.push('last: "' + String(info.last).replace(/"/g, "'") + '"');
+  return parts.join(" · ");
+}
+
 function cardNode(card) {
   const many = card.agents && card.agents.length > 1;
   const agent = many
@@ -174,6 +185,7 @@ function cardNode(card) {
     el("div", { class: "sub" }, el("span", { class: "activity", text: activityText(seen ? seen.context_pct : card.context_pct, seen && seen.last_tool) }),
       " · " + money(card.spend) + limits(card.soft_budget, card.budget)),
     card.gates.length ? gates : null,
+    card.running_gate ? el("div", { class: "sub", text: gateLine(card.running_gate) }) : null,
     skips.length ? el("div", { class: "sub" }, skips) : null,
     parked.length ? el("div", { class: "sub" }, parked.map((p) => el("span", { class: "badge", text: p.text, title: p.title }))) : null,
     typeof card.slot === "number" ? el("span", { class: "badge lock", text: "slot " + card.slot }) : null,

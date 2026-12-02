@@ -229,6 +229,23 @@ def test_an_old_run_without_gate_durations_files_the_gap_as_gates_and_says_so():
     assert step(m, key)["approx"] is True and m["approx"] is True
 
 
+def test_sequential_gates_with_gate_started_events_between_them_are_all_gate_time():
+    key = "verify/verify"
+    log = Log().add("phase_started", phase="verify")
+    log.call(0, 2, key, 0.1, session="s")
+    log.at(2).add("skill_footer", key=key, phase="verify", next="x")
+    log.add("gate_started", key=key, gate="py_unit", tier="full", cmd="a", timeout_s=7200, expected_s=None)
+    # the first gate runs 90 minutes, longer than stall_s, before the second one starts
+    log.at(92).add("gate_started", key=key, gate="py_lint", tier="full", cmd="b", timeout_s=7200, expected_s=None)
+    log.at(97).add("gate_result", key=key, gate="py_unit", passed=True, skipped=False, duration_s=5400.0, cmd="a")
+    log.add("gate_result", key=key, gate="py_lint", passed=True, skipped=False, duration_s=300.0, cmd="b")
+    log.add("run_finished")
+    m = log.metrics(stall_s=3600)
+    assert minutes(phase(m, "verify")["buckets"]) == {"agent": 2, "gates": 95}
+    assert minutes(m["buckets"]).get("down", 0) == 0
+    assert step(m, key)["approx"] is False
+
+
 def test_nothing_after_the_end_is_charged_but_a_late_exit_still_costs():
     log = Log().add("phase_started", phase="spec")
     log.at(0).add("agent_started", agent="claude", pid=4, model="opus", effort="medium", step="spec/draft")

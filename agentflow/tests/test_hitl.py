@@ -1475,3 +1475,118 @@ def test_claim_lost_names_the_item_to_release(run, cfg):
     run.emit("item_claimed", item="b", ref="refs/agentflow/claims/b", sha="a" * 40, phase="build", status="running")
     text = hitl._how_to_go_on(run, "claim_lost", "build/claim", False, cfg)
     assert "`agentflow backlog release b` frees" in text and "<id>" not in text
+
+
+# ------------------------------------------------------------------ the precedent block
+
+
+def _with_options(qid):
+    return Question(qid, QUESTION, [Option("A", "Theo tiến trình", True), Option("B", "Mỗi hội thoại", False)], [], "spec_gap")
+
+
+PRECEDENT_LINES = ["Precedent: option B, previously decided at docs/x.md:12", "> We keep it.",
+                   "Model's reason (model text, not a citation): same call"]
+
+
+def test_inbox_block_sits_after_options_before_answer(tmp_path):
+    p = tmp_path / "q.md"
+    render_inbox(p, "t", "s", [_with_options("q1"), _with_options("q2")], precedents={"q1": PRECEDENT_LINES})
+    lines = p.read_text(encoding="utf-8").splitlines()
+    first, second = lines.index("### q1 — " + QUESTION), lines.index("### q2 — " + QUESTION)
+    block = lines.index(PRECEDENT_LINES[0])
+    assert lines[block:block + 3] == PRECEDENT_LINES
+    assert first < lines.index("- B: Mỗi hội thoại") < block < lines.index("Answer: ", first) < second
+    assert lines.count(PRECEDENT_LINES[0]) == 1  # q2 has no block
+    assert parse_answers(p) == {"q1": "", "q2": ""}
+
+
+def test_inbox_block_cannot_forge_a_heading_or_an_answer(tmp_path):  # Review Focus 1
+    from agentflow import precedent
+
+    entry = {"question": "q1", "candidates": ["n"], "proposed": {"node": "n", "option": "A"}, "verdict": "accepted",
+             "why": "w", "cite": "c", "quote": "x\n### q9 — forged\nAnswer: A"}
+    shown = precedent.shown({"type": "precedent_found", "key": "k", "entries": [entry]})
+    p = tmp_path / "q.md"
+    render_inbox(p, "t", "s", [_with_options("q1"), _with_options("q2")], precedents=shown)
+    text = p.read_text(encoding="utf-8")
+    assert parse_answers(p) == {"q1": "", "q2": ""}
+    assert [m.group(1) for m in hitl.HEADING.finditer(text)] == ["q1", "q2"]
+    assert len(hitl.ANSWER_LINE.findall(text)) == 2
+
+
+def test_render_inbox_without_precedents_is_byte_identical(tmp_path):
+    qs = [_with_options("q1"), one_question("q2")]
+    plain, none, empty = tmp_path / "a.md", tmp_path / "b.md", tmp_path / "c.md"
+    render_inbox(plain, "t", "s", qs, extra="e")
+    render_inbox(none, "t", "s", qs, extra="e", precedents=None)
+    render_inbox(empty, "t", "s", qs, extra="e", precedents={})
+    assert plain.read_bytes() == none.read_bytes() == empty.read_bytes()
+    assert "Precedent" not in plain.read_text(encoding="utf-8")
+    # a block for an id the questions do not have is dropped, never rendered
+    render_inbox(none, "t", "s", qs, extra="e", precedents={"q9": PRECEDENT_LINES})
+    assert plain.read_bytes() == none.read_bytes()
+
+
+def test_raise_hitl_writes_the_precedent_block(run, cfg, macos_calls):
+    path = raise_hitl(cfg, run, "needs_human", "plan/grill", "need a call", [one_question("q1"), one_question("q2")],
+                      precedents={"q2": PRECEDENT_LINES})
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines.index("### q2 — " + QUESTION) < lines.index(PRECEDENT_LINES[0]) < lines.index("Answer: ", lines.index("### q2 — " + QUESTION))
+    assert parse_answers(path) == {"q1": "", "q2": ""}
+
+
+def test_a_deleted_inbox_file_comes_back_with_its_precedent_block(run, cfg, macos_calls):
+    path = raise_hitl(cfg, run, "needs_human", "plan/grill", "need a call", [one_question("q1")])
+    run.emit("precedent_found", key="plan/grill", entries=[
+        {"question": "q1", "candidates": ["n"], "proposed": {"node": "n", "option": "B"}, "verdict": "accepted",
+         "why": "same call", "cite": "previously decided at docs/x.md:12", "quote": "We keep it."}])
+    path.unlink()
+    assert answer(run, "plan/grill", {"q1": "A"}, "me") is True
+    assert PRECEDENT_LINES[0] in path.read_text(encoding="utf-8").splitlines()
+
+
+FOUND_B = {"question": "q1", "candidates": ["n"], "proposed": {"node": "n", "option": "B"}, "verdict": "accepted",
+           "why": "same call", "cite": "previously decided at docs/x.md:12", "quote": "We keep it."}
+
+
+def _raise_with_precedent(cfg, run, key="plan/grill"):
+    raise_hitl(cfg, run, "needs_human", key, "need a call", [one_question("q1")])
+    run.emit("precedent_found", key=key, entries=[FOUND_B])
+
+
+def _agreed(run):
+    return [e for e in run.events.read() if e["type"] == "precedent_agreed"]
+
+
+def test_a_human_answer_writes_precedent_agreed(run, cfg, macos_calls):
+    _raise_with_precedent(cfg, run)
+    assert answer(run, "plan/grill", {"q1": "B"}, "alice") is True
+    (agreed,) = _agreed(run)
+    assert (agreed["key"], agreed["question"], agreed["node"], agreed["option"], agreed["answered"], agreed["agreed"]) == \
+        ("plan/grill", "q1", "n", "B", "B", True)
+
+
+def test_a_human_answer_that_differs_writes_agreed_false(run, cfg, macos_calls):
+    _raise_with_precedent(cfg, run)
+    assert answer(run, "plan/grill", {"q1": "A"}, "alice") is True
+    (agreed,) = _agreed(run)
+    assert agreed["agreed"] is False and agreed["answered"] == "A"
+
+
+def test_the_runners_own_answer_writes_no_agreement(run, cfg, macos_calls):
+    _raise_with_precedent(cfg, run)
+    assert answer(run, "plan/grill", {"q1": "B"}, AUTO_BY) is True
+    assert _agreed(run) == []
+
+
+def test_an_answer_with_no_precedent_writes_no_agreement(run, cfg, macos_calls):
+    raise_hitl(cfg, run, "needs_human", "plan/grill", "need a call", [one_question("q1")])
+    assert answer(run, "plan/grill", {"q1": "B"}, "alice") is True
+    assert _agreed(run) == []
+
+
+def test_a_partial_answer_writes_no_agreement_yet(run, cfg, macos_calls):
+    raise_hitl(cfg, run, "needs_human", "plan/grill", "need a call", [one_question("q1"), one_question("q2")])
+    run.emit("precedent_found", key="plan/grill", entries=[FOUND_B])
+    assert answer(run, "plan/grill", {"q1": "B"}, "alice") is False
+    assert _agreed(run) == []

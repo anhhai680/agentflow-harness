@@ -27,6 +27,11 @@ function agentTable(rows, withSubs, withRepo) {
   for (const g of agentsByRun(rows)) {
     body.push(el("tr", { class: "group" }, el("th", { colspan: String(head.length) },
       el("a", { href: routeHash({ view: "run", run: g.run_id, tab: SESSIONS_TAB, repo: g.repo }), text: g.module }))));
+    // The gate the run is running now (the same on each of its rows), as text only: its last line is command output.
+    const gate = g.rows.map((r) => r.running_gate).find(Boolean);
+    if (gate && typeof gateLine === "function") {
+      body.push(el("tr", { class: "sub" }, el("td", { colspan: String(head.length), text: gateLine(gate) })));
+    }
     for (const r of g.rows) {
       const effort = el("td", { title: r.effort_reason ? "chose " + r.effort + ": " + r.effort_reason : r.effort_refused ? "refused: " + JSON.stringify(r.effort_refused) : null }, (r.effort || "-") + arrow(r.effort_arrow));
       const last = r.idle ? "idle " + ago(r.quiet_s) + " · " + (r.last_tool || "") : (r.last_tool || "");

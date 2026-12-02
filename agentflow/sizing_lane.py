@@ -44,6 +44,7 @@ from agentflow.flow_control import halted
 from agentflow.gitops import changed_since, git_state, head, tree_state
 from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import raise_hitl
+from agentflow.precedent import PRECEDENT_EDIT
 from agentflow.run_control import wait_for_agents
 
 if TYPE_CHECKING:  # `lanes` imports this module for `Executor`'s bases
@@ -78,8 +79,11 @@ def _finished(event: dict) -> str | None:
     return found if isinstance(found, str) else None
 
 
+EDIT_KINDS = (SIZER_EDIT, PRECEDENT_EDIT)  # a read-only session of the runner's that changed the repository
+
+
 def _is_sizer_edit(event: dict) -> bool:
-    return any(isinstance(v, dict) and v.get("kind") == SIZER_EDIT for v in event.get("violations") or [])
+    return any(isinstance(v, dict) and v.get("kind") in EDIT_KINDS for v in event.get("violations") or [])
 
 
 class SizingLane:
@@ -458,19 +462,21 @@ class SizingLane:
         return out
 
     def _sizer_call(self, key: str, prompt: str, agent: Agent, model: str, effort: str, phase: str, role: str,
-                    turns: int, timeout_s: int, add_dirs: list[Path] | None = None) -> tuple[dict | None, list[str]]:
+                    turns: int, timeout_s: int, add_dirs: list[Path] | None = None,
+                    started: str = "sizer_started") -> tuple[dict | None, list[str]]:
         """One fresh read-only session: its parsed answer (None when it gave none) and what it changed. Never waits
         on a usage limit, reminds or stops: an interruption, a timeout or an exception gives no answer. `add_dirs` are the directories
         outside the worktree it may read (the run's workspace, for a triage that names the run's inputs). A Claude
         sizer waits first while the usage window is above its hard mark, and every sizer holds a `run_cap` slot for the
-        call; paused or cancelled in either wait, it gives no answer and changed nothing."""
+        call; paused or cancelled in either wait, it gives no answer and changed nothing. `started` names the event that
+        records the state before it (`precedent_started` for a precedent session, which its `precedent_found` settles)."""
         if agent.name == "claude" and not self.govern(key, "hard", phase):
             return None, []
         with run_cap.working(f"{phase}/{run_cap.CAP_STEP}", stop_on_halt=True) as go_on:
             if not go_on:  # paused or cancelled while the run cap held it: no answer, and nothing changed
                 return None, []
             before = self._repo_state()
-            self.run.emit("sizer_started", key=key, **before)
+            self.run.emit(started, key=key, **before)
             call = AgentCall(
                 prompt=prompt, model=model, effort=effort, cwd=self.worktree, run_id=self.run.id, step_key=key,
                 result_path=self.run.agent_result_path(key), transcript_path=self.run.transcript_path(key, 1),
@@ -505,7 +511,7 @@ class SizingLane:
                     changed = self._changes_since(before)
                 except Exception:  # noqa: BLE001 - what cannot be compared cannot be vouched for
                     changed = ["unknown"]
-            if not changed:  # accounted for now: a pause or a crash before its decision never leaves it open
+            if not changed and started == "sizer_started":  # accounted for now: a pause or a crash before its decision never leaves it open
                 self._settle(key)
             if outcome is None or outcome.timed_out or outcome.interruption is not None:
                 return None, changed
@@ -520,20 +526,21 @@ class SizingLane:
 
     # -- a sizer that changed the repository
 
-    def _sizer_stop(self, key: str, changed: list[str], before: dict) -> None:
+    def _sizer_stop(self, key: str, changed: list[str], before: dict, kind: str = SIZER_EDIT) -> None:
         """Stop the run for a human: the step stays unsized (no `step_finished`), and its restart is refused until the
-        repository is back to `before` (`sizer_reset_needed`)."""
+        repository is back to `before` (`sizer_reset_needed`). `kind` is `precedent_edit` for a precedent session."""
+        who = "precedent session" if kind == PRECEDENT_EDIT else "sizer"
         shown = changed[:sizing.CHANGED_SHOWN]
         more = f" and {len(changed) - len(shown)} more" if len(changed) > len(shown) else ""
         if all(before.get(name) is None for name in STATE_FIELDS):  # no `sizer_started` on record
-            detail = (f"the read-only sizer changed {', '.join(shown)}{more}, and no state from before it ran was "
+            detail = (f"the read-only {who} changed {', '.join(shown)}{more}, and no state from before it ran was "
                       "recorded, so there is nothing to restore: cancel the run and run it again")
         else:
-            detail = (f"the read-only sizer changed {', '.join(shown)}{more}. Put the work tree, HEAD and the git "
+            detail = (f"the read-only {who} changed {', '.join(shown)}{more}. Put the work tree, HEAD and the git "
                       "state back as they were before it ran, then approve: the step is sized again")
-        self.run.emit("guard_tripped", key=key, violations=[{"kind": SIZER_EDIT, "detail": detail}],
+        self.run.emit("guard_tripped", key=key, violations=[{"kind": kind, "detail": detail}],
                       before={name: before.get(name) for name in STATE_FIELDS})
-        raise_hitl(self.cfg, self.run, "guard_violation", key, f"Guard violation in {key}: {SIZER_EDIT}: {detail}")
+        raise_hitl(self.cfg, self.run, "guard_violation", key, f"Guard violation in {key}: {kind}: {detail}")
 
     def _sizer_reset_stop(self, key: str, left: list[str]) -> None:
         """Refuse a restart of `key` while `left` (`sizer_reset_needed`) still differs: raise the `sizer_edit` stop

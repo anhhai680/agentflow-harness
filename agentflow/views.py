@@ -26,6 +26,7 @@ import os
 import re
 import statistics
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
@@ -35,11 +36,12 @@ from typing import Any
 from agentflow.activity import activity_page
 from agentflow.artifacts import artifact_tabs
 from agentflow.config import RETRO_PIPELINE, Config, Phase, Step, check_lane, for_lane, resolve_model
-from agentflow.events import parse_iso
+from agentflow import safeio
+from agentflow.events import lock_state, parse_iso
 from agentflow import governor
 from agentflow import lessons as lessons_mod
 from agentflow.hitl import inbox_items
-from agentflow.metrics import BUCKETS, aggregate, run_metrics
+from agentflow.metrics import BUCKETS, aggregate, run_metrics, slow_gate_text, slow_gates_of
 from agentflow.run_control import available_actions
 from agentflow.signals import aggregate_signals, run_signals
 from agentflow.state import OPEN_HOLDS, TERMINAL, Run, cost_added, display_status, list_runs, runs_root
@@ -61,9 +63,9 @@ DEFAULT_EXITED_MIN = 10
 DEFAULT_DONE_DAYS = 0  # 0 keeps every Done card: history stays until a developer deletes `runs/`
 STALL_MARGIN_S = 15 * 60  # past the step timeout plus this, a silent run had no runner going
 
-__all__ = ["agents_table", "agents_view", "board", "board_table", "metrics_csv", "metrics_table", "metrics_view",
-           "month_start", "run_detail", "run_metrics_view", "run_workflow", "runs_signature", "stage_rail", "step_title",
-           "watch", "workflow_view"]
+__all__ = ["agents_table", "agents_view", "board", "board_table", "gate_line", "metrics_csv", "metrics_table",
+           "metrics_view", "month_start", "run_detail", "run_metrics_view", "run_workflow", "runs_signature",
+           "running_gate", "stage_rail", "step_title", "watch", "workflow_view"]
 
 
 # --------------------------------------------------------------------------- helpers
@@ -84,6 +86,87 @@ def _alive(pid: object) -> bool:
 def _age(now: datetime, ts: object) -> float | None:
     parsed = parse_iso(ts)
     return None if parsed is None else max(0.0, (now - parsed).total_seconds())
+
+
+# The gate that is running now: the last `gate_started` that no `gate_result` of the same key and gate has closed, while
+# the run's runner holds its lock. The log's last line is untrusted command output, so it is cut to one line of
+# printable text before any view shows it.
+
+GATE_TAIL_BYTES = 4096
+GATE_LAST_MAX = 60
+_TERMINAL_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?")  # a CSI or an OSC sequence
+
+
+def _open_gate(events: list[dict]) -> dict | None:
+    """The newest `gate_started` event with no later `gate_result` of its `key` and `gate`, or None."""
+    started = None
+    for event in events:
+        etype = event.get("type")
+        if etype == "gate_started" and event.get("key") and event.get("gate"):
+            started = event
+        elif (etype == "gate_result" and started is not None and event.get("key") == started["key"]
+              and event.get("gate") == started["gate"]):
+            started = None
+    return started
+
+
+def _last_line(raw: bytes) -> str:
+    """The last non-empty line of `raw` as printable text of at most `GATE_LAST_MAX` characters: terminal escapes and
+    every control, format or other `C*` character are gone, and a carriage return starts a new line (a progress bar)."""
+    text = _TERMINAL_ESCAPE.sub("", raw.decode("utf-8", errors="replace")).replace("\t", " ")
+    for part in reversed(re.split(r"[\r\n]+", text)):
+        clean = "".join(c for c in part if unicodedata.category(c)[0] != "C").strip()
+        if clean:
+            return clean[:GATE_LAST_MAX].rstrip()
+    return ""
+
+
+def _gate_last(run: Run, key: str, gate: str) -> str:
+    """The last line of the gate's log so far, or "" when it is missing, a symlink or not a regular file."""
+    if Path(gate).name != gate or gate in ("", ".", ".."):
+        return ""
+    try:
+        raw = safeio.read_tail(run.gate_log_dir(key) / f"{gate}.log", GATE_TAIL_BYTES)
+    except (OSError, ValueError):
+        return ""
+    return _last_line(raw) if raw else ""
+
+
+def _seconds(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < float("inf"):
+        return None
+    return float(value)
+
+
+def _gate_info(run: Run, started: dict | None, now: datetime) -> dict | None:
+    """`running_gate`'s answer for an open `gate_started` event (None for none): the runner must be alive."""
+    if started is None or lock_state(run.dir) != "live":
+        return None
+    key, gate = str(started["key"]), str(started["gate"])
+    return {"key": key, "gate": gate, "tier": started.get("tier"), "elapsed_s": int(_age(now, started.get("ts")) or 0),
+            "timeout_s": _seconds(started.get("timeout_s")), "expected_s": _seconds(started.get("expected_s")),
+            "last": _gate_last(run, key, gate)}
+
+
+def running_gate(run: Run, events: list[dict], now: datetime) -> dict | None:
+    """`{key, gate, tier, elapsed_s, timeout_s, expected_s, last}` of the gate `run` is running now, else None. `last` is
+    the log's last line, cut to printable text."""
+    return _gate_info(run, _open_gate(events), now)
+
+
+def gate_line(info: dict) -> str:
+    """`engine_tests · full · 63 / 90 min · ~70 min expected · last: "[ 91%]"`, leaving out what is not known."""
+    def minutes(seconds: float) -> int:
+        return max(1, round(seconds / 60))
+
+    elapsed = f"{int((info.get('elapsed_s') or 0) // 60)}"
+    timeout, expected, last = info.get("timeout_s"), info.get("expected_s"), info.get("last")
+    parts = [str(info.get("gate")), str(info.get("tier")), f"{elapsed} / {minutes(timeout)} min" if timeout else f"{elapsed} min"]
+    if expected:
+        parts.append(f"~{minutes(expected)} min expected")
+    if last:
+        parts.append('last: "' + str(last).replace('"', "'") + '"')
+    return " · ".join(parts)
 
 
 def _label(state: dict, run_id: str) -> str:
@@ -122,7 +205,8 @@ def _digest(run: Run, today: datetime, events: list[dict] | None = None) -> dict
     spend_today = 0.0
     last_ts = None
     local_item = None
-    for event in run.events.read() if events is None else events:
+    events = run.events.read() if events is None else events
+    for event in events:
         etype, key = event.get("type"), event.get("key")
         if event.get("ts"):
             last_ts = str(event["ts"])
@@ -140,7 +224,7 @@ def _digest(run: Run, today: datetime, events: list[dict] | None = None) -> dict
             if ts is not None and ts.astimezone().date() == today.astimezone().date():
                 spend_today += added
     return {"phase_started": started, "fixes": fixes, "spend_today": round(spend_today, 6), "last_ts": last_ts,
-            "local_item": local_item}
+            "local_item": local_item, "gate_open": _open_gate(events)}
 
 
 def _backlog_note(digest: dict) -> str:
@@ -376,6 +460,7 @@ def _card(run: Run, status: str, cfg: Config, now: datetime, digest: dict, metri
         "budget": state.get("budget_usd"),
         "soft_budget": state.get("soft_budget_usd"),  # None: a run started before the soft budget
         "gates": _last_gates(state),
+        "running_gate": _gate_info(run, digest.get("gate_open"), now),
         "review_skipped": _review_skips(state),
         "slot": slot if isinstance(slot, int) and not isinstance(slot, bool) else None,
         "parked": _card_parked(state),
@@ -651,7 +736,7 @@ def stage_rail(state: dict, workflow: list[dict], metrics: dict) -> list[dict]:
 
 
 def _agent_row(run: Run, row: dict, digest: dict, now: datetime, fixes_of: int | None, idle_min: float,
-               sessions: list[dict] | None = None) -> dict:
+               sessions: list[dict] | None = None, gate: dict | None = None) -> dict:
     state = run.state
     key = str(row.get("step") or "")
     phase = row.get("phase") or (key.split("/")[0] if key else None)
@@ -698,6 +783,7 @@ def _agent_row(run: Run, row: dict, digest: dict, now: datetime, fixes_of: int |
         "idle": quiet is not None and quiet > idle_min * 60,
         "pid": row.get("pid"),
         "session_id": row.get("session_id"),
+        "running_gate": gate,  # the run's gate that is running now: the same for each of its rows
         "subagents": [{"subagent_type": s.get("subagent_type"), "model": s.get("model") or "inherit",
                        "done": bool(s.get("done"))} for s in row.get("subagents") or []],
     }
@@ -720,9 +806,10 @@ def agents_view(repo: Path, cfg: Config | None = None, now: datetime | None = No
         events = run.events.read()
         digest = _digest(run, now, events)
         sessions = run_sessions(run, events)
+        gate = _gate_info(run, digest["gate_open"], now)
         live_sessions = set()
         for row in run.state.get("agents", {}).values():
-            shown = _agent_row(run, row, digest, now, fixes_of, idle_min, sessions)
+            shown = _agent_row(run, row, digest, now, fixes_of, idle_min, sessions, gate)
             if _alive(row.get("pid")):
                 live.append(shown)
                 if row.get("session_id"):
@@ -737,7 +824,7 @@ def agents_view(repo: Path, cfg: Config | None = None, now: datetime | None = No
             age = _age(now, row.get("exited_at"))
             if age is None or age > window:
                 continue
-            shown = _agent_row(run, row, digest, now, fixes_of, idle_min, sessions)
+            shown = _agent_row(run, row, digest, now, fixes_of, idle_min, sessions, gate)
             latest[session or ("pid", index)] = {**shown, "status": f"exit {row.get('exit_code')}", "idle": False,
                                                  "exit_code": row.get("exit_code"), "exited_at": row.get("exited_at")}
         exited.extend(latest.values())
@@ -936,6 +1023,7 @@ def metrics_view(repo: Path, cfg: Config, lane: str | None = None, date_from: da
         "runs": rows,
         "totals": aggregate(rows),
         "signals": aggregate_signals([r["signals"] for r in rows]),
+        "slow_gates": slow_gates_of(cfg, runs_root(repo)),
         "generated_at": now.isoformat(timespec="seconds"),
     }
 
@@ -983,6 +1071,9 @@ def board_table(data: dict) -> str:
             budget = f"/${card['soft_budget']:.0f}·${card['budget']:.0f}"
         rows.append([card["run_id"], *cells, f"${card['spend']:.2f}{budget}"])
     lines = _table(rows)
+    for i in reversed(range(len(data["cards"]))):  # a running gate goes under its run's row
+        if data["cards"][i].get("running_gate"):
+            lines.insert(i + 2, "  " + gate_line(data["cards"][i]["running_gate"]))
     if data["backlog"]:
         lines.append("Backlog: " + ", ".join(_backlog_text(card) for card in data["backlog"]))
     if data.get("backlog_done"):
@@ -1022,11 +1113,20 @@ def agents_table(view: dict) -> str:
                 r["status"] or "-", ctx, spend, _short(r["age_s"]), last]
 
     rows = [title]
+    gates: dict[int, str] = {}  # the index of a run's last row -> its running gate's line, once per run
+    shown_runs: set[str] = set()
     for r in live:
         rows.append(line(r))
         rows += [["  └ sub", s["subagent_type"] or "subagent", "—", r["agent"] or "-", s["model"], "inherit",
                   "done" if s["done"] else "running", "-", "-", "-", ""] for s in r["subagents"]]
-    out = [head, *(_table(rows) if live else [])]
+        if r.get("running_gate") and r["run_id"] not in shown_runs:
+            shown_runs.add(r["run_id"])
+            gates[len(rows) - 1] = "  " + gate_line(r["running_gate"])
+    out = [head]
+    for i, text in enumerate(_table(rows) if live else []):
+        out.append(text)
+        if i in gates:
+            out.append(gates[i])
     if view["exited"]:
         out.append(f"─── exited in the last {view['show_exited_min']:.0f} min ───")
         out += _table([title, *[line(r) for r in view["exited"]]])[(1 if live else 0):]  # one header is enough
@@ -1115,6 +1215,9 @@ def metrics_table(view: dict) -> str:
                          f"{'' if signals[key]['runs'] == 1 else 's'})")
         if len(signals) > SIGNAL_ROWS:
             lines.append(f"  … {len(signals) - SIGNAL_ROWS} more")
+    if view.get("slow_gates"):
+        lines.append("")
+        lines += [f"warning: {slow_gate_text(row)}" for row in view["slow_gates"]]
     return "\n".join(lines)
 
 
