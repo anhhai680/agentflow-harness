@@ -250,6 +250,41 @@ def test_review_findings_back_once_then_hitl(lane, git):
     assert "Open review findings accepted by a human" in body and FINDING["text"] in body
 
 
+MEDIUM_F = {"severity": "medium", "file": "src/one.py", "line": 3, "text": "Mật khẩu mặc định còn trong tệp"}
+CRITICAL_F = {**MEDIUM_F, "severity": "critical", "text": "Khóa bí mật nằm trong mã"}
+
+
+def issuing(flow_repo) -> None:
+    flow_repo.configure({**BIG, "autonomy": {"residual_findings": "issue"}})
+
+
+def test_issue_mode_queues_a_tasks_unresolved_findings_and_commits(flow_repo, git):
+    issuing(flow_repo)
+    run = begin_build(flow_repo, plan_text(count=1))
+    review_key = REVIEW.format(n=1)
+    flow_repo.script({review_key: [review(MEDIUM_F), review(MEDIUM_F)]})
+    assert build(flow_repo, run) == ("done", True)
+    (queued,) = flow_repo.events(run, "findings_queued")
+    assert queued["key"] == review_key and queued["findings"][0]["text"] == MEDIUM_F["text"]
+    assert queued["findings"][0]["key"] == review_key and len(queued["findings"][0]["digest"]) == 16
+    assert not [e for e in flow_repo.events(run, "hitl_raised") if e.get("kind") == "review_unresolved"]
+    body = git(flow_repo.root, "log", "-1", "--format=%B", commit_of(git, flow_repo.root, "Task 1: First thing"))
+    assert MEDIUM_F["text"] in body
+    assert "Open review findings to be filed as issues:" in body
+    assert "accepted by a human" not in body
+
+
+def test_issue_mode_still_stops_a_task_on_a_critical(flow_repo, git):
+    issuing(flow_repo)
+    run = begin_build(flow_repo, plan_text(count=1))
+    review_key = REVIEW.format(n=1)
+    flow_repo.script({review_key: [review(MEDIUM_F, CRITICAL_F), review(MEDIUM_F, CRITICAL_F)]})
+    assert build(flow_repo, run) == ("stopped", True)
+    assert run.state["waiting"]["kind"] == "review_unresolved"
+    assert not flow_repo.events(run, "findings_queued")
+    assert "Task 1: First thing" not in subjects(git, flow_repo.root)
+
+
 def test_review_clean_after_fix_commits(lane, git):
     run = begin_build(lane, plan_text(count=1))
     lane.script({REVIEW.format(n=1): [review(FINDING), review(MINOR)]})
@@ -1008,15 +1043,6 @@ def test_resume_continues_at_right_task(lane, git):
 # --------------------------------------------------------------------------- finish
 
 
-@pytest.fixture
-def gh(tmp_path, monkeypatch):
-    log = tmp_path / "gh.jsonl"
-    monkeypatch.setenv("PATH", f"{BIN}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_GH_LOG", str(log))
-    monkeypatch.setenv("FAKE_GH_URL", "https://github.com/acme/repo/pull/42")
-    return log
-
-
 def gh_calls(log: Path) -> list[list[str]]:
     if not log.exists():
         return []
@@ -1178,6 +1204,22 @@ def test_a_human_answer_to_a_boundary_question_goes_in_the_commit_body(lane, git
     body = git(lane.root, "log", "-1", "--format=%B", commit_of(git, lane.root, "Task 1: First thing"))
     assert "q1 (boundary)" in body and "hỏi trước" in body
     assert not [c for c in steps(lane.calls()) if "/record-" in c]  # not filed in the spec
+
+
+def test_finish_files_a_queued_finding_and_links_it_under_findings_left_open(flow_repo, gh):
+    from agentflow import finding_issues
+
+    run = begin_finish(flow_repo)
+    key = "review/review"
+    finding = {"severity": "medium", "file": "src/one.py", "line": 3, "text": "Default password left in the file", "key": key}
+    run.emit("step_findings", key=key, findings=[finding], tree="abc")
+    run.emit("findings_queued", phase="review", findings=[{**finding, "digest": finding_issues.digest(run.id, finding)}])
+    assert advance(run, flow_repo.cfg, RunOptions()) == "done"  # no person is asked
+    assert [c[:2] for c in gh_calls(gh)].count(["issue", "create"]) == 1
+    body = (run.dir / "pr.md").read_text(encoding="utf-8")
+    section = body.split("## Findings left open", 1)[1]
+    assert "[medium] src/one.py:3: Default password left in the file ([#101](https://github.com/acme/repo/issues/101))" in section
+    assert [c[:2] for c in gh_calls(gh)].count(["pr", "edit"]) == 1  # the description rewritten with the link
 
 
 def test_finish_refuses_dirty_tree(flow_repo, gh, git):

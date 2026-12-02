@@ -163,6 +163,7 @@ FAMILIES: dict[str, tuple[str, bool]] = {
     "questions_to_human": ("lower", False),   # answers a person gave to the run's questions
     "auto_merged": ("higher", False),         # pull requests the runner merged itself, present only for a run that did
     "auto_merge_skipped": ("lower", True),    # a reason: times the runner left a pull request for a person to merge
+    "findings_filed": ("lower", False),       # GitHub issues filed for review findings, present only for a run that filed one
 }
 # Families that count events: a run with none has a true 0, so a key absent from a run's signals reads as 0 here.
 # The plain ones (`ci_rounds`, `rollovers`, `progress_not_updated`) are always present, and `fix_attempts` and
@@ -173,7 +174,8 @@ COUNT_FAMILIES = frozenset({"fix_attempts", "guard_trips", "permission_denied", 
                             "gate_reruns", "refine_rounds", "effort_escalations", "undersized",
                             "sizer_fallbacks", "full_suite_runs", "route_upgrades", "compactions", "usage_holds",
                             "parked_units", "park_resume_rework", "waves", "parallel_demoted", "scope_violations",
-                            "waves_dissolved", "parallel_candidates", "questions_to_human", "auto_merge_skipped"})
+                            "waves_dissolved", "parallel_candidates", "questions_to_human", "auto_merge_skipped",
+                            "findings_filed"})
 DOUBT_FIELDS = (("doubt_blocking", "first_blocking"), ("doubt_rounds", "rounds"), ("doubt_noise", "noise"),
                 ("doubt_misread", "misread"), ("doubt_open", "open"), ("doubt_actionable", "actionable"))
 RECONCILE = "reconcile"  # `phase_rejected.kind` of a round the runner opens on a doubt review's findings
@@ -613,6 +615,8 @@ def run_signals(events: list[dict], metrics: dict, *, full_suite: Collection[str
             plain["usage_holds"] += 1
         elif etype == "pr_merged":
             plain["auto_merged"] += 1
+        elif etype == "finding_issue_opened":
+            plain["findings_filed"] += 1
         elif etype == "auto_merge_skipped":
             if ev.get("reason"):
                 counts["auto_merge_skipped"][str(ev["reason"])] += 1
@@ -625,6 +629,8 @@ def run_signals(events: list[dict], metrics: dict, *, full_suite: Collection[str
                                                "usage_holds")})
     if plain["auto_merged"]:  # only a run whose pull request the runner merged
         out["auto_merged"] = plain["auto_merged"]
+    if plain["findings_filed"]:  # only a run that filed a finding as an issue
+        out["findings_filed"] = plain["findings_filed"]
     if routed:  # only a run that was triaged has a route to upgrade
         out["route_upgrades"] = plain["route_upgrades"]
     if speculated:  # only a run that planned ahead has a plan to redo

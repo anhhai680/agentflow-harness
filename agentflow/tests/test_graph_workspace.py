@@ -864,16 +864,19 @@ def test_the_deadline_is_checked_after_each_commit_check(workspace, monkeypatch)
 
     calls: list[str] = []
     real = graph_git.is_commit
+    # A deadline wide enough for the work before the first commit check on a slow machine, and a commit check that
+    # always ends past it: only the check after it can raise, whatever the machine's speed.
+    deadline = time.monotonic() + 5.0
 
     def slow(repo, sha):
         calls.append(sha)
-        time.sleep(0.5)
+        time.sleep(max(0.0, deadline - time.monotonic()) + 0.1)
         return real(repo, sha)
 
     monkeypatch.setattr(graph_git, "is_commit", slow)
     write_user([workspace.lib])  # one store: no later check would see the deadline pass
     with pytest.raises(graph_build.BuildError, match=graph_build.TIMED_OUT):
-        relink(deadline=time.monotonic() + 0.25)
+        relink(deadline=deadline)
     assert len(calls) == 1 and not graph_links.links_path().exists()
 
 

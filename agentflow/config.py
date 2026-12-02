@@ -64,7 +64,7 @@ REMOVED_DEFAULTS = {  # keys that were read but never acted on: a value here wou
 AUTONOMY_KEYS = ("non_blocking_severities", "finding_rounds", "resolve_kinds", "answer_recommended", "revert_forbidden",
                  "human_question_kinds", "speculate", "approvals", "ramp_samples", "residual_findings", "precedent")
 PRECEDENT_MODES = ("off", "observe")  # `autonomy.precedent`: `off` looks for nothing; `observe` cites earlier human decisions
-RESIDUAL_MODES = ("human", "carry")  # `autonomy.residual_findings`: who takes the findings the refine rounds left open
+RESIDUAL_MODES = ("human", "carry", "issue")  # `autonomy.residual_findings`: who takes the findings the refine rounds left open
 # `autonomy.approvals`: how far the runner goes with a phase's approval. `observe` only records what it would have done.
 APPROVAL_MODES = ("off", "observe", "auto")
 NEVER_AUTO = ("goal",)  # phases whose approval is always a person's
@@ -233,7 +233,8 @@ NEVER_RESOLVED = ("budget_exceeded", "phase_approval", "checkpoint", "condition"
                   CONFORMANCE_FAILED, RECONCILE_CHANGED, "preflight_failed", "environment",
                   "new_advisory", "dependency_review_failed",  # a person accepts a head the dependency review stopped
                   "claim_lost",  # a person decides whose claim the backlog item is
-                  "merge_failed")  # a person decides what to do with a PR the auto-merge could not merge
+                  "merge_failed",  # a person decides what to do with a PR the auto-merge could not merge
+                  "finding_untracked")  # a person decides what to do with a finding no issue could be filed for
 PREFLIGHT_KEYS = ("enabled",)
 WATCHDOG_KEYS = ("no_progress_min", "read_only_idle_min")
 PARALLEL_KEYS = ("max_subagents", "serial_paths")

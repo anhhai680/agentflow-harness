@@ -844,11 +844,14 @@ _CAPS = "the engine's per-role caps: a pack states them only to change them"
 _PARK = "the engine's parkable stops (hitl.PARKABLE): a pack states them only to park fewer"
 _DIGEST = "the engine's notification default (one line per stop): a pack states it only to send a digest"
 _POLICY = "the engine's default obligations (verified, reviewed, ...) and the engine floor, which a pack states only to add to"
+_FINDING_LABEL = "the engine's lane label for the issues it files for leftover review findings: a pack states it only to change it"
 INHERITED = {
-    "python": {"retro_step": _RETRO_STEP, "policy": _POLICY, "agents.claude.read_only_roles": _READ_ONLY,
+    "python": {"issues.lane_labels.agentflow:review-finding": _FINDING_LABEL,
+               "retro_step": _RETRO_STEP, "policy": _POLICY, "agents.claude.read_only_roles": _READ_ONLY,
                "agents.claude.max_turns_by_role": _CAPS, "agents.claude.session_budget_usd": _CAPS,
                "agents.claude.bash_output_chars": _CAPS, "hitl.park_kinds": _PARK, "hitl.digest": _DIGEST},
     "node": {
+        "issues.lane_labels.agentflow:review-finding": _FINDING_LABEL,
         "policy": _POLICY,
         "hitl": "the engine's park settings (parking on, every parkable stop): a pack states them only to change them",
         "agents.codex": "the engine's codex agent, disabled: it runs no step unless the pack enables it",
@@ -860,7 +863,8 @@ INHERITED = {
         "agents.claude.session_budget_usd": _CAPS,
         "agents.claude.bash_output_chars": _CAPS,
     },
-    "this repo": {"retro_step": _RETRO_STEP, "policy": _POLICY, "watchdog.no_progress_min": _WATCHDOG,
+    "this repo": {"issues.lane_labels.agentflow:review-finding": _FINDING_LABEL,
+                  "retro_step": _RETRO_STEP, "policy": _POLICY, "watchdog.no_progress_min": _WATCHDOG,
                   "agents.claude.read_only_roles": _READ_ONLY, "agents.claude.max_turns_by_role": _CAPS,
                   "agents.claude.session_budget_usd": _CAPS, "agents.claude.bash_output_chars": _CAPS,
                   "hitl.park_kinds": _PARK, "hitl.digest": _DIGEST},

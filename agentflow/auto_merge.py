@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from agentflow.gitops import MergeState
 
 SKIP_REASONS = (
+    "findings_filed",
     "conformance",
     "security_path",
     "vuln_code_change",
@@ -57,6 +58,8 @@ def eligibility(
     """None for a lane that isn't listed, "" for an eligible run, else the first failing reason."""
     if not listed(cfg, lane):
         return None
+    if any(e.get("type") == "findings_queued" for e in events):  # a finding left for a person to look at
+        return "findings_filed"
     conformance = [e for e in events if e.get("type") == "conformance_checked"]
     if not conformance or conformance[-1].get("passed") is not True:
         return "conformance"

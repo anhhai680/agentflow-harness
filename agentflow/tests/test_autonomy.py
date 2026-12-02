@@ -8,8 +8,9 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
-from agentflow import autonomy, hitl, preflight
+from agentflow import autonomy, hitl, layers, preflight
 from agentflow.autonomy import blocking_of, eligible, is_blocking, phase_findings, recommended_answers, round_limit
 from agentflow.config import NEVER_RESOLVED, load_config, validate
 from agentflow.hitl import answer, approve, reject
@@ -345,13 +346,98 @@ def test_carry_still_runs_every_refine_round_first(flow_repo):
     assert not flow_repo.events(run, "findings_carried")
 
 
+HIGH = {**MEDIUM, "severity": "high", "text": "Cổng mở cho mọi người"}
+
+
+def issuing(flow) -> None:
+    flow.configure({**PIPE, "autonomy": {"residual_findings": "issue"}}, autopilot=True)
+
+
+def test_medium_and_high_findings_left_after_the_rounds_are_queued(flow_repo, notified):
+    issuing(flow_repo)
+    flow_repo.script({RED: [GOOD_TEST], "build/fix": [FIXED],
+                      "review/branch_review": [done("vẫn còn", findings=[MEDIUM, HIGH, MINOR])] * 3})
+    run = begin_bug(flow_repo)
+    assert go(flow_repo, run) == "done"  # no human stop
+    assert len(flow_repo.events(run, "phase_rejected")) == 2
+    (queued,) = flow_repo.events(run, "findings_queued")
+    assert queued["phase"] == "review" and [f["severity"] for f in queued["findings"]] == ["medium", "high"]
+    assert all(len(f["digest"]) == 16 and f["key"] == "review/branch_review" for f in queued["findings"])
+    approved = [e for e in flow_repo.events(run, "phase_approved") if e["phase"] == "review"]
+    assert [(e["by"], e.get("queued")) for e in approved] == [("runner", 2)]
+    assert not flow_repo.events(run, "findings_carried")
+    assert any("queued 2 finding(s) of review to file as issues" in text for text in notified)
+    assert not any("Phase review is done" in text for text in notified)
+
+
+@pytest.mark.parametrize("finding", [{**MEDIUM, "severity": "critical"}, {**MEDIUM, "severity": ""},
+                                     {"text": "no severity"}])
+def test_a_critical_or_unknown_finding_still_stops_for_a_person(flow_repo, finding):
+    issuing(flow_repo)
+    flow_repo.script({RED: [GOOD_TEST], "build/fix": [FIXED],
+                      "review/branch_review": [done("vẫn còn", findings=[HIGH, finding])] * 3})
+    run = begin_bug(flow_repo)
+    assert go(flow_repo, run) == "awaiting_approval"
+    assert run.state["waiting"]["phase"] == "review"
+    assert not flow_repo.events(run, "findings_queued")
+
+
+def test_a_security_overlay_run_is_never_queued(flow_repo, monkeypatch):
+    issuing(flow_repo)
+    monkeypatch.setattr("agentflow.overlays.security_path", lambda cfg, ctx: True)
+    flow_repo.script({RED: [GOOD_TEST], "build/fix": [FIXED],
+                      "review/branch_review": [done("vẫn còn", findings=[MEDIUM])] * 3})
+    run = begin_bug(flow_repo)
+    assert go(flow_repo, run) == "awaiting_approval"
+    assert run.state["waiting"]["phase"] == "review"
+    assert not flow_repo.events(run, "findings_queued")
+
+
+def test_issue_mode_still_runs_every_refine_round_first(flow_repo):
+    issuing(flow_repo)
+    flow_repo.script({RED: [GOOD_TEST], "build/fix": [FIXED],
+                      "review/branch_review": [done("ổn", findings=[MEDIUM]), done("sạch")]})
+    run = begin_bug(flow_repo)
+    assert go(flow_repo, run) == "done"
+    assert len(flow_repo.events(run, "phase_rejected")) == 1  # fixed in round 1: nothing left to queue
+    assert not flow_repo.events(run, "findings_queued")
+
+
 def test_residual_findings_default_to_a_human(auto):
     assert autonomy.residual_mode(auto.cfg) == "human"
     assert not autonomy.carries(auto.cfg, [MEDIUM])
+    assert not autonomy.queues(auto.cfg, "feature", False, [MEDIUM])
 
 
-@pytest.mark.parametrize(("mode", "ok"), [("human", True), ("carry", True), ("Carry", False), (True, False), (1, False)])
-def test_residual_findings_must_be_human_or_carry(tmp_cfg, mode, ok):
+def test_the_engine_default_is_issue():
+    data = yaml.safe_load(layers.ENGINE_DEFAULTS.read_text(encoding="utf-8"))
+    assert data["autonomy"]["residual_findings"] == "issue"
+    assert data["issues"]["lane_labels"]["agentflow:review-finding"] == "bug"
+
+
+@pytest.mark.parametrize(("lane", "security", "blocking", "ok"), [
+    ("feature", False, [MEDIUM], True), ("bug", False, [MEDIUM, {**MEDIUM, "severity": "high"}], True),
+    ("feature", False, [], False), ("feature", False, [MEDIUM, {**MEDIUM, "severity": "critical"}], False),
+    ("feature", False, [{"text": "no severity"}], False), ("vuln", False, [MEDIUM], False),
+    ("feature", True, [MEDIUM], False)])
+def test_queues(tmp_cfg, lane, security, blocking, ok):
+    cfg = load_config(tmp_cfg(lambda data: data["autonomy"].update(residual_findings="issue")))
+    assert autonomy.queues(cfg, lane, security, blocking) is ok
+
+
+@pytest.mark.parametrize("mode", ["human", "carry", "Issue", True])
+def test_only_the_issue_mode_queues(tmp_cfg, mode):
+    cfg = load_config(tmp_cfg(lambda data: data["autonomy"].update(residual_findings=mode)))
+    assert not autonomy.queues(cfg, "feature", False, [MEDIUM])
+
+
+def test_finding_untracked_is_never_resolved_by_the_runner():
+    assert "finding_untracked" in NEVER_RESOLVED
+
+
+@pytest.mark.parametrize(("mode", "ok"), [("human", True), ("carry", True), ("issue", True), ("Issue", False),
+                                          ("Carry", False), (True, False), (1, False)])
+def test_residual_findings_must_be_a_mode(tmp_cfg, mode, ok):
     cfg = load_config(tmp_cfg(lambda data: data["autonomy"].update(residual_findings=mode)))
     issues = [i for i in validate(cfg, REPO) if i.path == "autonomy.residual_findings"]
     assert (not issues) is ok

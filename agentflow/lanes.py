@@ -48,6 +48,7 @@ from agentflow.context_pack import Pack
 from agentflow.config import (BRIEF_PLACEHOLDERS, EFFORT_BLOCK, PREAMBLE_SLOT, RUNNER_FLAGS, Config, Phase, Step, brief_partial,
                               gate_timeout_s, resolve_model, resolve_turn_cap, session_budget)
 from agentflow.feature_lane import FeatureLane
+from agentflow.finding_issue_lane import FindingIssueLane
 from agentflow.flow_control import (
     StepControl,
     current_refine,
@@ -717,8 +718,8 @@ def _violation_text(violations: list[Violation]) -> str:
 # --------------------------------------------------------------------------- executor
 
 
-class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, SizingLane, RouteLane, GovernorLane,
-               GraphLane, PrecedentLane):
+class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, FindingIssueLane, SizingLane, RouteLane,
+               GovernorLane, GraphLane, PrecedentLane):
     """Runs a run's steps: `run_steps`/`run_step` (control flow, in `flow_control`), plan tasks and
     `finish` (in `feature_lane`), test expectations and fix-looping gate steps (in `bug_eval`) and the
     agent step lifecycle here. `dry_run` prints each agent's command line and calls nothing."""
