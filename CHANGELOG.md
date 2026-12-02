@@ -7,6 +7,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.27] - 2026-12-01
+
+### Added
+- `ci.auto_merge`: a list of lanes (default none) whose runs merge their own pull request inside the `ci` step, once CI passed on the current base and the conformance audit passed. The runner merges with `ci.merge_method` (`squash` by default, `merge` or `rebase`), pinned to the sha it pushed, and never uses `--admin`, `--auto` or `--delete-branch`. A conflicting or behind PR is synced and pushed first. A run that only marks the PR ready records `auto_merge_skipped` with a reason (`conformance`, `security_path`, `vuln_code_change`, `human_override`, `base_moving`, `blocked`, `unstable`, `unknown`, `head_moved`, `closed`), a merge GitHub refuses stops the run as `merge_failed`, and a merged run records `pr_merged`, releases its claim, deletes its remote branch and comments on the PR. The signals `auto_merged` and `auto_merge_skipped:<reason>` count them, and `doctor` warns when the repository's settings disallow the method. Only a person lists lanes in the pack file: the Settings page cannot change it.
+
 ## [3.26] - 2026-11-30
 
 ### Added

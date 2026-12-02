@@ -78,6 +78,54 @@ def test_doctor_is_all_ok_with_every_tool_present_and_logged_in(tmp_cfg, repo, m
     assert "network" in checks["gh"].detail
 
 
+def _merge_calls(log: Path) -> list[list[str]]:
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    return [row for row in rows if row[:1] == ["api"] and row[1:2] == ["repos/{owner}/{repo}"]]
+
+
+def _merge_patch(lanes: list[str]):
+    return _patch(ci={"auto_merge": lanes})
+
+
+def test_merge_method_allowed(tmp_cfg, repo, tmp_path, monkeypatch):
+    log = tmp_path / "gh.log"
+    monkeypatch.setenv("FAKE_GH_LOG", str(log))
+    check = _checks(tmp_cfg, repo, _merge_patch(["bug"]))["merge method"]
+    assert check.status == "ok"
+    assert len(_merge_calls(log)) == 1
+
+
+def test_merge_method_disallowed(tmp_cfg, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_REPO", '{"allow_squash_merge":false}')
+    check = _checks(tmp_cfg, repo, _merge_patch(["bug"]))["merge method"]
+    assert check.status == "warn"
+    assert "ci.merge_method" in check.fix
+
+
+def test_merge_method_follows_the_configured_method(tmp_cfg, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_REPO", '{"allow_squash_merge":false,"allow_rebase_merge":true}')
+    check = _checks(tmp_cfg, repo, _patch(ci={"auto_merge": ["bug"], "merge_method": "rebase"}))["merge method"]
+    assert check.status == "ok"
+
+
+def test_merge_method_api_fails_warns(tmp_cfg, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_FAIL_ON", "api")
+    assert _checks(tmp_cfg, repo, _merge_patch(["bug"]))["merge method"].status == "warn"
+
+
+def test_merge_method_reply_that_is_not_json_warns(tmp_cfg, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_REPO", "not json")
+    assert _checks(tmp_cfg, repo, _merge_patch(["bug"]))["merge method"].status == "warn"
+
+
+def test_no_auto_merge_no_api_call(tmp_cfg, repo, tmp_path, monkeypatch):
+    log = tmp_path / "gh.log"
+    monkeypatch.setenv("FAKE_GH_LOG", str(log))
+    checks = _checks(tmp_cfg, repo, _merge_patch([]))
+    assert "merge method" not in checks
+    assert _merge_calls(log) == []
+
+
 def _vuln_patch(**overrides):
     """`_patch` for a pack that can run the vuln lane: `vuln` in `lanes`, the Dependabot source and a probe gate."""
     base = {"lanes": ["feature", "bug", "vuln"], "vuln": {"source": "dependabot", "probe": "audit"},

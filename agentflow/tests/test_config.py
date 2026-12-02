@@ -2028,6 +2028,46 @@ def test_early_pr_after_must_name_a_phase_before_finish(sparse_repo, tmp_cfg):
         assert not errors(issues_for(tmp_cfg, {"ci": {"early_pr_after": good}})), good
 
 
+def test_ci_auto_merge_defaults(sparse_repo):
+    ci = load_config(pack.pack_config(sparse_repo)).ci  # the engine layer supplies both keys
+    assert ci["auto_merge"] == []
+    assert ci["merge_method"] == "squash"
+
+
+def test_ci_block_without_auto_merge_keys(tmp_cfg):
+    owned = load_config(tmp_cfg())  # a pack that writes its own `ci` block, with neither key
+    assert "auto_merge" not in owned.ci and "merge_method" not in owned.ci
+    assert [i for i in validate(owned, tmp_cfg().parent.parent) if i.path.startswith("ci")] == []
+
+
+def test_ci_auto_merge_validate(tmp_cfg):
+    found = issues_for(tmp_cfg, {"ci": {"auto_merge": "bug"}})
+    assert [i.path for i in found if i.level == "error"] == ["ci.auto_merge"]
+    found = issues_for(tmp_cfg, {"ci": {"auto_merge": [3]}})
+    assert [i.path for i in found if i.level == "error"] == ["ci.auto_merge"]
+    found = issues_for(tmp_cfg, {"ci": {"auto_merge": ["nolane"]}})
+    assert not errors(found)
+    warned = [i for i in found if i.path.startswith("ci")]
+    assert [(i.level, i.path) for i in warned] == [("warning", "ci.auto_merge")]
+    assert "nolane" in warned[0].message
+    found = issues_for(tmp_cfg, {"ci": {"merge_method": "fast"}})
+    assert [i.path for i in found if i.level == "error"] == ["ci.merge_method"]
+    message = next(i.message for i in found if i.path == "ci.merge_method")
+    assert all(method in message for method in ("merge", "squash", "rebase"))
+    found = issues_for(tmp_cfg, {"ci": {"merge_method": 3}})
+    assert [i.path for i in found if i.level == "error"] == ["ci.merge_method"]
+    for good in ({"auto_merge": ["bug", "feature"], "merge_method": "rebase"}, {"auto_merge": []}):
+        assert not [i for i in issues_for(tmp_cfg, {"ci": good}) if i.path.startswith("ci")], good
+
+
+def test_merge_failed_never_resolved(tmp_cfg):
+    from agentflow.config import NEVER_RESOLVED
+
+    assert "merge_failed" in NEVER_RESOLVED
+    found = issues_for(tmp_cfg, {"autonomy": {"resolve_kinds": {"merge_failed": 1}}})
+    assert [i.path for i in found if i.level == "error"] == ["autonomy.resolve_kinds.merge_failed"]
+
+
 def test_ci_watch_max_h_must_be_finite_and_zero_or_more(tmp_cfg):
     for bad in (-1, float("inf"), float("nan"), 721, 10**400, True):
         found = issues_for(tmp_cfg, {"ci": {"watch_max_h": bad}})
