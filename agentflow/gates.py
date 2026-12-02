@@ -3,8 +3,9 @@
 A gate is a named shell command from `config.yaml`. It passes when it exits 0. A gate whose
 `when_exists` target is missing is reported **skipped**, never passed: the check it stands
 for did not run. Each gate runs in its own process group with stdin closed; past
-`defaults.gate_timeout_min` the whole group is killed and the gate fails ("timed out after N min"),
-and the group is killed too whenever the runner leaves early. A missing `cwd` fails the gate (the
+its timeout (`timeout_min`, else `defaults.gate_timeout_min`) the whole group is killed and the gate fails
+("timed out after N min", `GateResult.timed_out`), and the group is killed too whenever the runner leaves early.
+Its output streams to `<gate>.log` as it arrives; `GateResult.raw_tail` keeps the last `TAIL_MAX_BYTES`. A missing `cwd` fails the gate (the
 reason names the path). Gate logs are written fresh and never through a symlink (`safeio`). `gates_ok` treats skipped gates as not failing, so a missing optional code
 root does not block a step, but the summary always shows them.
 
@@ -45,6 +46,7 @@ as an ordinary full-tier result; so does one whose `{paths}` is not its own unqu
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import fcntl
 import fnmatch
@@ -63,10 +65,10 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TextIO
 
 from agentflow import pack, run_cap, run_env, safeio
-from agentflow.config import GATE_LABEL, Config, Gate, unquoted_paths_word
+from agentflow.config import GATE_LABEL, Config, Gate, gate_timeout_s, unquoted_paths_word
 from agentflow.guards import HARDENED, path_matches, snapshot
 
 if TYPE_CHECKING:
@@ -80,6 +82,9 @@ MAX_AFFECTED_PATHS = 200
 # A rendered `affected` command longer than this (bytes) runs the whole `run` instead: one argv string has a limit
 # (about 128 KiB on Linux), and `Popen` would raise E2BIG rather than fail the gate.
 MAX_AFFECTED_COMMAND_BYTES = 64 * 1024
+# A gate's output is read in chunks of this size, and `GateResult.raw_tail` keeps the last `TAIL_MAX_BYTES` of it.
+STREAM_CHUNK_BYTES = 8 * 1024
+TAIL_MAX_BYTES = 64 * 1024
 _AFFECTED_FIELD = re.compile(r"\{\{|\}\}|\{paths\}")
 
 
@@ -98,6 +103,8 @@ class GateResult:
     tier: str = "full"  # "affected": its `affected` command ran (or it skipped for no affected path); never evidence
     waited_s: float = 0.0  # seconds the gate waited for its `resource` lock (not in `duration_s`); 0 when it was free
     exit_code: int | None = None  # the command's exit code; None for a skip, a gate that didn't start, or a timeout
+    timed_out: bool = False  # killed at its timeout (`exit_code` is None then)
+    raw_tail: str = ""  # the last `TAIL_MAX_BYTES` bytes of its output, decoded with replacement; "" when it never ran
 
 
 def _resolve(cfg: Config, names: str | list[str]) -> list[Gate]:
@@ -179,34 +186,87 @@ class _Live:
             return self._closed
 
 
+class _Stream:
+    """Reads a gate's output in chunks: each decoded chunk goes to the log (flushed), and the last `TAIL_MAX_BYTES`
+    bytes are kept. A log write that fails stops further writes without ending the read, so the gate still finishes."""
+
+    def __init__(self, pipe, log: TextIO | None) -> None:
+        self._pipe = pipe
+        self._log = log
+        self._lock = threading.Lock()
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._tail = bytearray()
+
+    def _write(self, text: str) -> None:
+        with self._lock:
+            if self._log is None or not text:
+                return
+            try:
+                self._log.write(text)
+                self._log.flush()
+            except (OSError, ValueError):
+                self._log = None
+
+    def stop_writing(self) -> None:
+        """No chunk read after this reaches the log (the caller writes its own last lines there)."""
+        with self._lock:
+            self._log = None
+
+    def pump(self) -> None:
+        while True:
+            try:
+                chunk = self._pipe.read1(STREAM_CHUNK_BYTES)
+            except (OSError, ValueError):
+                break
+            if not chunk:
+                break
+            self._tail += chunk
+            if len(self._tail) > TAIL_MAX_BYTES:
+                del self._tail[:-TAIL_MAX_BYTES]
+            self._write(self._decoder.decode(chunk))
+        self._write(self._decoder.decode(b"", final=True))
+
+    @property
+    def tail(self) -> str:
+        return bytes(self._tail).decode("utf-8", errors="replace")
+
+
 def _shell(command: str, cwd: Path, timeout_s: float, env: dict[str, str] | None = None,
-           env_base: Mapping[str, str] | None = None, live: _Live | None = None) -> tuple[int | None, str]:
-    """`(exit code, output)` of `command` run by the shell in its own process group; `(None, output)` when
-    it was killed at `timeout_s`. The group is killed whenever this is left with it still running. The
-    environment is `env_base` (default: this process's) with `env` on top. A `live` registry holds the process
-    while it runs."""
+           env_base: Mapping[str, str] | None = None, live: _Live | None = None,
+           log: TextIO | None = None) -> tuple[int | None, str]:
+    """`(exit code, tail)` of `command` run by the shell in its own process group; `(None, tail)` when
+    it was killed at `timeout_s`. The tail is the last `TAIL_MAX_BYTES` bytes of the output, decoded with
+    replacement; all of the output goes to `log` as it arrives, when there is one. The group is killed whenever
+    this is left with it still running. The environment is `env_base` (default: this process's) with `env` on top.
+    A `live` registry holds the process while it runs."""
     base = os.environ if env_base is None else env_base
     proc = subprocess.Popen(command, shell=True, cwd=cwd, env={**base, **(env or {})}, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                            errors="replace", start_new_session=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     if live is not None:
         live.add(proc)
+    stream = _Stream(proc.stdout, log)
+    reader = threading.Thread(target=stream.pump, name="gate-output", daemon=True)
+    reader.start()
     try:
+        timed_out = False
         try:
-            output, _ = proc.communicate(timeout=timeout_s)
-            return proc.returncode, output or ""
+            proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
+            timed_out = True
             _kill_group(proc)
-            try:
-                output, _ = proc.communicate(timeout=KILL_WAIT_S)
-            except subprocess.TimeoutExpired:
-                output = ""
-            return None, output or ""
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=KILL_WAIT_S)
+        reader.join(KILL_WAIT_S)
+        if reader.is_alive():  # a child that left the group still holds the pipe: stop waiting for it
+            stream.stop_writing()
+        return (None if timed_out else proc.returncode), stream.tail
     finally:
-        if proc.returncode is None:  # left early (timeout, an exception, Ctrl-C): take its children too
+        if proc.returncode is None:  # left early (an exception, Ctrl-C): take its children too
             _kill_group(proc)
         if live is not None:
             live.remove(proc)
+        if proc.stdout is not None and not reader.is_alive():
+            proc.stdout.close()
 
 
 def _minutes(value: float) -> str:
@@ -329,15 +389,15 @@ def deferred_full(events: list[dict]) -> bool:
     return any(e.get("type") == "gate_result" and e.get("tier") == "affected" for e in events)
 
 
-def _run_one(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_min: float,
+def _run_one(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_s: float,
              env: dict[str, str] | None = None, env_base: Mapping[str, str] | None = None,
              live: _Live | None = None) -> GateResult:
     started = time.monotonic()
-    result = _run_gate(gate, cwd, log_dir, tail_lines, timeout_min, env, env_base, live)
+    result = _run_gate(gate, cwd, log_dir, tail_lines, timeout_s, env, env_base, live)
     return replace(result, duration_s=round(time.monotonic() - started, 3), cmd=command_digest(gate, env))
 
 
-def _run_gate(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_min: float,
+def _run_gate(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_s: float,
               env: dict[str, str] | None, env_base: Mapping[str, str] | None = None,
               live: _Live | None = None) -> GateResult:
     if gate.when_exists and not (cwd / gate.when_exists).exists():
@@ -346,19 +406,29 @@ def _run_gate(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_min
     if not run_dir.is_dir():
         reason = f"cwd {gate.cwd} does not exist in {cwd}"
         return GateResult(gate.name, False, False, reason, None, f"The gate did not run: {reason}.")
-    code, output = _shell(gate.run, run_dir, max(1.0, timeout_min * 60), env, env_base, live)
-    if code is None:
-        output += f"\n[agentflow: killed after {_minutes(timeout_min)}]\n"
+    shown = _minutes(timeout_s / 60)  # as configured: the run itself waits at least a second
+    timeout_s = max(1.0, timeout_s)
     log_path = log_dir / f"{gate.name}.log"
     try:
-        safeio.write_text(log_path, f"$ {gate.run}\n{output}")
-    except OSError as exc:
-        return GateResult(gate.name, False, False, f"cannot write its log: {exc}", None, output[-2000:])
+        safeio.write_text(log_path, f"$ {gate.run}\n")  # truncates; refuses a symlink, and the gate never starts
+        log = safeio.open_append(log_path)
+    except (OSError, ValueError) as exc:
+        return GateResult(gate.name, False, False, f"cannot write its log: {exc}", None, "")
+    with log:
+        code, output = _shell(gate.run, run_dir, timeout_s, env, env_base, live, log)
+        marker = f"[agentflow: killed after {shown}]" if code is None else ""
+        if marker:
+            with contextlib.suppress(OSError, ValueError):
+                log.write(f"\n{marker}\n")
     tail = "\n".join(output.splitlines()[-tail_lines:]) if tail_lines > 0 else ""
     if code is None:
-        return GateResult(gate.name, False, False, f"timed out after {_minutes(timeout_min)}", log_path, tail)
+        if marker and tail_lines > 0:
+            tail = "\n".join([*output.splitlines(), "", marker][-tail_lines:])
+        return GateResult(gate.name, False, False, f"timed out after {shown}", log_path, tail,
+                          timed_out=True, raw_tail=output)
     passed = code == 0
-    return GateResult(gate.name, passed, False, "" if passed else f"exit {code}", log_path, tail, exit_code=code)
+    return GateResult(gate.name, passed, False, "" if passed else f"exit {code}", log_path, tail, exit_code=code,
+                      raw_tail=output)
 
 
 class _Left(Exception):
@@ -443,7 +513,6 @@ def run_gates(cfg: Config, names: str | list[str], cwd: Path, log_dir: Path, *,
 def _run_resolved(cfg: Config, gates: list[Gate], cwd: Path, log_dir: Path, env_base: Mapping[str, str], tier: str,
                   changed: Sequence[str]) -> list[GateResult]:
     """`run_gates`' work on the gates its names resolved to."""
-    timeout = cfg.defaults.gate_timeout_min
     jobs = [_tiered(g, tier, changed, cwd) for g in gates]
     groups: dict[str | None, list[int]] = {}
     for i, gate in enumerate(gates):
@@ -453,7 +522,7 @@ def _run_resolved(cfg: Config, gates: list[Gate], cwd: Path, log_dir: Path, env_
         job, job_tier = jobs[i]
         if isinstance(job, GateResult):  # nothing to run at this tier
             return job
-        args = (job, cwd, log_dir, cfg.context.gate_output_lines, timeout, cfg.defaults.env, env_base, live)
+        args = (job, cwd, log_dir, cfg.context.gate_output_lines, gate_timeout_s(cfg, job), cfg.defaults.env, env_base, live)
         if not job.resource:
             return replace(_run_one(*args), tier=job_tier)
         with resource_lock(cwd, job.resource, live) as waited:  # only the command is held, never `_tiered`'s choice

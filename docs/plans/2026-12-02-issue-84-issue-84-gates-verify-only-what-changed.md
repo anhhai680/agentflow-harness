@@ -189,31 +189,31 @@ Expected: the four new tests FAIL.
   - `GateResult.raw_tail: str = ""`: the last ≤ `TAIL_MAX_BYTES` bytes of output, decoded with `errors="replace"`.
   - `_shell(command, cwd, timeout_s, env, env_base, live, log: TextIO | None = None) -> tuple[int | None, str]`, where the returned `str` is now the bounded tail, not the whole output.
 
-- [ ] **Step 1: Write the failing tests** in `test_gate_live.py`, using a tiny `Config` built like `test_gates.py` builds one:
+- [x] **Step 1: Write the failing tests** in `test_gate_live.py`, using a tiny `Config` built like `test_gates.py` builds one:
   - `test_log_grows_while_gate_runs`: a gate `python -c "print('a', flush=True); import time; time.sleep(2); print('b')"` runs in a thread. Within 1.5 s the log exists, starts with `$ <run>\n` and contains `a`. After the gate ends it contains `b`.
   - `test_shell_streams_binary_and_unterminated_output`: a gate writes `b"\xff" * 200_000` with no newline and exits 0. The result passes, `len(raw_tail.encode()) <= TAIL_MAX_BYTES * 3` (the replacement characters can triple the size), and the log size is ≥ 200,000 bytes.
   - `test_timeout_sets_timed_out`: a gate `sleep 5` with `timeout_min: 0.02` gives `timed_out is True`, `exit_code is None`, `passed is False`, the reason `timed out after …`, and a log ending in `[agentflow: killed after …]`.
   - `test_per_gate_timeout_overrides_default`: with `defaults.gate_timeout_min: 0.02`, a gate with `timeout_min: 1` running `sleep 2` passes.
   - `test_log_symlink_refused`: a symlink planted at `<log_dir>/<gate>.log` gives a failed result whose reason starts `cannot write its log`, and the link target is unchanged.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_live.py --import-mode=prepend -q`
 Expected: FAIL (no `timed_out`, no streaming).
 
-- [ ] **Step 3: Implement**:
+- [x] **Step 3: Implement**:
   - `_run_gate` opens the log first with `safeio.open_append` after truncating it with `safeio.write_text(log_path, f"$ {gate.run}\n")`, then passes the handle to `_shell`.
   - `_shell` keeps `Popen(..., start_new_session=True)`. It reads `stdout` in a reader thread in 8 KiB chunks, appends each decoded chunk to the log and flushes it, and keeps a `bytearray` trimmed to `TAIL_MAX_BYTES`. The main thread `wait(timeout)`s, then calls `_kill_group` on timeout as today and joins the reader.
   - A log write that fails mid-run stops further writes, without killing the gate.
   - `_run_resolved` takes each gate's timeout from `gate_timeout_s(cfg, gate)` instead of `cfg.defaults.gate_timeout_min`.
   - `tail` stays the last `tail_lines` lines, now of the bounded tail.
 
-- [ ] **Step 4: Run the tests and see them pass**, then the existing gate tests:
+- [x] **Step 4: Run the tests and see them pass**, then the existing gate tests:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_live.py agentflow/tests/test_gates.py agentflow/tests/test_bug_eval_security.py agentflow/tests/test_hardening.py --import-mode=prepend -q`
 Expected: all pass.
 
-- [ ] **Step 5: Commit**: `git add agentflow/gates.py agentflow/tests/test_gate_live.py`, with the message "Stream gate output to its log and mark timeouts".
+- [x] **Step 5: Commit**: `git add agentflow/gates.py agentflow/tests/test_gate_live.py`, with the message "Stream gate output to its log and mark timeouts".
 
 ---
 
