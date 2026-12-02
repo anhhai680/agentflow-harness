@@ -299,7 +299,7 @@ Count the evidence only when the mode is `auto`, so `observe` and `off` packs re
   - `_looks`: accepts `cfg.autonomy.get("precedent") in ("observe", "auto")`.
   - `_answered_file`: calls `write_applied(run.questions_path(), applied_blocks(events, key))` before `write_answers`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Drive these through the fake agent the way K4's `test_precedent_lane.py` cases do:
 - `test_auto_answers_set_from_precedent`: a `needs_human` result with one `spec_gap` question and an accepted precedent.
@@ -318,19 +318,19 @@ Drive these through the fake agent the way K4's `test_precedent_lane.py` cases d
 - `test_observe_unchanged_by_k5`: an `observe` run's event types and payload keys are equal to the K4 baseline, with no `precedent_applied` and no `precedents` field.
 - `test_autonomy.py::test_eligible_unchanged`: the existing `eligible` truth table still holds.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_precedent_lane.py --import-mode=prepend -q`, then the same command with `agentflow/tests/test_autonomy.py`.
 
-- [ ] **Step 3: Implement `asks_ignoring_recommended`, the `auto` branch of `runner_settles`, the `take_over` path, `_looks` and `_answered_file` as listed under Interfaces**
+- [x] **Step 3: Implement `asks_ignoring_recommended`, the `auto` branch of `runner_settles`, the `take_over` path, `_looks` and `_answered_file` as listed under Interfaces**
 
 **Security check:**
 - `option` must be one of the question's option keys. The K4 dispose step already checked it, so re-assert it before the answer and skip the question if it is not.
 - `cite` and `quote` come only from the `precedent_found` entry, which K4 bounded with `CITE_MAX`/`OPTION_MAX`. The model's `why` never reaches the applied block, the event or the notification.
 
-- [ ] **Step 4: Run both files and see them pass**
+- [x] **Step 4: Run both files and see them pass**
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 ---
 

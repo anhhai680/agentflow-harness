@@ -51,6 +51,7 @@ from agentflow.hitl import (
     parse_answers,
     raise_hitl,
     read_result,
+    write_applied,
 )
 from agentflow.state import Run
 
@@ -237,6 +238,21 @@ def human_kinds(cfg: Config) -> tuple[str, ...]:
     return tuple(str(kind) for kind in kinds)
 
 
+def asks_ignoring_recommended(cfg: Config, kind: str, key: str, questions: list[dict]) -> bool:
+    """Whether this stop is a set of questions the runner may answer at all, whatever it would answer with: the part of
+    `eligible` that does not read `answer_recommended` or the questions' recommended options. A set that fails it is a
+    human's even when every question has a precedent."""
+    phase = _phase_of(cfg, key)
+    if phase is None or RESOLVE_MARK in key or not asks(kind, questions):
+        return False
+    if kind == CHECKPOINT_KIND and human_checkpoint(cfg, phase, key):
+        return False  # the pack's `checkpoints:` keeps this one a human's
+    if any(step.reconciles and key == f"{phase.name}/{step.id}" for step in phase.steps):
+        return False  # what a reconcile step asks is a human's, whatever its kind: nothing is filed into the spec unseen
+    reserved = human_kinds(cfg)
+    return not any(str(q.get("kind") or "other") in reserved for q in questions)
+
+
 def eligible(cfg: Config, kind: str, key: str, questions: list[dict]) -> bool:
     """Whether the runner may try to settle this stop, from the config alone. A stop it may not try is a human's at
     once.
@@ -248,13 +264,8 @@ def eligible(cfg: Config, kind: str, key: str, questions: list[dict]) -> bool:
     if phase is None or RESOLVE_MARK in key:
         return False
     if asks(kind, questions):
-        if kind == CHECKPOINT_KIND and human_checkpoint(cfg, phase, key):
-            return False  # the pack's `checkpoints:` keeps this one a human's
-        if any(step.reconciles and key == f"{phase.name}/{step.id}" for step in phase.steps):
-            return False  # what a reconcile step asks is a human's, whatever its kind: nothing is filed into the spec unseen
-        reserved = human_kinds(cfg)
-        return (cfg.autonomy.get("answer_recommended") is True and recommended_answers(questions) is not None
-                and not any(str(q.get("kind") or "other") in reserved for q in questions))
+        return (asks_ignoring_recommended(cfg, kind, key, questions)
+                and cfg.autonomy.get("answer_recommended") is True and recommended_answers(questions) is not None)
     if not phase.resolve:
         return False
     if kind == GUARD_KIND:
@@ -284,10 +295,64 @@ def asked_again(run: Run, key: str, questions: list[dict]) -> bool:
     return any(_said(q) in answered for q in questions)
 
 
+def _recommended_each(questions: list[dict]) -> dict[str, str]:
+    """`{id: option key}` of each question that has exactly one recommended option (the others are left out)."""
+    out: dict[str, str] = {}
+    for question in questions:
+        picks = [o.get("key") for o in question.get("options") or [] if o.get("recommended")]
+        if len(picks) == 1 and isinstance(picks[0], str) and isinstance(question.get("id"), str):
+            out[question["id"]] = picks[0]
+    return out
+
+
+def accepted_entries(run: Run, key: str, questions: list[dict]) -> dict[str, dict]:
+    """The accepted entries, by question id, of the `precedent_found` this raise on `key` can use.
+
+    The log is untrusted input to the rule: an entry counts only when its option is one of the question's own option
+    keys. The found event must also belong to the raise being settled: at most one `hitl_raised` on `key` may follow it
+    (the raise it was made for), so a found from before a re-raise that did no new look settles nothing."""
+    from agentflow import precedent  # imported here: precedent's own imports reach modules that import this one
+
+    events = run.events.read()
+    found = precedent.current_found(events, key)
+    if found is None or found.get("error") or not isinstance(found.get("entries"), list):
+        return {}
+    at = next(i for i, event in enumerate(events) if event is found)
+    if sum(1 for e in events[at + 1 :] if e.get("type") == "hitl_raised" and e.get("key") == key) > 1:
+        return {}
+    option_keys = {q.get("id"): {o.get("key") for o in q.get("options") or [] if isinstance(o, dict)} for q in questions}
+    out: dict[str, dict] = {}
+    for entry in found["entries"]:
+        if not isinstance(entry, dict) or entry.get("verdict") != "accepted":
+            continue
+        qid, proposed = entry.get("question"), entry.get("proposed")
+        option = proposed.get("option") if isinstance(proposed, dict) else None
+        if isinstance(qid, str) and isinstance(option, str) and option in option_keys.get(qid, ()):
+            out[qid] = entry
+    return out
+
+
+def _auto_answers(cfg: Config, questions: list[dict], accepted: dict[str, dict]) -> dict[str, str] | None:
+    """What the runner answers `questions` with in `auto` (`precedent.settles_in_auto`), or None when it may not."""
+    from agentflow import precedent
+
+    verdicts = precedent.verdicts_of({"entries": list(accepted.values())})
+    return precedent.settles_in_auto(questions, verdicts, _recommended_each(questions),
+                                     cfg.autonomy.get("answer_recommended") is True, human_kinds(cfg))
+
+
 def runner_settles(cfg: Config, run: Run, kind: str, key: str, questions: list[dict]) -> bool:
     """Whether the runner takes this stop over (`Resolver.take_over`), so no human is told of it yet: `eligible`, and
     for questions not a set it already answered on this step. With `autonomy.precedent: observe`, a set with an
-    accepted precedent is a person's: they answer it with the earlier decision in front of them."""
+    accepted precedent is a person's: they answer it with the earlier decision in front of them. With `auto`, a set
+    with an accepted precedent is the runner's when every question has a precedent or (with `answer_recommended`) a
+    recommended option and none is of a reserved kind, even when `answer_recommended` is off; with no accepted
+    precedent the rule above applies."""
+    if asks(kind, questions) and cfg.autonomy.get("precedent", "off") == "auto":
+        accepted = accepted_entries(run, key, questions)
+        if accepted:
+            return (asks_ignoring_recommended(cfg, kind, key, questions) and not asked_again(run, key, questions)
+                    and _auto_answers(cfg, questions, accepted) is not None)
     if not eligible(cfg, kind, key, questions):
         return False
     if asks(kind, questions) and cfg.autonomy.get("precedent", "off") == "observe":
@@ -370,6 +435,9 @@ class Resolver:
         if not runner_settles(self.cfg, self.run, kind, key, wait["questions"]):
             return False  # `raise_hitl` told a human already
         if asks(kind, wait["questions"]):
+            taken_from_precedents = self._apply_precedents(kind, key, wait["questions"])
+            if taken_from_precedents is not None:
+                return taken_from_precedents
             recommended = recommended_answers(wait["questions"]) or {}
             given = self._given(kind, recommended)
             if not answer(self.run, key, {**recommended, **given}, AUTO_BY):
@@ -386,6 +454,43 @@ class Resolver:
                 notify_run(self.cfg, self.run, notice_text(wait) or f"{key} needs a decision")
                 self.run.emit("hitl_notified", key=key)
         return settled
+
+    def _apply_precedents(self, kind: str, key: str, questions: list[dict]) -> bool | None:
+        """In `auto`, answer the set from its accepted precedents (the rest from the recommended options, when
+        `answer_recommended` allows). None when nothing is applied, so the caller takes today's path; else whether the
+        wait cleared. What a person wrote in questions.md stands, and only the open questions take a precedent.
+
+        What leaves this method is checked data only: the option is a key of the question, the citation and quote are
+        the checked `precedent_found` entry's, cut again to their bounds, and the model's reason is never copied."""
+        if self.cfg.autonomy.get("precedent", "off") != "auto":
+            return None
+        accepted = accepted_entries(self.run, key, questions)
+        if not accepted:
+            return None
+        from agentflow import precedent
+
+        given = self._given(kind, {q["id"]: "" for q in questions})
+        open_ = [q for q in questions if q["id"] not in given]
+        chosen = _auto_answers(self.cfg, open_, {qid: e for qid, e in accepted.items() if qid not in given})
+        applied = [qid for qid in (chosen or {}) if qid in accepted]
+        if chosen is None or not applied:
+            return None
+        for qid in applied:
+            entry = accepted[qid]
+            self.run.emit("precedent_applied", key=key, question=qid, node=str(entry["proposed"].get("node") or ""),
+                          option=chosen[qid], cite=precedent.quote(entry.get("cite") or "", precedent.CITE_MAX),
+                          quote=precedent.quote(entry.get("quote") or "", precedent.SECTION_TEXT_MAX))
+        path = self.run.inbox_path(key)
+        if path.exists():
+            write_applied(path, precedent.applied_blocks(self.run.events.read(), key))
+        if not answer(self.run, key, {**chosen, **given}, PRECEDENT_BY, precedents=applied):
+            return False
+        notice = precedent.applied_notice(
+            key, [(qid, chosen[qid], precedent.cite_source(precedent.quote(accepted[qid].get("cite") or "",
+                                                                          precedent.CITE_MAX))) for qid in applied],
+            {qid: clean_fact(option)[:OPTION_SHOWN] for qid, option in chosen.items() if qid not in applied})
+        notify_run(self.cfg, self.run, notice)
+        return True
 
     def _given(self, kind: str, recommended: dict[str, str]) -> dict[str, str]:
         """A checkpoint's answers a person already wrote in questions.md: they stand, and the runner fills only the

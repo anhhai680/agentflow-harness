@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, timedelta
 
 import pytest
@@ -10,9 +11,9 @@ from test_autonomy import ASK_AT_CHECKPOINT, ASKED, PIPE, done
 from test_feature_lane import BIG
 from test_graph_lane import CODE, GRAPH, _commit, events, pinned, prompts
 
-from agentflow import graph_pin, graph_store, pack, precedent, precedent_lane
+from agentflow import autonomy, graph_pin, graph_store, pack, precedent, precedent_lane
 from agentflow.config import Phase, Step
-from agentflow.hitl import approve
+from agentflow.hitl import answer, approve, write_answers
 from agentflow.pipeline import RunOptions, advance, start
 from agentflow.state import Run
 
@@ -343,10 +344,10 @@ def test_a_run_answer_is_proposed_and_shown(flow_repo):
 ASKED_SESSION = ASKED + precedent.PRECEDENT_MARK
 
 
-def _asking(flow_repo, option: str | None) -> Run:
+def _asking(flow_repo, option: str | None, mode: dict = OBSERVE) -> Run:
     """A run whose `define` asks QUESTION in questions.md and waits at an `answered_file` checkpoint, with a snapshot;
     the precedent session proposes the doc decision with `option` (or nothing)."""
-    flow_repo.configure({**PIPE, **ASK_AT_CHECKPOINT, **GRAPH, **OBSERVE}, autopilot=True)
+    flow_repo.configure({**PIPE, **ASK_AT_CHECKPOINT, **GRAPH, **mode}, autopilot=True)
     _commit(flow_repo.root, {**CODE, **DECISIONS})
     run = start(flow_repo.cfg, flow_repo.root, "feature", {"module": "demo"}, RunOptions(to_phase="define"))
     assert run.state["graph"]["path"]
@@ -375,11 +376,190 @@ def test_the_checkpoint_raise_site_with_no_precedent_is_todays_path(flow_repo):
 
 
 def test_answered_file_checkpoint_skips_agreement_after_precedent(flow_repo):
-    from agentflow.hitl import answer
-
     run = _asking(flow_repo, "A")
     assert advance(run, flow_repo.cfg, RunOptions()) == "waiting_human"
     assert answer(run, ASKED, {"q1": "A"}, by="precedent", precedents=["q1"]) is True
     assert advance(run, flow_repo.cfg, RunOptions()) == "awaiting_approval"
     assert flow_repo.events(run, "checkpoint_cleared")
     assert not flow_repo.events(run, "precedent_agreed")
+
+
+# --- K5, auto: the runner answers a set from its accepted precedents ---
+
+AUTO = {"autonomy": {"precedent": "auto", "answer_recommended": True}}
+AUTO_STRICT = {"autonomy": {"precedent": "auto", "answer_recommended": False}}
+WHY = "ZZ-model-says-so"
+OTHER = {"id": "q2", "question": "Zebra quokka eviction wording?", "kind": "spec_gap",
+         "options": [{"key": "A", "label": "x", "recommended": True}, {"key": "B", "label": "y"}]}
+BOUNDARY = {**OTHER, "kind": "boundary"}
+
+
+@pytest.fixture
+def sink(monkeypatch):
+    seen: list[str] = []
+    monkeypatch.setattr("agentflow.hitl.notify", lambda cfg, title, message, run=None: seen.append(message))
+    return seen
+
+
+def _auto(flow_repo, mode: dict = AUTO) -> Run:
+    flow_repo.configure({**BIG, **GRAPH, **mode})
+    _commit(flow_repo.root, {**CODE, **DECISIONS})
+    return pinned(flow_repo)
+
+
+def _raise(flow_repo, run, reply: dict, questions=(QUESTION,)) -> None:
+    flow_repo.script({SESSION: [reply],
+                      KEY: [{"result": {"status": "needs_human", "summary": "pick", "questions": list(questions)}}]})
+    step = Step(id="verify", type="agent", skill="verification-before-completion", role="build", prompt="step.md")
+    phase = Phase(name="verify", agent=None, model="sonnet", skip_if=None, steps=[step])
+    assert flow_repo.executor(run).run_agent_step(phase, step, KEY) == "stopped"
+
+
+def _take(flow_repo, run) -> bool:
+    return autonomy.Resolver(flow_repo.cfg, run, flow_repo.executor(run)).take_over()
+
+
+def _found(run, option: str = "B", key: str = KEY) -> None:
+    run.emit("precedent_found", key=key, entries=[{
+        "question": "q1", "verdict": "accepted", "proposed": {"node": "decision:x", "option": option},
+        "cite": "previously decided at docs/decisions.md:5", "quote": "widget config format yaml", "why": WHY}])
+
+
+def _raised(run, key: str = KEY) -> None:
+    run.emit("hitl_raised", kind="needs_human", key=key, phase="verify", summary="s", questions=[QUESTION])
+
+
+def _settles(flow_repo, run) -> bool:
+    return autonomy.runner_settles(flow_repo.cfg, run, "needs_human", KEY, [QUESTION])
+
+
+def test_auto_answers_set_from_precedent(flow_repo, sink):
+    run = _auto(flow_repo)
+    _raise(flow_repo, run, _reply("c1", "B", WHY))
+    (raised,) = events(run, "hitl_raised")
+    assert raised["notified"] is False  # the runner takes it: nobody is told of a stop
+    assert _take(flow_repo, run) is True
+    types = [e["type"] for e in run.events.read()]
+    assert types.index("precedent_found") < types.index("precedent_applied") < types.index("hitl_answered")
+    (applied,) = events(run, "precedent_applied")
+    assert (applied["key"], applied["question"], applied["option"]) == (KEY, "q1", "B")
+    assert applied["cite"].startswith("previously decided at docs/decisions.md:") and applied["quote"] and applied["node"]
+    (answered,) = events(run, "hitl_answered")
+    assert answered["by"] == "precedent" and answered["precedents"] == ["q1"] and answered["answers"] == {"q1": "B"}
+    assert not events(run, "precedent_agreed")
+    inbox = run.inbox_path(KEY).read_text(encoding="utf-8")
+    block = "Applied precedent: option B, previously decided at docs/decisions.md:"
+    assert block in inbox and inbox.index(block) < inbox.index("Answer: B") and "Precedent: option" not in inbox
+    (notice,) = sink
+    assert re.fullmatch(r"took precedent answer\(s\) q1=B \(docs/decisions\.md:\d+\) in verify/verify; "
+                        r"the decisions are recorded", notice)
+    assert WHY not in json.dumps([applied, answered, inbox, notice])  # the model's reason is never carried over
+
+
+def test_auto_full_cover_needs_no_answer_recommended(flow_repo):
+    run = _auto(flow_repo, AUTO_STRICT)
+    _raise(flow_repo, run, _reply("c1", "B"))
+    assert events(run, "hitl_raised")[0]["notified"] is False
+    assert _take(flow_repo, run) is True
+    assert [e["by"] for e in events(run, "hitl_answered")] == ["precedent"]
+
+
+def test_auto_mixed_set_takes_recommended_for_the_rest(flow_repo, sink):
+    run = _auto(flow_repo)
+    _raise(flow_repo, run, _reply("c1", "B"), [QUESTION, OTHER])
+    assert _take(flow_repo, run) is True
+    (answered,) = events(run, "hitl_answered")
+    assert answered["answers"] == {"q1": "B", "q2": "A"} and answered["precedents"] == ["q1"]
+    assert [e["question"] for e in events(run, "precedent_applied")] == ["q1"]
+    assert "and the recommended answer(s) q2=A" in sink[-1]
+
+
+def test_auto_boundary_question_goes_to_a_person(flow_repo):
+    run = _auto(flow_repo)
+    _raise(flow_repo, run, _reply("c1", "B"), [QUESTION, BOUNDARY])
+    (raised,) = events(run, "hitl_raised")
+    assert raised["notified"] is True
+    assert _take(flow_repo, run) is False
+    assert not events(run, "hitl_answered") and not events(run, "precedent_applied")
+    assert "Precedent: option B, previously decided at docs/decisions.md:" in run.inbox_path(KEY).read_text(encoding="utf-8")
+
+
+def test_auto_partial_cover_without_answer_recommended_goes_to_a_person(flow_repo):
+    run = _auto(flow_repo, AUTO_STRICT)
+    _raise(flow_repo, run, _reply("c1", "B"), [QUESTION, OTHER])
+    assert events(run, "hitl_raised")[0]["notified"] is True
+    assert _take(flow_repo, run) is False
+    assert not events(run, "hitl_answered") and not events(run, "precedent_applied")
+
+
+@pytest.mark.parametrize("reply", [_reply(None, None), _reply("c9", "B")], ids=["none", "refused"])
+def test_auto_rejected_or_none_verdict_goes_to_a_person(flow_repo, reply):
+    run = _auto(flow_repo, AUTO_STRICT)
+    _raise(flow_repo, run, reply)
+    assert events(run, "hitl_raised")[0]["notified"] is True
+    assert _take(flow_repo, run) is False
+    assert not events(run, "hitl_answered") and not events(run, "precedent_applied")
+
+
+def test_auto_asked_again_goes_to_a_person(flow_repo):
+    run = _auto(flow_repo)
+    _found(run)
+    _raised(run)
+    assert _settles(flow_repo, run) is True  # the control: a first ask
+    run.emit("hitl_answered", by="precedent", key=KEY, answers={"q1": "B"}, precedents=["q1"])
+    _found(run)
+    _raised(run)
+    assert _settles(flow_repo, run) is False  # the same question again: taking the same option would only ask again
+
+
+def test_auto_stale_found_before_reraise_is_ignored(flow_repo):
+    run = _auto(flow_repo, AUTO_STRICT)
+    _found(run)
+    assert _settles(flow_repo, run) is True  # raised just now: `raise_hitl` has not emitted `hitl_raised` yet
+    _raised(run)
+    assert _settles(flow_repo, run) is True  # the raise this found belongs to
+    _raised(run)  # re-raised with no new look: that found belongs to the earlier raise
+    assert _settles(flow_repo, run) is False
+
+
+def test_auto_option_off_the_question_is_never_applied(flow_repo):
+    run = _auto(flow_repo)
+    _raise(flow_repo, run, _reply(None, None))
+    _found(run, option="Z")  # not a key of QUESTION
+    assert _take(flow_repo, run) is True  # today's rule: the recommended answer
+    assert not events(run, "precedent_applied")
+    (answered,) = events(run, "hitl_answered")
+    assert answered["by"] == "runner" and answered["answers"] == {"q1": "A"} and "precedents" not in answered
+
+
+def test_auto_person_written_answer_wins_over_precedent(flow_repo):
+    run = _asking(flow_repo, "B")  # observe: a person is asked, and writes `C` in questions.md
+    assert advance(run, flow_repo.cfg, RunOptions()) == "waiting_human"
+    write_answers(run.questions_path(), {"q1": "C"})
+    flow_repo.cfg.autonomy.update(AUTO["autonomy"])  # the pack is switched to auto, and the run goes on
+    assert _take(flow_repo, run) is True
+    (answered,) = flow_repo.events(run, "hitl_answered")
+    assert answered["answers"] == {"q1": "C"} and answered["by"] == "runner" and "precedents" not in answered
+    assert not flow_repo.events(run, "precedent_applied")
+
+
+def test_auto_answered_file_checkpoint_writes_applied_block_into_questions_md(flow_repo):
+    run = _asking(flow_repo, "B", AUTO)
+    assert advance(run, flow_repo.cfg, RunOptions()) == "awaiting_approval"
+    (answered,) = flow_repo.events(run, "hitl_answered")
+    assert answered["by"] == "precedent" and answered["precedents"] == ["q1"]
+    assert flow_repo.events(run, "checkpoint_cleared") and not flow_repo.events(run, "precedent_agreed")
+    text = run.questions_path().read_text(encoding="utf-8")
+    block = "Applied precedent: option B, previously decided at docs/decisions.md:"
+    assert block in text and text.index(block) < text.index("Answer: B") and "Precedent: option" not in text
+
+
+def test_observe_unchanged_by_k5(flow_repo):
+    run = _auto(flow_repo, {"autonomy": {"precedent": "observe", "answer_recommended": True}})
+    _raise(flow_repo, run, _reply("c1", "B"))
+    assert _take(flow_repo, run) is False  # held for a person, as in K4
+    assert answer(run, KEY, {"q1": "B"}, by="alice") is True
+    assert not events(run, "precedent_applied")
+    (answered,) = events(run, "hitl_answered")
+    assert "precedents" not in answered and answered["by"] == "alice"
+    assert events(run, "precedent_agreed")[0]["agreed"] is True

@@ -51,6 +51,7 @@ from agentflow.hitl import (
     read_result,
     render_inbox,
     write_answers,
+    write_applied,
 )
 from agentflow.policy import applicable
 from agentflow.state import TERMINAL, speculating
@@ -732,6 +733,9 @@ class StepControl:
             render_inbox(path, f"{self.run.id}: questions from {rendered['key']}", "", questions)
         given = self._latest_answers(key, after=rendered["seq"] if rendered else 0)
         if given:
+            from agentflow import precedent  # precedent's own imports reach modules that import this one
+
+            write_applied(path, precedent.applied_blocks(self.run.events.read(), key))  # before the answers: the block sits above its `Answer:`
             write_answers(path, given)
         answers = parse_answers(path)
         if all(answers.get(q.id) for q in questions):
