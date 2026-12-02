@@ -256,3 +256,13 @@ def test_run_row_carries_the_graph_signals(flow_repo):
     run.emit("run_finished")
     row = scorecard.run_row(run, datetime.now(UTC))
     assert (row["turns_to_first_edit:build"], row["context_tokens:build"], row["questions_to_human"]) == (3, 120, 2)
+
+
+def test_scorecard_shows_precedent_agreement(tmp_git, fake_runs):
+    fake_runs["r1"] = ("feature", "2026-11-01T10:00:00+00:00", {"precedent_agreement": 0.5})
+    scorecard.freeze(tmp_git, None, None, None, False, NOW)
+    fake_runs["r2"] = ("feature", "2026-11-05T10:00:00+00:00", {"precedent_agreement": 1.0})
+    rows = scorecard.scorecard_view(tmp_git, None, None, None, NOW)["lanes"]["feature"]
+    by = {r["signal"]: r for r in rows}
+    assert (by["precedent_agreement"]["baseline"], by["precedent_agreement"]["current"]) == (0.5, 1.0)
+    assert by["precedent_agreement"]["verdict"] == "better"

@@ -324,18 +324,18 @@ Expected: FAIL (`ModuleNotFoundError: agentflow.precedent`).
 - Consumes: `precedent_agreed` events (`agreed: bool`).
 - Produces: `FAMILIES["precedent_agreement"] = ("higher", False)`; `run_signals(...)["precedent_agreement"] = round(agreed / total, 4)` only when the run has a `precedent_agreed`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_precedent_agreement`: three `precedent_agreed` (two `agreed: True`) → `0.6667`; none → key absent (never 0); `agreed` not a bool → not counted.
   - `test_precedent_agreement_aggregates_like_human_agreement`: `aggregate_signals` over two runs averages the runs that have it.
   - `test_scorecard_shows_precedent_agreement`: a baseline and a later run with it → a scorecard row with direction `better` when higher (the Metrics tab renders scorecard rows as-is).
 
-- [ ] **Step 2: Run to verify they fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_signals.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 2: Run to verify they fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_signals.py --import-mode=prepend -q`. Expected: FAIL.
 
-- [ ] **Step 3: Implement** a `_precedent_agreement(events) -> dict[str, float]` beside `_graph_signals` and add it in `run_signals`.
+- [x] **Step 3: Implement** a `_precedent_agreement(events) -> dict[str, float]` beside `_graph_signals` and add it in `run_signals`.
 
-- [ ] **Step 4: Run to verify they pass** (with `test_scorecard.py`). Expected: PASS.
+- [x] **Step 4: Run to verify they pass** (with `test_scorecard.py`). Expected: PASS.
 
-- [ ] **Step 5: Commit** — `Add the precedent_agreement signal`
+- [x] **Step 5: Commit** — `Add the precedent_agreement signal`
 
 ---
 
