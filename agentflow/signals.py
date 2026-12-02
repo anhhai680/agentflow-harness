@@ -468,7 +468,8 @@ def _vuln_signals(events: list[dict]) -> dict[str, float]:
 def _full_suite_runs(events: list[dict], full_suite: Collection[str]) -> int:
     """How many batches ran every gate of `full_suite`. A batch is a maximal run of consecutive `gate_result` events
     with the same `key`; passed, failed and skipped results all count, since every gate runs even after a failure.
-    An affected-tier result (`tier: "affected"`) is no part of a batch."""
+    An affected-tier result (`tier: "affected"`) is no part of a batch, and a `gate_started` or `gate_timeout_wait`
+    event (written between a batch's results) neither joins nor ends one."""
     need = set(full_suite)
     runs = 0
     batch: set[str] = set()
@@ -479,6 +480,8 @@ def _full_suite_runs(events: list[dict], full_suite: Collection[str]) -> int:
         return int(in_batch and need <= batch)
 
     for ev in events:
+        if ev.get("type") in ("gate_started", "gate_timeout_wait"):
+            continue
         if ev.get("type") == "gate_result" and ev.get("tier") == "affected":
             continue  # it ran only the files a fix changed: never part of a full run
         if ev.get("type") == "gate_result" and ev.get("gate"):

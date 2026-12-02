@@ -239,7 +239,7 @@ Expected: all pass.
   - `metrics.expected_gate_s(durations: Sequence[float]) -> float | None`: the median of the last 20, or None for fewer than 3.
   - `metrics.passing_durations(runs_root: Path, cmd: str) -> list[float]`: the `duration_s` of each passing, non-skipped, full-tier `gate_result` with that `cmd`, across every run's `events.jsonl`, ordered by `ts`. A reused result is never counted.
 
-- [ ] **Step 1: Write the failing tests**:
+- [x] **Step 1: Write the failing tests**:
   - In `test_gate_live.py`:
     - `test_on_start_fires_after_resource_lock`: two gates sharing a `resource` each fire `on_start` once, with the second only after the first ends (record the timestamps). `cmd == command_digest(...)` of each.
     - `test_run_gates_reusing_emits_gate_started`: a run gets `gate_started` before its `gate_result`, with `expected_s is None` for a fresh repository.
@@ -247,19 +247,19 @@ Expected: all pass.
     - `test_registry_holds_full_tier_only`: while a full-tier gate sleeps, `gate_registry.running()` holds it. An affected-tier run registers nothing. After the run, the registry is empty.
   - In `test_signals.py`, `test_full_suite_runs_ignores_gate_started`: events with `gate_started` interleaved before each `gate_result` of a full verify batch give `full_suite_runs == 1`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_live.py agentflow/tests/test_signals.py --import-mode=prepend -q`
 Expected: the new tests FAIL.
 
-- [ ] **Step 3: Implement**:
+- [x] **Step 3: Implement**:
   - In `_run_resolved.run()`, once the resource lock is held: call `on_start(GateStart(...))` inside `try/except Exception`. Then, for tier `full` only, `entry = gate_registry.enter(repo_id, run_id or "", gate.name)`, and `try/finally: gate_registry.leave(entry)` around `_run_one`.
   - `run_gates_reusing` passes `on_start=started_emitter(run, key)` and `run_id=run.id`.
   - `record_results` adds `timed_out=True` only when set.
 
-- [ ] **Step 4: Run the tests and see them pass**, plus `test_gates.py` (the same command, with `agentflow/tests/test_gates.py` added). Expected: all pass.
+- [x] **Step 4: Run the tests and see them pass**, plus `test_gates.py` (the same command, with `agentflow/tests/test_gates.py` added). Expected: all pass.
 
-- [ ] **Step 5: Commit** the changed files, with the message "Emit gate_started with the expected duration and register running gates".
+- [x] **Step 5: Commit** the changed files, with the message "Emit gate_started with the expected duration and register running gates".
 
 ---
 

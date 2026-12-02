@@ -342,6 +342,14 @@ def test_full_suite_runs_counts_whole_batches_only():
     assert run_signals(whole + partial, EMPTY_METRICS, full_suite=VERIFY)["full_suite_runs"] == 1
 
 
+def test_full_suite_runs_ignores_gate_started():
+    evs = []
+    for gate in VERIFY:
+        evs += [_ev("gate_started", key="verify/verify", gate=gate, tier="full"), _gate("verify/verify", gate, True)]
+    evs.insert(2, _ev("gate_timeout_wait", key="verify/verify"))
+    assert run_signals(evs, EMPTY_METRICS, full_suite=VERIFY)["full_suite_runs"] == 1
+
+
 def test_full_suite_runs_counts_each_batch_on_the_same_step():
     batch = [_gate("verify/verify", "lint", True), _gate("verify/verify", "unit", False)]
     evs = batch + [_ev("agent_started", key="verify/verify"), _ev("agent_exited", key="verify/verify")] + batch

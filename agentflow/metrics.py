@@ -38,9 +38,12 @@ idle gap up to the archive is not charged. `aggregate(rows)` sums several runs' 
 
 from __future__ import annotations
 
+import json
 import math
 import statistics
+from collections.abc import Sequence
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from agentflow.events import parse_iso
@@ -58,6 +61,7 @@ WAIT_ENDS = {
     "pr_marked_ready", "resolve_started", "ci_round", "phase_started", "step_started", "agent_started",
     "checkpoint_cleared", "step_parked",
 }
+GATE_EVENTS = frozenset({"gate_started", "gate_result"})  # the gap before one is gate time, not a runner that stalled
 ENDS = {"run_finished", "run_failed", "run_cancelled", "run_archived"}
 REWORK_MARKS = {"step_reopened", "step_retry", "fix_attempt"}
 DEFAULT_STALL_S = 3600.0
@@ -143,7 +147,7 @@ class _Fold:
     def gap(self, seconds: float, nxt: dict) -> None:
         bucket = self._bucket()
         phase, step = self._target()
-        if bucket in ("agent", "runner") and seconds > self.stall_s and nxt.get("type") != "gate_result":
+        if bucket in ("agent", "runner") and seconds > self.stall_s and nxt.get("type") not in GATE_EVENTS:
             bucket = "down"  # nothing was written for longer than any call may run: no runner was going
         self._charge(bucket, seconds, phase, step)
         if bucket != "runner":
@@ -156,7 +160,7 @@ class _Fold:
     def event(self, ev: dict) -> None:
         etype = ev.get("type")
         key = ev.get("key") or ev.get("step")
-        if etype != "gate_result":
+        if etype not in GATE_EVENTS:  # a set's `gate_started`s sit between its gates: they keep the gap for the results
             self.runner_gap, self.gate_pending = None, 0.0
         if etype in WAIT_ENDS:
             self.wait, self.wait_target = None, None
@@ -618,4 +622,60 @@ def aggregate(rows: list[dict]) -> dict:
     }
 
 
-__all__ = ["BUCKETS", "DEFAULT_STALL_S", "aggregate", "run_metrics", "step_kind"]
+# --------------------------------------------------------------------------- how long a gate takes
+
+EXPECTED_GATE_WINDOW = 20  # `expected_gate_s` looks at this many of the newest passing durations
+EXPECTED_GATE_MIN = 3  # and gives no estimate for fewer
+
+
+def expected_gate_s(durations: Sequence[float]) -> float | None:
+    """The median of the last `EXPECTED_GATE_WINDOW` of `durations` (oldest first); None for fewer than
+    `EXPECTED_GATE_MIN`. Pure."""
+    recent = list(durations)[-EXPECTED_GATE_WINDOW:]
+    return float(statistics.median(recent)) if len(recent) >= EXPECTED_GATE_MIN else None
+
+
+def _seconds(value: object) -> float | None:
+    """`value` as a finite, non-negative number of seconds; None for anything else (a bool included)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
+
+
+def passing_durations(runs_root: Path, cmd: str) -> list[float]:
+    """The `duration_s` of each passing, non-skipped, full-tier `gate_result` whose `cmd` digest is `cmd`, across the
+    `events.jsonl` of every run under `runs_root`, oldest first (by `ts`). A reused result never counts (the runner
+    writes none, and an event that names `reused_from` is left out), and neither does a log that is not a plain file.
+    An unreadable directory or log gives what the rest holds."""
+    found: list[tuple[datetime, float]] = []
+    try:
+        folders = sorted(p for p in Path(runs_root).iterdir() if p.is_dir() and not p.is_symlink())
+    except OSError:
+        return []
+    for folder in folders:
+        path = folder / "events.jsonl"
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            with path.open("rb") as handle:
+                lines = [raw for raw in handle if b'"gate_result"' in raw]
+        except OSError:
+            continue
+        for raw in lines:
+            try:
+                event = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(event, dict) or event.get("type") != "gate_result" or event.get("cmd") != cmd:
+                continue
+            if event.get("passed") is not True or event.get("skipped") or event.get("tier") == "affected" \
+                    or event.get("reused_from"):
+                continue
+            seconds, at = _seconds(event.get("duration_s")), parse_iso(event.get("ts"))
+            if seconds is not None and at is not None:
+                found.append((at, seconds))
+    found.sort(key=lambda pair: pair[0])
+    return [seconds for _, seconds in found]
+
+
+__all__ = ["BUCKETS", "DEFAULT_STALL_S", "aggregate", "expected_gate_s", "passing_durations", "run_metrics", "step_kind"]

@@ -67,7 +67,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, TextIO
 
-from agentflow import pack, run_cap, run_env, safeio
+from agentflow import gate_registry, pack, run_cap, run_env, safeio
 from agentflow.config import GATE_LABEL, Config, Gate, gate_timeout_s, unquoted_paths_word
 from agentflow.guards import HARDENED, path_matches, snapshot
 
@@ -389,6 +389,34 @@ def deferred_full(events: list[dict]) -> bool:
     return any(e.get("type") == "gate_result" and e.get("tier") == "affected" for e in events)
 
 
+@dataclass(frozen=True)
+class GateStart:
+    """What `run_gates` tells `on_start` as a gate's command is about to start: the gate, its tier, the `cmd` digest
+    its `gate_result` will carry, and the seconds it may run."""
+    gate: str
+    tier: str
+    cmd: str
+    timeout_s: float
+
+
+def started_emitter(run: Run, key: str) -> Callable[[GateStart], None]:
+    """An `on_start` that writes the run's `gate_started` event: `key`, `gate`, `tier`, `cmd`, `timeout_s` and
+    `expected_s`, the median of the last passing durations of the same command across the repository's runs
+    (`metrics.expected_gate_s`), for a full-tier start only; None for an affected one, or when it can't be read.
+    It never raises on the estimate."""
+    from agentflow import metrics
+
+    def emit(start: GateStart) -> None:
+        expected = None
+        if start.tier == "full":
+            with contextlib.suppress(Exception):  # only the estimate is lost
+                expected = metrics.expected_gate_s(metrics.passing_durations(run.dir.parent, start.cmd))
+        run.emit("gate_started", key=key, gate=start.gate, tier=start.tier, cmd=start.cmd, timeout_s=start.timeout_s,
+                 expected_s=expected)
+
+    return emit
+
+
 def _run_one(gate: Gate, cwd: Path, log_dir: Path, tail_lines: int, timeout_s: float,
              env: dict[str, str] | None = None, env_base: Mapping[str, str] | None = None,
              live: _Live | None = None) -> GateResult:
@@ -479,7 +507,8 @@ def _collect(futures: list[Future]) -> None:
 
 def run_gates(cfg: Config, names: str | list[str], cwd: Path, log_dir: Path, *,
               env_base: Mapping[str, str] | None = None, tier: str = "full",
-              changed: Sequence[str] = ()) -> list[GateResult]:
+              changed: Sequence[str] = (), on_start: Callable[[GateStart], None] | None = None,
+              run_id: str | None = None) -> list[GateResult]:
     """Run gates (all of them, even after a failure) with `cwd` as the worktree root.
 
     A `str` names a `gate_sets` entry. Each gate's full output goes to `<log_dir>/<gate>.log`
@@ -495,6 +524,10 @@ def run_gates(cfg: Config, names: str | list[str], cwd: Path, log_dir: Path, *,
     At `tier="affected"` a gate with `affected` runs that command on the paths of `changed` it takes (`_tiered`), and
     its result has `tier="affected"`; a gate without one runs its `run`, at the full tier.
 
+    `on_start` gets a `GateStart` as each gate's command is about to start, after its resource lock is held (an
+    exception it raises is ignored). A full-tier gate is on the machine-wide running list (`gate_registry`, under
+    `run_id`) while its command runs; an affected-tier one is never listed.
+
     Inside an `advance` turn a set that resolves to at least one gate holds a `run_cap` slot while it runs; past the
     cap it waits, and a pause or cancel during the wait lets this one set run without a slot.
     """
@@ -507,16 +540,41 @@ def run_gates(cfg: Config, names: str | list[str], cwd: Path, log_dir: Path, *,
     turn = run_cap.current()
     phase = (turn.run.state.get("phase") if turn is not None else None) or "run"
     with run_cap.working(f"{phase}/{run_cap.CAP_STEP}", stop_on_halt=False):  # a pause ends the wait: the set runs
-        return _run_resolved(cfg, gates, cwd, log_dir, env_base, tier, changed)
+        return _run_resolved(cfg, gates, cwd, log_dir, env_base, tier, changed, on_start, run_id)
+
+
+def _repo_id(cwd: Path) -> str:
+    """The state dir's repository id of the main checkout holding `cwd`; `""` when git cannot say."""
+    try:
+        return pack.repo_id(pack.main_checkout(cwd))
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def _run_resolved(cfg: Config, gates: list[Gate], cwd: Path, log_dir: Path, env_base: Mapping[str, str], tier: str,
-                  changed: Sequence[str]) -> list[GateResult]:
+                  changed: Sequence[str], on_start: Callable[[GateStart], None] | None = None,
+                  run_id: str | None = None) -> list[GateResult]:
     """`run_gates`' work on the gates its names resolved to."""
     jobs = [_tiered(g, tier, changed, cwd) for g in gates]
     groups: dict[str | None, list[int]] = {}
     for i, gate in enumerate(gates):
         groups.setdefault(gate.group, []).append(i)
+
+    repo = _repo_id(cwd) if any(not isinstance(job, GateResult) and tier_ == "full" for job, tier_ in jobs) else ""
+
+    def run_listed(job: Gate, job_tier: str, args: tuple) -> GateResult:
+        """`_run_one`, told to `on_start` just before and, at the full tier, on the machine-wide list while it runs."""
+        timeout_s = args[4]
+        if on_start is not None:
+            with contextlib.suppress(Exception):  # a listener never stops the gate
+                on_start(GateStart(job.name, job_tier, command_digest(job, cfg.defaults.env), timeout_s))
+        if job_tier != "full":
+            return _run_one(*args)
+        entry = gate_registry.enter(repo, run_id or "", job.name)
+        try:
+            return _run_one(*args)
+        finally:
+            gate_registry.leave(entry)
 
     def run(i: int, live: _Live | None = None) -> GateResult:
         job, job_tier = jobs[i]
@@ -524,9 +582,9 @@ def _run_resolved(cfg: Config, gates: list[Gate], cwd: Path, log_dir: Path, env_
             return job
         args = (job, cwd, log_dir, cfg.context.gate_output_lines, gate_timeout_s(cfg, job), cfg.defaults.env, env_base, live)
         if not job.resource:
-            return replace(_run_one(*args), tier=job_tier)
+            return replace(run_listed(job, job_tier, args), tier=job_tier)
         with resource_lock(cwd, job.resource, live) as waited:  # only the command is held, never `_tiered`'s choice
-            result = _run_one(*args)
+            result = run_listed(job, job_tier, args)
         return replace(result, tier=job_tier, waited_s=round(waited, 3))
 
     if len(groups) <= 1:  # no `group` anywhere, or all in one: today's plain loop
@@ -633,7 +691,8 @@ def run_gates_reusing(cfg: Config, run: Run, key: str, names: str | list[str], c
     reused = reusable_passes(events, gates, tree, digests, setup_gate_names(cfg), hashes)
     trees = carried_trees(events, tree)
     fresh = iter(run_gates(cfg, [g.name for g in gates if g.name not in reused], cwd, log_dir, tier=tier,
-                           changed=changed) if len(reused) < len(gates) else [])
+                           changed=changed, on_start=started_emitter(run, key), run_id=run.id)
+                 if len(reused) < len(gates) else [])
     results: list[GateResult] = []
     for g in gates:
         e = reused.get(g.name)
@@ -720,6 +779,8 @@ def record_results(run: Run, key: str, results: list[GateResult], tree: str, *, 
             data["resource_wait_s"] = round(r.waited_s, 3)
         if r.tier == "affected":  # written only for these: a result with no `tier` is a full one, as it always was
             data["tier"] = "affected"
+        if r.timed_out:  # written only for these
+            data["timed_out"] = True
         if with_tail:  # "" for a gate that passed or was skipped
             data["tail"] = "" if (r.passed or r.skipped) else r.tail
         run.emit("gate_result", **data)
