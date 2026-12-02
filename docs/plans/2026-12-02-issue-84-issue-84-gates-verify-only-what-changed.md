@@ -64,7 +64,7 @@
 - Consumes: `gates.path_matches(path, patterns)` if it is importable without a cycle; otherwise `fnmatch`-style matching identical to `_affected_paths`'s (read `gates.py:257`). `gates.MAX_AFFECTED_PATHS` (200).
 - Produces: `REPORT_MAX_BYTES = 16 * 1024 * 1024`, `MAX_FAILED_SHOWN = 20`, `failed_paths(report: bytes | None, tail: str, tracked: Collection[str], patterns: Sequence[str]) -> list[str]`. The result is ordered, deduplicated, at most `MAX_AFFECTED_PATHS` long, and has every entry relative, tracked and matched by `patterns`. It never raises.
 
-- [ ] **Step 1: Write the failing tests** in `test_gate_report.py`, with `tracked = {"tests/test_a.py", "tests/pkg/test_b.py", "src/a.py"}` and `patterns = ["tests/**"]`:
+- [x] **Step 1: Write the failing tests** in `test_gate_report.py`, with `tracked = {"tests/test_a.py", "tests/pkg/test_b.py", "src/a.py"}` and `patterns = ["tests/**"]`:
   - `test_junit_file_attribute`: report `<testsuite><testcase file="tests/test_a.py" name="t"><failure/></testcase><testcase file="tests/pkg/test_b.py" name="u"/></testsuite>` gives `["tests/test_a.py"]` (a passing case gives nothing).
   - `test_junit_classname_longest_tracked_prefix`: `classname="tests.pkg.test_b.TestX"` with an `<error/>` child gives `["tests/pkg/test_b.py"]`.
   - `test_refuses_doctype_and_entity`: a report containing `<!DOCTYPE` or `<!ENTITY`, in any case, gives `[]` from the report, and falls back to the tail.
@@ -74,20 +74,20 @@
   - `test_capped`: 500 tracked failing files give exactly `MAX_AFFECTED_PATHS` paths.
   - `test_never_raises`: `failed_paths(b"\xff\xfe<", "\x00", set(), [])` returns `[]`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_report.py --import-mode=prepend -q`
 Expected: FAIL with `ModuleNotFoundError: No module named 'agentflow.gate_report'`
 
-- [ ] **Step 3: Implement `agentflow/gate_report.py`.** Follow the spec's Code Style shape: `found = _from_report(report) if report and _readable(report) else []`, then `return _keep(found or _from_output(tail), tracked, patterns)`.
+- [x] **Step 3: Implement `agentflow/gate_report.py`.** Follow the spec's Code Style shape: `found = _from_report(report) if report and _readable(report) else []`, then `return _keep(found or _from_output(tail), tracked, patterns)`.
   - `_readable` refuses bytes over `REPORT_MAX_BYTES` and bytes containing `b"<!doctype"` or `b"<!entity"` (compared on `report.lower()`).
   - `_from_report` uses `xml.etree.ElementTree.fromstring` inside `try/except (ET.ParseError, ValueError)`.
   - `_from_output` scans for tokens matching `[\w./-]+\.\w+` with an optional `:line` or `::name` suffix.
   - `_keep` normalizes with `PurePosixPath`, drops absolute paths and any path with a `..` part, and keeps tracked, pattern-matched paths in first-seen order.
 
-- [ ] **Step 4: Run the tests and see them pass** (the same command). Expected: `8 passed`.
+- [x] **Step 4: Run the tests and see them pass** (the same command). Expected: `8 passed`.
 
-- [ ] **Step 5: Commit**: `git add agentflow/gate_report.py agentflow/tests/test_gate_report.py`, with the message "Add gate_report, the pure reader of a gate's failed paths".
+- [x] **Step 5: Commit**: `git add agentflow/gate_report.py agentflow/tests/test_gate_report.py`, with the message "Add gate_report, the pure reader of a gate's failed paths".
 
 ---
 
