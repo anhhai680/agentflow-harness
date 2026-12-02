@@ -299,7 +299,7 @@ Commit message: "Record queued and filed review findings in state, signals and t
 - Consumes: `autonomy.queues(cfg, lane, security, blocking)`, `finding_issues.digest(run_id, finding)`, `overlays.security_path(cfg, executor.ctx)`.
 - Produces: the event `findings_queued(phase=name, findings=[{**f, "digest": digest(run.id, f)}])` (each `f` already has its `key` from `phase_findings`), then `phase_approved(by=AUTO_BY, phase=name, sha=head(worktree), queued=len(blocking))`, then `notify_run(cfg, run, f"queued {n} finding(s) of {name} to file as issues")`, then `hand_off(names, index, executor)`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def issuing(flow) -> None:
@@ -333,19 +333,19 @@ def test_issue_mode_still_runs_every_refine_round_first(flow_repo): ...   # fixe
 
 A `vuln` run's settle is covered by the `queues` unit test of Task 2; there is no `vuln` pipeline in `PIPE`.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_autonomy.py --import-mode=prepend -q`
 Expected: FAIL (`awaiting_approval` instead of `done`; no `findings_queued`)
 
-- [ ] **Step 3: Implement** the settle branch. `lane = self.run.state["pipeline"]` and `security = overlays.security_path(self.cfg, executor.ctx)`. The `carries` branch is untouched and comes first, so `carry` stays byte-for-byte as today.
+- [x] **Step 3: Implement** the settle branch. `lane = self.run.state["pipeline"]` and `security = overlays.security_path(self.cfg, executor.ctx)`. The `carries` branch is untouched and comes first, so `carry` stays byte-for-byte as today.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_autonomy.py agentflow/tests/test_pipeline.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint, then commit**
+- [x] **Step 5: Lint, then commit**
 
 Run: `uvx ruff@0.17.4 check .`, which must print `All checks passed!`.
 Commit message: "Queue medium and high findings left after the refine rounds instead of stopping"
