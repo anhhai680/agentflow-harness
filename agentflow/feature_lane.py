@@ -100,8 +100,8 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import (backlog_file, backlog_writes, carry, constraint, overlays, park, route, sizing, sources,
-                       verification, vuln, waves)
+from agentflow import (backlog_file, backlog_writes, carry, constraint, overlays, park, precedent, route, sizing,
+                       sources, verification, vuln, waves)
 from agentflow.autonomy import AUTO_BY, FORBIDDEN, GUARD_KIND, Resolver, as_finding, blocking_of, finding_line
 from agentflow.commit_checks import foreign_commits, runner_head
 from agentflow.conditions import Ctx, fmt, forbidden_plan_files, skill_text
@@ -1299,11 +1299,13 @@ class FeatureLane:
             nth = sum(1 for e in events if e["type"] == "hitl_answered" and e.get("key") == key
                       and q["id"] in (e.get("answers") or {}) and e["seq"] <= answered["seq"])
             base = f"{key}/record-{q['id']}" + (f"-{nth}" if nth > 1 else "")
-            if self._record_one(phase, record, base, q, text) != "done":
+            cites = {e.get("question"): e.get("cite") for e in precedent.applied_events(events, key)}
+            if self._record_one(phase, record, base, q, text, cite=cites.get(q["id"])) != "done":
                 return "stopped"
         return None
 
-    def _record_one(self, phase: Phase, rstep: Step, rkey: str, question: dict, text: str) -> Outcome:
+    def _record_one(self, phase: Phase, rstep: Step, rkey: str, question: dict, text: str,
+                    cite: str | None = None) -> Outcome:
         plain = Phase(name=phase.name, agent=phase.agent, model=None, skip_if=None, steps=[])
         extra = {
             "question": " ".join(str(question.get("question", "")).split()),
@@ -1311,6 +1313,8 @@ class FeatureLane:
             "evidence": ", ".join(question.get("evidence") or []) or "(none given)",
             "topic": question_summary(str(question.get("question", ""))),
         }
+        if isinstance(cite, str) and cite:  # K5: only the checked citation, never the model's own words
+            extra["evidence"] += " " + precedent.cite_tag(cite)
         step = dataclasses.replace(rstep, commit=False)
         outcome = self.run_agent_step(plain, step, rkey, extra=extra, role=rstep.role or "plan",
                                       size=False)

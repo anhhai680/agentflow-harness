@@ -356,27 +356,27 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
   - `Executor._missing_citations(sr) -> list[str]`: the needles not found in the spec's added lines (`git diff` of the step against its start).
   - A missing citation on the first try gives one `result_reminded` (error `citation missing from the spec: <needles>`) and a reminder turn naming them. On the second try the step goes on (q7). There is no new event type.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_feature_lane.py::test_record_step_evidence_carries_precedent_citation`: the rendered `record_decision` prompt contains `(precedent: docs/x.md:212)` in its Evidence line.
   - `test_feature_lane.py::test_record_step_evidence_unchanged_without_precedent`: the evidence equals K4's string.
   - `test_precedent_lane.py::test_citation_missing_gets_one_reminder_then_goes_on`: the fake agent's spec edit lacks `docs/x.md:212`. The events show exactly one `result_reminded` whose error starts with `citation missing from the spec`, the second turn still lacks it, and the step finishes `done`.
   - `test_precedent_lane.py::test_citation_present_no_reminder`.
   - `test_precedent_lane.py::test_spec_apply_prompt_has_precedent_line`: the engine `spec_apply.md` contains `from a precedent` and `(precedent: `.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_lane.py --import-mode=prepend -q`, then the same command with `agentflow/tests/test_precedent_lane.py`.
 
-- [ ] **Step 3: Add the two prompt lines and implement `_record_one`'s evidence, `_citations_due`, `_missing_citations` and the single reminder**
+- [x] **Step 3: Add the two prompt lines and implement `_record_one`'s evidence, `_citations_due`, `_missing_citations` and the single reminder**
 
 **Security check:**
 - The citation text written into `{evidence}` is `cite_tag(cite)` of the K4-checked `cite` only.
 - The needle check is a plain substring test on the diff text: no regex is built from model text.
 - The reminder prompt quotes the needles inside backticks after `clean_fact`.
 
-- [ ] **Step 4: Run both files and see them pass. Also run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_explain_golden.py --import-mode=prepend -q`, which must pass with the goldens untouched.**
+- [x] **Step 4: Run both files and see them pass. Also run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_explain_golden.py --import-mode=prepend -q`, which must pass with the goldens untouched.**
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 ---
 

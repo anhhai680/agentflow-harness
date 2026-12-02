@@ -948,6 +948,36 @@ def test_record_flag_records_any_kind(lane, git):
     assert "Decide Lưu bộ nhớ đệm token CRM in SPEC-demo" in subjects(git, lane.root)
 
 
+def _record_prompt(lane, applied: bool) -> str:
+    """The rendered `record_decision` prompt of a `spec_gap` answer, with or without a `precedent_applied` on its key."""
+    run = begin_build(lane, plan_text(count=1))
+    impl = IMPL.format(n=1)
+    spec = "## M5\n\nCache per process. (precedent: docs/x.md:212)\n"
+    lane.script({impl: [needs_human("spec_gap")],
+                 f"{impl}/record-q1": [{"write": {"docs/specs/SPEC-demo.md": spec},
+                                        "result": {"status": "done", "summary": "recorded M5"}}]})
+    assert build(lane, run) == ("stopped", True)
+    if applied:
+        run.emit("precedent_applied", key=impl, question="q1", node="decision:x", option="A",
+                 cite="previously decided at docs/x.md:212", quote="cache per process")
+    assert answer(run, impl, {"q1": "A"}, by="me")
+    assert build(lane, run) == ("done", True)
+    (record_call,) = [c for c in lane.calls() if c["step"] == f"{impl}/record-q1"]
+    return record_call["argv"][-1]
+
+
+def test_record_step_evidence_carries_precedent_citation(lane):
+    prompt = _record_prompt(lane, applied=True)
+    evidence = next(line for line in prompt.splitlines() if line.startswith("- Evidence:"))
+    assert evidence == "- Evidence: docs/specs/SPEC-demo.md#M5 (precedent: docs/x.md:212)"
+
+
+def test_record_step_evidence_unchanged_without_precedent(lane):
+    prompt = _record_prompt(lane, applied=False)
+    evidence = next(line for line in prompt.splitlines() if line.startswith("- Evidence:"))
+    assert evidence == "- Evidence: docs/specs/SPEC-demo.md#M5"
+
+
 def test_spec_gap_without_a_spec_records_nothing(lane, git):
     commit_plan(lane, plan_text(count=1))
     run = lane.new_run({"module": "demo"})

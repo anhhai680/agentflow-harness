@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import pathlib
 import re
 from datetime import date, timedelta
 
 import pytest
 from test_autonomy import ASK_AT_CHECKPOINT, ASKED, PIPE, done
-from test_feature_lane import BIG
+from test_feature_lane import BIG, IMPL, begin_build, build, needs_human, plan_text
 from test_graph_lane import CODE, GRAPH, _commit, events, pinned, prompts
 
 from agentflow import autonomy, graph_pin, graph_store, pack, precedent, precedent_lane
@@ -563,3 +564,84 @@ def test_observe_unchanged_by_k5(flow_repo):
     (answered,) = events(run, "hitl_answered")
     assert "precedents" not in answered and answered["by"] == "alice"
     assert events(run, "precedent_agreed")[0]["agreed"] is True
+
+
+# --- K5: the citation in the spec ---
+
+SPEC = "docs/specs/SPEC-demo.md"
+CITED = {"write": {SPEC: "## M5\n\nCache per process. (precedent: docs/x.md:212)\n"},
+         "result": {"status": "done", "summary": "recorded M5"}}
+UNCITED = {"write": {SPEC: "## M5\n\nCache per process.\n"}, "result": {"status": "done", "summary": "recorded M5"}}
+
+
+def _recorded_after_precedent(flow_repo, *record_replies: dict) -> tuple[Run, str]:
+    """A `spec_gap` stop the runner answered from a precedent, then the record step scripted with `record_replies`."""
+    flow_repo.configure(BIG)
+    run = begin_build(flow_repo, plan_text(count=1))
+    impl = IMPL.format(n=1)
+    record = f"{impl}/record-q1"
+    flow_repo.script({impl: [needs_human("spec_gap")], record: list(record_replies)})
+    assert build(flow_repo, run) == ("stopped", True)
+    run.emit("precedent_applied", key=impl, question="q1", node="decision:x", option="A",
+             cite="previously decided at docs/x.md:212", quote="cache per process")
+    assert answer(run, impl, {"q1": "A"}, by="me")
+    return run, record
+
+
+def test_citation_missing_gets_one_reminder_then_goes_on(flow_repo):
+    run, record = _recorded_after_precedent(flow_repo, UNCITED, UNCITED)
+    assert build(flow_repo, run) == ("done", True)  # the second try is let through
+    (reminded,) = [e for e in flow_repo.events(run, "result_reminded") if e["key"] == record]
+    assert reminded["error"].startswith("citation missing from the spec") and "docs/x.md:212" in reminded["error"]
+    calls = [c for c in flow_repo.calls() if c["step"] == record]
+    assert len(calls) == 2 and "docs/x.md:212" in calls[1]["argv"][-1]  # the reminder turn names it
+    assert any(e["key"] == record for e in flow_repo.events(run, "step_committed"))
+
+
+def test_citation_present_no_reminder(flow_repo):
+    run, record = _recorded_after_precedent(flow_repo, CITED)
+    assert build(flow_repo, run) == ("done", True)
+    assert not [e for e in flow_repo.events(run, "result_reminded") if e["key"] == record]
+    assert len([c for c in flow_repo.calls() if c["step"] == record]) == 1
+
+
+def test_citation_reminder_fixed_on_the_second_turn_needs_no_more(flow_repo):
+    run, record = _recorded_after_precedent(flow_repo, UNCITED, CITED)
+    assert build(flow_repo, run) == ("done", True)
+    assert len([e for e in flow_repo.events(run, "result_reminded") if e["key"] == record]) == 1
+    assert "(precedent: docs/x.md:212)" in (flow_repo.root / SPEC).read_text(encoding="utf-8")
+
+
+def test_citation_of_another_question_is_not_due_in_a_record_step(flow_repo):
+    run, record = _recorded_after_precedent(flow_repo, UNCITED)
+    run.emit("precedent_applied", key=IMPL.format(n=1), question="q9", node="decision:y", option="A",
+             cite="previously decided at docs/y.md:7", quote="other")
+    assert build(flow_repo, run) == ("done", True)
+    (reminded,) = [e for e in flow_repo.events(run, "result_reminded") if e["key"] == record]
+    assert "docs/x.md:212" in reminded["error"] and "docs/y.md:7" not in reminded["error"]
+
+
+def test_no_applied_precedent_means_no_citation_work(flow_repo, monkeypatch):
+    """A run that applied no precedent makes no git call for the citation check, even when a step edits the spec."""
+    from agentflow import lanes
+
+    def refuse(self, *args):
+        raise AssertionError(f"citation check ran git: {args}")
+
+    monkeypatch.setattr(lanes.Executor, "_spec_git", refuse)
+    flow_repo.configure(BIG)
+    run = begin_build(flow_repo, plan_text(count=1))
+    impl = IMPL.format(n=1)
+    record = f"{impl}/record-q1"
+    flow_repo.script({impl: [needs_human("spec_gap")], record: [UNCITED]})
+    assert build(flow_repo, run) == ("stopped", True)
+    assert answer(run, impl, {"q1": "A"}, by="me")
+    assert build(flow_repo, run) == ("done", True)
+    assert not [e for e in flow_repo.events(run, "result_reminded") if e["key"] == record]
+
+
+def test_spec_apply_prompt_has_precedent_line():
+    text = (pathlib.Path(precedent_lane.__file__).parent / "prompts" / "spec_apply.md").read_text(encoding="utf-8")
+    assert "from a precedent" in text and "(precedent: " in text
+    record = (pathlib.Path(precedent_lane.__file__).parent / "prompts" / "record_decision.md").read_text(encoding="utf-8")
+    assert "from a precedent" in record and "(precedent: …)" in record
