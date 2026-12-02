@@ -291,6 +291,106 @@ def test_flow_without_links_stops_at_the_edge(conn):
     assert [i.repo for i in sub.indexed] == [""]
 
 
+# --- the trace view ---
+
+RUN_ID = ctx.RUN
+SPEC_DOC = "docs/specs/web.md"
+PLAN_DOC = "docs/plans/2026-01-01-web.md"
+
+
+def layers_of(sub) -> dict[int, set[str]]:
+    out: dict[int, set[str]] = {}
+    for node in sub.nodes:
+        out.setdefault(node.layer, set()).add(node.label)
+    return out
+
+
+def trace_item(repo, **kwargs):
+    def walk(conn):
+        return graph_walk.trace(conn, target(conn, "trace", "web"), 60, **kwargs)
+
+    return repo.read(walk)
+
+
+def test_trace_from_an_item(graph_repo_with_runs):
+    sub = trace_item(graph_repo_with_runs)
+    layers = layers_of(sub)
+    assert sub.view == "trace" and not sub.stopped
+    assert layers[0] == {"item core"} and layers[1] == {"item web"}
+    assert layers[2] == {f"doc {SPEC_DOC}"}
+    assert layers[3] == {"section Web", "section Decisions"}  # the "Use SQLite" decision is not drawn
+    assert layers[4] == {f"doc {PLAN_DOC}"}
+    assert layers[5] == {f"run {RUN_ID}", "run 20261129-0901-other"}  # both runs are on module `web`
+    assert layers[6] == {"PR _7"}  # `#` is not a label character (§3), so clean() gives `_`
+    assert layers[7] == {"file pkg/a.py"}
+    assert sorted(layers) == list(range(8))
+    assert {n.kind for n in sub.nodes}.isdisjoint({"answer", "decision", "question"})
+    assert all(not e.heuristic for e in sub.edges)
+    assert not any(n.current for n in sub.nodes)
+    keys = {n.key for n in sub.nodes}
+    assert all(e.src in keys and e.dst in keys for e in sub.edges)
+    kinds = {(e.src, e.dst, e.kind) for e in sub.edges}
+    repo = graph_repo_with_runs.repo_id
+    assert ("item:web", "item:core", "depends_on") in kinds
+    assert (f"{repo}:doc:{SPEC_DOC}#", "item:web", "specifies") in kinds
+    assert (f"{repo}:doc:{PLAN_DOC}#", "item:web", "implements") in kinds
+    assert (f"run:{RUN_ID}", f"{repo}:doc:{PLAN_DOC}#", "implements") in kinds
+    assert (f"run:{RUN_ID}", "pr:7", "contains") in kinds
+    assert (f"run:{RUN_ID}", f"{repo}:file:pkg/a.py#", "touches") in kinds
+    from agentflow import graph_diagram
+
+    text = graph_diagram.mermaid(graph_diagram.build(sub, 60, target="web"))
+    assert "flowchart TD" in text
+
+
+def test_trace_from_a_spec_doc(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    root = repo.read(lambda conn: target(conn, "trace", SPEC_DOC))
+    assert root.node.id == "item:web"
+    assert repo.read(lambda conn: graph_walk.trace(conn, root, 60)) == trace_item(repo)
+
+
+def test_trace_run_id_marks_current(graph_repo_with_runs):
+    sub = trace_item(graph_repo_with_runs, run_id=RUN_ID)
+    assert {n.key for n in sub.nodes if n.current} == {f"run:{RUN_ID}", "pr:7"}
+    other = trace_item(graph_repo_with_runs, run_id="20261129-0901-other")
+    assert {n.key for n in other.nodes if n.current} == {"run:20261129-0901-other"}  # it holds no PR
+
+
+def test_trace_runs_false_stops_after_plans(graph_repo_with_runs):
+    sub = trace_item(graph_repo_with_runs, runs=False)
+    assert max(n.layer for n in sub.nodes) == 4
+    assert {n.kind for n in sub.nodes}.isdisjoint({"run", "pr", "file"})
+    assert "touches" not in {e.kind for e in sub.edges}
+
+
+def test_trace_from_a_run_root(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+
+    def walk(conn):
+        root = Target(graph_store.node(conn, f"run:{RUN_ID}"))
+        return graph_walk.trace(conn, root, 60, run_id=RUN_ID)
+
+    sub = repo.read(walk)
+    layers = layers_of(sub)
+    assert layers[0] == {f"doc {SPEC_DOC}", f"doc {PLAN_DOC}"}
+    assert layers[1] == {f"run {RUN_ID}"} and layers[2] == {"PR _7"} and layers[3] == {"file pkg/a.py"}
+    assert sorted(layers) == [0, 1, 2, 3]
+    assert "answer" not in {n.kind for n in sub.nodes}
+    assert {n.key for n in sub.nodes if n.current} == {f"run:{RUN_ID}", "pr:7"}
+    assert all(not e.heuristic for e in sub.edges)
+
+
+def test_trace_hard_stop_keeps_the_root_and_says_so(graph_repo_with_runs, monkeypatch):
+    repo = graph_repo_with_runs
+    monkeypatch.setattr(graph_walk, "HARD_STOP", 4)
+    sub = repo.read(lambda conn: graph_walk.trace(conn, target(conn, "trace", "web"), 1))
+    assert sub.stopped and len(sub.nodes) == 4
+    assert "item:web" in {n.key for n in sub.nodes}
+    keys = {n.key for n in sub.nodes}
+    assert all(e.src in keys and e.dst in keys for e in sub.edges)
+
+
 # --- the index's own line ---
 
 

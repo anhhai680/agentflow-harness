@@ -5,6 +5,7 @@ This module holds the data types a walk returns and a diagram is built from. A w
 """
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 from dataclasses import dataclass
 
@@ -378,6 +379,105 @@ def flow(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int, lin
                                    graph_impact.indexed_on(repo.built_at)))
     kept = tuple(e for k, e in sorted(edges.items()) if e.src in nodes and e.dst in nodes and e.src != e.dst)
     return Subgraph("flow", tuple(nodes.values()), kept, tuple(sorted(indexed, key=lambda i: i.repo)), stopped)
+
+
+class _Trace:
+    """The nodes and edges of one trace walk, with the hard stop. Layers are fixed by the caller, a node keeps the first
+    layer it is added at, and every label is built here from the checked parts of a node id or name."""
+
+    def __init__(self, conn: sqlite3.Connection, limit: int, run_id: str) -> None:
+        self.conn = conn
+        self.limit = limit
+        self.current = {"run:" + run_id} if run_id else set()
+        self.nodes: dict[str, DNode] = {}
+        self.edges: dict[tuple[str, str, str], DEdge] = {}
+        self.stopped = False
+
+    def label(self, node: Node) -> str:
+        from agentflow.graph_diagram import clean
+
+        if node.kind == "item":
+            return clean(f"item {node.id.removeprefix('item:')}")
+        if node.kind == "run":
+            return clean(f"run {node.id.removeprefix('run:')}")
+        if node.kind == "pr":
+            return clean(f"PR #{node.id.removeprefix('pr:')}")
+        if node.kind in ("file", "doc"):
+            return clean(f"{node.kind} {node.path}")
+        return clean(f"{node.kind} {node.name}")
+
+    def add(self, node: Node, layer: int, *, force: bool = False) -> bool:
+        """Add `node` at `layer` unless it is there already (True then) or the hard stop is reached (False)."""
+        if node.id in self.nodes:
+            return True
+        if len(self.nodes) >= self.limit and not force:
+            self.stopped = True
+            return False
+        self.nodes[node.id] = DNode(node.id, node.kind, self.label(node), layer)
+        return True
+
+    def link(self, src: str, dst: str, kind: str, label: str = "") -> None:
+        self.edges.setdefault((src, dst, kind), DEdge(src, dst, kind, label, False))
+
+    def sources(self, node: Node, edge_kind: str, kinds: tuple[str, ...]) -> list[Node]:
+        """The nodes of one of `kinds` that have an `edge_kind` edge to `node`, sorted by id; an end with no node is skipped."""
+        found = [graph_store.node(self.conn, src) for src in graph_store.incoming(self.conn, node.id, [edge_kind])]
+        return [n for n in found if n is not None and n.kind in kinds]
+
+    def targets(self, node: Node, edge_kind: str, kinds: tuple[str, ...]) -> list[Node]:
+        """The nodes of one of `kinds` that `node` has an `edge_kind` edge to, sorted by id."""
+        found = {far.id: far for edge, far in graph_store.neighbours(self.conn, node.id, 1)
+                 if edge.src == node.id and edge.kind == edge_kind and far.kind in kinds}
+        return [found[key] for key in sorted(found)]
+
+    def layer(self, parents: list[Node], edge_kind: str, kinds: tuple[str, ...], layer: int, *, out: bool) -> list[Node]:
+        """One layer of the walk: from each of `parents`, the nodes at the far end of `edge_kind`, outgoing when `out`,
+        else incoming. Adds each node (cut by the hard stop) and its edge, and returns the nodes the layer holds."""
+        reached: dict[str, Node] = {}
+        for parent in parents:
+            for far in (self.targets(parent, edge_kind, kinds) if out else self.sources(parent, edge_kind, kinds)):
+                if not self.add(far, layer):
+                    return list(reached.values())
+                reached[far.id] = far
+                src, dst = (parent, far) if out else (far, parent)
+                self.link(src.id, dst.id, edge_kind)
+        return list(reached.values())
+
+
+def _run_nodes(walk: _Trace, runs: list[Node], first: int) -> None:
+    """The layers of a run's own part: its `pr` nodes (`first`) and the files it touched (`first` + 1)."""
+    walk.layer(runs, "contains", ("pr",), first, out=True)
+    walk.layer(runs, "touches", FILE_KINDS, first + 1, out=True)
+
+
+def trace(conn: sqlite3.Connection, root: Target, max_nodes: int, *, run_id: str = "", runs: bool = True) -> Subgraph:
+    """The trace view (§2, §8): the root item (layer 1), the items it depends on (0), the spec docs (2) and their
+    sections and requirements (3), the plan docs (4), then with `runs` the runs that implement the item or one of those
+    docs (5), their pull requests (6) and the files they touched (7). Every edge is exact. A `run` root (the run
+    page's route only) is layer 1, with the docs it implements at 0, its PRs at 2 and its files at 3. A node of
+    `run_id`'s run, and the PRs it contains, are marked `current`. Stops at `HARD_STOP * max_nodes` nodes."""
+    walk = _Trace(conn, HARD_STOP * max_nodes, run_id)
+    start = root.node
+    if start is None or start.kind not in ("item", "run"):
+        return Subgraph("trace", (), (), (_indexed(conn, ""),), False)
+    if start.kind == "run":
+        walk.add(start, 1, force=True)
+        walk.layer([start], "implements", ("doc",), 0, out=True)
+        _run_nodes(walk, [start], 2)
+    else:
+        walk.add(start, 1, force=True)
+        walk.layer([start], "depends_on", ("item",), 0, out=True)
+        specs = walk.layer([start], "specifies", ("doc",), 2, out=False)
+        walk.layer(specs, "contains", ("section", "requirement"), 3, out=True)
+        plans = walk.layer([start], "implements", ("doc",), 4, out=False)
+        if runs:
+            found = walk.layer([start, *specs, *plans], "implements", ("run",), 5, out=False)
+            _run_nodes(walk, found, 6)
+    marked = walk.current & walk.nodes.keys()
+    marked |= {e.dst for e in walk.edges.values() if e.src in marked and e.kind == "contains"}  # its PRs
+    nodes = tuple(dataclasses.replace(n, current=True) if n.key in marked else n for n in walk.nodes.values())
+    kept = tuple(e for _, e in sorted(walk.edges.items()))
+    return Subgraph("trace", nodes, kept, (_indexed(conn, ""),), walk.stopped)
 
 
 def _group(name: str) -> str:

@@ -244,7 +244,7 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
 - Produces: `trace(conn, root: Target, max_nodes: int, *, run_id: str = "", runs: bool = True) -> Subgraph`.
   - The root's node may be `item:<id>`, or `run:<id>` (from Task 7's `run_trace` only).
 
-- [ ] **Step 1: Write the failing tests** (fixture `graph_repo_with_runs`):
+- [x] **Step 1: Write the failing tests** (fixture `graph_repo_with_runs`):
   - `test_trace_from_an_item`: `trace(root=item:web)` has these layers:
 
     | Layer | Contents |
@@ -275,16 +275,16 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
 
     - No `answer` node.
 
-- [ ] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py --import-mode=prepend -q -k trace`.
+- [x] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py --import-mode=prepend -q -k trace`.
 
-- [ ] **Step 3: Implement `trace`.**
+- [x] **Step 3: Implement `trace`.**
   - Use the fixed layers of spec §2, or §8 for a run root. An end of the wrong kind is skipped, and a `touches` end with no node is skipped.
   - Labels are `item <id>`, `doc <path>`, `section <name>`, `requirement <name>`, `run <id>` and `PR #<n>`.
   - The cap's roots are the item, or the run for a run root.
 
-- [ ] **Step 4: Run to verify pass**, then ruff.
+- [x] **Step 4: Run to verify pass**, then ruff.
 
-- [ ] **Step 5: Commit.** The message is "Trace an item or a run through its specs, plans, runs, PRs and files".
+- [x] **Step 5: Commit.** The message is "Trace an item or a run through its specs, plans, runs, PRs and files".
 
 **Depends on:** Task 2
 
