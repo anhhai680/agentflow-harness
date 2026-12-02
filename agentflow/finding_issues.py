@@ -1,0 +1,144 @@
+"""The pure rules that turn a review finding the refine rounds could not fix into a GitHub issue.
+
+A leftover `medium` or `high` finding of a code review is filed as one issue instead of stopping the run for a human
+(`autonomy.residual_findings: issue`). This module decides which findings are filed, how an issue reads and which
+queued findings are still owed; it reads no file, no clock and no config, and runs no `gh`. The finding's text is a
+reviewer's (a model's), so it only ever goes into the issue inside a fenced block, made safe first.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+FILED_SEVERITIES = ("medium", "high")  # `critical` always goes to a human; lower severities stay PR text
+LABEL = "agentflow:review-finding"
+TEXT_CAP = 4000  # characters of the finding's text an issue quotes
+TITLE_CAP = 80  # characters of an issue's title
+MARKER = "<!-- agentflow-finding: {run_id} {digest} -->"
+# what `gh issue create` prints on success: the new issue's URL and nothing else
+ISSUE_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/issues/([1-9][0-9]*)")
+
+_ZWSP = "​"  # between `@` and the name: GitHub then writes no mention
+
+
+def _severity(finding: dict) -> str:
+    return str(finding.get("severity") or "").strip().lower()
+
+
+def _text(finding: dict) -> str:
+    from agentflow import autonomy  # `autonomy` imports this module, so it cannot be imported at the top
+
+    return autonomy.finding_text(finding)
+
+
+def _inline(value: object, cap: int = 200) -> str:
+    """A model-written value as one plain line: no mention, no link and no markup that could build one."""
+    text = " ".join(str(value).split()).replace("@", "@" + _ZWSP).replace("://", ":" + _ZWSP + "//")
+    return re.sub(r"[\[\]<>`]", "_", text)[:cap]
+
+
+def eligible(lane: str, security: bool, finding: dict) -> bool:
+    """True when a leftover finding may become a GitHub issue: medium or high, and never in a vuln or security run."""
+    if lane == "vuln" or security:
+        return False
+    return _severity(finding) in FILED_SEVERITIES
+
+
+def digest(run_id: str, finding: dict) -> str:
+    """The first 16 hex characters of a hash of the run id and the finding's step, severity, place and text: what makes
+    one finding of one run the same finding again (the text's whitespace and the severity's case do not count)."""
+    parts = [run_id, finding.get("key"), _severity(finding), finding.get("file"), finding.get("line"), _text(finding)]
+    return hashlib.sha256(json.dumps(parts, default=str).encode("utf-8")).hexdigest()[:16]
+
+
+def _place(finding: dict) -> str:
+    """`file:line`, `file` when there is no line, and "" when there is no file."""
+    file = _inline(finding.get("file") or "")
+    if not file:
+        return ""
+    line = _inline(finding.get("line") if finding.get("line") is not None else "")
+    return f"{file}:{line}" if line else file
+
+
+def title(finding: dict) -> str:
+    """`[agentflow] <severity> finding: <place> <excerpt>` as one line of at most `TITLE_CAP` characters (cut with `…`)."""
+    parts = [f"[agentflow] {_inline(_severity(finding))} finding:", _place(finding), _inline(_text(finding), 10_000)]
+    line = " ".join(p for p in parts if p)
+    return line if len(line) <= TITLE_CAP else line[:TITLE_CAP - 1].rstrip() + "…"
+
+
+def body(finding: dict, ctx: dict) -> str:
+    """The issue's body: engine-written lines, then the finding's text in a fenced block, then the hidden marker.
+
+    `ctx` has `run_id`, `pr_url`, `source` (`#N`, `Backlog item <id>` or "") and `attempts` (fix attempts made). The text
+    has each run of 3 or more backticks shortened to 2 (so the 3-backtick fence cannot be closed from inside), each `@`
+    given a zero-width space and a cut at `TEXT_CAP` characters; no line is a link or a command built from it.
+    """
+    run_id = str(ctx.get("run_id") or "")
+    pr_url = " ".join(str(ctx.get("pr_url") or "").split()) or "none"
+    attempts = ctx.get("attempts")
+    text = re.sub(r"`{3,}", "``", _text(finding)).replace("@", "@" + _ZWSP)
+    cut = len(text) > TEXT_CAP
+    lines = [
+        f"- Severity: {_inline(_severity(finding)) or 'unknown'}",
+        f"- Place: {_place(finding) or 'unknown'}",
+        f"- Step: {_inline(finding.get('key') or '') or 'unknown'}",
+        f"- Run: {_inline(run_id) or 'unknown'}",
+        f"- Pull request: {pr_url}",
+        f"- Source: {_inline(ctx.get('source') or '') or 'none'}",
+        f"- Fix attempts: {attempts if isinstance(attempts, int) and not isinstance(attempts, bool) else 0}",
+        "",
+        "```",
+        text[:TEXT_CAP],
+        "```",
+    ]
+    if cut:
+        lines.append(f"(cut at {TEXT_CAP} characters)")
+    lines += ["", MARKER.format(run_id=_inline(run_id), digest=digest(run_id, finding))]
+    return "\n".join(lines) + "\n"
+
+
+def labels(finding: dict) -> list[str]:
+    return [LABEL, f"severity:{_severity(finding)}"]
+
+
+def create_argv(title: str, body_path: str, labels: list[str]) -> list[str]:
+    """The `gh` argv that opens the issue: the body comes from a file, never from the command line."""
+    argv = ["issue", "create", "--title", title, "--body-file", body_path]
+    for label in labels:
+        argv += ["--label", label]
+    return argv
+
+
+def issue_number(url: str) -> int:
+    """The issue number of the URL `gh issue create` printed; raises `ValueError` for anything but an issue's URL."""
+    match = ISSUE_URL.fullmatch(url.strip())
+    if match is None:
+        raise ValueError(f"not an issue URL: {url.strip()[:200]!r}")
+    return int(match.group(1))
+
+
+def pending(events: list[dict]) -> list[dict]:
+    """The queued findings still owed an issue, each once, in the order they were queued.
+
+    A finding is owed until a `finding_issue_opened` carries its digest. A person's approval of a `finding_untracked`
+    stop waives what was owed then (the findings go on as PR text), and a `step_retry` of that stop's step owes it again.
+    """
+    queued: dict[str, dict] = {}
+    filed: set[str] = set()
+    waived: set[str] = set()
+    waived_key: str | None = None
+    for event in events:
+        kind = event.get("type")
+        if kind == "findings_queued":
+            for finding in event.get("findings") or []:
+                if isinstance(finding, dict) and finding.get("digest"):
+                    queued.setdefault(finding["digest"], finding)
+        elif kind == "finding_issue_opened":
+            filed.add(event.get("digest"))
+        elif kind == "hitl_approved" and event.get("kind") == "finding_untracked":
+            waived, waived_key = set(queued) - filed, event.get("key")
+        elif kind == "step_retry" and waived_key is not None and event.get("key") == waived_key:
+            waived = set()
+    return [f for d, f in queued.items() if d not in filed and d not in waived]

@@ -80,7 +80,7 @@
   - `issue_number(url: str) -> int`: raises `ValueError` unless `ISSUE_URL.fullmatch(url.strip())`.
   - `pending(events: list[dict]) -> list[dict]`: see Step 3.
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_finding_issues.py`.
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_finding_issues.py`.
 
 ```python
 MEDIUM = {"severity": "medium", "file": "src/a.py", "line": 3, "text": "leaks the handle", "key": "review/branch_review"}
@@ -132,12 +132,12 @@ def test_pending_dedupes_by_digest(): ...  # two findings_queued events carrying
 def test_pending_drops_findings_a_person_approved_and_retry_restores_them(): ...  # Review Focus 2
 ```
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_finding_issues.py --import-mode=prepend -q`
 Expected: FAIL with `ModuleNotFoundError: No module named 'agentflow.finding_issues'`
 
-- [ ] **Step 3: Implement `agentflow/finding_issues.py`** with the interfaces above, following the spec's Code Style.
+- [x] **Step 3: Implement `agentflow/finding_issues.py`** with the interfaces above, following the spec's Code Style.
 
 `pending(events)` is the one algorithm the signatures leave open:
 
@@ -153,7 +153,7 @@ return [f for d, f in queued.items() if d not in filed and d not in waived]
 
 In the body, fence the text with one more backtick than the longest backtick run left after shortening. Shorten every run of 3 or more backticks to 2 (`` ` `` × 2), so the fence is always ```` ``` ````. Replace `@` with `@​`. Cut to `TEXT_CAP`, and add the line `(cut at 4000 characters)` outside the fence when cut. No line of the body is a link built from the text.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_finding_issues.py --import-mode=prepend -q`
 Expected: PASS
@@ -161,7 +161,7 @@ Expected: PASS
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint, then commit** (the runner commits in a run)
+- [x] **Step 5: Lint, then commit** (the runner commits in a run)
 
 Run: `uvx ruff@0.17.4 check .`, which must print `All checks passed!`.
 Commit message: "Add the pure rules for filing review findings as issues"
