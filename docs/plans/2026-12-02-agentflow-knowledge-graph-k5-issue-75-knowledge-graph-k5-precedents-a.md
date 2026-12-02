@@ -395,22 +395,22 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
   - `approval_ramp.checks(cfg) -> tuple[str, ...]`: `CHECKS + ("no_precedent_applied",)` in `auto`, and `CHECKS` otherwise. `verdict` uses it, and `no_precedent_applied` holds when the phase has no `precedent_applied` event.
   - `approval_text`: when the phase has at least one applied precedent, it adds a section `Precedents applied:` with one line per event, `` - `<key>` <qid> (option <X>): <question> → <label>, from <cite_source> ``. When a needle is absent from the spec file at the phase's head, it adds ` — citation missing from the spec`. With none, the text is byte-identical.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_approval_ramp.py::test_auto_never_ramps_a_phase_with_a_precedent`: in `auto`, with all other checks held and one `precedent_applied` in the phase, the verdict fails on `no_precedent_applied`.
   - `test_approval_ramp.py::test_observe_checks_unchanged`: in `observe`, the CHECKS tuple and the verdict match K4.
   - `test_pipeline.py::test_approval_page_lists_applied_precedents`.
   - `test_pipeline.py::test_approval_page_marks_citation_missing`.
   - `test_pipeline.py::test_approval_page_unchanged_without_precedents`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_approval_ramp.py --import-mode=prepend -q`, then the same command with `agentflow/tests/test_pipeline.py`.
 
-- [ ] **Step 3: Implement `checks(cfg)`, the `verdict` change and the `approval_text` section as listed under Interfaces**
+- [x] **Step 3: Implement `checks(cfg)`, the `verdict` change and the `approval_text` section as listed under Interfaces**
 
-- [ ] **Step 4: Run both files and see them pass**
+- [x] **Step 4: Run both files and see them pass**
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 ---
 

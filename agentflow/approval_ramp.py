@@ -30,6 +30,7 @@ from agentflow.signals import ramp_decision
 from agentflow.state import Run
 
 CHECKS = ("no_open_findings", "small_route", "no_security_overlay", "first_raise")
+PRECEDENT_CHECK = "no_precedent_applied"  # only under `autonomy.precedent: auto`: a runner-answered phase needs a person
 RAMP_PROFILES = ROUTE_PROFILES[:2]  # XS and S
 MODES = ("observe", "auto")  # the modes that do something; anything else is `off`
 EVENT = "would_auto_approve"
@@ -79,6 +80,11 @@ def fresh_ctx(cfg: Config, run: Run) -> Ctx:
     return _ctx(cfg, run, Path(run.state.get("worktree") or run.repo))
 
 
+def checks(cfg: Config) -> tuple[str, ...]:
+    """The checks a verdict reads: `CHECKS`, and `no_precedent_applied` too when the runner may answer from precedents."""
+    return CHECKS + (PRECEDENT_CHECK,) if cfg.autonomy.get("precedent", "off") == "auto" else CHECKS
+
+
 def verdict(cfg: Config, run: Run, phase: str) -> tuple[list[str], list[str]]:
     """`(held, missing)`: the `CHECKS` that hold for the phase now and those that don't, each in `CHECKS` order. The
     context is built here (`fresh_ctx`), so no caller can hand in one older than the tree."""
@@ -90,7 +96,11 @@ def verdict(cfg: Config, run: Run, phase: str) -> tuple[list[str], list[str]]:
         "first_raise": not any(e["type"] == "phase_rejected" and e.get("phase") == phase and e.get("by") != AUTO_BY
                                for e in run.events.read()),
     }
-    return [c for c in CHECKS if held[c]], [c for c in CHECKS if not held[c]]
+    if PRECEDENT_CHECK in checks(cfg):
+        held[PRECEDENT_CHECK] = not any(
+            e["type"] == "precedent_applied" and str(e.get("key") or "").split("/")[0] == phase
+            for e in run.events.read())
+    return [c for c in checks(cfg) if held[c]], [c for c in checks(cfg) if not held[c]]
 
 
 def _sample(events: list[dict], run_id: str, profile: str, phase: str, ended: datetime | None) -> Sample | None:
