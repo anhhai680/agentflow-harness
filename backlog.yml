@@ -152,5 +152,5 @@ items:
     plan: docs/plans/2026-12-02-issue-81-issue-81-review-phase-resolve-medium-hig.md
     spec: docs/agentflow-issue-81-proposal.md
     title: "GitHub issue #81"
-    status: ready
+    status: done
     issue: 81
