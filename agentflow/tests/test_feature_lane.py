@@ -1138,6 +1138,24 @@ def test_pr_body_lists_precedents_applied(flow_repo, gh):
     assert body.index("## Decisions the runner took") < body.index("## Precedents applied")
 
 
+def test_pr_body_lists_recommended_answers_of_a_mixed_precedent_set(flow_repo, gh):
+    from agentflow.feature_lane import render_pr_body
+
+    run = begin_finish(flow_repo)
+    opts = [{"key": "A", "label": "Per process", "recommended": True}, {"key": "B", "label": "Each turn"}]
+    run.emit("hitl_raised", kind="needs_human", key="plan/plan", phase="plan", summary="s",
+             questions=[{**question("ambiguity", text="Cache the token?"), "options": opts},
+                        {**question("ambiguity", text="Retry the call?"), "id": "q2", "options": opts}])
+    run.emit("precedent_applied", key="plan/plan", question="q1", node="n1", option="A",
+             cite="previously decided at docs/spec.md:212", quote="cache per process")
+    run.emit("hitl_answered", key="plan/plan", by="precedent", answers={"q1": "A", "q2": "A"}, precedents=["q1"])
+    body = render_pr_body(run)
+    decisions = body.split("## Decisions the runner took\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert decisions == "- `plan/plan` q2 (option A): Retry the call? → Per process"
+    applied = body.split("## Precedents applied\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert applied.startswith("- `plan/plan` q1 ")
+
+
 def test_pr_body_unchanged_without_precedents(flow_repo, gh):
     from agentflow.feature_lane import render_pr_body
 

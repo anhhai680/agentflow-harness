@@ -102,7 +102,8 @@ from typing import TYPE_CHECKING, Literal
 
 from agentflow import (backlog_file, backlog_writes, carry, constraint, overlays, park, precedent, route, sizing,
                        sources, verification, vuln, waves)
-from agentflow.autonomy import AUTO_BY, FORBIDDEN, GUARD_KIND, Resolver, as_finding, blocking_of, finding_line
+from agentflow.autonomy import (
+    AUTO_BY, FORBIDDEN, GUARD_KIND, PRECEDENT_BY, Resolver, as_finding, blocking_of, finding_line)
 from agentflow.commit_checks import foreign_commits, runner_head
 from agentflow.conditions import Ctx, fmt, forbidden_plan_files, skill_text
 from agentflow.config import Config, Phase, Step, brief_files, carry_limits, for_lane
@@ -1612,10 +1613,13 @@ def _runner_decisions(events: list[dict]) -> list[str]:
     each is one clean line (`clean_fact`): a newline cannot break the list and a bidi override cannot reorder it."""
     lines = []
     for event in events:
-        if event["type"] != "hitl_answered" or event.get("by") != AUTO_BY:
+        if event["type"] != "hitl_answered" or event.get("by") not in (AUTO_BY, PRECEDENT_BY):
             continue
         chosen = event.get("answers") or {}
-        for question in _questions_for(events, event):
+        from_precedent = set(event.get("precedents") or ()) if event.get("by") == PRECEDENT_BY else set()
+        for question in _questions_for(events, event):  # a precedent's own answers are listed apart, as applied
+            if question["id"] in from_precedent:
+                continue
             option = chosen.get(question["id"])
             labels = [o.get("label") for o in question.get("options") or [] if o.get("key") == option]
             qid, text = clean_fact(str(question["id"])), clean_fact(str(question.get("question", "")))
