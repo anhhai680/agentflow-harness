@@ -116,7 +116,7 @@ items:
     plan: docs/plans/2026-12-02-agentflow-knowledge-graph-k4-issue-74-knowledge-graph-k4-precedents-o.md
     spec: docs/agentflow-agentflow-knowledge-graph-k4-proposal.md
     title: "Spec: knowledge graph slice K4 — precedents (observe mode)"
-    status: ready
+    status: done
     depends_on: [agentflow-knowledge-graph-k2]
     issue: 74
     notes: "Proposal §6. Ships autonomy.precedent off|observe only."
