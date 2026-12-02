@@ -609,6 +609,8 @@ To the proposal (`docs/agentflow-knowledge-graph-proposal.md` §7, §9 and the r
 7. `graph diagram` refuses inside a run, unlike the other read views, which a run's read-only roles may call.
 8. `graph diagram` has no `--all`, though proposal §9 says `-C` and `--all` work as for the existing views: only
    `build` and `status` take `--all` today, and the `repos` view is the workspace view (decision 10).
+9. The header's target (plan q1, answer A): `Diagram` carries the typed target and `build` takes it as a keyword, so
+   `mermaid(d)` can write §6's header. `run_trace` passes none.
 
 ## Decisions
 

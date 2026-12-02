@@ -84,7 +84,7 @@ The gated-links chain (spec §2, steps 1 to 3) is a small private helper in each
     - `mermaid(d: Diagram) -> str`.
     - `as_json(d: Diagram) -> dict`. Its keys are `view`, `indexed`, `nodes`, `groups`, `edges`, `more`, `more_plus` and `mermaid`, exactly as spec §7 gives them.
 
-- [ ] **Step 1: Write the failing tests** in `test_graph_diagram.py`. Build `Subgraph`s by hand.
+- [x] **Step 1: Write the failing tests** in `test_graph_diagram.py`. Build `Subgraph`s by hand.
   - `test_clean_refuses_every_syntax_character`: for each of `" # < > \` { } [ ] | % ; \n é ‮`, `clean("a" + ch + "b") == "a_b"`. Also check that `clean("a\"]%%{init}%%b") == "a_init_b"`, that `clean("x" * 100) == "x" * 77 + "..."` and that `clean("ok/a.py:f(1) @x+y=z*w-v") == "ok/a.py:f(1) @x+y=z*w-v"`.
   - `test_build_keeps_roots_then_layer_kind_key`: 70 nodes over layers 0 to 2. The kept 60 are sorted by `(layer, kind index in NODE_KINDS + ("repo", "link"), key)`, every layer-0 node is kept even past the cap, `d.more == 10` and `d.more_plus is False`, and no edge has an end that was cut.
   - `test_build_hard_stop_shows_n_plus`: with `sub.stopped=True`, `d.more_plus is True` and the Mermaid line is `  more["and 10+ more"]`.
@@ -96,11 +96,11 @@ The gated-links chain (spec §2, steps 1 to 3) is a small private helper in each
   - `test_mermaid_of_hostile_labels_is_inert`: node labels and the target hold `"]`, `%%{init: {"theme":"dark"}}%%`, `<img src=x onerror=alert(1)>`, a backtick, `|`, `\n` and `click n0 href "javascript:x"`. The output has no `"` inside any `["…"]` or `|"…"|`, no `%%{`, no `<`, no line that starts `click` or `classDef` or `style`, and exactly the number of lines the node and edge counts give.
   - `test_as_json_shape`: the top keys are exactly spec §7's. Each node has `id, key, kind, label, layer, order, group, current`. Keys are given only for `file/doc/package/symbol/route/item` of at most 512 characters, else `""`, so a `repo:` or `link:` key is `""`. The `more` node is not in `nodes`. Edges are `{src, dst, label, dashed}` with `src`/`dst` the `n<i>` ids. `mermaid` equals `mermaid(d)`.
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_diagram.py --import-mode=prepend -q`
   Expected: FAIL, with ImportError: no module `agentflow.graph_diagram`.
 
-- [ ] **Step 3: Implement** the dataclasses in `graph_walk.py`, all frozen, plus `graph_diagram.py`.
+- [x] **Step 3: Implement** the dataclasses in `graph_walk.py`, all frozen, plus `graph_diagram.py`.
   - `clean`: spec "Code style".
   - The kind order for the sort is `NODE_KINDS + ("repo", "link")`.
   - Ids: `n<i>` in kept order. Groups: `s<i>` in sorted order of their label.
@@ -116,9 +116,9 @@ The gated-links chain (spec §2, steps 1 to 3) is a small private helper in each
     - In §1, add `target: str = ""` as the last field of `Diagram`, and change `build` to `build(sub: Subgraph, max_nodes: int = MAX_NODES, *, target: str = "") -> Diagram`.
     - Add a numbered entry under `## Amendments`: "The header's target (plan q1, answer A): `Diagram` carries the typed target and `build` takes it as a keyword, so `mermaid(d)` can write §6's header. `run_trace` passes none."
 
-- [ ] **Step 4: Run the tests to verify they pass** (the same command). Expected: PASS. Then run `uvx ruff@0.17.4 check .` and expect `All checks passed!`.
+- [x] **Step 4: Run the tests to verify they pass** (the same command). Expected: PASS. Then run `uvx ruff@0.17.4 check .` and expect `All checks passed!`.
 
-- [ ] **Step 5: Commit.** The runner commits; the message is "Add the pure graph diagram builder and its Mermaid and JSON forms".
+- [x] **Step 5: Commit.** The runner commits; the message is "Add the pure graph diagram builder and its Mermaid and JSON forms".
 
 **Depends on:** none
 
