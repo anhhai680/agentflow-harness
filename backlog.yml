@@ -150,3 +150,9 @@ items:
     title: "GitHub issue #79"
     status: done
     issue: 79
+  - id: issue-84
+    plan: docs/plans/2026-12-02-issue-84-issue-84-gates-verify-only-what-changed.md
+    spec: docs/agentflow-issue-84-proposal.md
+    title: "GitHub issue #84"
+    status: done
+    issue: 84

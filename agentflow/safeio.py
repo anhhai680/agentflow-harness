@@ -5,7 +5,7 @@
 `replace_file` (used for the agent workspace, where the agent may plant anything) removes whatever is at
 the path first and creates the file new and exclusive. `write_new` creates a file only where nothing is yet
 (`agentflow init` writes the pack with it, so it never overwrites one). `read_bytes` reads a regular file without
-following a symlink, up to a size limit.
+following a symlink, up to a size limit, and `read_tail` the last bytes of one (a log that is still being written).
 """
 
 from __future__ import annotations
@@ -149,3 +149,21 @@ def read_bytes(path: Path, limit: int) -> bytes | None:
     if len(data) > limit:
         raise ValueError(f"{path} is larger than {limit} bytes")
     return data
+
+
+def read_tail(path: Path, limit: int) -> bytes | None:
+    """The last `limit` bytes of the regular file at `path` (all of it when it is smaller), or None when it is
+    missing. `SymlinkRefused` for a symlink; `ValueError` when it is not a regular file. It never blocks: the file is
+    opened with `O_NONBLOCK`, so a FIFO planted there is refused, not waited on."""
+    path = Path(path)
+    try:
+        fd = _open(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{path} is not a regular file")
+        limit = max(0, limit)
+        handle.seek(max(0, info.st_size - limit))
+        return handle.read(limit)

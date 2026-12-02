@@ -599,8 +599,10 @@ class StepControl:
         results = run_gates_reusing(self.cfg, self.run, key, step.gates or [], self.worktree,
                                     self.run.gate_log_dir(key), tree)
         record_results(self.run, key, results, tree)
-        failed = [r for r in results if not (r.passed or r.skipped)]
-        self.run.emit("gates_prerun", key=key, tree=tree, passed=not failed)
+        # A gate that timed out is no failure for the session to fix: the step's own gate run, after the session
+        # settles, waits for the other gates and runs it once more (`Executor._settle_timeouts`).
+        failed = [r for r in results if not (r.passed or r.skipped or r.timed_out)]
+        self.run.emit("gates_prerun", key=key, tree=tree, passed=gates_ok(results))
         return gate_evidence(results, tree), failed or None
 
     def _render_questions(self, key: str, refine: bool) -> None:

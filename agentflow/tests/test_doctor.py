@@ -841,3 +841,42 @@ def test_doctor_survives_a_blob_where_a_language_belongs(tmp_cfg, repo):
     conn.close()
     check = _checks(tmp_cfg, repo, _graph_patch())["graph index"]
     assert check.status == "ok" and check.detail.endswith("none")
+
+
+def _seed_gate_runs(repo: Path, cfg, name: str, seconds: float, runs: int = 3) -> None:
+    """`runs` finished runs, each with one passing full-tier result of `name` that took `seconds`."""
+    from agentflow.gates import command_digest
+    from agentflow.state import runs_root
+
+    digest = command_digest(cfg.gates[name], cfg.defaults.env)
+    for i in range(runs):
+        folder = runs_root(repo) / f"run-{i}"
+        folder.mkdir(parents=True)
+        event = {"type": "gate_result", "ts": f"2026-12-0{i + 1}T10:00:00+00:00", "key": "verify/verify", "gate": name,
+                 "tier": "full", "passed": True, "cmd": digest, "duration_s": seconds}
+        (folder / "events.jsonl").write_text(json.dumps(event) + "\n", encoding="utf-8")
+
+
+def _timed_patch():
+    base = _patch()
+
+    def apply(data: dict) -> None:
+        base(data)
+        data["gates"]["build"]["timeout_min"] = 2  # 120 s: 70 % is 84 s
+
+    return apply
+
+
+def test_doctor_warns_slow_gate(tmp_cfg, repo):
+    cfg = load_config(tmp_cfg(_timed_patch()))
+    _seed_gate_runs(repo, cfg, "build", 100.0)
+    check = {c.name: c for c in run_checks(cfg, repo)}["gate_time:build"]
+    assert check.status == "warn"
+    assert "median 1.7 min" in check.detail and "2 min timeout" in check.detail
+    assert "gates.build.timeout_min" in check.detail
+
+
+def test_doctor_quiet_for_a_fast_gate(tmp_cfg, repo):
+    cfg = load_config(tmp_cfg(_timed_patch()))
+    _seed_gate_runs(repo, cfg, "build", 60.0)
+    assert "gate_time:build" not in {c.name for c in run_checks(cfg, repo)}

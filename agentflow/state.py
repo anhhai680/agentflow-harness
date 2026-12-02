@@ -1152,6 +1152,8 @@ REQUIRED: dict[str, tuple[Any, ...]] = {
     "environment_waiting": ("key", "digest"),
     "environment_rechecked": ("key", "ok"),
     "gate_cache_hit": ("key", "gate", "input_hash"),
+    "gate_started": ("key", "gate"),
+    "gate_timeout_wait": ("key",),
     "early_pr_failed": ("phase",),
     "pr_updated": ("url", "key"),
     "slot_acquired": ("slot",),

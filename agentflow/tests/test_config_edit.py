@@ -2007,3 +2007,13 @@ def test_workspace_graph_is_not_on_the_user_form():
     assert ("workspace", "graph") not in config_edit.USER_FIELD_KEYS
     with pytest.raises(Refused):
         _user_propose((["workspace", "graph"], True))
+
+
+def test_gate_timeout_and_report_are_protected(shipped):
+    _, sha = config_edit.read(shipped)
+    old = 'floor:        {run: "true"}'
+    assert old in SHIPPED
+    for extra in ('timeout_min: 90', 'report: build/junit.xml'):
+        with pytest.raises(Refused, match="protected"):
+            config_edit.propose(shipped, sha, text=SHIPPED.replace(old, f'floor:        {{run: "true", {extra}}}', 1),
+                                repo=REPO)
