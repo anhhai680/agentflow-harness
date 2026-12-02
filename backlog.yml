@@ -113,6 +113,7 @@ items:
     spec: docs/specs/agentflow-knowledge-graph-k3c.md
     depends_on: [knowledge-graph]
   - id: agentflow-knowledge-graph-k4
+    plan: docs/plans/2026-12-02-agentflow-knowledge-graph-k4-issue-74-knowledge-graph-k4-precedents-o.md
     spec: docs/agentflow-agentflow-knowledge-graph-k4-proposal.md
     title: "Spec: knowledge graph slice K4 — precedents (observe mode)"
     status: ready
