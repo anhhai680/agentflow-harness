@@ -252,7 +252,7 @@ Commit message: "Add the issue mode of autonomy.residual_findings and make it th
   - Signal `findings_filed`: `("lower", False)` in `FAMILIES`, listed in `COUNT_FAMILIES`. It counts `finding_issue_opened` events and is present only when greater than 0, as `auto_merged` is.
   - `auto_merge.SKIP_REASONS` gains `"findings_filed"`. `eligibility` returns it first, before the conformance check, whenever the events hold a `findings_queued`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_queued_findings_and_filed_issues_reduce_into_state(): ...
@@ -268,19 +268,19 @@ def test_a_run_with_queued_findings_never_auto_merges():
     # events with findings_queued and a passing conformance_checked → eligibility(...) == (False, "findings_filed")
 ```
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_state.py agentflow/tests/test_signals.py agentflow/tests/test_auto_merge.py --import-mode=prepend -q`
 Expected: FAIL (a `KeyError` on `queued_findings`, an unknown signal, the eligibility reason is not `findings_filed`)
 
-- [ ] **Step 3: Implement** the state keys, the handlers (`_on_findings_queued`, `_on_finding_issue_opened`, modelled on `_on_pr_opened`), the `REQUIRED` entries, the signal and the skip reason.
+- [x] **Step 3: Implement** the state keys, the handlers (`_on_findings_queued`, `_on_finding_issue_opened`, modelled on `_on_pr_opened`), the `REQUIRED` entries, the signal and the skip reason.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_state.py agentflow/tests/test_signals.py agentflow/tests/test_auto_merge.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint, then commit**
+- [x] **Step 5: Lint, then commit**
 
 Run: `uvx ruff@0.17.4 check .`, which must print `All checks passed!`.
 Commit message: "Record queued and filed review findings in state, signals and the auto-merge rules"

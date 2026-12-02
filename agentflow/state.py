@@ -91,6 +91,8 @@ def initial_state() -> dict:
         "options": {},
         "waiting_queue": [],
         "parked": {},
+        "queued_findings": [],  # every finding a `findings_queued` event queued for a GitHub issue, in event order
+        "finding_issues": {},  # digest -> the issue a `finding_issue_opened` filed for it (issue, url, key, severity)
         "malformed_events": [],
         "last_seq": 0,
         "updated_at": None,
@@ -929,6 +931,17 @@ def _on_pr_opened(state: dict, ev: dict) -> None:
     state["pr_url"] = ev.get("url") or state["pr_url"]
 
 
+def _on_findings_queued(state: dict, ev: dict) -> None:
+    """The findings a settled phase or task queued for an issue each, kept in event order (a state from before this
+    key has no list yet)."""
+    state.setdefault("queued_findings", []).extend(ev["findings"])
+
+
+def _on_finding_issue_opened(state: dict, ev: dict) -> None:
+    state.setdefault("finding_issues", {})[ev["digest"]] = {
+        "issue": ev.get("issue"), "url": ev["url"], "key": ev.get("key"), "severity": ev.get("severity")}
+
+
 def _on_backlog_updated(state: dict, ev: dict) -> None:
     state["backlog_sha"] = ev["sha"]
 
@@ -1007,6 +1020,8 @@ HANDLERS: dict[str, Callable[[dict, dict], None]] = {
     "run_cancelled": _on_run_cancelled,
     "runner_error": _on_runner_error,
     "pr_opened": _on_pr_opened,
+    "findings_queued": _on_findings_queued,
+    "finding_issue_opened": _on_finding_issue_opened,
     "backlog_updated": _on_backlog_updated,
     "graph_pinned": _on_graph_pinned,
     "item_claimed": _on_item_claimed,
@@ -1155,6 +1170,10 @@ REQUIRED: dict[str, tuple[Any, ...]] = {
     "early_pr_failed": ("phase",),
     "pr_updated": ("url", "key"),
     "slot_acquired": ("slot",),
+    "findings_queued": ("findings",),
+    "finding_issue_opened": ("digest", "url"),
+    "finding_issue_failed": ("digest",),
+    "finding_label_failed": ("label",),
 }
 TEXT_FIELDS = ("key", "step", "phase", "model", "kind")
 HANDLER_ERRORS = (KeyError, TypeError, AttributeError, ValueError, IndexError)
