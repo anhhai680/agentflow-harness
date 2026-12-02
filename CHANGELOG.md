@@ -7,10 +7,15 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.29] - 2026-12-02
+## [3.30] - 2026-12-02
 
 ### Added
 - `agentflow graph diagram` (repos, module, flow, trace) as Mermaid, the dashboard's Graph tab and a run page Trace tab (K6).
+
+## [3.29] - 2026-12-02
+
+### Changed
+- This repository's pack turns on the GitHub issue sync (`issues.sync_label: "*"`), so every open issue of agentflow-harness shows as a Backlog card on the dashboard.
 
 ## [3.28] - 2026-12-02
 

@@ -1065,7 +1065,7 @@ implementation settled. The final review's findings (the security audit) are add
 
 ## As built in K6 (2026-12-02)
 
-Slice K6 shipped in 3.29: `agentflow graph diagram repos|module|flow|trace` prints a Mermaid diagram of the index, the dashboard has a Graph tab (with `graph.enabled`) and each run's page a Trace tab. It adds no config key, no prompt text and no PR text, and the context pack, the agents' allow list and the golden `explain` files are unchanged. Its design is `docs/agentflow-agentflow-knowledge-graph-k6-proposal.md`, whose Amendments and Decisions hold the changes to section 7 and section 9 of this proposal. In short:
+Slice K6 shipped in 3.30: `agentflow graph diagram repos|module|flow|trace` prints a Mermaid diagram of the index, the dashboard has a Graph tab (with `graph.enabled`) and each run's page a Trace tab. It adds no config key, no prompt text and no PR text, and the context pack, the agents' allow list and the golden `explain` files are unchanged. Its design is `docs/agentflow-agentflow-knowledge-graph-k6-proposal.md`, whose Amendments and Decisions hold the changes to section 7 and section 9 of this proposal. In short:
 
 1. **The trace has no plan-task layer.** The index has no `task` node and no `satisfies` edge, so the trace runs item, spec, requirements and sections, plan, runs, PRs and touched files.
 2. **A run's trace is read from the live store**, never the pinned snapshot (which is gone when the run ends and holds no node for the run itself). A live run shows its item's spec and plan with a note; a run with no backlog item draws from its own run node.
