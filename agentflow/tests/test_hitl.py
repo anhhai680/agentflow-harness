@@ -1543,3 +1543,50 @@ def test_a_deleted_inbox_file_comes_back_with_its_precedent_block(run, cfg, maco
     path.unlink()
     assert answer(run, "plan/grill", {"q1": "A"}, "me") is True
     assert PRECEDENT_LINES[0] in path.read_text(encoding="utf-8").splitlines()
+
+
+FOUND_B = {"question": "q1", "candidates": ["n"], "proposed": {"node": "n", "option": "B"}, "verdict": "accepted",
+           "why": "same call", "cite": "previously decided at docs/x.md:12", "quote": "We keep it."}
+
+
+def _raise_with_precedent(cfg, run, key="plan/grill"):
+    raise_hitl(cfg, run, "needs_human", key, "need a call", [one_question("q1")])
+    run.emit("precedent_found", key=key, entries=[FOUND_B])
+
+
+def _agreed(run):
+    return [e for e in run.events.read() if e["type"] == "precedent_agreed"]
+
+
+def test_a_human_answer_writes_precedent_agreed(run, cfg, macos_calls):
+    _raise_with_precedent(cfg, run)
+    assert answer(run, "plan/grill", {"q1": "B"}, "alice") is True
+    (agreed,) = _agreed(run)
+    assert (agreed["key"], agreed["question"], agreed["node"], agreed["option"], agreed["answered"], agreed["agreed"]) == \
+        ("plan/grill", "q1", "n", "B", "B", True)
+
+
+def test_a_human_answer_that_differs_writes_agreed_false(run, cfg, macos_calls):
+    _raise_with_precedent(cfg, run)
+    assert answer(run, "plan/grill", {"q1": "A"}, "alice") is True
+    (agreed,) = _agreed(run)
+    assert agreed["agreed"] is False and agreed["answered"] == "A"
+
+
+def test_the_runners_own_answer_writes_no_agreement(run, cfg, macos_calls):
+    _raise_with_precedent(cfg, run)
+    assert answer(run, "plan/grill", {"q1": "B"}, AUTO_BY) is True
+    assert _agreed(run) == []
+
+
+def test_an_answer_with_no_precedent_writes_no_agreement(run, cfg, macos_calls):
+    raise_hitl(cfg, run, "needs_human", "plan/grill", "need a call", [one_question("q1")])
+    assert answer(run, "plan/grill", {"q1": "B"}, "alice") is True
+    assert _agreed(run) == []
+
+
+def test_a_partial_answer_writes_no_agreement_yet(run, cfg, macos_calls):
+    raise_hitl(cfg, run, "needs_human", "plan/grill", "need a call", [one_question("q1"), one_question("q2")])
+    run.emit("precedent_found", key="plan/grill", entries=[FOUND_B])
+    assert answer(run, "plan/grill", {"q1": "B"}, "alice") is False
+    assert _agreed(run) == []

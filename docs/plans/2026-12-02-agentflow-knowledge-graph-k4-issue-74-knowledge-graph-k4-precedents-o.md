@@ -243,7 +243,7 @@ Expected: FAIL (`ModuleNotFoundError: agentflow.precedent`).
 - Consumes: `precedent.held`, `precedent.agreements`, `cfg.autonomy.get("precedent", "off")`.
 - Produces: `runner_settles` returns False when `cfg.autonomy.get("precedent") == "observe"` and `precedent.held(run.events.read(), key)`; `hitl.record_agreement(run, key, answers) -> None` (emits each `precedent.agreements(...)` dict as `precedent_agreed`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_an_accepted_precedent_goes_to_a_human`: `observe`, `answer_recommended: true`, a `needs_human` set with recommended options and a found with one accepted entry → `runner_settles(...) is False`, and `raise_hitl` records `hitl_raised` with `notified: True`.
   - `test_take_over_leaves_a_held_set`: `Resolver.take_over` on that key does not call `answer` (no `hitl_answered by="runner"`).
   - `test_no_accepted_precedent_settles_as_today`: found with only `none`/refused → same result as without the found; `precedent: off` with an accepted found → settled as today.
@@ -251,13 +251,13 @@ Expected: FAIL (`ModuleNotFoundError: agentflow.precedent`).
   - `test_a_human_answer_writes_precedent_agreed`: `answer(run, key, {"q1": "B"}, "alice")` → one `precedent_agreed` with `agreed: True`; `{"q1": "A"}` → `agreed: False`; by `AUTO_BY` → none.
   - `test_a_checkpoint_cleared_in_questions_md_records_agreement_once` (Review Focus 2): a checkpoint raise with an accepted found, the `Answer:` line edited in `questions.md`, the step advanced → one `precedent_agreed`; answering first with `agentflow answer` and then clearing → still one.
 
-- [ ] **Step 2: Run to verify they fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_autonomy.py --import-mode=prepend -q` and `test_hitl.py`. Expected: FAIL.
+- [x] **Step 2: Run to verify they fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_autonomy.py --import-mode=prepend -q` and `test_hitl.py`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.** In `runner_settles`, after `eligible`, return False when observe and held (import `precedent` inside the function, as `hitl` imports `autonomy`). In `answer`, after `hitl_answered`, when `by != AUTO_BY`, call `record_agreement` under the same lock. In `_answered_file`, call `hitl.record_agreement(self.run, key, answers)` right after the `checkpoint_cleared by="questions.md"` emit; `agreements` dedupes.
+- [x] **Step 3: Implement.** In `runner_settles`, after `eligible`, return False when observe and held (import `precedent` inside the function, as `hitl` imports `autonomy`). In `answer`, after `hitl_answered`, when `by != AUTO_BY`, call `record_agreement` under the same lock. In `_answered_file`, call `hitl.record_agreement(self.run, key, answers)` right after the `checkpoint_cleared by="questions.md"` emit; `agreements` dedupes.
 
-- [ ] **Step 4: Run to verify they pass.** Expected: PASS.
+- [x] **Step 4: Run to verify they pass.** Expected: PASS.
 
-- [ ] **Step 5: Commit** — `Send a set with an accepted precedent to a human and record agreement`
+- [x] **Step 5: Commit** — `Send a set with an accepted precedent to a human and record agreement`
 
 ---
 

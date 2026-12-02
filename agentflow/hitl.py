@@ -998,8 +998,21 @@ def answer(run: Run, key: str, answers: dict[str, str], by: str, record: bool = 
             return False
         extra = {"record": True} if record else {}
         run.emit("hitl_answered", by=by, key=key, answers=final, **extra)
+        from agentflow.autonomy import AUTO_BY  # autonomy imports this module
+
+        if by != AUTO_BY:
+            record_agreement(run, key, final)
         demote_promoted(run, key)
         return True
+
+
+def record_agreement(run: Run, key: str, answers: dict[str, str]) -> None:
+    """Record, once per `precedent_found`, whether a person's answers took the option each accepted precedent
+    proposed (`precedent_agreed`). A raise with no accepted precedent records nothing."""
+    from . import precedent  # precedent imports context_pack, which imports this module
+
+    for payload in precedent.agreements(run.events.read(), key, answers):
+        run.emit("precedent_agreed", **payload)
 
 
 def approve(run: Run, target: str, by: str, budget: float | None = None, hold: bool = False,

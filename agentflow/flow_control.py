@@ -47,6 +47,7 @@ from agentflow.hitl import (
     parse_answers,
     question_objects,
     raise_hitl,
+    record_agreement,
     read_result,
     render_inbox,
     write_answers,
@@ -727,6 +728,7 @@ class StepControl:
         if all(answers.get(q.id) for q in questions):
             self.run.emit("checkpoint_cleared", by="questions.md", key=key, path=str(path),
                           answers={q.id: answers[q.id] for q in questions})
+            record_agreement(self.run, key, {q.id: answers[q.id] for q in questions})  # once per found; a no-op if `answer` did
             return "done"
         if self._waiting_on(key):
             return "stopped"
