@@ -14,7 +14,8 @@ inbox block stay as built. This spec does not repeat them. It settles what K5 ad
 - how `auto` keeps a chain of precedents from forming with no person looking;
 - `validate`'s evidence warning and the auto-merge refusal.
 
-The decisions below (q1 to q6) were settled when the idea's questions were answered on 2026-12-02.
+The decisions below (q1 to q6) were settled when the idea's questions were answered on 2026-12-02; q7 and q8 were
+settled when this spec's open questions were answered.
 
 ## Objective
 
@@ -126,7 +127,10 @@ runner fills.
   if the plan rewords an existing line, it adds a `Retired` entry to `pack_fix.py`.
 - For `record_step`, the runner appends the same citation to the `{evidence}` value of a precedent-answered question.
 - After the step, the runner checks that each applied citation's source (the path and line, or the run id) appears in
-  the spec's change. What happens when one is missing is open question Q1.
+  the spec's change. If one is missing, the step gets one reminder turn naming the missing citations (the existing
+  reminder-turn pattern, `lanes.py` `_reminder_prompt`). If one is still missing after it, the run does not stop: the
+  phase's approval page (a person's in `auto`, §6) shows "citation missing from the spec" beside that precedent, and
+  the run goes on (decision q7).
 
 The doubt review (`spec_review`) reads the spec, so it sees the citation. The approval page lists the run's applied
 precedents from the events (§6), whatever the spec says.
@@ -152,7 +156,8 @@ as every doc decision is. To keep a person between one precedent and the next:
   today.
 - The phase approval page lists the phase's applied precedents, one line each, from the events.
 - A phase with no approval (`needs_approval: false`, such as `build`) is covered by the PR body (§5) and by the
-  refusal of `auto` next to `ci.auto_merge` (§7), so a person reviews the PR before it merges.
+  refusal of `auto` next to `ci.auto_merge` (§7), so a person reviews the PR before it merges. That is enough: no new
+  stop is added in phases designed to run unattended (decision q8).
 
 ### 7. `validate`
 
@@ -241,7 +246,7 @@ raises on model text or on a malformed run log.
 - **`test_precedent_lane.py`** on the fake agent and the `python` fixture pack with a built snapshot:
   - `auto` answers a `needs_human` set and a `define` checkpoint from an accepted precedent: `precedent_applied`,
     `hitl_answered` with `by: "precedent"` and `precedents`, no person notified of a question;
-  - `define`'s spec gets the citation (success criterion 6, `auto` half), and the missing-citation path of Q1;
+  - `define`'s spec gets the citation (success criterion 6, `auto` half), and the missing-citation path (one reminder turn, then the approval page's "citation missing from the spec" line, decision q7);
   - a mixed set with `answer_recommended: false` and a set with a `boundary` question reach a person, as in
     `observe`, and record `precedent_agreed`;
   - a precedent answer records no `precedent_agreed` and is not counted in `questions_to_human`;
@@ -294,7 +299,8 @@ raises on model text or on a malformed run log.
 
 ## Decisions
 
-These were settled when the idea's questions were answered on 2026-12-02. Each is option A of the matching question.
+q1–q6 were settled when the idea's questions were answered on 2026-12-02, and q7–q8 when this spec's open questions
+were answered on the same day. Each is option A of the matching question.
 
 - **q1.** Build `auto` now. It stays opt-in, and `validate`'s evidence warning gates each pack. The thresholds keep
   their starting values until data moves them.
@@ -311,19 +317,24 @@ These were settled when the idea's questions were answered on 2026-12-02. Each i
 - **q6.** No sampling and no new key. Agreement comes only from answers a person gave. `validate` counts
   `precedent_agreed` live across the finished runs in this machine's state dir; with no state dir it counts 0 and
   warns.
+- **q7.** A citation missing from the spec (§4) gets one reminder turn naming the missing citations, using the
+  existing reminder-turn pattern. If one is still missing, the run does not stop: the phase's approval page shows
+  "citation missing from the spec" beside that precedent.
+- **q8.** A precedent applied in a phase with no approval (`needs_approval: false`) reaches a person through the PR
+  body's "Precedents applied" list. That is enough, because `auto` is refused next to `ci.auto_merge` (q2); no new
+  stop is added to phases that run unattended.
 
 ## Open Questions
 
-- **Q1 — A citation missing from the spec.** The `apply` or `record` step is model work, and a pack's override of its
-  prompt may lack the new instruction. When the runner's check (§4) finds an applied citation's source missing from
-  the spec's change, what happens? Options: (A, recommended) the step gets one reminder turn naming the missing
-  citations; if one is still missing, the phase approval (already a person's, §6) shows "citation missing from the
-  spec" beside that precedent, and the run goes on; (B) the run stops for a person (`needs_human`) at once; (C) no
-  check: the approval page's list from the events is enough.
-- **Q2 — The approval page with no approval.** A precedent applied in `build` or `verify` (`needs_approval: false`)
-  reaches a person only through the PR body. Is that enough? Options: (A, recommended) yes: the PR body lists it and
-  `auto` is refused next to `ci.auto_merge`, so a person reviews the PR; (B) in `auto`, a phase with no approval that
-  took a precedent answer stops at its end for a person's approval.
+None.
+
+**Resolved (2026-12-02, each as recommended)**
+
+- **Q1 — A citation missing from the spec.** One reminder turn naming the missing citations; if one is still missing,
+  the phase approval shows "citation missing from the spec" beside that precedent and the run goes on (decision q7,
+  §4, Testing strategy).
+- **Q2 — The approval page with no approval.** Yes, the PR body's list is enough, since `auto` is refused next to
+  `ci.auto_merge` (decision q8, §6).
 
 ## Next step
 
