@@ -19,17 +19,20 @@ work_source: {kind: backlog, path: backlog.yml}   # one module per item of `back
 backlog:
   ignore_specs: ["agentflow-playbook.md", "agentflow-harness-issue-status.md"]   # docs in `project.docs.specs` that are not backlog items
 
-skills:
-  map:                          # the skill `agentflow next` names for each kind of next step
-    decide: grilling
-    define: spec-driven-development
-    design_doc: domain-modeling
-    plan: writing-plans
-    build: subagent-driven-development
-    build_small: executing-plans
-    verify: verification-before-completion
-    ship: finishing-a-development-branch
-    review_feedback: receiving-code-review   # sent with a task review's blocking findings, in the implementer's resumed session
+issues:
+  sync_label: "*"   # every open GitHub issue becomes a Backlog card (issues labelled `bug` go to the bug lane)
+  
+# skills:
+#   map:                          # the skill `agentflow next` names for each kind of next step
+#     decide: grilling
+#     define: spec-driven-development
+#     design_doc: domain-modeling
+#     plan: writing-plans
+#     build: subagent-driven-development
+#     build_small: executing-plans
+#     verify: verification-before-completion
+#     ship: finishing-a-development-branch
+#     review_feedback: receiving-code-review   # sent with a task review's blocking findings, in the implementer's resumed session
 
 agents:
   claude:
@@ -222,6 +225,7 @@ phases:                         # the main workflow, in order; --from/--to on th
              commit: true, message: "Resolve open questions in the {module} proposal"}
       - {id: spec_approval, lanes: [feature], gates: [], when: spec_awaits_approval}  # no agent: it only keeps `define`
                                                                      # from being skipped
+    resolve: true
   plan:                                      # the plan on opus; `record_step` files a human's answer on sonnet
     needs_approval: false                    # the plan goes on to build by itself
     approval_note: {when: security_path, human_skill: doubt-driven-development}  # a human runs it, never the runner
@@ -230,10 +234,11 @@ phases:                         # the main workflow, in order; --from/--to on th
     steps:
       - {id: plan, lanes: [feature], skill: writing-plans, role: plan, prompt: plan.md,
          output: "{plan_target}", commit: true, message: "Plan {module}"}
+    resolve: true
   build:                                     # implementer and per-task reviewer on sonnet
     needs_approval: false
     resolve: true
-    model: {default: sonnet, review: sonnet, plan: opus}
+    model: {default: sonnet, review: sonnet, plan: sonnet}
     skip_if: build_done
     steps:
       - &setup                                                        # no agent: a failure stops for a human, at no cost
@@ -307,6 +312,8 @@ phases:                         # the main workflow, in order; --from/--to on th
         fix: {id: fix, skill: systematic-debugging, role: plan, prompt: ci_fix.md,
               brief: .claude/skills/systematic-debugging/SKILL.md, gates: verify, fix_loop: true,
               forbid: [".github/workflows/**"], commit: true, message: "Fix CI failures"}
+    resolve: true
+    model: haiku
 
 phase_approval:                  # raised after a phase with needs_approval: true, and on findings nothing could fix
   refine_prompt: refine.md       # template for each step of a refine round

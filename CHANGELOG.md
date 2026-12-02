@@ -7,10 +7,15 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.29] - 2026-12-02
+## [3.30] - 2026-12-02
 
 ### Added
 - `autonomy.residual_findings: issue`, now the engine's default for a pack with no `autonomy:` block: the `medium` and `high` findings a phase's refine rounds or a plan task's review leave open no longer stop the run. The runner queues them and, once `finish` has opened the pull request, files one GitHub issue per finding (labels `agentflow:review-finding` and `severity:<level>`) and links them under the PR's open findings. `critical` and unknown severities, and any finding of a `vuln` run or one under the security overlay, still go to a human. A finding that cannot be filed stops the run as `finding_untracked` (`retry` files it again, `approve` ships it as text in the PR). A run that filed issues is never auto-merged (`auto_merge_skipped` reason `findings_filed`), and the conformance audit reports its unapproved findings as missed.
+
+## [3.29] - 2026-12-02
+
+### Changed
+- This repository's pack turns on the GitHub issue sync (`issues.sync_label: "*"`), so every open issue of agentflow-harness shows as a Backlog card on the dashboard.
 
 ## [3.28] - 2026-12-02
 
