@@ -67,34 +67,103 @@ Not in K6:
 ### 1. The pieces
 
 - `graph_walk.py` reads: one function per view opens nothing itself, takes an open store connection (and, for `repos`
-  and `flow`, a loaded `LinkSet`) and returns a `Subgraph` (nodes, edges, the root ids and the count of what the cap
-  cut). It uses only `graph_store`'s existing reads (`node`, `nodes_at`, `files`, `search`, `neighbours`, `incoming`,
-  `routes_at`, `calls_of`) and adds none to the schema.
-- `graph_diagram.py` is pure (reads no file and no clock): a `Subgraph` in, a `Diagram` out (the capped nodes with
-  their generated ids, labels, layer and order, the edges, the "and N more" count, the commit and the date), and two
-  renderers of a `Diagram`: `mermaid(d) -> str` and `as_json(d) -> dict`.
+  and `flow`, a loaded and gated `LinkSet`, §2) and returns a `Subgraph`. It uses only `graph_store`'s existing reads
+  (`meta`, `node`, `nodes_at`, `files`, `search`, `neighbours`, `incoming`) and adds no SQL and nothing to the schema.
+  An outgoing hop is `graph_store.neighbours(conn, id, 1)` filtered to the edges whose `src` is `id` and whose kind the
+  view follows (one hop per call, so the walk's own depth, not `neighbours`' `DEPTH_MAX` of 3, bounds it); an incoming
+  hop is `graph_store.incoming(conn, id, kinds)`. A node `neighbours` cuts at its `NEIGHBOURS_MAX` (200) rows is walked
+  only that far, and the diagram says nothing of it.
+- `graph_diagram.py` is pure (reads no file and no clock): `build(sub, max_nodes) -> Diagram` applies the cap (§4),
+  the ids, the labels (§3) and the layout (§7), and two renderers of a `Diagram`: `mermaid(d) -> str` (§6) and
+  `as_json(d) -> dict` (§7).
 - `flow.py` adds the `graph diagram` subcommand (§6).
 - `graph_view.py` serves the dashboard's Graph routes (§7) and the run page's trace route (§8) over the same two
   modules.
 - `dashboard_ui/graph.js` draws a `Diagram`'s JSON as SVG (§7).
 
+The interfaces between them (`graph_walk` → `graph_diagram` → `flow.py` / `graph_view.py`):
+
 ```python
+# graph_walk.py
+VIEWS = ("repos", "module", "flow", "trace")
+DEPTHS = {"module": (1, 3), "flow": (4, 8)}   # view -> (default, max); repos and trace take no depth
+HARD_STOP = 10                                # the walk stops at HARD_STOP * max_nodes nodes (§4)
+
+@dataclass(frozen=True)
+class Indexed:
+    repo: str           # "" for this repository; a sibling's or a workspace member's graph_impact.label
+    commit: str         # the first 8 characters of the indexed commit (graph_links.COMMIT checked; else "")
+    indexed_on: str     # graph_impact.indexed_on(built_at): "YYYY-MM-DD" or "date unknown"
+
 @dataclass(frozen=True)
 class DNode:
-    key: str            # the store's node id, or "link:<n>" for a sibling's terminal node, or "more"
-    kind: str           # a NODE_KINDS value, "repo", "link" or "more"
+    key: str            # unique in a Subgraph: the store's node id; "repo:<member id>"; "link:<provider id>:<provider_path>:<key>"
+    kind: str           # a NODE_KINDS value, "repo" or "link" ("more" is added by graph_diagram only)
     label: str          # already cleaned (§3)
-    repo: str = ""      # the repository label it belongs to, for repos and link nodes
-    layer: int = 0      # the walk's distance from a root, used by the layout
-    group: str = ""     # the module subgraph it sits in (module view), or ""
+    layer: int = 0      # the walk's distance from a root (trace: its fixed layer, §2), used by the cap and the layout
+    group: str = ""     # module view: the module's prefix for a node inside it, else ""
+    current: bool = False  # run-page trace only (§8): the run's own `run` node and the `pr` nodes it contains
 
 @dataclass(frozen=True)
 class DEdge:
     src: str            # DNode.key
-    dst: str
+    dst: str            # DNode.key
     kind: str           # an EDGE_KINDS value, or "link" in repos and flow
     label: str          # "" or engine text such as "imports", "package x3"
     heuristic: bool     # drawn dashed
+
+@dataclass(frozen=True)
+class Subgraph:
+    view: str           # a VIEWS value
+    nodes: tuple[DNode, ...]  # every node the walk reached, in no particular order
+    edges: tuple[DEdge, ...]  # both ends in `nodes`
+    indexed: tuple[Indexed, ...]  # this repository's index; repos: each member in `links.repos`; flow: plus each
+                                  # sibling a link node names. Sorted by repo label.
+    stopped: bool       # the walk hit its hard stop, so the cut count is a floor ("and N+ more")
+
+def repos(links: LinkSet) -> Subgraph
+def module(conn, root: Target, depth: int, max_nodes: int) -> Subgraph
+def flow(conn, root: Target, depth: int, max_nodes: int, links: LinkSet | None, here: str) -> Subgraph
+    # links None: workspace.graph off or no usable links file; here: this repository's member id
+def trace(conn, root: Target, max_nodes: int, *, run_id: str = "", runs: bool = True) -> Subgraph
+    # set only by §8: run_id marks that run's nodes `current`; runs=False stops after the plan docs (layers 0 to 4)
+
+# Target resolution (§5)
+@dataclass(frozen=True)
+class Target:
+    node: Node | None   # the resolved node, or None for a module directory prefix
+    prefix: str = ""    # module view only: "<dir>/" when the target is a directory
+
+@dataclass(frozen=True)
+class Missing:
+    message: str        # "no such target in the index: <target>", or a kind refusal (§5)
+
+@dataclass(frozen=True)
+class Ambiguous:
+    candidates: tuple[str, ...]   # up to 20 node ids, sorted
+
+def resolve(conn, view: str, text: str) -> Target | Missing | Ambiguous
+
+# graph_diagram.py
+MAX_NODES = 60
+MAX_NODES_LIMIT = 300
+
+@dataclass(frozen=True)
+class Diagram:
+    view: str
+    nodes: tuple[DNode, ...]   # the kept nodes, in the kept order of §4
+    ids: Mapping[str, str]     # DNode.key -> "n0", "n1", …
+    groups: tuple[tuple[str, str], ...]  # (subgraph id "s0", its cleaned label), module view only
+    edges: tuple[DEdge, ...]   # both ends kept, sorted as §6 says
+    layout: Mapping[str, tuple[int, int]]  # DNode.key -> (layer, order in the layer)
+    more: int                  # nodes cut, 0 when none
+    more_plus: bool            # Subgraph.stopped
+    indexed: tuple[Indexed, ...]
+
+def clean(text: str, limit: int = 80) -> str
+def build(sub: Subgraph, max_nodes: int = MAX_NODES) -> Diagram
+def mermaid(d: Diagram) -> str
+def as_json(d: Diagram) -> dict
 ```
 
 ### 2. The four views
@@ -110,10 +179,18 @@ or opened (§5).
 | `trace` | an item id, or a spec doc | item → spec → requirements and sections → plan → runs → PRs → touched files | fixed |
 
 **`repos`.** Needs the user's `workspace.graph` on (else "cross-repository links are off (workspace.graph)" and exit
-1, the message `graph impact` prints). It loads `links.sqlite` live and applies the gates `graph impact` applies
-outside a run: the share gate (`graph.share: none` on either side drops the pair, read fail-closed as the linker reads
-it) and `graph_links.http_gated(links, graph_workspace.allowed_calls())`. Each `RepoRow` is a node labelled with
-`graph_impact.label(repo)`. The edges are the remaining rows grouped by `(consumer, provider, grain, confidence)`:
+1, the message `graph impact` prints). It reads no store of this repository, so it works where this repository has no
+index. **The gated links**, which `repos` and `flow` both read, are, in this order:
+1. `graph_links.load(graph_links.links_path())`; a missing or unusable file (`graph_store.Unusable`, `sqlite3.Error`,
+   `OSError`, `ValueError`) gives, for `repos`, "no links yet: run `agentflow graph build --all`" and exit 1 (the
+   message `graph impact` prints), and for `flow`, no links (`links=None`);
+2. `graph_links.restricted(links, graph_workspace.linked_ids())`: the share gate read now, from the user file and
+   each member's share gate, fail-closed (an error gives no member). This is one step stricter than `graph impact`,
+   which leaves a share turned `none` since the last relink to that relink;
+3. `graph_links.http_gated(links, graph_workspace.allowed_calls())`.
+
+Each remaining `RepoRow` is a node keyed `repo:<id>` and labelled `repo <graph_impact.label(repo)>`. The edges are the
+remaining rows that pass `graph_impact.safe_row(row, links.repos)` grouped by `(consumer, provider, grain, confidence)`:
 one edge per group, from the consumer to the provider, labelled `<grain> x<count>` (`package x3`, `http x1`), dashed
 when the group's confidence is `heuristic`. A pair with exact and heuristic rows has two edges. A repository with no
 rows is still a node. Nothing of a row but its two repositories, grain and confidence reaches this view.
@@ -131,24 +208,29 @@ or a qualified name that `search` finds exactly once among `symbol` nodes) or a 
 handler symbol (decision 9). A route steps first to the file that `contains` it. From there the walk follows outgoing
 `references` (symbol → symbol, file → route) and `imports` edges, breadth first, to the depth. A `references` edge is
 heuristic and drawn dashed, as is every edge whose `confidence` is `heuristic`. When `workspace.graph` is on and a file
-on the walk is the `consumer_path` of a row in the gated links (the same gates as `repos`), the row is drawn as one
-terminal node in the sibling: its label is the sibling's `graph_impact.label`, the row's `provider_path` and its `key`,
-taken from `graph_impact.safe_row` (K3a amendment 5's checked values; a row `safe_row` refuses is left out). The edge
-to it is labelled with the row's grain and dashed when the row is `heuristic`. The sibling's own store is never opened
+on the walk is the `consumer_path` of a row of the gated links whose `consumer` is this repository's member id
+(`graph_workspace.member_id(pack.checkout_root(repo))`), the row is drawn as one terminal node in the sibling, keyed
+`link:<provider id>:<provider_path>:<key>` (two rows with the same provider, path and key are one node): its label is
+the sibling's `graph_impact.label`, the row's `provider_path` and its `key` (K3a amendment 5's checked values; a row
+that fails `graph_impact.safe_row(row, links.repos)` is left out). The edge to it is kind `link`, labelled with the
+row's grain and dashed when the row is `heuristic`; two rows from the same file to the same link node are one edge,
+dashed only when every row of it is `heuristic`. The sibling's own store is never opened
 and its `references` are never walked (decision 3). With `workspace.graph` off, the walk stops at the repository's edge
 with no note.
 
 **`trace`.** The target is a backlog item id (the `item` node `item:<id>`, K2 §1) or a spec doc's path (the `doc`
-node that `specifies` an item; its item becomes the root). From the item, in this order of layers:
-1. the spec docs that `specifies` it;
-2. their `requirement` and `section` nodes (`contains`);
-3. the plan docs that `implements` it;
-4. the `run` nodes that `implements` the item, the spec or the plan;
-5. each run's `pr` nodes (`contains`);
-6. each run's touched files (`touches`).
-There is no plan-task layer: the index has no `task` node (decision 1). Every edge of the trace is exact. `answer`
-nodes are skipped though a run `contains` them. Items the root `depends_on` are drawn as one more layer of `item`
-nodes in front of the root, with no walk past them.
+node that `specifies` an item; its item becomes the root). The edges as K2 stores them point from the spec, the plan
+and the run to the item (`graph_backlog.py`, `graph_runs.py`), so most layers are incoming hops. From the item (layer
+1), in this order of layers:
+2. the `doc` nodes of `incoming(item, ["specifies"])` (the spec docs);
+3. the `section` and `requirement` nodes each spec `contains` (outgoing; `decision` and `question` nodes are not drawn);
+4. the `doc` nodes of `incoming(item, ["implements"])` (the plan docs);
+5. the `run` nodes of `incoming(x, ["implements"])` for `x` the item, each spec and each plan;
+6. each run's `pr` nodes (outgoing `contains`);
+7. each run's touched files (outgoing `touches`; an end with no node is skipped).
+Layer 0 is the items the root `depends_on` (outgoing), with no walk past them. An end of the wrong kind at a layer is
+skipped. There is no plan-task layer: the index has no `task` node (decision 1). Every edge of the trace is exact.
+`answer` nodes are skipped though a run `contains` them.
 
 ### 3. Labels
 
@@ -168,25 +250,46 @@ A label is `<kind> <value>` built only from:
 ### 4. The cap and "and N more"
 
 `graph_diagram.MAX_NODES = 60`. `--max-nodes N` takes 1 to 300 (`_graph_number(1, 300)`). The walk records every node
-it reaches with its layer. Nodes are kept in order of layer, then kind (in `NODE_KINDS` order), then key, until the cap.
-When nodes are cut, one node `more` labelled `and N more` (N the count cut) is added, with no edge, and every edge to a
-cut node is dropped. The `more` node doesn't count against the cap. The walk itself stops at 10 × the cap nodes, and
-then N is shown as `and N+ more`.
+it reaches with its layer. Nodes are kept in order of layer, then kind (in `NODE_KINDS` order, then `repo`, then
+`link`), then key, until the cap; the roots (layer 0 of `module`, `flow`; the item of `trace`) are always kept. When
+nodes are cut, one node `more` labelled `and N more` (N the count cut) is added, with no edge, and every edge to a cut
+node is dropped. The `more` node doesn't count against the cap, and it is not in the JSON `nodes` list: the JSON gives
+`more` and `more_plus` instead (§7) and the Mermaid text draws it. The walk itself stops at `HARD_STOP` × the cap nodes,
+and then N is shown as `and N+ more`.
 
 ### 5. Resolving a target
 
 A target is a string from a person (CLI argument or browser field). It is looked up in this order and is never joined to
-a path, opened or passed to git:
-1. a node id, when it holds `:` (`item:<id>`, `run:<id>`, `pr:<n>`, or a code node's id, as `graph show` takes it):
-   `graph_store.node`;
-2. a route key (`http:` or `grpc:` first): the `route` node with that name;
-3. an exact path in the `files` table (and, for `module`, a prefix with `/` that some file path starts with);
-4. for `flow`, a qualified symbol name found exactly once by `graph_store.search(kind="symbol")`; for `trace`, an item
-   id equal to an `item` node's name.
+a path, opened or passed to git. An empty target, or one over 512 characters, is refused before any lookup. The steps
+are tried in this order, and the first that finds something wins (a text that finds nothing at a step goes on to the
+next, so a route key, which holds `:`, fails step 1 and is found at step 2):
+1. a node id, when the text holds `:` (`item:<id>`, `run:<id>`, `pr:<n>`, or a code node's id, as `graph show` takes
+   it): `graph_store.node(conn, text)`;
+2. a route key (the text starts `http:` or `grpc:`): the `route` nodes of
+   `graph_store.search(conn, text, kind="route", limit=graph_store.SEARCH_MAX)` whose `name` equals the text and whose
+   trust is not `model`;
+3. a path (the text with one trailing `/` removed): the `file` or `doc` node among `graph_store.nodes_at(conn, path)`
+   when `path` is in `graph_store.files(conn)`; for `module` only, else a directory prefix `<path>/` that at least one
+   key of `files` starts with (`Target(None, "<path>/")`);
+4. for `flow`, the `symbol` nodes of `graph_store.search(conn, text, kind="symbol", limit=graph_store.SEARCH_MAX)`
+   whose qualified `name` equals the text; for `trace`, `graph_store.node(conn, "item:" + text)`.
 
-No match prints "no such target in the index: <target>" (the target through `printable`) and exits 1. More than one
-match (a name defined twice) prints up to 20 candidate node ids, sorted, and exits 1; the dashboard shows them as a list
-to pick from.
+`search` is a word match ranked by bm25, so steps 2 and 4 look at its best `SEARCH_MAX` (200) hits only; a name whose
+words are that common can be missed, and its node id (step 1) still finds it. The resolver adds no SQL.
+
+The node a step finds must be of a kind the view takes, else the answer is `Missing("a <kind> node is not a target of
+the <view> view")`:
+
+| View | Takes |
+|---|---|
+| `module` | `file`, `doc`, `package` (its manifest's directory is the prefix), or a directory prefix |
+| `flow` | `route`, `symbol`, `file` |
+| `trace` | `item`, or a `doc` with an outgoing `specifies` edge (its item is the root; a doc that specifies more than one item is `Ambiguous` over the item ids) |
+
+No match is `Missing("no such target in the index: <target>")`, the target through `printable` and cut to 80
+characters. More than one match (a name defined twice) is `Ambiguous`: up to 20 candidate node ids, sorted. The CLI
+prints the message, or one candidate per line after "more than one node matches; name one of:", and exits 1 in both
+cases; the dashboard answers as §7 says.
 
 ### 6. The command
 
@@ -197,15 +300,30 @@ agentflow graph diagram flow TARGET [--depth N] [--max-nodes N] [--json]
 agentflow graph diagram trace TARGET [--max-nodes N] [--json]
 ```
 
-It prints the Mermaid text (or, with `--json`, `as_json`). `-C <path>` works as for every command. Like `query`,
-`show` and `why`, it has no `--all`: the `repos` view is the workspace view (see Open Questions). Every line printed
-goes through `printable`. Exit 0 with a diagram, 1 with an error line.
+It prints the Mermaid text (or, with `--json`, `json.dumps(as_json(d), indent=2)`, §7's diagram shape). `-C <path>` and `--config` work as for every `graph` command (`_graph_arg`), and like `show` it loads
+the pack and reads the store even when `graph.enabled` is off. Like `query`, `show` and `why`, it has no `--all`: the
+`repos` view is the workspace view (see Open Questions). Every line printed goes through `printable`.
+
+**Arguments.** `diagram` is a parser under `graph` with one subparser per view (`dest="diagram_view"`, required):
+`repos` takes no `TARGET`; `module`, `flow` and `trace` take one `TARGET`. `--depth` exists on `module`
+(`_graph_number(1, 3)`, default 1) and `flow` (`_graph_number(1, 8)`, default 4) only, and `--max-nodes` on all four
+(`_graph_number(1, 300)`, default 60). An argument argparse refuses exits 2, as every command's does.
+
+**Output and exit.** Exit 0 with a diagram. Every refusal is one `error: <message>` line (or, for `Ambiguous`, the line
+of §5 and one candidate per line), printed as text even with `--json`, as `graph show` prints its errors, and exits 1:
+inside a run (assumption 3), no index (`graph_report.NO_INDEX`, for every view but `repos`), the `repos` refusals of
+§2, and `Missing` and `Ambiguous` (§5).
+
+**The header.** The first line is `%% agentflow graph diagram <view>` followed, for a view with a target, by one space
+and the cleaned target (`clean`, §3). The second is `%% indexed: ` and the `indexed` list joined by `, `: for one
+repository `<commit> <indexed_on>`, and for several `<label> <commit> <indexed_on>` (the `Indexed.repo` label, sorted
+by it). An empty `Indexed.commit` is written `unknown`.
 
 The Mermaid text, for the `repos` view of a three-repository workspace:
 
 ```
 %% agentflow graph diagram repos
-%% indexed: links built 2026-12-02 (app 1a2b3c4d, lib 5e6f7a8b)
+%% indexed: app 1a2b3c4d 2026-12-02, lib 5e6f7a8b 2026-12-01, stray 9c0d1e2f 2026-11-30
 flowchart LR
   n0["repo app"]
   n1["repo lib"]
@@ -216,6 +334,8 @@ flowchart LR
 
 - `flowchart LR` for `repos`, `module` and `flow`; `flowchart TD` for `trace`.
 - Node ids are `n0`, `n1`, … in the kept order of §4; subgraph ids are `s0`, …; the `more` node is `more`.
+- A node line is `  <id>["<label>"]`; the module view's group is `  subgraph s0["module <prefix or path>"]`, its
+  nodes' lines indented two more spaces, then `  end`; the `more` node is `  more["and N more"]` (or `N+`), last.
 - An exact edge is `-->`, a heuristic edge `-.->`; a label is quoted inside `|"…"|`.
 - Edges are sorted by (source id number, target id number, label).
 - No `click`, no `classDef` with a URL, no `%%{init}` directive, no HTML, no style line. The two `%%` comment lines are
@@ -223,22 +343,67 @@ flowchart LR
 
 ### 7. The dashboard's Graph tab
 
-**When it shows (decision 6).** The repository's info answer (the one the page reads for its tabs) gains
-`graph: {"enabled": bool, "repos": bool}`: `enabled` is the repository's `graph.enabled`, and `repos` is the user's
-`workspace.graph`. The page adds a Graph tab after Lessons only when `enabled` is true, and offers the `repos` view in
-the picker only when `repos` is also true. With both off, the page is unchanged.
+**When it shows (decision 6).** `/api/info` (and `/api/repos/<id>/info`, its scoped form), the answer the page reads
+for its tabs, gains one key, `"graph": {"enabled": bool, "repos": bool}`: `enabled` is the repository's
+`cfg.graph.enabled` (`false` when the answer has no config), and `repos` is `graph_workspace.enabled()` (the user's
+`workspace.graph`). Its other keys are unchanged. The page adds a Graph tab after Lessons only when `enabled` is true,
+and offers the `repos` view in the picker only when `repos` is also true. With both off, the page is unchanged.
 
-**Routes** (in `graph_view.py`, reached through `dashboard.py`'s existing dispatch, so the token and the same-site
-check apply):
-- `GET /api/repos/<id>/graph?view=<v>&target=<t>&depth=<n>&max=<n>`, and the legacy `GET /api/graph`, which serves the
-  default repository.
-- `view` must be one of the four names; `depth` and `max` are integers in the CLI's ranges; `target` is at most 512
-  characters and is only looked up (§5). Each parameter is sent at most once, an unknown one is refused, and a refused
-  request is a 400 with a short engine message. A missing store is a 404 with `graph_report.NO_INDEX`'s text.
-- The answer is `as_json(d)`: `{"view", "commit", "indexed_on", "nodes": [{"id", "key", "kind", "label", "layer",
-  "order", "group"}], "edges": [{"src", "dst", "label", "dashed"}], "more", "mermaid"}`, or
-  `{"candidates": [node ids]}` for an ambiguous target.
-- The store is opened per request with `graph_store.open_read` and closed after it; no write path exists.
+**Routes** (in `graph_view.py`, reached through `dashboard.py`'s existing dispatch, so the token, the same-site check
+and `refusal(ctx)` for a repository that isn't live apply):
+- `GET /api/repos/<id>/graph`, and the legacy `GET /api/graph`, which serves the default repository.
+- Query parameters, read from `parse_qs` (so an empty value counts as absent), each sent at most once:
+
+  | Name | Views | Value |
+  |---|---|---|
+  | `view` | all, required | one of `VIEWS` |
+  | `target` | `module`, `flow`, `trace`: required; `repos`: refused | 1 to 512 characters, only looked up (§5) |
+  | `depth` | `module`, `flow` only | ASCII digits, in the view's range (§6), default as §6 |
+  | `max` | all | ASCII digits, 1 to `MAX_NODES_LIMIT`, default `MAX_NODES` |
+
+  Any other name is refused.
+- Every refusal is the dashboard's error body `{"error": "<message>"}`, its message engine text (a target in it goes
+  through `printable` and is cut to 80 characters):
+
+  | Status | When | Message |
+  |---|---|---|
+  | 400 | a parameter refused as the table says | `send exactly one <name>`, `unknown parameter <name>`, `<name> must be a whole number from <low> to <high>`, `view must be one of repos, module, flow, trace`, `the repos view takes no target` |
+  | 400 | the target is `Missing` because of its kind (§5) | the `Missing` message |
+  | 404 | no index (every view but `repos`) | `graph_report.NO_INDEX`'s text |
+  | 404 | the target is `Missing` because nothing matched | the `Missing` message |
+  | 409 | the repository's `graph.enabled` is off | `graph.enabled is off` |
+  | 409 | `repos` with `workspace.graph` off | `cross-repository links are off (workspace.graph)` |
+  | 409 | `repos` with no usable links file | ``no links yet: run `agentflow graph build --all` `` |
+
+  The 409 for `graph.enabled` off follows decision 6: the tab doesn't exist then, so neither does its route (the CLI
+  still reads the store, as `graph show` does).
+- A 200 answer is one of two shapes. A diagram is `as_json(d)`:
+
+  ```json
+  {"view": "module",
+   "indexed": [{"repo": "", "commit": "1a2b3c4d", "indexed_on": "2026-12-02"}],
+   "nodes": [{"id": "n0", "key": "<store node id or \"\">", "kind": "file", "label": "file agentflow/graph_store.py",
+              "layer": 0, "order": 0, "group": "s0", "current": false}],
+   "groups": [{"id": "s0", "label": "module agentflow/graph_store.py"}],
+   "edges": [{"src": "n0", "dst": "n1", "label": "imports", "dashed": false}],
+   "more": 0, "more_plus": false,
+   "mermaid": "%% agentflow graph diagram module ..."}
+  ```
+
+  `id` is the diagram's own id (§6), `group` a `groups` id or `""`, and `edges` name nodes by `id`, never by key. `key`
+  is the store's node id, sent only for a node a click can draw (`file`, `doc`, `package`, `symbol`, `route`, `item`)
+  and only when it is at most 512 characters; every other node's `key` is `""`. A `repo:` or `link:` key never reaches
+  the browser. An ambiguous target is `{"candidates": ["<node id>", …]}` and nothing else.
+- The store is opened per request with `graph_store.open_read` and closed after it; the links file is loaded per
+  request as §2 says; no write path exists.
+
+`graph_view.py`'s interface to `dashboard.py` returns the status and the body, and `dashboard.py` writes them with its
+own `_json`:
+
+```python
+def diagram(repo: Path, cfg: Config, query: Mapping[str, list[str]]) -> tuple[int, dict]
+def run_trace(run: Run, repo: Path, cfg: Config) -> tuple[int, dict]   # §8
+```
 
 **The page** (`dashboard_ui/graph.js`, listed in `UI_SCRIPTS`):
 - a view picker, a target box (hidden for `repos`), a depth box for `module` and `flow`, and a Draw button;
@@ -260,18 +425,25 @@ No editing and no build button.
 ### 8. The trace on a run's page
 
 The run page gains a Trace tab, fed by `GET /api/runs/<run id>/trace` (one more name in `ARTIFACT_ROUTE`, served
-wherever the run's other routes are, run id checked as they check it). It reads the repository's **live** store only
-(decision 2):
-- If the store has the run's `run` node (`run:<run id>`), the trace is the full `trace` view of the item that run
-  `implements` (or of its spec when it implements no item), with the run's own nodes marked (`"current": true`).
-- Otherwise (a live run, or a finished run the store hasn't indexed yet), the trace of the run's item (its backlog id
-  from its state) up to the spec and the plan, and the note "This run joins the index after it ends and the next
+wherever the run's other routes are: an unknown run is 404 `no such run`, as `_artifact_get` answers). The route takes
+no query parameter (one sent is refused, 400 `unknown parameter <name>`) and draws at `MAX_NODES`. It reads the
+repository's **live** store only (decision 2). The run's item is the run state's `params.module`, kept only when it
+passes the check `graph_runs.py` makes of it (`_PLAIN`), so the item node looked up is `item:<module>` and nothing else:
+- If the store has the run's `run` node (`run:<run id>`), the trace is `graph_walk.trace(conn, root, MAX_NODES,
+  run_id=<run id>)` of the `item` that run `implements` (outgoing), with the run's `run` node and the `pr` nodes it `contains`
+  marked `"current": true`. A run that implements no item is drawn from its `run` node as Open Question 2 says.
+- Otherwise (a live run, or a finished run the store hasn't indexed yet), the trace of the run's item with
+  `runs=False`, whose layers stop after the plan docs (layers 0 to 4 of §2), and the note "This run joins the index after it ends and the next
   `agentflow graph build`."
 - If neither the run nor its item is in the store, the note "This run's item is not in the index (built <date>)." and no
-  drawing.
-- With `graph.enabled` off, the tab isn't shown.
-The answer always carries the index's commit and date. The pinned snapshot is never read: it exists only while the run
-is live and holds no node for the run itself.
+  drawing (<date> is `indexed_on`).
+- With `graph.enabled` off, the tab isn't shown, and the route answers 409 `graph.enabled is off`; with no index, 404
+  with `graph_report.NO_INDEX`'s text.
+
+A 200 answer is §7's diagram shape plus one key, `"note"`: the note's engine text, or `""`. With no drawing, `nodes`,
+`groups` and `edges` are empty, `mermaid` is `""` and `more` is 0; `indexed` always carries the index's commit and
+date. The answer is never `{"candidates": …}`. The pinned snapshot is never read: it exists only while the run is live
+and holds no node for the run itself.
 
 ### 9. What doesn't change
 
@@ -305,7 +477,7 @@ uvx ruff@0.17.4 check .
 bin/agentflow validate
 bin/agentflow graph diagram repos
 bin/agentflow graph diagram module agentflow/graph_store.py --depth 2
-bin/agentflow graph diagram flow agentflow/flow.py:cmd_graph
+bin/agentflow graph diagram flow cmd_graph
 bin/agentflow graph diagram trace agentflow-knowledge-graph-k6
 ```
 
@@ -451,6 +623,20 @@ Asked before this spec (the run's `idea_questions` step), each answered with its
 2. **The run page's trace when the run has no backlog item** (a run started from `--issue` or `--task` with no item).
    Recommended: draw from the run's `run` node when it is indexed (its spec and plan through `implements`), and
    otherwise show the "not in the index" note.
+
+**Resolved (2026-12-02, API review)**
+- Checked every contract against the code it calls and found no new open question. §1's interfaces now use only
+  `graph_store`'s existing reads (`neighbours` walks both ways and stops at depth 3, so a hop is one filtered call and
+  incoming hops use `incoming`), and the trace follows K2's edge directions (spec, plan and run point to the item).
+  §2 names the gated-links chain (`load`, `restricted(linked_ids())`, `http_gated(allowed_calls())`), which is one step
+  stricter than `graph impact` (it reads the share gate now, not at the last relink), and treats
+  `graph_impact.safe_row` as the predicate it is. §5 fixes the lookup order, the kinds each view takes and the `search`
+  limit. §6 fixes the parser, the header lines and text errors under `--json`. §7 fixes `/api/info`'s new `graph` key,
+  the query parameters, each status with the dashboard's `{"error"}` body, and the one diagram JSON shape, in which
+  `edges` name diagram ids and only a clickable node carries its store id. §8 fixes the trace route's answer (the
+  diagram plus `note`). The Commands example `flow agentflow/flow.py:cmd_graph` named no resolvable target and is now
+  `flow cmd_graph`. The 409 for `graph.enabled` off on the dashboard routes extends decision 6 to the routes behind
+  the hidden tab and changes no decision; no other decision is affected.
 
 ## Next step
 
