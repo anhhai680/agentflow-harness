@@ -187,7 +187,7 @@ runs by `state.list_runs`, and they are refused wherever a retro record is refus
   - `state.list_runs(repo: Path, *, asks: bool = False) -> list[Run]`, which leaves out any run whose
     `state["pipeline"] == ASK_PIPELINE` unless `asks=True`. `find_run` and `Run.load` still reach a record by id.
 
-- [ ] **Step 1: Write the failing tests in `agentflow/tests/test_ask_cli.py`.**
+- [x] **Step 1: Write the failing tests in `agentflow/tests/test_ask_cli.py`.**
 
   The fixture `ask_record(repo)` makes `Run.create(cfg, repo, ASK_PIPELINE, {}, engine_pipeline=True)` and emits
   `run_finished`.
@@ -201,13 +201,13 @@ runs by `state.list_runs`, and they are refused wherever a retro record is refus
   | `test_graph_runs_skips_an_ask_record` | `graph_runs.run_graph(ask_id, events, touched=[], item_docs=[])` gives no node. |
   | `test_an_ask_record_is_never_resumed` | `agentflow resume <id>`, `retry <id>` and `answer <id> ...` each exit non-zero with a one-line refusal that names the ask, and append no event. |
 
-- [ ] **Step 2: Run the tests and watch them fail.**
+- [x] **Step 2: Run the tests and watch them fail.**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ask_cli.py --import-mode=prepend -q`
 
   Expected: FAIL with `ImportError: ASK_PIPELINE`.
 
-- [ ] **Step 3: Implement the changes.**
+- [x] **Step 3: Implement the changes.**
   - Each refusal that checks `== RETRO_PIPELINE` for resume, retry, answer or approve becomes
     `in state.ENGINE_PIPELINES`. Keep the retro message byte-identical; ask gets
     `"an ask is never resumed: run agentflow ask again"`.
@@ -215,7 +215,7 @@ runs by `state.list_runs`, and they are refused wherever a retro record is refus
   - `graph_runs.run_graph` returns an empty graph when the replayed `pipeline` is `ASK_PIPELINE`.
   - `views.lane_phases` gives `[ASK_PIPELINE]` for `ASK_PIPELINE`.
 
-- [ ] **Step 4: Run the tests and see them pass.**
+- [x] **Step 4: Run the tests and see them pass.**
 
   Run:
   - the Step 2 command;
@@ -224,7 +224,7 @@ runs by `state.list_runs`, and they are refused wherever a retro record is refus
 
   Expected: PASS, and ruff prints `All checks passed!`.
 
-- [ ] **Step 5: Commit.**
+- [x] **Step 5: Commit.**
 
 ---
 

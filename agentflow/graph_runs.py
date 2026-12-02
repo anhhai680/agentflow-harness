@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from agentflow import lessons, state
+from agentflow.config import ASK_PIPELINE
 from agentflow.events import EventLog
 from agentflow.graph_model import NAME_MAX, SECTION_TEXT_MAX, SIGNATURE_MAX, Edge, Node
 from agentflow.graph_model import text as clean
@@ -94,6 +95,8 @@ def _run_graph(run_id: str, events: Sequence[dict], touched: Sequence[str], item
 
     events = sorted((e for e in events if _seq(e) is not None), key=_seq)
     reduced = state.replay(events)
+    if reduced.get("pipeline") == ASK_PIPELINE:  # an ask record is the question's own trail, not project history
+        return [], [], []
     status = reduced.get("status")
     label = clean(run_id, NAME_MAX)
     if status not in state.TERMINAL:
