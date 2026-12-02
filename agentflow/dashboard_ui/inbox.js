@@ -417,6 +417,13 @@ function inboxRejectBox(item, draft, locked) {
     locked ? null : el("div", { class: "moves" }, el("button", { type: "button", text: "Send request", "data-field": "reject-send", onclick: () => rejectItem(item) })));
 }
 
+// The precedents of a card (K4): each accepted one's lines, drawn through el()'s text, one row per line.
+function inboxPrecedents(item) {
+  const rows = (item.precedents || []).map((p) =>
+    el("div", { class: "i-precedent", "data-question": p.question }, (p.lines || []).map((line) => el("div", { class: "sub", text: String(line) }))));
+  return rows.length ? el("div", { class: "i-precedents" }, rows) : null;
+}
+
 // `item.goneText`, set on an item that left the Inbox while the reader typed on it, makes a kept card: the same words
 // and the typed text, in read-only fields, with the line saying what became of it and a Dismiss in place of its buttons.
 function inboxCard(item) {
@@ -441,6 +448,7 @@ function inboxCard(item) {
     facts.length ? inboxFold("facts", "Facts the resolvers found (" + facts.length + ")",
       () => [el("ul", {}, facts.map((f) => el("li", { text: typeof f === "string" ? f : String((f && f.text) || "") })))]) : null,
     inboxArtifacts(item),
+    inboxPrecedents(item),
     blast ? el("div", { class: "sub", text: inboxBlast(blast) }) : null);
   const forms = [];
   if (actions.includes("approve") && item.approve_note !== "none" && (!gone || draft.note.trim())) forms.push(inboxNote(item, draft, gone));

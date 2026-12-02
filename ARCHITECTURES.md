@@ -170,7 +170,7 @@ flowchart TB
         pipeline["pipeline.py<br/>phase loop (_Loop)"]
         flowctl["flow_control.py<br/>StepControl: next step, step kinds"]
         lanes["lanes.py<br/>Executor: agent step lifecycle"]
-        mixins["Executor mixins:<br/>feature_lane · bug_eval · sync_lane · ci_lane<br/>sizing_lane · route_lane · governor_lane · graph_lane"]
+        mixins["Executor mixins:<br/>feature_lane · bug_eval · sync_lane · ci_lane<br/>sizing_lane · route_lane · governor_lane · graph_lane · precedent_lane"]
         autonomy["autonomy.py<br/>Resolver, refine rounds"]
         doubt["doubt.py<br/>spec/plan doubt review"]
         overlays["overlays.py<br/>security overlay"]
@@ -322,6 +322,7 @@ flowchart TB
 | | `graph_pin.py` | At a run's start, builds the live store at the fork commit under `graph.build_timeout_s` and copies it to `<run dir>/graph.sqlite`, the run's snapshot for life; releases it at a terminal status, cancel or archive. Fails open (`graph_stale`). `env_snapshot` checks `AGENTFLOW_GRAPH_SNAPSHOT` for the CLI. With `workspace.graph` on, it also relinks this repository under the same deadline and pins its rows to `<run dir>/links.sqlite` (`graph_pinned.links`). |
 | | `context_pack.py` | Pure: seeds and a bounded subgraph into the ranked, capped `## Where to look` pointer lines. No model text, no answer or PR line, an unsafe name drops its line. |
 | | `graph_lane.py` | Executor mixin: which steps get the pack (`takes_context`), the subgraph read from the pinned snapshot, the `{context}` and `{graph_cmd}` values, `context_injected` and `memory_truncated`. With pinned links, the "Used outside this repository" group for the `plan` and review steps (`takes_impact`, `impact_block`). |
+| | `precedent.py` / `precedent_lane.py` | K4 (observe mode). The pure rules (candidates from a pinned snapshot's `decision` and human `answer` nodes, the checks of a model's proposal in `REASONS` order, the inbox lines, the event rules `held`/`reusable`/`agreements`) and the `Executor` mixin that retrieves, runs the read-only precedent session and records `precedent_found`, at both raise sites. `autonomy.runner_settles` keeps a set with an accepted precedent for a human. |
 | | `graph_link.py` | Pure: one repository's offer (its packages and module keys) and another's ask (its dependencies and unresolved imports, with lines) into link rows. A module links only through a package dependency, a proto file through its own import or qualified type (grain `proto`), an HTTP call to a route through `match` only for a pair a `workspace.calls` line declares (grain `http`, always `heuristic`), a repository never links itself, and the rows are capped per pair. |
 | | `graph_links.py` | The workspace's `links.sqlite` (`<state root>/graph/`, and a run's pinned copy beside its snapshot): load (read-only, hardened, every value checked, capped), save (a copy swapped in by rename, `0600`), `locked`, and `slice_for` a provider. |
 | | `graph_workspace.py` | Which repositories of the user's workspace are indexed and linked (`workspace.graph`, the fail-closed `graph.share` reader), their build settings (`settings_for`, the engine's for a repository with no pack), and `relink`: each sibling store opened as hostile input (a store another member's or inside a checkout is refused), pairs joined again only when a digest moved or the pair's `workspace.calls` gate changed. It resolves the user's `workspace.calls` lines against the members (`call_lines`, `call_pairs`). |
@@ -516,6 +517,8 @@ flowchart TB
     K -->|no, has recommended answer| Auto["runner takes the recommendation"]
     K -->|yes| Inbox
 ```
+
+**Precedents** (`precedent.py`, `precedent_lane.py`, K4): with `autonomy.precedent: observe`, a raise of questions first looks in the run's pinned graph snapshot for an earlier human decision. A read-only session proposes at most one candidate and option per question, `precedent.dispose` checks it, and an accepted one is written into the inbox block and the dashboard card (`precedent_found`). The runner then never takes that set by itself (`autonomy.runner_settles`); the person's answer records `precedent_agreed`, and the `precedent_agreement` signal measures how often it matched.
 
 **`merge_failed`** (a stop of the `ci` step, `config.NEVER_RESOLVED`): GitHub refused the auto-merge for a reason other than a moved head (a disallowed method, permissions, an outage). No resolver session retries a merge. `approve` waits for CI once more and tries the merge once; `reject` ends the run with the PR left ready for review.
 

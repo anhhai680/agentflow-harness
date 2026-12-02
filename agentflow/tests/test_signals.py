@@ -151,7 +151,7 @@ def test_parse_target_accepts_only_the_vocabulary():
 def test_every_family_has_a_direction_and_a_parameter_flag():
     assert all(d in ("lower", "higher") and isinstance(p, bool) for d, p in FAMILIES.values())
     assert FAMILIES["gate_first_pass"] == ("higher", True) and FAMILIES["rework_pct"] == ("lower", False)
-    assert len(FAMILIES) == 58
+    assert len(FAMILIES) == 59
 
 
 def test_auto_merge_signals():
@@ -796,3 +796,19 @@ def test_the_graph_families_are_lower_is_better_and_parse_as_targets():
     assert parse_target("context_tokens:plan") == ("context_tokens", "plan")
     assert parse_target("questions_to_human") == ("questions_to_human", None)
     assert parse_target("turns_to_first_edit") is None and parse_target("questions_to_human:x") is None
+
+
+def test_precedent_agreement():
+    evs = [_ev("precedent_agreed", agreed=True), _ev("precedent_agreed", agreed=True), _ev("precedent_agreed", agreed=False)]
+    assert run_signals(evs, EMPTY_METRICS)["precedent_agreement"] == 0.6667
+    assert "precedent_agreement" not in run_signals([], EMPTY_METRICS)
+    junk = [_ev("precedent_agreed", agreed="yes"), _ev("precedent_agreed", agreed=1)]
+    assert "precedent_agreement" not in run_signals(junk, EMPTY_METRICS)
+    mixed = [_ev("precedent_agreed", agreed="yes"), _ev("precedent_agreed", agreed=False)]
+    assert run_signals(mixed, EMPTY_METRICS)["precedent_agreement"] == 0.0
+    assert FAMILIES["precedent_agreement"] == ("higher", False)
+
+
+def test_precedent_agreement_aggregates_like_human_agreement():
+    out = aggregate_signals([{"precedent_agreement": 1.0}, {"precedent_agreement": 0.5}, {}])
+    assert out["precedent_agreement"] == {"runs": 2, "mean": 0.75}
