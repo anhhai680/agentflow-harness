@@ -52,6 +52,7 @@ from agentflow.autonomy import (
     AUTO_BY,
     Resolver,
     blocking_of,
+    carries,
     finding_line,
     finding_rounds,
     findings_note,
@@ -647,6 +648,12 @@ class _Loop:
             return self.phase(names, index)
         if self.held_back(name):
             return "awaiting_approval"
+        if carries(self.cfg, blocking):  # `residual_findings: carry`: the PR's Open findings list them for its reviewer
+            self.run.emit("findings_carried", phase=name, findings=blocking)
+            self.run.emit("phase_approved", by=AUTO_BY, phase=name, sha=head(self.worktree), carried=len(blocking))
+            notify_run(self.cfg, self.run, f"carried {len(blocking)} medium finding(s) of {name} to the pull request")
+            self.hand_off(names, index, executor)
+            return None
         raise_phase_approval(self.cfg, self.run, name)
         return self.speculate(names, index, executor)
 

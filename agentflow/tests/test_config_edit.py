@@ -801,6 +801,22 @@ def test_the_settings_form_has_the_question_kinds_only_a_human_answers(shipped, 
     assert sparse[("autonomy", "answer_recommended")]["help"] == "in every phase, except kinds in human_question_kinds"
 
 
+def test_the_settings_form_has_who_takes_the_findings_left_after_the_rounds(shipped, sparse_repo):
+    from agentflow.config import RESIDUAL_MODES
+
+    field = _fields(shipped)[("autonomy", "residual_findings")]
+    assert field["label"] == "Medium findings left after the rounds"
+    assert (field["kind"], field["options"], field["value"]) == ("enum", list(RESIDUAL_MODES), None)  # unset here
+    proposal = form(shipped, (["autonomy", "residual_findings"], "carry"))
+    assert not proposal.errors, proposal.errors
+    config_edit.save(shipped, proposal)
+    assert load_config(shipped).autonomy["residual_findings"] == "carry"
+    with pytest.raises(EditError):
+        form(shipped, (["autonomy", "residual_findings"], "ignore"))  # not a mode
+    sparse = _fields(_sparse(sparse_repo))
+    assert sparse[("autonomy", "residual_findings")]["help"].startswith("human | carry")  # the engine's comment
+
+
 def test_a_hard_budget_set_in_the_user_file_is_read_only(sparse_repo):
     path = _sparse(sparse_repo)
     user = _user_file({"defaults": {"run_budget_hard_usd": 90}})

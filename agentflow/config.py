@@ -62,7 +62,8 @@ REMOVED_DEFAULTS = {  # keys that were read but never acted on: a value here wou
     "pr": "`finish` always opens a draft pull request, and the `ci` step marks it ready",
 }
 AUTONOMY_KEYS = ("non_blocking_severities", "finding_rounds", "resolve_kinds", "answer_recommended", "revert_forbidden",
-                 "human_question_kinds", "speculate", "approvals", "ramp_samples")
+                 "human_question_kinds", "speculate", "approvals", "ramp_samples", "residual_findings")
+RESIDUAL_MODES = ("human", "carry")  # `autonomy.residual_findings`: who takes the findings the refine rounds left open
 # `autonomy.approvals`: how far the runner goes with a phase's approval. `observe` only records what it would have done.
 APPROVAL_MODES = ("off", "observe", "auto")
 NEVER_AUTO = ("goal",)  # phases whose approval is always a person's
@@ -3440,6 +3441,9 @@ class _Validator:
             self.error("autonomy.human_question_kinds",
                        f"human_question_kinds must be a list of question kinds: {', '.join(QUESTION_KINDS)}")
         self.non_blocking_severities()
+        residual = cfg.autonomy.get("residual_findings", "human")
+        if not isinstance(residual, str) or residual not in RESIDUAL_MODES:
+            self.error("autonomy.residual_findings", f"residual_findings must be one of {', '.join(RESIDUAL_MODES)}")
         if "finding_rounds" in cfg.autonomy:
             rounds = cfg.autonomy["finding_rounds"]
             if not isinstance(rounds, int) or isinstance(rounds, bool) or rounds < 1:
