@@ -63,7 +63,8 @@ Not in K7:
    dir and no MCP. If the plan finds that it does not hold for a call made outside a run, the gap is closed in
    `agents.py` under the security overlay, not by a new allow rule.
 4. The pack's Claude agent (`agents.claude`) is the agent of every ask; a pack whose default agent is Codex still
-   uses Claude for `ask`, because only the Claude call has the graph allow rules. (See Open Question 3.)
+   uses Claude for `ask`, because only the Claude call has the graph allow rules. When the Claude agent can't be
+   used, the ask is refused (§1, q10).
 5. An ask is short: one question, one session, a fixed engine cap on turns and time (q7), and an answer of at most
    20 claims.
 
@@ -79,6 +80,7 @@ Not in K7:
 | `graph.enabled` is not true | `the knowledge graph is off (graph.enabled)` | 2 |
 | no store, or the store fails `graph_store.open_read` | `no index yet: run agentflow graph build` | 2 |
 | the question is empty, over 2,000 characters, or holds a control character other than a newline | `the question is empty, too long or holds control characters` | 2 |
+| `agents.claude` is missing from the config, or its CLI is not on `PATH` or not logged in (the `doctor` probe, whatever the pack's default agent is, q10) | `ask needs the Claude agent: <reason>` | 2 |
 | `usage.governor: on` and `governor.start_gate(...)` returns a reason | `usage governor: <reason>` | 2 |
 
 With `observe` or `off`, the governor never refuses; an ask still meters its session (§5).
@@ -115,13 +117,13 @@ when the ask ends, whatever its end. A copy that fails ends the ask before the s
 - Where: a detached, throwaway worktree at the pinned copy's indexed commit, in the state dir, removed at the end
   (as `retro._Retro.go` adds one on `fork_from`). The session's reads then match the lines its citations name, and
   the user's uncommitted edits in the main checkout can neither leak into an answer nor be taken for the session's
-  own edit. (See Open Question 1.)
+  own edit (q9).
 - How: `AgentCall(read_only_role=True, graph_snapshot=<pinned copy>, graph_cmd=graph_pin.entry_command(...),
   graph_dir=<graph dir>, max_turns=ASK_MAX_TURNS, ...)` with the step `Step(id="ask", type="agent", role="review")`,
   the agent from `agents.claude` and its model from `resolve_model`. Tools: `Read`, `Grep`, `Glob`, read-only git,
   `agentflow graph status|query|show|why|impact` (exactly `agents.GRAPH_READ`, q6), and `Write` only to its result
   file. No MCP server.
-- Caps (engine constants, q7): `ASK_MAX_TURNS = 30`, `ASK_TIMEOUT_S = 600`. A session that runs out returns no
+- Caps (engine constants, q7, q13): `ASK_MAX_TURNS = 30`, `ASK_TIMEOUT_S = 600`. A session that runs out returns no
   result and the ask prints `not found in the index` with the reason `no result`.
 - Read-only: the worktree's git state and tree are compared before and after (`gitops.git_state`, `tree_state`) as
   retro does; any tracked or untracked change stops the ask as `guard_violation` with the kind `read_only_edit`,
@@ -154,9 +156,10 @@ The session writes its result with `status: "done"` and `signals.claims`, a list
 - Each cited id matches `context_pack.SAFE_ID` and is looked up with `graph_store.node(conn, id)` on the pinned copy
   only. It is never parsed into a path, a query or SQL.
 - A claim is kept only if every id it cites resolves to a node whose `trust` is not `model` and whose kind is not
-  `answer` or `pr` (the nodes the context pack never shows). (See Open Question 2.)
+  `answer` or `pr` (the nodes the context pack never shows, q11), so a model's earlier words cannot back a claim.
 - A claim that fails is dropped whole, with one reason: `unknown_node`, `bad_id`, `model_node`, `no_cites`,
-  `bad_text`. More than 20 claims: the first 20 are checked and the rest dropped as `over_cap`.
+  `bad_text`. More than 20 claims: the first 20 are checked and the rest dropped as `over_cap`. The caps (20 claims,
+  5 citations, 500 and 2,000 characters) are engine constants (q13).
 - A result that is missing, not `done`, or has no `signals.claims` list counts as zero claims.
 
 No claim left: the answer is `not found in the index`, exit 0.
@@ -179,7 +182,8 @@ cost: $0.09 · 33k tokens · 7 turns
 - The heading marks the claims as model text (proposal, Security). Each claim's text is printed after control
   characters are stripped; each citation is rendered by the runner from the node in the pinned copy as
   `path:line` (`path` alone when the node has no line), never from what the model wrote.
-- Dropped claims are counted, not shown. (See Open Question 4.)
+- Dropped claims are counted with their reasons (`unknown_node`, `bad_id`, `model_node`, `no_cites`, `bad_text`,
+  `over_cap`) and their text is never printed, in the plain output or in `--json` (q12).
 - `--json` prints one object: `{"question_sha": ..., "commit": ..., "claims": [{"text": ..., "cites": [{"id": ...,
   "path": ..., "line": ...}]}], "dropped": [{"reason": ...}], "found": bool, "cost": {...}, "record": "<ask id>"}`.
 - `-C <path>` runs the ask in that repository, as for every command. There is no `--all`.
@@ -302,21 +306,23 @@ Settled by a human on 2026-12-02 (`questions.md`, all option A):
 - q7: no new config key; gated by `graph.enabled` and an existing store; fixed engine caps; refused inside a run.
 - q8: structured claims, runner-rendered citations, model text marked, `--json` and `-C`, no `--all`.
 
+Settled by a human on 2026-12-02 (grill round, `questions.md`, all as recommended; this list continues the one above):
+
+- q9: the session runs in a detached throwaway worktree at the pinned copy's indexed commit, in the state dir,
+  removed at the end (§4), not in the main checkout.
+- q10: `ask` always uses `agents.claude`, whatever the pack's default agent, and is refused with a one-line reason
+  (exit 2) when the Claude agent can't be used (§1, Assumption 4).
+- q11: a claim may never cite a `model`-trust node, an `answer` node or a `pr` node, the test the context pack
+  applies; such a claim is dropped as `model_node` (§6).
+- q12: dropped claims are counted with their reasons and their text is never printed, in the plain output or in
+  `--json` (§7).
+- q13: the proposed caps (`ASK_MAX_TURNS = 30`, `ASK_TIMEOUT_S = 600`, 20 claims, 5 citations per claim, 500
+  characters per claim, 2,000 per question) are engine constants; the plan may tune them, as constants only, with the
+  reason recorded in the plan (§4, §6).
+
 ## Open Questions
 
-1. **Where the session runs.** Recommended: a detached throwaway worktree at the indexed commit (§4), so reads match
-   citations and the user's uncommitted edits are neither read nor mistaken for the session's. Alternative: the main
-   checkout, cheaper, but `read_only_edit` must then compare against the user's dirty tree and the session may cite
-   lines that the working tree has moved.
-2. **Which nodes a citation may name.** Recommended: never a `model`-trust node, an `answer` or a `pr` node (what the
-   context pack never shows), so a model's earlier words cannot back a claim. Alternative: any node in the store.
-3. **A pack whose default agent is Codex.** Recommended: `ask` always uses `agents.claude` (the only call with the
-   graph allow rules) and refuses with a reason when no Claude agent is configured. Alternative: refuse whenever the
-   pack's default agent is not Claude.
-4. **Dropped claims.** Recommended: count them with their reasons, never print their text (it is unchecked model
-   text). Alternative: print them under a "not checked" heading.
-5. **Cap values.** `ASK_MAX_TURNS = 30`, `ASK_TIMEOUT_S = 600`, 20 claims, 5 citations per claim, 500 characters
-   per claim, 2,000 per question are proposed; the plan may tune them, as engine constants only.
+None. The five questions of the grill round are settled as q9-q13 above.
 
 ## Next step
 
