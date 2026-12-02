@@ -105,8 +105,10 @@ inbox shows.
   `kind="decision"` and once with `kind="answer"`.
 - It drops every `answer` node whose `trust` is not `human`.
 - It drops a run answer older than `graph.precedent_max_age_days`. The age is measured from the date in the run id's
-  `YYYYMMDD-HHMM` prefix (open question 1).
-- It drops a doc decision whose path the run has changed since its fork commit (open question 2).
+  `YYYYMMDD-HHMM` prefix, checked with `graph_runs.is_run_id` (decision q9). That is the run's start, never later than
+  the answer, so the rule errs toward "too old". The `answer` node and the index don't change. An id that fails
+  `is_run_id` gives no date, so the answer is dropped.
+- It drops a doc decision whose path the run has changed since its fork commit (decision q10). It reads only git.
 - It keeps the top 3 by rank across both kinds, with no score threshold. Nothing else filters candidates: the step
   answers `none` when nothing fits.
 
@@ -146,7 +148,7 @@ passes. Each check that fails has its own reason:
 | the proposal's `node` is one of the candidates handed over for that question | `not_a_candidate` |
 | the node's `trust` is `human` | `not_human` |
 | the node is not superseded (below) | `superseded` |
-| the node was present at the run's commit (it came from the pinned snapshot, and for a doc decision its path is unchanged in the run) | `absent` |
+| the node was present at the run's commit (it came from the pinned snapshot, and for a doc decision its path is unchanged in the run since the fork commit, decision q10) | `absent` |
 | `option` is one of that question's option keys | `unknown_option` |
 | the question's kind is not in `human_kinds` | `reserved_kind` |
 
@@ -193,6 +195,9 @@ Model's reason (model text, not a citation): the same default was asked in that 
 Rules:
 - The citation line is built only from checked values: the option key, the node's path and line or its run id and
   date, and the node's own text, cleaned and quoted.
+- The date of a run answer is the run id's date (decision q9), so "answered" names the day the run started.
+- Only an accepted precedent is shown (decision q11). A candidate that was refused, and a run answer past
+  `graph.precedent_max_age_days`, appear in no inbox line: they stay in `precedent_found` (§7) for later analysis.
 - The model's `why` sits on its own line with its own label and is never part of the citation.
 - `parse_answers` and `HEADING` still read the file unchanged. A test pins that the block can't be mistaken for an
   `Answer:` line or a `###` heading.
@@ -227,8 +232,9 @@ The scorecard and the dashboard's Metrics tab show both.
 | `autonomy.precedent` | `off` | `off`, `observe` (`validate` refuses `auto` as an error that names K5, and refuses any other value) | protected: a `_PROTECTED_KEYS` entry, because it moves a decision between the runner and a human |
 | `graph.precedent_max_age_days` | `180` | an integer from 1 to 3650 | the Settings page's graph section |
 
-Both are pack keys. Neither is a user key. `validate` warns when `autonomy.precedent: observe` is set while
-`graph.enabled` is off, because the mode then has nothing to read. Both defaults go in `defaults/config.yaml`.
+Both are pack keys. Neither is a user key. `validate` warns (a warning, not an error, decision q12) when
+`autonomy.precedent: observe` is set while `graph.enabled` is off, because the mode then has nothing to read. This
+repository's pack leaves `autonomy.precedent` at its default `off`, so `validate` still prints "0 warnings" here. Both defaults go in `defaults/config.yaml`.
 Each key ships with its four companions:
 - a Settings field or a `_PROTECTED_KEYS` entry;
 - the `validate` checks;
@@ -384,29 +390,24 @@ These were settled when the idea's questions were answered on 2026-12-02. Each i
 - **q8.** `precedent_step` is an engine-internal read-only session like the resolver. Its prompt is a
   `precedent_step.md` the pack may override. It uses the default agent and adds no config keys beyond the two above.
   It runs only when a question has a candidate, with one session per question set.
+- **q9.** A run answer's date is the date in the run id's `YYYYMMDD-HHMM` prefix, checked with
+  `graph_runs.is_run_id`. It is the run's start, so the age rule errs toward "too old". The `answer` node and the runs
+  extractor don't change.
+- **q10.** A doc decision is `absent` when the run has changed its path since the fork commit. This reads only git.
+- **q11.** The inbox shows accepted precedents only. Evidence-only matches stay in `precedent_found`.
+- **q12.** `validate` gives a warning, not an error, for `autonomy.precedent: observe` with `graph.enabled` off. This
+  repository's pack doesn't trigger it.
 
 ## Open Questions
 
-1. **A run answer's date.** The `answer` node carries no date.
-   - (A, recommended) Use the date in the run id's `YYYYMMDD-HHMM` prefix, checked with `graph_runs.is_run_id`. This
-     is the run's start, which is earlier than or equal to the answer's date, so the age rule errs toward "too old".
-     The index doesn't change.
-   - (B) Add the answer's date to the `answer` node, which bumps the runs extractor and re-indexes the runs.
-2. **"Present at the run's commit" for a doc decision.** The snapshot is built at the fork commit. A run (a `define`
-   or `plan` step) may edit that doc before a later question.
-   - (A, recommended) Refuse (`absent`) a doc decision whose path the run has changed since its fork commit. This is
-     conservative and reads only git.
-   - (B) Trust the snapshot alone.
-   - (C) Re-read the file's blob at the run's head and look for the decision's text.
-3. **What happens to evidence-only matches.** These are a run answer past `graph.precedent_max_age_days`, or a
-   refused candidate.
-   - (A, recommended) K4 doesn't show them on the inbox. Only accepted precedents are shown, so a human sees one
-     clear line. They stay in `precedent_found` for later analysis.
-   - (B) Show them as an "Evidence" line under the question.
-4. **`validate` when `observe` is set with `graph.enabled` off.**
-   - (A, recommended) A warning, which this repository's pack doesn't trigger.
-   - (B) An error.
-   - (C) Nothing.
+None.
+
+**Resolved (2026-12-02, each as recommended)**
+- **Q1 — A run answer's date.** The run id's date prefix, checked with `is_run_id` (decision q9; §2, §6).
+- **Q2 — "Present at the run's commit" for a doc decision.** Refused as `absent` when the run changed its path (decision
+  q10; §2, §4).
+- **Q3 — Evidence-only matches.** Not shown in the inbox; kept in `precedent_found` (decision q11; §6).
+- **Q4 — `validate` with `observe` and `graph.enabled` off.** A warning (decision q12; §8).
 
 ## Next step
 
