@@ -434,7 +434,7 @@ Commit message: "Queue a task review's unresolved medium and high findings in is
   - `_open_findings(state, events, run_id: str = "")`: each line gains ` ([#N](url))` when `digest(run_id, {**f, "key": key})` is in `state["finding_issues"]`. The URL is the regex-checked one, never the finding's text.
   - Fake `gh`: `issue create` prints `${FAKE_GH_ISSUE_BASE:-https://github.com/acme/repo/issues/}<n>`, with `n` read from and bumped in `$FAKE_GH_LOG.issues` (starting at 101). `$FAKE_GH_ISSUE_REPLY`, when set, is printed instead. `$FAKE_GH_LABEL_EXISTS` makes `label create` write `label "<name>" already exists` to stderr and exit 1.
 
-- [ ] **Step 1: Write the failing tests** in `test_finding_issue_lane.py`. They use the `gh` fixture and `begin_finish` of `test_feature_lane.py:1011-1033`. Move both to `conftest.py` only if a second file needs them; otherwise import them from there. Each test emits a `findings_queued` event on the run (two findings: one `medium`, one `high`, with `key` and `digest`) before `advance`.
+- [x] **Step 1: Write the failing tests** in `test_finding_issue_lane.py`. They use the `gh` fixture and `begin_finish` of `test_feature_lane.py:1011-1033`. Move both to `conftest.py` only if a second file needs them; otherwise import them from there. Each test emits a `findings_queued` event on the run (two findings: one `medium`, one `high`, with `key` and `digest`) before `advance`.
 
 ```python
 def test_finish_files_one_issue_per_queued_finding_and_links_it(flow_repo, gh):
@@ -466,14 +466,14 @@ def test_no_queued_findings_files_nothing(flow_repo, gh): ...  # the existing gh
 
 In `test_feature_lane.py`, add one end-to-end test, the spec's Success Criterion: in `issue` mode a fixture run with a leftover `medium` finding ends `"done"` with a PR whose "Findings left open" links an issue the fake `gh` recorded, and no human stop.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_finding_issue_lane.py --import-mode=prepend -q`
 Expected: FAIL (no `issue create` call; `ModuleNotFoundError: agentflow.finding_issue_lane`)
 
-- [ ] **Step 3: Implement** the fake `gh` replies, `finding_issue_lane.py`, the `lanes.py` base, the `run_finish` calls, `_open_findings` links, and the `hitl._way_on` text. The text for `finding_untracked`: "Some findings could not be filed as GitHub issues. `approve` ships them as text in the pull request; `retry` files the ones still unfiled."
+- [x] **Step 3: Implement** the fake `gh` replies, `finding_issue_lane.py`, the `lanes.py` base, the `run_finish` calls, `_open_findings` links, and the `hitl._way_on` text. The text for `finding_untracked`: "Some findings could not be filed as GitHub issues. `approve` ships them as text in the pull request; `retry` files the ones still unfiled."
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_finding_issue_lane.py agentflow/tests/test_feature_lane.py agentflow/tests/test_hitl.py --import-mode=prepend -q`
 Expected: PASS
@@ -481,7 +481,7 @@ Expected: PASS
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint, then commit**
+- [x] **Step 5: Lint, then commit**
 
 Run: `uvx ruff@0.17.4 check .`, which must print `All checks passed!`.
 Commit message: "File queued review findings as GitHub issues after finish opens the pull request"

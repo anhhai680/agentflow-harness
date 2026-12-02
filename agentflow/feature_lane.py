@@ -198,8 +198,8 @@ def earlier_review(findings: list[dict], note: str | None) -> str:
 class FeatureLane:
     """`run_foreach`, `record_decisions`, `handled`, `run_finish` and `final_check` for `lanes.Executor`; relies on
     its `cfg`, `run`, `ctx`, `worktree`, `run_agent_step`, `size_plan`, `decide`, `_waiting_on`, `_since_step_started`
-    and `_gate_report`, and on `run_sync`, `confirm_mergeable`, `_plain` and `_sync_report` from `sync_lane.SyncLane`.
-    `Executor.__init__` sets `handled_waits`."""
+    and `_gate_report`, on `run_sync`, `confirm_mergeable`, `_plain` and `_sync_report` from `sync_lane.SyncLane`, and
+    on `file_findings` from `finding_issue_lane.FindingIssueLane`. `Executor.__init__` sets `handled_waits`."""
 
     cfg: Config
     run: Run
@@ -1373,6 +1373,8 @@ class FeatureLane:
         opened = [e for e in events if e["type"] in ("pr_opened", "pr_updated") and e.get("key") == key]
         if opened:  # this step's own pull request, opened or updated; an early one (`<phase>/early_pr`) is not it
             link(self.run)  # a runner stopped between `pr_opened` and its link links on resume; a no-op once linked
+            if self.file_findings(key) != "done":  # what an earlier pass left owed (a retry), filed once the PR exists
+                return "stopped"
             self.run.emit("step_finished", key=key, status="done", summary=f"draft pull request {opened[-1]['url']}")
             return "done"
         early = [e for e in events if e["type"] == "pr_opened" and e.get("early")]
@@ -1429,6 +1431,8 @@ class FeatureLane:
             self.run.emit("pr_opened", url=url, key=key, sha=sha)  # the pushed head `ci` watches and reviews
         link(self.run)  # as soon as the PR exists, before a conflict or a CI stop can park the run
         if self.confirm_mergeable(phase, step, key, url) != "done":
+            return "stopped"
+        if self.file_findings(key) != "done":  # the queued findings become issues now that the PR has a URL
             return "stopped"
         self.run.emit("step_finished", key=key, status="done", summary=f"draft pull request {url}")
         return "done"
@@ -1665,13 +1669,28 @@ def _ci_lines(events: list[dict]) -> list[str]:
     return [f"- round {e.get('round')}: {e.get('note')}" for e in events if e["type"] == "ci_round"]
 
 
-def _open_findings(state: dict, events: list[dict]) -> list[str]:
-    """What reviewers raised and nothing fixed: the last round of each review, and of each flagged step."""
+def _issue_link(state: dict, run_id: str, key: str, finding: dict) -> str:
+    """` ([#N](url))` for a finding filed as an issue (`residual_findings: issue`), "" for one that is not. Only a URL
+    that is an issue's own (`finding_issues.ISSUE_URL`) is written, never the text a finding or `gh` printed."""
+    if not run_id:
+        return ""
+    filed = (state.get("finding_issues") or {}).get(finding_issues.digest(run_id, {**finding, "key": key}))
+    if not isinstance(filed, dict):
+        return ""
+    url = str(filed.get("url") or "")
+    match = finding_issues.ISSUE_URL.fullmatch(url)
+    return f" ([#{match.group(1)}]({url}))" if match else ""
+
+
+def _open_findings(state: dict, events: list[dict], run_id: str = "") -> list[str]:
+    """What reviewers raised and nothing fixed: the last round of each review, and of each flagged step. A finding
+    filed as an issue links it."""
     last: dict[str, list] = {key: list(review.get("findings") or []) for key, review in state.get("reviews", {}).items()}
     for event in events:
         if event["type"] == "step_findings":
             last[str(event.get("key"))] = list(event.get("findings") or [])
-    return [f"- `{key}`: {finding_line(as_finding(f))[2:]}" for key, findings in last.items() for f in findings]
+    return [f"- `{key}`: {finding_line(as_finding(f))[2:]}{_issue_link(state, run_id, key, f)}"
+            for key, findings in last.items() for f in findings]
 
 
 def _conformance(run: Run, events: list[dict]) -> str | None:
@@ -1862,7 +1881,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) ->
         _section("Stops the runner settled", _runner_settled(events)),
         _section("Merge from the target branch", _sync_lines(events)) if _sync_lines(events) else None,
         _section("CI", _ci_lines(events)),
-        _section("Findings left open", _open_findings(state, events)),
+        _section("Findings left open", _open_findings(state, events, run.id)),
         PR_FOOTER,
     ]
     return "\n\n".join(part for part in parts if part) + "\n"
