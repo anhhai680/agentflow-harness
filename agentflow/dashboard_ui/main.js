@@ -50,6 +50,7 @@ async function refreshRunsNow() {
     if (ui.run.tab === FILES_TAB) jobs.push(loadFiles(ui.run.id));  // the documents and the branch's changes
     if (ui.run.tab === ACTIVITY_TAB) jobs.push(loadActivity(ui.run.id, false));  // the newest page, merged into the lines shown
     if (ui.run.tab === SESSIONS_TAB) { jobs.push(loadSessions(ui.run.id)); transcriptCatchUp(); }  // the sessions, and an open live transcript
+    if (ui.run.tab === TRACE_TAB) jobs.push(loadRunTrace(ui.run.id));  // the run's place among the items, runs and PRs of the index
   }
   if (ui.peek && dirty.runs.has(ui.peek)) jobs.push(loadPeek(ui.peek));
   dirty.runs.clear();  // a run that is not shown is fetched when it is opened
@@ -128,7 +129,7 @@ function connect() {
   };
 }
 
-const VIEWS = ["inbox", "board", "workflow", "agents", "metrics", "lessons", "settings"];
+const VIEWS = ["inbox", "board", "workflow", "agents", "metrics", "lessons", "graph", "settings"];
 
 // `view` is a header tab's name, or "run" for the Run page, which no tab marks.
 function show(view) {
@@ -147,6 +148,7 @@ function show(view) {
   }
   if (view === "metrics") loadMetrics();
   if (view === "lessons" && TOKEN) loadLessons();
+  if (view === "graph" && TOKEN) showGraph();
   if (view === "agents" && TOKEN) boardRefresh();  // the Agents table is fetched while it is shown
   if (view === "inbox" && TOKEN) { dirty.inbox = true; boardRefresh(); }  // so is the Inbox
 }
@@ -222,6 +224,8 @@ async function loadInfo() {
     }
     const legacy = info.inbox_legacy === true;
     if (legacy !== ui.inboxLegacy) { ui.inboxLegacy = legacy; if (ui.board) renderBoard(ui.board); }
+    graphInfo(info);
+    if (ui.view === "graph" && !graphTabShown(info)) show("board");  // a saved place the graph being off no longer has
   } catch (err) { console.warn("agentflow: info unavailable", err); }  // the badge is optional; the refresh keeps 2 s
 }
 

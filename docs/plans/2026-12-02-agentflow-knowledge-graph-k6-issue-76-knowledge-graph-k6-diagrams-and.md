@@ -471,7 +471,7 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
   - `loadGraph()`, `drawGraph(answer, into)` and `loadRunTrace(runId)`.
   - A click handler `graphClick(node)`. It returns the query object it requests, or `null`.
 
-- [ ] **Step 1: Write the failing tests** (`js([...], FAKE_EL + …)`, with stubs from `fixtures/js/`):
+- [x] **Step 1: Write the failing tests** (`js([...], FAKE_EL + …)`, with stubs from `fixtures/js/`):
   - `test_graph_tab_hidden_when_disabled`: `info.graph.enabled = false` leaves `tab-graph` hidden.
   - `test_graph_picker_without_repos`: `info.graph.repos = false` gives a picker with options `module, flow, trace`.
   - `test_graph_js_labels_are_text`: a node label `<img src=x onerror=alert(1)>` lands in a `textContent` of the SVG `<text>`. No element's `innerHTML` is set, and no `id`/`class` attribute holds the label.
@@ -486,16 +486,16 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
   - `test_graph_candidates_are_buttons`: a `{"candidates": [...]}` answer renders one button per candidate. Clicking one re-requests with that candidate as the target.
   - `test_run_trace_tab_shows_note_and_indexed`: the note and the `indexed` commit and date render as text, and no SVG appears when `nodes` is empty.
 
-- [ ] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py --import-mode=prepend -q -k "graph or run_trace"`.
+- [x] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py --import-mode=prepend -q -k "graph or run_trace"`.
 
-- [ ] **Step 3: Implement `graph.js`.**
+- [x] **Step 3: Implement `graph.js`.**
   - **Layout.** `x = layer * 200` for LR (`y` for trace's TD) and `y = order * 60`. Boxes are `rect` plus `text`. Edges are `line` with `stroke-dasharray="4 3"` when dashed. Build elements with `document.createElementNS` and `setAttribute` only, from numbers and fixed strings.
   - **Requests.** Build them with `URLSearchParams`, each parameter once. The repository comes from `repos.js`'s selection (the `/api/repos/<id>/graph` form).
   - **Controls.** Add no edit control and no build button. The target box is hidden for `repos`, and the depth box shows only for module and flow.
 
-- [ ] **Step 4: Run to verify pass.** Also run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py --import-mode=prepend -q -k "script or html"` (the `UI_SCRIPTS` list), then ruff.
+- [x] **Step 4: Run to verify pass.** Also run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py --import-mode=prepend -q -k "script or html"` (the `UI_SCRIPTS` list), then ruff.
 
-- [ ] **Step 5: Commit.** The message is "Add the dashboard's Graph tab and the run page's Trace tab".
+- [x] **Step 5: Commit.** The message is "Add the dashboard's Graph tab and the run page's Trace tab".
 
 **Depends on:** Task 7
 
