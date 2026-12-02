@@ -635,6 +635,35 @@ def expected_gate_s(durations: Sequence[float]) -> float | None:
     return float(statistics.median(recent)) if len(recent) >= EXPECTED_GATE_MIN else None
 
 
+SLOW_GATE_SHARE = 0.7  # a gate whose median is above this share of its timeout is slow
+
+
+def slow_gates(expected: dict[str, float | None], timeout_s: dict[str, float]) -> list[dict]:
+    """`{"gate", "expected_s", "timeout_s"}` for each gate whose expected duration is above `SLOW_GATE_SHARE` of its
+    timeout, by gate name. A gate with no estimate or no timeout is left out. Pure."""
+    return [{"gate": name, "expected_s": value, "timeout_s": timeout_s[name]}
+            for name, value in sorted(expected.items())
+            if value is not None and name in timeout_s and value > SLOW_GATE_SHARE * timeout_s[name]]
+
+
+def slow_gates_of(cfg: Any, runs_root: Path, names: Sequence[str] | None = None) -> list[dict]:
+    """`slow_gates` for the gates of `cfg` (or just `names`), read from the runs under `runs_root`."""
+    from agentflow import gates
+    from agentflow.config import gate_timeout_s
+
+    chosen = [n for n in (names if names is not None else cfg.gates) if n in cfg.gates]
+    expected = {n: expected_gate_s(passing_durations(runs_root, gates.command_digest(cfg.gates[n], cfg.defaults.env)))
+                for n in chosen}
+    return slow_gates(expected, {n: gate_timeout_s(cfg, cfg.gates[n]) for n in chosen})
+
+
+def slow_gate_text(row: dict) -> str:
+    """The warning for one `slow_gates` row."""
+    return (f"gate `{row['gate']}` takes a median {row['expected_s'] / 60:.1f} min, above "
+            f"{SLOW_GATE_SHARE:.0%} of its {row['timeout_s'] / 60:g} min timeout: "
+            f"raise `gates.{row['gate']}.timeout_min` or speed it up")
+
+
 def _seconds(value: object) -> float | None:
     """`value` as a finite, non-negative number of seconds; None for anything else (a bool included)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
@@ -678,4 +707,5 @@ def passing_durations(runs_root: Path, cmd: str) -> list[float]:
     return [seconds for _, seconds in found]
 
 
-__all__ = ["BUCKETS", "DEFAULT_STALL_S", "aggregate", "expected_gate_s", "passing_durations", "run_metrics", "step_kind"]
+__all__ = ["BUCKETS", "DEFAULT_STALL_S", "aggregate", "expected_gate_s", "passing_durations", "run_metrics", "slow_gate_text", "slow_gates",
+           "slow_gates_of", "step_kind"]

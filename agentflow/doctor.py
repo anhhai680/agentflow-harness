@@ -22,8 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from agentflow import claims, keepawake, layers, pack, repo_set, run_env, safeio
+from agentflow import claims, keepawake, layers, metrics, pack, repo_set, run_env, safeio
 from agentflow.config import Config, ConfigError, load_config
+from agentflow.state import runs_root
 from agentflow.vuln import REVIEW_API
 
 TIMEOUT_S = 20  # each external command
@@ -439,6 +440,17 @@ def _program_check(label: str, command: str, path: str, has_setup: bool, *, soft
     return Check(label, worst.status, "; ".join(p.detail for p in problems), worst.fix), programs
 
 
+def _gate_time_checks(cfg: Config, repo: Path, names: list[str]) -> list[Check]:
+    """A `gate_time:<name>` warning for each gate whose median passing duration is above 70 % of its timeout (from
+    this repository's runs; a gate with fewer than three passing runs, or unreadable runs, gives none)."""
+    try:
+        slow = metrics.slow_gates_of(cfg, runs_root(repo), names)
+    except OSError:
+        return []
+    return [Check(f"gate_time:{row['gate']}", "warn", metrics.slow_gate_text(row),
+                  f"set `gates.{row['gate']}.timeout_min` higher") for row in slow]
+
+
 def _gate_checks(cfg: Config) -> tuple[list[Check], bool]:
     """The `gate:<name>` checks (then `probe:<name>` for the vuln probe, when no gate set holds it), and whether any
     gate runs `docker`."""
@@ -485,7 +497,7 @@ def run_checks(cfg: Config, repo: Path) -> list[Check]:
     checks.append(_environment_check(cfg))
     if cfg.graph.enabled:
         checks.extend(_graph_checks(repo))
-    return [*checks, *gate_checks]
+    return [*checks, *gate_checks, *_gate_time_checks(cfg, repo, _gate_names(cfg))]
 
 
 def _graph_checks(repo: Path) -> list[Check]:

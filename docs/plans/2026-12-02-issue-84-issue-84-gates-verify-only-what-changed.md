@@ -387,21 +387,21 @@ Expected: all pass.
   - `metrics.SLOW_GATE_SHARE = 0.7`.
   - `metrics.slow_gates(expected, timeout_s) -> list[dict]`, returning `[{"gate", "expected_s", "timeout_s"}]` for each gate with `expected_s > 0.7 * timeout_s`, sorted by gate name.
 
-- [ ] **Step 1: Write the failing tests**:
+- [x] **Step 1: Write the failing tests**:
   - `test_slow_gates_rule` (in `test_views.py`): `slow_gates({"a": 71.0, "b": 70.0, "c": None}, {"a": 100, "b": 100, "c": 100}) == [{"gate": "a", "expected_s": 71.0, "timeout_s": 100}]`.
   - `test_doctor_warns_slow_gate` (in `test_doctor.py`): seed three runs' `events.jsonl` with passing full-tier results of 80 s for a gate whose timeout is 100 s. `run_checks` holds a `gate_time:<name>` warning whose message names the median, the timeout and `gates.<name>.timeout_min`. With 60 s results there is no such check.
   - `test_metrics_table_warns_slow_gate`: `metrics_table` prints the same warning.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py agentflow/tests/test_views.py --import-mode=prepend -q`
 Expected: the new tests FAIL.
 
-- [ ] **Step 3: Implement** `slow_gates`, the doctor check (a warning-level `Check`, never a failure), and the metrics view field and table line. Both read this repository's runs root, the same one `views.list_runs(repo)` reads.
+- [x] **Step 3: Implement** `slow_gates`, the doctor check (a warning-level `Check`, never a failure), and the metrics view field and table line. Both read this repository's runs root, the same one `views.list_runs(repo)` reads.
 
-- [ ] **Step 4: Run the tests and see them pass** (the same command). Expected: all pass.
+- [x] **Step 4: Run the tests and see them pass** (the same command). Expected: all pass.
 
-- [ ] **Step 5: Commit** the changed files, with the message "Warn when a gate's median duration nears its timeout".
+- [x] **Step 5: Commit** the changed files, with the message "Warn when a gate's median duration nears its timeout".
 
 ---
 

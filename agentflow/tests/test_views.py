@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -112,3 +113,31 @@ def test_board_and_agents_tables_show_running_gate(run, repo, cfg):
     run.emit("gate_result", key=KEY, gate="engine_tests", tier="full", passed=True)
     assert "engine_tests · full" not in board_table(board(repo, cfg))
     assert "engine_tests · full" not in agents_table(agents_view(repo, cfg))
+
+
+def test_slow_gates_rule():
+    from agentflow.metrics import slow_gates
+
+    assert slow_gates({"a": 71.0, "b": 70.0, "c": None}, {"a": 100, "b": 100, "c": 100}) == [
+        {"gate": "a", "expected_s": 71.0, "timeout_s": 100}]
+
+
+def test_metrics_table_warns_slow_gate(repo, cfg):
+    from agentflow import gates
+    from agentflow.config import gate_timeout_s
+    from agentflow.state import runs_root
+    from agentflow.views import metrics_table, metrics_view
+
+    name = cfg.gate_sets["verify"][0]
+    gate = cfg.gates[name]
+    seconds = 0.8 * gate_timeout_s(cfg, gate)
+    for i in range(3):
+        folder = runs_root(repo) / f"slow-{i}"
+        folder.mkdir(parents=True)
+        event = {"type": "gate_result", "ts": f"2026-12-0{i + 1}T10:00:00+00:00", "key": KEY, "gate": name,
+                 "tier": "full", "passed": True, "cmd": gates.command_digest(gate, cfg.defaults.env),
+                 "duration_s": seconds}
+        (folder / "events.jsonl").write_text(json.dumps(event) + "\n", encoding="utf-8")
+    view = metrics_view(repo, cfg, all_time=True)
+    assert [r["gate"] for r in view["slow_gates"]] == [name]
+    assert f"gates.{name}.timeout_min" in metrics_table(view)

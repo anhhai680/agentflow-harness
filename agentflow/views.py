@@ -41,7 +41,7 @@ from agentflow.events import lock_state, parse_iso
 from agentflow import governor
 from agentflow import lessons as lessons_mod
 from agentflow.hitl import inbox_items
-from agentflow.metrics import BUCKETS, aggregate, run_metrics
+from agentflow.metrics import BUCKETS, aggregate, run_metrics, slow_gate_text, slow_gates_of
 from agentflow.run_control import available_actions
 from agentflow.signals import aggregate_signals, run_signals
 from agentflow.state import OPEN_HOLDS, TERMINAL, Run, cost_added, display_status, list_runs, runs_root
@@ -1023,6 +1023,7 @@ def metrics_view(repo: Path, cfg: Config, lane: str | None = None, date_from: da
         "runs": rows,
         "totals": aggregate(rows),
         "signals": aggregate_signals([r["signals"] for r in rows]),
+        "slow_gates": slow_gates_of(cfg, runs_root(repo)),
         "generated_at": now.isoformat(timespec="seconds"),
     }
 
@@ -1214,6 +1215,9 @@ def metrics_table(view: dict) -> str:
                          f"{'' if signals[key]['runs'] == 1 else 's'})")
         if len(signals) > SIGNAL_ROWS:
             lines.append(f"  … {len(signals) - SIGNAL_ROWS} more")
+    if view.get("slow_gates"):
+        lines.append("")
+        lines += [f"warning: {slow_gate_text(row)}" for row in view["slow_gates"]]
     return "\n".join(lines)
 
 
