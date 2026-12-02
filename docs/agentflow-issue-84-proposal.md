@@ -93,7 +93,8 @@ From the issue (summarised; the issue's text is the record):
   machine-wide, retries once, then stops `gate_timeout`, naming the gates it waited on. `gates.<name>.timeout_min`.
   `doctor` and `metrics` warn when a gate's median duration is above 70 % of its timeout.
 - **G4:** the engine default of `ci.early_pr_after` becomes `verify`, for every pack (`Changed` in the changelog).
-- **G5:** the starters' test gates ship `affected` and `report`; `detect` proposes a parallel-runner flag only when
+- **G5:** the `python-uv` starter's test gate ships `affected` and `report` (the others ship neither: decision 9);
+  `detect` proposes a parallel-runner flag only when
   the repository already depends on one; a playbook §12 "Slow test gates" section. No counted-slot key.
 - `full_suite_runs` also counts CI-evidence runs.
 - Out of scope: `agents._signal_group` ignoring `PermissionError`, and this repository's own `engine_tests` gate and
@@ -103,7 +104,7 @@ From the follow-up answers:
 - **q1, scope of this run:** this spec covers the whole design. This run plans and builds **G1, G3 and G2**, which
   change nothing about the floor. A later run of this same spec builds **CI evidence** and **G4 + G5**.
 - **q2, where the design lives:** a new proposal holds the issue's decided design, and throughput decision 3 gets one
-  line saying it is reversed by it. (The file path is Open Question 1.)
+  line saying it is reversed by it. (The file path: decision 7 below.)
 - **q3, Settings:** the whole `verify` block is protected (`_PROTECTED_KEYS`), like `gates`, `gate_sets` and
   `policy`. `gates.<name>.report` and `timeout_min` are already covered: the `gates` block is protected whole.
 - **q4, `verify.ci_paths`:** the engine default is a floor. `.github/workflows/**` always applies, and a pack's list
@@ -112,6 +113,18 @@ From the follow-up answers:
   not the other gates have finished.
 - **q6, after the second full run fails:** the step stops the way an exhausted fix loop stops today
   (`exhausted_kind`, which the resolver or a human takes up). No third full run.
+
+From the grilling of the Open Questions (2026-12-02, each as recommended):
+- **7. Where the proposal lives (was Open Question 1).** `docs/agentflow-issue-84-proposal.md` is the new proposal
+  and the only copy. No `docs/specs/agentflow-gate-time-proposal.md` is created, so nothing can drift; throughput
+  decision 3 already points here.
+- **8. G2's "changed paths" (was Open Question 2).** Paths changed since the tree the failing full run checked, plus
+  the failed paths. The full run that follows a pass is the evidence, so the affected run only covers the fix.
+- **9. Starters (was Open Question 3).** Only `python-uv` ships `affected` (`uv run pytest -q {paths}`) and a pytest
+  `--junitxml` `report`. `node-pnpm` and `go` ship neither; playbook §12 "Slow test gates" shows how to add them.
+- **10. Named checks (was Open Question 4).** A `verify.ci_checks` name matches by name only, from any app; each
+  check's app and URL are recorded in `ci_evidence`. `ci_paths`, the agents' `gh` denial and the runner-only push are
+  what keep a run from posting its own check.
 
 ### Acceptance criteria
 
@@ -184,7 +197,7 @@ The later run (CI evidence, G4, G5):
 | `agentflow/ci_lane.py`, `agentflow/gitops.py` | Reading the named checks on the pushed sha, `ci_evidence` / `ci_evidence_missing` / `ci_evidence_fallback`, the missing-checks fallback, `ci.fix` at the affected tier with `verify.ci_paths` added to its `forbid`. |
 | `agentflow/lanes.py`, `agentflow/graph_lane.py` | The `verify` step at the affected tier over the fork-base changes, with graph users. |
 | `agentflow/verification.py`, `agentflow/feature_lane.py` | The PR body's "changed files with no local tests" lines. |
-| `agentflow/starters/*`, `agentflow/detect.py`, `agentflow/init.py` | `affected` and `report` in the starters (Open Question 3); `detect`'s parallel-runner flag; `init` proposing `verify.evidence: ci`. |
+| `agentflow/starters/*`, `agentflow/detect.py`, `agentflow/init.py` | `affected` and `report` in the `python-uv` starter only (decision 9); `detect`'s parallel-runner flag; `init` proposing `verify.evidence: ci`. |
 | Docs | Playbook §12 "Slow test gates", §14 (`verify.*`, the `ci.early_pr_after` default), §7/§8 (the CI evidence); `CHANGELOG.md` `Changed` for G4. |
 
 ## Design
@@ -250,7 +263,8 @@ no `affected` keeps today's loop: there is nothing cheaper to run first.
 1. The first full run fails. The runner works out the gate's **failed paths** (below), and the fix attempt's prompt
    lists them with the output, as today.
 2. After each fix attempt, the runner runs the failed gates at the affected tier on: the paths changed since the
-   tree the failing full run checked, plus the failed paths (each filtered by `affected.paths` and the existing
+   tree the failing full run checked (not since the fork base: the full run that follows a pass is the evidence, so
+   the affected run only covers the fix; decision 8), plus the failed paths (each filtered by `affected.paths` and the existing
    `_affected_paths` rules). This is a `gate_result` with `tier: "affected"`, never evidence.
    - It fails: the next fix attempt gets its output; no full run.
    - It passes, or it has no paths at all: the step's whole gate set runs at the full tier (with today's reuse).
@@ -282,8 +296,9 @@ no `affected` keeps today's loop: there is nothing cheaper to run first.
   (neither met nor missing; `block` mode doesn't stop on it) and the audit runs no verify gate. When it did, the
   audit emits `ci_evidence_fallback {reason: "ci_paths", paths}` and runs the full set locally on the final tree, as
   a `local` pack does.
-- The `ci` step, after the checks pass on the pushed sha: it reads each `verify.ci_checks` name on that sha. All
-  present and `success`: it emits `ci_evidence {sha, checks: [{name, conclusion, url}]}`, refreshes the PR body's
+- The `ci` step, after the checks pass on the pushed sha: it reads each `verify.ci_checks` name on that sha (a check
+  matches **by name only**, from any app, so any CI provider works; decision 10). All
+  present and `success`: it emits `ci_evidence {sha, checks: [{name, conclusion, app, url}]}`, refreshes the PR body's
   Conformance section, then marks the PR ready or merges it. A named check that fails is an ordinary CI failure.
   A named check missing after `ci.appear_min`: `ci_evidence_missing {sha, missing}`, then the local full suite on
   the pushed tree; its pass is the evidence; its failure goes to the `ci.fix` loop like a failing check.
@@ -297,7 +312,10 @@ no `affected` keeps today's loop: there is nothing cheaper to run first.
 
 - `ci.early_pr_after` is read as `cfg.ci.get("early_pr_after", "verify")`, so a pack's own `ci:` block without the key
   also gets it; `early_pr_after: ""` keeps the old behaviour. A pack with no `verify` phase gets `""`.
-- The starters and `detect`/`init` as in the issue, with Open Question 3 for which starters can carry a `report`.
+- The starters and `detect`/`init` as in the issue, except that only `python-uv` ships `affected`
+  (`uv run pytest -q {paths}`) and a pytest `--junitxml` `report` (decision 9). `node-pnpm` (`pnpm test` names no
+  runner) and `go` (`go test` writes no JUnit by itself) ship neither, and the playbook section below shows how to
+  add them.
 - The playbook §12 "Slow test gates" section: parallel runners, `affected`, `report`, `timeout_min`,
   `early_pr_after`, `verify.evidence`, and `gates.<name>.resource` to keep parallel suites from overlapping.
 
@@ -377,24 +395,14 @@ way.
 
 ## Open Questions
 
-- **1. Where does the proposal live?** q2 chose a new file, and the issue names
-  `docs/specs/agentflow-gate-time-proposal.md`. But the runner reads this module's spec at
-  `docs/agentflow-issue-84-proposal.md` (`project.docs.spec_file`), and its `spec_is_approved` and Open Questions
-  conditions read that file.
-  - A (recommended): this file is the new proposal and the only copy; throughput decision 3 points here; no second
-    file is created, so the two can't drift.
-  - B: also create `docs/specs/agentflow-gate-time-proposal.md` as a one-line pointer to this file.
-- **2. G2's "changed paths".** The affected run after a fix attempt takes the failed paths plus the paths changed
-  since the tree the failing full run checked (this proposal's reading), or every path changed since the fork base?
-  - A (recommended): since the failing full run's tree. The full run that follows a pass is the evidence, so the
-    affected run only needs to cover the fix.
-  - B: since the fork base, as the CI-evidence slice does.
-- **3. Which starters ship `report`?** `go test` writes no JUnit by itself, and `pnpm test` names no runner. For the
-  later run:
-  - A (recommended): `python-uv` ships both `affected` (`uv run pytest -q {paths}`) and a pytest `--junitxml`
-    `report`; `node-pnpm` and `go` ship neither, and the playbook §12 section shows how to add them.
-  - B: every starter with a test gate ships `affected`, and only `python-uv` ships `report`.
-- **4. Which check counts as a named check?** A check is found by name on the pushed sha. For the later run:
-  - A (recommended): match by name only, record each check's app and URL in `ci_evidence`, and rely on `ci_paths`,
-    agents' `gh` denial and the runner-only push to keep a run from posting its own check.
-  - B: also require the check to come from GitHub Actions, which rules out other CI providers.
+None.
+
+**Resolved (2026-12-02, each as recommended)**
+
+- **Q1 — Where the proposal lives.** `docs/agentflow-issue-84-proposal.md` is the only copy; no second file
+  (decision 7, spec header, Design).
+- **Q2 — G2's changed paths.** Since the failing full run's tree, plus the failed paths (decision 8, G2 step 2).
+- **Q3 — Which starters ship `affected` and `report`.** Only `python-uv`; `node-pnpm` and `go` ship neither
+  (decision 9, G4 and G5, Project Structure).
+- **Q4 — Which check counts as a named check.** Match by name only; record app and URL in `ci_evidence`
+  (decision 10, CI evidence).
