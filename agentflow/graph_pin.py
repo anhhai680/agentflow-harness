@@ -24,6 +24,9 @@ is a `graph_stale` event with a fixed `links: ...` reason (never the error's tex
 pinned the rows the links file already held for it, or none. `graph_pinned.links` holds the counts, None when the step
 did not run.
 
+`pin_copy` is the same pin with no build, for the `ask` record: it copies the store as it is, pins the links, and
+returns a reason instead of emitting a `graph_stale`, because an ask with no graph has nothing to read.
+
 `release` deletes both files, only ever regular files directly in the run's own directory.
 """
 
@@ -140,6 +143,23 @@ def pin(cfg: Config, repo: Path, run: Run) -> None:
         _emit(run, "graph_pinned", commit=None, path=None, digest=None, cmd=_cmd(), links=None)
 
 
+def pin_copy(cfg: Config, repo: Path, run: Run) -> str | None:
+    """Pin a copy of the live store to `run` with no build and no download (`agentflow ask`'s record): the store as it
+    is is copied to the run's `graph.sqlite`, its links are pinned by `_links`' own gates, and one `graph_pinned` event
+    says so, as `pin` does. Returns None, or one line saying why there is no copy; then whatever was written is
+    removed and no `graph_pinned` is emitted. Never raises."""
+    dest = run.dir / SNAPSHOT
+    try:
+        commit, path, digest = _copy_store(Path(repo), dest)
+        links = _links(cfg, Path(repo), run, time.monotonic() + cfg.graph.build_timeout_s)
+    except Exception as exc:
+        _remove(dest, run)
+        _remove(run.dir / graph_links.RUN_FILE, run)
+        return " ".join(f"{type(exc).__name__}: {exc}".split())[:REASON_MAX]
+    _emit(run, "graph_pinned", commit=commit, path=path, digest=digest, cmd=_cmd(), links=links)
+    return None
+
+
 def _cmd() -> str | None:
     try:
         return entry_command(sys.argv[0] if sys.argv else "", Path(agentflow.__file__).resolve().parent)
@@ -185,24 +205,30 @@ def _copy(cfg: Config, repo: Path, run: Run, *, report: bool) -> tuple[str | Non
     store or the copy fails (a `graph_stale` says why, unless the build already did: `report` False)."""
     dest = run.dir / SNAPSHOT
     try:
-        checkout = pack.checkout_root(repo)
-        live = graph_store.path_for(pack.state_dir(repo))
-        graph_store.open_read(live, checkout=checkout).close()  # the live store must pass the same checks a reader makes
-        data = safeio.read_bytes(live, COPY_MAX)
-        if data is None:
-            raise graph_store.Unusable(f"no graph at {live}")
-        safeio.replace_file(dest, data)  # a new regular file, opened without following a link, at mode 0600
-        conn = graph_store.open_read(dest, checkout=checkout)
-        try:
-            commit = graph_store.meta(conn).get("commit") or None
-        finally:
-            conn.close()
-        return commit, str(dest), hashlib.sha256(data).hexdigest()[:DIGEST_CHARS]
+        return _copy_store(repo, dest)
     except Exception as exc:
         if report:
             _stale(run, f"the index could not be copied: {exc}")
         _remove(dest, run)
         return None, None, None
+
+
+def _copy_store(repo: Path, dest: Path) -> tuple[str | None, str, str]:
+    """Copy the published store to `dest` and read it back: `(commit, path, digest)`. Raises when there is no usable
+    store or the copy fails, and the caller removes what was written."""
+    checkout = pack.checkout_root(repo)
+    live = graph_store.path_for(pack.state_dir(repo))
+    graph_store.open_read(live, checkout=checkout).close()  # the live store must pass the same checks a reader makes
+    data = safeio.read_bytes(live, COPY_MAX)
+    if data is None:
+        raise graph_store.Unusable(f"no graph at {live}")
+    safeio.replace_file(dest, data)  # a new regular file, opened without following a link, at mode 0600
+    conn = graph_store.open_read(dest, checkout=checkout)
+    try:
+        commit = graph_store.meta(conn).get("commit") or None
+    finally:
+        conn.close()
+    return commit, str(dest), hashlib.sha256(data).hexdigest()[:DIGEST_CHARS]
 
 
 def _user_file_readable() -> bool:

@@ -247,7 +247,7 @@ runs by `state.list_runs`, and they are refused wherever a retro record is refus
   - It returns `None` on success, or a one-line reason. It never raises.
   - On failure it removes whatever it wrote and emits no `graph_pinned`.
 
-- [ ] **Step 1: Write the failing tests, reusing the `graph_repo` fixture.**
+- [x] **Step 1: Write the failing tests, reusing the `graph_repo` fixture.**
 
   Build the live store once with `graph_build`, then make a record with `Run.create(..., "ask", ..., engine_pipeline=True)`.
 
@@ -260,22 +260,22 @@ runs by `state.list_runs`, and they are refused wherever a retro record is refus
   | `test_env_snapshot_accepts_an_ask_copy` | `graph_pin.env_snapshot(repo, {ENV: str(copy)})` gives the path. |
   | `test_release_removes_both_ask_copies` | With a links copy written, `release(run)` leaves neither file. |
 
-- [ ] **Step 2: Run the tests and watch them fail.**
+- [x] **Step 2: Run the tests and watch them fail.**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_pin.py --import-mode=prepend -q`
 
   Expected: the new tests FAIL with `AttributeError: pin_copy`.
 
-- [ ] **Step 3: Implement `pin_copy`.**
+- [x] **Step 3: Implement `pin_copy`.**
 
   The deadline passed to `_links` is `time.monotonic() + cfg.graph.build_timeout_s`. The existing `pin` tests must
   pass unchanged.
 
-- [ ] **Step 4: Run the Step 2 command and `uvx ruff@0.17.4 check .`**
+- [x] **Step 4: Run the Step 2 command and `uvx ruff@0.17.4 check .`**
 
   Expected: PASS, and ruff prints `All checks passed!`.
 
-- [ ] **Step 5: Commit.**
+- [x] **Step 5: Commit.**
 
 ---
 
