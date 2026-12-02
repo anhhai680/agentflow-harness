@@ -347,3 +347,121 @@ def agreements(events: list[dict], key: str, answers: Mapping[str, str]) -> list
         out.append({"key": key, "question": qid, "node": proposed.get("node"), "option": option, "answered": given,
                     "agreed": given is not None and given == option})
     return out
+
+
+# --- K5, auto: the runner answers a set from its accepted precedents ---
+
+PRECEDENT_MIN_OBSERVED = 20  # observed questions `auto` wants before it is trusted
+PRECEDENT_MIN_AGREEMENT = 0.9  # the share of them a person answered as the precedent said
+_DOC_CITE = "previously decided at "
+
+
+def verdicts_of(found: dict | None) -> dict[str, Verdict]:
+    """The verdicts a `precedent_found` recorded, by question id. Empty for None or a found event that has an `error`."""
+    if not isinstance(found, dict) or found.get("error"):
+        return {}
+    out: dict[str, Verdict] = {}
+    for entry in _entries(found):
+        qid = entry.get("question")
+        if not isinstance(qid, str) or not isinstance(entry.get("verdict"), str):
+            continue
+        proposed = entry.get("proposed") if isinstance(entry.get("proposed"), dict) else {}
+        node, option = proposed.get("node"), proposed.get("option")
+        out[qid] = Verdict(entry["verdict"], node if isinstance(node, str) else None,
+                           option if isinstance(option, str) else None, str(entry.get("why") or ""))
+    return out
+
+
+def settles_in_auto(questions: list[dict], verdicts: Mapping[str, Verdict], recommended: Mapping[str, str] | None,
+                    answer_recommended: bool, human_kinds: tuple[str, ...]) -> dict[str, str] | None:
+    """The answers the runner may give a whole set, or None when it may not answer it.
+
+    A question of a reserved kind refuses the set. Each other question takes its accepted precedent's option, else its
+    recommended option when `answer_recommended` is on; a question that has neither refuses the set."""
+    answers: dict[str, str] = {}
+    for q in questions:
+        qid = q.get("id")
+        if not isinstance(qid, str) or q.get("kind") in human_kinds:
+            return None
+        verdict = verdicts.get(qid)
+        if verdict is not None and verdict.verdict == "accepted" and isinstance(verdict.option, str):
+            answers[qid] = verdict.option
+        elif answer_recommended and recommended is not None and isinstance(recommended.get(qid), str):
+            answers[qid] = recommended[qid]
+        else:
+            return None
+    return answers
+
+
+def applied_lines(option: str, cite: str, quoted: str) -> list[str]:
+    """The lines of the approval page's and the PR's applied-precedent block."""
+    return [f"Applied precedent: option {option}, {cite}", f"> {quoted}"]
+
+
+def applied_events(events: list[dict], key: str) -> list[dict]:
+    """The `precedent_applied` payloads on `key` since the last `hitl_raised` on it (every key's when `key` is empty)."""
+    start = 0
+    if key:
+        raised = _last_index(events, key, "hitl_raised")
+        start = 0 if raised is None else raised + 1
+    return [e for e in events[start:] if isinstance(e, dict) and e.get("type") == "precedent_applied"
+            and (not key or e.get("key") == key)]
+
+
+def applied_blocks(events: list[dict], key: str) -> dict[str, list[str]]:
+    """Each applied precedent's lines by question id. Every value passes `quote` again, so a line stays one clean line."""
+    out: dict[str, list[str]] = {}
+    for e in applied_events(events, key):
+        qid = e.get("question")
+        if not isinstance(qid, str) or not isinstance(e.get("option"), str):
+            continue
+        out[qid] = applied_lines(quote(e["option"], OPTION_MAX), quote(e.get("cite") or "", CITE_MAX),
+                                 quote(e.get("quote") or "", SECTION_TEXT_MAX))
+    return out
+
+
+def cite_source(cite: str) -> str:
+    """The source of a citation: `docs/x.md:212` for a doc decision's; a run answer's stays as it is."""
+    return cite[len(_DOC_CITE):] if cite.startswith(_DOC_CITE) else cite
+
+
+def cite_tag(cite: str) -> str:
+    return f"(precedent: {cite_source(cite)})"
+
+
+def cite_needle(cite: str) -> str:
+    """What a reader looks for in a text that quotes the citation: the doc's `path:line`, or the run id alone."""
+    source = cite_source(cite)
+    if source.startswith("run "):
+        words = source.split()
+        if len(words) > 1:
+            return words[1].rstrip(",")
+    return source
+
+
+def applied_notice(key: str, applied: Sequence[tuple[str, str, str]], recommended: Mapping[str, str]) -> str:
+    """The run's notice for a set the runner answered. `applied` holds `(question id, option, source)`."""
+    took = ", ".join(f"{qid}={option} ({source})" for qid, option, source in applied)
+    text = f"took precedent answer(s) {took}"
+    if recommended:
+        text += " and the recommended answer(s) " + ", ".join(f"{qid}={option}" for qid, option in recommended.items())
+    return f"{text} in {key}; the decisions are recorded"
+
+
+def evidence(logs: Iterable[list[dict]]) -> tuple[int, float]:
+    """`(count, share agreed)` of the `precedent_agreed` events in the logs; the share is 0.0 with none."""
+    total = agreed = 0
+    for log in logs:
+        for event in log:
+            if isinstance(event, dict) and event.get("type") == "precedent_agreed":
+                total += 1
+                agreed += event.get("agreed") is True
+    return total, (agreed / total if total else 0.0)
+
+
+def evidence_warning(n: int, rate: float) -> str | None:
+    """The `validate` warning for `auto` without enough observed evidence; None when there is enough."""
+    if n >= PRECEDENT_MIN_OBSERVED and rate >= PRECEDENT_MIN_AGREEMENT:
+        return None
+    return (f"precedent: auto has {n} observed question(s) at {int(rate * 100)}% agreement; run observe until it has "
+            f"{PRECEDENT_MIN_OBSERVED} at {int(PRECEDENT_MIN_AGREEMENT * 100)}%")

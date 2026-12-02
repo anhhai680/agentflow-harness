@@ -86,7 +86,7 @@ No security-overlay path (`guards.py`, `agents.py`, `config_trust.py`, `safeio.p
   - `evidence(logs: Iterable[list[dict]]) -> tuple[int, float]`: the count of `precedent_agreed` events and the share with `agreed: true`. The rate is 0.0 when the count is 0.
   - `evidence_warning(n: int, rate: float) -> str | None`: `None` when `n >= 20 and rate >= 0.9`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_settles_in_auto_takes_accepted_over_recommended():
@@ -149,12 +149,12 @@ def test_evidence_and_warning():
         "precedent: auto has 0 observed question(s) at 0% agreement; run observe until it has 20 at 90%"
 ```
 
-- [ ] **Step 2: Run it and see it fail**
+- [x] **Step 2: Run it and see it fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_precedent.py --import-mode=prepend -q`
 Expected: FAIL with ImportError on `settles_in_auto`.
 
-- [ ] **Step 3: Implement the functions and constants listed under Interfaces in `agentflow/precedent.py`**
+- [x] **Step 3: Implement the functions and constants listed under Interfaces in `agentflow/precedent.py`**
 
 - Pure functions only: no file, no clock, no import of `autonomy` (autonomy imports precedent).
 - `settles_in_auto`:
@@ -163,11 +163,11 @@ Expected: FAIL with ImportError on `settles_in_auto`.
 - `evidence_warning` writes `r` as `int(rate * 100)` (floor).
 - `cite_needle` takes the run id as the second token of a `run <id>, answered <d>` cite, with the comma dropped.
 
-- [ ] **Step 4: Run it and see it pass**
+- [x] **Step 4: Run it and see it pass**
 
 Run the same command. Expected: all pass.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` and expect `All checks passed!`. Then commit `agentflow/precedent.py` and `agentflow/tests/test_precedent.py`.
 
