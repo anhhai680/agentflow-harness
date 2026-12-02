@@ -149,6 +149,7 @@ items:
     status: done
     issue: 79
   - id: issue-81
+    spec: docs/agentflow-issue-81-proposal.md
     title: "GitHub issue #81"
     status: ready
     issue: 81
