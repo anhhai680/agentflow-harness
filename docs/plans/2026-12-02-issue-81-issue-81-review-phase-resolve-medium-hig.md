@@ -184,7 +184,7 @@ Commit message: "Add the pure rules for filing review findings as issues"
 - Consumes: `finding_issues.eligible(lane, security, finding)` (Task 1).
 - Produces: `autonomy.queues(cfg: Config, lane: str, security: bool, blocking: list[dict]) -> bool`, which is `residual_mode(cfg) == "issue" and bool(blocking) and all(finding_issues.eligible(lane, security, f) for f in blocking)`. Also `config.RESIDUAL_MODES == ("human", "carry", "issue")`, and `"finding_untracked" in config.NEVER_RESOLVED`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_autonomy.py`:
 - Rename the parametrized test to `test_residual_findings_must_be_a_mode` and add `("issue", True)` and `("Issue", False)`.
@@ -211,14 +211,14 @@ def test_finding_untracked_is_never_resolved_by_the_runner():
 
 In `test_config_edit.py:807-817`, the residual field's label is "Medium and high findings left after the rounds", its options are `["human", "carry", "issue"]`, and its help starts with `"human | carry | issue"`. Add a case that saving `issue` through the form writes `residual_findings: issue` and passes `validate`.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_autonomy.py agentflow/tests/test_config_edit.py --import-mode=prepend -q`
 Expected: FAIL (`AttributeError: ... 'queues'`, `"issue"` refused by validate, the label is different)
 
-- [ ] **Step 3: Implement** the constants, `queues`, the defaults lines, the Settings label and the playbook §14 lines listed above. The `residual_mode` fallback for a missing or broken value stays `"human"`.
+- [x] **Step 3: Implement** the constants, `queues`, the defaults lines, the Settings label and the playbook §14 lines listed above. The `residual_mode` fallback for a missing or broken value stays `"human"`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_autonomy.py agentflow/tests/test_config_edit.py agentflow/tests/test_approval_ramp.py --import-mode=prepend -q`
 Expected: PASS
@@ -226,7 +226,7 @@ Expected: PASS
 Run: `bin/agentflow validate`
 Expected: `0 warnings`
 
-- [ ] **Step 5: Lint, then commit**
+- [x] **Step 5: Lint, then commit**
 
 Run: `uvx ruff@0.17.4 check .`, which must print `All checks passed!`.
 Commit message: "Add the issue mode of autonomy.residual_findings and make it the engine default"

@@ -8,8 +8,9 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
-from agentflow import autonomy, hitl, preflight
+from agentflow import autonomy, hitl, layers, preflight
 from agentflow.autonomy import blocking_of, eligible, is_blocking, phase_findings, recommended_answers, round_limit
 from agentflow.config import NEVER_RESOLVED, load_config, validate
 from agentflow.hitl import answer, approve, reject
@@ -348,10 +349,38 @@ def test_carry_still_runs_every_refine_round_first(flow_repo):
 def test_residual_findings_default_to_a_human(auto):
     assert autonomy.residual_mode(auto.cfg) == "human"
     assert not autonomy.carries(auto.cfg, [MEDIUM])
+    assert not autonomy.queues(auto.cfg, "feature", False, [MEDIUM])
 
 
-@pytest.mark.parametrize(("mode", "ok"), [("human", True), ("carry", True), ("Carry", False), (True, False), (1, False)])
-def test_residual_findings_must_be_human_or_carry(tmp_cfg, mode, ok):
+def test_the_engine_default_is_issue():
+    data = yaml.safe_load(layers.ENGINE_DEFAULTS.read_text(encoding="utf-8"))
+    assert data["autonomy"]["residual_findings"] == "issue"
+    assert data["issues"]["lane_labels"]["agentflow:review-finding"] == "bug"
+
+
+@pytest.mark.parametrize(("lane", "security", "blocking", "ok"), [
+    ("feature", False, [MEDIUM], True), ("bug", False, [MEDIUM, {**MEDIUM, "severity": "high"}], True),
+    ("feature", False, [], False), ("feature", False, [MEDIUM, {**MEDIUM, "severity": "critical"}], False),
+    ("feature", False, [{"text": "no severity"}], False), ("vuln", False, [MEDIUM], False),
+    ("feature", True, [MEDIUM], False)])
+def test_queues(tmp_cfg, lane, security, blocking, ok):
+    cfg = load_config(tmp_cfg(lambda data: data["autonomy"].update(residual_findings="issue")))
+    assert autonomy.queues(cfg, lane, security, blocking) is ok
+
+
+@pytest.mark.parametrize("mode", ["human", "carry", "Issue", True])
+def test_only_the_issue_mode_queues(tmp_cfg, mode):
+    cfg = load_config(tmp_cfg(lambda data: data["autonomy"].update(residual_findings=mode)))
+    assert not autonomy.queues(cfg, "feature", False, [MEDIUM])
+
+
+def test_finding_untracked_is_never_resolved_by_the_runner():
+    assert "finding_untracked" in NEVER_RESOLVED
+
+
+@pytest.mark.parametrize(("mode", "ok"), [("human", True), ("carry", True), ("issue", True), ("Issue", False),
+                                          ("Carry", False), (True, False), (1, False)])
+def test_residual_findings_must_be_a_mode(tmp_cfg, mode, ok):
     cfg = load_config(tmp_cfg(lambda data: data["autonomy"].update(residual_findings=mode)))
     issues = [i for i in validate(cfg, REPO) if i.path == "autonomy.residual_findings"]
     assert (not issues) is ok
