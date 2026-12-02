@@ -893,3 +893,10 @@ def test_run_graph_signature_keeps_only_real_days():
         event["ts"] = "2026-1x-30T00"
     nodes, _, _ = run_graph(RUN, events, touched=[], item_docs=[])
     assert next(n for n in nodes if n.kind == "run").signature == "feature; done; item: web"
+
+
+def test_precedent_answer_is_not_a_human_answer_node():
+    events = fake_run_events(answers=[("precedent", {"Q1": "A"}), ("alice", {"Q2": "B"})])
+    nodes, _edges, _notes = run_graph(RUN, events, touched=[], item_docs=[])
+    trust = {n.name: n.trust for n in nodes if n.kind == "answer"}
+    assert trust == {"Q1": "model", "Q2": "human"}

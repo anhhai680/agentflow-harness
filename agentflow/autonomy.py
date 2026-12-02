@@ -59,6 +59,8 @@ if TYPE_CHECKING:
     from agentflow.preflight import Probe
 
 AUTO_BY = "runner"  # `by` on what the runner settles itself; a human's name is never this
+PRECEDENT_BY = "precedent"  # `by` on an answer the runner took from a precedent; a human's name is never this
+MACHINE_BY = (AUTO_BY, PRECEDENT_BY)  # every `by` that is no person
 RESOLVE_MARK = "/resolve-"
 GUARD_KIND = "guard_violation"
 FORBIDDEN = "forbidden_path"
@@ -266,7 +268,7 @@ def _said(question: dict) -> str:
 
 
 def asked_again(run: Run, key: str, questions: list[dict]) -> bool:
-    """Whether a question here is one the runner already answered on `key` since a human last acted on it. Taking the
+    """Whether a question here is one the runner (or a precedent) already answered on `key` since a human last acted on it. Taking the
     same option again would only ask the step the same thing again, so such a set is a human's."""
     asked: list[dict] = []
     answered: set[str] = set()
@@ -275,7 +277,7 @@ def asked_again(run: Run, key: str, questions: list[dict]) -> bool:
             continue
         if event["type"] in ("hitl_raised", "step_parked"):
             asked = list(event.get("questions") or [])
-        elif event["type"] == "hitl_answered" and event.get("by") == AUTO_BY:
+        elif event["type"] == "hitl_answered" and event.get("by") in MACHINE_BY:
             answered |= {_said(q) for q in asked}
         elif event["type"] in ("hitl_answered", "hitl_approved"):  # a human's attention starts afresh
             answered = set()

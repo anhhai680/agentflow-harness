@@ -139,6 +139,8 @@ def _sentence(event: dict) -> tuple[str, str]:
     if etype == "hitl_approved":
         return f"{who} approved {step}", _detail(event.get("note"))
     if etype == "hitl_answered":
+        if event.get("by") == "precedent":
+            return f"A precedent answered {step}", _answers(event.get("answers"))
         return f"{who} answered {step}", _answers(event.get("answers"))
     if etype == "checkpoint_cleared":
         return f"{who} cleared {step}", ""

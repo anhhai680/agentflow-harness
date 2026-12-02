@@ -39,7 +39,7 @@ from agentflow import (doubt, gate_registry, gate_report, gitops, overlays, pack
                        waves, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
                               ignored_settings, read_only_allow)
-from agentflow.autonomy import AUTO_BY
+from agentflow.autonomy import AUTO_BY, PRECEDENT_BY
 from agentflow.bug_eval import BugEvalLane, exhausted_kind
 from agentflow.ci_lane import CILane
 from agentflow.commit_checks import RUNNER_COMMITS, runner_head
@@ -2076,8 +2076,10 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                          result: bool = True) -> str:
         if answers:
             lines = "\n".join(f"{qid}: {text}" for qid, text in answers.items())
-            who = "The runner took the option you recommended for each question" if self._answered_by_runner(sr.key) \
-                else "A human answered your questions"
+            by = self._answered_by(sr.key)
+            who = ("The runner took a precedent's answer for each question" if by == PRECEDENT_BY
+                   else "The runner took the option you recommended for each question" if by == AUTO_BY
+                   else "A human answered your questions")
             lead = f"{who}:\n\n{lines}\n\nCarry on with the step using these answers."
         elif approved is not None and approved["type"] == "step_reopened":
             lead = str(approved.get("note") or "The runner reopened this step: carry on with it.")
@@ -2099,9 +2101,9 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             )
         return f"{lead}\n\n{self._result_partial(sr)}" if result else lead
 
-    def _answered_by_runner(self, key: str) -> bool:
+    def _answered_by(self, key: str) -> str | None:
         answered = [e for e in self.run.events.read() if e["type"] == "hitl_answered" and e.get("key") == key]
-        return bool(answered) and answered[-1].get("by") == AUTO_BY
+        return answered[-1].get("by") if answered else None
 
     def _reminder_prompt(self, sr: _StepRun, error: str) -> str:
         return (

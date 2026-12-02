@@ -151,7 +151,7 @@ def test_parse_target_accepts_only_the_vocabulary():
 def test_every_family_has_a_direction_and_a_parameter_flag():
     assert all(d in ("lower", "higher") and isinstance(p, bool) for d, p in FAMILIES.values())
     assert FAMILIES["gate_first_pass"] == ("higher", True) and FAMILIES["rework_pct"] == ("lower", False)
-    assert len(FAMILIES) == 59
+    assert len(FAMILIES) == 60
 
 
 def test_auto_merge_signals():
@@ -820,3 +820,17 @@ def test_precedent_agreement():
 def test_precedent_agreement_aggregates_like_human_agreement():
     out = aggregate_signals([{"precedent_agreement": 1.0}, {"precedent_agreement": 0.5}, {}])
     assert out["precedent_agreement"] == {"runs": 2, "mean": 0.75}
+
+
+def test_precedent_answers_are_not_questions_to_human():
+    evs = [_answered("precedent", {"Q1": "A", "Q2": "B"}), _answered("alice", {"Q3": "C"})]
+    assert run_signals(evs, EMPTY_METRICS)["questions_to_human"] == 1
+
+
+def test_precedents_applied_counted():
+    out = run_signals([_ev("precedent_applied", key="k", question="q1"), _ev("precedent_applied", key="k", question="q2")],
+                      EMPTY_METRICS)
+    assert out["precedents_applied"] == 2
+    assert "precedents_applied" not in run_signals([], EMPTY_METRICS)
+    assert FAMILIES["precedents_applied"] == ("higher", False) and "precedents_applied" not in COUNT_FAMILIES  # higher is better
+    assert parse_target("precedents_applied") == ("precedents_applied", None)

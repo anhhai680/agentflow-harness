@@ -161,6 +161,7 @@ FAMILIES: dict[str, tuple[str, bool]] = {
     "turns_to_first_edit": ("lower", True),   # a phase: mean API call of a fresh session that first edited a file
     "context_tokens": ("lower", True),        # a phase: mean tokens of the graph context a prompt carried
     "questions_to_human": ("lower", False),   # answers a person gave to the run's questions
+    "precedents_applied": ("higher", False),  # answers the runner took from an accepted precedent, present only for a run that did
     "auto_merged": ("higher", False),         # pull requests the runner merged itself, present only for a run that did
     "auto_merge_skipped": ("lower", True),    # a reason: times the runner left a pull request for a person to merge
 }
@@ -182,6 +183,7 @@ USAGE_HOLD = "usage limit"  # `run_held.reason` of a run waiting for its plan's 
 TASK_PREFIX = re.compile(r"^(.*?/task-\d+)(?:/|$)")  # a plan task's key: `<phase>/<step>/task-<n>`
 DISSOLVED = "dissolved"  # `parallel_demoted.reason` of a task a dissolved wave handed back: counted by the dissolve
 BUILD = "build"  # the phase whose window `agent_parallelism` measures
+MACHINES = ("runner", "precedent")  # `hitl_answered.by` of what no person answered
 RUNNER = "runner"  # `phase_rejected.by` for what the runner settles itself; a person's name is never this
 WOULD = "would_auto_approve"  # the event the approval ramp records just before a phase raises its approval
 
@@ -430,9 +432,9 @@ def _precedent_agreement(events: list[dict]) -> dict[str, float]:
 
 
 def _questions_to_human(events: list[dict]) -> int:
-    """The answers of the `hitl_answered` events a person gave (the runner's own answers are not questions to one)."""
+    """The answers of the `hitl_answered` events a person gave (the runner's own and a precedent's answers are not questions to one)."""
     return sum(len(ev["answers"]) for ev in events
-               if ev.get("type") == "hitl_answered" and ev.get("by") != RUNNER and isinstance(ev.get("answers"), (dict, list)))
+               if ev.get("type") == "hitl_answered" and ev.get("by") not in MACHINES and isinstance(ev.get("answers"), (dict, list)))
 
 
 def _lead_time(events: list[dict]) -> dict[str, float]:
@@ -668,6 +670,8 @@ def run_signals(events: list[dict], metrics: dict, *, full_suite: Collection[str
     out.update(_agent_parallelism(events, metrics))
     out.update(_graph_signals(events))
     out.update(_precedent_agreement(events))
+    if applied := sum(1 for ev in events if ev.get("type") == "precedent_applied"):
+        out["precedents_applied"] = applied
     out["questions_to_human"] = _questions_to_human(events)
     return out
 

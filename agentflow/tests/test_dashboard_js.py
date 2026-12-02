@@ -1563,3 +1563,11 @@ def test_the_inbox_card_draws_each_precedent_line_as_text():
     assert all("innerHTML" not in r["p"] for r in rows)
     assert js(["inbox.js"], FAKE_EL + "inboxPrecedents(args)", {"precedents": []}) is None
     assert js(["inbox.js"], FAKE_EL + "inboxPrecedents(args)", {}) is None
+
+
+def test_the_gone_text_names_a_precedent_answer():
+    stop = {"run_id": "r", "kind": "blocked", "key": "build/x"}
+    recent = [{"run_id": "r", "key": "build/x", "phase": "build", "action": "answered", "by": "precedent",
+               "ts": "2026-11-16T14:00:00+00:00"}]
+    got = js(["inbox.js"], "goneText(args.item, args.recent)", {"item": stop, "recent": recent})
+    assert got.startswith("Answered from a precedent at ") and "CLI" not in got

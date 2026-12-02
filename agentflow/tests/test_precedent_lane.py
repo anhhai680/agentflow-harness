@@ -372,3 +372,14 @@ def test_the_checkpoint_raise_site_with_no_precedent_is_todays_path(flow_repo):
     assert advance(run, flow_repo.cfg, RunOptions()) == "awaiting_approval"  # the runner took the recommended answer
     assert [e["by"] for e in flow_repo.events(run, "hitl_answered")] == ["runner"]
     assert flow_repo.events(run, "precedent_found")[0]["entries"][0]["verdict"] == "none"
+
+
+def test_answered_file_checkpoint_skips_agreement_after_precedent(flow_repo):
+    from agentflow.hitl import answer
+
+    run = _asking(flow_repo, "A")
+    assert advance(run, flow_repo.cfg, RunOptions()) == "waiting_human"
+    assert answer(run, ASKED, {"q1": "A"}, by="precedent", precedents=["q1"]) is True
+    assert advance(run, flow_repo.cfg, RunOptions()) == "awaiting_approval"
+    assert flow_repo.events(run, "checkpoint_cleared")
+    assert not flow_repo.events(run, "precedent_agreed")

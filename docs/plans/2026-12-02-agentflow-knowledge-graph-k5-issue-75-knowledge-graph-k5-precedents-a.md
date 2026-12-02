@@ -199,7 +199,7 @@ Run: `uvx ruff@0.17.4 check .` and expect `All checks passed!`. Then commit `age
 - Readers that change from `== AUTO_BY`/`== "runner"` to `in MACHINE_BY`: `asked_again`, `hitl.answer`'s `record_agreement` guard, `graph_runs` `by_runner`, `doubt.answered_boundary`, `_runner_decisions` (still listing only `AUTO_BY` decisions; precedent ones go to Task 7's section), `signals._questions_to_human`, `inbox_view._recent`.
 - `_answered_file`: call `record_agreement` only when the latest `hitl_answered` on the key has `by not in MACHINE_BY`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_hitl.py::test_answer_by_precedent_records_no_agreement_and_lists_precedents`: `answer(run, k, {"q1": "B"}, by="precedent", precedents=["q1"])` emits `hitl_answered` with `by == "precedent"` and `precedents == ["q1"]`, and no `precedent_agreed` event.
   - `test_hitl.py::test_answer_by_person_has_no_precedents_field`: the payload keys are equal to K4's (no `precedents`).
   - `test_hitl.py::test_write_applied_inserts_before_answer_and_drops_proposal`: an inbox with `Precedent: option B, ...` / `> q` / `Model's reason ...` lines, after `write_applied(p, {"q1": [...]})`, holds `Applied precedent:` before `Answer:` and no `Precedent: option`. A second call leaves the file unchanged.
@@ -212,7 +212,7 @@ Run: `uvx ruff@0.17.4 check .` and expect `All checks passed!`. Then commit `age
   - `test_dashboard_js.py` case: `inbox.js` renders `"from a precedent"` for `by: "precedent"`.
   - `test_flow_control`/`test_pipeline` case `test_answered_file_checkpoint_skips_agreement_after_precedent` (Review Focus 3): an `answered_file` key whose last `hitl_answered` is `by="precedent"` clears without a `precedent_agreed` event.
 
-- [ ] **Step 2: Run each file and see the new tests fail**
+- [x] **Step 2: Run each file and see the new tests fail**
 
 Run, one file per call:
 - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_hitl.py --import-mode=prepend -q`
@@ -220,13 +220,13 @@ Run, one file per call:
 
 Expected: the new cases FAIL.
 
-- [ ] **Step 3: Implement the constants, `answer`'s `precedents` parameter, `write_applied`, the `MACHINE_BY` readers, the signal and the wordings listed under Interfaces**
+- [x] **Step 3: Implement the constants, `answer`'s `precedents` parameter, `write_applied`, the `MACHINE_BY` readers, the signal and the wordings listed under Interfaces**
 
 `lanes._answered_by_runner` keeps its name. Its sentence at 2079 says "The runner took a precedent's answer…" when the latest `hitl_answered` on the key is `by == PRECEDENT_BY`.
 
-- [ ] **Step 4: Run every file from Step 2 and see it pass**
+- [x] **Step 4: Run every file from Step 2 and see it pass**
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 ---
 

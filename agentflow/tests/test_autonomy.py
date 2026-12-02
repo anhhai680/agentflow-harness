@@ -1313,3 +1313,14 @@ def test_answering_first_and_then_clearing_still_records_one_agreement(flow_repo
     assert go(flow_repo, run) == "awaiting_approval"
     (agreed,) = agreed_events(flow_repo, run)
     assert agreed["agreed"] is True
+
+
+def test_asked_again_counts_a_precedent_answer(auto):
+    run = begin_plan(auto, [asks(question("ambiguity"))])
+    q = {"id": "q1", "question": "q", "options": [], "evidence": [], "kind": "ambiguity"}
+    run.emit("hitl_raised", kind="needs_human", key="plan/plan", phase="plan", summary="s", questions=[q])
+    assert not autonomy.asked_again(run, "plan/plan", [q])
+    run.emit("hitl_answered", by="precedent", key="plan/plan", answers={"q1": "A"}, precedents=["q1"])
+    assert autonomy.asked_again(run, "plan/plan", [q])
+    run.emit("hitl_answered", by="alice", key="plan/plan", answers={"q1": "A"})  # a person's attention starts afresh
+    assert not autonomy.asked_again(run, "plan/plan", [q])

@@ -657,3 +657,13 @@ def test_delta_turn_cap():
     assert doubt.delta_turn_cap(None) is None
     assert doubt.delta_turn_cap(0) == 0  # 0 is "no cap": a later round gets none either
     assert [doubt.delta_turn_cap(n) for n in (1, 45, 60, 61)] == [1, 22, 30, 30]
+
+
+def test_answered_boundary_ignores_precedent():
+    key = SPEC_RECONCILE
+    events = log(
+        {"type": "phase_rejected", "phase": "define", "round": 1, "by": "runner", "kind": doubt.RECONCILE},
+        {"type": "hitl_raised", "kind": "needs_human", "key": key, "phase": "define", "questions": [question("R1-F1")]},
+        {"type": "hitl_answered", "by": "precedent", "key": key, "answers": {"R1-F1": "A"}, "precedents": ["R1-F1"]},
+    )
+    assert doubt.answered_boundary(events, key, since_seq=1) == set()
