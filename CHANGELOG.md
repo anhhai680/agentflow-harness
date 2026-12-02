@@ -7,6 +7,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.31] - 2026-12-02
+
+### Added
+- `agentflow ask "<question>"` answers a question from the knowledge graph's index (K7): one read-only, metered Claude session over a pinned copy of the store, and it prints only the claims whose citations resolve in that copy (`path:line`), with a cost line; `--json` prints the same as one object. It refuses with exit 2 inside a run, with the graph off or unindexed, with a bad question, with no usable Claude agent or under a held governor. The ask record is a hidden engine pipeline record that nothing lists, counts or resumes.
+
 ## [3.30] - 2026-12-02
 
 ### Added

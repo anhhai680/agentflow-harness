@@ -480,7 +480,7 @@ with `pkg/a.py`, as `test_graph_pin.graph_repo` builds it.
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Write the docs.**
+- [x] **Step 1: Write the docs.**
 
   The §18 part states:
   - the preconditions and their lines;
@@ -493,7 +493,7 @@ with `pkg/a.py`, as `test_graph_pin.graph_repo` builds it.
 
   Edit the K6 row with `bin/agentflow backlog set` if it has a notes field; otherwise edit the text directly.
 
-- [ ] **Step 2: Run the checks.**
+- [x] **Step 2: Run the checks.**
 
   Run:
   - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q`;
@@ -502,4 +502,4 @@ with `pkg/a.py`, as `test_graph_pin.graph_repo` builds it.
 
   Expected: PASS, `0 warnings`, and `All checks passed!`.
 
-- [ ] **Step 3: Commit.**
+- [x] **Step 3: Commit.**
