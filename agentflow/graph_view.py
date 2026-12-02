@@ -33,6 +33,8 @@ def _whole(text: str, low: int, high: int) -> int | None:
     """`text` as a whole number in `low..high`: ASCII digits only, no sign, no exponent."""
     if not (text.isascii() and text.isdigit()):
         return None
+    if len(text) > len(str(high)):  # too long to be in range; also keeps int() under its digit limit
+        return None
     number = int(text)
     return number if low <= number <= high else None
 

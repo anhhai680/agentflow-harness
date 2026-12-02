@@ -512,23 +512,23 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
   - `CHANGELOG.md`, `pyproject.toml:7` and `agentflow/pack.py:27`.
 - Test: `agentflow/tests/test_packaging.py`, `agentflow/tests/test_portability.py`
 
-- [ ] **Step 1: Write the docs.** In the playbook §18 "Diagrams", state:
+- [x] **Step 1: Write the docs.** In the playbook §18 "Diagrams", state:
   - the commands of spec §6;
   - that `repos` needs `workspace.graph`;
   - that diagrams are never written to a file;
   - that the command refuses inside a run;
   - the 60-node cap with `--max-nodes` (1–300);
   - what dashed means.
-- [ ] **Step 2: Release.**
+- [x] **Step 2: Release.**
   - Add a line under `## [Unreleased]` → `### Added`: "`agentflow graph diagram` (repos, module, flow, trace) as Mermaid, the dashboard's Graph tab and a run page Trace tab (K6)."
   - Set `pyproject.toml` `version = "3.29"` and `pack.ENGINE_VERSION = "3.29"`.
   - Rename the section to `## [3.29] - 2026-12-02` and open a fresh empty `## [Unreleased]` above it.
   - If `main` is past 3.29 when the PR is made, bump past it.
-- [ ] **Step 3: Verify.**
+- [x] **Step 3: Verify.**
   - Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q`. Expected: PASS.
   - Run: `bin/agentflow validate`. Expected: `0 warnings`.
   - Run: `uvx ruff@0.17.4 check .`. Expected: `All checks passed!`.
   - Run: `git diff --stat main -- agentflow/tests/fixtures/explain agentflow/agents.py agentflow/context_pack.py agentflow/prompts agentflow/config_edit.py`. Expected: empty output (success criteria 8 and 9).
-- [ ] **Step 4: Commit.** The message is "Document graph diagrams and release 3.29".
+- [x] **Step 4: Commit.** The message is "Document graph diagrams and release 3.29".
 
 **Depends on:** Task 8

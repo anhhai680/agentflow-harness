@@ -98,6 +98,10 @@ def test_graph_route_serves_each_view(graph_repo_with_runs):
     ({"view": "module", "target": "pkg", "max": "301"}, "max must be a whole number from 1 to 300"),
     ({"view": "module", "target": "pkg", "max": "1e2"}, "max must be a whole number from 1 to 300"),
     ({"view": "module", "target": "x" * 513}, "target must be 1 to 512 characters"),
+    # more digits than int() will read (4300): a 400, never an unhandled ValueError
+    ({"view": "module", "target": "pkg", "max": "9" * 5000}, "max must be a whole number from 1 to 300"),
+    ({"view": "module", "target": "pkg", "depth": "9" * 5000}, "depth must be a whole number from 1 to 3"),
+    ({"view": "module", "target": "pkg", "max": "0" * 5000 + "1"}, "max must be a whole number from 1 to 300"),
 ])
 def test_graph_route_param_checks(graph_repo_with_runs, query, message):
     repo = graph_repo_with_runs
