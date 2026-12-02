@@ -72,7 +72,7 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "version", "engine", "gates", "gates_confirmed", "gate_sets", "guardrails", "conditions", "overlays", "project",
     "phase_approval", "record_step", "resolve_step", "retro_step", "paths", "defaults.env", "defaults.env_inherit", "context.autocompact_env", "context.progress_file",
     "hitl.notify", "dashboard.host", "work_source", "skills", "starter", "policy",
-    "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples",
+    "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples", "autonomy.precedent",
     "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "workspace", "graph.share",
     "ci.auto_merge",
 )
@@ -214,6 +214,8 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("graph", "exclude"), "Patterns left out (`.gitignore` syntax)", {"kind": "list"}),
         (("graph", "max_file_kb"), "Largest file parsed (KB)", {"kind": "int", "min": 1, "max": 4096}),
         (("graph", "build_timeout_s"), "Build at a run's start (seconds)", {"kind": "int", "min": 1, "max": 600}),
+        (("graph", "precedent_max_age_days"), "Oldest run answer cited as a precedent (days)",
+         {"kind": "int", "min": 1, "max": 3650}),
     ]),
     ("Issues", "What a run started from an issue does on GitHub.", [
         (("issues", "in_progress_label"), "In-progress label (empty = off)", {"kind": "text", "allow_empty": True}),

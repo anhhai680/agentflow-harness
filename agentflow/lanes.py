@@ -65,6 +65,8 @@ from agentflow.governor_lane import GovernorLane
 from agentflow.graph_lane import GraphLane
 from agentflow.guards import HARDENED, Violation, changed_paths, check_step, path_matches, snapshot
 from agentflow.hitl import ResultError, StepResult, clean_fact, notify_run, raise_hitl, read_result
+from agentflow.precedent_lane import STOPPED as PRECEDENT_STOPPED
+from agentflow.precedent_lane import PrecedentLane
 from agentflow.route_lane import RouteLane
 from agentflow.run_control import wait_for_agents
 from agentflow.sizing_lane import SizingLane
@@ -716,7 +718,7 @@ def _violation_text(violations: list[Violation]) -> str:
 
 
 class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, SizingLane, RouteLane, GovernorLane,
-               GraphLane):
+               GraphLane, PrecedentLane):
     """Runs a run's steps: `run_steps`/`run_step` (control flow, in `flow_control`), plan tasks and
     `finish` (in `feature_lane`), test expectations and fix-looping gate steps (in `bug_eval`) and the
     agent step lifecycle here. `dry_run` prints each agent's command line and calls nothing."""
@@ -1092,7 +1094,11 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             if result.status == "needs_human" and not writes_questions(sr.step):  # a grill's questions are its output
                 # Every question set is raised: `Resolver.take_over` (the one place the runner answers) takes the
                 # recommended options when it may, and a plan task's stop it cannot settle parks in the plan walk.
-                raise_hitl(self.cfg, self.run, "needs_human", sr.key, result.summary, result.questions)
+                shown = self.look_for_precedents("needs_human", sr.key, result.questions)
+                if shown == PRECEDENT_STOPPED:  # the precedent session changed the repository: already stopped
+                    return "stopped"
+                raise_hitl(self.cfg, self.run, "needs_human", sr.key, result.summary, result.questions,
+                           precedents=shown)
                 return "stopped"
             if result.status == "blocked":
                 kind = "blocked_repeat" if called.after == sr.resume_tree else "blocked"

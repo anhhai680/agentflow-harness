@@ -113,6 +113,7 @@ FAMILIES: dict[str, tuple[str, bool]] = {
     "review_blocking": ("lower", True),    # a phase
     "cost_per_task": ("lower", True),      # a phase
     "turns_per_step": ("lower", True),     # a phase
+    "precedent_agreement": ("higher", False),  # share of answers to a question with a precedent that agreed with it
     "ci_rounds": ("lower", False),
     "rollovers": ("lower", False),
     "progress_not_updated": ("lower", False),
@@ -422,6 +423,12 @@ def _graph_signals(events: list[dict]) -> dict[str, float]:
     return out
 
 
+def _precedent_agreement(events: list[dict]) -> dict[str, float]:
+    """`precedent_agreement`: the share of `precedent_agreed` events whose `agreed` is true; absent with none."""
+    flags = [ev["agreed"] for ev in events if ev.get("type") == "precedent_agreed" and isinstance(ev.get("agreed"), bool)]
+    return {"precedent_agreement": round(sum(flags) / len(flags), 4)} if flags else {}
+
+
 def _questions_to_human(events: list[dict]) -> int:
     """The answers of the `hitl_answered` events a person gave (the runner's own answers are not questions to one)."""
     return sum(len(ev["answers"]) for ev in events
@@ -660,6 +667,7 @@ def run_signals(events: list[dict], metrics: dict, *, full_suite: Collection[str
     out.update(_wave_signals(events))
     out.update(_agent_parallelism(events, metrics))
     out.update(_graph_signals(events))
+    out.update(_precedent_agreement(events))
     out["questions_to_human"] = _questions_to_human(events)
     return out
 

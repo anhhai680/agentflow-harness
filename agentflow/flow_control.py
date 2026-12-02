@@ -47,6 +47,7 @@ from agentflow.hitl import (
     parse_answers,
     question_objects,
     raise_hitl,
+    record_agreement,
     read_result,
     render_inbox,
     write_answers,
@@ -729,12 +730,16 @@ class StepControl:
         if all(answers.get(q.id) for q in questions):
             self.run.emit("checkpoint_cleared", by="questions.md", key=key, path=str(path),
                           answers={q.id: answers[q.id] for q in questions})
+            record_agreement(self.run, key, {q.id: answers[q.id] for q in questions})  # once per found; a no-op if `answer` did
             return "done"
         if self._waiting_on(key):
             return "stopped"
+        shown = self.look_for_precedents("checkpoint", key, questions)
+        if not isinstance(shown, dict):  # the precedent session changed the repository: the run is already stopped
+            return "stopped"
         raise_hitl(self.cfg, self.run, "checkpoint", key,
                    f"Answer the questions in {path} (every `Answer:` line), or run `agentflow answer {self.run.id}`.",
-                   questions)
+                   questions, precedents=shown)
         return "stopped"
 
     # ------------------------------------------------------------------ gates and commits

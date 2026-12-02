@@ -17,6 +17,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Changed
 - A gate that times out no longer starts a fix session or spends a fix attempt: the runner waits for the full-tier gates other runs were running, runs it once more, and a second timeout stops the step as `gate_timeout`.
 - A step runs the full set of a gate that has `affected` with a failure at most twice, however many fix attempts are left.
+- K4 precedents in observe mode (`autonomy.precedent: observe`, `graph.precedent_max_age_days`): when a run asks a human a question, the runner looks in the pinned knowledge graph for an earlier human decision and shows it beside the question in the inbox file and on the dashboard card. It never answers for the human, and a set with an accepted precedent is never taken by the runner. New events `precedent_started`, `precedent_found` and `precedent_agreed`, and the `precedent_agreement` signal.
 
 ## [3.29] - 2026-12-02
 
