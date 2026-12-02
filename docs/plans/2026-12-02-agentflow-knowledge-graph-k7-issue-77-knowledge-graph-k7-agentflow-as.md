@@ -420,7 +420,7 @@ Fake-session scripts: `fake_agent.py` acts on the key `ask/ask`, with `result` (
 edit case), and `cost`/`usage_pct` (for metering). The live store is built once per module fixture on a repository
 with `pkg/a.py`, as `test_graph_pin.graph_repo` builds it.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
   | Test | Assertion |
   |---|---|
@@ -437,13 +437,13 @@ with `pkg/a.py`, as `test_graph_pin.graph_repo` builds it.
   | `test_a_stopped_ask_sends_no_notification` | Review Focus 4. Monkeypatch `hitl.notify` to record calls. A `blocked` result gives exit 1, no recorded call, and `agentflow inbox` shows nothing for the record. |
   | `test_needs_human_is_not_found` | A `needs_human` result gives exit 0 and `not found in the index`. |
 
-- [ ] **Step 2: Run the tests and watch them fail.**
+- [x] **Step 2: Run the tests and watch them fail.**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ask_cli.py --import-mode=prepend -q`
 
   Expected: the new tests FAIL.
 
-- [ ] **Step 3: Implement the sequence above and `prompts/ask_step.md`.**
+- [x] **Step 3: Implement the sequence above and `prompts/ask_step.md`.**
 
   The cost is `{"usd": m["cost_usd"], "tokens": sum(m["tokens"].values()), "turns": sum(sum(r["turns"]) for r in m["by_step_kind"].values())}`
   from `metrics.run_metrics(run.events.read(), datetime.now(UTC))`.
@@ -451,7 +451,7 @@ with `pkg/a.py`, as `test_graph_pin.graph_repo` builds it.
   If `test_the_session_is_read_only_with_graph_reads` fails because of `agents.py`, do not change `agents.py`: stop
   with `needs_human`, `kind: boundary`, naming the failing assertion.
 
-- [ ] **Step 4: Run the tests and the guards.**
+- [x] **Step 4: Run the tests and the guards.**
 
   Run:
   - the Step 2 command;
@@ -461,7 +461,7 @@ with `pkg/a.py`, as `test_graph_pin.graph_repo` builds it.
 
   Expected: PASS, `All checks passed!`, and `0 warnings`.
 
-- [ ] **Step 5: Commit.**
+- [x] **Step 5: Commit.**
 
 ---
 
