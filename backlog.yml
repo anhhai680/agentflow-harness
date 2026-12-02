@@ -125,6 +125,7 @@ items:
     issue: 75
     notes: "Proposal §6. Conditional on K4's observed agreement on real runs."
   - id: agentflow-knowledge-graph-k6
+    spec: docs/agentflow-agentflow-knowledge-graph-k6-proposal.md
     title: "Spec: knowledge graph slice K6 — diagrams and the Graph tab"
     status: ready
     depends_on: [knowledge-graph, agentflow-knowledge-graph-k2, agentflow-knowledge-graph-k3a]
