@@ -47,6 +47,7 @@ from agentflow.hitl import (
     parse_answers,
     question_objects,
     raise_hitl,
+    record_agreement,
     read_result,
     render_inbox,
     write_answers,
@@ -598,8 +599,10 @@ class StepControl:
         results = run_gates_reusing(self.cfg, self.run, key, step.gates or [], self.worktree,
                                     self.run.gate_log_dir(key), tree)
         record_results(self.run, key, results, tree)
-        failed = [r for r in results if not (r.passed or r.skipped)]
-        self.run.emit("gates_prerun", key=key, tree=tree, passed=not failed)
+        # A gate that timed out is no failure for the session to fix: the step's own gate run, after the session
+        # settles, waits for the other gates and runs it once more (`Executor._settle_timeouts`).
+        failed = [r for r in results if not (r.passed or r.skipped or r.timed_out)]
+        self.run.emit("gates_prerun", key=key, tree=tree, passed=gates_ok(results))
         return gate_evidence(results, tree), failed or None
 
     def _render_questions(self, key: str, refine: bool) -> None:
@@ -727,12 +730,16 @@ class StepControl:
         if all(answers.get(q.id) for q in questions):
             self.run.emit("checkpoint_cleared", by="questions.md", key=key, path=str(path),
                           answers={q.id: answers[q.id] for q in questions})
+            record_agreement(self.run, key, {q.id: answers[q.id] for q in questions})  # once per found; a no-op if `answer` did
             return "done"
         if self._waiting_on(key):
             return "stopped"
+        shown = self.look_for_precedents("checkpoint", key, questions)
+        if not isinstance(shown, dict):  # the precedent session changed the repository: the run is already stopped
+            return "stopped"
         raise_hitl(self.cfg, self.run, "checkpoint", key,
                    f"Answer the questions in {path} (every `Answer:` line), or run `agentflow answer {self.run.id}`.",
-                   questions)
+                   questions, precedents=shown)
         return "stopped"
 
     # ------------------------------------------------------------------ gates and commits

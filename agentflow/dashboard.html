@@ -343,6 +343,15 @@ button.src { font-size: 11px; padding: 1px 6px; margin: 2px 4px 2px 0; }
 .i-question { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; padding: 6px 10px; } .i-question legend { font-weight: 600; padding: 0 4px; }
 .i-opt { display: flex; gap: 6px; align-items: baseline; margin: 3px 0; }
 .i-watch { padding: 3px 0; } .i-watch a { color: var(--accent); }
+#graph-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+#graph-bar input[type=text], #graph-bar input[type=number] { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+#graph-bar input[type=text] { flex: 1 1 260px; max-width: 420px; } #graph-bar input[type=number] { width: 6em; }
+.graph-scroll { overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+.graph-node rect { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; } .graph-node text { fill: var(--ink); font-size: 12px; }
+.graph-node.current rect { stroke: var(--accent); stroke-width: 2.5; } .graph-node.clickable { cursor: pointer; } .graph-node.clickable:hover rect { stroke: var(--accent); }
+.graph-edge { stroke: var(--muted); stroke-width: 1.2; }
+.graph-mermaid { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; max-height: 50vh; overflow: auto; }
+.graph-candidates { display: flex; flex-wrap: wrap; gap: 6px; }
 </style>
 </head>
 <body>
@@ -367,6 +376,7 @@ button.src { font-size: 11px; padding: 1px 6px; margin: 2px 4px 2px 0; }
   <button id="tab-agents" type="button" aria-pressed="false">Agents</button>
   <button id="tab-metrics" type="button" aria-pressed="false">Metrics</button>
   <button id="tab-lessons" type="button" aria-pressed="false">Lessons</button>
+  <button id="tab-graph" type="button" aria-pressed="false" hidden>Graph</button>
   <button id="tab-settings" type="button" aria-pressed="false">Settings</button>
   <span id="live" class="pill">connecting…</span>
 </header>
@@ -442,6 +452,10 @@ button.src { font-size: 11px; padding: 1px 6px; margin: 2px 4px 2px 0; }
   <section id="lessons-view" hidden>
     <p id="les-status" class="muted" role="status"></p>
     <div id="les-body"></div>
+  </section>
+  <section id="graph-view" hidden>
+    <div id="graph-bar"></div>
+    <div id="graph-out"></div>
   </section>
   <section id="run-view" hidden>
     <div id="run-head"></div>

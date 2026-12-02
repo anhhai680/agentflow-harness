@@ -7,10 +7,23 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.30] - 2026-12-02
+## [3.31] - 2026-12-02
 
 ### Added
 - `autonomy.residual_findings: issue`, now the engine's default for a pack with no `autonomy:` block: the `medium` and `high` findings a phase's refine rounds or a plan task's review leave open no longer stop the run. The runner queues them and, once `finish` has opened the pull request, files one GitHub issue per finding (labels `agentflow:review-finding` and `severity:<level>`) and links them under the PR's open findings. `critical` and unknown severities, and any finding of a `vuln` run or one under the security overlay, still go to a human. A finding that cannot be filed stops the run as `finding_untracked` (`retry` files it again, `approve` ships it as text in the PR). A run that filed issues is never auto-merged (`auto_merge_skipped` reason `findings_filed`), and the conformance audit reports its unapproved findings as missed.
+
+## [3.30] - 2026-12-02
+
+### Added
+- `agentflow graph diagram` (repos, module, flow, trace) as Mermaid, the dashboard's Graph tab and a run page Trace tab (K6).
+- A gate's output goes to its `gates/<step>/<gate>.log` as the command prints it, and `status`, `agents` and the dashboard run card show a running-gate line (gate, tier, minutes against its timeout, the median of its last passing durations, the log's last line) from the new `gate_started` event; `doctor` and `metrics` warn when a gate's median is above 70 % of its timeout.
+- `gates.<name>.timeout_min` sets one gate's timeout in place of `defaults.gate_timeout_min`, and `gates.<name>.report` names the JUnit file a gate writes.
+- A fix round starts with the failed tests: a gate with `affected` and a `report` (or a readable output tail) first runs on the files it failed on, and the full set only runs when that passes.
+
+### Changed
+- A gate that times out no longer starts a fix session or spends a fix attempt: the runner waits for the full-tier gates other runs were running, runs it once more, and a second timeout stops the step as `gate_timeout`.
+- A step runs the full set of a gate that has `affected` with a failure at most twice, however many fix attempts are left.
+- K4 precedents in observe mode (`autonomy.precedent: observe`, `graph.precedent_max_age_days`): when a run asks a human a question, the runner looks in the pinned knowledge graph for an earlier human decision and shows it beside the question in the inbox file and on the dashboard card. It never answers for the human, and a set with an accepted precedent is never taken by the runner. New events `precedent_started`, `precedent_found` and `precedent_agreed`, and the `precedent_agreement` signal.
 
 ## [3.29] - 2026-12-02
 

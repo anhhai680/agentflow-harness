@@ -123,6 +123,7 @@ graph:
   exclude: []          # `.gitignore`-style patterns left out of the index, on top of `.gitignore` and the fixed list
   max_file_kb: 512     # a larger file is listed and not parsed
   build_timeout_s: 30  # the longest a run's start waits for the graph to build (seconds); a slower build is left behind
+  precedent_max_age_days: 180  # a run answer older than this is never a precedent
   share: interface     # what other repositories of your workspace are told: none, or interface (packages, modules, the files that import them); hand-edited
 
 issues:
@@ -229,6 +230,7 @@ autonomy:
   residual_findings: issue  # human | carry | issue: `issue` files one GitHub issue per `medium` or `high` finding left after its rounds and goes on; `carry` goes on with only `medium` ones, in the PR text
   answer_recommended: true  # in every phase, except kinds in human_question_kinds
   human_question_kinds: [boundary]  # never answered by the runner
+  precedent: "off"  # off | observe: look for earlier human decisions when a run asks (K4)
   revert_forbidden: 1
   resolve_kinds:
     blocked: 2

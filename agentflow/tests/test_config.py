@@ -1529,7 +1529,58 @@ def test_context_keys_of_the_wrong_type_are_refused_on_load(tmp_cfg, patch, path
         load_config(tmp_cfg(patch))
 
 
-_STEP_HEAD_WARNING = "the pack's `_step_head.md` has no `{context}` line"
+# --------------------------------------------------------------------------- the precedent keys
+
+
+def _issues_at(found, path, level):
+    return [i for i in found if i.path == path and i.level == level]
+
+
+def test_precedent_defaults(tmp_cfg, sparse_repo):
+    cfg = load_config(tmp_cfg())  # a pack that states neither key: readers fall back to off and 180
+    assert cfg.autonomy.get("precedent", "off") == "off" and cfg.graph.precedent_max_age_days == 180
+    effective = _sparse_config(sparse_repo)  # the engine's defaults carry both, `off` quoted so YAML keeps a string
+    assert effective.autonomy["precedent"] == "off" and effective.graph.precedent_max_age_days == 180
+
+
+def test_precedent_auto_is_an_error_naming_k5(tmp_cfg):
+    found = _issues_at(issues_for(tmp_cfg, {"autonomy": {"precedent": "auto"}}), "autonomy.precedent", "error")
+    assert len(found) == 1 and "K5" in found[0].message
+
+
+@pytest.mark.parametrize("value", ["on", True, 1])
+def test_precedent_unknown_value_is_an_error(tmp_cfg, value):
+    found = _issues_at(issues_for(tmp_cfg, {"autonomy": {"precedent": value}}), "autonomy.precedent", "error")
+    assert len(found) == 1 and "off or observe" in found[0].message
+
+
+def test_precedent_observe_with_graph_off_warns(tmp_cfg):
+    off = issues_for(tmp_cfg, {"autonomy": {"precedent": "observe"}, "graph": {"enabled": False}})
+    assert len(_issues_at(off, "autonomy.precedent", "warning")) == 1
+    assert not _issues_at(off, "autonomy.precedent", "error")
+    on = issues_for(tmp_cfg, {"autonomy": {"precedent": "observe"}, "graph": {"enabled": True}})
+    assert not [i for i in on if i.path == "autonomy.precedent"]
+
+
+@pytest.mark.parametrize("value", [0, 3651, True])
+def test_precedent_max_age_out_of_range_is_an_error(tmp_cfg, value):
+    found = _issues_at(issues_for(tmp_cfg, {"graph": {"precedent_max_age_days": value}}),
+                       "graph.precedent_max_age_days", "error")
+    assert len(found) == 1 and "from 1 to 3650" in found[0].message
+
+
+@pytest.mark.parametrize("value", [1, 3650])
+def test_precedent_max_age_bounds_are_inclusive(tmp_cfg, value):
+    assert not [i for i in issues_for(tmp_cfg, {"graph": {"precedent_max_age_days": value}})
+                if i.path == "graph.precedent_max_age_days"]
+
+
+def test_precedent_max_age_of_the_wrong_type_is_refused_on_load(tmp_cfg):
+    with pytest.raises(ConfigError, match="graph.precedent_max_age_days"):
+        load_config(tmp_cfg({"graph": {"precedent_max_age_days": "30"}}))
+
+
+_STEP_HEAD_WARNING ="the pack's `_step_head.md` has no `{context}` line"
 
 
 def _head_override(tmp_cfg, patch, *, keep_context: bool = False):

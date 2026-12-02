@@ -172,3 +172,28 @@ def test_a_run_whose_config_cannot_be_loaded_offers_no_constraint_button(flow_re
     run.emit("run_options", config="/nowhere/else.yaml")  # a later config the run never started with: untrusted
     (item,) = inbox_view(flow_repo.root, flow_repo.cfg, datetime.now(UTC))["items"]
     assert "approve_constraint" not in item["actions"]
+
+
+def test_card_shows_the_precedent(flow_repo):
+    run = flow_repo.new_run()
+    run.emit("phase_started", phase="plan")
+    questions = [{"id": q, "question": "Which db?", "options": [{"key": "A", "label": "pg", "recommended": True},
+                                                                  {"key": "B", "label": "my", "recommended": False}],
+                  "evidence": [], "kind": "choice"} for q in ("q1", "q2")]
+    run.emit("hitl_raised", kind="needs_human", key="plan/plan", summary="which db?", questions=questions)
+    run.emit("precedent_found", key="plan/plan", entries=[
+        {"question": "q1", "candidates": ["n1"], "proposed": {"node": "n1", "option": "B"}, "verdict": "accepted",
+         "why": "same call", "cite": "previously decided at docs/x.md:12", "quote": "We keep it."},
+        {"question": "q2", "candidates": ["n2"], "proposed": {"node": "n2", "option": "A"}, "verdict": "refused:absent"}])
+    (item,) = inbox_view(flow_repo.root, flow_repo.cfg, datetime.now(UTC))["items"]
+    assert item["precedents"] == [{"question": "q1", "lines": [
+        "Precedent: option B, previously decided at docs/x.md:12", "> We keep it.",
+        "Model's reason (model text, not a citation): same call"]}]
+
+
+def test_a_card_without_a_precedent_or_after_its_answer_has_none(flow_repo):
+    run = flow_repo.new_run()
+    run.emit("phase_started", phase="build")
+    run.emit("hitl_raised", kind="blocked", key="build/x", summary="why")
+    (item,) = inbox_view(flow_repo.root, flow_repo.cfg, datetime.now(UTC))["items"]
+    assert item["precedents"] == []

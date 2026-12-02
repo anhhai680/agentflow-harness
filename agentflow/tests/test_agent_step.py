@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -23,7 +24,7 @@ from agentflow.events import parse_iso
 from agentflow.hitl import answer, approve
 from agentflow.lanes import build_prompt
 from agentflow.state import Run
-from conftest import ENGINE
+from conftest import ENGINE, run_git
 
 KEY = "build/impl"
 DONE = {"status": "done", "summary": "did it"}
@@ -217,6 +218,147 @@ def test_fix_loop_passes_after_a_fix(flow_repo):
     assert len(flow_repo.calls()) == 2
     results = [(e["gate"], e["passed"]) for e in flow_repo.events(run, "gate_result")]
     assert results == [("flaky", False), ("flaky", True)]
+
+
+# ---- G2: a fix round starts with the failed tests, and a step runs its full set at most twice
+
+CHECK_SH = """\
+# check.sh LOG TIER [FILE...]: logs the call, then checks FILE (every tests/test_*.py with none) and writes report.xml.
+# A file with "bad" fails at every tier; one with "slow" fails only at the full tier.
+log=$1; tier=$2; shift 2
+echo "$tier $*" >> "$log"
+[ $# -eq 0 ] && set -- tests/test_*.py
+status=0
+printf '<testsuite>' > report.xml
+for f in "$@"; do
+  if grep -q bad "$f" || { [ "$tier" = full ] && grep -q slow "$f"; }; then
+    echo "FAILED $f::t [$tier]"
+    printf '<testcase file="%s" name="t"><failure/></testcase>' "$f" >> report.xml
+    status=1
+  fi
+done
+printf '</testsuite>' >> report.xml
+exit $status
+"""
+
+
+def affected_repo(flow_repo, tmp_path, files: dict[str, str], patch: dict | None = None, **gate) -> Path:
+    """Commit `check.sh` and `files` on the fork branch, and configure the gate `suite` (full tier `check.sh`, an
+    `affected` template, `report.xml`; `gate` overrides its keys) and `patch`, in one `configure` call (each call
+    starts again from the pack). Returns the log each `check.sh` call appends its tier and paths to."""
+    log = tmp_path / "suite.log"
+    for name, text in {"check.sh": CHECK_SH, **files}.items():
+        path = flow_repo.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    run_git(flow_repo.root, "add", ".")
+    run_git(flow_repo.root, "commit", "-q", "-m", "suite files")
+    run_git(flow_repo.root, "push", "-q", "origin", flow_repo.cfg.project.fork_from)
+    suite = {"run": f"sh check.sh {log} full", "report": "report.xml",
+             "affected": {"run": f"sh check.sh {log} affected {{paths}}", "paths": ["tests/**"]}} | gate
+    flow_repo.configure({"gates": {"suite": suite, "style": {"run": "true"}}} | (patch or {}))
+    return log
+
+
+def suite_runs(log: Path) -> list[str]:
+    return [line.strip() for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+
+def tiers(flow_repo, run) -> list[tuple[str, str, bool]]:
+    return [(e["gate"], e.get("tier", "full"), e["passed"]) for e in flow_repo.events(run, "gate_result")]
+
+
+BAD_A = {"tests/test_a.py": "bad\n", "tests/test_b.py": "ok\n"}
+
+
+def test_fix_round_runs_failed_tests_first(flow_repo, tmp_path):
+    log = affected_repo(flow_repo, tmp_path, BAD_A)
+    run = flow_repo.new_run()
+    flow_repo.script({KEY: [{"result": DONE},
+                            {"write": {"tests/test_a.py": "ok\n", "tests/test_c.py": "ok\n"}, "result": DONE}]})
+    assert run_step(flow_repo, make_step(gates=["suite"], fix_loop=True)) == "done"
+    # the failed test plus what the fix changed (tests/test_c.py is new), then the whole set on the final tree
+    assert suite_runs(log) == ["full", "affected tests/test_a.py tests/test_c.py", "full"]
+    (attempt,) = flow_repo.events(run, "fix_attempt")
+    assert attempt["failed_paths"] == {"suite": {"count": 1, "paths": ["tests/test_a.py"]}}
+    assert "[full]" in flow_repo.calls()[1]["argv"][-1]  # the session was told the full run's output
+
+
+def test_affected_failure_skips_full_run(flow_repo, tmp_path):
+    log = affected_repo(flow_repo, tmp_path, BAD_A)
+    run = flow_repo.new_run()
+    flow_repo.script({KEY: [{"result": DONE}, {"write": {"tests/test_c.py": "ok\n"}, "result": DONE},
+                            {"write": {"tests/test_a.py": "ok\n"}, "result": DONE}]})
+    assert run_step(flow_repo, make_step(gates=["suite"], fix_loop=True)) == "done"
+    # the second fix round's prompt carries the affected run's output, and no full run came between
+    assert "[affected]" in flow_repo.calls()[2]["argv"][-1] and "[full]" not in flow_repo.calls()[2]["argv"][-1]
+    assert suite_runs(log) == ["full", "affected tests/test_a.py tests/test_c.py",
+                               "affected tests/test_a.py tests/test_c.py", "full"]
+    assert tiers(flow_repo, run) == [("suite", "full", False), ("suite", "affected", False),
+                                     ("suite", "affected", True), ("suite", "full", True)]
+
+
+def test_affected_pass_runs_the_whole_set_full_and_is_no_evidence(flow_repo, tmp_path):
+    log = affected_repo(flow_repo, tmp_path, BAD_A)
+    run = flow_repo.new_run()
+    flow_repo.script({KEY: [{"result": DONE}, {"write": {"tests/test_a.py": "ok\n"}, "result": DONE}]})
+    assert run_step(flow_repo, make_step(gates=["suite", "style"], fix_loop=True)) == "done"
+    # the affected pass on the final tree is not reused: both gates run again at the full tier
+    assert tiers(flow_repo, run) == [("suite", "full", False), ("style", "full", True), ("suite", "affected", True),
+                                     ("suite", "full", True), ("style", "full", True)]
+    assert suite_runs(log) == ["full", "affected tests/test_a.py", "full"]
+    assert flow_repo.events(run, "gates_reused") == []
+
+
+def test_second_full_failure_stops_exhausted_with_attempts_left(flow_repo, tmp_path):
+    log = affected_repo(flow_repo, tmp_path, {**BAD_A, "tests/test_d.py": "slow\n"},
+                        patch={"defaults": {"fix_attempts": 5}})
+    run = flow_repo.new_run()
+    flow_repo.script({KEY: [{"result": DONE}, {"write": {"tests/test_a.py": "ok\n"}, "result": DONE}]})
+    step = make_step(gates=["suite"], fix_loop=True)
+    assert run_step(flow_repo, step) == "stopped"
+    # the affected run (test_a, test_d) passes since test_d is only slow at the full tier; the full run fails again
+    assert tiers(flow_repo, run) == [("suite", "full", False), ("suite", "affected", True), ("suite", "full", False)]
+    assert hitl_kinds(flow_repo, run) == [lanes.exhausted_kind(step)]
+    assert "failed its full run twice" in flow_repo.events(run, "hitl_raised")[0]["summary"]
+    assert len(flow_repo.calls()) == 2 and len(flow_repo.events(run, "fix_attempt")) == 1
+    assert len(suite_runs(log)) == 3
+
+
+def test_fix_attempts_run_out_in_affected_rounds(flow_repo, tmp_path):
+    affected_repo(flow_repo, tmp_path, BAD_A, patch={"defaults": {"fix_attempts": 1}})
+    run = flow_repo.new_run()
+    step = make_step(gates=["suite"], fix_loop=True)
+    assert run_step(flow_repo, step) == "stopped"
+    assert tiers(flow_repo, run) == [("suite", "full", False), ("suite", "affected", False)]
+    assert hitl_kinds(flow_repo, run) == [lanes.exhausted_kind(step)]
+    assert len(flow_repo.calls()) == 2  # the first call and the one fix attempt
+
+
+def test_no_affected_command_or_no_paths_runs_the_full_set(flow_repo, tmp_path):
+    plain = "test -f fixed.txt || { echo boom; exit 1; }"
+    flow_repo.configure({"gates": {"plain": {"run": plain}, "pathless": {"run": plain, "affected": {
+        "run": "true {paths}", "paths": ["tests/**"]}}}})
+    run = flow_repo.new_run()
+    flow_repo.script({KEY: [{"result": DONE}, {"write": {"fixed.txt": "ok\n"}, "result": DONE}]})
+    assert run_step(flow_repo, make_step(gates=["plain", "pathless"], fix_loop=True)) == "done"
+    # `plain` has no affected command, and `pathless`'s output names no test file: both run full on the fixed tree
+    assert tiers(flow_repo, run) == [("plain", "full", False), ("pathless", "full", False), ("plain", "full", True),
+                                     ("pathless", "full", True)]
+    (attempt,) = flow_repo.events(run, "fix_attempt")
+    assert "plain" not in attempt["failed_paths"]
+    assert attempt["failed_paths"]["pathless"] == {"count": 0, "paths": []}
+
+
+def test_a_report_with_a_doctype_falls_back_to_the_output_tail(flow_repo, tmp_path):
+    boom = "echo '<!DOCTYPE x><testsuite/>' > report.xml; echo FAILED tests/test_a.py::t; exit 1"
+    log = affected_repo(flow_repo, tmp_path, BAD_A, run=boom)
+    run = flow_repo.new_run()
+    flow_repo.script({KEY: [{"result": DONE}, {"write": {"tests/test_a.py": "ok\n"}, "result": DONE}]})
+    assert run_step(flow_repo, make_step(gates=["suite"], fix_loop=True)) == "stopped"  # the full command never passes
+    (attempt, *_) = flow_repo.events(run, "fix_attempt")
+    assert attempt["failed_paths"] == {"suite": {"count": 1, "paths": ["tests/test_a.py"]}}
+    assert "affected tests/test_a.py" in suite_runs(log)
 
 
 def run_gates_first(flow_repo, gates: list[str]) -> str:

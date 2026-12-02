@@ -430,3 +430,22 @@ def test_dashboard_approves_a_budget_stop_with_no_budget(flow_repo):
     run.emit("hitl_raised", kind="budget_exceeded", key=KEY, summary="over", questions=[])
     assert dashboard._approve(run, {"target": KEY}, flow_repo.cfg) == ({}, True)  # True: the run goes on
     assert run.state["waiting"] is None
+
+
+def test_read_tail_refuses_symlink_and_fifo(tmp_path):
+    from agentflow import safeio
+
+    data = bytes(range(256)) * 40  # 10 KiB, every byte value in turn
+    real = tmp_path / "real.log"
+    real.write_bytes(data)
+    assert safeio.read_tail(real, 4096) == data[-4096:]
+    assert safeio.read_tail(real, 20000) == data  # a limit above the size gives the whole file
+    assert safeio.read_tail(tmp_path / "missing.log", 4096) is None
+    link = tmp_path / "link.log"
+    link.symlink_to(real)
+    with pytest.raises(safeio.SymlinkRefused):
+        safeio.read_tail(link, 4096)
+    fifo = tmp_path / "fifo.log"
+    os.mkfifo(fifo)
+    with pytest.raises(ValueError):  # opened without blocking, so no writer is needed
+        safeio.read_tail(fifo, 4096)

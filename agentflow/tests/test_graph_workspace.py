@@ -1338,3 +1338,164 @@ def test_no_secret_reaches_a_store_show_or_links(workspace, capsys, monkeypatch)
     conn.close()
     assert "http:POST:/v1/greetings" in linked and secrets_in(linked) == []
     assert secrets_in(graph_links.links_path().read_bytes().decode("latin-1")) == []
+
+
+# --------------------------------------------------------------------------- K6: the flow view's link nodes
+
+
+def gated_links() -> graph_links.LinkSet:
+    """The links a reader of the flow view holds: only the linked members, and only the HTTP pairs a line declares."""
+    linked = graph_links.restricted(links(), graph_workspace.linked_ids())
+    return graph_links.http_gated(linked, graph_workspace.allowed_calls())
+
+
+def flow_of_app(ws: Workspace, path: str, linked: graph_links.LinkSet | None, here: str | None = None):
+    from agentflow import graph_walk
+
+    conn = graph_store.open_read(store_of(ws.app))
+    try:
+        found = graph_walk.resolve(conn, "flow", path)
+        assert isinstance(found, graph_walk.Target), found
+        return graph_walk.flow(conn, found, 4, 60, linked, ws.app_id if here is None else here)
+    finally:
+        conn.close()
+
+
+def test_flow_link_node_only_through_the_gates(workspace, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    set_up_http(workspace, "declared")
+    sub = flow_of_app(workspace, "app/client.py", gated_links())
+    [link] = [n for n in sub.nodes if n.kind == "link"]
+    key = "http:POST:/v1/greetings"
+    assert link.key == f"link:{workspace.lib_id}:toylib/api.py:{key}"
+    assert link.label == f"lib: toylib/api.py {key}"
+    [edge] = [e for e in sub.edges if e.dst == link.key]
+    assert (edge.kind, edge.label, edge.heuristic) == ("link", "http", True)  # dashed: an http row is heuristic
+    mine = graph_store.open_read(store_of(workspace.app))
+    lib = graph_store.open_read(store_of(workspace.lib))
+    try:
+        assert all(graph_store.node(mine, n.key) is not None for n in sub.nodes if n.kind != "link")  # app's own nodes
+        assert all(graph_store.node(lib, n.key) is None for n in sub.nodes)  # and none of lib's store
+    finally:
+        mine.close()
+        lib.close()
+    assert {i.repo for i in sub.indexed} == {"", "lib"}  # the sibling a link node names has its own index line
+    # a line removed since the relink: the links file still holds the row, and the gate drops it
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True)
+    assert http_rows() == app_calls_lib(workspace)
+    gone = flow_of_app(workspace, "app/client.py", gated_links())
+    assert [n for n in gone.nodes if n.kind == "link"] == [] and {i.repo for i in gone.indexed} == {""}
+    # a repository other than the consumer reads no link node, whatever the rows say
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
+    assert [n for n in flow_of_app(workspace, "app/client.py", gated_links(), workspace.lib_id).nodes
+            if n.kind == "link"] == []
+    assert [n for n in flow_of_app(workspace, "app/client.py", None).nodes if n.kind == "link"] == []
+
+
+def test_link_node_label_is_cleaned(workspace, monkeypatch):
+    from agentflow.graph_link import Row
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    set_up_http(workspace, "declared")
+    held = gated_links()
+
+    def row(provider_path: str) -> Row:
+        return Row(workspace.lib_id, provider_path, provider_path, "http:GET:/v1/x", "http", workspace.app_id,
+                   "app/client.py", 9, "heuristic")
+
+    long_path = "d/" * 30 + "api.py"
+    odd = dataclasses.replace(held, rows=(row('a"]b.py'), row(long_path)))
+    sub = flow_of_app(workspace, "app/client.py", odd)
+    [link] = [n for n in sub.nodes if n.kind == "link"]  # the row with `"]` in its path fails safe_row and is dropped
+    assert link.key == f"link:{workspace.lib_id}:{long_path}:http:GET:/v1/x"
+    assert len(link.label) == 80 and link.label.endswith("...") and link.label.startswith("lib: d/d/")
+    assert all('"' not in n.label and "]" not in n.label for n in sub.nodes)
+
+
+# --------------------------------------------------------------------------- K6: the repos view
+
+
+def test_repos_edges_equal_the_grouped_rows(workspace):  # success criterion 7
+    from collections import Counter
+
+    from agentflow import graph_impact, graph_walk
+
+    set_up_http(workspace, "declared")
+    held = gated_links()
+    sub = graph_walk.repos(held)
+    expected = Counter((r.consumer, r.provider, r.grain, r.confidence) for r in held.rows
+                       if graph_impact.safe_row(r, held.repos))
+    assert any(grain == "http" for _, _, grain, _ in expected) and len(expected) >= 2  # the control has http and more
+    got = {(e.src, e.dst, e.kind, e.label, e.heuristic) for e in sub.edges}
+    assert len(got) == len(sub.edges)
+    assert got == {(f"repo:{c}", f"repo:{p}", "link", f"{grain} x{count}", conf == "heuristic")
+                   for (c, p, grain, conf), count in expected.items()}
+    stray = next(n for n in sub.nodes if n.key == f"repo:{workspace.stray_id}")
+    assert stray.label == "repo stray" and stray.kind == "repo" and stray.layer == 0
+    assert not any(workspace.stray_id in (e.src, e.dst) for e in sub.edges)  # a repository with no row is still a node
+    assert {n.label for n in sub.nodes} == {"repo lib", "repo app", "repo stray"}
+    assert [i.repo for i in sub.indexed] == ["app", "lib", "stray"] and sub.stopped is False
+
+
+def test_repos_drops_undeclared_http(workspace):
+    from agentflow import graph_walk
+
+    relink()  # the fixture's links hold no http row until a line declares one
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
+    relink()
+    assert any(r.grain == "http" for r in links().rows)
+    assert any(e.label.startswith("http ") for e in graph_walk.repos(gated_links()).edges)
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True)  # the line is gone; the links file is not
+    assert any(r.grain == "http" for r in links().rows)
+    sub = graph_walk.repos(gated_links())
+    assert not any(e.label.startswith("http ") for e in sub.edges) and sub.edges  # the other grains stay
+
+
+def test_repos_drops_a_share_none_member_read_now(workspace):
+    from agentflow import graph_walk
+
+    relink()
+    assert any(workspace.lib_id in (e.src[5:], e.dst[5:]) for e in graph_walk.repos(gated_links()).edges)
+    set_pack(workspace.lib, pack_text({"enabled": True, "share": "none"}))  # no relink: the file still holds lib's rows
+    assert any(r.provider == workspace.lib_id for r in links().rows)
+    sub = graph_walk.repos(gated_links())
+    assert f"repo:{workspace.lib_id}" not in {n.key for n in sub.nodes}
+    assert not any(workspace.lib_id in e.src or workspace.lib_id in e.dst for e in sub.edges)
+    assert "lib" not in {i.repo for i in sub.indexed}
+
+
+def diagram_repos(capsys, *extra: str) -> tuple[int, str]:
+    from agentflow import flow
+
+    code = flow.main(["graph", "diagram", "repos", *extra])
+    return code, capsys.readouterr().out
+
+
+def test_diagram_repos_byte_stable(workspace, monkeypatch, capsys):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    monkeypatch.chdir(workspace.app)
+    set_up_http(workspace, "declared")
+    first = diagram_repos(capsys)
+    assert first[0] == 0 and first[1].splitlines()[:1] == ["%% agentflow graph diagram repos"]
+    assert "flowchart LR" in first[1] and "repo lib" in first[1] and "repo stray" in first[1]
+    assert diagram_repos(capsys) == first
+    as_json = diagram_repos(capsys, "--json")
+    assert as_json[0] == 0 and json.loads(as_json[1])["view"] == "repos"
+    assert diagram_repos(capsys, "--json") == as_json
+
+
+def test_diagram_repos_refusals(workspace, monkeypatch, capsys):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    monkeypatch.chdir(workspace.app)
+    relink()
+    assert diagram_repos(capsys)[0] == 0
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=False)
+    assert diagram_repos(capsys) == (1, "error: cross-repository links are off (workspace.graph)\n")
+    assert diagram_repos(capsys, "--json") == (1, "error: cross-repository links are off (workspace.graph)\n")
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True)
+    graph_links.links_path().unlink()
+    assert diagram_repos(capsys) == (1, "error: no links yet: run `agentflow graph build --all`\n")

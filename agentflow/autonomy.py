@@ -294,9 +294,15 @@ def asked_again(run: Run, key: str, questions: list[dict]) -> bool:
 
 def runner_settles(cfg: Config, run: Run, kind: str, key: str, questions: list[dict]) -> bool:
     """Whether the runner takes this stop over (`Resolver.take_over`), so no human is told of it yet: `eligible`, and
-    for questions not a set it already answered on this step."""
+    for questions not a set it already answered on this step. With `autonomy.precedent: observe`, a set with an
+    accepted precedent is a person's: they answer it with the earlier decision in front of them."""
     if not eligible(cfg, kind, key, questions):
         return False
+    if asks(kind, questions) and cfg.autonomy.get("precedent", "off") == "observe":
+        from agentflow import precedent  # imported here: precedent's own imports reach modules that import this one
+
+        if precedent.held(run.events.read(), key):
+            return False
     return not asks(kind, questions) or not asked_again(run, key, questions)
 
 

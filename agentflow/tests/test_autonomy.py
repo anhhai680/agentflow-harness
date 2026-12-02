@@ -1303,3 +1303,99 @@ def test_a_replan_round_is_not_a_finding_round(run):
     assert autonomy.finding_rounds(run, "plan") == 0
     run.emit("phase_rejected", phase="plan", round=2, note="a finding", by=autonomy.AUTO_BY)
     assert autonomy.finding_rounds(run, "plan") == 1
+
+
+# --------------------------------------------------------------------------- precedents: observe holds a set for a human
+
+OBSERVE = {"autonomy": {"precedent": "observe"}}
+
+
+def found_for(run: Run, key: str, verdict: str = "accepted", option: str = "A") -> None:
+    entry = {"question": "q1", "candidates": ["n"], "proposed": {"node": "n", "option": option}, "verdict": verdict,
+             "why": "same call", "cite": "previously decided at docs/x.md:12", "quote": "We keep it."}
+    run.emit("precedent_found", key=key, entries=[entry])
+
+
+def held_checkpoint(flow, patch: dict | None = None) -> Run:
+    """A run waiting at the questions checkpoint with a recommended option (so the runner could settle it)."""
+    run = begin_asking(flow, [question("ambiguity")], {"autonomy": {"answer_recommended": False}})
+    assert go(flow, run) == "waiting_human"
+    flow.configure({**PIPE, **ASK_AT_CHECKPOINT, **(patch or {})}, autopilot=True)
+    return run
+
+
+def asked_questions(run: Run) -> list[hitl.Question]:
+    return [hitl.Question(q["id"], q["question"], [hitl.Option(o["key"], o["label"], o.get("recommended", False))
+                                                   for o in q["options"]], [], q["kind"])
+            for q in run.state["waiting"]["questions"]]
+
+
+def settles(flow, run: Run) -> bool:
+    return autonomy.runner_settles(flow.cfg, run, "checkpoint", ASKED, run.state["waiting"]["questions"])
+
+
+def test_an_accepted_precedent_goes_to_a_human(flow_repo, notified):
+    run = held_checkpoint(flow_repo, OBSERVE)
+    assert settles(flow_repo, run) is True  # nothing found yet: the runner would take the recommended answer
+    found_for(run, ASKED)
+    assert settles(flow_repo, run) is False
+    hitl.raise_hitl(flow_repo.cfg, run, "checkpoint", ASKED, "Answer the questions", asked_questions(run))
+    assert flow_repo.events(run, "hitl_raised")[-1]["notified"] is True
+
+
+def test_take_over_leaves_a_held_set(flow_repo, notified):
+    run = held_checkpoint(flow_repo, OBSERVE)
+    found_for(run, ASKED)
+    assert autonomy.Resolver(flow_repo.cfg, run, None).take_over() is False
+    assert not [e for e in flow_repo.events(run, "hitl_answered") if e.get("by") == "runner"]
+    assert run.state["waiting"]["key"] == ASKED
+
+
+def test_no_accepted_precedent_settles_as_today(flow_repo, notified):
+    run = held_checkpoint(flow_repo, OBSERVE)
+    before = settles(flow_repo, run)
+    found_for(run, ASKED, verdict="none")
+    assert settles(flow_repo, run) is before is True
+    found_for(run, ASKED, verdict="refused:absent")
+    assert settles(flow_repo, run) is True
+
+
+def test_precedent_off_settles_as_today_even_with_an_accepted_found(flow_repo, notified):
+    run = held_checkpoint(flow_repo, {"autonomy": {"precedent": "off"}})
+    found_for(run, ASKED)
+    assert settles(flow_repo, run) is True
+
+
+def test_an_answered_precedent_does_not_hold_a_later_raise(flow_repo, notified):
+    run = held_checkpoint(flow_repo, OBSERVE)
+    found_for(run, ASKED)
+    assert answer(run, ASKED, {"q1": "A"}, by="me")
+    asked = asked_questions(run) if run.state["waiting"] else [hitl.Question(
+        "q1", "Lưu trong bao lâu?", [hitl.Option("A", "1 giờ", True), hitl.Option("B", "1 ngày")], [], "ambiguity")]
+    hitl.raise_hitl(flow_repo.cfg, run, "checkpoint", ASKED, "again", asked)
+    assert settles(flow_repo, run) is True  # the found on the first raise does not follow the new one
+
+
+def agreed_events(flow, run: Run) -> list[dict]:
+    return flow.events(run, "precedent_agreed")
+
+
+def test_a_checkpoint_cleared_in_questions_md_records_agreement_once(flow_repo, notified):
+    run = held_checkpoint(flow_repo, OBSERVE)
+    found_for(run, ASKED, option="A")
+    hitl.write_answers(run.questions_path(), {"q1": "B"})  # a person edits the Answer: line
+    assert go(flow_repo, run) == "awaiting_approval"
+    assert [e["by"] for e in flow_repo.events(run, "checkpoint_cleared")] == ["questions.md"]
+    (agreed,) = agreed_events(flow_repo, run)
+    assert (agreed["key"], agreed["question"], agreed["option"], agreed["answered"], agreed["agreed"]) == \
+        (ASKED, "q1", "A", "B", False)
+
+
+def test_answering_first_and_then_clearing_still_records_one_agreement(flow_repo, notified):
+    run = held_checkpoint(flow_repo, OBSERVE)
+    found_for(run, ASKED, option="A")
+    assert answer(run, ASKED, {"q1": "A"}, by="me")
+    assert len(agreed_events(flow_repo, run)) == 1
+    assert go(flow_repo, run) == "awaiting_approval"
+    (agreed,) = agreed_events(flow_repo, run)
+    assert agreed["agreed"] is True
