@@ -107,22 +107,22 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agentflow.gate_report
   - `leave(None)` does nothing.
   - `running` skips files that are unreadable, over 4 KiB, not JSON or not regular, and entries whose pid is dead (`os.kill(pid, 0)` raising `ProcessLookupError`). It removes a dead pid's file and never raises.
 
-- [ ] **Step 1: Write the failing tests** (every call passes `root=tmp_path`):
+- [x] **Step 1: Write the failing tests** (every call passes `root=tmp_path`):
   - `test_enter_running_leave`: `enter("r1", "run-a", "engine_tests")` then `running()` shows one entry with `gate == "engine_tests"` and `pid == os.getpid()`. After `leave(path)`, `running() == []`.
   - `test_running_excludes_own_run`: entries of `run-a` and `run-b`, and `running(exclude_run="run-a")` holds only `run-b`'s.
   - `test_running_skips_dead_pid_and_garbage`: a hand-written entry with pid `2**22 + 12345` (dead), a non-JSON file, a symlink to an entry and a FIFO are all skipped. The dead pid's file is removed, and `running()` returns within 1 s.
   - `test_symlinked_dir_fails_open`: with `gates_running` a symlink, `enter(...)` is None and `running()` is `[]`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_registry.py --import-mode=prepend -q`
 Expected: FAIL, module not found.
 
-- [ ] **Step 3: Implement `agentflow/gate_registry.py`.** Import only `pack` and `safeio` at module level, because `gates` will import it. Write the entry with `safeio.write_new(path, json.dumps(...), mode=0o600)`. Read it with `safeio.read_bytes(path, 4096)` inside `try/except (OSError, ValueError)`.
+- [x] **Step 3: Implement `agentflow/gate_registry.py`.** Import only `pack` and `safeio` at module level, because `gates` will import it. Write the entry with `safeio.write_new(path, json.dumps(...), mode=0o600)`. Read it with `safeio.read_bytes(path, 4096)` inside `try/except (OSError, ValueError)`.
 
-- [ ] **Step 4: Run the tests and see them pass** (the same command). Expected: `4 passed`.
+- [x] **Step 4: Run the tests and see them pass** (the same command). Expected: `4 passed`.
 
-- [ ] **Step 5: Commit**: `git add agentflow/gate_registry.py agentflow/tests/test_gate_registry.py`, with the message "Add the machine-wide registry of running full-tier gates".
+- [x] **Step 5: Commit**: `git add agentflow/gate_registry.py agentflow/tests/test_gate_registry.py`, with the message "Add the machine-wide registry of running full-tier gates".
 
 ---
 

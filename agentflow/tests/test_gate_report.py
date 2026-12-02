@@ -26,6 +26,14 @@ def test_refuses_doctype_and_entity():
         assert failed_paths(prefix + bad_file, tail, TRACKED, PATTERNS) == ["tests/test_a.py"]
 
 
+def test_refuses_doctype_in_utf16_report():
+    tail = "FAILED tests/test_a.py::t - assert 1"
+    text = ('<?xml version="1.0" encoding="utf-16"?><!DOCTYPE x [<!ENTITY e "v">]>'
+            '<testsuite><testcase file="tests/pkg/test_b.py"><failure/></testcase></testsuite>')
+    for encoding in ("utf-16", "utf-32"):
+        assert failed_paths(text.encode(encoding), tail, TRACKED, PATTERNS) == ["tests/test_a.py"]
+
+
 def test_malformed_or_oversized_report_falls_back_to_tail():
     tail = "FAILED tests/test_a.py::t - assert 1"
     assert failed_paths(b"<testsuite><testcase", tail, TRACKED, PATTERNS) == ["tests/test_a.py"]

@@ -27,8 +27,10 @@ def failed_paths(report: bytes | None, tail: str, tracked: Collection[str], patt
 
 
 def _readable(report: bytes) -> bool:
-    """False for a report over `REPORT_MAX_BYTES` or one that opens a DOCTYPE or an ENTITY, in any case."""
-    if len(report) > REPORT_MAX_BYTES:
+    """False for a report over `REPORT_MAX_BYTES`, one with a NUL byte (UTF-16 and UTF-32 spell a DOCTYPE with NULs,
+    which the search below would miss, and a JUnit report is ASCII-compatible text) or one that opens a DOCTYPE or an
+    ENTITY, in any case."""
+    if len(report) > REPORT_MAX_BYTES or b"\x00" in report:
         return False
     lowered = report.lower()
     return b"<!doctype" not in lowered and b"<!entity" not in lowered
@@ -38,7 +40,7 @@ def _from_report(report: bytes, tracked: Collection[str]) -> list[str]:
     """The `file` (or the longest tracked `classname` prefix) of each JUnit test case that has a failure or an error."""
     try:
         root = ET.fromstring(report)
-    except (ET.ParseError, ValueError):
+    except (ET.ParseError, ValueError, RecursionError):
         return []
     out: list[str] = []
     for case in root.iter("testcase"):
