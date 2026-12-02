@@ -502,9 +502,9 @@ Commit message: "File queued review findings as GitHub issues after finish opens
 - Consumes: the names frozen in Global Constraints.
 - Produces: none.
 
-- [ ] **Step 1: Write the doc lines and the changelog entry**, then rename `## [Unreleased]` to `## [3.29] - <today>` and open a fresh empty `## [Unreleased]` above it. Bump both version strings to the same value.
+- [x] **Step 1: Write the doc lines and the changelog entry**, then rename `## [Unreleased]` to `## [3.29] - <today>` and open a fresh empty `## [Unreleased]` above it. Bump both version strings to the same value.
 
-- [ ] **Step 2: Run the packaging and portability tests**
+- [x] **Step 2: Run the packaging and portability tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS
@@ -515,7 +515,7 @@ Expected: `0 warnings`
 Run: `git diff --stat main -- agentflow/tests/fixtures/explain .agentflow`
 Expected: no output (the goldens and the pack are untouched)
 
-- [ ] **Step 3: Lint, then commit**
+- [x] **Step 3: Lint, then commit**
 
 Run: `uvx ruff@0.17.4 check .`, which must print `All checks passed!`.
 Commit message: "Document review findings filed as issues and release 3.29"

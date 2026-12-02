@@ -277,6 +277,7 @@ flowchart TB
 | | `carry.py` | Decides whether a plan task may resume the previous task's session. |
 | | `preflight.py` | Checks once that this machine can run the lane's gates. |
 | **Autonomy** | `autonomy.py` | `Resolver` sessions for stops, refine rounds on blocking findings, auto-answers to recommended questions (except `boundary` questions). |
+| | `finding_issues.py`, `finding_issue_lane.py` | Review findings queued by `autonomy.residual_findings: issue`, filed as one GitHub issue each after `finish` opens the PR (`finding_untracked` when one cannot be). |
 | | `doubt.py` | Adversarial review of a spec or plan before approval, reconcile rounds, dispositions and stop rules. |
 | | `overlays.py` | The security overlay: extra skills, a review agent and an approval note when `security_path` holds. |
 | **Safety** | `guards.py` | Refuses forbidden paths, `.agentflow/**`, moving `HEAD`, user-only skills and rejected trailers. |

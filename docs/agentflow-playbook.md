@@ -415,6 +415,7 @@ By default the runner never merges: the run ends with the PR ready for review an
 | `security_path` | The change touches the security overlay's paths (an unknown answer counts as touching them) |
 | `vuln_code_change` | A vuln run changed a file outside `vuln.dependency_files` |
 | `human_override` | You accepted a failed check in this run: a `new_advisory`, `dependency_review_failed` or `conformance_failed` approval, or a constraint override |
+| `findings_filed` | The run filed review findings as issues (`autonomy.residual_findings: issue`); no person approved them, so the PR waits for one |
 | `base_moving` | The base moved again after `ci.sync_rounds` syncs |
 | `blocked` | GitHub still waits on a required review or check |
 | `unstable` | A non-required check failed |
@@ -425,6 +426,16 @@ By default the runner never merges: the run ends with the PR ready for review an
 **`merge_failed`.** GitHub refused the merge for another reason (the repository disallows the method, the token lacks permission, an outage). The run stops with this kind; no resolver session retries a merge. `agentflow approve <run> <key>` waits for CI once more and tries the merge once, and `agentflow reject <run> <key>` ends the run with the PR ready for review. `agentflow doctor` warns beforehand when the repository's settings disallow `ci.merge_method`.
 
 **What you see.** A merged run is `done`, as before. The run's activity shows `pr_merged` (url, sha, method), the PR gets a comment naming the run, the remote branch is deleted (a failure there is a `branch_delete_failed` event, never a stop), the run's claim on `origin` is released and you get a notification. `agentflow scorecard` and the Metrics tab count the signals `auto_merged` and `auto_merge_skipped:<reason>`. Nothing turns it on in a pack that doesn't write `ci.auto_merge`, and the Settings page cannot change it.
+
+### Review findings filed as issues
+
+With `autonomy.residual_findings: issue` (the engine's default for a pack with no `autonomy:` block; §14), a phase with `needs_approval: false` whose refine rounds still leave `medium` or `high` findings goes on, and so does a plan task's per-task review that still has them after its last round. The runner queues each finding (`findings_queued`) and, once `finish` has opened the PR, opens one GitHub issue per finding (`finding_issue_opened`, labelled `agentflow:review-finding` and `severity:<level>`, which the engine's default `issues.lane_labels` maps to the `bug` lane), then rewrites the PR's description so "Findings left open" links each one. A `critical`, unknown, empty or missing severity still goes to a human, and so does every finding of a `vuln` run or a run under the security overlay: nothing is filed for them.
+
+**`finding_untracked`.** When an issue cannot be filed (`gh` fails, a label cannot be made), the run stops with this kind, which the runner never resolves by itself. `agentflow retry <run> <key>` files the ones still unfiled; `agentflow approve <run> <key>` waives them, and the PR then carries them as text; `agentflow reject <run> <key>` ends the run.
+
+**Order under `policy.enforce: block`.** The conformance audit runs first and can stop `finish`, then the runner pushes and opens the PR, and only then files the issues, so a run blocked by conformance files nothing.
+
+**Conformance and auto-merge.** A filed finding was never approved by a person, so the conformance audit reports the obligations it touches as missed (as it does for a carried finding), and `ci.auto_merge` skips the merge with `findings_filed`: you read the issues and merge the PR yourself.
 
 ## 9. Unattended runs and the module queue
 
