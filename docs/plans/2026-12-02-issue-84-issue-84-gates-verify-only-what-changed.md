@@ -285,7 +285,7 @@ Security overlay: `safeio.py` changes, so plan and review this task with `securi
   - `views.running_gate(run, events, now) -> dict | None`, returning `{"key", "gate", "tier", "elapsed_s", "timeout_s", "expected_s", "last"}`. The entry is the last `gate_started` with no later `gate_result` of the same `key` and `gate`, while the runner is alive. Otherwise None.
   - `views.gate_line(info: dict) -> str`, e.g. `engine_tests · full · 63 / 90 min · ~70 min expected · last: "[ 91%]"`. It leaves out the `~… expected` part when `expected_s` is None, and the `last:` part when `last` is empty.
 
-- [ ] **Step 1: Write the failing tests**:
+- [x] **Step 1: Write the failing tests**:
   - In `test_hardening.py`, `test_read_tail_refuses_symlink_and_fifo`: a symlink raises `SymlinkRefused`, a FIFO raises `ValueError` without blocking, a missing file gives None, and a 10 KiB file with `limit=4096` gives its last 4096 bytes.
   - In `test_views.py`:
     - `test_running_gate_line`: events `gate_started{key:"verify/verify", gate:"engine_tests", tier:"full", timeout_s:5400, expected_s:4200}` 63 min before `now`, and the log's last line `[ 91%]`. `gate_line(...)` is `engine_tests · full · 63 / 90 min · ~70 min expected · last: "[ 91%]"`.
@@ -294,19 +294,19 @@ Security overlay: `safeio.py` changes, so plan and review this task with `securi
     - `test_board_and_agents_tables_show_running_gate`: `board_table` and `agents_table` contain the line.
   - In `test_dashboard_js.py`, `running line is text`: a card whose `running_gate.last` is `<img src=x onerror=alert(1)>` renders it via `textContent`, so no `img` element exists.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_views.py agentflow/tests/test_dashboard_js.py agentflow/tests/test_hardening.py --import-mode=prepend -q`
 Expected: the new tests FAIL.
 
-- [ ] **Step 3: Implement**:
+- [x] **Step 3: Implement**:
   - `read_tail` follows `read_bytes`'s pattern (`_open(path, os.O_RDONLY)`, `fstat` regular, `seek(max(0, size - limit))`).
   - `running_gate` reads `run.gate_log_dir(key) / f"{gate}.log"` with `read_tail(..., 4096)` inside `try/except (OSError, ValueError)`, so an unreadable log gives `last = ""`. It takes the last non-empty line and removes ANSI CSI/OSC sequences, then every character with `unicodedata.category(c)[0] == "C"`, then cuts to 60 characters.
   - The JS builds the line with `textContent` only.
 
-- [ ] **Step 4: Run the tests and see them pass** (the same command). Expected: all pass.
+- [x] **Step 4: Run the tests and see them pass** (the same command). Expected: all pass.
 
-- [ ] **Step 5: Commit** the changed files, with the message "Show the running gate in status, agents and the run card".
+- [x] **Step 5: Commit** the changed files, with the message "Show the running gate in status, agents and the run card".
 
 ---
 
