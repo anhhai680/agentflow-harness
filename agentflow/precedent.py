@@ -8,8 +8,9 @@ proposal is untrusted. It is checked against the candidates the runner handed ov
 from __future__ import annotations
 
 import re
+import string
 import unicodedata
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -226,3 +227,89 @@ def inbox_lines(option: str, cite: str, quoted: str, why: str) -> list[str]:
     if why:
         lines.append(f"Model's reason (model text, not a citation): {why}")
     return lines
+
+
+# --- the event rules: what the run's own log says about a raise's precedents (plain event dicts, no I/O) ---
+
+ANSWERED = ("hitl_answered", "checkpoint_cleared")  # the events that settle a raise
+
+
+def _last_index(events: list[dict], key: str, kind: str) -> int | None:
+    found = None
+    for i, event in enumerate(events):
+        if isinstance(event, dict) and event.get("type") == kind and event.get("key") == key:
+            found = i
+    return found
+
+
+def _after(events: list[dict], start: int, key: str, kinds: Collection[str]) -> bool:
+    return any(isinstance(e, dict) and e.get("type") in kinds and e.get("key") == key for e in events[start + 1:])
+
+
+def current_found(events: list[dict], key: str) -> dict | None:
+    """The last `precedent_found` on `key` when nothing has settled the raise since."""
+    at = _last_index(events, key, "precedent_found")
+    if at is None or _after(events, at, key, ANSWERED):
+        return None
+    return events[at]
+
+
+def _entries(found: dict) -> list[dict]:
+    entries = found.get("entries")
+    return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+
+
+def held(events: list[dict], key: str) -> bool:
+    """Whether the raise on `key` has an accepted precedent, which a person answers."""
+    found = current_found(events, key)
+    return found is not None and any(e.get("verdict") == "accepted" for e in _entries(found))
+
+
+def reusable(events: list[dict], key: str, qids: Sequence[str]) -> dict | None:
+    """The `precedent_found` of the raise being resumed: no new `hitl_raised` on `key` since, and the same questions."""
+    at = _last_index(events, key, "precedent_found")
+    if at is None or _after(events, at, key, ANSWERED + ("hitl_raised",)):
+        return None
+    ids = [e.get("question") for e in _entries(events[at])]
+    return events[at] if ids == list(qids) else None
+
+
+def open_session(events: list[dict], key: str) -> dict | None:
+    """The last `precedent_started` on `key` that no `precedent_found` followed: a session that began and never ended."""
+    at = _last_index(events, key, "precedent_started")
+    if at is None or _after(events, at, key, ("precedent_found",)):
+        return None
+    return events[at]
+
+
+def answer_key(answer: str, keys: Sequence[str]) -> str | None:
+    """The option key a free-text answer starts with (`b.`, `B, because ...`), as the key is written; None otherwise."""
+    words = answer.split() if isinstance(answer, str) else []
+    if not words:
+        return None
+    head = words[0].casefold().rstrip(string.punctuation)
+    return next((k for k in keys if k.casefold() == head), None)
+
+
+def agreements(events: list[dict], key: str, answers: Mapping[str, str]) -> list[dict]:
+    """One `precedent_agreed` payload per accepted precedent the answers cover, once per `precedent_found` on `key`."""
+    at = _last_index(events, key, "precedent_found")
+    if at is None or _after(events, at, key, ("precedent_agreed",)):
+        return []
+    raised = _last_index(events, key, "hitl_raised")
+    keys: dict[str, list[str]] = {}
+    if raised is not None and isinstance(events[raised].get("questions"), list):
+        for q in events[raised]["questions"]:
+            if isinstance(q, dict) and isinstance(q.get("id"), str):
+                keys[q["id"]] = sorted(_option_keys(q))
+    out = []
+    for entry in _entries(events[at]):
+        qid = entry.get("question")
+        if entry.get("verdict") != "accepted" or not isinstance(qid, str) or qid not in answers:
+            continue
+        proposed = entry.get("proposed") if isinstance(entry.get("proposed"), dict) else {}
+        option = proposed.get("option")
+        given = answer_key(answers[qid], keys.get(qid, []))
+        out.append({"key": key, "question": qid, "node": proposed.get("node"), "option": option, "answered": given,
+                    "agreed": given is not None and given == option})
+    return out

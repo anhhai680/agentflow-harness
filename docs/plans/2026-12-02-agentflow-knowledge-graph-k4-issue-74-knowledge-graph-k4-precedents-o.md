@@ -181,20 +181,20 @@ Expected: FAIL (`ModuleNotFoundError: agentflow.precedent`).
   `precedent_found` shape (written by Task 6): `{"key", "entries": [{"question", "candidates": [node ids], "proposed": {"node", "option"} | None, "verdict", "why"?, "cite"?, "quote"?}], "error"?}` — `why`, `cite`, `quote` only on an accepted entry (`cite`/`quote` are `citation()`'s checked repository values, never model text).
   `precedent_agreed` shape: `{"key", "question", "node", "option", "answered", "agreed"}`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_answer_key`: keys `("A","B")`: `"B"`→`"B"`, `"b."`→`"B"`, `"B, because…"`→`"B"`, `"b)"`→`"B"`, `"go with the second"`→`None`, `"C"`→`None`, `""`→`None`.
   - `test_held`: accepted entry → True; only `none`/`refused:*` → False; an accepted found followed by `hitl_answered` on the key → False; a found on another key → False.
   - `test_reusable`: same qids and no `hitl_raised` after → the event; a `hitl_raised` after it → None; different qids → None.
   - `test_agreements`: found with accepted `q1` (option `B`), `q2` none; `hitl_raised` questions with option keys; answers `{"q1": "b."}` → one dict `{"key", "question": "q1", "node", "option": "B", "answered": "B", "agreed": True}`; `{"q1": "free text"}` → `answered None, agreed False`; `{"q1": "A"}` → `agreed False`.
   - `test_agreements_once_per_found`: a `precedent_agreed` on the key after the found → `[]`; no found → `[]`.
 
-- [ ] **Step 2: Run to verify they fail** (Task 2's command). Expected: FAIL (names missing).
+- [x] **Step 2: Run to verify they fail** (Task 2's command). Expected: FAIL (names missing).
 
-- [ ] **Step 3: Implement.** `answer_key`: first whitespace token, `casefold()`, trailing `string.punctuation` stripped, compared to each key casefolded; return the key as written. `agreements` reads option keys from the last `hitl_raised` on `key` (its `questions[].options[].key`). All take plain event dicts; no I/O.
+- [x] **Step 3: Implement.** `answer_key`: first whitespace token, `casefold()`, trailing `string.punctuation` stripped, compared to each key casefolded; return the key as written. `agreements` reads option keys from the last `hitl_raised` on `key` (its `questions[].options[].key`). All take plain event dicts; no I/O.
 
-- [ ] **Step 4: Run to verify they pass.** Expected: PASS.
+- [x] **Step 4: Run to verify they pass.** Expected: PASS.
 
-- [ ] **Step 5: Commit** — `Add the precedent event rules: held, reuse and agreement`
+- [x] **Step 5: Commit** — `Add the precedent event rules: held, reuse and agreement`
 
 ---
 

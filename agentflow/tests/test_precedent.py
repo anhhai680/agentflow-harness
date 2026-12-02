@@ -218,3 +218,93 @@ def test_inbox_lines():
         "Model's reason (model text, not a citation): ...",
     ]
     assert len(precedent.inbox_lines("A", "c", "q", "")) == 2
+
+
+# --- the event rules ---
+
+KEY = "plan/plan"
+
+
+def found(key=KEY, entries=None, **extra):
+    entries = entries if entries is not None else [
+        {"question": "q1", "candidates": ["n1"], "proposed": {"node": "n1", "option": "B"}, "verdict": "accepted",
+         "why": "same call", "cite": "c", "quote": "q"},
+        {"question": "q2", "candidates": [], "proposed": None, "verdict": "none"},
+    ]
+    return {"type": "precedent_found", "key": key, "entries": entries, **extra}
+
+
+def raised(key=KEY, qids=("q1", "q2")):
+    questions = [{"id": q, "options": [{"key": "A"}, {"key": "B"}]} for q in qids]
+    return {"type": "hitl_raised", "key": key, "questions": questions}
+
+
+def answered(key=KEY, type_="hitl_answered"):
+    return {"type": type_, "key": key}
+
+
+def test_answer_key():
+    keys = ("A", "B")
+    for text, want in [("B", "B"), ("b.", "B"), ("B, because it is safer", "B"), ("b)", "B"),
+                       ("go with the second", None), ("C", None), ("", None), ("   ", None)]:
+        assert precedent.answer_key(text, keys) == want, text
+
+
+def test_held():
+    assert precedent.held([raised(), found()], KEY) is True
+    none_only = [{"question": "q1", "candidates": [], "proposed": None, "verdict": "none"},
+                 {"question": "q2", "candidates": ["n"], "proposed": {"node": "n", "option": "A"}, "verdict": "refused:absent"}]
+    assert precedent.held([found(entries=none_only)], KEY) is False
+    assert precedent.held([found(), answered()], KEY) is False
+    assert precedent.held([found(), answered(type_="checkpoint_cleared")], KEY) is False
+    assert precedent.held([found(key="other/step")], KEY) is False
+    assert precedent.held([found(), answered(), found()], KEY) is True
+    assert precedent.held([], KEY) is False
+
+
+def test_current_found_is_the_last_unanswered():
+    first, second = found(entries=[]), found()
+    assert precedent.current_found([first, second], KEY) is second
+    assert precedent.current_found([first, answered()], KEY) is None
+    assert precedent.current_found([answered(key="other"), first], KEY) is first
+
+
+def test_reusable():
+    f = found()
+    assert precedent.reusable([raised(), f], KEY, ["q1", "q2"]) is f
+    assert precedent.reusable([f, raised()], KEY, ["q1", "q2"]) is None
+    assert precedent.reusable([raised(), f, raised(key="other")], KEY, ["q1", "q2"]) is f
+    assert precedent.reusable([raised(), f], KEY, ["q1"]) is None
+    assert precedent.reusable([raised(), f], KEY, ["q1", "q3"]) is None
+    assert precedent.reusable([raised(), f, answered()], KEY, ["q1", "q2"]) is None
+
+
+def test_open_session():
+    started = {"type": "precedent_started", "key": KEY}
+    assert precedent.open_session([started], KEY) is started
+    assert precedent.open_session([started, found()], KEY) is None
+    assert precedent.open_session([started, {"type": "precedent_started", "key": "x"}], KEY) is started
+    assert precedent.open_session([found(), started], KEY) is started
+    assert precedent.open_session([], KEY) is None
+
+
+def test_agreements():
+    events = [raised(), found()]
+    assert precedent.agreements(events, KEY, {"q1": "b."}) == [
+        {"key": KEY, "question": "q1", "node": "n1", "option": "B", "answered": "B", "agreed": True}]
+    got = precedent.agreements(events, KEY, {"q1": "free text"})
+    assert got[0]["answered"] is None and got[0]["agreed"] is False
+    got = precedent.agreements(events, KEY, {"q1": "A", "q2": "B"})
+    assert [(g["question"], g["answered"], g["agreed"]) for g in got] == [("q1", "A", False)]
+    assert precedent.agreements(events, KEY, {"q2": "B"}) == []
+    assert precedent.agreements(events, KEY, {"q1": 7})[0]["agreed"] is False
+
+
+def test_agreements_once_per_found():
+    agreed = {"type": "precedent_agreed", "key": KEY, "question": "q1"}
+    assert precedent.agreements([raised(), found(), agreed], KEY, {"q1": "B"}) == []
+    assert precedent.agreements([raised()], KEY, {"q1": "B"}) == []
+    # a later found on the key is a new raise: it is counted again
+    assert len(precedent.agreements([raised(), found(), agreed, raised(), found()], KEY, {"q1": "B"})) == 1
+    # the answer already settled the raise: still counted, once
+    assert len(precedent.agreements([raised(), found(), answered()], KEY, {"q1": "B"})) == 1
