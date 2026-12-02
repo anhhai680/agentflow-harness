@@ -7,10 +7,15 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.29] - 2026-12-02
+## [3.30] - 2026-12-02
 
 ### Added
 - K4 precedents in observe mode (`autonomy.precedent: observe`, `graph.precedent_max_age_days`): when a run asks a human a question, the runner looks in the pinned knowledge graph for an earlier human decision and shows it beside the question in the inbox file and on the dashboard card. It never answers for the human, and a set with an accepted precedent is never taken by the runner. New events `precedent_started`, `precedent_found` and `precedent_agreed`, and the `precedent_agreement` signal.
+
+## [3.29] - 2026-12-02
+
+### Changed
+- This repository's pack turns on the GitHub issue sync (`issues.sync_label: "*"`), so every open issue of agentflow-harness shows as a Backlog card on the dashboard.
 
 ## [3.28] - 2026-12-02
 
