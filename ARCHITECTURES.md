@@ -264,6 +264,9 @@ flowchart TB
 | | `flow_control.py` | `StepControl`: walks a phase's steps and handles `when`/`unless`, groups with `repeat`, checkpoints, gate steps, `foreach`, `finish` and `ci`. Also produces the dry-run output. |
 | | `keepawake.py` | Holds a sleep inhibitor (`caffeinate` or `systemd-inhibit`) while a run advances. |
 | **Agent step** | `lanes.py` | `Executor.run_agent_step`: budget → model and effort → prompt → call → guards → result → gates and fix loop → rollover → commit. |
+| | `gates.py` | Runs a step's gates: the full, affected or skipped tier of each, the live `<gate>.log` (written as the command prints), the per-gate timeout (`timeout_min`), the `gate_started` event, and the optional JUnit `report`. |
+| | `gate_report.py` | Pure: the failed paths of a gate, read from its test report (or its output tail), each kept only when it is relative, free of `..`, tracked by git and matched by the gate's globs. Feeds the failed-first fix round. |
+| | `gate_registry.py` | The machine-wide list of the full-tier gates running now (`<user state root>/gates_running/`), advice that fails open: a gate that timed out waits on it before its one retry. |
 | | `agents.py` | `ClaudeAgent` and `CodexAgent`: argv and env, stream-json parsing, cost and usage, interruptions. |
 | | `brief.py` | Renders the appended system prompt: repo rules, preamble, skill, briefs and the result contract, all read at the fork commit. |
 | **Lane mixins** | `feature_lane.py` | Plan tasks (`foreach: plan_task`), batching, per-task review, commits that tick `- [ ]`, `finish`, and the PR body (with its Cross-repository impact section and `impact_listed` when the run pinned links). |
@@ -450,9 +453,13 @@ sequenceDiagram
         R->>E: guard_violation → stop for a human
     end
     R->>W: take_result (copy into run dir, then parse)
-    R->>G: run the step's gates
+    R->>G: run the step's gates (the log streams to a file under gates/, gate_started names the gate for status)
+    alt a gate timed out
+        R->>G: wait for other runs' full-tier gates (gate_registry), run it once more, else stop gate_timeout
+    end
     alt gates fail
-        R->>A: resume same session with gate output (fix loop, up to fix_attempts)
+        R->>G: affected tier on the failed tests first (gate_report), the full set only when that passes
+        R->>A: resume same session with gate output (fix loop, up to fix_attempts, at most two full runs of a gate with affected)
     end
     opt context above rollover_pct
         R->>A: fresh session with handoff (max_rollovers, then human)

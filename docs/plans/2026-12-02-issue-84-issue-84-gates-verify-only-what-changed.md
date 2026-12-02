@@ -486,12 +486,12 @@ Expected: all pass.
 - Modify: `pyproject.toml` and `agentflow/pack.py`: version `3.29` → `3.30`, or past whatever `main` holds then. Rename `[Unreleased]` to `## [3.30] - <date>` and add a fresh `## [Unreleased]`.
 - Modify: `agentflow/pack_fix.py`, only if a task dropped or reworded engine prompt text (none is planned).
 
-- [ ] **Step 1: Run the packaging and portability tests** after the version bump:
+- [x] **Step 1: Run the packaging and portability tests** after the version bump:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: all pass.
 
-- [ ] **Step 2: Run the spec's checks**:
+- [x] **Step 2: Run the spec's checks**:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gates.py agentflow/tests/test_gate_live.py agentflow/tests/test_gate_timeout.py agentflow/tests/test_gate_report.py agentflow/tests/test_gate_registry.py --import-mode=prepend -q`
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_agent_step.py agentflow/tests/test_views.py agentflow/tests/test_config_edit.py agentflow/tests/test_doctor.py agentflow/tests/test_signals.py --import-mode=prepend -q`
@@ -499,7 +499,7 @@ Run: `uvx ruff@0.17.4 check .`, and expect `All checks passed!`
 Run: `bin/agentflow validate`, and expect `0 warnings`
 Run: `git diff --exit-code agentflow/tests/fixtures/explain/`, and expect exit 0
 
-- [ ] **Step 3: Commit** the docs, changelog and version files, with the message "Document live gates, gate timeouts and failed-first fix rounds".
+- [x] **Step 3: Commit** the docs, changelog and version files, with the message "Document live gates, gate timeouts and failed-first fix rounds".
 
 ---
 
