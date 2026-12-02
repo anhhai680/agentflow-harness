@@ -504,6 +504,7 @@ The keys are:
    - The time saving comes from overlap: the draft PR opens as soon as `verify` is green, so CI runs while `branch_review` runs (E.4), and CI wakes the run when it finishes (E.5).
    - The key is dropped from the config table.
    - Rejected: CI as optional evidence. It would add an evidence kind to the conformance audit and a protected key. CI's environment differs from the local one. And the overlap already removes most of the wait.
+   - **Reversed (2026-12-02, GitHub issue #84) for packs that opt in:** with `verify.evidence: ci`, the pack's named CI checks passing on the exact pushed commit satisfy `gates:verify`, with an automatic local fallback; the default stays `local`, which keeps this decision as written. See `docs/agentflow-issue-84-proposal.md` ("CI evidence").
 
 4. **`parallel.max_subagents` defaults to 1 (off) until T5 is proven, then 3.**
    - The engine default becomes 3 once T5's scorecard is green on 5 real runs. 3 is the low end of the data's typical independent width (2–4) and matches dsh-superagent's default.
