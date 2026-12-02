@@ -54,7 +54,7 @@ def look(flow_repo, run, questions=(QUESTION,), kind="needs_human", key=KEY):
 def test_an_accepted_precedent_is_recorded_and_shown(prepo):
     run = pinned(prepo)
     node = _decision(prepo, run)
-    prepo.script({SESSION: [_reply(node, "A")]})
+    prepo.script({SESSION: [_reply("c1", "A")]})
     shown = look(prepo, run)
     found = events(run, "precedent_found")
     assert len(found) == 1 and found[0]["key"] == KEY
@@ -72,7 +72,8 @@ def test_the_session_prompt_marks_candidates_as_data(prepo):
     prepo.script({SESSION: [_reply(None, None)]})
     look(prepo, run)
     (prompt,) = prompts(prepo, SESSION)
-    assert precedent_lane.DATA_LEAD in prompt and f"node={node}" in prompt and "Change nothing" in prompt
+    assert precedent_lane.DATA_LEAD in prompt and "candidate=c1" in prompt and "Change nothing" in prompt
+    assert node not in prompt  # the real node id is never given to the model
     assert events(run, "precedent_found")[0]["entries"][0]["verdict"] == "none"
 
 
@@ -92,6 +93,21 @@ def test_a_proposal_off_the_list_is_refused(prepo):
     prepo.script({SESSION: [_reply("x:decision:other.md#made-up", "A")]})
     assert look(prepo, run) == {}
     assert events(run, "precedent_found")[0]["entries"][0]["verdict"] == "refused:not_a_candidate"
+
+
+def test_a_prose_decision_is_proposed_accepted_and_shown(flow_repo):
+    flow_repo.configure({**BIG, **GRAPH, **OBSERVE})
+    _commit(flow_repo.root, {**CODE, "docs/decisions.md": "# Decisions log\n\n## Decisions\n\n- Use YAML for the widget config\n"})
+    run = pinned(flow_repo)
+    node = _decision(flow_repo, run)
+    assert " " in node  # the id holds the item's text, spaces and all
+    flow_repo.script({SESSION: [_reply("c1", "A")]})
+    shown = look(flow_repo, run)
+    (prompt,) = prompts(flow_repo, SESSION)
+    assert "candidate=c1" in prompt and node not in prompt
+    entry = events(run, "precedent_found")[0]["entries"][0]
+    assert entry["verdict"] == "accepted" and entry["candidates"] == [node] and entry["proposed"]["node"] == node
+    assert shown["q1"][0].startswith("Precedent: option A, previously decided at docs/decisions.md:")
 
 
 def test_a_boundary_question_gets_no_retrieval(prepo):
@@ -118,8 +134,7 @@ def test_a_failed_session_is_an_error_and_todays_path(prepo, act):
 
 def test_an_edit_in_the_session_stops_the_run(prepo):
     run = pinned(prepo)
-    node = _decision(prepo, run)
-    prepo.script({SESSION: [{"write": {"src/widget.py": "x = 1\n"}, **_reply(node, "A")}]})
+    prepo.script({SESSION: [{"write": {"src/widget.py": "x = 1\n"}, **_reply("c1", "A")}]})
     ex = prepo.executor(run)
     assert ex.look_for_precedents("needs_human", KEY, [QUESTION]) == precedent_lane.STOPPED
     (tripped,) = events(run, "guard_tripped")
@@ -130,9 +145,8 @@ def test_an_edit_in_the_session_stops_the_run(prepo):
 
 def test_an_edit_in_the_session_refuses_a_restart_until_the_tree_is_back(prepo):
     run = pinned(prepo)
-    node = _decision(prepo, run)
     asks = {"result": {"status": "needs_human", "summary": "pick", "questions": [QUESTION]}}
-    prepo.script({SESSION: [{"write": {"src/widget.py": "x = 1\n"}, **_reply(node, "A")}], KEY: [asks, asks]})
+    prepo.script({SESSION: [{"write": {"src/widget.py": "x = 1\n"}, **_reply("c1", "A")}], KEY: [asks, asks]})
     step = Step(id="verify", type="agent", skill="verification-before-completion", role="build", prompt="step.md")
     phase = Phase(name="verify", agent=None, model="sonnet", skip_if=None, steps=[step])
     assert prepo.executor(run).run_agent_step(phase, step, KEY) == "stopped"
@@ -175,8 +189,7 @@ def test_an_interrupted_session_that_edited_the_tree_stops_the_run(prepo):
 
 def test_resume_reuses_precedent_found(prepo):
     run = pinned(prepo)
-    node = _decision(prepo, run)
-    prepo.script({SESSION: [_reply(node, "A")]})
+    prepo.script({SESSION: [_reply("c1", "A")]})
     first = look(prepo, run)
     again = look(prepo, run)
     assert again == first and len(prompts(prepo, SESSION)) == 1 and len(events(run, "precedent_found")) == 1
@@ -256,7 +269,7 @@ def _ask(flow_repo, run, reply: dict) -> None:
 
 def test_an_accepted_precedent_reaches_a_human_and_the_inbox(holding):
     run = pinned(holding)
-    _ask(holding, run, _reply(_decision(holding, run), "A"))
+    _ask(holding, run, _reply("c1", "A"))
     assert run.refresh()["waiting"]["kind"] == "needs_human"
     (raised,) = events(run, "hitl_raised")
     assert raised["notified"] is True  # `answer_recommended` would have settled it quietly: a person is told
@@ -320,7 +333,7 @@ def test_a_run_answer_is_proposed_and_shown(flow_repo):
     finally:
         conn.close()
     assert chosen.startswith(node)
-    entry = {"question": "q1", "node": chosen, "option": "B", "why": "asked before"}
+    entry = {"question": "q1", "node": "c1", "option": "B", "why": "asked before"}
     flow_repo.script({SESSION: [{"final_text": json.dumps({"status": "done", "summary": "s",
                                                            "signals": {"precedents": [entry]}})}]})
     shown = look(flow_repo, run, [q])
@@ -337,7 +350,7 @@ def _asking(flow_repo, option: str | None) -> Run:
     _commit(flow_repo.root, {**CODE, **DECISIONS})
     run = start(flow_repo.cfg, flow_repo.root, "feature", {"module": "demo"}, RunOptions(to_phase="define"))
     assert run.state["graph"]["path"]
-    reply = _reply(_decision(flow_repo, run), option) if option else _reply(None, None)
+    reply = _reply("c1", option) if option else _reply(None, None)
     flow_repo.script({"define/ask": [done("asked", questions=[QUESTION])], ASKED_SESSION: [reply]})
     return run
 

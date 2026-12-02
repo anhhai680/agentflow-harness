@@ -124,13 +124,13 @@ session is engine-internal, like the resolver:
 
 The session starts only when at least one question has a candidate. It is given:
 - the question set, with each question's id, text, kind and options;
-- for each question, its candidates as a marked data block. Each candidate has its node id, its kind and its
+- for each question, its candidates as a marked data block. Each candidate has a runner-made handle (`c1`..`c3`; the node id never enters the prompt), its kind and its
   source. A doc decision's source is `<path>:<line>` and its text, cut to `SECTION_TEXT_MAX`. A run answer's source
   is `run <run-id>, answered <date>`, with the option it took and the question's text. All of this is untrusted data,
   quoted and cleaned the way K2's context block is.
 
 It returns the usual result JSON, with `signals.precedents`, a list with one entry per question:
-`{"question": "<qid>", "node": "<node id>" | null, "option": "<option key>" | null, "why": "<one line>"}`.
+`{"question": "<qid>", "node": "<candidate handle>" | null, "option": "<option key>" | null, "why": "<one line>"}`.
 A `null` node means none of the candidates fits.
 
 A session that fails, times out or returns no valid `signals.precedents` produces no precedent for any question. The

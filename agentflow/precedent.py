@@ -68,7 +68,7 @@ def run_date(run_id: str) -> date | None:
 
 
 def candidate(hit: Hit, changed: Collection[str] | None) -> Candidate | None:
-    """A decision or run answer hit as a candidate. None for any other kind, or a node id or path that fails `SAFE_ID`.
+    """A decision or run answer hit as a candidate. None for any other kind, or a path that fails `SAFE_ID` (the node id may hold spaces and is never shown to a model).
 
     `changed` is the paths the run has changed since its fork commit; None means they could not be read, and then no
     doc decision is trusted to be present.
@@ -76,7 +76,7 @@ def candidate(hit: Hit, changed: Collection[str] | None) -> Candidate | None:
     node = hit.node
     if node.kind not in ("decision", "answer"):
         return None
-    if not SAFE_ID.fullmatch(node.id) or not SAFE_ID.fullmatch(node.path):
+    if not SAFE_ID.fullmatch(node.path):  # the id may hold spaces (a prose decision's title); it is never echoed to a model
         return None
     if node.kind == "decision":
         present = changed is not None and node.path not in changed
@@ -177,9 +177,17 @@ def _option_keys(question: dict) -> set[str]:
     return keys
 
 
+def handle(index: int) -> str:
+    """The opaque handle of the candidate at `index` of a question's pool: `c1`, `c2`, ..."""
+    return f"c{index + 1}"
+
+
 def dispose(questions: list[dict], candidates: dict[str, list[Candidate]], proposals: list[dict],
             human_kinds: tuple[str, ...]) -> dict[str, Verdict]:
-    """One verdict per question: `accepted`, `none` or `refused:<reason>` (the first failing check in `REASONS`)."""
+    """One verdict per question: `accepted`, `none` or `refused:<reason>` (the first failing check in `REASONS`).
+
+    A proposal's `node` is a candidate handle (`handle`), never a node id. `Verdict.node` is the matched candidate's node
+    id, or the proposal's own value (cleaned) when it matched none."""
     by_question = {p["question"]: p for p in proposals if isinstance(p, dict) and isinstance(p.get("question"), str)}
     verdicts: dict[str, Verdict] = {}
     for q in questions:
@@ -192,7 +200,11 @@ def dispose(questions: list[dict], candidates: dict[str, list[Candidate]], propo
             verdicts[qid] = Verdict(*_NO_VERDICT)
             continue
         pool = candidates.get(qid, [])
-        chosen = next((c for c in pool if c.node == node), None)
+        chosen = next((c for i, c in enumerate(pool) if handle(i) == node), None)
+        if chosen is not None:
+            node = chosen.node
+        else:
+            node = quote(node, 40)
 
         def refuse(reason: str, node=node, option=option) -> Verdict:
             return Verdict(f"refused:{reason}", node, option, "")

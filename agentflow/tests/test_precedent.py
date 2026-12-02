@@ -32,7 +32,7 @@ def question(qid="q1", kind="spec_gap", keys=("A", "B")):
     return {"id": qid, "question": "Keep it?", "kind": kind, "options": [{"key": k, "label": k} for k in keys]}
 
 
-def proposal(qid="q1", node="n1", option="B", why="because"):
+def proposal(qid="q1", node="c1", option="B", why="because"):
     return {"question": qid, "node": node, "option": option, "why": why}
 
 
@@ -59,7 +59,8 @@ def test_candidate_from_hits():
     assert changed is not None and changed.present is False
     unreadable = precedent.candidate(decision_hit(), None)
     assert unreadable is not None and unreadable.present is False
-    assert precedent.candidate(decision_hit(name="has space"), set()) is None
+    spaced = precedent.candidate(decision_hit(name="has space"), set())
+    assert spaced is not None and spaced.node.endswith("#has space")
     assert precedent.candidate(decision_hit(path="docs/a b.md"), set()) is None
     assert precedent.candidate(Hit(Node("x:doc:a#", "doc", "a", "a.md", 1, 1, "human", "", ""), 0.0), set()) is None
 
@@ -96,8 +97,9 @@ def test_select_orders_ties_by_node_id():
 
 
 def test_refused_not_a_candidate():
-    v = verdict([cand("n1")], proposal(node="other"))
+    v = verdict([cand("n1")], proposal(node="c9"))
     assert v.verdict == "refused:not_a_candidate"
+    assert verdict([cand("n1")], proposal(node="n1")).verdict == "refused:not_a_candidate"  # a node id is not a handle
 
 
 def test_refused_not_human():
@@ -107,7 +109,7 @@ def test_refused_not_human():
 
 def test_refused_superseded_by_a_doc_decision():
     ans = cand("a1", "answer", run_id=RUN, day=date(2026, 11, 30), chose="A")
-    v = verdict([ans, cand("d1")], proposal(node="a1"))
+    v = verdict([ans, cand("d1")], proposal(node="c1"))
     assert v.verdict == "refused:superseded"
 
 
@@ -115,11 +117,11 @@ def test_refused_superseded_by_a_newer_run_answer():
     old = cand("a1", "answer", run_id="20261110-0900-a", day=date(2026, 11, 10))
     newer_day = cand("a2", "answer", run_id="20261111-0900-a", day=date(2026, 11, 11))
     same_day_later = cand("a3", "answer", run_id="20261110-1000-a", day=date(2026, 11, 10))
-    assert verdict([old, newer_day], proposal(node="a1")).verdict == "refused:superseded"
-    assert verdict([old, same_day_later], proposal(node="a1")).verdict == "refused:superseded"
-    assert verdict([old, newer_day], proposal(node="a2")).verdict == "accepted"
+    assert verdict([old, newer_day], proposal(node="c1")).verdict == "refused:superseded"
+    assert verdict([old, same_day_later], proposal(node="c1")).verdict == "refused:superseded"
+    assert verdict([old, newer_day], proposal(node="c2")).verdict == "accepted"
     model_newer = cand("a4", "answer", trust="model", run_id="20261120-0900-a", day=date(2026, 11, 20))
-    assert verdict([old, model_newer], proposal(node="a1")).verdict == "accepted"
+    assert verdict([old, model_newer], proposal(node="c1")).verdict == "accepted"
 
 
 def test_refused_absent():

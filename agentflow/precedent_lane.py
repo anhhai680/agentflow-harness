@@ -74,9 +74,9 @@ def render_prompt(template: str, questions: list[dict], candidates: dict[str, li
             if isinstance(option, dict):
                 lines.append(f"- {_one_line(option.get('key'))}: {precedent.quote(str(option.get('label') or ''), 200)}")
         lines += ["Candidates:", "```text", DATA_LEAD]
-        for c in pool:
+        for i, c in enumerate(pool):
             source, quoted = precedent.citation(c)
-            lines.append(f"node={c.node} kind={c.kind} source={precedent.quote(source, 200)} text=\"{quoted}\"")
+            lines.append(f"candidate={precedent.handle(i)} kind={c.kind} source={precedent.quote(source, 200)} text=\"{quoted}\"")
         lines.append("```")
         parts.append("\n".join(lines))
     return fmt(template, {"questions": "\n\n".join(parts)})
@@ -210,8 +210,9 @@ class PrecedentLane:
                 continue
             pool = pools.get(qid) or []
             v = verdicts.get(qid) or precedent.Verdict("none", None, None, "")
-            entry: dict = {"question": qid, "candidates": [c.node for c in pool],
-                           "proposed": {"node": v.node, "option": v.option} if v.node is not None else None,
+            proposed = {"node": precedent.quote(v.node, 300), "option": v.option} if v.node is not None else None
+            entry: dict = {"question": qid, "candidates": [precedent.quote(c.node, 300) for c in pool],
+                           "proposed": proposed,
                            "verdict": v.verdict}
             if v.verdict == "accepted":
                 chosen = next(c for c in pool if c.node == v.node)
