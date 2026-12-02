@@ -1412,3 +1412,55 @@ def test_link_node_label_is_cleaned(workspace, monkeypatch):
     assert link.key == f"link:{workspace.lib_id}:{long_path}:http:GET:/v1/x"
     assert len(link.label) == 80 and link.label.endswith("...") and link.label.startswith("lib: d/d/")
     assert all('"' not in n.label and "]" not in n.label for n in sub.nodes)
+
+
+# --------------------------------------------------------------------------- K6: the repos view
+
+
+def test_repos_edges_equal_the_grouped_rows(workspace):  # success criterion 7
+    from collections import Counter
+
+    from agentflow import graph_impact, graph_walk
+
+    set_up_http(workspace, "declared")
+    held = gated_links()
+    sub = graph_walk.repos(held)
+    expected = Counter((r.consumer, r.provider, r.grain, r.confidence) for r in held.rows
+                       if graph_impact.safe_row(r, held.repos))
+    assert any(grain == "http" for _, _, grain, _ in expected) and len(expected) >= 2  # the control has http and more
+    got = {(e.src, e.dst, e.kind, e.label, e.heuristic) for e in sub.edges}
+    assert len(got) == len(sub.edges)
+    assert got == {(f"repo:{c}", f"repo:{p}", "link", f"{grain} x{count}", conf == "heuristic")
+                   for (c, p, grain, conf), count in expected.items()}
+    stray = next(n for n in sub.nodes if n.key == f"repo:{workspace.stray_id}")
+    assert stray.label == "repo stray" and stray.kind == "repo" and stray.layer == 0
+    assert not any(workspace.stray_id in (e.src, e.dst) for e in sub.edges)  # a repository with no row is still a node
+    assert {n.label for n in sub.nodes} == {"repo lib", "repo app", "repo stray"}
+    assert [i.repo for i in sub.indexed] == ["app", "lib", "stray"] and sub.stopped is False
+
+
+def test_repos_drops_undeclared_http(workspace):
+    from agentflow import graph_walk
+
+    relink()  # the fixture's links hold no http row until a line declares one
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
+    relink()
+    assert any(r.grain == "http" for r in links().rows)
+    assert any(e.label.startswith("http ") for e in graph_walk.repos(gated_links()).edges)
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True)  # the line is gone; the links file is not
+    assert any(r.grain == "http" for r in links().rows)
+    sub = graph_walk.repos(gated_links())
+    assert not any(e.label.startswith("http ") for e in sub.edges) and sub.edges  # the other grains stay
+
+
+def test_repos_drops_a_share_none_member_read_now(workspace):
+    from agentflow import graph_walk
+
+    relink()
+    assert any(workspace.lib_id in (e.src[5:], e.dst[5:]) for e in graph_walk.repos(gated_links()).edges)
+    set_pack(workspace.lib, pack_text({"enabled": True, "share": "none"}))  # no relink: the file still holds lib's rows
+    assert any(r.provider == workspace.lib_id for r in links().rows)
+    sub = graph_walk.repos(gated_links())
+    assert f"repo:{workspace.lib_id}" not in {n.key for n in sub.nodes}
+    assert not any(workspace.lib_id in e.src or workspace.lib_id in e.dst for e in sub.edges)
+    assert "lib" not in {i.repo for i in sub.indexed}

@@ -300,7 +300,7 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
 - Consumes: `LinkSet` (`repos`, `rows`, and each `RepoRow`'s id, commit and built_at), `graph_impact.label`, `graph_impact.safe_row`, `graph_impact.indexed_on`.
 - Produces: `repos(links: LinkSet) -> Subgraph`, whose `indexed` holds one entry per `RepoRow`, sorted by label.
 
-- [ ] **Step 1: Write the failing tests** in `test_graph_workspace.py`, gated as the caller will gate. Use a local helper `gated(links)` = `http_gated(restricted(links, linked_ids()), allowed_calls())`.
+- [x] **Step 1: Write the failing tests** in `test_graph_workspace.py`, gated as the caller will gate. Use a local helper `gated(links)` = `http_gated(restricted(links, linked_ids()), allowed_calls())`.
   - `test_repos_edges_equal_the_grouped_rows`:
     - The edges equal `Counter((r.consumer, r.provider, r.grain, r.confidence) for r in gated rows if safe_row(r, links.repos))`. Each edge is labelled `<grain> x<count>` and dashed iff heuristic.
     - `stray` is a node with no edge.
@@ -308,13 +308,13 @@ The trace tests reuse `test_graph_context.graph_repo_with_runs` (import the fixt
   - `test_repos_drops_undeclared_http`: with no `workspace.calls`, there is no edge with grain `http`.
   - `test_repos_drops_a_share_none_member_read_now`: after `set_pack(lib, share none)` with no relink, `lib` is no node and no edge names it.
 
-- [ ] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_workspace.py --import-mode=prepend -q -k repos`.
+- [x] **Step 2: Run to verify fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_workspace.py --import-mode=prepend -q -k repos`.
 
-- [ ] **Step 3: Implement `repos`.** Nodes are keyed `repo:<id>` at layer 0. Edges are keyed by group, and a pair with exact and heuristic rows has two edges.
+- [x] **Step 3: Implement `repos`.** Nodes are keyed `repo:<id>` at layer 0. Edges are keyed by group, and a pair with exact and heuristic rows has two edges.
 
-- [ ] **Step 4: Run to verify pass**, then ruff.
+- [x] **Step 4: Run to verify pass**, then ruff.
 
-- [ ] **Step 5: Commit.** The message is "Draw the workspace's repositories and their gated links".
+- [x] **Step 5: Commit.** The message is "Draw the workspace's repositories and their gated links".
 
 **Depends on:** Task 1
 

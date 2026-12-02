@@ -480,6 +480,31 @@ def trace(conn: sqlite3.Connection, root: Target, max_nodes: int, *, run_id: str
     return Subgraph("trace", nodes, kept, (_indexed(conn, ""),), walk.stopped)
 
 
+def repos(links: graph_links.LinkSet) -> Subgraph:
+    """The repos view (§2): a `repo` node for each repository of `links` (already gated by the caller: linked members
+    only, undeclared HTTP rows dropped), and one edge for each `(consumer, provider, grain, confidence)` group of the
+    rows that pass `graph_impact.safe_row`, labelled `<grain> x<count>` and dashed when heuristic. Of a row, only its
+    two repositories, grain and confidence reach the view."""
+    from agentflow.graph_diagram import clean
+
+    nodes = {f"repo:{rid}": DNode(f"repo:{rid}", "repo", clean(f"repo {graph_impact.label(repo)}"), 0)
+             for rid, repo in links.repos.items()}
+    groups: dict[tuple[str, str, str, str], int] = {}
+    for row in links.rows:
+        if (row.provider in links.repos and graph_impact.safe_row(row, links.repos)
+                and row.consumer != row.provider):
+            key = (row.consumer, row.provider, row.grain, row.confidence)
+            groups[key] = groups.get(key, 0) + 1
+    edges = tuple(DEdge(f"repo:{consumer}", f"repo:{provider}", "link", f"{grain} x{count}", confidence == "heuristic")
+                  for (consumer, provider, grain, confidence), count in sorted(groups.items()))
+    indexed = []
+    for repo in links.repos.values():
+        commit = repo.commit if isinstance(repo.commit, str) else ""
+        indexed.append(Indexed(graph_impact.label(repo), commit[:8] if graph_links.COMMIT.fullmatch(commit) else "",
+                               graph_impact.indexed_on(repo.built_at)))
+    return Subgraph("repos", tuple(nodes.values()), edges, tuple(sorted(indexed, key=lambda i: i.repo)), False)
+
+
 def _group(name: str) -> str:
     from agentflow.graph_diagram import clean
 
