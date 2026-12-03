@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from . import pack
-from .config import KNOWN_EFFORT_LEVELS, RETRO_PIPELINE, Config, check_lane
+from .config import ASK_PIPELINE, KNOWN_EFFORT_LEVELS, RETRO_PIPELINE, Config, check_lane
 from .events import EventError, EventLog, RunLock, lock_state, nfc, now_iso
 
 TERMINAL = ("done", "failed", "cancelled")
@@ -30,7 +30,7 @@ OPEN_HOLDS = ("run cap",)  # hold reasons with no end time: readers show no "unt
 MARKED_DONE_SKIP = "marked done after"  # the `reason` prefix of a `phase_skipped` that a mark-done caused
 SLUG_PARAMS = ("slug", "module", "issue", "topic", "task", "log")  # an explicit slug (an issue's) wins
 SLUG_MAX = 40
-ENGINE_PIPELINES = (RETRO_PIPELINE,)  # pipelines the engine runs itself (`Run.create(..., engine_pipeline=True)`)
+ENGINE_PIPELINES = (RETRO_PIPELINE, ASK_PIPELINE)  # pipelines the engine runs itself (`Run.create(..., engine_pipeline=True)`)
 CODE_MAP_MAX = 40  # existing code a step reported that the run keeps for every later session (the newest)
 RUN_FACTS_MAX = 8  # what a resolver found that the run keeps for every later session (the newest)
 
@@ -1449,12 +1449,24 @@ class Run:
         return self.dir / "refine" / f"{phase}-{round}.md"
 
 
-def list_runs(repo: Path) -> list[Run]:
-    """Every run under the runs root, oldest first (ids start with the date)."""
+def engine_refusal(run_id: str, pipeline: object) -> str | None:
+    """Why an engine pipeline's run is never resumed, retried, approved or answered (one line); `None` for any other.
+    The retro wording is kept byte for byte."""
+    if pipeline == RETRO_PIPELINE:
+        return f"{run_id} is a retro run, which cannot be resumed; cancel it and run `agentflow retro` again"
+    if pipeline == ASK_PIPELINE:
+        return f"{run_id} is an ask record; an ask is never resumed: run agentflow ask again"
+    return None
+
+
+def list_runs(repo: Path, *, asks: bool = False) -> list[Run]:
+    """Every run under the runs root, oldest first (ids start with the date). An ask record
+    (`ASK_PIPELINE`) is left out unless `asks` is true: `find_run` and `Run.load` still reach it by id."""
     root = runs_root(repo)
     if not root.is_dir():
         return []
-    return [Run.load(repo, p.name) for p in sorted(root.iterdir()) if (p / "events.jsonl").is_file()]
+    runs = [Run.load(repo, p.name) for p in sorted(root.iterdir()) if (p / "events.jsonl").is_file()]
+    return runs if asks else [r for r in runs if r.state.get("pipeline") != ASK_PIPELINE]
 
 
 def find_run(repo: Path, text: str) -> Run:

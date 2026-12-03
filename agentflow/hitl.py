@@ -27,11 +27,13 @@ from typing import Any, NamedTuple
 import yaml
 
 from . import layers, pack, repo_set, safeio
-from .config import CONFORMANCE_FAILED, QUESTION_KINDS, RECONCILE_CHANGED, RETRO_PIPELINE, Config, for_lane
+from .config import (
+    ASK_PIPELINE, CONFORMANCE_FAILED, QUESTION_KINDS, RECONCILE_CHANGED, RETRO_PIPELINE, Config, for_lane,
+)
 from .events import nfc, parse_iso
 from .park import radius_line
 from .sources import MODULE_ID
-from .state import TERMINAL, Run, list_runs, speculating
+from .state import ENGINE_PIPELINES, TERMINAL, Run, engine_refusal, list_runs, speculating
 
 RESULT_STATUSES = ("done", "blocked", "needs_human", "effort_change", "unchanged")
 # What a resolver may name as a stop's cause (`StepResult.stop_class`). Advisory: the runner acts on `flaky` and
@@ -60,8 +62,6 @@ MESSAGE_MAX = 240
 # `RECONCILE_CHANGED`: a reconcile step's edit changed which steps of its phase run. The step finished, and `approve`
 # accepts the edit as it is.
 CLEARED_BY_APPROVE = ("checkpoint", "max_rounds", RECONCILE_CHANGED)
-# A retro run walks no phase and is never resumed (`pipeline.advance` refuses it), so a stop of one has one way out.
-RETRO_WAY_OUT = "cancel it and run `agentflow retro` again"
 CAP_STOPS = ("turn_cap", "budget_cap")  # a session that hit its turn or spend cap (`lanes.CAP_KINDS`)
 # The stops a plan task may park (`hitl.park_kinds`). `budget_exceeded` and `environment` are the run's own, not a
 # task's, so they are never parked: they end or pause the whole run.
@@ -798,7 +798,7 @@ def _how_to_go_on(run: Run, kind: str, key: str, has_questions: bool, cfg: Confi
 def constraint_line(cfg: Config, run: Run, key: str, has_questions: bool = False, kind: str = "") -> str:
     """The inbox line for a stop a constraint gate failed on (`constraint_gates_failed`), else "": only a person lifts
     it, with one approval (with a note for a `blocked_repeat`, which `approve` refuses without one)."""
-    if has_questions or run.state.get("pipeline") == RETRO_PIPELINE or not constraint_gates_failed(cfg, run, key):
+    if has_questions or run.state.get("pipeline") in ENGINE_PIPELINES or not constraint_gates_failed(cfg, run, key):
         return ""
     note = ' --note "..."' if kind == "blocked_repeat" else ""
     return f"Only a person can lift this constraint: `agentflow approve {run.id} {key} --constraint{note}`."
@@ -820,9 +820,13 @@ def constraint_gates_failed(cfg: Config, run: Run, key: str) -> list[str]:
 
 def _way_on(run: Run, kind: str, key: str, has_questions: bool, cfg: Config, times: int = 1) -> str:
     """What each way out of a stop of this `kind` does (`_how_to_go_on`)."""
-    if run.state.get("pipeline") == RETRO_PIPELINE:
+    pipeline = run.state.get("pipeline")
+    if pipeline == RETRO_PIPELINE:
         return (f"A retro run cannot be resumed, approved or answered: `agentflow cancel {run.id}`, then run "
                 "`agentflow retro` again (it reads the same runs, since this retro did not finish).")
+    if pipeline == ASK_PIPELINE:
+        return (f"An ask is never resumed, approved or answered: `agentflow cancel {run.id}`, then run "
+                "`agentflow ask` again.")
     if kind in CAP_STOPS:
         return (f"- Raise the cap once: `agentflow approve {run.id} {key}` resumes the session, and each call has its own "
                 f"cap.\n"
@@ -974,8 +978,9 @@ def _refuse_ended(run: Run) -> None:
 def refuse_retro(run: Run) -> None:
     """`NotWaiting` for a retro run: approving, rejecting, answering or retrying one would record a way on that no
     runner takes (a retro is never resumed), leaving it running with nothing behind it. Checked before any event."""
-    if run.state.get("pipeline") == RETRO_PIPELINE:
-        raise NotWaiting(f"{run.id} is a retro run, which cannot be resumed; {RETRO_WAY_OUT}")
+    refusal = engine_refusal(run.id, run.state.get("pipeline"))
+    if refusal:
+        raise NotWaiting(refusal)
 
 
 def _resolve(run: Run, target: str) -> tuple[str, str]:

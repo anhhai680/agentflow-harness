@@ -31,6 +31,7 @@ KNOWN_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 SIZER_STEP_ID = re.compile(r"size(?:-\d+)?")  # the last part of a sizer's key (`sizing.is_sizer_key`): no step's id
 ROUTE_STEP_ID = "route"  # the run triage's owner is `<first phase>/route` (`route_lane.py`): no step's id
 RETRO_PIPELINE = "retro"  # the retro run's pipeline name: its runs never count as evidence for or against a lesson
+ASK_PIPELINE = "ask"  # the ask record's pipeline name: a record nothing lists, counts or resumes
 BUILTIN_CHECKS = (
     "file_exists",
     "grep",
@@ -2911,15 +2912,17 @@ class _Validator:
                                           "reconciles step: its findings go straight to the human")
 
     def lanes(self) -> None:
-        """`retro` is the engine's own pipeline (`RETRO_PIPELINE`): a lane of that name would make its runs read as
-        retros, which no digest reads and no lesson counts, and a phase of that name would own the retro's stops."""
-        for i, lane in enumerate(self.cfg.lanes):
-            if lane == RETRO_PIPELINE:
-                self.error(f"lanes[{i}]", f"`{RETRO_PIPELINE}` is the engine's retro pipeline, not a lane: "
-                           "give this lane another name")
-        if RETRO_PIPELINE in self.cfg.phases:  # the retro's step key is `retro/retro`: it would read as this phase's
-            self.error(f"phases.{RETRO_PIPELINE}", f"`{RETRO_PIPELINE}` is the engine's retro pipeline, so no phase "
-                       "may take its name: give this phase another name")
+        """`retro` and `ask` are the engine's own pipelines (`RETRO_PIPELINE`, `ASK_PIPELINE`): a lane of that name
+        would make its runs read as retros or asks, which no digest reads and no lesson counts, and a phase of that
+        name would own the pipeline's stops."""
+        for name, what in ((RETRO_PIPELINE, "retro"), (ASK_PIPELINE, "ask")):
+            for i, lane in enumerate(self.cfg.lanes):
+                if lane == name:
+                    self.error(f"lanes[{i}]", f"`{name}` is the engine's {what} pipeline, not a lane: "
+                               "give this lane another name")
+            if name in self.cfg.phases:  # the step key is `<name>/<name>`: it would read as this phase's
+                self.error(f"phases.{name}", f"`{name}` is the engine's {what} pipeline, so no phase "
+                           "may take its name: give this phase another name")
 
     def approval_note(self, phase: Phase, path: str) -> None:
         note = phase.approval_note

@@ -38,13 +38,13 @@ import sys
 import time
 from pathlib import Path
 
-from agentflow.config import CONFORMANCE_FAILED, RETRO_PIPELINE, Config, ConfigError, load_config
+from agentflow.config import CONFORMANCE_FAILED, Config, ConfigError, load_config
 from agentflow.config_trust import run_config_path
 from agentflow import graph_pin, hitl, pack, safeio, sizing
 from agentflow.events import lock_state, parse_iso
 from agentflow.gitops import GitError, commits_between, dirty_paths, drop_shelves
 from agentflow.issue_status import link, release
-from agentflow.state import TERMINAL, Run, display_status
+from agentflow.state import ENGINE_PIPELINES, TERMINAL, Run, display_status, engine_refusal
 
 FLOW = Path(__file__).resolve().parent / "flow.py"
 KILL_GRACE_S = 5.0
@@ -76,11 +76,11 @@ def _refuse_terminal(run: Run, action: str) -> None:
 
 
 def _refuse_retro(run: Run) -> None:
-    """A retro run is never resumed (`pipeline.advance` refuses it): a retry or a resume would record a step or a run
-    put back that no runner then takes. Refused before any event."""
-    if run.state.get("pipeline") == RETRO_PIPELINE:
-        raise ControlError(f"{run.id} is a retro run, which cannot be resumed; cancel it and run `agentflow retro` "
-                           "again")
+    """A retro run or an ask record is never resumed (`pipeline.advance` refuses it): a retry or a resume would
+    record a step or a run put back that no runner then takes. Refused before any event."""
+    refusal = engine_refusal(run.id, run.state.get("pipeline"))
+    if refusal:
+        raise ControlError(refusal)
 
 
 # --------------------------------------------------------------------------- pause and resume
@@ -386,7 +386,7 @@ def available_actions(run: Run) -> list[str]:
     status = state["status"]
     if status in TERMINAL:
         return []
-    retro = state.get("pipeline") == RETRO_PIPELINE
+    retro = state.get("pipeline") in ENGINE_PIPELINES
     waiting = state["waiting"]
     item = hitl.pending_item(run)
     listed = set()
