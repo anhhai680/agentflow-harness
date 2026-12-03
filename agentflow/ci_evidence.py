@@ -30,6 +30,14 @@ def effective_ci_paths(pack_paths: Sequence[str] | None) -> list[str]:
     return out
 
 
+def ci_paths_changed(paths: Sequence[str], patterns: Sequence[str]) -> list[str]:
+    """The paths of `paths` that any of `patterns` (the effective `verify.ci_paths`) matches, in order, each once.
+    The glob rule is `guards`' (imported here for the same reason as in `untested`)."""
+    from agentflow.guards import path_matches
+
+    return [p for p in dict.fromkeys(paths) if any(path_matches(p, pattern) for pattern in patterns)]
+
+
 def untested(changed: Sequence[str], patterns: Sequence[str]) -> list[str]:
     """The paths of `changed` that none of `patterns` (the verify gates' `affected.paths`) matches, in order, each once.
     The caller leaves out a path it already mapped to a test file. The glob rule is `guards`' (`**` crosses `/`, `*`

@@ -319,7 +319,7 @@ Expected: FAIL.
 
 **Depends on:** Task 1, Task 3
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_ci_mode_marks_verify_waiting_without_local_run():  # evidence: ci, ci step holds, no ci_paths change -> status waiting_ci, no gate_result, no block in block mode
@@ -332,21 +332,21 @@ def test_render_section_shows_waiting_ci():                  # the PR's Conforma
 def test_local_mode_unchanged():                             # evidence: local -> full set runs once, as today
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_conformance.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `audit`, before `missing_gates` runs the verify set, when `evidence == "ci"`:
 - No ci step holds: emit `ci_evidence_fallback {reason: "no_ci_step"}` and go on as `local`.
 - Else, the `ci_paths` changed in `changed_since(base_sha)`: emit `ci_evidence_fallback {reason: "ci_paths", paths}` and go on as `local`.
 - Else: the `gates:verify` finding is `waiting_ci`. It is not missing and doesn't count toward a block.
 
-- [ ] **Step 4: Run them and see them pass**: run the Step 2 command and `test_feature_lane.py -k conformance`.
+- [x] **Step 4: Run them and see them pass**: run the Step 2 command and `test_feature_lane.py -k conformance`.
 
-- [ ] **Step 5: Commit**: "Let conformance wait on CI for the verify gates"
+- [x] **Step 5: Commit**: "Let conformance wait on CI for the verify gates"
 
 ### Task 6: The `ci` step records evidence before ready or merge
 

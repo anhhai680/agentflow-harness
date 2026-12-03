@@ -1410,7 +1410,7 @@ class FeatureLane:
         except (GitError, subprocess.CalledProcessError) as exc:
             raise_hitl(self.cfg, self.run, "blocked", key, f"Could not read HEAD of {self.worktree}: {exc}")
             return "stopped"
-        if not audit(self.cfg, self.run, self.worktree, self.ctx, key):  # on the tree to be pushed, before the push
+        if not audit(self.cfg, self.run, self.worktree, self.ctx, key, executor=self):  # on the tree to be pushed, before the push
             return "stopped"
         if not self._unmoved(key, sha) or not clean_tree(self.cfg, self.run, self.worktree, key):
             return "stopped"
