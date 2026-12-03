@@ -13,7 +13,7 @@ import pytest
 import yaml
 import test_graph_workspace as wks
 from conftest import SPARSE_PACK, run_git
-from test_graph_build import spy_on_parser
+from test_graph_build import need_grammars, spy_on_parser
 
 from agentflow import flow, graph_build, graph_links, graph_parse, graph_pin, graph_report, graph_store, layers, pack
 from agentflow.config import load_config
@@ -1137,7 +1137,15 @@ def test_status_has_no_routes_word_without_a_route(indexed, capsys):
 # --- calls and the routes group (K3c) ---
 
 
+def exact_js() -> None:
+    """web.js's calls are read by the TypeScript-family walker. The workspace fixture builds offline, so on a cold uv
+    cache (a test worker that ran no grammar test first) it read web.js coarse: fetch the grammars, then build again."""
+    need_grammars()
+    wks.build_all()
+
+
 def test_show_lists_a_files_calls(workspace, capsys, monkeypatch):
+    exact_js()
     monkeypatch.chdir(workspace.app)
     code, out = graph(capsys, "graph", "show", "web.js")
     assert code == 0 and out.splitlines()[-2:] == ["  calls GET /v1/users/{} (line 5)", "  calls GET /invoices (line 6)"]
@@ -1172,6 +1180,7 @@ def test_show_of_a_route_node_lists_no_calls_line(workspace, capsys, monkeypatch
 
 
 def test_show_prints_no_call_from_facts_that_fail_their_check(workspace, capsys, monkeypatch):
+    exact_js()
     monkeypatch.chdir(workspace.app)
     conn = sqlite3.connect(graph_store.path_for(pack.state_dir(workspace.app)))
     conn.execute("UPDATE facts SET json = replace(json, '/invoices', '/inv oices\\u001b') WHERE json LIKE '%/invoices%'")
@@ -1183,6 +1192,7 @@ def test_show_prints_no_call_from_facts_that_fail_their_check(workspace, capsys,
 
 
 def test_status_counts_calls(workspace, capsys, monkeypatch):
+    exact_js()
     monkeypatch.chdir(workspace.app)
     code, out = graph(capsys, "graph", "status")
     assert code == 0 and out.splitlines()[1].endswith(" · calls 3")

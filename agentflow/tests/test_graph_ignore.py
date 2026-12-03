@@ -221,7 +221,9 @@ def test_a_hostile_file_costs_at_most_the_step_budget_per_path(name):
 def test_a_hostile_file_cannot_hang_a_build():
     start = time.process_time()  # this process's CPU time: parallel test workers sharing the cores do not count
     ignore, steps = _steps({"": WALK}, _hostile_paths("walk", 62, 100))
-    assert time.process_time() - start < 30.0
+    # A hang detector only: the bound is the step budget below. It takes about 5 s on a laptop and about 31 s on a
+    # 4-vCPU CI runner shared by four test workers; with no step budget the walk would never end.
+    assert time.process_time() - start < 120.0
     assert ignore.notes and max(steps) == gi.MAX_STEPS
 
 
