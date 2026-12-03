@@ -56,6 +56,7 @@ from agentflow.autonomy import (
     finding_line,
     finding_rounds,
     findings_note,
+    finished_flagged,
     phase_findings,
     queues,
     round_limit,
@@ -636,8 +637,9 @@ class _Loop:
             raise_phase_approval(self.cfg, self.run, name)
             return self.speculate(names, index, executor)
         findings = phase_findings(self.cfg, self.run, name)
-        tree = snapshot(self.worktree) if findings else ""
-        for key in dict.fromkeys(f["key"] for f in findings):  # for the pull request: this round's, kept per step
+        finished = finished_flagged(self.cfg, self.run, name)
+        tree = snapshot(self.worktree) if finished else ""
+        for key in finished:  # for the pull request: this round's, kept per step; `[]` for a clean re-review
             self.run.emit("step_findings", key=key, findings=[f for f in findings if f["key"] == key], tree=tree)
         blocking = blocking_of(self.cfg, findings)
         if not blocking:

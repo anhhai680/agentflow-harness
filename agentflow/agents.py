@@ -808,6 +808,11 @@ def _signal_group(proc: subprocess.Popen, sig: int) -> None:
         os.killpg(proc.pid, sig)
     except ProcessLookupError:
         return
+    except PermissionError:
+        # macOS answers EPERM, not ESRCH, for a group whose leader has exited and is not yet reaped: nothing is left
+        # to signal. A refusal for a process that is still running is real and still raises.
+        if proc.poll() is None:
+            raise
 
 
 def _terminate(proc: subprocess.Popen) -> None:
