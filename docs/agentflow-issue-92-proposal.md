@@ -54,7 +54,8 @@ From the idea answers:
   `agentflow queue` once per tick when the key names a lane. The run's `ci` step still ends as it does today.
 - **q2, which PRs:** only an open, non-draft PR on the run's own branch, whose run ended `done` after
   `pr_marked_ready`, and whose GitHub head is still the sha the runner pushed last. A PR a person pushed to is
-  skipped with a recorded reason (`head_moved`) and left to that person.
+  skipped with a recorded reason (`head_moved`) and left to that person. A PR whose `pr_sync` record a person
+  rejected is skipped as `declined` (o1).
 - **q3, record:** a new sync-only engine pipeline record per sync, never a lane (like `retro`). It names the run it
   came from, has its own `events.jsonl`, and its stops show in the inbox and take `approve`, `reject` and `retry`.
   The finished run stays terminal.
@@ -91,8 +92,8 @@ From the issue (not in scope): merging PRs (stays with `ci.auto_merge`) and wait
    pushes, CI passes on the new head, and the record ends `done` with GitHub calling the PR mergeable. The finished
    run's own state and `events.jsonl` are unchanged.
 3. A PR that is `BEHIND` only, merged, closed, a draft, of a lane not listed, of a run that didn't end `done` after
-   `pr_marked_ready`, or whose GitHub head isn't the sha the runner pushed last, gets no record and no push; the
-   pass names the reason.
+   `pr_marked_ready`, whose GitHub head isn't the sha the runner pushed last, or whose latest `pr_sync` record a
+   person rejected (`declined`), gets no record and no push; the pass names the reason.
 4. Conflicts on security or protected paths, or with no conflict markers, go to a person exactly as at `finish`.
    CI that still fails after `ci.fix_rounds` and `ci.rerun_rounds` stops as `ci_failed`. After `ci.sync_rounds`
    failed syncs in a row the PR stops `blocked`. Every stop is in the inbox, and `approve`, `reject` and `retry`
@@ -178,6 +179,7 @@ with their current meaning; no other key is added.
 | `isDraft` | skip `draft` |
 | `headRefName` isn't the run's `state.branch` | skip `branch` |
 | GitHub's head isn't `last_pushed` (the latest sha of the run's `pr_updated`, `pr_opened`, `ci_round`, `base_synced`, `auto_merge_synced` events and of this PR's `pr_sync` records' `pr_synced` events) | skip `head_moved` |
+| the PR's latest `pr_sync` record ended `cancelled` by a `reject` (`pr_sync.declined`; an ordinary `cancel` doesn't count) | skip `declined` (o1) |
 | `mergeable` is `CONFLICTING` or `merge_state` is `DIRTY` | **sync** |
 | `UNKNOWN` after the retries, or a `gh` read failure | skip `unknown` |
 | anything else (`BEHIND`, `CLEAN`, `BLOCKED`, `UNSTABLE`, …) | skip `mergeable` (nothing to do) |
@@ -243,7 +245,9 @@ in `inbox`, `status`, `agents` and the dashboard with the source run's id and th
 - `approve`: earns fresh rounds (q8) and continues the record, in the foreground or with `--detach`, like a lane
   run. Continuing a `pr_sync` record calls `pr_sync_run`, never `pipeline.advance`.
 - `retry`: continues the record from the stopped point, with the same rounds.
-- `reject`: ends the record `cancelled`; see Open Questions (o1) for what later passes do with that PR.
+- `reject`: the person takes the PR. It ends the record `cancelled` with the reason, and later passes skip that PR
+  as `declined` (o1) while its GitHub head is still the sha the runner pushed last; once a person pushes, it is
+  `head_moved` anyway, so in practice the PR is never synced again.
 
 The resolver (`autonomy.py`) doesn't take `pr_sync` stops: a sync that already failed after its rounds is for a
 person.
@@ -252,8 +256,18 @@ person.
 
 `agentflow queue`, once per tick, after the retro check and before starting modules: when `ci.keep_mergeable` names
 a lane and no pass holds the lock, it starts one `agentflow sync-prs` pass in the background (as it starts feature
-runs) and logs one line. A pass that fails says so and never stops the queue. The pass counts toward
-`workspace.max_active_runs` through its record, not toward the queue's `--max-parallel`.
+runs) and logs one line. The queue never waits for the pass (o2): a pass can take as long as one CI run per
+conflicting PR, and the queue's module throughput doesn't depend on CI latency. It does not run inline the way
+`_retro_if_due` runs the retro. The repository's pass lock stops a second pass. A pass that fails says so and never
+stops the queue. The pass counts toward `workspace.max_active_runs` through its record, not toward the queue's
+`--max-parallel`.
+
+### Notifications (o3)
+
+A `pr_sync` record calls `hitl.notify_run` only on its stops (needs a decision, parked, reminders), like any run. A
+successful sync is quiet: it shows in `status`, the record's card and `last_pass.json`. With several live runs a
+sync can follow every merge, and a notice per success would be noise for an action that needs nothing from the
+person.
 
 ### Shared code with auto-merge (q7)
 
@@ -268,10 +282,10 @@ Follow the existing split of a pure rule module beside the code that acts on it 
 `route.py` + `route_lane.py`). For example:
 
 ```python
-SKIP_REASONS = ("closed", "draft", "branch", "head_moved", "unknown", "mergeable", "waiting")
+SKIP_REASONS = ("closed", "draft", "branch", "head_moved", "declined", "unknown", "mergeable", "waiting")
 
 
-def verdict(state: MergeState, branch: str, pushed: str) -> Verdict:
+def verdict(state: MergeState, branch: str, pushed: str, declined: bool = False) -> Verdict:
     """The first row of the pass table that holds: `sync` only for a conflicting PR the runner pushed last."""
     if state.state in ("MERGED", "CLOSED"):
         return Verdict("skip", "closed", state.state)
@@ -281,6 +295,8 @@ def verdict(state: MergeState, branch: str, pushed: str) -> Verdict:
         return Verdict("skip", "branch", state.branch)
     if state.head != pushed:
         return Verdict("skip", "head_moved", state.head)
+    if declined:
+        return Verdict("skip", "declined")
     if state.mergeable == "CONFLICTING" or state.merge_state == "DIRTY":
         return Verdict("sync", "conflicts")
     ...
@@ -312,7 +328,11 @@ finished run made by the existing helpers):
   `ci_failed`.
 - Still conflicting after `ci.sync_rounds` failed syncs in a row (across two passes): `blocked`. An `ok` sync in
   between resets the count; an `approve` earns fresh rounds and continues the record.
-- `retry` and `reject` on a `pr_sync` stop work; `retro` and `ask` records are still refused.
+- `retry` and `reject` on a `pr_sync` stop work; `retro` and `ask` records are still refused. After a `reject`, the
+  next pass skips the PR as `declined` (no record, no push, in `last_pass.json`) while its head is the last pushed
+  sha, and as `head_moved` once a person has pushed.
+- A pass in the queue is started in the background: the tick doesn't wait for it, a second pass is stopped by the
+  lock, and a failed pass doesn't stop the queue. A successful sync calls no `notify_run`; a stop does.
 - A second pass while one holds the lock creates nothing. `sync-prs` inside a run is refused.
 - An auto-merge lane's run that ended with `auto_merge_skipped` (`base_moving`) is a candidate; `auto_merge_synced`
   and `pr_synced` are counted apart.
@@ -352,14 +372,15 @@ has ended). None of its files is on the security overlay's path list, but plan a
 
 ## Open Questions
 
-- **o1 — What does `reject` of a `pr_sync` stop mean for later passes?**
-  - A (recommended): the person takes the PR. The record ends `cancelled` with the reason, and later passes skip
-    that PR (`declined`) until its GitHub head is no longer the sha the runner pushed last, which already makes it
-    `head_moved`, so in practice for good.
-  - B: the record ends `cancelled`, and the next pass may make a new record for it if it still conflicts.
-- **o2 — Does the queue wait for its pass?** A pass can take as long as a CI run per PR.
-  - A (recommended): no. The queue starts the pass in the background and goes on; the pass lock stops a second one.
-  - B: the queue runs the pass inline before starting modules, like the retro.
-- **o3 — Notifications.** Today `notify_run` fires on stops.
-  - A (recommended): a `pr_sync` record notifies only on its stops, like any run; a successful sync is quiet.
-  - B: also one notification per successful sync.
+None.
+
+**Resolved (2026-12-04, each as recommended)**
+
+- **o1 — Reject of a `pr_sync` stop.** A: the person takes the PR; the record ends `cancelled` and later passes
+  skip it as `declined` while its head is the last pushed sha (pass table, "Stops and the inbox", acceptance
+  criterion 3, Testing Strategy). B would recreate the record, and the paid sync session and stop, on the next
+  queue tick.
+- **o2 — The queue and its pass.** A: the queue starts the pass in the background and never waits; the pass lock
+  stops a second one ("The queue", Testing Strategy).
+- **o3 — Notifications.** A: a `pr_sync` record notifies only on its stops; a successful sync is quiet
+  ("Notifications (o3)", Testing Strategy).
