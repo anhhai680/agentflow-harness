@@ -1543,15 +1543,94 @@ def test_precedent_defaults(tmp_cfg, sparse_repo):
     assert effective.autonomy["precedent"] == "off" and effective.graph.precedent_max_age_days == 180
 
 
-def test_precedent_auto_is_an_error_naming_k5(tmp_cfg):
-    found = _issues_at(issues_for(tmp_cfg, {"autonomy": {"precedent": "auto"}}), "autonomy.precedent", "error")
-    assert len(found) == 1 and "K5" in found[0].message
+def _observed_run(repo, n: int, agreed: list[bool], *, garbage: bool = False) -> None:
+    """A finished run on disk whose log holds one `precedent_agreed` event per item of `agreed`."""
+    from agentflow.state import runs_root
+
+    run_id = f"20261101-{8 + n:02d}00-feature-r{n}"
+    folder = runs_root(repo) / run_id
+    folder.mkdir(parents=True)
+    if garbage:
+        (folder / "events.jsonl").write_text("not json\n\x00\x01 {{{\n", encoding="utf-8")
+        return
+    events = [{"type": "run_started", "run_id": run_id, "pipeline": "feature", "params": {"module": "m"}}]
+    events += [{"type": "precedent_agreed", "key": "plan/q", "agreed": a} for a in agreed]
+    events.append({"type": "run_finished"})
+    lines = [json.dumps({"seq": i, "ts": f"2026-11-01T0{n}:00:{i:02d}+00:00", "by": "runner", **ev})
+             for i, ev in enumerate(events, 1)]
+    (folder / "events.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _auto_config(tmp_cfg, **extra):
+    patch = {"autonomy": {"precedent": "auto"}, "graph": {"enabled": True}, "ci": {"auto_merge": []}}
+    patch.update(extra)
+    path = tmp_cfg(patch)
+    return validate(load_config(path), path.parent.parent), path.parent.parent
+
+
+def test_precedent_rejects_unknown_mode_naming_all_three(tmp_cfg):
+    found = _issues_at(issues_for(tmp_cfg, {"autonomy": {"precedent": "sometimes"}}), "autonomy.precedent", "error")
+    assert len(found) == 1
+    assert all(mode in found[0].message for mode in ("off", "observe", "auto"))
 
 
 @pytest.mark.parametrize("value", ["on", True, 1])
 def test_precedent_unknown_value_is_an_error(tmp_cfg, value):
     found = _issues_at(issues_for(tmp_cfg, {"autonomy": {"precedent": value}}), "autonomy.precedent", "error")
-    assert len(found) == 1 and "off or observe" in found[0].message
+    assert len(found) == 1 and "off, observe or auto" in found[0].message
+
+
+def test_precedent_bare_off_keeps_the_yaml_hint(tmp_cfg):
+    found = _issues_at(issues_for(tmp_cfg, {"autonomy": {"precedent": False}}), "autonomy.precedent", "error")
+    assert len(found) == 1 and "quote it" in found[0].message
+
+
+def test_precedent_auto_with_auto_merge_is_an_error(tmp_cfg):
+    found = issues_for(tmp_cfg, {"autonomy": {"precedent": "auto"}, "graph": {"enabled": True},
+                                 "ci": {"auto_merge": ["bug"]}})
+    msgs = [i.message for i in _issues_at(found, "autonomy.precedent", "error")]
+    assert msgs == ["precedent: auto needs a person to review every PR; ci.auto_merge lists bug"]
+
+
+def test_precedent_auto_graph_off_warns(tmp_cfg):
+    found = issues_for(tmp_cfg, {"autonomy": {"precedent": "auto"}, "graph": {"enabled": False}})
+    warns = [i.message for i in _issues_at(found, "autonomy.precedent", "warning")]
+    assert "precedent: auto has nothing to read while graph.enabled is false" in warns
+    assert not _issues_at(found, "autonomy.precedent", "error")
+
+
+def test_precedent_auto_evidence_warning_counts_finished_runs(tmp_cfg, tmp_path):
+    _observed_run(tmp_path, 1, [True, True])
+    _observed_run(tmp_path, 2, [False])
+    _observed_run(tmp_path, 3, [], garbage=True)  # an unreadable log is skipped
+    found, _repo = _auto_config(tmp_cfg)
+    warns = [i.message for i in _issues_at(found, "autonomy.precedent", "warning")]
+    assert warns == ["precedent: auto has 3 observed question(s) at 66% agreement; run observe until it has 20 at 90%"]
+
+
+def test_precedent_auto_evidence_met_no_warning(tmp_cfg, tmp_path):
+    for n in range(1, 5):
+        _observed_run(tmp_path, n, [True] * 5)
+    found, _repo = _auto_config(tmp_cfg)
+    assert not _issues_at(found, "autonomy.precedent", "warning")
+    assert not _issues_at(found, "autonomy.precedent", "error")
+
+
+def test_precedent_observe_reads_no_run_logs(tmp_cfg, tmp_path, monkeypatch):
+    from agentflow import retro
+
+    def boom(*_a, **_k):
+        raise AssertionError("observe must not read run logs")
+
+    monkeypatch.setattr(retro, "finished_runs", boom)
+    found = issues_for(tmp_cfg, {"autonomy": {"precedent": "observe"}, "graph": {"enabled": True}})
+    assert not _issues_at(found, "autonomy.precedent", "error")
+
+
+def test_precedent_observe_unchanged(tmp_cfg):
+    off = issues_for(tmp_cfg, {"autonomy": {"precedent": "observe"}, "graph": {"enabled": False}})
+    warns = [i.message for i in _issues_at(off, "autonomy.precedent", "warning")]
+    assert warns == ["precedent: observe has nothing to read while graph.enabled is false"]
 
 
 def test_precedent_observe_with_graph_off_warns(tmp_cfg):

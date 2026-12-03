@@ -100,9 +100,10 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import (backlog_file, backlog_writes, carry, constraint, finding_issues, overlays, park, route, sizing,
-                       sources, verification, vuln, waves)
-from agentflow.autonomy import AUTO_BY, FORBIDDEN, GUARD_KIND, Resolver, as_finding, blocking_of, finding_line, queues
+from agentflow import (backlog_file, backlog_writes, carry, constraint, finding_issues, overlays, park, precedent,
+                       route, sizing, sources, verification, vuln, waves)
+from agentflow.autonomy import (
+    AUTO_BY, FORBIDDEN, GUARD_KIND, PRECEDENT_BY, Resolver, as_finding, blocking_of, finding_line, queues)
 from agentflow.commit_checks import foreign_commits, runner_head
 from agentflow.conditions import Ctx, fmt, forbidden_plan_files, skill_text
 from agentflow.config import Config, Phase, Step, brief_files, carry_limits, for_lane
@@ -1321,11 +1322,13 @@ class FeatureLane:
             nth = sum(1 for e in events if e["type"] == "hitl_answered" and e.get("key") == key
                       and q["id"] in (e.get("answers") or {}) and e["seq"] <= answered["seq"])
             base = f"{key}/record-{q['id']}" + (f"-{nth}" if nth > 1 else "")
-            if self._record_one(phase, record, base, q, text) != "done":
+            cites = {e.get("question"): e.get("cite") for e in precedent.applied_events(events, key)}
+            if self._record_one(phase, record, base, q, text, cite=cites.get(q["id"])) != "done":
                 return "stopped"
         return None
 
-    def _record_one(self, phase: Phase, rstep: Step, rkey: str, question: dict, text: str) -> Outcome:
+    def _record_one(self, phase: Phase, rstep: Step, rkey: str, question: dict, text: str,
+                    cite: str | None = None) -> Outcome:
         plain = Phase(name=phase.name, agent=phase.agent, model=None, skip_if=None, steps=[])
         extra = {
             "question": " ".join(str(question.get("question", "")).split()),
@@ -1333,6 +1336,8 @@ class FeatureLane:
             "evidence": ", ".join(question.get("evidence") or []) or "(none given)",
             "topic": question_summary(str(question.get("question", ""))),
         }
+        if isinstance(cite, str) and cite:  # K5: only the checked citation, never the model's own words
+            extra["evidence"] += " " + precedent.cite_tag(cite)
         step = dataclasses.replace(rstep, commit=False)
         outcome = self.run_agent_step(plain, step, rkey, extra=extra, role=rstep.role or "plan",
                                       size=False)
@@ -1634,15 +1639,35 @@ def _runner_decisions(events: list[dict]) -> list[str]:
     each is one clean line (`clean_fact`): a newline cannot break the list and a bidi override cannot reorder it."""
     lines = []
     for event in events:
-        if event["type"] != "hitl_answered" or event.get("by") != AUTO_BY:
+        if event["type"] != "hitl_answered" or event.get("by") not in (AUTO_BY, PRECEDENT_BY):
             continue
         chosen = event.get("answers") or {}
-        for question in _questions_for(events, event):
+        from_precedent = set(event.get("precedents") or ()) if event.get("by") == PRECEDENT_BY else set()
+        for question in _questions_for(events, event):  # a precedent's own answers are listed apart, as applied
+            if question["id"] in from_precedent:
+                continue
             option = chosen.get(question["id"])
             labels = [o.get("label") for o in question.get("options") or [] if o.get("key") == option]
             qid, text = clean_fact(str(question["id"])), clean_fact(str(question.get("question", "")))
             label = clean_fact(str(labels[0] if labels else option))
             lines.append(f"- `{event.get('key')}` {qid} (option {clean_fact(str(option))}): {text} → {label}")
+    return lines
+
+
+def _precedent_lines(events: list[dict]) -> list[str]:
+    """Every answer the runner took from an accepted precedent (K5): step key, question id, option, the question and
+    the option's label, and the precedent's checked source. The question and label are model text and the source
+    comes from the log, so each is one clean line (`clean_fact`)."""
+    lines = []
+    for event in precedent.applied_events(events, ""):
+        qid, option = event.get("question"), event.get("option")
+        question = next((q for q in _questions_for(events, event) if q.get("id") == qid), {})
+        labels = [o.get("label") for o in question.get("options") or [] if o.get("key") == option]
+        text = clean_fact(str(question.get("question", "")))
+        label = clean_fact(str(labels[0] if labels else option))
+        source = clean_fact(precedent.cite_source(str(event.get("cite") or "")))
+        lines.append(f"- `{event.get('key')}` {clean_fact(str(qid))} (option {clean_fact(str(option))}): {text} → "
+                     f"{label}, from {source}")
     return lines
 
 
@@ -1878,6 +1903,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) ->
         _section("Footer mismatches", footers),
         _section("Refine rounds", refines),
         _section("Decisions the runner took", _runner_decisions(events)),
+        _section("Precedents applied", _precedent_lines(events)) if _precedent_lines(events) else None,
         _section("Stops the runner settled", _runner_settled(events)),
         _section("Merge from the target branch", _sync_lines(events)) if _sync_lines(events) else None,
         _section("CI", _ci_lines(events)),

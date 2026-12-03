@@ -379,3 +379,30 @@ def test_a_ramp_run_blocked_at_its_audit_is_a_regression(tmp_git, cfg):
     blocked.emit("hitl_raised", kind=CONFORMANCE_FAILED, key="ship/finish", summary="1 obligation missing")
     assert eligible(tmp_git, cfg, "feature", "S", "define", datetime.now(UTC))[:2] == (
         False, "an auto-approved run since missed an obligation")
+
+
+# --------------------------------------------------------------------------- precedents (K5)
+
+
+def _apply_precedent(run: Run, key: str = "define/draft") -> None:
+    run.emit("precedent_applied", key=key, question="q1", node="n1", option="A", cite="docs/x.md:212", quote="ok")
+
+
+def test_auto_never_ramps_a_phase_with_a_precedent(flow):
+    flow.configure({**ramp("observe"), "autonomy": {"approvals": {"define": "observe"}, "precedent": "auto"}},
+                   autopilot=True, edit=with_doubt)
+    run = begin(flow, {REVIEW: [found(LOW)]})
+    assert go(flow, run) == "awaiting_approval"
+    assert "no_precedent_applied" in approval_ramp.verdict(flow.cfg, run, "define")[0]
+    _apply_precedent(run)
+    held, missing = approval_ramp.verdict(flow.cfg, run, "define")
+    assert missing == ["no_precedent_applied"]
+    assert held == list(CHECKS)
+
+
+def test_observe_checks_unchanged(flow):
+    run = begin(flow, {REVIEW: [found(LOW)]})
+    assert go(flow, run) == "awaiting_approval"
+    _apply_precedent(run)  # observe never applies one; the check does not exist there
+    assert approval_ramp.checks(flow.cfg) == CHECKS
+    assert approval_ramp.verdict(flow.cfg, run, "define") == (list(CHECKS), [])

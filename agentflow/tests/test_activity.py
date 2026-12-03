@@ -195,3 +195,9 @@ def test_activity_has_a_sentence_for_each_claim_event():
     release = sentence(ev(6, "claim_release_failed", item="crm", error="no route to origin"))
     assert "crm" in release[0] and release[1] == "no route to origin"
     assert sentence(ev(7, "claim_lost"))[0].count("?") == 1  # a missing item reads as "?"
+
+
+def test_precedent_answer_wording():
+    assert sentence(ev(1, "hitl_answered", key="define/x", by="precedent", answers={"q1": "B"}, precedents=["q1"])) == (
+        "A precedent answered define · x", "q1: B")
+    assert sentence(ev(2, "hitl_answered", key="define/x", by="alex", answers={"q1": "B"}))[0] == "You answered define · x"

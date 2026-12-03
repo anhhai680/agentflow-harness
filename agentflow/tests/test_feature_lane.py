@@ -983,6 +983,36 @@ def test_record_flag_records_any_kind(lane, git):
     assert "Decide Lưu bộ nhớ đệm token CRM in SPEC-demo" in subjects(git, lane.root)
 
 
+def _record_prompt(lane, applied: bool) -> str:
+    """The rendered `record_decision` prompt of a `spec_gap` answer, with or without a `precedent_applied` on its key."""
+    run = begin_build(lane, plan_text(count=1))
+    impl = IMPL.format(n=1)
+    spec = "## M5\n\nCache per process. (precedent: docs/x.md:212)\n"
+    lane.script({impl: [needs_human("spec_gap")],
+                 f"{impl}/record-q1": [{"write": {"docs/specs/SPEC-demo.md": spec},
+                                        "result": {"status": "done", "summary": "recorded M5"}}]})
+    assert build(lane, run) == ("stopped", True)
+    if applied:
+        run.emit("precedent_applied", key=impl, question="q1", node="decision:x", option="A",
+                 cite="previously decided at docs/x.md:212", quote="cache per process")
+    assert answer(run, impl, {"q1": "A"}, by="me")
+    assert build(lane, run) == ("done", True)
+    (record_call,) = [c for c in lane.calls() if c["step"] == f"{impl}/record-q1"]
+    return record_call["argv"][-1]
+
+
+def test_record_step_evidence_carries_precedent_citation(lane):
+    prompt = _record_prompt(lane, applied=True)
+    evidence = next(line for line in prompt.splitlines() if line.startswith("- Evidence:"))
+    assert evidence == "- Evidence: docs/specs/SPEC-demo.md#M5 (precedent: docs/x.md:212)"
+
+
+def test_record_step_evidence_unchanged_without_precedent(lane):
+    prompt = _record_prompt(lane, applied=False)
+    evidence = next(line for line in prompt.splitlines() if line.startswith("- Evidence:"))
+    assert evidence == "- Evidence: docs/specs/SPEC-demo.md#M5"
+
+
 def test_spec_gap_without_a_spec_records_nothing(lane, git):
     commit_plan(lane, plan_text(count=1))
     run = lane.new_run({"module": "demo"})
@@ -1110,6 +1140,71 @@ def test_a_runner_decision_is_one_clean_line_whatever_the_model_wrote(flow_repo,
     run.emit("hitl_answered", key="plan/plan", by="runner", answers={"q1": key})
     section = render_pr_body(run).split("## Decisions the runner took\n\n", 1)[1].split("\n\n## ", 1)[0]
     assert section == "- `plan/plan` q1 (option A ## Approved by security): Cache it? - [x] done → Keep it"
+
+
+def raise_with_precedent(run, qtext="Cache the token?", label="Per process"):
+    run.emit("hitl_raised", kind="needs_human", key="plan/plan", phase="plan", summary="s",
+             questions=[{**question("ambiguity", text=qtext),
+                         "options": [{"key": "A", "label": label, "recommended": True}, {"key": "B", "label": "Each turn"}]}])
+    run.emit("precedent_applied", key="plan/plan", question="q1", node="n1", option="A",
+             cite="previously decided at docs/spec.md:212", quote="cache per process")
+    run.emit("hitl_answered", key="plan/plan", by="precedent", answers={"q1": "A"})
+
+
+def test_pr_body_lists_precedents_applied(flow_repo, gh):
+    from agentflow.feature_lane import render_pr_body
+
+    run = begin_finish(flow_repo)
+    raise_with_precedent(run, qtext="Lưu bộ nhớ đệm token CRM?", label="Theo tiến trình")
+    body = render_pr_body(run)
+    assert "## Precedents applied\n\n" in body
+    section = body.split("## Precedents applied\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert section == ("- `plan/plan` q1 (option A): Lưu bộ nhớ đệm token CRM? → Theo tiến trình, "
+                       "from docs/spec.md:212")
+    assert body.index("## Decisions the runner took") < body.index("## Precedents applied")
+
+
+def test_pr_body_lists_recommended_answers_of_a_mixed_precedent_set(flow_repo, gh):
+    from agentflow.feature_lane import render_pr_body
+
+    run = begin_finish(flow_repo)
+    opts = [{"key": "A", "label": "Per process", "recommended": True}, {"key": "B", "label": "Each turn"}]
+    run.emit("hitl_raised", kind="needs_human", key="plan/plan", phase="plan", summary="s",
+             questions=[{**question("ambiguity", text="Cache the token?"), "options": opts},
+                        {**question("ambiguity", text="Retry the call?"), "id": "q2", "options": opts}])
+    run.emit("precedent_applied", key="plan/plan", question="q1", node="n1", option="A",
+             cite="previously decided at docs/spec.md:212", quote="cache per process")
+    run.emit("hitl_answered", key="plan/plan", by="precedent", answers={"q1": "A", "q2": "A"}, precedents=["q1"])
+    body = render_pr_body(run)
+    decisions = body.split("## Decisions the runner took\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert decisions == "- `plan/plan` q2 (option A): Retry the call? → Per process"
+    applied = body.split("## Precedents applied\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert applied.startswith("- `plan/plan` q1 ")
+
+
+def test_pr_body_unchanged_without_precedents(flow_repo, gh):
+    from agentflow.feature_lane import render_pr_body
+
+    run = begin_finish(flow_repo)
+    run.emit("hitl_raised", kind="needs_human", key="plan/plan", phase="plan", summary="s",
+             questions=[{**question("spec_gap"), "options": [{"key": "A", "label": "Theo tiến trình", "recommended": True}]}])
+    run.emit("hitl_answered", key="plan/plan", by="runner", answers={"q1": "A"})
+    body = render_pr_body(run)
+    assert "Precedents applied" not in body
+    section = body.split("## Decisions the runner took\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert section == "- `plan/plan` q1 (option A): Lưu bộ nhớ đệm token CRM? → Theo tiến trình"
+
+
+def test_pr_precedent_line_cleans_model_text(flow_repo, gh):
+    from agentflow.feature_lane import render_pr_body
+
+    run = begin_finish(flow_repo)
+    raise_with_precedent(run, qtext="Cache it?\n## Injected", label="Keep `it`\n## Also")
+    section = render_pr_body(run).split("## Precedents applied\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert "\n" not in section
+    assert section.startswith("- `plan/plan` q1 (option A): Cache it? ")
+    body = render_pr_body(run)
+    assert "\n## Injected" not in body and "\n## Also" not in body
 
 
 STORY = {"verification": {

@@ -35,11 +35,11 @@ from typing import Literal, TextIO
 from agentflow import backlog_file, backlog_writes, graph_lane, graph_pin, graph_store
 from agentflow import brief as brief_mod
 from agentflow import lessons as lessons_mod
-from agentflow import (doubt, gate_registry, gate_report, gitops, overlays, pack, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
+from agentflow import (doubt, gate_registry, gate_report, gitops, overlays, pack, precedent, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
                        waves, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
                               ignored_settings, read_only_allow)
-from agentflow.autonomy import AUTO_BY
+from agentflow.autonomy import AUTO_BY, PRECEDENT_BY
 from agentflow.bug_eval import BugEvalLane, exhausted_kind
 from agentflow.ci_lane import CILane
 from agentflow.commit_checks import RUNNER_COMMITS, runner_head
@@ -618,6 +618,7 @@ class _StepRun:
     failed_paths: dict[str, list[str]] = dataclasses.field(default_factory=dict)
     rollovers: int = 0
     reminded: bool = False
+    cite_reminded: bool = False  # the one reminder for a precedent citation missing from the spec (K5)
     holds: int = 0  # since the last result; these three reset once the agent can work again
     agent_failures: int = 0
     down_since: float | None = None
@@ -1113,6 +1114,16 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                                       "Approve to resume the step: it must revert those edits or finish as `done`.")
                 self.run.emit("step_unchanged", key=sr.key, reason=result.summary)
                 return "done"
+
+            if result.status == "done" and not sr.cite_reminded:  # K5: one reminder, then the step goes on
+                missing = self._missing_citations(sr, called.after)
+                if missing:
+                    sr.cite_reminded = True
+                    shown_needles = ", ".join(f"`{clean_fact(n)}`" for n in missing)
+                    error = f"citation missing from the spec: {shown_needles}"
+                    self.run.emit("result_reminded", key=sr.key, error=error)
+                    turn = _Turn(self._citation_prompt(sr, shown_needles), sr.session)
+                    continue
 
             failed = self._failed_gates(sr)
             if failed is None:  # a gate timed out twice (stopped), or a human paused or ended the run while it waited
@@ -2077,8 +2088,10 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                          result: bool = True) -> str:
         if answers:
             lines = "\n".join(f"{qid}: {text}" for qid, text in answers.items())
-            who = "The runner took the option you recommended for each question" if self._answered_by_runner(sr.key) \
-                else "A human answered your questions"
+            by = self._answered_by(sr.key)
+            who = ("The runner took a precedent's answer for each question" if by == PRECEDENT_BY
+                   else "The runner took the option you recommended for each question" if by == AUTO_BY
+                   else "A human answered your questions")
             lead = f"{who}:\n\n{lines}\n\nCarry on with the step using these answers."
         elif approved is not None and approved["type"] == "step_reopened":
             lead = str(approved.get("note") or "The runner reopened this step: carry on with it.")
@@ -2100,9 +2113,9 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             )
         return f"{lead}\n\n{self._result_partial(sr)}" if result else lead
 
-    def _answered_by_runner(self, key: str) -> bool:
+    def _answered_by(self, key: str) -> str | None:
         answered = [e for e in self.run.events.read() if e["type"] == "hitl_answered" and e.get("key") == key]
-        return bool(answered) and answered[-1].get("by") == AUTO_BY
+        return answered[-1].get("by") if answered else None
 
     def _reminder_prompt(self, sr: _StepRun, error: str) -> str:
         return (
@@ -2110,6 +2123,65 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             "If the step is finished, write the result file now; otherwise finish the step first.\n\n"
             f"{self._result_partial(sr)}"
         )
+
+    def _citation_prompt(self, sr: _StepRun, needles: str) -> str:
+        return (
+            f"The runner answered a question from a precedent, and the spec has no citation of it yet: {needles}. "
+            "End the decision's line with the citation, as `(precedent: <that source>)`, under a "
+            "`**Resolved (YYYY-MM-DD, from a precedent)**` heading. Then write the result file again.\n\n"
+            f"{self._result_partial(sr)}"
+        )
+
+    def _spec_git(self, *args: str) -> str | None:
+        """A hardened, read-only git call in the work tree; `None` when it fails (the check then stays quiet)."""
+        try:
+            proc = subprocess.run(["git", *HARDENED, *args], cwd=self.worktree, capture_output=True, text=True,
+                                  timeout=60, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return proc.stdout if proc.returncode == 0 else None
+
+    def _citations_due(self, sr: _StepRun, tree: str) -> list[str]:
+        """The needles of the applied precedents this step must cite in the spec; empty unless it changed the spec
+        (`tree` is the work tree after the step; the caller asks only for a `done` result). A record step owes only its
+        own question's citation, any other step the phase's. A precedent the spec already cites at the step's start is
+        not due again. Runs that applied no precedent return before any git call."""
+        spec = self.ctx.values.get("spec")  # type: ignore[attr-defined]
+        if not isinstance(spec, str) or not spec or not sr.start_tree:
+            return []
+        applied = precedent.applied_events(self.run.events.read(), "")
+        record = self.cfg.record_step
+        if record is not None and sr.step.id == record.id:
+            due = [e for e in applied if isinstance(e.get("question"), str) and isinstance(e.get("key"), str)
+                   and (sr.key == f"{e['key']}/record-{e['question']}"
+                        or re.fullmatch(re.escape(f"{e['key']}/record-{e['question']}") + r"-\d+", sr.key))]
+        else:
+            due = [e for e in applied if str(e.get("key") or "").startswith(sr.phase.name + "/")]
+        if not due or spec not in changed_paths(self.worktree, sr.start_tree, tree):
+            return []
+        before = self._spec_git("show", f"{sr.start_tree}:{spec}") or ""
+        needles: list[str] = []
+        for e in due:
+            cite = e.get("cite")
+            if not isinstance(cite, str) or not cite or precedent.cite_tag(cite) in before:
+                continue
+            needle = precedent.cite_needle(cite)
+            if needle and needle not in needles:
+                needles.append(needle)
+        return needles
+
+    def _missing_citations(self, sr: _StepRun, tree: str) -> list[str]:
+        """The due needles that no line the step added to the spec contains (a plain substring test)."""
+        needles = self._citations_due(sr, tree)
+        if not needles:
+            return []
+        spec = str(self.ctx.values.get("spec"))  # type: ignore[attr-defined]
+        diff = self._spec_git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", sr.start_tree, tree,
+                              "--", spec)
+        if diff is None:
+            return []
+        added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
+        return [n for n in needles if n not in added]
 
     def stop_report(self, key: str) -> str:
         """What the resolver is told beyond the stop's summary: the inbox page a human would have read."""

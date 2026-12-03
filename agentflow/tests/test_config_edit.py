@@ -1977,6 +1977,11 @@ def test_precedent_is_protected(shipped):
         form(shipped, (["autonomy", "precedent"], "observe"))
 
 
+def test_settings_cannot_set_precedent_auto(shipped):
+    with pytest.raises(Refused):
+        form(shipped, (["autonomy", "precedent"], "auto"))
+
+
 def test_precedent_max_age_days_field(shipped):
     fields = {tuple(f["key"]): f for s in config_edit.form_fields(shipped)["sections"] for f in s["fields"]}
     field = fields[("graph", "precedent_max_age_days")]

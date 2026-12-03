@@ -121,8 +121,10 @@ items:
     issue: 74
     notes: "Proposal §6. Ships autonomy.precedent off|observe only."
   - id: agentflow-knowledge-graph-k5
+    plan: docs/plans/2026-12-02-agentflow-knowledge-graph-k5-issue-75-knowledge-graph-k5-precedents-a.md
+    spec: docs/agentflow-agentflow-knowledge-graph-k5-proposal.md
     title: "Spec: knowledge graph slice K5 — precedents, auto mode"
-    status: backlog
+    status: done
     depends_on: [agentflow-knowledge-graph-k4]
     issue: 75
     notes: "Proposal §6. Conditional on K4's observed agreement on real runs."

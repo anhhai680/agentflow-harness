@@ -43,6 +43,9 @@ ENVIRONMENT = "environment"
 QUESTION_ID = re.compile(r"^[\w.\-]+$")
 HEADING = re.compile(r"^### (\S+) — (.*)$", re.MULTILINE)
 ANSWER_LINE = re.compile(r"^Answer:[ \t]*(.*)$", re.MULTILINE)
+APPLIED_MARK = "Applied precedent:"  # first words of the line `write_applied` adds
+PROPOSAL_MARK = "Precedent: option"  # first words of the line `render_inbox` shows a proposal with
+REASON_MARK = "Model's reason"  # the proposal's last line
 FACT_MAX = 300  # characters of one `facts` entry
 FACTS_PER_RESULT = 5
 CODE_MAP_PER_RESULT = 8  # lines of one `code_map`: existing code the step found, kept for the run
@@ -324,6 +327,40 @@ def write_answers(path: Path, answers: dict[str, str]) -> None:
         head = body[:found.start()] if found else body.rstrip("\n") + "\n\n"
         tail = "\n" if index == len(sections) - 1 else "\n\n"
         text = text[:start] + head + f"Answer: {answers[qid]}" + tail + text[end:]
+    path.write_text(nfc(text), encoding="utf-8")
+
+
+def write_applied(path: Path, blocks: Mapping[str, Sequence[str]]) -> None:
+    """Put the lines of `blocks[qid]` (an applied precedent) before the `Answer:` line of that question's section,
+    replacing the proposal K4 showed there (its `Precedent: option` line and the lines after it up to the `Answer:`
+    line's blank gap). A section that already holds `Applied precedent:`, and an id the file has not, are left as
+    they are."""
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    sections = _sections(text)
+    for qid, start, end in reversed(sections):
+        lines = blocks.get(qid)
+        body = text[start:end]
+        if not lines or APPLIED_MARK in body:
+            continue
+        found = ANSWER_LINE.search(body)
+        if found is None:
+            continue
+        head = body[:found.start()].split("\n")
+        kept: list[str] = []
+        proposal = False
+        for line in head:
+            if line.startswith(PROPOSAL_MARK):
+                proposal = True
+                continue
+            if proposal and (line.startswith(">") or line.startswith(REASON_MARK)):
+                continue
+            proposal = False
+            kept.append(line)
+        while kept and kept[-1] == "":
+            kept.pop()
+        added = [_one_line(line) for line in lines]
+        text = text[:start] + "\n".join([*kept, *added, "", ""]) + body[found.start():] + text[end:]
     path.write_text(nfc(text), encoding="utf-8")
 
 
@@ -971,10 +1008,12 @@ def pending_item(run: Run, key: str | None = None) -> dict | None:
     return parked.get(key)
 
 
-def answer(run: Run, key: str, answers: dict[str, str], by: str, record: bool = False) -> bool:
+def answer(run: Run, key: str, answers: dict[str, str], by: str, record: bool = False,
+           precedents: Sequence[str] | None = None) -> bool:
     """Record answers to the questions the run waits on, or to a parked step's questions. True once every
     question has one (the wait clears). `record` asks for the answers to be written into the spec as a
-    decision (as a `spec_gap` answer always is)."""
+    decision (as a `spec_gap` answer always is). `precedents` lists the question ids the answers took from an accepted
+    precedent; it is written to `hitl_answered` only when it is not empty."""
     answers = {qid: nfc(value).strip() for qid, value in answers.items()}
     with run.locked():
         _refuse_ended(run)
@@ -1000,10 +1039,12 @@ def answer(run: Run, key: str, answers: dict[str, str], by: str, record: bool = 
         if not all(final.values()):
             return False
         extra = {"record": True} if record else {}
+        if precedents:
+            extra["precedents"] = list(precedents)
         run.emit("hitl_answered", by=by, key=key, answers=final, **extra)
-        from agentflow.autonomy import AUTO_BY  # autonomy imports this module
+        from agentflow.autonomy import MACHINE_BY  # autonomy imports this module
 
-        if by != AUTO_BY:
+        if by not in MACHINE_BY:
             record_agreement(run, key, final)
         demote_promoted(run, key)
         return True

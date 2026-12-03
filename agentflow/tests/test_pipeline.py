@@ -682,3 +682,45 @@ def test_walk_writes_a_persons_constraint_override_before_the_steps(flow_repo, g
     worktree = Path(run.state["worktree"])
     assert git(worktree, "log", "-1", "--format=%B", ok["sha"]).rstrip().endswith(f"{trailer}: Hải")
     assert flow_repo.events(run, "guard_tripped") == []
+
+
+# --------------------------------------------------------------------------- precedents on the approval page (K5)
+
+
+def _applied_page(pipe, text: str | None) -> str:
+    from conftest import run_git
+
+    from agentflow.pipeline import approval_text
+
+    run = begin(pipe)
+    assert go(pipe, run) == "awaiting_approval"
+    worktree = Path(run.state["worktree"])
+    (worktree / "docs").mkdir(exist_ok=True)
+    (worktree / "docs" / "spec.md").write_text(text or "# Spec\n", encoding="utf-8")
+    run_git(worktree, "add", "-A")
+    run_git(worktree, "commit", "-q", "-m", "spec")
+    run.emit("hitl_raised", key="define/ask", kind="questions", questions=[
+        {"id": "q1", "question": "Bộ nhớ đệm bao lâu?", "options": [{"key": "A", "label": "1 giờ"}]}])
+    run.emit("precedent_applied", key="define/ask", question="q1", node="n1", option="A",
+             cite="docs/x.md:212", quote="một giờ")
+    return approval_text(pipe.cfg, run, "define")
+
+
+def test_approval_page_lists_applied_precedents(pipe):
+    page = _applied_page(pipe, "# Spec\n\n(precedent: docs/x.md:212)\n")
+    assert "Precedents applied:" in page
+    assert "- `define/ask` q1 (option A): Bộ nhớ đệm bao lâu? → 1 giờ, from docs/x.md:212\n" in page
+    assert "citation missing" not in page
+
+
+def test_approval_page_marks_citation_missing(pipe):
+    page = _applied_page(pipe, "# Spec\n\nno citation here\n")
+    assert "from docs/x.md:212 — citation missing from the spec" in page
+
+
+def test_approval_page_unchanged_without_precedents(pipe):
+    from agentflow.pipeline import approval_text
+
+    run = begin(pipe)
+    assert go(pipe, run) == "awaiting_approval"
+    assert "Precedents applied" not in approval_text(pipe.cfg, run, "define")

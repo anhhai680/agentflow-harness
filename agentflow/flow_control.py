@@ -51,6 +51,7 @@ from agentflow.hitl import (
     read_result,
     render_inbox,
     write_answers,
+    write_applied,
 )
 from agentflow.policy import applicable
 from agentflow.state import TERMINAL, speculating
@@ -714,6 +715,13 @@ class StepControl:
                 return event
         return None
 
+    def _latest_answer_is_machine(self, key: str) -> bool:
+        """Whether the latest `hitl_answered` on `key` came from the runner or a precedent, not from a person."""
+        from agentflow.autonomy import MACHINE_BY  # autonomy imports this module
+
+        latest = [e for e in self.run.events.read() if e["type"] == "hitl_answered" and e.get("key") == key]
+        return bool(latest) and latest[-1].get("by") in MACHINE_BY
+
     def _answered_file(self, key: str, rendered: dict | None) -> Outcome:
         """Cleared once every `Answer:` in questions.md is filled (in the file, or via `agentflow answer`)."""
         questions = question_objects(rendered["questions"]) if rendered else []
@@ -725,12 +733,16 @@ class StepControl:
             render_inbox(path, f"{self.run.id}: questions from {rendered['key']}", "", questions)
         given = self._latest_answers(key, after=rendered["seq"] if rendered else 0)
         if given:
+            from agentflow import precedent  # precedent's own imports reach modules that import this one
+
+            write_applied(path, precedent.applied_blocks(self.run.events.read(), key))  # before the answers: the block sits above its `Answer:`
             write_answers(path, given)
         answers = parse_answers(path)
         if all(answers.get(q.id) for q in questions):
             self.run.emit("checkpoint_cleared", by="questions.md", key=key, path=str(path),
                           answers={q.id: answers[q.id] for q in questions})
-            record_agreement(self.run, key, {q.id: answers[q.id] for q in questions})  # once per found; a no-op if `answer` did
+            if not self._latest_answer_is_machine(key):  # a precedent's own answer is no person agreeing with it
+                record_agreement(self.run, key, {q.id: answers[q.id] for q in questions})  # once per found; a no-op if `answer` did
             return "done"
         if self._waiting_on(key):
             return "stopped"

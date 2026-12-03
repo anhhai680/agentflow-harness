@@ -333,3 +333,86 @@ def test_shown_keeps_every_line_on_one_line_even_for_a_tampered_event():
     lines = precedent.shown(forged)["q1"]
     assert len(lines) == 3 and all("\n" not in line for line in lines)
     assert not any(line.startswith(("###", "Answer:")) for line in lines)
+
+
+# --- K5: the auto rules ---
+
+def test_settles_in_auto_takes_accepted_over_recommended():
+    qs = [{"id": "q1", "kind": "spec_gap"}, {"id": "q2", "kind": "ambiguity"}]
+    v = {"q1": Verdict("accepted", "n1", "B", "")}
+    assert precedent.settles_in_auto(qs, v, {"q1": "A", "q2": "A"}, True, ("boundary",)) == {"q1": "B", "q2": "A"}
+
+
+def test_settles_in_auto_needs_every_question_covered():
+    qs = [{"id": "q1", "kind": "spec_gap"}, {"id": "q2", "kind": "spec_gap"}]
+    v = {"q1": Verdict("accepted", "n1", "B", "")}
+    assert precedent.settles_in_auto(qs, v, {"q1": "A", "q2": "A"}, False, ("boundary",)) is None
+    assert precedent.settles_in_auto(qs, v, None, True, ("boundary",)) is None
+
+
+def test_settles_in_auto_refuses_a_reserved_kind():
+    qs = [{"id": "q1", "kind": "boundary"}]
+    v = {"q1": Verdict("accepted", "n", "B", "")}
+    assert precedent.settles_in_auto(qs, v, {"q1": "A"}, True, ("boundary",)) is None
+
+
+def test_settles_in_auto_ignores_rejected_and_none_verdicts():
+    qs = [{"id": "q1", "kind": "spec_gap"}]
+    for word in ("rejected", "none"):
+        assert precedent.settles_in_auto(qs, {"q1": Verdict(word, "n", "B", "")}, None, False, ()) is None
+
+
+def test_settles_in_auto_whole_set_from_precedents_without_answer_recommended():
+    qs = [{"id": "q1", "kind": "spec_gap"}]
+    assert precedent.settles_in_auto(qs, {"q1": Verdict("accepted", "n", "C", "")}, None, False,
+                                     ("boundary",)) == {"q1": "C"}
+
+
+def test_cite_source_tag_and_needle():
+    doc = "previously decided at docs/x.md:212"
+    run = "run 20261101-0101-feature-a, answered 2026-11-01"
+    assert precedent.cite_source(doc) == "docs/x.md:212"
+    assert precedent.cite_source(run) == run
+    assert precedent.cite_tag(doc) == "(precedent: docs/x.md:212)"
+    assert precedent.cite_tag(run) == f"(precedent: {run})"
+    assert precedent.cite_needle(doc) == "docs/x.md:212"
+    assert precedent.cite_needle(run) == "20261101-0101-feature-a"
+
+
+def test_applied_notice_copy():
+    assert precedent.applied_notice("define/x", [("q1", "B", "docs/x.md:212")], {}) == \
+        "took precedent answer(s) q1=B (docs/x.md:212) in define/x; the decisions are recorded"
+    assert precedent.applied_notice("define/x", [("q1", "B", "docs/x.md:212")], {"q2": "A"}) == \
+        ("took precedent answer(s) q1=B (docs/x.md:212) and the recommended answer(s) q2=A in define/x; "
+         "the decisions are recorded")
+
+
+def test_applied_blocks_reads_since_the_last_raise():
+    ev = [{"type": "precedent_applied", "key": "k", "question": "q1", "option": "A", "cite": "c0", "quote": "old"},
+          {"type": "hitl_raised", "key": "k"},
+          {"type": "precedent_applied", "key": "k", "question": "q1", "option": "B",
+           "cite": "previously decided at d.md:3", "quote": "use B"}]
+    assert precedent.applied_blocks(ev, "k") == {
+        "q1": ["Applied precedent: option B, previously decided at d.md:3", "> use B"]}
+    assert len(precedent.applied_events(ev, "k")) == 1
+    assert len(precedent.applied_events(ev, "")) == 2
+    assert precedent.applied_events(ev, "other") == []
+
+
+def test_verdicts_of_rebuilds_and_skips_errors():
+    f = {"key": "k", "entries": [{"question": "q1", "verdict": "accepted", "proposed": {"node": "n", "option": "B"},
+                                  "why": "w"}]}
+    assert precedent.verdicts_of(f) == {"q1": Verdict("accepted", "n", "B", "w")}
+    assert precedent.verdicts_of({"key": "k", "entries": [], "error": "x"}) == {}
+    assert precedent.verdicts_of(None) == {}
+
+
+def test_evidence_and_warning():
+    logs = [[{"type": "precedent_agreed", "agreed": True}] * 18 + [{"type": "precedent_agreed", "agreed": False}] * 2]
+    assert precedent.evidence(logs) == (20, 0.9)
+    assert precedent.evidence_warning(20, 0.9) is None
+    assert precedent.evidence_warning(3, 2 / 3) == \
+        "precedent: auto has 3 observed question(s) at 66% agreement; run observe until it has 20 at 90%"
+    assert precedent.evidence([]) == (0, 0.0)
+    assert precedent.evidence_warning(0, 0.0) == \
+        "precedent: auto has 0 observed question(s) at 0% agreement; run observe until it has 20 at 90%"

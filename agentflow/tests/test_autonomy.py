@@ -1250,6 +1250,26 @@ def test_a_question_is_eligible_in_every_phase_unless_a_human_must_answer_it(flo
     assert not eligible(off, "needs_human", "build/build/task-1/implement", [question()])
 
 
+def test_eligible_unchanged(flow_repo):
+    """`eligible` is `asks_ignoring_recommended` and the `answer_recommended` clauses: the truth table is today's."""
+    sets = {"one": [question()], "no_recommended": [question(recommended=False)], "boundary": [question("boundary")]}
+    table = {  # (answer_recommended, set): eligible
+        (True, "one"): True, (True, "no_recommended"): False, (True, "boundary"): False,
+        (False, "one"): False, (False, "no_recommended"): False, (False, "boundary"): False,
+    }
+    for (recommended, name), expected in table.items():
+        cfg = flow_repo.configure({"autonomy": {"answer_recommended": recommended}}, autopilot=True)
+        assert eligible(cfg, "needs_human", "plan/plan", sets[name]) is expected, (recommended, name)
+    cfg = flow_repo.configure({"autonomy": {"answer_recommended": False}}, autopilot=True)
+    # the same rule without the `answer_recommended` clause: a question with no recommended option, or with it off, passes
+    assert autonomy.asks_ignoring_recommended(cfg, "needs_human", "plan/plan", sets["no_recommended"])
+    assert autonomy.asks_ignoring_recommended(cfg, "needs_human", "plan/plan", sets["one"])
+    assert not autonomy.asks_ignoring_recommended(cfg, "needs_human", "plan/plan", sets["boundary"])
+    assert not autonomy.asks_ignoring_recommended(cfg, "needs_human", "plan/plan/resolve-1", sets["one"])
+    assert not autonomy.asks_ignoring_recommended(cfg, "needs_human", "nowhere/step", sets["one"])
+    assert not autonomy.asks_ignoring_recommended(cfg, "blocked", "plan/plan", [])
+
+
 def test_the_doubt_offer_is_on_the_plan_page_and_build_does_not_stop(flow_repo):
     flow_repo.configure({**PIPE, "conditions": {"security_path": {"any": None, "check": "file_exists", "path": "README.md"}}},
                         autopilot=True)
@@ -1399,3 +1419,14 @@ def test_answering_first_and_then_clearing_still_records_one_agreement(flow_repo
     assert go(flow_repo, run) == "awaiting_approval"
     (agreed,) = agreed_events(flow_repo, run)
     assert agreed["agreed"] is True
+
+
+def test_asked_again_counts_a_precedent_answer(auto):
+    run = begin_plan(auto, [asks(question("ambiguity"))])
+    q = {"id": "q1", "question": "q", "options": [], "evidence": [], "kind": "ambiguity"}
+    run.emit("hitl_raised", kind="needs_human", key="plan/plan", phase="plan", summary="s", questions=[q])
+    assert not autonomy.asked_again(run, "plan/plan", [q])
+    run.emit("hitl_answered", by="precedent", key="plan/plan", answers={"q1": "A"}, precedents=["q1"])
+    assert autonomy.asked_again(run, "plan/plan", [q])
+    run.emit("hitl_answered", by="alice", key="plan/plan", answers={"q1": "A"})  # a person's attention starts afresh
+    assert not autonomy.asked_again(run, "plan/plan", [q])
