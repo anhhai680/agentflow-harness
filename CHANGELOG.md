@@ -10,7 +10,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ## [3.33] - 2026-12-03
 
 ### Changed
-- This repository's pack runs `engine_tests` in parallel (`pytest -n auto`), with an `affected` command and a JUnit `report`, so a fix round first runs only the failed test files. It also opens the draft PR after `verify` (`ci.early_pr_after`), lets `bug` runs merge their own PR (`ci.auto_merge: [bug]`, squash), and waits up to 120 minutes for pending CI checks.
+- This repository's pack runs `engine_tests` in parallel (`pytest -n auto`), with an `affected` command and a JUnit `report`, so a fix round first runs only the failed test files. It also opens the draft PR after `verify` (`ci.early_pr_after`), lets `bug` runs merge their own PR (`ci.auto_merge: [bug]`, squash), and waits up to 120 minutes for pending CI checks. CI's `test` job runs the suite in parallel too.
 
 ## [3.32] - 2026-12-03
 
