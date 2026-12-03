@@ -254,7 +254,7 @@ All of these are additive, to existing routes. The one new route is the folder l
 - Each section gains `id` (a stable slug: `run-defaults`, `agent-claude`, …), `group` (a group id) and an optional `layout: "table"`.
 - The response gains `groups: [{id, title}]` in display order.
 - A pack field the pack states and a lower layer defines gains `inherited` (the value from `_Layers.below`) and `inherited_source`.
-- A pack field your user file overrides gains `pack_value` (the pack's own value, or `null`) next to today's `readonly`/`hint`.
+- A pack field your user file overrides gains `pack_value` next to today's `readonly`/`hint`: the value the engine, starter and pack layers give together, without the user file, or `null` when none of them sets the key (`present` says whether the pack itself states it).
 
 **`POST /api/config/preview|save`**: a change `{key, value: null}` on a pack field is now accepted when **the pack states the key and `_Layers.below` defines it**. It removes the line through the existing `_DELETE` path. Otherwise it is still refused, with "nothing below the pack sets `<key>`; give it a value". A protected key is still refused before this point, because it isn't in `_field_index`. The resulting file still goes through `_check`, so validate runs as before.
 - **Maps follow the same rule for the whole key**: `null` on `agents.codex.models`, which the pack sets and the engine defines, removes the key. Removing *one entry* is unchanged: the map editor sends the whole map, `_own_entries` writes only the entries that differ from below, and an entry that comes from a lower layer is still removed only with `<name>: null` in the YAML (`_INHERITED_ENTRY`).
@@ -309,7 +309,7 @@ All of these are additive, to existing routes. The one new route is the folder l
   - `inside` is `repo_set`'s walk with `workspace.depth`, the counts of all entries together within one budget of `repo_set.MAX_FOLDERS` folders. An entry past the budget gets `inside: null`, shown as "not counted".
   - Nothing is opened or read, and no file name is returned.
 - **Answer**: `{path, parent, found, entries: [{name, repo, pack, inside}], truncated}`. `path` and `parent` are `~`-relative. `found` is the count for the folder itself, so the dialog's footer needs no second call. Every name is set with `textContent`.
-- **The other fields' rows** ("finds N", "not a folder") get their statuses from the same route, one call per listed path (`?path=…&stat=1`, which answers `{found, repo, pack}` with no `entries`). A path outside your home folder answers "outside your home folder: not checked", and the save's own `_is_folder` check still applies to it.
+- **The other fields' rows** ("finds N", "not a folder") get their statuses from the same route, one call per `~`-relative listed path (`?path=…&stat=1`, which answers `{found, repo, pack}` with no `entries`). An entry that isn't written `~`-relative is never sent: its row says "an absolute path: not checked", and the save's own `_is_folder` check still applies to it.
 
 This is the dashboard's first route that lists a filesystem path the client names. §5's security model is amended for it, and its slice is planned and reviewed with `security-and-hardening` and the `security-auditor` agent (§8).
 
@@ -341,7 +341,10 @@ PackField = {key, label, kind, value, present, source, help, target: "project", 
                                                             #      the raw value below (a map whole; a "@…" reference unresolved; may be null)
              inherited_source?: "engine" | "starter:<name>",# NEW: present exactly when inherited is; the highest layer below that sets it
              pack_value?: any,                              # NEW: present iff the user file sets the key or an entry of it
-                                                            #      (the field's readonly names the user config); see Open Question 1
+                                                            #      (the field's readonly names the user config). Its value is the
+                                                            #      engine + starter + pack layers' merged value without the user
+                                                            #      file (a map whole, a "@…" reference unresolved), null only when
+                                                            #      none sets the key; D14
              row?: str, column?: str}                       # NEW: only in a layout "table" section
 ```
 
@@ -420,10 +423,10 @@ A protected key is still refused (400) before any of these checks, because it is
 - **The counts**:
   - `found` counts the repositories `repo_set._children(<folder>, depth=…)` finds below the folder (the folder itself isn't counted).
   - Each `inside` is the same count with the entry as the root.
-  - Each count applies the saved file's `workspace.exclude`; see Open Question 2.
+  - Each count applies the saved file's `workspace.exclude`, as the scan does, so a count matches what saving that root finds. The route's input stays `path`, `stat` and `depth`; the edited, unsaved `exclude` is never passed (D15). The Review's `repos_added`/`repos_dropped` is exact whatever the counts say.
   - All of a request's counts share one budget of `repo_set.MAX_FOLDERS` listed folders. `found` is counted first, then the entries in order. A count that runs out of the budget is `null`, and so is every count after it.
 - **The answer** with `stat=1`: 200 `{found: int | null, repo: bool, pack: bool}`, the same values for the folder itself. There is no `entries` and no listing.
-- **Paths the route never sees**: the page never calls the route for a list entry that isn't written `~`-relative. It shows that entry's status itself; see Open Question 3. It never calls it for a bare folder name in `workspace.exclude` either, and shows "a folder name: left out wherever it appears" for one.
+- **Paths the route never sees**: the page never calls the route for a list entry that isn't written `~`-relative. It shows that entry's status itself, "an absolute path: not checked" (D16). It never calls it for a bare folder name in `workspace.exclude` either, and shows "a folder name: left out wherever it appears" for one.
 
 #### Python interfaces other modules call
 
@@ -558,7 +561,7 @@ SU2 depends on SU1. SU3 can follow straight after, or in the same release. SU4 d
 | A group grows past the ≤ 30 rows target as keys are added | the group test (§7) also asserts a group of at most 30 fields for the fixture packs. Past that, split the group |
 | The folder listing leaks what is on the machine | home folder only, folder names only (no file names, no contents), hidden folders and symlinks left out, the same token, Host and Origin checks as every route, `127.0.0.1` only. The names it shows are the ones the workspace scan already shows as repositories |
 | A large home folder makes the counts slow | one shared `MAX_FOLDERS` budget per request, the counts past it are `null` ("not counted"), and only the opened folder is listed |
-| Repositories on another disk (`/Volumes/…`) can't be browsed | the typed path stays next to the button, and its row says "outside your home folder: not checked". Browsing more places is a later decision, not a default |
+| Repositories on another disk (`/Volumes/…`) can't be browsed | the typed path stays next to the button, and its row says "an absolute path: not checked". Browsing more places is a later decision, not a default |
 | Two scopes confuse which file a change goes to | the scope is in the header, the scope line and the footer; the other scope's edits show as a chip; search results are grouped by file |
 | Test churn in `test_dashboard_js.py` | the pure helpers come first, so most new tests need no DOM; two existing tests are replaced, as listed in §7 |
 
@@ -566,7 +569,7 @@ SU2 depends on SU1. SU3 can follow straight after, or in the same release. SU4 d
 
 ## 11. Decisions
 
-Settled by grilling on 2026-12-03. Each decision is written into the section it names.
+Settled by grilling on 2026-12-03 (D14–D16 in the API review of the same day). Each decision is written into the section it names.
 
 | # | Decision | Where |
 |---|---|---|
@@ -583,21 +586,18 @@ Settled by grilling on 2026-12-03. Each decision is written into the section it 
 | D11 | Three PRs, in order: SU1 catalog, SU2 layout, SU3 find and fix; D13 adds SU4, the workspace picker, after SU2 | §8 |
 | D12 | Each category in the left nav collapses and expands. Only the current section's group is open by default, the open set is remembered per scope, a route to a section opens its group, a search opens exactly the groups with matches, and a collapsed heading carries its sections' strongest dot | §4.2 |
 | D13 | Workspace folders are chosen in a folder browser the server serves, never a native browser picker, which can't give a path. Roots, repos and exclude become path lists with **Choose a folder… / Choose a repository…** and a typed path kept next to them. The default becomes a select of the workspace's repositories. Browsing is confined to your home folder, and a path elsewhere is still typed. It ships as SU4 | §4.12, §8 |
+| D14 | `pack_value` is the engine, starter and pack layers' merged value without the user file (`null` only when none sets the key); `present` says whether the pack states it. The row's "over this pack's N" always has an N | §4.3, §4.11, §4.13 |
+| D15 | Folder counts (`found`, `inside`) apply the saved `workspace.exclude`, as the scan does; the route takes no `exclude` parameter | §4.12, §4.13 |
+| D16 | An entry that isn't `~`-relative shows "an absolute path: not checked" and is never sent to the folders route; no route sends the home folder's path | §4.12, §4.13, §10 |
 
 ## Open Questions
 
-These came up in the API review (§4.13). None of them changes a decision of §11.
+None.
 
-1. **What `pack_value` holds when the pack doesn't state the key.** §4.11 says "the pack's own value, or null". But the row reads "over this pack's N" (§4.3), and when the pack doesn't state the key, N could be either null or the value the repositories get without your file. Options:
-   - (A, recommended) The value the pack, starter and engine layers give together, without the user file, and null only when none of them sets it. `present` already tells whether the pack itself states it.
-   - (B) Only the pack's own line, else null, as §4.11 reads now.
-2. **Whether a folder's counts (`found`, `inside`, "finds N") apply `workspace.exclude`.** §4.12 says the counts follow `workspace.depth`, the edited value, but doesn't mention `exclude`. Either way, the Review step's `repos_added`/`repos_dropped` stays exact. Options:
-   - (A, recommended) Apply the saved file's `workspace.exclude`, as the scan does, so a count matches what a save of that root finds today.
-   - (B) Ignore `exclude`, so the count shows every repository the folder holds.
-   - (C) Apply the edited, unsaved `exclude`, passed as repeated query parameters. That widens the route's input.
-3. **The status line of a list entry that isn't written `~`-relative.** §4.12 says "outside your home folder: not checked". But an absolute path such as `/Users/me/code` may be under the home folder, and the page doesn't know the home folder's path, because no route sends it. Options:
-   - (A, recommended) "an absolute path: not checked". It is true whatever the path, and it exposes nothing new.
-   - (B) Keep the wording, and have `GET /api/user-config` send the home folder's path so that the page can tell the two cases apart. That puts a local path in an answer, which §5 has avoided so far.
+**Resolved (2026-12-03, API review, each as recommended)**
+- **Q1 — What `pack_value` holds when the pack doesn't state the key.** The value the engine, starter and pack layers give together, without the user file, or `null` when none of them sets it; `present` says whether the pack itself states it (D14; §4.11, §4.13 `PackField`).
+- **Q2 — Whether a folder's counts apply `workspace.exclude`.** Yes, the saved file's, as the scan does; the route's input stays `path`, `stat` and `depth` (D15; §4.13 "The counts").
+- **Q3 — The status line of an entry that isn't `~`-relative.** "an absolute path: not checked", with no API change and no home path sent to the page (D16; §4.12, §4.13, §10).
 
 ## Verification
 
