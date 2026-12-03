@@ -1984,9 +1984,6 @@ def _nest_reconcile(data: dict) -> None:
     (_both(_reconciling(), _set("retro_step", {"id": "retro", "skill": "writing-plans", "role": "review",
                                                "prompt": "refine.md", "reconciles": True})),
      "error", "retro_step.reconciles", "only a step in a phase"),
-    (_both(_reconciling(phase="build", at=1), lambda d: d["phases"]["build"]["steps"].__setitem__(
-        slice(None), [d["phases"]["build"]["steps"][0], d["phases"]["build"]["steps"][1]])),
-     "warning", "phases.build.steps[1].reconciles", "needs_approval: false"),
     (_reconciling(review=False), "warning", "phases.plan.steps[1].reconciles", "no `blocks_on_findings` step"),
     (lambda d: d["phases"]["plan"]["steps"].append(
         {"id": "doubt_review", "lanes": ["feature"], "skill": "requesting-code-review", "role": "review",
@@ -1999,6 +1996,16 @@ def test_validate_doubt_rules(tmp_cfg, patch, level, path, text):
     found = [i for i in issues_for(tmp_cfg, patch) if i.path == path]
     assert found, path
     assert found[0].level == level and text in found[0].message
+
+
+def test_a_reconciles_step_in_a_phase_without_approval_draws_no_warning(tmp_cfg):
+    """Issue #94: a phase with `needs_approval: false` reconciles its review's findings, so `validate` has no
+    "never runs" warning for it."""
+    def no_approval(data: dict) -> None:
+        data["phases"]["plan"]["needs_approval"] = False
+
+    issues = issues_for(tmp_cfg, _both(_reconciling(), no_approval))
+    assert not [i for i in issues if i.path.startswith("phases.plan") and "never runs" in i.message]
 
 
 def test_the_doubt_skill_is_a_known_skills_map_key(tmp_cfg):

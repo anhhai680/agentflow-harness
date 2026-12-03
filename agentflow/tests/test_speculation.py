@@ -54,6 +54,14 @@ def revised(n: int, *dispositions: dict, path: str = SPEC, text: str | None = No
 DRAFTED = {"write": {SPEC: SPEC_TEXT}, **done("drafted")}
 
 
+def with_plan_review_only(data: dict) -> None:
+    """`with_doubt`, but `plan` keeps only its review: a `needs_approval: false` plan then settles its findings in the
+    runner's plain refine rounds, which the tests that use this are about (a phase with a reconcile step reconciles)."""
+    with_doubt(data)
+    steps = data["phases"]["plan"]["steps"]
+    steps[:] = [step for step in steps if not step.get("reconciles")]
+
+
 @pytest.fixture
 def flow(flow_repo):
     flow_repo.configure(SPECULATE, autopilot=True, edit=with_doubt)
@@ -489,7 +497,7 @@ def test_a_replan_is_not_counted_as_a_finding_round(flow, monkeypatch):
     from agentflow.autonomy import finding_rounds
 
     flow.configure({**SPECULATE, "autonomy": {"speculate": ["plan"], "finding_rounds": 1},
-                    "phases": {"plan": {"needs_approval": False}}}, autopilot=True, edit=with_doubt)
+                    "phases": {"plan": {"needs_approval": False}}}, autopilot=True, edit=with_plan_review_only)
     gap = {"severity": "high", "file": plan_path(flow), "line": 1, "text": "Thiếu bước rollback"}
     run = begin(flow, {**acts(flow), DRAFT: [DRAFTED, revised(1)], PLAN_REVIEW: [found(gap)]}, to="build")
     reject_after(run, monkeypatch, PLAN)
@@ -762,7 +770,8 @@ def test_due_is_none_once_the_next_phase_is_approved_or_a_later_one_started(flow
 
 
 def test_a_hold_given_while_the_walked_plan_refines_starts_no_build(flow, monkeypatch):  # Ruling X
-    flow.configure({**SPECULATE, "phases": {"plan": {"needs_approval": False}}}, autopilot=True, edit=with_doubt)
+    flow.configure({**SPECULATE, "phases": {"plan": {"needs_approval": False}}}, autopilot=True,
+                   edit=with_plan_review_only)
     gap = {"severity": "high", "file": plan_path(flow), "line": 1, "text": "Thiếu bước rollback"}
     run = begin(flow, {**acts(flow, planned(flow), planned(flow)), PLAN_REVIEW: [found(gap), done("sạch")]}, to=None)
     real = Executor.run_step
