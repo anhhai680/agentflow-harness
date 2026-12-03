@@ -1811,6 +1811,23 @@ def test_a_pack_lane_named_retro_is_refused(tmp_cfg):
     assert issue.path == "lanes[4]" and "retro" in issue.message
 
 
+@pytest.mark.parametrize("name", ["retro", "ask", "pr_sync"])
+def test_a_pack_lane_named_for_an_engine_pipeline_is_refused(tmp_cfg, name):
+    def patch(data):
+        data["lanes"] = [*data["lanes"], name]
+
+    [issue] = [i for i in issues_for(tmp_cfg, patch) if i.level == "error" and i.path.startswith("lanes")]
+    assert issue.path == "lanes[4]" and name in issue.message
+
+
+def test_a_phase_named_pr_sync_is_refused(tmp_cfg):
+    def patch(data):
+        data["phases"]["pr_sync"] = {"needs_approval": False, "steps": [{"id": "x", "type": "gate", "gates": ["ok"]}]}
+        data.setdefault("gates", {})["ok"] = {"run": "true"}
+
+    assert ("error", "phases.pr_sync") in errors(issues_for(tmp_cfg, patch))
+
+
 def test_a_broken_retro_step_is_an_error(tmp_cfg):
     issues = issues_for(tmp_cfg, {"retro_step": {"id": "retro", "skill": "no-such-skill", "role": "review",
                                                  "prompt": "retro.md"}})

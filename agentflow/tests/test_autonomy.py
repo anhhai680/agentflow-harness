@@ -1430,3 +1430,14 @@ def test_asked_again_counts_a_precedent_answer(auto):
     assert autonomy.asked_again(run, "plan/plan", [q])
     run.emit("hitl_answered", by="alice", key="plan/plan", answers={"q1": "A"})  # a person's attention starts afresh
     assert not autonomy.asked_again(run, "plan/plan", [q])
+
+
+def test_runner_never_settles_pr_sync(auto):
+    from agentflow.config import PR_SYNC_PIPELINE
+
+    qs = [question("ambiguity")]
+    feature = Run.create(auto.cfg, auto.root, "feature", {"module": "crm"})
+    assert autonomy.runner_settles(auto.cfg, feature, "needs_human", "define/define", qs) is True
+    rec = Run.create(auto.cfg, auto.root, PR_SYNC_PIPELINE, {}, engine_pipeline=True)
+    assert autonomy.runner_settles(auto.cfg, rec, "needs_human", "pr_sync/pr_sync", qs) is False
+    assert autonomy.runner_settles(auto.cfg, rec, "blocked", "pr_sync/pr_sync", []) is False

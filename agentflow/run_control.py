@@ -44,7 +44,7 @@ from agentflow import graph_pin, hitl, pack, safeio, sizing
 from agentflow.events import lock_state, parse_iso
 from agentflow.gitops import GitError, commits_between, dirty_paths, drop_shelves
 from agentflow.issue_status import link, release
-from agentflow.state import ENGINE_PIPELINES, TERMINAL, Run, display_status, engine_refusal
+from agentflow.state import NEVER_RESUMED, TERMINAL, Run, display_status, engine_refusal
 
 FLOW = Path(__file__).resolve().parent / "flow.py"
 KILL_GRACE_S = 5.0
@@ -388,7 +388,7 @@ def available_actions(run: Run) -> list[str]:
     status = state["status"]
     if status in TERMINAL:
         return []
-    retro = state.get("pipeline") in ENGINE_PIPELINES
+    retro = state.get("pipeline") in NEVER_RESUMED
     waiting = state["waiting"]
     item = hitl.pending_item(run)
     listed = set()

@@ -6,8 +6,11 @@ import types
 
 import pytest
 
-from agentflow import pr_sync
+from agentflow import hitl, pipeline, pr_sync, run_control, slots, state, views
+from agentflow.config import PR_SYNC_PIPELINE, RETRO_PIPELINE
 from agentflow.gitops import MergeState
+from agentflow.pipeline import RunOptions
+from agentflow.state import Run
 
 PUSHED = "a" * 40
 URL = "https://github.com/o/r/pull/42"
@@ -221,3 +224,64 @@ def test_failed_in_a_row_ignores_a_finish_that_is_not_ok():
 def test_failed_in_a_row_never_counts_auto_merge_synced():
     records = [[ev("auto_merge_synced"), ev("base_synced"), ev("ci_round")]]
     assert pr_sync.failed_in_a_row(records) == 0
+
+
+# ---- pr_sync is an engine pipeline: a record that can be approved and holds a slot
+
+SOURCE = {"source_run": "r1", "url": URL}
+
+
+def _record(flow_repo):
+    return Run.create(flow_repo.cfg, flow_repo.root, PR_SYNC_PIPELINE, SOURCE, engine_pipeline=True)
+
+
+def test_pr_sync_is_an_engine_pipeline(flow_repo):
+    rec = _record(flow_repo)
+    assert rec.state["pipeline"] == "pr_sync"
+    assert state.ENGINE_PIPELINES == ("retro", "ask", "pr_sync") and state.NEVER_RESUMED == ("retro", "ask")
+    assert state.engine_refusal(rec.id, "pr_sync") is None
+    assert state.engine_refusal("x", "retro") and state.engine_refusal("x", "ask")
+
+
+def test_advance_refuses_a_pr_sync_record(flow_repo):
+    rec = _record(flow_repo)
+    with pytest.raises(ValueError, match="pr_sync.*sync-prs"):
+        pipeline.advance(rec, flow_repo.cfg, RunOptions())
+
+
+def test_available_actions_pr_sync_vs_retro(flow_repo):
+    questions = [hitl.Question("q1", "Which?", [hitl.Option("A", "this", True)], [], "other")]
+    listed = {}
+    for name in (PR_SYNC_PIPELINE, RETRO_PIPELINE):
+        rec = Run.create(flow_repo.cfg, flow_repo.root, name, {}, engine_pipeline=True)
+        rec.emit("phase_started", phase=name)
+        hitl.raise_hitl(flow_repo.cfg, rec, "blocked", f"{name}/{name}", "Stopped", [])
+        listed[name] = run_control.available_actions(rec)
+    assert {"approve", "reject", "cancel"} <= set(listed[PR_SYNC_PIPELINE])
+    assert listed[RETRO_PIPELINE] == ["pause", "cancel"]
+    rec = Run.create(flow_repo.cfg, flow_repo.root, PR_SYNC_PIPELINE, {}, engine_pipeline=True)
+    rec.emit("phase_started", phase=PR_SYNC_PIPELINE)
+    hitl.raise_hitl(flow_repo.cfg, rec, "needs_human", "pr_sync/pr_sync", "Stopped", questions)
+    assert "answer" in run_control.available_actions(rec)
+
+
+def test_lane_phases_pr_sync(flow_repo):
+    assert views.lane_phases(flow_repo.cfg, "pr_sync") == ["pr_sync"]
+
+
+def test_a_pr_sync_record_is_approved_not_refused(flow_repo):
+    rec = _record(flow_repo)
+    rec.emit("phase_started", phase=PR_SYNC_PIPELINE)
+    hitl.raise_hitl(flow_repo.cfg, rec, "blocked", "pr_sync/pr_sync", "Stopped", [])
+    hitl.approve(rec, "pr_sync/pr_sync", by="me", note="rebase done")  # a retro or ask record raises NotWaiting here
+    assert rec.state["waiting"] is None
+
+
+def test_a_pr_sync_record_holds_a_slot_and_retro_does_not(flow_repo):
+    cfg = flow_repo.configure({"slots": {"count": 3}})
+    sync = Run.create(cfg, flow_repo.root, PR_SYNC_PIPELINE, SOURCE, engine_pipeline=True)
+    retro = Run.create(cfg, flow_repo.root, RETRO_PIPELINE, {}, engine_pipeline=True)
+    for rec in (sync, retro):
+        rec.emit("run_updated", branch="b", worktree=str(flow_repo.root), base_sha=flow_repo.head())
+        rec.emit("slot_acquired", slot=1, count=3)
+    assert slots.held(cfg, flow_repo.root) == {1: sync.id}

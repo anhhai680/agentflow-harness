@@ -32,6 +32,7 @@ SIZER_STEP_ID = re.compile(r"size(?:-\d+)?")  # the last part of a sizer's key (
 ROUTE_STEP_ID = "route"  # the run triage's owner is `<first phase>/route` (`route_lane.py`): no step's id
 RETRO_PIPELINE = "retro"  # the retro run's pipeline name: its runs never count as evidence for or against a lesson
 ASK_PIPELINE = "ask"  # the ask record's pipeline name: a record nothing lists, counts or resumes
+PR_SYNC_PIPELINE = "pr_sync"  # the record of one sync of a finished run's PR: approved and retried like a run, never advanced
 BUILTIN_CHECKS = (
     "file_exists",
     "grep",
@@ -2912,10 +2913,10 @@ class _Validator:
                                           "reconciles step: its findings go straight to the human")
 
     def lanes(self) -> None:
-        """`retro` and `ask` are the engine's own pipelines (`RETRO_PIPELINE`, `ASK_PIPELINE`): a lane of that name
-        would make its runs read as retros or asks, which no digest reads and no lesson counts, and a phase of that
-        name would own the pipeline's stops."""
-        for name, what in ((RETRO_PIPELINE, "retro"), (ASK_PIPELINE, "ask")):
+        """`retro`, `ask` and `pr_sync` are the engine's own pipelines (`RETRO_PIPELINE`, `ASK_PIPELINE`,
+        `PR_SYNC_PIPELINE`): a lane of that name would make its runs read as retros, asks or syncs, which no digest
+        reads and no lesson counts, and a phase of that name would own the pipeline's stops."""
+        for name, what in ((RETRO_PIPELINE, "retro"), (ASK_PIPELINE, "ask"), (PR_SYNC_PIPELINE, "pr_sync")):
             for i, lane in enumerate(self.cfg.lanes):
                 if lane == name:
                     self.error(f"lanes[{i}]", f"`{name}` is the engine's {what} pipeline, not a lane: "

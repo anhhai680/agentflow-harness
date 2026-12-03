@@ -345,7 +345,7 @@ Run the command from Step 2, then `uvx ruff@0.17.4 check .`.
   - `available_actions` offers a `pr_sync` record the lane run's actions (approve, reject, retry, cancel), and still offers retro and ask none.
   - `hitl.constraint_line` keeps skipping all of `ENGINE_PIPELINES` (no change).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_pr_sync_is_an_engine_pipeline(flow_repo, cfg):
@@ -364,21 +364,21 @@ def test_runner_never_settles_pr_sync(...):   # test_autonomy.py: runner_settles
 def test_lane_named_pr_sync_is_an_error(...): # test_config.py, as the retro/ask case
 ```
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pr_sync.py agentflow/tests/test_slots.py agentflow/tests/test_autonomy.py agentflow/tests/test_config.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement the constants and the readers listed under Files**
+- [x] **Step 3: Implement the constants and the readers listed under Files**
 
 - `advance` checks `pipeline == PR_SYNC_PIPELINE` right after its `engine_refusal` check.
 - `runner_settles` reads `run.state.get("pipeline")`.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run the command from Step 2, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_retro.py agentflow/tests/test_hitl.py --import-mode=prepend -q`. The retro and ask records are still refused.
 
-- [ ] **Step 5: Lint, then commit** "Make pr_sync an engine pipeline that can be approved and holds a slot".
+- [x] **Step 5: Lint, then commit** "Make pr_sync an engine pipeline that can be approved and holds a slot".
 
 **Depends on:** none
 
