@@ -266,6 +266,7 @@ ci:
   early_pr_after: ""  # a phase: push and open the draft PR once it is approved, so CI runs while review does; "" = at finish
   auto_merge: []  # lanes whose runs merge their PR when every check passes (protected: lists lanes, and a run never changes it); [] = never
   merge_method: squash  # merge | squash | rebase: the method the auto-merge uses
+  keep_mergeable: []  # lanes whose finished runs' ready PRs `agentflow sync-prs` keeps mergeable (protected: lists lanes); [] = none
 
 phases:
   define:

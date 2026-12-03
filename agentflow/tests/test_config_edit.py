@@ -2004,6 +2004,12 @@ def test_ci_auto_merge_is_protected(shipped):
         form(shipped, (["ci", "auto_merge"], ["bug"]))
 
 
+def test_ci_keep_mergeable_is_protected(shipped):
+    assert "ci.keep_mergeable" in config_edit._PROTECTED_KEYS
+    with pytest.raises(Refused):
+        form(shipped, (["ci", "keep_mergeable"], ["feature"]))
+
+
 def test_ci_merge_method_field(shipped):
     shipped.write_text(SHIPPED.replace("  sync_rounds:", "  merge_method: squash  # how the PR merges\n  sync_rounds:", 1),
                        encoding="utf-8")

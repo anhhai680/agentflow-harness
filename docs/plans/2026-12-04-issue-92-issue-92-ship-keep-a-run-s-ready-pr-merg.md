@@ -190,7 +190,7 @@ Run `uvx ruff@0.17.4 check .` (it must print `All checks passed!`), then commit:
     - a lane the pack's `lanes` doesn't define: a **warning**;
     - a listed lane whose phases (`config.for_lane(phase.steps, lane)`, walked into groups) have no `type: finish` step with a `sync:` sub-step: a **warning** ("its conflicts could only stop for a person").
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_keep_mergeable_defaults_empty(python_pack_cfg):
@@ -207,27 +207,27 @@ def test_keep_mergeable_is_protected():
     # and a proposal that changes it is refused, as the ci.auto_merge case does
 ```
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_config_edit.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement the default, the known key, the three validate checks and the protected entry**
+- [x] **Step 3: Implement the default, the known key, the three validate checks and the protected entry**
 
 Use the `auto_merge` validate pattern (3518). `config.py` cannot import `ci_lane`, so write the "finish step with `sync:`" walk as a small private helper in `config.py`.
 
-- [ ] **Step 4: Add the playbook §14 line**
+- [x] **Step 4: Add the playbook §14 line**
 
 "`ci.keep_mergeable` (list of lanes, default `[]`, protected): the lanes whose finished runs' ready PRs `agentflow sync-prs` keeps mergeable (§8)."
 
-- [ ] **Step 5: Run the tests and the checks**
+- [x] **Step 5: Run the tests and the checks**
 
 - Run the command from Step 2: it passes.
 - `bin/agentflow validate` prints `0 warnings`.
 - `git diff --exit-code agentflow/tests/fixtures/explain/` shows no diff.
 - `uvx ruff@0.17.4 check .` passes.
 
-- [ ] **Step 6: Commit** "Add the protected `ci.keep_mergeable` key with its validate checks".
+- [x] **Step 6: Commit** "Add the protected `ci.keep_mergeable` key with its validate checks".
 
 **Depends on:** none
 

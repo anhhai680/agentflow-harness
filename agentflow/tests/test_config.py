@@ -2194,6 +2194,49 @@ def test_ci_auto_merge_validate(tmp_cfg):
         assert not [i for i in issues_for(tmp_cfg, {"ci": good}) if i.path.startswith("ci")], good
 
 
+def test_keep_mergeable_defaults_empty(sparse_repo):
+    assert load_config(pack.pack_config(sparse_repo)).ci.get("keep_mergeable") == []  # the engine layer: no lane
+
+
+def test_ci_block_without_keep_mergeable(tmp_cfg):
+    owned = load_config(tmp_cfg())  # a pack that writes its own `ci` block, without the key: no lane
+    assert "keep_mergeable" not in owned.ci and owned.ci.get("keep_mergeable", []) == []
+    assert [i for i in validate(owned, tmp_cfg().parent.parent) if i.path.startswith("ci")] == []
+
+
+def test_keep_mergeable_not_a_list_is_an_error(tmp_cfg):
+    for bad in ("feature", ["feature", 3], {"feature": True}, 3):
+        found = issues_for(tmp_cfg, {"ci": {"keep_mergeable": bad}})
+        assert [i.path for i in found if i.level == "error"] == ["ci.keep_mergeable"], bad
+
+
+def test_keep_mergeable_unknown_lane_is_a_warning(tmp_cfg):
+    found = issues_for(tmp_cfg, {"ci": {"keep_mergeable": ["nosuch"]}})
+    assert not errors(found)
+    warned = [i for i in found if i.path.startswith("ci")]
+    assert [(i.level, i.path) for i in warned] == [("warning", "ci.keep_mergeable")]
+    assert "nosuch" in warned[0].message
+
+
+def test_keep_mergeable_lane_without_finish_sync_warns(tmp_cfg):
+    def drop_sync(data):
+        data["ci"]["keep_mergeable"] = ["feature", "bug"]
+        finish = next(s for s in data["phases"]["ship"]["steps"] if s.get("type") == "finish")
+        del finish["sync"]
+
+    found = issues_for(tmp_cfg, drop_sync)
+    assert not errors(found)
+    warned = [i for i in found if i.path.startswith("ci")]
+    assert [(i.level, i.path) for i in warned] == [("warning", "ci.keep_mergeable")] * 2
+    assert "only stop for a person" in warned[0].message
+    assert {lane for lane in ("feature", "bug") if any(lane in i.message for i in warned)} == {"feature", "bug"}
+
+
+def test_keep_mergeable_lane_with_finish_sync_is_clean(tmp_cfg):
+    found = issues_for(tmp_cfg, {"ci": {"keep_mergeable": ["feature", "bug"]}})
+    assert not [i for i in found if i.path.startswith("ci")]
+
+
 def test_merge_failed_never_resolved(tmp_cfg):
     from agentflow.config import NEVER_RESOLVED
 
