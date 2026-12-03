@@ -808,3 +808,99 @@ def test_the_states_links_are_two_non_negative_counts(graph_repo, links, kept):
     run = Run.create(graph_repo.cfg, graph_repo.path, "feature", {"module": "web"})
     run.emit("graph_pinned", commit=None, path=None, digest=None, cmd=None, links=links)
     assert run.state["graph"]["links"] == kept and state.replay(run.events.read())["graph"]["links"] == kept
+
+
+# --- pin_copy: an ask's copy of the live store, with no build ---
+
+
+def ask_record(cfg, repo: Path) -> Run:
+    return Run.create(cfg, repo, "ask", {}, engine_pipeline=True)
+
+
+def refuse_build(monkeypatch) -> None:
+    def refuse(*args, **kwargs):
+        raise AssertionError("pin_copy must never build")
+
+    monkeypatch.setattr(graph_build, "build", refuse)
+
+
+def test_pin_copy_copies_without_building(graph_repo, monkeypatch):
+    graph_repo.build()
+    refuse_build(monkeypatch)
+    run = ask_record(graph_repo.cfg, graph_repo.path)
+    assert graph_pin.pin_copy(graph_repo.cfg, graph_repo.path, run) is None
+    copy = graph_pin.snapshot_path(run)
+    assert copy == run.dir / "graph.sqlite" and copy.is_file() and stat.S_IMODE(os.stat(copy).st_mode) == 0o600
+    conn = graph_store.open_read(copy)
+    try:
+        assert graph_store.meta(conn).get("commit") == store_commit(graph_repo)
+    finally:
+        conn.close()
+    pinned = events(run, "graph_pinned")
+    assert len(pinned) == 1 and pinned[0]["commit"] == store_commit(graph_repo) and pinned[0]["path"] == str(copy)
+    assert len(pinned[0]["digest"]) == 16 and "graph_built" not in types(run) and "graph_stale" not in types(run)
+
+
+def test_pin_copy_with_no_store_gives_a_reason(graph_repo):
+    run = ask_record(graph_repo.cfg, graph_repo.path)
+    reason = graph_pin.pin_copy(graph_repo.cfg, graph_repo.path, run)
+    assert isinstance(reason, str) and reason and "\n" not in reason
+    assert not (run.dir / "graph.sqlite").exists() and "graph_pinned" not in types(run)
+    assert graph_pin.snapshot_path(run) is None
+
+
+def test_pin_copy_with_a_corrupt_store_gives_a_reason(graph_repo):
+    store = graph_store.path_for(pack.state_dir(graph_repo.path))
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_bytes(b"this is not a database" * 100)
+    run = ask_record(graph_repo.cfg, graph_repo.path)
+    reason = graph_pin.pin_copy(graph_repo.cfg, graph_repo.path, run)
+    assert isinstance(reason, str) and reason and "\n" not in reason
+    assert not (run.dir / "graph.sqlite").exists() and "graph_pinned" not in types(run)
+
+
+def test_pin_copy_gives_a_reason_when_the_copy_fails(graph_repo, monkeypatch):
+    graph_repo.build()
+
+    def full_disk(*args, **kwargs):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(graph_pin.safeio, "replace_file", full_disk)
+    run = ask_record(graph_repo.cfg, graph_repo.path)
+    reason = graph_pin.pin_copy(graph_repo.cfg, graph_repo.path, run)
+    assert "no space" in reason and not (run.dir / "graph.sqlite").exists() and "graph_pinned" not in types(run)
+
+
+def test_pin_copy_survives_a_rebuild(graph_repo):
+    graph_repo.build()
+    run = ask_record(graph_repo.cfg, graph_repo.path)
+    assert graph_pin.pin_copy(graph_repo.cfg, graph_repo.path, run) is None
+    copy = graph_pin.snapshot_path(run)
+    before, pinned_commit = copy.read_bytes(), events(run, "graph_pinned")[0]["commit"]
+    graph_repo.commit({"pkg/c.py": b"def c():\n    return 3\n"})
+    graph_repo.build()
+    assert store_commit(graph_repo) != pinned_commit
+    assert copy.read_bytes() == before
+    conn = graph_store.open_read(copy)
+    try:
+        assert graph_store.meta(conn).get("commit") == pinned_commit
+    finally:
+        conn.close()
+
+
+def test_env_snapshot_accepts_an_ask_copy(graph_repo):
+    graph_repo.build()
+    run = ask_record(graph_repo.cfg, graph_repo.path)
+    assert graph_pin.pin_copy(graph_repo.cfg, graph_repo.path, run) is None
+    copy = graph_pin.snapshot_path(run)
+    assert graph_pin.env_snapshot(graph_repo.path, {graph_pin.ENV: str(copy)}) == copy.resolve()
+
+
+def test_release_removes_both_ask_copies(workspace):
+    cfg = lib_cfg(workspace)
+    run = ask_record(cfg, workspace.lib)
+    assert graph_pin.pin_copy(cfg, workspace.lib, run) is None
+    links = run.dir / graph_links.RUN_FILE
+    assert links.is_file() and graph_pin.snapshot_path(run) is not None and run.state["graph"]["links"]["rows"] > 0
+    graph_pin.release(run)
+    assert not links.exists() and not (run.dir / graph_pin.SNAPSHOT).exists()

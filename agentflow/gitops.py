@@ -924,6 +924,23 @@ def add_worktree(repo: Path, path: Path, branch: str, base: str) -> None:
     _git_or_raise(Path(repo), "worktree", "add", "-q", "-b", branch, str(path), base)
 
 
+def add_detached_worktree(repo: Path, path: Path, commit: str) -> None:
+    """Create a linked worktree at `path` with `HEAD` detached at `commit` (no branch is made)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _git_or_raise(Path(repo), "worktree", "add", "-q", "--detach", str(path), commit)
+
+
+def remove_worktree(repo: Path, path: Path) -> None:
+    """Remove the linked worktree at `path` (and its changes), then drop its stale records. Never raises: a worktree
+    that is already gone is what the caller wanted."""
+    for args in (("worktree", "remove", "--force", str(path)), ("worktree", "prune")):
+        try:
+            _git(Path(repo), *args)
+        except (subprocess.CalledProcessError, OSError):
+            pass
+
+
 def sync_branch(repo: Path, branch: str, timeout: int = 60) -> str:
     """Bring local `branch` up to origin's, fast-forward only. Returns "" when it did (or had nothing to do),
     else one line saying why not. It never raises and never rewrites history: git itself refuses a branch that

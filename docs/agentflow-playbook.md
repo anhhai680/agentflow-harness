@@ -550,6 +550,8 @@ agentflow graph diagram repos [--max-nodes N] [--json]       # the workspace's r
 agentflow graph diagram module TARGET [--depth N] [--max-nodes N] [--json]   # a file, folder or package: what it imports and what imports it
 agentflow graph diagram flow TARGET [--depth N] [--max-nodes N] [--json]     # from a route, symbol or file: what it references and imports
 agentflow graph diagram trace TARGET [--max-nodes N] [--json]                # a backlog item, its spec and plan, runs, PRs and touched files
+agentflow ask "QUESTION" [--json]                   # one read-only Claude session over a pinned copy of the index; prints only the claims
+                                                    #   whose citations resolve, and its cost. Refused (2) inside a run (section 18)
 ```
 
 **A `merge_failed` stop** (`ci.auto_merge` lists the run's lane): GitHub refused the runner's merge for a reason other than a moved head, and no session retries it. `agentflow approve <run> <step-key>` waits for CI once more and tries the merge once; `agentflow reject <run> <step-key>` ends the run with the PR ready for you to merge. The reasons a run only marks the PR ready instead of merging are in §8, "Auto-merge".
@@ -1536,6 +1538,19 @@ K4 (`docs/agentflow-agentflow-knowledge-graph-k4-proposal.md`) lets a run cite w
 
 **Reading `precedent_agreement`.** It is the evidence for K5: a high share over many answers says the cited precedents are what people would have chosen anyway.
 
+### Asking the index
+
+`agentflow ask "<question>"` (K7, `docs/agentflow-agentflow-knowledge-graph-k7-proposal.md`) answers one question from the index of the base branch. It starts one read-only Claude session (`role: review`) in a throwaway worktree at the indexed commit, whose only extra tool is `agentflow graph status|query|show|why|impact`, over a pinned copy of the store (`<runs root>/<ask id>/graph.sqlite`, and `links.sqlite` when `workspace.graph` is on), so a `graph build` that runs meanwhile changes nothing. Both copies and the worktree are removed when the ask ends.
+
+**Refusals (exit 2, one line on stderr, nothing created).** In this order: `ask is refused inside an agentflow run` (`AGENTFLOW_RUN` or `AGENTFLOW_GRAPH_SNAPSHOT` set); `the knowledge graph is off (graph.enabled)`; `no index yet: run agentflow graph build`; `the question is empty, too long or holds control characters` (a newline is allowed; the limit is 2,000 characters); `ask needs the Claude agent: <reason>` (`agents.claude` missing or disabled, its CLI not on `PATH` or not logged in, or `review` not in its `read_only_roles`, whatever the pack's default agent is); `usage governor: <reason>` (only with `usage.governor: on`; `observe` and `off` never refuse). A second ask while one runs prints `another ask is running`, also exit 2.
+
+**Exit codes.** `0`: an answer, or `not found in the index` (also when the session ran out of its caps, asked a question, or gave no usable result). `1`: the session stopped (`read_only_edit`, `blocked`, `failed`, `cancelled`). `2`: refused before any session.
+
+**What it prints.** The heading `answer (model text, checked citations only):`, then each claim with the `path:line` of every node it cites, then a `dropped: N claim(s) (reasons)` line when any were dropped, then `cost: $0.12 · 41k tokens · 9 turns`. The claims are model text: they are only as good as the session. What is checked is the citations. Each cited id must resolve, in the pinned copy, to a node that is not model-written (not an `answer` or `pr` node), and each citation is printed from that node, never from what the model wrote. A claim with one bad citation is dropped whole. Dropped text is never shown, in the plain output or in `--json`: only the count and each reason (`unknown_node`, `bad_id`, `model_node`, `no_cites`, `bad_text`, `over_cap`). `--json` prints one object: `question_sha`, `commit`, `claims`, `dropped`, `found`, `cost`, `record`.
+
+**Caps.** Engine constants, no config key: 30 turns, 600 seconds, at most 20 claims, 5 citations per claim, 500 characters per claim. A session that changes the worktree stops the ask as `read_only_edit`, prints no claim and still prints the cost.
+
+**The record.** The ask is an engine pipeline record in the runs directory (`ask_started` holds the question's length and hash, never its text; `ask_answered` holds the claims kept, the dropped reasons and the cost). It is hidden from `list_runs`, the board, the inbox, `agents`, `next` and `queue`, never resumed (a stopped ask is finished as it stands), and read by no signal, scorecard, retro digest or `graph build`: nothing an ask says joins the index. Its session's cost reaches the usage governor's window in every mode. `-C <path>` runs the ask in that repository; there is no `--all`. The pack's prompt of the same name (`.agentflow/prompts/ask_step.md`) overrides the engine's.
 **`auto` (K5).** With `autonomy.precedent: auto` the runner answers a whole question set itself, but only when every question in it has an accepted precedent (`precedent.settles_in_auto`); a set with one unsettled or `boundary` question goes to a person, as in `observe`. The answer is recorded as `by: "precedent"` and a `precedent_applied` event. It is a machine answer, so it does not count in `questions_to_human` and a precedent answer is never a candidate for a later run: there is no chain of precedents.
 
 **The citation.** The spec or plan session that gets the answer also gets the precedent's citation (`path:line`, or the earlier run's id and date) with one reminder turn to cite it in the document, and the pull request body lists them under "Precedents applied".

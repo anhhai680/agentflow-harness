@@ -69,7 +69,7 @@ from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
 from agentflow.config_trust import layers_sha256, start_options
 from agentflow.config import (
-    RETRO_PIPELINE, Config, ConfigError, Phase, Step, check_lane, for_lane, layer_files, load_config, validate,
+    Config, ConfigError, Phase, Step, check_lane, for_lane, layer_files, load_config, validate,
     worktrees_root,
 )
 from agentflow.flow_control import condition_label, halted, read_json, writes_triage
@@ -92,7 +92,7 @@ from agentflow.hitl import clean_fact, notify_run, open_refine, parks_first, rai
 from agentflow.intake import gather, save
 from agentflow.issue_status import mark, release
 from agentflow.lanes import Executor, Outcome, footer_next
-from agentflow.state import MARKED_DONE_SKIP, TERMINAL, Run, speculating
+from agentflow.state import MARKED_DONE_SKIP, TERMINAL, Run, engine_refusal, speculating
 
 TRIAGE_PAGE_LIMIT = 20_000  # bytes of `triage.md` the approval page carries
 DEFAULT_SHOW = ["handoff", "diff", "step_results", "skipped_steps", "gates", "review_findings"]
@@ -328,8 +328,9 @@ def advance(run: Run, cfg: Config, opts: RunOptions | None = None) -> str:
     inside a `run_cap.turn`, so each agent session and gate set of the turn takes a machine-wide slot, and the turn
     gives back whatever it holds however it ends. A run whose status is terminal when the turn ends, even by an
     exception, has its graph snapshot removed (`graph_pin.release`)."""
-    if run.refresh().get("pipeline") == RETRO_PIPELINE:  # it walks no phase: resuming one would run the whole workflow
-        raise ValueError(f"{run.id} is a retro run, which cannot be resumed; cancel it and run `agentflow retro` again")
+    refusal = engine_refusal(run.id, run.refresh().get("pipeline"))
+    if refusal:  # an engine pipeline walks no phase: resuming one would run the whole workflow
+        raise ValueError(refusal)
     lock = run.lock()
     if not lock.acquire():
         raise RunLocked(f"another runner is working on {run.id}; see `agentflow status {run.id}`")
