@@ -273,7 +273,7 @@ Expected: FAIL (`judge` is not defined).
 
 **Depends on:** Task 1
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_ci_verify_runs_affected_from_fork_base():   # evidence: ci; a test file changed in build (not verify) -> verify's gate_result tier == "affected", command has that path
@@ -285,20 +285,20 @@ def test_untested_paths_in_pr_body():                # src/b.py changed, no test
 def test_local_verify_unchanged():                   # evidence: local -> verify tier == "full" (pins today's behaviour)
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_verify_ci.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `_gate_tier` returns `{"tier": "affected", "changed": (*changed_since(worktree, state.base_sha), *self._test_importers(...))}` when `self.cfg.verify.evidence == "ci"` and `sr.key == VERIFY_KEY`. The tracked importers must match the gate's `affected.paths`, and the cap is 200.
 
 **Security:** the snapshot is opened read-only (`mode=ro` URI), as `graph_lane._impact` does. A path coming back from the store is kept only if it is a tracked path of the worktree.
 
-- [ ] **Step 4: Run them and see them pass**: run the Step 2 command, plus `test_gates.py`, `test_verification.py`, and `git diff --exit-code agentflow/tests/fixtures/explain/`.
+- [x] **Step 4: Run them and see them pass**: run the Step 2 command, plus `test_gates.py`, `test_verification.py`, and `git diff --exit-code agentflow/tests/fixtures/explain/`.
 
-- [ ] **Step 5: Commit**: "Run the verify step at the affected tier when CI gives the evidence"
+- [x] **Step 5: Commit**: "Run the verify step at the affected tier when CI gives the evidence"
 
 ### Task 5: Conformance: `waiting_ci` and the local fallbacks
 

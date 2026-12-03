@@ -30,6 +30,15 @@ def effective_ci_paths(pack_paths: Sequence[str] | None) -> list[str]:
     return out
 
 
+def untested(changed: Sequence[str], patterns: Sequence[str]) -> list[str]:
+    """The paths of `changed` that none of `patterns` (the verify gates' `affected.paths`) matches, in order, each once.
+    The caller leaves out a path it already mapped to a test file. The glob rule is `guards`' (`**` crosses `/`, `*`
+    and `?` do not), imported here so that `config.py` can still take this module's constants."""
+    from agentflow.guards import path_matches
+
+    return [p for p in dict.fromkeys(changed) if not any(path_matches(p, pattern) for pattern in patterns)]
+
+
 @dataclass(frozen=True)
 class Counted:
     """One check that counted toward a judgement: it is what the `ci_evidence` event records."""

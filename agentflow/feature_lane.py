@@ -1613,6 +1613,13 @@ def _section(title: str, lines: list[str]) -> str:
     return f"## {title}\n\n" + ("\n".join(lines) if lines else "(none)")
 
 
+def _untested_paths(events: list[dict]) -> list[str]:
+    """The paths of the verify step's latest `untested_paths` event (the changed files no local test covers), or none."""
+    latest = [e for e in events if e.get("type") == "untested_paths" and e.get("key") == verification.VERIFY_KEY]
+    paths = latest[-1].get("paths") if latest else None
+    return [p for p in paths if isinstance(p, str) and p] if isinstance(paths, list) else []
+
+
 def _gate_lines(state: dict) -> list[str]:
     lines = []
     for key, entries in state.get("gates", {}).items():
@@ -1895,7 +1902,8 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) ->
         f"Plan: `{plan}`" if plan else "Plan: none",
         spend_line,
         _section("Gates", _gate_lines(state)),
-        _section("Verification", verification.render_pr(found, story, verification.stale_sha(events))),
+        _section("Verification", verification.render_pr(found, story, verification.stale_sha(events),
+                                                        _untested_paths(events))),
         _conformance(run, events),
         (_IMPACT_HELD[run.id] if run.id in _IMPACT_HELD else _impact_section(run))[0],
         _section("Skipped steps", _skipped_lines(state)),
