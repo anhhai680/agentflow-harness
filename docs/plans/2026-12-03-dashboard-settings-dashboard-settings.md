@@ -502,22 +502,22 @@ Expected: PASS, with the existing refusal matrix (`test_settings_save_refuses_pr
 - Modify: `docs/agentflow-playbook.md` (§14's Settings paragraph, about line 646), `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`, `docs/plans/2026-12-03-agentflow-harness-settings-su1-catalog.md` (one note line)
 - Test: `agentflow/tests/test_packaging.py` (existing)
 
-- [ ] **Step 1: Playbook.** Append two sentences to the paragraph that starts "`agentflow config show --effective [PREFIX]` prints every value…":
+- [x] **Step 1: Playbook.** Append two sentences to the paragraph that starts "`agentflow config show --effective [PREFIX]` prints every value…":
   - "The page's API groups the sections (Runs, Agents and models, Approvals and autonomy, Throughput, Memory and graph, GitHub, Dashboard and backlog; Backlog settings have their own section) and gives each section a stable id."
   - "A pack field that the pack states and a lower layer also sets reports the value from below (`inherited`), and saving `null` for it removes the pack's line, so that value applies again; with nothing below, or no line in the pack, the change is refused."
 
   No §14 key line changes, because there is no new key.
-- [ ] **Step 2: Version and changelog.** Run `git show origin/main:pyproject.toml` to read `main`'s version (3.33 when this plan was written), and bump one minor past it (3.34 then):
+- [x] **Step 2: Version and changelog.** Run `git show origin/main:pyproject.toml` to read `main`'s version (3.33 when this plan was written), and bump one minor past it (3.34 then):
   - In `CHANGELOG.md` under `## [Unreleased]`, add `### Added` with one line: "Settings API: sections come grouped and in display order, each with a stable id; Backlog settings get their own section; each pack field reports the value from below the pack and, when your user file overrides it, the pack's value without it; and a `null` change removes a pack line so the value below applies again (dashboard settings SU1)."
   - Rename `[Unreleased]` to `## [<new version>] - <today>`, and add a fresh, empty `## [Unreleased]` above it.
   - Set `version = "<new version>"` in `pyproject.toml` and `ENGINE_VERSION = "<new version>"` in `agentflow/pack.py`.
   - Leave the pack's `version:` key alone.
-- [ ] **Step 3: Mark the old plan superseded.** Under the title of `docs/plans/2026-12-03-agentflow-harness-settings-su1-catalog.md`, add one line: `> **Superseded** by docs/plans/2026-12-03-dashboard-settings-dashboard-settings.md, which follows the spec's §4.13 Contracts.` That plan was never carried out, so this is not an edit to a completed record.
-- [ ] **Step 4: Run the packaging test, the touched files and the portability gate**
+- [x] **Step 3: Mark the old plan superseded.** Under the title of `docs/plans/2026-12-03-agentflow-harness-settings-su1-catalog.md`, add one line: `> **Superseded** by docs/plans/2026-12-03-dashboard-settings-dashboard-settings.md, which follows the spec's §4.13 Contracts.` That plan was never carried out, so this is not an edit to a completed record.
+- [x] **Step 4: Run the packaging test, the touched files and the portability gate**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_config_edit.py agentflow/tests/test_dashboard.py agentflow/tests/test_dashboard_js.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS
-- [ ] **Step 5: Lint and validate**
+- [x] **Step 5: Lint and validate**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Run: `bin/agentflow validate` → `0 warnings`
