@@ -39,6 +39,9 @@ exits 1. `api advisories?<query>` (the query URL-decoded) prints the advisories 
 (all of them when it has none).
 `api repos/{owner}/{repo}/dependency-graph/compare/<basehead>` prints the file `$FAKE_GH_COMPARE` (`[]` when unset);
 `$FAKE_GH_COMPARE_STATUS=403|404` writes the matching `gh: … (HTTP 403|404)` to stderr and exits 1.
+`api [--paginate] repos/{owner}/{repo}/commits/<sha>/check-runs?...` prints the file `$FAKE_GH_CHECK_RUNS_DIR/<sha>` (one
+JSON object per line) and `.../commits/<sha>/status` prints `$FAKE_GH_STATUSES_DIR/<sha>`; nothing when the file is
+missing. `$FAKE_GH_FAIL_COMMITS` makes both fail with exit 1.
 `$FAKE_GH_VIEW_JSON`, when set, is the whole reply of every `pr view` (it replaces what is described above). The
 `pr view ... --json mergeable,...` reply is `{"mergeable", "mergeStateStatus", "headRefOid", "title", "number",
 "state"}`: `mergeStateStatus` plays the next entry of the comma-separated `$FAKE_GH_MERGE_STATE` like `mergeable`
@@ -122,6 +125,16 @@ if args[:2] == ["pr", "comment"]:
 if args[:1] == ["api"] and len(args) > 1 and args[1] == "repos/{owner}/{repo}":
     print(os.environ.get("FAKE_GH_REPO")
           or '{"allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true}')
+    sys.exit(0)
+if args[:1] == ["api"] and any(a.startswith("repos/{owner}/{repo}/commits/") for a in args[1:]):
+    if os.environ.get("FAKE_GH_FAIL_COMMITS"):
+        sys.stderr.write("fake gh: failing the commit read as asked\n")
+        sys.exit(1)
+    endpoint = next(a for a in args[1:] if a.startswith("repos/{owner}/{repo}/commits/"))
+    sha, kind = endpoint.split("?")[0].split("/")[4:6]
+    folder = os.environ.get("FAKE_GH_CHECK_RUNS_DIR" if kind == "check-runs" else "FAKE_GH_STATUSES_DIR")
+    if folder and os.path.exists(os.path.join(folder, sha)):
+        sys.stdout.write(open(os.path.join(folder, sha), encoding="utf-8").read())
     sys.exit(0)
 ALERTS_API = "repos/{owner}/{repo}/dependabot/alerts"
 if args[:1] == ["api"] and len(args) > 1 and args[1].startswith(ALERTS_API):

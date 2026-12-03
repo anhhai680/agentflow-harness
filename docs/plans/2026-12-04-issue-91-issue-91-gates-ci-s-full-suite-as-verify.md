@@ -210,7 +210,7 @@ Run the Step 2 command, then the whole of `test_ci.py`, `test_pipeline.py` and `
 
 **Depends on:** Task 1
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_ci_evidence.py
@@ -236,12 +236,12 @@ def test_check_runs_at_failure_is_none():    # FAKE_GH_FAIL_COMMITS=1 -> None
 def test_statuses_at_reads_ndjson():
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ci_evidence.py agentflow/tests/test_gitops.py --import-mode=prepend -q -k "judge or met or pending or blocks or missing or status or check_runs or malformed or unreadable or rerun"`
 Expected: FAIL (`judge` is not defined).
 
-- [ ] **Step 3: Implement** `judge`, `check_runs_at`, `statuses_at` and the fake `gh` handlers.
+- [x] **Step 3: Implement** `judge`, `check_runs_at`, `statuses_at` and the fake `gh` handlers.
 
 **Security:**
 - Validate the sha before building the path.
@@ -249,9 +249,9 @@ Expected: FAIL (`judge` is not defined).
 - Treat every field as untrusted. Keep `name`, `app` and `url` only when each is a `str`, cut each to 200 characters, and drop control characters.
 - A line that isn't JSON is skipped and never raises.
 
-- [ ] **Step 4: Run them and see them pass**: run the Step 2 command.
+- [x] **Step 4: Run them and see them pass**: run the Step 2 command.
 
-- [ ] **Step 5: Commit**: "Read and judge the CI checks on one commit"
+- [x] **Step 5: Commit**: "Read and judge the CI checks on one commit"
 
 ### Task 4: The verify step at the affected tier under `ci`
 
