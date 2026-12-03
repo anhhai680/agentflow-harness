@@ -90,7 +90,13 @@ context:
 
 gates_confirmed: true         # a human has checked `gates` and `gate_sets` (the page cannot change this)
 gates:                          # names to commands
-  engine_tests: {run: "uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-mode=prepend -q"}
+  engine_tests:
+    # -n auto (pytest-xdist): about 13 min instead of 60-70 under load (measured in issue #84)
+    run: "uv run --no-project --with pyyaml --with pytest --with pytest-xdist pytest agentflow/tests --import-mode=prepend -q -n auto --junitxml=.pytest_cache/agentflow-junit.xml"
+    # a fix round first runs only the failed test files plus the tests it changed; the full run follows only when they pass
+    affected: {run: "uv run --no-project --with pyyaml --with pytest pytest {paths} --import-mode=prepend -q", paths: ["agentflow/tests/**/test_*.py"]}
+    report: .pytest_cache/agentflow-junit.xml   # gitignored, so it never shows up in a run's tree
+    timeout_min: 90
   portability:  {run: "uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py --import-mode=prepend -q", agent_check: true}
 gate_sets:
   setup:  [portability]         # the environment, before an agent needs it
@@ -185,10 +191,13 @@ autonomy:                       # what the runner does on its own; which phases 
 ci:                             # the `ci` step in `ship`
   poll_s: 60
   appear_min: 5                 # no checks at all for this long is a stop
-  timeout_min: 45               # still pending after this is a stop
+  timeout_min: 120               # still pending after this is a stop
   fix_rounds: 3
   rerun_rounds: 1               # a fix session that changes nothing runs the failed jobs again, this often
   sync_rounds: 2                # `finish`: resolver sessions for the target branch's conflicts, and re-syncs if GitHub still reports one
+  early_pr_after: verify        # push and open the draft PR once `verify` is approved, so CI runs while review does
+  auto_merge: [bug]             # lanes whose runs merge their own PR once every check passes (and resolve its conflicts first)
+  merge_method: squash
 
 phases:                         # the main workflow, in order; --from/--to on the CLI override the ends
   # needs_approval: every phase says whether a human approves it once it ran. false moves on by itself.
