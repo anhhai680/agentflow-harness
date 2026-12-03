@@ -40,6 +40,7 @@ import errno
 import hashlib
 import math
 import os
+import re
 import stat
 import tempfile
 import threading
@@ -274,6 +275,8 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("dashboard", "inbox_legacy"), "Also show the old Needs-human list at the bottom of the Board", {"kind": "bool"}),
         (("dashboard", "agents", "show_exited_min"), "Show exited agents for (min)", _INT),
         (("dashboard", "agents", "idle_warn_min"), "Warn when idle for (min)", _INT),
+    ]),
+    ("Backlog", "Where Backlog cards come from, and claims on origin.", [
         (("dashboard", "backlog", "sync_base"), "Fast-forward the base branch", {"kind": "bool"}),
         (("dashboard", "backlog", "module_lane"), "Lane for map modules", {"kind": "enum", "options": "@lanes"}),
         (("dashboard", "backlog", "lane_labels"), "Lane labels", {"kind": "map", "value_kind": "text"}),
@@ -284,6 +287,67 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("backlog", "claim_stale_h"), "Show a claim as stale after (h)", {"kind": "int", "min": 1, "max": CLAIM_STALE_H_MAX}),
     ]),
 ]
+
+# (group id, title, the section titles it holds, in display order). Every `Agent: <name>` section joins "agents" ahead of
+# its listed ones and `Phases` joins "approvals" first (`_group_of`), because neither title is fixed.
+_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("runs", "Runs", ("Run defaults", "Recovery", "Environment")),
+    ("agents", "Agents and models", ("Effort", "Context")),
+    ("approvals", "Approvals and autonomy", ("Autonomy", "Human in the loop")),
+    ("throughput", "Throughput", ("Parallel build", "Several runs at once", "Usage window", "Route")),
+    ("memory", "Memory and graph", ("Memory", "Knowledge graph")),
+    ("github", "GitHub", ("Issues", "CI", "Vulnerabilities")),
+    ("dashboard", "Dashboard and backlog", ("Dashboard", "Backlog")),
+)
+_USER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("workspace", "Workspace", ("Workspace", "Across repositories")),
+    ("runs", "Runs", ("Budgets", "Usage window", "Reminders")),
+    ("models", "Models", ("Models",)),
+    ("dashboard", "Dashboard", ("Dashboard",)),
+)
+_RESERVED_IDS = frozenset({"protected", "yaml"})  # the page's own tabs
+_NOT_ID = re.compile(r"[^a-z0-9]+")
+
+
+def section_id(title: str) -> str:
+    """A section's id: its title lowercased, each run of characters outside `[a-z0-9]` turned into `-`, the `-` at
+    both ends stripped (`Agent: my_agent` -> `agent-my-agent`). Making ids unique is `_arrange`'s job."""
+    return _NOT_ID.sub("-", title.lower()).strip("-")
+
+
+def _group_of(title: str, groups: Sequence[tuple[str, str, tuple[str, ...]]]) -> tuple[str, int]:
+    """The id of the group that holds the section `title` and its rank there. `Agent: <name>` heads "agents" and
+    `Phases` heads "approvals" (rank -1, so a stable sort keeps the agents in catalog order). A title no group
+    names is a bug (`KeyError`)."""
+    ids = {gid for gid, _, _ in groups}
+    if title.startswith("Agent: ") and "agents" in ids:
+        return "agents", -1
+    if title == "Phases" and "approvals" in ids:
+        return "approvals", -1
+    for gid, _, titles in groups:
+        if title in titles:
+            return gid, titles.index(title)
+    raise KeyError(title)
+
+
+def _arrange(sections: list[dict], groups: Sequence[tuple[str, str, tuple[str, ...]]]) -> tuple[list[dict], list[dict]]:
+    """`sections` in display order (by group, then rank, then catalog order), each stamped with its `group` and a
+    unique `id` (`section_id`, then `-2`, `-3` ... in display order when it is taken or reserved), and the groups
+    that hold a section as `{"id", "title"}`. One call is one namespace."""
+    order = {gid: i for i, (gid, _, _) in enumerate(groups)}
+    ranked = sorted(((*_group_of(s["title"], groups), s) for s in sections), key=lambda item: (order[item[0]], item[1]))
+    taken = set(_RESERVED_IDS)
+    arranged = []
+    for gid, _, section in ranked:
+        base = section_id(section["title"])
+        sid, n = base, 1
+        while sid in taken:
+            n += 1
+            sid = f"{base}-{n}"
+        taken.add(sid)
+        arranged.append({**section, "group": gid, "id": sid})
+    held = {s["group"] for s in arranged}
+    return arranged, [{"id": gid, "title": title} for gid, title, _ in groups if gid in held]
 
 
 def _get(data: Any, key: tuple[str, ...]) -> tuple[bool, Any]:
@@ -391,18 +455,19 @@ def _catalog(raw: dict) -> list[dict]:
         if not isinstance(phase, dict):
             continue
         phase_fields.append({"key": ["phases", name, "needs_approval"], "label": f"{name}: a human approves",
-                             "kind": "bool"})
-        phase_fields.append({"key": ["phases", name, "resolve"], "label": f"{name}: resolver first", "kind": "bool"})
+                             "kind": "bool", "row": name, "column": "A human approves"})
+        phase_fields.append({"key": ["phases", name, "resolve"], "label": f"{name}: resolver first", "kind": "bool",
+                             "row": name, "column": "Resolver first"})
         model = phase.get("model")
         if isinstance(model, dict):
             phase_fields.append({"key": ["phases", name, "model"], "label": f"{name}: model by role", "kind": "map",
-                                 "value_kind": "text"})
+                                 "value_kind": "text", "row": name, "column": "Model (by role)"})
         else:
             phase_fields.append({"key": ["phases", name, "model"], "label": f"{name}: model", "kind": "text",
-                                 "optional": True})
+                                 "optional": True, "row": name, "column": "Model (by role)"})
     if phase_fields:
         sections.append({"title": "Phases", "note": "A phase's steps are the workflow: change them in the file.",
-                         "fields": phase_fields})
+                         "layout": "table", "fields": phase_fields})
     return sections
 
 
@@ -444,8 +509,10 @@ def form_fields(path: Path) -> dict:
             fields.append(item)
         if fields:
             sections.append({**section, "fields": fields})
+    sections, groups = _arrange(sections, _GROUPS)
     sources = {dotted: _source(lay, tuple(dotted.split("."))) for dotted in _PROTECTED_KEYS}
-    return {"path": str(path), "sha256": digest, "text": text, "sections": sections, "protected": list(PROTECTED),
+    return {"path": str(path), "sha256": digest, "text": text, "groups": groups, "sections": sections,
+            "protected": list(PROTECTED),
             "protected_sources": {dotted: src for dotted, src in sources.items() if src != "project"}}
 
 
@@ -1163,8 +1230,9 @@ def user_form_fields(path: Path | None = None) -> dict:
                 item["readonly"] = error
             fields.append(item)
         sections.append({**section, "fields": fields})
+    sections, groups = _arrange(sections, _USER_GROUPS)
     return {"path": str(where) if where is not None else "", "sha256": digest, "exists": exists,
-            "editable": editable, "error": error, "sections": sections}
+            "editable": editable, "error": error, "groups": groups, "sections": sections}
 
 
 def _is_folder(entry: str) -> bool:

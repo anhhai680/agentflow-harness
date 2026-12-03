@@ -111,7 +111,7 @@ No new module or package. `dashboard.py` needs no change: the GET handlers seria
   - `form_fields(path)` and `user_form_fields(...)` return `"groups"` and their `sections` through `_arrange`, after the field-less sections are dropped.
   - `/api/user-config` gains only `groups`, `id` and `group`: never `layout`, `row`, `column`, `inherited` or `pack_value`.
 
-- [ ] **Step 1: Write the failing tests** (in `test_config_edit.py`, beside the sparse-pack helpers `_sparse`, `_fields` and `_user_file`)
+- [x] **Step 1: Write the failing tests** (in `test_config_edit.py`, beside the sparse-pack helpers `_sparse`, `_fields` and `_user_file`)
 
 ```python
 def _group_titles(groups) -> dict[str, tuple[str, ...]]:
@@ -219,12 +219,12 @@ def test_the_settings_routes_carry_groups_and_ids(dash):
         assert all(s["id"] and s["group"] for s in data["sections"])
 ```
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py agentflow/tests/test_dashboard.py -k "group or ids or backlog_keys or table or slug" --import-mode=prepend -q`
 Expected: FAIL (`AttributeError: module 'agentflow.config_edit' has no attribute '_GROUPS'`, `KeyError: 'id'`).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   1. **Split the Dashboard entry of `_SECTIONS`.**
      - Dashboard keeps `dashboard.port`, `show_done_days`, `done_shown`, `board_refresh_s`, `artifact_max_kb`, `inbox_legacy`, `agents.show_exited_min` and `agents.idle_warn_min`, with its note unchanged.
      - A new entry, `("Backlog", "Where Backlog cards come from, and claims on origin.", [...])`, goes right after it. It takes the three `dashboard.backlog.*` rows and the four `backlog.*` rows, in their current order and with their current labels and extras.
@@ -232,8 +232,8 @@ Expected: FAIL (`AttributeError: module 'agentflow.config_edit' has no attribute
   3. **Add the new names.** Add `_GROUPS`, `_USER_GROUPS`, `_RESERVED_IDS`, `section_id`, `_group_of` and `_arrange` as in Interfaces. Use one compiled `re` pattern, `[^a-z0-9]+`; `re` is stdlib.
   4. **Stamp the Phases table in `_catalog`.** Add `layout`, `row` and `column`, keeping today's labels. Because `_field_index` copies each `_catalog` field, `row` and `column` reach each field's answer through `**index[key]` with no further change.
   5. **Return arranged sections and groups.** In `form_fields` and `user_form_fields`, build the sections as today, drop the empty ones, then `sections, groups = _arrange(sections, _GROUPS)` (or `_USER_GROUPS`) and return both.
-- [ ] **Step 4: Check that the routes pass the answer through whole.** Read the GET handlers for `/api/config` and `/api/user-config` in `agentflow/dashboard.py` (about lines 960-975). If either one copies selected keys instead of returning the dict, stop and report it as a spec gap, since §4.13 needs no route change.
-- [ ] **Step 5: Run the tests, the file's existing suite and the page's JS tests**
+- [x] **Step 4: Check that the routes pass the answer through whole.** Read the GET handlers for `/api/config` and `/api/user-config` in `agentflow/dashboard.py` (about lines 960-975). If either one copies selected keys instead of returning the dict, stop and report it as a spec gap, since §4.13 needs no route change.
+- [x] **Step 5: Run the tests, the file's existing suite and the page's JS tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py agentflow/tests/test_dashboard.py agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`
 Expected: PASS.
@@ -241,7 +241,7 @@ Expected: PASS.
 - If a JS test depends on the old order of the user sections (Dashboard third), it is reading the order, not the contract. Change the test's fixture order only, never the page script; this slice leaves the page alone.
 - If the 30-fields check fails for a group, stop and report it (§10 sets the cap). Don't move sections between groups.
 
-- [ ] **Step 6: Lint** — `uvx ruff@0.17.4 check .` prints `All checks passed!`.
+- [x] **Step 6: Lint** — `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
 ---
 
