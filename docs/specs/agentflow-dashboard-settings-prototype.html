@@ -1,0 +1,803 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentflow dashboard · Settings prototype</title>
+<style>
+/* tokens and base components: copied from agentflow-dashboard-ux-prototype.html */
+:root {
+  color-scheme: light;
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1d2330; --muted: #5f6b7a; --line: #dde2e8;
+  --accent: #2f6fd6; --ok: #1f8a4c; --bad: #c23b3b; --warn: #b7791f; --wait: #7a4fd0;
+  --chip: #eef1f5; --hl: #fff4c2; --add: #e3f5e9; --del: #fbe7e7; --soft: #f0f4fb;
+}
+:root.dark {
+  color-scheme: dark;
+  --bg: #12151b; --panel: #1b2029; --ink: #e6e9ef; --muted: #9aa5b4; --line: #2c3340;
+  --accent: #6ea0ff; --ok: #4cc584; --bad: #ff7676; --warn: #f0b44c; --wait: #b294ff;
+  --chip: #262d39; --hl: #3d3519; --add: #16301f; --del: #3b1e1e; --soft: #1f2633;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button, select, input, textarea { font: inherit; color: inherit; }
+button, select { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button.ghost { background: transparent; border-color: transparent; color: var(--accent); padding: 2px 6px; }
+button[disabled] { opacity: .5; cursor: not-allowed; }
+input[type=text], input[type=search], input[type=number], textarea, select.in { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+code, pre, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+code { background: var(--chip); padding: 0 4px; border-radius: 4px; }
+.muted { color: var(--muted); } .small { font-size: 12px; }
+.ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--panel); }
+#proto { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 6px 16px; background: repeating-linear-gradient(45deg, var(--hl), var(--hl) 10px, var(--panel) 10px, var(--panel) 20px); border-bottom: 1px solid var(--line); font-size: 12px; }
+#proto strong { color: var(--warn); }
+#proto .grow { flex: 1; }
+#proto label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+header h1 { font-size: 16px; margin: 0 6px 0 0; }
+.pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); }
+nav.top { display: flex; gap: 4px; flex-wrap: wrap; }
+nav.top a { padding: 4px 10px; border-radius: 6px; color: var(--ink); border: 1px solid transparent; }
+nav.top a:hover { text-decoration: none; background: var(--chip); }
+nav.top a[aria-current=page] { background: var(--accent); color: #fff; }
+nav.top a.dim { color: var(--muted); }
+main { padding: 14px 16px 90px; max-width: 1280px; margin: 0 auto; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.row-flex { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.grow { flex: 1; }
+.chip { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 4px; background: var(--chip); margin: 1px 4px 1px 0; white-space: nowrap; }
+.chip.ok { color: var(--ok); } .chip.bad { color: var(--bad); } .chip.wait { color: var(--wait); } .chip.warn { color: var(--warn); } .chip.run { color: var(--accent); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: var(--panel); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed=true] { background: var(--accent); color: #fff; }
+.note { background: var(--soft); border: 1px dashed var(--accent); border-radius: 8px; padding: 8px 12px; font-size: 12px; color: var(--muted); }
+.note b { color: var(--ink); }
+table { border-collapse: collapse; width: 100%; background: var(--panel); }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; }
+dialog { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); width: min(720px, 94vw); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+#toast { position: fixed; bottom: 70px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; max-width: 90vw; }
+#toast.show { opacity: .96; }
+#toast code { background: transparent; color: inherit; }
+.annot { display: inline-block; font-size: 10px; font-weight: 700; color: #fff; background: var(--warn); border-radius: 3px; padding: 0 5px; margin-left: 6px; vertical-align: middle; cursor: help; }
+body.no-annot .annot { display: none; }
+
+/* ---------------------------------------------------------------- the new Settings page */
+.sethead { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 6px; }
+.sethead h2 { font-size: 18px; margin: 0 8px 0 0; }
+.sethead .search { position: relative; flex: 1 1 260px; max-width: 420px; }
+.sethead .search input { width: 100%; padding-right: 34px; }
+.sethead .search kbd { position: absolute; right: 8px; top: 6px; }
+.scopeline { font-size: 12px; color: var(--muted); margin: 0 0 12px; }
+.scopeline code { font-size: 11px; }
+.layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } .snav { position: static !important; max-height: none !important; } }
+.snav { position: sticky; top: 64px; max-height: calc(100vh - 150px); overflow: auto; padding-right: 4px; }
+.snav .gh { display: flex; gap: 6px; align-items: center; width: 100%; margin: 2px 0; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); text-align: left; }
+.snav .gh:hover { background: var(--chip); color: var(--ink); }
+.snav .gh:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.snav .gh .chev { display: inline-block; width: 10px; transition: transform .12s; }
+.snav .gh[aria-expanded=true] .chev { transform: rotate(90deg); }
+.snav .gh[aria-expanded=true] { color: var(--ink); }
+.snav .gh .n { margin-left: auto; font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.snav .gl { margin: 0 0 6px 10px; padding-left: 4px; border-left: 1px solid var(--line); }
+.snav a { display: flex; gap: 6px; align-items: center; padding: 4px 8px; border-radius: 6px; color: var(--ink); font-size: 13px; }
+.snav a:hover { text-decoration: none; background: var(--chip); }
+.snav a[aria-current=page] { background: var(--accent); color: #fff; }
+.snav a[aria-current=page] .n { color: #fff; opacity: .85; }
+.snav a .n { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.snav .pend { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
+.snav .bad-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bad); flex: none; }
+.snav hr { border: 0; border-top: 1px solid var(--line); margin: 10px 4px; }
+.sec { margin-bottom: 14px; padding: 0; overflow: hidden; scroll-margin-top: 70px; }
+.sec > .sh { display: flex; gap: 8px; align-items: baseline; padding: 10px 14px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.sec > .sh h3 { margin: 0; font-size: 15px; }
+.sec > .sh .crumb { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.sec > .sh p { margin: 0; flex-basis: 100%; font-size: 12px; color: var(--muted); }
+.frow { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 170px; gap: 4px 14px; padding: 9px 14px; border-top: 1px solid var(--line); align-items: start; scroll-margin-top: 80px; }
+.sec > .sh + .frow { border-top: 0; }
+.frow:hover { background: color-mix(in srgb, var(--soft) 60%, var(--panel)); }
+.frow.changed { box-shadow: inset 3px 0 0 var(--warn); background: color-mix(in srgb, var(--hl) 45%, var(--panel)); }
+.frow.invalid { box-shadow: inset 3px 0 0 var(--bad); }
+.frow.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { 0% { background: var(--hl); } 100% { background: transparent; } }
+.frow .lbl { font-weight: 600; font-size: 13px; }
+.frow .help { font-size: 12px; color: var(--muted); margin-top: 1px; }
+.frow .key { font: 11px ui-monospace, Menlo, monospace; color: var(--muted); cursor: copy; border: 0; background: none; padding: 0; margin-top: 2px; text-align: left; }
+.frow .key:hover { color: var(--accent); }
+.frow .ctl { min-width: 0; }
+.frow .ctl input[type=text], .frow .ctl input[type=number], .frow .ctl select, .frow .ctl textarea { width: 100%; min-width: 0; }
+.frow .ctl textarea { min-height: 4.2em; resize: vertical; font: 12px/1.45 ui-monospace, Menlo, monospace; }
+.frow .err { color: var(--bad); font-size: 12px; margin-top: 3px; }
+.frow .side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 12px; text-align: right; }
+.frow .side .was { color: var(--muted); }
+.frow .over { grid-column: 1 / -1; font-size: 12px; color: var(--wait); }
+.layer { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; color: var(--muted); background: var(--panel); }
+.layer.pack { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.layer.user { color: var(--wait); border-color: color-mix(in srgb, var(--wait) 45%, var(--line)); }
+.layer.same { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.switch { position: relative; display: inline-block; width: 36px; height: 20px; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch span { position: absolute; inset: 0; background: var(--line); border-radius: 999px; transition: .15s; cursor: pointer; }
+.switch span::before { content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; }
+.switch input:checked + span { background: var(--ok); }
+.switch input:checked + span::before { transform: translateX(16px); }
+.switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch input:disabled + span { opacity: .5; cursor: not-allowed; }
+.mrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 4px; margin-bottom: 4px; }
+.mrow input { width: 100%; min-width: 0; }
+.checks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.checks label { display: flex; gap: 4px; align-items: center; }
+.matrix td, .matrix th { padding: 6px 14px; }
+.matrix td.c, .matrix th.c { text-align: center; }
+.matrix tr.changed td { background: color-mix(in srgb, var(--hl) 45%, var(--panel)); }
+.matrix .mono { font-size: 12px; }
+.matrix details summary { cursor: pointer; font-size: 12px; color: var(--accent); }
+.foot { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -4px 14px rgba(0,0,0,.08); }
+.foot .in { max-width: 1280px; margin: 0 auto; padding: 10px 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.foot .st { font-size: 13px; }
+.foot .st b { font-variant-numeric: tabular-nums; }
+.foot.idle { box-shadow: none; }
+.diffbox { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font: 12px/1.5 ui-monospace, Menlo, monospace; overflow: auto; max-height: 50vh; }
+.diffbox div { padding: 0 10px; white-space: pre-wrap; }
+.diffbox .a { background: var(--add); } .diffbox .d { background: var(--del); } .diffbox .h { background: var(--chip); color: var(--muted); }
+.plist { display: flex; flex-direction: column; gap: 4px; }
+.prow { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; gap: 6px; align-items: center; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.prow .p { font: 12px ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
+.prow.bad { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
+.pbtns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; align-items: center; }
+.pbtns input { flex: 1 1 160px; min-width: 0; font: 12px ui-monospace, Menlo, monospace; }
+#browse { width: min(640px, 94vw); padding: 0; }
+#browse .bh { padding: 12px 14px 8px; border-bottom: 1px solid var(--line); }
+#browse .bh h3 { margin: 0 0 6px; font-size: 15px; }
+#browse .crumbs { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; font: 12px ui-monospace, Menlo, monospace; }
+#browse .crumbs button { padding: 1px 6px; }
+#browse .blist { max-height: 46vh; overflow: auto; }
+#browse .be { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 7px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+#browse .be:hover, #browse .be:focus-visible { background: var(--soft); outline: none; }
+#browse .be.sel { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+#browse .be.added { opacity: .55; }
+#browse .bf { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); }
+#yaml { width: 100%; min-height: 62vh; font: 12px/1.45 ui-monospace, Menlo, monospace; tab-size: 2; white-space: pre; }
+.hit { background: var(--hl); border-radius: 2px; }
+.empty { padding: 26px 14px; text-align: center; color: var(--muted); }
+.resgrp { font-size: 12px; color: var(--muted); margin: 14px 2px 6px; text-transform: uppercase; letter-spacing: .04em; }
+</style>
+</head>
+<body>
+<div id="proto">
+  <strong>PROTOTYPE</strong>
+  <span class="grow">The Settings tab redesigned, driven by the real form of this repository's pack (<b id="n-repo"></b> fields) and <b>Your settings</b> (<b id="n-user"></b> fields). Nothing is saved: Review shows what the page would send.</span>
+  <label><input type="checkbox" id="annot-toggle" checked> Proposal tags</label>
+  <button type="button" id="theme">◐ Theme</button>
+</div>
+<header>
+  <h1>agentflow</h1>
+  <span class="pill">v3.33</span>
+  <nav class="top">
+    <a href="#" class="dim">Inbox</a><a href="#" class="dim">Board</a><a href="#" class="dim">Workflow</a><a href="#" class="dim">Agents</a>
+    <a href="#" class="dim">Metrics</a><a href="#" class="dim">Lessons</a><a href="#/settings/repo" aria-current="page">Settings</a>
+  </nav>
+  <span class="grow"></span>
+  <span class="pill">repo: agentflow-harness</span>
+</header>
+<main id="main"></main>
+<div class="foot idle" id="foot"><div class="in" id="foot-in"></div></div>
+<dialog id="dlg"><h3 id="dlg-title" style="margin-top:0"></h3><div id="dlg-body"></div><div class="row-flex" style="justify-content:flex-end;margin-top:14px"><button type="button" id="dlg-cancel">Cancel</button><button type="button" class="primary" id="dlg-ok">Save</button></div></dialog>
+<dialog id="browse" aria-labelledby="browse-title"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="application/json" id="data">{"repo":{"path":".agentflow/config.yaml","sha256":"f6a88b4373dad15dc116ca932e8359b1a3667b6ea9dde19870d42a528071fdeb","text":"# agentflow's pack for this repository: agentflow working on itself. It starts from the engine's `python` fixture\n# pack (agentflow/tests/fixtures/packs/python) with the eval and design lanes dropped.\n# Edit behaviour here, not in code. `agentflow validate` checks it.\n# A string value that starts with \"@\" is a reference to another key (\"@overlays.security.when_paths\").\nversion: 2\nengine: \">=3.28,<4\"            # the engine versions that may run this pack (3.28: `autonomy.residual_findings`)\n\nproject:\n  base_branch: main            # the base the changed-path conditions compare against (`origin/<base_branch>`)\n  fork_from: main              # the branch a run is cut from and its pull request goes to; `finish` brings it in first\n  branch: \"flow/{lane}/{slug}\"\n  docs:\n    specs: docs\n    spec_file: \"agentflow-{module}-proposal.md\"   # the `harness` module is docs/agentflow-harness-proposal.md\n    plans: docs/plans\n  commit_trailer: \"Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\"\n\nwork_source: {kind: backlog, path: backlog.yml}   # one module per item of `backlog.yml`; `agentflow backlog` edits it\nbacklog:\n  ignore_specs: [\"agentflow-playbook.md\", \"agentflow-harness-issue-status.md\"]   # docs in `project.docs.specs` that are not backlog items\n\nissues:\n  sync_label: \"*\"   # every open GitHub issue becomes a Backlog card (issues labelled `bug` go to the bug lane)\n  \n# skills:\n#   map:                          # the skill `agentflow next` names for each kind of next step\n#     decide: grilling\n#     define: spec-driven-development\n#     design_doc: domain-modeling\n#     plan: writing-plans\n#     build: subagent-driven-development\n#     build_small: executing-plans\n#     verify: verification-before-completion\n#     ship: finishing-a-development-branch\n#     review_feedback: receiving-code-review   # sent with a task review's blocking findings, in the implementer's resumed session\n\nagents:\n  claude:\n    enabled: true\n    command: [claude]\n    base_args: [-p, --output-format, stream-json, --verbose]\n    # bypassPermissions: allow rules are moot, so an agent never stops on an unlisted command. Still binding:\n    # deny and ask rules in .claude/settings*.json (ask = denied headless), the runner's --settings denies\n    # (forbidden paths, `gh`), PreToolUse hooks, and the guards. Set acceptEdits for a run held to allow rules.\n    permission_mode: bypassPermissions\n    models: {plan: opus, build: sonnet, mechanical: haiku, review: sonnet, debug: opus}  # fallback when a phase sets no model\n    effort_arg: [--effort, \"{effort}\"]   # the level is the agent's choice (see `effort:`), never set per step\n    max_turns: 80\n    prices:                      # USD per 1M tokens; prices a session Claude never reported a cost for (rollover, timeout)\n      claude-opus-5-5:   {input: 4.00, output: 20.00, cache_read: 0.20, cache_write_5m: 5.00,  cache_write_1h: 8.00}\n      claude-sonnet-5-5: {input: 2.00, output: 10.00, cache_read: 0.10, cache_write_5m: 2.50,  cache_write_1h: 4.00}\n      claude-haiku-5-5:  {input: 0.10, output: 0.50,  cache_read: 0.01, cache_write_5m: 0.125, cache_write_1h: 0.20}\n      # checked against `claude -p` costUSD on 2026-10-30 (1h cache writes); the 5m write rate is 1.25x input, not probed.\n      # Haiku 5.5 costs more above 100K-token prompts. Verify current pricing before changing a figure.\n  codex:\n    enabled: false\n    command: [codex]\n    base_args: [exec, --json]\n    profile: agentflow          # sandbox/approval policy lives in Codex's own config.toml profile\n    models: {plan: gpt-5-codex, build: gpt-5-codex, review: gpt-5-codex}\n    effort_arg: [-c, \"model_reasoning_effort={effort}\"]\n    skill_loading: read_file   # the prompt tells it to read .claude/skills/<skill>/SKILL.md\n\ndefaults:\n  agent: claude\n  step_timeout_min: 45\n  gate_timeout_min: 90         # each gate command; the engine's full suite takes 25-60 minutes on a laptop\n  fix_attempts: 3              # gate failure: the same session is resumed with the gate output\n  run_budget_usd: 25           # stop + checkpoint when the run's summed cost crosses it\n  task_budget_usd: 1.0         # a feature run's budget grows to spend + this x unticked tasks + 25% of run_budget_usd\n\nrecovery:                       # a usage limit just waits for its reset; these bound everything else\n  give_up_h: 24                 # an outage longer than this stops for a human\n  failed_attempts: 3            # calls that reached the model and still died: that costs money, an outage does not\n\neffort:\n  default: medium               # every step's sizing session starts here\n  allowed: [low, medium, high]  # the only levels an agent may pick; resumes reuse the step's level\n\ncontext:\n  autocompact_pct: 60            # Claude Code auto-compact override on every `claude -p`\n  autocompact_env: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\n  rollover_pct: 80               # runner safety net\n  max_rollovers: 2               # then HITL: split the task\n  context_window_tokens: 200000  # the window the percentages mean; it also caps Claude Code's auto-compact window (the models report 1M)\n  max_compactions: 3             # a session that compacted this often is replaced by a fresh one seeded from progress.md\n  default_window_tokens: 200000  # used when context_window_tokens is `auto` and no result event has reported the window\n  progress_file: \"runs/{run}/progress.md\"\n  gate_output_lines: 200\n\ngates_confirmed: true         # a human has checked `gates` and `gate_sets` (the page cannot change this)\ngates:                          # names to commands\n  engine_tests:\n    # -n auto (pytest-xdist): about 13 min instead of 60-70 under load (measured in issue #84)\n    run: \"uv run --no-project --with pyyaml --with pytest --with pytest-xdist pytest agentflow/tests --import-mode=prepend -q -n auto --junitxml=.pytest_cache/agentflow-junit.xml\"\n    # a fix round first runs only the failed test files plus the tests it changed; the full run follows only when they pass\n    affected: {run: \"uv run --no-project --with pyyaml --with pytest pytest {paths} --import-mode=prepend -q\", paths: [\"agentflow/tests/**/test_*.py\"]}\n    report: .pytest_cache/agentflow-junit.xml   # gitignored, so it never shows up in a run's tree\n    timeout_min: 90\n  portability:  {run: \"uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py --import-mode=prepend -q\", agent_check: true}\ngate_sets:\n  setup:  [portability]         # the environment, before an agent needs it\n  build:  [portability]\n  verify: [engine_tests]\n\nguardrails:\n  forbidden_paths:              # any diff here fails the step (an agent may not touch them in a run)\n    - .claude/**\n    - agentflow/tests/fixtures/explain/**   # the golden files pin `explain`; they never change\n  reject_trailers: [\"Constraints-Approved-By\"]\n  user_only_skills: [improve-codebase-architecture, constraint-driven-development,\n                     doubt-driven-development, using-git-worktrees, writing-for-agents]\n\noverlays:\n  security:\n    when_paths: [agentflow/guards.py, agentflow/agents.py, agentflow/config_trust.py, agentflow/safeio.py,\n                 agentflow/workspace.py, agentflow/pack.py, agentflow/layers.py, agentflow/detect.py,\n                 agentflow/init.py, agentflow/pack_fix.py, agentflow/brief.py, agentflow/vuln.py,\n                 agentflow/intake.py]\n    when_keywords: [permission, deny rule, forbidden_paths, bypassPermissions]\n    add_skills: {plan: security-and-hardening, review: security-and-hardening}\n    review_agent: security-auditor\n\nconditions:                     # evaluated by the runner from files and git, never by a model\n  spec_exists:            {check: file_exists, path: \"{spec}\"}\n  spec_has_open_questions:\n    check: section_items                      # counts open items in one section\n    file: \"{spec}\"\n    section: '^## Open Questions'\n    stop_at: ['^(\\*\\*|#+ )?Resolved\\b']     # resolved lists don't count, bold, plain or a heading\n    none_patterns: ['^(- )?None\\b']\n    min: 1\n    on_unknown: false                         # a proposal with no Open Questions section has none to grill\n  spec_is_approved:\n    check: status_line\n    file: \"{spec}\"\n    approved: '^Status: (approved|accepted)'\n    pending: '^Status: proposed'              # a proposal is approved by editing its status line\n    on_unknown: ask_human                     # no status line: the human says\n  spec_awaits_approval: {not: spec_is_approved, on_unknown: false}  # only a proposal that says \"proposed\"\n  spec_defines_contracts:                     # a public surface: commands, routes, or interfaces other modules call\n    check: grep\n    file: \"{spec}\"\n    pattern: '\\b(GET|POST|PUT|PATCH|DELETE) /|WebSocket|^#{2,3} .*(Contracts this module provides|What other modules get from this one)'\n  spec_api_reviewed:                          # the proposal's own review is recorded as \"**Resolved (<date>, API review...)**\"\n    check: grep\n    file: \"{spec}\"\n    pattern: '^\\*\\*Resolved \\(\\d{4}-\\d{2}-\\d{2}, API review'\n  spec_needs_api_design:                      # api-and-interface-design runs once per proposal, before writing-plans\n    all: [spec_defines_contracts, {not: spec_api_reviewed}]\n  security_path:\n    any:\n      - {check: changed_paths, globs: \"@overlays.security.when_paths\"}\n      - {check: grep, file: \"{plan}\", pattern: \"@overlays.security.when_keywords\"}\n  refine_round:           {check: refine_round}                    # a human rejected this phase\n  plan_is_small:          {check: plan_tasks, file: \"{plan}\", max: 3}      # executing-plans instead of per-task sessions\n  plan_exists_unchecked:  {check: plan_unchecked, file: \"{plan}\"}\n  plan_done:                                  # a plan exists and every task is ticked; no plan is not \"done\"\n    all:\n      - {check: file_exists, path: \"{plan}\"}\n      - {not: plan_exists_unchecked}\n  build_done:             {all: [{check: lane, is: feature}, plan_done]}   # only a feature run has a plan to finish\n\nlanes: [feature, bug]   # kinds of work: a lane selects steps of the workflow below, it is not a workflow\n\nrecord_step:                    # a spec gap settled during a run (hitl.record_decisions.spec_gap); it files an answer\n  {id: record_decision, skill: domain-modeling, role: build, prompt: record_decision.md,\n   brief: .claude/skills/domain-modeling/SKILL.md, commit: true, message: \"Decide {topic} in the {module} proposal\"}\n\nresolve_step:                   # a stop in a `resolve: true` phase, run as <key>/resolve-<n> on opus; see `autonomy.resolve_kinds`\n  {id: resolve, skill: systematic-debugging, role: plan, prompt: resolve.md,\n   brief: .claude/skills/systematic-debugging/SKILL.md}\n\nautonomy:                       # what the runner does on its own; which phases it applies to is on each phase\n  non_blocking_severities: [minor, low, info, nit]   # any other severity, or none, blocks: findings fail closed\n  finding_rounds: 2             # refine rounds the runner opens on blocking findings, then the phase goes to a human\n  residual_findings: carry      # only `medium` findings left after those rounds: go on and list them in the PR\n  answer_recommended: true      # questions (a `needs_human`, a questions.md checkpoint) that all have a recommended option take it\n  revert_forbidden: 1           # put a forbidden path back and tell the step, this often per step\n  resolve_kinds:                # stop kind: resolver sessions per step. Any kind not here stops for a human\n    blocked: 2\n    blocked_repeat: 2\n    step_timeout: 2\n    gate_failed: 2\n    fix_attempts_exhausted: 2\n    red_test_passes: 2\n    review_unresolved: 1\n    turn_cap: 1                   # a step that stopped at its turn cap\n    budget_cap: 1                 # a step that stopped at its spend cap\n\nci:                             # the `ci` step in `ship`\n  poll_s: 60\n  appear_min: 5                 # no checks at all for this long is a stop\n  timeout_min: 120               # still pending after this is a stop\n  fix_rounds: 3\n  rerun_rounds: 1               # a fix session that changes nothing runs the failed jobs again, this often\n  sync_rounds: 2                # `finish`: resolver sessions for the target branch's conflicts, and re-syncs if GitHub still reports one\n  early_pr_after: verify        # push and open the draft PR once `verify` is approved, so CI runs while review does\n  auto_merge: [bug]             # lanes whose runs merge their own PR once every check passes (and resolve its conflicts first)\n  merge_method: squash\n\nphases:                         # the main workflow, in order; --from/--to on the CLI override the ends\n  # needs_approval: every phase says whether a human approves it once it ran. false moves on by itself.\n  # resolve: true sends this phase's stops to the resolver before a human hears of them.\n  # Each step maps to one skill. `lanes:` limits a step to some lanes; with no tag it runs for all of them.\n  # brief: repo files the runner puts in the prompt at `{brief}`. task_briefs: the same for one plan task.\n  # role: review is read-only and always a fresh session, also in a refine round\n  # blocks_on_findings: true: the step's blocking `findings` hold back a phase with needs_approval: false\n  define:                                    # the deciding steps on opus; `apply` files the answers given\n    needs_approval: false                    # the spec goes on to plan by itself; `boundary` questions still ask you\n    model: {default: opus, build: sonnet}\n    steps:\n      - id: idea\n        lanes: [feature]\n        unless: spec_exists\n        steps:\n          - {id: idea_questions, skill: grilling, role: plan, prompt: idea.md, output: \"runs/{run}/questions.md\"}\n          - {id: idea_answers, type: checkpoint, name: idea_answers, wait_for: answered_file}\n      - {id: debug, lanes: [bug], skill: systematic-debugging, role: debug, prompt: debug.md}\n      - {id: draft, lanes: [feature], skill: spec-driven-development, role: plan, prompt: spec.md,\n         output: \"{spec}\", unless: spec_exists, commit: true, message: \"Draft the {module} proposal\"}\n      - {id: contracts, lanes: [feature], skill: api-and-interface-design, role: plan, prompt: contracts.md,\n         when: spec_needs_api_design, commit: true, message: \"Add contracts to the {module} proposal\"}\n      - id: grill_open_questions\n        lanes: [feature]\n        when: spec_has_open_questions\n        repeat: {until: {not: spec_has_open_questions}, max_rounds: 2}  # then HITL\n        steps:\n          - {id: grill, skill: grilling, role: plan, prompt: grill_spec_questions.md,\n             output: \"runs/{run}/questions.md\"}\n          - {id: answers, type: checkpoint, wait_for: answered_file}\n          - {id: apply, skill: domain-modeling, role: build, prompt: spec_apply.md,\n             brief: [.claude/skills/domain-modeling/SKILL.md, .claude/skills/domain-modeling/ADR-FORMAT.md],\n             commit: true, message: \"Resolve open questions in the {module} proposal\"}\n      - {id: spec_approval, lanes: [feature], gates: [], when: spec_awaits_approval}  # no agent: it only keeps `define`\n                                                                     # from being skipped\n    resolve: true\n  plan:                                      # the plan on opus; `record_step` files a human's answer on sonnet\n    needs_approval: false                    # the plan goes on to build by itself\n    approval_note: {when: security_path, human_skill: doubt-driven-development}  # a human runs it, never the runner\n    model: {default: opus, build: sonnet}\n    skip_if: plan_exists_unchecked\n    steps:\n      - {id: plan, lanes: [feature], skill: writing-plans, role: plan, prompt: plan.md,\n         output: \"{plan_target}\", commit: true, message: \"Plan {module}\"}\n    resolve: true\n  build:                                     # implementer and per-task reviewer on sonnet\n    needs_approval: false\n    resolve: true\n    model: {default: sonnet, review: sonnet, plan: sonnet}\n    skip_if: build_done\n    steps:\n      - &setup                                                        # no agent: a failure stops for a human, at no cost\n        {id: setup, lanes: [feature, bug], type: gate, gates: setup}\n      - id: build\n        lanes: [feature]\n        foreach: plan_task\n        skill: subagent-driven-development   # the runner is the controller; each task's session is one implementer\n        role: build\n        prompt: task.md\n        brief: [.claude/skills/subagent-driven-development/implementer-prompt.md, .claude/skills/test-driven-development/SKILL.md,\n                .claude/skills/test-driven-development/writing-good-tests.md]\n        task_briefs:\n          \"dashboard.html\": .claude/skills/frontend-ui-engineering/SKILL.md\n        gates: build\n        fix_loop: true\n        review: {skill: requesting-code-review, role: review, prompt: task_review.md,\n                 brief: .claude/skills/requesting-code-review/code-reviewer.md}\n        commit: per_task                                              # ticks the plan's - [ ] boxes\n        batch: {max_tasks: 3, max_files: 3, prompt: task_next.md}     # neighbouring small tasks: one session, one review\n        small_plan: {when: plan_is_small, skill: executing-plans, prompt: task_inline.md,\n                     brief: &tdd_brief [.claude/skills/test-driven-development/SKILL.md,\n                                        .claude/skills/test-driven-development/writing-good-tests.md],\n                     shared_session: true, review: false}\n      - {id: regression_test, lanes: [bug], skill: test-driven-development, role: build, prompt: regression_test.md,\n         brief: *tdd_brief, expect: red}                              # the new test must FAIL\n      - {id: fix, lanes: [bug], skill: test-driven-development, role: build, prompt: fix.md, brief: *tdd_brief,\n         gates: verify, expect: green, fix_loop: true, commit: true, message: \"Fix {slug}\"}  # the regression test must PASS too\n  verify:\n    needs_approval: false\n    resolve: true\n    model: sonnet\n    steps:\n      - *setup\n      - {id: verify, lanes: [feature, bug], skill: verification-before-completion, role: build, prompt: verify.md,\n         brief: [.claude/skills/verification-before-completion/SKILL.md, .claude/skills/systematic-debugging/SKILL.md],\n         blocks_on_findings: true, gates_first: true,\n         gates: verify, fix_loop: true, commit: true, message: \"Fix failures found in verification\"}\n  review:                                    # the reviewers and the fix on sonnet, `plan_fixes` on opus\n    needs_approval: false\n    resolve: true\n    model: {default: sonnet, build: sonnet}\n    steps:\n      - {<<: *setup, lanes: [feature, bug], when: refine_round}  # the fix below runs the verify gates\n      - &plan_fixes                                                   # a refine round: decide what each finding needs\n        {id: plan_fixes, lanes: [feature, bug], skill: receiving-code-review, role: plan, model: opus,\n         prompt: plan_fixes.md, brief: .claude/skills/receiving-code-review/SKILL.md, when: refine_round}\n      - &fix_findings                                                 # then carry that plan out; the runner commits\n        {id: fix_findings, lanes: [feature, bug], skill: receiving-code-review, role: build,\n         prompt: fix_findings.md, brief: .claude/skills/receiving-code-review/SKILL.md,\n         when: refine_round, gates: verify, fix_loop: true, commit: true, message: \"Fix findings\"}\n                                             # (the reviews are read-only: their findings are fixed above, then re-checked)\n      - {id: branch_review, lanes: [feature, bug], skill: requesting-code-review, role: review,\n         prompt: branch_review.md, brief: .claude/skills/requesting-code-review/code-reviewer.md,\n         blocks_on_findings: true}\n      - {id: security_review, lanes: [feature, bug], skill: security-and-hardening, when: security_path,\n         role: review, prompt: security_review.md, brief: .claude/skills/security-and-hardening/SKILL.md,\n         blocks_on_findings: true}\n  ship:                                      # `ci` fixes on opus through its own session; stops here are a human's\n    needs_approval: false\n    steps:\n      - id: finish                           # every lane: bring origin/<fork_from> in, then push the run's own branch + gh pr create --draft\n        type: finish\n        gates: setup                         # the environment, before the merged tree is checked\n        sync: {id: sync, skill: systematic-debugging, role: plan, prompt: sync_conflicts.md,\n               brief: .claude/skills/systematic-debugging/SKILL.md, gates: verify, fix_loop: true,\n               human_paths: [\"**/uv.lock\"]}   # conflicts here (and in security paths) are a human's\n      - id: ci                               # every lane: wait for CI, fix what fails, gh pr ready. Never merges\n        type: ci\n        gates: setup                         # the environment, before a fix session runs the verify gates\n        fix: {id: fix, skill: systematic-debugging, role: plan, prompt: ci_fix.md,\n              brief: .claude/skills/systematic-debugging/SKILL.md, gates: verify, fix_loop: true,\n              forbid: [\".github/workflows/**\"], commit: true, message: \"Fix CI failures\"}\n    resolve: true\n    model: haiku\n\nphase_approval:                  # raised after a phase with needs_approval: true, and on findings nothing could fix\n  refine_prompt: refine.md       # template for each step of a refine round\n  show: [handoff, diff, step_results, skipped_steps, gates, review_findings]\n\ncheckpoints:                     # inner checkpoints, inside a phase\n  idea_answers:       runner     # recommended answers taken; a `boundary` question still asks you\n\npolicy:                          # the engine's four obligations apply as they are; this pack adds one more\n  obligations:\n    plan_approved: {lanes: [feature], require: [\"step:plan\"]}  # `plan` approves itself: the evidence is its finished step\n    security_reviewed: {when: security_path, require: [\"step:security_review\"]}\n\nhitl:\n  notify:\n    - {type: terminal_bell}\n    - {type: macos, title: \"agentflow: {run} needs you\"}       # osascript display notification\n    - {type: webhook, url_env: AGENTFLOW_WEBHOOK_URL, enabled: false}  # Slack/Teams/ntfy later\n  remind_after_h: 4\n  record_decisions: {spec_gap: record_step, ambiguity: commit_body, review_dispute: commit_body}\n  park_independent: true          # honour can_continue_without\n\ndashboard:\n  host: 127.0.0.1\n  port: 7788\n  show_done_days: 0               # days a Done card stays on the Board; 0 keeps every one\n  agents: {show_exited_min: 10, idle_warn_min: 5}\n  backlog:\n    sync_base: true\n    module_lane: feature\n    lane_labels:                    # the page's words for a lane; a lane left out shows its own name\n      feature: Feature\n      bug: Bug fix\n    new_task:                       # lane: its form fields; a lane left out can't be added from the page\n      feature: [new_module, issue, after]  # a feature card starts a run that writes a new spec (then `agentflow backlog add --spec` lists it), or works on issue-<N>\n      bug: [issue, task, after]","sections":[{"title":"Run defaults","note":"A running run picks these up when its next phase starts; the budgets are set when a run starts.","fields":[{"key":["defaults","agent"],"label":"Default agent","kind":"enum","options":["claude","codex"],"value":"claude","present":true,"source":"project","help":"","target":"project","inherited":"claude"},{"key":["defaults","step_timeout_min"],"label":"Step timeout (min)","kind":"int","min":1,"value":45,"present":true,"source":"project","help":"","target":"project","inherited":45},{"key":["defaults","gate_timeout_min"],"label":"Gate timeout (min)","kind":"number","min":0,"exclusive_min":true,"value":90,"present":true,"source":"project","help":"each gate command; the engine's full suite takes 25-60 minutes on a laptop","target":"project","inherited":30},{"key":["defaults","fix_attempts"],"label":"Fix attempts per gate failure","kind":"int","min":0,"value":3,"present":true,"source":"project","help":"gate failure: the same session is resumed with the gate output","target":"project","inherited":3},{"key":["defaults","run_budget_usd"],"label":"Soft budget (USD, new runs): notify only","kind":"number","min":0,"exclusive_min":true,"value":25,"present":true,"source":"project","help":"stop + checkpoint when the run's summed cost crosses it","target":"project","inherited":25},{"key":["defaults","run_budget_hard_usd"],"label":"Hard budget (USD, new runs): the run stops for approval","kind":"number","min":0,"exclusive_min":true,"value":65,"present":false,"source":"engine","help":"hard: the run stops for a human's approval","target":"project"},{"key":["defaults","task_budget_usd"],"label":"Budget per plan task (USD, 0 = off)","kind":"number","min":0,"value":1.0,"present":true,"source":"project","help":"a feature run's budget grows to spend + this x unticked tasks + 25% of run_budget_usd","target":"project","inherited":2}]},{"title":"Recovery","note":"How long the runner keeps trying on its own after an outage or a failed call.","fields":[{"key":["recovery","give_up_h"],"label":"Give up after (h)","kind":"number","min":0,"value":24,"present":true,"source":"project","help":"an outage longer than this stops for a human","target":"project","inherited":24},{"key":["recovery","failed_attempts"],"label":"Failed attempts","kind":"int","min":1,"value":3,"present":true,"source":"project","help":"calls that reached the model and still died: that costs money, an outage does not","target":"project","inherited":3}]},{"title":"Environment","note":"Checks that keep a run from waiting on the machine.","fields":[{"key":["preflight","enabled"],"label":"Check the machine before a run starts","kind":"bool","value":false,"present":false,"source":"engine","help":"true: check the machine once before a run's first phase (the gates' programs, Docker, `setup`)","target":"project"},{"key":["watchdog","no_progress_min"],"label":"End a session with no progress after (min, 0 = off)","kind":"number","min":0,"max":1440,"value":15,"present":false,"source":"engine","help":"end a session that writes nothing to its stream this many minutes (0 = off; 15 is a safe start)","target":"project"},{"key":["watchdog","read_only_idle_min"],"label":"End a read-only session that is quiet with no tool running after (min, 0 = as above)","kind":"number","min":0,"max":1440,"value":5,"present":false,"source":"engine","help":"end a read-only session this quiet with no tool call open (0 = use no_progress_min)","target":"project"}]},{"title":"Parallel build","note":"Plan tasks that can be built at the same time by one session's sub-agents.","fields":[{"key":["parallel","max_subagents"],"label":"Plan tasks a wave builds at once (1 = off, at most 6)","kind":"int","min":1,"max":6,"value":1,"present":false,"source":"engine","help":"plan tasks one build session builds at once (a wave); 1 = off, at most 6; waves need the claude agent","target":"project"},{"key":["parallel","serial_paths"],"label":"Paths that never go in a wave","kind":"list","value":[],"present":false,"source":"engine","help":"globs of paths that never go in a wave (migrations, lockfiles, `package.json`, generated clients)","target":"project"}]},{"title":"Several runs at once","note":"Slots give each live run its own number for ports and databases ({slot}); the queue leaves some for you.","fields":[{"key":["slots","count"],"label":"Slots (1 = off, at most 16)","kind":"int","min":1,"max":16,"value":1,"present":false,"source":"engine","help":"live runs that each get their own {slot} (0 \u2026 count-1) in defaults.env and gate commands; 1 = off, at most 16","target":"project"},{"key":["queue","human_slot"],"label":"Slots the queue keeps free for a run you start","kind":"int","min":0,"max":16,"value":1,"present":false,"source":"engine","help":"with slots on, `agentflow queue` leaves this many slots free for a run you start by hand","target":"project"}]},{"title":"Usage window","note":"When runs stop starting new work because the plan's usage window is nearly spent; the soft mark is your headroom.","fields":[{"key":["usage","governor"],"label":"Governor","kind":"enum","options":["on","observe","off"],"value":"on","present":false,"source":"engine","help":"\"on\": hold new work near the plan's usage window; \"observe\": record only; \"off\": nothing (quote it)","target":"project"},{"key":["usage","five_hour_soft"],"label":"5-hour soft mark: no new run or phase above it","kind":"number","min":0,"max":1,"exclusive_min":true,"value":0.75,"present":false,"source":"engine","help":"of the 5-hour window (above 0, below five_hour_hard): above it no new run or phase starts","target":"project"},{"key":["usage","five_hour_hard"],"label":"5-hour hard mark: no new session above it","kind":"number","min":0,"max":1,"exclusive_min":true,"value":0.92,"present":false,"source":"engine","help":"of the 5-hour window (above 0, at most 1): above it no new session starts","target":"project"},{"key":["usage","seven_day_soft"],"label":"7-day soft mark: no new run or phase above it","kind":"number","min":0,"max":1,"exclusive_min":true,"value":0.85,"present":false,"source":"engine","help":"of the 7-day window (above 0, at most 1): above it no new run or phase starts","target":"project"},{"key":["usage","finish_first"],"label":"Held runs go again closest to finish first","kind":"bool","value":true,"present":false,"source":"engine","help":"held runs go again closest to `finish` first (false: oldest first)","target":"project"}]},{"title":"Effort","note":"How the runner sizes each step's reasoning effort.","fields":[{"key":["effort","sizing"],"label":"Size each step before it starts","kind":"bool","value":true,"present":false,"source":"engine","help":"the runner sizes each step before it starts (false: every step runs at default)","target":"project"},{"key":["effort","default"],"label":"Level when sizing is off or fails","kind":"enum","options":["low","medium","high","xhigh","max"],"value":"medium","present":true,"source":"project","help":"every step's sizing session starts here","target":"project","inherited":"medium"},{"key":["effort","allowed"],"label":"Levels a step may run at","kind":"list","options":["low","medium","high","xhigh","max"],"value":["low","medium","high"],"present":true,"source":"project","help":"the only levels an agent may pick; resumes reuse the step's level","target":"project","inherited":["low","medium","high"]}]},{"title":"Context","note":"When sessions compact or roll over.","fields":[{"key":["context","autocompact_pct"],"label":"Auto-compact at (%)","kind":"int","min":1,"max":100,"value":60,"present":true,"source":"project","help":"Claude Code auto-compact override on every `claude -p`","target":"project","inherited":60},{"key":["context","rollover_pct"],"label":"Roll over at (%)","kind":"int","min":1,"max":100,"value":80,"present":true,"source":"project","help":"runner safety net","target":"project","inherited":80},{"key":["context","max_rollovers"],"label":"Max rollovers","kind":"int","min":0,"value":2,"present":true,"source":"project","help":"then HITL: split the task","target":"project","inherited":2},{"key":["context","max_compactions"],"label":"Max compactions per session","kind":"int","min":1,"value":3,"present":true,"source":"project","help":"a session that compacted this often is replaced by a fresh one seeded from progress.md","target":"project","inherited":3},{"key":["context","context_window_tokens"],"label":"Context window (tokens)","kind":"int","min":100000,"value":200000,"present":true,"source":"project","help":"the window the percentages mean; it also caps Claude Code's auto-compact window (the models report 1M)","target":"project","inherited":200000},{"key":["context","default_window_tokens"],"label":"Default window (tokens)","kind":"int","min":1,"value":200000,"present":true,"source":"project","help":"used when context_window_tokens is `auto` and no result event has reported the window","target":"project","inherited":200000},{"key":["context","gate_output_lines"],"label":"Gate output lines","kind":"int","min":1,"value":200,"present":true,"source":"project","help":"","target":"project","inherited":200},{"key":["context","run_brief"],"label":"Stable text in a cached system prompt (run brief)","kind":"bool","value":true,"present":false,"source":"engine","help":"the stable text of a step (rules, skill, preamble, result contract) goes in a cached system prompt; Claude only","target":"project"},{"key":["context","resume_gate_lines"],"label":"Gate lines in a fix prompt","kind":"int","min":10,"max":1000,"value":80,"present":false,"source":"engine","help":"gate lines a fix prompt of a resumed session carries, in total (a fresh session still gets the whole report)","target":"project"}]},{"title":"Memory","note":"What runs learn from earlier runs.","fields":[{"key":["memory","lessons_max_tokens"],"label":"Lessons per prompt (tokens, 0 = off)","kind":"int","min":0,"max":4000,"value":1500,"present":false,"source":"engine","help":"the most tokens of lessons a step's prompt carries (0 turns lessons off)","target":"project"},{"key":["memory","context_max_tokens"],"label":"Context pack per prompt (tokens, 0 = off)","kind":"int","min":0,"max":4000,"value":800,"present":false,"source":"engine","help":"the most tokens of context pack (from the knowledge graph) a step's prompt carries (0 turns it off)","target":"project"},{"key":["memory","digest_tokens"],"label":"Retro digest size (tokens)","kind":"int","min":1000,"max":50000,"value":15000,"present":false,"source":"engine","help":"the size a retro's digest of recent runs is cut to","target":"project"},{"key":["memory","retro_every_days"],"label":"Days between retros (0 = manual only)","kind":"int","min":0,"max":90,"value":7,"present":false,"source":"engine","help":"days between the retros the runner proposes (0 means manual only)","target":"project"}]},{"title":"Knowledge graph","note":"The index of this repository's code and docs (`agentflow graph`).","fields":[{"key":["graph","enabled"],"label":"Index this repository","kind":"bool","value":false,"present":false,"source":"engine","help":"index this repository's code and docs for `agentflow graph` (the knowledge graph)","target":"project"},{"key":["graph","exclude"],"label":"Patterns left out (`.gitignore` syntax)","kind":"list","value":[],"present":false,"source":"engine","help":"`.gitignore`-style patterns left out of the index, on top of `.gitignore` and the fixed list","target":"project"},{"key":["graph","max_file_kb"],"label":"Largest file parsed (KB)","kind":"int","min":1,"max":4096,"value":512,"present":false,"source":"engine","help":"a larger file is listed and not parsed","target":"project"},{"key":["graph","build_timeout_s"],"label":"Build at a run's start (seconds)","kind":"int","min":1,"max":600,"value":30,"present":false,"source":"engine","help":"the longest a run's start waits for the graph to build (seconds); a slower build is left behind","target":"project"},{"key":["graph","precedent_max_age_days"],"label":"Oldest run answer cited as a precedent (days)","kind":"int","min":1,"max":3650,"value":180,"present":false,"source":"engine","help":"a run answer older than this is never a precedent","target":"project"}]},{"title":"Issues","note":"What a run started from an issue does on GitHub.","fields":[{"key":["issues","in_progress_label"],"label":"In-progress label (empty = off)","kind":"text","allow_empty":true,"value":"agentflow:in-progress","present":false,"source":"engine","help":"\"\" turns off the label and the start comment (never the PR link)","target":"project"},{"key":["issues","comment"],"label":"Comment when a run starts","kind":"bool","value":true,"present":false,"source":"engine","help":"also post one comment when a run starts from an issue","target":"project"},{"key":["issues","epic_labels"],"label":"Epic labels (these get Refs, never Closes)","kind":"list","value":["epic"],"present":false,"source":"engine","help":"an issue with one of these gets `Refs #N`, never `Closes #N`","target":"project"},{"key":["issues","sync_label"],"label":"Sync open issues with this label to Backlog (* = every open issue, empty = off)","kind":"text","allow_empty":true,"value":"*","present":true,"source":"project","help":"every open GitHub issue becomes a Backlog card (issues labelled `bug` go to the bug lane)","target":"project","inherited":""},{"key":["issues","sync_lane"],"label":"Lane for a synced issue no lane label matches","kind":"enum","options":["feature","bug"],"value":"feature","present":false,"source":"engine","help":"the lane of a synced issue that no lane_labels entry matches","target":"project"},{"key":["issues","lane_labels"],"label":"Lane by issue label (first match wins)","kind":"map","value_kind":"text","value":{"bug":"bug","agentflow:review-finding":"bug"},"present":false,"source":"engine","help":"issue label: lane, for a synced issue; the first match wins. An entry from a lower layer can't be removed here: write `<name>: null` for it in the YAML tab.","target":"project"}]},{"title":"Vulnerabilities","note":"How the vuln lane takes alerts and which files count as dependency files.","fields":[{"key":["vuln","min_severity"],"label":"Lowest severity taken (lower alerts are refused)","kind":"enum","options":["low","medium","high","critical"],"value":"low","present":false,"source":"engine","help":"low | medium | high | critical: lower alerts are refused at intake and not synced","target":"project"},{"key":["vuln","sync"],"label":"Open alerts become Backlog cards","kind":"bool","value":false,"present":false,"source":"engine","help":"true: open alerts become Backlog cards","target":"project"},{"key":["vuln","dependency_files"],"label":"Dependency files (globs; changes outside them are named in the PR)","kind":"list","value":["**/pyproject.toml","**/uv.lock","**/requirements*.txt","**/package.json","**/pnpm-lock.yaml","**/package-lock.json","**/yarn.lock","**/go.mod","**/go.sum","**/Cargo.toml","**/Cargo.lock","**/Gemfile","**/Gemfile.lock"],"present":false,"source":"engine","help":"","target":"project"}]},{"title":"Autonomy","note":"What the runner settles by itself before a human hears of it.","fields":[{"key":["autonomy","non_blocking_severities"],"label":"Non-blocking severities","kind":"list","value":["minor","low","info","nit"],"present":true,"source":"project","help":"any other severity, or none, blocks: findings fail closed","target":"project"},{"key":["autonomy","finding_rounds"],"label":"Finding rounds","kind":"int","min":1,"value":2,"present":true,"source":"project","help":"refine rounds the runner opens on blocking findings, then the phase goes to a human","target":"project"},{"key":["autonomy","residual_findings"],"label":"Medium and high findings left after the rounds","kind":"enum","options":["human","carry","issue"],"value":"carry","present":true,"source":"project","help":"only `medium` findings left after those rounds: go on and list them in the PR","target":"project"},{"key":["autonomy","answer_recommended"],"label":"Take recommended answers","kind":"bool","value":true,"present":true,"source":"project","help":"questions (a `needs_human`, a questions.md checkpoint) that all have a recommended option take it","target":"project"},{"key":["autonomy","human_question_kinds"],"label":"Question kinds only a human answers","kind":"list","options":["spec_gap","ambiguity","conflict","review_dispute","boundary","other"],"value":null,"present":false,"source":"project","help":"never answered by the runner","target":"project"},{"key":["autonomy","revert_forbidden"],"label":"Forbidden-path reverts per step","kind":"int","min":0,"value":1,"present":true,"source":"project","help":"put a forbidden path back and tell the step, this often per step","target":"project"},{"key":["autonomy","resolve_kinds"],"label":"Resolver sessions per stop kind","kind":"map","value_kind":"int","min":1,"value":{"blocked":2,"blocked_repeat":2,"step_timeout":2,"gate_failed":2,"fix_attempts_exhausted":2,"red_test_passes":2,"review_unresolved":1,"turn_cap":1,"budget_cap":1},"present":true,"source":"project","help":"stop kind: resolver sessions per step. Any kind not here stops for a human","target":"project"},{"key":["autonomy","speculate"],"label":"Phases run while the approval before them waits","kind":"list","value":null,"present":false,"source":"project","help":"phases that run while the approval of the phase right before them waits (e.g. [plan]); [] = off","target":"project"}]},{"title":"CI","note":"The `ci` step in ship.","fields":[{"key":["ci","poll_s"],"label":"Poll every (s)","kind":"int","min":1,"value":60,"present":true,"source":"project","help":"","target":"project"},{"key":["ci","appear_min"],"label":"Checks must appear within (min)","kind":"number","min":0,"value":5,"present":true,"source":"project","help":"no checks at all for this long is a stop","target":"project"},{"key":["ci","timeout_min"],"label":"Pending timeout (min)","kind":"number","min":0,"value":120,"present":true,"source":"project","help":"still pending after this is a stop","target":"project"},{"key":["ci","fix_rounds"],"label":"Fix rounds","kind":"int","min":0,"value":3,"present":true,"source":"project","help":"","target":"project"},{"key":["ci","rerun_rounds"],"label":"Rerun rounds","kind":"int","min":0,"value":1,"present":true,"source":"project","help":"a fix session that changes nothing runs the failed jobs again, this often","target":"project"},{"key":["ci","watch_max_h"],"label":"Watch pending checks after the timeout for (h, 0 = stop)","kind":"number","min":0,"max":720,"value":null,"present":false,"source":"project","help":"hours to watch checks still pending after timeout_min (a hold, no queue slot); 0 = stop for a human","target":"project"},{"key":["ci","early_pr_after"],"label":"Open the draft PR after phase (empty = at finish)","kind":"text","allow_empty":true,"value":"verify","present":true,"source":"project","help":"push and open the draft PR once `verify` is approved, so CI runs while review does","target":"project"},{"key":["ci","merge_method"],"label":"Auto-merge method","kind":"enum","options":["merge","squash","rebase"],"value":"squash","present":true,"source":"project","help":"merge | squash | rebase: the method the auto-merge uses","target":"project"}]},{"title":"Human in the loop","note":"Reminders and parking.","fields":[{"key":["hitl","remind_after_h"],"label":"Remind after (h)","kind":"number","min":0,"value":4,"present":true,"source":"project","help":"","target":"project"},{"key":["hitl","park_independent"],"label":"Park a stopped task and go on","kind":"bool","value":true,"present":true,"source":"project","help":"honour can_continue_without","target":"project","inherited":true},{"key":["hitl","park_kinds"],"label":"Stops that park a task","kind":"list","value":["needs_human","blocked","blocked_repeat","gate_failed","fix_attempts_exhausted","review_unresolved","guard_violation","step_timeout","turn_cap","budget_cap"],"present":false,"source":"engine","help":"","target":"project"},{"key":["hitl","digest"],"label":"One digest line instead of a notification per stop","kind":"bool","value":false,"present":false,"source":"engine","help":"true: each notification is one machine-wide line (\"2 items need you; 3 runs progressing\"), sent when it changes","target":"project"}]},{"title":"Dashboard","note":"The page reads these at once; a new port needs a dashboard restart.","fields":[{"key":["dashboard","port"],"label":"Port (restart)","kind":"int","min":0,"max":65535,"value":7788,"present":true,"source":"project","help":"","target":"project","inherited":7788},{"key":["dashboard","show_done_days"],"label":"Show done cards for (days, 0 = always)","kind":"int","min":0,"value":0,"present":true,"source":"project","help":"days a Done card stays on the Board; 0 keeps every one","target":"project"},{"key":["dashboard","done_shown"],"label":"Done cards shown before Show all","kind":"int","min":1,"max":1000,"value":null,"present":false,"source":"project","help":"","target":"project"},{"key":["dashboard","board_refresh_s"],"label":"Refresh the Board at most every (s)","kind":"number","min":0.5,"max":60,"value":null,"present":false,"source":"project","help":"","target":"project"},{"key":["dashboard","artifact_max_kb"],"label":"Largest spec, plan or diff the page loads (KB)","kind":"int","min":16,"max":8192,"value":null,"present":false,"source":"project","help":"","target":"project"},{"key":["dashboard","inbox_legacy"],"label":"Also show the old Needs-human list at the bottom of the Board","kind":"bool","value":null,"present":false,"source":"project","help":"","target":"project"},{"key":["dashboard","agents","show_exited_min"],"label":"Show exited agents for (min)","kind":"int","min":0,"value":10,"present":true,"source":"project","help":"","target":"project"},{"key":["dashboard","agents","idle_warn_min"],"label":"Warn when idle for (min)","kind":"int","min":0,"value":5,"present":true,"source":"project","help":"","target":"project"},{"key":["dashboard","backlog","sync_base"],"label":"Fast-forward the base branch","kind":"bool","value":true,"present":true,"source":"project","help":"","target":"project"},{"key":["dashboard","backlog","module_lane"],"label":"Lane for map modules","kind":"enum","options":["feature","bug"],"value":"feature","present":true,"source":"project","help":"","target":"project"},{"key":["dashboard","backlog","lane_labels"],"label":"Lane labels","kind":"map","value_kind":"text","value":{"feature":"Feature","bug":"Bug fix"},"present":true,"source":"project","help":"the page's words for a lane; a lane left out shows its own name","target":"project"},{"key":["backlog","ignore_specs"],"label":"Spec files that are not backlog items (globs under the specs folder)","kind":"list","value":["agentflow-playbook.md","agentflow-harness-issue-status.md"],"present":true,"source":"project","help":"docs in `project.docs.specs` that are not backlog items","target":"project","inherited":[]},{"key":["backlog","claims"],"label":"Claim an item on origin when a run starts it","kind":"bool","value":true,"present":false,"source":"engine","help":"with work_source kind backlog and an origin: starting an item claims it on origin, so a teammate's start is refused","target":"project"},{"key":["backlog","claim_ref"],"label":"Where a claim lives on origin","kind":"enum","options":["refs","branch"],"value":"refs","present":false,"source":"engine","help":"refs: refs/agentflow/claims/<id> (no branch listing); branch: refs/heads/agentflow/claims/<id> (visible in a branch list)","target":"project"},{"key":["backlog","claim_stale_h"],"label":"Show a claim as stale after (h)","kind":"int","min":1,"max":720,"value":24,"present":false,"source":"engine","help":"hours without a phase or status change after which other Boards show a claim as stale (1-720)","target":"project"}]},{"title":"Agent: claude","note":"Models by role, and the turn limit for the roles the turn map by role does not name. Its command line is protected.","fields":[{"key":["agents","claude","enabled"],"label":"Enabled","kind":"bool","value":true,"present":true,"source":"project","help":"","target":"project"},{"key":["agents","claude","models"],"label":"Model by role","kind":"map","value_kind":"text","value":{"plan":"opus","build":"sonnet","mechanical":"haiku","review":"sonnet","debug":"opus"},"present":true,"source":"project","help":"fallback when a phase sets no model","target":"project","inherited":{"plan":"sonnet","build":"sonnet","mechanical":"haiku","review":"sonnet","debug":"sonnet"}},{"key":["agents","claude","max_turns"],"label":"Max turns","kind":"int","min":1,"value":80,"present":true,"source":"project","help":"","target":"project"},{"key":["agents","claude","cache_ttl"],"label":"Prompt-cache lifetime","kind":"enum","options":["5m","1h","cli"],"value":"5m","present":false,"source":"engine","help":"prompt-cache lifetime of a run's sessions: 5m, 1h or cli (the CLI's own choice)","target":"project"},{"key":["agents","claude","lean"],"label":"Lean sessions (no project MCP servers)","kind":"bool","value":true,"present":false,"source":"engine","help":"a run's sessions skip the project's MCP servers and user-level state","target":"project"},{"key":["agents","claude","user_settings"],"label":"Read my own settings and agents","kind":"bool","value":false,"present":false,"source":"engine","help":"true: a run's sessions also read your own settings and agents (personal; the user file may set it)","target":"project"},{"key":["agents","claude","read_only_roles"],"label":"Read-only roles (no edits, no tests)","kind":"list","value":["review"],"present":false,"source":"engine","help":"roles whose sessions may read but not edit or run tests; a step that edits must not use one","target":"project"},{"key":["agents","claude","max_turns_by_role"],"label":"Max turns by role (0 = no cap)","kind":"map","value_kind":"int","min":0,"value":{"review":45,"plan":60,"build":60,"debug":60,"mechanical":15},"present":false,"source":"engine","help":"--max-turns per call, by role, in the CLI's API-call unit (the CLI counts assistant API calls: one message with parallel tool calls is one turn); 0 = no cap; a role not named uses `max_turns`. An entry from a lower layer can't be removed here: write `<name>: null` for it in the YAML tab.","target":"project"},{"key":["agents","claude","session_budget_usd"],"label":"Spend cap per session by role (USD, 0 = no cap)","kind":"map","value_kind":"number","min":0,"value":{"review":4,"plan":10,"build":10,"debug":10},"present":false,"source":"engine","help":"--max-budget-usd per call, by role, in list-price dollars (also on a subscription); 0 = no cap. An entry from a lower layer can't be removed here: write `<name>: null` for it in the YAML tab.","target":"project"},{"key":["agents","claude","bash_output_chars"],"label":"Shell output cap (chars, 0 = the CLI's own)","kind":"int","min":0,"max":1000000,"value":15000,"present":false,"source":"engine","help":"caps one shell command's output a session reads (BASH_MAX_OUTPUT_LENGTH); 0 leaves it to the environment","target":"project"}]},{"title":"Agent: codex","note":"Models by role, and the turn limit for the roles the turn map by role does not name. Its command line is protected.","fields":[{"key":["agents","codex","enabled"],"label":"Enabled","kind":"bool","value":false,"present":true,"source":"project","help":"","target":"project","inherited":false},{"key":["agents","codex","models"],"label":"Model by role","kind":"map","value_kind":"text","value":{"plan":"gpt-5-codex","build":"gpt-5-codex","review":"gpt-5-codex"},"present":true,"source":"project","help":"","target":"project","inherited":{"plan":"gpt-5-codex","build":"gpt-5-codex","review":"gpt-5-codex"}},{"key":["agents","codex","max_turns"],"label":"Max turns","kind":"int","min":1,"value":null,"present":false,"source":"project","help":"","target":"project"}]},{"title":"Phases","note":"A phase's steps are the workflow: change them in the file.","fields":[{"key":["phases","define","needs_approval"],"label":"define: a human approves","kind":"bool","value":false,"present":true,"source":"project","help":"the spec goes on to plan by itself; `boundary` questions still ask you","target":"project"},{"key":["phases","define","resolve"],"label":"define: resolver first","kind":"bool","value":true,"present":true,"source":"project","help":"","target":"project"},{"key":["phases","define","model"],"label":"define: model by role","kind":"map","value_kind":"text","value":{"default":"opus","build":"sonnet"},"present":true,"source":"project","help":"","target":"project"},{"key":["phases","plan","needs_approval"],"label":"plan: a human approves","kind":"bool","value":false,"present":true,"source":"project","help":"the plan goes on to build by itself","target":"project"},{"key":["phases","plan","resolve"],"label":"plan: resolver first","kind":"bool","value":true,"present":true,"source":"project","help":"","target":"project"},{"key":["phases","plan","model"],"label":"plan: model by role","kind":"map","value_kind":"text","value":{"default":"opus","build":"sonnet"},"present":true,"source":"project","help":"","target":"project"},{"key":["phases","build","needs_approval"],"label":"build: a human approves","kind":"bool","value":false,"present":true,"source":"project","help":"","target":"project"},{"key":["phases","build","resolve"],"label":"build: resolver first","kind":"bool","value":true,"present":true,"source":"project","help":"","target":"project"},{"key":["phases","build","model"],"label":"build: model by role","kind":"map","value_kind":"text","value":{"default":"sonnet","review":"sonnet","plan":"sonnet"},"present":true,"source":"project","help":"","target":"project"},{"key":["phases","verify","needs_approval"],"label":"verify: a human approves","kind":"bool","value":false,"present":true,"source":"project","help":"","target":"project"},{"key":["phases","verify","resolve"],"label":"verify: resolver first","kind":"bool","value":true,"present":true,"source":"project","help":"","target":"project"},{"key":["phases","verify","model"],"label":"verify: model","kind":"text","optional":true,"value":"sonnet","present":true,"source":"project","help":"","target":"project"},{"key":["phases","review","needs_approval"],"label":"review: a human approves","kind":"bool","value":false,"present":true,"source":"project","help":"","target":"project"},{"key":["phases","review","resolve"],"label":"review: resolver first","kind":"bool","value":true,"present":true,"source":"project","help":"","target":"project"},{"key":["phases","review","model"],"label":"review: model by role","kind":"map","value_kind":"text","value":{"default":"sonnet","build":"sonnet"},"present":true,"source":"project","help":"","target":"project"},{"key":["phases","ship","needs_approval"],"label":"ship: a human approves","kind":"bool","value":false,"present":true,"source":"project","help":"","target":"project"},{"key":["phases","ship","resolve"],"label":"ship: resolver first","kind":"bool","value":true,"present":true,"source":"project","help":"","target":"project"},{"key":["phases","ship","model"],"label":"ship: model","kind":"text","optional":true,"value":"haiku","present":true,"source":"project","help":"","target":"project"}]}],"protected":["version","engine","gates","gates_confirmed","gate_sets","guardrails","conditions","overlays","project","phase_approval","record_step","resolve_step","retro_step","paths","defaults.env","defaults.env_inherit","context.autocompact_env","context.progress_file","hitl.notify","dashboard.host","work_source","skills","starter","policy","route.lanes","route.profiles","autonomy.approvals","autonomy.ramp_samples","autonomy.precedent","vuln.source","vuln.probe","vuln.forbid","vuln.dependency_review","workspace","graph.share","ci.auto_merge","agents.<name> (all but enabled, models, max_turns, prices, cache_ttl, lean, user_settings, read_only_roles, max_turns_by_role, session_budget_usd, bash_output_chars)","phases.<name> (all but needs_approval, resolve, model, agent)"],"protected_sources":{"retro_step":"engine","defaults.env_inherit":"engine","vuln.source":"engine","vuln.probe":"engine","vuln.forbid":"engine","vuln.dependency_review":"engine","workspace":"user","graph.share":"engine"}},"user":{"path":"~/.config/agentflow/config.yaml","sha256":"9b1e0c4d7a520000000000000000000000000000000000000000000000000000","exists":true,"editable":true,"error":null,"sections":[{"title":"Workspace","note":"The folders whose repositories the dashboard lists; a change takes effect at once.","fields":[{"key":["workspace","roots"],"label":"Folders that hold repositories (absolute or ~/ paths)","kind":"list","lines":true,"optional":true,"target":"user","value":["~/code","~/work"],"present":true,"source":"user","help":""},{"key":["workspace","repos"],"label":"Single repositories (absolute or ~/ paths)","kind":"list","lines":true,"optional":true,"target":"user","value":null,"present":false,"source":"engine","help":""},{"key":["workspace","exclude"],"label":"Leave out (a path, or a bare folder name)","kind":"list","lines":true,"optional":true,"target":"user","value":null,"present":false,"source":"engine","help":""},{"key":["workspace","depth"],"label":"Folder levels searched below each root for repositories (empty = 3)","kind":"int","min":1,"max":4,"optional":true,"target":"user","value":null,"present":false,"source":"engine","help":""},{"key":["workspace","default"],"label":"Repository the dashboard opens on (its path; empty = the one you start it in)","kind":"text","optional":true,"target":"user","value":null,"present":false,"source":"engine","help":""}]},{"title":"Across repositories","note":"Machine-wide, read by each run when it needs them; no restart.","fields":[{"key":["workspace","max_active_runs"],"label":"Most runs working at once on this machine: agent sessions and gates (empty = no cap)","kind":"int","min":1,"max":64,"optional":true,"target":"user","value":null,"present":false,"source":"engine","help":""},{"key":["workspace","digest"],"label":"One notification line over every repository (replaces each repository's digest)","kind":"bool","optional":true,"target":"user","value":null,"present":false,"source":"engine","help":""}]},{"title":"Dashboard","note":"The page reads these at once; a new port needs a dashboard restart.","fields":[{"key":["dashboard","port"],"label":"Port (restart)","kind":"int","min":0,"max":65535,"optional":true,"target":"user","value":7788,"present":false,"source":"engine","help":""},{"key":["dashboard","board_refresh_s"],"label":"Refresh the Board at most every (s)","kind":"number","min":0.5,"max":60,"optional":true,"target":"user","value":null,"present":false,"source":"engine","help":""},{"key":["dashboard","done_shown"],"label":"Done cards shown before Show all","kind":"int","min":1,"max":1000,"optional":true,"target":"user","value":null,"present":false,"source":"engine","help":""}]},{"title":"Budgets","note":"Your own budgets, over every repository's; they are set when a run starts.","fields":[{"key":["defaults","run_budget_usd"],"label":"Soft budget (USD, new runs): notify only","kind":"number","min":0,"exclusive_min":true,"optional":true,"target":"user","value":25,"present":false,"source":"engine","help":"soft: notify once when spend crosses it; the run goes on"},{"key":["defaults","run_budget_hard_usd"],"label":"Hard budget (USD, new runs): the run stops for approval","kind":"number","min":0,"exclusive_min":true,"optional":true,"target":"user","value":65,"present":false,"source":"engine","help":"hard: the run stops for a human's approval"},{"key":["defaults","task_budget_usd"],"label":"Budget per plan task (USD, 0 = off)","kind":"number","min":0,"optional":true,"target":"user","value":2,"present":false,"source":"engine","help":"the soft budget grows to fit the plan"}]},{"title":"Usage window","note":"When runs stop starting new work because the plan's usage window is nearly spent; the soft mark is your headroom.","fields":[{"key":["usage","governor"],"label":"Governor","kind":"enum","options":["on","observe","off"],"optional":true,"target":"user","value":"on","present":false,"source":"engine","help":"\"on\": hold new work near the plan's usage window; \"observe\": record only; \"off\": nothing (quote it)"},{"key":["usage","five_hour_soft"],"label":"5-hour soft mark: no new run or phase above it","kind":"number","min":0,"max":1,"exclusive_min":true,"optional":true,"target":"user","value":0.75,"present":false,"source":"engine","help":"of the 5-hour window (above 0, below five_hour_hard): above it no new run or phase starts"},{"key":["usage","five_hour_hard"],"label":"5-hour hard mark: no new session above it","kind":"number","min":0,"max":1,"exclusive_min":true,"optional":true,"target":"user","value":0.92,"present":false,"source":"engine","help":"of the 5-hour window (above 0, at most 1): above it no new session starts"},{"key":["usage","seven_day_soft"],"label":"7-day soft mark: no new run or phase above it","kind":"number","min":0,"max":1,"exclusive_min":true,"optional":true,"target":"user","value":0.85,"present":false,"source":"engine","help":"of the 7-day window (above 0, at most 1): above it no new run or phase starts"},{"key":["usage","finish_first"],"label":"Held runs go again closest to finish first","kind":"bool","optional":true,"target":"user","value":true,"present":false,"source":"engine","help":"held runs go again closest to `finish` first (false: oldest first)"}]},{"title":"Reminders","note":"When a run that waits on you reminds you again.","fields":[{"key":["hitl","remind_after_h"],"label":"Remind after (h)","kind":"number","min":0,"optional":true,"target":"user","value":null,"present":false,"source":"engine","help":""}]},{"title":"Models","note":"Your model for each role, by agent; a role you leave out keeps the pack's or the engine's.","fields":[{"key":["agents","claude","models"],"label":"claude: model by role","kind":"map","value_kind":"text","optional":true,"target":"user","value":{"plan":"sonnet","build":"sonnet","mechanical":"haiku","review":"sonnet","debug":"sonnet"},"present":false,"source":"engine","help":"fallback when a phase sets no model"},{"key":["agents","codex","models"],"label":"codex: model by role","kind":"map","value_kind":"text","optional":true,"target":"user","value":{"plan":"gpt-5-codex","build":"gpt-5-codex","review":"gpt-5-codex"},"present":false,"source":"engine","help":""}]}]}}</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const $ = (id) => document.getElementById(id);
+function el(tag, props) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "text") n.textContent = v;
+    else if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k === "checked" || k === "value") n[k] = v;
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of Array.prototype.slice.call(arguments, 2).flat(Infinity)) if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return n;
+}
+let toastTimer = 0;
+function toast(msg) { const t = $("toast"); t.replaceChildren(...(Array.isArray(msg) ? msg : [msg])); t.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 3800); }
+const annot = (sec, tip) => el("span", { class: "annot", title: tip || "agentflow-dashboard-settings-proposal.md " + sec, text: sec });
+
+// ------------------------------------------------------------------ the server's catalog (as §4.11 proposes it)
+const GROUPS = {
+  repo: [
+    ["runs", "Runs", ["Run defaults", "Recovery", "Environment"]],
+    ["agents", "Agents and models", ["Agent: claude", "Agent: codex", "Effort", "Context"]],
+    ["approvals", "Approvals and autonomy", ["Phases", "Autonomy", "Human in the loop", "Route"]],
+    ["throughput", "Throughput", ["Parallel build", "Several runs at once", "Usage window"]],
+    ["memory", "Memory and graph", ["Memory", "Knowledge graph"]],
+    ["github", "GitHub", ["Issues", "CI", "Vulnerabilities"]],
+    ["dashboard", "Dashboard and backlog", ["Dashboard", "Backlog"]],
+  ],
+  user: [
+    ["workspace", "Workspace", ["Workspace", "Across repositories"]],
+    ["runs", "Runs", ["Budgets", "Usage window", "Reminders"]],
+    ["models", "Models", ["Models"]],
+    ["dashboard", "Dashboard", ["Dashboard"]],
+  ],
+};
+const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const dotted = (f) => f.key.join(".");
+const SCOPES = {};
+(function build() {
+  const repo = DATA.repo, user = DATA.user;
+  // §4.2: Dashboard splits into Dashboard and Backlog
+  const dash = repo.sections.find((s) => s.title === "Dashboard");
+  if (dash) {
+    const isBacklog = (f) => f.key[0] === "backlog" || (f.key[0] === "dashboard" && f.key[1] === "backlog");
+    repo.sections.push({ title: "Backlog", note: "Where Backlog cards come from, and claims on origin.", fields: dash.fields.filter(isBacklog) });
+    dash.fields = dash.fields.filter((f) => !isBacklog(f));
+    dash.note = "The page reads these at once; a new port needs a dashboard restart.";
+  }
+  // the mock: your user config sets a reminder, which overrides the pack's
+  const remind = user.sections.flatMap((s) => s.fields).find((f) => dotted(f) === "hitl.remind_after_h");
+  remind.value = 2; remind.present = true; remind.source = "user";
+  const packRemind = repo.sections.flatMap((s) => s.fields).find((f) => dotted(f) === "hitl.remind_after_h");
+  packRemind.readonly = "set in your user config, which overrides the pack"; packRemind.hint = "user"; packRemind.packValue = packRemind.value; packRemind.value = 2; packRemind.source = "user";
+  for (const [scope, d] of [["repo", repo], ["user", user]]) {
+    const byTitle = {};
+    for (const s of d.sections) { s.id = slug(s.title); s.scope = scope; for (const f of s.fields) { f.scope = scope; f.section = s; } byTitle[s.title] = s; }
+    const groups = GROUPS[scope].map(([id, title, names]) => ({ id: id, title: title, sections: names.map((n) => byTitle[n]).filter(Boolean) }));
+    for (const g of groups) for (const s of g.sections) s.group = g;
+    SCOPES[scope] = { data: d, groups: groups, sections: groups.flatMap((g) => g.sections) };
+  }
+})();
+const allFields = (scope) => SCOPES[scope].sections.flatMap((s) => s.fields);
+const findField = (scope, key) => allFields(scope).find((f) => dotted(f) === key);
+
+// ------------------------------------------------------------------ state, addresses (§4.9)
+const st = { scope: "repo", section: "run-defaults", q: "", show: "all", edits: { repo: new Map(), user: new Map() }, yaml: null, focus: null, open: null, temp: new Map() };
+
+// §4.2 / §4.9: which nav groups are open, remembered per scope (shared by every repository)
+const OPEN_KEY = "agentflow.settings.open";
+function loadOpen() {
+  try { const o = JSON.parse(localStorage.getItem(OPEN_KEY) || "null"); if (o) return { repo: new Set(o.repo || []), user: new Set(o.user || []) }; } catch (err) { /* private mode: nothing kept */ }
+  return null;
+}
+function saveOpen() { try { localStorage.setItem(OPEN_KEY, JSON.stringify({ repo: [...st.open.repo], user: [...st.open.user] })); } catch (err) { /* not kept */ } }
+const filtering = () => !!st.q || st.show !== "all";
+const groupOfSection = (scope, id) => { const s = SCOPES[scope].sections.find((x) => x.id === id); return s ? s.group : null; };
+// pure: the open groups now. A search or filter opens exactly the groups with a match (a click there lasts until it is cleared).
+function openGroups(scope) {
+  if (filtering()) {
+    const out = new Set(SCOPES[scope].groups.filter((g) => g.sections.some((s) => s.fields.some(visible))).map((g) => g.id));
+    for (const [id, on] of st.temp) { if (on) out.add(id); else out.delete(id); }
+    return out;
+  }
+  return st.open[scope];
+}
+// a route to a section opens its group (and remembers it)
+function openFor(scope, sectionId) {
+  const g = groupOfSection(scope, sectionId);
+  if (g && !st.open[scope].has(g.id)) { st.open[scope].add(g.id); saveOpen(); }
+}
+function toggleGroup(id) {
+  if (filtering()) { st.temp.set(id, !openGroups(st.scope).has(id)); }
+  else { const o = st.open[st.scope]; if (o.has(id)) o.delete(id); else o.add(id); saveOpen(); }
+  renderNav();
+  const b = document.querySelector('.snav .gh[data-g="' + id + '"]'); if (b) b.focus();
+}
+function parse() {
+  const h = location.hash.replace(/^#\/?/, "");
+  const [path, qs] = h.split("?");
+  const p = (path || "").split("/").map(decodeURIComponent);
+  const q = new URLSearchParams(qs || "");
+  if (p[0] !== "settings") return;
+  st.scope = p[1] === "you" ? "user" : "repo";
+  const ids = SCOPES[st.scope].sections.map((s) => s.id).concat(["protected", "yaml"]);
+  st.section = ids.includes(p[2]) ? p[2] : SCOPES[st.scope].sections[0].id;
+  st.q = q.get("q") || "";
+  st.show = ["set", "changed"].includes(q.get("show")) ? q.get("show") : "all";
+  st.focus = q.get("key");
+}
+function addr(o) {
+  const s = Object.assign({ scope: st.scope, section: st.section, q: st.q, show: st.show, key: null }, o);
+  const q = new URLSearchParams();
+  if (s.q) q.set("q", s.q);
+  if (s.show !== "all") q.set("show", s.show);
+  if (s.key) q.set("key", s.key);
+  const qs = q.toString();
+  return "#/settings/" + (s.scope === "user" ? "you" : "repo") + "/" + s.section + (qs ? "?" + qs : "");
+}
+const go = (o) => { location.hash = addr(o); };
+
+// ------------------------------------------------------------------ values, edits, checks
+const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+const show = (v) => v === null || v === undefined ? "not set" : Array.isArray(v) ? (v.length ? v.join(", ") : "none") : typeof v === "object" ? Object.entries(v).map(([k, x]) => k + ": " + x).join(", ") : String(v);
+const editOf = (f) => st.edits[f.scope].get(dotted(f));
+const current = (f) => { const e = editOf(f); return e ? e.value : f.value; };
+function setEdit(f, value) {
+  const m = st.edits[f.scope], k = dotted(f);
+  if (value === null) { if (f.present) m.set(k, { key: f.key, value: null, reset: true }); else m.delete(k); }  // null: remove the file's line
+  else if (f.present && same(value, f.value)) m.delete(k);
+  else if (!f.present && f.scope === "repo" && same(value, f.value)) m.delete(k);
+  else m.set(k, { key: f.key, value: value, reset: false });
+  refreshRow(f);
+  renderNav(); renderFoot();
+}
+function problem(f) {
+  const e = editOf(f);
+  if (!e || e.value === null) return null;
+  const v = e.value;
+  if (f.kind === "int" || f.kind === "number") {
+    if (typeof v !== "number" || !Number.isFinite(v)) return "a " + (f.kind === "int" ? "whole number" : "number") + ", please";
+    if (f.kind === "int" && !Number.isInteger(v)) return "a whole number, please";
+    if (f.min !== undefined && (f.exclusive_min ? v <= f.min : v < f.min)) return "must be " + (f.exclusive_min ? "more than " : "at least ") + f.min;
+    if (f.max !== undefined && v > f.max) return "must be at most " + f.max;
+  }
+  return null;
+}
+const invalid = (scope) => [...st.edits[scope].values()].map((e) => findField(scope, e.key.join("."))).filter((f) => problem(f));
+const isSet = (f) => f.scope === "user" ? !!f.present : !!f.present;
+
+// ------------------------------------------------------------------ the layer chip (§4.3)
+function layer(f) {
+  if (f.hint === "user") return el("span", { class: "layer user", title: "your user config sets it, over this pack", text: "your config" });
+  if (f.scope === "user") return f.present ? el("span", { class: "layer user", text: "set by you" }) : el("span", { class: "layer", title: "your config does not set it: each repository's own value applies", text: "not set" });
+  if (f.present && f.inherited !== undefined && same(f.value, f.inherited)) return el("span", { class: "layer same", title: "this pack repeats the default: removing the line changes nothing", text: "this pack = default" });
+  if (f.present) return el("span", { class: "layer pack", text: "this pack" });
+  if (f.value === null || f.value === undefined) return el("span", { class: "layer", text: "built-in default" });
+  return el("span", { class: "layer", text: f.source && f.source.startsWith("starter") ? f.source.replace(":", " ") : "engine default" });
+}
+
+// ------------------------------------------------------------------ controls
+function control(f) {
+  const ro = !!f.readonly;
+  const unset = f.scope === "user" && !f.present && !editOf(f);  // Your settings: a value you don't set shows as a hint, never as yours
+  const e = editOf(f);
+  const v = unset || (e && e.reset) ? null : current(f);
+  const hint = unset && f.value !== null && f.value !== undefined ? "not set · repos use " + show(f.value)
+    : e && e.reset && f.scope === "repo" ? "line removed · uses " + show(f.inherited) : "not set";
+  const id = "f-" + f.scope + "-" + dotted(f).replace(/[^A-Za-z0-9_-]/g, "_");
+  if (f.kind === "bool" && f.scope === "user") {
+    const sel = el("select", { id: id, class: "in", disabled: ro, "aria-label": f.label }, el("option", { value: "", text: hint }), el("option", { value: "true", text: "on" }), el("option", { value: "false", text: "off" }));
+    sel.value = v === null || v === undefined ? "" : String(v);
+    sel.addEventListener("change", () => setEdit(f, sel.value === "" ? null : sel.value === "true"));
+    return sel;
+  }
+  if (f.kind === "bool") {
+    const box = el("input", { type: "checkbox", id: id, disabled: ro, checked: v === true, "aria-label": f.label });
+    box.addEventListener("change", () => setEdit(f, box.checked));
+    return el("label", { class: "switch" }, box, el("span", {}));
+  }
+  if (f.kind === "int" || f.kind === "number") {
+    const input = el("input", { type: "number", id: id, disabled: ro, min: f.min, max: f.max, step: f.kind === "int" ? "1" : "any", value: v === null || v === undefined ? "" : String(v), placeholder: v === null || v === undefined ? hint : null, "aria-label": f.label });
+    input.addEventListener("input", () => setEdit(f, input.value.trim() === "" ? (f.optional || f.scope === "user" ? null : NaN) : Number(input.value)));
+    return input;
+  }
+  if (f.kind === "enum") {
+    const opts = [...(f.options || [])];
+    if (v !== null && v !== undefined && !opts.includes(v)) opts.unshift(v);
+    const sel = el("select", { id: id, class: "in", disabled: ro, "aria-label": f.label }, (f.scope === "user" ? [el("option", { value: "", text: hint })] : []).concat(opts.map((o) => el("option", { value: o, text: o }))));
+    sel.value = v === null || v === undefined ? "" : v;
+    sel.addEventListener("change", () => setEdit(f, sel.value === "" ? null : sel.value));
+    return sel;
+  }
+  if (f.kind === "list" && f.options) {
+    const chosen = new Set(v || []);
+    const g = el("div", { class: "checks", role: "group", "aria-label": f.label }, f.options.map((o) => el("label", {}, el("input", { type: "checkbox", disabled: ro, checked: chosen.has(o), "data-o": o }), o)));
+    g.addEventListener("change", () => setEdit(f, [...g.querySelectorAll("input")].filter((b) => b.checked).map((b) => b.dataset.o)));
+    return g;
+  }
+  if (f.scope === "user" && PICK[dotted(f)]) return pathList(f, ro);
+  if (f.scope === "user" && dotted(f) === "workspace.default") return defaultPicker(f, ro);
+  if (f.kind === "list" && f.lines) {
+    const t = el("textarea", { id: id, disabled: ro, spellcheck: "false", placeholder: "one per line", "aria-label": f.label });
+    t.value = (v || []).join("\n");
+    t.addEventListener("input", () => { const l = t.value.split("\n").map((x) => x.trim()).filter(Boolean); setEdit(f, l.length ? l : null); });
+    return t;
+  }
+  if (f.kind === "list") {
+    const i = el("input", { type: "text", id: id, disabled: ro, value: (v || []).join(", "), placeholder: "comma-separated", "aria-label": f.label });
+    i.addEventListener("input", () => setEdit(f, i.value.split(",").map((x) => x.trim()).filter(Boolean)));
+    return i;
+  }
+  if (f.kind === "map") return el("div", {}, unset && f.value ? el("div", { class: "muted small", text: "not set · repos use " + show(f.value) }) : null, mapControl(f, v || {}, ro));
+  const i = el("input", { type: "text", id: id, disabled: ro, value: v === null || v === undefined ? "" : v, placeholder: f.optional ? "not set" : "", "aria-label": f.label });
+  i.addEventListener("input", () => setEdit(f, f.optional && !i.value.trim() ? null : i.value));
+  return i;
+}
+function mapControl(f, v, ro) {
+  const rows = el("div", {});
+  const numeric = f.value_kind === "int" || f.value_kind === "number";
+  const collect = () => {
+    const out = {};
+    for (const r of rows.children) { const [k, x] = r.querySelectorAll("input"); if (k.value.trim()) out[k.value.trim()] = numeric ? Number(x.value) : x.value; }
+    setEdit(f, Object.keys(out).length ? out : (f.scope === "user" ? null : out));
+  };
+  const add = (k, x) => {
+    const ki = el("input", { type: "text", value: k, placeholder: "name", disabled: ro, "aria-label": f.label + ": name" });
+    const xi = el("input", { type: numeric ? "number" : "text", value: x === undefined ? "" : String(x), placeholder: "value", disabled: ro, "aria-label": f.label + ": value" });
+    const r = el("div", { class: "mrow" }, ki, xi, el("button", { type: "button", class: "ghost", text: "×", disabled: ro, title: "Remove", onclick: () => { r.remove(); collect(); } }));
+    ki.addEventListener("input", collect); xi.addEventListener("input", collect);
+    rows.append(r); return ki;
+  };
+  for (const [k, x] of Object.entries(v)) add(k, x);
+  return el("div", {}, rows, el("button", { type: "button", class: "ghost", text: "+ Add an entry", disabled: ro, onclick: () => add("", "").focus() }));
+}
+
+
+// ------------------------------------------------------------------ §4.12 picking workspace folders (mock of GET /api/user-config/folders)
+// The mock home folder. The real route lists folder names under your home folder only, by repo_set's rules:
+// no hidden folder, no symlink, `.git` makes a repository (never entered further); a pack is `.agentflow/config.yaml`.
+const HOME = { dirs: [
+  { name: "code", dirs: [{ name: "api-gateway", repo: true, pack: true }, { name: "web-app", repo: true }, { name: "infra", repo: true },
+    { name: "scratch", dirs: [{ name: "spike-auth", repo: true }, { name: "notes", dirs: [] }] }] },
+  { name: "work", dirs: [{ name: "billing", repo: true, pack: true }, { name: "legacy-tools", repo: true }, { name: "notes", dirs: [] }] },
+  { name: "Projects", dirs: [{ name: "agentflow-harness", repo: true, pack: true }, { name: "dotfiles", repo: true },
+    { name: "clients", dirs: [{ name: "acme", dirs: [{ name: "portal", repo: true }, { name: "mobile", repo: true }] }] }] },
+  { name: "Documents", dirs: [{ name: "talks", dirs: [] }] },
+  { name: "Downloads", dirs: [] },
+] };
+const PICK = { "workspace.roots": "root", "workspace.repos": "repo", "workspace.exclude": "exclude" };
+const segs = (path) => String(path || "~").replace(/^~\/?/, "").split("/").filter(Boolean);
+function nodeAt(path) { let n = HOME; for (const part of segs(path)) { n = (n.dirs || []).find((d) => d.name === part); if (!n) return null; } return n; }
+const join = (path, name) => (path === "~" ? "~/" : path + "/") + name;
+function reposUnder(path, depth) {  // repo_set._children's walk, on the mock
+  const n = nodeAt(path); const out = [];
+  if (!n || n.repo) return out;
+  const walk = (node, at, level) => { for (const d of node.dirs || []) { const p = join(at, d.name); if (d.repo) out.push(p); else if (level < depth) walk(d, p, level + 1); } };
+  walk(n, path, 1); return out;
+}
+const depthNow = () => { const f = findField("user", "workspace.depth"); const v = current(f); return typeof v === "number" ? v : 3; };
+function pathStatus(kind, path) {
+  const n = nodeAt(path);
+  if (kind === "exclude" && !String(path).includes("/")) return { text: "a folder name: left out wherever it appears", cls: "" };
+  if (!n) return { text: "not a folder on this machine", cls: "bad" };
+  if (kind === "repo") return n.repo ? { text: "repository" + (n.pack ? " · agentflow pack" : ""), cls: "ok" } : { text: "not a repository (no .git)", cls: "bad" };
+  if (kind === "exclude") return { text: "folder", cls: "" };
+  if (n.repo) return { text: "a repository, not a folder of them: add it under Single repositories", cls: "bad" };
+  const found = reposUnder(path, depthNow()).length;
+  return { text: "finds " + found + " repositor" + (found === 1 ? "y" : "ies") + " (" + depthNow() + " levels)", cls: found ? "ok" : "warn" };
+}
+function setList(f, list) { setEdit(f, list.length ? list : null); refreshRow(f, true); const dflt = findField("user", "workspace.default"); if (dflt !== f) refreshRow(dflt, true); renderNav(); }
+function pathList(f, ro) {
+  const kind = PICK[dotted(f)];
+  const e = editOf(f);
+  const list = e ? (e.value || []) : (f.present ? (f.value || []) : []);
+  const rows = list.map((p, i) => { const stt = pathStatus(kind, p);
+    return el("div", { class: "prow" + (stt.cls === "bad" ? " bad" : "") }, el("span", { "aria-hidden": "true", text: kind === "repo" ? "⎇" : "📁" }),
+      el("span", {}, el("div", { class: "p", text: p }), el("div", { class: "small " + stt.cls, text: stt.text })), el("span"),
+      el("button", { type: "button", class: "ghost", text: "×", title: "Remove " + p, "aria-label": "Remove " + p, disabled: ro, onclick: () => setList(f, list.filter((_, j) => j !== i)) })); });
+  const typed = el("input", { type: "text", placeholder: kind === "exclude" ? "a path, or a bare folder name" : "or type a path: ~/code", "aria-label": f.label + ": type a path", disabled: ro });
+  const addTyped = () => { const v = typed.value.trim(); if (v && !list.includes(v)) setList(f, list.concat([v])); };
+  typed.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); addTyped(); } });
+  return el("div", {}, list.length ? el("div", { class: "plist" }, rows) : el("div", { class: "muted small", text: f.present || e ? "none" : "not set" }),
+    el("div", { class: "pbtns" }, el("button", { type: "button", class: "primary", disabled: ro, onclick: () => openBrowser(f, kind, list) }, kind === "repo" ? "⎇ Choose a repository…" : "📁 Choose a folder…"),
+      typed, el("button", { type: "button", text: "Add", disabled: ro, onclick: addTyped })));
+}
+function workspaceRepos() {
+  const roots = current(findField("user", "workspace.roots")) || [];
+  const single = current(findField("user", "workspace.repos")) || [];
+  const all = roots.flatMap((r) => reposUnder(r, depthNow())).concat(single.filter((p) => nodeAt(p) && nodeAt(p).repo));
+  return [...new Set(all)];
+}
+function defaultPicker(f, ro) {
+  const v = current(f);
+  const opts = workspaceRepos();
+  const sel = el("select", { class: "in", disabled: ro, "aria-label": f.label }, el("option", { value: "", text: "the one you start it in" }),
+    opts.map((p) => el("option", { value: p, text: p.split("/").pop() + "  —  " + p })));
+  if (v && !opts.includes(v)) sel.append(el("option", { value: v, text: v + " (not in the workspace)" }));
+  sel.value = v || "";
+  sel.addEventListener("change", () => setEdit(f, sel.value || null));
+  return el("div", {}, sel, el("div", { class: "muted small", style: "margin-top:3px", text: opts.length + " repositories in the folders above" }));
+}
+const br = { f: null, kind: "root", path: "~", sel: null, filter: "", added: [] };
+function openBrowser(f, kind, added) {
+  br.f = f; br.kind = kind; br.added = added; br.sel = null; br.filter = "";
+  const last = added.filter((p) => nodeAt(p)).pop();
+  br.path = last ? (kind === "root" ? last.split("/").slice(0, -1).join("/") || "~" : last.split("/").slice(0, -1).join("/") || "~") : "~";
+  renderBrowser(); $("browse").showModal();
+}
+function renderBrowser() {
+  const d = $("browse"); const n = nodeAt(br.path) || HOME;
+  const parts = segs(br.path);
+  const crumbs = [el("button", { type: "button", class: "ghost", text: "~", onclick: () => { br.path = "~"; br.sel = null; renderBrowser(); } })];
+  parts.forEach((part, i) => { const to = "~/" + parts.slice(0, i + 1).join("/"); crumbs.push(el("span", { class: "muted", text: "/" }), el("button", { type: "button", class: "ghost", text: part, onclick: () => { br.path = to; br.sel = null; renderBrowser(); } })); });
+  const q = br.filter.toLowerCase();
+  const entries = (n.dirs || []).filter((x) => !q || x.name.toLowerCase().includes(q));
+  const list = entries.map((x) => {
+    const p = join(br.path, x.name);
+    const inside = x.repo ? null : reposUnder(p, depthNow()).length;
+    const tags = [x.repo ? el("span", { class: "chip ok", text: "repository" }) : null, x.pack ? el("span", { class: "chip run", text: "agentflow pack" }) : null,
+      !x.repo && inside ? el("span", { class: "chip", text: inside + " repositor" + (inside === 1 ? "y" : "ies") + " inside" }) : null, br.added.includes(p) ? el("span", { class: "chip warn", text: "added" }) : null];
+    const enter = () => { if (x.repo) { br.sel = p; renderBrowser(); } else { br.path = p; br.sel = null; renderBrowser(); } };
+    const row = el("div", { class: "be" + (br.sel === p ? " sel" : "") + (br.added.includes(p) ? " added" : ""), tabindex: "0", role: "button",
+      "aria-label": (x.repo ? "Select repository " : "Open folder ") + x.name, onclick: enter, onkeydown: (ev) => { if (ev.key === "Enter") enter(); if (ev.key === " " && !x.repo) { ev.preventDefault(); br.sel = p; renderBrowser(); } } },
+      el("span", { "aria-hidden": "true", text: x.repo ? "⎇" : "📁" }), el("span", {}, el("b", { text: x.name }), " ", tags), el("span", { class: "muted", text: x.repo ? "" : "›" }));
+    return row;
+  });
+  const target = br.kind === "repo" ? br.sel : (br.sel && !nodeAt(br.sel).repo ? br.sel : br.path);
+  const tn = target ? nodeAt(target) : null;
+  let okText = "", okDisabled = !target || br.added.includes(target), why = "";
+  if (br.kind === "root") { const c = tn && !tn.repo ? reposUnder(target, depthNow()).length : 0; okText = "Add " + target; why = target === "~" ? "your whole home folder: searched " + depthNow() + " levels deep" : "finds " + c + " repositor" + (c === 1 ? "y" : "ies"); if (tn && tn.repo) { okDisabled = true; why = "a repository: add it under Single repositories"; } }
+  else if (br.kind === "repo") { okText = target ? "Add " + target : "Select a repository"; why = target ? "" : "repositories are marked ⎇; folders open"; }
+  else { okText = "Leave out " + target; why = "it and every repository below it"; if (target === "~") okDisabled = true; }
+  const filter = el("input", { type: "search", placeholder: "Filter this folder", value: br.filter, "aria-label": "Filter this folder" });
+  filter.addEventListener("input", () => { br.filter = filter.value; const pos = filter.selectionStart; renderBrowser(); const nf = d.querySelector("input[type=search]"); nf.focus(); nf.setSelectionRange(pos, pos); });
+  d.replaceChildren(
+    el("div", { class: "bh" }, el("h3", { id: "browse-title" }, br.kind === "root" ? "Choose a folder that holds repositories" : br.kind === "repo" ? "Choose a repository" : "Choose a folder to leave out", annot("§4.12")),
+      el("div", { class: "crumbs" }, crumbs, el("span", { class: "grow" }), filter),
+      el("p", { class: "muted small", style: "margin:6px 0 0", text: "Folder names under your home folder only, as the workspace sees them: hidden folders and symlinks are left out, nothing in a folder is read." })),
+    el("div", { class: "blist" }, list.length ? list : el("div", { class: "empty", text: q ? "No folder matches." : "No folders here." })),
+    el("div", { class: "bf" }, el("span", { class: "muted small grow", text: why }), el("button", { type: "button", text: "Cancel", onclick: () => d.close() }),
+      el("button", { type: "button", class: "primary", text: okText, disabled: okDisabled, onclick: () => {
+        d.close(); setList(br.f, br.added.concat([target]));
+        toast(["Added ", el("code", { text: target }), " · not saved yet"]); } })));
+}
+
+// ------------------------------------------------------------------ the field row (§4.3)
+function hl(text, q) {
+  if (!q) return text;
+  const i = text.toLowerCase().indexOf(q.toLowerCase());
+  if (i < 0) return text;
+  return [text.slice(0, i), el("mark", { class: "hit", text: text.slice(i, i + q.length) }), text.slice(i + q.length)];
+}
+const rowsByKey = new Map();
+function fieldRow(f) {
+  const e = editOf(f);
+  const bad = problem(f);
+  const row = el("div", { class: "frow" + (e ? " changed" : "") + (bad ? " invalid" : ""), id: "row-" + f.scope + "-" + dotted(f) });
+  const keyBtn = el("button", { type: "button", class: "key", title: "Copy the key", onclick: () => { navigator.clipboard && navigator.clipboard.writeText(dotted(f)); toast(["Copied ", el("code", { text: dotted(f) })]); } }, hl(dotted(f), st.q));
+  const left = el("div", {}, el("div", { class: "lbl" }, el("label", { for: "f-" + f.scope + "-" + dotted(f).replace(/[^A-Za-z0-9_-]/g, "_") }, hl(f.label, st.q))),
+    f.help ? el("div", { class: "help" }, hl(f.help, st.q)) : null, keyBtn);
+  const side = el("div", { class: "side" }, layer(f));
+  if (e) {
+    side.append(el("span", { class: "was", text: e.reset ? "line removed: " + (f.scope === "repo" ? "uses " + show(f.inherited) : "each pack's value") : "was " + show(f.value) }));
+    side.append(el("button", { type: "button", class: "ghost", text: "↺ Undo", onclick: () => { st.edits[f.scope].delete(dotted(f)); refreshRow(f, true); renderNav(); renderFoot(); } }));
+  } else if (f.scope === "repo" && f.present && f.inherited !== undefined && !f.readonly) {
+    side.append(el("button", { type: "button", class: "ghost", title: "Remove the line from config.yaml; the value below the pack applies", text: same(f.value, f.inherited) ? "Remove the line" : "Use default (" + show(f.inherited) + ")", onclick: () => setEdit(f, null) }));
+  } else if (f.scope === "user" && f.present) {
+    side.append(el("button", { type: "button", class: "ghost", title: "Delete your value: each repository's own applies", text: "Clear mine", onclick: () => setEdit(f, null) }));
+  }
+  const ctl = el("div", { class: "ctl" }, control(f), bad ? el("div", { class: "err", role: "alert", text: bad }) : null);
+  row.append(left, ctl, side);
+  if (f.hint === "user") {
+    row.append(el("div", { class: "over" }, "Your user config sets ", el("b", { text: show(f.value) }), " over this pack's ", el("b", { text: show(f.packValue) }), ". ",
+      el("a", { href: addr({ scope: "user", section: findField("user", dotted(f)).section.id, q: "", show: "all", key: dotted(f) }), text: "Change it in Your settings ▸" })));
+  }
+  rowsByKey.set(f.scope + ":" + dotted(f), row);
+  return row;
+}
+function refreshRow(f, rebuild) {
+  const old = rowsByKey.get(f.scope + ":" + dotted(f));
+  if (!old) return;
+  if (old.tagName === "TR") { old.classList.toggle("changed", f.section.fields.some((x) => x.key[1] === f.key[1] && editOf(x))); return; }
+  if (rebuild || !old.contains(document.activeElement)) { old.replaceWith(fieldRow(f)); return; }
+  // keep the focused control: patch the row's marks and side only
+  const fresh = fieldRow(f);
+  old.className = fresh.className;
+  old.querySelector(".side").replaceWith(fresh.querySelector(".side"));
+  const err = old.querySelector(".err"); if (err) err.remove();
+  const ferr = fresh.querySelector(".err"); if (ferr) old.querySelector(".ctl").append(ferr);
+  rowsByKey.set(f.scope + ":" + dotted(f), old);
+}
+
+// ------------------------------------------------------------------ Phases as a table (§4.6)
+function phasesTable(s) {
+  const phases = [...new Set(s.fields.map((f) => f.key[1]))];
+  const get = (p, k) => s.fields.find((f) => f.key[1] === p && f.key[2] === k);
+  const cell = (f) => { if (!f) return el("td", {}); const sw = control(f); return el("td", { class: "c" }, sw); };
+  const body = phases.map((p) => {
+    const m = get(p, "model");
+    const changed = s.fields.some((f) => f.key[1] === p && editOf(f));
+    const model = m ? (m.kind === "map" ? el("details", {}, el("summary", { text: show(current(m)) }), control(m)) : control(m)) : "";
+    const tr = el("tr", { class: changed ? "changed" : "" });
+    for (const f of s.fields) if (f.key[1] === p) rowsByKey.set(f.scope + ":" + dotted(f), tr);
+    return fillRow(tr, el("td", {}, el("b", { text: p })), cell(get(p, "needs_approval")), cell(get(p, "resolve")), el("td", { class: "mono" }, model));
+  });
+  function fillRow(tr) { tr.append(...Array.prototype.slice.call(arguments, 1)); return tr; }
+  return el("table", { class: "matrix" }, el("thead", {}, el("tr", {}, el("th", { text: "Phase" }), el("th", { class: "c", text: "A human approves" }), el("th", { class: "c", text: "Resolver first" }), el("th", { text: "Model (by role)" }))), el("tbody", {}, body));
+}
+
+// ------------------------------------------------------------------ filters and search (§4.5)
+function visible(f) {
+  if (st.show === "set" && !isSet(f)) return false;
+  if (st.show === "changed" && !editOf(f)) return false;
+  if (!st.q) return true;
+  const q = st.q.toLowerCase();
+  return [f.label, dotted(f), f.help || "", f.section.title, f.section.group.title].some((t) => t.toLowerCase().includes(q));
+}
+function section(s, crumb) {
+  const fields = s.fields.filter(visible);
+  if (!fields.length) return null;
+  const head = el("div", { class: "sh" }, crumb ? el("span", { class: "crumb", text: crumb }) : null, el("h3", { text: s.title }),
+    s.title === "Phases" ? annot("§4.6", "repeating fields become a table") : null, s.note ? el("p", { text: s.note }) : null);
+  const useTable = s.title === "Phases" && !st.q && st.show === "all";
+  return el("section", { class: "panel sec", id: "sec-" + s.scope + "-" + s.id }, head, useTable ? phasesTable(s) : fields.map(fieldRow));
+}
+
+// ------------------------------------------------------------------ the page
+function renderPage() {
+  rowsByKey.clear();
+  const sc = SCOPES[st.scope];
+  const m = $("main");
+  const search = el("input", { type: "search", id: "q", placeholder: "Find a setting: a word, or a key like ci.poll_s", value: st.q, "aria-label": "Find a setting" });
+  search.addEventListener("input", () => { st.q = search.value; if (!filtering()) st.temp.clear(); history.replaceState(null, "", addr({})); renderBody(); renderNav(); });
+  search.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { search.value = ""; search.dispatchEvent(new Event("input")); search.blur(); } });
+  const scopeBtn = (scope, text) => el("button", { type: "button", "aria-pressed": String(st.scope === scope), onclick: () => go({ scope: scope, section: scope === st.scope ? st.section : SCOPES[scope].sections[0].id, key: null }) },
+    text, el("span", { class: "chip warn", id: "cnt-" + scope, style: "margin:0 0 0 6px", hidden: !st.edits[scope].size, text: st.edits[scope].size + "" }));
+  const showBtn = (v, text) => el("button", { type: "button", "aria-pressed": String(st.show === v), onclick: () => go({ show: v }) }, text);
+  const nChanged = st.edits.repo.size + st.edits.user.size;
+  m.replaceChildren(
+    el("div", { class: "sethead" }, el("h2", { text: "Settings" }),
+      el("span", { class: "seg", role: "group", "aria-label": "Which file" }, scopeBtn("user", "Your settings"), scopeBtn("repo", "Repository · agentflow-harness")), annot("§4.1", "two scopes, one at a time"),
+      el("span", { class: "grow" }),
+      el("span", { class: "search" }, search, el("kbd", { text: "/" })), annot("§4.5"),
+      el("span", { class: "seg", role: "group", "aria-label": "Show" }, showBtn("all", "All"), showBtn("set", st.scope === "user" ? "Set by you" : "Set in this pack"), showBtn("changed", el("span", { id: "cnt-all", text: "Unsaved" + (nChanged ? " (" + nChanged + ")" : "") })))),
+    el("p", { class: "scopeline" }, st.scope === "user"
+      ? ["Your own settings, for every repository and over each one's pack. Saving writes ", el("code", { text: DATA.user.path }), " once it loads with every repository."]
+      : ["This repository's pack. Saving writes ", el("code", { text: DATA.repo.path }), " after ", el("code", { text: "agentflow validate" }), "'s checks pass; a running run picks it up at its next phase. Commit it like any other edit."]),
+    el("div", { class: "layout" }, el("nav", { class: "snav", id: "snav", "aria-label": "Settings sections" }), el("div", { id: "body" })));
+  renderNav(); renderBody(); renderFoot();
+}
+function renderNav() {
+  const nav = $("snav"); if (!nav) return;
+  const sc = SCOPES[st.scope];
+  const open = openGroups(st.scope);
+  const items = [];
+  sc.groups.forEach((g, gi) => {
+    const counts = g.sections.map((s) => ({ s: s, shown: s.fields.filter(visible).length, set: s.fields.filter(isSet).length,
+      pend: s.fields.some((f) => editOf(f)), bad: s.fields.some((f) => problem(f)) }));
+    const isOpen = open.has(g.id);
+    const gShown = counts.reduce((a, c) => a + c.shown, 0);
+    const gSet = counts.reduce((a, c) => a + c.set, 0), gTot = g.sections.reduce((a, s) => a + s.fields.length, 0);
+    const gBad = counts.some((c) => c.bad), gPend = counts.some((c) => c.pend);
+    const head = el("button", { type: "button", class: "gh", "data-g": g.id, "aria-expanded": String(isOpen), "aria-controls": "ng-" + st.scope + "-" + g.id,
+      style: filtering() && !gShown ? "opacity:.45" : null, onclick: () => toggleGroup(g.id),
+      title: (isOpen ? "Collapse " : "Expand ") + g.title + (filtering() ? " · " + gShown + " shown" : " · " + gSet + " of " + gTot + " set " + (st.scope === "user" ? "by you" : "in this pack")) },
+      el("span", { class: "chev", "aria-hidden": "true", text: "▸" }), g.title,
+      !isOpen && gBad ? el("span", { class: "bad-dot", title: "an invalid edit inside" }) : !isOpen && gPend ? el("span", { class: "pend", title: "unsaved edits inside" }) : null,
+      el("span", { class: "n", text: filtering() ? String(gShown) : gSet + "/" + gTot }));
+    const list = el("div", { class: "gl", id: "ng-" + st.scope + "-" + g.id, hidden: !isOpen }, counts.map((c) =>
+      el("a", { href: addr({ section: c.s.id, key: null }), "aria-current": !st.q && st.section === c.s.id ? "page" : null, style: filtering() && !c.shown ? "opacity:.45" : null,
+        title: filtering() ? c.shown + " shown" : c.set + " of " + c.s.fields.length + " set " + (st.scope === "user" ? "by you" : "in this pack") },
+        c.bad ? el("span", { class: "bad-dot" }) : c.pend ? el("span", { class: "pend" }) : null, c.s.title,
+        el("span", { class: "n", text: filtering() ? String(c.shown) : c.set + "/" + c.s.fields.length }))));
+    items.push(el("div", { class: "ng" }, gi === 0 ? el("div", { style: "text-align:right;margin:-2px 0 2px" }, annot("§4.2", "collapsible categories: the current one open, the open set remembered, a search opens the groups with matches")) : null, head, list));
+  });
+  if (st.scope === "repo") {
+    items.push(el("hr"), el("a", { href: addr({ section: "protected", q: "", key: null }), "aria-current": st.section === "protected" ? "page" : null }, "🔒 Protected", el("span", { class: "n", text: String(DATA.repo.protected.length) })),
+      el("a", { href: addr({ section: "yaml", q: "", key: null }), "aria-current": st.section === "yaml" ? "page" : null }, "config.yaml as text", st.yaml !== null && st.yaml !== DATA.repo.text ? el("span", { class: "pend" }) : null));
+  }
+  nav.replaceChildren(...items);
+}
+function renderBody() {
+  const b = $("body"); if (!b) return;
+  if (st.q) return b.replaceChildren(searchResults());
+  if (st.section === "protected") return b.replaceChildren(protectedView());
+  if (st.section === "yaml") return b.replaceChildren(yamlView());
+  const sc = SCOPES[st.scope];
+  const s = sc.sections.find((x) => x.id === st.section) || sc.sections[0];
+  const nodes = s.group.sections.map((x) => section(x)).filter(Boolean);
+  b.replaceChildren(...(nodes.length ? nodes : [el("div", { class: "panel empty" }, st.show === "changed" ? "No unsaved change in " + s.group.title + "." : "Nothing in " + s.group.title + " is set " + (st.scope === "user" ? "by you" : "in this pack") + ". ", el("a", { href: addr({ show: "all" }), text: "Show all" }))]));
+  requestAnimationFrame(() => {
+    const target = st.focus ? rowsByKey.get(st.scope + ":" + st.focus) : null;
+    if (target) { target.scrollIntoView({ block: "center" }); target.classList.add("flash"); const c = target.querySelector("input,select,textarea"); if (c && !c.disabled) c.focus({ preventScroll: true }); st.focus = null; }
+    else if (!ui.keepScroll) { const n = $("sec-" + st.scope + "-" + s.id); if (n && s !== s.group.sections[0]) n.scrollIntoView({ block: "start" }); else window.scrollTo(0, 0); }
+    ui.keepScroll = false;
+  });
+}
+const ui = { keepScroll: false };
+function searchResults() {
+  const out = [];
+  let n = 0;
+  for (const scope of ["user", "repo"]) {
+    const secs = SCOPES[scope].sections.map((s) => [s, s.fields.filter(visible)]).filter(([, f]) => f.length);
+    if (!secs.length) continue;
+    out.push(el("div", { class: "resgrp", text: scope === "user" ? "Your settings" : "Repository · agentflow-harness" }));
+    for (const [s] of secs) { const node = section(s, s.group.title); if (node) { out.push(node); n += s.fields.filter(visible).length; } }
+  }
+  const prot = DATA.repo.protected.filter((k) => k.toLowerCase().includes(st.q.toLowerCase()));
+  if (prot.length) out.push(el("div", { class: "resgrp", text: "Protected (read-only here)" }), el("div", { class: "panel" }, prot.map((k) => el("div", { class: "row-flex", style: "padding:3px 0" }, "🔒", el("code", { text: k }), el("span", { class: "muted small", text: "change it in config.yaml through git" })))));
+  if (!out.length) return el("div", { class: "panel empty", text: "No setting matches “" + st.q + "”." });
+  return el("div", {}, el("p", { class: "muted small", style: "margin:0 0 8px" }, n + " field" + (n === 1 ? "" : "s") + " match “" + st.q + "” across both files. Edits here count toward the file each one saves to."), out);
+}
+function protectedView() {
+  const from = DATA.repo.protected_sources || {};
+  return el("section", { class: "panel sec" }, el("div", { class: "sh" }, el("h3", { text: "Protected settings" }), annot("§4.7"),
+    el("p", { text: "Commands, fences and paths the runner reads or writes. The dashboard token must not be able to weaken them, so only config.yaml changes them, through git." })),
+    el("table", {}, el("thead", {}, el("tr", {}, el("th", { text: "Key" }), el("th", { text: "Comes from" }), el("th", { text: "How to change it" }))),
+      el("tbody", {}, DATA.repo.protected.map((k) => el("tr", {}, el("td", {}, el("code", { text: k })), el("td", {}, el("span", { class: "layer" + (from[k] === "user" ? " user" : from[k] ? "" : " pack"), text: from[k] ? (from[k] === "user" ? "your config" : from[k] + " default") : "this pack" })),
+        el("td", { class: "muted small", text: from[k] === "user" ? "edit your user config by hand" : "edit .agentflow/config.yaml, commit, push" }))))));
+}
+function yamlView() {
+  const pending = st.edits.repo.size;
+  if (pending) return el("section", { class: "panel sec" }, el("div", { class: "sh" }, el("h3", { text: "config.yaml as text" }), annot("§4.8")),
+    el("div", { style: "padding:14px" }, el("p", {}, el("b", { text: pending + " form change" + (pending === 1 ? " is" : "s are") + " waiting." }), " The text editor saves the whole file, so it would drop them. Save or discard them first."),
+      el("div", { class: "row-flex" }, el("button", { type: "button", class: "primary", text: "Review and save the form's changes", onclick: review }), el("button", { type: "button", text: "Discard them", onclick: () => { st.edits.repo.clear(); renderPage(); } }))));
+  if (st.yaml === null) st.yaml = DATA.repo.text;
+  const t = el("textarea", { id: "yaml", spellcheck: "false", "aria-label": "config.yaml" }); t.value = st.yaml;
+  t.addEventListener("input", () => { st.yaml = t.value; renderNav(); renderFoot(); });
+  t.addEventListener("keydown", (ev) => { if (ev.key === "Tab" && !ev.shiftKey) { ev.preventDefault(); t.setRangeText("  ", t.selectionStart, t.selectionEnd, "end"); t.dispatchEvent(new Event("input")); } });
+  return el("section", { class: "panel sec" }, el("div", { class: "sh" }, el("h3", { text: "config.yaml as text" }), annot("§4.8"),
+    el("p", { text: "For what the form can't do: protected keys are refused here too, and Review shows the diff and runs validate before anything is written." })), el("div", { style: "padding:10px 14px" }, t));
+}
+
+// ------------------------------------------------------------------ one save bar (§4.4)
+function renderFoot() {
+  const scope = st.scope, other = scope === "repo" ? "user" : "repo";
+  for (const k of ["repo", "user"]) { const c = $("cnt-" + k); if (c) { c.textContent = String(st.edits[k].size); c.hidden = !st.edits[k].size; } }
+  const all = st.edits.repo.size + st.edits.user.size; if ($("cnt-all")) $("cnt-all").textContent = "Unsaved" + (all ? " (" + all + ")" : "");
+  const yamlMode = scope === "repo" && st.section === "yaml" && !st.edits.repo.size;
+  const yamlDirty = st.yaml !== null && st.yaml !== DATA.repo.text;
+  const n = yamlMode ? (yamlDirty ? 1 : 0) : st.edits[scope].size;
+  const bad = yamlMode ? [] : invalid(scope);
+  const file = scope === "user" ? DATA.user.path : DATA.repo.path;
+  const foot = $("foot"); foot.classList.toggle("idle", !n && !st.edits[other].size);
+  const status = n ? el("span", { class: "st" }, el("b", { text: yamlMode ? "Unsaved edits in the text" : n + " unsaved change" + (n === 1 ? "" : "s") }), " → ", el("code", { text: file }))
+    : el("span", { class: "st muted" }, "No unsaved changes · ", el("code", { text: file }), " · sha256 " + (scope === "user" ? DATA.user.sha256 : DATA.repo.sha256).slice(0, 12));
+  const otherChip = st.edits[other].size ? el("a", { href: addr({ scope: other, section: SCOPES[other].sections[0].id, show: "changed", q: "" }), class: "chip warn", style: "font-size:12px" }, st.edits[other].size + " unsaved in " + (other === "user" ? "Your settings" : "the repository") + " ▸") : null;
+  const badNote = bad.length ? el("a", { class: "bad small", href: addr({ section: bad[0].section.id, q: "", show: "all", key: dotted(bad[0]) }), text: "Fix " + bad.length + " field" + (bad.length === 1 ? "" : "s") + " first ▸" }) : null;
+  $("foot-in").replaceChildren(...[status, annot("§4.4", "one save bar, for the file of the scope you are in"), otherChip, el("span", { class: "grow" }), badNote,
+    el("button", { type: "button", text: "Discard", disabled: !n, onclick: () => { if (!confirm("Discard " + n + " unsaved change" + (n === 1 ? "" : "s") + "?")) return; if (yamlMode) st.yaml = null; else st.edits[scope].clear(); renderPage(); } }),
+    el("button", { type: "button", class: "primary", text: "Review and save", disabled: !n || bad.length > 0, onclick: review }), el("span", { class: "muted small" }, el("kbd", { text: "⌘S" }))].filter(Boolean));
+}
+function yamlLine(key, value, indentFrom) {
+  return key.map((k, i) => " ".repeat(i * 2) + k + ":").slice(indentFrom).join("\n") + " " + (value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value));
+}
+function review() {
+  const scope = st.scope;
+  const yamlMode = scope === "repo" && st.section === "yaml" && !st.edits.repo.size;
+  const lines = [];
+  if (yamlMode) {
+    const a = DATA.repo.text.split("\n"), b = st.yaml.split("\n");
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if (a[i] !== b[i]) { if (a[i] !== undefined) lines.push(["d", "-" + a[i]]); if (b[i] !== undefined) lines.push(["a", "+" + b[i]]); }
+  } else {
+    for (const e of st.edits[scope].values()) {
+      const f = findField(scope, e.key.join("."));
+      lines.push(["h", "@@ " + f.section.title + " · " + f.label]);
+      if (f.present) lines.push(["d", "-" + e.key.join(".") + ": " + show(f.value)]);
+      if (e.value !== null) lines.push(["a", "+" + e.key.join(".") + ": " + show(e.value)]);
+      else lines.push(["h", "  (line removed: " + (scope === "repo" ? "the value below the pack, " + show(f.inherited) + ", applies" : "each repository's own value applies") + ")"]);
+    }
+  }
+  $("dlg-title").textContent = scope === "user" ? "Save your user config?" : "Save config.yaml?";
+  $("dlg-body").replaceChildren(el("p", { class: "ok", text: scope === "user" ? "It loads, with every repository." : "It validates: 0 errors, 0 warnings." }),
+    el("p", { class: "muted small" }, "The real dialog shows the server's diff of ", el("code", { text: scope === "user" ? DATA.user.path : DATA.repo.path }), "; comments and layout stay as they are."),
+    el("div", { class: "diffbox" }, lines.map(([c, t]) => el("div", { class: c, text: t }))));
+  const d = $("dlg");
+  $("dlg-ok").onclick = () => { d.close(); toast(["Prototype · would send ", el("code", { text: "POST /api/" + (scope === "user" ? "user-config" : "config") + "/save" })]); if (yamlMode) st.yaml = null; else st.edits[scope].clear(); renderPage(); };
+  $("dlg-cancel").onclick = () => d.close();
+  d.showModal();
+}
+
+// ------------------------------------------------------------------ wiring
+window.addEventListener("hashchange", () => { parse(); if (!filtering()) st.temp.clear(); openFor(st.scope, st.section); renderPage(); });
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { ev.preventDefault(); $("q").focus(); }
+  if ((ev.metaKey || ev.ctrlKey) && ev.key === "s") { ev.preventDefault(); const b = document.querySelector("#foot .primary"); if (b && !b.disabled) review(); }
+});
+window.addEventListener("beforeunload", (ev) => { if (st.edits.repo.size || st.edits.user.size) { ev.preventDefault(); ev.returnValue = ""; } });
+$("annot-toggle").addEventListener("change", (ev) => document.body.classList.toggle("no-annot", !ev.target.checked));
+if (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark");
+$("theme").addEventListener("click", () => document.documentElement.classList.toggle("dark"));
+if (!/^#\/settings/.test(location.hash)) history.replaceState(null, "", "#/settings/repo/run-defaults");
+$("n-repo").textContent = allFields("repo").length; $("n-user").textContent = allFields("user").length;
+parse();
+st.open = loadOpen() || { repo: new Set(), user: new Set() };
+// nothing remembered yet: only the current section's group is open
+if (!st.open.repo.size && !st.open.user.size) { const r = groupOfSection("repo", st.scope === "repo" ? st.section : "run-defaults"); const u = SCOPES.user.groups[0]; if (r) st.open.repo.add(r.id); st.open.user.add(u.id); }
+openFor(st.scope, st.section);
+renderPage();
+</script>
+</body>
+</html>

@@ -144,6 +144,13 @@ items:
     depends_on: [agentflow-knowledge-graph-k2]
     issue: 77
     notes: "Proposal §8. Conditional: built only once K2 shows what graph query|why|show cannot answer."
+  - id: dashboard-settings
+    title: "Proposal: agentflow dashboard Settings — from one long form to a settings page you can find your way around"
+    status: ready
+    spec: docs/specs/agentflow-dashboard-settings-proposal.md
+    plan: docs/plans/2026-12-03-agentflow-harness-settings-su1-catalog.md
+    depends_on: [dashboard-ux]
+    notes: "Slices SU1 catalog, SU2 layout, SU3 find and fix, SU4 workspace picker (spec §8). The plan covers SU1."
   - id: agentflow-knowledge-graph-k8
     title: "Spec: knowledge graph slice K8 — the MCP server"
     status: backlog
