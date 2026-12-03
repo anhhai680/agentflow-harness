@@ -28,6 +28,7 @@ from . import layers, pack, safeio
 from .config import AgentSpec, Config, ContextPolicy
 
 KILL_GRACE_S = 10
+EXITED_GROUP_WAIT_S = 1  # how long a group `killpg` refused may take to show its leader has exited (macOS EPERM)
 WATCH_MAX_POLL_S = 5.0  # the watchdog wakes at least this often, and four times per limit when that is shorter
 WATCH_MIN_POLL_S = 0.05  # ... but never more often than this, however small the limit
 WATCHDOG_THREAD = "agentflow-watchdog"
@@ -808,6 +809,15 @@ def _signal_group(proc: subprocess.Popen, sig: int) -> None:
         os.killpg(proc.pid, sig)
     except ProcessLookupError:
         return
+    except PermissionError as refused:
+        # macOS refuses a group whose processes have all exited but are not reaped yet with EPERM, not ESRCH: the
+        # session ended on its own after the last poll. A refusal while the leader still runs is real, so it stays.
+        # `poll()` is no proof the leader runs: it answers None while another thread (the watchdog's own `poll()`)
+        # holds Popen's waitpid lock, so a short `wait`, which retries for that lock, decides instead.
+        try:
+            proc.wait(timeout=EXITED_GROUP_WAIT_S)
+        except subprocess.TimeoutExpired:
+            raise refused from None
 
 
 def _terminate(proc: subprocess.Popen) -> None:

@@ -43,7 +43,7 @@ agents:
     # deny and ask rules in .claude/settings*.json (ask = denied headless), the runner's --settings denies
     # (forbidden paths, `gh`), PreToolUse hooks, and the guards. Set acceptEdits for a run held to allow rules.
     permission_mode: bypassPermissions
-    models: {plan: opus, build: sonnet, mechanical: haiku, review: sonnet, debug: opus}  # fallback when a phase sets no model
+    models: {plan: opus, build: sonnet, mechanical: haiku, review: sonnet, debug: sonnet}  # fallback when a phase sets no model
     effort_arg: [--effort, "{effort}"]   # the level is the agent's choice (see `effort:`), never set per step
     max_turns: 80
     prices:                      # USD per 1M tokens; prices a session Claude never reported a cost for (rollover, timeout)
@@ -174,7 +174,7 @@ resolve_step:                   # a stop in a `resolve: true` phase, run as <key
 autonomy:                       # what the runner does on its own; which phases it applies to is on each phase
   non_blocking_severities: [minor, low, info, nit]   # any other severity, or none, blocks: findings fail closed
   finding_rounds: 2             # refine rounds the runner opens on blocking findings, then the phase goes to a human
-  residual_findings: carry      # only `medium` findings left after those rounds: go on and list them in the PR
+  residual_findings: issue      # only `medium` findings left after those rounds: go on and list them in the PR
   answer_recommended: true      # questions (a `needs_human`, a questions.md checkpoint) that all have a recommended option take it
   revert_forbidden: 1           # put a forbidden path back and tell the step, this often per step
   resolve_kinds:                # stop kind: resolver sessions per step. Any kind not here stops for a human
@@ -359,3 +359,4 @@ dashboard:
     new_task:                       # lane: its form fields; a lane left out can't be added from the page
       feature: [new_module, issue, after]  # a feature card starts a run that writes a new spec (then `agentflow backlog add --spec` lists it), or works on issue-<N>
       bug: [issue, task, after]
+vuln: {min_severity: medium}

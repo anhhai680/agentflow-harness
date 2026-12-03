@@ -12,6 +12,14 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Added
 - Settings API: sections come grouped and in display order, each with a stable id; Backlog settings get their own section; each pack field reports the value from below the pack and, when your user file overrides it, the pack's value without it; and a `null` change removes a pack line so the value below applies again (dashboard settings SU1).
 
+### Fixed
+- On macOS, ending an agent session (a context rollover, a timeout or a stall) no longer crashes the step with `PermissionError` when the session exits just before the runner's signal reaches it.
+
+## [3.34] - 2026-12-03
+
+### Changed
+- This repository's vendored skills are synced with superpowers 7.0.2 and agent-skills 0.6.19 (mattpocock-skills 1.3.1 is unchanged), merged three ways so the local edits stay. Runs see the new text in the `draft` (delta specs, an "Out of Scope (Deferred)" section), `contracts`, `security_review` (OWASP 2025 labels) and frontend task briefs. No brief file the pack names changed. `.claude/skills/VENDORED.md` now describes the three-way re-sync.
+
 ## [3.33] - 2026-12-03
 
 ### Changed
