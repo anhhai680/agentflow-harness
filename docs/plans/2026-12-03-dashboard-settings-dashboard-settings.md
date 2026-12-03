@@ -268,7 +268,7 @@ Expected: PASS.
     - `"pack_value"`, present exactly when `"user" in _under(lay.origins, key)` (the same test `_field_index` uses to mark the field read-only). Its value is `_get(lay.without_user, key)[1]` when that is present, else `None`.
   - `user_form_fields` is unchanged: it never carries these keys.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_a_pack_line_reports_what_it_overrides(sparse_repo):
@@ -327,19 +327,19 @@ def test_a_user_overridden_field_carries_the_pack_value_without_the_user_file(sp
 
 Fill in the body of `test_a_starter_is_named_as_the_inherited_source` from the existing `_custom_starter` helper and `test_a_starter_is_a_layer_below_the_pack_on_the_page` (about line 1152). Copy that test's starter body and pack line, then assert `inherited_source == "starter:<that name>"`. Also add one case for D14's `null`: a key that only the user file sets, which the catalog lists and no engine default carries, gives `"pack_value": None`. If no catalog key lacks an engine default, leave that case out and say so in the task's summary.
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py -k "inherit or pack_value or owns_the_workflow or fixture_pack_reports" --import-mode=prepend -q`
 Expected: FAIL (`KeyError: 'inherited'`, `KeyError: 'pack_value'`).
 
-- [ ] **Step 3: Implement** `_Layers.below_origins`, `_Layers.without_user`, `_below_source` and the three field keys, as in Interfaces. In `_layers`, replace `below, _ = layers.merge(stack)` with `below, below_origins = layers.merge(stack)`, then filter `below_origins` alongside the `WORKFLOW_KEYS` pop. If `load_config(path, user=False)` raises `ConfigError` while `load_config(path)` loaded, the pack loads only with the user file, which the page already reports as an error elsewhere. Leave `without_user` as `None` and still emit `pack_value: None`, so the "present iff" rule holds.
+- [x] **Step 3: Implement** `_Layers.below_origins`, `_Layers.without_user`, `_below_source` and the three field keys, as in Interfaces. In `_layers`, replace `below, _ = layers.merge(stack)` with `below, below_origins = layers.merge(stack)`, then filter `below_origins` alongside the `WORKFLOW_KEYS` pop. If `load_config(path, user=False)` raises `ConfigError` while `load_config(path)` loaded, the pack loads only with the user file, which the page already reports as an error elsewhere. Leave `without_user` as `None` and still emit `pack_value: None`, so the "present iff" rule holds.
 
-- [ ] **Step 4: Run the file's tests**
+- [x] **Step 4: Run the file's tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` prints `All checks passed!`.
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
 ---
 

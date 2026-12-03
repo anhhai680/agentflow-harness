@@ -1275,6 +1275,69 @@ def test_a_starter_is_a_layer_below_the_pack_on_the_page(sparse_repo, monkeypatc
     assert load_config(path).autonomy["resolve_kinds"] == changed
 
 
+def test_a_starter_is_named_as_the_inherited_source(sparse_repo, monkeypatch, tmp_path):
+    _custom_starter(monkeypatch, tmp_path, "gates: {unit: {run: 'true'}}\nhitl:\n  remind_after_h: 5\n")
+    path = _sparse(sparse_repo)
+    path.write_text(path.read_text(encoding="utf-8") + "starter: custom\nhitl:\n  remind_after_h: 8\n", encoding="utf-8")
+    remind = _fields(path)[("hitl", "remind_after_h")]
+    assert (remind["value"], remind["inherited"], remind["inherited_source"]) == (8, 5, "starter:custom")
+
+
+def test_a_pack_line_reports_what_it_overrides(sparse_repo):
+    path = _sparse(sparse_repo)
+    path.write_text(path.read_text(encoding="utf-8") + "defaults:\n  step_timeout_min: 45\n  gate_timeout_min: 90\n",
+                    encoding="utf-8")
+    fields = _fields(path)
+    same, other = fields[("defaults", "step_timeout_min")], fields[("defaults", "gate_timeout_min")]
+    assert (same["inherited"], same["inherited_source"]) == (45, "engine")   # the pack repeats the default
+    assert (other["value"], other["inherited"]) == (90, 30)
+    assert "inherited" not in fields[("defaults", "fix_attempts")]            # the pack does not state it
+    assert "inherited_source" not in fields[("defaults", "fix_attempts")]
+
+
+def test_the_fixture_pack_reports_the_engine_timeout(shipped):
+    field = _fields(shipped)[("defaults", "step_timeout_min")]
+    assert (field["value"], field["inherited"], field["inherited_source"]) == (45, 45, "engine")
+
+
+def test_a_falsy_inherited_value_is_still_reported(sparse_repo):
+    path = _sparse(sparse_repo)
+    path.write_text(path.read_text(encoding="utf-8") + "preflight:\n  enabled: true\n", encoding="utf-8")
+    field = _fields(path)[("preflight", "enabled")]
+    assert field["inherited"] is False and field["inherited_source"] == "engine"
+
+
+def test_a_map_reports_the_whole_inherited_map(sparse_repo):
+    path = _sparse(sparse_repo)
+    models = _fields(path)[("agents", "codex", "models")]["value"]
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "permission_mode: bypassPermissions", "permission_mode: bypassPermissions\n  codex:\n    models: "
+        + json.dumps(models)), encoding="utf-8")
+    assert _fields(path)[("agents", "codex", "models")]["inherited"] == models
+
+
+def test_a_pack_that_owns_the_workflow_inherits_no_phase_knob(shipped):
+    phase = _fields(shipped)[("phases", "build", "resolve")]
+    assert phase["present"] and "inherited" not in phase and "inherited_source" not in phase
+
+
+def test_a_user_overridden_field_carries_the_pack_value_without_the_user_file(sparse_repo):
+    path = _sparse(sparse_repo)
+    _user_file({"defaults": {"run_budget_usd": 9}, "hitl": {"remind_after_h": 2}})
+    path.write_text(path.read_text(encoding="utf-8") + "hitl:\n  remind_after_h: 4\n", encoding="utf-8")
+    fields = _fields(path)
+    assert fields[("hitl", "remind_after_h")]["pack_value"] == 4            # the pack's line
+    assert fields[("defaults", "run_budget_usd")]["pack_value"] == 25       # D14: the engine's, the pack is silent
+    assert "pack_value" not in fields[("defaults", "step_timeout_min")]     # the user file does not set it
+
+
+def test_pack_value_is_null_when_only_the_user_file_sets_the_key(sparse_repo):
+    path = _sparse(sparse_repo)
+    _user_file({"dashboard": {"board_refresh_s": 5}})                       # no engine default carries this key
+    field = _fields(path)[("dashboard", "board_refresh_s")]
+    assert (field["value"], field["present"], field["pack_value"]) == (5, False, None)
+
+
 # --------------------------------------------------------------------------- the Issues section
 
 

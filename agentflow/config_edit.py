@@ -368,6 +368,8 @@ class _Layers:
     below: dict = field(default_factory=dict)      # the layers below the project merged, as they apply to it
     user_path: Path | None = None                  # the user's own file, when it sets anything
     comments: dict[tuple[str, ...], str] = field(default_factory=dict)  # each key's line comment, any layer's
+    below_origins: dict[tuple[str, ...], str] = field(default_factory=dict)  # each leaf of `below`: its layer
+    without_user: dict | None = None               # engine + starter + pack merged, no user file (when one sets keys)
 
 
 _RANK = {"engine": 0, "project": 2, "user": 3}  # a starter (`starter:<name>`) sits between the engine and the pack
@@ -390,11 +392,18 @@ def _layers(path: Path, text: str) -> _Layers:
         except ConfigError:
             return _Layers(project, project, {key: "project" for key in layers.leaf_keys(project)}, comments=comments)
     stack = layers.base_layers(cfg.merged.get("starter"))  # the engine defaults, then the pack's starter
-    below, _ = layers.merge(stack)
+    below, below_origins = layers.merge(stack)
     if layers.owns_workflow(project):  # the pack writes the whole workflow: none of the engine's applies to it
         for key in layers.WORKFLOW_KEYS:
             below.pop(key, None)
+        below_origins = {leaf: origin for leaf, origin in below_origins.items() if leaf[0] not in layers.WORKFLOW_KEYS}
     user_path = layers.user_config_path() if "user" in cfg.layer_origins.values() else None
+    without_user = None
+    if user_path is not None:  # D14: what the pack alone gives, for the row of a value the user file overrides
+        try:
+            without_user = load_config(path, user=False).merged
+        except ConfigError:  # the pack loads only with the user file, which the page reports elsewhere
+            pass
     every: dict[tuple[str, ...], str] = {}
     for layer in stack:  # bottom-up: a higher layer's comment on the same key wins
         every.update(_comments(layer.path.read_text(encoding="utf-8")))
@@ -404,7 +413,7 @@ def _layers(path: Path, text: str) -> _Layers:
             every.update(_comments(user_path.read_text(encoding="utf-8")))
         except OSError:
             pass
-    return _Layers(project, cfg.merged, cfg.layer_origins, below, user_path, every)
+    return _Layers(project, cfg.merged, cfg.layer_origins, below, user_path, every, below_origins, without_user)
 
 
 def _under(origins: dict[tuple[str, ...], str], key: tuple[str, ...]) -> list[str]:
@@ -418,6 +427,12 @@ def _source(lay: _Layers, key: tuple[str, ...]) -> str:
     if not under or not _get(lay.merged, key)[0]:
         return "project"
     return max(under, key=lambda origin: _RANK.get(origin, 1))
+
+
+def _below_source(lay: _Layers, key: tuple[str, ...]) -> str:
+    """The layer a pack line overrides: the highest among the layers below the pack that set the key (a mapping's,
+    the highest among its entries). `engine` or `starter:<name>`."""
+    return max(_under(lay.below_origins, key), key=lambda origin: _RANK.get(origin, 1), default="engine")
 
 
 def _catalog(raw: dict) -> list[dict]:
@@ -501,6 +516,11 @@ def form_fields(path: Path) -> dict:
             _, value = _get(lay.merged, key)
             item = {**index[key], "value": value, "present": _get(lay.project, key)[0], "source": _source(lay, key),
                     "help": lay.comments.get(key, "")}
+            below_has, below_value = _get(lay.below, key)
+            if item["present"] and below_has:  # the pack's line overrides a lower layer: say what it overrides
+                item["inherited"], item["inherited_source"] = below_value, _below_source(lay, key)
+            if "user" in _under(lay.origins, key):  # D14: the pack's own answer, for "over this pack's N"
+                item["pack_value"] = _get(lay.without_user, key)[1] if lay.without_user is not None else None
             if item["kind"] == "map" and any(_RANK.get(o, 1) < _RANK["project"] for o in _under(lay.origins, key)):
                 item["help"] = f"{item['help'].rstrip('.')}. {_INHERITED_ENTRY}" if item["help"] else _INHERITED_ENTRY
             if not item.get("readonly") and isinstance(value, str) and value.startswith("@"):
