@@ -7,10 +7,15 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.32] - 2026-12-03
+
+### Added
+- Knowledge graph K5: `autonomy.precedent: auto` answers a question set from accepted precedents, cites them in the spec and the PR body, and never lets the approval ramp auto-approve that phase; `validate` refuses it with `ci.auto_merge` and warns until 20 observed questions agree at 90%.
+
 ## [3.31] - 2026-12-02
 
 ### Added
-- `agentflow ask "<question>"` answers a question from the knowledge graph's index (K7): one read-only, metered Claude session over a pinned copy of the store, and it prints only the claims whose citations resolve in that copy (`path:line`), with a cost line; `--json` prints the same as one object. It refuses with exit 2 inside a run, with the graph off or unindexed, with a bad question, with no usable Claude agent or under a held governor. The ask record is a hidden engine pipeline record that nothing lists, counts or resumes.
+- `autonomy.residual_findings: issue`, now the engine's default for a pack with no `autonomy:` block: the `medium` and `high` findings a phase's refine rounds or a plan task's review leave open no longer stop the run. The runner queues them and, once `finish` has opened the pull request, files one GitHub issue per finding (labels `agentflow:review-finding` and `severity:<level>`) and links them under the PR's open findings. `critical` and unknown severities, and any finding of a `vuln` run or one under the security overlay, still go to a human. A finding that cannot be filed stops the run as `finding_untracked` (`retry` files it again, `approve` ships it as text in the PR). A run that filed issues is never auto-merged (`auto_merge_skipped` reason `findings_filed`), and the conformance audit reports its unapproved findings as missed.
 
 ## [3.30] - 2026-12-02
 

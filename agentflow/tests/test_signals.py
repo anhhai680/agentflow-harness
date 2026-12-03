@@ -107,7 +107,7 @@ def test_open_parameter_counts_stay_absent_and_count_families_are_lower_is_bette
     out = run_signals([], EMPTY_METRICS)
     assert not [k for k in out if k.split(":")[0] in ("guard_trips", "permission_denied", "stop")]
     assert COUNT_FAMILIES <= set(FAMILIES) and all(FAMILIES[f][0] == "lower" for f in COUNT_FAMILIES - {"waves"})
-    assert isinstance(COUNT_FAMILIES, frozenset) and len(COUNT_FAMILIES) == 28
+    assert isinstance(COUNT_FAMILIES, frozenset) and len(COUNT_FAMILIES) == 29
 
 
 def test_cost_per_task_divides_by_the_steps_that_called_an_agent():
@@ -151,7 +151,7 @@ def test_parse_target_accepts_only_the_vocabulary():
 def test_every_family_has_a_direction_and_a_parameter_flag():
     assert all(d in ("lower", "higher") and isinstance(p, bool) for d, p in FAMILIES.values())
     assert FAMILIES["gate_first_pass"] == ("higher", True) and FAMILIES["rework_pct"] == ("lower", False)
-    assert len(FAMILIES) == 59
+    assert len(FAMILIES) == 61
 
 
 def test_auto_merge_signals():
@@ -806,6 +806,18 @@ def test_the_graph_families_are_lower_is_better_and_parse_as_targets():
     assert parse_target("turns_to_first_edit") is None and parse_target("questions_to_human:x") is None
 
 
+def test_findings_filed_counts_opened_issues_and_is_absent_at_zero():
+    assert "findings_filed" not in run_signals([], EMPTY_METRICS)
+    queued = run_signals([_ev("findings_queued", phase="review", findings=[{"digest": "a"}]),
+                          _ev("finding_issue_failed", digest="a", error="x")], EMPTY_METRICS)
+    assert "findings_filed" not in queued  # a finding that was queued but never filed counts for nothing
+    filed = run_signals([_ev("finding_issue_opened", digest="a", url="u"),
+                         _ev("finding_issue_opened", digest="b", url="v")], EMPTY_METRICS)
+    assert filed["findings_filed"] == 2
+    assert FAMILIES["findings_filed"] == ("lower", False) and "findings_filed" in COUNT_FAMILIES
+    assert parse_target("findings_filed") == ("findings_filed", None) and parse_target("findings_filed:x") is None
+
+
 def test_precedent_agreement():
     evs = [_ev("precedent_agreed", agreed=True), _ev("precedent_agreed", agreed=True), _ev("precedent_agreed", agreed=False)]
     assert run_signals(evs, EMPTY_METRICS)["precedent_agreement"] == 0.6667
@@ -820,3 +832,17 @@ def test_precedent_agreement():
 def test_precedent_agreement_aggregates_like_human_agreement():
     out = aggregate_signals([{"precedent_agreement": 1.0}, {"precedent_agreement": 0.5}, {}])
     assert out["precedent_agreement"] == {"runs": 2, "mean": 0.75}
+
+
+def test_precedent_answers_are_not_questions_to_human():
+    evs = [_answered("precedent", {"Q1": "A", "Q2": "B"}), _answered("alice", {"Q3": "C"})]
+    assert run_signals(evs, EMPTY_METRICS)["questions_to_human"] == 1
+
+
+def test_precedents_applied_counted():
+    out = run_signals([_ev("precedent_applied", key="k", question="q1"), _ev("precedent_applied", key="k", question="q2")],
+                      EMPTY_METRICS)
+    assert out["precedents_applied"] == 2
+    assert "precedents_applied" not in run_signals([], EMPTY_METRICS)
+    assert FAMILIES["precedents_applied"] == ("higher", False) and "precedents_applied" not in COUNT_FAMILIES  # higher is better
+    assert parse_target("precedents_applied") == ("precedents_applied", None)

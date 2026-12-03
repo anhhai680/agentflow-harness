@@ -157,7 +157,7 @@ function goneText(item, recent) {
   if (best === null) return INBOX_NONE;
   const verb = { approved: "Approved", answered: "Answered", rejected: "Rejected" }[best.action];
   if (!verb) return INBOX_NONE;
-  const where = best.by === "dashboard" ? "from the dashboard" : best.by === "runner" ? "by the runner" : "from the CLI" + (best.by ? " by " + best.by : "");
+  const where = best.by === "dashboard" ? "from the dashboard" : best.by === "runner" ? "by the runner" : best.by === "precedent" ? "from a precedent" : "from the CLI" + (best.by ? " by " + best.by : "");
   const when = Number.isNaN(Date.parse(best.ts || "")) ? null : new Date(best.ts);
   const at = when ? " at " + inboxTwo(when.getHours()) + ":" + inboxTwo(when.getMinutes()) : "";
   if (best.by === "questions.md") return "Answered in questions.md" + at;  // the answers were filled into the file

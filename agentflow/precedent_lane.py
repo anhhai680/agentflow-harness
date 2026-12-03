@@ -138,7 +138,7 @@ class PrecedentLane:
 
     def _looks(self, kind: str, key: str, asked: list[dict]) -> bool:
         cfg = self.cfg  # type: ignore[attr-defined]
-        if cfg.autonomy.get("precedent") != "observe" or not autonomy.asks(kind, asked):
+        if cfg.autonomy.get("precedent") not in ("observe", "auto") or not autonomy.asks(kind, asked):
             return False
         if autonomy.RESOLVE_MARK in key or key.endswith(precedent.PRECEDENT_MARK):
             return False

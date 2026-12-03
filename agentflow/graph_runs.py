@@ -91,7 +91,7 @@ def run_graph(run_id: str, events: Sequence[dict], *, touched: Sequence[str], it
 
 
 def _run_graph(run_id: str, events: Sequence[dict], touched: Sequence[str], item_docs: Sequence[str]) -> Graph:
-    from agentflow.autonomy import AUTO_BY  # lazy: autonomy imports flow_control, and a later graph_lane import would make a cycle
+    from agentflow.autonomy import MACHINE_BY  # lazy: autonomy imports flow_control, and a later graph_lane import would make a cycle
 
     events = sorted((e for e in events if _seq(e) is not None), key=_seq)
     reduced = state.replay(events)
@@ -137,7 +137,7 @@ def _run_graph(run_id: str, events: Sequence[dict], touched: Sequence[str], item
         if kind == "hitl_raised" and isinstance(event.get("key"), str):
             asked[event["key"]] = _questions(event)
         elif kind == "hitl_answered" and isinstance(event.get("answers"), dict):
-            by_runner = event.get("by") == AUTO_BY
+            by_runner = event.get("by") in MACHINE_BY
             key = event.get("key")
             for qid, option in event["answers"].items():
                 if not isinstance(qid, str) or not isinstance(option, str):

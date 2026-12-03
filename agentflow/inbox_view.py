@@ -227,7 +227,7 @@ def _recent(run: Run, events: list[dict], now: datetime) -> list[dict]:
     for ev in events:
         action = _RECENT_ACTIONS.get(ev.get("type"))
         when = parse_iso(ev.get("ts"))
-        if action is None or ev.get("by") == "runner" or when is None or (now - when).total_seconds() > RECENT_S:
+        if action is None or ev.get("by") in ("runner", "precedent") or when is None or (now - when).total_seconds() > RECENT_S:
             continue
         key = ev.get("key") if isinstance(ev.get("key"), str) else None
         phase = ev.get("phase") if isinstance(ev.get("phase"), str) else (key or "").split("/", 1)[0] or None

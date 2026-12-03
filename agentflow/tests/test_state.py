@@ -1346,3 +1346,43 @@ def test_a_claim_lost_stop_waits_behind_the_runs_own_stop():
     assert state["waiting"]["summary"] == "again" and state["waiting_queue"] == []  # its own key: it replaces itself
     alone = reduce(initial_state(), _claim_event(1, "hitl_raised", kind="claim_lost", key="plan/claim", summary="x"))
     assert alone["waiting"]["key"] == "plan/claim" and alone["status"] == "waiting_human"
+
+
+# --------------------------------------------------------------------------- queued review findings
+
+
+F1 = {"digest": "d" * 12, "severity": "medium", "title": "first", "key": "review/branch_review"}
+F2 = {"digest": "e" * 12, "severity": "high", "title": "second", "key": "review/branch_review"}
+
+
+def test_queued_findings_and_filed_issues_reduce_into_state(run):
+    assert run.state["queued_findings"] == [] and run.state["finding_issues"] == {}
+    run.emit("findings_queued", phase="review", findings=[F1, F2])
+    run.emit("finding_issue_opened", digest=F1["digest"], issue=101, url="https://github.com/o/r/issues/101",
+             key="review/branch_review", severity="medium")
+    assert run.state["queued_findings"] == [F1, F2]
+    assert run.state["finding_issues"] == {F1["digest"]: {
+        "issue": 101, "url": "https://github.com/o/r/issues/101", "key": "review/branch_review", "severity": "medium"}}
+    run.emit("findings_queued", phase="review", findings=[{**F2, "digest": "f" * 12}])
+    assert [f["digest"] for f in run.state["queued_findings"]] == [F1["digest"], F2["digest"], "f" * 12]
+    assert state_json(run) == replay(run.events.read()) == run.state
+
+
+def test_a_finding_issue_event_without_its_fields_is_refused(run):
+    with pytest.raises(EventError, match="url"):
+        run.emit("finding_issue_opened", digest="d" * 12, issue=1)
+    with pytest.raises(EventError, match="findings"):
+        run.emit("findings_queued", phase="review")
+    with pytest.raises(EventError, match="digest"):
+        run.emit("finding_issue_failed", error="boom")
+    with pytest.raises(EventError, match="label"):
+        run.emit("finding_label_failed", error="boom")
+    assert run.state["queued_findings"] == [] and run.state["finding_issues"] == {}
+
+
+def test_a_run_from_before_queued_findings_still_loads():
+    old = initial_state()
+    del old["queued_findings"], old["finding_issues"]  # state.json written before this change
+    state = reduce(old, _claim_event(1, "findings_queued", phase="review", findings=[F1]))
+    state = reduce(state, _claim_event(2, "finding_issue_opened", digest=F1["digest"], url="u", issue=3))
+    assert state["queued_findings"] == [F1] and state["finding_issues"][F1["digest"]]["issue"] == 3

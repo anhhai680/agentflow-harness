@@ -280,6 +280,7 @@ flowchart TB
 | | `carry.py` | Decides whether a plan task may resume the previous task's session. |
 | | `preflight.py` | Checks once that this machine can run the lane's gates. |
 | **Autonomy** | `autonomy.py` | `Resolver` sessions for stops, refine rounds on blocking findings, auto-answers to recommended questions (except `boundary` questions). |
+| | `finding_issues.py`, `finding_issue_lane.py` | Review findings queued by `autonomy.residual_findings: issue`, filed as one GitHub issue each after `finish` opens the PR (`finding_untracked` when one cannot be). |
 | | `doubt.py` | Adversarial review of a spec or plan before approval, reconcile rounds, dispositions and stop rules. |
 | | `overlays.py` | The security overlay: extra skills, a review agent and an approval note when `security_path` holds. |
 | **Safety** | `guards.py` | Refuses forbidden paths, `.agentflow/**`, moving `HEAD`, user-only skills and rejected trailers. |
@@ -530,7 +531,7 @@ flowchart TB
     K -->|yes| Inbox
 ```
 
-**Precedents** (`precedent.py`, `precedent_lane.py`, K4): with `autonomy.precedent: observe`, a raise of questions first looks in the run's pinned graph snapshot for an earlier human decision. A read-only session proposes at most one candidate and option per question, `precedent.dispose` checks it, and an accepted one is written into the inbox block and the dashboard card (`precedent_found`). The runner then never takes that set by itself (`autonomy.runner_settles`); the person's answer records `precedent_agreed`, and the `precedent_agreement` signal measures how often it matched.
+**Precedents** (`precedent.py`, `precedent_lane.py`, K4): with `autonomy.precedent: observe`, a raise of questions first looks in the run's pinned graph snapshot for an earlier human decision. A read-only session proposes at most one candidate and option per question, `precedent.dispose` checks it, and an accepted one is written into the inbox block and the dashboard card (`precedent_found`). The runner then never takes that set by itself (`autonomy.runner_settles`); the person's answer records `precedent_agreed`, and the `precedent_agreement` signal measures how often it matched. With `autonomy.precedent: auto` (K5), `runner_settles` settles a whole set when `precedent.settles_in_auto` says every question has an accepted precedent, and `Resolver.take_over` emits `precedent_applied` and answers `by: "precedent"` (`MACHINE_BY`).
 
 **`merge_failed`** (a stop of the `ci` step, `config.NEVER_RESOLVED`): GitHub refused the auto-merge for a reason other than a moved head (a disallowed method, permissions, an outage). No resolver session retries a merge. `approve` waits for CI once more and tries the merge once; `reject` ends the run with the PR left ready for review.
 

@@ -805,8 +805,9 @@ def test_the_settings_form_has_who_takes_the_findings_left_after_the_rounds(ship
     from agentflow.config import RESIDUAL_MODES
 
     field = _fields(shipped)[("autonomy", "residual_findings")]
-    assert field["label"] == "Medium findings left after the rounds"
-    assert (field["kind"], field["options"], field["value"]) == ("enum", list(RESIDUAL_MODES), None)  # unset here
+    assert field["label"] == "Medium and high findings left after the rounds"
+    assert (field["kind"], field["options"], field["value"]) == ("enum", ["human", "carry", "issue"], None)  # unset here
+    assert field["options"] == list(RESIDUAL_MODES)
     proposal = form(shipped, (["autonomy", "residual_findings"], "carry"))
     assert not proposal.errors, proposal.errors
     config_edit.save(shipped, proposal)
@@ -814,7 +815,19 @@ def test_the_settings_form_has_who_takes_the_findings_left_after_the_rounds(ship
     with pytest.raises(EditError):
         form(shipped, (["autonomy", "residual_findings"], "ignore"))  # not a mode
     sparse = _fields(_sparse(sparse_repo))
-    assert sparse[("autonomy", "residual_findings")]["help"].startswith("human | carry")  # the engine's comment
+    assert sparse[("autonomy", "residual_findings")]["help"].startswith("human | carry | issue")  # the engine's comment
+
+
+def test_the_settings_form_saves_the_issue_mode(shipped):
+    from agentflow.config import validate
+
+    proposal = form(shipped, (["autonomy", "residual_findings"], "issue"))
+    assert not proposal.errors, proposal.errors
+    config_edit.save(shipped, proposal)
+    assert yaml.safe_load(shipped.read_text(encoding="utf-8"))["autonomy"]["residual_findings"] == "issue"
+    cfg = load_config(shipped)
+    assert cfg.autonomy["residual_findings"] == "issue"
+    assert not [i for i in validate(cfg, REPO) if i.path == "autonomy.residual_findings"]
 
 
 def test_a_hard_budget_set_in_the_user_file_is_read_only(sparse_repo):
@@ -1182,14 +1195,14 @@ def test_the_issue_sync_fields_round_trip(sparse_repo):
     path = _sparse(sparse_repo)
     fields = _fields(path)
     assert (fields[("issues", "sync_label")]["value"], fields[("issues", "sync_label")]["source"]) == ("", "engine")
-    assert fields[("issues", "lane_labels")]["value"] == {"bug": "bug"}
+    assert fields[("issues", "lane_labels")]["value"] == {"bug": "bug", "agentflow:review-finding": "bug"}
     proposal = _sparse_form(path, (["issues", "sync_label"], "agentflow"), (["issues", "sync_lane"], "bug"),
                             (["issues", "lane_labels"], {"bug": "bug", "type: bug": "bug"}))
     assert not proposal.errors, proposal.errors
     config_edit.save(path, proposal)
     cfg = load_config(path)
     assert (cfg.issues.sync_label, cfg.issues.sync_lane) == ("agentflow", "bug")
-    assert cfg.issues.lane_labels == {"bug": "bug", "type: bug": "bug"}
+    assert cfg.issues.lane_labels == {"bug": "bug", "agentflow:review-finding": "bug", "type: bug": "bug"}  # maps merge
 
 
 def test_a_star_sync_label_saves_and_validates(sparse_repo):
@@ -1962,6 +1975,11 @@ def test_precedent_is_protected(shipped):
     assert "autonomy.precedent" in config_edit._PROTECTED_KEYS
     with pytest.raises(Refused):
         form(shipped, (["autonomy", "precedent"], "observe"))
+
+
+def test_settings_cannot_set_precedent_auto(shipped):
+    with pytest.raises(Refused):
+        form(shipped, (["autonomy", "precedent"], "auto"))
 
 
 def test_precedent_max_age_days_field(shipped):

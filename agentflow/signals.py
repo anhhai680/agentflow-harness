@@ -161,8 +161,10 @@ FAMILIES: dict[str, tuple[str, bool]] = {
     "turns_to_first_edit": ("lower", True),   # a phase: mean API call of a fresh session that first edited a file
     "context_tokens": ("lower", True),        # a phase: mean tokens of the graph context a prompt carried
     "questions_to_human": ("lower", False),   # answers a person gave to the run's questions
+    "precedents_applied": ("higher", False),  # answers the runner took from an accepted precedent, present only for a run that did
     "auto_merged": ("higher", False),         # pull requests the runner merged itself, present only for a run that did
     "auto_merge_skipped": ("lower", True),    # a reason: times the runner left a pull request for a person to merge
+    "findings_filed": ("lower", False),       # GitHub issues filed for review findings, present only for a run that filed one
 }
 # Families that count events: a run with none has a true 0, so a key absent from a run's signals reads as 0 here.
 # The plain ones (`ci_rounds`, `rollovers`, `progress_not_updated`) are always present, and `fix_attempts` and
@@ -173,7 +175,8 @@ COUNT_FAMILIES = frozenset({"fix_attempts", "guard_trips", "permission_denied", 
                             "gate_reruns", "refine_rounds", "effort_escalations", "undersized",
                             "sizer_fallbacks", "full_suite_runs", "route_upgrades", "compactions", "usage_holds",
                             "parked_units", "park_resume_rework", "waves", "parallel_demoted", "scope_violations",
-                            "waves_dissolved", "parallel_candidates", "questions_to_human", "auto_merge_skipped"})
+                            "waves_dissolved", "parallel_candidates", "questions_to_human", "auto_merge_skipped",
+                            "findings_filed"})
 DOUBT_FIELDS = (("doubt_blocking", "first_blocking"), ("doubt_rounds", "rounds"), ("doubt_noise", "noise"),
                 ("doubt_misread", "misread"), ("doubt_open", "open"), ("doubt_actionable", "actionable"))
 RECONCILE = "reconcile"  # `phase_rejected.kind` of a round the runner opens on a doubt review's findings
@@ -182,6 +185,7 @@ USAGE_HOLD = "usage limit"  # `run_held.reason` of a run waiting for its plan's 
 TASK_PREFIX = re.compile(r"^(.*?/task-\d+)(?:/|$)")  # a plan task's key: `<phase>/<step>/task-<n>`
 DISSOLVED = "dissolved"  # `parallel_demoted.reason` of a task a dissolved wave handed back: counted by the dissolve
 BUILD = "build"  # the phase whose window `agent_parallelism` measures
+MACHINES = ("runner", "precedent")  # `hitl_answered.by` of what no person answered
 RUNNER = "runner"  # `phase_rejected.by` for what the runner settles itself; a person's name is never this
 WOULD = "would_auto_approve"  # the event the approval ramp records just before a phase raises its approval
 
@@ -430,9 +434,9 @@ def _precedent_agreement(events: list[dict]) -> dict[str, float]:
 
 
 def _questions_to_human(events: list[dict]) -> int:
-    """The answers of the `hitl_answered` events a person gave (the runner's own answers are not questions to one)."""
+    """The answers of the `hitl_answered` events a person gave (the runner's own and a precedent's answers are not questions to one)."""
     return sum(len(ev["answers"]) for ev in events
-               if ev.get("type") == "hitl_answered" and ev.get("by") != RUNNER and isinstance(ev.get("answers"), (dict, list)))
+               if ev.get("type") == "hitl_answered" and ev.get("by") not in MACHINES and isinstance(ev.get("answers"), (dict, list)))
 
 
 def _lead_time(events: list[dict]) -> dict[str, float]:
@@ -613,6 +617,8 @@ def run_signals(events: list[dict], metrics: dict, *, full_suite: Collection[str
             plain["usage_holds"] += 1
         elif etype == "pr_merged":
             plain["auto_merged"] += 1
+        elif etype == "finding_issue_opened":
+            plain["findings_filed"] += 1
         elif etype == "auto_merge_skipped":
             if ev.get("reason"):
                 counts["auto_merge_skipped"][str(ev["reason"])] += 1
@@ -625,6 +631,8 @@ def run_signals(events: list[dict], metrics: dict, *, full_suite: Collection[str
                                                "usage_holds")})
     if plain["auto_merged"]:  # only a run whose pull request the runner merged
         out["auto_merged"] = plain["auto_merged"]
+    if plain["findings_filed"]:  # only a run that filed a finding as an issue
+        out["findings_filed"] = plain["findings_filed"]
     if routed:  # only a run that was triaged has a route to upgrade
         out["route_upgrades"] = plain["route_upgrades"]
     if speculated:  # only a run that planned ahead has a plan to redo
@@ -668,6 +676,8 @@ def run_signals(events: list[dict], metrics: dict, *, full_suite: Collection[str
     out.update(_agent_parallelism(events, metrics))
     out.update(_graph_signals(events))
     out.update(_precedent_agreement(events))
+    if applied := sum(1 for ev in events if ev.get("type") == "precedent_applied"):
+        out["precedents_applied"] = applied
     out["questions_to_human"] = _questions_to_human(events)
     return out
 

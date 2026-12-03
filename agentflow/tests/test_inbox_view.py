@@ -197,3 +197,10 @@ def test_a_card_without_a_precedent_or_after_its_answer_has_none(flow_repo):
     run.emit("hitl_raised", kind="blocked", key="build/x", summary="why")
     (item,) = inbox_view(flow_repo.root, flow_repo.cfg, datetime.now(UTC))["items"]
     assert item["precedents"] == []
+
+
+def test_recent_skips_precedent_answers(flow_repo):
+    run = awaiting(flow_repo, phase="define")
+    run.emit("hitl_answered", by="precedent", key="define/x", answers={"q1": "A"}, precedents=["q1"])
+    run.emit("hitl_answered", by="runner", key="define/y", answers={"q1": "A"})
+    assert inbox_view(flow_repo.root, flow_repo.cfg, datetime.now(UTC))["recent"] == []

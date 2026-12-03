@@ -1590,3 +1590,48 @@ def test_a_partial_answer_writes_no_agreement_yet(run, cfg, macos_calls):
     run.emit("precedent_found", key="plan/grill", entries=[FOUND_B])
     assert answer(run, "plan/grill", {"q1": "B"}, "alice") is False
     assert _agreed(run) == []
+
+
+APPLIED_LINES = ["Applied precedent: option B, previously decided at docs/x.md:12", "> We keep it."]
+
+
+def test_answer_by_precedent_records_no_agreement_and_lists_precedents(run, cfg, macos_calls):
+    _raise_with_precedent(cfg, run)
+    assert answer(run, "plan/grill", {"q1": "B"}, by="precedent", precedents=["q1"]) is True
+    (answered,) = [e for e in run.events.read() if e["type"] == "hitl_answered"]
+    assert answered["by"] == "precedent" and answered["precedents"] == ["q1"]
+    assert _agreed(run) == []
+
+
+def test_answer_by_person_has_no_precedents_field(run, cfg, macos_calls):
+    raise_hitl(cfg, run, "needs_human", "plan/grill", "need a call", [one_question("q1")])
+    assert answer(run, "plan/grill", {"q1": "B"}, "alice") is True
+    (answered,) = [e for e in run.events.read() if e["type"] == "hitl_answered"]
+    assert "precedents" not in answered
+    assert {"by", "key", "answers"} <= set(answered)
+
+
+def test_write_applied_inserts_before_answer_and_drops_proposal(tmp_path):
+    path = tmp_path / "inbox.md"
+    qs = [one_question("q1"), one_question("q2")]
+    render_inbox(path, "t", "s", qs, precedents={"q1": PRECEDENT_LINES})
+    hitl.write_applied(path, {"q1": APPLIED_LINES})
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = lines.index("### q1 — " + QUESTION)
+    end = lines.index("### q2 — " + QUESTION)
+    section = lines[start:end]
+    assert section.index(APPLIED_LINES[0]) < section.index("> We keep it.") < section.index("Answer: ")
+    assert not any(line.startswith("Precedent: option") or line.startswith("Model's reason") for line in lines)
+    assert lines.count("> We keep it.") == 1
+    assert parse_answers(path) == {"q1": "", "q2": ""}
+    once = path.read_bytes()
+    hitl.write_applied(path, {"q1": APPLIED_LINES})
+    assert path.read_bytes() == once
+
+
+def test_write_applied_ignores_an_id_the_file_has_not(tmp_path):
+    path = tmp_path / "inbox.md"
+    render_inbox(path, "t", "s", [one_question("q1")])
+    before = path.read_bytes()
+    hitl.write_applied(path, {"q9": APPLIED_LINES})
+    assert path.read_bytes() == before

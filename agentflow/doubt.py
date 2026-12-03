@@ -338,8 +338,8 @@ def parse_dispositions(raw: object, ids: set[str]) -> list[Disposition]:
 def answered_boundary(events: list[dict], key: str, since_seq: int) -> set[str]:
     """The finding ids a human answered in this round: the `hitl_raised` on `key` after `since_seq` (the round's
     `phase_rejected`) holds a question of kind `boundary` whose `id` is the finding's id, and a later
-    `hitl_answered` on `key`, by someone other than the runner, gives that question a non-empty answer."""
-    from agentflow.autonomy import AUTO_BY
+    `hitl_answered` on `key`, by a person (not the runner or a precedent), gives that question a non-empty answer."""
+    from agentflow.autonomy import MACHINE_BY
 
     found: set[str] = set()
     for index, event in enumerate(events):
@@ -348,7 +348,7 @@ def answered_boundary(events: list[dict], key: str, since_seq: int) -> set[str]:
         asked = {q["id"] for q in event.get("questions") or []
                  if isinstance(q, dict) and q.get("kind") == "boundary" and isinstance(q.get("id"), str)}
         for later in events[index + 1:]:
-            if later.get("type") == "hitl_answered" and later.get("key") == key and later.get("by") != AUTO_BY:
+            if later.get("type") == "hitl_answered" and later.get("key") == key and later.get("by") not in MACHINE_BY:
                 answers = later.get("answers")
                 if isinstance(answers, dict):
                     found |= {qid for qid in asked if str(answers.get(qid) or "").strip()}

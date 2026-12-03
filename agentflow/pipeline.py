@@ -57,11 +57,12 @@ from agentflow.autonomy import (
     finding_rounds,
     findings_note,
     phase_findings,
+    queues,
     round_limit,
     runner_settles,
 )
 from agentflow import (
-    auto_merge, backlog_writes, claim_sync, constraint, doubt, governor, graph_pin, pack, preflight, route_lane, run_env, safeio, slots, speculation,
+    auto_merge, backlog_writes, claim_sync, constraint, doubt, finding_issues, governor, graph_pin, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source,
 )
 from agentflow.commit_checks import runner_head
@@ -82,11 +83,12 @@ from agentflow.gitops import (
     diff_stat,
     excluding,
     head,
+    read_blob,
     restore_paths,
     uncommitted_paths,
 )
 from agentflow.guards import snapshot
-from agentflow.hitl import notify_run, open_refine, parks_first, raise_hitl
+from agentflow.hitl import clean_fact, notify_run, open_refine, parks_first, raise_hitl
 from agentflow.intake import gather, save
 from agentflow.issue_status import mark, release
 from agentflow.lanes import Executor, Outcome, footer_next
@@ -655,6 +657,14 @@ class _Loop:
             notify_run(self.cfg, self.run, f"carried {len(blocking)} medium finding(s) of {name} to the pull request")
             self.hand_off(names, index, executor)
             return None
+        security = overlays.security_path(self.cfg, executor.ctx)
+        if queues(self.cfg, self.run.state["pipeline"], security, blocking):  # `residual_findings: issue`: filed at `finish`
+            self.run.emit("findings_queued", phase=name,
+                          findings=[{**f, "digest": finding_issues.digest(self.run.id, f)} for f in blocking])
+            self.run.emit("phase_approved", by=AUTO_BY, phase=name, sha=head(self.worktree), queued=len(blocking))
+            notify_run(self.cfg, self.run, f"queued {len(blocking)} finding(s) of {name} to file as issues")
+            self.hand_off(names, index, executor)
+            return None
         raise_phase_approval(self.cfg, self.run, name)
         return self.speculate(names, index, executor)
 
@@ -1137,6 +1147,40 @@ def _triage_section(cfg: Config, run: Run, phase: str) -> str:
     return _section("Triage", [line for line in text.decode("utf-8", errors="replace").splitlines()[1:] if line.strip()], "##")
 
 
+def _precedent_lines(run: Run, phase: str) -> list[str]:
+    """One line for each precedent the runner applied in `phase`, with its question and the option's label from the
+    question set's raise; a citation the phase's artifacts (read at the worktree's head) do not carry is marked."""
+    from agentflow import precedent
+
+    events = run.events.read()
+    applied = [e for e in precedent.applied_events(events, "")
+               if str(e.get("key") or "").split("/")[0] == phase]
+    if not applied:
+        return []
+    worktree = Path(run.state.get("worktree") or run.repo)
+    try:
+        sha = head(worktree)
+    except GitError:
+        sha = ""
+    texts = [(read_blob(worktree, sha, path, 2_000_000) or b"").decode("utf-8", errors="replace")
+             for path in _artifacts(run, phase)] if sha else []
+    lines = []
+    for e in applied:
+        key, qid, option = str(e.get("key")), str(e.get("question")), str(e.get("option"))
+        raised = [r for r in events if r.get("type") == "hitl_raised" and r.get("key") == key]
+        question = next((q for r in raised[-1:] for q in r.get("questions") or []
+                         if isinstance(q, dict) and q.get("id") == qid), {})
+        label = next((o.get("label") for o in question.get("options") or []
+                      if isinstance(o, dict) and o.get("key") == option), None)
+        cite = precedent.quote(e.get("cite") or "", precedent.CITE_MAX)
+        line = (f"- `{key}` {qid} (option {option}): {clean_fact(str(question.get('question') or ''))} → "
+                f"{clean_fact(str(label or option))}, from {precedent.cite_source(cite)}")
+        if precedent.cite_needle(cite) not in "\n".join(texts):
+            line += " — citation missing from the spec"
+        lines.append(line)
+    return lines
+
+
 def approval_text(cfg: Config, run: Run, phase: str) -> str:
     """The inbox page for `<phase>_approved`, built from `phase_approval.show`."""
     round_ = (run.state["phases"].get(phase) or {}).get("round", 0)
@@ -1163,6 +1207,9 @@ def approval_text(cfg: Config, run: Run, phase: str) -> str:
     if triage:
         shown.insert(0, triage)  # what a human is approving first: the upgrade path, with its bump size
     lead += _approval_note(cfg, run, phase)
+    applied = _precedent_lines(run, phase)
+    if applied:
+        shown.append(_section("Precedents applied:", applied, "##"))
     names = list(cfg.phases)
     nxt = (speculation.due(cfg, run, names, names.index(phase), (run.state.get("options") or {}).get("to_phase"))
            if phase in names else None)
