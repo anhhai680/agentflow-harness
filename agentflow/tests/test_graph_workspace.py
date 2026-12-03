@@ -12,6 +12,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -753,16 +754,18 @@ def test_a_deadline_that_passes_mid_relink_releases_the_lock_and_keeps_the_file(
     build_all()
     opened: list[sqlite3.Connection] = []
     real = graph_store.open_read
+    clock = [0.0]  # relink's own clock, so the deadline passes inside the first open however slow the machine is
 
     def slow(path, *args, **kwargs):
         conn = real(path, *args, **kwargs)
         opened.append(conn)
-        time.sleep(0.5)  # the deadline passes while the first store is open
+        clock[0] += 1.0  # the deadline passes while the first store is open
         return conn
 
     monkeypatch.setattr(graph_store, "open_read", slow)
+    monkeypatch.setattr(graph_workspace, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     with pytest.raises(graph_build.BuildError, match=graph_build.TIMED_OUT):
-        relink(deadline=time.monotonic() + 0.25)
+        relink(deadline=0.25)
     assert len(opened) == 1
     with pytest.raises(sqlite3.ProgrammingError):
         opened[0].execute("SELECT 1")  # closed on the way out
@@ -781,9 +784,10 @@ def test_the_deadline_is_checked_inside_an_offer_or_ask_read(workspace, monkeypa
     monkeypatch.setattr(graph_store, "CHECK_EVERY", 1)
     raised: list[str] = []
     real = graph_store.offer
+    clock = [0.0]  # relink's own clock, so the deadline passes inside the read however slow the machine is
 
     def slow(conn, repo_id, **kwargs):
-        time.sleep(1.5)  # past the deadline after `_read`'s own check: only a check inside the read sees it
+        clock[0] += 2.0  # past the deadline after `_read`'s own check: only a check inside the read sees it
         try:
             return real(conn, repo_id, **kwargs)
         except graph_build.BuildError as exc:
@@ -791,8 +795,9 @@ def test_the_deadline_is_checked_inside_an_offer_or_ask_read(workspace, monkeypa
             raise
 
     monkeypatch.setattr(graph_store, "offer", slow)
+    monkeypatch.setattr(graph_workspace, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     with pytest.raises(graph_build.BuildError, match=graph_build.TIMED_OUT):
-        relink(deadline=time.monotonic() + 1.0)
+        relink(deadline=1.0)
     assert raised == [graph_build.TIMED_OUT] and links() == before
 
 

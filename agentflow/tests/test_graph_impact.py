@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 import test_graph_workspace as wks
 from conftest import run_git
+from test_graph_build import need_grammars
 
 from agentflow import flow, graph_build, graph_impact, graph_links, graph_pin, graph_report, graph_store, graph_workspace, pack
 from agentflow.graph_impact import Group, Here, Impact, impact, label, row_text, safe_row
@@ -51,6 +52,14 @@ def user_file(workspace):
         return wks.write_user([workspace.lib, workspace.app, workspace.stray], graph)
 
     return write
+
+
+def exact_js() -> None:
+    """web.js is read by the TypeScript-family walker. The workspace fixture builds offline, so on a cold uv cache (a test
+    worker that ran no grammar test first) it read web.js coarse: fetch the grammars, build again, then relink."""
+    need_grammars()
+    wks.build_all()
+    graph_workspace.relink()
 
 
 def impact_cli(capsys, *argv: str) -> tuple[int, str]:
@@ -95,6 +104,7 @@ PROTO_LINE = "proto/app/v1/app.proto:3 imports toylib/greet/v1/greet.proto (prot
 
 
 def test_impact_lists_the_proto_consumer(workspace, capsys, monkeypatch):  # K3b success criterion 1
+    exact_js()  # web.js:1's package row is `exact` only when web.js was read exactly
     monkeypatch.chdir(workspace.lib)
     code, out = impact_cli(capsys, "--path", GREET_PROTO)
     assert code == 0 and out.startswith("Impact of 1 changed path (index at ")
@@ -748,6 +758,7 @@ def test_routes_at_is_bounded_and_a_hostile_store_is_read_as_data(tmp_path):
 
 
 def test_calls_of_reads_a_files_stored_calls(workspace):
+    exact_js()
     conn = graph_store.open_read(graph_store.path_for(pack.state_dir(workspace.app)))
     try:
         assert graph_store.calls_of(conn, "web.js") == [("call:GET:/v1/users/:", 5), ("call:GET:/invoices", 6)]

@@ -39,6 +39,7 @@ jobs:
           git config --global user.name "ci"
           git config --global user.email "ci@example.com"
           git config --global init.defaultBranch main
-      # Same command as the pack's `engine_tests` gate (.agentflow/config.yaml).
+      # Same command as the pack's `engine_tests` gate (.agentflow/config.yaml), without its JUnit report.
+      # -n auto (pytest-xdist) runs the tests on every core of the runner.
       - name: pytest
-        run: uv run --no-project --python 3.12 --with pyyaml --with pytest pytest agentflow/tests --import-mode=prepend -q
+        run: uv run --no-project --python 3.12 --with pyyaml --with pytest --with pytest-xdist pytest agentflow/tests --import-mode=prepend -q -n auto

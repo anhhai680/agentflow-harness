@@ -152,6 +152,19 @@ def test_cancel_kills_agent_pid(pipe):
         cancel(watcher, by="me", cfg=pipe.cfg)
 
 
+def test_ps_reads_the_whole_command_line_whatever_the_terminal_width(monkeypatch):
+    from agentflow import run_control
+    monkeypatch.setenv("COLUMNS", "40")  # procps `ps` cuts its last column to $COLUMNS (pytest-xdist workers set 80)
+    marker = "fake_agent_" + "x" * 80 + ".py"
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", marker], start_new_session=True)
+    try:
+        info = wait_until(lambda: run_control._ps(proc.pid))
+        assert info[1].endswith(marker)
+    finally:
+        proc.kill()
+        proc.wait()
+
+
 def test_cancel_never_signals_a_process_it_cannot_verify(pipe):
     run = pipe.new_run()
     stranger = subprocess.Popen(["sleep", "30"], start_new_session=True)  # not an agent command
