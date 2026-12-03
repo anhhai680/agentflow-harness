@@ -7,6 +7,8 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.35] - 2026-12-04
+
 ### Fixed
 - A review that comes back clean after a fix round no longer leaves its earlier findings under the PR body's "Findings left open": a non-approval phase now records an empty `step_findings` for each finished review step, as the doubt-review phases already did (#95).
 - Ending an agent session whose process had just exited no longer raises on macOS, where `killpg` answers `EPERM` for a group whose leader is not yet reaped; a refusal for a running process still raises.

@@ -810,9 +810,12 @@ def _signal_group(proc: subprocess.Popen, sig: int) -> None:
         return
     except PermissionError:
         # macOS answers EPERM, not ESRCH, for a group whose leader has exited and is not yet reaped: nothing is left
-        # to signal. A refusal for a process that is still running is real and still raises.
-        if proc.poll() is None:
-            raise
+        # to signal. The leader may be mid-exit and not yet reapable, so give it a moment to finish. A refusal for a
+        # process that is still running after that is real and still raises.
+        try:
+            proc.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            raise PermissionError(1, "Operation not permitted") from None
 
 
 def _terminate(proc: subprocess.Popen) -> None:
