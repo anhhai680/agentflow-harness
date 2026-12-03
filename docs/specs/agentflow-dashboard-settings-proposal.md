@@ -313,6 +313,129 @@ All of these are additive, to existing routes. The one new route is the folder l
 
 This is the dashboard's first route that lists a filesystem path the client names. §5's security model is amended for it, and its slice is planned and reviewed with `security-and-hardening` and the `security-auditor` agent (§8).
 
+### 4.13 Contracts (API review, 2026-12-03)
+
+This section is the exact form of §4.11 and §4.12. Where the two differ, this section wins. It reuses the dashboard's conventions and decides none of its own:
+- **Errors**: every refusal is `{"error": "<sentence>"}` (`Handler._error`). The codes are 400 for a bad body, query or value, 404 for something the server doesn't hold, and 409 for a stale hash.
+- **Auth**: token, Host and Origin checks, as on every `/api/` route.
+- **Retries**: there are no idempotency keys. A save is guarded by `base_sha256` (409 when it is stale), and a preview writes nothing.
+- **Lists**: the lists are short and bounded, so they come in one piece, with no envelope and no cursor.
+- **Compatibility**: every change is additive. Today's fields keep their names, types and meaning.
+
+The pack form (`/api/config`) and Your settings (`/api/user-config`) stay **separate response models**: the fields added to one are never added to the other.
+
+#### `GET /api/config` (pack form; `config_edit.form_fields`)
+
+```
+{path, sha256, text, protected, protected_sources,          # unchanged
+ groups:   [{id: str, title: str}],                         # NEW: display order; only groups that hold a section below
+ sections: [Section]}                                       # now in display order: by group, then by the group's section order
+Section = {title, note, fields,                             # unchanged
+           id: str,                                         # NEW: see "Section ids"
+           group: str,                                      # NEW: one of groups[].id
+           layout?: "table"}                                # NEW: absent unless the section is a table
+PackField = {key, label, kind, value, present, source, help, target: "project",  # unchanged, as are min/max/
+                                                                                 # exclusive_min/options/value_kind/
+                                                                                 # optional/allow_empty/readonly/hint
+             inherited?: any,                               # NEW: present iff present == true and _Layers.below has the key;
+                                                            #      the raw value below (a map whole; a "@…" reference unresolved; may be null)
+             inherited_source?: "engine" | "starter:<name>",# NEW: present exactly when inherited is; the highest layer below that sets it
+             pack_value?: any,                              # NEW: present iff the user file sets the key or an entry of it
+                                                            #      (the field's readonly names the user config); see Open Question 1
+             row?: str, column?: str}                       # NEW: only in a layout "table" section
+```
+
+- **Section ids**: the title lowercased, with each run of characters outside `[a-z0-9]` turned into one `-` and any `-` at either end cut off (`Run defaults` → `run-defaults`, `Several runs at once` → `several-runs-at-once`). An agent section's id is `agent-` plus its name, slugged the same way (`agent-claude`). Ids are unique within a response. A later section whose id is already taken gets `-2`, `-3`, … added, in display order. No id is ever `protected` or `yaml`, which are the address's own entries (§4.9). Your settings' ids follow the same rule (`workspace`, `across-repositories`, `budgets`, `usage-window`, `reminders`, `models`, `dashboard`). The two scopes are separate namespaces, so the same id may appear in both.
+- **Order**: the groups follow §4.2's table. Within a group, the sections follow the table too. Agent sections come first in `agents`, in the pack's order of `agents:`, and Phases comes first in `approvals`. A section with no field for this pack is left out, as it is today. A group left with no section is left out of `groups`.
+- **Table sections**: only Phases, today. Every field of a `layout: "table"` section carries `row` and `column`:
+  - `row` is the phase name.
+  - `column` is `"A human approves"`, `"Resolver first"` or `"Model (by role)"`, and the columns appear in that order.
+  - `label` is unchanged, because a search falls back to plain rows (§4.6).
+  - The page builds the table from `row` and `column` alone, never from `key` or the title.
+- **The chip and action of §4.3** come only from these fields, never from the field's key:
+
+  | Field state | Chip | Action |
+  |---|---|---|
+  | `readonly` is set | `your config` when `source == "user"`, else today's read-only note | none (the action needs `!readonly`) |
+  | `present` and `inherited_source` set, and `value` equals `inherited` (JSON deep equality, map key order ignored) | `this pack = default` | Remove the line |
+  | `present` and `inherited_source` set, and the values differ | `this pack` | Use default (`inherited`) |
+  | `present`, but no `inherited_source` | `this pack` | none |
+  | not `present`, and `source` is `engine` or `starter:<name>` | that layer | none |
+  | not `present`, and `source` is `project` (no layer sets it) | `built-in default` | none |
+
+#### `GET /api/user-config` (Your settings; `config_edit.user_form_fields`)
+
+```
+{path, sha256, exists, editable, error, rescans,            # unchanged
+ groups:   [{id, title}],                                   # NEW, as above (_USER_GROUPS)
+ sections: [{title, note, fields, id, group}]}              # NEW id and group; never layout
+UserField = today's field (target: "user", optional: true, source: "user" | "engine")   # unchanged; no inherited, pack_value, row or column
+```
+
+When `present` is false, the placeholder "not set · repos use `<v>`" shows the field's `value`, which is today's engine default under your file.
+
+#### `POST /api/config/preview` and `POST /api/config/save`: the `null` rule
+
+The request and response bodies are unchanged. The order of the checks is unchanged too: an unknown key, then `readonly`, then a reference, then the value. A change `{key, value: null}` that reaches the value check is decided as follows:
+
+| Field | Result |
+|---|---|
+| `optional` (today: a phase's text `model`) | as today: the line is deleted |
+| the pack states the key, and `_Layers.below` has it | the line (a map: the whole key) is deleted through `_DELETE`, and the file is checked as usual |
+| the pack states the key, but `_Layers.below` doesn't have it | 400: `nothing below the pack sets <dotted key>; give it a value` |
+| the pack doesn't state the key | 400: `<dotted key> is not in the pack; there is no line to remove` |
+
+A protected key is still refused (400) before any of these checks, because it isn't in `_field_index`.
+
+#### `POST /api/user-config/preview` (the save answer is unchanged)
+
+```
+{base_sha256, sha256, diff, changed, ok, issues,            # unchanged (Proposal.as_dict)
+ repos_added: [str], repos_dropped: [str]}                  # NEW, preview only
+```
+
+- **How they're worked out**: `repo_set.resolve` runs on the proposed file's workspace settings and on the current file's, and these are the checkouts found by one and not the other. Each is written as `dashboard.home_path` writes it: `~/…` under the home folder, else the absolute path the user's own settings lead to. Each list is sorted, with no duplicates.
+- **When they're empty**: both lists are `[]` unless a change touches a key of `layers.WORKSPACE_SCAN` (`roots`, `repos`, `exclude`, `depth`) and the proposal has no error-level issue. A current file that doesn't load counts as finding no repositories.
+- **What they leave out**: `resolve`'s skipped entries.
+- **Where they appear**: in the preview's answer only. `/api/user-config/save` and `/api/user-config/default` still answer `{ok, sha256, restart, rescanned}`.
+
+#### `GET /api/user-config/folders` (§4.12)
+
+- It is a member of `USER_ROUTES`. It answers 404 under `/api/repos/<id>/` and 404 for a POST, like the other user routes, and it reads no repository.
+- **Query parameters**:
+  - `path`, exactly once.
+  - `stat`, absent or `1`.
+  - `depth`, absent or a whole number from 1 to `layers.MAX_WORKSPACE_DEPTH`. When it is absent, the saved file's `workspace.depth` applies, and failing that `layers.DEFAULT_WORKSPACE_DEPTH`.
+  - Other parameters (the `token`, for one) are ignored.
+  - A missing or repeated `path`, or a bad `stat` or `depth`, is 400.
+- **`path`'s form**: `~`, or `~/` followed by 1 to 32 names separated by `/`, after the query is percent-decoded. Anything that doesn't begin with `~` is 400 `path must be ~ or start with ~/`. That covers an absolute path, a relative one and `~user`.
+- **The walk**: from `Path.home()`. The home folder itself is taken as it is, without the `lstat` check. A part that fails any rule of §4.12 (it is empty, which covers a trailing or doubled `/`, or it is `.` or `..`, hidden, longer than 255 bytes, or holds `\0`, a part that isn't UTF-8, a symlink, a file, or a part that doesn't exist) answers 404 `no such folder`. The answer is the same whatever failed and wherever.
+- **Repository marks**:
+  - `repo` is true when `lstat(<folder>/.git)` succeeds and gives a folder or a regular file. A symlink isn't followed.
+  - `pack` is true when `lstat(<folder>/.agentflow)` gives a real folder and `lstat(<folder>/.agentflow/config.yaml)` gives a regular file. So `.agentflow` is never followed as a link.
+- **The answer** with no `stat`: 200 `{path: str, parent: str | null, found: int | null, entries: [{name: str, repo: bool, pack: bool, inside: int | null}], truncated: bool}`.
+  - `path` is the canonical form (`~` or `~/a/b`), and `parent` is that of its parent, or null at `~`.
+  - The listing examines at most `repo_set.MAX_CHILDREN` names of the folder, in name order, files included, as `repo_set._children` does. `truncated` is true when the folder had more.
+  - `entries` holds only those of the examined names that are real, non-hidden folders with UTF-8 names, in name order.
+- **The counts**:
+  - `found` counts the repositories `repo_set._children(<folder>, depth=…)` finds below the folder (the folder itself isn't counted).
+  - Each `inside` is the same count with the entry as the root.
+  - Each count applies the saved file's `workspace.exclude`; see Open Question 2.
+  - All of a request's counts share one budget of `repo_set.MAX_FOLDERS` listed folders. `found` is counted first, then the entries in order. A count that runs out of the budget is `null`, and so is every count after it.
+- **The answer** with `stat=1`: 200 `{found: int | null, repo: bool, pack: bool}`, the same values for the folder itself. There is no `entries` and no listing.
+- **Paths the route never sees**: the page never calls the route for a list entry that isn't written `~`-relative. It shows that entry's status itself; see Open Question 3. It never calls it for a bare folder name in `workspace.exclude` either, and shows "a folder name: left out wherever it appears" for one.
+
+#### Python interfaces other modules call
+
+- `config_edit._GROUPS` and `config_edit._USER_GROUPS`: `tuple[tuple[str, str, tuple[str, ...]], ...]`, as `(group id, title, section titles)` in display order. An `Agent: <name>` section belongs to `agents` and Phases to `approvals`, by rule rather than by title. A test checks that every section of `_SECTIONS` and `_USER_SECTIONS` maps to exactly one group (§4.11).
+- `config_edit.section_id(title: str) -> str`: the slug rule above. Uniqueness is applied where the sections are listed.
+- `config_edit.Proposal`: gains `repos: tuple[list[str], list[str]] | None = None`. Only `propose_user` sets it, and `as_dict` writes `repos_added`/`repos_dropped` only when it isn't `None`, so `/api/config/*` answers are unchanged.
+- `repo_set.Budget`: a small mutable class holding `left: int`. `_children(root, skipped, entry, depth, exclude, budget: Budget | None = None)` spends one unit per folder listed below the root and stops when `left` is 0. With `None` it makes a fresh `Budget(MAX_FOLDERS)`, so `resolve`'s behaviour doesn't change. A walk stopped by the budget is reported to its caller as `Budget.left == 0` after the call.
+- `folders.py` (new; pure apart from the `lstat`s and `scandir` it names):
+  - `parse(text: str) -> tuple[str, ...]`: the names after `~`. It raises `folders.BadPath` (400) when the form is wrong and `folders.NotFound` (404) when a name fails a §4.12 rule.
+  - `listing(home: Path, names: tuple[str, ...], depth: int, exclude: tuple[str, ...]) -> dict` and `stat(home, names, depth, exclude) -> dict` return the two answers above. They raise `folders.NotFound` when the walk refuses a part.
+  - `dashboard.py` maps `BadPath` to 400 and `NotFound` to 404, and takes `home` from `Path.home()`, never from the request.
+
 ---
 
 ## 5. What stays exactly as it is
@@ -460,6 +583,21 @@ Settled by grilling on 2026-12-03. Each decision is written into the section it 
 | D11 | Three PRs, in order: SU1 catalog, SU2 layout, SU3 find and fix; D13 adds SU4, the workspace picker, after SU2 | §8 |
 | D12 | Each category in the left nav collapses and expands. Only the current section's group is open by default, the open set is remembered per scope, a route to a section opens its group, a search opens exactly the groups with matches, and a collapsed heading carries its sections' strongest dot | §4.2 |
 | D13 | Workspace folders are chosen in a folder browser the server serves, never a native browser picker, which can't give a path. Roots, repos and exclude become path lists with **Choose a folder… / Choose a repository…** and a typed path kept next to them. The default becomes a select of the workspace's repositories. Browsing is confined to your home folder, and a path elsewhere is still typed. It ships as SU4 | §4.12, §8 |
+
+## Open Questions
+
+These came up in the API review (§4.13). None of them changes a decision of §11.
+
+1. **What `pack_value` holds when the pack doesn't state the key.** §4.11 says "the pack's own value, or null". But the row reads "over this pack's N" (§4.3), and when the pack doesn't state the key, N could be either null or the value the repositories get without your file. Options:
+   - (A, recommended) The value the pack, starter and engine layers give together, without the user file, and null only when none of them sets it. `present` already tells whether the pack itself states it.
+   - (B) Only the pack's own line, else null, as §4.11 reads now.
+2. **Whether a folder's counts (`found`, `inside`, "finds N") apply `workspace.exclude`.** §4.12 says the counts follow `workspace.depth`, the edited value, but doesn't mention `exclude`. Either way, the Review step's `repos_added`/`repos_dropped` stays exact. Options:
+   - (A, recommended) Apply the saved file's `workspace.exclude`, as the scan does, so a count matches what a save of that root finds today.
+   - (B) Ignore `exclude`, so the count shows every repository the folder holds.
+   - (C) Apply the edited, unsaved `exclude`, passed as repeated query parameters. That widens the route's input.
+3. **The status line of a list entry that isn't written `~`-relative.** §4.12 says "outside your home folder: not checked". But an absolute path such as `/Users/me/code` may be under the home folder, and the page doesn't know the home folder's path, because no route sends it. Options:
+   - (A, recommended) "an absolute path: not checked". It is true whatever the path, and it exposes nothing new.
+   - (B) Keep the wording, and have `GET /api/user-config` send the home folder's path so that the page can tell the two cases apart. That puts a local path in an answer, which §5 has avoided so far.
 
 ## Verification
 
