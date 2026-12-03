@@ -130,8 +130,8 @@ The 19 repository sections and 7 user sections are put into **groups by job**:
 |---|---|---|
 | Repository | Runs (`runs`) | Run defaults, Recovery, Environment |
 | | Agents and models (`agents`) | Agent: `<name>` (one per agent), Effort, Context |
-| | Approvals and autonomy (`approvals`) | Phases, Autonomy, Human in the loop, Route |
-| | Throughput (`throughput`) | Parallel build, Several runs at once, Usage window |
+| | Approvals and autonomy (`approvals`) | Phases, Autonomy, Human in the loop |
+| | Throughput (`throughput`) | Route, Parallel build, Several runs at once, Usage window |
 | | Memory and graph (`memory`) | Memory, Knowledge graph |
 | | GitHub (`github`) | Issues, CI, Vulnerabilities |
 | | Dashboard and backlog (`dashboard`) | Dashboard, **Backlog** (new: the 7 `dashboard.backlog.*` and `backlog.*` fields move out of Dashboard) |
@@ -598,6 +598,9 @@ None.
 - **Q1 — What `pack_value` holds when the pack doesn't state the key.** The value the engine, starter and pack layers give together, without the user file, or `null` when none of them sets it; `present` says whether the pack itself states it (D14; §4.11, §4.13 `PackField`).
 - **Q2 — Whether a folder's counts apply `workspace.exclude`.** Yes, the saved file's, as the scan does; the route's input stays `path`, `stat` and `depth` (D15; §4.13 "The counts").
 - **Q3 — The status line of an entry that isn't `~`-relative.** "an absolute path: not checked", with no API change and no home path sent to the page (D16; §4.12, §4.13, §10).
+
+**Resolved (2026-12-04, build question, answered by a human)**
+- **Q4 — Where Route sits, so a sparse pack's largest group stays within 30 fields.** On a sparse pack Approvals and autonomy held 31 fields (Phases 18, Autonomy 8, Human in the loop 4, Route 1). The Route section moves to Throughput (route triage is part of the throughput design): Approvals and autonomy has 30 fields and Throughput 10 (§4.2 group table, §10 group cap).
 
 ## Verification
 
