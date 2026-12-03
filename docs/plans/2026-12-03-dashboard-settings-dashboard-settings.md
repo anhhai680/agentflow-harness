@@ -376,7 +376,7 @@ Expected: PASS
     - A map is removed whole and `_own_entries` is not called.
     - `_check_value` is unchanged.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_null_removes_a_line_that_repeats_the_default_and_keeps_comments(sparse_repo):
@@ -478,19 +478,19 @@ def test_a_null_preview_removes_exactly_the_pack_line(dash):
 
 Match the expected `-` line to the fixture's actual text (`agentflow/tests/fixtures/packs/python/.agentflow/config.yaml` line 65, plus any trailing comment on it). The fixture itself is not edited.
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py agentflow/tests/test_dashboard.py -k "null" --import-mode=prepend -q`
 Expected: the new removal tests FAIL, because today `_check_value` refuses `null` with "… must be …". The protected, read-only and optional tests may already pass; keep them as pins. `test_an_optional_text_field_set_to_null_removes_the_key` still PASSES.
 
-- [ ] **Step 3: Implement** `_null_removal`, `_drop_emptied` and the branch in `_apply_changes`, as in Interfaces. Update the `_apply_changes` docstring with one sentence on the rule. If `test_null_on_an_aliased_value_is_refused_and_writes_nothing` passes with no new code (the shared-node guard in `_edit`), keep it as a pin.
+- [x] **Step 3: Implement** `_null_removal`, `_drop_emptied` and the branch in `_apply_changes`, as in Interfaces. Update the `_apply_changes` docstring with one sentence on the rule. If `test_null_on_an_aliased_value_is_refused_and_writes_nothing` passes with no new code (the shared-node guard in `_edit`), keep it as a pin.
 
-- [ ] **Step 4: Run the touched files' tests**
+- [x] **Step 4: Run the touched files' tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py agentflow/tests/test_dashboard.py --import-mode=prepend -q`
 Expected: PASS, with the existing refusal matrix (`test_settings_save_refuses_protected_and_invalid_changes`, the `_PROTECTED_KEYS` tests) unchanged.
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` prints `All checks passed!`.
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
 ---
 

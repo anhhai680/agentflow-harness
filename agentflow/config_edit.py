@@ -787,7 +787,9 @@ def _apply_changes(text: str, changes: Any, lay: _Layers, index: dict[tuple[str,
     """`text` (the file `lay.project` was parsed from) with the form's `changes` written into it. A key must be in
     `index` and its value must fit that field. A field is checked against the layered config, and only what the file
     itself must state is written: a mapping's entries that differ from the layers below it, or that the file already
-    states. The new text must parse back to exactly the intended data."""
+    states. A `null` removes the pack's own line (and any parent it leaves empty), so the key falls back to the layers
+    below; it is refused when the pack has no such line or nothing below sets the key. The new text must parse back
+    to exactly the intended data."""
     _changes_list(changes)
     expected = copy.deepcopy(lay.project)
     for change in changes:
@@ -802,6 +804,11 @@ def _apply_changes(text: str, changes: Any, lay: _Layers, index: dict[tuple[str,
         present, old_value = _get(lay.merged, tuple(key))  # an inherited reference is one too
         if present and isinstance(old_value, str) and old_value.startswith("@"):
             raise Refused(f"{'.'.join(key)} is a reference to another key; change it in the YAML tab")
+        if change["value"] is None and not fdef.get("optional"):  # a null removes the pack's own line
+            _null_removal(lay, tuple(key))
+            text = _prune_empty(_edit(text, tuple(key), _DELETE), tuple(key))
+            _drop_emptied(expected, tuple(key))
+            continue
         problem = _check_value(fdef, change["value"])
         if problem:
             raise EditError(problem)
@@ -819,6 +826,26 @@ def _apply_changes(text: str, changes: Any, lay: _Layers, index: dict[tuple[str,
     if (yaml.safe_load(text) or {}) != expected:
         raise EditError("the change could not be made while keeping the file's layout; make it in the YAML tab")
     return text
+
+
+def _null_removal(lay: _Layers, key: tuple[str, ...]) -> None:
+    """Refuse a `null` that has no line to remove, or whose removal would leave no value: the pack's line goes back
+    to what a layer below it says, so one of them must say something."""
+    dotted = ".".join(key)
+    if not _get(lay.project, key)[0]:
+        raise EditError(f"{dotted} is not in the pack; there is no line to remove")
+    if not _get(lay.below, key)[0]:
+        raise EditError(f"nothing below the pack sets {dotted}; give it a value")
+
+
+def _drop_emptied(data: dict, key: tuple[str, ...]) -> None:
+    """Drop `key` from `data`, then each parent the drop left an empty mapping, deepest first (as `_prune_empty`)."""
+    _drop(data, key)
+    for depth in range(len(key) - 1, 0, -1):
+        present, parent = _get(data, key[:depth])
+        if not present or parent != {}:
+            break
+        _drop(data, key[:depth])
 
 
 def _own_entries(lay: _Layers, key: tuple[str, ...], value: dict) -> dict | None:

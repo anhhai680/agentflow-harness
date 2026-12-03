@@ -1338,6 +1338,99 @@ def test_pack_value_is_null_when_only_the_user_file_sets_the_key(sparse_repo):
     assert (field["value"], field["present"], field["pack_value"]) == (5, False, None)
 
 
+# --------------------------------------------------------------------------- a null change removes a pack line
+
+
+def test_null_removes_a_line_that_repeats_the_default_and_keeps_comments(sparse_repo):
+    path = _sparse(sparse_repo)
+    path.write_text(path.read_text(encoding="utf-8") + "# run limits\ndefaults:\n  step_timeout_min: 45  # pinned\n"
+                    "  fix_attempts: 5  # we retry more\n", encoding="utf-8")
+    proposal = _sparse_form(path, (["defaults", "step_timeout_min"], None))
+    assert not proposal.errors, proposal.errors
+    assert changed_lines(proposal.diff) == ["-  step_timeout_min: 45  # pinned"]
+    config_edit.save(path, proposal)
+    text = path.read_text(encoding="utf-8")
+    assert "# run limits" in text and "# we retry more" in text
+    cfg = load_config(path)
+    assert cfg.defaults.step_timeout_min == 45 and cfg.defaults.fix_attempts == 5   # the effective value is `inherited`
+
+
+def test_null_on_a_changed_value_brings_the_default_back_and_drops_the_empty_block(sparse_repo):
+    path = _sparse(sparse_repo)
+    path.write_text(path.read_text(encoding="utf-8") + "defaults:\n  gate_timeout_min: 90\n", encoding="utf-8")
+    config_edit.save(path, _sparse_form(path, (["defaults", "gate_timeout_min"], None)))
+    assert "defaults" not in yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert load_config(path).defaults.gate_timeout_min == 30
+
+
+def test_null_removes_a_whole_map(sparse_repo):
+    path = _sparse(sparse_repo)
+    models = _fields(path)[("agents", "codex", "models")]["value"]
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "permission_mode: bypassPermissions", "permission_mode: bypassPermissions\n  codex:\n    models: "
+        + json.dumps(models)), encoding="utf-8")
+    config_edit.save(path, _sparse_form(path, (["agents", "codex", "models"], None)))
+    assert "codex" not in yaml.safe_load(path.read_text(encoding="utf-8"))["agents"]
+    assert load_config(path).agents["codex"].models == models
+
+
+def test_null_on_a_key_the_pack_does_not_state_is_refused(sparse_repo):
+    path = _sparse(sparse_repo)
+    with pytest.raises(EditError, match="^defaults.step_timeout_min is not in the pack; there is no line to remove$"):
+        _sparse_form(path, (["defaults", "step_timeout_min"], None))
+
+
+def test_null_with_nothing_below_is_refused(shipped):
+    text = shipped.read_text(encoding="utf-8")
+    with pytest.raises(EditError, match="^nothing below the pack sets phases.build.resolve; give it a value$"):
+        form(shipped, (["phases", "build", "resolve"], None))             # the pack owns the workflow
+    assert shipped.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("key", [["version"], ["gate_sets", "verify"], ["guardrails", "forbidden_paths"]])
+def test_null_on_a_protected_key_is_refused_first(shipped, key):
+    text = shipped.read_text(encoding="utf-8")
+    with pytest.raises(Refused, match="is not a setting this page can change"):
+        form(shipped, (key, None))
+    assert shipped.read_text(encoding="utf-8") == text
+
+
+def test_null_on_a_user_overridden_field_is_still_read_only(sparse_repo):
+    path = _sparse(sparse_repo)
+    _user_file({"hitl": {"remind_after_h": 2}})
+    path.write_text(path.read_text(encoding="utf-8") + "hitl:\n  remind_after_h: 4\n", encoding="utf-8")
+    with pytest.raises(Refused, match="user config"):
+        _sparse_form(path, (["hitl", "remind_after_h"], None))
+
+
+def test_null_on_an_aliased_value_is_refused_and_writes_nothing(sparse_repo):
+    path = _sparse(sparse_repo)
+    path.write_text(path.read_text(encoding="utf-8")
+                    + "defaults:\n  step_timeout_min: &t 45\n  gate_timeout_min: *t\n", encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
+    with pytest.raises(EditError, match="anchored"):
+        _sparse_form(path, (["defaults", "step_timeout_min"], None))
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_an_optional_field_keeps_todays_null(shipped):
+    # a null on an optional key keeps the old path: it is accepted, not the removal rule's 400
+    proposal = form(shipped, (["phases", "verify", "model"], None))
+    assert not proposal.errors
+
+
+def test_a_null_preview_removes_exactly_the_pack_line(dash):
+    data = payload(dash.get("/api/config")[2])
+    change = {"base_sha256": data["sha256"], "changes": [{"key": ["defaults", "step_timeout_min"], "value": None}]}
+    status, _, body = dash.post("/api/config/preview", change)
+    preview = payload(body)
+    assert status == 200 and preview["ok"]
+    assert changed_lines(preview["diff"]) == ["-  step_timeout_min: 45"]
+    change["changes"] = [{"key": ["version"], "value": None}]
+    status, _, body = dash.post("/api/config/preview", change)
+    assert status == 400 and "not a setting" in payload(body)["error"]
+
+
 # --------------------------------------------------------------------------- the Issues section
 
 
