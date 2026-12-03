@@ -408,7 +408,7 @@ Run the command from Step 2, then `uv run --no-project --with pyyaml --with pyte
   - `_merge_sync` keeps its `used >= limit` cap and calls `_sync_for("auto_merge_synced", ...)`.
   - `_pushed_sha` also reads `pr_synced`.
 
-- [ ] **Step 1: Write the failing test for `moved_ok`**
+- [x] **Step 1: Write the failing test for `moved_ok`**
 
 ```python
 def test_sync_and_push_moved_ok_returns_moved(...):  # monkeypatch gitops.push (as imported by sync_lane) to raise PushRejected
@@ -416,21 +416,21 @@ def test_sync_and_push_moved_ok_returns_moved(...):  # monkeypatch gitops.push (
     # and without moved_ok the same failure is today's blocked stop (raise_hitl, status blocked)
 ```
 
-- [ ] **Step 2: Run to verify it fails**
+- [x] **Step 2: Run to verify it fails**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_auto_merge.py --import-mode=prepend -q -k moved_ok`
 Expected: FAIL (unexpected keyword `moved_ok`).
 
-- [ ] **Step 3: Add `moved_ok`, then extract `watch_ci` and `_sync_for`**
+- [x] **Step 3: Add `moved_ok`, then extract `watch_ci` and `_sync_for`**
 
 This is a pure move: the events, their order, their fields and the stop texts stay byte-for-byte. `_pushed_sha`'s tuple gains `"pr_synced"`.
 
-- [ ] **Step 4: Run the shared tests, unchanged**
+- [x] **Step 4: Run the shared tests, unchanged**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ci.py agentflow/tests/test_auto_merge.py agentflow/tests/test_sync.py --import-mode=prepend -q` (drop `test_sync.py` if no such file exists; `grep -ln sync_and_push agentflow/tests` names the files that cover it)
 Expected: PASS, with `git diff agentflow/tests/test_ci.py` empty and only the new test added to `test_auto_merge.py`.
 
-- [ ] **Step 5: Lint, then commit** "Share the CI watch loop and the sync-then-wait step between the ci step and pr_sync".
+- [x] **Step 5: Lint, then commit** "Share the CI watch loop and the sync-then-wait step between the ci step and pr_sync".
 
 **Depends on:** Task 1
 

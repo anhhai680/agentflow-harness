@@ -35,6 +35,7 @@ from __future__ import annotations
 import re
 import subprocess
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -120,9 +121,38 @@ class CILane:
             self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
             return "done"
         first = True
+
+        def again() -> None:
+            link(self.run)  # and again on every later round, until GitHub lists the link
+
         while True:
             if not first:
-                link(self.run)  # and again on every later round, until GitHub lists the link
+                again()
+            first = False
+            if self.watch_ci(phase, step, key, url, each_round=again) != "pass":
+                return "stopped"
+            review, summary = review_dependencies(self.cfg, self.run, self.worktree, key, self._pushed_sha())
+            if review in REVIEW_STOPS:
+                self._ci_raise(review, key, summary)
+                return "stopped"
+            if self._ready(key, url) != "done":
+                return "stopped"
+            if not auto_merge.listed(self.cfg, lane):
+                self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
+                return "done"
+            outcome = self._auto_merge(phase, key, url)
+            if outcome != "wait":
+                return outcome
+
+    def watch_ci(self, phase: Phase, step: Step, key: str, url: str, *,
+                 each_round: Callable[[], None] | None = None) -> Literal["pass", "stopped"]:
+        """Watch the pull request's CI until it passes ("pass") or a stop is raised ("stopped"): a failing round runs
+        a fix session and pushes it, or reruns the checks, up to `ci.fix_rounds` and `ci.rerun_rounds`. `each_round`
+        is called at the top of each round after the first."""
+        first = True
+        while True:
+            if not first and each_round is not None:
+                each_round()
             first = False
             fixes, reruns = self._rounds(key)
             self.run.emit("ci_watching", url=url, round=fixes + reruns)
@@ -130,21 +160,10 @@ class CILane:
             if verdict == "stopped":
                 return "stopped"
             if verdict == "pass":
-                review, summary = review_dependencies(self.cfg, self.run, self.worktree, key, self._pushed_sha())
-                if review in REVIEW_STOPS:
-                    self._ci_raise(review, key, summary)
-                    return "stopped"
-                if self._ready(key, url) != "done":
-                    return "stopped"
-                if not auto_merge.listed(self.cfg, lane):
-                    self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
-                    return "done"
-                outcome = self._auto_merge(phase, key, url)
-                if outcome != "wait":
-                    return outcome
-                continue
+                return "pass"
             if fixes >= int(self.cfg.ci["fix_rounds"]):
-                return self._ci_stop(key, f"CI is still failing after {fixes} fix round(s): {detail}.", self._report(key, checks))
+                self._ci_stop(key, f"CI is still failing after {fixes} fix round(s): {detail}.", self._report(key, checks))
+                return "stopped"
             before = head(self.worktree)
             if self._fix(phase, step, key, self._next_session(key, step), checks) != "done":
                 return "stopped"
@@ -155,8 +174,9 @@ class CILane:
                 if not self._rerun(key, checks, reruns + 1):
                     return "stopped"
             else:
-                return self._ci_stop(key, f"CI failed ({detail}), and the fix session found nothing in the code to change.",
-                                  self._report(key, checks))
+                self._ci_stop(key, f"CI failed ({detail}), and the fix session found nothing in the code to change.",
+                              self._report(key, checks))
+                return "stopped"
 
     def _finish_took(self, events: list[dict]) -> bool:
         """`finish` audited the tree and opened or updated the pull request: a `pr_updated`, or a `pr_opened` that is
@@ -168,11 +188,13 @@ class CILane:
 
     def _pushed_sha(self) -> str:
         """The sha the runner pushed last to the pull request: of the `pr_updated`, `pr_opened`, `ci_round` and
-        `base_synced` events (the merge `confirm_mergeable` pushes when GitHub calls the PR conflicting) and
-        `auto_merge_synced` events (the merge the auto-merge pushes before it merges) that carry one, the latest by seq; "" when none does. `finish`'s own merge comes before its `pr_updated`, so it never
+        `base_synced` events (the merge `confirm_mergeable` pushes when GitHub calls the PR conflicting),
+        `auto_merge_synced` events (the merge the auto-merge pushes before it merges) and `pr_synced` events (the
+        merge a `pr_sync` run pushes) that carry one, the latest by seq; "" when none does. `finish`'s own merge comes before its `pr_updated`, so it never
         shadows it. A merge committed but never pushed names a sha GitHub does not show: that is stale, never a pass."""
         shas = [str(e["sha"]) for e in self.run.events.read()
-                if e["type"] in ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced")
+                if e["type"] in ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced",
+                                 "pr_synced")
                 and e.get("sha")]
         return shas[-1] if shas else ""
 
@@ -460,15 +482,25 @@ class CILane:
                 return self._merge_skip(key, "base_moving", f"origin/{target} moved again after {used} sync(s)")
             self._ci_raise("blocked", key, f"{url} still conflicts with origin/{target} after {used} sync(s).")
             return "stopped"
+        status = self._sync_for("auto_merge_synced", phase, key, reason, used, url=url)
+        return "wait" if status == "wait" else "stopped"
+
+    def _sync_for(self, event: str, phase: Phase, key: str, reason: str, used: int, *, moved_ok: bool = False,
+                  url: str = "") -> Literal["wait", "moved", "stopped"]:
+        """Bring the target in through the pipeline's `finish` sync and push it: "wait" once it is pushed and `event`
+        is recorded (CI must pass on the new head), "moved" when `moved_ok` and the remote branch moved, "stopped"
+        when a stop is raised, or when the pipeline's `finish` step has no `sync:`."""
         step = _ci_finish_step(self.cfg, phase)
         if step is None:
-            self._ci_raise("blocked", key, f"{url} needs origin/{target} merged in ({reason}), but this pipeline's "
-                                           "finish step has no `sync:` to do it.")
+            self._ci_raise("blocked", key, f"{url} needs origin/{self.cfg.project.fork_from} merged in ({reason}), but "
+                                           "this pipeline's finish step has no `sync:` to do it.")
             return "stopped"
-        status, sha = self.sync_and_push(phase, step, key)
+        status, sha = self.sync_and_push(phase, step, key, moved_ok=moved_ok)
+        if status == "moved":
+            return "moved"
         if status != "done":
             return "stopped"
-        self.run.emit("auto_merge_synced", key=key, sha=sha, round=used + 1, reason=reason)
+        self.run.emit(event, key=key, sha=sha, round=used + 1, reason=reason)
         return "wait"
 
     def _after_merge(self, key: str, url: str, sha: str) -> None:
