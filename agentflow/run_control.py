@@ -181,10 +181,12 @@ def _alive(pid: int) -> bool:
 
 
 def _ps(pid: int) -> tuple[float, str] | None:
-    """`(start time as epoch seconds, command line)` of `pid`, or None when `ps` cannot say."""
+    """`(start time as epoch seconds, command line)` of `pid`, or None when `ps` cannot say. `-ww` and no `COLUMNS`:
+    procps `ps` cuts its last column to `$COLUMNS` even into a pipe, which would hide the agent's command."""
+    env = {key: value for key, value in os.environ.items() if key != "COLUMNS"}
     try:
-        done = subprocess.run(["ps", "-p", str(pid), "-o", "lstart=", "-o", "command="], capture_output=True,
-                              text=True, env={**os.environ, "LC_ALL": "C"}, timeout=5, check=False)
+        done = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "lstart=", "-o", "command="], capture_output=True,
+                              text=True, env={**env, "LC_ALL": "C"}, timeout=5, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     parts = done.stdout.strip().split(None, 5)

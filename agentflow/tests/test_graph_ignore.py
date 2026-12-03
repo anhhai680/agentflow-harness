@@ -219,9 +219,9 @@ def test_a_hostile_file_costs_at_most_the_step_budget_per_path(name):
 
 
 def test_a_hostile_file_cannot_hang_a_build():
-    start = time.monotonic()
+    start = time.process_time()  # this process's CPU time: parallel test workers sharing the cores do not count
     ignore, steps = _steps({"": WALK}, _hostile_paths("walk", 62, 100))
-    assert time.monotonic() - start < 30.0
+    assert time.process_time() - start < 30.0
     assert ignore.notes and max(steps) == gi.MAX_STEPS
 
 

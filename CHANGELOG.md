@@ -12,6 +12,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Changed
 - This repository's pack runs `engine_tests` in parallel (`pytest -n auto`), with an `affected` command and a JUnit `report`, so a fix round first runs only the failed test files. It also opens the draft PR after `verify` (`ci.early_pr_after`), lets `bug` runs merge their own PR (`ci.auto_merge: [bug]`, squash), and waits up to 120 minutes for pending CI checks. CI's `test` job runs the suite in parallel too.
 
+### Fixed
+- `cancel` and a resumed step recognise a live agent on Linux when `COLUMNS` is set: the PID check reads the whole command line (`ps -ww`, without `COLUMNS`), which procps `ps` used to cut to the terminal width.
+
 ## [3.32] - 2026-12-03
 
 ### Added
