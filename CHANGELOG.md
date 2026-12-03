@@ -7,6 +7,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+### Changed
+- The draft pull request now opens after `verify` is approved when the pack does not set `ci.early_pr_after` (and a `verify` phase comes before `finish`), so CI runs while review does. A pack that sets `early_pr_after: ""` keeps opening it at `finish`.
+
 ## [3.34] - 2026-12-03
 
 ### Changed

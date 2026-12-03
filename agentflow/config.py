@@ -830,6 +830,27 @@ def _holds_finish(steps: list[Step]) -> bool:
     return any(step.type == "finish" or _holds_finish(step.steps) for step in steps)
 
 
+def early_pr_written(config: Config) -> bool:
+    """Whether a layer above the engine's defaults wrote `ci.early_pr_after`, an empty value included."""
+    if "early_pr_after" not in config.ci:
+        return False
+    return config.layer_origins.get(("ci", "early_pr_after"), "project") != "engine"
+
+
+def early_pr_phase(config: Config) -> str:
+    """The phase whose approval opens the early draft pull request: `ci.early_pr_after` when a layer above the engine
+    wrote it (`""` keeps the pull request for `finish`), else `verify` when a phase of that name comes before the
+    phase holding `finish`, else `""`."""
+    if early_pr_written(config):
+        after = config.ci.get("early_pr_after")
+        return after if isinstance(after, str) else ""
+    names = list(config.phases)
+    if "verify" not in names:
+        return ""
+    holding = [index for index, phase in enumerate(config.phases.values()) if _holds_finish(phase.steps)]
+    return "verify" if holding and names.index("verify") < holding[0] else ""
+
+
 def speculation_shape(phase: Phase) -> str | None:
     """Why `phase` can't run while the approval before it waits, or None. A speculated phase holds only artifact steps:
     top-level agent steps that write an `output`, or `role: review` steps that don't commit. Every lane's steps count."""
@@ -3649,6 +3670,8 @@ class _Validator:
     def early_pr_after(self) -> None:
         """`ci.early_pr_after`: empty, or a phase that comes before the phase holding the `finish` step, since the
         draft pull request it opens early is the one `finish` audits and updates."""
+        if not early_pr_written(self.cfg):  # the engine's rule, not the pack's word: it is never an error
+            return
         after = self.cfg.ci.get("early_pr_after")
         if after is None or after == "":
             return

@@ -152,7 +152,7 @@ Run the Step 2 command. Then:
 
 **Depends on:** none
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_early_pr_defaults_to_verify():          # python fixture pack, no early_pr_after -> early_pr_phase(cfg) == "verify"
@@ -165,23 +165,23 @@ def test_default_pack_opens_draft_after_verify(): # a run with no early_pr_after
 
 Update `test_early_pr_after_must_name_a_phase_before_finish` (line 2153) to assert `early_pr_phase` instead of the raw engine value. Existing `test_ci.py` and `test_pipeline.py` cases that pin the PR opening at `finish` get `"early_pr_after": ""` in their own `ci` dict, as `test_ci.py:592` already does. Don't edit the fixture packs.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_ci.py --import-mode=prepend -q -k early_pr`
 Expected: FAIL (`early_pr_phase` is not defined).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 - Remove the active `early_pr_after: ""` line and keep a comment with the new rule.
 - To learn whether the pack wrote the key, read the merged layers' origin, as `config show --effective` does (`layers.py`).
 - Replace both `cfg.ci.get("early_pr_after") == name` comparisons with `early_pr_phase(cfg) == name`.
 - Add the CHANGELOG `Changed` line.
 
-- [ ] **Step 4: Run them and see them pass**
+- [x] **Step 4: Run them and see them pass**
 
 Run the Step 2 command, then the whole of `test_ci.py`, `test_pipeline.py` and `test_config.py` with the same command (drop `-k`). Then `bin/agentflow validate` prints `0 warnings`, and `git diff --exit-code agentflow/tests/fixtures/explain/` exits 0.
 
-- [ ] **Step 5: Commit**: "Open the draft PR after verify by default"
+- [x] **Step 5: Commit**: "Open the draft PR after verify by default"
 
 ### Task 3: Read and judge CI checks on one sha
 

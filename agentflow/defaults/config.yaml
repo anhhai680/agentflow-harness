@@ -268,7 +268,9 @@ ci:
   rerun_rounds: 1
   sync_rounds: 2
   watch_max_h: 0  # hours to watch checks still pending after timeout_min (a hold, no queue slot); 0 = stop for a human
-  early_pr_after: ""  # a phase: push and open the draft PR once it is approved, so CI runs while review does; "" = at finish
+  # early_pr_after: a phase: push and open the draft PR once it is approved, so CI runs while review does. Not written
+  # here: unwritten, the engine opens it after `verify` when that phase comes before `finish`, else at finish; a pack's
+  # "" keeps the PR for `finish` (config.early_pr_phase)
   auto_merge: []  # lanes whose runs merge their PR when every check passes (protected: lists lanes, and a run never changes it); [] = never
   merge_method: squash  # merge | squash | rebase: the method the auto-merge uses
 

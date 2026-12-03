@@ -147,6 +147,12 @@ def merging(*lanes: str) -> dict:
     return {**PIPE, "ci": {**PIPE["ci"], "auto_merge": list(lanes)}}
 
 
+def merging_at_finish(*lanes: str) -> dict:
+    """`merging`, with the draft PR opened by `finish` (the env these cases set would otherwise reach the early PR)."""
+    patch = merging(*lanes)
+    return {**patch, "ci": {**patch["ci"], "early_pr_after": ""}}
+
+
 def merges(gh) -> list[list[str]]:
     return [c for c in gh.calls() if c[:2] == ["pr", "merge"]]
 
@@ -493,7 +499,7 @@ def test_unknown_then_mergeable_merges(flow_repo, gh, monkeypatch):
 
 def test_unreadable_merge_state_skips_unknown(flow_repo, gh, monkeypatch):
     gh.play(PASS)
-    run = to_ship(flow_repo, merging("bug"))
+    run = to_ship(flow_repo, merging_at_finish("bug"))
     monkeypatch.setenv("FAKE_GH_VIEW_JSON", '{"mergeable": "MERGEABLE"}')  # no mergeStateStatus, head, title or number
     assert go(flow_repo, run) == "done"
     [skipped] = skips(flow_repo, run)
@@ -502,7 +508,7 @@ def test_unreadable_merge_state_skips_unknown(flow_repo, gh, monkeypatch):
 
 def test_foreign_head_skips_head_moved(flow_repo, gh, monkeypatch):
     gh.play(PASS)
-    run = to_ship(flow_repo, merging("bug"))
+    run = to_ship(flow_repo, merging_at_finish("bug"))
     monkeypatch.setenv("FAKE_GH_HEAD", "c" * 40)  # someone else pushed to the branch
     assert go(flow_repo, run) == "done"
     [skipped] = skips(flow_repo, run)

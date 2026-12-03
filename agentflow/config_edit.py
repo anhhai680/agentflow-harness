@@ -255,7 +255,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("ci", "rerun_rounds"), "Rerun rounds", _INT),
         (("ci", "watch_max_h"), "Watch pending checks after the timeout for (h, 0 = stop)",
          {"kind": "number", "min": 0, "max": 720}),
-        (("ci", "early_pr_after"), "Open the draft PR after phase (empty = at finish)",
+        (("ci", "early_pr_after"), "Open the draft PR after phase (unset = after verify, or at finish with no verify phase; empty = at finish)",
          {"kind": "text", "allow_empty": True}),
         (("ci", "merge_method"), "Auto-merge method", {"kind": "enum", "options": list(MERGE_METHODS)}),
     ]),
