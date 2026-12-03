@@ -7,6 +7,8 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.34] - 2026-12-03
+
 ### Changed
 - This repository's vendored skills are synced with superpowers 7.0.2 and agent-skills 0.6.19 (mattpocock-skills 1.3.1 is unchanged), merged three ways so the local edits stay. Runs see the new text in the `draft` (delta specs, an "Out of Scope (Deferred)" section), `contracts`, `security_review` (OWASP 2025 labels) and frontend task briefs. No brief file the pack names changed. `.claude/skills/VENDORED.md` now describes the three-way re-sync.
 
