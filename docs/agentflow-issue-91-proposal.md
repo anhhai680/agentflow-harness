@@ -4,8 +4,8 @@ Status: proposed
 
 **Depends on:** none
 
-Source: GitHub issue #91, plus a person's answers to four follow-up questions (q1–q4, all answered A, recorded under
-"Decided behaviour" below). Every claim about today's code was checked on the branch at `e1c8036`.
+Source: GitHub issue #91, plus a person's answers to five follow-up questions (q1–q5, all answered A, recorded under
+"Decided behaviour" below; q5 came from the define grilling). Every claim about today's code was checked on the branch at `e1c8036`.
 
 **This proposal holds no copy of the design.** The design of this slice was settled by issue #84 and lives in
 `docs/agentflow-issue-84-proposal.md` (its decision 7: "the only copy, so nothing can drift"). This file points at
@@ -66,7 +66,7 @@ From issue #91 (restating the first run's settled answers): the whole `verify` b
 From this run's answers:
 - **q1, the shape of this proposal:** a short proposal that points to the issue-84 sections by heading, copies none
   of their text, and records only this run's decisions. Acceptance criteria 6–8 of the issue-84 proposal are its
-  bar, plus the criteria below for q2–q4.
+  bar, plus the criteria below for q2–q5.
 - **q2, what `init` writes for `verify`:** `init` keeps `verify.evidence: local` (it writes no active `verify` key).
   When `detect` finds a CI workflow job (not a matrix job, which `detect` already skips) that runs the proposed test
   gate's command, `init` adds a **commented-out** `verify` block with `evidence: ci` and that job's check name (the
@@ -85,6 +85,14 @@ From this run's answers:
   holds at `finish`. If not, it emits `ci_evidence_fallback {reason: "no_ci_step"}` and runs the full verify set
   locally on the final tree, as a `local` pack does. `validate` warns about a pack that sets `evidence: ci` and has
   no `type: ci` step in its phases for some lane in `lanes`.
+- **q5, commit statuses:** a commit status whose `context` equals a `verify.ci_checks` name is evidence, read from the
+  pushed sha only. The latest status for that context counts as one more "app" under q3's rule (a status has no
+  app, so it is recorded with `app: "status"` and the status's target URL). `success` is its only passing state;
+  `pending` keeps the step waiting (as a run in progress does); `failure` and `error` block (fail closed). Only the
+  latest status per context counts, so a later `success` replaces an earlier `failure` of the same context, as a
+  same-app re-run does. The trust boundary is unchanged: a status, like a check run from any app, can be posted by
+  whoever has write access, and `ci_paths`, the agents' `gh` denial and the runner-only push still keep a run from
+  posting its own.
 
 ### Acceptance criteria
 
@@ -101,6 +109,9 @@ The bar is the issue-84 proposal's criteria 6–8 ("Acceptance criteria" → "Bu
     one local full verify run, with no human; `validate` warns on such a pack.
 13. Every new key (`verify.evidence`, `verify.ci_checks`, `verify.ci_paths`) ships with its four obligations, and
     `ci.early_pr_after`'s new default leaves `validate` at 0 warnings for a pack with no `verify` phase.
+14. On a pushed sha where a named check has no check run but its commit status (same `context`) is `success`,
+    `ci_evidence` is recorded with `app: "status"`; where the status is `pending` the step keeps waiting, and where
+    it is `failure` or `error` (or another app's run of that name is not `success`) it is not recorded.
 
 ## Tech Stack
 
@@ -127,19 +138,21 @@ The issue-84 proposal's "Project Structure" → "The later run" table is the fil
 | File | Change |
 |---|---|
 | `agentflow/init.py`, `agentflow/detect.py` | The commented-out `verify` block (q2): `detect` reports the CI job that runs the test gate's command and its check name; `init` renders the block and its confirm-the-name comment. |
-| `agentflow/ci_lane.py`, `agentflow/gitops.py` | The per-app latest-run rule (q3), as a pure function beside the `gh` call. |
+| `agentflow/ci_lane.py`, `agentflow/gitops.py` | The per-app latest-run rule (q3, with statuses as one more app, q5), as a pure function beside the `gh` calls: check runs by sha, and the combined commit status of the sha. |
 | `agentflow/conformance.py`, `agentflow/config.py` | The `no_ci_step` fallback at `finish` and its `validate` warning (q4). |
-| `agentflow/tests/bin/gh` | Check runs by sha, with app, re-runs and duplicate names across apps. |
+| `agentflow/tests/bin/gh` | Check runs by sha, with app, re-runs and duplicate names across apps; the sha's commit statuses (`success`, `pending`, `failure`, `error`). |
 
 ## Design
 
 As the issue-84 proposal's "Design" → "Config", "CI evidence (the later run)" and "G4 and G5 (the later run)", with
-the q2–q4 decisions above. The points that decide how they fit together:
+the q2–q5 decisions above. The points that decide how they fit together:
 
 - **Where the per-app rule lives.** A pure function (no file, no clock) takes the check runs `gh` returned for the
-  pushed sha and the `verify.ci_checks` names, and returns `met`, `failed`, `pending` or `missing` with the counted
-  runs. `gh` output is untrusted: a run with no name, no app or no conclusion is not counted, and an unparseable
-  answer is `pending` until `ci.appear_min`/`ci.timeout_min` decide, never `met`.
+  pushed sha, that sha's commit statuses (q5) and the `verify.ci_checks` names, and returns `met`, `failed`,
+  `pending` or `missing` with the counted runs. `gh` output is untrusted: a run with no name, no app or no
+  conclusion, or a status with no context or no state, is not counted, and an unparseable answer (either read) is
+  `pending` until `ci.appear_min`/`ci.timeout_min` decide, never `met`. A name that appears only as a status is
+  `missing` only if no status carries it either.
 - **The three fallbacks** (`ci_paths`, `no_ci_step` at `finish`; `ci_evidence_missing` in the `ci` step) all end in
   the same local full run on the final (or pushed) tree, whose pass is the evidence and whose failure is an ordinary
   gate failure.
@@ -153,9 +166,10 @@ input read by the caller and judged by a function that never raises.
 
 ## Testing Strategy
 
-The issue-84 proposal's "Testing Strategy" → "The later run" list, plus one test per criterion 10–13: `init` with and
+The issue-84 proposal's "Testing Strategy" → "The later run" list, plus one test per criterion 10–14: `init` with and
 without a matching CI job (and with a matrix job, and with an unsafe job name); the per-app rule's unit tests (re-run
-passes, a second app fails, a pending re-run, `neutral`/`skipped`, a run from an older sha, malformed `gh` output);
+passes, a second app fails, a pending re-run, `neutral`/`skipped`, a run from an older sha, malformed `gh` output, a
+status-only name that is `success`/`pending`/`failure`/`error`, and a status beside a check run of the same name);
 an `evidence: ci` run of a lane with no `ci` step; the `validate` warnings. No real model or GitHub: `fake_agent.py`
 and the fake `tests/bin/gh`.
 
@@ -165,27 +179,30 @@ The issue-84 proposal's "Boundaries" apply as written, including: never accept a
 one, never mark a PR ready or merge it while `gates:verify` is `waiting_ci`, never make the `verify` block a Settings
 field or a user key. Also:
 
-- **Always:** fail closed on a check's conclusion (q3); leave every `verify` key that `init` writes commented out (q2).
+- **Always:** fail closed on a check's conclusion and a status's state (q3, q5); leave every `verify` key that `init` writes commented out (q2).
 - **Ask first (a human decides):** switching this repository's pack to `verify.evidence: ci`; changing this
   repository's CI workflow.
-- **Never:** let `init` or `detect` write an active `verify.evidence: ci`; count a check that is still running.
+- **Never:** let `init` or `detect` write an active `verify.evidence: ci`; count a check or status that is still running or `pending`; read a status from any sha but the pushed one.
 
 This slice changes what the engine floor's `verified` obligation accepts: plan and review it with the
 `security-and-hardening` skill and the `security-auditor` agent.
 
 ## Success Criteria
 
-- Acceptance criteria 6–8 of the issue-84 proposal and 9–13 above hold, each with a test.
+- Acceptance criteria 6–8 of the issue-84 proposal and 9–14 above hold, each with a test.
 - The full suite, `uvx ruff@0.17.4 check .`, `bin/agentflow validate` (0 warnings) and `test_portability.py` pass.
 - `git diff main -- agentflow/tests/fixtures/explain/` is empty.
 - `CHANGELOG.md` has the entries (G4 under `Changed`), and the playbook has §12 "Slow test gates" and the §14 lines.
 
 ## Open Questions
 
-1. **Commit statuses.** Decision 10 says a named check matches "from any app, so any CI provider works". Some CI
-   providers post a commit status (a `context` on the Statuses API), not a check run, and a status has no app. Does
-   a status whose `context` equals a `verify.ci_checks` name count?
-   - A: yes: the latest status for that context on the pushed sha counts as one more "app" under q3's rule, recorded
-     with `app: "status"` and the status's target URL; `success` is its only passing state. (recommended: without
-     it, a provider that posts statuses can never be evidence, and q3's fail-closed rule still applies)
-   - B: no: only check runs count; the playbook says so.
+None.
+
+## Resolved
+
+**Resolved (2026-12-04, define grilling, each as recommended)**
+
+- **q5 — Commit statuses as CI evidence.** Yes: a commit status counts (see "Decided behaviour" → q5, criterion 14).
+  Without it a repository whose CI posts only statuses could never produce `ci_evidence`, which defeats decision 10's
+  "any CI provider works"; and `gh pr checks`, which the `ci` step already reads, lists status contexts beside check
+  runs, so excluding them only from evidence would be inconsistent. The trust boundary does not change.
