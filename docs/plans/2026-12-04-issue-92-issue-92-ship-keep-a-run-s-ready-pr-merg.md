@@ -270,7 +270,7 @@ Use the `auto_merge` validate pattern (3518). `config.py` cannot import `ci_lane
   - `declined(record_events: list[list[dict]]) -> bool`: the last record (the list is in creation order) has a `run_cancelled` whose `reason == "rejected"`.
   - `failed_in_a_row(records_events: list[list[dict]]) -> int`: across the records in order, count the `pr_synced` events that no `pr_sync_finished` with `outcome == "ok"` follows. Start counting after the latest `ok` or `hitl_approved` event, whichever comes last.
 
-- [ ] **Step 1: Write the failing unit tests** (plain dicts for events, `MergeState(...)` for states)
+- [x] **Step 1: Write the failing unit tests** (plain dicts for events, `MergeState(...)` for states)
 
 ```python
 @pytest.mark.parametrize("state, reason", [
@@ -304,20 +304,20 @@ def test_failed_in_a_row_counts_and_resets():
 def test_failed_in_a_row_never_counts_auto_merge_synced(): ...
 ```
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pr_sync.py --import-mode=prepend -q`
 Expected: FAIL (no module `agentflow.pr_sync`).
 
-- [ ] **Step 3: Implement `agentflow/pr_sync.py`**
+- [x] **Step 3: Implement `agentflow/pr_sync.py`**
 
 The interfaces above fix the signatures. Docstrings say what each function decides and why, as in `ci_lane.py`. Import nothing but `dataclasses`, `config` (for `Config` and the pipeline names) and `gitops.MergeState`.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run the command from Step 2, then `uvx ruff@0.17.4 check .`.
 
-- [ ] **Step 5: Commit** "Add the pure rules of the pr_sync pass".
+- [x] **Step 5: Commit** "Add the pure rules of the pr_sync pass".
 
 **Depends on:** Task 1
 
