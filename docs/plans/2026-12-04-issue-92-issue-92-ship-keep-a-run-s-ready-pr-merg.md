@@ -125,7 +125,7 @@ Test files: `test_gitops.py`, `test_config.py`, `test_config_edit.py`, `test_pr_
   - `class PushRejected(GitError)`: raised by `push` when git's output says the push was refused because the remote moved (`rejected`, `non-fast-forward` or `fetch first`). Every other failure stays a plain `GitError`.
   - Fake gh: `isDraft` comes from `FAKE_GH_DRAFT` (`"1"` means true, default false). `headRefName` comes from `FAKE_GH_HEAD_REF`, by default the cwd's current branch, or the branch the existing head lookup already uses.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_merge_state_reads_draft_and_branch(gh_env, flow_repo):  # use the file's existing fixtures for a PR worktree
@@ -150,21 +150,21 @@ def test_push_other_failure_is_plain_git_error(tmp_path):
     assert not isinstance(err.value, gitops.PushRejected)
 ```
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitops.py --import-mode=prepend -q`
 Expected: FAIL (`MergeState` has no `draft`; there is no `PushRejected`).
 
-- [ ] **Step 3: Implement the fields, the read, `PushRejected` and the fake gh fields**
+- [x] **Step 3: Implement the fields, the read, `PushRejected` and the fake gh fields**
 
 `push` catches the `GitError` from `_git_or_raise` and re-raises it as `PushRejected` when the error text (stderr) matches `rejected|non-fast-forward|fetch first` (case-insensitive). Keep the argv exactly as it is: no `--force`, no `--force-with-lease`.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run the command from Step 2, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_auto_merge.py agentflow/tests/test_ci.py --import-mode=prepend -q`
 Expected: PASS. The auto-merge and ci tests are unchanged and still pass with the new fake gh fields.
 
-- [ ] **Step 5: Lint, then commit**
+- [x] **Step 5: Lint, then commit**
 
 Run `uvx ruff@0.17.4 check .` (it must print `All checks passed!`), then commit: "Read a PR's draft flag and head branch, and tell a push refused because the branch moved".
 

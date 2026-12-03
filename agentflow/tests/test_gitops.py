@@ -587,6 +587,57 @@ def test_push_can_pin_the_commit_it_pushes(tmp_git, tmp_path):
     assert run_git(origin, "rev-parse", "work").strip() == pinned
 
 
+def test_push_rejected_when_the_branch_moved(tmp_git, tmp_path):
+    origin = _with_origin(tmp_path, tmp_git)
+    run_git(tmp_git, "checkout", "-q", "-b", "work")
+    _write(tmp_git, "x.txt", "x\n")
+    _commit(tmp_git, "mine")
+    mine = _head(tmp_git)
+    other = tmp_path / "other"
+    run_git(tmp_path, "clone", "-q", str(origin), str(other))
+    run_git(other, "checkout", "-q", "-b", "work", "origin/main")
+    _write(other, "y.txt", "y\n")
+    _commit(other, "theirs")
+    run_git(other, "push", "-q", "origin", "work")
+    theirs = run_git(origin, "rev-parse", "work").strip()
+    with pytest.raises(gitops.PushRejected):
+        gitops.push(tmp_git, "work", sha=mine)
+    assert run_git(origin, "rev-parse", "work").strip() == theirs  # never forced
+
+
+def test_push_rejected_without_a_pinned_sha_too(tmp_git, tmp_path):
+    origin = _with_origin(tmp_path, tmp_git)
+    run_git(tmp_git, "checkout", "-q", "-b", "work")
+    _write(tmp_git, "x.txt", "x\n")
+    _commit(tmp_git, "one")
+    gitops.push(tmp_git, "work")
+    run_git(tmp_git, "reset", "-q", "--hard", "HEAD~1")
+    _write(tmp_git, "y.txt", "y\n")
+    _commit(tmp_git, "diverged")
+    pushed = run_git(origin, "rev-parse", "work").strip()
+    with pytest.raises(gitops.PushRejected):
+        gitops.push(tmp_git, "work")
+    assert run_git(origin, "rev-parse", "work").strip() == pushed
+
+
+def test_push_other_failure_is_a_plain_git_error(tmp_git, tmp_path):
+    run_git(tmp_git, "remote", "add", "origin", str(tmp_path / "no-such-origin.git"))
+    run_git(tmp_git, "checkout", "-q", "-b", "work")
+    with pytest.raises(gitops.GitError) as err:
+        gitops.push(tmp_git, "work", sha=_head(tmp_git))
+    assert not isinstance(err.value, gitops.PushRejected)
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_push_branch_name_with_a_refusal_word_does_not_make_a_failure_a_rejection(tmp_git, tmp_path, pinned):
+    run_git(tmp_git, "remote", "add", "origin", str(tmp_path / "no-such-origin.git"))
+    branch = "flow/feature/issue-9-handle-rejected-non-fast-forward-pushes"
+    run_git(tmp_git, "checkout", "-q", "-b", branch)
+    with pytest.raises(gitops.GitError) as err:
+        gitops.push(tmp_git, branch, sha=_head(tmp_git) if pinned else None)
+    assert not isinstance(err.value, gitops.PushRejected)
+
+
 def test_commit_lessons_turns_a_failing_hash_object_into_a_git_error(tmp_git, cfg, monkeypatch):
     _write_lessons(tmp_git)
     real = gitops.subprocess.run
@@ -1631,6 +1682,29 @@ def test_pr_merge_state_reads_all_fields(tmp_path, fake_gh, monkeypatch):
 )
 def test_pr_merge_state_rejects_partial_reply(tmp_path, fake_gh, monkeypatch, reply):
     monkeypatch.setenv("FAKE_GH_VIEW_JSON", reply)
+    with pytest.raises(gitops.GhError):
+        gitops.pr_merge_state(tmp_path, PR_URL)
+
+
+def test_merge_state_reads_draft_and_branch(tmp_git, fake_gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_DRAFT", "1")
+    monkeypatch.setenv("FAKE_GH_HEAD_REF", "someone/else")
+    state = gitops.pr_merge_state(tmp_git, PR_URL)
+    assert state.draft is True and state.branch == "someone/else"
+
+
+def test_merge_state_defaults_to_not_draft_on_the_checked_out_branch(tmp_git, fake_gh):
+    run_git(tmp_git, "checkout", "-q", "-b", "flow/mine")
+    state = gitops.pr_merge_state(tmp_git, PR_URL)
+    assert state.draft is False and state.branch == "flow/mine"
+
+
+@pytest.mark.parametrize("field, bad", [("isDraft", None), ("isDraft", "yes"), ("isDraft", 1),
+                                        ("headRefName", None), ("headRefName", 1), ("headRefName", ["b"])])
+def test_merge_state_rejects_a_draft_or_branch_of_the_wrong_type(tmp_path, fake_gh, monkeypatch, field, bad):
+    reply = {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "a" * 40, "title": "t", "number": 1,
+             "state": "OPEN", "isDraft": False, "headRefName": "b"}
+    monkeypatch.setenv("FAKE_GH_VIEW_JSON", json.dumps({**reply, field: bad}))
     with pytest.raises(gitops.GhError):
         gitops.pr_merge_state(tmp_path, PR_URL)
 
