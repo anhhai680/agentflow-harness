@@ -126,8 +126,13 @@ graph:
   precedent_max_age_days: 180  # a run answer older than this is never a precedent
   share: interface     # what other repositories of your workspace are told: none, or interface (packages, modules, the files that import them); hand-edited
 
+verify:                                        # where the verify step's full-suite evidence comes from (protected: a run never changes it)
+  evidence: local                              # local: the verify step runs the full suite; ci: the pull request's CI stands in for it (needs a ci step in the lane and ci_checks)
+  ci_checks: []                                # with evidence: ci, the CI check names that must pass on the pushed head before the PR is marked ready
+  ci_paths: [".github/workflows/**"]           # a change to one of these runs the full local suite whatever evidence says; the workflow path is always kept
+
 issues:
-  in_progress_label: "agentflow:in-progress"   # "" turns off the label and the start comment (never the PR link)
+  in_progress_label: "agentflow:in-progress"  # "" turns off the label and the start comment (never the PR link)
   comment: true                                # also post one comment when a run starts from an issue
   epic_labels: ["epic"]                        # an issue with one of these gets `Refs #N`, never `Closes #N`
   sync_label: ""                               # open issues with this label become Backlog cards ("*": every open issue; "" turns the sync off)

@@ -90,7 +90,7 @@
 
 **Depends on:** none
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_config.py
@@ -110,12 +110,12 @@ def test_effective_ci_paths_keeps_floor():
 def test_verify_block_is_protected():                # propose(...) on verify.evidence / verify.ci_checks / verify.ci_paths is refused as protected
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_config_edit.py --import-mode=prepend -q -k "verify or ci_paths"`
 Expected: FAIL (`Config` has no attribute `verify`).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 - Add the `verify:` block to `defaults/config.yaml` with a comment for each key.
 - Add `VerifyConfig`, parse it in the config loader, and add `has_ci_step`.
@@ -124,14 +124,14 @@ Expected: FAIL (`Config` has no attribute `verify`).
 - Add `"verify"` to `_PROTECTED_KEYS`.
 - Add one §14 line per key to the playbook.
 
-- [ ] **Step 4: Run them and see them pass**
+- [x] **Step 4: Run them and see them pass**
 
 Run the Step 2 command. Then:
 - `bin/agentflow validate` prints `0 warnings`.
 - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_explain.py --import-mode=prepend -q` passes.
 - `git diff --exit-code agentflow/tests/fixtures/explain/` exits 0.
 
-- [ ] **Step 5: Commit**: "Add the verify.evidence, ci_checks and ci_paths config keys"
+- [x] **Step 5: Commit**: "Add the verify.evidence, ci_checks and ci_paths config keys"
 
 ### Task 2: G4: open the draft PR after `verify` by default
 

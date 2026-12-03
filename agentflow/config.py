@@ -25,6 +25,7 @@ import yaml
 
 from agentflow import layers, pack
 from agentflow.auto_merge import MERGE_METHODS
+from agentflow.ci_evidence import CI_PATHS_FLOOR
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
 
 KNOWN_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
@@ -471,6 +472,16 @@ class GraphPolicy:
     precedent_max_age_days: int = 180  # a run answer older than this is never cited as a precedent
 
 
+VERIFY_EVIDENCE = ("local", "ci")  # what `verify.evidence` may be
+
+
+@dataclass(frozen=True)
+class VerifyConfig:
+    evidence: str = "local"  # `local`: the verify step runs the full suite; `ci`: the pull request's CI stands in for it
+    ci_checks: tuple[str, ...] = ()  # the CI check names that must pass for `evidence: ci`
+    ci_paths: tuple[str, ...] = CI_PATHS_FLOOR  # a change to one of these runs the full local suite, whatever `evidence` says
+
+
 @dataclass
 class IssuePolicy:
     in_progress_label: str = "agentflow:in-progress"  # "" turns off the label and the start comment, never the PR link
@@ -800,6 +811,18 @@ class Config:
     route: Route = field(default_factory=Route)  # how much ceremony a run's route gets (`route.py` reads it)
     backlog: BacklogPolicy = field(default_factory=BacklogPolicy)  # the backlog file's work source (`work_source: {kind: backlog}`)
     graph: GraphPolicy = field(default_factory=GraphPolicy)  # the knowledge graph of the repository's code and docs
+    verify: VerifyConfig = field(default_factory=VerifyConfig)  # whether CI stands in for the verify step's full suite
+
+
+def _holds_step(steps: list[Step], kind: str) -> bool:
+    """Whether a step of `kind` is among `steps` or inside one of their groups."""
+    return any(step.type == kind or _holds_step(step.steps, kind) for step in steps)
+
+
+def has_ci_step(config: Config, lane: str) -> bool:
+    """Whether a run of `lane` walks a `type: ci` step. Static: a step's `when:` and a phase's `skip_if` are not
+    evaluated, so it says only that the pack gives the lane a place where CI is waited for."""
+    return any(_holds_step(for_lane(phase.steps, lane), "ci") for phase in config.phases.values())
 
 
 def _holds_finish(steps: list[Step]) -> bool:
@@ -1724,7 +1747,8 @@ def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, .
     context = _require(raw, "context", "", dict)
     memory = _optional(raw, "memory", "", dict, {})
     graph = _optional(raw, "graph", "", dict, {})
-    issues = _optional(raw, "issues", "", dict, {})
+    verify = _optional(raw, "verify", "", dict, {})
+    issues =_optional(raw, "issues", "", dict, {})
     vuln = _optional(raw, "vuln", "", dict, {})
     policy = _optional(raw, "policy", "", dict, {})
     guardrails = _require(raw, "guardrails", "", dict)
@@ -1796,6 +1820,12 @@ def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, .
             build_timeout_s=_optional(graph, "build_timeout_s", "graph", int, 30),
             share=_optional(graph, "share", "graph", str, "interface"),
             precedent_max_age_days=_optional(graph, "precedent_max_age_days", "graph", int, 180),
+        ),
+        verify=VerifyConfig(
+            evidence="local" if verify.get("evidence") is None else verify["evidence"],  # a bad value is `validate`'s to name
+            ci_checks=tuple(_string_list(verify.get("ci_checks") or [], "verify.ci_checks")),
+            ci_paths=(tuple(_string_list(verify["ci_paths"] or [], "verify.ci_paths"))
+                      if "ci_paths" in verify else CI_PATHS_FLOOR),
         ),
         issues=IssuePolicy(
             in_progress_label=_optional(issues, "in_progress_label", "issues", str, "agentflow:in-progress"),
@@ -3012,6 +3042,28 @@ class _Validator:
                 self.error(f"graph.exclude[{i}]", problem)
         self.step_head_context()
 
+    def verify(self) -> None:
+        """`verify.evidence`, `verify.ci_checks` and `verify.ci_paths`. `evidence: ci` is an error with no named
+        check to wait for, and a warning for each lane that has no `ci` step to wait in (it keeps the local suite)."""
+        pol = self.cfg.verify
+        if not isinstance(pol.evidence, str) or pol.evidence not in VERIFY_EVIDENCE:
+            self.error("verify.evidence", f"must be one of {', '.join(VERIFY_EVIDENCE)}")
+            return
+        named = [name for name in pol.ci_checks if name.strip()]
+        if pol.evidence == "ci":
+            if not named:
+                self.error("verify.ci_checks", "evidence: ci needs at least one non-empty check name to wait for")
+            for lane in self.cfg.lanes:
+                if not has_ci_step(self.cfg, lane):
+                    self.add("warning", "verify.evidence",
+                             f"verify.evidence is ci, but lane {lane!r} has no `ci` step: its runs keep the full "
+                             "local suite")
+        elif pol.ci_checks:
+            self.add("warning", "verify.ci_checks", "ci_checks is ignored while verify.evidence is local")
+        if not pol.ci_paths:
+            self.add("warning", "verify.ci_paths",
+                     "ci_paths is empty: only the engine's workflow paths force the full local suite")
+
     def step_head_context(self) -> None:
         """With the graph on and the context pack on, a pack's own `_step_head.md` needs a `{context}` line, or no step
         gets the pack: the slot lives in the step head, and a pack copy replaces the engine's."""
@@ -3866,6 +3918,7 @@ def validate(cfg: Config, repo: Path) -> list[Issue]:
     v.context()
     v.memory()
     v.graph()
+    v.verify()
     v.issue_policy()
     v.vuln()
     v.preflight()
