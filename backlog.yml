@@ -152,6 +152,7 @@ items:
     depends_on: [dashboard-ux]
     notes: "Slices SU1 catalog, SU2 layout, SU3 find and fix, SU4 workspace picker (spec §8). The plan covers SU1."
   - id: agentflow-knowledge-graph-k8
+    spec: docs/agentflow-agentflow-knowledge-graph-k8-proposal.md
     title: "Spec: knowledge graph slice K8 — the MCP server"
     status: ready
     depends_on: [agentflow-knowledge-graph-k2, agentflow-knowledge-graph-k3a, agentflow-knowledge-graph-k6]
