@@ -1957,6 +1957,147 @@ def test_user_settings_clear_the_folder_answers_they_loaded():
     assert got == [0, 0]
 
 
+# ---- the folder browser dialog (SU4)
+def test_the_primary_button_per_field():
+    def p(*a):
+        return js(FP, "(({text, value, disabled}) => [text, value, disabled])(primaryOf(...args))", list(a))
+    here = {"path": "~/code", "found": 3, "repo": False}
+    assert p("roots", here, None, []) == ["Add ~/code", "~/code", False]
+    assert p("roots", here, {"path": "~/code/a", "repo": True}, [])[2] is True  # a repository belongs under Single repositories
+    assert p("roots", here, None, ["~/code/"]) == ["Add ~/code", "~/code", True]  # already added
+    assert p("repos", here, None, []) == ["Add a repository", None, True]  # needs a selection
+    assert p("repos", here, {"path": "~/code/a", "repo": True}, []) == ["Add ~/code/a", "~/code/a", False]
+    assert p("exclude", here, None, []) == ["Leave out ~/code", "~/code", False]
+    assert p("exclude", {"path": "~", "found": 3, "repo": False}, None, [])[2] is True
+    notes = [js(FP, "primaryOf(...args).note", list(a)) for a in (("roots", here, None, []), ("roots", {**here, "found": None}, None, []))]
+    assert notes == ["finds 3 repositories", "not counted"]
+
+
+def test_crumbs_parent_and_child_paths():
+    assert js(FP, "crumbsOf('~/a/b')", None) == [{"name": "~", "path": "~"}, {"name": "a", "path": "~/a"}, {"name": "b", "path": "~/a/b"}]
+    assert js(FP, "args.map(parentOf)", ["~/a/b", "~/a", "~"]) == ["~/a", "~", None]
+    assert js(FP, "childOf('~', 'x')", None) == "~/x"
+
+
+def test_the_browser_starts_at_the_parent_of_the_last_path_that_exists():
+    found = {"found": 1, "repo": False, "pack": False}
+    got = js(FP, "startOf(args.entries, new Map(Object.entries(args.answers)))",
+             {"entries": ["~/p/a", "/abs", "~/q/b", "~/gone/c"], "answers": {"~/p/a": found, "~/q/b": found, "~/gone/c": "missing"}})
+    assert got == "~/q"
+    assert js(FP, "startOf(args, new Map())", ["~/p/a"]) == "~"
+
+
+def test_row_marks_and_the_filter():
+    marks = js(FP, "[rowMarks({repo: true, pack: true, inside: null}, false), rowMarks({repo: false, inside: 2}, false),"
+                   " rowMarks({repo: false, inside: 1}, false), rowMarks({repo: false, inside: null}, false),"
+                   " rowMarks({repo: false, inside: 1}, true)]", None)
+    assert marks == [["repository", "agentflow pack"], ["2 repositories inside"], ["1 repository inside"], ["not counted"],
+                     ["1 repository inside", "added"]]
+    assert js(FP, "filterEntries(['Alpha', 'beta'], 'AL')", None) == ["Alpha"]
+
+
+# The browser's page: a tree of folders the stub api answers, the dialog's `showModal`/`close` recorded.
+BROWSER_UI = [SETTINGS_STUB, "settings.js", "folder_picker.js"]
+BROWSER = """var asked = []; var closed = 0; var shown = 0; var edits = [];
+  const tick = async () => { for (let i = 0; i < 10; i++) await null; };
+  const tree = {'~': {path: '~', parent: null, found: null, entries: [{name: 'code', repo: false, pack: false, inside: 3},
+                                                                        {name: 'a', repo: true, pack: true, inside: null}]},
+                '~/code': {path: '~/code', parent: '~', found: 3, entries: [{name: 'x', repo: true, pack: false, inside: null}]}};
+  $('folder-dlg').showModal = () => { shown++; }; $('folder-dlg').close = () => { closed++; };
+  setEdit = (f, v) => { edits.push(v); }; refreshRow = () => {};
+  ['folder-rows', 'folder-crumbs'].forEach((id) => { $(id).replaceChildren = (...k) => {  // as the page's DOM: no flattening of an Array
+    if (k.some(Array.isArray)) throw new Error('replaceChildren was given an Array'); $(id).c = k; }; });
+  const field = {key: ['workspace', 'roots'], label: 'Roots', value: [], present: false, optional: true, target: 'user'}; const scope = {edits: new Map()};
+  const rows = () => texts({p: {}, c: $('folder-rows').c}); const crumbs = () => texts({p: {}, c: $('folder-crumbs').c}).join(' ');
+  const row = (name) => $('folder-rows').c.find((r) => r.c[1].p.text === name);
+"""
+
+
+def test_the_browser_opens_a_folder_selects_a_repository_and_adds_the_folder():
+    got = js_async(BROWSER_UI, BROWSER + """api = async (url) => { asked.push(url); const q = decodeURIComponent(url.split('path=')[1]); return tree[q]; };
+      (async () => {
+        openFolderBrowser(field, scope, 'roots'); await tick();
+        const first = [asked.slice(), $('folder-title').textContent];
+        row('code').p.onclick(); await tick();
+        const second = [asked.slice(), crumbs(), $('folder-note').textContent, $('folder-add').textContent, rows()];
+        row('x').p.onclick();
+        const picked = [$('folder-add').disabled, $('folder-note').textContent];
+        row('x').p.onclick();
+        const dropped = [$('folder-add').disabled, $('folder-note').textContent];
+        $('folder-add').onclick();
+        return [shown, first, second, picked, dropped, edits, closed]; })()""", None)
+    shown, first, second, picked, dropped, edits, closed = got
+    assert shown == 1
+    assert first == [["/api/user-config/folders?path=~"], "Choose a folder of repositories"]
+    assert second[0][1] == "/api/user-config/folders?path=~%2Fcode"
+    assert second[1:4] == ["~ / code", "finds 3 repositories", "Add ~/code"]
+    assert second[4] == ["⎇", "x", "repository"]
+    assert picked == [True, "a repository: add it under Single repositories"]
+    assert dropped == [False, "finds 3 repositories"]
+    assert edits == [["~/code"]] and closed == 1
+
+
+def test_a_late_listing_never_replaces_the_folder_opened_after_it():
+    got = js_async(BROWSER_UI, BROWSER + """tree['~'].entries = [{name: 'a', repo: false, pack: false, inside: 0}, {name: 'b', repo: false, pack: false, inside: 0}];
+      tree['~/a'] = {path: '~/a', found: 0, entries: [{name: 'from-a', repo: false, pack: false, inside: 0}]};
+      tree['~/b'] = {path: '~/b', found: 0, entries: [{name: 'from-b', repo: false, pack: false, inside: 0}]};
+      const waiting = {};
+      api = (url) => { const q = decodeURIComponent(url.split('path=')[1]);
+        return q === '~/a' ? new Promise((r) => { waiting.a = () => r(tree[q]); }) : Promise.resolve(tree[q]); };
+      (async () => {
+        openFolderBrowser(field, scope, 'roots'); await tick();
+        row('a').p.onclick(); row('b').p.onclick(); await tick();
+        waiting.a(); await tick();
+        return [rows().includes('from-b'), rows().includes('from-a'), crumbs()]; })()""", None)
+    assert got == [True, False, "~ / b"]
+
+
+def test_a_folder_that_cannot_be_listed_keeps_the_last_listing():
+    got = js_async(BROWSER_UI, BROWSER + """api = async (url) => { const q = decodeURIComponent(url.split('path=')[1]);
+        if (q !== '~') { const e = new Error('gone'); e.status = 404; throw e; } return tree[q]; };
+      (async () => {
+        openFolderBrowser(field, scope, 'roots'); await tick();
+        const before = rows();
+        row('code').p.onclick(); await tick();
+        return [before, rows(), crumbs(), $('folder-note').textContent]; })()""", None)
+    assert got[0] == got[1] and "code" in got[0]
+    assert got[2:] == ["~", "no such folder"]
+
+
+def test_reopening_the_browser_shows_nothing_of_the_last_opening_until_its_listing_arrives():
+    got = js_async(BROWSER_UI, BROWSER + """const waiting = {};
+      api = (url) => { const q = decodeURIComponent(url.split('path=')[1]);
+        return waiting.hold ? new Promise((r) => { waiting.release = () => r(tree[q]); }) : Promise.resolve(tree[q]); };
+      let value = [];
+      valueOf = () => value; setEdit = (f, v) => { value = v; };
+      (async () => {
+        openFolderBrowser(field, scope, 'roots'); await tick();
+        row('code').p.onclick(); await tick();
+        $('folder-add').onclick();
+        waiting.hold = true;
+        openFolderBrowser(field, scope, 'roots'); await tick();
+        const loading = [rows(), crumbs(), $('folder-add').disabled, $('folder-note').textContent];
+        $('folder-add').onclick();
+        const early = value.slice();
+        waiting.release(); await tick();
+        return [loading, early, rows(), $('folder-add').disabled]; })()""", None)
+    loading, early, rows, disabled = got
+    assert loading == [[], "~", True, "loading…"]  # not the old "~ / code" folder, its rows or its "Add ~/code"
+    assert early == ["~/code"] and "code" in rows and disabled is False
+
+
+def test_a_start_folder_that_is_gone_falls_back_to_home():
+    got = js_async(BROWSER_UI, BROWSER + """let value = ['~/gone/x'];
+      valueOf = () => value;
+      api = async (url) => { const q = decodeURIComponent(url.split('path=')[1]);
+        if (q !== '~') { const e = new Error('gone'); e.status = 404; throw e; } return tree[q]; };
+      (async () => {
+        openFolderBrowser(field, scope, 'roots'); await tick();
+        return [rows(), crumbs(), $('folder-add').disabled, $('folder-note').textContent]; })()""", None)
+    assert got[1] == "~" and "code" in got[0]
+    assert got[2] is False and got[3] != "loading…"
+
+
 # An element tree a map field can add rows to and remove them from, with the props (`onclick` among them) kept on `p`.
 TREE_EL = ("el = (tag, p, ...c) => { const n = {tag, p: p || {}, value: (p || {}).value, children: [], on: {}, classList: {toggle() {}},"
            " addEventListener(t, f) { n.on[t] = f; }, append(x) { x.parent = n; n.children.push(x); },"

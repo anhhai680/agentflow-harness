@@ -149,8 +149,178 @@ function setStatus(node, status) {
   node.classList.toggle("st-bad", status.bad);
 }
 
-// The folder browser (a dialog) is added by its own change; until then the button does nothing.
-function openFolderBrowser(field, scope, picker) {}
+// ------------------------------------------------------------------ the folder browser (a dialog)
+//
+// The browser lists one folder at a time (`/api/user-config/folders?path=…`), starting at the parent of the last entry
+// your list holds that exists. A folder opens on a click; a repository is selected instead (a second click lets go).
+// The primary button adds what is selected, else the folder you are in, according to the list the browser serves.
+
+// The folder above `path`, or null at `~`.
+function parentOf(path) {
+  if (path === "~" || path === "/") return null;
+  const at = path.lastIndexOf("/");
+  if (at < 0) return null;
+  return at === 0 ? "/" : path.slice(0, at);
+}
+
+function childOf(path, name) {
+  return path === "/" ? "/" + name : path + "/" + name;
+}
+
+// One crumb for `~` and one for each folder below it.
+function crumbsOf(path) {
+  const crumbs = [];
+  let at = "";
+  path.split("/").forEach((part, i) => {
+    if (i === 0 && part === "") { crumbs.push({ name: "/", path: "/" }); return; }
+    at += (i === 0 ? "" : "/") + part;
+    crumbs.push({ name: part, path: at });
+  });
+  return crumbs;
+}
+
+// Where the browser opens: the parent of the last `~` entry whose answer says it exists, else `~`.
+function startOf(entries, answers) {
+  let start = "~";
+  for (const entry of entries) {
+    const answer = answers.get(entry);
+    if (entryKind(entry) === "home" && answer && typeof answer === "object") start = parentOf(entry) || "~";
+  }
+  return start;
+}
+
+// The primary button: its text, the path it adds (null while it cannot), whether it is disabled, and a note.
+// `here` is the folder you are in, `selected` the repository you clicked, `listed` what the list holds now.
+function primaryOf(picker, here, selected, listed) {
+  const has = (path) => (listed || []).some((entry) => trimPath(entry) === trimPath(path));
+  const counted = here.found === null || here.found === undefined ? "not counted" : "finds " + plural(here.found, "repository").replace(/repositorys/, "repositories");
+  if (picker === "repos") {
+    if (!selected || !selected.repo) return { text: "Add a repository", value: null, disabled: true, note: "select a repository" };
+    return { text: "Add " + selected.path, value: selected.path, disabled: has(selected.path), note: has(selected.path) ? "already added" : "a repository" };
+  }
+  if (picker === "exclude") {
+    const path = selected ? selected.path : here.path;
+    return { text: "Leave out " + path, value: path, disabled: path === "~" || has(path), note: path === "~" ? "not your whole home folder" : (has(path) ? "already left out" : "left out of the walk") };
+  }
+  if ((selected && selected.repo) || here.repo) {
+    return { text: "Add " + (selected ? selected.path : here.path), value: null, disabled: true, note: "a repository: add it under Single repositories" };
+  }
+  const path = selected ? selected.path : here.path;
+  return { text: "Add " + path, value: path, disabled: has(path), note: has(path) ? "already added" : counted };
+}
+
+// The marks of one row of the listing.
+function rowMarks(entry, added) {
+  const marks = [];
+  if (entry.repo) {
+    marks.push("repository");
+    if (entry.pack) marks.push("agentflow pack");
+  } else if (entry.inside === null || entry.inside === undefined) {
+    marks.push("not counted");
+  } else {
+    marks.push(plural(entry.inside, "repository").replace(/repositorys/, "repositories") + " inside");
+  }
+  if (added) marks.push("added");
+  return marks;
+}
+
+// The entries whose name holds `text`, in any case. An entry is an object with a `name`, or a bare name.
+function filterEntries(entries, text) {
+  const want = String(text || "").toLowerCase();
+  return entries.filter((entry) => (typeof entry === "string" ? entry : entry.name).toLowerCase().includes(want));
+}
+
+const BROWSER_TITLES = { roots: "Choose a folder of repositories", repos: "Choose a repository", exclude: "Choose a folder to leave out",
+  default: "Choose a repository" };
+const BROWSER_NOTES = {
+  roots: "A root holds repositories, a few folders deep. Click a folder to open it.",
+  repos: "Click a folder to open it, a repository to select it.",
+  exclude: "Click a folder to open it. A folder you leave out is skipped wherever the walk meets it.",
+  default: "Click a folder to open it, a repository to select it.",
+};
+
+// The browser's one state: the field it edits, the folder it shows, what is selected, and the newest request's number.
+const browser = { field: null, scope: null, picker: null, here: { path: "~", found: null, repo: false }, entries: [], selected: null, loaded: false, seq: 0 };
+
+function browserListed() {
+  return browser.field ? valueOf(browser.field, browser.scope) || [] : [];
+}
+
+function renderBrowser() {
+  const listed = browserListed();
+  const crumbs = [];
+  crumbsOf(browser.here.path).forEach((crumb, i) => {
+    if (i > 0) crumbs.push(el("span", { text: "/" }));
+    crumbs.push(el("button", { type: "button", class: "crumb", text: crumb.name, onclick: () => browseTo(crumb.path) }));
+  });
+  $("folder-crumbs").replaceChildren(...crumbs);
+  const primary = primaryOf(browser.picker, browser.here, browser.selected, listed);
+  const rows = filterEntries(browser.entries, $("folder-filter").value || "").map((entry) => {
+    const path = childOf(browser.here.path, entry.name);
+    const picked = !!browser.selected && browser.selected.path === path;
+    const added = listed.some((item) => trimPath(item) === path);
+    const marks = rowMarks(entry, added).map((mark) => el("span", { class: "bmark", text: mark }));
+    const open = () => {
+      if (entry.repo) browser.selected = picked ? null : { path: path, repo: true };
+      else { browseTo(path); return; }
+      renderBrowser();
+    };
+    return el("button", { type: "button", class: "brow" + (picked ? " sel" : ""), "aria-pressed": entry.repo ? String(picked) : null, onclick: open },
+      el("span", { class: "bicon", text: entry.repo ? "⎇" : "📁" }), el("span", { class: "bname", text: entry.name }), marks,
+      entry.repo ? null : el("span", { class: "bgo", text: "›" }));
+  });
+  $("folder-rows").replaceChildren(...rows);
+  $("folder-note").textContent = browser.loaded ? primary.note : "loading…";
+  const add = $("folder-add");
+  add.textContent = primary.text;
+  add.disabled = primary.disabled || !browser.loaded;  // no folder is offered until its listing has arrived
+}
+
+async function browseTo(path) {
+  const mine = ++browser.seq;
+  let answer;
+  try {
+    answer = await api(folderQuery(path, false, pickerDepth(browser.scope)), undefined, null);
+  } catch (err) {
+    if (mine !== browser.seq) return;  // a later folder was asked for: its answer decides what shows
+    if (!browser.loaded && path !== "~") { browseTo("~"); return; }  // the start folder is gone: begin at home
+    $("folder-note").textContent = err && err.status === 404 ? "no such folder" : (err && err.message) || "could not list the folder";
+    return;
+  }
+  if (mine !== browser.seq) return;
+  browser.here = { path: answer.path, found: answer.found, repo: false };
+  browser.entries = Array.isArray(answer.entries) ? answer.entries : [];
+  browser.selected = null;
+  browser.loaded = true;
+  $("folder-filter").value = "";
+  renderBrowser();
+}
+
+function openFolderBrowser(field, scope, picker) {
+  browser.field = field;
+  browser.scope = scope;
+  browser.picker = picker;
+  const start = startOf(browserListed().map(trimPath), folderAnswers);
+  browser.here = { path: start, found: null, repo: false };  // nothing of the last opening stays live
+  browser.entries = [];
+  browser.selected = null;
+  browser.loaded = false;
+  $("folder-title").textContent = BROWSER_TITLES[picker] || "Choose a folder";
+  $("folder-note-top").textContent = BROWSER_NOTES[picker] || "";
+  $("folder-filter").value = "";
+  $("folder-filter").oninput = () => renderBrowser();
+  $("folder-cancel").onclick = () => $("folder-dlg").close();
+  $("folder-add").onclick = () => {
+    const primary = primaryOf(browser.picker, browser.here, browser.selected, browserListed());
+    if (!browser.loaded || primary.disabled || primary.value === null) return;
+    setEdit(field, browserListed().concat([primary.value]), scope);
+    refreshRow(field, scope, true);
+    $("folder-dlg").close();
+  };
+  renderBrowser();  // empty rows, Add disabled, until the listing arrives
+  $("folder-dlg").showModal();
+  browseTo(start);
+}
 
 function pathListInput(field, id, scope, picker) {
   const ro = !!field.readonly;

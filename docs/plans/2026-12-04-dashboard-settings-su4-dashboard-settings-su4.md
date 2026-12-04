@@ -444,7 +444,7 @@ Expected: PASS; `All checks passed!`
   - DOM: `openFolderBrowser(field, scope, picker)`.
   - The dialog's ids: `folder-dlg`, `folder-title`, `folder-crumbs`, `folder-filter`, `folder-note-top`, `folder-rows`, `folder-note`, `folder-cancel` and `folder-add`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_the_primary_button_per_field():
@@ -483,12 +483,12 @@ def test_the_primary_button_per_field():
   - The rows are `b`'s and the crumbs end in `b`.
 - `test_a_folder_that_cannot_be_listed_keeps_the_last_listing`: a 404 for the clicked folder leaves the rows as they were and sets `folder-note` to `no such folder`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "primary_button or crumbs or starts_at or row_marks or browser or late_listing or cannot_be_listed" --import-mode=prepend -q`
 Expected: FAIL
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `openFolderBrowser`:
 - Sets the title by picker and the fixed note.
@@ -510,7 +510,7 @@ Expected: FAIL
 
 Every name is set with `textContent` or `text:`.
 
-- [ ] **Step 4: Run the JS tests and portability**
+- [x] **Step 4: Run the JS tests and portability**
 
 Run, one command at a time:
 - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py agentflow/tests/test_portability.py --import-mode=prepend -q`
@@ -518,7 +518,7 @@ Run, one command at a time:
 
 Expected: PASS; `All checks passed!`
 
-- [ ] **Step 5: Commit point** — `Add the folder browser dialog to the workspace path lists`
+- [x] **Step 5: Commit point** — `Add the folder browser dialog to the workspace path lists`
 
 ---
 

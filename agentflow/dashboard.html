@@ -231,6 +231,18 @@ dialog .row > * { flex: 1; }
 #settings-view .perr { font-size: 12px; }
 #settings-view .pctl { display: flex; gap: 6px; align-items: center; }
 #settings-view .padd { flex: none; }
+#folder-dlg { width: min(560px, 94vw); }
+#folder-dlg .fnote { font-size: 12px; color: var(--muted); margin: 4px 0; }
+#folder-dlg .fcrumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 6px 0; font-size: 13px; }
+#folder-dlg .fcrumbs .crumb { border: 0; background: none; padding: 0 2px; color: var(--accent); cursor: pointer; }
+#folder-dlg #folder-filter { width: 100%; box-sizing: border-box; }
+#folder-dlg .frows { display: flex; flex-direction: column; max-height: 300px; overflow-y: auto; margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; }
+#folder-dlg .brow { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--panel); padding: 6px 8px; }
+#folder-dlg .brow:last-child { border-bottom: 0; }
+#folder-dlg .brow:hover, #folder-dlg .brow.sel { background: color-mix(in srgb, var(--hl) 45%, var(--panel)); }
+#folder-dlg .brow .bname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#folder-dlg .brow .bmark { font-size: 11px; color: var(--muted); }
+#folder-dlg .brow .bgo { color: var(--muted); }
 #settings-view .frow .side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 12px; text-align: right; }
 #settings-view .frow .side .was { color: var(--muted); }
 #settings-view .frow .over { grid-column: 1 / -1; font-size: 12px; color: var(--wait); }
@@ -569,6 +581,18 @@ button.src { font-size: 11px; padding: 1px 6px; margin: 2px 4px 2px 0; }
   <div class="dlg-buttons">
     <button type="button" id="dlg-cancel">Cancel</button>
     <button type="button" id="dlg-ok" class="primary">OK</button>
+  </div>
+</dialog>
+<dialog id="folder-dlg" aria-labelledby="folder-title">
+  <h3 id="folder-title"></h3>
+  <p id="folder-note-top" class="fnote"></p>
+  <div id="folder-crumbs" class="fcrumbs"></div>
+  <input type="text" id="folder-filter" placeholder="Filter this folder" aria-label="Filter this folder">
+  <div id="folder-rows" class="frows"></div>
+  <p id="folder-note" class="fnote" role="status"></p>
+  <div class="dlg-buttons">
+    <button type="button" id="folder-cancel">Cancel</button>
+    <button type="button" id="folder-add" class="primary">Add</button>
   </div>
 </dialog>
 <div id="toast" role="status" aria-live="polite"></div>
