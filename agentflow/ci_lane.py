@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING, Literal
 
 from agentflow import auto_merge, claim_sync, overlays
 from agentflow.autonomy import AUTO_BY
-from agentflow.ci_evidence import Judgement, effective_ci_paths, judge
+from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, effective_ci_paths, judge
 from agentflow.config import Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
@@ -389,7 +389,7 @@ class CILane:
         The results are recorded, so `gates:verify` is satisfied again by them, and a pass writes `ci_local_verified`
         for the commit. On a failure `_local_failed` holds the failed results."""
         tree = snapshot(self.worktree)
-        results = run_gates(self.cfg, "verify", self.worktree, self.run.gate_log_dir(key))
+        results = run_gates(self.cfg, EVIDENCE_GATE_SET, self.worktree, self.run.gate_log_dir(key))
         record_results(self.run, key, results, tree, with_tail=True)
         self._local_failed = tuple(r for r in results if not (r.passed or r.skipped))
         if gates_ok(results):

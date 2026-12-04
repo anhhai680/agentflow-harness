@@ -12,6 +12,9 @@ from typing import Literal
 # The paths whose change always makes the verify step run its full local suite, whatever `verify.ci_paths` says: a run
 # that edits the workflows cannot trust the CI those workflows describe.
 CI_PATHS_FLOOR = (".github/workflows/**",)
+# The gate set the engine floor requires (`gate_sets.verify`), which a `ci_evidence` stands in for: named here so the
+# ci step's module names no phase.
+EVIDENCE_GATE_SET = "verify"
 
 # What `judge` keeps of a check's text: GitHub (and so a repository's workflow) chooses these, so they are cut.
 _TEXT_MAX = 200
