@@ -166,6 +166,9 @@ function mapInput(field, id, scope) {
 }
 
 function fieldInput(field, id, scope) {
+  const picker = pickerOf(field);  // folder_picker.js: the workspace's path lists and default repository
+  if (picker === "default") return defaultSelect(field, id, scope);
+  if (picker) return pathListInput(field, id, scope, picker);
   const ro = !!field.readonly;
   const kind = field.kind;
   const edit = (value) => setEdit(field, value, scope);

@@ -223,6 +223,14 @@ dialog .row > * { flex: 1; }
 #settings-view .frow .ctl input[type=text], #settings-view .frow .ctl input[type=number], #settings-view .frow .ctl select, #settings-view .frow .ctl textarea { width: 100%; min-width: 0; }
 #settings-view .frow .ctl textarea { min-height: 4.2em; resize: vertical; font: 12px/1.45 ui-monospace, Menlo, monospace; }
 #settings-view .frow .err { color: var(--bad); font-size: 12px; margin-top: 3px; }
+#settings-view .plist { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+#settings-view .prow { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+#settings-view .ppath { font: 12px ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
+#settings-view .pstat { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); }
+#settings-view .pstat.st-bad { color: var(--bad); }
+#settings-view .perr { font-size: 12px; }
+#settings-view .pctl { display: flex; gap: 6px; align-items: center; }
+#settings-view .padd { flex: none; }
 #settings-view .frow .side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 12px; text-align: right; }
 #settings-view .frow .side .was { color: var(--muted); }
 #settings-view .frow .over { grid-column: 1 / -1; font-size: 12px; color: var(--wait); }

@@ -1366,7 +1366,7 @@ def test_a_rescan_that_adds_a_second_repository_refetches_the_inbox_tagged():
 # ---- the Settings page's addresses and remembered places (SU2)
 SETTINGS_STUB = str(Path(__file__).parent / "fixtures" / "js" / "_settings_stub.js")
 SP = [SETTINGS_STUB, "settings_page.js"]
-PAGE = [VIEWS_STUB, SETTINGS_STUB, "repos.js", "run.js", "settings.js", "user_settings.js", "settings_page.js"]
+PAGE = [VIEWS_STUB, SETTINGS_STUB, "repos.js", "run.js", "folder_picker.js", "settings.js", "user_settings.js", "settings_page.js"]
 
 
 def test_a_settings_route_parses_and_formats_both_ways():
@@ -1580,10 +1580,11 @@ def test_the_footer_names_the_file_and_the_other_scope():
 
 
 # ---- two-level Settings: Your settings, the save badges and the empty start (W4)
-USER_UI = [DOM_STUB, "repos.js", "settings.js", "user_settings.js"]
-ROW_UI = [VIEWS_STUB, DOM_STUB, "run.js", "repos.js", "settings.js", "user_settings.js"]
+USER_UI = [DOM_STUB, "repos.js", "folder_picker.js", "settings.js", "user_settings.js"]
+ROW_UI = [VIEWS_STUB, DOM_STUB, "run.js", "repos.js", "folder_picker.js", "settings.js", "user_settings.js"]
 FORM_STUB = str(Path(__file__).parent / "fixtures" / "js" / "_form_stub.js")
-USER_FORM = [FORM_STUB, "repos.js", "settings.js", "user_settings.js"]
+USER_FORM = [FORM_STUB, "repos.js", "folder_picker.js", "settings.js", "user_settings.js"]
+FP = [SETTINGS_STUB, "folder_picker.js"]
 # An element that keeps its listeners, so a test can type into a field and read the edit it makes.
 REC_EL = ("el = (tag, p, ...c) => { const n = {tag, p: p || {}, c: c.flat().filter((x) => x), on: {}, classList: {toggle() {}},"
           " addEventListener(t, f) { n.on[t] = f; }, replaceChildren(...k) { n.c = k.flat().filter((x) => x); }, replaceWith() {}};"
@@ -1615,22 +1616,22 @@ def test_unsaved_user_edits_never_hold_up_a_repository_switch():
 
 
 def test_a_lines_field_is_a_textarea_that_sends_its_lines_to_its_own_scope():
-    field = {"key": ["workspace", "roots"], "label": "Roots", "kind": "list", "lines": True, "value": ["~/a"], "present": True,
+    field = {"key": ["notes", "lines"], "label": "Notes", "kind": "list", "lines": True, "value": ["~/a"], "present": True,
              "source": "user", "optional": True, "target": "user"}
     got = js(USER_UI, REC_EL + """const row = fieldRow(args, scope); const box = row.c[1].c[0];
       box.value = " ~/a \\n\\n/b\\n"; box.on.input(); const sent = [...scope.edits.values()];
       box.value = "~/a"; box.on.input(); const back = scope.edits.size;
       box.value = ""; box.on.input();
       [box.tag, box.p.class, box.p.id, sent, back, [...scope.edits.values()], settings.edits.size, updated]""", field)
-    assert got[:3] == ["textarea", "lines", "ucfg-workspace-roots"]
-    assert got[3] == [{"key": ["workspace", "roots"], "value": ["~/a", "/b"]}]
+    assert got[:3] == ["textarea", "lines", "ucfg-notes-lines"]
+    assert got[3] == [{"key": ["notes", "lines"], "value": ["~/a", "/b"]}]
     assert got[4] == 0  # back to the value it had: no edit
-    assert got[5] == [{"key": ["workspace", "roots"], "value": None}]  # cleared: your value is deleted
+    assert got[5] == [{"key": ["notes", "lines"], "value": None}]  # cleared: your value is deleted
     assert got[6:] == [0, 3]  # the repository form's edits are untouched
 
 
 def test_a_cleared_user_field_the_file_does_not_set_is_not_sent():
-    field = {"key": ["workspace", "roots"], "label": "Roots", "kind": "list", "lines": True, "value": [], "present": False,
+    field = {"key": ["notes", "lines"], "label": "Notes", "kind": "list", "lines": True, "value": [], "present": False,
              "source": "engine", "optional": True, "target": "user"}
     got = js(USER_UI, REC_EL + """const box = fieldRow(args, scope).c[1].c[0];
       box.value = "\\n  \\n"; box.on.input(); const blank = scope.edits.size;
@@ -1717,8 +1718,10 @@ def test_a_user_config_that_cannot_be_edited_renders_every_field_disabled():
                 {"key": ["dashboard", "port"], "label": "Port", "kind": "int", "value": 8765, "present": False,
                  "source": "engine", "optional": True, "target": "user"}]}]}
     got = js(PAGE, """userSettings.data = args; openSettings({scope: 'you', section: null, key: null});
-      const inputs = walkAll(nodes['set-body']).filter((n) => /^frow/.test(n.p && n.p.class || '')).map((row) => row.c[1].c[0]);
-      [inputs.map((i) => i.p.disabled), nodes['set-foot-status'].textContent, nodes['set-review'].disabled, nodes['user-path'].textContent]""",
+      const rows = walkAll(nodes['set-body']).filter((n) => /^frow/.test(n.p && n.p.class || ''));
+      const controls = (row) => walkAll(row.c[1]).filter((n) => ['input', 'textarea', 'select', 'button'].includes(n.tag));
+      [rows.map((row) => controls(row).length > 0 && controls(row).every((i) => i.p.disabled === true)),
+       nodes['set-foot-status'].textContent, nodes['set-review'].disabled, nodes['user-path'].textContent]""",
              data)
     assert got[0] == [True, True]
     assert "it is a symlink; fix it by hand" in got[1]
@@ -1794,6 +1797,164 @@ def test_the_folder_prompt_goes_once_a_save_lists_a_repository():
         await reviewUserSettings(); await ok();
         return [before, nodes['user-prompt'].hidden]; })()""", None)
     assert got == [False, True]  # asked for a folder; gone once the save listed its repository
+
+
+# ---- the workspace's path lists, the typed input, the default select and the Review's repository lines (SU4)
+def test_a_path_lists_statuses_read_each_answer():
+    cases = [  # [picker, entry, answer, depth] -> [text, bad]
+        (["roots", "~/code", {"found": 3, "repo": False, "pack": False}, 3], ["finds 3 repositories (3 levels)", False]),
+        (["roots", "~/code", {"found": 1, "repo": False, "pack": False}, 1], ["finds 1 repository (1 level)", False]),
+        (["roots", "~/code", {"found": None, "repo": False, "pack": False}, 3], ["not counted: too many folders", False]),
+        (["roots", "~/code/a", {"found": None, "repo": True, "pack": True}, 3],
+         ["a repository, not a folder of them: add it under Single repositories", True]),
+        (["roots", "~/gone", "missing", 3], ["not a folder on this machine", True]),
+        (["roots", "/Volumes/x", None, 3], ["an absolute path: not checked", False]),
+        (["repos", "~/code/a", {"found": None, "repo": True, "pack": True}, 3], ["repository · agentflow pack", False]),
+        (["repos", "~/code/b", {"found": None, "repo": True, "pack": False}, 3], ["repository", False]),
+        (["repos", "~/code/c", {"found": 1, "repo": False, "pack": False}, 3], ["not a repository (no .git)", True]),
+        (["exclude", "node_modules", None, 3], ["a folder name: left out wherever it appears", False]),
+        (["exclude", "~/gone", "missing", 3], ["not a folder on this machine", False]),
+        (["roots", "~/code", "failed", 3], ["could not be checked", False]),
+        (["roots", "~/code", None, 3], ["checking…", False]),
+    ]
+    for (picker, entry, answer, depth), want in cases:
+        got = js(FP, "(({text, bad}) => [text, bad])(entryStatus(...args))", [picker, entry, answer, depth])
+        assert got == want, (picker, entry, answer)
+
+
+def test_the_typed_input_takes_a_path_and_a_bare_name_only_for_exclude():
+    def t(*a):
+        return js(FP, "typedEntry(...args)", list(a))
+    assert t("roots", " ~/code/ ", []) == {"value": "~/code", "error": None}
+    assert t("roots", "/Volumes/x", []) == {"value": "/Volumes/x", "error": None}
+    assert t("roots", "code", [])["error"] == "an absolute path, or one that starts with ~/"
+    assert t("roots", "~root/x", [])["error"] == "an absolute path, or one that starts with ~/"
+    assert t("exclude", "node_modules", []) == {"value": "node_modules", "error": None}
+    assert t("roots", "~/code", ["~/code/"])["error"] == "already in the list"
+    assert t("repos", "  ", [])["error"] == "type a path"
+    assert t("roots", "~/code", ["~/other"]) == {"value": "~/code", "error": None}
+
+
+def test_a_path_entry_is_told_apart_and_trimmed():
+    got = js(FP, "args.map((e) => [entryKind(e), trimPath(e)])", ["~", "~/", "~/code//", "/", "/a/b/", "node_modules", "~root/x"])
+    assert got == [["home", "~"], ["home", "~"], ["home", "~/code"], ["absolute", "/"], ["absolute", "/a/b"],
+                   ["name", "node_modules"], ["name", "~root/x"]]
+
+
+def test_the_folder_query_drops_a_trailing_slash_and_names_the_edited_depth():
+    got = js(FP, "[folderQuery('~/my code/', true, 2), folderQuery('~', false, null)]", None)
+    assert got == ["/api/user-config/folders?path=~%2Fmy%20code&stat=1&depth=2", "/api/user-config/folders?path=~"]
+    depth = js(USER_UI, """const edit = (v) => ({edits: new Map([['k', {key: ['workspace', 'depth'], value: v}]])});
+      [pickerDepth(edit(2)), pickerDepth(edit(null)), pickerDepth({edits: new Map()}),
+       pickerDepth({edits: new Map([['o', {key: ['workspace', 'roots'], value: ['~/x']}]])})]""", None)
+    assert depth == [2, None, None, None]
+
+
+def test_the_default_select_keeps_a_value_no_longer_in_the_workspace():
+    repos = [{"name": "a", "path": "~/c/a", "saved": True}, {"name": "b", "path": "~/c/b", "saved": False}]
+    got = js(FP, "defaultOptions(args.repos, args.saved, args.current)",
+             {"repos": repos, "saved": "/Users/x/c/a", "current": "/Users/x/c/a"})
+    assert got == [{"value": "", "text": "the one you start it in"}, {"value": "/Users/x/c/a", "text": "a · ~/c/a"},
+                   {"value": "~/c/b", "text": "b · ~/c/b"}]
+    gone = js(FP, "defaultOptions(args.repos, args.saved, args.current)",
+              {"repos": [{**r, "saved": False} for r in repos], "saved": None, "current": "~/old"})
+    assert gone[-1] == {"value": "~/old", "text": "~/old (not in the workspace)"} and len(gone) == 4
+    assert len(js(FP, "defaultOptions([], null, null)", None)) == 1
+
+
+def test_the_review_lists_the_repositories_a_save_adds_and_drops():
+    assert js(FP, "repoChanges(args)", {"repos_added": ["~/c/a"], "repos_dropped": []}) == \
+        [{"title": "Repositories this adds", "paths": ["~/c/a"]}]
+    assert js(FP, "repoChanges(args)", {"repos_added": ["~/c/a"], "repos_dropped": ["~/c/b", "~/c/c"]}) == \
+        [{"title": "Repositories this adds", "paths": ["~/c/a"]}, {"title": "Repositories this drops", "paths": ["~/c/b", "~/c/c"]}]
+    assert js(FP, "repoChanges(args)", {}) == []
+    assert js(FP, "repoChanges(null)", None) == []
+
+
+def test_a_path_list_adds_removes_and_checks_its_entries():
+    field = {"key": ["workspace", "roots"], "label": "Roots", "kind": "list", "lines": True, "value": ["~/code", "/Volumes/x"],
+             "present": True, "source": "user", "optional": True, "target": "user"}
+    got = js_async(USER_UI, REC_EL + """var asked = [];
+      api = async (path) => { asked.push(path); return {found: 3, repo: false, pack: false}; };
+      const walk = (n) => [n].concat(((n && n.c) || []).flatMap((k) => (typeof k === 'string' ? [] : walk(k))));
+      const row = () => scope.rows.get(keyId(args.key)).row;
+      const find = (id) => walk(row()).find((n) => n.p && n.p.id === id);
+      const btn = (text) => walk(row()).find((n) => n.tag === 'button' && n.p.text === text);
+      const statuses = () => walk(row()).filter((n) => /pstat/.test(n.p.class || '')).map((n) => n.textContent);
+      const edit = () => [...scope.edits.values()].map((e) => e.value);
+      (async () => {
+        scope.rows.clear(); fieldRow(args, scope);
+        const choose = find('ucfg-workspace-roots');
+        await Promise.all([...folderStats.values()]);
+        const settled = statuses(); const once = asked.slice();
+        const typed = find('ucfg-workspace-roots-typed'); typed.value = ' ~/w '; btn('Add').p.onclick();
+        const added = edit();
+        walk(row()).filter((n) => n.tag === 'button' && n.p.text === '×')[0].p.onclick();
+        const removed = edit();
+        walk(row()).filter((n) => n.tag === 'button' && n.p.text === '×').forEach((b) => b.p.onclick());
+        walk(row()).filter((n) => n.tag === 'button' && n.p.text === '×').forEach((b) => b.p.onclick());
+        return [choose.tag, choose.p.text, settled, once, added, removed, edit()]; })()""", field)
+    assert got[:2] == ["button", "Choose a folder…"]
+    assert got[2] == ["finds 3 repositories (3 levels)", "an absolute path: not checked"]
+    assert got[3] == ["/api/user-config/folders?path=~%2Fcode&stat=1"]
+    assert got[4] == [["~/code", "/Volumes/x", "~/w"]]
+    assert got[5] == [["/Volumes/x", "~/w"]]
+    assert got[6] == [None]  # every entry removed: the field is optional, so your value is deleted
+
+
+def test_a_path_list_refuses_a_bad_typed_entry_and_says_why():
+    field = {"key": ["workspace", "exclude"], "label": "Exclude", "kind": "list", "lines": True, "value": ["node_modules"],
+             "present": True, "source": "user", "optional": True, "target": "user"}
+    got = js_async(USER_UI, REC_EL + """api = async () => ({found: null, repo: false, pack: false});
+      const walk = (n) => [n].concat(((n && n.c) || []).flatMap((k) => (typeof k === 'string' ? [] : walk(k))));
+      const row = () => scope.rows.get(keyId(args.key)).row;
+      (async () => {
+        fieldRow(args, scope);
+        const typed = walk(row()).find((n) => n.p && n.p.id === 'ucfg-workspace-exclude-typed');
+        typed.value = 'node_modules'; walk(row()).find((n) => n.p && /padd/.test(n.p.class || '')).p.onclick();
+        const err = walk(row()).filter((n) => /st-bad/.test(n.p.class || '') && n.p.text).map((n) => n.p.text);
+        return [err, scope.edits.size, walk(row()).filter((n) => /prow/.test(n.p.class || '')).length]; })()""", field)
+    assert got == [["already in the list"], 0, 1]
+
+
+def test_the_review_dialog_names_the_repositories_a_save_adds_and_drops():
+    got = js_async(PAGE, """var shown = null; diffNode = () => null; dialog = (title, body) => { shown = body; };
+      api = async () => ({changed: true, ok: true, diff: '', issues: [], repos_added: ['~/c/a'], repos_dropped: ['~/c/b']});
+      (async () => {
+        userSettings.data = {sha256: 'a', editable: true, sections: []};
+        userSettings.edits.set('k', {key: ['workspace', 'roots'], value: ['~/c']});
+        await reviewUserSettings();
+        return texts({p: {}, c: shown.filter(Boolean)}); })()""", None)
+    assert got == ["It loads, with every repository.", "Repositories this adds", "~/c/a", "Repositories this drops", "~/c/b"]
+
+
+def test_a_default_field_is_a_select_of_the_workspace_repositories():
+    field = {"key": ["workspace", "default"], "label": "Default repository", "kind": "text", "value": "/Users/x/c/a", "present": True,
+             "source": "user", "optional": True, "target": "user"}
+    repos = [{"id": "a", "name": "a", "path": "~/c/a", "saved": True}, {"id": "b", "name": "b", "path": "~/c/b", "saved": False}]
+    got = js(USER_UI, REC_EL + """userSettings.data = {repos: args.repos};
+      const sel = fieldRow(args.field, scope).c[1].c[0];
+      const opts = sel.c.map((o) => [o.p.value, o.p.text]); const shownValue = sel.value;
+      sel.value = ''; sel.on.change(); const cleared = [...scope.edits.values()];
+      sel.value = '~/c/b'; sel.on.change(); const other = [...scope.edits.values()];
+      sel.value = '/Users/x/c/a'; sel.on.change();
+      [sel.tag, opts, shownValue, cleared, other, scope.edits.size]""", {"field": field, "repos": repos})
+    assert got[0] == "select"
+    assert got[1] == [["", "the one you start it in"], ["/Users/x/c/a", "a · ~/c/a"], ["~/c/b", "b · ~/c/b"]]
+    assert got[2] == "/Users/x/c/a"
+    assert got[3] == [{"key": ["workspace", "default"], "value": None}]
+    assert got[4] == [{"key": ["workspace", "default"], "value": "~/c/b"}]
+    assert got[5] == 0  # back to the saved value: no edit
+
+
+def test_user_settings_clear_the_folder_answers_they_loaded():
+    got = js_async(USER_UI, """api = async () => ({sha256: 'a', editable: true, sections: [], repos: []});
+      globalThis.renderSettingsPage = () => {};
+      (async () => {
+        folderStats.set('k', Promise.resolve(1)); folderAnswers.set('k', {found: 1});
+        await loadUserSettings();
+        return [folderStats.size, folderAnswers.size]; })()""", None)
+    assert got == [0, 0]
 
 
 # An element tree a map field can add rows to and remove them from, with the props (`onclick` among them) kept on `p`.

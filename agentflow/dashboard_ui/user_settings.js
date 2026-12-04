@@ -34,6 +34,8 @@ async function loadUserSettings() {
     userSettings.data = data;
     userSettings.failed = null;
     userSettings.edits.clear();
+    folderStats.clear();  // what the folders said is asked again: the file and the disk may have changed
+    folderAnswers.clear();
   } catch (err) {
     if (request !== userSettings.request) return;
     userSettings.failed = "Could not load your user config: " + err.message;
@@ -74,6 +76,8 @@ async function reviewUserSettings() {
   const verdict = result.ok ? "It loads, with every repository." : "It does not load: fix the errors below first.";
   dialog("Save your user config?", [
     el("p", { text: verdict, class: result.ok ? "st-ok" : "st-bad" }),
+    ...repoChanges(result).flatMap((c) => [el("p", {}, el("b", { text: c.title })),
+      el("ul", {}, c.paths.map((p) => el("li", { text: p })))]),
     diffNode(result.diff),
     issues.length ? el("ul", {}, issues) : null,
   ], async () => {

@@ -480,6 +480,7 @@ def test_every_ui_file_is_listed():
 def test_the_page_shell_loads_user_settings_after_settings(dash):
     body = dash.get("/", token=None)[2].decode("utf-8")
     tags = re.findall(r'<script nonce="[^"]+" src="/ui/([a-z_]+\.js)"></script>', body)
+    assert tags[tags.index("folder_picker.js") + 1] == "settings.js"  # fieldInput hands its path lists to it
     assert tags[tags.index("settings.js") + 1] == "user_settings.js"
     assert tags[tags.index("user_settings.js") + 1] == "settings_page.js"
     for node in ('id="set-scope-you"', 'id="set-scope-repo"', 'id="set-repo-name"', 'id="set-count-you"', 'id="set-count-repo"',

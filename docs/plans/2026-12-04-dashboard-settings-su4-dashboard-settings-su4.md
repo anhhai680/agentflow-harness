@@ -327,7 +327,7 @@ It needs Task 2's answer shapes, and both tasks edit `dashboard.py`.
     - `pickerDepth(scope) -> number|null`: the pending `workspace.depth` edit, else `null`.
   - DOM: `folderStats` (a `Map` from `trimPath(entry) + "\n" + depth` to a promise), `folderAnswers` (a `Map` from `trimPath(entry)` to its settled answer), `folderStat(entry, depth) -> Promise<answer>`, `pathListInput(field, id, scope, picker) -> Element` and `defaultSelect(field, id, scope) -> Element`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add `folder_picker.js` before `settings.js` in every list that loads `settings.js` (`PAGE`, `USER_UI`, `ROW_UI` and `USER_FORM`; `fieldInput` calls `pickerOf`, so a list without it fails with a `ReferenceError`), and define `FP = [SETTINGS_STUB, "folder_picker.js"]`. Change the two SU2 lines-textarea tests (`test_a_lines_field_is_a_textarea_…`, `test_a_cleared_user_field_…`) to a non-workspace key, `["notes", "lines"]`, with the id assertion `ucfg-notes-lines`. No field uses the generic lines textarea after this slice, but it stays.
 
@@ -386,12 +386,12 @@ def test_the_typed_input_takes_a_path_and_a_bare_name_only_for_exclude():
   - Run with `js_async`.
 - `test_a_default_field_is_a_select_of_the_workspace_repositories`: with `userSettings.data.repos` set, the `workspace.default` row's control is a `select` with the options above, and choosing `""` records `null`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "path_list or typed_input or folder_query or default_select or default_field or review_lists or lines_field or cleared_user or empty_start" --import-mode=prepend -q`
 Expected: FAIL (`folder_picker.js` missing)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 The hand-off: `fieldInput`'s first line is `const picker = pickerOf(field);`. With `picker === "default"` it returns `defaultSelect(field, id, scope)`, and with any other picker it returns `pathListInput(field, id, scope, picker)`.
 
@@ -411,7 +411,7 @@ In `reviewUserSettings`, after the verdict paragraph, each `repoChanges(result)`
 
 The CSS of `.plist`/`.prow`/`.pstat` comes from the prototype's path-list rules, prefixed with `#settings-view`.
 
-- [ ] **Step 4: Run the JS tests and the page shell test**
+- [x] **Step 4: Run the JS tests and the page shell test**
 
 Run, one command at a time:
 - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py "agentflow/tests/test_dashboard.py::test_the_page_shell_loads_user_settings_after_settings" agentflow/tests/test_portability.py --import-mode=prepend -q`
@@ -419,7 +419,7 @@ Run, one command at a time:
 
 Expected: PASS; `All checks passed!`
 
-- [ ] **Step 5: Commit point** — `Turn the workspace lists into path lists and the default into a select`
+- [x] **Step 5: Commit point** — `Turn the workspace lists into path lists and the default into a select`
 
 ---
 
