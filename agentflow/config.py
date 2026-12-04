@@ -2901,10 +2901,7 @@ class _Validator:
                         self.error(_join(step.path, "reconciles"),
                                    f"in lane '{lane}' this step comes after a `blocks_on_findings` step: "
                                    "put it before the steps it reconciles")
-            if reconciling and phase.needs_approval is not True:
-                self.add("warning", _join(reconciling[0].path, "reconciles"),
-                         f"phase '{name}' has `needs_approval: false`, so its reconciles step never runs")
-            elif reconciling and not blocking_any:
+            if reconciling and not blocking_any:
                 self.add("warning", _join(reconciling[0].path, "reconciles"),
                          f"phase '{name}' has no `blocks_on_findings` step, so its reconciles step never runs")
             if phase.needs_approval is True and blocking_any and not reconciling:
