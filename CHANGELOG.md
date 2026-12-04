@@ -14,6 +14,8 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ### Fixed
 - On macOS, ending an agent session (a context rollover, a timeout or a stall) no longer crashes the step with `PermissionError` when the session exits just before the runner's signal reaches it.
+### Fixed
+- A phase with `needs_approval: false` and a `reconciles` step now gets reconcile rounds on its review's findings, as an approval phase does, instead of plain refine rounds that re-reviewed an unchanged spec or plan (a spec committed before the run left the writer skipped). `validate` no longer warns that such a step never runs (#94).
 
 ## [3.34] - 2026-12-03
 

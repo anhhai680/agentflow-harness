@@ -238,7 +238,7 @@ The floor is enforced **in code at run time**, because `agentflow run` never cal
 
 `validate` reports an explicit violation as an error. This matters for a pack that writes its own `phases:`, which drops the engine's whole `autonomy` block. Such a pack now gets one runner-opened round on blocking findings where it got none. The rules also cover `verify` and `review`. No pack sets a value the floor refuses today; this pack and the `python` fixture pack set `finding_rounds: 2` and `[minor, low, info, nit]`. A pack that sets a refused value later can't save from the Settings form until its YAML is fixed. The engine-floor lists in `CLAUDE.md` and in the harness proposal §1b get one line each.
 
-`reconciles` must be a boolean, on a top-level `agent` step with `commit: true`, and is refused on nested steps and on `record_step`, `resolve_step` and `retro_step`. `validate` warns about a `reconciles` step in a `needs_approval: false` phase, where it would never run.
+`reconciles` must be a boolean, on a top-level `agent` step with `commit: true`, and is refused on nested steps and on `record_step`, `resolve_step` and `retro_step`. A `reconciles` step also runs in a `needs_approval: false` phase (issue #94): `_Loop.settle` calls `settle_doubt` there too, and the findings left after a stop rule go to `residual_findings` handling with no plain refine round on top, so `validate` no longer warns about it.
 
 Also changed, with no new key:
 - the result schema (`hitl.py`) gets optional `dispositions`, which is required from a `reconciles` step
