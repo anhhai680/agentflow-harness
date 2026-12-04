@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.42] - 2026-12-04
+
+### Added
+
+- Settings search with `/` across Your settings, the repository's pack and the protected keys; `All | Set in this pack | Unsaved` filters in the address; out-of-range values marked on their row while typing; Review's validate errors marked on the rows they name, with a Fix link in the save bar; Phases as one table; and Reload, keeping my edits after a conflict (dashboard settings SU3).
+
 ## [3.41] - 2026-12-04
 
 ### Added

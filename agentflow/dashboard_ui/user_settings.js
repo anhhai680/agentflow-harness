@@ -9,7 +9,7 @@
 // The pure helpers come first and touch no DOM.
 
 // `update` is set by settings_page.js (it redraws the counts, the nav and the footer); `failed` is the load's error text.
-const userSettings = { data: null, edits: new Map(), rows: new Map(), request: 0, update: () => {}, focusRoots: false, failed: null };
+const userSettings = { data: null, edits: new Map(), rows: new Map(), issues: new Map(), request: 0, update: () => {}, focusRoots: false, failed: null };
 
 // The page opens on Settings: `/api/repos` answered and lists no repository at all.
 const emptyStart = (view) => !!view && Array.isArray(view.repos) && view.repos.length === 0;
@@ -34,6 +34,7 @@ async function loadUserSettings() {
     userSettings.data = data;
     userSettings.failed = null;
     userSettings.edits.clear();
+    userSettings.issues.clear();
   } catch (err) {
     if (request !== userSettings.request) return;
     userSettings.failed = "Could not load your user config: " + err.message;
@@ -60,15 +61,19 @@ async function afterUserSave() {
 async function reviewUserSettings() {
   const d = userSettings.data;
   if (!d || !d.editable || !userSettings.edits.size) return;
+  if (invalidEdits(d.sections, userSettings.edits).length) { toast("Fix the marked fields first"); return; }
   const body = { base_sha256: d.sha256, changes: [...userSettings.edits.values()] };
   let result;
   try {
     result = await api("/api/user-config/preview", body, null);
   } catch (err) {
+    if (err.status === 409) { conflictDialog("you", err.message); return; }
     toast("Not saved: " + err.message);
     return;
   }
   if (!result.changed) { toast("Nothing in the file changes"); return; }
+  userSettings.issues = issueKeys(result.issues || [], d.sections);  // the rows say what the preview refused
+  renderSettingsPage();
   const issues = (result.issues || []).map((i) => el("li", { class: i.level === "error" ? "st-bad" : "muted",
     text: i.level + " " + (i.path ? i.path + ": " : "") + i.message }));
   const verdict = result.ok ? "It loads, with every repository." : "It does not load: fix the errors below first.";
@@ -82,6 +87,7 @@ async function reviewUserSettings() {
     try {
       saved = await api("/api/user-config/save", body, null);
     } catch (err) {
+      if (err.status === 409) { $("dlg").close(); conflictDialog("you", err.message); return false; }
       toast("Save failed: " + err.message);
       return false;
     }
