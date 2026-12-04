@@ -347,6 +347,59 @@ def test_a_tests_directory_gives_a_pytest_gate(make):
     assert detect.detect(repo, starter="docs-only").gates == {"pytest": {"run": "uv run pytest -q"}}
 
 
+def _xdist_files(dep: str) -> dict[str, str]:
+    return {"pyproject.toml": f"[project]\nname='x'\n[dependency-groups]\ndev=['pytest>=8', '{dep}']\n"
+                              "[tool.pytest.ini_options]\naddopts='-q'\n", "uv.lock": ""}
+
+
+def test_detect_adds_xdist_flag_when_dependency(make):
+    found = detect.detect(make(_xdist_files("pytest-xdist>=3")))
+    tests = found.gates["tests"]
+    assert tests["run"].endswith("uv run pytest -q --junitxml=.pytest_cache/agentflow-junit.xml -n auto")
+    assert "-n" not in tests["affected"]["run"].split()  # the affected tier stays serial
+    assert tests["report"] == ".pytest_cache/agentflow-junit.xml"
+    assert found.gate_sets == {}
+    assert "pytest-xdist" in notes_text(found)
+
+
+def test_detect_adds_xdist_flag_to_a_ci_pytest_gate_and_keeps_an_explicit_n(make):
+    files = {**ci("- name: Tests\n  run: pytest -q\n- name: Serial\n  run: pytest -n 2 slow"), **_xdist_files("pytest-xdist")}
+    found = detect.detect(make(files))
+    assert gate_runs(found)["tests"] == "pytest -q -n auto"
+    assert gate_runs(found)["serial"] == "pytest -n 2 slow"
+
+
+@pytest.mark.parametrize("files", [
+    {"pyproject.toml": "[project]\nname='x'\n[tool.pytest.ini_options]\n", "uv.lock": ""},
+    {"pyproject.toml": "[project]\nname='x'\ndependencies=['pytest-xdistx']\n[tool.pytest.ini_options]\n", "uv.lock": ""},
+    {"pyproject.toml": "[project]\nname='x'\n[tool.pytest.ini_options]\n# pytest-xdist\n", "uv.lock": ""},
+])
+def test_detect_no_flag_without_dependency(make, files):
+    found = detect.detect(make(files))
+    assert found.gates == {} and "pytest-xdist" not in notes_text(found)
+
+
+def test_detect_reads_the_dependency_from_requirements_files(make):
+    found = detect.detect(make({"pyproject.toml": "[tool.pytest.ini_options]\n", "uv.lock": "",
+                                "requirements-dev.txt": "pytest\nPytest_XDist[psutil]==3.5 ; python_version>'3'\n"}))
+    assert found.gates["tests"]["run"].endswith(" -n auto")
+
+
+def test_detect_reads_dependency_from_base_not_worktree(make):
+    repo = make({"pyproject.toml": "[project]\nname='x'\n[tool.pytest.ini_options]\n", "uv.lock": ""})
+    (repo / "pyproject.toml").write_text(_xdist_files("pytest-xdist")["pyproject.toml"])
+    (repo / "requirements.txt").write_text("pytest-xdist\n")
+    assert detect.detect(repo).gates == {}
+    assert detect._depends_on(repo, "HEAD", "pytest-xdist") is False
+
+
+def test_depends_on_never_raises(make):
+    repo = make({"pyproject.toml": "[[[", "requirements.txt": "\x00\xff"})
+    assert detect._depends_on(repo, "HEAD", "pytest-xdist") is False
+    assert detect._depends_on(repo, None, "pytest-xdist") is False
+    assert detect._depends_on(repo.parent / "missing", "HEAD", "pytest-xdist") is False
+
+
 def test_a_poetry_project_gets_a_poetry_sync(make):
     found = detect.detect(make({"pyproject.toml": "[project]\nname='x'\n", "poetry.lock": ""}))
     assert found.gates == {"sync": {"run": "poetry install"}}

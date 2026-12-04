@@ -621,6 +621,97 @@ def _script_gates(src: _Source, notes: list[str], propose) -> None:
             propose(target, f"make {target}")
 
 
+_REQ_NAME = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+_PYTEST_RUN = re.compile(r"\bpytest\b")
+_PYTEST_WORKERS = re.compile(r"(?<![\w-])(-n\s*\S|--numprocesses\b)")
+_JUNIT_FLAG = re.compile(r"\s+--junitxml=\S+")
+XDIST = "pytest-xdist"
+
+
+def _req_name(line: object) -> str | None:
+    """The normalized (PEP 503) project name a requirement line starts with, or None."""
+    match = _REQ_NAME.match(line) if isinstance(line, str) else None
+    return re.sub(r"[-_.]+", "-", match.group(1)).lower() if match else None
+
+
+def _pyproject_requirements(text: str) -> list[object]:
+    """The requirement lines (and Poetry dependency names) a pyproject.toml declares; [] when it can't be read."""
+    try:
+        data = tomllib.loads(text)
+    except (tomllib.TOMLDecodeError, RecursionError, ValueError):
+        return []
+
+    def section(root: object, *keys: str) -> object:
+        for key in keys:
+            root = root.get(key) if isinstance(root, dict) else None
+        return root
+
+    found: list[object] = []
+
+    def take(value: object) -> None:
+        if isinstance(value, list):
+            found.extend(value)
+        elif isinstance(value, dict):
+            for item in value.values():
+                take(item)
+
+    take(section(data, "project", "dependencies"))
+    take(section(data, "project", "optional-dependencies"))
+    take(section(data, "dependency-groups"))
+    take(section(data, "tool", "uv", "dev-dependencies"))
+    poetry = section(data, "tool", "poetry")
+    for block in (section(poetry, "dependencies"), section(poetry, "dev-dependencies"),
+                  *(section(g, "dependencies") for g in (section(poetry, "group") or {}).values()
+                    if isinstance(section(poetry, "group"), dict))):
+        if isinstance(block, dict):
+            found.extend(block)
+    return found
+
+
+def _depends_on(repo: Path, ref: str, package: str) -> bool:
+    """Whether the base `ref`'s `pyproject.toml` or a root `requirements*.txt` names `package` as a requirement. Read
+    through git only (never the working tree), matches a whole project name and never raises."""
+    try:
+        if not ref:
+            return False
+        wanted = re.sub(r"[-_.]+", "-", package).lower()
+        src = _Source(Path(repo), ref, [])
+        lines: list[object] = []
+        text = src.read("pyproject.toml")
+        if text is not None:
+            lines.extend(_pyproject_requirements(text))
+        code, out = _git(Path(repo), "ls-tree", "--name-only", "-z", ref)
+        names = [n for n in out.decode("utf-8", "replace").split("\0") if n.startswith("requirements")
+                 and n.endswith(".txt")] if code == 0 else []
+        for name in names:
+            body = src.read(name)
+            if body is not None:
+                lines.extend(line for line in body.splitlines() if not line.lstrip().startswith(("#", "-")))
+        return any(_req_name(line) == wanted for line in lines)
+    except Exception:  # detection is advice about untrusted files: a surprise is "no"
+        return False
+
+
+def _plain_run(run: object) -> object:
+    """A starter gate's `run` without its report flag: what a repository's own pytest command is compared with."""
+    return _JUNIT_FLAG.sub("", run) if isinstance(run, str) else run
+
+
+def _with_workers(gates: dict[str, dict], starter_gates: dict[str, dict], stand: list[str], notes: list[str]) -> None:
+    """Add ` -n auto` to each proposed pytest gate's `run` (never its `affected`) that has no worker flag. A starter gate
+    that stands is written whole under its own name, because a pack's gate replaces the starter's whole."""
+    candidates = {**{n: starter_gates[n] for n in stand if n in starter_gates and n not in gates}, **gates}
+    changed = []
+    for name, gate in candidates.items():
+        run = gate.get("run")
+        if isinstance(run, str) and _PYTEST_RUN.search(run) and not _PYTEST_WORKERS.search(run):
+            gates[name] = {**gate, "run": f"{run} -n auto"}
+            changed.append(name)
+    if changed:
+        notes.append(f"{XDIST} is a dependency, so `gates.{'`, `gates.'.join(changed)}` run pytest with `-n auto`: "
+                     "remove the flag if the tests can't run in parallel")
+
+
 def _gate_sets(names: list[str], gates: dict[str, dict], notes: list[str]) -> dict[str, list[str]]:
     build = [n for n in names if _FAST_WORDS.search(n) or _FAST_WORDS.search(gates.get(n, {}).get("run", ""))]
     if not build:
@@ -680,7 +771,7 @@ def detect(repo: Path, starter: str | None = None) -> Detected:
         starter_gates = _starter_gates(picked)
 
         def propose(name: str, run: str) -> None:
-            same = next((n for n, g in starter_gates.items() if g.get("run") == run), None)
+            same = next((n for n, g in starter_gates.items() if _plain_run(g.get("run")) == run), None)
             if same is None:
                 found.add(name, run, None)
             elif same not in standing:
@@ -689,6 +780,10 @@ def detect(repo: Path, starter: str | None = None) -> Detected:
         _script_gates(src, notes, propose)
         source = "scripts" if found.items else "starter"
     gates = {**overrides, **found.items}
+    if ref is not None and _depends_on(repo, ref, XDIST):
+        # the starter's own gates stand only when no CI/script gate replaced them: then it is the gate set's, or `standing`
+        stand = [*standing] if found.items else list(_starter_gates(picked))
+        _with_workers(gates, _starter_gates(picked), stand, notes)
     probe = None
     if found.audit is not None:
         gates[AUDIT], probe = found.audit, AUDIT

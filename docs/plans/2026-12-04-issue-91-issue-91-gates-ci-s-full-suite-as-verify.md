@@ -440,7 +440,7 @@ In `_fix` under `ci`:
 
 **Depends on:** none
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_python_uv_starter_ships_affected_and_report():  # loaded gate has affected.run with {paths}, report set; validate 0 warnings
@@ -450,14 +450,14 @@ def test_detect_no_flag_without_dependency():            # no xdist, or "pytest-
 def test_detect_reads_dependency_from_base_not_worktree(): # xdist only in the working tree's uncommitted file -> no flag
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_detect.py agentflow/tests/test_layers.py --import-mode=prepend -q -k "xdist or starter"`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** as in the Interfaces block. Then run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_plug_and_play.py --import-mode=prepend -q`, because the `python` toy repository takes this starter.
-- [ ] **Step 4: Run them and see them pass**: run the Step 2 command and `test_plug_and_play.py`.
-- [ ] **Step 5: Commit**: "Ship the python-uv starter's affected tier and propose xdist only when present"
+- [x] **Step 3: Implement** as in the Interfaces block. Then run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_plug_and_play.py --import-mode=prepend -q`, because the `python` toy repository takes this starter.
+- [x] **Step 4: Run them and see them pass**: run the Step 2 command and `test_plug_and_play.py`.
+- [x] **Step 5: Commit**: "Ship the python-uv starter's affected tier and propose xdist only when present"
 
 ### Task 9: q2: `init` proposes a commented CI-evidence block
 

@@ -468,8 +468,12 @@ def test_baseline_marks_a_failing_starter_gate_red_with_its_run(toy_repo, monkey
     assert code == 0, out
     assert statuses(rows) == {"sync": "pass", "ruff": "pass", "tests": "fail"}
     data = written(toy_repo)
+    junit = "--junitxml=.pytest_cache/agentflow-junit.xml"
     assert data["gates"] == {"ruff": {"run": "uv run ruff check ."},
-                             "tests": {"run": "uv run pytest -q", "baseline": "red"}}
+                             "tests": {"run": f"uv run pytest -q {junit}",  # the starter's gate, written whole, plus the mark
+                                       "affected": {"run": f"uv run pytest -q {junit} {{paths}}",
+                                                    "paths": ["**/test_*.py", "**/*_test.py"]},
+                                       "report": ".pytest_cache/agentflow-junit.xml", "baseline": "red"}}
     assert data["gate_sets"] == {"setup": ["sync"], "build": ["ruff"], "verify": ["ruff"]}
 
 
