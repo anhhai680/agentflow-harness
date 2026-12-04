@@ -153,7 +153,7 @@ items:
     notes: "Slices SU1 catalog, SU2 layout, SU3 find and fix, SU4 workspace picker (spec §8). The plan covers SU1."
   - id: dashboard-settings-su2
     title: "Dashboard Settings SU2: the layout"
-    status: ready
+    status: done
     spec: docs/specs/agentflow-dashboard-settings-proposal.md
     plan: docs/plans/2026-12-04-dashboard-settings-su2-dashboard-settings-su2.md
     depends_on: [dashboard-settings]
