@@ -289,7 +289,19 @@ Decided in this spec, from the proposal's Security and Testing lines (a human ma
 
 ## Open Questions
 
-None. The protocol revision is not a product question: the proposal (§13) gives it to the plan, which pins the
+None.
+
+**Resolved (2026-12-04, each as recommended)**
+
+- **q1 — `graph_status` and `--all`.** Left out (Design §3, Amendments; proposal decision 29).
+- **q2 — `graph_diagram` inside a run.** Always listed; the CLI's refusal returns as `isError` (Design §1, §4).
+- **q3 — `config` and `json` arguments.** None; given once on `graph mcp` (Design §1, §3).
+- **q4 — The result shape.** One text block, `isError` on a non-zero exit, no `structuredContent` (Design §4).
+- **q5 — Freshness.** Per call (Design §4).
+- **q6 — `graph.enabled` and a missing index.** The server starts regardless (Design §1).
+- **q7 — Registration.** Claude Code line, Codex entry and the `--mcp-config` note (Design §5).
+
+The protocol revision is not a product question: the proposal (§13) gives it to the plan, which pins the
 newest revision it confirms against the current specification and checks §2's framing, methods, error codes and
 tool annotations against it.
 
