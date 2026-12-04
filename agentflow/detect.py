@@ -75,6 +75,8 @@ class Detected:
     notes: list[str] = field(default_factory=list)
     probe: str | None = None  # `AUDIT` when a CI audit step was found: the pack then writes `vuln.probe`
     backlog_file: bool = False  # a regular `backlog.yml` is at the root of the base branch (read through git)
+    ci_test_job: str | None = None  # the CI job (its `name:`, else its id) of the first proposed verify gate that
+    # came from CI and is no fast check: workflow text, so untrusted, and only ever written inside a `#` comment
 
 
 # --- reading the repository -----------------------------------------------------------------------------------------
@@ -294,10 +296,11 @@ class _Gates:
         self.items: dict[str, dict] = {}
         self.audit: dict | None = None  # the first CI audit step; it is no gate of any set
         self.audit_more = 0  # audit steps after the first: not proposed
+        self.jobs: dict[str, str | None] = {}  # a gate's name -> the CI job it came from (None: not from a CI job)
         self._seen: set[tuple[str, str | None]] = set()
         self._taken = {*reserved, AUDIT}
 
-    def add(self, name: str, run: str, cwd: str | None) -> None:
+    def add(self, name: str, run: str, cwd: str | None, job: str | None = None) -> None:
         if (run, cwd) in self._seen:
             return
         self._seen.add((run, cwd))
@@ -313,6 +316,7 @@ class _Gates:
             unique = f"{name}_{n}"
         self._taken.add(unique)
         self.items[unique] = {"run": run, **({"cwd": cwd} if cwd else {})}
+        self.jobs[unique] = job
 
 
 def _slug(text: str) -> str:
@@ -506,6 +510,7 @@ def _job_gates(wf_name: str, job_id: str, job: Any, wf_env: dict[str, str], wf_r
         raise _Skip("`steps` is not a list")
     job_run = _run_defaults(job, "")
     job_env = _env_of(job, "env")
+    job_label = job["name"] if isinstance(job.get("name"), str) else job_id
     for number, step in enumerate(steps, 1):
         label = f"{where}/{step.get('name') if isinstance(step, dict) and isinstance(step.get('name'), str) else number}"
         try:
@@ -514,7 +519,7 @@ def _job_gates(wf_name: str, job_id: str, job: Any, wf_env: dict[str, str], wf_r
             notes.append(f"{label}: skipped, {skip}")
             continue
         if found:
-            gates.add(*found)
+            gates.add(*found, job=job_label)
 
 
 def _one_step(step: Any, wf_env: dict, job_env: dict, wf_run: dict, job_run: dict) -> tuple[str, str, str | None] | None:
@@ -794,7 +799,17 @@ def detect(repo: Path, starter: str | None = None) -> Detected:
         docs=_docs(src, notes),
         skills=[n for n in src.ls(".claude/skills") if src.exists(f".claude/skills/{n}/SKILL.md")],
         agent_docs=[n for n in ("CLAUDE.md", "AGENTS.md") if src.exists(n)], notes=_capped(notes), probe=probe,
-        backlog_file=src.is_file(backlog_file.FILE))
+        backlog_file=src.is_file(backlog_file.FILE),
+        ci_test_job=_ci_test_job(gate_sets.get("verify", []), gates, found.jobs))
+
+
+def _ci_test_job(verify: list[str], gates: dict[str, dict], jobs: dict[str, str | None]) -> str | None:
+    """The CI job of the first gate in the verify set that came from a CI job and is no fast check, else None."""
+    for name in verify:
+        job = jobs.get(name)
+        if job is not None and not _FAST_WORDS.search(name) and not _FAST_WORDS.search(gates.get(name, {}).get("run", "")):
+            return job
+    return None
 
 
 def _audit_notes(found: _Gates) -> list[str]:

@@ -836,3 +836,77 @@ def test_init_has_no_workspace_note_when_the_user_file_does_not_load(toy_repo):
     code, output = run_init(toy_repo)
     assert code == 0
     assert "not in your workspace" not in output
+
+
+# --- the commented CI-evidence block ----------------------------------------------------------------------------------
+
+NOTE = "CI job name not safe to propose as a check: skipped the verify block"
+
+
+def _named_ci(job_name: str | None, run: str = "uv run pytest") -> dict[str, str]:
+    job: dict = {"runs-on": "ubuntu-latest", "steps": [{"name": "Tests", "run": run}]}
+    if job_name is not None:
+        job = {"name": job_name, **job}
+    text = yaml.safe_dump({"name": "CI", "on": "push", "jobs": {"test": job}}, sort_keys=False)
+    return {".github/workflows/ci.yml": text}
+
+
+def _found(job: str | None) -> detect.Detected:
+    return detect.Detected(base_branch="main", base_ref=None, starter="python-uv", ci_test_job=job)
+
+
+def test_init_writes_commented_verify_block(toy_repo):
+    set_ci(toy_repo, [{"name": "Tests", "run": "uv run pytest"}], _named_ci("Unit tests"))
+    code, out = run_init(toy_repo)
+    assert code == 0, out
+    text = pack_file(toy_repo).read_text(encoding="utf-8")
+    assert "# verify:\n#   evidence: ci\n" in text
+    assert '#   ci_checks: ["Unit tests"]\n' in text
+    assert "verify" not in written(toy_repo)
+    assert NOTE not in out
+
+
+def test_init_no_block_without_job(toy_repo):
+    set_ci(toy_repo, [{"name": "Style", "run": "ruff check ."}], _named_ci("Lint", "ruff check ."))
+    code, out = run_init(toy_repo)
+    assert code == 0, out
+    assert "# verify:" not in pack_file(toy_repo).read_text(encoding="utf-8")
+    assert NOTE not in out
+    assert "# verify:" not in init.render_pack(_found(None), base=init.base_of("python-uv"))
+
+
+def test_init_block_follows_the_vuln_block():
+    text = init.render_pack(_found("Unit tests"), base=init.base_of("python-uv"))
+    assert text.rstrip().endswith('#   ci_checks: ["Unit tests"]')
+    assert "# CI evidence: take CI's full suite as the verify evidence instead of running it here.\n" in text
+    assert "# Confirm the check's name on a real PR before you turn it on.\n" in text
+
+
+BAD_NAMES = ["a\nverify:\n  evidence: ci", "x # y", "${{ matrix.os }}", "", "a" * 101, "a\rb", "a\x07b", "a\x7fb"]
+
+
+@pytest.mark.parametrize("bad", BAD_NAMES)
+def test_init_skips_unsafe_ci_job_name(bad):
+    found = _found(bad)
+    text = init.render_pack(found, base=init.base_of(found.starter))
+    assert "# verify:" not in text and "ci_checks" not in text
+    assert "verify" not in yaml.safe_load(text)
+    assert NOTE in init._checked(found)[3]
+
+
+@pytest.mark.parametrize("bad", BAD_NAMES)
+def test_init_never_writes_active_verify(toy_repo, bad):
+    set_ci(toy_repo, [{"name": "Tests", "run": "uv run pytest"}], _named_ci(bad))
+    code, out = run_init(toy_repo)
+    assert code == 0, out
+    assert NOTE in out
+    text = pack_file(toy_repo).read_text(encoding="utf-8")
+    assert "# verify:" not in text
+    assert "verify" not in written(toy_repo)
+    assert load_config(pack_file(toy_repo), user=False).verify.evidence == "local"
+
+
+def test_init_quotes_a_safe_name_with_a_colon_or_quote():
+    text = init.render_pack(_found('Tests: "py" 3.12'), base=init.base_of("python-uv"))
+    line = next(row for row in text.splitlines() if row.startswith("#   ci_checks:"))
+    assert yaml.safe_load(line.removeprefix("#   ")) == {"ci_checks": ['Tests: "py" 3.12']}

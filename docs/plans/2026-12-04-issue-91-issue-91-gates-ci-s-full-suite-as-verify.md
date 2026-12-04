@@ -485,7 +485,7 @@ Expected: FAIL.
 
 **Depends on:** Task 1
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_detect_records_ci_test_job_name():      # workflow job id "test", name "Unit tests", step "uv run pytest" -> ci_test_job == "Unit tests"
@@ -498,19 +498,19 @@ def test_init_skips_unsafe_ci_job_name(bad):     # no "# verify:" in text, note 
 def test_init_never_writes_active_verify():      # for every case above, bin/agentflow validate on the written pack -> evidence local
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_detect.py agentflow/tests/test_init.py --import-mode=prepend -q -k "ci_test_job or verify_block or unsafe_ci or active_verify or matrix"`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** as in the Interfaces block.
+- [x] **Step 3: Implement** as in the Interfaces block.
 
 **Security:**
 - The workflow file is untrusted. Its job name is never run, never interpolated unquoted, and never written outside a `#` comment line.
 - `json.dumps` quoting plus the check above means no name can end the comment or start a YAML key.
 
-- [ ] **Step 4: Run them and see them pass**: run the Step 2 command and `test_plug_and_play.py`.
-- [ ] **Step 5: Commit**: "Propose a commented CI-evidence block in init"
+- [x] **Step 4: Run them and see them pass**: run the Step 2 command and `test_plug_and_play.py`.
+- [x] **Step 5: Commit**: "Propose a commented CI-evidence block in init"
 
 ### Task 10: Docs, the changelog and the version bump
 
