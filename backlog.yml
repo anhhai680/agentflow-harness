@@ -194,5 +194,5 @@ items:
     plan: docs/plans/2026-12-04-issue-92-issue-92-ship-keep-a-run-s-ready-pr-merg.md
     spec: docs/agentflow-issue-92-proposal.md
     title: "GitHub issue #92"
-    status: ready
+    status: done
     issue: 92
