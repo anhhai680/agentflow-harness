@@ -311,6 +311,14 @@ None.
 The protocol revision is not a product question: the proposal (§13) gives it to the plan, which checks §2's
 framing, methods, error codes and tool annotations against the pinned revision above.
 
+## As built in K8
+
+- **Pin.** `graph_mcp.PROTOCOL_VERSION` is `2025-11-25`, checked on 2026-12-04. `initialize` answers it whatever the client offers. A client that speaks only `2026-07-28` (stateless, no `initialize`) cannot connect; support is deferred.
+- **One code path.** `call_tool` builds the `argparse.Namespace` the CLI parser would build and calls `flow.cmd_graph`, capturing stdout with `contextlib.redirect_stdout` because some graph helpers print directly. A tool's text equals the CLI's `--json` output without its trailing newline; `isError` is a non-zero exit. A tool sets `graph_all` only for `graph_status`, the one parser besides `build` that has `--all`.
+- **Faults.** A fault in a non-tool handler is answered with `-32603` and the fixed message `internal error`; the spec's §2 did not list this code. An exception or `SystemExit` inside a tool call becomes the fixed `error: internal error in <tool>` result, with the traceback on stderr only.
+- **Working directory.** The server relies on the process's cwd, which `main()` sets from `-C` before `cmd_graph_mcp` runs, so `graph impact`'s git diff behaves as in the CLI.
+- **Closed stdout.** `cmd_graph_mcp` ends with exit 0 on EOF or a closed pipe, and redirects stdout to the null device so interpreter shutdown prints nothing.
+
 ## Next step
 
 A human approves this spec by editing its status line. Then `writing-plans` writes
