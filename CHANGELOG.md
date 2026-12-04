@@ -13,6 +13,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 - Settings search with `/` across Your settings, the repository's pack and the protected keys; `All | Set in this pack | Unsaved` filters in the address; out-of-range values marked on their row while typing; Review's validate errors marked on the rows they name, with a Fix link in the save bar; Phases as one table; and Reload, keeping my edits after a conflict (dashboard settings SU3).
 
+## [3.41] - 2026-12-04
+
+### Added
+- This repository's pack carries its first three lessons (`L-0001`–`L-0003`) from the retro of 7 runs, and the pack-lessons test now checks that the file parses clean instead of that it is empty.
+
 ## [3.40] - 2026-12-04
 
 ### Changed
