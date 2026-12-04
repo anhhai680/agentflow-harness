@@ -677,21 +677,21 @@ Run the command from Step 2, without `-k`.
 - Consumes: the names from Tasks 2–8.
 - Produces: none.
 
-- [ ] **Step 1: Write the doc sections**
+- [x] **Step 1: Write the doc sections**
 
 Read each target section by heading (`grep -n '^## '`) before editing it.
 
-- [ ] **Step 2: Changelog and version**
+- [x] **Step 2: Changelog and version**
 
 - Add under `## [Unreleased]` → `Added`: "`ci.keep_mergeable` and `agentflow sync-prs`: keep a finished run's ready PR mergeable by syncing its conflicts in a `pr_sync` record that can be resumed."
 - Bump to `3.35` in both `pyproject.toml` and `ENGINE_VERSION`, or past `main`'s version if it moved.
 - Rename `[Unreleased]` to `## [3.35] - <today>` and open an empty `## [Unreleased]`.
 
-- [ ] **Step 3: Run the checks**
+- [x] **Step 3: Run the checks**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_packaging.py --import-mode=prepend -q`, then `uvx ruff@0.17.4 check .`, `bin/agentflow validate` (`0 warnings`) and `git diff --exit-code agentflow/tests/fixtures/explain/`.
 Expected: all pass.
 
-- [ ] **Step 4: Commit** "Document sync-prs and the pr_sync record, and release 3.35".
+- [x] **Step 4: Commit** "Document sync-prs and the pr_sync record, and release 3.35".
 
 **Depends on:** Task 2, Task 6, Task 7, Task 8

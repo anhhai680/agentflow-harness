@@ -429,6 +429,29 @@ By default the runner never merges: the run ends with the PR ready for review an
 
 **What you see.** A merged run is `done`, as before. The run's activity shows `pr_merged` (url, sha, method), the PR gets a comment naming the run, the remote branch is deleted (a failure there is a `branch_delete_failed` event, never a stop), the run's claim on `origin` is released and you get a notification. `agentflow scorecard` and the Metrics tab count the signals `auto_merged` and `auto_merge_skipped:<reason>`. Nothing turns it on in a pack that doesn't write `ci.auto_merge`, and the Settings page cannot change it.
 
+### Keeping ready PRs mergeable
+
+A run that ends with its PR ready can fall behind: the base moves and the PR starts to conflict while it waits for you. With `ci.keep_mergeable: [feature, bug]` (a list of lane names, in the pack file; §14) `agentflow sync-prs` keeps those PRs mergeable. It is a command you run by hand or that `agentflow queue` starts (§9), and `--dry-run` prints each PR's verdict and creates nothing (`--json` for a machine-readable list). It refuses to run inside a run. With the list empty (the default) it prints that the feature is off.
+
+**The pass.** The command takes the repository's pass lock (a second pass prints that one is running and exits 0), lists the ready, unmerged PRs of finished runs of the listed lanes, oldest first, and reads GitHub once for each. It syncs only a PR that conflicts; every other PR is skipped with a reason, printed and kept in `<state dir>/pr_sync/last_pass.json`:
+
+| Reason | Why the pass left it alone |
+|---|---|
+| `closed` | A person merged or closed the PR |
+| `draft` | The PR is a draft again |
+| `branch` | GitHub's head branch isn't the run's branch |
+| `head_moved` | GitHub's head isn't the sha the runner pushed last: someone else pushed, so the PR is theirs |
+| `declined` | You rejected a sync of this PR and its head is still the runner's |
+| `unknown` | GitHub's answer stayed `UNKNOWN`, or `gh` failed reading it |
+| `mergeable` | Nothing to do (`CLEAN`, `BEHIND`, `BLOCKED`, `UNSTABLE`, …) |
+| `waiting` | A `pr_sync` record of the PR is waiting for you |
+
+**The record.** A conflicting PR gets one `pr_sync` record (an engine pipeline, never a lane; `agentflow status` and `agents` show it with the source run's id and the PR url). It takes a `{slot}` and waits for a machine-wide slot like a lane run, then works in a detached worktree at the PR's head: the `finish` step's sync merges `origin/<fork_from>` in (a session resolves conflicts; security, `guardrails.human_paths` and forbidden paths still go to you), the merge gates run at the full tier, the runner pushes by sha (never forced), and the `ci` loop waits for CI with fix sessions up to `ci.fix_rounds` and reruns up to `ci.rerun_rounds`. A push git refuses because the branch moved ends the record `done` with `pr_sync_skipped` `head_moved`. The record ends `done` when GitHub reports the PR mergeable, and its worktree is removed however it ends. The runner never merges here: you merge the PR.
+
+**Rounds.** `ci.sync_rounds` caps failed syncs in a row on one PR across records: a sync fails when the PR still conflicts afterwards, or CI or the merge gates fail. At the cap the record stops `blocked`. An `ok` sync or an `approve` resets the count.
+
+**Stops.** A `pr_sync` stop shows in `inbox` like any run's, and the resolver never takes it. `agentflow approve <record> <key>` earns fresh rounds and continues it (`--detach` works), `agentflow retry <record> <key>` continues from the stopped point with the same rounds, and `agentflow reject <record> <key>` ends the record `cancelled`: you take the PR, and later passes skip it as `declined`. A successful sync is quiet; you are notified only on a stop. `retro` and `ask` records are still refused by these commands.
+
 ### Review findings filed as issues
 
 With `autonomy.residual_findings: issue` (the engine's default for a pack with no `autonomy:` block; §14), a phase with `needs_approval: false` whose refine rounds still leave `medium` or `high` findings goes on, and so does a plan task's per-task review that still has them after its last round. The runner queues each finding (`findings_queued`) and, once `finish` has opened the PR, opens one GitHub issue per finding (`finding_issue_opened`, labelled `agentflow:review-finding` and `severity:<level>`, which the engine's default `issues.lane_labels` maps to the `bug` lane), then rewrites the PR's description so "Findings left open" links each one. A `critical`, unknown, empty or missing severity still goes to a human, and so does every finding of a `vuln` run or a run under the security overlay: nothing is filed for them.
@@ -448,6 +471,8 @@ agentflow queue --include-specs           # required with work_source specs: que
 ```
 
 The queue reads the pack's `work_source`: a capability map's rows (`kind: capability_map`, the default), or one module per spec file in `project.docs.specs` that fits `project.docs.spec_file` (`kind: specs`). With `specs` it refuses to start without `--include-specs`, because every spec file is a module, finished or not, and starting them all must be asked for. With `kind: backlog` (this repository's) the queue starts only the items of `backlog.yml` whose `status` is `ready`, in the file's order, and ignores `--include-specs` with a note; an idea (`backlog`) waits until `agentflow backlog set <id> status=ready`.
+
+**Keeping ready PRs mergeable.** With `ci.keep_mergeable` naming a lane, the queue starts one `agentflow sync-prs` pass in the background once per tick (after the retro check, before it starts modules) when no pass holds the lock, and logs one line (§8 "Keeping ready PRs mergeable"). It never waits for the pass: a pass can last as long as one CI run per conflicting PR. A pass that fails says so and never stops the queue. The pass counts toward `workspace.max_active_runs` through its `pr_sync` record, not toward `--max-parallel`.
 
 A module is done when its plan is fully checked and its PR is merged. A module `issue-<N>` (an issue-backed run's) is also done, as `issue closed`, once issue #N is closed on GitHub and no run of it is live; `agentflow backlog undone` overrides that, as it does origin evidence. The queue starts ready modules in the work source's order, never above `--max-parallel`. A run that is waiting for you, paused or held keeps its slot but does not block the others. The one exception is a run held on `ci_pending` (watching CI checks still pending, `ci.watch_max_h`): it frees its slot while it waits. The queue prints `queue: <module> blocked — <reason>` once per change: an unauthenticated `gh`, a failed, cancelled or crashed run, a start that failed, an unknown dependency, a dependency cycle. Failed and crashed runs are never restarted automatically. Only one `agentflow queue` runs at a time, and its start output goes to `<state dir>/runs/queue.log`.
 
@@ -509,6 +534,8 @@ agentflow dashboard                                 # token is in the URL fragme
 agentflow queue --max-parallel 2
 agentflow queue --include-specs                     # a pack with work_source specs: queue every spec file's module
                                                     #   (a backlog pack ignores it and queues the ready items)
+agentflow sync-prs [--dry-run] [--json]             # one pass: sync the conflicting ready PRs of the `ci.keep_mergeable`
+                                                    #   lanes in a `pr_sync` record (section 8); --dry-run only prints verdicts
 agentflow backlog done <module> [--by NAME]         # mark a module finished by hand (refused while it has a live run)
 agentflow backlog undone <module> [--by NAME]       # remove that hand mark; with none, ignore the origin evidence or
                                                     #   closed issue that says it is done (a merged module stays done)
