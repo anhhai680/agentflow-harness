@@ -7,6 +7,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.40] - 2026-12-04
+
+### Changed
+- Planned dashboard settings SU3 (find and fix) and SU4 (workspace picker) in the backlog; the settings proposal records D17 (`repos` on `GET /api/user-config`) and D18 (the folder listing never walks a repository), and this repository's security overlay also covers `agentflow/folders.py`.
+
 ## [3.39] - 2026-12-04
 
 ### Changed

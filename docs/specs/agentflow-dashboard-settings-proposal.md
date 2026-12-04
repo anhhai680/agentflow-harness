@@ -299,7 +299,7 @@ All of these are additive, to existing routes. The one new route is the folder l
 - **Adding** a path is an ordinary unsaved edit of the field: the row gets its warn bar, the footer counts it, and nothing is written until Review and save.
 - **Keyboard**: the rows are focusable buttons, Enter opens or selects, and Esc closes the dialog.
 
-**Which repositories the default lists**: those of the workspace as saved (`/api/repos`). The Review dialog of a Your settings save gains two lines, **Repositories this adds** and **Repositories this drops**, from `repo_set.resolve` on the proposed file. The new folders' repositories are therefore known before the save, and they can be picked as the default right after it. The prototype previews the select from unsaved folders; the real page doesn't, so that the select never offers a path the server hasn't resolved.
+**Which repositories the default lists**: those of the workspace as saved, from `/api/user-config`'s `repos` (D17; `/api/repos` carries no checkout path). The Review dialog of a Your settings save gains two lines, **Repositories this adds** and **Repositories this drops**, from `repo_set.resolve` on the proposed file. The new folders' repositories are therefore known before the save, and they can be picked as the default right after it. The prototype previews the select from unsaved folders; the real page doesn't, so that the select never offers a path the server hasn't resolved.
 
 **The route**: `GET /api/user-config/folders?path=<~/…>`, a user-config route (no repository), token-gated like the rest.
 - **Request**: `path` is `~` or `~/` followed by folder names. The server never takes an absolute path, so the client can only name a folder under the server's own `Path.home()`.
@@ -375,6 +375,8 @@ PackField = {key, label, kind, value, present, source, help, target: "project", 
 UserField = today's field (target: "user", optional: true, source: "user" | "engine")   # unchanged; no inherited, pack_value, row or column
 ```
 
+- **`repos`** (NEW, SU4, D17): `[{id: str, name: str, path: str, saved: bool}]`, the repositories of the server's current snapshot in its order, whatever their state. `path` is the main checkout as `dashboard.home_path` writes it (`~/…` under the home folder, else absolute), and `saved` is true for the one `repo_context.saved_default` matches with the saved `workspace.default` (at most one). It is what the `workspace.default` select lists; `/api/repos` stays without paths. It is added by the route, not by `config_edit.user_form_fields`.
+
 When `present` is false, the placeholder "not set · repos use `<v>`" shows the field's `value`, which is today's engine default under your file.
 
 #### `POST /api/config/preview` and `POST /api/config/save`: the `null` rule
@@ -422,7 +424,7 @@ A protected key is still refused (400) before any of these checks, because it is
   - `entries` holds only those of the examined names that are real, non-hidden folders with UTF-8 names, in name order.
 - **The counts**:
   - `found` counts the repositories `repo_set._children(<folder>, depth=…)` finds below the folder (the folder itself isn't counted).
-  - Each `inside` is the same count with the entry as the root.
+  - Each `inside` is the same count with the entry as the root. An entry that is a repository (`repo` true) gets `inside: null` and spends no budget, as the scan never searches inside a repository; so does `found` when the requested folder is itself a repository, with or without `stat` (D18).
   - Each count applies the saved file's `workspace.exclude`, as the scan does, so a count matches what saving that root finds. The route's input stays `path`, `stat` and `depth`; the edited, unsaved `exclude` is never passed (D15). The Review's `repos_added`/`repos_dropped` is exact whatever the counts say.
   - All of a request's counts share one budget of `repo_set.MAX_FOLDERS` listed folders. `found` is counted first, then the entries in order. A count that runs out of the budget is `null`, and so is every count after it.
 - **The answer** with `stat=1`: 200 `{found: int | null, repo: bool, pack: bool}`, the same values for the folder itself. There is no `entries` and no listing.
@@ -569,7 +571,7 @@ SU2 depends on SU1. SU3 can follow straight after, or in the same release. SU4 d
 
 ## 11. Decisions
 
-Settled by grilling on 2026-12-03 (D14–D16 in the API review of the same day). Each decision is written into the section it names.
+Settled by grilling on 2026-12-03 (D14–D16 in the API review of the same day; D17–D18 while planning SU4 on 2026-12-04). Each decision is written into the section it names.
 
 | # | Decision | Where |
 |---|---|---|
@@ -589,6 +591,8 @@ Settled by grilling on 2026-12-03 (D14–D16 in the API review of the same day).
 | D14 | `pack_value` is the engine, starter and pack layers' merged value without the user file (`null` only when none sets the key); `present` says whether the pack states it. The row's "over this pack's N" always has an N | §4.3, §4.11, §4.13 |
 | D15 | Folder counts (`found`, `inside`) apply the saved `workspace.exclude`, as the scan does; the route takes no `exclude` parameter | §4.12, §4.13 |
 | D16 | An entry that isn't `~`-relative shows "an absolute path: not checked" and is never sent to the folders route; no route sends the home folder's path | §4.12, §4.13, §10 |
+| D17 | The default select's repositories and their paths come from a new `repos` list on `GET /api/user-config` (`{id, name, path, saved}`); `/api/repos` keeps carrying no checkout path (SU4 planning, 2026-12-04) | §4.12, §4.13 |
+| D18 | A repository is never walked by the folder listing: a repository entry gets `inside: null`, and a requested folder that is a repository gets `found: null`, spending none of the shared budget (SU4 planning, 2026-12-04) | §4.13 |
 
 ## Open Questions
 
