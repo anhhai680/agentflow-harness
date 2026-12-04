@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import fcntl
+import io
+import os
 import types
+from pathlib import Path
 
 import pytest
+from conftest import land_on_origin, run_git
+from test_ci import BIN, FAIL, FIX, PASS, PIPE, Gh, go, to_ship
+from test_ci import URL as CI_URL
 
-from agentflow import hitl, pipeline, pr_sync, run_control, slots, state, views
+from agentflow import ci_lane, gitops, hitl, pipeline, pr_sync, pr_sync_run, run_control, slots, state, sync_lane, views
 from agentflow.config import PR_SYNC_PIPELINE, RETRO_PIPELINE
+from agentflow.flow import main
 from agentflow.gitops import MergeState
 from agentflow.pipeline import RunOptions
-from agentflow.state import Run
+from agentflow.state import Run, list_runs, runs_root
 
 PUSHED = "a" * 40
 URL = "https://github.com/o/r/pull/42"
@@ -285,3 +293,380 @@ def test_a_pr_sync_record_holds_a_slot_and_retro_does_not(flow_repo):
         rec.emit("run_updated", branch="b", worktree=str(flow_repo.root), base_sha=flow_repo.head())
         rec.emit("slot_acquired", slot=1, count=3)
     assert slots.held(cfg, flow_repo.root) == {1: sync.id}
+
+
+# ---- end to end: `agentflow sync-prs` on the python fixture pack (GitHub's reads are faked at the Python level) ----
+
+KEPT = {**PIPE, "ci": {**PIPE["ci"], "keep_mergeable": ["bug"]}}
+RESOLVE = {"write": {"fixed.txt": "ok\n"}, "result": {"status": "done", "summary": "resolved"}}
+SYNC1 = "ship/ci/sync-1"
+CONFLICT, CLEAN = ("CONFLICTING", "DIRTY"), ("MERGEABLE", "CLEAN")
+
+
+@pytest.fixture
+def gh(monkeypatch, tmp_path):
+    """The fake `gh` with a scripted `pr checks` (test_ci's), in place of the module-wide fixture of the same name."""
+    log, checks = tmp_path / "gh.jsonl", tmp_path / "checks.json"
+    monkeypatch.setenv("PATH", f"{BIN}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_GH_LOG", str(log))
+    monkeypatch.setenv("FAKE_GH_URL", CI_URL)
+    monkeypatch.setenv("FAKE_GH_CHECKS", str(checks))
+    log.touch()
+    return Gh(log, checks)
+
+
+def finished(flow_repo, gh, patch=KEPT):
+    """A bug run that finished: green CI, its pull request marked ready."""
+    gh.play(PASS)
+    run = to_ship(flow_repo, patch)
+    assert go(flow_repo, run) == "done"
+    return run
+
+
+def origin_head(flow_repo, run) -> str:
+    return run_git(flow_repo.origin, "rev-parse", f"refs/heads/{run.state['branch']}").strip()
+
+
+def hub(monkeypatch, flow_repo, run, *pairs, draft=False, state="OPEN", head=None, branch=None):
+    """GitHub's view of the run's pull request: each read plays the next (mergeable, merge_state), the last repeating;
+    the head is origin's source branch unless `head` says otherwise."""
+    seen = []
+
+    def read(_cwd, _url):
+        seen.append(1)
+        mergeable, merge_state = pairs[min(len(seen) - 1, len(pairs) - 1)]
+        return MergeState(mergeable, merge_state, head or origin_head(flow_repo, run), "t", 42, state, draft,
+                          run.state["branch"] if branch is None else branch)
+
+    monkeypatch.setattr(pr_sync_run, "pr_merge_state", read)
+    monkeypatch.setattr(ci_lane, "pr_merge_state", read)
+    monkeypatch.setattr(ci_lane, "pr_head", lambda _cwd, _url: head or origin_head(flow_repo, run))
+    return seen
+
+
+def conflict(flow_repo, tmp_path) -> None:
+    land_on_origin(flow_repo, tmp_path, {"fixed.txt": "theirs\n"}, fetch=False)
+
+
+def spy_pushes(monkeypatch) -> list:
+    """The arguments (after `push`) of every `git push` the runner makes from here on."""
+    seen: list[tuple] = []
+    real = gitops._git
+
+    def spy(cwd, *args, **kw):
+        if "push" in args:
+            seen.append(tuple(args[args.index("push") + 1:]))
+        return real(cwd, *args, **kw)
+
+    monkeypatch.setattr(gitops, "_git", spy)
+    return seen
+
+
+def sync_prs(flow_repo, **kw):
+    out = io.StringIO()
+    code = pr_sync_run.run_pass(flow_repo.cfg, flow_repo.root, out=out, **kw)
+    return code, out.getvalue()
+
+
+def records(flow_repo) -> list:
+    return [r for r in list_runs(flow_repo.root) if r.refresh()["pipeline"] == "pr_sync"]
+
+
+def test_off_creates_nothing_and_calls_no_gh(flow_repo, gh):
+    finished(flow_repo, gh, {**KEPT, "ci": {**KEPT["ci"], "keep_mergeable": []}})
+    before = gh.calls()
+    code, text = sync_prs(flow_repo)
+    assert code == 0 and "nothing to keep mergeable" in text
+    assert records(flow_repo) == [] and gh.calls() == before
+
+
+def test_conflicting_pr_is_synced_and_ends_done(flow_repo, gh, monkeypatch, tmp_path):
+    run = finished(flow_repo, gh)
+    events = run.events.path.read_bytes()
+    pushed = origin_head(flow_repo, run)
+    hub(monkeypatch, flow_repo, run, CONFLICT, CONFLICT, CLEAN)
+    conflict(flow_repo, tmp_path)
+    flow_repo.script({SYNC1: [RESOLVE]})
+    pushes = spy_pushes(monkeypatch)
+    code, text = sync_prs(flow_repo)
+    assert code == 0 and run.events.path.read_bytes() == events
+    (record,) = records(flow_repo)
+    assert record.refresh()["status"] == "done"
+    log = record.events.read()
+    kinds = [e["type"] for e in log]
+    assert kinds.index("pr_synced") < kinds.index("pr_sync_finished")
+    assert [e for e in log if e["type"] == "pr_sync_finished"][-1]["outcome"] == "ok"
+    new = origin_head(flow_repo, run)
+    assert new != pushed
+    # one push per sync (GitHub reads CONFLICT twice, so two): each the sha the runner made, never forced
+    assert len(pushes) == 2 and pushes[-1] == ("--no-verify", "-q", "origin", f"{new}:refs/heads/{run.state['branch']}")
+    assert all(p[:3] == ("--no-verify", "-q", "origin") and len(p) == 4 and p[3].endswith(f":refs/heads/{run.state['branch']}")
+               for p in pushes)
+    assert not Path(record.state["worktree"]).exists()
+    run_git(flow_repo.origin, "merge-base", "--is-ancestor", pushed, new)
+    assert run_git(flow_repo.origin, "show", f"{new}:fixed.txt") == "ok\n"
+    assert "pull/42" in text and pr_sync_run.last_pass(flow_repo.root) is not None
+
+
+@pytest.mark.parametrize("pairs, kwargs, reason", [
+    ([("MERGEABLE", "BEHIND")], {}, "mergeable"),
+    ([("MERGEABLE", "CLEAN")], {}, "mergeable"),
+    ([CONFLICT], {"state": "MERGED"}, "closed"),
+    ([CONFLICT], {"state": "CLOSED"}, "closed"),
+    ([CONFLICT], {"draft": True}, "draft"),
+    ([CONFLICT], {"branch": "other"}, "branch"),
+])
+def test_skips_create_no_record(flow_repo, gh, monkeypatch, pairs, kwargs, reason):
+    run = finished(flow_repo, gh)
+    pushed = origin_head(flow_repo, run)
+    hub(monkeypatch, flow_repo, run, *pairs, **kwargs)
+    code, text = sync_prs(flow_repo)
+    assert code == 0 and reason in text
+    assert records(flow_repo) == [] and origin_head(flow_repo, run) == pushed
+    assert reason in str(pr_sync_run.last_pass(flow_repo.root))
+
+
+def test_unlisted_lane_is_not_a_candidate(flow_repo, gh, monkeypatch):
+    run = finished(flow_repo, gh, {**KEPT, "ci": {**KEPT["ci"], "keep_mergeable": ["feature"]}})
+    hub(monkeypatch, flow_repo, run, CONFLICT)
+    code, text = sync_prs(flow_repo)
+    assert code == 0 and records(flow_repo) == []
+
+
+def test_head_not_last_pushed_is_head_moved(flow_repo, gh, monkeypatch):
+    run = finished(flow_repo, gh)
+    hub(monkeypatch, flow_repo, run, CONFLICT, head="f" * 40)
+    code, text = sync_prs(flow_repo)
+    assert code == 0 and "head_moved" in text and records(flow_repo) == []
+
+
+def test_dry_run_creates_nothing(flow_repo, gh, monkeypatch):
+    run = finished(flow_repo, gh)
+    hub(monkeypatch, flow_repo, run, CONFLICT)
+    code, text = sync_prs(flow_repo, dry_run=True)
+    assert code == 0 and records(flow_repo) == []
+    assert pr_sync_run.last_pass(flow_repo.root) is None
+
+
+def test_second_pass_while_locked_creates_nothing(flow_repo, gh, monkeypatch):
+    run = finished(flow_repo, gh)
+    hub(monkeypatch, flow_repo, run, CONFLICT)
+    lock = runs_root(flow_repo.root) / pr_sync_run.LOCK_NAME
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a", encoding="utf-8") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        assert pr_sync_run.pass_running(flow_repo.root)
+        code, text = sync_prs(flow_repo)
+    assert code == 0 and "another sync-prs pass is running" in text and records(flow_repo) == []
+
+
+def test_sync_prs_inside_a_run_is_refused(flow_repo, monkeypatch, capsys):
+    monkeypatch.setenv("AGENTFLOW_RUN", "x")
+    assert main(["-C", str(flow_repo.root), "sync-prs"]) == 2
+    assert "refused inside an agentflow run" in capsys.readouterr().err
+
+
+@pytest.fixture
+def notified(monkeypatch):
+    seen: list[str] = []
+    monkeypatch.setattr("agentflow.hitl.notify", lambda cfg, title, message, run=None: seen.append(message))
+    return seen
+
+
+def only_record(flow_repo):
+    (record,) = records(flow_repo)
+    return record
+
+
+def test_success_is_quiet_and_a_stop_notifies(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run = finished(flow_repo, gh)
+    notified.clear()
+    hub(monkeypatch, flow_repo, run, CONFLICT, CLEAN)
+    conflict(flow_repo, tmp_path)
+    flow_repo.script({SYNC1: [RESOLVE]})
+    sync_prs(flow_repo)
+    assert only_record(flow_repo).refresh()["status"] == "done" and notified == []
+
+
+def test_security_path_conflict_stops_for_a_person(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run = finished(flow_repo, gh)
+    monkeypatch.setitem(flow_repo.cfg.overlays, "security", {"when_paths": ["fixed.txt"]})
+    notified.clear()
+    pushed = origin_head(flow_repo, run)
+    hub(monkeypatch, flow_repo, run, CONFLICT)
+    conflict(flow_repo, tmp_path)
+    flow_repo.script({SYNC1: [RESOLVE]})
+    code, text = sync_prs(flow_repo)
+    record = only_record(flow_repo)
+    assert record.refresh()["status"] == "waiting_human" and notified
+    assert SYNC1 not in [c["step"] for c in flow_repo.calls()] and origin_head(flow_repo, run) == pushed
+
+
+def test_conflict_without_markers_stops_for_a_person(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run = finished(flow_repo, gh)
+    hub(monkeypatch, flow_repo, run, CONFLICT)
+    land_on_origin(flow_repo, tmp_path, {"fixed.txt": "\x00\x01 binary\n"}, fetch=False)
+    flow_repo.script({SYNC1: [RESOLVE]})
+    sync_prs(flow_repo)
+    assert only_record(flow_repo).refresh()["status"] == "waiting_human" and notified
+    assert SYNC1 not in [c["step"] for c in flow_repo.calls()]
+
+
+def test_branch_moves_before_push_ends_head_moved(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run = finished(flow_repo, gh)
+    notified.clear()
+    hub(monkeypatch, flow_repo, run, CONFLICT, CLEAN)
+    conflict(flow_repo, tmp_path)
+    flow_repo.script({SYNC1: [RESOLVE]})
+    real = sync_lane.push
+
+    def moved_then_push(worktree, branch, **kw):
+        clone = tmp_path / "mover"
+        run_git(tmp_path, "clone", "-q", str(flow_repo.origin), str(clone))
+        for key, value in (("user.name", "M"), ("user.email", "m@example.com"), ("commit.gpgsign", "false")):
+            run_git(clone, "config", key, value)
+        run_git(clone, "checkout", "-q", branch)
+        (clone / "other.txt").write_text("someone else\n", encoding="utf-8")
+        run_git(clone, "add", "-A")
+        run_git(clone, "commit", "-q", "-m", "someone pushed")
+        run_git(clone, "push", "-q", "origin", branch)
+        return real(worktree, branch, **kw)
+
+    monkeypatch.setattr(sync_lane, "push", moved_then_push)
+    code, text = sync_prs(flow_repo)
+    record = only_record(flow_repo)
+    log = record.events.read()
+    assert record.refresh()["status"] == "done" and notified == []
+    assert [e["reason"] for e in log if e["type"] == "pr_sync_skipped"] == ["head_moved"]
+    assert "pr_sync_finished" not in [e["type"] for e in log]
+
+
+def test_ci_fails_then_fix_then_ci_failed(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run = finished(flow_repo, gh)
+    hub(monkeypatch, flow_repo, run, CONFLICT, CLEAN)
+    conflict(flow_repo, tmp_path)
+    gh.play(FAIL)
+    fixes = {f"ship/ci/fix-{n}": [{"write": {f"src/f{n}.py": "x = 1\n"},
+                                   "result": {"status": "done", "summary": "fix"}}] for n in (1, 2, 3)}
+    flow_repo.script({SYNC1: [RESOLVE], **fixes})
+    sync_prs(flow_repo)
+    record = only_record(flow_repo)
+    assert record.refresh()["status"] == "waiting_human" and record.state["waiting"]["kind"] == "ci_failed"
+    assert FIX in [c["step"] for c in flow_repo.calls()] and notified
+    log = record.events.read()
+    pushed = pr_sync.last_pushed(run.events.read(), [log])
+    assert pushed == origin_head(flow_repo, run)
+    assert [e for e in log if e["type"] == "ci_round"][-1]["sha"] == pushed
+
+
+def test_still_conflicting_after_sync_rounds_is_blocked(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run = finished(flow_repo, gh, {**KEPT, "ci": {**KEPT["ci"], "sync_rounds": 1}})
+    hub(monkeypatch, flow_repo, run, CONFLICT)
+    conflict(flow_repo, tmp_path)
+    flow_repo.script({SYNC1: [RESOLVE]})
+    sync_prs(flow_repo)
+    record = only_record(flow_repo)
+    assert record.refresh()["status"] == "waiting_human" and notified
+    assert [e["type"] for e in record.events.read()].count("pr_synced") == 1
+
+
+def test_record_exception_ends_failed_and_frees_lock(flow_repo, gh, monkeypatch):
+    run = finished(flow_repo, gh)
+    hub(monkeypatch, flow_repo, run, CONFLICT)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ci_lane.CILane, "watch_ci", boom)
+    monkeypatch.setattr(pr_sync_run, "pr_merge_state", lambda *_a, **_k: MergeState(
+        "CONFLICTING", "DIRTY", origin_head(flow_repo, run), "t", 42, "OPEN", False, run.state["branch"]))
+    with pytest.raises(RuntimeError):
+        sync_prs(flow_repo)
+    record = only_record(flow_repo)
+    assert record.refresh()["status"] == "failed"
+    assert not pr_sync_run.pass_running(flow_repo.root)
+    assert "run_failed" in [e["type"] for e in record.events.read()]
+    assert record.state["worktree"] and not Path(record.state["worktree"]).exists()
+
+
+def push_other(flow_repo, tmp_path, branch: str) -> str:
+    """Someone (or the run's auto-merge) pushes one more commit to origin's `branch`; returns its sha."""
+    clone = tmp_path / "pusher"
+    run_git(tmp_path, "clone", "-q", str(flow_repo.origin), str(clone))
+    for key, value in (("user.name", "M"), ("user.email", "m@example.com"), ("commit.gpgsign", "false")):
+        run_git(clone, "config", key, value)
+    run_git(clone, "checkout", "-q", branch)
+    (clone / "pushed.txt").write_text("one more\n", encoding="utf-8")
+    run_git(clone, "add", "-A")
+    run_git(clone, "commit", "-q", "-m", "one more")
+    run_git(clone, "push", "-q", "origin", branch)
+    return run_git(clone, "rev-parse", "HEAD").strip()
+
+
+def end_record(record, *, approved: bool = False) -> None:
+    """A person has dealt with a stopped record: optionally approved (resets the count), then cancelled (not rejected)."""
+    if approved:
+        with record.locked():
+            record.emit("hitl_approved", by="test", key=record.refresh()["waiting"]["key"], kind="blocked",
+                        summary="go on")
+    run_control.cancel(record, "test")
+
+
+def test_auto_merge_base_moving_run_is_a_candidate(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run = finished(flow_repo, gh, {**KEPT, "ci": {**KEPT["ci"], "sync_rounds": 1}})
+    sha = push_other(flow_repo, tmp_path, run.state["branch"])
+    with run.locked():  # the merge the run's own auto-merge pushed last: GitHub's head is its sha
+        run.emit("auto_merge_synced", key="ship/ci", sha=sha, round=1, reason="behind")
+    hub(monkeypatch, flow_repo, run, CONFLICT, CLEAN)
+    conflict(flow_repo, tmp_path)
+    flow_repo.script({SYNC1: [RESOLVE]})
+    code, text = sync_prs(flow_repo)
+    assert code == 0 and "head_moved" not in text
+    record = only_record(flow_repo)
+    log = record.events.read()
+    # sync_rounds is 1 and the run's own auto_merge_synced is not a pr_synced: the record still gets its one sync
+    assert record.refresh()["status"] == "done" and [e["type"] for e in log].count("pr_synced") == 1
+    assert origin_head(flow_repo, run) != sha
+
+
+def test_fix_push_is_last_pushed_for_next_pass(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run = finished(flow_repo, gh)
+    hub(monkeypatch, flow_repo, run, CONFLICT, CLEAN)
+    conflict(flow_repo, tmp_path)
+    gh.play(FAIL)
+    fixes = {f"ship/ci/fix-{n}": [{"write": {f"src/f{n}.py": "x = 1\n"},
+                                   "result": {"status": "done", "summary": "fix"}}] for n in (1, 2, 3)}
+    flow_repo.script({SYNC1: [RESOLVE], **fixes})
+    sync_prs(flow_repo)
+    record = only_record(flow_repo)
+    assert record.refresh()["waiting"]["kind"] == "ci_failed"
+    synced = [e for e in record.events.read() if e["type"] == "pr_synced"][-1]["sha"]
+    fixed = origin_head(flow_repo, run)
+    assert fixed != synced  # the CI fix pushed on top of the sync
+    end_record(record)
+    hub(monkeypatch, flow_repo, run, CLEAN)  # GitHub's head is the fix commit
+    code, text = sync_prs(flow_repo)
+    assert code == 0 and "head_moved" not in text and "mergeable" in text
+    assert len(records(flow_repo)) == 1
+
+
+def test_sync_count_is_carried_across_passes_until_approved(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run = finished(flow_repo, gh, {**KEPT, "ci": {**KEPT["ci"], "sync_rounds": 2}})
+    hub(monkeypatch, flow_repo, run, CONFLICT)
+    conflict(flow_repo, tmp_path)
+    flow_repo.script({SYNC1: [RESOLVE]})
+
+    def synced(record) -> int:
+        return [e["type"] for e in record.events.read()].count("pr_synced")
+
+    sync_prs(flow_repo)
+    first = only_record(flow_repo)
+    assert first.refresh()["status"] == "waiting_human" and synced(first) == 2
+    end_record(first)
+    sync_prs(flow_repo)  # a second pass: the two failed syncs are still counted
+    second = [r for r in records(flow_repo) if r.id != first.id][0]
+    assert second.refresh()["status"] == "waiting_human" and synced(second) == 0
+    end_record(second, approved=True)  # a person approved: the count starts again
+    sync_prs(flow_repo)
+    third = [r for r in records(flow_repo) if r.id not in (first.id, second.id)][0]
+    assert synced(third) == 2

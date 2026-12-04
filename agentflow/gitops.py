@@ -991,6 +991,14 @@ def fetch_remote_branch(repo: Path, branch: str, timeout: int = 60) -> bool:
         return False
 
 
+def remote_branch_sha(repo: Path, branch: str) -> str:
+    """The commit `origin/<branch>` points at in `repo`, or "" when git cannot say (no such ref)."""
+    try:
+        return _git(Path(repo), "rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}^{{commit}}").strip()
+    except (subprocess.CalledProcessError, OSError):
+        return ""
+
+
 BLOB_SKIP = 4 << 20  # an entry larger than this is left out
 BLOBS_MAX = 500  # kept entries read from one directory
 BYTES_MAX = 16 << 20  # total size of the distinct blobs read from one directory

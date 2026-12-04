@@ -875,6 +875,25 @@ def cmd_ask(args: argparse.Namespace) -> int:
     return ask_run.run_ask(cfg, repo, args.question, as_json=args.json)
 
 
+def cmd_sync_prs(args: argparse.Namespace) -> int:
+    """One pass over the finished runs' ready pull requests: each one GitHub calls conflicting gets the target
+    merged in and pushed (`ci.keep_mergeable`). Exit 2 means it was refused (the line is on stderr): never inside an
+    agentflow run, whose own session must not start syncs of other runs' branches."""
+    from agentflow import graph_pin, pr_sync_run
+    from agentflow.doctor import printable
+
+    for name in (graph_pin.ENV, "AGENTFLOW_RUN"):  # present, even when empty: this process is inside a run
+        if name in os.environ:
+            print("sync-prs is refused inside an agentflow run", file=sys.stderr)
+            return 2
+    try:
+        cfg, repo = _load_cfg(args), _find_repo()
+    except _human_errors() as exc:
+        print(f"error: {printable(exc)}")
+        return 1
+    return pr_sync_run.run_pass(cfg, repo, dry_run=args.dry_run, as_json=args.json)
+
+
 def cmd_backlog(args: argparse.Namespace) -> int:
     """`backlog done <module>` marks a module finished by hand; `backlog undone <module>` takes that mark off, or
     (with none) vetoes the origin evidence or closed issue that says it is done. With a `backlog` work source those
@@ -1480,6 +1499,13 @@ def build_parser() -> argparse.ArgumentParser:
     ask_o.add_argument("question", help="what to ask (1 to 2000 characters)")
     ask_o.add_argument("--json", action="store_true", help="the answer and its checked claims as JSON")
     ask_o.set_defaults(func=cmd_ask)
+
+    sync_o = sub.add_parser("sync-prs", help="one pass that keeps each finished run's ready pull request mergeable: "
+                                             "brings the target in when GitHub says it conflicts (`ci.keep_mergeable`)")
+    sync_o.add_argument("--dry-run", action="store_true", help="say what each pull request would get; change nothing")
+    sync_o.add_argument("--json", action="store_true", help="the verdicts as JSON")
+    sync_o.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
+    sync_o.set_defaults(func=cmd_sync_prs)
 
     pau = sub.add_parser("pause", help="stop a run before its next step (a live agent finishes its step)")
     pau.add_argument("run")

@@ -502,7 +502,7 @@ Expected: PASS, with `git diff agentflow/tests/test_ci.py` empty and only the ne
   - Conflicting, or `MERGE_HEAD` in the worktree: enter the loop at step 1.
   - Otherwise enter it at step 3.
 
-- [ ] **Step 1: Write the failing end-to-end tests**
+- [x] **Step 1: Write the failing end-to-end tests**
 
 Build them on the `python` fixture pack, with `ci.keep_mergeable: [feature]` set in the test's copy. Make a finished run with the existing helpers (`test_auto_merge.py`'s `merging`, `land_after_ready`, `play_states`, and `test_ci.py`'s `to_ship` and `go`). Script the PR state through the fake gh env, or `play_states` on `ci_lane.pr_merge_state`.
 
@@ -533,12 +533,12 @@ def test_record_exception_ends_failed_and_frees_lock(...):
 def test_dry_run_creates_nothing(...)                         # verdicts printed; no record, no worktree, no last_pass.json
 ```
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pr_sync.py --import-mode=prepend -q`
 Expected: FAIL (no module `agentflow.pr_sync_run`).
 
-- [ ] **Step 3: Implement `pr_sync_run.py` and `cmd_sync_prs`**
+- [x] **Step 3: Implement `pr_sync_run.py` and `cmd_sync_prs`**
 
 Follow the steps above. Security checks:
 - `url` and the branch come only from the source run's own events and state.
@@ -546,12 +546,12 @@ Follow the steps above. Security checks:
 - GitHub's `headRefName` is compared only, never used as a ref.
 - Every `gh`/`git` call is an argv list through `gitops`.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pr_sync.py agentflow/tests/test_auto_merge.py agentflow/tests/test_ci.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint and check the golden files, then commit**
+- [x] **Step 5: Lint and check the golden files, then commit**
 
 Run `uvx ruff@0.17.4 check .` and `git diff --exit-code agentflow/tests/fixtures/explain/`, then commit: "Add the sync-prs pass and the pr_sync record".
 
