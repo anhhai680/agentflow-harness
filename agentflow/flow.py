@@ -1638,6 +1638,9 @@ def build_parser() -> argparse.ArgumentParser:
         view_parser.add_argument("--max-nodes", dest="max_nodes", type=_graph_number(1, 300), default=60, metavar="N",
                                  help="most nodes to draw, 1 to 300 (default 60); the rest is one 'and N more' node")
         _graph_arg(view_parser)
+    gph_mcp = gph_sub.add_parser("mcp", help="serve the graph's read-only tools over MCP on stdio")
+    gph_mcp.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
+    gph_mcp.set_defaults(func=cmd_graph_mcp)
     return parser
 
 
@@ -2096,6 +2099,26 @@ def cmd_graph(args: argparse.Namespace) -> int:
         return 1
     lines, code = found
     print("\n".join(lines))
+    return code
+
+
+def cmd_graph_mcp(args: argparse.Namespace) -> int:
+    """`graph mcp`: serve the graph's six read-only tools over MCP on stdio until EOF. The repository is resolved once,
+    here (after `-C`); with none, one `error:` line goes to stderr and nothing is read. Not refused inside a run: each
+    tool then reads the run's pinned snapshot through `cmd_graph`. It writes no file."""
+    from agentflow import graph_mcp
+    from agentflow.doctor import printable
+
+    try:
+        repo = _find_repo()
+    except _human_errors() as exc:
+        print(f"error: {printable(exc)}", file=sys.stderr)
+        return 1
+    code = graph_mcp.serve(repo, args.config, sys.stdin.buffer, sys.stdout.buffer, sys.stderr)
+    try:
+        sys.stdout.buffer.flush()
+    except (BrokenPipeError, ValueError):
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # the interpreter's exit flush stays quiet
     return code
 
 

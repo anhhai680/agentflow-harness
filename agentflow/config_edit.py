@@ -40,6 +40,7 @@ import errno
 import hashlib
 import math
 import os
+import re
 import stat
 import tempfile
 import threading
@@ -74,7 +75,7 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "hitl.notify", "dashboard.host", "work_source", "skills", "starter", "policy",
     "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples", "autonomy.precedent",
     "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "workspace", "graph.share",
-    "ci.auto_merge", "ci.keep_mergeable",
+    "ci.auto_merge", "ci.keep_mergeable", "verify",
 )
 PROTECTED = (
     *_PROTECTED_KEYS,
@@ -255,7 +256,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("ci", "rerun_rounds"), "Rerun rounds", _INT),
         (("ci", "watch_max_h"), "Watch pending checks after the timeout for (h, 0 = stop)",
          {"kind": "number", "min": 0, "max": 720}),
-        (("ci", "early_pr_after"), "Open the draft PR after phase (empty = at finish)",
+        (("ci", "early_pr_after"), "Open the draft PR after phase (unset = after verify, or at finish with no verify phase; empty = at finish)",
          {"kind": "text", "allow_empty": True}),
         (("ci", "merge_method"), "Auto-merge method", {"kind": "enum", "options": list(MERGE_METHODS)}),
     ]),
@@ -274,6 +275,8 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("dashboard", "inbox_legacy"), "Also show the old Needs-human list at the bottom of the Board", {"kind": "bool"}),
         (("dashboard", "agents", "show_exited_min"), "Show exited agents for (min)", _INT),
         (("dashboard", "agents", "idle_warn_min"), "Warn when idle for (min)", _INT),
+    ]),
+    ("Backlog", "Where Backlog cards come from, and claims on origin.", [
         (("dashboard", "backlog", "sync_base"), "Fast-forward the base branch", {"kind": "bool"}),
         (("dashboard", "backlog", "module_lane"), "Lane for map modules", {"kind": "enum", "options": "@lanes"}),
         (("dashboard", "backlog", "lane_labels"), "Lane labels", {"kind": "map", "value_kind": "text"}),
@@ -284,6 +287,67 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("backlog", "claim_stale_h"), "Show a claim as stale after (h)", {"kind": "int", "min": 1, "max": CLAIM_STALE_H_MAX}),
     ]),
 ]
+
+# (group id, title, the section titles it holds, in display order). Every `Agent: <name>` section joins "agents" ahead of
+# its listed ones and `Phases` joins "approvals" first (`_group_of`), because neither title is fixed.
+_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("runs", "Runs", ("Run defaults", "Recovery", "Environment")),
+    ("agents", "Agents and models", ("Effort", "Context")),
+    ("approvals", "Approvals and autonomy", ("Autonomy", "Human in the loop")),
+    ("throughput", "Throughput", ("Parallel build", "Several runs at once", "Usage window", "Route")),
+    ("memory", "Memory and graph", ("Memory", "Knowledge graph")),
+    ("github", "GitHub", ("Issues", "CI", "Vulnerabilities")),
+    ("dashboard", "Dashboard and backlog", ("Dashboard", "Backlog")),
+)
+_USER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("workspace", "Workspace", ("Workspace", "Across repositories")),
+    ("runs", "Runs", ("Budgets", "Usage window", "Reminders")),
+    ("models", "Models", ("Models",)),
+    ("dashboard", "Dashboard", ("Dashboard",)),
+)
+_RESERVED_IDS = frozenset({"protected", "yaml"})  # the page's own tabs
+_NOT_ID = re.compile(r"[^a-z0-9]+")
+
+
+def section_id(title: str) -> str:
+    """A section's id: its title lowercased, each run of characters outside `[a-z0-9]` turned into `-`, the `-` at
+    both ends stripped (`Agent: my_agent` -> `agent-my-agent`). Making ids unique is `_arrange`'s job."""
+    return _NOT_ID.sub("-", title.lower()).strip("-")
+
+
+def _group_of(title: str, groups: Sequence[tuple[str, str, tuple[str, ...]]]) -> tuple[str, int]:
+    """The id of the group that holds the section `title` and its rank there. `Agent: <name>` heads "agents" and
+    `Phases` heads "approvals" (rank -1, so a stable sort keeps the agents in catalog order). A title no group
+    names is a bug (`KeyError`)."""
+    ids = {gid for gid, _, _ in groups}
+    if title.startswith("Agent: ") and "agents" in ids:
+        return "agents", -1
+    if title == "Phases" and "approvals" in ids:
+        return "approvals", -1
+    for gid, _, titles in groups:
+        if title in titles:
+            return gid, titles.index(title)
+    raise KeyError(title)
+
+
+def _arrange(sections: list[dict], groups: Sequence[tuple[str, str, tuple[str, ...]]]) -> tuple[list[dict], list[dict]]:
+    """`sections` in display order (by group, then rank, then catalog order), each stamped with its `group` and a
+    unique `id` (`section_id`, then `-2`, `-3` ... in display order when it is taken or reserved), and the groups
+    that hold a section as `{"id", "title"}`. One call is one namespace."""
+    order = {gid: i for i, (gid, _, _) in enumerate(groups)}
+    ranked = sorted(((*_group_of(s["title"], groups), s) for s in sections), key=lambda item: (order[item[0]], item[1]))
+    taken = set(_RESERVED_IDS)
+    arranged = []
+    for gid, _, section in ranked:
+        base = section_id(section["title"])
+        sid, n = base, 1
+        while sid in taken:
+            n += 1
+            sid = f"{base}-{n}"
+        taken.add(sid)
+        arranged.append({**section, "group": gid, "id": sid})
+    held = {s["group"] for s in arranged}
+    return arranged, [{"id": gid, "title": title} for gid, title, _ in groups if gid in held]
 
 
 def _get(data: Any, key: tuple[str, ...]) -> tuple[bool, Any]:
@@ -304,6 +368,8 @@ class _Layers:
     below: dict = field(default_factory=dict)      # the layers below the project merged, as they apply to it
     user_path: Path | None = None                  # the user's own file, when it sets anything
     comments: dict[tuple[str, ...], str] = field(default_factory=dict)  # each key's line comment, any layer's
+    below_origins: dict[tuple[str, ...], str] = field(default_factory=dict)  # each leaf of `below`: its layer
+    without_user: dict | None = None               # engine + starter + pack merged, no user file (when one sets keys)
 
 
 _RANK = {"engine": 0, "project": 2, "user": 3}  # a starter (`starter:<name>`) sits between the engine and the pack
@@ -326,11 +392,18 @@ def _layers(path: Path, text: str) -> _Layers:
         except ConfigError:
             return _Layers(project, project, {key: "project" for key in layers.leaf_keys(project)}, comments=comments)
     stack = layers.base_layers(cfg.merged.get("starter"))  # the engine defaults, then the pack's starter
-    below, _ = layers.merge(stack)
+    below, below_origins = layers.merge(stack)
     if layers.owns_workflow(project):  # the pack writes the whole workflow: none of the engine's applies to it
         for key in layers.WORKFLOW_KEYS:
             below.pop(key, None)
+        below_origins = {leaf: origin for leaf, origin in below_origins.items() if leaf[0] not in layers.WORKFLOW_KEYS}
     user_path = layers.user_config_path() if "user" in cfg.layer_origins.values() else None
+    without_user = None
+    if user_path is not None:  # D14: what the pack alone gives, for the row of a value the user file overrides
+        try:
+            without_user = load_config(path, user=False).merged
+        except ConfigError:  # the pack loads only with the user file, which the page reports elsewhere
+            pass
     every: dict[tuple[str, ...], str] = {}
     for layer in stack:  # bottom-up: a higher layer's comment on the same key wins
         every.update(_comments(layer.path.read_text(encoding="utf-8")))
@@ -340,7 +413,7 @@ def _layers(path: Path, text: str) -> _Layers:
             every.update(_comments(user_path.read_text(encoding="utf-8")))
         except OSError:
             pass
-    return _Layers(project, cfg.merged, cfg.layer_origins, below, user_path, every)
+    return _Layers(project, cfg.merged, cfg.layer_origins, below, user_path, every, below_origins, without_user)
 
 
 def _under(origins: dict[tuple[str, ...], str], key: tuple[str, ...]) -> list[str]:
@@ -354,6 +427,12 @@ def _source(lay: _Layers, key: tuple[str, ...]) -> str:
     if not under or not _get(lay.merged, key)[0]:
         return "project"
     return max(under, key=lambda origin: _RANK.get(origin, 1))
+
+
+def _below_source(lay: _Layers, key: tuple[str, ...]) -> str:
+    """The layer a pack line overrides: the highest among the layers below the pack that set the key (a mapping's,
+    the highest among its entries). `engine` or `starter:<name>`."""
+    return max(_under(lay.below_origins, key), key=lambda origin: _RANK.get(origin, 1), default="engine")
 
 
 def _catalog(raw: dict) -> list[dict]:
@@ -391,18 +470,19 @@ def _catalog(raw: dict) -> list[dict]:
         if not isinstance(phase, dict):
             continue
         phase_fields.append({"key": ["phases", name, "needs_approval"], "label": f"{name}: a human approves",
-                             "kind": "bool"})
-        phase_fields.append({"key": ["phases", name, "resolve"], "label": f"{name}: resolver first", "kind": "bool"})
+                             "kind": "bool", "row": name, "column": "A human approves"})
+        phase_fields.append({"key": ["phases", name, "resolve"], "label": f"{name}: resolver first", "kind": "bool",
+                             "row": name, "column": "Resolver first"})
         model = phase.get("model")
         if isinstance(model, dict):
             phase_fields.append({"key": ["phases", name, "model"], "label": f"{name}: model by role", "kind": "map",
-                                 "value_kind": "text"})
+                                 "value_kind": "text", "row": name, "column": "Model (by role)"})
         else:
             phase_fields.append({"key": ["phases", name, "model"], "label": f"{name}: model", "kind": "text",
-                                 "optional": True})
+                                 "optional": True, "row": name, "column": "Model (by role)"})
     if phase_fields:
         sections.append({"title": "Phases", "note": "A phase's steps are the workflow: change them in the file.",
-                         "fields": phase_fields})
+                         "layout": "table", "fields": phase_fields})
     return sections
 
 
@@ -436,6 +516,11 @@ def form_fields(path: Path) -> dict:
             _, value = _get(lay.merged, key)
             item = {**index[key], "value": value, "present": _get(lay.project, key)[0], "source": _source(lay, key),
                     "help": lay.comments.get(key, "")}
+            below_has, below_value = _get(lay.below, key)
+            if item["present"] and below_has:  # the pack's line overrides a lower layer: say what it overrides
+                item["inherited"], item["inherited_source"] = below_value, _below_source(lay, key)
+            if "user" in _under(lay.origins, key):  # D14: the pack's own answer, for "over this pack's N"
+                item["pack_value"] = _get(lay.without_user, key)[1] if lay.without_user is not None else None
             if item["kind"] == "map" and any(_RANK.get(o, 1) < _RANK["project"] for o in _under(lay.origins, key)):
                 item["help"] = f"{item['help'].rstrip('.')}. {_INHERITED_ENTRY}" if item["help"] else _INHERITED_ENTRY
             if not item.get("readonly") and isinstance(value, str) and value.startswith("@"):
@@ -444,8 +529,10 @@ def form_fields(path: Path) -> dict:
             fields.append(item)
         if fields:
             sections.append({**section, "fields": fields})
+    sections, groups = _arrange(sections, _GROUPS)
     sources = {dotted: _source(lay, tuple(dotted.split("."))) for dotted in _PROTECTED_KEYS}
-    return {"path": str(path), "sha256": digest, "text": text, "sections": sections, "protected": list(PROTECTED),
+    return {"path": str(path), "sha256": digest, "text": text, "groups": groups, "sections": sections,
+            "protected": list(PROTECTED),
             "protected_sources": {dotted: src for dotted, src in sources.items() if src != "project"}}
 
 
@@ -700,7 +787,9 @@ def _apply_changes(text: str, changes: Any, lay: _Layers, index: dict[tuple[str,
     """`text` (the file `lay.project` was parsed from) with the form's `changes` written into it. A key must be in
     `index` and its value must fit that field. A field is checked against the layered config, and only what the file
     itself must state is written: a mapping's entries that differ from the layers below it, or that the file already
-    states. The new text must parse back to exactly the intended data."""
+    states. A `null` removes the pack's own line (and any parent it leaves empty), so the key falls back to the layers
+    below; it is refused when the pack has no such line or nothing below sets the key. The new text must parse back
+    to exactly the intended data."""
     _changes_list(changes)
     expected = copy.deepcopy(lay.project)
     for change in changes:
@@ -715,6 +804,11 @@ def _apply_changes(text: str, changes: Any, lay: _Layers, index: dict[tuple[str,
         present, old_value = _get(lay.merged, tuple(key))  # an inherited reference is one too
         if present and isinstance(old_value, str) and old_value.startswith("@"):
             raise Refused(f"{'.'.join(key)} is a reference to another key; change it in the YAML tab")
+        if change["value"] is None and not fdef.get("optional"):  # a null removes the pack's own line
+            _null_removal(lay, tuple(key))
+            text = _prune_empty(_edit(text, tuple(key), _DELETE), tuple(key))
+            _drop_emptied(expected, tuple(key))
+            continue
         problem = _check_value(fdef, change["value"])
         if problem:
             raise EditError(problem)
@@ -732,6 +826,26 @@ def _apply_changes(text: str, changes: Any, lay: _Layers, index: dict[tuple[str,
     if (yaml.safe_load(text) or {}) != expected:
         raise EditError("the change could not be made while keeping the file's layout; make it in the YAML tab")
     return text
+
+
+def _null_removal(lay: _Layers, key: tuple[str, ...]) -> None:
+    """Refuse a `null` that has no line to remove, or whose removal would leave no value: the pack's line goes back
+    to what a layer below it says, so one of them must say something."""
+    dotted = ".".join(key)
+    if not _get(lay.project, key)[0]:
+        raise EditError(f"{dotted} is not in the pack; there is no line to remove")
+    if not _get(lay.below, key)[0]:
+        raise EditError(f"nothing below the pack sets {dotted}; give it a value")
+
+
+def _drop_emptied(data: dict, key: tuple[str, ...]) -> None:
+    """Drop `key` from `data`, then each parent the drop left an empty mapping, deepest first (as `_prune_empty`)."""
+    _drop(data, key)
+    for depth in range(len(key) - 1, 0, -1):
+        present, parent = _get(data, key[:depth])
+        if not present or parent != {}:
+            break
+        _drop(data, key[:depth])
 
 
 def _own_entries(lay: _Layers, key: tuple[str, ...], value: dict) -> dict | None:
@@ -1163,8 +1277,9 @@ def user_form_fields(path: Path | None = None) -> dict:
                 item["readonly"] = error
             fields.append(item)
         sections.append({**section, "fields": fields})
+    sections, groups = _arrange(sections, _USER_GROUPS)
     return {"path": str(where) if where is not None else "", "sha256": digest, "exists": exists,
-            "editable": editable, "error": error, "sections": sections}
+            "editable": editable, "error": error, "groups": groups, "sections": sections}
 
 
 def _is_folder(entry: str) -> bool:

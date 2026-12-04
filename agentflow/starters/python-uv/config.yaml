@@ -2,7 +2,13 @@
 # It sets only the gates, which gate runs when, and the vuln probe; the workflow, the lanes and every other setting are the engine's.
 gates:
   sync: {run: uv sync}
-  tests: {run: uv run pytest -q}
+  # The JUnit report names the failed tests for the next fix round; `affected` runs the changed test files at the affected tier.
+  tests:
+    run: uv run pytest -q --junitxml=.pytest_cache/agentflow-junit.xml
+    affected:
+      run: uv run pytest -q --junitxml=.pytest_cache/agentflow-junit.xml {paths}
+      paths: ["**/test_*.py", "**/*_test.py"]
+    report: .pytest_cache/agentflow-junit.xml
   audit:
     run: uv run --frozen --with pip-audit==2.9.0 pip-audit --progress-spinner off --aliases on
     ok_exit: [0]

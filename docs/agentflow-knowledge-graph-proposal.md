@@ -507,18 +507,24 @@ and adds no capability the CLI lacks.
 
 - **Tools**: `graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact` and `graph_diagram`, each
   with the arguments of its CLI subcommand as a JSON schema. There is no tool for `build` (it writes, and may
-  download) and none for `ask` (it costs a session).
+  download) and none for `ask` (it costs a session). `graph_status` has no `all` argument (one server is one
+  repository), and no tool takes `config` or `json`: `-C` and `--config` are given once on `graph mcp`'s command
+  line, and `--json` is always on (decision 29).
 - **One code path.** A tool calls the function its subcommand calls and returns what `--json` prints, so the caps,
   the marked data blocks, the `.gitignore` rule and the `workspace.graph` and `graph.share` gates are the same by
-  construction. A test compares the two outputs.
+  construction. A test compares the two outputs. The result is one text content block holding exactly that output;
+  a non-zero exit is an `isError` result with the CLI's printed lines, and there is no `structuredContent`. Each
+  call reads the config and the store afresh, as a new CLI process would, and the server starts whatever
+  `graph.enabled` says (decision 29).
 - **Stdlib only.** The server is a small JSON-RPC loop (`initialize`, `tools/list`, `tools/call`, `ping`) written
   with `json` and `sys`, with no SDK. The protocol revision it speaks is pinned, and the K8 plan checks it against
   the current specification before any code is written.
 - **Scope.** One server is one repository: the main checkout of the directory it was started in (or `-C`), opened
-  read-only. Inside a run it reads the run's pinned snapshot, like the CLI.
+  read-only. Inside a run it reads the run's pinned snapshot, like the CLI. `graph_diagram` stays listed there and
+  returns the CLI's in-run refusal as an `isError` result (the six tools are always the six).
 - **Who starts it.** The developer registers it once in their own Claude Code or Codex configuration (for example
   `claude mcp add agentflow-graph -- agentflow graph mcp`). agentflow writes no MCP configuration, in a repository
-  or in the user's settings. The playbook gives the line to add.
+  or in the user's settings. The playbook gives the Claude Code line and the Codex `config.toml` entry.
 - **In runs, the CLI stays the default.** A pack that wants the tools in its build sessions may name the server in
   `agents.claude.base_args` (`--mcp-config`); `agents.py` already drops that from every read-only session, so
   review, sizer and precedent sessions keep using the CLI. This slice changes nothing in `agents.py`.
@@ -841,6 +847,13 @@ K3 (K3a, then K3b, then K3c), K4 and K6 are independent of each other.
 28. **An MCP server is an optional slice (K8)** (added 2026-11-28). `agentflow graph mcp` serves the six read-only
     queries over stdio as a thin layer over the CLI's functions, for interactive sessions and for packs that name
     it. The CLI stays the interface runs use, and nothing depends on K8.
+29. **K8's tool surface, result and registration** (added 2026-12-04, from the K8 spec's questions). `graph_status`
+    has no `all` argument; no tool takes `config` or `json` (`-C` and `--config` are given once on `graph mcp`);
+    the six tools are always listed, and inside a run `graph_diagram` returns the CLI's refusal as an `isError`
+    result; a result is one text block holding the `--json` output, a non-zero exit is `isError`, with no
+    `structuredContent` or `outputSchema`; each call reads the config and the store afresh; the server starts
+    whatever `graph.enabled` says and whether an index exists; the playbook gives both the Claude Code and the
+    Codex registration. Detail: `docs/agentflow-agentflow-knowledge-graph-k8-proposal.md`.
 
 ## Open Questions
 
@@ -856,6 +869,16 @@ None open.
 - **Q6 — `agentflow ask`.** Conditional, slice K7 (decision 7).
 - **Q7 — Which languages.** C#, Python, TypeScript, JavaScript, Java and Go (decisions 9 to 14, 19 and 20).
 - **Q8 — Precedents for doubt-review findings.** Not in this proposal (decision 16).
+
+**Resolved (2026-12-04, K8 spec, each as recommended)**
+
+- **K8-Q1 — `graph_status` and `--all`.** Left out; one server is one repository (decision 29).
+- **K8-Q2 — `graph_diagram` inside a run.** Stays listed and returns the CLI's refusal as an `isError` result (decision 29).
+- **K8-Q3 — `config` and `json` arguments.** None; `-C` and `--config` are given once on `graph mcp` (decision 29).
+- **K8-Q4 — The result shape.** One text block with the `--json` output, `isError` on a non-zero exit, no `structuredContent` (decision 29).
+- **K8-Q5 — Freshness.** Config and store are read per call (decision 29).
+- **K8-Q6 — `graph.enabled` and a missing index.** The server starts regardless; tools mirror the CLI (decision 29).
+- **K8-Q7 — Registration.** The playbook gives the Claude Code line and the Codex entry (decision 29).
 
 ## Amendments (2026-11-28, from planning K1)
 

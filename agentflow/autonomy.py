@@ -135,6 +135,13 @@ def _flagged(steps: list[Step], prefix: str) -> list[str]:
     return keys
 
 
+def finished_flagged(cfg: Config, run: Run, phase: str) -> list[str]:
+    """Keys of the phase's `blocks_on_findings` steps whose result stands (done or unchanged)."""
+    run.refresh()
+    return [key for key in _flagged(cfg.phases[phase].steps, phase)
+            if (run.state["steps"].get(key) or {}).get("status") in ("done", "unchanged")]
+
+
 def phase_findings(cfg: Config, run: Run, phase: str) -> list[dict]:
     """Every finding of the phase's `blocks_on_findings` steps that ran, each with its step's `key`.
 

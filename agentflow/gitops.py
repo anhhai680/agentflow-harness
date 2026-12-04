@@ -133,6 +133,45 @@ def pr_checks(worktree: Path, url: str) -> list[dict] | None:
     return checks
 
 
+_FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _commit_rows(worktree: Path, sha: str, endpoint: str, jq: str) -> list[dict] | None:
+    """The objects `gh api --paginate <commit endpoint> --jq <jq>` prints, one JSON object per line and every page;
+    None for a `sha` that is not a full lower-case hex object name (nothing is run), when `gh` cannot run or fails.
+    A line that is not a JSON object is skipped. Reads only."""
+    if not isinstance(sha, str) or not _FULL_SHA.fullmatch(sha):
+        return None
+    try:
+        proc = _gh(["api", "--paginate", f"repos/{{owner}}/{{repo}}/commits/{sha}/{endpoint}", "--jq", jq],
+                   Path(worktree))
+    except GhError:
+        return None
+    if proc.returncode != 0:
+        return None
+    rows: list[dict] = []
+    for line in proc.stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def check_runs_at(worktree: Path, sha: str) -> list[dict] | None:
+    """The check runs of one commit (`id`, `name`, `status`, `conclusion`, `app`, `url`); None when they cannot be read."""
+    return _commit_rows(
+        worktree, sha, "check-runs?per_page=100",
+        ".check_runs[] | {id, name, status, conclusion, app: .app.slug, url: .html_url}")
+
+
+def statuses_at(worktree: Path, sha: str) -> list[dict] | None:
+    """The commit statuses of one commit (`id`, `context`, `state`, `url`); None when they cannot be read."""
+    return _commit_rows(worktree, sha, "status", ".statuses[] | {id, context, state, url: .target_url}")
+
+
 def job_log(worktree: Path, job_id: str) -> str:
     """The failed steps' log of one Actions job, or a line saying why it cannot be had."""
     proc = _gh(["run", "view", "--job", job_id, "--log-failed"], Path(worktree), timeout=180)

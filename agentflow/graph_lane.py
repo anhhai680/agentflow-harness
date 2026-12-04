@@ -34,7 +34,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 from agentflow import agents, context_pack, doubt, graph_impact, graph_links, graph_pin, graph_store, graph_workspace, pack
@@ -42,6 +42,7 @@ from agentflow.autonomy import RESOLVE_MARK
 from agentflow.context_pack import CANDIDATES, FANOUT, HOPS, SEARCH_DECAY, SEARCH_SEEDS, SEARCH_WEIGHT, Seed, Subgraph
 from agentflow.flow_control import writes_questions
 from agentflow.gitops import changed_since
+from agentflow.guards import path_matches
 from agentflow.graph_backlog import item_id
 
 if TYPE_CHECKING:
@@ -63,6 +64,8 @@ FACT_EDGES = frozenset({"references", "imports", "tests", "touches", "contains",
 _CMD = re.compile(r"[^\x00-\x1f\x7f`]{1,300}")
 PLAN_PATHS = 20  # the ranked file and symbol nodes whose paths a `plan` step's group is read for
 IMPACT_KINDS = ("file", "symbol")
+TEST_EDGE_KINDS = ("imports", "tests")  # the edges that map a changed file to the test file that covers it
+TEST_EDGES_MAX = 200
 LINKS_MISSING = "links: the run's links file is missing"
 LINKS_UNREADABLE = "links: the run's links file cannot be read"
 LINKS_NO_ID = "links: this repository has no id to link"
@@ -308,6 +311,36 @@ class GraphLane:
         except Exception:
             self._graph_stale(LINKS_FAILED)
             return None
+
+    def _test_edges(self, paths: Sequence[str], patterns: Sequence[str]) -> list[tuple[str, str]]:
+        """`(source, target)` of each `imports` or `tests` edge of the run's pinned snapshot that ends at one of `paths`
+        and starts in a tracked file of the work tree that `patterns` (globs) match, at most `TEST_EDGES_MAX`. `[]`
+        for no paths, no pins, no snapshot or any error (never a `graph_stale`: verify goes on with the changed paths).
+        The store's rows are untrusted: it is opened read-only, and a source that is not a tracked path is dropped."""
+        run = self.run  # type: ignore[attr-defined]
+        pinned = run.state.get("graph")
+        if not paths or not isinstance(pinned, dict) or not pinned.get("path"):
+            return []
+        path = graph_pin.snapshot_path(run)
+        if path is None:
+            return []
+        try:
+            conn = graph_store.open_read(path, checkout=pack.checkout_root(self.ctx.repo))  # type: ignore[attr-defined]
+        except Exception:
+            return []
+        try:
+            rows = graph_store.importers(conn, list(paths), TEST_EDGES_MAX)
+            tracked = self._tracked_paths()  # type: ignore[attr-defined]
+        except Exception:
+            return []
+        finally:
+            conn.close()
+        return [(src, dst) for src, kind, dst in rows
+                if kind in TEST_EDGE_KINDS and src in tracked and any(path_matches(src, p) for p in patterns)]
+
+    def _test_importers(self, paths: Sequence[str], patterns: Sequence[str]) -> list[str]:
+        """The source paths of `_test_edges`, each once and in order."""
+        return list(dict.fromkeys(src for src, _ in self._test_edges(paths, patterns)))
 
     def _graph_stale(self, reason: str) -> None:
         """One `graph_stale` per reason in the run (`record_stale`)."""

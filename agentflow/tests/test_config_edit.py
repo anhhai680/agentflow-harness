@@ -679,6 +679,105 @@ def _sparse_form(path: Path, *changes) -> config_edit.Proposal:
     return config_edit.propose(path, sha, changes=[{"key": k, "value": v} for k, v in changes], repo=path.parents[1])
 
 
+def test_every_catalog_section_maps_to_exactly_one_group():
+    for groups, sections in ((config_edit._GROUPS, config_edit._SECTIONS),
+                             (config_edit._USER_GROUPS, config_edit._USER_SECTIONS)):
+        listed = [t for _, _, titles in groups for t in titles]
+        assert len(listed) == len(set(listed))                            # no title in two groups
+        assert {title for title, _, _ in sections} == set(listed)         # every section, and nothing else
+    assert config_edit._group_of("Agent: anything", config_edit._GROUPS)[0] == "agents"
+    assert config_edit._group_of("Phases", config_edit._GROUPS)[0] == "approvals"
+
+
+def test_sections_come_in_display_order_with_groups_and_unique_ids(shipped, sparse_repo):
+    for path in (shipped, _sparse(sparse_repo)):
+        data = config_edit.form_fields(path)
+        ids = [s["id"] for s in data["sections"]]
+        assert len(ids) == len(set(ids)) and not set(ids) & {"protected", "yaml"}
+        order = [g for g, _, _ in config_edit._GROUPS]
+        group_ids = [g["id"] for g in data["groups"]]
+        assert group_ids == [g for g in order if g in group_ids]                    # display order, empty left out
+        assert [s["group"] for s in data["sections"]] == sorted((s["group"] for s in data["sections"]), key=order.index)
+        assert {s["group"] for s in data["sections"]} == set(group_ids)
+        assert {g["title"] for g in data["groups"]} <= {t for _, t, _ in config_edit._GROUPS}
+        for group in group_ids:                                                      # §10: at most 30 fields a group
+            assert sum(len(s["fields"]) for s in data["sections"] if s["group"] == group) <= 30
+    titles = [s["title"] for s in config_edit.form_fields(shipped)["sections"]]
+    agents = [t for t in titles if t.startswith("Agent: ")]
+    assert titles.index(agents[-1]) < titles.index("Effort") < titles.index("Context")
+    assert titles.index("Phases") < titles.index("Autonomy") < titles.index("Human in the loop")
+
+
+def test_section_ids_are_stable_slugs(shipped):
+    ids = {s["title"]: s["id"] for s in config_edit.form_fields(shipped)["sections"]}
+    assert ids["Run defaults"] == "run-defaults" and ids["Agent: claude"] == "agent-claude" and ids["CI"] == "ci"
+    assert ids["Several runs at once"] == "several-runs-at-once" and ids["Human in the loop"] == "human-in-the-loop"
+    assert config_edit.section_id("  Odd -- Title!  ") == "odd-title"
+    assert config_edit.section_id("Agent: My_Agent") == "agent-my-agent"
+
+
+def test_agent_names_that_slug_alike_and_reserved_ids_get_suffixes():
+    sections = [{"title": "Agent: my_agent", "fields": [1]}, {"title": "Agent: my-agent", "fields": [1]}]
+    arranged, _ = config_edit._arrange(sections, config_edit._GROUPS)
+    assert [s["id"] for s in arranged] == ["agent-my-agent", "agent-my-agent-2"]
+    groups = (("g", "G", ("Protected", "YAML")),)
+    arranged, _ = config_edit._arrange([{"title": "Protected", "fields": [1]}, {"title": "YAML", "fields": [1]}], groups)
+    assert [s["id"] for s in arranged] == ["protected-2", "yaml-2"]
+
+
+def test_the_groups_hold_the_sections_the_spec_names(shipped):
+    by = {s["title"]: s["group"] for s in config_edit.form_fields(shipped)["sections"]}
+    assert by["Run defaults"] == by["Recovery"] == by["Environment"] == "runs"
+    assert by["Agent: claude"] == by["Effort"] == by["Context"] == "agents"
+    assert by["Phases"] == by["Autonomy"] == by["Human in the loop"] == "approvals"
+    assert by["Parallel build"] == by["Several runs at once"] == by["Usage window"] == "throughput"
+    assert config_edit._group_of("Route", config_edit._GROUPS)[0] == "throughput"
+    assert by["Memory"] == by["Knowledge graph"] == "memory"
+    assert by["Issues"] == by["CI"] == by["Vulnerabilities"] == "github"
+    assert by["Dashboard"] == by["Backlog"] == "dashboard"
+
+
+def test_backlog_keys_live_in_their_own_section(shipped):
+    sections = {s["title"]: [tuple(f["key"]) for f in s["fields"]] for s in config_edit.form_fields(shipped)["sections"]}
+    assert not [k for k in sections["Dashboard"] if k[0] == "backlog" or k[:2] == ("dashboard", "backlog")]
+    assert {("dashboard", "backlog", "sync_base"), ("dashboard", "backlog", "module_lane"),
+            ("dashboard", "backlog", "lane_labels"), ("backlog", "ignore_specs"), ("backlog", "claims"),
+            ("backlog", "claim_ref"), ("backlog", "claim_stale_h")} <= set(sections["Backlog"])
+
+
+def test_phases_are_a_table_with_rows_and_columns(shipped):
+    sections = config_edit.form_fields(shipped)["sections"]
+    layouts = {s["title"]: s.get("layout") for s in sections}
+    assert layouts.pop("Phases") == "table" and set(layouts.values()) == {None}
+    phases = next(s for s in sections if s["title"] == "Phases")["fields"]
+    for f in phases:
+        assert f["row"] == f["key"][1] and f["label"].startswith(f"{f['key'][1]}: ")      # label unchanged
+        assert f["column"] == {"needs_approval": "A human approves", "resolve": "Resolver first",
+                               "model": "Model (by role)"}[f["key"][2]]
+    assert not [f for s in sections if s["title"] != "Phases" for f in s["fields"] if "row" in f or "column" in f]
+
+
+def test_the_user_form_has_groups_ids_and_no_pack_only_keys():
+    data = config_edit.user_form_fields()
+    assert [g["id"] for g in data["groups"]] == [g for g, _, _ in config_edit._USER_GROUPS if g in
+                                                 {s["group"] for s in data["sections"]}]
+    by = {s["title"]: (s["id"], s["group"]) for s in data["sections"]}
+    assert by["Across repositories"] == ("across-repositories", "workspace")
+    assert by["Budgets"] == ("budgets", "runs") and by["Reminders"] == ("reminders", "runs")
+    assert [s["title"] for s in data["sections"]][-1] == "Dashboard"                      # display order
+    for s in data["sections"]:
+        assert "layout" not in s
+        assert not [f for f in s["fields"] if {"row", "column", "inherited", "inherited_source", "pack_value"} & set(f)]
+
+
+def test_the_settings_routes_carry_groups_and_ids(dash):
+    for route in ("/api/config", "/api/user-config"):
+        status, _, body = dash.get(route)
+        data = payload(body)
+        assert status == 200 and data["groups"]
+        assert all(s["id"] and s["group"] for s in data["sections"])
+
+
 def test_effort_sizing_round_trips(sparse_repo):
     path = _sparse(sparse_repo)
     assert _fields(path)[("effort", "sizing")]["source"] == "engine"
@@ -1174,6 +1273,162 @@ def test_a_starter_is_a_layer_below_the_pack_on_the_page(sparse_repo, monkeypatc
     assert sorted(changed_lines(proposal.diff)) == ["+autonomy: {resolve_kinds: {new_kind: 1}}"]
     config_edit.save(path, proposal)
     assert load_config(path).autonomy["resolve_kinds"] == changed
+
+
+def test_a_starter_is_named_as_the_inherited_source(sparse_repo, monkeypatch, tmp_path):
+    _custom_starter(monkeypatch, tmp_path, "gates: {unit: {run: 'true'}}\nhitl:\n  remind_after_h: 5\n")
+    path = _sparse(sparse_repo)
+    path.write_text(path.read_text(encoding="utf-8") + "starter: custom\nhitl:\n  remind_after_h: 8\n", encoding="utf-8")
+    remind = _fields(path)[("hitl", "remind_after_h")]
+    assert (remind["value"], remind["inherited"], remind["inherited_source"]) == (8, 5, "starter:custom")
+
+
+def test_a_pack_line_reports_what_it_overrides(sparse_repo):
+    path = _sparse(sparse_repo)
+    path.write_text(path.read_text(encoding="utf-8") + "defaults:\n  step_timeout_min: 45\n  gate_timeout_min: 90\n",
+                    encoding="utf-8")
+    fields = _fields(path)
+    same, other = fields[("defaults", "step_timeout_min")], fields[("defaults", "gate_timeout_min")]
+    assert (same["inherited"], same["inherited_source"]) == (45, "engine")   # the pack repeats the default
+    assert (other["value"], other["inherited"]) == (90, 30)
+    assert "inherited" not in fields[("defaults", "fix_attempts")]            # the pack does not state it
+    assert "inherited_source" not in fields[("defaults", "fix_attempts")]
+
+
+def test_the_fixture_pack_reports_the_engine_timeout(shipped):
+    field = _fields(shipped)[("defaults", "step_timeout_min")]
+    assert (field["value"], field["inherited"], field["inherited_source"]) == (45, 45, "engine")
+
+
+def test_a_falsy_inherited_value_is_still_reported(sparse_repo):
+    path = _sparse(sparse_repo)
+    path.write_text(path.read_text(encoding="utf-8") + "preflight:\n  enabled: true\n", encoding="utf-8")
+    field = _fields(path)[("preflight", "enabled")]
+    assert field["inherited"] is False and field["inherited_source"] == "engine"
+
+
+def test_a_map_reports_the_whole_inherited_map(sparse_repo):
+    path = _sparse(sparse_repo)
+    models = _fields(path)[("agents", "codex", "models")]["value"]
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "permission_mode: bypassPermissions", "permission_mode: bypassPermissions\n  codex:\n    models: "
+        + json.dumps(models)), encoding="utf-8")
+    assert _fields(path)[("agents", "codex", "models")]["inherited"] == models
+
+
+def test_a_pack_that_owns_the_workflow_inherits_no_phase_knob(shipped):
+    phase = _fields(shipped)[("phases", "build", "resolve")]
+    assert phase["present"] and "inherited" not in phase and "inherited_source" not in phase
+
+
+def test_a_user_overridden_field_carries_the_pack_value_without_the_user_file(sparse_repo):
+    path = _sparse(sparse_repo)
+    _user_file({"defaults": {"run_budget_usd": 9}, "hitl": {"remind_after_h": 2}})
+    path.write_text(path.read_text(encoding="utf-8") + "hitl:\n  remind_after_h: 4\n", encoding="utf-8")
+    fields = _fields(path)
+    assert fields[("hitl", "remind_after_h")]["pack_value"] == 4            # the pack's line
+    assert fields[("defaults", "run_budget_usd")]["pack_value"] == 25       # D14: the engine's, the pack is silent
+    assert "pack_value" not in fields[("defaults", "step_timeout_min")]     # the user file does not set it
+
+
+def test_pack_value_is_null_when_only_the_user_file_sets_the_key(sparse_repo):
+    path = _sparse(sparse_repo)
+    _user_file({"dashboard": {"board_refresh_s": 5}})                       # no engine default carries this key
+    field = _fields(path)[("dashboard", "board_refresh_s")]
+    assert (field["value"], field["present"], field["pack_value"]) == (5, False, None)
+
+
+# --------------------------------------------------------------------------- a null change removes a pack line
+
+
+def test_null_removes_a_line_that_repeats_the_default_and_keeps_comments(sparse_repo):
+    path = _sparse(sparse_repo)
+    path.write_text(path.read_text(encoding="utf-8") + "# run limits\ndefaults:\n  step_timeout_min: 45  # pinned\n"
+                    "  fix_attempts: 5  # we retry more\n", encoding="utf-8")
+    proposal = _sparse_form(path, (["defaults", "step_timeout_min"], None))
+    assert not proposal.errors, proposal.errors
+    assert changed_lines(proposal.diff) == ["-  step_timeout_min: 45  # pinned"]
+    config_edit.save(path, proposal)
+    text = path.read_text(encoding="utf-8")
+    assert "# run limits" in text and "# we retry more" in text
+    cfg = load_config(path)
+    assert cfg.defaults.step_timeout_min == 45 and cfg.defaults.fix_attempts == 5   # the effective value is `inherited`
+
+
+def test_null_on_a_changed_value_brings_the_default_back_and_drops_the_empty_block(sparse_repo):
+    path = _sparse(sparse_repo)
+    path.write_text(path.read_text(encoding="utf-8") + "defaults:\n  gate_timeout_min: 90\n", encoding="utf-8")
+    config_edit.save(path, _sparse_form(path, (["defaults", "gate_timeout_min"], None)))
+    assert "defaults" not in yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert load_config(path).defaults.gate_timeout_min == 30
+
+
+def test_null_removes_a_whole_map(sparse_repo):
+    path = _sparse(sparse_repo)
+    models = _fields(path)[("agents", "codex", "models")]["value"]
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "permission_mode: bypassPermissions", "permission_mode: bypassPermissions\n  codex:\n    models: "
+        + json.dumps(models)), encoding="utf-8")
+    config_edit.save(path, _sparse_form(path, (["agents", "codex", "models"], None)))
+    assert "codex" not in yaml.safe_load(path.read_text(encoding="utf-8"))["agents"]
+    assert load_config(path).agents["codex"].models == models
+
+
+def test_null_on_a_key_the_pack_does_not_state_is_refused(sparse_repo):
+    path = _sparse(sparse_repo)
+    with pytest.raises(EditError, match="^defaults.step_timeout_min is not in the pack; there is no line to remove$"):
+        _sparse_form(path, (["defaults", "step_timeout_min"], None))
+
+
+def test_null_with_nothing_below_is_refused(shipped):
+    text = shipped.read_text(encoding="utf-8")
+    with pytest.raises(EditError, match="^nothing below the pack sets phases.build.resolve; give it a value$"):
+        form(shipped, (["phases", "build", "resolve"], None))             # the pack owns the workflow
+    assert shipped.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("key", [["version"], ["gate_sets", "verify"], ["guardrails", "forbidden_paths"]])
+def test_null_on_a_protected_key_is_refused_first(shipped, key):
+    text = shipped.read_text(encoding="utf-8")
+    with pytest.raises(Refused, match="is not a setting this page can change"):
+        form(shipped, (key, None))
+    assert shipped.read_text(encoding="utf-8") == text
+
+
+def test_null_on_a_user_overridden_field_is_still_read_only(sparse_repo):
+    path = _sparse(sparse_repo)
+    _user_file({"hitl": {"remind_after_h": 2}})
+    path.write_text(path.read_text(encoding="utf-8") + "hitl:\n  remind_after_h: 4\n", encoding="utf-8")
+    with pytest.raises(Refused, match="user config"):
+        _sparse_form(path, (["hitl", "remind_after_h"], None))
+
+
+def test_null_on_an_aliased_value_is_refused_and_writes_nothing(sparse_repo):
+    path = _sparse(sparse_repo)
+    path.write_text(path.read_text(encoding="utf-8")
+                    + "defaults:\n  step_timeout_min: &t 45\n  gate_timeout_min: *t\n", encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
+    with pytest.raises(EditError, match="anchored"):
+        _sparse_form(path, (["defaults", "step_timeout_min"], None))
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_an_optional_field_keeps_todays_null(shipped):
+    # a null on an optional key keeps the old path: it is accepted, not the removal rule's 400
+    proposal = form(shipped, (["phases", "verify", "model"], None))
+    assert not proposal.errors
+
+
+def test_a_null_preview_removes_exactly_the_pack_line(dash):
+    data = payload(dash.get("/api/config")[2])
+    change = {"base_sha256": data["sha256"], "changes": [{"key": ["defaults", "step_timeout_min"], "value": None}]}
+    status, _, body = dash.post("/api/config/preview", change)
+    preview = payload(body)
+    assert status == 200 and preview["ok"]
+    assert changed_lines(preview["diff"]) == ["-  step_timeout_min: 45"]
+    change["changes"] = [{"key": ["version"], "value": None}]
+    status, _, body = dash.post("/api/config/preview", change)
+    assert status == 400 and "not a setting" in payload(body)["error"]
 
 
 # --------------------------------------------------------------------------- the Issues section
@@ -2041,3 +2296,14 @@ def test_gate_timeout_and_report_are_protected(shipped):
         with pytest.raises(Refused, match="protected"):
             config_edit.propose(shipped, sha, text=SHIPPED.replace(old, f'floor:        {{run: "true", {extra}}}', 1),
                                 repo=REPO)
+
+
+def test_verify_block_is_protected(shipped):
+    assert "verify" in config_edit._PROTECTED_KEYS
+    assert "verify" in config_edit.form_fields(shipped)["protected"]
+    _, sha = config_edit.read(shipped)
+    for block in ("verify: {evidence: ci, ci_checks: [tests]}\n", "verify: {ci_paths: []}\n", "verify: {ci_checks: [x]}\n"):
+        with pytest.raises(Refused, match="protected"):
+            config_edit.propose(shipped, sha, text=SHIPPED + block, repo=REPO)
+    with pytest.raises(Refused):  # the form has no field for any of the three keys
+        form(shipped, (["verify", "evidence"], "ci"))

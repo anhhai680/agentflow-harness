@@ -2001,9 +2001,6 @@ def _nest_reconcile(data: dict) -> None:
     (_both(_reconciling(), _set("retro_step", {"id": "retro", "skill": "writing-plans", "role": "review",
                                                "prompt": "refine.md", "reconciles": True})),
      "error", "retro_step.reconciles", "only a step in a phase"),
-    (_both(_reconciling(phase="build", at=1), lambda d: d["phases"]["build"]["steps"].__setitem__(
-        slice(None), [d["phases"]["build"]["steps"][0], d["phases"]["build"]["steps"][1]])),
-     "warning", "phases.build.steps[1].reconciles", "needs_approval: false"),
     (_reconciling(review=False), "warning", "phases.plan.steps[1].reconciles", "no `blocks_on_findings` step"),
     (lambda d: d["phases"]["plan"]["steps"].append(
         {"id": "doubt_review", "lanes": ["feature"], "skill": "requesting-code-review", "role": "review",
@@ -2016,6 +2013,16 @@ def test_validate_doubt_rules(tmp_cfg, patch, level, path, text):
     found = [i for i in issues_for(tmp_cfg, patch) if i.path == path]
     assert found, path
     assert found[0].level == level and text in found[0].message
+
+
+def test_a_reconciles_step_in_a_phase_without_approval_draws_no_warning(tmp_cfg):
+    """Issue #94: a phase with `needs_approval: false` reconciles its review's findings, so `validate` has no
+    "never runs" warning for it."""
+    def no_approval(data: dict) -> None:
+        data["phases"]["plan"]["needs_approval"] = False
+
+    issues = issues_for(tmp_cfg, _both(_reconciling(), no_approval))
+    assert not [i for i in issues if i.path.startswith("phases.plan") and "never runs" in i.message]
 
 
 def test_the_doubt_skill_is_a_known_skills_map_key(tmp_cfg):
@@ -2166,10 +2173,48 @@ def test_ci_watch_max_h_defaults_off_and_may_be_left_out(sparse_repo, tmp_cfg):
     assert "watch_max_h" not in owned.ci and not errors(validate(owned, tmp_cfg().parent.parent))
 
 
+def test_early_pr_defaults_to_verify(sparse_repo, tmp_cfg):
+    from agentflow.config import early_pr_phase
+
+    assert early_pr_phase(load_config(tmp_cfg())) == "verify"  # the python fixture pack never writes the key
+    assert early_pr_phase(load_config(pack.pack_config(sparse_repo))) == "verify"  # nor does a sparse pack
+
+
+def test_early_pr_empty_without_verify_phase(tmp_cfg):
+    from agentflow.config import early_pr_phase
+
+    def drop_verify(data: dict) -> None:
+        del data["phases"]["verify"]
+
+    path = tmp_cfg(drop_verify)
+    cfg = load_config(path)
+    assert "verify" not in cfg.phases
+    assert early_pr_phase(cfg) == ""
+    assert not [i for i in validate(cfg, path.parent.parent) if i.path == "ci.early_pr_after"]
+
+
+def test_early_pr_explicit_empty_keeps_finish(tmp_cfg):
+    from agentflow.config import early_pr_phase
+
+    assert early_pr_phase(load_config(tmp_cfg({"ci": {"early_pr_after": ""}}))) == ""
+
+
+def test_early_pr_order_check_only_on_written(tmp_cfg):
+    from agentflow.config import early_pr_phase
+
+    assert [i.path for i in issues_for(tmp_cfg, {"ci": {"early_pr_after": "ship"}}) if i.level == "error"] == [
+        "ci.early_pr_after"]
+    assert early_pr_phase(load_config(tmp_cfg({"ci": {"early_pr_after": "review"}}))) == "review"
+    assert not errors(issues_for(tmp_cfg, None))  # the default is never checked, so it never errors
+
+
 def test_early_pr_after_must_name_a_phase_before_finish(sparse_repo, tmp_cfg):
-    assert load_config(pack.pack_config(sparse_repo)).ci["early_pr_after"] == ""  # the engine layer: off
-    owned = load_config(tmp_cfg())  # a pack that writes its own `ci` without the key: off too
-    assert "early_pr_after" not in owned.ci and not errors(validate(owned, tmp_cfg().parent.parent))
+    from agentflow.config import early_pr_phase
+
+    assert early_pr_phase(load_config(pack.pack_config(sparse_repo))) == "verify"  # the engine layer writes no key
+    owned = load_config(tmp_cfg())  # a pack that writes its own `ci` without the key: after verify
+    assert "early_pr_after" not in owned.ci and early_pr_phase(owned) == "verify"
+    assert not errors(validate(owned, tmp_cfg().parent.parent))
     for bad in ("ship", "nope", 3, True, ["verify"]):
         found = issues_for(tmp_cfg, {"ci": {"early_pr_after": bad}})
         assert [i.path for i in found if i.level == "error"] == ["ci.early_pr_after"], bad
@@ -3955,3 +4000,86 @@ def test_load_config_refuses_a_merge_key_chain_quickly(tmp_cfg):
         load_config(path)
     assert time.monotonic() - started < 2
     assert str(path) in str(err.value) and "merge keys" in str(err.value)
+
+
+def _verify_warnings(issues: list[Issue]) -> list[tuple[str, str]]:
+    return [w for w in _warnings(issues) if w[0].startswith("verify.")]  # the pack has warnings of its own
+
+
+def test_verify_defaults_to_local(sparse_repo, tmp_cfg):
+    for cfg in (load_config(pack.pack_config(sparse_repo)), load_config(tmp_cfg())):  # the engine layer, then a pack without the block
+        assert cfg.verify.evidence == "local"
+        assert cfg.verify.ci_checks == () and cfg.verify.ci_paths == (".github/workflows/**",)
+
+
+def test_verify_evidence_must_be_local_or_ci(tmp_cfg):
+    for bad in ("remote", "", 3, True):
+        found = issues_for(tmp_cfg, {"verify": {"evidence": bad}})
+        assert [i.path for i in found if i.level == "error"] == ["verify.evidence"], bad
+    for good in ("local", "ci"):
+        assert "verify.evidence" not in [p for _, p in errors(issues_for(tmp_cfg, {"verify": {"evidence": good, "ci_checks": ["tests"]}}))]
+
+
+def test_verify_ci_needs_ci_checks(tmp_cfg):
+    def blank(data: dict) -> None:
+        data["verify"] = {"evidence": "ci", "ci_checks": [""]}
+
+    assert errors(issues_for(tmp_cfg, {"verify": {"evidence": "ci", "ci_checks": []}})) == [("error", "verify.ci_checks")]
+    assert errors(issues_for(tmp_cfg, {"verify": {"evidence": "ci"}})) == [("error", "verify.ci_checks")]
+    assert errors(issues_for(tmp_cfg, blank)) == [("error", "verify.ci_checks")]
+    assert not errors(issues_for(tmp_cfg, {"verify": {"evidence": "ci", "ci_checks": ["tests"]}}))
+
+
+def test_verify_ci_checks_under_local_warns(tmp_cfg):
+    found = issues_for(tmp_cfg, {"verify": {"evidence": "local", "ci_checks": ["tests"]}})
+    assert not errors(found)
+    assert [p for p, _ in _verify_warnings(found)] == ["verify.ci_checks"]
+    assert "verify.ci_checks" not in [p for p, _ in _verify_warnings(issues_for(tmp_cfg, {"verify": {"evidence": "local"}}))]
+
+
+def test_verify_empty_ci_paths_warns(tmp_cfg):
+    found = issues_for(tmp_cfg, {"verify": {"ci_paths": []}})
+    assert not errors(found)
+    assert [p for p, _ in _verify_warnings(found)] == ["verify.ci_paths"]
+    # `null` deletes the key, so the engine's default (the floor) applies and there is nothing to warn about
+    assert _verify_warnings(issues_for(tmp_cfg, {"verify": {"ci_paths": None}})) == []
+    assert _verify_warnings(issues_for(tmp_cfg, {"verify": {"ci_paths": ["ci/**"]}})) == []
+
+
+def test_verify_ci_warns_for_a_lane_without_a_ci_step(tmp_cfg):
+    def only_feature(data: dict) -> None:
+        data["verify"] = {"evidence": "ci", "ci_checks": ["tests"]}
+        for step in data["phases"]["ship"]["steps"]:
+            if step.get("type") == "ci":
+                step["lanes"] = ["feature"]
+
+    found = _verify_warnings(issues_for(tmp_cfg, only_feature))
+    named = [message for path, message in found if path == "verify.evidence"]
+    assert len(named) == 3 and all(f"'{lane}'" in " ".join(named) for lane in ("bug", "eval", "design"))
+    assert "'feature'" not in " ".join(named)
+    assert not [w for w in _verify_warnings(issues_for(tmp_cfg, {"verify": {"evidence": "ci", "ci_checks": ["tests"]}}))
+                if w[0] == "verify.evidence"]  # every lane of the fixture pack reaches its ci step
+    assert not [w for w in _verify_warnings(issues_for(tmp_cfg, None)) if w[0] == "verify.evidence"]  # evidence: local: silent
+
+
+def test_has_ci_step_is_static_per_lane(tmp_cfg):
+    from agentflow.config import has_ci_step
+
+    def only_feature(data: dict) -> None:
+        for step in data["phases"]["ship"]["steps"]:
+            if step.get("type") == "ci":
+                step["lanes"] = ["feature"]
+                step["when"] = "spec_awaits_approval"  # a `when:` is not evaluated
+
+    cfg = load_config(tmp_cfg(only_feature))
+    assert has_ci_step(cfg, "feature") and not has_ci_step(cfg, "bug")
+    assert has_ci_step(load_config(tmp_cfg()), "bug")
+
+
+def test_effective_ci_paths_keeps_floor():
+    from agentflow.ci_evidence import effective_ci_paths
+
+    assert effective_ci_paths([]) == [".github/workflows/**"]
+    assert effective_ci_paths(None) == [".github/workflows/**"]
+    assert effective_ci_paths(["ci/**", ".github/workflows/**"]) == [".github/workflows/**", "ci/**"]
+    assert effective_ci_paths(["ci/**", "ci/**", "docs/**"]) == [".github/workflows/**", "ci/**", "docs/**"]

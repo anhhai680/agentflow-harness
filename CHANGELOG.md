@@ -7,15 +7,37 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.36] - 2026-12-04
+## [3.38] - 2026-12-04
 
 ### Added
-
 - `ci.keep_mergeable` and `agentflow sync-prs`: keep a finished run's ready PR mergeable by syncing its conflicts in a `pr_sync` record that can be resumed.
 
-### Fixed
+## [3.37] - 2026-12-04
 
-- Ending an agent session on macOS no longer crashes the step when the agent has just exited: on `killpg`'s `EPERM` the runner waits briefly for the agent to finish exiting and treats it as already gone.
+### Added
+- `agentflow graph mcp`: an MCP server on stdio (protocol revision 2025-11-25) with six read-only knowledge-graph tools (`graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact`, `graph_diagram`) that return the CLI's `--json` output; it writes no file and no MCP config (K8).
+
+## [3.36] - 2026-12-04
+
+### Fixed
+- A review that comes back clean after a fix round no longer leaves its earlier findings under the PR body's "Findings left open": a non-approval phase now records an empty `step_findings` for each finished review step, as the doubt-review phases already did (#95).
+- Ending an agent session whose process had just exited no longer raises on macOS, where `killpg` answers `EPERM` for a group whose leader is not yet reaped; a refusal for a running process still raises.
+
+## [3.35] - 2026-12-04
+
+### Added
+- Settings API: sections come grouped and in display order, each with a stable id; Backlog settings get their own section; each pack field reports the value from below the pack and, when your user file overrides it, the pack's value without it; and a `null` change removes a pack line so the value below applies again (dashboard settings SU1).
+
+### Fixed
+- On macOS, ending an agent session (a context rollover, a timeout or a stall) no longer crashes the step with `PermissionError` when the session exits just before the runner's signal reaches it.
+- `verify.evidence: ci` (with `verify.ci_checks` and `verify.ci_paths`): a pack can take its named CI checks, on the exact commit the runner pushed, as the evidence for the full test suite. Local `verify` then runs the affected tier, the conformance audit reports `gates:verify` as `waiting_ci`, and the `ci` step records a `ci_evidence` event before it marks the PR ready or merges it. The run keeps the full local suite (`ci_evidence_fallback`) when it changed a `ci_paths` file or its lane has no `ci` step, and `validate` warns about such a pack.
+- The `python-uv` starter ships an `affected` tier and a pytest JUnit `report`, and `init` adds `-n auto` to a proposed pytest gate when `pytest-xdist` is a dependency.
+- `agentflow init` proposes a commented `verify.evidence: ci` block, with the CI job's name quoted, when it finds a CI job that runs the tests. It never turns the block on.
+
+### Changed
+- The draft pull request now opens after `verify` is approved when the pack does not set `ci.early_pr_after` (and a `verify` phase comes before `finish`), so CI runs while review does. A pack that sets `early_pr_after: ""` keeps opening it at `finish`.
+### Fixed
+- A phase with `needs_approval: false` and a `reconciles` step now gets reconcile rounds on its review's findings, as an approval phase does, instead of plain refine rounds that re-reviewed an unchanged spec or plan (a spec committed before the run left the writer skipped). `validate` no longer warns that such a step never runs (#94).
 
 ## [3.34] - 2026-12-03
 
