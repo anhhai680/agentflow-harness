@@ -63,8 +63,12 @@ Routes:
   starts from the file's current hash (409 otherwise). After a save the dashboard serves the new config at once,
   and a live runner on the pack config picks it up when its next phase starts.
 - `GET /api/user-config` (Your settings: the user file's path, hash and allow-listed fields, `config_edit.
-  user_form_fields`, plus `rescans`, whether a workspace change takes effect at once), `POST /api/user-config/preview`
-  and `POST /api/user-config/save` with `base_sha256` and `changes` (form changes only: a body with `text` is a 400).
+  user_form_fields`, plus `rescans`, whether a workspace change takes effect at once, and `repos`, each workspace
+  repository's `{id, name, path, saved}` with `path` written as the user file writes it), `POST /api/user-config/preview`
+  (which also answers `repos_added` and `repos_dropped`, the repositories a `workspace` scan key adds and drops)
+  and `POST /api/user-config/save` with `base_sha256` and `changes` (form changes only: a body with `text` is a 400),
+  and `GET /api/user-config/folders?path=~/...[&stat=1][&depth=N]` (the folder picker: the folders of one folder
+  under the home directory, or with `stat=1` that folder's marks and repository count; see `folders`).
   They need no repository and are 404 under `/api/repos/<id>/`. The file written is always
   `layers.user_config_path()`, never a request value, and the check runs against every live repository's pack
   (`config_edit.propose_user`: it must load there, and pass `validate` wherever it passed), so an edit that breaks
@@ -144,6 +148,7 @@ from agentflow import (
     backlog_file,
     config_edit,
     doctor,
+    folders,
     graph_view,
     hitl,
     layers,
@@ -208,7 +213,8 @@ FILE_OPS = {"add": ("item",), "edit": ("id", "fields"), "move": ("id", "directio
 CONFIG_ROUTES = ("/api/config/preview", "/api/config/save")
 CONFIG_MAX_BODY = config_edit.MAX_TEXT + 64 * 1024  # the YAML tab sends the whole file
 USER_ROUTES = ("/api/user-config", "/api/user-config/preview", "/api/user-config/save",  # Your settings: no repository
-               "/api/user-config/default")
+               "/api/user-config/default", "/api/user-config/folders")
+USER_FOLDERS = USER_ROUTES[-1]  # GET only: the folder picker's listing of the home folder
 RESTART_KEYS = ("dashboard.port",)  # a user-file key the running server reads only at start-up
 # the user-file keys that change which repositories the workspace holds: a save of one rescans, or needs a restart
 WORKSPACE_LIST_KEYS = frozenset(f"workspace.{k}" for k in layers.WORKSPACE_SCAN)
@@ -645,6 +651,14 @@ class DashboardServer(ThreadingHTTPServer):
 home_path = repo_set.home_path
 
 
+def user_repos(snap: Snapshot) -> list[dict]:
+    """One row per repository of the workspace for Your settings: its id and name, its `~` path (a user-file value) and
+    whether it is the saved default. Only this route gives a path: `/api/repos` never does."""
+    saved = repo_context.saved_default(snap.repos.values(), snap.user.workspace.default)
+    return [{"id": ctx.id, "name": ctx.name, "path": home_path(ctx.repo), "saved": ctx.id == saved}
+            for ctx in snap.repos.values()]
+
+
 def _checked_bind(host: str, token: str) -> None:
     """Refuse a host other than 127.0.0.1 and a token of under 128 bits."""
     if host != "127.0.0.1":
@@ -956,8 +970,11 @@ class _Handler(BaseHTTPRequestHandler):
             if path in USER_ROUTES:  # Your settings: the user file, whatever repositories the server holds
                 self._ctx = None
                 if self.command == "GET" and path == USER_ROUTES[0]:
-                    self._json(200, {**config_edit.user_form_fields(), "rescans": self.server.workspace})
-                elif self.command == "POST" and path != USER_ROUTES[0]:
+                    self._json(200, {**config_edit.user_form_fields(), "rescans": self.server.workspace,
+                                     "repos": user_repos(snap)})
+                elif self.command == "GET" and path == USER_FOLDERS:
+                    self._user_folders(parse_qs(parts.query, keep_blank_values=True, errors="surrogateescape"))
+                elif self.command == "POST" and path not in (USER_ROUTES[0], USER_FOLDERS):
                     self._user_config_post(path)
                 else:
                     self.close_connection = True  # a POST's body is left unread
@@ -1345,6 +1362,38 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(400, "send base_sha256 and changes (your user config takes form changes only)")
             return
         self._user_save(path, base, changes)
+
+    def _user_folders(self, query: dict) -> None:
+        """The folder picker's answer: `path` (`~` or `~/...`) listed one level, or with `stat=1` only that folder's
+        marks and count. The count's depth and exclude are the saved workspace settings. The answer holds `~` paths
+        only, never the home folder's own path."""
+        if len(query.get("path", [])) != 1:
+            self._error(400, "send path once")
+            return
+        if query.get("stat", ["1"]) != ["1"]:
+            self._error(400, "stat must be 1")
+            return
+        depth = query.get("depth")
+        if depth is not None and not (len(depth) == 1 and depth[0].isascii() and depth[0].isdigit()
+                                      and 1 <= int(depth[0]) <= layers.MAX_WORKSPACE_DEPTH):
+            self._error(400, f"depth must be a whole number from 1 to {layers.MAX_WORKSPACE_DEPTH}")
+            return
+        try:
+            saved = layers.load_user_settings().workspace
+            default_depth, exclude = saved.depth, tuple(saved.exclude)
+        except layers.LayerError:
+            default_depth, exclude = layers.DEFAULT_WORKSPACE_DEPTH, ()
+        use = int(depth[0]) if depth else default_depth
+        try:
+            home = Path.home()
+            names = folders.parse(query["path"][0])
+            answer = (folders.stat if "stat" in query else folders.listing)(home, names, use, exclude)
+        except folders.BadPath as exc:
+            self._error(400, str(exc))
+        except (folders.NotFound, RuntimeError):
+            self._error(404, "no such folder")
+        else:
+            self._json(200, answer)
 
     def _user_default(self, body: dict) -> None:
         """"Set as default": `workspace.default` becomes the checkout path of the repository `repo` names in the

@@ -213,7 +213,7 @@ Expected: PASS; `All checks passed!`
   - `config_edit._repo_changes(before: dict, after: dict, changes: list, issues: list[Issue]) -> tuple[list[str], list[str]]`.
   - `dashboard.user_repos(snap: Snapshot) -> list[dict]`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_dashboard.py`, add a `home_tree(monkeypatch, tmp_path)` fixture. It builds Task 1's tree (with `git init` repos) and points `HOME` at it.
 
@@ -256,12 +256,12 @@ In `test_config_edit.py`:
   - A preview of `workspace.depth` with a candidate error (a pack that fails with it, or a monkeypatched `_check_user_text` returning an error `Issue`) has both lists empty.
 - `test_the_pack_form_answer_has_no_repository_lists`: `"repos_added" not in form(shipped, ...).as_dict()`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py agentflow/tests/test_config_edit.py -k "folders or repositor or repo_lists or repository_lists" --import-mode=prepend -q`
 Expected: FAIL (404 for the folders route, `KeyError: 'repos'`)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `dashboard.py`:
 - `/api/user-config/folders` joins `USER_ROUTES`.
@@ -284,7 +284,7 @@ Expected: FAIL (404 for the folders route, `KeyError: 'repos'`)
   - Otherwise each side's repositories are `{r.path for r in repo_set.resolve(layers.workspace_settings(side.get("workspace"))).repos}`. The set is empty when the side names no root and no repo, or when `workspace_settings` raises `LayerError` (a current file that doesn't load).
   - Each path is written with `repo_set.home_path`, and both lists are sorted.
 
-- [ ] **Step 4: Run them and see them pass**, with both files' existing user tests
+- [x] **Step 4: Run them and see them pass**, with both files' existing user tests
 
 Run, one command at a time:
 - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py agentflow/tests/test_config_edit.py agentflow/tests/test_folders.py --import-mode=prepend -q`
@@ -292,7 +292,7 @@ Run, one command at a time:
 
 Expected: PASS; `All checks passed!`
 
-- [ ] **Step 5: Commit point** — `Serve the folder listing, the workspace's repository paths and the preview's repository lists`
+- [x] **Step 5: Commit point** — `Serve the folder listing, the workspace's repository paths and the preview's repository lists`
 
 ---
 
