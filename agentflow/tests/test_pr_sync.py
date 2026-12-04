@@ -525,6 +525,29 @@ def test_conflict_without_markers_stops_for_a_person(flow_repo, gh, monkeypatch,
     assert SYNC1 not in [c["step"] for c in flow_repo.calls()]
 
 
+def test_a_remote_refused_push_stops_for_a_person(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run = finished(flow_repo, gh)
+    notified.clear()
+    pushed = origin_head(flow_repo, run)
+    hub(monkeypatch, flow_repo, run, CONFLICT, CLEAN)
+    conflict(flow_repo, tmp_path)
+    flow_repo.script({SYNC1: [RESOLVE]})
+
+    def refused(worktree, branch, **kw):
+        raise gitops.PushRejected("git push failed: ! [remote rejected] x -> y (protected branch hook declined)")
+
+    monkeypatch.setattr(sync_lane, "push", refused)
+    sync_prs(flow_repo)
+    record = only_record(flow_repo)
+    log = record.events.read()
+    assert record.refresh()["status"] == "waiting_human" and notified
+    assert origin_head(flow_repo, run) == pushed
+    assert "pr_sync_skipped" not in [e["type"] for e in log] and "pr_synced" not in [e["type"] for e in log]
+    calls = len(flow_repo.calls())
+    sync_prs(flow_repo)  # the stopped record is not a fresh candidate, so nothing runs a second sync
+    assert len(flow_repo.calls()) == calls
+
+
 def test_branch_moves_before_push_ends_head_moved(flow_repo, gh, monkeypatch, tmp_path, notified):
     run = finished(flow_repo, gh)
     notified.clear()

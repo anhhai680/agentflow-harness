@@ -364,6 +364,10 @@ class _Sync:
                     return self._stop(f"{self.url} still conflicts with origin/{target} after {used} sync(s).")
                 got = executor._sync_for("pr_synced", phase, self.key, "conflicts", used, moved_ok=True, url=self.url)
                 if got == "moved":
+                    # A push the remote refused (a protected branch, a rule) reads like a move: only a remote head that
+                    # differs from the sha pushed last is one. Otherwise a person hears of it, and no pass repeats it.
+                    if self._at_pushed(self._pushed()):  # not `_pushed_sha`: the refused merge's `base_synced` is in the log
+                        return self._stop(f"Could not push the sync of {self.url}: the remote refused it.")
                     return self._moved()
                 if got == "stopped":
                     return self._status()
