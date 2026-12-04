@@ -169,7 +169,7 @@ items:
     title: "Dashboard Settings SU4: workspace picker"
     status: ready
     spec: docs/specs/agentflow-dashboard-settings-proposal.md
-    plan: docs/plans/2026-12-04-agentflow-harness-settings-su4-workspace-picker.md
+    plan: docs/plans/2026-12-04-dashboard-settings-su4-dashboard-settings-su4.md
     depends_on: [dashboard-settings-su2]
     notes: "Spec §8 slice SU4: folders.py and the folders route, repos on /api/user-config (D17), repos_added/repos_dropped in the user preview, path lists, the folder browser, the default select. Security overlay (folders.py)."
   - id: agentflow-knowledge-graph-k8
