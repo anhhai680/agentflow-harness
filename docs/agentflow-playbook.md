@@ -290,7 +290,7 @@ Decides open questions in the idea doc. Like every lane it works in its own work
 | Everything waiting on you | `agentflow inbox` |
 | Continue a paused, `stalled`, `error` or `ready` run | `agentflow resume <run>` (a stop waiting on you stays until you approve, answer or reject it) |
 | Finish a `ready` run here and open its draft PR | `agentflow resume <run> --mark-done` |
-| Run a step again in a fresh session | `agentflow retry <run> <step-key>` (with no key: the run's failed step, which only a `guard_violation` leaves). On a step of a phase that is already approved, the retry walks that phase again once; on a `conformance_failed` stop it also clears the stop, so `finish` audits again |
+| Run a step again in a fresh session | `agentflow retry <run> <step-key>` (with no key: the run's failed step, which only a `guard_violation` leaves). On a step of a phase that is already approved, the retry walks that phase again once; on a `conformance_failed` stop it also clears the stop, so `finish` audits again. `--reason "…"` records why on the `step_retry` event |
 | Pause (the running step finishes first) | `agentflow pause <run>` |
 | End a run and stop its agents (cannot be undone) | `agentflow cancel <run>` |
 | Open the waiting step's Claude session by hand (no runner may be live) | `agentflow attach <run>` (then `agentflow resume <run>`) |
@@ -514,6 +514,9 @@ agentflow explain <lane> --module X                 # what would run, no agent c
 agentflow explain <lane> --module X --profile S     # the same, with the steps route profile S skips marked skip
 agentflow run <lane> … --dry-run                    # the commands, creates nothing
 agentflow run <lane> --module X [--from P] [--to P] [--model P=m] [--detach]
+agentflow run feature --module X --new-module '{"module": "X", "responsibility": "…", "deps": […]}'   # a module not on the work source yet:
+                                                    #   the run adds its row first (a backlog pack: its first commit appends the item to backlog.yml;
+                                                    #   a `specs` pack has no row, so it refuses)
 agentflow run vuln --alert N [--detach]                # patch a Dependabot alert's package (section 13); the probe must name
                                                     #   the advisory before the patch and no longer after it
 agentflow run vuln --advisory ID --package NAME --manifest PATH   # the same from a GitHub advisory, with no Dependabot (section 13)
@@ -529,7 +532,7 @@ agentflow approve <run> <step-key> --constraint     # lift a constraint gate as 
                                                     #   commit with your name in the pack's human-only trailer
 agentflow reject <run> <phase|step-key> --note "…"     # a stop inside a plan task refines only that task
                                                        #   (`reject <run> <task-stop-key>`); a batched task's stop is rejected phase-level
-agentflow retry <run> <step-key>                    # a fresh session
+agentflow retry <run> <step-key> [--reason "…"]     # a fresh session; --reason is recorded on the `step_retry` event for the run's lessons
                                                     #   on a step of a phase that is already approved, the phase is walked again once
 agentflow pause | resume | cancel <run>
 agentflow resume <run> --mark-done                  # a ready run: skip to ship, open the draft PR
@@ -562,8 +565,13 @@ agentflow retro [--since YYYY-MM-DD]                # lessons from the runs ende
 agentflow retro --dry-run                           # print the digest and the session's prompt; creates nothing
 agentflow lessons [--json]                          # each lesson's verdict: its target before and after the runs that
                                                     #   carried it
-agentflow scorecard [--freeze]                      # the finished runs' signals against the baseline frozen on this machine,
+agentflow metrics [RUN] [--lane L] [--from D] [--to D] [--all] [--json|--csv]   # where runs spent time and money, by phase, wait, model and
+                                                    #   effort. One run, or every run started in the range (default: from the 1st of this month
+                                                    #   to today; --all: whenever); --csv is one row per run, phase, model and effort
+agentflow scorecard [--lane L] [--from D] [--to D] [--json]   # the finished runs' signals against the baseline frozen on this machine,
                                                     #   conformance first; also the dashboard's Metrics tab
+agentflow scorecard --freeze [--replace]            # record the baseline from the finished runs in range; --replace overwrites one that exists
+                                                    #   (with --lane, the other lanes of the old baseline stay)
 agentflow graph build [--full]                      # index the base branch's commit (needs `graph.enabled: true`); later builds parse only
                                                     #   what changed (section 18). Only this command may download the parser's packages
 agentflow graph status [--json]                     # the indexed commit, its counts, its languages and what was left out
@@ -582,8 +590,8 @@ agentflow graph diagram module TARGET [--depth N] [--max-nodes N] [--json]   # a
 agentflow graph diagram flow TARGET [--depth N] [--max-nodes N] [--json]     # from a route, symbol or file: what it references and imports
 agentflow graph diagram trace TARGET [--max-nodes N] [--json]                # a backlog item, its spec and plan, runs, PRs and touched files
 agentflow ask "QUESTION" [--json]                   # one read-only Claude session over a pinned copy of the index; prints only the claims
-agentflow graph mcp [--config F]                    # serve the index's six read-only tools over MCP on stdio (section 18 "The MCP server")
                                                     #   whose citations resolve, and its cost. Refused (2) inside a run (section 18)
+agentflow graph mcp [--config F]                    # serve the index's six read-only tools over MCP on stdio (section 18 "The MCP server")
 ```
 
 **A `merge_failed` stop** (`ci.auto_merge` lists the run's lane): GitHub refused the runner's merge for a reason other than a moved head, and no session retries it. `agentflow approve <run> <step-key>` waits for CI once more and tries the merge once; `agentflow reject <run> <step-key>` ends the run with the PR ready for you to merge. The reasons a run only marks the PR ready instead of merging are in §8, "Auto-merge".
@@ -1213,6 +1221,8 @@ Each value is checked against a fixed character set and length, and a row whose 
 
 `agentflow graph` indexes a repository's code and docs into one SQLite file, so you can search it by name, path and text and follow the links between files, symbols, docs and dependencies. It is slices K1, K1b, K2, K3a, K3b and K3c of `docs/agentflow-knowledge-graph-proposal.md` (K1b: `docs/specs/agentflow-knowledge-graph-k1b.md`, K2: `docs/specs/agentflow-knowledge-graph-k2.md`, K3a: `docs/specs/agentflow-knowledge-graph-k3a.md`, K3b: `docs/specs/agentflow-knowledge-graph-k3b.md`, K3c: `docs/specs/agentflow-knowledge-graph-k3c.md`). It reads git only, runs no model and executes nothing from the repository. It also holds the work: the backlog's items, the pack's lessons and the finished runs ("The context layer" below). With it on, each run pins a snapshot of it and its steps are given pointers from it ("What a run is given"); with it off, no run builds, pins or reads anything, and every prompt is as before. With `workspace.graph` in your user file, it also links the repositories of your workspace, so a run is told which files of the others use what it changes ("Across repositories").
 
+**New to it?** Read "Getting started, step by step" (build the index, explore it, see a run use it, ask it a question) and "Using the MCP server, and testing it" (register it in Claude Code or Codex and check it works), both at the end of this section before Troubleshooting. The rest of the section is the reference.
+
 **Turn it on.** It is off by default. Set `graph.enabled: true` in `.agentflow/config.yaml`, run `agentflow validate`, then `agentflow doctor` (it adds a `graph search` check, that this Python's SQLite has FTS5, and a `graph index` check, that an index exists and parses what it should). The keys are in section 14: `graph.enabled`, `graph.exclude`, `graph.max_file_kb` and `graph.build_timeout_s`, and `memory.context_max_tokens` caps what a step is given.
 
 Then run `agentflow graph build` once yourself, and again after upgrading to 3.21: that release moved the store's schema to 2, so the first build after it is a full rebuild. A run's start never finishes a first build that takes longer than `graph.build_timeout_s`; it records `graph_stale` (`timed out`) and runs with the store it finds, or with none. A `graph_stale: timed out` at every start means the build has to be run by hand.
@@ -1617,6 +1627,110 @@ K4 (`docs/agentflow-agentflow-knowledge-graph-k4-proposal.md`) lets a run cite w
 
 **Inside a run.** With `AGENTFLOW_GRAPH_SNAPSHOT` set, the tools read the run's pinned snapshot, and `graph_diagram` is refused as an `isError`, as the CLI refuses it. It has no config key.
 
+### Getting started, step by step
+
+Three audiences use the index, and each one needs only the first four steps: **you** (the CLI and the dashboard), **an MCP client** such as Claude Code (the next subsection), and **agentflow's own runs**, which read a pinned copy of it with no setup beyond step 2. It runs no model and costs nothing until step 8.
+
+1. **Know what it indexes.** The index holds the committed files of the base branch, `origin/<project.base_branch>` (else the local branch), as git objects. It never reads your working tree, your current branch or `HEAD`. A file you have not merged to the base branch, or a base branch you have not fetched, is not in the index. Run `git fetch` first when `origin/main` is behind.
+2. **Turn it on.** In `.agentflow/config.yaml` add `graph: {enabled: true}` (or set `graph.enabled: true` in the existing block), then run `agentflow validate`. It must still print `0 warnings`. A pack with its own `prompts/_step_head.md` also needs a `{context}` line in it, or `validate` warns.
+3. **Build it once, while online.** `agentflow graph build`. The first build parses every file and, for TypeScript, JavaScript, Java, C# and Go, downloads six pinned parser packages through `uv` (only `build` may download). Offline, those languages are still indexed, but coarsely, and their edges are `heuristic`. Later builds parse only what changed.
+4. **Check it.**
+
+   ```bash
+   agentflow graph status        # the indexed commit, counts, each language exact or coarse, what was left out
+   agentflow doctor              # `graph search` (FTS5) and `graph index` must both say ok
+   git rev-parse origin/main     # compare with the commit `graph status` prints: the same means the index is current
+   ```
+
+5. **Explore it from the CLI.** Every command reads the index and nothing else. Use a name or a word from your own code:
+
+   ```bash
+   agentflow graph query "retry a step"            # nodes matching any word, best first, with file:line
+   agentflow graph query slot --kind symbol --limit 5
+   agentflow graph show agentflow/slots.py         # a file and what is linked to it (--depth 2: two links out)
+   agentflow graph why agentflow/slots.py          # the docs, items, runs, decisions and PRs that explain it
+   agentflow graph impact --path agentflow/slots.py   # who imports it: files here, and in other repositories with workspace.graph on
+   agentflow graph diagram module agentflow/slots.py  # the same neighbourhood as Mermaid: paste it into a .md file or mermaid.live
+   ```
+
+   `graph why` says `nothing in the index explains it` for a file no doc links to and no finished run has touched. That is an answer, not a fault. Every command takes `--json`.
+6. **Look at it in the dashboard.** `agentflow dashboard` has a Graph tab after Lessons (shown only with `graph.enabled: true`): pick a view, type a target, press Draw. Each run's page has a Trace tab with the run's item, spec, plan, PRs and touched files.
+7. **Let a run use it.** Nothing to configure. When a run starts, it builds the delta, copies the store to `<run dir>/graph.sqlite` and gives the first prompt of each define, plan, build, verify and review step a `## Where to look` block of pointers (paths, signatures, linked docs, earlier runs and lessons, never contents). To confirm it worked, open the run page's Activity tab, or run `grep -h '"graph_pinned"\|"context_injected"\|"graph_stale"' <state dir>/runs/<run>/events.jsonl`. Read the result like this:
+   - `graph_pinned` with the commit: the run has a snapshot, and `context_injected` shows each prompt that carried a block;
+   - `graph_stale` with a reason (`timed out`, `another build running`, `no FTS5`): the run went on with no block. Run `agentflow graph build` by hand and start a new run, because a run never pins again.
+
+   To see whether it helps, follow "Measure before you turn it on" above.
+8. **Ask it a question (costs a little).** `agentflow ask "where is the slot lease released, and who calls it?"` starts one read-only Claude session over a pinned copy of the index and prints only claims whose citations resolve, then its cost (typically cents). It is refused inside a run and when the graph is off or unbuilt.
+9. **Keep it fresh.** A run's start and `agentflow graph build` both index the newest base-branch commit as a delta. After a merge, `git fetch` and `agentflow graph build` bring your own queries up to date. A finished run joins the index at the next build.
+10. **Several repositories.** Set `workspace.graph: true` in your user file and run `agentflow graph build --all` (see "Across repositories").
+
+### Using the MCP server, and testing it
+
+`agentflow graph mcp` lets any MCP client call the index as tools: `graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact` and `graph_diagram`. It is read only, writes no file and has no config key. It serves the index you built in steps 2 to 4 above, so build one first, or every tool answers with an error telling you to.
+
+**Test it in four layers, cheapest first.** Do them in order: when a layer fails, the ones after it will too.
+
+1. **By hand, with no client at all.** The server speaks newline-delimited JSON-RPC on stdio (one JSON object per line, no `Content-Length` header), so `printf` is enough. Run it from the repository:
+
+   ```bash
+   printf '%s\n' \
+     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' \
+     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+     '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+     '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"graph_query","arguments":{"text":"retry a step","limit":2}}}' \
+     '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"graph_query","arguments":{"limit":2}}}' \
+     | agentflow graph mcp
+   ```
+
+   A healthy server prints exactly four lines, one per request with an `id`, because the `notifications/initialized` line gets no reply:
+   - `id` 1: `"protocolVersion":"2025-11-25"` and `"serverInfo":{"name":"agentflow-graph",…}`;
+   - `id` 2: the six tools, each marked `readOnlyHint: true`;
+   - `id` 3: `"content":[{"type":"text","text":"{\"commit\": …, \"hits\": […]}"}]`, the same JSON `agentflow graph query "retry a step" --limit 2 --json` prints;
+   - `id` 4: `"isError":true` and `missing required argument: text`. That is the expected result of a bad call: the server reports it and keeps serving.
+
+   With no index, `id` 3 is also an `isError` result, with the CLI's `no index yet: run agentflow graph build`.
+
+   The tools' arguments:
+
+   | Tool | Arguments (required in bold) |
+   |---|---|
+   | `graph_status` | none |
+   | `graph_query` | **`text`**, `kind` (`file`, `symbol`, `doc`, `section`, `decision`, `route`, `item`, `run`, …), `limit` |
+   | `graph_show` | **`target`** (a node id or a file path), `depth` (1 to 3) |
+   | `graph_why` | **`target`** |
+   | `graph_impact` | `base` (a commit), `path` (a list of repository-relative paths) |
+   | `graph_diagram` | **`view`** (`repos`, `module`, `flow`, `trace`), `target`, `depth`, `max_nodes` |
+
+2. **Register it in a real client.** agentflow writes no MCP configuration, so you add the server yourself.
+   - **Claude Code:** `claude mcp add agentflow-graph -- agentflow graph mcp`. The server runs in the repository Claude Code was started in. To name one explicitly, use `-- agentflow -C /absolute/path/to/repo graph mcp`. The default scope is private to you and this project. Do not add `-s project` unless you want a `.mcp.json` in the repository for your team to approve and commit, since agentflow never creates one.
+   - **Codex:** add this to `config.toml` and restart Codex:
+
+     ```toml
+     [mcp_servers.agentflow-graph]
+     command = "agentflow"
+     args = ["graph", "mcp"]
+     ```
+
+   - **Check the registration:** `claude mcp get agentflow-graph` (it health-checks the server and shows its status), and `/mcp` inside a session. `agentflow` must be on the `PATH` of the client's process. When it is not, give the absolute path from `which agentflow`.
+3. **Ask the client to use it.** Start a new session and say: *"Use the agentflow-graph tools: call graph_status, then graph_query for `slot lease`, then graph_why on the first file you find."* The client's tool-call view should show the three calls and their JSON. A tool that comes back `isError` shows the CLI's own message: read it, because it names the fix (build the index, a missing argument, a path that is not repository-relative).
+4. **Run the automated tests.** They need no model, no network and no real repository; the whole set takes about 40 seconds:
+
+   ```bash
+   uv run --no-project --with pyyaml --with pytest pytest \
+     agentflow/tests/test_graph_mcp.py agentflow/tests/test_ask.py agentflow/tests/test_ask_cli.py \
+     agentflow/tests/test_graph_diagram.py --import-mode=prepend -q
+   ```
+
+   `test_graph_mcp.py` covers the protocol (the handshake, a request before `initialize`, a malformed or oversized line, a closed pipe: the server keeps serving after each), each tool's arguments against the CLI parser, and that every tool's text equals the CLI's `--json`. Run it after any change to `graph_mcp.py`, to the `graph` commands' arguments, or to `graph_model.NODE_KINDS`.
+
+**Good to know.**
+- **The server needs a pack in the repository it serves.** With `workspace.graph` on, a repository with no `.agentflow/config.yaml` (shown `not set up` by `agentflow workspace list`) is indexed and linked, but you cannot query it: `graph_*` tools and `agentflow -C <it> graph ...` answer `this repository has no agentflow pack`. You see such a repository only from the other side: `graph_diagram repos` (from any repository with a pack) draws it with its link counts, and its files show up in a packed repository's `graph_impact` as users. To query it directly, run `agentflow -C <it> init` there first.
+- The tools read the live store on every call, so a `graph build` you run while a client is connected shows up at once, with no restart.
+- A client that speaks only MCP revision `2026-07-28` (no `initialize`) cannot connect yet.
+- `graph_impact` and `graph_diagram repos|flow` also read the workspace's cross-repository links when `workspace.graph` is on, so register the server only for clients you trust with the whole workspace.
+- To give agentflow's own runs these tools, a pack adds `--mcp-config <file>` to `agents.claude.base_args`. Read-only roles (reviews, the sizer, `ask`) drop that flag, so they never reach the server and use the `graph` commands in their allow list instead.
+- A run's own sessions that do reach the server read the run's pinned snapshot (`AGENTFLOW_GRAPH_SNAPSHOT`), never the live store, and `graph_diagram` is refused there.
+
 ### Troubleshooting
 
 | Symptom | Cause and fix |
@@ -1631,6 +1745,12 @@ K4 (`docs/agentflow-agentflow-knowledge-graph-k4-proposal.md`) lets a run cite w
 | The next build judges every path again after you edited `graph.*` or upgraded agentflow | expected: the rules may have changed. It re-judges, and parses again only what the new verdicts or extractors need |
 | `this Python's SQLite has no FTS5` | search needs SQLite's FTS5. Use a Python build whose `sqlite3` has it |
 | `status`, `query` or `show` say `no index yet` though you built one | the store file can't be used: it is not a graph store, has another schema version (after an upgrade), was changed by hand, or lies inside the checkout (`paths.state_dir`). They never show a traceback. Run `agentflow graph build`, which starts a new store when the old one fails SQLite's `quick_check` (`--full` always does); for a store inside the checkout, set `paths.state_dir` to a folder outside the repository |
+| I changed code, but `graph query` or an MCP tool doesn't find it | the index holds the committed base branch only. An unmerged branch, an uncommitted edit, or an `origin/main` you haven't fetched is invisible. Merge it, `git fetch`, run `agentflow graph build`, and compare `graph status`'s commit with `git rev-parse origin/main` |
+| `claude mcp list` shows `agentflow-graph` as failed or not connected | the client could not start the command. Run `agentflow graph mcp` by hand in a terminal: it prints nothing and waits for input, so press Ctrl-D. A `command not found` means `agentflow` is not on the client's `PATH`: register the absolute path from `which agentflow`. Then repeat layer 1 of "Using the MCP server, and testing it" |
+| A tool or `graph` command answers `this repository has no agentflow pack` | the repository is in your workspace and indexed, but has no `.agentflow/config.yaml`, and the graph commands read one repository's pack. Serve a repository that has a pack (`agentflow workspace list` shows `live` ones), or run `agentflow -C <it> init` in that one |
+| A client connects, but every tool returns `isError` with `no index yet` or `the knowledge graph is off` | the server found no usable index for the repository it started in. The server runs in the client's working directory, so name the repository: `-- agentflow -C /absolute/path/to/repo graph mcp`. Then check `graph.enabled: true` and run `agentflow graph build` |
+| An MCP tool answers `isError` with `missing required argument` or `unknown argument` | the call is wrong, not the server. `graph_query` needs `text`, `graph_show` and `graph_why` need `target`, `graph_diagram` needs `view`; see the table in "Using the MCP server, and testing it" |
+| `agentflow ask` exits 2 with `ask needs the Claude agent: …` | `ask` always uses Claude, whatever the pack's default agent is: `agents.claude` must be enabled, `claude` on `PATH` and signed in, and `review` in its `read_only_roles`. `agentflow doctor` shows which |
 | `graph build cannot run inside an agentflow run (AGENTFLOW_GRAPH_SNAPSHOT is set)` or `(AGENTFLOW_RUN is set)` | `build` was run from a run's session, or from a shell that inherited the variable (present, even empty). Only a person builds the index: unset the variable, outside any run |
 | Every run's start records `graph_stale` with `timed out`, and its prompts have no `## Where to look` block or point at an old commit | the build at a run's start needs longer than `graph.build_timeout_s`, typically the first build after turning the graph on or after upgrading to 3.21 (schema 2, a full rebuild). A start never finishes it. Run `agentflow graph build` by hand once; later starts then build only the delta |
 | A run's prompts have no `## Where to look` block | the graph was off when the run started, the run started before K2, the pin found no usable store (see its `graph_stale` event), `memory.context_max_tokens` is `0`, or the step is not one that gets a block. A run never pins again, so start a new run after you fix the cause |

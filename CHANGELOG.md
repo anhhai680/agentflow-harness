@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+### Changed
+
+- README: the `vuln` lane, the backlog and workspace, `ci.keep_mergeable`, `agentflow metrics` and the knowledge graph (`ask`, `graph mcp`) are named, and the documentation table points at playbook sections 16 to 18 and the `docs/` proposals.
+- README and playbook §18: a step-by-step guide to the knowledge graph (build, check, explore, see a run use it, `ask`) and to the MCP server (a hand-written stdio smoke test, registering it in Claude Code or Codex, the automated tests), with troubleshooting rows for the cases developers hit.
+- Playbook cheat sheet: `agentflow metrics`, `scorecard --lane/--from/--to/--replace`, `retry --reason` and `run --new-module` are listed, and the `ask` and `graph mcp` lines are no longer interleaved.
+
 ## [3.43] - 2026-12-04
 
 ### Added
