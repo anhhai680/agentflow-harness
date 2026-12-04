@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from conftest import NODE, js, js_async, walk
 
+from agentflow import config_edit
+
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is not on PATH")
 
 T = lambda n, status, **kw: {"n": n, "status": status, "wave": kw.get("wave", 0), "blocks": kw.get("blocks", []),  # noqa: E731
@@ -1378,15 +1380,20 @@ def test_a_settings_route_parses_and_formats_both_ways():
 
     for h in ("#/settings", "#/settings/you", "#/settings/repo/run-defaults", "#/settings/repo/protected",
               "#/settings/repo/yaml", "#/settings/repo/ci?key=ci.poll_s", "#/settings/you/agent-my-agent-2",
-              "#/repo/api-1a2b3c4d/settings/repo/ci?key=ci.poll_s"):
+              "#/repo/api-1a2b3c4d/settings/repo/ci?key=ci.poll_s", "#/settings/repo?q=budget",
+              "#/settings/you/budgets?key=defaults.run_budget_usd&q=budget&show=changed"):
         assert back(h) == h, h
     got = parse("#/repo/api-1a2b3c4d/settings/repo/ci?key=ci.poll_s&q=x&show=set")
-    assert {k: got[k] for k in ("view", "repo", "scope", "section", "key")} == \
-        {"view": "settings", "repo": "api-1a2b3c4d", "scope": "repo", "section": "ci", "key": "ci.poll_s"}
-    assert back("#/settings/repo/ci?q=x&show=set") == "#/settings/repo/ci"  # q and show are SU3's
+    assert {k: got[k] for k in ("view", "repo", "scope", "section", "key", "q", "show")} == \
+        {"view": "settings", "repo": "api-1a2b3c4d", "scope": "repo", "section": "ci", "key": "ci.poll_s", "q": "x", "show": "set"}
+    assert back("#/settings/repo/ci?q=x&show=set") == "#/settings/repo/ci?q=x&show=set"
 
     def pick(h):
         return [parse(h)[k] for k in ("scope", "section", "key")]
+
+    assert parse("#/settings/repo?show=other")["show"] is None  # only set and changed are filters
+    assert parse("#/settings/repo?q=%20%20")["q"] is None  # a blank query is no query
+    assert parse("#/settings?q=x")["q"] is None  # a query needs a scope
 
     assert pick("#/settings/them/ci") == [None, None, None]  # an unknown scope: the page decides
     assert pick("#/settings/repo/ci/extra") == ["repo", "ci", None]
@@ -1506,6 +1513,92 @@ def test_a_key_in_the_address_focuses_its_field_once():
     assert got == [[True, True, 0], False]  # focused, the address kept as is; a later render does not focus it again
 
 
+# ---- find and filter (SU3)
+def test_search_matches_label_key_help_and_titles_as_plain_text():
+    f = {"key": ["defaults", "run_budget_usd"], "label": "Run budget (USD)", "help": "soft cap per run"}
+    cases = [("budget", True), ("RUN_BUDGET", True), ("soft cap", True), ("run defaults", True), ("runs", True),
+             ("budget poll", False), ("(usd)", True), ("*", False), ("", True)]
+    got = js(SP, "args.cases.map(([q]) => fieldMatches(args.f, {title: 'Run defaults'}, {title: 'Runs'}, matchWords(q)))", {"f": f, "cases": cases})
+    assert got == [want for _, want in cases]
+    assert js(SP, "hitParts(args, matchWords('(min) a.b'))", "Step timeout (min) for a.b and A.B") == \
+        [["Step timeout ", False], ["(min)", True], [" for ", False], ["a.b", True], [" and ", False], ["A.B", True]]
+
+
+def test_a_search_opens_exactly_the_groups_with_a_match_until_it_is_cleared():
+    ids = ["runs", "agents", "github"]
+    got = js(SP, "[filterOpen(args.ids, args.n, []), filterOpen(args.ids, args.n, [['runs', false], ['github', true]])]",
+             {"ids": ids, "n": {"runs": 2, "agents": 1, "github": 0}})
+    assert got == [["runs", "agents"], ["agents", "github"]]
+
+
+def test_slash_finds_a_setting_unless_the_reader_is_typing():
+    evs = [{"key": "/", "target": {"tagName": "BODY"}}, {"key": "/", "target": {"tagName": "INPUT"}},
+           {"key": "/", "ctrlKey": True, "target": {"tagName": "BODY"}}, {"key": "/", "target": {"tagName": "DIV", "isContentEditable": True}},
+           {"key": "?", "target": {"tagName": "BODY"}}]
+    assert js(SP, "args.map(isFindKey)", evs) == [True, False, False, False, False]
+
+
+KEYS = ("(() => { const flat = (n) => (typeof n === 'string' ? n : ((n.p && n.p.text) || '') + (n.c || []).map(flat).join('')); "
+        "return walkAll(nodes['set-body']).filter((n) => /^frow/.test(n.p && n.p.class || '')).map((n) => flat(n.c[0].c.find((k) => k.p.class === 'key'))); })()")
+GHEADS = "walkAll(nodes['set-nav']).filter((n) => n.p && /^gh\\b/.test(n.p.class || '')).map((n) => [n.p['aria-expanded'], n.p.class, n.c[n.c.length - 1].p.text])"
+
+
+def _budget_data():
+    repo = _repo_data()
+    repo["sections"][0]["fields"].append({"key": ["defaults", "run_budget_usd"], "label": "Run budget (USD)", "kind": "number", "value": 25,
+                                          "present": False, "source": "engine", "target": "project", "help": ""})
+    repo["protected"] = ["version", "agents.<name> (all but session_budget_usd)"]
+    user = {"path": "/u/c.yaml", "sha256": "b" * 64, "exists": True, "editable": True, "groups": [{"id": "runs", "title": "Runs"}],
+            "sections": [{"id": "budgets", "group": "runs", "title": "Budgets", "note": "", "fields": [
+                {"key": ["defaults", "run_budget_usd"], "label": "Run budget (USD)", "kind": "number", "value": 25, "present": False,
+                 "source": "engine", "target": "user", "optional": True}]}]}
+    return {"repo": repo, "user": user}
+
+
+def test_a_search_lists_both_files_and_an_edit_counts_toward_its_own_file():
+    got = js(PAGE, """settings.data = args.repo; userSettings.data = args.user;
+      openSettings({scope: 'repo', section: 'ci', key: null, q: 'budget', show: null});
+      const heads = walkAll(nodes['set-body']).filter((n) => n.p && n.p.class === 'resgrp').map((n) => n.p.text);
+      const keys = KEYS_; const prot = texts(nodes['set-body']).filter((t) => t.startsWith('agents.<name>')).length;
+      const marks = walkAll(nodes['set-body']).filter((n) => n.tag === 'mark').length > 0; const nav = GHEADS_;
+      const ctl = userSettings.rows.get(keyId(['defaults', 'run_budget_usd'])).row.c[1].c[0]; ctl.value = '30'; ctl.on.input();
+      [heads, keys, prot, marks, nav, nodes['set-count-you'].textContent, nodes['set-count-repo'].hidden, nodes['set-foot-other'].textContent]"""
+             .replace("KEYS_", KEYS).replace("GHEADS_", GHEADS), _budget_data())
+    heads, keys, prot, marks, nav, you, repo_hidden, other = got
+    assert heads == ["Your settings", "Repository · a", "Protected (read-only here)"]
+    assert keys == ["defaults.run_budget_usd", "defaults.run_budget_usd"] and prot >= 1 and marks
+    assert [n[0] for n in nav] == ["true", "false", "false"] and [n[2] for n in nav] == ["1", "0", "0"]
+    assert "dim" in nav[1][1] and "dim" not in nav[0][1]  # groups with no match are collapsed and dimmed
+    assert you == "1" and repo_hidden is True and other == "1 unsaved in Your settings ▸"
+
+
+def test_the_set_filter_lists_what_the_file_states_in_every_group():
+    got = js(PAGE, """settings.data = args.repo; userSettings.data = args.user;
+      openSettings({scope: 'repo', section: 'run-defaults', key: null, q: null, show: 'set'});
+      const c = settings.rows.get(keyId(['ci', 'poll_s'])).row.c[1].c[0]; c.value = '7'; c.on.input();
+      [KEYS_, GHEADS_.map((n) => n[2]), nodes['set-show-set'].textContent, nodes['set-show-set']['aria-pressed'],
+       nodes['set-show-changed'].textContent, nodes['set-foot-other'].href]""".replace("KEYS_", KEYS).replace("GHEADS_", GHEADS), _budget_data())
+    assert got[0] == ["defaults.a", "ci.poll_s"] and got[1] == ["1", "0", "1"]  # the counts are the fields the file states
+    assert got[2:5] == ["Set in this pack", "true", "Unsaved (1)"]
+    assert got[5] == "#/settings/you?show=changed"  # the other scope's link opens its Unsaved filter (§4.4)
+
+
+def test_a_search_while_the_text_holds_edits_leaves_repository_rows_read_only():
+    got = js(PAGE, """settings.data = args.repo; userSettings.data = args.user; settings.yamlDirty = true;
+      openSettings({scope: 'repo', section: 'ci', key: null, q: 'budget', show: null});
+      [settings.rows.get(keyId(['defaults', 'run_budget_usd'])).row.c[1].c[0].p.disabled,
+       userSettings.rows.get(keyId(['defaults', 'run_budget_usd'])).row.c[1].c[0].p.disabled]""", _budget_data())
+    assert got == [True, False]
+
+
+def test_clearing_the_search_restores_the_address_and_the_remembered_groups():
+    got = js(PAGE, """settings.data = args.repo; userSettings.data = args.user;
+      openSettings({scope: 'repo', section: 'ci', key: null}); setSearch('budget'); const during = replaced[replaced.length - 1];
+      setSearch('  '); [during, replaced[replaced.length - 1], GHEADS_.map((n) => n[0]), settingsPage.q]"""
+             .replace("GHEADS_", GHEADS), _budget_data())
+    assert got == ["#/settings/repo/ci?q=budget", "#/settings/repo/ci", ["false", "false", "true"], None]
+
+
 def test_a_section_the_new_pack_lacks_falls_back_and_rewrites_the_address():
     got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
       openSettings({scope: 'repo', section: 'agent-codex', key: null}); [settingsPage.section, replaced]""", _repo_data())
@@ -1561,8 +1654,112 @@ def test_the_footer_shows_a_scopes_problem_in_red():
 def test_the_marks_of_a_section_and_the_pending_count():
     got = js(SP, """const sec = {fields: [{key: ['a', 'b'], present: true}, {key: ['a', 'c'], present: false}]};
       [sectionMarks(sec, new Map()), sectionMarks(sec, new Map([[JSON.stringify(['a', 'c']), {}]])), sectionMarks({}, new Map()),
-       pendingOf(new Map([[1, 1], [2, 2]]), false), pendingOf(new Map(), true)]""", None)
-    assert got == [{"set": 1, "total": 2, "dot": None}, {"set": 1, "total": 2, "dot": "pend"}, {"set": 0, "total": 0, "dot": None}, 2, 1]
+       pendingOf(new Map([[1, 1], [2, 2]]), false), pendingOf(new Map(), true),
+       sectionMarks(sec, new Map(), (f) => f.key[1] === 'c')]""", None)
+    assert got == [{"set": 1, "total": 2, "dot": None}, {"set": 1, "total": 2, "dot": "pend"}, {"set": 0, "total": 0, "dot": None}, 2, 1,
+                   {"set": 1, "total": 2, "dot": "bad"}]
+
+
+BOUNDS = [  # (field definition, value): the page and _check_value must agree on accept or refuse
+    ({"kind": "int", "min": 1}, 1), ({"kind": "int", "min": 1}, 0), ({"kind": "int", "min": 1}, 1.5), ({"kind": "int", "min": 1}, "x"),
+    ({"kind": "int", "min": 0, "max": 1000000}, 1000000), ({"kind": "int", "min": 0, "max": 1000000}, 1000001),
+    ({"kind": "number", "min": 0, "exclusive_min": True}, 0), ({"kind": "number", "min": 0, "exclusive_min": True}, 0.01),
+    ({"kind": "number"}, "abc"), ({"kind": "text"}, ""), ({"kind": "text", "allow_empty": True}, ""), ({"kind": "text"}, "x" * 501),
+    ({"kind": "map", "value_kind": "int", "min": 0}, {"a": -1}), ({"kind": "map", "value_kind": "number", "min": 0}, {"a": 0.5}),
+    ({"kind": "enum", "options": ["a", "b"]}, "a"), ({"kind": "bool"}, True),
+]
+
+
+def test_the_page_and_the_server_agree_on_a_value_out_of_bounds():
+    def check(f, v):
+        return js([DOM_STUB, "settings.js"], "problemOf(args.f, args.v)", {"f": {"key": ["a"], "target": "project", **f}, "v": v})
+
+    for fdef, value in BOUNDS:
+        assert (check(fdef, value) is None) == (config_edit._check_value({"label": "X", **fdef}, value) is None), (fdef, value)
+    assert check({"kind": "int", "min": 1}, 0) == "must be at least 1"
+    assert check({"kind": "number", "min": 0, "exclusive_min": True}, 0) == "must be more than 0"
+    assert check({"kind": "int", "max": 10}, 11) == "must be at most 10"
+    assert check({"kind": "int"}, "1.5") == "must be a whole number"
+    assert check({"kind": "map", "value_kind": "int", "min": 0}, {"a": -1}) == "each value must be at least 0"
+    assert [check({"kind": "int"}, None), check({"kind": "int", "optional": True}, None),
+            check({"kind": "int", "inherited_source": "engine"}, None), check({"kind": "int", "target": "user"}, None)] == \
+        ["needs a value", None, None, None]
+
+
+def test_an_issue_finds_the_field_it_names():
+    secs = [{"fields": [{"key": ["ci", "poll_s"]}, {"key": ["agents", "claude", "models"]}]}]
+    issues = [{"level": "error", "path": "ci.poll_s", "message": "a"}, {"level": "error", "path": "ci.poll_s", "message": "b"},
+              {"level": "error", "path": "agents.claude.models.build", "message": "c"}, {"level": "error", "path": "agents.claude", "message": "d"},
+              {"level": "warning", "path": "ci.poll_s", "message": "w"}, {"level": "error", "path": "", "message": "e"},
+              {"level": "error", "path": "ci.poll", "message": "f"}]
+    got = js([DOM_STUB, "settings.js"], "[...issueKeys(args.i, args.s)]", {"i": issues, "s": secs})
+    assert got == [['["ci","poll_s"]', "a; b"], ['["agents","claude","models"]', "c"]]
+
+
+def test_an_out_of_range_edit_is_marked_on_its_row_and_holds_review_back():
+    data = _repo_data()
+    data["sections"][0]["fields"][0].update({"label": "Step timeout", "min": 1})
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'run-defaults', key: null});
+      const entry = settings.rows.get(keyId(['defaults', 'a'])); const ctl = entry.row.c[1].c[0];
+      ctl.value = '0'; ctl.on.input();
+      const bad = [entry.row.p.class, texts(entry.err), nodes['set-review'].disabled, nodes['set-foot-fix'].hidden,
+                   nodes['set-foot-fix'].textContent, nodes['set-foot-fix'].href,
+                   walkAll(nodes['set-nav']).some((n) => n.p && n.p.class === 'bad-dot')];
+      ctl.value = '5'; ctl.on.input();
+      [settings.rows.get(keyId(['defaults', 'a'])).row === entry.row, bad, entry.row.p.class, entry.err.hidden,
+       nodes['set-review'].disabled, nodes['set-foot-fix'].hidden]""", data)
+    assert got[0] is True  # typed twice, never rebuilt
+    assert got[1] == ["frow changed invalid", ["must be at least 1"], True, False, "Fix 1 field first ▸",
+                      "#/settings/repo/run-defaults?key=defaults.a", True]
+    assert got[2:] == ["frow changed", True, False, True]
+
+
+def test_a_review_issue_marks_its_row_until_the_field_is_edited():
+    got = js_async(PAGE, """(async () => { settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'ci', key: null});
+      const e = settings.rows.get(keyId(['ci', 'e'])).row.c[1].c[0]; e.value = '3'; e.on.input();
+      api = async () => ({changed: true, ok: false, diff: '', issues: [{level: 'error', path: 'ci.poll_s', message: 'must be a finite number, 0 or more'},
+        {level: 'warning', path: 'ci.e', message: 'w'}, {level: 'error', path: 'gates', message: 'g'}]});
+      await reviewSettings();
+      const row = () => settings.rows.get(keyId(['ci', 'poll_s'])).row;
+      const marked = [row().p.class, texts(row()).includes('must be a finite number, 0 or more'),
+                      settings.rows.get(keyId(['ci', 'e'])).row.p.class, nodes['set-foot-fix'].textContent, nodes['set-review'].disabled, dialogs.length];
+      const c = row().c[1].c[0]; c.value = '9'; c.on.input();
+      return [marked, row().p.class, nodes['set-foot-fix'].hidden]; })()""", _repo_data())
+    assert got == [["frow invalid", True, "frow changed", "Fix 1 field first ▸", False, 1], "frow changed", True]
+
+
+def test_your_settings_review_keeps_its_own_issues():
+    data = {"path": "/u/c.yaml", "sha256": "b", "editable": True, "groups": [{"id": "runs", "title": "Runs"}],
+            "sections": [{"id": "budgets", "group": "runs", "title": "Budgets", "note": "", "fields": [
+                {"key": ["defaults", "run_budget_usd"], "label": "Run budget", "kind": "number", "value": None, "present": False,
+                 "source": "user", "target": "user", "optional": True, "help": ""}]}]}
+    got = js_async(PAGE, """(async () => { userSettings.data = args;
+      openSettings({scope: 'you', section: 'budgets', key: null});
+      const c = userSettings.rows.get(keyId(['defaults', 'run_budget_usd'])).row.c[1].c[0]; c.value = '3'; c.on.input();
+      api = async () => ({changed: true, ok: false, diff: '', issues: [{level: 'error', path: 'defaults.run_budget_usd', message: 'bad'}]});
+      await reviewUserSettings();
+      const entry = () => userSettings.rows.get(keyId(['defaults', 'run_budget_usd']));
+      const shown = [entry().row.p.class, texts(entry().err), entry().err.hidden];
+      const d = entry().row.c[1].c[0]; d.value = '4'; d.on.input();
+      return [[...userSettings.issues], shown, entry().row.p.class, entry().err.hidden]; })()""", data)
+    # the issue names a field that was edited (the value is in bounds, the server still refused it): its row says so
+    assert got == [[], ["frow changed invalid", ["bad"], False], "frow changed", True]
+
+
+def test_a_review_issue_on_an_edited_field_marks_its_row_until_it_is_edited_again():
+    got = js_async(PAGE, """(async () => { settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'ci', key: null});
+      const e = () => settings.rows.get(keyId(['ci', 'e']));
+      const c = e().row.c[1].c[0]; c.value = '3'; c.on.input();
+      api = async () => ({changed: true, ok: false, diff: '', issues: [{level: 'error', path: 'ci.e', message: 'refused'}]});
+      await reviewSettings();
+      const marked = [e().row.p.class, texts(e().err), e().err.hidden, nodes['set-foot-fix'].textContent,
+                      walkAll(nodes['set-nav']).some((n) => n.p && n.p.class === 'bad-dot')];
+      const d = e().row.c[1].c[0]; d.value = '4'; d.on.input();
+      return [marked, e().row.p.class, e().err.hidden, nodes['set-foot-fix'].hidden]; })()""", _repo_data())
+    assert got == [["frow changed invalid", ["refused"], False, "Fix 1 field first ▸", True], "frow changed", True, True]
 
 
 def test_the_footer_names_the_file_and_the_other_scope():
@@ -1760,7 +1957,8 @@ def test_a_user_save_reloads_the_form_and_the_repositories_and_wakes_an_empty_pa
     assert asked == [["/api/user-config/preview", True], ["/api/user-config/save", True], ["/api/user-config", True]]
     assert toasts == ["Saved to your user config; the workspace was scanned again"]
     # none to some: the form loads, the list is read again, the page is drawn again (the folder prompt goes), then it wakes up
-    assert calls == ["render", "repos", "render", "info", "board"]
+    # (the first render is the preview's: the rows show what it refused)
+    assert calls == ["render", "render", "repos", "render", "info", "board"]
 
 
 def test_an_empty_start_asks_for_a_folder_and_disables_the_repository_scope():
@@ -2318,3 +2516,112 @@ def test_save_key_and_unsaved_warning():
     assert js(SP, "args.map(isSaveKey)", keys) == [True, True, False, False, False]
     assert js(SP, "[anyUnsaved(0, false, 0), anyUnsaved(1, false, 0), anyUnsaved(0, true, 0), anyUnsaved(0, false, 2)]", None) == \
         [False, True, True, True]
+
+
+# ---- the Phases table (SU3)
+def _phase(row, col, leaf, **kw):
+    base = {"key": ["phases", row, leaf], "label": f"{row}: {col}", "kind": "bool", "value": True, "present": True,
+            "source": "project", "target": "project", "row": row, "column": col}
+    return {**base, **kw}
+
+
+PHASES = {"id": "phases", "group": "approvals", "title": "Phases", "note": "", "layout": "table", "fields": [
+    _phase("define", "A human approves", "needs_approval"), _phase("define", "Resolver first", "resolve"),
+    _phase("define", "Model (by role)", "model", kind="text", optional=True, value=None, present=False),
+    _phase("build", "A human approves", "needs_approval"),
+    _phase("build", "Model (by role)", "model", kind="map", value_kind="text", value={"default": "opus", "build": "sonnet"})]}
+
+
+def test_table_of_builds_rows_and_columns_from_the_fields_alone():
+    got = js([DOM_STUB, "settings.js"], "(({columns, rows}) => [columns, rows.map((r) => [r.name, r.cells.map((f) => f && f.key.join('.'))])])(tableOf(args))", PHASES["fields"])
+    assert got == [["A human approves", "Resolver first", "Model (by role)"],
+                   [["define", ["phases.define.needs_approval", "phases.define.resolve", "phases.define.model"]],
+                    ["build", ["phases.build.needs_approval", None, "phases.build.model"]]]]
+    assert js([DOM_STUB, "settings.js"], "tableOf(args)", [{"key": ["a"], "row": "x"}]) is None
+
+
+def test_phases_are_one_table_and_plain_rows_under_a_search_or_a_mark():
+    data = _repo_data()
+    data["groups"].append({"id": "approvals", "title": "Approvals and autonomy"})
+    data["sections"].append(PHASES)
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'phases', key: null});
+      const table = () => walkAll(nodes['set-body']).find((n) => n.tag === 'table');
+      const t = table(); const head = texts(t.c[0]); const trs = walkAll(t).filter((n) => n.tag === 'tr').length;
+      const entry = settings.rows.get(keyId(['phases', 'define', 'resolve']));
+      const box = walkAll(entry.ctl).find((n) => n.tag === 'input'); box.checked = false; box.on.change();
+      const summary = texts(walkAll(t).find((n) => n.tag === 'summary'));
+      openSettings({scope: 'repo', section: 'phases', key: null, q: 'define', show: null}); const searched = !!table();
+      settings.issues.set(keyId(['phases', 'build', 'model']), 'm'); openSettings({scope: 'repo', section: 'phases', key: null, q: null, show: null});
+      [head, trs, entry.row.p.class, summary, searched, !!table()]""", data)
+    assert got == [["A human approves", "Resolver first", "Model (by role)"], 3, "changed", ["default: opus, build: sonnet"], False, False]
+
+
+# ---- a conflict reloads and keeps the edits that still apply (SU3)
+def test_a_reload_keeps_only_the_edits_that_still_apply():
+    data = {"sections": [{"fields": [
+        {"key": ["a"], "value": 5, "present": True, "target": "project"},
+        {"key": ["b"], "value": 3, "present": True, "target": "project"},
+        {"key": ["c"], "value": 1, "present": True, "target": "project", "readonly": "set in your user config"},
+        {"key": ["d"], "value": 4, "present": False, "source": "engine", "target": "project"},
+        {"key": ["e"], "value": 4, "present": True, "inherited": 2, "inherited_source": "engine", "target": "project"},
+        {"key": ["u"], "value": 25, "present": False, "target": "user"}]}]}
+    edits = [("a", 7), ("b", 3), ("c", 9), ("d", None), ("e", None), ("gone", 1), ("u", 30)]
+    got = js([DOM_STUB, "settings.js"], "[...keptEdits(new Map(args.e.map(([k, v]) => [JSON.stringify([k]), {key: [k], value: v}])), args.d).values()]",
+             {"e": edits, "d": data})
+    assert got == [{"key": ["a"], "value": 7}, {"key": ["e"], "value": None}, {"key": ["u"], "value": 30}]
+
+
+CONFLICT_TEXT = "config.yaml changed since the page loaded it; reload the Settings page and redo the change"
+
+
+def test_a_conflict_reloads_and_keeps_the_edits_that_still_differ():
+    fresh = _repo_data()
+    fresh["sha256"] = "c" * 64
+    fresh["sections"][3]["fields"][1]["value"] = 2  # ci.e now holds what was typed
+    got = js_async(PAGE, """(async () => { settings.data = args.old; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'ci', key: null});
+      for (const [k, v] of [[['ci', 'poll_s'], '7'], [['ci', 'e'], '2']]) { const c = settings.rows.get(keyId(k)).row.c[1].c[0]; c.value = v; c.on.input(); }
+      api = async (path) => { asked.push(path); if (path === '/api/config/preview') { const e = new Error(args.stale); e.status = 409; throw e; } return args.fresh; };
+      await reviewSettings(); const d = dialogs[dialogs.length - 1]; const said = d.body.flatMap(texts);
+      const closed = await d.onOk();
+      return [d.title, d.okText, said.includes(args.stale), closed, [...settings.edits.values()], toasts[toasts.length - 1], settings.data.sha256,
+       String(settings.rows.get(keyId(['ci', 'poll_s'])).row.c[1].c[0].p.value)]; })()""", {"old": _repo_data(), "fresh": fresh, "stale": CONFLICT_TEXT})
+    assert got == ["The file changed on disk", "Reload, keeping my edits", True, True, [{"key": ["ci", "poll_s"], "value": 7}],
+                   "the file changed on disk; 1 of your edits still apply", "c" * 64, "7"]
+
+
+def test_a_conflict_on_unsaved_text_says_it_cannot_keep_it():
+    got = js_async(PAGE, """(async () => { settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'yaml', key: null}); settings.yamlDirty = true; nodes['settings-yaml'].value = 'x: 1\\n';
+      api = async (path) => { if (path === '/api/config/preview') { const e = new Error('stale'); e.status = 409; throw e; } return args; };
+      await reviewSettings(); const d = dialogs[dialogs.length - 1]; const said = d.body.flatMap(texts); await d.onOk();
+      return [d.okText, said.includes("Your edits in the text can't be kept: copy them first if you need them."), settings.yamlDirty]; })()""", _repo_data())
+    assert got == ["Reload the file", True, False]
+
+
+def test_a_conflict_in_your_settings_keeps_its_edit_too():
+    data = {"path": "/u/c.yaml", "sha256": "b", "editable": True, "groups": [{"id": "runs", "title": "Runs"}],
+            "sections": [{"id": "budgets", "group": "runs", "title": "Budgets", "note": "", "fields": [
+                {"key": ["defaults", "run_budget_usd"], "label": "Run budget", "kind": "number", "value": None, "present": False,
+                 "source": "user", "target": "user", "optional": True, "help": ""}]}]}
+    got = js_async(PAGE, """(async () => { userSettings.data = args.old;
+      openSettings({scope: 'you', section: 'budgets', key: null});
+      const c = userSettings.rows.get(keyId(['defaults', 'run_budget_usd'])).row.c[1].c[0]; c.value = '3'; c.on.input();
+      api = async (path) => { if (path === '/api/user-config/preview') { const e = new Error('stale'); e.status = 409; throw e; } return args.fresh; };
+      await reviewUserSettings(); const d = dialogs[dialogs.length - 1]; const closed = await d.onOk();
+      return [d.title, d.okText, closed, [...userSettings.edits.values()], userSettings.data.sha256]; })()""",
+                   {"old": data, "fresh": {**data, "sha256": "d"}})
+    assert got == ["The file changed on disk", "Reload, keeping my edits", True, [{"key": ["defaults", "run_budget_usd"], "value": 3}], "d"]
+
+
+def test_a_conflict_on_save_closes_the_review_and_opens_the_conflict_dialog():
+    got = js_async(PAGE, """(async () => { settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'ci', key: null});
+      const c = settings.rows.get(keyId(['ci', 'poll_s'])).row.c[1].c[0]; c.value = '7'; c.on.input();
+      let closes = 0; $('dlg').close = () => { closes++; };
+      api = async (path) => { if (path === '/api/config/save') { const e = new Error('stale'); e.status = 409; throw e; }
+        return {changed: true, ok: true, diff: '', issues: []}; };
+      await reviewSettings(); const review = dialogs[dialogs.length - 1]; const kept = await review.onOk();
+      return [review.title, kept, closes, dialogs.length, dialogs[dialogs.length - 1].title, toasts]; })()""", _repo_data())
+    assert got == ["Save config.yaml?", False, 1, 2, "The file changed on disk", []]

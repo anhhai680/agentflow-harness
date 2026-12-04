@@ -238,7 +238,9 @@ def test_the_engine_seed_lessons_never_expire():
 
 def test_this_repos_pack_lessons_parse_clean(repo_root):
     path = repo_root / pack.LESSONS_FILE
-    assert parse(path.read_text(encoding="utf-8"), "L") == ([], [])
+    found, problems = parse(path.read_text(encoding="utf-8"), "L")  # a merged retro adds lessons, so any count is fine
+    assert problems == []
+    assert len({x.id for x in found}) == len(found) and all(x.id.startswith("L-") for x in found)
 
 
 def test_load_reads_the_engine_then_the_pack(tmp_cfg):

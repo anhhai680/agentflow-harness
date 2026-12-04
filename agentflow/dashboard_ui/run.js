@@ -5,7 +5,7 @@
 // Every view has a URL: `#/<view>` for a header tab, `#/run/<id>[/<tab>[/<sub>]]` for one run. A reload or Back
 // lands where the reader was. `sub` names a phase, `decision` or a file the tab opens and scrolls to. On a page of
 // several repositories each route starts with the selected one, `#/repo/<id>/…`: `repo` in a route is its decoded id,
-// or null with no prefix (a page of one, or an old link). Settings has `#/settings[/<you|repo>[/<section>]][?key=<field>]`.
+// or null with no prefix (a page of one, or an old link). Settings has `#/settings[/<you|repo>[/<section>]][?key=<field>&q=<text>&show=<set|changed>]`.
 
 const RUN_TABS = ["overview", "spec", "plan", "agents", "activity", "gates", "files", "trace"];
 const RUN_TAB_LABEL = { overview: "Overview", spec: "Spec", plan: "Plan", agents: "Agents", activity: "Activity", gates: "Gates", files: "Files", trace: "Trace" };
@@ -48,14 +48,20 @@ function parseRoute(hash) {
   return Object.assign(board, { repo: repo });
 }
 
-// `#/settings[/<scope>[/<section>]][?key=<field key>]`: `scope` is "you" or "repo" (any other word leaves the scope and the
-// section null, and the page picks), `section` a Settings section id, `key` a field to focus (only with a section).
+// `#/settings[/<scope>[/<section>]][?key=<field key>&q=<text>&show=<set|changed>]`: `scope` is "you" or "repo" (any other
+// word leaves the scope and the section null, and the page picks), `section` a Settings section id, `key` a field to focus
+// (only with a section), `q` the search text (trimmed, null when empty) and `show` a filter ("set" or "changed", anything
+// else is null); `q` and `show` need a scope.
 function settingsRoute(parts, search, repo) {
-  const route = { view: "settings", run: null, tab: null, sub: null, repo: repo, scope: null, section: null, key: null };
+  const route = { view: "settings", run: null, tab: null, sub: null, repo: repo, scope: null, section: null, key: null, q: null, show: null };
   if (parts[1] !== "you" && parts[1] !== "repo") return route;
   route.scope = parts[1];
   if (parts[2]) route.section = parts[2];
-  route.key = route.section ? new URLSearchParams(search || "").get("key") || null : null;
+  const params = new URLSearchParams(search || "");
+  route.key = route.section ? params.get("key") || null : null;
+  route.q = (params.get("q") || "").trim() || null;
+  const show = params.get("show");
+  route.show = show === "set" || show === "changed" ? show : null;
   return route;
 }
 
@@ -85,8 +91,12 @@ function viewHash(route) {
     let hash = "#/settings";
     if (route.scope) hash += "/" + encodeURIComponent(route.scope);
     if (route.scope && route.section) hash += "/" + encodeURIComponent(route.section);
-    if (route.scope && route.section && route.key) hash += "?" + new URLSearchParams({ key: route.key }).toString();
-    return hash;
+    const params = new URLSearchParams();
+    if (route.scope && route.section && route.key) params.set("key", route.key);
+    if (route.scope && route.q) params.set("q", route.q);
+    if (route.scope && route.show) params.set("show", route.show);
+    const text = params.toString();
+    return hash + (text ? "?" + text : "");
   }
   if (route.view !== "run") return "#/" + encodeURIComponent(route.view);
   const parts = [route.run, route.tab || "overview"];
