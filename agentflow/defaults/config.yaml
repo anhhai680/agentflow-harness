@@ -126,8 +126,13 @@ graph:
   precedent_max_age_days: 180  # a run answer older than this is never a precedent
   share: interface     # what other repositories of your workspace are told: none, or interface (packages, modules, the files that import them); hand-edited
 
+verify:                                        # where the verify step's full-suite evidence comes from (protected: a run never changes it)
+  evidence: local                              # local: the verify step runs the full suite; ci: the pull request's CI stands in for it (needs a ci step in the lane and ci_checks)
+  ci_checks: []                                # with evidence: ci, the CI check names that must pass on the pushed head before the PR is marked ready
+  ci_paths: [".github/workflows/**"]           # a change to one of these runs the full local suite whatever evidence says; the workflow path is always kept
+
 issues:
-  in_progress_label: "agentflow:in-progress"   # "" turns off the label and the start comment (never the PR link)
+  in_progress_label: "agentflow:in-progress"  # "" turns off the label and the start comment (never the PR link)
   comment: true                                # also post one comment when a run starts from an issue
   epic_labels: ["epic"]                        # an issue with one of these gets `Refs #N`, never `Closes #N`
   sync_label: ""                               # open issues with this label become Backlog cards ("*": every open issue; "" turns the sync off)
@@ -263,7 +268,9 @@ ci:
   rerun_rounds: 1
   sync_rounds: 2
   watch_max_h: 0  # hours to watch checks still pending after timeout_min (a hold, no queue slot); 0 = stop for a human
-  early_pr_after: ""  # a phase: push and open the draft PR once it is approved, so CI runs while review does; "" = at finish
+  # early_pr_after: a phase: push and open the draft PR once it is approved, so CI runs while review does. Not written
+  # here: unwritten, the engine opens it after `verify` when that phase comes before `finish`, else at finish; a pack's
+  # "" keeps the PR for `finish` (config.early_pr_phase)
   auto_merge: []  # lanes whose runs merge their PR when every check passes (protected: lists lanes, and a run never changes it); [] = never
   merge_method: squash  # merge | squash | rebase: the method the auto-merge uses
 

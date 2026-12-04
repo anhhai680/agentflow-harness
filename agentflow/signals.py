@@ -480,9 +480,10 @@ def _full_suite_runs(events: list[dict], full_suite: Collection[str]) -> int:
     """How many batches ran every gate of `full_suite`. A batch is a maximal run of consecutive `gate_result` events
     with the same `key`; passed, failed and skipped results all count, since every gate runs even after a failure.
     An affected-tier result (`tier: "affected"`) is no part of a batch, and a `gate_started` or `gate_timeout_wait`
-    event (written between a batch's results) neither joins nor ends one."""
+    event (written between a batch's results) neither joins nor ends one. Each `ci_evidence` event (CI's named checks
+    on a pushed commit, `verify.evidence: ci`) is one more run, on top of the local batches."""
     need = set(full_suite)
-    runs = 0
+    runs = sum(1 for ev in events if ev.get("type") == "ci_evidence")
     batch: set[str] = set()
     batch_key: object = None
     in_batch = False

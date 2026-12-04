@@ -12,6 +12,7 @@ import pytest
 from conftest import add_vuln_lane, with_doubt
 from test_feature_lane import SMALL, begin_finish, created, gh_calls, review
 
+from agentflow.ci_evidence import ci_paths_changed
 from agentflow.conditions import Ctx
 from agentflow.config import (
     ADVISORY_CLEARED,
@@ -21,7 +22,7 @@ from agentflow.config import (
     Evidence,
     Obligation,
 )
-from agentflow.conformance import evaluate, last_code_change, missing_gates
+from agentflow.conformance import evaluate, last_code_change, missing_gates, render_section, satisfied_by_ci
 from agentflow.flow import main
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance, start
@@ -1217,3 +1218,150 @@ def test_a_final_check_that_fails_after_the_final_fix_is_done_is_a_gate_failed_s
     assert raised["kind"] == "gate_failed" and raised["key"] == FINISH and "would push: ok" in raised["summary"]
     assert fix not in [c["step"] for c in flow_repo.calls()]
     assert flow_repo.events(run, "conformance_checked") == [] and not pushed(git, flow_repo, run)
+
+
+# --------------------------------------------------------------------------- verify.evidence: ci
+
+CI_PACK = {"gate_sets": {**SMALL["gate_sets"], "setup": []}, "verify": {"evidence": "ci", "ci_checks": ["tests"]},
+           "ci": {"poll_s": 0, "appear_min": 0, "timeout_min": 0},
+           "conditions": {"never": {"any": None, "check": "file_exists", "path": "no/such/file"}}}
+
+
+def with_ci_step(when: str | None = None):
+    """A `configure(edit=...)` callable: the `ship` phase gets a `ci` step (the fixture drops it), run when `when` holds."""
+    def edit(data: dict) -> None:
+        step = {"id": "ci", "type": "ci", "gates": "setup"}
+        if when:
+            step["when"] = when
+        data["phases"]["ship"]["steps"].append(step)
+    return edit
+
+
+def floor_finding(flow_repo, run) -> dict:
+    [found] = [o for o in last(flow_repo, run, "conformance_checked")["obligations"] if o["id"] == FLOOR_ID]
+    return found
+
+
+def verify_results(flow_repo, run) -> list[dict]:
+    return [e for e in flow_repo.events(run, "gate_result") if e.get("key") == FINISH]
+
+
+def commit_in_worktree(git, run, rel: str) -> None:
+    tree = Path(run.state["worktree"])
+    (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+    (tree / rel).write_text("changed\n", encoding="utf-8")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-q", "-m", f"Change {rel}")
+    # recorded as the runner's own commit, or the `finish` guard stops on a branch commit it will not push
+    run.emit("step_committed", key="build/build", sha=git(tree, "rev-parse", "HEAD").strip(), summary="a change")
+
+
+def test_ci_mode_marks_verify_waiting_without_local_run(flow_repo, gh, git):
+    run = begin_finish(flow_repo)
+    flow_repo.configure({**CI_PACK, "policy": {"enforce": "block"}}, edit=with_ci_step())
+    other_evidence(run)
+    run.emit("step_finished", key=BRANCH_REVIEW, status="done", summary="")
+    advance(run, flow_repo.cfg, RunOptions())  # the `ci` step after `finish` is not this test's business
+    checked = last(flow_repo, run, "conformance_checked")
+    found = floor_finding(flow_repo, run)
+    assert found["status"] == "waiting_ci" and found["note"] == "waiting for CI"
+    assert verify_results(flow_repo, run) == []  # the audit ran no verify gate
+    assert checked["passed"] is True and checked["enforce"] == "block"  # waiting is not missing: block mode goes on
+    assert flow_repo.events(run, "ci_evidence_fallback") == [] and pushed(git, flow_repo, run)
+
+
+def test_ci_paths_change_falls_back(flow_repo, gh, git):
+    run = begin_finish(flow_repo)
+    flow_repo.configure(CI_PACK, edit=with_ci_step())
+    commit_in_worktree(git, run, ".github/workflows/ci.yml")
+    advance(run, flow_repo.cfg, RunOptions())
+    [fallback] = flow_repo.events(run, "ci_evidence_fallback")
+    assert fallback["reason"] == "ci_paths" and fallback["paths"] == [".github/workflows/ci.yml"]
+    assert [e["gate"] for e in verify_results(flow_repo, run)] == flow_repo.cfg.gate_sets["verify"]
+    assert floor_finding(flow_repo, run)["status"] == "satisfied"
+
+
+def test_empty_ci_paths_keeps_workflow_floor(flow_repo, gh, git):
+    run = begin_finish(flow_repo)
+    flow_repo.configure({**CI_PACK, "verify": {**CI_PACK["verify"], "ci_paths": []}}, edit=with_ci_step())
+    commit_in_worktree(git, run, ".github/workflows/ci.yml")
+    advance(run, flow_repo.cfg, RunOptions())
+    [fallback] = flow_repo.events(run, "ci_evidence_fallback")
+    assert fallback["reason"] == "ci_paths" and fallback["paths"] == [".github/workflows/ci.yml"]
+    assert verify_results(flow_repo, run)
+
+
+def test_pack_ci_paths_add_to_floor(flow_repo, gh, git):
+    run = begin_finish(flow_repo)
+    flow_repo.configure({**CI_PACK, "verify": {**CI_PACK["verify"], "ci_paths": ["ci/**"]}}, edit=with_ci_step())
+    commit_in_worktree(git, run, "ci/run.sh")
+    advance(run, flow_repo.cfg, RunOptions())
+    [fallback] = flow_repo.events(run, "ci_evidence_fallback")
+    assert fallback["reason"] == "ci_paths" and fallback["paths"] == ["ci/run.sh"]
+    assert verify_results(flow_repo, run)
+
+
+def test_a_change_outside_ci_paths_still_waits(flow_repo, gh, git):
+    run = begin_finish(flow_repo)
+    flow_repo.configure({**CI_PACK, "verify": {**CI_PACK["verify"], "ci_paths": ["ci/**"]}}, edit=with_ci_step())
+    commit_in_worktree(git, run, "src/app.py")
+    advance(run, flow_repo.cfg, RunOptions())
+    assert floor_finding(flow_repo, run)["status"] == "waiting_ci"
+    assert flow_repo.events(run, "ci_evidence_fallback") == [] and verify_results(flow_repo, run) == []
+
+
+@pytest.mark.parametrize("edit", [with_ci_step("never"), None], ids=["when false", "no step"])
+def test_no_ci_step_falls_back(flow_repo, gh, git, edit):
+    run = begin_finish(flow_repo)
+    flow_repo.configure(CI_PACK, edit=edit)
+    assert advance(run, flow_repo.cfg, RunOptions()) == "done"  # no human
+    [fallback] = flow_repo.events(run, "ci_evidence_fallback")
+    assert fallback["reason"] == "no_ci_step"
+    assert [e["gate"] for e in verify_results(flow_repo, run)] == flow_repo.cfg.gate_sets["verify"]
+    assert floor_finding(flow_repo, run)["status"] == "satisfied"
+
+
+def test_ci_evidence_on_pushed_sha_satisfies(cfg):
+    sha, other = "a" * 40, "b" * 40
+    events = [ev(1, "ci_evidence", sha=sha, checks=[]), ev(2, "ci_evidence_missing", sha=other, missing=["tests"])]
+    assert satisfied_by_ci(events, sha) is True
+    assert satisfied_by_ci(events, other) is False  # a missing-checks record is no evidence
+    assert satisfied_by_ci(events, "") is False and satisfied_by_ci([], sha) is False
+    floor = ob(FLOOR_ID, "gates:verify")
+    waiting = only(evaluate(cfg, events[1:], [floor], "t1", waiting={"verify"}), FLOOR_ID)
+    assert waiting.status == "waiting_ci" and waiting.via == ""
+    met = only(evaluate(cfg, events, [floor], "t1", waiting={"verify"}, ci_sha=sha), FLOOR_ID)
+    assert (met.status, met.via, met.evidence) == ("satisfied", "ci_evidence", [1])
+    stale = only(evaluate(cfg, events, [floor], "t1", waiting={"verify"}, ci_sha="c" * 40), FLOOR_ID)
+    assert stale.status == "waiting_ci"
+
+
+def test_waiting_gates_do_not_hide_another_missing_item(cfg):
+    both = ob("both", "step:verify", "gates:verify")
+    found = only(evaluate(cfg, [], [both], "t1", waiting={"verify"}), "both")
+    assert found.status == "missing"
+    assert missing_gates(cfg, [found], skip={"verify"}) == [] and missing_gates(cfg, [found]) == cfg.gate_sets["verify"]
+
+
+def test_render_section_shows_waiting_ci():
+    event = ev(9, "conformance_checked", tree="t" * 40, enforce="report", passed=True, obligations=[
+        {"id": FLOOR_ID, "require": ["gates:verify"], "status": "waiting_ci", "evidence": [], "note": "waiting for CI",
+         "via": ""}])
+    lines = render_section(event, "run-1")
+    assert lines[0] == "Conformance: 1 waiting for CI (report mode)"
+    assert any(FLOOR_ID in line and "waiting_ci: gates:verify" in line and "waiting for CI" in line for line in lines[1:])
+
+
+def test_local_mode_unchanged(flow_repo, gh, git):
+    run = begin_finish(flow_repo)  # `verify.evidence` is `local` by default
+    assert advance(run, flow_repo.cfg, RunOptions()) == "done"
+    assert flow_repo.events(run, "ci_evidence_fallback") == []
+    assert [e["gate"] for e in verify_results(flow_repo, run)] == flow_repo.cfg.gate_sets["verify"]
+    assert floor_finding(flow_repo, run)["status"] == "satisfied"
+
+
+def test_ci_paths_changed_uses_the_guards_glob_rule():
+    patterns = [".github/workflows/**", "ci/*.sh"]
+    paths = ["src/a.py", ".github/workflows/sub/x.yml", "ci/run.sh", "ci/deep/run.sh", "ci/run.sh"]
+    assert ci_paths_changed(paths, patterns) == [".github/workflows/sub/x.yml", "ci/run.sh"]
+    assert ci_paths_changed(paths, []) == [] and ci_paths_changed([], patterns) == []

@@ -2035,3 +2035,14 @@ def test_gate_timeout_and_report_are_protected(shipped):
         with pytest.raises(Refused, match="protected"):
             config_edit.propose(shipped, sha, text=SHIPPED.replace(old, f'floor:        {{run: "true", {extra}}}', 1),
                                 repo=REPO)
+
+
+def test_verify_block_is_protected(shipped):
+    assert "verify" in config_edit._PROTECTED_KEYS
+    assert "verify" in config_edit.form_fields(shipped)["protected"]
+    _, sha = config_edit.read(shipped)
+    for block in ("verify: {evidence: ci, ci_checks: [tests]}\n", "verify: {ci_paths: []}\n", "verify: {ci_checks: [x]}\n"):
+        with pytest.raises(Refused, match="protected"):
+            config_edit.propose(shipped, sha, text=SHIPPED + block, repo=REPO)
+    with pytest.raises(Refused):  # the form has no field for any of the three keys
+        form(shipped, (["verify", "evidence"], "ci"))

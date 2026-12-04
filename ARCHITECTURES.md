@@ -274,6 +274,7 @@ flowchart TB
 | | `intake.py` | What a bug or eval run starts from (`--issue`, `--log`, `--task`). |
 | | `sync_lane.py` | `finish` merges `origin/<fork_from>` and resolves conflicts in an agent session. |
 | | `ci_lane.py` | Waits for CI, fixes failures, marks the PR ready. It merges only for a lane `ci.auto_merge` lists, inside the `ci` step (rules in `auto_merge.py`). |
+| | `ci_evidence.py` | Pure rules for `verify.evidence: ci`: `judge` decides from a pushed commit's check runs and statuses whether the named `verify.ci_checks` passed, `effective_ci_paths` and `untested` name the paths that force the local suite or that no local test covers. `ci_lane.py` reads the checks and records the `ci_evidence` event, and `conformance.py` reports `waiting_ci` until it exists. |
 | | `sizing.py` / `sizing_lane.py` | A read-only sizer session answers a checklist, and a pure rule picks `low`/`medium`/`high` effort. |
 | | `route.py` / `route_lane.py` | Triages a run at its start into an `XS`/`S`/`M`/`L` route profile, which can drop ceremony but never an obligation. |
 | | `governor.py` / `governor_lane.py` | Holds runs against Claude's 5-hour and 7-day usage windows, using a machine-wide file. It fails open. |
