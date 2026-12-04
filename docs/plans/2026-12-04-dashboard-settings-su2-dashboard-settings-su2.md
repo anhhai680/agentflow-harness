@@ -704,25 +704,25 @@ Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/tests/ && 
 - Modify: `docs/agentflow-playbook.md:660`, `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`
 - Test: `agentflow/tests/test_packaging.py` (existing)
 
-- [ ] **Step 1: The playbook.** In the paragraph starting "`agentflow config show --effective [PREFIX]`…", replace the two sentences from "The Settings page shows the same values, marks one that is not the pack's with `from engine`…" and from "Every field on the page has a badge…" with these:
+- [x] **Step 1: The playbook.** In the paragraph starting "`agentflow config show --effective [PREFIX]`…", replace the two sentences from "The Settings page shows the same values, marks one that is not the pack's with `from engine`…" and from "Every field on the page has a badge…" with these:
   - "The Settings page edits one file at a time: Your settings (your user file) or the repository's pack, named in the line under the header and in the save bar at the bottom, which saves that file only (⌘S / Ctrl+S)."
   - "Its left column groups the sections by job, each with how many of its fields the file states; each field shows where its value comes from (`this pack`, `this pack = default`, `engine default`, `starter <name>`, `built-in default`, `your config`), and a pack line over a lower layer has **Use default** (or **Remove the line** when it repeats that value), which removes the line."
   - "Every section and field has an address (`#/settings/repo/ci?key=ci.poll_s`); the protected keys have a page of their own, and `config.yaml as text` is the YAML editor, which waits while form changes are unsaved, and the other way round."
 
   Keep the sentences about read-only user-set values, but replace "on a line of its own, \"change it under Your settings\"" with "a link to that field under Your settings".
-- [ ] **Step 2: Version and changelog.** Read `main`'s version with `git show origin/main:pyproject.toml` (both `pyproject.toml` and `pack.ENGINE_VERSION` were 3.36 on this branch's fork, so the default is 3.37; if `main` has moved past that, bump one minor past `main`) and bump one minor past it:
+- [x] **Step 2: Version and changelog.** Read `main`'s version with `git show origin/main:pyproject.toml` (both `pyproject.toml` and `pack.ENGINE_VERSION` were 3.36 on this branch's fork, so the default is 3.37; if `main` has moved past that, bump one minor past `main`) and bump one minor past it:
   - In `CHANGELOG.md` under `## [Unreleased]`, add `### Changed` with one line: "Settings is one page per file: a Your settings / Repository switch, a nav of collapsible groups with counts and unsaved-edit dots, one group shown at a time, a layer chip and Use default / Remove the line on each pack field, a link from an overridden pack field to Your settings, one sticky save bar (⌘S), an address for every section and field, a Protected page, and a YAML editor that never drops form edits (dashboard settings SU2)."
   - Rename `[Unreleased]` to `## [<new version>] - <today>` and add a fresh, empty `## [Unreleased]` above it.
   - Set the same version in `pyproject.toml` and `agentflow/pack.py`.
-- [ ] **Step 3: The backlog.** The backlog file already has the item `dashboard-settings-su2` (`status: ready`). An agentflow run started from it marks it `done` itself, and the backlog file is forbidden to agents in a run, so do not touch it. When you carry this plan out interactively, set its `status: done` in that file and add it to the commit.
-- [ ] **Step 4: Run the touched tests and the gates**
+- [x] **Step 3: The backlog.** The backlog file already has the item `dashboard-settings-su2` (`status: ready`). An agentflow run started from it marks it `done` itself, and the backlog file is forbidden to agents in a run, so do not touch it. When you carry this plan out interactively, set its `status: done` in that file and add it to the commit.
+- [x] **Step 4: Run the touched tests and the gates**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_config_edit.py agentflow/tests/test_dashboard.py agentflow/tests/test_dashboard_js.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Run: `bin/agentflow validate` → `0 warnings`
 The full suite is the verify gate (`engine_tests`). Interactively, run it once before the PR.
-- [ ] **Step 5: The commit point**
+- [x] **Step 5: The commit point**
 
 Commit (interactive only): `git add docs/agentflow-playbook.md CHANGELOG.md pyproject.toml agentflow/pack.py && git commit -m "Document the Settings layout and release it"`
 
