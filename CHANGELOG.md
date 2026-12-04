@@ -12,6 +12,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Fixed
 - A review that comes back clean after a fix round no longer leaves its earlier findings under the PR body's "Findings left open": a non-approval phase now records an empty `step_findings` for each finished review step, as the doubt-review phases already did (#95).
 - Ending an agent session whose process had just exited no longer raises on macOS, where `killpg` answers `EPERM` for a group whose leader is not yet reaped; a refusal for a running process still raises.
+- A phase with `needs_approval: false` and a `reconciles` step now gets reconcile rounds on its review's findings, as an approval phase does, instead of plain refine rounds that re-reviewed an unchanged spec or plan (a spec committed before the run left the writer skipped). `validate` no longer warns that such a step never runs (#94).
 
 ## [3.34] - 2026-12-03
 
