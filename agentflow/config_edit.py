@@ -52,7 +52,7 @@ from typing import Any
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from agentflow import layers, safeio
+from agentflow import layers, repo_set, safeio
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.config import (
     CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config, ConfigError,
@@ -104,6 +104,7 @@ class Proposal:
     text: str
     diff: str
     issues: list[Issue] = field(default_factory=list)
+    repos: tuple[list[str], list[str]] | None = None  # a user-file proposal: the repositories a scan key adds, drops
 
     @property
     def errors(self) -> list[Issue]:
@@ -114,9 +115,12 @@ class Proposal:
         return bool(self.diff)
 
     def as_dict(self) -> dict:
-        return {"base_sha256": self.base_sha256, "sha256": sha256(self.text), "diff": self.diff,
-                "changed": self.changed, "ok": not self.errors,
-                "issues": [{"level": i.level, "path": i.path, "message": i.message} for i in self.issues]}
+        out = {"base_sha256": self.base_sha256, "sha256": sha256(self.text), "diff": self.diff,
+               "changed": self.changed, "ok": not self.errors,
+               "issues": [{"level": i.level, "path": i.path, "message": i.message} for i in self.issues]}
+        if self.repos is not None:
+            out["repos_added"], out["repos_dropped"] = self.repos
+        return out
 
 
 def sha256(text: str) -> str:
@@ -1372,7 +1376,31 @@ def propose_user(base_sha256: str, changes: list, packs: UserPacks = (), path: P
     issues = _check_user_text(path, new_text, packs)
     diff = "".join(difflib.unified_diff(current.splitlines(keepends=True), new_text.splitlines(keepends=True),
                                         "config.yaml", "config.yaml (new)"))
-    return Proposal(digest, new_text, diff, issues)
+    return Proposal(digest, new_text, diff, issues, repos=_repo_changes(data, _parse_user(new_text, path), changes, issues))
+
+
+def _scanned(side: dict) -> set[str]:
+    """The repositories (as `~/...` paths) the workspace block of one user-file side holds; none when it names no root
+    and no repository, or does not load."""
+    try:
+        settings = layers.workspace_settings(side.get("workspace"))
+    except layers.LayerError:
+        return set()
+    if not (settings.roots or settings.repos):
+        return set()
+    return {repo_set.home_path(r.path) for r in repo_set.resolve(settings).repos}
+
+
+def _repo_changes(before: dict, after: dict, changes: list, issues: list[Issue]) -> tuple[list[str], list[str]]:
+    """The repositories a user-file change adds to and drops from the workspace, both sorted, for the preview. Empty
+    unless a change sets a key that decides which repositories the workspace holds (`layers.WORKSPACE_SCAN`) and the
+    candidate has no error."""
+    scan = any(isinstance(c, dict) and isinstance(c.get("key"), list) and len(c["key"]) == 2 and c["key"][0] == "workspace"
+               and c["key"][1] in layers.WORKSPACE_SCAN for c in changes)
+    if not scan or any(i.level == "error" for i in issues):
+        return [], []
+    old, new = _scanned(before), _scanned(after)
+    return sorted(new - old), sorted(old - new)
 
 
 def _check_user_text(path: Path, new_text: str, packs: UserPacks) -> list[Issue]:

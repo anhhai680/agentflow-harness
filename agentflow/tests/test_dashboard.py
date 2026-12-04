@@ -480,6 +480,7 @@ def test_every_ui_file_is_listed():
 def test_the_page_shell_loads_user_settings_after_settings(dash):
     body = dash.get("/", token=None)[2].decode("utf-8")
     tags = re.findall(r'<script nonce="[^"]+" src="/ui/([a-z_]+\.js)"></script>', body)
+    assert tags[tags.index("folder_picker.js") + 1] == "settings.js"  # fieldInput hands its path lists to it
     assert tags[tags.index("settings.js") + 1] == "user_settings.js"
     assert tags[tags.index("user_settings.js") + 1] == "settings_page.js"
     for node in ('id="set-scope-you"', 'id="set-scope-repo"', 'id="set-repo-name"', 'id="set-count-you"', 'id="set-count-repo"',
@@ -4601,3 +4602,84 @@ def test_a_user_save_that_mends_a_repository_in_error_rescans_without_a_workspac
     finally:
         server.close()
         thread.join(timeout=5)
+
+
+# --------------------------------------------------------------------------- the folder picker's routes (SU4)
+
+
+@pytest.fixture
+def home_tree(tmp_path, monkeypatch) -> Path:
+    """A home folder with `code/{a (pack), b, c/d}`, a hidden repository, a symlink and a file; `HOME` points at it."""
+    home = tmp_path / "home"
+    code = home / "code"
+    ws_repo(code, "a")
+    ws_repo(code, "b", with_pack=False)
+    ws_repo(code / "c", "d", with_pack=False)
+    ws_repo(home / ".hidden", "e", with_pack=False)
+    (home / "link").symlink_to(code)
+    (home / "notes.txt").write_text("x", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
+def test_the_folders_route_lists_under_home_only(dash, home_tree):
+    status, _, body = dash.get("/api/user-config/folders?path=~")
+    assert status == 200 and [e["name"] for e in payload(body)["entries"]] == ["code"]
+    data = payload(dash.get("/api/user-config/folders?path=~/code")[2])
+    assert [(e["name"], e["repo"], e["inside"]) for e in data["entries"]] == [("a", True, None), ("b", True, None),
+                                                                             ("c", False, 1)]
+    for bad in ("~/link", "~/.hidden", "~/../etc", "~/notes.txt", "~/code/", "~/%2E%2E", "~/a%00b", "~/%FF", "~/nope"):
+        status, _, body = dash.get("/api/user-config/folders?path=" + bad)
+        assert (status, payload(body)) == (404, {"error": "no such folder"}), bad
+    for bad in ("/etc", "%2Fetc", "~root", "code"):
+        status, _, body = dash.get("/api/user-config/folders?path=" + bad)
+        assert (status, payload(body)) == (400, {"error": "path must be ~ or start with ~/"}), bad
+    for query in ("", "path=~&path=~", "path=~&stat=2", "path=~&depth=0", "path=~&depth=5", "path=~&depth=x"):
+        assert dash.get("/api/user-config/folders?" + query)[0] == 400, query
+    assert payload(dash.get("/api/user-config/folders?path=~/code/a&stat=1")[2]) == {"found": None, "repo": True,
+                                                                                    "pack": True}
+    assert payload(dash.get("/api/user-config/folders?path=~/code&depth=1")[2])["found"] == 2
+
+
+def test_the_folders_route_keeps_the_refusal_matrix(two, home_tree):
+    url = "/api/user-config/folders?path=~/code"
+    assert two.dash.get(url, token=None)[0] == 403
+    assert two.dash.get(url, headers={"Host": "evil.example"})[0] == 403
+    assert two.dash.get(url, headers={"Origin": "https://evil.example"})[0] == 403
+    status, _, body = two.dash.post(url, {})
+    assert (status, payload(body)) == (404, {"error": "not found"})
+    assert two.dash.get(f"/api/repos/{two.a.id}{url[4:]}")[0] == 404
+    answers = [two.dash.get(u)[2] for u in (url, url + "&stat=1", "/api/user-config/folders?path=~/nope",
+                                            "/api/user-config/folders?path=/etc")]
+    assert not any(str(home_tree).encode() in body for body in answers)
+
+
+def test_folder_counts_apply_the_saved_exclude(dash, home_tree):
+    url = "/api/user-config/folders?path=~/code"
+    assert payload(dash.get(url)[2])["found"] == 3
+    status, data = user_save(dash, (["workspace", "exclude"], ["d"]))
+    assert status == 200, data
+    assert payload(dash.get(url)[2])["found"] == 2
+
+
+def test_the_user_config_lists_the_workspace_repositories_with_their_paths(two):
+    rows = user_get(two.dash)["repos"]
+    assert {row["id"] for row in rows} == {two.a.id, two.b.id}
+    assert all(set(row) == {"id", "name", "path", "saved"} and row["saved"] is False for row in rows)
+    status, _, body = two.dash.post("/api/user-config/default", {"repo": two.a.id})
+    assert status == 200, body
+    saved = {row["id"]: row for row in user_get(two.dash)["repos"]}
+    assert [i for i, row in saved.items() if row["saved"]] == [two.a.id]
+    assert saved[two.a.id]["path"] == dashboard.home_path(two.a.repo)
+    assert all("path" not in row for row in payload(two.dash.get("/api/repos")[2])["repos"])
+
+
+def test_the_user_preview_names_the_repositories_a_root_adds_and_drops(dash, home_tree):
+    status, data = user_save(dash, (["workspace", "roots"], ["~/code"]), route="preview")
+    assert status == 200, data
+    assert (data["repos_added"], data["repos_dropped"]) == (["~/code/a", "~/code/b", "~/code/c/d"], [])
+    status, data = user_save(dash, (["workspace", "roots"], ["~/code"]))
+    assert status == 200, data
+    status, data = user_save(dash, (["workspace", "roots"], None), route="preview")
+    assert status == 200, data
+    assert (data["repos_added"], data["repos_dropped"]) == ([], ["~/code/a", "~/code/b", "~/code/c/d"])

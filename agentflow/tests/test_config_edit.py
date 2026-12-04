@@ -2307,3 +2307,35 @@ def test_verify_block_is_protected(shipped):
             config_edit.propose(shipped, sha, text=SHIPPED + block, repo=REPO)
     with pytest.raises(Refused):  # the form has no field for any of the three keys
         form(shipped, (["verify", "evidence"], "ci"))
+
+
+def test_the_repository_lists_stay_empty_unless_a_scan_key_changes(monkeypatch):
+    proposal = _user_propose((["dashboard", "port"], 8123))
+    assert (proposal.repos, proposal.as_dict()["repos_added"], proposal.as_dict()["repos_dropped"]) == (([], []), [], [])
+    error = config_edit.Issue("error", "workspace.depth", "refused")
+    monkeypatch.setattr(config_edit, "_check_user_text", lambda path, text, packs: [error])
+    proposal = _user_propose((["workspace", "depth"], 2))
+    assert proposal.errors and proposal.repos == ([], [])
+
+
+def test_a_scan_key_change_lists_the_repositories_it_adds_and_drops(tmp_path, monkeypatch):
+    from agentflow.tests.test_repo_set import make_repo
+
+    home = tmp_path / "home"
+    make_repo(home / "code", "a")
+    make_repo(home / "code" / "x", "deep", with_pack=False)
+    monkeypatch.setenv("HOME", str(home))
+    proposal = _user_propose((["workspace", "roots"], ["~/code"]))
+    assert proposal.repos == (["~/code/a", "~/code/x/deep"], [])
+    _user_save((["workspace", "roots"], ["~/code"]))
+    assert _user_propose((["workspace", "depth"], 1)).repos == ([], ["~/code/x/deep"])
+    assert _user_propose((["workspace", "roots"], None)).repos == ([], ["~/code/a", "~/code/x/deep"])
+    broken = {"workspace": {"roots": [7]}}  # a current file that does not load counts as holding nothing
+    change = [{"key": ["workspace", "roots"], "value": ["~/code"]}]
+    assert config_edit._repo_changes(broken, {"workspace": {"roots": ["~/code"]}}, change, []) == (
+        ["~/code/a", "~/code/x/deep"], [])
+
+
+def test_the_pack_form_answer_has_no_repository_lists(shipped):
+    answer = form(shipped, (["defaults", "run_budget_usd"], 5)).as_dict()
+    assert "repos_added" not in answer and "repos_dropped" not in answer

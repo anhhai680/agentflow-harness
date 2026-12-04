@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.43] - 2026-12-04
+
+### Added
+
+- Settings: Your settings › Workspace chooses folders and repositories in a folder browser confined to your home folder, each entry says what it finds, the default is a select of the workspace's repositories, and a save's Review names the repositories it adds and drops (dashboard settings SU4).
+
 ## [3.42] - 2026-12-04
 
 ### Added
