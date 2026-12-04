@@ -285,6 +285,19 @@ def test_a_pr_sync_record_is_approved_not_refused(flow_repo):
     assert rec.state["waiting"] is None
 
 
+def test_a_finished_pr_sync_record_is_not_project_work(flow_repo):
+    from datetime import datetime, timezone
+
+    from agentflow import graph_runs, lessons, retro
+
+    rec = _record(flow_repo)
+    run_control.cancel(rec, "test")
+    assert rec.id not in [r.id for r in retro.finished_runs(flow_repo.root, None)]
+    events = next(evs for r, evs in retro._runs(flow_repo.root) if r.id == rec.id)
+    assert lessons._run_facts(events, datetime.now(timezone.utc), ()) is None
+    assert graph_runs.run_graph(rec.id, events, touched=[], item_docs=[]) == ([], [], [])
+
+
 def test_a_pr_sync_record_holds_a_slot_and_retro_does_not(flow_repo):
     cfg = flow_repo.configure({"slots": {"count": 3}})
     sync = Run.create(cfg, flow_repo.root, PR_SYNC_PIPELINE, SOURCE, engine_pipeline=True)

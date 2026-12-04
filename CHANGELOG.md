@@ -13,6 +13,10 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 - `ci.keep_mergeable` and `agentflow sync-prs`: keep a finished run's ready PR mergeable by syncing its conflicts in a `pr_sync` record that can be resumed.
 
+### Fixed
+
+- Ending an agent session on macOS no longer crashes the step when the agent has just exited: on `killpg`'s `EPERM` the runner waits briefly for the agent to finish exiting and treats it as already gone.
+
 ## [3.34] - 2026-12-03
 
 ### Changed

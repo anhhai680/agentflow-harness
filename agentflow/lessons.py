@@ -43,7 +43,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from . import pack, safeio
-from .config import ASK_PIPELINE, RETRO_PIPELINE
+from .config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE
 from .events import EventError, EventLog, parse_iso
 from .hitl import FACT_MAX, clean_fact
 from .metrics import run_metrics
@@ -386,7 +386,7 @@ def run_logs(repo: Path) -> Iterator[tuple[str, list[dict]]]:
 def _run_facts(events: list[dict], now: datetime, full_suite: Collection[str]) -> _RunFacts | None:
     """What `effects` needs from one run's events, or None for a retro run or an ask record."""
     state = replay(events)
-    if state.get("pipeline") in (RETRO_PIPELINE, ASK_PIPELINE):
+    if state.get("pipeline") in (RETRO_PIPELINE, ASK_PIPELINE, PR_SYNC_PIPELINE):
         return None
     started = next((parse_iso(ev.get("ts")) for ev in events if ev.get("type") == "run_started"), None)
     injected: set[str] = set()

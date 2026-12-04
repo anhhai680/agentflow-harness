@@ -56,7 +56,7 @@ from typing import Any, TextIO
 from . import pack, safeio, views, workspace
 from .agents import ADAPTERS, make_agents
 from .conditions import fmt, make_ctx
-from .config import ASK_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, worktrees_root
+from .config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, worktrees_root
 from .events import EventLog, nfc, parse_iso
 from .gitops import (CommitRejected, GhError, GitError, NothingToCommit, add_worktree, blob_at, branch_exists,
                      commit_lessons, create_draft_pr, git_state, head, push, tree_state)
@@ -131,7 +131,7 @@ def _finished(repo: Path, since: datetime | None) -> list[tuple[Run, list[dict]]
     cutoff = _aware(since) if since is not None else None
     out = []
     for run, events in _runs(repo):
-        if run.state.get("status") not in TERMINAL or run.state.get("pipeline") in (RETRO_PIPELINE, ASK_PIPELINE):
+        if run.state.get("status") not in TERMINAL or run.state.get("pipeline") in (RETRO_PIPELINE, ASK_PIPELINE, PR_SYNC_PIPELINE):
             continue
         if cutoff is not None:
             ended = _ended_at(events)
