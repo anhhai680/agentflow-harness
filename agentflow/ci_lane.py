@@ -454,7 +454,7 @@ class CILane:
         the tracked files the failure `report` names that the gates' `affected.paths` match. None (empty) when the fork
         commit or the changes cannot be read: the gates then run in full."""
         base = self.run.state.get("base_sha")
-        if not isinstance(base, str) or not base:
+        if not fix.gates or not isinstance(base, str) or not base:  # a fix with no gates has nothing to scope
             return []
         try:
             changed = changed_since(self.worktree, base)

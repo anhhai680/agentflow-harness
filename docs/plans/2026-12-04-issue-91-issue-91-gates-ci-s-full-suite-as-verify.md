@@ -417,11 +417,11 @@ In `_fix` under `ci`:
 
 **Depends on:** Task 6
 
-- [ ] **Step 1: Write the failing test**: `test_full_suite_runs_counts_ci_evidence`. Events with one `ci_evidence` and no full local batch give `full_suite_runs == 1`, and one `ci_evidence` plus one local full batch gives `2`.
-- [ ] **Step 2: Run it and see it fail**: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_signals.py --import-mode=prepend -q -k full_suite`. Expected: FAIL (it returns 0).
-- [ ] **Step 3: Implement**: add the count of `ci_evidence` events in `_full_suite_runs`.
-- [ ] **Step 4: Run it and see it pass**: run the Step 2 command.
-- [ ] **Step 5: Commit**: "Count CI evidence as a full-suite run"
+- [x] **Step 1: Write the failing test**: `test_full_suite_runs_counts_ci_evidence`. Events with one `ci_evidence` and no full local batch give `full_suite_runs == 1`, and one `ci_evidence` plus one local full batch gives `2`.
+- [x] **Step 2: Run it and see it fail**: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_signals.py --import-mode=prepend -q -k full_suite`. Expected: FAIL (it returns 0).
+- [x] **Step 3: Implement**: add the count of `ci_evidence` events in `_full_suite_runs`.
+- [x] **Step 4: Run it and see it pass**: run the Step 2 command.
+- [x] **Step 5: Commit**: "Count CI evidence as a full-suite run"
 
 ### Task 8: G5: the `python-uv` starter's affected tier and the xdist flag
 

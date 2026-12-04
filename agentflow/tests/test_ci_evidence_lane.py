@@ -184,6 +184,24 @@ def test_fix_gates_run_at_the_affected_tier_over_the_failed_paths(flow_repo, gh,
     assert fixed and {e.get("tier") for e in fixed} == {"affected"}
 
 
+def test_fix_step_without_gates_runs_unscoped(flow_repo, gh, api, monkeypatch):
+    gh.play(PASS)
+    api.runs(check(conclusion="failure"))
+    seen: list[str] = []
+    real = ci_lane.check_runs_at
+
+    def read(worktree, sha):
+        seen.append(sha)
+        return real(worktree, sha) if sha == seen[0] else [check()]
+
+    monkeypatch.setattr(ci_lane, "check_runs_at", read)
+    replace = ci_lane.replace
+    monkeypatch.setattr(ci_lane, "replace", lambda step, **kw: replace(step, **kw, gates=None))  # `gates:` left out
+    run = to_ship(flow_repo, CI, acts={FIX: [change()]})
+    assert go(flow_repo, run) == "done"  # no TypeError from resolving None
+    assert [e["action"] for e in flow_repo.events(run, "ci_round")] == ["fix"]
+
+
 def test_new_push_needs_new_evidence(flow_repo, gh, api):
     gh.play(PASS)
     api.runs(check())
