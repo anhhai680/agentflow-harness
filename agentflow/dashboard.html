@@ -11,13 +11,13 @@
   color-scheme: light dark;
   --bg: #f6f7f9; --panel: #ffffff; --ink: #1d2330; --muted: #5f6b7a; --line: #dde2e8;
   --accent: #2f6fd6; --ok: #1f8a4c; --bad: #c23b3b; --warn: #b7791f; --wait: #7a4fd0;
-  --chip: #eef1f5;
+  --chip: #eef1f5; --hl: #fff4c2; --soft: #f0f4fb;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #12151b; --panel: #1b2029; --ink: #e6e9ef; --muted: #9aa5b4; --line: #2c3340;
     --accent: #6ea0ff; --ok: #4cc584; --bad: #ff7676; --warn: #f0b44c; --wait: #b294ff;
-    --chip: #262d39;
+    --chip: #262d39; --hl: #3d3519; --soft: #1f2633;
   }
 }
 * { box-sizing: border-box; }
@@ -182,27 +182,78 @@ dialog .row > * { flex: 1; }
 .wf-phase { margin-bottom: 8px; }
 .wf-run { list-style: none; margin: 2px 0 0; padding-left: 14px; }
 .st-ok { color: var(--ok); } .st-bad { color: var(--bad); } .st-wait { color: var(--wait); } .st-run { color: var(--accent); }
-.set-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-.set-bar .grow { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
-.set-note { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
-.set-note code { font-size: 12px; }
-.set-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 10px; align-items: start; }
-.set-section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
-.set-section h3 { margin: 0 0 2px; font-size: 14px; }
-.set-section > p { margin: 0 0 6px; }
-.set-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
-.set-field > label { font-weight: 600; font-size: 13px; }
-.set-field > .full { grid-column: 1 / -1; }
-.set-field.changed > label::after { content: " (changed)"; color: var(--warn); font-weight: 400; }
-.set-field input[type=text], .set-field input[type=number], .set-field select { width: 100%; min-width: 0; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
-.set-field input[type=checkbox] { justify-self: start; width: 18px; height: 18px; }
-.set-key { font: 11px ui-monospace, Menlo, monospace; color: var(--muted); overflow-wrap: anywhere; }
-.set-scope + .set-scope { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
-.set-title { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
+#settings-view .sethead { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 6px; }
+#settings-view .sethead h2 { font-size: 18px; margin: 0 8px 0 0; }
+#settings-view .scopeline { font-size: 12px; color: var(--muted); margin: 0 0 12px; }
+#settings-view .scopeline code { font-size: 11px; }
+#settings-view .set-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; align-items: start; }
+#settings-view .snav { position: sticky; top: 64px; max-height: calc(100vh - 150px); overflow: auto; padding-right: 4px; }
+#settings-view .snav .gh { display: flex; gap: 6px; align-items: center; width: 100%; margin: 2px 0; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); text-align: left; }
+#settings-view .snav .gh:hover { background: var(--chip); color: var(--ink); }
+#settings-view .snav .gh:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#settings-view .snav .gh .chev { display: inline-block; width: 10px; transition: transform .12s; }
+#settings-view .snav .gh[aria-expanded=true] .chev { transform: rotate(90deg); }
+#settings-view .snav .gh[aria-expanded=true] { color: var(--ink); }
+#settings-view .snav .gh .n { margin-left: auto; font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+#settings-view .snav .gl { margin: 0 0 6px 10px; padding-left: 4px; border-left: 1px solid var(--line); }
+#settings-view .snav a { display: flex; gap: 6px; align-items: center; padding: 4px 8px; border-radius: 6px; color: var(--ink); font-size: 13px; }
+#settings-view .snav a:hover { text-decoration: none; background: var(--chip); }
+#settings-view .snav a[aria-current=page] { background: var(--accent); color: #fff; }
+#settings-view .snav a[aria-current=page] .n { color: #fff; opacity: .85; }
+#settings-view .snav a .n { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#settings-view .snav .pend { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
+#settings-view .snav .bad-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bad); flex: none; }
+#settings-view .snav hr { border: 0; border-top: 1px solid var(--line); margin: 10px 4px; }
+#settings-view .sec { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; padding: 0; overflow: hidden; scroll-margin-top: 70px; }
+#settings-view .sec > .sh { display: flex; gap: 8px; align-items: baseline; padding: 10px 14px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+#settings-view .sec > .sh h3 { margin: 0; font-size: 15px; }
+#settings-view .sec > .sh .crumb { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+#settings-view .sec > .sh p { margin: 0; flex-basis: 100%; font-size: 12px; color: var(--muted); }
+#settings-view .frow { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 170px; gap: 4px 14px; padding: 9px 14px; border-top: 1px solid var(--line); align-items: start; scroll-margin-top: 80px; }
+#settings-view .sec > .sh + .frow { border-top: 0; }
+#settings-view .frow:hover { background: color-mix(in srgb, var(--soft) 60%, var(--panel)); }
+#settings-view .frow.changed { box-shadow: inset 3px 0 0 var(--warn); background: color-mix(in srgb, var(--hl) 45%, var(--panel)); }
+#settings-view .frow.invalid { box-shadow: inset 3px 0 0 var(--bad); }
+#settings-view .frow.flash { animation: flash 1.6s ease-out; }
+#settings-view .frow .lbl { font-weight: 600; font-size: 13px; }
+#settings-view .frow .help { font-size: 12px; color: var(--muted); margin-top: 1px; }
+#settings-view .frow .key { font: 11px ui-monospace, Menlo, monospace; color: var(--muted); cursor: copy; border: 0; background: none; padding: 0; margin-top: 2px; text-align: left; }
+#settings-view .frow .key:hover { color: var(--accent); }
+#settings-view .frow .ctl { min-width: 0; }
+#settings-view .frow .ctl input[type=text], #settings-view .frow .ctl input[type=number], #settings-view .frow .ctl select, #settings-view .frow .ctl textarea { width: 100%; min-width: 0; }
+#settings-view .frow .ctl textarea { min-height: 4.2em; resize: vertical; font: 12px/1.45 ui-monospace, Menlo, monospace; }
+#settings-view .frow .err { color: var(--bad); font-size: 12px; margin-top: 3px; }
+#settings-view .frow .side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 12px; text-align: right; }
+#settings-view .frow .side .was { color: var(--muted); }
+#settings-view .frow .over { grid-column: 1 / -1; font-size: 12px; color: var(--wait); }
+#settings-view .layer { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; color: var(--muted); background: var(--panel); }
+#settings-view .layer.pack { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+#settings-view .layer.user { color: var(--wait); border-color: color-mix(in srgb, var(--wait) 45%, var(--line)); }
+#settings-view .layer.same { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+#settings-view .switch { position: relative; display: inline-block; width: 36px; height: 20px; }
+#settings-view .switch input { opacity: 0; width: 0; height: 0; }
+#settings-view .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 999px; transition: .15s; cursor: pointer; }
+#settings-view .switch span::before { content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; }
+#settings-view .switch input:checked + span { background: var(--ok); }
+#settings-view .switch input:checked + span::before { transform: translateX(16px); }
+#settings-view .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+#settings-view .switch input:disabled + span { opacity: .5; cursor: not-allowed; }
+#settings-view .foot { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -4px 14px rgba(0,0,0,.08); }
+#settings-view .foot .in { max-width: 1280px; margin: 0 auto; padding: 10px 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+#settings-view .foot .st { font-size: 13px; }
+#settings-view .foot .st b { font-variant-numeric: tabular-nums; }
+#settings-view .foot.idle { box-shadow: none; }
+#settings-view .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+#settings-view .seg button { border: 0; border-radius: 0; background: var(--panel); }
+#settings-view .seg button + button { border-left: 1px solid var(--line); }
+#settings-view .seg button[aria-pressed=true] { background: var(--accent); color: #fff; }
+#settings-view kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--panel); }
+@keyframes flash { 0% { background: var(--hl); } 100% { background: transparent; } }
+#settings-view { padding-bottom: 72px; }
+#settings-view .grow { flex: 1; }
+.chip.warn { color: var(--warn); }
+@media (max-width: 900px) { #settings-view .set-layout { grid-template-columns: 1fr; } #settings-view .snav { position: static; max-height: none; } #settings-view .frow { grid-template-columns: 1fr; } #settings-view .frow .side { flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; text-align: left; } }
 .set-prompt { background: var(--panel); border: 1px solid var(--accent); border-left-width: 4px; border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }
-.set-field > .save-badge { grid-column: 1 / -1; justify-self: start; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
-.set-field > .set-hint { color: var(--accent); }
-.set-field textarea.lines { grid-column: 1 / -1; width: 100%; min-width: 0; min-height: 4.5em; resize: vertical; font: 12px/1.45 ui-monospace, Menlo, monospace; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
 .map-rows { display: flex; flex-direction: column; gap: 4px; }
 .map-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 4px; }
 .map-row input { width: 100%; min-width: 0; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
@@ -466,39 +517,39 @@ button.src { font-size: 11px; padding: 1px 6px; margin: 2px 4px 2px 0; }
     <div id="run-body"></div>
   </section>
   <section id="settings-view" hidden>
-    <div id="user-settings" class="set-scope">
-      <h2 class="set-title">Your settings</h2>
-      <div class="set-bar">
-        <span id="user-status" class="muted grow" role="status">loading…</span>
-        <button id="user-reload" type="button">Reload</button>
-        <button id="user-discard" type="button" disabled>Discard</button>
-        <button id="user-review" type="button" class="primary" disabled>Review and save</button>
-      </div>
-      <div class="set-note muted">
-        Your own settings, for every repository and over each one's pack. Saving writes <code id="user-path"></code> once it loads with every
-        repository; comments and layout stay as they are. Only these fields are written: edit anything else in the file by hand.
-      </div>
-      <p id="user-prompt" class="set-prompt" role="note" hidden>Add the folder that holds your repositories, one path per line, like ~/code, then Review and save.</p>
-      <div id="user-form" class="set-grid"></div>
+    <div class="sethead">
+      <h2>Settings</h2>
+      <span class="seg" role="group" aria-label="Which file">
+        <button id="set-scope-you" type="button">Your settings <span id="set-count-you" class="chip warn" hidden></span></button>
+        <button id="set-scope-repo" type="button"><span id="set-repo-name">Repository</span> <span id="set-count-repo" class="chip warn" hidden></span></button>
+      </span>
     </div>
-    <div id="settings-repo" class="set-scope">
-      <h2 id="settings-repo-title" class="set-title">This repository</h2>
-      <div class="set-bar">
-        <button id="set-mode-form" type="button" aria-pressed="true">Form</button>
-        <button id="set-mode-yaml" type="button" aria-pressed="false">YAML</button>
-        <span id="settings-status" class="muted grow" role="status">loading…</span>
-        <button id="set-reload" type="button">Reload</button>
+    <p id="scope-you" class="scopeline">
+      Your own settings, for every repository and over each one's pack. Saving writes <code id="user-path"></code> once it loads with every
+      repository; comments and layout stay as they are. Only these fields are written: edit anything else in the file by hand.
+    </p>
+    <p id="scope-repo" class="scopeline" hidden>
+      Saving writes <code id="settings-path"></code> after <code>agentflow validate</code>'s checks pass. Comments and layout stay as they are.
+      The dashboard uses the new config at once. A running run picks it up when its next phase starts, and new runs start with it.
+      Commit the change like any other edit.
+    </p>
+    <p id="user-prompt" class="set-prompt" role="note" hidden>Add the folder that holds your repositories, one path per line, like ~/code, then Review and save.</p>
+    <div class="set-layout">
+      <nav id="set-nav" class="snav" aria-label="Settings sections"></nav>
+      <div>
+        <div id="set-body"></div>
+        <div id="settings-text" hidden><textarea id="settings-yaml" spellcheck="false" aria-label="config.yaml"></textarea></div>
+      </div>
+    </div>
+    <div id="set-foot" class="foot">
+      <div class="in">
+        <span id="set-foot-status" class="st" role="status">loading…</span>
+        <a id="set-foot-other" href="#/settings" hidden></a>
+        <span class="grow"></span>
         <button id="set-discard" type="button" disabled>Discard</button>
         <button id="set-review" type="button" class="primary" disabled>Review and save</button>
+        <kbd>⌘S</kbd>
       </div>
-      <div class="set-note muted">
-        Saving writes <code id="settings-path"></code> after <code>agentflow validate</code>'s checks pass. Comments and layout stay as they are.
-        The dashboard uses the new config at once. A running run picks it up when its next phase starts, and new runs start with it.
-        Commit the change like any other edit.
-        <span id="settings-protected"></span>
-      </div>
-      <div id="settings-form" class="set-grid"></div>
-      <div id="settings-text" hidden><textarea id="settings-yaml" spellcheck="false" aria-label="config.yaml"></textarea></div>
     </div>
   </section>
 </main>

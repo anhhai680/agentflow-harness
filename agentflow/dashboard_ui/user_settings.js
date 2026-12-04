@@ -8,7 +8,8 @@
 // switch's question about unsaved Settings changes is the repository form's alone (`settingsMayLeave`).
 // The pure helpers come first and touch no DOM.
 
-const userSettings = { data: null, edits: new Map(), rows: new Map(), request: 0, update: updateUserBar, focusRoots: false };
+// `update` is set by settings_page.js (it redraws the counts, the nav and the footer); `failed` is the load's error text.
+const userSettings = { data: null, edits: new Map(), rows: new Map(), request: 0, update: () => {}, focusRoots: false, failed: null };
 
 // The page opens on Settings: `/api/repos` answered and lists no repository at all.
 const emptyStart = (view) => !!view && Array.isArray(view.repos) && view.repos.length === 0;
@@ -25,53 +26,19 @@ function userSaveNote(result) {
   return note;
 }
 
-function updateUserBar() {
-  const d = userSettings.data;
-  const n = userSettings.edits.size;
-  $("user-review").disabled = !d || !d.editable || n === 0;
-  $("user-discard").disabled = n === 0;
-  if (!d) return;
-  const pending = n ? n + " unsaved change" + (n === 1 ? "" : "s") : "no unsaved changes";
-  const file = d.exists ? "sha256 " + String(d.sha256 || "").slice(0, 12) : "the file does not exist yet";
-  const problem = d.error ? (d.editable ? "Your user config does not load: " + d.error + " · " : String(d.error) + " · ") : "";
-  $("user-status").textContent = problem + pending + " · " + file;
-  $("user-status").classList.toggle("st-bad", !!d.error);
-}
-
-function renderUserSettings() {
-  const d = userSettings.data;
-  if (!d) return;
-  userSettings.rows.clear();
-  $("user-path").textContent = d.path || "your user config";
-  const locked = d.editable ? null : (d.error || "your user config can't be edited here; fix it by hand");
-  $("user-form").replaceChildren(...(d.sections || []).map((section) => {
-    const workspace = section.fields.some((f) => f.key[0] === "workspace" && f.kind === "list");
-    const note = workspace && d.rescans === false
-      ? section.note + " This dashboard serves one repository, so it takes a workspace change only after a restart." : section.note;
-    return el("div", { class: "set-section" }, el("h3", { text: section.title }), el("p", { class: "muted", text: note }),
-      section.fields.map((f) => fieldRow(locked && !f.readonly ? Object.assign({}, f, { readonly: locked }) : f, userSettings)));
-  }));
-  $("user-prompt").hidden = !emptyStart(ui.repos);
-  updateUserBar();
-  if (userSettings.focusRoots) {  // the empty start: the cursor waits in the folder list
-    userSettings.focusRoots = false;
-    const roots = $("ucfg-workspace-roots");
-    if (roots && !roots.disabled) roots.focus();
-  }
-}
-
 async function loadUserSettings() {
   const request = ++userSettings.request;  // an older answer is dropped
   try {
     const data = await api("/api/user-config", undefined, null);  // no repository's route
     if (request !== userSettings.request) return;
     userSettings.data = data;
+    userSettings.failed = null;
     userSettings.edits.clear();
-    renderUserSettings();
   } catch (err) {
     if (request !== userSettings.request) return;
-    $("user-status").textContent = "Could not load your user config: " + err.message;
+    userSettings.failed = "Could not load your user config: " + err.message;
   }
+  renderSettingsPage();
 }
 
 // After a save: the form is read again, the Workflow tab rebuilt (models and budgets reach it), and the repositories
@@ -82,7 +49,7 @@ async function afterUserSave() {
   ui.workflow = null;
   await loadUserSettings();
   await loadRepos();
-  $("user-prompt").hidden = !emptyStart(ui.repos);  // drawn above from the list before the save: the folder may be in now
+  renderSettingsPage();  // the form was drawn from the list before the save: the folder may be in now
   if (before === 0 && repoCount(ui.repos) > 0) {
     loadInfo();
     boardRefresh();
@@ -126,13 +93,5 @@ async function reviewUserSettings() {
 
 function discardUserSettings() {
   if (!confirm("Discard your unsaved changes to your user config?")) return;
-  userSettings.edits.clear();
-  renderUserSettings();
+  loadUserSettings();  // the file is read again: its edits are dropped and the rows drawn anew
 }
-
-$("user-review").addEventListener("click", reviewUserSettings);
-$("user-discard").addEventListener("click", discardUserSettings);
-$("user-reload").addEventListener("click", () => {
-  if (userSettings.edits.size && !confirm("Reload your user config and drop your unsaved changes?")) return;
-  loadUserSettings();
-});
