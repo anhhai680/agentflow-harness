@@ -1,5 +1,7 @@
 # Settings SU1: the catalog Implementation Plan
 
+> **Superseded** by docs/plans/2026-12-03-dashboard-settings-dashboard-settings.md, which follows the spec's §4.13 Contracts.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development (recommended) or executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Give the Settings API what the new page needs: each section's `id`, `group` and `layout`, the response's `groups`, each pack field's `inherited` value and `pack_value`, and a `null` change that removes a pack line so the value below the pack applies again.
