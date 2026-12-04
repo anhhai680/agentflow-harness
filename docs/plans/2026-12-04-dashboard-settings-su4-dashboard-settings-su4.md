@@ -95,7 +95,7 @@ This run's copy of the approved plan `docs/plans/2026-12-04-agentflow-harness-se
   - `folders.listing(home: Path, names: tuple[str, ...], depth: int, exclude: tuple[str, ...]) -> dict`, which answers `{path, parent, found, entries: [{name, repo, pack, inside}], truncated}`.
   - `folders.stat(home, names, depth, exclude) -> dict`, which answers `{found, repo, pack}`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_folders.py`, add a `tree(tmp_path)` fixture that builds the Verification tree under `home = tmp_path / "home"`:
 - `code/a` and `code/b` are git repos (`make_repo` from `test_repo_set`; `a` with a pack, `b` without).
@@ -146,12 +146,12 @@ In `test_repo_set.py`:
   - `resolve` with `MAX_FOLDERS` patched to 3 still adds `more than 3 folders searched; the rest are ignored`.
   - The existing MAX_FOLDERS test still passes unchanged.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_folders.py agentflow/tests/test_repo_set.py --import-mode=prepend -q`
 Expected: FAIL (`ModuleNotFoundError: agentflow.folders`, `AttributeError: Budget`)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `repo_set`:
 - `Budget` replaces `_children`'s `listed` counter. A folder below the root is listed only when `budget.left > 0`, which then drops by one.
@@ -181,7 +181,7 @@ Expected: FAIL (`ModuleNotFoundError: agentflow.folders`, `AttributeError: Budge
 
 The TOCTOU window between `lstat` and `scandir` is accepted: using it needs write access to the home folder.
 
-- [ ] **Step 4: Run them and see them pass**, plus the `dashboard.home_path` callers
+- [x] **Step 4: Run them and see them pass**, plus the `dashboard.home_path` callers
 
 Run, one command at a time:
 - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_folders.py agentflow/tests/test_repo_set.py --import-mode=prepend -q`
@@ -190,7 +190,7 @@ Run, one command at a time:
 
 Expected: PASS; `All checks passed!`
 
-- [ ] **Step 5: Commit point** — `Add the folder listing and a shared budget for the workspace walk`
+- [x] **Step 5: Commit point** — `Add the folder listing and a shared budget for the workspace walk`
 
 ---
 

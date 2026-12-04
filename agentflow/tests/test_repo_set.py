@@ -343,3 +343,16 @@ def test_a_deep_scan_stops_at_max_folders(tmp_path, monkeypatch):
     assert names(found) == ["ra", "rb", "rc"]
     assert [(s.entry, s.reason) for s in found.skipped] == [
         (str(root), "more than 3 folders searched; the rest are ignored")]
+
+
+def test_a_shared_budget_stops_the_walk_and_resolve_keeps_its_note(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    (root / "p" / "q").mkdir(parents=True)
+    (root / "r" / "s").mkdir(parents=True)
+    budget = repo_set.Budget(1)
+    skipped: list[Skipped] = []
+    assert repo_set._children(root, skipped, "r", 3, (), budget) == []
+    assert budget.left == 0 and skipped == []  # a shared budget leaves the note to its owner
+    monkeypatch.setattr(repo_set, "MAX_FOLDERS", 3)
+    found = resolve(settings([root]))
+    assert [s.reason for s in found.skipped] == ["more than 3 folders searched; the rest are ignored"]

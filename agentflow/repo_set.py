@@ -62,24 +62,36 @@ def _probe(check, path: Path) -> bool:
         return False
 
 
+class Budget:
+    """How many more folders a walk may list below its root; each folder listed spends one."""
+
+    def __init__(self, left: int) -> None:
+        self.left = left
+
+
 def _children(root: Path, skipped: list[Skipped], entry: str, depth: int = layers.DEFAULT_WORKSPACE_DEPTH,
-              exclude: tuple[str, ...] = ()) -> list[Path]:
+              exclude: tuple[str, ...] = (), budget: Budget | None = None) -> list[Path]:
     """The folders below `root`, at most `depth` levels down, that look like repositories: not hidden, not a
     symlink, holding `.git`. A repository's folder is never searched further, and neither is a folder below the root
     that `exclude` names. Each listing is read whole, but at most `MAX_CHILDREN` of its names are examined, in name
-    order, and at most `MAX_FOLDERS` folders are listed below the root. An unreadable folder below the root is
-    simply not searched."""
+    order, and at most `MAX_FOLDERS` folders are listed below the root (a `budget` the caller passes is spent
+    instead, shared with its other walks; the `Skipped` note is then the caller's to make). An unreadable folder
+    below the root is simply not searched."""
     out: list[Path] = []
-    listed = 0
+    own = budget is None
+    if budget is None:
+        budget = Budget(MAX_FOLDERS)
+    refused = False
 
     def walk(folder: Path, level: int) -> None:
-        nonlocal listed
+        nonlocal refused
         if folder != root:
-            listed += 1
-            if listed > MAX_FOLDERS:
-                if listed == MAX_FOLDERS + 1:
+            if budget.left <= 0:
+                if own and not refused:
                     skipped.append(Skipped(entry, f"more than {MAX_FOLDERS} folders searched; the rest are ignored"))
+                refused = True
                 return
+            budget.left -= 1
         try:
             with os.scandir(folder) as scan:
                 found = sorted(scan, key=lambda e: e.name)
@@ -105,6 +117,17 @@ def _children(root: Path, skipped: list[Skipped], entry: str, depth: int = layer
 
     walk(root, 1)
     return out
+
+
+def home_path(path: Path) -> str:
+    """`path` as a user file writes it: `~` or `~/...` under the home directory, else as it is."""
+    try:
+        home, path = Path.home().resolve(), Path(path).resolve()
+    except (OSError, RuntimeError):
+        return str(path)
+    if path == home:
+        return "~"
+    return "~/" + path.relative_to(home).as_posix() if path.is_relative_to(home) else str(path)
 
 
 def _excluded_folder(folder: Path, exclude: tuple[str, ...]) -> bool:

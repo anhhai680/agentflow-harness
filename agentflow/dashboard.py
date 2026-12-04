@@ -642,15 +642,7 @@ class DashboardServer(ThreadingHTTPServer):
         self.server_close()
 
 
-def home_path(path: Path) -> str:
-    """`path` as a user file writes it: `~` or `~/...` under the home directory, else as it is."""
-    try:
-        home, path = Path.home().resolve(), Path(path).resolve()
-    except (OSError, RuntimeError):
-        return str(path)
-    if path == home:
-        return "~"
-    return "~/" + path.relative_to(home).as_posix() if path.is_relative_to(home) else str(path)
+home_path = repo_set.home_path
 
 
 def _checked_bind(host: str, token: str) -> None:
