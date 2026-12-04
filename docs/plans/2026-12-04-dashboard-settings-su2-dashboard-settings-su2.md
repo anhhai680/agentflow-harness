@@ -243,7 +243,7 @@ Commit (interactive only): `git add agentflow/dashboard_ui/run.js agentflow/dash
   - `undoEdit(field, scope)`.
   - `setEdit(field, value, scope)` calls `refreshRow(field, scope, false)` and then `scope.update(field)`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_layer_of_gives_the_chip_table():
@@ -320,12 +320,12 @@ These are deleted:
 - `test_each_settings_field_says_where_it_saves` (D5). Task 3's footer test replaces it.
 - `test_a_field_row_names_where_it_saves_and_points_a_user_set_field_to_your_settings`, replaced by `test_an_overridden_pack_field_links_to_its_your_settings_field`.
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "layer_of or read_as_people or edits_against_nothing or use_default or overridden_pack or lines_field or cleared_user" --import-mode=prepend -q`
 Expected: FAIL. `layerOf` and `sameValue` aren't defined, and the row is still the old two-column one.
 
-- [ ] **Step 3: Implement the helpers in `settings.js`**
+- [x] **Step 3: Implement the helpers in `settings.js`**
 
 - `sameValue` compares canonical JSON: object keys sorted recursively, `undefined` read as `null`.
 - `shown` renders a boolean as `on`/`off` and a map as `k: v` in its own key order.
@@ -343,7 +343,7 @@ Expected: FAIL. `layerOf` and `sameValue` aren't defined, and the row is still t
   - Anything else gives `""`.
 - `userSectionOf` gives the id of the section whose `fields` hold the same key.
 
-- [ ] **Step 4: Rebuild `setEdit`, the controls and the row**
+- [x] **Step 4: Rebuild `setEdit`, the controls and the row**
 
 - `setEdit` deletes the edit when `sameValue(value, baseOf(field))` and sets it otherwise. The old `unset` special case is subsumed.
 - Every control reads `valueOf` and `placeholderOf`:
@@ -359,12 +359,12 @@ Expected: FAIL. `layerOf` and `sameValue` aren't defined, and the row is still t
 - `undoEdit` deletes the edit, then calls `refreshRow(..., true)` and `scope.update(field)`.
 - Delete `saveBadge` and `same`.
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 6: Lint, then the commit point**
+- [x] **Step 6: Lint, then the commit point**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit (interactive only): `git add agentflow/dashboard_ui/settings.js agentflow/tests/test_dashboard_js.py && git commit -m "Give each Settings field a layer chip and its one action, and link an overridden pack field to Your settings"`

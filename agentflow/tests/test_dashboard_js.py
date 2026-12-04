@@ -1447,18 +1447,15 @@ def test_a_heading_toggles_its_group_and_a_dot_carries_the_strongest_mark():
 
 
 # ---- two-level Settings: Your settings, the save badges and the empty start (W4)
-USER_UI =[DOM_STUB, "repos.js", "settings.js", "user_settings.js"]
+USER_UI = [DOM_STUB, "repos.js", "settings.js", "user_settings.js"]
+ROW_UI = [VIEWS_STUB, DOM_STUB, "run.js", "repos.js", "settings.js", "user_settings.js"]
 FORM_STUB = str(Path(__file__).parent / "fixtures" / "js" / "_form_stub.js")
 USER_FORM = [FORM_STUB, "repos.js", "settings.js", "user_settings.js"]
 # An element that keeps its listeners, so a test can type into a field and read the edit it makes.
 REC_EL = ("el = (tag, p, ...c) => { const n = {tag, p: p || {}, c: c.flat().filter((x) => x), on: {}, classList: {toggle() {}},"
-          " addEventListener(t, f) { n.on[t] = f; }}; return n; }; globalThis.Node = Object;"
+          " addEventListener(t, f) { n.on[t] = f; }, replaceChildren(...k) { n.c = k.flat().filter((x) => x); }, replaceWith() {}};"
+          " return n; }; globalThis.Node = Object;"
           "var updated = 0; var scope = {edits: new Map(), rows: new Map(), update: () => { updated++; }};")
-
-
-def test_each_settings_field_says_where_it_saves():
-    assert js([DOM_STUB, "settings.js"], "saveBadge({target: 'user'}, 'billing')", None) == "saves to: your user config"
-    assert js([DOM_STUB, "settings.js"], "saveBadge({target: 'project'}, 'billing')", None) == "saves to: billing"
 
 
 def test_a_lines_field_sends_one_entry_per_line():
@@ -1487,7 +1484,7 @@ def test_unsaved_user_edits_never_hold_up_a_repository_switch():
 def test_a_lines_field_is_a_textarea_that_sends_its_lines_to_its_own_scope():
     field = {"key": ["workspace", "roots"], "label": "Roots", "kind": "list", "lines": True, "value": ["~/a"], "present": True,
              "source": "user", "optional": True, "target": "user"}
-    got = js(USER_UI, REC_EL + """const row = fieldRow(args, scope); const box = row.c[1];
+    got = js(USER_UI, REC_EL + """const row = fieldRow(args, scope); const box = row.c[1].c[0];
       box.value = " ~/a \\n\\n/b\\n"; box.on.input(); const sent = [...scope.edits.values()];
       box.value = "~/a"; box.on.input(); const back = scope.edits.size;
       box.value = ""; box.on.input();
@@ -1502,28 +1499,80 @@ def test_a_lines_field_is_a_textarea_that_sends_its_lines_to_its_own_scope():
 def test_a_cleared_user_field_the_file_does_not_set_is_not_sent():
     field = {"key": ["workspace", "roots"], "label": "Roots", "kind": "list", "lines": True, "value": [], "present": False,
              "source": "engine", "optional": True, "target": "user"}
-    got = js(USER_UI, REC_EL + """const box = fieldRow(args, scope).c[1];
+    got = js(USER_UI, REC_EL + """const box = fieldRow(args, scope).c[1].c[0];
       box.value = "\\n  \\n"; box.on.input(); const blank = scope.edits.size;
       const port = fieldRow({key: ['dashboard', 'port'], label: 'Port', kind: 'int', value: 8765, present: false, source: 'engine',
-                             optional: true, target: 'user'}, scope).c[1];
+                             optional: true, target: 'user'}, scope).c[1].c[0];
       port.value = ""; port.on.input(); [blank, scope.edits.size, updated]""", field)
     assert got == [0, 0, 2]
 
 
-def test_a_field_row_names_where_it_saves_and_points_a_user_set_field_to_your_settings():
+def test_layer_of_gives_the_chip_table():
+    cases = [  # field -> [chip, text, action, actionText]
+        ({"present": True, "inherited": 45, "inherited_source": "engine", "value": 45}, ["same", "this pack = default", "remove", "Remove the line"]),
+        ({"present": True, "inherited": {"a": 1, "b": 2}, "inherited_source": "engine", "value": {"b": 2, "a": 1}}, ["same", "this pack = default", "remove", "Remove the line"]),
+        ({"present": True, "inherited": 30, "inherited_source": "starter:python-uv", "value": 90}, ["pack", "this pack", "default", "Use default (30)"]),
+        ({"present": True, "inherited": False, "inherited_source": "engine", "value": True}, ["pack", "this pack", "default", "Use default (off)"]),
+        ({"present": True, "value": "x"}, ["pack", "this pack", None, None]),
+        ({"present": False, "source": "engine", "value": 3}, ["layer", "engine default", None, None]),
+        ({"present": False, "source": "starter:python-uv", "value": 3}, ["layer", "starter python-uv", None, None]),
+        ({"present": False, "source": "project", "value": None}, ["builtin", "built-in default", None, None]),
+        ({"present": False, "source": "user", "value": 2, "readonly": "set in your user config (/u), which overrides the pack"}, ["user", "your config", None, None]),
+        ({"present": True, "inherited": 1, "inherited_source": "engine", "source": "project", "value": "@a.b", "readonly": "a reference"}, ["note", "read only", None, None]),
+        ({"target": "user", "present": True, "value": 5}, ["mine", "set by you", "clear", "Clear mine"]),
+        ({"target": "user", "present": True, "value": 5, "readonly": "locked"}, ["mine", "set by you", None, None]),
+        ({"target": "user", "present": False, "value": 25}, ["unset", "not set", None, None]),
+    ]
+    for field, want in cases:
+        got = js([DOM_STUB, "settings.js"], "(({chip, text, action, actionText}) => [chip, text, action, actionText || null])(layerOf(args))", field)
+        assert got == want, field
+
+
+def test_values_read_as_people_write_them():
+    got = js([DOM_STUB, "settings.js"], "args.map(shown)", [None, [], ["a", "b"], {"build": "opus", "plan": "x"}, True, False, 0, "s"])
+    assert got == ["not set", "none", "a, b", "build: opus, plan: x", "on", "off", "0", "s"]
+    assert js([DOM_STUB, "settings.js"], "[sameValue({a: [1, {b: 2, c: 3}]}, {a: [1, {c: 3, b: 2}]}), sameValue(undefined, null), sameValue([1, 2], [2, 1])]", None) == [True, True, False]
+
+
+def test_a_user_field_your_file_does_not_set_edits_against_nothing():
+    field = {"key": ["dashboard", "port"], "label": "Port", "kind": "int", "value": 8765, "present": False, "source": "engine",
+             "optional": True, "target": "user"}
+    got = js(USER_UI, REC_EL + """const ctl = fieldRow(args, scope).c[1].c[0];
+      const ph = ctl.p.placeholder, shownValue = String(ctl.p.value);
+      ctl.value = "8765"; ctl.on.input(); const sent = [...scope.edits.values()];
+      ctl.value = ""; ctl.on.input(); [ph, shownValue, sent, scope.edits.size]""", field)
+    assert got == ["not set · repos use 8765", "", [{"key": ["dashboard", "port"], "value": 8765}], 0]
+    flag = {**field, "key": ["workspace", "graph"], "kind": "bool", "value": False}
+    sel = js(USER_UI, REC_EL + "const s = fieldRow(args, scope).c[1].c[0]; [s.tag, s.c.map((o) => [o.p.value, o.p.text])]", flag)
+    assert sel == ["select", [["", "not set · repos use off"], ["true", "on"], ["false", "off"]]]
+
+
+def test_use_default_removes_the_line_and_undo_brings_it_back():
+    field = {"key": ["defaults", "gate_timeout_min"], "label": "Gate timeout", "kind": "int", "value": 90, "present": True,
+             "source": "project", "inherited": 30, "inherited_source": "engine", "target": "project", "help": "h"}
+    got = js(USER_UI, REC_EL + """const row = fieldRow(args, scope); const side = scope.rows.get(keyId(args.key)).side;
+      const before = side.c.map((n) => n.p.text); side.c[1].p.onclick();
+      const after = scope.rows.get(keyId(args.key)); const sent = [...scope.edits.values()];
+      const notes = after.side.c.map((n) => n.p.text); const ph = after.row.c[1].c[0].p.placeholder;
+      after.side.c[2].p.onclick(); [before, sent, notes, ph, scope.edits.size, row.p.class]""", field)
+    assert got[0] == ["this pack", "Use default (30)"]
+    assert got[1] == [{"key": ["defaults", "gate_timeout_min"], "value": None}]
+    assert got[2] == ["this pack", "line removed: uses 30", "↺ Undo"] and got[3] == "line removed · uses 30"
+    assert got[4] == 0 and got[5] == "frow"
+
+
+def test_an_overridden_pack_field_links_to_its_your_settings_field():
     ro = "set in your user config (/home/u/.config/agentflow/config.yaml), which overrides the pack"
-    field = {"key": ["dashboard", "port"], "label": "Port", "kind": "int", "value": 9000, "source": "user", "target": "project",
-             "readonly": ro, "hint": "change it under Your settings"}
-    texts = js(USER_UI, REC_EL + """ui = {repos: {repos: [{id: 'billing-1a2b', name: 'billing', state: 'live'}]}, repo: null, multi: false};
-      const row = fieldRow(args, scope);
-      const all = []; const walk = (n) => { if (n.p && n.p.text !== undefined) all.push(n.p.text); (n.c || []).forEach(walk); }; walk(row);
-      [all, row.c[1].p.id, row.c[1].p.disabled]""", field)
-    assert texts[1] == "cfg-dashboard-port" and texts[2] is True
-    assert "saves to: billing" in texts[0]
-    assert texts[0].index(ro) < texts[0].index("change it under Your settings")  # the hint follows the read-only note
-    user = js(USER_UI, REC_EL + "ui = {repos: null, repo: null}; fieldRow(args, scope).c.map((n) => n.p.text)",
-              {**field, "target": "user", "readonly": None, "hint": None})
-    assert "saves to: your user config" in user
+    field = {"key": ["hitl", "remind_after_h"], "label": "Remind after", "kind": "int", "value": 2, "present": True, "source": "user",
+             "target": "project", "readonly": ro, "hint": "change it under Your settings", "pack_value": 4}
+    user = {"sections": [{"id": "budgets", "fields": [{"key": ["defaults", "run_budget_usd"]}]},
+                         {"id": "reminders", "fields": [{"key": ["hitl", "remind_after_h"]}]}]}
+    got = js(ROW_UI, REC_EL + """ui = {repo: null}; userSettings.data = args.user; const row = fieldRow(args.field, scope);
+      const over = row.c[3]; const all = []; const walk = (n) => { if (n && n.p && n.p.text !== undefined) all.push(n.p.text);
+      ((n && n.c) || []).forEach((k) => typeof k === "string" ? all.push(k) : walk(k)); }; walk(over);
+      [all.join(""), over.c.find((n) => n.tag === "a").p.href, row.c[1].c[0].p.disabled]""", {"field": field, "user": user})
+    assert got[0] == "Your user config sets 2 over this pack's 4. Change it in Your settings ▸"
+    assert got[1] == "#/settings/you/reminders?key=hitl.remind_after_h" and got[2] is True
 
 
 def test_a_user_config_that_cannot_be_edited_renders_every_field_disabled():
@@ -1535,7 +1584,7 @@ def test_a_user_config_that_cannot_be_edited_renders_every_field_disabled():
                  "source": "engine", "optional": True, "target": "user"}]}]}
     got = js(USER_FORM, REC_EL + """ui = {repos: {repos: [{id: 'a'}]}, repo: null};
       userSettings.data = args; renderUserSettings();
-      const inputs = nodes['user-form'].kids[0].c.slice(2).map((row) => row.c[1]);
+      const inputs = nodes['user-form'].kids[0].c.slice(2).map((row) => row.c[1].c[0]);
       [inputs.map((i) => i.p.disabled), nodes['user-status'].textContent, nodes['user-review'].disabled, nodes['user-path'].textContent]""",
              data)
     assert got[0] == [True, True]
