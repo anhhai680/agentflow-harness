@@ -631,7 +631,7 @@ Run the command from Step 2, then `uv run --no-project --with pyyaml --with pyte
   - The tick calls it when `cfg.ci.get("keep_mergeable", [])` isn't empty and `not pass_running(repo)`, and logs one line.
   - Any exception from the spawn is logged and the tick goes on.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_queue_starts_no_pass_when_off(qrepo, monkeypatch):     # spawn_pr_sync never called
@@ -641,18 +641,18 @@ def test_queue_skips_the_pass_while_one_holds_the_lock(qrepo, monkeypatch)
 def test_a_failed_pass_start_never_stops_the_queue(qrepo, monkeypatch)  # spawn raises OSError -> modules still start
 ```
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_next_queue.py --import-mode=prepend -q -k pass`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `spawn_pr_sync` and the tick call**
+- [x] **Step 3: Implement `spawn_pr_sync` and the tick call**
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run the command from Step 2, without `-k`.
 
-- [ ] **Step 5: Lint, then commit** "Start a sync-prs pass in the background from the queue".
+- [x] **Step 5: Lint, then commit** "Start a sync-prs pass in the background from the queue".
 
 **Depends on:** Task 6
 
