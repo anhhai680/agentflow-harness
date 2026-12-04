@@ -14,7 +14,12 @@ step, plus the step's `forbid`. Each round is:
 2. All passing or skipped: in a vuln run with `vuln.dependency_review`, GitHub's dependency review of the pushed head
    must name no new advisory at or above `vuln.min_severity` (`vuln.review_dependencies`); a hit is a `new_advisory`
    stop and a review that cannot be read a `dependency_review_failed` one, and a person's approval accepts that head
-   only. Then refresh the pull request's body and mark it ready. A run of a lane `ci.auto_merge` lists then merges
+   only. With `verify.evidence: ci` (and the audit's `waiting_ci` finding), the named checks (`verify.ci_checks`) of the
+   pushed commit must pass first (`_evidence`, `ci_evidence.judge`): `ci_evidence` is recorded and the conformance
+   audit run again. A named check that fails takes the fix path below; one that is still running past
+   `ci.timeout_min` is a `ci_failed` stop; one that never reports within `ci.appear_min` is `ci_evidence_missing`,
+   and the verify gates run in full on the pushed tree instead (`ci_local_verified`; a failure goes to the fix path).
+   No pull request is marked ready or merged for a commit with neither (`_evidenced`). Then refresh the pull request's body and mark it ready. A run of a lane `ci.auto_merge` lists then merges
    the pull request itself when it is eligible and mergeable (`_auto_merge`, `auto_merge.py`); every other run, and
    an eligible one that is not mergeable, finishes with the pull request ready for review.
 
@@ -35,21 +40,27 @@ from __future__ import annotations
 import re
 import subprocess
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from agentflow import auto_merge, claim_sync, overlays
 from agentflow.autonomy import AUTO_BY
+from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, effective_ci_paths, judge
 from agentflow.config import Config, Phase, Step
-from agentflow.conformance import probe_before_push
+from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
-from agentflow.gates import gates_ok, run_gates
+from agentflow.gate_report import failed_paths
+from agentflow.gates import failure_report, gates_ok, record_results, run_gates
+from agentflow.gates import resolve as resolve_gates
 from agentflow.gitops import (
     GhError,
     GitError,
     MergeState,
     base_contained,
+    changed_since,
+    check_runs_at,
     delete_remote_branch,
     head,
     job_log,
@@ -61,9 +72,10 @@ from agentflow.gitops import (
     pr_merge_state,
     push,
     rerun_failed,
+    statuses_at,
     update_pr_body,
 )
-from agentflow.guards import changed_paths
+from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
 from agentflow.issue_status import link
 from agentflow.sync_lane import DEFAULT_ROUNDS, MERGEABLE_TRIES
@@ -134,6 +146,11 @@ class CILane:
                 if review in REVIEW_STOPS:
                     self._ci_raise(review, key, summary)
                     return "stopped"
+                if self._needs_evidence(self._pushed_sha()):  # CI's named checks stand in for the verify gates
+                    verdict, detail, checks = self._evidence(key)
+                    if verdict == "stopped":
+                        return "stopped"
+            if verdict == "pass":
                 if self._ready(key, url) != "done":
                     return "stopped"
                 if not auto_merge.listed(self.cfg, lane):
@@ -290,6 +307,100 @@ class CILane:
             self.run.emit("run_hold_ended", key=key)
         return False
 
+    # -- `verify.evidence: ci`: the named checks on the pushed commit stand in for the verify gates
+
+    _judged: Judgement | None = None  # what `_ci_evidence` last read, for the failed names and links
+    _local_failed: tuple = ()  # the failed results of the last `_local_full_verify`
+
+    def _needs_evidence(self, sha: str) -> bool:
+        """Whether the pull request may not be ready or merged yet: `verify.evidence` is `ci`, the audit left the verify
+        gates to CI (a `waiting_ci` finding, or one a `ci_evidence` event met) and `sha` has neither a `ci_evidence`
+        event nor a full local pass of the verify gates (`ci_local_verified`) of its own."""
+        if self.cfg.verify.evidence != "ci" or not sha:
+            return False
+        events = self.run.events.read()
+        left = any(f.get("status") == "waiting_ci" or f.get("via") == "ci_evidence"
+                   for e in events if e["type"] == "conformance_checked" for f in e.get("obligations") or [])
+        if not left:
+            return False
+        return not (satisfied_by_ci(events, sha)
+                    or any(e["type"] == "ci_local_verified" and e.get("sha") == sha for e in events))
+
+    def _evidenced(self) -> bool:
+        """The negation of `_needs_evidence` for the commit pushed last: `_ready` and `_auto_merge` ask it again."""
+        return not self._needs_evidence(self._pushed_sha())
+
+    def _ci_evidence(self, key: str, sha: str, waited_s: float) -> Literal["met", "failed", "pending", "missing"]:
+        """Read the named checks of `sha` (its check runs and commit statuses, nothing of another commit) and record
+        them: `ci_evidence` when all passed, `ci_evidence_missing` when a name has not reported `appear_min` minutes
+        after `waited_s` began. A name still unreported before that is `pending`."""
+        names = list(self.cfg.verify.ci_checks)
+        judged = judge(check_runs_at(self.worktree, sha), statuses_at(self.worktree, sha), names)
+        self._judged = judged
+        if judged.state == "met":
+            self.run.emit("ci_evidence", key=key, sha=sha, checks=[c.as_event() for c in judged.counted])
+            return "met"
+        if judged.state == "missing":
+            if waited_s < float(self.cfg.ci["appear_min"]) * 60:
+                return "pending"
+            self.run.emit("ci_evidence_missing", key=key, sha=sha, missing=list(judged.missing))
+        return judged.state
+
+    def _evidence(self, key: str) -> tuple[Verdict, str, list[dict]]:
+        """The verdict on the pushed commit's CI evidence: `pass` (recorded, conformance re-audited), `fail` (a named
+        check failed, or the local run that stood in for a check that never reported: the checks are the failures,
+        for the fix round) or `stopped` (still pending after `ci.timeout_min`, or the run was paused)."""
+        sha = self._pushed_sha()
+        poll, limit = float(self.cfg.ci["poll_s"]), float(self.cfg.ci["timeout_min"]) * 60
+        started = time.monotonic()
+        while True:
+            waited = time.monotonic() - started
+            state = self._ci_evidence(key, sha, waited)
+            if state == "met":
+                self._recheck(key, sha)
+                return "pass", "", []
+            if state == "failed":
+                judged = self._judged or Judgement(state="failed")
+                urls = {c.name: c.url for c in judged.counted}
+                rows = [{"name": n, "bucket": "fail", "link": urls.get(n, ""),
+                         **({} if JOB_LINK.search(urls.get(n, "")) else {"detail": f"{n} did not pass on {sha[:12]}"})}
+                        for n in judged.failed]
+                return "fail", ", ".join(judged.failed), rows
+            if state == "missing":
+                missing = ", ".join(self._judged.missing) if self._judged else ""
+                if self._local_full_verify(key):
+                    self._recheck(key, "")
+                    return "pass", "", []
+                failed = self._local_failed
+                return "fail", f"{missing} never reported; the full local run failed: " + ", ".join(r.name for r in failed), [
+                    {"name": r.name, "bucket": "fail", "link": "", "detail": failure_report([r])} for r in failed]
+            if waited >= limit:
+                names = ", ".join(self.cfg.verify.ci_checks)
+                self._ci_stop(key, f"CI's check(s) {names} had not settled on {sha[:12]} after {self.cfg.ci['timeout_min']} "
+                                   "minutes: nothing is merged or marked ready without them.")
+                return "stopped", "", []
+            time.sleep(poll)
+            self.run.refresh()
+            if halted(self.run.state["status"]):
+                return "stopped", "", []
+
+    def _local_full_verify(self, key: str) -> bool:
+        """Run the verify gates at the full tier on the pushed tree, as the stand-in for a check that never reported.
+        The results are recorded, so `gates:verify` is satisfied again by them, and a pass writes `ci_local_verified`
+        for the commit. On a failure `_local_failed` holds the failed results."""
+        tree = snapshot(self.worktree)
+        results = run_gates(self.cfg, EVIDENCE_GATE_SET, self.worktree, self.run.gate_log_dir(key))
+        record_results(self.run, key, results, tree, with_tail=True)
+        self._local_failed = tuple(r for r in results if not (r.passed or r.skipped))
+        if gates_ok(results):
+            self.run.emit("ci_local_verified", key=key, sha=self._pushed_sha())
+            return True
+        return False
+
+    def _recheck(self, key: str, ci_sha: str) -> None:
+        """Audit the obligations again after the evidence: `conformance_checked` is the PR body's Conformance section."""
+        recheck(self.cfg, self.run, self.worktree, self.ctx, key, ci_sha=ci_sha)
+
     def _report(self, key: str, checks: list[dict]) -> str:
         """The failed checks with the tail of each job's log, the log itself kept in the run."""
         keep = int(self.cfg.context.gate_output_lines)
@@ -298,6 +409,9 @@ class CILane:
         parts: list[str] = []
         seen: set[str] = set()
         for check in failed_checks(checks):
+            if check.get("detail"):  # evidence the runner judged itself (no GitHub job): the text is the report
+                parts.append(f"### {check.get('name')}\n\n```\n{check['detail']}\n```")
+                continue
             link = str(check.get("link") or "")
             match = JOB_LINK.search(link)
             if match is None:
@@ -324,9 +438,31 @@ class CILane:
         if fix is None:
             raise ValueError(f"step {key}: a ci step needs `fix` (agentflow validate checks this)")
         plain = Phase(name=phase.name, agent=phase.agent, model=None, skip_if=None, steps=[])
-        self._ci_report = self._report(key, checks)  # kept for this round's `ci_round` event
-        return self.run_agent_step(plain, fix, f"{key}/{fix.id}-{round_}",
-                                   extra={"ci_report": self._ci_report}, role=fix.role)
+        self._ci_report = self._report(key, checks)  # kept for this round's `ci_report` and `ci_round` event
+        extra = {"ci_report": self._ci_report}
+        if self.cfg.verify.evidence == "ci":
+            # CI is the evidence: a fix may not edit what CI runs on, and its gates run at the affected tier over what
+            # the run changed and the files the failed output names (`lanes._gate_tier`)
+            fix = replace(fix, forbid=[*fix.forbid, *effective_ci_paths(self.cfg.verify.ci_paths)])
+            paths = self._ci_fix_paths(fix, self._ci_report)
+            if paths:
+                extra["ci_fix_paths"] = "\n".join(paths)
+        return self.run_agent_step(plain, fix, f"{key}/{fix.id}-{round_}", extra=extra, role=fix.role)
+
+    def _ci_fix_paths(self, fix: Step, report: str) -> list[str]:
+        """The paths a CI fix's gates run over at the affected tier: what the run changed since its fork commit, then
+        the tracked files the failure `report` names that the gates' `affected.paths` match. None (empty) when the fork
+        commit or the changes cannot be read: the gates then run in full."""
+        base = self.run.state.get("base_sha")
+        if not fix.gates or not isinstance(base, str) or not base:  # a fix with no gates has nothing to scope
+            return []
+        try:
+            changed = changed_since(self.worktree, base)
+        except GitError:
+            return []
+        patterns = [p for g in resolve_gates(self.cfg, fix.gates) if g.affected is not None for p in g.affected.paths]
+        named = failed_paths(None, report, self._tracked_paths(), patterns) if patterns else []
+        return list(dict.fromkeys([*changed, *named]))
 
     def _push(self, key: str, round_: int, checks: list[dict]) -> bool:
         """Push the fix commit; in a vuln run only once the probe on it passed (`probe_before_push`): the commit
@@ -364,6 +500,8 @@ class CILane:
         return True
 
     def _ready(self, key: str, url: str) -> Outcome:
+        if not self._evidenced():  # never ready on CI's word for another commit, or on none
+            return self._no_evidence(key)
         try:
             update_pr_body(self.worktree, url, self.write_pr_body())
             mark_pr_ready(self.worktree, url)
@@ -374,11 +512,19 @@ class CILane:
             self.run.emit("pr_marked_ready", by=AUTO_BY, url=url, key=key)
         return "done"
 
+    def _no_evidence(self, key: str) -> Literal["stopped"]:
+        sha = self._pushed_sha()
+        self._ci_stop(key, f"There is no CI evidence for the pushed commit {sha[:12] or '(none)'}: the pull request is "
+                           "not marked ready or merged without it.")
+        return "stopped"
+
     def _auto_merge(self, phase: Phase, key: str, url: str) -> MergeOutcome:
         """Merge the ready pull request when its lane is listed and it is eligible and mergeable: "done" (merged,
         or skipped with `auto_merge_skipped`, the step finished either way), "stopped", or "wait" (CI must pass again
         first). Nothing is merged for a run that is paused or ended by now."""
         sha = self._pushed_sha()
+        if not self._evidenced():  # the sha may have moved since the evidence (a sync pushed): CI must speak for it
+            return self._no_evidence(key)
         lane = str(self.run.state.get("pipeline") or "")
         security = overlays.security_path(self.cfg, self.ctx)
         reason = auto_merge.eligibility(self.cfg, self.run.events.read(), lane, security, self._vuln_changed(sha))

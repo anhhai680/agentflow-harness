@@ -319,7 +319,7 @@ def test_a_link_that_failed_at_finish_is_tried_again_each_ci_round_until_it_hold
 
     monkeypatch.setattr(ci_lane, "link", link)
     gh.play(FAIL, PASS)
-    flow_repo.configure(PIPE, autopilot=True)
+    flow_repo.configure(AT_FINISH, autopilot=True)
     flow_repo.script({RED: [GOOD_TEST], "build/fix": [FIXED]})
     run = start(flow_repo.cfg, flow_repo.root, "bug", {"issue": "7"}, RunOptions())
     assert go(flow_repo, run) == "awaiting_approval"
@@ -465,6 +465,7 @@ def test_a_gh_error_at_the_timeout_with_the_watch_off_stops_as_today(flow_repo, 
 # --------------------------------------------------------------------------- the early draft pull request (`ci.early_pr_after`)
 
 EARLY = {**PIPE, "ci": {**PIPE["ci"], "early_pr_after": "verify"}}
+AT_FINISH = {**PIPE, "ci": {**PIPE["ci"], "early_pr_after": ""}}  # the pack keeps the draft PR for `finish`
 EARLY_KEY = "verify/early_pr"
 REVIEW = "review/branch_review"
 
@@ -508,6 +509,18 @@ def test_the_draft_pr_opens_when_verify_is_approved(flow_repo, gh):
         "Early draft: review is still running. The runner audits conformance and updates this description before it "
         "marks the pull request ready.")
     assert not render_pr_body(run).startswith("Early draft")
+
+
+def test_default_pack_opens_draft_after_verify(flow_repo, gh):
+    gh.play(PASS)
+    assert "early_pr_after" not in PIPE["ci"]  # the pack says nothing: the engine's default applies
+    run = to_ship(flow_repo, PIPE)
+    assert go(flow_repo, run) == "done"
+    (opened,) = flow_repo.events(run, "pr_opened")
+    assert opened["early"] is True and opened["key"] == EARLY_KEY
+    assert position(run, "phase_approved", phase="verify") < position(run, "pr_opened") < position(
+        run, "agent_started", step=REVIEW)
+    assert [c for c in gh.calls() if c[:2] == ["pr", "create"]][0].count("--draft") == 1
 
 
 def test_finish_updates_the_early_pr_instead_of_opening_one(flow_repo, gh, git, tmp_path):
@@ -607,7 +620,7 @@ def test_dry_run_shows_the_early_pr(flow_repo, capsys):
     out = capsys.readouterr().out
     assert out.count(line) == 1
     assert out.index("verify/verify") < out.index(line) < out.index("\nreview:")
-    flow_repo.configure(PIPE, autopilot=True)
+    flow_repo.configure(AT_FINISH, autopilot=True)
     assert main(["run", "bug", "--task", "x", "--dry-run", "--config", str(flow_repo.cfg.path)]) == 0
     assert "early draft PR" not in capsys.readouterr().out
 
@@ -656,7 +669,7 @@ def test_a_matching_head_with_green_checks_is_marked_ready(flow_repo, gh):
 
 def test_without_an_early_pr_the_head_is_never_read(flow_repo, gh):
     gh.play(PASS)
-    run = to_ship(flow_repo)
+    run = to_ship(flow_repo, AT_FINISH)
     assert go(flow_repo, run) == "done"
     assert not head_reads(gh) and gh.did("pr", "ready", URL)
 

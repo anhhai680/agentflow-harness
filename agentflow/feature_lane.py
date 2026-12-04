@@ -1410,7 +1410,7 @@ class FeatureLane:
         except (GitError, subprocess.CalledProcessError) as exc:
             raise_hitl(self.cfg, self.run, "blocked", key, f"Could not read HEAD of {self.worktree}: {exc}")
             return "stopped"
-        if not audit(self.cfg, self.run, self.worktree, self.ctx, key):  # on the tree to be pushed, before the push
+        if not audit(self.cfg, self.run, self.worktree, self.ctx, key, executor=self):  # on the tree to be pushed, before the push
             return "stopped"
         if not self._unmoved(key, sha) or not clean_tree(self.cfg, self.run, self.worktree, key):
             return "stopped"
@@ -1611,6 +1611,13 @@ def _questions_for(events: list[dict], answered: dict) -> list[dict]:
 
 def _section(title: str, lines: list[str]) -> str:
     return f"## {title}\n\n" + ("\n".join(lines) if lines else "(none)")
+
+
+def _untested_paths(events: list[dict]) -> list[str]:
+    """The paths of the verify step's latest `untested_paths` event (the changed files no local test covers), or none."""
+    latest = [e for e in events if e.get("type") == "untested_paths" and e.get("key") == verification.VERIFY_KEY]
+    paths = latest[-1].get("paths") if latest else None
+    return [p for p in paths if isinstance(p, str) and p] if isinstance(paths, list) else []
 
 
 def _gate_lines(state: dict) -> list[str]:
@@ -1895,7 +1902,8 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) ->
         f"Plan: `{plan}`" if plan else "Plan: none",
         spend_line,
         _section("Gates", _gate_lines(state)),
-        _section("Verification", verification.render_pr(found, story, verification.stale_sha(events))),
+        _section("Verification", verification.render_pr(found, story, verification.stale_sha(events),
+                                                        _untested_paths(events))),
         _conformance(run, events),
         (_IMPACT_HELD[run.id] if run.id in _IMPACT_HELD else _impact_section(run))[0],
         _section("Skipped steps", _skipped_lines(state)),

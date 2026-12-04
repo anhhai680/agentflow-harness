@@ -8,6 +8,7 @@ function except `read_story`."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -20,6 +21,7 @@ VERIFY_KEY = "verify/verify"
 REVIEW_FIX_KEY = "review/fix_findings"
 NO_EVIDENCE = "verify reported no evidence"
 NOT_RUN = "verify did not run"
+UNTESTED_LINE = "Changed files with no local tests: "
 MAX_ITEMS = 40  # items kept of each list
 MAX_TEXT = 300  # characters of one text
 
@@ -162,15 +164,20 @@ def render_prompt(found: bool, story: Story | None) -> str:
     return "\n".join(_lines(story, True, "")) if story else NO_EVIDENCE
 
 
-def render_pr(found: bool, story: Story | None, stale: str | None) -> list[str]:
+def render_pr(found: bool, story: Story | None, stale: str | None, untested: Sequence[str] = ()) -> list[str]:
     """The story for the pull request body, without the gates (its own section has them). Every model text is a code
     span, so nothing in it renders or links. `stale` is the sha of a review fix made after verify, which every
-    criterion that ran is marked with."""
+    criterion that ran is marked with. `untested` (verify with CI as the evidence) are the changed paths no local
+    test covers: one more line names each in a code span."""
     if not found:
-        return [NOT_RUN]
-    if story is None:
-        return [NO_EVIDENCE]
-    return _lines(story, False, f" (before review fix {stale})" if stale else "", _span)
+        lines = [NOT_RUN]
+    elif story is None:
+        lines = [NO_EVIDENCE]
+    else:
+        lines = _lines(story, False, f" (before review fix {stale})" if stale else "", _span)
+    if untested:
+        lines.append(UNTESTED_LINE + ", ".join(_span(p) for p in untested))
+    return lines
 
 
 def read_story(run: Run) -> tuple[bool, Story | None]:
