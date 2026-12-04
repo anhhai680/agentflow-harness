@@ -609,23 +609,23 @@ Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/tests/ && 
 - Modify: `docs/agentflow-playbook.md` (the Settings paragraph SU2 wrote, which starts "`agentflow config show --effective [PREFIX]`…"), `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`
 - Test: `agentflow/tests/test_packaging.py` (existing)
 
-- [ ] **Step 1: The playbook.** After the sentence that ends "…which waits while form changes are unsaved, and the other way round.", add:
+- [x] **Step 1: The playbook.** After the sentence that ends "…which waits while form changes are unsaved, and the other way round.", add:
 
   "`/` finds a setting in both files and among the protected keys, and `Set in this pack` (`Set by you`) and `Unsaved` narrow the page to what the file states or what waits to be saved; both are in the address (`?q=budget&show=set`). A value outside a field's bounds is marked on its row as you type and holds Review and save back, a validate error from Review marks the row it names, Phases is one table, and a save that finds the file changed on disk offers **Reload, keeping my edits**."
-- [ ] **Step 2: Version and changelog.**
+- [x] **Step 2: Version and changelog.**
   - This branch starts at `3.40` (`pyproject.toml` and `pack.ENGINE_VERSION`), so the release is `3.41`. First read `main`'s version with `git show origin/main:pyproject.toml`: if `main` has moved past `3.40`, bump one minor past `main`'s instead. Never reuse a version that's on `main`.
   - In `CHANGELOG.md` under `## [Unreleased]`, add `### Added` with one line: "Settings search with `/` across Your settings, the repository's pack and the protected keys; `All | Set in this pack | Unsaved` filters in the address; out-of-range values marked on their row while typing; Review's validate errors marked on the rows they name, with a Fix link in the save bar; Phases as one table; and Reload, keeping my edits after a conflict (dashboard settings SU3)."
   - Rename `[Unreleased]` to `## [<new version>] - <today>` and add a fresh, empty `## [Unreleased]` above it.
   - Set the same version in `pyproject.toml` and `agentflow/pack.py`.
-- [ ] **Step 3: The backlog.** `backlog.yml` has the item `dashboard-settings-su3` (`status: ready`). This plan runs in the agentflow run started from it, and the runner marks it `done` itself, so leave `backlog.yml` alone. Only an interactive executor sets its `status: done`.
-- [ ] **Step 4: Run the touched tests and the gates**
+- [x] **Step 3: The backlog.** `backlog.yml` has the item `dashboard-settings-su3` (`status: ready`). This plan runs in the agentflow run started from it, and the runner marks it `done` itself, so leave `backlog.yml` alone. Only an interactive executor sets its `status: done`.
+- [x] **Step 4: Run the touched tests and the gates**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_config_edit.py agentflow/tests/test_dashboard.py agentflow/tests/test_dashboard_js.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Run: `bin/agentflow validate` → `0 warnings`
 The full suite is the verify gate (`engine_tests`). Interactively, run it once before the PR.
-- [ ] **Step 5: The commit point**
+- [x] **Step 5: The commit point**
 
 Commit (interactive only; in a run the runner commits): `git add docs/agentflow-playbook.md CHANGELOG.md pyproject.toml agentflow/pack.py && git commit -m "Document Settings search, filters and inline errors, and release them"`
 
