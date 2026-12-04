@@ -1531,7 +1531,13 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
         With `verify.evidence: ci`, the verify step runs at the affected tier too: its paths are everything the run
         changed since its fork commit, plus the test files its pinned snapshot says import them. A gate with no
-        `affected` command still runs in full (`gates.run_gates`), and a run whose changes cannot be read runs the full tier."""
+        `affected` command still runs in full (`gates.run_gates`), and a run whose changes cannot be read runs the full tier.
+
+        A `ci` step's fix session under that evidence names its own paths (`extra["ci_fix_paths"]`, one per line): the
+        run's changes and the files the failed check's log names, so its gates run at the affected tier too."""
+        fix_paths = [p for p in sr.extra.get("ci_fix_paths", "").split("\n") if p]
+        if fix_paths:
+            return {"tier": "affected", "changed": fix_paths}
         if self._ci_verifies(sr):
             scope = self._ci_scope(sr)
             if scope is not None:

@@ -367,7 +367,7 @@ In `audit`, before `missing_gates` runs the verify set, when `evidence == "ci"`:
 
 **Depends on:** Task 3, Task 5
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_ready_only_after_ci_evidence():         # checks pass, check-runs file has "tests" success -> events: ci_evidence{sha==pushed, checks[0].app}, then pr_ready
@@ -382,12 +382,12 @@ def test_new_push_needs_new_evidence():          # after a fix push, the old sha
 def test_local_mode_ci_step_unchanged():         # evidence: local -> no check-runs read
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ci_evidence_lane.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `run_ci`, on a pass verdict with `evidence == "ci"` and no `satisfied_by_ci(events, _pushed_sha())`, call `_ci_evidence` and act on the result:
 - `met`: refresh the body, then ready or merge.
@@ -401,9 +401,9 @@ In `_fix` under `ci`:
 - The step becomes `dataclasses.replace(step, forbid=[*step.forbid, *effective_ci_paths(cfg.verify.ci_paths)])`.
 - Its gates run at the affected tier over `changed_since(base_sha)` plus `failed_paths(None, log_tail, tracked, patterns)`, passed through `sr.extra`.
 
-- [ ] **Step 4: Run them and see them pass**: run the Step 2 command and `test_ci.py`, `test_auto_merge.py`.
+- [x] **Step 4: Run them and see them pass**: run the Step 2 command and `test_ci.py`, `test_auto_merge.py`.
 
-- [ ] **Step 5: Commit**: "Take CI's named checks on the pushed commit as the verify evidence"
+- [x] **Step 5: Commit**: "Take CI's named checks on the pushed commit as the verify evidence"
 
 ### Task 7: `full_suite_runs` counts CI evidence
 

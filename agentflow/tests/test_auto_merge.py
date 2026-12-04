@@ -233,8 +233,8 @@ def _fail_conformance(monkeypatch, passed: bool = False) -> None:
 
     real = feature_lane.audit
 
-    def failing(cfg, run, worktree, ctx, key):
-        ok = real(cfg, run, worktree, ctx, key)
+    def failing(cfg, run, worktree, ctx, key, **kwargs):
+        ok = real(cfg, run, worktree, ctx, key, **kwargs)
         run.emit("conformance_checked", key=key, tree="x", enforce="report", passed=passed, missing=[])
         return ok
 

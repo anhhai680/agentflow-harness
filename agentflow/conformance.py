@@ -427,6 +427,36 @@ def _ci_scope(cfg: Config, run: Run, worktree: Path, executor: Any, lane: str) -
     return True
 
 
+def _scope(cfg: Config, run: Run, worktree: Path, ctx: Ctx,
+           tree: str) -> tuple[list[Obligation], list[Obligation], dict[str, str], bool]:
+    """What an audit of `tree` checks: the obligations that apply to the run's lane, the others (not applicable), the
+    gates' input hashes and whether the security overlay holds. The security overlay is read on the tree about to be
+    pushed: a ramp approval is no evidence then."""
+    lane = str(ctx.values.get("lane") or run.state.get("pipeline") or "")
+    applying = [obligation for obligation, _ in applicable(cfg, ctx, lane)]
+    ids = {obligation.id for obligation in applying}
+    others = [obligation for obligation in cfg.policy.obligations.values() if obligation.id not in ids]
+    hashes = input_hashes(cfg, list(cfg.gates.values()), worktree, tree)
+    return applying, others, hashes, overlays.security_path(cfg, ctx)
+
+
+def recheck(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str, *, ci_sha: str = "") -> None:
+    """Write `conformance_checked` again for the tree now in `worktree`, after the `ci` step recorded evidence.
+
+    With `ci_sha` (the commit a `ci_evidence` event names) the verify set is read as CI's, so the `gates:verify` item
+    is met by that event; without it, the verify set is read from its own gate results (a full local run the `ci`
+    step made on this tree). It runs no gate and stops nothing: the pull request's Conformance section is built from
+    this event."""
+    tree = snapshot(worktree)
+    applying, others, hashes, security = _scope(cfg, run, worktree, ctx, tree)
+    findings = evaluate(cfg, run.events.read(), applying, tree, others, input_hashes=hashes, security=security,
+                        waiting=("verify",) if ci_sha else (), ci_sha=ci_sha)
+    missing = [f.id for f in findings if f.status == "missing"]
+    enforce = "report" if cfg.policy.enforce == "report" else "block"
+    run.emit("conformance_checked", key=key, tree=tree, enforce=enforce, passed=not missing,
+             obligations=[asdict(f) for f in findings])
+
+
 def audit(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str, *, executor: Any = None) -> bool:
     """Check the obligations against the tree `finish` is about to push; True: go on, False: stopped.
 
@@ -445,11 +475,7 @@ def audit(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str, *, executor
         return False
     tree = snapshot(worktree)
     lane = str(ctx.values.get("lane") or run.state.get("pipeline") or "")
-    applying = [obligation for obligation, _ in applicable(cfg, ctx, lane)]
-    ids = {obligation.id for obligation in applying}
-    others = [obligation for obligation in cfg.policy.obligations.values() if obligation.id not in ids]
-    hashes = input_hashes(cfg, list(cfg.gates.values()), worktree, tree)
-    security = overlays.security_path(cfg, ctx)  # read on the tree about to be pushed: a ramp approval is no evidence then
+    applying, others, hashes, security = _scope(cfg, run, worktree, ctx, tree)
     waiting = ("verify",) if _ci_scope(cfg, run, worktree, executor, lane) else ()
     ci_sha = head(worktree) if waiting else ""
 
