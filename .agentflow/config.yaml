@@ -360,3 +360,4 @@ dashboard:
       feature: [new_module, issue, after]  # a feature card starts a run that writes a new spec (then `agentflow backlog add --spec` lists it), or works on issue-<N>
       bug: [issue, task, after]
 vuln: {min_severity: medium}
+graph: {enabled: true}
