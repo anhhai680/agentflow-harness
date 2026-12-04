@@ -1,6 +1,7 @@
 """The dashboard's plan task board: its pure helpers, run with node and no DOM."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -1148,7 +1149,7 @@ def test_leaving_a_repository_asks_before_dropping_unsaved_settings():
 def test_a_late_config_answer_of_another_load_is_dropped():
     got = js_async([DOM_STUB, "settings.js"], """var rendered = [], answers = {};
       api = (path) => new Promise((resolve) => { answers[Object.keys(answers).length] = resolve; });
-      renderSettings = () => rendered.push(settings.data.name);
+      var renderSettingsPage = () => rendered.push(settings.data.name);
       (async () => {
         const first = loadSettings(); const second = loadSettings();
         answers[1]({name: 'new'}); await second; answers[0]({name: 'old'}); await first;
@@ -1363,7 +1364,9 @@ def test_a_rescan_that_adds_a_second_repository_refetches_the_inbox_tagged():
 
 
 # ---- the Settings page's addresses and remembered places (SU2)
-SP = ["settings_page.js"]
+SETTINGS_STUB = str(Path(__file__).parent / "fixtures" / "js" / "_settings_stub.js")
+SP = [SETTINGS_STUB, "settings_page.js"]
+PAGE = [VIEWS_STUB, SETTINGS_STUB, "repos.js", "run.js", "settings.js", "user_settings.js", "settings_page.js"]
 
 
 def test_a_settings_route_parses_and_formats_both_ways():
@@ -1444,6 +1447,136 @@ def test_a_heading_toggles_its_group_and_a_dot_carries_the_strongest_mark():
     assert js(SP, "toggleOpen(['github'], 'runs', ['runs', 'agents', 'github'])", None) == ["runs", "github"]
     assert js(SP, "toggleOpen(['runs', 'github'], 'runs', ['runs', 'agents', 'github'])", None) == ["github"]
     assert js(SP, "[dotOf([]), dotOf([null, 'pend']), dotOf(['pend', 'bad', null])]", None) == [None, "pend", "bad"]
+
+
+def _repo_data():  # three groups; the page must render one
+    def f(k, present=False, **kw):
+        return {"key": k, "label": ".".join(k), "kind": "int", "value": 1, "present": present,
+                "source": "project" if present else "engine", "target": "project", "help": "", **kw}
+
+    return {"path": "/r/.agentflow/config.yaml", "sha256": "a" * 64, "text": "version: 1\n", "protected": ["version"],
+            "protected_sources": {}, "groups": [{"id": "runs", "title": "Runs"}, {"id": "agents", "title": "Agents and models"},
+                                               {"id": "github", "title": "GitHub"}],
+            "sections": [{"id": "run-defaults", "group": "runs", "title": "Run defaults", "note": "", "fields": [f(["defaults", "a"], True), f(["defaults", "b"])]},
+                         {"id": "recovery", "group": "runs", "title": "Recovery", "note": "", "fields": [f(["recovery", "c"])]},
+                         {"id": "agent-claude", "group": "agents", "title": "Agent: claude", "note": "", "fields": [f(["agents", "claude", "d"])]},
+                         {"id": "ci", "group": "github", "title": "CI", "note": "", "fields": [f(["ci", "poll_s"], True), f(["ci", "e"])]}]}
+
+
+ROWS = "walkAll(nodes['set-body']).filter((n) => /^frow/.test(n.p && n.p.class || '')).map((n) => n.c[0].c.find((k) => k.p.class === 'key').p.text)"
+HEADS = "walkAll(nodes['set-nav']).filter((n) => n.p && n.p.class === 'gh').map((n) => [n.p['aria-expanded'], n.c.map((k) => k.p ? k.p.text : k)])"
+
+
+def test_the_page_renders_one_group_and_the_nav_opens_only_its_group():
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: null, section: null, key: null}); [ROWS_, HEADS_, replaced, localStorage.getItem('agentflow-settings')]"""
+             .replace("ROWS_", ROWS).replace("HEADS_", HEADS), _repo_data())
+    rows, heads, replaced, stored = got
+    assert rows == ["defaults.a", "defaults.b", "recovery.c"]  # the Runs group only
+    assert [h[0] for h in heads] == ["true", "false", "false"] and heads[0][1][-1] == "1/3" and heads[2][1][-1] == "1/2"
+    assert replaced == ["#/settings/repo/run-defaults"]  # #/settings reopened on the first section, the address rewritten
+    assert json.loads(stored)["repo"] == {"section": "run-defaults", "open": ["runs"]}
+
+
+def test_an_edit_survives_navigation_and_dots_a_collapsed_group():
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'ci', key: null});
+      const ctl = settings.rows.get(keyId(['ci', 'poll_s'])).row.c[1].c[0]; ctl.value = '7'; ctl.on.input();
+      openSettings({scope: 'repo', section: 'run-defaults', key: null});
+      const toggle = walkAll(nodes['set-nav']).find((n) => n.p && n.p.class === 'gh' && n.c.includes('GitHub')); toggle.p.onclick();
+      const dots = walkAll(nodes['set-nav']).filter((n) => n.p && n.p.class === 'gh').map((n) => walkAll(n).some((k) => k.p && k.p.class === 'pend'));
+      openSettings({scope: 'repo', section: 'ci', key: null});
+      [String(settings.rows.get(keyId(['ci', 'poll_s'])).row.c[1].c[0].p.value), dots, nodes['set-count-repo'].textContent]""",
+             _repo_data())
+    assert got == ["7", [False, False, True], "1"]  # kept in its control; GitHub collapsed shows the dot
+
+
+def test_settings_loads_on_entering_or_with_no_data_never_on_a_section_click():
+    got = js(SP, """const s = (data, n, dirty) => ({data, edits: new Map(Array.from({length: n}, (_, i) => [i, 1])), yamlDirty: dirty});
+      [needsLoad(true, s({}, 0, false)), needsLoad(false, s({}, 0, false)), needsLoad(false, s(null, 0, false)),
+       needsLoad(true, s({}, 1, false)), needsLoad(true, s({}, 0, true))]""", None)
+    assert got == [True, False, True, False, False]
+
+
+def test_a_key_in_the_address_focuses_its_field_once():
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'ci', key: 'ci.poll_s'});
+      const entry = settings.rows.get(keyId(['ci', 'poll_s'])); const first = [entry.row.scrolled, entry.row.c[1].c[0].focused, replaced.length];
+      renderSettingsPage(); [first, !!settings.rows.get(keyId(['ci', 'poll_s'])).row.scrolled]""", _repo_data())
+    assert got == [[True, True, 0], False]  # focused, the address kept as is; a later render does not focus it again
+
+
+def test_a_section_the_new_pack_lacks_falls_back_and_rewrites_the_address():
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'agent-codex', key: null}); [settingsPage.section, replaced]""", _repo_data())
+    assert got == ["run-defaults", ["#/settings/repo/run-defaults"]]
+
+
+def test_a_clicked_group_heading_keeps_the_cursor_and_names_its_list():
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'run-defaults', key: null});
+      const head = () => walkAll(nodes['set-nav']).find((n) => n.p && n.p.class === 'gh' && n.p['data-g'] === 'github');
+      head().p.onclick();
+      const now = head(); const list = walkAll(nodes['set-nav']).find((n) => n.p && n.p.id === 'set-ng-repo-github');
+      [now.focused, now.p['aria-expanded'], now.p['aria-controls'], !!list, list.hidden]""", _repo_data())
+    assert got == [True, "true", "set-ng-repo-github", True, False]  # the redrawn heading is the focused node, its list opened
+
+
+def test_a_section_in_the_route_scrolls_into_view_the_first_scrolls_to_the_top():
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      const tops = []; window.scrollTo = (x, y) => tops.push([x, y]);
+      openSettings({scope: 'repo', section: 'recovery', key: null});
+      const recovery = walkAll(nodes['set-body']).filter((n) => n.p && /^set-sec-/.test(n.p.id || '')).map((n) => [n.p.id, n.scrolled]);
+      const afterSecond = tops.length;
+      openSettings({scope: 'repo', section: 'run-defaults', key: null});
+      renderSettingsPage(); [recovery, afterSecond, tops]""", _repo_data())
+    assert got == [[["set-sec-repo-run-defaults", False], ["set-sec-repo-recovery", True]], 0, [[0, 0]]]  # a redraw adds no scroll
+
+
+def test_a_route_opened_before_the_data_loads_scrolls_on_the_first_drawing_with_data():
+    got = js(PAGE, """userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      const tops = []; window.scrollTo = (x, y) => tops.push([x, y]);
+      settings.data = null; openSettings({scope: 'repo', section: 'recovery', key: null});
+      settings.data = args; renderSettingsPage();
+      const scrolled = () => walkAll(nodes['set-body']).filter((n) => n.p && /^set-sec-/.test(n.p.id || '')).map((n) => [n.p.id, !!n.scrolled]);
+      const first = scrolled(); renderSettingsPage(); [first, scrolled(), tops]""", _repo_data())
+    assert got == [[["set-sec-repo-run-defaults", False], ["set-sec-repo-recovery", True]],
+                   [["set-sec-repo-run-defaults", False], ["set-sec-repo-recovery", False]], []]  # spent once, a redraw adds none
+
+
+def test_the_footer_shows_a_scopes_problem_in_red():
+    got = js(PAGE, """settings.data = args; settings.failed = 'the repository did not answer';
+      userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b', path: '/u/c.yaml', error: 'bad yaml'};
+      openSettings({scope: 'you', section: null, key: null});
+      const you = [nodes['set-foot-status'].textContent, nodes['set-foot-status'].classList['st-bad']];
+      userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b', path: '/u/c.yaml'};
+      renderSettingsPage(); const clean = [nodes['set-foot-status'].textContent, nodes['set-foot-status'].classList['st-bad']];
+      openSettings({scope: 'repo', section: null, key: null});
+      [you, clean, nodes['set-foot-status'].textContent, nodes['set-foot-status'].classList['st-bad']]""", _repo_data())
+    assert got[0] == ["Your user config does not load: bad yaml · No unsaved changes · /u/c.yaml · sha256 b", True]
+    assert got[1][1] is False and "does not load" not in got[1][0]
+    assert got[2].startswith("the repository did not answer · ") and got[3] is True  # a failed load shows over the data it kept
+
+
+def test_the_marks_of_a_section_and_the_pending_count():
+    got = js(SP, """const sec = {fields: [{key: ['a', 'b'], present: true}, {key: ['a', 'c'], present: false}]};
+      [sectionMarks(sec, new Map()), sectionMarks(sec, new Map([[JSON.stringify(['a', 'c']), {}]])), sectionMarks({}, new Map()),
+       pendingOf(new Map([[1, 1], [2, 2]]), false), pendingOf(new Map(), true)]""", None)
+    assert got == [{"set": 1, "total": 2, "dot": None}, {"set": 1, "total": 2, "dot": "pend"}, {"set": 0, "total": 0, "dot": None}, 2, 1]
+
+
+def test_the_footer_names_the_file_and_the_other_scope():
+    line = "footLine(args)"
+    assert js(SP, line, {"pending": 0, "text": False, "file": "/r/c.yaml", "sha": "a" * 64, "problem": None}) == \
+        "No unsaved changes · /r/c.yaml · sha256 aaaaaaaaaaaa"
+    assert js(SP, line, {"pending": 3, "text": False, "file": "/r/c.yaml", "sha": "a" * 64, "problem": None}) == \
+        "3 unsaved changes → /r/c.yaml"
+    assert js(SP, line, {"pending": 1, "text": True, "file": "/r/c.yaml", "sha": "a" * 64, "problem": None}) == \
+        "Unsaved edits in the text → /r/c.yaml"
+    assert js(SP, line, {"pending": 0, "text": False, "file": "/u/c.yaml", "sha": None, "problem": "it is a symlink"}) == \
+        "it is a symlink · No unsaved changes · /u/c.yaml · the file does not exist yet"
+    assert js(SP, "[otherLine('repo', 1), otherLine('you', 2), otherLine('repo', 0)]", None) == \
+        ["1 unsaved in Your settings ▸", "2 unsaved in the repository ▸", None]
 
 
 # ---- two-level Settings: Your settings, the save badges and the empty start (W4)
@@ -1577,15 +1710,15 @@ def test_an_overridden_pack_field_links_to_its_your_settings_field():
 
 def test_a_user_config_that_cannot_be_edited_renders_every_field_disabled():
     data = {"path": "/u/config.yaml", "sha256": "0" * 64, "exists": True, "editable": False, "error": "it is a symlink; fix it by hand",
-            "rescans": True, "sections": [{"title": "Workspace", "note": "n", "fields": [
+            "rescans": True, "groups": [{"id": "workspace", "title": "Workspace"}],
+            "sections": [{"id": "workspace", "group": "workspace", "title": "Workspace", "note": "n", "fields": [
                 {"key": ["workspace", "roots"], "label": "Roots", "kind": "list", "lines": True, "value": [], "present": False,
                  "source": "engine", "optional": True, "target": "user"},
                 {"key": ["dashboard", "port"], "label": "Port", "kind": "int", "value": 8765, "present": False,
                  "source": "engine", "optional": True, "target": "user"}]}]}
-    got = js(USER_FORM, REC_EL + """ui = {repos: {repos: [{id: 'a'}]}, repo: null};
-      userSettings.data = args; renderUserSettings();
-      const inputs = nodes['user-form'].kids[0].c.slice(2).map((row) => row.c[1].c[0]);
-      [inputs.map((i) => i.p.disabled), nodes['user-status'].textContent, nodes['user-review'].disabled, nodes['user-path'].textContent]""",
+    got = js(PAGE, """userSettings.data = args; openSettings({scope: 'you', section: null, key: null});
+      const inputs = walkAll(nodes['set-body']).filter((n) => /^frow/.test(n.p && n.p.class || '')).map((row) => row.c[1].c[0]);
+      [inputs.map((i) => i.p.disabled), nodes['set-foot-status'].textContent, nodes['set-review'].disabled, nodes['user-path'].textContent]""",
              data)
     assert got[0] == [True, True]
     assert "it is a symlink; fix it by hand" in got[1]
@@ -1593,26 +1726,21 @@ def test_a_user_config_that_cannot_be_edited_renders_every_field_disabled():
 
 
 def test_only_the_workspace_folders_section_carries_the_restart_note():
-    data = {"path": "/u/config.yaml", "sha256": "0" * 64, "exists": True, "editable": True, "error": None,
-            "rescans": False, "sections": [
-                {"title": "Workspace", "note": "n1", "fields": [
-                    {"key": ["workspace", "roots"], "label": "Roots", "kind": "list", "lines": True, "value": [], "present": False,
-                     "source": "engine", "optional": True, "target": "user"}]},
-                {"title": "Across repositories", "note": "n2", "fields": [
-                    {"key": ["workspace", "max_active_runs"], "label": "Cap", "kind": "int", "min": 1, "max": 64, "value": None,
-                     "present": False, "source": "engine", "optional": True, "target": "user"}]}]}
-    got = js(USER_FORM, REC_EL + """ui = {repos: {repos: [{id: 'a'}]}, repo: null};
-      userSettings.data = args; renderUserSettings();
-      nodes['user-form'].kids.map((section) => section.c[1].p.text)""", data)
-    assert "only after a restart" in got[0]
-    assert "only after a restart" not in got[1] and got[1] == "n2"
+    roots = {"key": ["workspace", "roots"], "label": "Roots", "kind": "list", "lines": True, "value": [], "present": False,
+             "source": "engine", "optional": True, "target": "user"}
+    cap = {"key": ["workspace", "max_active_runs"], "label": "Cap", "kind": "int", "min": 1, "max": 64, "value": None,
+           "present": False, "source": "engine", "optional": True, "target": "user"}
+    got = js(SP, "[sectionNote(args.a, false), sectionNote(args.b, false), sectionNote(args.a, true)]",
+             {"a": {"note": "n1", "fields": [roots]}, "b": {"note": "n2", "fields": [cap]}})
+    assert "only after a restart" in got[0] and got[0].startswith("n1")
+    assert got[1] == "n2" and got[2] == "n1"  # a dashboard that rescans takes the change at once
 
 
 def test_a_user_save_reloads_the_form_and_the_repositories_and_wakes_an_empty_page():
-    got = js_async(USER_FORM, """var asked = [], toasts = [], calls = [], ok = null;
+    got = js_async(PAGE, """var asked = [], calls = [], ok = null;
       ui = {repos: {repos: []}, multi: false, repo: null, workflow: {x: 1}, view: 'board'};
-      toast = (t) => toasts.push(t); diffNode = () => null; dialog = (title, body, onOk) => { ok = onOk; };
-      el = () => ({}); renderUserSettings = () => calls.push('render');
+      diffNode = () => null; dialog = (title, body, onOk) => { ok = onOk; };
+      renderSettingsPage = () => calls.push('render');
       loadRepos = async () => { calls.push('repos'); ui.repos = {repos: [{id: 'a', state: 'live'}]}; };
       loadInfo = () => calls.push('info'); boardRefresh = () => calls.push('board');
       api = async (path, body, repo) => { asked.push([path, repo === null]);
@@ -1628,28 +1756,31 @@ def test_a_user_save_reloads_the_form_and_the_repositories_and_wakes_an_empty_pa
     assert done is True and workflow is None and edits == 0
     assert asked == [["/api/user-config/preview", True], ["/api/user-config/save", True], ["/api/user-config", True]]
     assert toasts == ["Saved to your user config; the workspace was scanned again"]
-    assert calls == ["render", "repos", "info", "board"]  # none to some: the page wakes up
+    # none to some: the form loads, the list is read again, the page is drawn again (the folder prompt goes), then it wakes up
+    assert calls == ["render", "repos", "render", "info", "board"]
 
 
-def test_an_empty_start_asks_for_a_folder_and_hides_the_repository_form():
+def test_an_empty_start_asks_for_a_folder_and_disables_the_repository_scope():
     data = {"path": "/u/config.yaml", "sha256": "0" * 64, "exists": False, "editable": True, "error": None, "rescans": True,
             "sections": [{"title": "Workspace", "note": "n", "fields": [
                 {"key": ["workspace", "roots"], "label": "Roots", "kind": "list", "lines": True, "value": [], "present": False,
                  "source": "engine", "optional": True, "target": "user"}]}]}
-    got = js(USER_FORM, REC_EL + """var asked = []; api = async (path) => { asked.push(path); return {}; };
-      ui = {repos: {repos: []}, multi: false, repo: null}; userSettings.focusRoots = true;
-      userSettings.data = args; renderUserSettings(); showRepoSettings();
+    got = js(PAGE, """var calls = []; api = async (path) => { calls.push(path); return {}; };
+      ui = {repos: {repos: []}, multi: false, repo: null, view: 'settings'}; userSettings.focusRoots = true;
+      userSettings.data = args; openSettings({scope: 'repo', section: null, key: null}); showRepoSettings();
       const empty = [nodes['user-prompt'].hidden, !!nodes['ucfg-workspace-roots'].focused, userSettings.focusRoots,
-                     nodes['settings-repo'].hidden, asked.length];
-      ui.repos = {repos: [{id: 'billing-1a2b', name: 'billing', state: 'live'}]}; renderUserSettings(); showRepoSettings();
-      [empty, [nodes['user-prompt'].hidden, nodes['settings-repo'].hidden, nodes['settings-repo-title'].textContent, asked]]""", data)
-    assert got[0] == [False, True, False, True, 0]  # no repository: the prompt, the cursor in the roots, no /api/config
-    assert got[1] == [True, False, "Repository: billing", ["/api/config"]]
+                     nodes['set-scope-repo'].disabled, nodes['set-scope-repo'].title, nodes['set-repo-name'].textContent, calls.length];
+      ui.repos = {repos: [{id: 'billing-1a2b', name: 'billing', state: 'live'}]}; ui.repo = 'billing-1a2b';
+      openSettings({scope: 'repo', section: null, key: null});
+      [empty, [nodes['user-prompt'].hidden, nodes['set-scope-repo'].disabled, nodes['set-repo-name'].textContent]]""", data)
+    # no repository: the prompt, the cursor in the roots, the repository scope off, and no /api/config asked
+    assert got[0] == [False, True, False, True, "no repository yet", "Repository", 0]
+    assert got[1] == [True, False, "Repository · billing"]
 
 
 def test_the_folder_prompt_goes_once_a_save_lists_a_repository():
-    got = js_async(USER_FORM, REC_EL + """var ok = null;
-      ui = {repos: {repos: []}, multi: false, repo: null, workflow: null, view: 'board'};
+    got = js_async(PAGE, """var ok = null;
+      ui = {repos: {repos: []}, multi: false, repo: null, workflow: null, view: 'settings'};
       toast = () => {}; diffNode = () => null; dialog = (title, body, onOk) => { ok = onOk; };
       loadRepos = async () => { ui.repos = {repos: [{id: 'a', name: 'a', state: 'live'}]}; };
       loadInfo = () => {}; boardRefresh = () => {};
@@ -1658,7 +1789,7 @@ def test_the_folder_prompt_goes_once_a_save_lists_a_repository():
         : {sha256: 'b', exists: true, editable: true, error: null, rescans: true, sections: []};
       (async () => {
         userSettings.data = {sha256: 'a', exists: false, editable: true, error: null, rescans: true, sections: []};
-        renderUserSettings(); const before = nodes['user-prompt'].hidden;
+        openSettings({scope: 'you', section: null, key: null}); const before = nodes['user-prompt'].hidden;
         userSettings.edits.set('k', {key: ['workspace', 'roots'], value: ['~/code']});
         await reviewUserSettings(); await ok();
         return [before, nodes['user-prompt'].hidden]; })()""", None)

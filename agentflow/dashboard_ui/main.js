@@ -132,7 +132,9 @@ function connect() {
 const VIEWS = ["inbox", "board", "workflow", "agents", "metrics", "lessons", "graph", "settings"];
 
 // `view` is a header tab's name, or "run" for the Run page, which no tab marks.
-function show(view) {
+// `where` is the parsed route (Settings reads its scope, section and key).
+function show(view, where) {
+  const entering = ui.view !== view;
   ui.view = view;
   setInboxKeys(view === "inbox");
   for (const name of VIEWS) {
@@ -142,9 +144,10 @@ function show(view) {
   $("run-view").hidden = view !== "run";
   if (view === "run") return;
   try { localStorage.setItem("agentflow-view", view); } catch (err) { console.warn("agentflow: local storage unavailable", err); }
-  if (view === "settings" && TOKEN) {  // unsaved edits stay, each form's own
-    if (!userSettings.edits.size) loadUserSettings();
-    if (!settings.edits.size && !settings.yamlDirty) showRepoSettings();
+  if (view === "settings" && TOKEN) {  // read again on entering (or with nothing loaded), never on a click inside; unsaved edits stay
+    if (needsLoad(entering, userSettings)) loadUserSettings();
+    if (needsLoad(entering, settings)) showRepoSettings();
+    openSettings(where || { scope: null, section: null, key: null });
   }
   if (view === "metrics") loadMetrics();
   if (view === "lessons" && TOKEN) loadLessons();
@@ -184,7 +187,7 @@ function route() {
     ui.boardQuery = where.query;
     if (ui.board) renderBoard(ui.board);
   }
-  show(where.view);
+  show(where.view, where);
 }
 
 // The route of what the page shows now, in the selected repository.
@@ -232,7 +235,7 @@ async function loadInfo() {
 if (TOKEN) {
   loadRepos().then(() => {  // the selection first: every request after it goes to the repository shown
     if (emptyStart(ui.repos)) {  // no repository yet: Settings, to add the folder that holds them
-      history.replaceState(null, "", routeHash({ view: "settings", repo: null }));
+      history.replaceState(null, "", routeHash({ view: "settings", scope: "you", section: "workspace", repo: null }));
       userSettings.focusRoots = true;
     }
     route();

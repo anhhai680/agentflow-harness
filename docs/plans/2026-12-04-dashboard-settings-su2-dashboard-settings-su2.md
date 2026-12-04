@@ -395,7 +395,7 @@ Commit (interactive only): `git add agentflow/dashboard_ui/settings.js agentflow
   - `openSettings(route)` and `renderSettingsPage()`.
   - `settingsEdited(field)`, which is both scopes' `update`.
 
-- [ ] **Step 1: Write `_settings_stub.js` and the failing tests**
+- [x] **Step 1: Write `_settings_stub.js` and the failing tests**
 
 The stub defines:
 - `nodes`/`$` as `_form_stub.js` does, with `append`, `focus()`, `scrollIntoView()` (sets `scrolled`) and `classList.add`.
@@ -493,12 +493,12 @@ These existing tests are updated in place:
 - The `loadSettings` request-order test (about line 1149): its stub `renderSettings` becomes `renderSettingsPage`.
 - `test_dashboard.py::test_the_page_shell_loads_user_settings_after_settings` asserts the shell's ids (File Structure list) and the order `set-scope-you` < `set-nav` < `set-body` < `set-review`. It no longer looks for `user-reload`, `user-review`, `settings-repo` or `set-mode-*`.
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py agentflow/tests/test_dashboard.py::test_the_page_shell_loads_user_settings_after_settings --import-mode=prepend -q`
 Expected: FAIL. `openSettings` isn't defined and the shell ids are missing.
 
-- [ ] **Step 3: Rebuild `#settings-view` in `dashboard.html`**
+- [x] **Step 3: Rebuild `#settings-view` in `dashboard.html`**
 
 The shell holds, in order:
 - `div.sethead`: an `h2` "Settings", then `span.seg[role=group][aria-label="Which file"]` with the two scope buttons, each holding its `span.chip.warn` count (hidden at 0).
@@ -516,7 +516,7 @@ The CSS:
 - In `@media (max-width: 900px)`, the layout is one column and the nav is static. `.frow` becomes one column, with `.side` as a row of chip and action.
 - Delete the `.set-bar`, `.set-note`, `.set-grid`, `.set-section`, `.set-field*`, `.save-badge`, `.set-scope` and `.set-title` rules.
 
-- [ ] **Step 4: Implement the page in `settings_page.js`**
+- [x] **Step 4: Implement the page in `settings_page.js`**
 
 - **Pure helpers:**
   - `pendingOf` is `edits.size + (yamlDirty ? 1 : 0)`.
@@ -559,7 +559,7 @@ The CSS:
   - `set-review` calls `reviewUserSettings` or `reviewSettings`, by scope.
   - `set-discard` calls `discardUserSettings` or `discardSettings`.
 
-- [ ] **Step 5: Trim the old renderers and hook up the route**
+- [x] **Step 5: Trim the old renderers and hook up the route**
 
 - **`settings.js`:**
   - `loadSettings` success sets `$("settings-yaml").value = data.text`, clears `settings.failed`, edits and `yamlDirty`, then calls `renderSettingsPage()`. An error sets `settings.failed = "Could not load the config: " + message` and calls `renderSettingsPage()`.
@@ -575,12 +575,12 @@ The CSS:
   - `show(view, where)` records `entering = ui.view !== view` before it sets `ui.view`. On Settings it calls `loadUserSettings()` when `needsLoad(entering, userSettings)` and `showRepoSettings()` when `needsLoad(entering, settings)`, then `openSettings(where || {scope: null, section: null, key: null})`.
   - The empty start's `history.replaceState` uses `routeHash({view: "settings", scope: "you", section: "workspace", repo: null})`.
 
-- [ ] **Step 6: Run the tests to verify they pass**
+- [x] **Step 6: Run the tests to verify they pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py agentflow/tests/test_dashboard.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 7: Look at it in a browser**
+- [x] **Step 7: Look at it in a browser**
 
 Run `bin/agentflow dashboard` and open Settings. Check against the prototype:
 - The scope switch, the scope line and the nav, with only Runs open.
@@ -590,7 +590,7 @@ Run `bin/agentflow dashboard` and open Settings. Check against the prototype:
 
 Note anything that differs from the prototype in the task's report.
 
-- [ ] **Step 8: Lint, then the commit point**
+- [x] **Step 8: Lint, then the commit point**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit (interactive only): `git add agentflow/dashboard.html agentflow/dashboard_ui/ agentflow/tests/ && git commit -m "Lay out Settings as a scope switch, a nav of collapsible groups and one sticky save bar"`

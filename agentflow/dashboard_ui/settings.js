@@ -7,7 +7,8 @@
 // The field widgets serve two forms, each with its own scope ({edits, rows, update}): this repository's form, which
 // saves to its pack, and Your settings (user_settings.js), which saves to your user file. A field's `target` says which.
 
-const settings = { data: null, mode: "form", edits: new Map(), rows: new Map(), yamlDirty: false, request: 0 };  // `request`: the newest load
+// `request`: the newest load; `failed`: its error text; `update` is set by settings_page.js (counts, nav and footer).
+const settings = { data: null, edits: new Map(), rows: new Map(), yamlDirty: false, request: 0, failed: null, update: () => {} };
 const keyId = (key) => JSON.stringify(key);
 
 // One value in a canonical form (object keys sorted, `undefined` read as null), so two maps compare by content.
@@ -93,24 +94,6 @@ const linesValue = (text) => String(text || "").split("\n").map((line) => line.t
 function settingsRepoName() {
   const only = ui.repo === null && ui.repos && Array.isArray(ui.repos.repos) && ui.repos.repos.length === 1 ? ui.repos.repos[0].id : ui.repo;
   return repoName(only);
-}
-
-// The repository form's scope: its edits, its rows and its bar.
-const repoScope = () => ({ edits: settings.edits, rows: settings.rows, update: updateSettingsBar });
-
-function pendingCount() {
-  return settings.mode === "form" ? settings.edits.size : (settings.yamlDirty ? 1 : 0);
-}
-
-function updateSettingsBar() {
-  const n = pendingCount();
-  const d = settings.data;
-  $("set-review").disabled = n === 0;
-  $("set-discard").disabled = settings.edits.size === 0 && !settings.yamlDirty;
-  if (!d) return;
-  const pending = settings.mode === "form" ? (n ? n + " unsaved change" + (n === 1 ? "" : "s") : "no unsaved changes")
-    : (n ? "unsaved edits in the YAML" : "no unsaved edits");
-  $("settings-status").textContent = pending + " · sha256 " + d.sha256.slice(0, 12);
 }
 
 // An edit exists only while the value differs from what the field's own file holds (nothing, for a user field your
@@ -298,66 +281,42 @@ function fieldRow(field, scope) {
   return row;
 }
 
-function renderSettings() {
-  const d = settings.data;
-  if (!d) return;
-  settings.rows.clear();
-  $("settings-path").textContent = d.path;
-  const from = d.protected_sources || {};
-  $("settings-protected").textContent = "Protected, so only the file can change them: "
-    + d.protected.map((k) => from[k] ? k + " (from " + from[k] + ")" : k).join("; ") + ".";
-  const scope = repoScope();
-  $("settings-form").replaceChildren(...d.sections.map((section) => el("div", { class: "set-section" },
-    el("h3", { text: section.title }), el("p", { class: "muted", text: section.note }), section.fields.map((f) => fieldRow(f, scope)))));
-  $("settings-yaml").value = d.text;
-  updateSettingsBar();
-}
-
-function settingsMode(mode) {
-  settings.mode = mode;
-  $("settings-form").hidden = mode !== "form";
-  $("settings-text").hidden = mode !== "yaml";
-  $("set-mode-form").setAttribute("aria-pressed", String(mode === "form"));
-  $("set-mode-yaml").setAttribute("aria-pressed", String(mode === "yaml"));
-  updateSettingsBar();
-}
-
 async function loadSettings() {
   const request = ++settings.request;  // an older answer (another repository's, after a switch) is dropped
   try {
     const data = await api("/api/config");
     if (request !== settings.request) return;
     settings.data = data;
+    $("settings-yaml").value = data.text;
+    settings.failed = null;
     settings.edits.clear();
     settings.yamlDirty = false;
-    renderSettings();
   } catch (err) {
     if (request !== settings.request) return;
-    $("settings-status").textContent = "Could not load the config: " + err.message;
+    settings.failed = "Could not load the config: " + err.message;
   }
+  renderSettingsPage();
 }
 
 // Settings opened, or the repositories changed under it: the repository's form, or none when the page has no
 // repository to show (an empty workspace), so nothing asks for a config that is not there.
 function showRepoSettings() {
-  const none = nothingToShow(ui.repos, ui.multi, ui.repo);
-  $("settings-repo").hidden = none;
-  if (none) {
+  if (nothingToShow(ui.repos, ui.multi, ui.repo)) {
     settings.request++;  // an answer still out is dropped
     settings.data = null;
+    renderSettingsPage();
     return;
   }
-  const name = settingsRepoName();
-  $("settings-repo-title").textContent = name ? "Repository: " + name : "This repository";
   loadSettings();
 }
 
 async function reviewSettings() {
   const d = settings.data;
   if (!d) return;
-  const body = settings.mode === "form"
-    ? { base_sha256: d.sha256, changes: [...settings.edits.values()] }
-    : { base_sha256: d.sha256, text: $("settings-yaml").value };
+  // The text is what is sent once it was edited; otherwise only the fields that changed.
+  const body = settings.yamlDirty
+    ? { base_sha256: d.sha256, text: $("settings-yaml").value }
+    : { base_sha256: d.sha256, changes: [...settings.edits.values()] };
   let result;
   try {
     result = await api("/api/config/preview", body);
@@ -391,20 +350,10 @@ async function reviewSettings() {
 
 function discardSettings() {
   if (!confirm("Discard your unsaved changes?")) return;
-  settings.edits.clear();
-  settings.yamlDirty = false;
-  renderSettings();
+  loadSettings();  // the file is read again: its edits are dropped and the rows drawn anew
 }
 
-$("set-mode-form").addEventListener("click", () => settingsMode("form"));
-$("set-mode-yaml").addEventListener("click", () => settingsMode("yaml"));
-$("set-review").addEventListener("click", reviewSettings);
-$("set-discard").addEventListener("click", discardSettings);
-$("set-reload").addEventListener("click", () => {
-  if ((settings.edits.size || settings.yamlDirty) && !confirm("Reload from the file and drop your unsaved changes?")) return;
-  loadSettings();
-});
-$("settings-yaml").addEventListener("input", () => { settings.yamlDirty = $("settings-yaml").value !== (settings.data || {}).text; updateSettingsBar(); });
+$("settings-yaml").addEventListener("input", () => { settings.yamlDirty = $("settings-yaml").value !== (settings.data || {}).text; settingsEdited(null); });
 $("settings-yaml").addEventListener("keydown", (ev) => {
   if (ev.key !== "Tab" || ev.shiftKey) return;  // two spaces, as YAML indents; Shift+Tab still leaves the box
   ev.preventDefault();
