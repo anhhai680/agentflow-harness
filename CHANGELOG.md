@@ -7,6 +7,54 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.40] - 2026-12-04
+
+### Changed
+- Planned dashboard settings SU3 (find and fix) and SU4 (workspace picker) in the backlog; the settings proposal records D17 (`repos` on `GET /api/user-config`) and D18 (the folder listing never walks a repository), and this repository's security overlay also covers `agentflow/folders.py`.
+
+## [3.39] - 2026-12-04
+
+### Changed
+
+- Settings is one page per file: a Your settings / Repository switch, a nav of collapsible groups with counts and unsaved-edit dots, one group shown at a time, a layer chip and Use default / Remove the line on each pack field, a link from an overridden pack field to Your settings, one sticky save bar (⌘S), an address for every section and field, a Protected page, and a YAML editor that never drops form edits (dashboard settings SU2).
+
+## [3.38] - 2026-12-04
+
+### Added
+- `ci.keep_mergeable` and `agentflow sync-prs`: keep a finished run's ready PR mergeable by syncing its conflicts in a `pr_sync` record that can be resumed.
+
+## [3.37] - 2026-12-04
+
+### Added
+- `agentflow graph mcp`: an MCP server on stdio (protocol revision 2025-11-25) with six read-only knowledge-graph tools (`graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact`, `graph_diagram`) that return the CLI's `--json` output; it writes no file and no MCP config (K8).
+
+## [3.36] - 2026-12-04
+
+### Fixed
+- A review that comes back clean after a fix round no longer leaves its earlier findings under the PR body's "Findings left open": a non-approval phase now records an empty `step_findings` for each finished review step, as the doubt-review phases already did (#95).
+- Ending an agent session whose process had just exited no longer raises on macOS, where `killpg` answers `EPERM` for a group whose leader is not yet reaped; a refusal for a running process still raises.
+
+## [3.35] - 2026-12-04
+
+### Added
+- Settings API: sections come grouped and in display order, each with a stable id; Backlog settings get their own section; each pack field reports the value from below the pack and, when your user file overrides it, the pack's value without it; and a `null` change removes a pack line so the value below applies again (dashboard settings SU1).
+
+### Fixed
+- On macOS, ending an agent session (a context rollover, a timeout or a stall) no longer crashes the step with `PermissionError` when the session exits just before the runner's signal reaches it.
+- `verify.evidence: ci` (with `verify.ci_checks` and `verify.ci_paths`): a pack can take its named CI checks, on the exact commit the runner pushed, as the evidence for the full test suite. Local `verify` then runs the affected tier, the conformance audit reports `gates:verify` as `waiting_ci`, and the `ci` step records a `ci_evidence` event before it marks the PR ready or merges it. The run keeps the full local suite (`ci_evidence_fallback`) when it changed a `ci_paths` file or its lane has no `ci` step, and `validate` warns about such a pack.
+- The `python-uv` starter ships an `affected` tier and a pytest JUnit `report`, and `init` adds `-n auto` to a proposed pytest gate when `pytest-xdist` is a dependency.
+- `agentflow init` proposes a commented `verify.evidence: ci` block, with the CI job's name quoted, when it finds a CI job that runs the tests. It never turns the block on.
+
+### Changed
+- The draft pull request now opens after `verify` is approved when the pack does not set `ci.early_pr_after` (and a `verify` phase comes before `finish`), so CI runs while review does. A pack that sets `early_pr_after: ""` keeps opening it at `finish`.
+### Fixed
+- A phase with `needs_approval: false` and a `reconciles` step now gets reconcile rounds on its review's findings, as an approval phase does, instead of plain refine rounds that re-reviewed an unchanged spec or plan (a spec committed before the run left the writer skipped). `validate` no longer warns that such a step never runs (#94).
+
+## [3.34] - 2026-12-03
+
+### Changed
+- This repository's vendored skills are synced with superpowers 7.0.2 and agent-skills 0.6.19 (mattpocock-skills 1.3.1 is unchanged), merged three ways so the local edits stay. Runs see the new text in the `draft` (delta specs, an "Out of Scope (Deferred)" section), `contracts`, `security_review` (OWASP 2025 labels) and frontend task briefs. No brief file the pack names changed. `.claude/skills/VENDORED.md` now describes the three-way re-sync.
+
 ## [3.33] - 2026-12-03
 
 ### Changed

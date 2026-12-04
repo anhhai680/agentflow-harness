@@ -51,6 +51,10 @@ class NothingToCommit(GitError):
     """`git add -A` staged nothing, so there is no commit to make."""
 
 
+class PushRejected(GitError):
+    """The push was refused because the remote branch moved (`rejected`, `non-fast-forward`, `fetch first`)."""
+
+
 class GhError(Exception):
     """`gh` is missing, exited non-zero, timed out or printed something that is not JSON."""
 
@@ -65,6 +69,8 @@ class MergeState:
     title: str
     number: int
     state: str  # OPEN | MERGED | CLOSED
+    draft: bool = False  # GitHub's `isDraft`
+    branch: str = ""  # the pull request's head branch (`headRefName`)
 
 
 def gh_json(args: list[str], cwd: Path | None = None) -> Any:
@@ -127,6 +133,45 @@ def pr_checks(worktree: Path, url: str) -> list[dict] | None:
     return checks
 
 
+_FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _commit_rows(worktree: Path, sha: str, endpoint: str, jq: str) -> list[dict] | None:
+    """The objects `gh api --paginate <commit endpoint> --jq <jq>` prints, one JSON object per line and every page;
+    None for a `sha` that is not a full lower-case hex object name (nothing is run), when `gh` cannot run or fails.
+    A line that is not a JSON object is skipped. Reads only."""
+    if not isinstance(sha, str) or not _FULL_SHA.fullmatch(sha):
+        return None
+    try:
+        proc = _gh(["api", "--paginate", f"repos/{{owner}}/{{repo}}/commits/{sha}/{endpoint}", "--jq", jq],
+                   Path(worktree))
+    except GhError:
+        return None
+    if proc.returncode != 0:
+        return None
+    rows: list[dict] = []
+    for line in proc.stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def check_runs_at(worktree: Path, sha: str) -> list[dict] | None:
+    """The check runs of one commit (`id`, `name`, `status`, `conclusion`, `app`, `url`); None when they cannot be read."""
+    return _commit_rows(
+        worktree, sha, "check-runs?per_page=100",
+        ".check_runs[] | {id, name, status, conclusion, app: .app.slug, url: .html_url}")
+
+
+def statuses_at(worktree: Path, sha: str) -> list[dict] | None:
+    """The commit statuses of one commit (`id`, `context`, `state`, `url`); None when they cannot be read."""
+    return _commit_rows(worktree, sha, "status", ".statuses[] | {id, context, state, url: .target_url}")
+
+
 def job_log(worktree: Path, job_id: str) -> str:
     """The failed steps' log of one Actions job, or a line saying why it cannot be had."""
     proc = _gh(["run", "view", "--job", job_id, "--log-failed"], Path(worktree), timeout=180)
@@ -166,10 +211,11 @@ def pr_merge_state(worktree: Path, url: str) -> MergeState:
     """What GitHub says about merging the pull request, in one `gh pr view`. Reads only.
 
     Raises `GhError` for a failed call and for any reply that is not exactly what a merge decision needs: JSON
-    with a 40-hex `headRefOid`, a str `title`, an int `number` and a `state` of OPEN, MERGED or CLOSED. The two
-    enums GitHub may leave out (`mergeable`, `mergeStateStatus`) become `UNKNOWN`."""
-    proc = _gh(["pr", "view", url, "--json", "mergeable,mergeStateStatus,headRefOid,title,number,state"],
-               Path(worktree))
+    with a 40-hex `headRefOid`, a str `title`, an int `number`, a `state` of OPEN, MERGED or CLOSED, a bool
+    `isDraft` and a str `headRefName`. The two enums GitHub may leave out (`mergeable`, `mergeStateStatus`)
+    become `UNKNOWN`."""
+    proc = _gh(["pr", "view", url, "--json",
+                "mergeable,mergeStateStatus,headRefOid,title,number,state,isDraft,headRefName"], Path(worktree))
     if proc.returncode != 0:
         raise GhError(proc.stderr.strip() or f"gh exited {proc.returncode}")
     try:
@@ -188,8 +234,14 @@ def pr_merge_state(worktree: Path, url: str) -> MergeState:
         raise GhError("gh pr view printed no pull request number")
     if state not in _PR_STATES:
         raise GhError("gh pr view printed an unknown state")
+    draft, branch = data.get("isDraft"), data.get("headRefName")
+    if not isinstance(draft, bool):
+        raise GhError("gh pr view printed no draft flag")
+    if not isinstance(branch, str):
+        raise GhError("gh pr view printed no head branch")
     return MergeState(str(data.get("mergeable") or "UNKNOWN").upper(),
-                      str(data.get("mergeStateStatus") or "UNKNOWN").upper(), head_sha, title, number, state)
+                      str(data.get("mergeStateStatus") or "UNKNOWN").upper(), head_sha, title, number, state,
+                      draft, branch)
 
 
 def pr_mergeable(worktree: Path, url: str) -> str:
@@ -978,6 +1030,14 @@ def fetch_remote_branch(repo: Path, branch: str, timeout: int = 60) -> bool:
         return False
 
 
+def remote_branch_sha(repo: Path, branch: str) -> str:
+    """The commit `origin/<branch>` points at in `repo`, or "" when git cannot say (no such ref)."""
+    try:
+        return _git(Path(repo), "rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}^{{commit}}").strip()
+    except (subprocess.CalledProcessError, OSError):
+        return ""
+
+
 BLOB_SKIP = 4 << 20  # an entry larger than this is left out
 BLOBS_MAX = 500  # kept entries read from one directory
 BYTES_MAX = 16 << 20  # total size of the distinct blobs read from one directory
@@ -1450,17 +1510,28 @@ def diff_stat(worktree: Path, sha: str, exclude: Sequence[str] = ()) -> str:
     return _git_or_raise(Path(worktree), "diff", "--stat", sha, *excluding(exclude)).rstrip()
 
 
+_PUSH_MOVED = re.compile(r"rejected|non-fast-forward|fetch first", re.IGNORECASE)
+
+
 def push(worktree: Path, branch: str, sha: str | None = None) -> None:
     """Push `branch` to the branch of the same name on `origin` and track it. Never forced, and with an explicit
     `refs/heads/<branch>:refs/heads/<branch>` refspec, so a `remote.origin.push` (or `mirror`) setting cannot send it
     anywhere else; no hook runs (`HARDENED`, `--no-verify`), so a planted `pre-push` never runs as the runner.
     With `sha`, that commit is pushed (`<sha>:refs/heads/<branch>`, no upstream set), whatever the local branch
-    points at by then."""
+    points at by then. Raises `PushRejected` when git refused it because the remote branch moved, and a plain
+    `GitError` for any other failure."""
     ref = f"refs/heads/{branch}"
-    if sha is not None:
-        _git_or_raise(Path(worktree), *HARDENED, "push", "--no-verify", "-q", "origin", f"{sha}:{ref}")
-        return
-    _git_or_raise(Path(worktree), *HARDENED, "push", "--no-verify", "-q", "-u", "origin", f"{ref}:{ref}")
+    args = (["--no-verify", "-q", "origin", f"{sha}:{ref}"] if sha is not None
+            else ["--no-verify", "-q", "-u", "origin", f"{ref}:{ref}"])
+    try:
+        _git(Path(worktree), *HARDENED, "push", *args)
+    except subprocess.CalledProcessError as exc:
+        output = (exc.stderr or "") + "\n" + (exc.stdout or "")  # git's own words: the argv (a branch name) is not
+        detail = output.strip() or f"exit {exc.returncode}"
+        message = f"git push failed: {detail}"
+        if _PUSH_MOVED.search(output):
+            raise PushRejected(message) from exc
+        raise GitError(message) from exc
 
 
 def delete_remote_branch(worktree: Path, branch: str, protect: str) -> None:

@@ -13,7 +13,7 @@ from conftest import run_git
 from test_ci import PASS, PIPE, go, position, to_ship
 
 from agentflow import auto_merge, ci_lane, overlays, run_control
-from agentflow.gitops import GitError, MergeState
+from agentflow.gitops import GitError, MergeState, PushRejected
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance
 
@@ -147,6 +147,12 @@ def merging(*lanes: str) -> dict:
     return {**PIPE, "ci": {**PIPE["ci"], "auto_merge": list(lanes)}}
 
 
+def merging_at_finish(*lanes: str) -> dict:
+    """`merging`, with the draft PR opened by `finish` (the env these cases set would otherwise reach the early PR)."""
+    patch = merging(*lanes)
+    return {**patch, "ci": {**patch["ci"], "early_pr_after": ""}}
+
+
 def merges(gh) -> list[list[str]]:
     return [c for c in gh.calls() if c[:2] == ["pr", "merge"]]
 
@@ -227,8 +233,8 @@ def _fail_conformance(monkeypatch, passed: bool = False) -> None:
 
     real = feature_lane.audit
 
-    def failing(cfg, run, worktree, ctx, key):
-        ok = real(cfg, run, worktree, ctx, key)
+    def failing(cfg, run, worktree, ctx, key, **kwargs):
+        ok = real(cfg, run, worktree, ctx, key, **kwargs)
         run.emit("conformance_checked", key=key, tree="x", enforce="report", passed=passed, missing=[])
         return ok
 
@@ -493,7 +499,7 @@ def test_unknown_then_mergeable_merges(flow_repo, gh, monkeypatch):
 
 def test_unreadable_merge_state_skips_unknown(flow_repo, gh, monkeypatch):
     gh.play(PASS)
-    run = to_ship(flow_repo, merging("bug"))
+    run = to_ship(flow_repo, merging_at_finish("bug"))
     monkeypatch.setenv("FAKE_GH_VIEW_JSON", '{"mergeable": "MERGEABLE"}')  # no mergeStateStatus, head, title or number
     assert go(flow_repo, run) == "done"
     [skipped] = skips(flow_repo, run)
@@ -502,7 +508,7 @@ def test_unreadable_merge_state_skips_unknown(flow_repo, gh, monkeypatch):
 
 def test_foreign_head_skips_head_moved(flow_repo, gh, monkeypatch):
     gh.play(PASS)
-    run = to_ship(flow_repo, merging("bug"))
+    run = to_ship(flow_repo, merging_at_finish("bug"))
     monkeypatch.setenv("FAKE_GH_HEAD", "c" * 40)  # someone else pushed to the branch
     assert go(flow_repo, run) == "done"
     [skipped] = skips(flow_repo, run)
@@ -592,3 +598,41 @@ def test_merge_failed_approve_rechecks_base(flow_repo, gh, monkeypatch, tmp_path
     assert second[second.index("--match-head-commit") + 1] == synced["sha"]
     assert first[first.index("--match-head-commit") + 1] != synced["sha"]
     assert position(run, "auto_merge_synced") < position(run, "pr_merged")
+
+
+def stub_sync(monkeypatch, error):
+    """A SyncLane whose sync, commits and probe all pass and whose push raises `error`; the stops it raises."""
+    from agentflow import sync_lane
+
+    stops = []
+
+    def refuse(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(sync_lane, "push", refuse)
+    monkeypatch.setattr(sync_lane, "head", lambda worktree: "abc123")
+    monkeypatch.setattr(sync_lane, "probe_before_push", lambda *args: True)
+    monkeypatch.setattr(sync_lane, "raise_hitl", lambda cfg, run, kind, key, text: stops.append((kind, text)))
+    lane = types.SimpleNamespace(run=types.SimpleNamespace(state={"branch": "flow/x"}), cfg=None, worktree=None,
+                                 run_sync=lambda phase, step, key: "done", runner_commits_only=lambda key: True)
+    step = types.SimpleNamespace(sync=None)
+    return lambda **kw: sync_lane.SyncLane.sync_and_push(lane, None, step, "ship/ci", **kw), stops
+
+
+def test_sync_and_push_moved_ok_returns_moved(monkeypatch):
+    call, stops = stub_sync(monkeypatch, PushRejected("rejected: the remote branch moved"))
+    assert call(moved_ok=True) == ("moved", "")
+    assert not stops
+
+
+def test_sync_and_push_without_moved_ok_blocks_on_a_moved_branch(monkeypatch):
+    call, stops = stub_sync(monkeypatch, PushRejected("rejected: the remote branch moved"))
+    assert call() == ("stopped", "")
+    [(kind, text)] = stops
+    assert kind == "blocked" and "Could not push flow/x after syncing it" in text
+
+
+def test_sync_and_push_moved_ok_still_blocks_on_another_push_failure(monkeypatch):
+    call, stops = stub_sync(monkeypatch, GitError("no permission"))
+    assert call(moved_ok=True) == ("stopped", "")
+    assert [kind for kind, _ in stops] == ["blocked"]

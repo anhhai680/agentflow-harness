@@ -56,6 +56,7 @@ from agentflow.autonomy import (
     finding_line,
     finding_rounds,
     findings_note,
+    finished_flagged,
     phase_findings,
     queues,
     round_limit,
@@ -69,7 +70,8 @@ from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
 from agentflow.config_trust import layers_sha256, start_options
 from agentflow.config import (
-    Config, ConfigError, Phase, Step, check_lane, for_lane, layer_files, load_config, validate,
+    PR_SYNC_PIPELINE, Config, ConfigError, Phase, Step, check_lane, early_pr_phase, for_lane, layer_files, load_config,
+    validate,
     worktrees_root,
 )
 from agentflow.flow_control import condition_label, halted, read_json, writes_triage
@@ -331,6 +333,8 @@ def advance(run: Run, cfg: Config, opts: RunOptions | None = None) -> str:
     refusal = engine_refusal(run.id, run.refresh().get("pipeline"))
     if refusal:  # an engine pipeline walks no phase: resuming one would run the whole workflow
         raise ValueError(refusal)
+    if run.state.get("pipeline") == PR_SYNC_PIPELINE:  # a sync record walks no phase either
+        raise ValueError(f"{run.id} is a pr_sync record; it continues through `agentflow sync-prs`, `approve` or `retry`")
     lock = run.lock()
     if not lock.acquire():
         raise RunLocked(f"another runner is working on {run.id}; see `agentflow status {run.id}`")
@@ -611,17 +615,18 @@ class _Loop:
         """The phase's steps are finished: wait for its human, or go on by itself once nothing blocks it.
 
         Blocking findings get a refine round the runner opens itself, up to `autonomy.finding_rounds`.
-        After those, the findings go to a human on the phase's approval page. A phase that needs approval and has a
-        `reconciles` step gets reconcile rounds on its doubt review's findings first (`settle_doubt`)."""
+        After those, the findings go to a human on the phase's approval page. A phase with a `reconciles` step gets
+        reconcile rounds on its doubt review's findings first (`settle_doubt`), whether or not it needs approval."""
         name = names[index]
         phase = self.cfg.phases[name]
         self.catch_up_handoffs(names, index, executor)
+        lane = self.run.state["pipeline"]
+        reconciling = bool(doubt.reconcile_steps(phase, lane))
+        if reconciling:  # any other phase settles exactly as it always has, with or without a human's approval
+            walked, outcome = self.settle_doubt(names, index, executor, lane)
+            if walked:
+                return outcome
         if needs_approval(phase):
-            lane = self.run.state["pipeline"]
-            if doubt.reconcile_steps(phase, lane):  # any other approval phase settles exactly as it always has
-                walked, outcome = self.settle_doubt(names, index, executor, lane)
-                if walked:
-                    return outcome
             if self.held_back(name):
                 return "awaiting_approval"
             # imported here: approval_ramp reads the scorecard, which reads `retro`, which imports this module
@@ -636,9 +641,11 @@ class _Loop:
             raise_phase_approval(self.cfg, self.run, name)
             return self.speculate(names, index, executor)
         findings = phase_findings(self.cfg, self.run, name)
-        tree = snapshot(self.worktree) if findings else ""
-        for key in dict.fromkeys(f["key"] for f in findings):  # for the pull request: this round's, kept per step
-            self.run.emit("step_findings", key=key, findings=[f for f in findings if f["key"] == key], tree=tree)
+        if not reconciling:  # `settle_doubt` has already kept this pass's findings for the pull request
+            finished = finished_flagged(self.cfg, self.run, name)
+            tree = snapshot(self.worktree) if finished else ""
+            for key in finished:  # for the pull request: this round's, kept per step; `[]` for a clean re-review
+                self.run.emit("step_findings", key=key, findings=[f for f in findings if f["key"] == key], tree=tree)
         blocking = blocking_of(self.cfg, findings)
         if not blocking:
             if self.held_back(name):
@@ -646,7 +653,9 @@ class _Loop:
             self.run.emit("phase_approved", by=AUTO_BY, phase=name, sha=head(self.worktree))
             self.hand_off(names, index, executor)
             return None
-        if finding_rounds(self.run, name) < round_limit(self.cfg, name, self.run.state.get("route")):
+        # a reconciling phase's rounds were `settle_doubt`'s: once it let go with findings open, a plain refine round
+        # would only re-review a tree nothing edits
+        if not reconciling and finding_rounds(self.run, name) < round_limit(self.cfg, name, self.run.state.get("route")):
             open_refine(self.run, name, AUTO_BY, findings_note(blocking))
             return self.phase(names, index)
         if self.held_back(name):
@@ -844,7 +853,7 @@ class _Loop:
         self.executor()._tell_once(wait)
 
     def settle_doubt(self, names: list[str], index: int, executor: Executor, lane: str) -> tuple[bool, str | None]:
-        """A `needs_approval: true` phase with a reconcile step: open a reconcile round on its review's blocking
+        """A phase with a reconcile step (with or without an approval): open a reconcile round on its review's blocking
         findings while `doubt.stop_reason` allows one, then walk the phase again. `(True, outcome)` when it did (or
         a reconcile edit stopped the run), `(False, None)` when the approval is next."""
         run, name = self.run, names[index]
@@ -890,7 +899,7 @@ class _Loop:
         if got and expected and got.lstrip("/") != expected.lstrip("/"):
             self.run.emit("footer_mismatch", phase=name, expected=expected, got=got)
         self.run.emit("handoff_written", phase=name, path=str(path))
-        if self.cfg.ci.get("early_pr_after") == name:
+        if early_pr_phase(self.cfg) == name:
             executor.open_early_pr(name)
 
 
@@ -1290,7 +1299,7 @@ def dry_run(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptio
             print("  (all steps skipped)", file=out)
         elif needs_approval(phase):
             print(f"⏸ {name}_approved", file=out)
-        if ran and cfg.ci.get("early_pr_after") == name:
+        if ran and early_pr_phase(cfg) == name:
             print("  ⇪ early draft PR: git push origin <branch>; gh pr create --draft", file=out)
         if name == opts.to_phase:
             break

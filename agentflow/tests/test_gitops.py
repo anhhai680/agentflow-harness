@@ -587,6 +587,57 @@ def test_push_can_pin_the_commit_it_pushes(tmp_git, tmp_path):
     assert run_git(origin, "rev-parse", "work").strip() == pinned
 
 
+def test_push_rejected_when_the_branch_moved(tmp_git, tmp_path):
+    origin = _with_origin(tmp_path, tmp_git)
+    run_git(tmp_git, "checkout", "-q", "-b", "work")
+    _write(tmp_git, "x.txt", "x\n")
+    _commit(tmp_git, "mine")
+    mine = _head(tmp_git)
+    other = tmp_path / "other"
+    run_git(tmp_path, "clone", "-q", str(origin), str(other))
+    run_git(other, "checkout", "-q", "-b", "work", "origin/main")
+    _write(other, "y.txt", "y\n")
+    _commit(other, "theirs")
+    run_git(other, "push", "-q", "origin", "work")
+    theirs = run_git(origin, "rev-parse", "work").strip()
+    with pytest.raises(gitops.PushRejected):
+        gitops.push(tmp_git, "work", sha=mine)
+    assert run_git(origin, "rev-parse", "work").strip() == theirs  # never forced
+
+
+def test_push_rejected_without_a_pinned_sha_too(tmp_git, tmp_path):
+    origin = _with_origin(tmp_path, tmp_git)
+    run_git(tmp_git, "checkout", "-q", "-b", "work")
+    _write(tmp_git, "x.txt", "x\n")
+    _commit(tmp_git, "one")
+    gitops.push(tmp_git, "work")
+    run_git(tmp_git, "reset", "-q", "--hard", "HEAD~1")
+    _write(tmp_git, "y.txt", "y\n")
+    _commit(tmp_git, "diverged")
+    pushed = run_git(origin, "rev-parse", "work").strip()
+    with pytest.raises(gitops.PushRejected):
+        gitops.push(tmp_git, "work")
+    assert run_git(origin, "rev-parse", "work").strip() == pushed
+
+
+def test_push_other_failure_is_a_plain_git_error(tmp_git, tmp_path):
+    run_git(tmp_git, "remote", "add", "origin", str(tmp_path / "no-such-origin.git"))
+    run_git(tmp_git, "checkout", "-q", "-b", "work")
+    with pytest.raises(gitops.GitError) as err:
+        gitops.push(tmp_git, "work", sha=_head(tmp_git))
+    assert not isinstance(err.value, gitops.PushRejected)
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_push_branch_name_with_a_refusal_word_does_not_make_a_failure_a_rejection(tmp_git, tmp_path, pinned):
+    run_git(tmp_git, "remote", "add", "origin", str(tmp_path / "no-such-origin.git"))
+    branch = "flow/feature/issue-9-handle-rejected-non-fast-forward-pushes"
+    run_git(tmp_git, "checkout", "-q", "-b", branch)
+    with pytest.raises(gitops.GitError) as err:
+        gitops.push(tmp_git, branch, sha=_head(tmp_git) if pinned else None)
+    assert not isinstance(err.value, gitops.PushRejected)
+
+
 def test_commit_lessons_turns_a_failing_hash_object_into_a_git_error(tmp_git, cfg, monkeypatch):
     _write_lessons(tmp_git)
     real = gitops.subprocess.run
@@ -1635,6 +1686,29 @@ def test_pr_merge_state_rejects_partial_reply(tmp_path, fake_gh, monkeypatch, re
         gitops.pr_merge_state(tmp_path, PR_URL)
 
 
+def test_merge_state_reads_draft_and_branch(tmp_git, fake_gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_DRAFT", "1")
+    monkeypatch.setenv("FAKE_GH_HEAD_REF", "someone/else")
+    state = gitops.pr_merge_state(tmp_git, PR_URL)
+    assert state.draft is True and state.branch == "someone/else"
+
+
+def test_merge_state_defaults_to_not_draft_on_the_checked_out_branch(tmp_git, fake_gh):
+    run_git(tmp_git, "checkout", "-q", "-b", "flow/mine")
+    state = gitops.pr_merge_state(tmp_git, PR_URL)
+    assert state.draft is False and state.branch == "flow/mine"
+
+
+@pytest.mark.parametrize("field, bad", [("isDraft", None), ("isDraft", "yes"), ("isDraft", 1),
+                                        ("headRefName", None), ("headRefName", 1), ("headRefName", ["b"])])
+def test_merge_state_rejects_a_draft_or_branch_of_the_wrong_type(tmp_path, fake_gh, monkeypatch, field, bad):
+    reply = {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "a" * 40, "title": "t", "number": 1,
+             "state": "OPEN", "isDraft": False, "headRefName": "b"}
+    monkeypatch.setenv("FAKE_GH_VIEW_JSON", json.dumps({**reply, field: bad}))
+    with pytest.raises(gitops.GhError):
+        gitops.pr_merge_state(tmp_path, PR_URL)
+
+
 def test_pr_merge_state_raises_when_gh_fails(tmp_path, fake_gh, monkeypatch):
     monkeypatch.setenv("FAKE_GH_FAIL", "1")
     with pytest.raises(gitops.GhError):
@@ -1725,3 +1799,71 @@ def test_base_contained(tmp_git, tmp_path):
     assert not gitops.base_contained(tmp_git, "main", "f" * 40)  # an unknown commit is never "contained"
     run_git(tmp_git, "remote", "remove", "origin")
     assert not gitops.base_contained(tmp_git, "main", _head(tmp_git))
+
+
+# --- the checks of one commit (`check_runs_at`, `statuses_at`) ----------------------------------------------------
+
+SHA = "c" * 40
+
+
+def _checks_dir(monkeypatch, tmp_path, var, lines):
+    folder = tmp_path / var.lower()
+    folder.mkdir()
+    (folder / SHA).write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    monkeypatch.setenv(var, str(folder))
+
+
+@pytest.mark.parametrize("sha", ["HEAD", "abc;rm -rf x", "a" * 39, "A" * 40, "a" * 41, "", "a" * 40 + "/../x"])
+def test_check_runs_at_refuses_bad_sha(tmp_path, fake_gh, sha):
+    assert gitops.check_runs_at(tmp_path, sha) is None
+    assert gitops.statuses_at(tmp_path, sha) is None
+    assert fake_gh.read_text(encoding="utf-8") == ""  # no gh call was made
+
+
+def test_check_runs_at_asks_for_the_commit_paginated(tmp_path, fake_gh, monkeypatch):
+    _checks_dir(monkeypatch, tmp_path, "FAKE_GH_CHECK_RUNS_DIR", [{"id": 1, "name": "tests"}])
+    assert gitops.check_runs_at(tmp_path, SHA) == [{"id": 1, "name": "tests"}]
+    (argv,) = [json.loads(line) for line in fake_gh.read_text(encoding="utf-8").splitlines()]
+    assert argv[:2] == ["api", "--paginate"]
+    assert f"repos/{{owner}}/{{repo}}/commits/{SHA}/check-runs?per_page=100" in argv
+    assert argv[argv.index("--jq") + 1].startswith(".check_runs[]")
+
+
+def test_check_runs_at_reads_every_page(tmp_path, fake_gh, monkeypatch):
+    lines = [{"id": n, "name": f"job-{n}"} for n in range(150)]
+    _checks_dir(monkeypatch, tmp_path, "FAKE_GH_CHECK_RUNS_DIR", lines)
+    got = gitops.check_runs_at(tmp_path, SHA)
+    assert len(got) == 150
+    assert {"id": 139, "name": "job-139"} in got
+
+
+def test_check_runs_at_skips_lines_that_are_not_json(tmp_path, fake_gh, monkeypatch):
+    folder = tmp_path / "runs"
+    folder.mkdir()
+    (folder / SHA).write_text('{"id": 1, "name": "a"}\nnot json\n\n[1]\n{"id": 2, "name": "b"}\n', encoding="utf-8")
+    monkeypatch.setenv("FAKE_GH_CHECK_RUNS_DIR", str(folder))
+    assert gitops.check_runs_at(tmp_path, SHA) == [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
+
+
+def test_check_runs_at_with_nothing_is_an_empty_list(tmp_path, fake_gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_CHECK_RUNS_DIR", str(tmp_path))  # no file for the sha
+    assert gitops.check_runs_at(tmp_path, SHA) == []
+
+
+def test_check_runs_at_failure_is_none(tmp_path, fake_gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_FAIL_COMMITS", "1")
+    assert gitops.check_runs_at(tmp_path, SHA) is None
+    assert gitops.statuses_at(tmp_path, SHA) is None
+
+
+def test_check_runs_at_without_gh_is_none(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert gitops.check_runs_at(tmp_path, SHA) is None
+
+
+def test_statuses_at_reads_ndjson(tmp_path, fake_gh, monkeypatch):
+    _checks_dir(monkeypatch, tmp_path, "FAKE_GH_STATUSES_DIR", [{"id": 3, "context": "ci", "state": "success"}])
+    assert gitops.statuses_at(tmp_path, SHA) == [{"id": 3, "context": "ci", "state": "success"}]
+    (argv,) = [json.loads(line) for line in fake_gh.read_text(encoding="utf-8").splitlines()]
+    assert f"repos/{{owner}}/{{repo}}/commits/{SHA}/status" in argv
+    assert argv[argv.index("--jq") + 1].startswith(".statuses[]")

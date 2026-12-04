@@ -187,6 +187,23 @@ def test_a_blocking_branch_review_is_planned_fixed_and_reviewed_again(auto):
     assert any(e["type"] == "step_committed" and e["key"] == "review/fix_findings" for e in run.events.read())
 
 
+def test_a_clean_re_review_leaves_no_finding_open_in_the_pr_body(auto):
+    # Issue #95: round 1 raises a blocking and a minor finding, the fix round follows, and round 2 is clean.
+    # The last `step_findings` of the review must then be empty, so `Findings left open` lists nothing for it.
+    from agentflow.feature_lane import _open_findings
+
+    auto.script({RED: [GOOD_TEST], "build/fix": [FIXED],
+                 "review/branch_review": [done("hai lỗi", findings=[BLOCKING, MINOR]), done("sạch")],
+                 "review/fix_findings": [{"write": {"src/one.py": "x = 2\n"}, **done("đã sửa")}]})
+    run = begin_bug(auto)
+    assert go(auto, run) == "done"
+    assert called(auto).count("review/branch_review") == 2
+    events = run.events.read()
+    rounds = [e for e in auto.events(run, "step_findings") if e["key"] == "review/branch_review"]
+    assert [[f["text"] for f in e["findings"]] for e in rounds] == [[BLOCKING["text"], MINOR["text"]], []]
+    assert [line for line in _open_findings(run.state, events, run.id) if "review/branch_review" in line] == []
+
+
 def test_a_medium_finding_blocks_too(auto):
     auto.script({RED: [GOOD_TEST], "build/fix": [FIXED],
                  "review/branch_review": [done("ổn", findings=[MEDIUM]), done("sạch")]})
@@ -1430,3 +1447,14 @@ def test_asked_again_counts_a_precedent_answer(auto):
     assert autonomy.asked_again(run, "plan/plan", [q])
     run.emit("hitl_answered", by="alice", key="plan/plan", answers={"q1": "A"})  # a person's attention starts afresh
     assert not autonomy.asked_again(run, "plan/plan", [q])
+
+
+def test_runner_never_settles_pr_sync(auto):
+    from agentflow.config import PR_SYNC_PIPELINE
+
+    qs = [question("ambiguity")]
+    feature = Run.create(auto.cfg, auto.root, "feature", {"module": "crm"})
+    assert autonomy.runner_settles(auto.cfg, feature, "needs_human", "define/define", qs) is True
+    rec = Run.create(auto.cfg, auto.root, PR_SYNC_PIPELINE, {}, engine_pipeline=True)
+    assert autonomy.runner_settles(auto.cfg, rec, "needs_human", "pr_sync/pr_sync", qs) is False
+    assert autonomy.runner_settles(auto.cfg, rec, "blocked", "pr_sync/pr_sync", []) is False

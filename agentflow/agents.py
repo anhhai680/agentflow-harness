@@ -28,6 +28,7 @@ from . import layers, pack, safeio
 from .config import AgentSpec, Config, ContextPolicy
 
 KILL_GRACE_S = 10
+EPERM_SETTLE_S = 2.0  # how long `_signal_group` waits for an agent that refused a signal with EPERM to finish exiting
 WATCH_MAX_POLL_S = 5.0  # the watchdog wakes at least this often, and four times per limit when that is shorter
 WATCH_MIN_POLL_S = 0.05  # ... but never more often than this, however small the limit
 WATCHDOG_THREAD = "agentflow-watchdog"
@@ -808,6 +809,15 @@ def _signal_group(proc: subprocess.Popen, sig: int) -> None:
         os.killpg(proc.pid, sig)
     except ProcessLookupError:
         return
+    except PermissionError as refused:
+        # Darwin answers EPERM, not ESRCH, for a group whose only member is exiting or has exited but is not yet
+        # reaped. Only that case is swallowed. `poll()` is not enough to tell it: while the kernel is still tearing the
+        # process down `waitpid` says it is running, and `poll()` also says None while another thread (the watchdog)
+        # holds Popen's wait lock. So wait a short while for the exit: a live process we may not signal still raises.
+        try:
+            proc.wait(timeout=EPERM_SETTLE_S)
+        except subprocess.TimeoutExpired:
+            raise refused from None
 
 
 def _terminate(proc: subprocess.Popen) -> None:

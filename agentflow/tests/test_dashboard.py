@@ -481,10 +481,13 @@ def test_the_page_shell_loads_user_settings_after_settings(dash):
     body = dash.get("/", token=None)[2].decode("utf-8")
     tags = re.findall(r'<script nonce="[^"]+" src="/ui/([a-z_]+\.js)"></script>', body)
     assert tags[tags.index("settings.js") + 1] == "user_settings.js"
-    for node in ('id="user-settings"', 'id="user-path"', 'id="user-status"', 'id="user-prompt"', 'id="user-form"',
-                 'id="user-reload"', 'id="user-discard"', 'id="user-review"', 'id="settings-repo"'):
+    assert tags[tags.index("user_settings.js") + 1] == "settings_page.js"
+    for node in ('id="set-scope-you"', 'id="set-scope-repo"', 'id="set-repo-name"', 'id="set-count-you"', 'id="set-count-repo"',
+                 'id="scope-you"', 'id="scope-repo"', 'id="user-path"', 'id="settings-path"', 'id="user-prompt"', 'id="set-nav"',
+                 'id="set-body"', 'id="settings-text"', 'id="set-foot"', 'id="set-foot-status"', 'id="set-foot-other"',
+                 'id="set-discard"', 'id="set-review"'):
         assert node in body, node
-    assert body.index('id="user-settings"') < body.index('id="settings-repo"') < body.index('id="set-review"')
+    assert body.index('id="set-scope-you"') < body.index('id="set-nav"') < body.index('id="set-body"') < body.index('id="set-review"')
     assert "Your settings" in body
 
 
