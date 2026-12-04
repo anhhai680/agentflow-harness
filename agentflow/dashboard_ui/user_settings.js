@@ -67,6 +67,7 @@ async function reviewUserSettings() {
   try {
     result = await api("/api/user-config/preview", body, null);
   } catch (err) {
+    if (err.status === 409) { conflictDialog("you", err.message); return; }
     toast("Not saved: " + err.message);
     return;
   }
@@ -86,6 +87,7 @@ async function reviewUserSettings() {
     try {
       saved = await api("/api/user-config/save", body, null);
     } catch (err) {
+      if (err.status === 409) { $("dlg").close(); conflictDialog("you", err.message); return false; }
       toast("Save failed: " + err.message);
       return false;
     }

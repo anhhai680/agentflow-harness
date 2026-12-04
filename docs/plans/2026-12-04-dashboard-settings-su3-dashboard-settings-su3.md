@@ -520,7 +520,7 @@ Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/dashboard.
   - `conflictDialog(scope: "you"|"repo", message: string)`.
   - `reloadKeeping(scope, text: boolean) -> Promise<number>`, which resolves to how many edits it kept.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_a_reload_keeps_only_the_edits_that_still_apply():
@@ -564,12 +564,12 @@ def test_a_conflict_on_unsaved_text_says_it_cannot_keep_it():
 
 Add a third test. `reviewUserSettings` with one edit, against an `api` that answers 409 to `/api/user-config/preview` and returns a fresh `/api/user-config`, gives the `Reload, keeping my edits` dialog. Its `onOk` keeps the edit in `userSettings.edits`. The save path is covered by one more case in the repository test or its own test: a preview that answers `ok: true`, then a save that answers 409, calls `$("dlg").close()` and opens the conflict dialog.
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "keeps_only or conflict" --import-mode=prepend -q`
 Expected: FAIL. `keptEdits` isn't defined, and a 409 only toasts.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 - **On a 409:**
   - When the preview fails with `err.status === 409`, `reviewSettings`/`reviewUserSettings` call `conflictDialog(scope, err.message)` and return.
@@ -585,16 +585,16 @@ Expected: FAIL. `keptEdits` isn't defined, and a 409 only toasts.
   4. With `text`, return 0 (the load reset the text).
   5. Otherwise fill `edits` with `keptEdits(copy, data)`, call `renderSettingsPage()`, and toast the conflict text with the count. Return the count.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py agentflow/tests/test_dashboard.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Look at it in a browser**
+- [x] **Step 5: Look at it in a browser**
 
 Edit a field in Settings, then change `.agentflow/config.yaml` on disk. Review and save gives the conflict dialog. Reload, keeping my edits shows the edit still in its row and the toast.
 
-- [ ] **Step 6: Lint, then the commit point**
+- [x] **Step 6: Lint, then the commit point**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/tests/ && git commit -m "Reload Settings after a conflict and keep the edits that still apply"`

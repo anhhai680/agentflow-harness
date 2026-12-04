@@ -405,6 +405,25 @@ function fieldRow(field, scope, words) {
   return row;
 }
 
+// The edits of a scope that still apply to the data a reload brought: a map in the order the edits were made, `{key, value}` each.
+// Dropped: an edit whose field is gone or now read only, one the file already holds (it equals what the field's own file
+// has), and a removal of a pack line that is no longer there.
+function keptEdits(edits, data) {
+  const fields = new Map();
+  for (const sec of (data && data.sections) || []) {
+    for (const f of sec.fields || []) fields.set(keyId(f.key), f);
+  }
+  const kept = new Map();
+  for (const [id, edit] of edits) {
+    const field = fields.get(id);
+    if (!field || field.readonly) continue;
+    if (sameValue(edit.value, baseOf(field))) continue;
+    if (edit.value === null && field.target !== "user" && !field.present) continue;
+    kept.set(id, { key: edit.key, value: edit.value });
+  }
+  return kept;
+}
+
 async function loadSettings() {
   const request = ++settings.request;  // an older answer (another repository's, after a switch) is dropped
   try {
@@ -454,6 +473,7 @@ async function reviewSettings() {
   try {
     result = await api("/api/config/preview", body);
   } catch (err) {
+    if (err.status === 409) { conflictDialog("repo", err.message); return; }
     toast("Not saved: " + err.message);
     return;
   }
@@ -472,6 +492,7 @@ async function reviewSettings() {
     try {
       await api("/api/config/save", body);
     } catch (err) {
+      if (err.status === 409) { $("dlg").close(); conflictDialog("repo", err.message); return false; }
       toast("Save failed: " + err.message);
       return false;
     }

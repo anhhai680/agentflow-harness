@@ -581,6 +581,29 @@ function renderSettingsPage(routed) {
   }
 }
 
+// The file changed on disk after the page read it (a 409 from a preview or a save). The server's text is shown as text. With
+// `text` (the YAML tab holds the only edit) the reload cannot keep it; otherwise it keeps the form edits that still apply.
+function conflictDialog(scope, message) {
+  const text = scope === "repo" && !settings.edits.size && settings.yamlDirty;
+  const note = "Your edits in the text can't be kept: copy them first if you need them.";
+  dialog("The file changed on disk", [el("p", { text: message }), ...(text ? [el("p", { text: note })] : [])],
+    async () => { await reloadKeeping(scope, text); return true; }, text ? "Reload the file" : "Reload, keeping my edits");
+}
+
+// Reads the scope's file again and puts back the edits that still apply to what it now holds; resolves to how many it kept.
+// A load that failed leaves the edits where they were. The load drops the text edit, so with `text` nothing is kept.
+async function reloadKeeping(scope, text) {
+  const obj = settingsScopeObject(scope);
+  const before = new Map(obj.edits);
+  await (scope === "repo" ? loadSettings() : loadUserSettings());
+  if (obj.failed || text || !obj.data) return 0;
+  const kept = keptEdits(before, obj.data);
+  for (const [id, edit] of kept) obj.edits.set(id, edit);
+  renderSettingsPage();
+  toast("the file changed on disk; " + kept.size + " of your edits still apply");
+  return kept.size;
+}
+
 // The page for a route ({scope, section, key}): the scope it can show, then the section the route and the remembered place pick.
 function openSettings(route) {
   const q = route.q || null;

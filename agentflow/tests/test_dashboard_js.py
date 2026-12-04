@@ -2253,3 +2253,73 @@ def test_phases_are_one_table_and_plain_rows_under_a_search_or_a_mark():
       settings.issues.set(keyId(['phases', 'build', 'model']), 'm'); openSettings({scope: 'repo', section: 'phases', key: null, q: null, show: null});
       [head, trs, entry.row.p.class, summary, searched, !!table()]""", data)
     assert got == [["A human approves", "Resolver first", "Model (by role)"], 3, "changed", ["default: opus, build: sonnet"], False, False]
+
+
+# ---- a conflict reloads and keeps the edits that still apply (SU3)
+def test_a_reload_keeps_only_the_edits_that_still_apply():
+    data = {"sections": [{"fields": [
+        {"key": ["a"], "value": 5, "present": True, "target": "project"},
+        {"key": ["b"], "value": 3, "present": True, "target": "project"},
+        {"key": ["c"], "value": 1, "present": True, "target": "project", "readonly": "set in your user config"},
+        {"key": ["d"], "value": 4, "present": False, "source": "engine", "target": "project"},
+        {"key": ["e"], "value": 4, "present": True, "inherited": 2, "inherited_source": "engine", "target": "project"},
+        {"key": ["u"], "value": 25, "present": False, "target": "user"}]}]}
+    edits = [("a", 7), ("b", 3), ("c", 9), ("d", None), ("e", None), ("gone", 1), ("u", 30)]
+    got = js([DOM_STUB, "settings.js"], "[...keptEdits(new Map(args.e.map(([k, v]) => [JSON.stringify([k]), {key: [k], value: v}])), args.d).values()]",
+             {"e": edits, "d": data})
+    assert got == [{"key": ["a"], "value": 7}, {"key": ["e"], "value": None}, {"key": ["u"], "value": 30}]
+
+
+CONFLICT_TEXT = "config.yaml changed since the page loaded it; reload the Settings page and redo the change"
+
+
+def test_a_conflict_reloads_and_keeps_the_edits_that_still_differ():
+    fresh = _repo_data()
+    fresh["sha256"] = "c" * 64
+    fresh["sections"][3]["fields"][1]["value"] = 2  # ci.e now holds what was typed
+    got = js_async(PAGE, """(async () => { settings.data = args.old; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'ci', key: null});
+      for (const [k, v] of [[['ci', 'poll_s'], '7'], [['ci', 'e'], '2']]) { const c = settings.rows.get(keyId(k)).row.c[1].c[0]; c.value = v; c.on.input(); }
+      api = async (path) => { asked.push(path); if (path === '/api/config/preview') { const e = new Error(args.stale); e.status = 409; throw e; } return args.fresh; };
+      await reviewSettings(); const d = dialogs[dialogs.length - 1]; const said = d.body.flatMap(texts);
+      const closed = await d.onOk();
+      return [d.title, d.okText, said.includes(args.stale), closed, [...settings.edits.values()], toasts[toasts.length - 1], settings.data.sha256,
+       String(settings.rows.get(keyId(['ci', 'poll_s'])).row.c[1].c[0].p.value)]; })()""", {"old": _repo_data(), "fresh": fresh, "stale": CONFLICT_TEXT})
+    assert got == ["The file changed on disk", "Reload, keeping my edits", True, True, [{"key": ["ci", "poll_s"], "value": 7}],
+                   "the file changed on disk; 1 of your edits still apply", "c" * 64, "7"]
+
+
+def test_a_conflict_on_unsaved_text_says_it_cannot_keep_it():
+    got = js_async(PAGE, """(async () => { settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'yaml', key: null}); settings.yamlDirty = true; nodes['settings-yaml'].value = 'x: 1\\n';
+      api = async (path) => { if (path === '/api/config/preview') { const e = new Error('stale'); e.status = 409; throw e; } return args; };
+      await reviewSettings(); const d = dialogs[dialogs.length - 1]; const said = d.body.flatMap(texts); await d.onOk();
+      return [d.okText, said.includes("Your edits in the text can't be kept: copy them first if you need them."), settings.yamlDirty]; })()""", _repo_data())
+    assert got == ["Reload the file", True, False]
+
+
+def test_a_conflict_in_your_settings_keeps_its_edit_too():
+    data = {"path": "/u/c.yaml", "sha256": "b", "editable": True, "groups": [{"id": "runs", "title": "Runs"}],
+            "sections": [{"id": "budgets", "group": "runs", "title": "Budgets", "note": "", "fields": [
+                {"key": ["defaults", "run_budget_usd"], "label": "Run budget", "kind": "number", "value": None, "present": False,
+                 "source": "user", "target": "user", "optional": True, "help": ""}]}]}
+    got = js_async(PAGE, """(async () => { userSettings.data = args.old;
+      openSettings({scope: 'you', section: 'budgets', key: null});
+      const c = userSettings.rows.get(keyId(['defaults', 'run_budget_usd'])).row.c[1].c[0]; c.value = '3'; c.on.input();
+      api = async (path) => { if (path === '/api/user-config/preview') { const e = new Error('stale'); e.status = 409; throw e; } return args.fresh; };
+      await reviewUserSettings(); const d = dialogs[dialogs.length - 1]; const closed = await d.onOk();
+      return [d.title, d.okText, closed, [...userSettings.edits.values()], userSettings.data.sha256]; })()""",
+                   {"old": data, "fresh": {**data, "sha256": "d"}})
+    assert got == ["The file changed on disk", "Reload, keeping my edits", True, [{"key": ["defaults", "run_budget_usd"], "value": 3}], "d"]
+
+
+def test_a_conflict_on_save_closes_the_review_and_opens_the_conflict_dialog():
+    got = js_async(PAGE, """(async () => { settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'ci', key: null});
+      const c = settings.rows.get(keyId(['ci', 'poll_s'])).row.c[1].c[0]; c.value = '7'; c.on.input();
+      let closes = 0; $('dlg').close = () => { closes++; };
+      api = async (path) => { if (path === '/api/config/save') { const e = new Error('stale'); e.status = 409; throw e; }
+        return {changed: true, ok: true, diff: '', issues: []}; };
+      await reviewSettings(); const review = dialogs[dialogs.length - 1]; const kept = await review.onOk();
+      return [review.title, kept, closes, dialogs.length, dialogs[dialogs.length - 1].title, toasts]; })()""", _repo_data())
+    assert got == ["Save config.yaml?", False, 1, 2, "The file changed on disk", []]
