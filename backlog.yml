@@ -153,7 +153,7 @@ items:
     notes: "Slices SU1 catalog, SU2 layout, SU3 find and fix, SU4 workspace picker (spec §8). The plan covers SU1."
   - id: agentflow-knowledge-graph-k8
     title: "Spec: knowledge graph slice K8 — the MCP server"
-    status: backlog
+    status: ready
     depends_on: [agentflow-knowledge-graph-k2, agentflow-knowledge-graph-k3a, agentflow-knowledge-graph-k6]
     issue: 78
     notes: "Proposal §13. Optional: built when asked for."
