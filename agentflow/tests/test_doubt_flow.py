@@ -124,6 +124,28 @@ def test_a_high_finding_gets_one_reconcile_round(flow):
     assert not [e for e in log if e["type"] == "hitl_raised" and e["seq"] < approval]
 
 
+def test_a_phase_without_approval_reconciles_a_committed_spec(flow):
+    """Issue #94: `define` with `needs_approval: false` and a spec committed before the run. The writer (`draft`,
+    `unless: spec_exists`) is skipped, so the plain refine round has nothing to edit the spec with: the reviewed spec
+    must go to the `reconciles` step, as it does in an approval phase, and not to futile re-reviews."""
+    def no_approval(data: dict) -> None:
+        with_doubt(data)
+        data["phases"]["define"]["needs_approval"] = False
+
+    flow.configure(PIPE, autopilot=True, edit=no_approval)
+    (flow.root / SPEC).parent.mkdir(parents=True, exist_ok=True)
+    (flow.root / SPEC).write_text(SPEC_TEXT, encoding="utf-8")
+    run_git(flow.root, "add", SPEC)
+    run_git(flow.root, "commit", "-q", "-m", "Add the spec")
+    run_git(flow.root, "push", "-q", "origin", "next")
+    run = begin(flow, {REVIEW: [found(HIGH), done("sạch")], RECONCILE: [revised(1, disp("R1-F1", "actionable"))]})
+    go(flow, run)
+    assert DRAFT not in called(flow)  # the spec was there before the run, so the writer never ran
+    assert called(flow) == [REVIEW, RECONCILE, REVIEW]
+    assert [e["kind"] for e in events(run, "phase_rejected")] == [doubt.RECONCILE]
+    assert not events(run, "findings_queued") and not events(run, "findings_carried")
+
+
 @pytest.mark.parametrize("severity", ["critical", "high", "medium", None])
 def test_each_of_critical_high_medium_and_no_severity_opens_a_round(flow, severity):
     finding = {**HIGH, "severity": severity} if severity else {k: v for k, v in HIGH.items() if k != "severity"}

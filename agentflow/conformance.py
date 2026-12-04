@@ -19,13 +19,14 @@ trees only: no step summary or finding text, which are model text, ever reaches 
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from agentflow import overlays, vuln
 from agentflow.autonomy import AUTO_BY, blocking_of
+from agentflow.ci_evidence import ci_paths_changed, effective_ci_paths
 from agentflow.conditions import Ctx
 from agentflow.config import (
     ADVISORY_CLEARED,
@@ -34,15 +35,16 @@ from agentflow.config import (
     Config,
     Evidence,
     Obligation,
+    for_lane,
 )
 from agentflow.gates import carried_trees, failure_report, gates_ok, input_hashes, record_results, run_gates
-from agentflow.gitops import GitError, dirty_paths, head, merge_in_progress
+from agentflow.gitops import GitError, changed_since, dirty_paths, head, merge_in_progress
 from agentflow.guards import changed_paths, path_matches, snapshot
 from agentflow.hitl import clean_fact, raise_hitl
 from agentflow.policy import applicable, phase_where, step_phase
 from agentflow.state import MARKED_DONE_SKIP, Run
 
-Status = Literal["satisfied", "waived", "missing", "not_applicable"]
+Status = Literal["satisfied", "waived", "missing", "not_applicable", "waiting_ci"]
 
 HUMAN_OVERRIDE = "human override"
 ON_BASE = "on base"
@@ -57,6 +59,7 @@ class Finding:
     status: Status
     evidence: list[int]  # seqs of the events that show it
     note: str
+    via: str = ""  # "ci_evidence" when the pushed commit's CI stood in for a local run of the gates
 
 
 @dataclass
@@ -67,6 +70,8 @@ class _Item:
     evidence: list[int] = field(default_factory=list)
     note: str = ""
     phase: str | None = None  # None: never waived (a gate, or no phase to point at)
+    waiting: bool = False  # not met yet, but the pull request's CI will meet it (`verify.evidence: ci`)
+    via: str = ""
 
 
 def _is_code_change(event: dict) -> bool:
@@ -254,8 +259,35 @@ def _advisory_cleared(events: list[dict], final_tree: str) -> _Item:
     return _Item(False, note=f"no {ADVISORY_CLEARED} check on the final tree after a passing {ADVISORY_PRESENT} one")
 
 
+def _ci_event(events: list[dict], sha: str) -> dict | None:
+    """The last `ci_evidence` event for exactly `sha`, or None. An empty or other sha never matches."""
+    if not sha:
+        return None
+    return _last([e for e in events if e.get("type") == "ci_evidence" and e.get("sha") == sha])
+
+
+def satisfied_by_ci(events: list[dict], sha: str) -> bool:
+    """Whether a `ci_evidence` event exists for exactly `sha`: every named check passed on that commit."""
+    return _ci_event(events, sha) is not None
+
+
+WAITING_CI = "waiting for CI"
+
+
+def _waiting_gates(events: list[dict], ci_sha: str) -> _Item:
+    """A `gates:` item whose set the pull request's CI stands in for: met by a `ci_evidence` event on `ci_sha`, else
+    waiting. It never counts as a missing gate, so the audit runs nothing for it."""
+    found = _ci_event(events, ci_sha)
+    if found is not None:
+        return _Item(True, [found["seq"]], via="ci_evidence")
+    return _Item(False, note=WAITING_CI, waiting=True)
+
+
 def _item(cfg: Config, events: list[dict], evidence: Evidence, final_tree: str, changes: list[dict],
-          hashes: Mapping[str, str] | None = None, security: bool = False) -> _Item:
+          hashes: Mapping[str, str] | None = None, security: bool = False, waiting: Collection[str] = (),
+          ci_sha: str = "") -> _Item:
+    if evidence.kind == "gates" and evidence.arg in waiting:
+        return _waiting_gates(events, ci_sha)
     if evidence.kind == "gates":
         return _gates(cfg, events, evidence.arg, final_tree, hashes)
     if evidence.kind == "step":
@@ -284,7 +316,7 @@ def _waiver(events: list[dict], unmet: list[_Item]) -> Finding | None:
 
 def evaluate(cfg: Config, events: list[dict], obligations: list[Obligation], final_tree: str,
              not_applicable: list[Obligation] = (), *, input_hashes: Mapping[str, str] | None = None,
-             security: bool = False) -> list[Finding]:
+             security: bool = False, waiting: Collection[str] = (), ci_sha: str = "") -> list[Finding]:
     """One finding per obligation (those that apply first, then `not_applicable` ones, in order), from `events` alone.
 
     An obligation is satisfied when every `require` item is. One that is not is `waived` when a human marked the
@@ -297,7 +329,11 @@ def evaluate(cfg: Config, events: list[dict], obligations: list[Obligation], fin
     the final tree (only a gate with `inputs` has one).
 
     With `security` (the security overlay holds on the tree to be pushed), an approval the runner gave on the approval
-    ramp is no evidence: only a person approves such a run's phases."""
+    ramp is no evidence: only a person approves such a run's phases.
+
+    `waiting` names the gate sets whose evidence is the pull request's CI (`verify.evidence: ci`): a `gates:` item of
+    one is met by a `ci_evidence` event for `ci_sha` (`via: "ci_evidence"`), else it is `waiting_ci`, which is not
+    missing. An obligation with another unmet item is still `missing`."""
     changes = _staling(cfg, events)
     findings: list[Finding] = []
     for obligation in obligations:
@@ -305,13 +341,17 @@ def evaluate(cfg: Config, events: list[dict], obligations: list[Obligation], fin
         if not obligation.require:
             findings.append(Finding(obligation.id, require, "missing", [], "no evidence items"))
             continue
-        items = [_item(cfg, events, evidence, final_tree, changes, input_hashes, security)
+        items = [_item(cfg, events, evidence, final_tree, changes, input_hashes, security, waiting, ci_sha)
                  for evidence in obligation.require]
         unmet = [item for item in items if not item.ok]
         evidence = sorted({seq for item in items for seq in item.evidence})
         if not unmet:
             note = "; ".join(item.note for item in items if item.note)
-            findings.append(Finding(obligation.id, require, "satisfied", evidence, note))
+            via = next((item.via for item in items if item.via), "")
+            findings.append(Finding(obligation.id, require, "satisfied", evidence, note, via))
+            continue
+        if all(item.waiting for item in unmet):
+            findings.append(Finding(obligation.id, require, "waiting_ci", evidence, "; ".join(i.note for i in unmet)))
             continue
         waiver = _waiver(events, unmet)
         if waiver is not None:
@@ -322,10 +362,11 @@ def evaluate(cfg: Config, events: list[dict], obligations: list[Obligation], fin
     return findings
 
 
-def missing_gates(cfg: Config, findings: list[Finding]) -> list[str]:
-    """The gates behind the `gates:` items of the `missing` findings, each once, in `gate_sets` order."""
+def missing_gates(cfg: Config, findings: list[Finding], skip: Collection[str] = ()) -> list[str]:
+    """The gates behind the `gates:` items of the `missing` findings, each once, in `gate_sets` order. A set in
+    `skip` (the one CI stands in for) names none."""
     wanted = {item.partition(":")[2] for f in findings if f.status == "missing" for item in f.require
-              if item.startswith("gates:")}
+              if item.startswith("gates:")} - set(skip)
     return list(dict.fromkeys(name for set_name, names in cfg.gate_sets.items() if set_name in wanted for name in names))
 
 
@@ -349,7 +390,74 @@ def clean_tree(cfg: Config, run: Run, worktree: Path, key: str, *, resume_merge:
     return True
 
 
-def audit(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str) -> bool:
+def _ci_step_holds_in(steps: list, lane: str, holds: Callable[[Any], bool]) -> bool:
+    return any(holds(step) and (step.type == "ci" or _ci_step_holds_in(step.steps, lane, holds))
+               for step in for_lane(steps, lane))
+
+
+def ci_step_holds(executor: Any, lane: str) -> bool:
+    """Whether a `type: ci` step exists in `lane` and its `when:` (and its groups') holds now, as the walk reads it
+    (`executor._would_run`). Fails closed: with no executor, no."""
+    if executor is None:
+        return False
+    return any(_ci_step_holds_in(phase.steps, lane, executor._would_run) for phase in executor.cfg.phases.values())
+
+
+def _ci_scope(cfg: Config, run: Run, worktree: Path, executor: Any, lane: str) -> bool:
+    """With `verify.evidence: ci`, whether the pull request's CI stands in for the verify set. When it does not, the
+    audit goes on as `local` and `ci_evidence_fallback` records why: no `ci` step would run, a file of the effective
+    `verify.ci_paths` changed since the fork commit, or the changed files cannot be read (fail closed)."""
+    if cfg.verify.evidence != "ci":
+        return False
+    if not ci_step_holds(executor, lane):
+        run.emit("ci_evidence_fallback", reason="no_ci_step")
+        return False
+    base = run.state.get("base_sha")
+    try:
+        changed = changed_since(worktree, base) if isinstance(base, str) and base else None
+    except GitError:
+        changed = None
+    if changed is None:
+        run.emit("ci_evidence_fallback", reason="base_unknown")
+        return False
+    hit = ci_paths_changed(changed, effective_ci_paths(cfg.verify.ci_paths))
+    if hit:
+        run.emit("ci_evidence_fallback", reason="ci_paths", paths=hit[:20])
+        return False
+    return True
+
+
+def _scope(cfg: Config, run: Run, worktree: Path, ctx: Ctx,
+           tree: str) -> tuple[list[Obligation], list[Obligation], dict[str, str], bool]:
+    """What an audit of `tree` checks: the obligations that apply to the run's lane, the others (not applicable), the
+    gates' input hashes and whether the security overlay holds. The security overlay is read on the tree about to be
+    pushed: a ramp approval is no evidence then."""
+    lane = str(ctx.values.get("lane") or run.state.get("pipeline") or "")
+    applying = [obligation for obligation, _ in applicable(cfg, ctx, lane)]
+    ids = {obligation.id for obligation in applying}
+    others = [obligation for obligation in cfg.policy.obligations.values() if obligation.id not in ids]
+    hashes = input_hashes(cfg, list(cfg.gates.values()), worktree, tree)
+    return applying, others, hashes, overlays.security_path(cfg, ctx)
+
+
+def recheck(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str, *, ci_sha: str = "") -> None:
+    """Write `conformance_checked` again for the tree now in `worktree`, after the `ci` step recorded evidence.
+
+    With `ci_sha` (the commit a `ci_evidence` event names) the verify set is read as CI's, so the `gates:verify` item
+    is met by that event; without it, the verify set is read from its own gate results (a full local run the `ci`
+    step made on this tree). It runs no gate and stops nothing: the pull request's Conformance section is built from
+    this event."""
+    tree = snapshot(worktree)
+    applying, others, hashes, security = _scope(cfg, run, worktree, ctx, tree)
+    findings = evaluate(cfg, run.events.read(), applying, tree, others, input_hashes=hashes, security=security,
+                        waiting=("verify",) if ci_sha else (), ci_sha=ci_sha)
+    missing = [f.id for f in findings if f.status == "missing"]
+    enforce = "report" if cfg.policy.enforce == "report" else "block"
+    run.emit("conformance_checked", key=key, tree=tree, enforce=enforce, passed=not missing,
+             obligations=[asdict(f) for f in findings])
+
+
+def audit(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str, *, executor: Any = None) -> bool:
     """Check the obligations against the tree `finish` is about to push; True: go on, False: stopped.
 
     It first checks again that the worktree holds nothing uncommitted (the sync and its gates ran since `finish`
@@ -358,18 +466,25 @@ def audit(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str) -> bool:
     `gate_failed` stop there, and approving it runs the audit again. A missing `advisory_cleared` with an earlier
     passing `advisory_present` runs the vuln probe the same way (`_reprobe`). Then `conformance_checked` is written. In
     `block` mode a missing obligation stops the run with `conformance_failed` before anything is pushed; in
-    `report` mode the run goes on and the pull request shows the gap."""
+    `report` mode the run goes on and the pull request shows the gap.
+
+    With `verify.evidence: ci` (`executor`, the run's, says whether a `ci` step would run) the verify set is not run
+    here: the finding is `waiting_ci` and the `ci` step records the evidence, unless no `ci` step would run or a
+    `ci_paths` file changed, when the full set runs as under `local` (`_ci_scope`)."""
     if not clean_tree(cfg, run, worktree, key):
         return False
     tree = snapshot(worktree)
     lane = str(ctx.values.get("lane") or run.state.get("pipeline") or "")
-    applying = [obligation for obligation, _ in applicable(cfg, ctx, lane)]
-    ids = {obligation.id for obligation in applying}
-    others = [obligation for obligation in cfg.policy.obligations.values() if obligation.id not in ids]
-    hashes = input_hashes(cfg, list(cfg.gates.values()), worktree, tree)
-    security = overlays.security_path(cfg, ctx)  # read on the tree about to be pushed: a ramp approval is no evidence then
-    findings = evaluate(cfg, run.events.read(), applying, tree, others, input_hashes=hashes, security=security)
-    names = missing_gates(cfg, findings)
+    applying, others, hashes, security = _scope(cfg, run, worktree, ctx, tree)
+    waiting = ("verify",) if _ci_scope(cfg, run, worktree, executor, lane) else ()
+    ci_sha = head(worktree) if waiting else ""
+
+    def check() -> list[Finding]:
+        return evaluate(cfg, run.events.read(), applying, tree, others, input_hashes=hashes, security=security,
+                        waiting=waiting, ci_sha=ci_sha)
+
+    findings = check()
+    names = missing_gates(cfg, findings, skip=waiting)
     if names:
         results = run_gates(cfg, names, worktree, run.gate_log_dir(key))
         record_results(run, key, results, tree)
@@ -379,11 +494,11 @@ def audit(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str) -> bool:
                        f"Gates failed on the tree {key} would push: {', '.join(r.name for r in failed)}.",
                        extra=failure_report(failed))
             return False
-        findings = evaluate(cfg, run.events.read(), applying, tree, others, input_hashes=hashes, security=security)
+        findings = check()
     if _needs_probe(cfg, run.events.read(), findings):
         if not _reprobe(cfg, run, worktree, key):
             return False
-        findings = evaluate(cfg, run.events.read(), applying, tree, others, input_hashes=hashes, security=security)
+        findings = check()
     missing = [f.id for f in findings if f.status == "missing"]
     enforce = "report" if cfg.policy.enforce == "report" else "block"  # an unknown mode fails closed
     run.emit("conformance_checked", key=key, tree=tree, enforce=enforce, passed=not missing,
@@ -501,10 +616,15 @@ def render_section(event: dict | None, run_id: str) -> list[str]:
     findings = [f for f in event.get("obligations") or [] if isinstance(f, dict)]
     counted = [f for f in findings if f.get("status") != "not_applicable"]
     missing = [f for f in counted if f.get("status") == "missing"]
+    waiting = [f for f in counted if f.get("status") == "waiting_ci"]
     enforce = clean_fact(str(event.get("enforce") or "report"))
     tree = clean_fact(str(event.get("tree") or ""))[:12] or "unknown"
     if missing:
         lines = [f"Conformance: {len(missing)} missing ({enforce} mode)"]
+        if waiting:
+            lines[0] += f", {len(waiting)} waiting for CI"
+    elif waiting:
+        lines = [f"Conformance: {len(waiting)} waiting for CI ({enforce} mode)"]
     else:
         lines = [f"Conformance: all {len(counted)} obligations met"]
     for finding in findings:

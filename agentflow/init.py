@@ -19,6 +19,7 @@ baseline runs), and an interrupted baseline writes no pack. Cleanup touches only
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import re
 import shutil
@@ -26,6 +27,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -109,6 +111,21 @@ def base_of(starter: str) -> dict:
     return layers.merge(layers.base_layers(starter))[0]
 
 
+CI_NAME_NOTE = "CI job name not safe to propose as a check: skipped the verify block"
+_CI_NAME_MAX = 100
+
+
+def _ci_check_name(name: str) -> str | None:
+    """`name` as a double-quoted YAML scalar for the commented `ci_checks` line, or None when it is no safe proposal:
+    empty, over 100 characters, holding a control character (a newline, a carriage return), a `#` or a `${{`. The name
+    is workflow text, so it is never written unquoted or outside a `#` comment line."""
+    if not name or len(name) > _CI_NAME_MAX or "#" in name or "${{" in name:
+        return None
+    if any(unicodedata.category(c) == "Cc" for c in name):
+        return None
+    return json.dumps(name)
+
+
 def _reference(value: Any) -> bool:
     return isinstance(value, str) and value.startswith("@")
 
@@ -137,6 +154,8 @@ def _checked(d: Detected) -> tuple[dict[str, dict], dict[str, list[str]], dict[s
             notes.append(f"`project.docs.{key}` dropped: it starts with `@`, which a pack reads as a reference")
         else:
             docs[key] = value
+    if d.ci_test_job is not None and _ci_check_name(d.ci_test_job) is None:
+        notes.append(CI_NAME_NOTE)
     return gates, sets, docs, notes
 
 
@@ -221,6 +240,11 @@ def render_pack(d: Detected, *, base: dict, red: frozenset[str] = frozenset()) -
     if "vuln" in data:
         blocks.append("# the audit probe: the `vuln` lane runs this gate before and after a patch and needs the advisory "
                       "in its output first\n" + _dump({"vuln": data["vuln"]}))
+    quoted = _ci_check_name(d.ci_test_job) if d.ci_test_job is not None else None
+    if quoted is not None:
+        blocks.append("# CI evidence: take CI's full suite as the verify evidence instead of running it here.\n"
+                      "# Confirm the check's name on a real PR before you turn it on.\n"
+                      "# verify:\n#   evidence: ci\n" f"#   ci_checks: [{quoted}]\n")
     return "\n".join(blocks)
 
 

@@ -35,7 +35,7 @@ from typing import Literal, TextIO
 from agentflow import backlog_file, backlog_writes, graph_lane, graph_pin, graph_store
 from agentflow import brief as brief_mod
 from agentflow import lessons as lessons_mod
-from agentflow import (doubt, gate_registry, gate_report, gitops, overlays, pack, precedent, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
+from agentflow import (ci_evidence, doubt, gate_registry, gate_report, gitops, overlays, pack, precedent, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
                        waves, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
                               ignored_settings, read_only_allow)
@@ -1446,6 +1446,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             first = [n for n in dict.fromkeys(self._last_fix_gates(sr)) if n in names] if sr.fixes else []
             log_dir = self.run.gate_log_dir(sr.key)
             tiered = self._gate_tier(sr, tree)
+            self._note_untested(sr)
 
             def run_set(which: list[str]) -> list[GateResult] | None:
                 got = run_gates_reusing(self.cfg, self.run, sr.key, which, self.worktree, log_dir, tree, **tiered)
@@ -1526,10 +1527,52 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     def _gate_tier(self, sr: _StepRun, tree: str) -> dict:
         """`run_gates_reusing`'s `tier` and `changed` for the step: at `gate_tier: affected`, the paths that differ
-        between the commit the step started on and `tree`. A step with no start commit runs the full tier."""
+        between the commit the step started on and `tree`. A step with no start commit runs the full tier.
+
+        With `verify.evidence: ci`, the verify step runs at the affected tier too: its paths are everything the run
+        changed since its fork commit, plus the test files its pinned snapshot says import them. A gate with no
+        `affected` command still runs in full (`gates.run_gates`), and a run whose changes cannot be read runs the full tier.
+
+        A `ci` step's fix session under that evidence names its own paths (`extra["ci_fix_paths"]`, one per line): the
+        run's changes and the files the failed check's log names, so its gates run at the affected tier too."""
+        fix_paths = [p for p in sr.extra.get("ci_fix_paths", "").split("\n") if p]
+        if fix_paths:
+            return {"tier": "affected", "changed": fix_paths}
+        if self._ci_verifies(sr):
+            scope = self._ci_scope(sr)
+            if scope is not None:
+                return {"tier": "affected", "changed": scope[0]}
+            return {"tier": "full", "changed": ()}
         if sr.step.gate_tier != "affected" or not sr.start_head:
             return {"tier": "full", "changed": ()}
         return {"tier": "affected", "changed": changed_paths(self.worktree, sr.start_head, tree)}
+
+    def _ci_verifies(self, sr: _StepRun) -> bool:
+        """Whether `sr` is the verify step of a run whose evidence is CI's."""
+        return self.cfg.verify.evidence == "ci" and sr.key == verification.VERIFY_KEY
+
+    def _ci_scope(self, sr: _StepRun) -> tuple[list[str], list[str]] | None:
+        """For the verify step with CI as the evidence: the paths its affected tier runs over (the changes since the
+        fork commit, then the test files that import them) and the changed paths no test file was found for and no
+        verify gate's `affected.paths` matches. None when the fork commit or the changes cannot be read."""
+        base = self.run.state.get("base_sha")
+        if not isinstance(base, str) or not base:
+            return None
+        try:
+            changed = changed_since(self.worktree, base)
+        except GitError:
+            return None
+        patterns = [p for g in resolve_gates(self.cfg, sr.step.gates) if g.affected is not None for p in g.affected.paths]
+        edges = self._test_edges(changed, patterns)  # type: ignore[attr-defined]
+        mapped = {dst for _, dst in edges}
+        left = ci_evidence.untested([p for p in changed if p not in mapped], patterns) if patterns else []
+        return [*changed, *dict.fromkeys(src for src, _ in edges)], left
+
+    def _note_untested(self, sr: _StepRun) -> None:
+        """Record `untested_paths` once for a verify gate set that ran on CI's evidence, when it has paths."""
+        scope = self._ci_scope(sr) if self._ci_verifies(sr) else None
+        if scope and scope[1]:
+            self.run.emit("untested_paths", key=sr.key, paths=scope[1])
 
     def _last_fix_gates(self, sr: _StepRun) -> list[str]:
         """The gates the step's latest `fix_attempt` named: the ones its fix was for."""
