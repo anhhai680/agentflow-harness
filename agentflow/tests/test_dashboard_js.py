@@ -1362,8 +1362,92 @@ def test_a_rescan_that_adds_a_second_repository_refetches_the_inbox_tagged():
     assert got == [[False, False, 0], [True, True, 1], "a", True]
 
 
+# ---- the Settings page's addresses and remembered places (SU2)
+SP = ["settings_page.js"]
+
+
+def test_a_settings_route_parses_and_formats_both_ways():
+    def parse(h):
+        return js([VIEWS_STUB, "run.js"], "parseRoute(args)", h)
+
+    def back(h):
+        return js([VIEWS_STUB, "run.js"], "routeHash(parseRoute(args))", h)
+
+    for h in ("#/settings", "#/settings/you", "#/settings/repo/run-defaults", "#/settings/repo/protected",
+              "#/settings/repo/yaml", "#/settings/repo/ci?key=ci.poll_s", "#/settings/you/agent-my-agent-2",
+              "#/repo/api-1a2b3c4d/settings/repo/ci?key=ci.poll_s"):
+        assert back(h) == h, h
+    got = parse("#/repo/api-1a2b3c4d/settings/repo/ci?key=ci.poll_s&q=x&show=set")
+    assert {k: got[k] for k in ("view", "repo", "scope", "section", "key")} == \
+        {"view": "settings", "repo": "api-1a2b3c4d", "scope": "repo", "section": "ci", "key": "ci.poll_s"}
+    assert back("#/settings/repo/ci?q=x&show=set") == "#/settings/repo/ci"  # q and show are SU3's
+
+    def pick(h):
+        return [parse(h)[k] for k in ("scope", "section", "key")]
+
+    assert pick("#/settings/them/ci") == [None, None, None]  # an unknown scope: the page decides
+    assert pick("#/settings/repo/ci/extra") == ["repo", "ci", None]
+    assert pick("#/settings/repo/ci?key=") == ["repo", "ci", None]
+    assert pick("#/settings/repo?key=a.b") == ["repo", None, None]  # a key needs a section
+    assert parse("#/settings/you/%zz")["view"] == "board"  # a malformed %, as for every route
+
+
+PLACES = "readPlaces(args)"
+
+
+def test_remembered_places_read_whatever_the_storage_holds():
+    empty = {"you": {"section": None, "open": None}, "repo": {"section": None, "open": None}}
+    for bad in (None, "", "nope", "[]", '{"you": 3}', '{"repo": {"section": 7, "open": "x"}}'):
+        assert js(SP, PLACES, bad) == empty, bad
+    good = '{"you": {"section": "budgets", "open": ["runs", "runs", 4]}, "repo": {"section": "ci", "open": []}}'
+    assert js(SP, PLACES, good) == {"you": {"section": "budgets", "open": ["runs"]},
+                                    "repo": {"section": "ci", "open": []}}
+
+
+SECS = [{"id": "run-defaults", "group": "runs"}, {"id": "recovery", "group": "runs"},
+        {"id": "agent-claude", "group": "agents"}, {"id": "ci", "group": "github"}]
+GIDS = ["runs", "agents", "github"]
+SETTLE = "settle(args.place, args.scope, args.route, args.secs, args.gids, args.narrow)"
+
+
+def _settle(place, route, scope="repo", narrow=False):
+    return js(SP, SETTLE, {"place": place, "scope": scope, "route": route, "secs": SECS, "gids": GIDS,
+                           "narrow": narrow})
+
+
+def test_the_open_groups_follow_the_route_and_the_remembered_set():
+    nothing = {"section": None, "open": None}
+    first = _settle(nothing, {"section": None, "key": None})
+    assert first == {"section": "run-defaults", "group": "runs", "open": ["runs"], "rewrite": True}  # only the current group
+    ci = _settle({"section": "run-defaults", "open": ["runs"]}, {"section": "ci", "key": None})
+    assert ci["open"] == ["runs", "github"] and ci["rewrite"] is False  # a route opens its group, the rest stay
+    reload = _settle({"section": "ci", "open": []}, {"section": "ci", "key": None})
+    assert reload["open"] == []  # collapsed, then reloaded: stays collapsed
+    keyed = _settle({"section": "ci", "open": []}, {"section": "ci", "key": "ci.poll_s"})
+    assert keyed["open"] == ["github"]  # a key to focus opens its group
+    gone = _settle({"section": "agent-codex", "open": ["nope", "agents"]}, {"section": None, "key": None})
+    assert gone["section"] == "run-defaults" and gone["open"] == ["runs", "agents"] and gone["rewrite"] is True
+    unknown = _settle({"section": "ci", "open": ["github"]}, {"section": "agent-codex", "key": None})
+    assert unknown["section"] == "run-defaults" and unknown["rewrite"] is True  # an unknown section: the first, not the remembered
+    assert _settle({"section": "ci", "open": []}, {"section": "yaml", "key": None})["group"] is None
+    assert _settle(nothing, {"section": "yaml", "key": None}, scope="you")["section"] == "run-defaults"  # no yaml in Your settings
+    narrow = _settle({"section": "run-defaults", "open": ["runs", "agents"]}, {"section": "ci", "key": None}, narrow=True)
+    assert narrow["open"] == ["github"]  # a narrow screen keeps only the current group open after a move
+
+
+def test_the_scope_the_page_opens_on():
+    pick = "[pickScope(null, true), pickScope('you', true), pickScope('repo', false), pickScope('them', true)]"
+    assert js(SP, pick, None) == ["repo", "you", "you", "repo"]
+
+
+def test_a_heading_toggles_its_group_and_a_dot_carries_the_strongest_mark():
+    assert js(SP, "toggleOpen(['github'], 'runs', ['runs', 'agents', 'github'])", None) == ["runs", "github"]
+    assert js(SP, "toggleOpen(['runs', 'github'], 'runs', ['runs', 'agents', 'github'])", None) == ["github"]
+    assert js(SP, "[dotOf([]), dotOf([null, 'pend']), dotOf(['pend', 'bad', null])]", None) == [None, "pend", "bad"]
+
+
 # ---- two-level Settings: Your settings, the save badges and the empty start (W4)
-USER_UI = [DOM_STUB, "repos.js", "settings.js", "user_settings.js"]
+USER_UI =[DOM_STUB, "repos.js", "settings.js", "user_settings.js"]
 FORM_STUB = str(Path(__file__).parent / "fixtures" / "js" / "_form_stub.js")
 USER_FORM = [FORM_STUB, "repos.js", "settings.js", "user_settings.js"]
 # An element that keeps its listeners, so a test can type into a field and read the edit it makes.

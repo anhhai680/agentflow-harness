@@ -481,6 +481,7 @@ def test_the_page_shell_loads_user_settings_after_settings(dash):
     body = dash.get("/", token=None)[2].decode("utf-8")
     tags = re.findall(r'<script nonce="[^"]+" src="/ui/([a-z_]+\.js)"></script>', body)
     assert tags[tags.index("settings.js") + 1] == "user_settings.js"
+    assert tags[tags.index("user_settings.js") + 1] == "settings_page.js"
     for node in ('id="user-settings"', 'id="user-path"', 'id="user-status"', 'id="user-prompt"', 'id="user-form"',
                  'id="user-reload"', 'id="user-discard"', 'id="user-review"', 'id="settings-repo"'):
         assert node in body, node

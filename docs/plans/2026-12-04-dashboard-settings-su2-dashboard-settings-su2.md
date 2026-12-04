@@ -49,7 +49,7 @@ The pure helpers come first in each file, so `test_dashboard_js.py` tests them w
 | `agentflow/dashboard.py` | Script list | `UI_SCRIPTS` gains `settings_page.js` after `user_settings.js` |
 | `agentflow/tests/fixtures/js/_settings_stub.js` (new) | A node page for the DOM tests | `$`, `el`, `walkAll`, `texts`, `document`, `window`, `history`, `location`, `localStorage`, `requestAnimationFrame`, `matchMedia`, `navigator.clipboard` |
 | `agentflow/tests/test_dashboard_js.py`, `agentflow/tests/test_dashboard.py` | Tests | Below, per task |
-| `docs/agentflow-playbook.md`, `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`, `backlog.yml` | Docs and release | Task 5 (`backlog.yml`: only when run interactively) |
+| `docs/agentflow-playbook.md`, `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` | Docs and release | Task 5 (the backlog file too, only when run interactively) |
 
 The shell's ids, which Tasks 3 and 4 and their tests use:
 - Header: `set-scope-you`, `set-scope-repo`, `set-count-you`, `set-count-repo`, `set-repo-name`.
@@ -92,7 +92,7 @@ The shell's ids, which Tasks 3 and 4 and their tests use:
     - `dotOf(marks: ("bad"|"pend"|null)[]) -> "bad"|"pend"|null`.
     - `SETTINGS_PLACES_KEY = "agentflow-settings"`.
 
-- [ ] **Step 1: Write the failing tests** (in `test_dashboard_js.py`, loading `[VIEWS_STUB, "run.js"]` for routes and `SP` for the helpers). Add `import json` at the top. Define `SP = ["settings_page.js"]` near the Settings tests. Task 3 changes it to `[SETTINGS_STUB, "settings_page.js"]` once the file has top-level wiring.
+- [x] **Step 1: Write the failing tests** (in `test_dashboard_js.py`, loading `[VIEWS_STUB, "run.js"]` for routes and `SP` for the helpers). Add `import json` at the top. Define `SP = ["settings_page.js"]` near the Settings tests. Task 3 changes it to `[SETTINGS_STUB, "settings_page.js"]` once the file has top-level wiring.
 
 ```python
 def test_a_settings_route_parses_and_formats_both_ways():
@@ -172,12 +172,12 @@ def test_a_heading_toggles_its_group_and_a_dot_carries_the_strongest_mark():
 
 In `test_dashboard.py::test_the_page_shell_loads_user_settings_after_settings`, add `assert tags[tags.index("user_settings.js") + 1] == "settings_page.js"`. Task 3 rewrites the rest of that test.
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "settings_route or remembered_places or open_groups or scope_the_page or heading_toggles" agentflow/tests/test_dashboard.py::test_the_page_shell_loads_user_settings_after_settings --import-mode=prepend -q`
 Expected: FAIL. The settings route has no `scope`, and `settings_page.js` doesn't exist.
 
-- [ ] **Step 3: Implement the routes in `run.js`**
+- [x] **Step 3: Implement the routes in `run.js`**
 
 `parseRoute` checks `parts[0] === "settings"` before the one-part view rule:
 - `parts[1]` in `["you", "repo"]` is the scope, and anything else leaves the scope and the section `null`.
@@ -186,7 +186,7 @@ Expected: FAIL. The settings route has no `scope`, and `settings_page.js` doesn'
 
 `viewHash` for `view === "settings"` writes `#/settings`, then `/<scope>` if there is one, then `/<encodeURIComponent(section)>` if there is one, then `?key=<URLSearchParams-encoded>` only when both a section and a key are set. Update the header comment's list of route shapes.
 
-- [ ] **Step 4: Create `settings_page.js` with the helpers above**
+- [x] **Step 4: Create `settings_page.js` with the helpers above**
 
 `pickSection` decides the section:
 - The ids are the sections' ids, plus `protected` and `yaml` in the `repo` scope.
@@ -206,12 +206,12 @@ Expected: FAIL. The settings route has no `scope`, and `settings_page.js` doesn'
 
 `readPlaces` uses `JSON.parse` inside `try`. It keeps only a string `section` and an array of distinct strings `open`, and sets anything else to `null`. Add `"settings_page.js"` to `UI_SCRIPTS` right after `"user_settings.js"`.
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: the Step 2 command, then the whole `agentflow/tests/test_dashboard_js.py` (the existing route tests must still pass).
 Expected: PASS
 
-- [ ] **Step 6: Lint, then the commit point**
+- [x] **Step 6: Lint, then the commit point**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit (interactive only): `git add agentflow/dashboard_ui/run.js agentflow/dashboard_ui/settings_page.js agentflow/dashboard.py agentflow/tests/test_dashboard_js.py agentflow/tests/test_dashboard.py && git commit -m "Give each Settings section and field an address, and remember the section and open groups per scope"`
@@ -701,7 +701,7 @@ Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/tests/ && 
 **Depends on:** Task 4
 
 **Files:**
-- Modify: `docs/agentflow-playbook.md:660`, `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`, `backlog.yml`
+- Modify: `docs/agentflow-playbook.md:660`, `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`
 - Test: `agentflow/tests/test_packaging.py` (existing)
 
 - [ ] **Step 1: The playbook.** In the paragraph starting "`agentflow config show --effective [PREFIX]`…", replace the two sentences from "The Settings page shows the same values, marks one that is not the pack's with `from engine`…" and from "Every field on the page has a badge…" with these:
@@ -714,7 +714,7 @@ Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/tests/ && 
   - In `CHANGELOG.md` under `## [Unreleased]`, add `### Changed` with one line: "Settings is one page per file: a Your settings / Repository switch, a nav of collapsible groups with counts and unsaved-edit dots, one group shown at a time, a layer chip and Use default / Remove the line on each pack field, a link from an overridden pack field to Your settings, one sticky save bar (⌘S), an address for every section and field, a Protected page, and a YAML editor that never drops form edits (dashboard settings SU2)."
   - Rename `[Unreleased]` to `## [<new version>] - <today>` and add a fresh, empty `## [Unreleased]` above it.
   - Set the same version in `pyproject.toml` and `agentflow/pack.py`.
-- [ ] **Step 3: The backlog.** `backlog.yml` already has the item `dashboard-settings-su2` (`status: ready`). An agentflow run started from it marks it `done` itself, so leave it alone in a run. When you carry this plan out interactively, set its `status: done`.
+- [ ] **Step 3: The backlog.** The backlog file already has the item `dashboard-settings-su2` (`status: ready`). An agentflow run started from it marks it `done` itself, and the backlog file is forbidden to agents in a run, so do not touch it. When you carry this plan out interactively, set its `status: done` in that file and add it to the commit.
 - [ ] **Step 4: Run the touched tests and the gates**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_config_edit.py agentflow/tests/test_dashboard.py agentflow/tests/test_dashboard_js.py agentflow/tests/test_portability.py --import-mode=prepend -q`
@@ -724,7 +724,7 @@ Run: `bin/agentflow validate` → `0 warnings`
 The full suite is the verify gate (`engine_tests`). Interactively, run it once before the PR.
 - [ ] **Step 5: The commit point**
 
-Commit (interactive only): `git add docs/agentflow-playbook.md CHANGELOG.md pyproject.toml agentflow/pack.py backlog.yml && git commit -m "Document the Settings layout and release it"`
+Commit (interactive only): `git add docs/agentflow-playbook.md CHANGELOG.md pyproject.toml agentflow/pack.py && git commit -m "Document the Settings layout and release it"`
 
 ---
 
