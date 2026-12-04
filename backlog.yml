@@ -179,5 +179,5 @@ items:
     plan: docs/plans/2026-12-04-issue-91-issue-91-gates-ci-s-full-suite-as-verify.md
     spec: docs/agentflow-issue-91-proposal.md
     title: "GitHub issue #91"
-    status: ready
+    status: done
     issue: 91
