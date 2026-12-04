@@ -74,7 +74,7 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "hitl.notify", "dashboard.host", "work_source", "skills", "starter", "policy",
     "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples", "autonomy.precedent",
     "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "workspace", "graph.share",
-    "ci.auto_merge",
+    "ci.auto_merge", "verify",
 )
 PROTECTED = (
     *_PROTECTED_KEYS,
@@ -255,7 +255,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("ci", "rerun_rounds"), "Rerun rounds", _INT),
         (("ci", "watch_max_h"), "Watch pending checks after the timeout for (h, 0 = stop)",
          {"kind": "number", "min": 0, "max": 720}),
-        (("ci", "early_pr_after"), "Open the draft PR after phase (empty = at finish)",
+        (("ci", "early_pr_after"), "Open the draft PR after phase (unset = after verify, or at finish with no verify phase; empty = at finish)",
          {"kind": "text", "allow_empty": True}),
         (("ci", "merge_method"), "Auto-merge method", {"kind": "enum", "options": list(MERGE_METHODS)}),
     ]),

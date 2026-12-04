@@ -70,7 +70,7 @@ from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
 from agentflow.config_trust import layers_sha256, start_options
 from agentflow.config import (
-    Config, ConfigError, Phase, Step, check_lane, for_lane, layer_files, load_config, validate,
+    Config, ConfigError, Phase, Step, check_lane, early_pr_phase, for_lane, layer_files, load_config, validate,
     worktrees_root,
 )
 from agentflow.flow_control import condition_label, halted, read_json, writes_triage
@@ -896,7 +896,7 @@ class _Loop:
         if got and expected and got.lstrip("/") != expected.lstrip("/"):
             self.run.emit("footer_mismatch", phase=name, expected=expected, got=got)
         self.run.emit("handoff_written", phase=name, path=str(path))
-        if self.cfg.ci.get("early_pr_after") == name:
+        if early_pr_phase(self.cfg) == name:
             executor.open_early_pr(name)
 
 
@@ -1296,7 +1296,7 @@ def dry_run(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptio
             print("  (all steps skipped)", file=out)
         elif needs_approval(phase):
             print(f"⏸ {name}_approved", file=out)
-        if ran and cfg.ci.get("early_pr_after") == name:
+        if ran and early_pr_phase(cfg) == name:
             print("  ⇪ early draft PR: git push origin <branch>; gh pr create --draft", file=out)
         if name == opts.to_phase:
             break

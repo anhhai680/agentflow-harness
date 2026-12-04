@@ -365,6 +365,15 @@ def test_an_affected_batch_is_not_a_full_suite_run():
     assert run_signals(affected + full, EMPTY_METRICS, full_suite=VERIFY)["full_suite_runs"] == 1
 
 
+def test_full_suite_runs_counts_ci_evidence():
+    evidence = _ev("ci_evidence", key="ship/ci", sha="a" * 40, checks=[])
+    assert run_signals([evidence], EMPTY_METRICS, full_suite=VERIFY)["full_suite_runs"] == 1
+    full = [_gate("verify/verify", g, True) for g in VERIFY]
+    assert run_signals(full + [evidence], EMPTY_METRICS, full_suite=VERIFY)["full_suite_runs"] == 2
+    assert run_signals(full + [evidence, {**evidence, "sha": "b" * 40}], EMPTY_METRICS,
+                       full_suite=VERIFY)["full_suite_runs"] == 3
+
+
 def test_full_suite_runs_reads_old_gate_results():
     old = [{"seq": 1, "type": "gate_result", "key": "verify/verify", "gate": g, "passed": True} for g in VERIFY]
     assert run_signals(old, EMPTY_METRICS, full_suite=VERIFY)["full_suite_runs"] == 1

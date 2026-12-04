@@ -499,9 +499,10 @@ NOTED = BACKLOG_YML.replace("    status: ready\n", "    status: ready\n    notes
 def _whole(bflow, module: str = "b", new_module: dict | None = None, claims: bool = False, **acts: list[dict]):
     """A `feature` run of item `module` (`b`) with the workflow as shipped and the `ok` gate, started and not advanced;
     its define and plan steps write the spec and the plan. `claims` turns `backlog.claims` on."""
-    from test_ci import PIPE
+    from test_ci import PIPE  # read now: a case may patch `PIPE["ci"]` (test_claim_runs sets `auto_merge`)
 
-    bflow.repo.configure({**PIPE, "work_source": {"kind": "backlog", "path": None}, "backlog": {"claims": claims}},
+    at_finish = {**PIPE, "ci": {**PIPE["ci"], "early_pr_after": ""}}  # the draft PR is `finish`'s, as these cases walk it
+    bflow.repo.configure({**at_finish, "work_source": {"kind": "backlog", "path": None}, "backlog": {"claims": claims}},
                          autopilot=True)
     run = start(bflow.cfg, bflow.repo.root, "feature", {"module": module}, RunOptions(new_module=new_module))
     values = conditions.make_ctx(bflow.cfg, bflow.repo.root, "feature", run.state["params"], run).values
@@ -768,9 +769,9 @@ def test_mark_done_leaves_a_run_outside_the_items_lane_alone(bflow):
 def test_a_run_from_a_new_card_ends_with_a_pr_whose_diff_sets_done(bflow, ci_gh):
     import hashlib
 
-    from test_ci import PIPE
+    from test_ci import AT_FINISH
 
-    bflow.repo.configure({**PIPE, "work_source": {"kind": "backlog", "path": None}, "backlog": {"claims": False},
+    bflow.repo.configure({**AT_FINISH, "work_source": {"kind": "backlog", "path": None}, "backlog": {"claims": False},
                           "dashboard": {"backlog": {"module_lane": "feature"}}}, autopilot=True)
     repo, started = bflow.repo.root, []
     path = repo / "backlog.yml"

@@ -503,6 +503,21 @@ def test_starter_python_uv_sets_the_probe():
     assert all("audit" not in members for members in merged["gate_sets"].values())  # in no gate set: no other lane slows
 
 
+def test_python_uv_starter_ships_affected_and_report():
+    junit = "--junitxml=.pytest_cache/agentflow-junit.xml"
+    tests = _starter("python-uv")["gates"]["tests"]
+    assert tests == {
+        "run": f"uv run pytest -q {junit}",
+        "affected": {"run": f"uv run pytest -q {junit} {{paths}}", "paths": ["**/test_*.py", "**/*_test.py"]},
+        "report": ".pytest_cache/agentflow-junit.xml"}
+
+
+@pytest.mark.parametrize("name", ["node-pnpm", "go", "docs-only"])
+def test_node_and_go_starters_ship_no_affected(name):
+    for gate in _starter(name)["gates"].values():
+        assert "affected" not in gate and "report" not in gate
+
+
 def test_starter_node_pnpm_sets_the_probe():
     merged = _starter("node-pnpm")
     assert merged["vuln"]["probe"] == "audit"
