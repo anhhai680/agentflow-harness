@@ -167,7 +167,7 @@ items:
     notes: "Spec §8 slice SU3: search across scopes, filters, inline bounds checks, issue-to-row marking, Phases table, conflict reload that keeps edits."
   - id: dashboard-settings-su4
     title: "Dashboard Settings SU4: workspace picker"
-    status: ready
+    status: done
     spec: docs/specs/agentflow-dashboard-settings-proposal.md
     plan: docs/plans/2026-12-04-dashboard-settings-su4-dashboard-settings-su4.md
     depends_on: [dashboard-settings-su2]
