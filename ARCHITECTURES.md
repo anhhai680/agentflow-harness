@@ -303,6 +303,8 @@ flowchart TB
 | **Learning** | `signals.py`, `lessons.py`, `scorecard.py`, `retro.py`, `metrics.py` | Signals per run, lessons injected into prompts, before/after effects, baseline scorecard, retro PRs. |
 | **Views** | `views.py`, `activity.py`, `sessions.py`, `transcripts.py`, `artifacts.py`, `plan_view.py`, `inbox_view.py`, `run_files.py`, `verification.py` | Pure or read-only passes over events and git for the CLI and dashboard. |
 | **Setup** | `detect.py`, `init.py`, `doctor.py` | Read a repo from its base branch, write a sparse pack, check the machine. |
+| **Folder browser** | `folders.py` | The Settings page's folder listing: one level of folder names under the user's home folder, each with what it finds (repository, pack), and never a walk into a repository. |
+| | `dashboard_ui/folder_picker.js` | The browser dialog and the path-list rows of `workspace.roots`, `repos` and `exclude`; it sets every name as text and reads only `GET /api/user-config/folders`. |
 | **Knowledge graph** | `graph_model.py` | The vocabulary: node and edge kinds, the `Facts` an extractor returns and `check_facts`, which distrusts them. The worker imports it, so it is stdlib only. |
 | | `graph_ignore.py` | A pure `.gitignore` matcher with no regular expression and a per-path work budget; also holds `graph.exclude`. |
 | | `graph_select.py` | One verdict per tracked path (`indexed`, `ignored`, `secret`, `vendored`, `excluded`, `symlink`, `submodule`, `unparsed`) and the language to parse it as. |

@@ -535,11 +535,11 @@ Expected: PASS; `All checks passed!`
 - Modify: `CHANGELOG.md` `[Unreleased]`, `Added`: `Settings: Your settings › Workspace chooses folders and repositories in a folder browser confined to your home folder, each entry says what it finds, the default is a select of the workspace's repositories, and a save's Review names the repositories it adds and drops (dashboard settings SU4).`
 - Modify: `pyproject.toml`, `agentflow/pack.py` (the version bump).
 
-- [ ] **Step 1: Write the docs and the changelog line**
+- [x] **Step 1: Write the docs and the changelog line**
 
-- [ ] **Step 2: Bump the version.** Use the next minor past `main`'s `pack.ENGINE_VERSION` at this point, in both files. Rename `[Unreleased]` to `[<version>] - <today>` and open a fresh `[Unreleased]`.
+- [x] **Step 2: Bump the version.** Use the next minor past `main`'s `pack.ENGINE_VERSION` at this point, in both files. Rename `[Unreleased]` to `[<version>] - <today>` and open a fresh `[Unreleased]`.
 
-- [ ] **Step 3: Verify**
+- [x] **Step 3: Verify**
 
 Run, one command at a time:
 - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q`
@@ -548,4 +548,4 @@ Run, one command at a time:
 
 Expected: PASS, `0 warnings`, `All checks passed!`. The full suite is the `engine_tests` verify gate, which the runner runs after the build; in an interactive session, run it once here: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-mode=prepend -q`.
 
-- [ ] **Step 4: Commit point** — `Document the workspace picker and release it`
+- [x] **Step 4: Commit point** — `Document the workspace picker and release it`
