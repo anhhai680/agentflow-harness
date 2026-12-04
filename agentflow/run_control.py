@@ -38,13 +38,13 @@ import sys
 import time
 from pathlib import Path
 
-from agentflow.config import CONFORMANCE_FAILED, Config, ConfigError, load_config
+from agentflow.config import CONFORMANCE_FAILED, PR_SYNC_PIPELINE, Config, ConfigError, load_config
 from agentflow.config_trust import run_config_path
 from agentflow import graph_pin, hitl, pack, safeio, sizing
 from agentflow.events import lock_state, parse_iso
 from agentflow.gitops import GitError, commits_between, dirty_paths, drop_shelves
 from agentflow.issue_status import link, release
-from agentflow.state import ENGINE_PIPELINES, TERMINAL, Run, display_status, engine_refusal
+from agentflow.state import NEVER_RESUMED, TERMINAL, Run, display_status, engine_refusal
 
 FLOW = Path(__file__).resolve().parent / "flow.py"
 KILL_GRACE_S = 5.0
@@ -162,9 +162,19 @@ def archive(run: Run, by: str, cfg: Config | None = None) -> None:
     _sync_claim(run, cfg)
     graph_pin.release(run)  # an archived run keeps no graph snapshot (a finished one already lost it; this never raises)
     drop_shelves(run.repo, run.id)
+    _drop_record_tree(run, cfg)
     # outside the lock, so a gh call never holds it: the second try for a link or a release that failed earlier
     link(run)
     release(run)
+
+
+def _drop_record_tree(run: Run, cfg: Config | None) -> None:
+    """A `pr_sync` record's work tree goes with the record's end; a lane run's tree is left to `gc`. Never raises."""
+    if run.state.get("pipeline") != PR_SYNC_PIPELINE:
+        return
+    from agentflow import pr_sync_run  # it imports lanes, which import this module
+
+    pr_sync_run.drop_worktree(cfg, Path(run.repo), run)
 
 
 # --------------------------------------------------------------------------- cancel
@@ -307,6 +317,7 @@ def cancel(run: Run, by: str, cfg: Config | None = None, grace_s: float = KILL_G
             _sync_claim(run, cfg)  # the claim is released after the agents are stopped, and it never raises
         finally:
             graph_pin.release(run)  # the agents are stopped: nothing reads the snapshot now, and this never raises
+            _drop_record_tree(run, cfg)
             release(run)  # last, outside the lock: a slow gh call never delays stopping the agents
     return verified + late
 
@@ -365,7 +376,8 @@ def retry(run: Run, key: str | None, by: str, reason: str | None = None) -> str:
         if waiting is not None and waiting.get("key") == key:
             if waiting.get("kind") == "phase_approval" or waiting.get("questions"):
                 raise ControlError(f"{key!r} waits for an answer or an approval, not a retry")
-            run.emit("hitl_approved", by=by, key=key, kind=waiting["kind"], summary=waiting.get("summary", ""))
+            if run.state.get("pipeline") != PR_SYNC_PIPELINE:  # a pr_sync retry earns no rounds: only an approval does
+                run.emit("hitl_approved", by=by, key=key, kind=waiting["kind"], summary=waiting.get("summary", ""))
         elif (run.state.get("parked") or {}).get(key, {}).get("questions"):
             raise ControlError(f"{key!r} is parked waiting for answers, not a retry: "
                                f"`agentflow answer {run.id} --key {key}`")
@@ -388,7 +400,7 @@ def available_actions(run: Run) -> list[str]:
     status = state["status"]
     if status in TERMINAL:
         return []
-    retro = state.get("pipeline") in ENGINE_PIPELINES
+    retro = state.get("pipeline") in NEVER_RESUMED
     waiting = state["waiting"]
     item = hitl.pending_item(run)
     listed = set()

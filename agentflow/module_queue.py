@@ -30,7 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import claims, finished, gitops, governor, pack, slots, sources, work_source
+from agentflow import claims, finished, gitops, governor, pack, safeio, slots, sources, work_source
 from agentflow.backlog_file import BacklogItem
 from agentflow.conditions import Ctx, evaluate, make_ctx
 from agentflow.gitops import uncommitted_paths
@@ -1105,6 +1105,29 @@ def _retro_if_due(cfg: Config, repo: Path, say: Callable[[str], None],
         return True
 
 
+def spawn_pr_sync(repo: Path) -> None:
+    """Start `flow.py sync-prs` in the background and return at once: a new session with stdin closed and its output
+    in `runs/pr_sync.log`. The pass takes its own lock, so a second one started by mistake exits at once."""
+    argv = [sys.executable, str(Path(__file__).resolve().parent / "flow.py"), "sync-prs"]
+    with safeio.open_append(runs_root(repo) / "pr_sync.log") as log:
+        subprocess.Popen(argv, cwd=repo, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                         start_new_session=True)
+
+
+def _pr_sync_if_due(cfg: Config, repo: Path, say: Callable[[str], None]) -> None:
+    """Start a pass over the ready PRs of the lanes `ci.keep_mergeable` lists, unless one is running. It never
+    raises and never waits: a pass that cannot start must not stop the modules."""
+    from agentflow import pr_sync_run
+
+    try:
+        if not cfg.ci.get("keep_mergeable", []) or pr_sync_run.pass_running(repo):
+            return
+        spawn_pr_sync(repo)
+        say("sync-prs: started a pass in the background")
+    except Exception as exc:  # noqa: BLE001 - whatever went wrong, the queue goes on with its modules
+        say(f"sync-prs: could not start a pass: {type(exc).__name__}: {_first_line(str(exc))}")
+
+
 def usage_hold(cfg: Config) -> str | None:
     """Why no new run may start now: the usage window's reason (`governor.start_gate`), or None. It reads the `usage`
     keys afresh, so `usage.governor: off` frees the queue and the Backlog with no restart. It fails open: a governor
@@ -1142,6 +1165,7 @@ def run_queue(
                         say(f"usage: {hold}; no new run starts")
                 if not retro_gave_up and hold is None:
                     retro_gave_up = _retro_if_due(cfg, repo, say, say_first)
+                _pr_sync_if_due(cfg, repo, say)
                 for module in queue_tick(cfg, repo, max_parallel, start, log=say, hold=hold):
                     say(f"started {module}")
                 hitl.remind_due(cfg, repo, datetime.now(UTC))  # waits past `hitl.remind_after_h` are notified again

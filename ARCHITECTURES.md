@@ -259,7 +259,7 @@ flowchart TB
 
 | Area | Module | Responsibility |
 |---|---|---|
-| **CLI** | `flow.py` | `init`, `doctor`, `validate`, `config`, `run`, `resume`, `explain`, `next`, `status`, `inbox`, `answer`, `approve`, `reject`, `pause`, `cancel`, `retry`, `archive`, `attach`, `queue`, `backlog`, `metrics`, `scorecard`, `lessons`, `retro`, `graph`, `dashboard` |
+| **CLI** | `flow.py` | `init`, `doctor`, `validate`, `config`, `run`, `resume`, `explain`, `next`, `status`, `inbox`, `answer`, `approve`, `reject`, `pause`, `cancel`, `retry`, `archive`, `attach`, `queue`, `sync-prs`, `backlog`, `metrics`, `scorecard`, `lessons`, `retro`, `graph`, `dashboard` |
 | **Phase loop** | `pipeline.py` | `start` creates the run and its worktree. `advance` holds the run lock and walks phases, then settles each one (approval, refine and reconcile rounds), writes `handoff.md` and reloads the pack before each phase. |
 | | `flow_control.py` | `StepControl`: walks a phase's steps and handles `when`/`unless`, groups with `repeat`, checkpoints, gate steps, `foreach`, `finish` and `ci`. Also produces the dry-run output. |
 | | `keepawake.py` | Holds a sleep inhibitor (`caffeinate` or `systemd-inhibit`) while a run advances. |
@@ -275,6 +275,8 @@ flowchart TB
 | | `sync_lane.py` | `finish` merges `origin/<fork_from>` and resolves conflicts in an agent session. |
 | | `ci_lane.py` | Waits for CI, fixes failures, marks the PR ready. It merges only for a lane `ci.auto_merge` lists, inside the `ci` step (rules in `auto_merge.py`). |
 | | `ci_evidence.py` | Pure rules for `verify.evidence: ci`: `judge` decides from a pushed commit's check runs and statuses whether the named `verify.ci_checks` passed, `effective_ci_paths` and `untested` name the paths that force the local suite or that no local test covers. `ci_lane.py` reads the checks and records the `ci_evidence` event, and `conformance.py` reports `waiting_ci` until it exists. |
+| | `pr_sync.py` | Pure rules of `agentflow sync-prs`: `candidates` (finished runs of a `ci.keep_mergeable` lane with a ready, unmerged PR), `verdict` (sync, or skip with a reason from `SKIP_REASONS`), `last_pushed`, `failed_in_a_row`. Reads no file, no clock and no `gh`. |
+| | `pr_sync_run.py` | The pass and the record: the repository's pass lock, the GitHub reads, one `pr_sync` engine pipeline record per conflicting PR (detached worktree at the PR head, the shared sync-and-CI helpers of `ci_lane.py`, a push by sha), and its end with the worktree removed. Approvable, retryable and rejectable; holds a `{slot}`. |
 | | `sizing.py` / `sizing_lane.py` | A read-only sizer session answers a checklist, and a pure rule picks `low`/`medium`/`high` effort. |
 | | `route.py` / `route_lane.py` | Triages a run at its start into an `XS`/`S`/`M`/`L` route profile, which can drop ceremony but never an obligation. |
 | | `governor.py` / `governor_lane.py` | Holds runs against Claude's 5-hour and 7-day usage windows, using a machine-wide file. It fails open. |
@@ -509,6 +511,8 @@ flowchart LR
 ```
 
 The runner merges **only** for a lane that `ci.auto_merge` lists (default none), inside the `ci` step, after CI passed on the current base and the conformance audit passed (`auto_merge.py` holds the pure rules). Everything else is a skip with a reason (`auto_merge_skipped`): the PR stays ready for a human. The merge is pinned to the pushed sha, never uses `--admin`, `--auto` or `--delete-branch`, and a refusal stops the run as `merge_failed` (a human decides). Without the setting, merging is always a human decision.
+
+**After the run ends: `pr_sync`.** For a lane that `ci.keep_mergeable` lists, `agentflow sync-prs` (and one background pass per `agentflow queue` tick) keeps a finished run's ready PR mergeable. A pass takes the repository's pass lock and reads each candidate's GitHub state once; `pr_sync.verdict` skips with a reason (`closed`, `draft`, `branch`, `head_moved`, `declined`, `unknown`, `mergeable`, `waiting`) or says sync. A sync creates one `pr_sync` engine pipeline record: it waits for a slot, fetches the PR branch, checks that `origin/<branch>` is the sha the runner pushed last, adds a detached worktree there, then runs the same sync-and-CI helpers the `ci` step uses (`sync_and_push`, `watch_ci`, fix rounds, a push by sha, never forced). It ends `done` once GitHub reports the PR mergeable, or stops (`blocked`, `ci_failed`, a sync session's stop) for a person: `approve` earns fresh rounds, `retry` continues, `reject` ends the record `cancelled` and later passes skip the PR as `declined`. The worktree is removed whenever the record ends. The record is never a lane and never calls `pipeline.advance`; `pr_sync_run.py` continues it.
 
 ---
 

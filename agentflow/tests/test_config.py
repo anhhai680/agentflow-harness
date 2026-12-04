@@ -1811,6 +1811,23 @@ def test_a_pack_lane_named_retro_is_refused(tmp_cfg):
     assert issue.path == "lanes[4]" and "retro" in issue.message
 
 
+@pytest.mark.parametrize("name", ["retro", "ask", "pr_sync"])
+def test_a_pack_lane_named_for_an_engine_pipeline_is_refused(tmp_cfg, name):
+    def patch(data):
+        data["lanes"] = [*data["lanes"], name]
+
+    [issue] = [i for i in issues_for(tmp_cfg, patch) if i.level == "error" and i.path.startswith("lanes")]
+    assert issue.path == "lanes[4]" and name in issue.message
+
+
+def test_a_phase_named_pr_sync_is_refused(tmp_cfg):
+    def patch(data):
+        data["phases"]["pr_sync"] = {"needs_approval": False, "steps": [{"id": "x", "type": "gate", "gates": ["ok"]}]}
+        data.setdefault("gates", {})["ok"] = {"run": "true"}
+
+    assert ("error", "phases.pr_sync") in errors(issues_for(tmp_cfg, patch))
+
+
 def test_a_broken_retro_step_is_an_error(tmp_cfg):
     issues = issues_for(tmp_cfg, {"retro_step": {"id": "retro", "skill": "no-such-skill", "role": "review",
                                                  "prompt": "retro.md"}})
@@ -2237,6 +2254,49 @@ def test_ci_auto_merge_validate(tmp_cfg):
     assert [i.path for i in found if i.level == "error"] == ["ci.merge_method"]
     for good in ({"auto_merge": ["bug", "feature"], "merge_method": "rebase"}, {"auto_merge": []}):
         assert not [i for i in issues_for(tmp_cfg, {"ci": good}) if i.path.startswith("ci")], good
+
+
+def test_keep_mergeable_defaults_empty(sparse_repo):
+    assert load_config(pack.pack_config(sparse_repo)).ci.get("keep_mergeable") == []  # the engine layer: no lane
+
+
+def test_ci_block_without_keep_mergeable(tmp_cfg):
+    owned = load_config(tmp_cfg())  # a pack that writes its own `ci` block, without the key: no lane
+    assert "keep_mergeable" not in owned.ci and owned.ci.get("keep_mergeable", []) == []
+    assert [i for i in validate(owned, tmp_cfg().parent.parent) if i.path.startswith("ci")] == []
+
+
+def test_keep_mergeable_not_a_list_is_an_error(tmp_cfg):
+    for bad in ("feature", ["feature", 3], {"feature": True}, 3):
+        found = issues_for(tmp_cfg, {"ci": {"keep_mergeable": bad}})
+        assert [i.path for i in found if i.level == "error"] == ["ci.keep_mergeable"], bad
+
+
+def test_keep_mergeable_unknown_lane_is_a_warning(tmp_cfg):
+    found = issues_for(tmp_cfg, {"ci": {"keep_mergeable": ["nosuch"]}})
+    assert not errors(found)
+    warned = [i for i in found if i.path.startswith("ci")]
+    assert [(i.level, i.path) for i in warned] == [("warning", "ci.keep_mergeable")]
+    assert "nosuch" in warned[0].message
+
+
+def test_keep_mergeable_lane_without_finish_sync_warns(tmp_cfg):
+    def drop_sync(data):
+        data["ci"]["keep_mergeable"] = ["feature", "bug"]
+        finish = next(s for s in data["phases"]["ship"]["steps"] if s.get("type") == "finish")
+        del finish["sync"]
+
+    found = issues_for(tmp_cfg, drop_sync)
+    assert not errors(found)
+    warned = [i for i in found if i.path.startswith("ci")]
+    assert [(i.level, i.path) for i in warned] == [("warning", "ci.keep_mergeable")] * 2
+    assert "only stop for a person" in warned[0].message
+    assert {lane for lane in ("feature", "bug") if any(lane in i.message for i in warned)} == {"feature", "bug"}
+
+
+def test_keep_mergeable_lane_with_finish_sync_is_clean(tmp_cfg):
+    found = issues_for(tmp_cfg, {"ci": {"keep_mergeable": ["feature", "bug"]}})
+    assert not [i for i in found if i.path.startswith("ci")]
 
 
 def test_merge_failed_never_resolved(tmp_cfg):

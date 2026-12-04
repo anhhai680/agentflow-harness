@@ -174,7 +174,7 @@ from agentflow.run_control import ControlError, cancel, mark_done, pause, resume
 from agentflow.run_files import list_files, read_file
 from agentflow.scorecard import scorecard_view
 from agentflow.sessions import run_sessions
-from agentflow.state import Run, runs_root, speculating
+from agentflow.state import TERMINAL, Run, runs_root, speculating
 from agentflow.transcripts import transcript_page
 from agentflow.views import agents_view, board, lessons_view, metrics_view, run_detail, workflow_view
 from agentflow.workspace_view import merged_agents, merged_inbox, tagged_agents, tagged_inbox
@@ -367,7 +367,7 @@ def _approve(run: Run, body: dict, cfg: Config, repo: Path | None = None) -> tup
 def _reject(run: Run, body: dict) -> tuple[dict, bool]:
     note = _text(body, "note", required=True) or ""
     hitl.reject(run, _text(body, "target") or _default_target(run), BY, note)
-    return {}, True
+    return {}, run.refresh()["status"] not in TERMINAL  # a rejected pr_sync record ended: nothing to go on with
 
 
 def _answer(run: Run, body: dict) -> tuple[dict, bool]:

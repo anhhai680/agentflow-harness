@@ -318,6 +318,25 @@ def _print_run_detail(run) -> None:
             print(f"  {key}  {row['status']}")
 
 
+def _print_last_pass(repo: Path) -> None:
+    """The verdict lines of the last `sync-prs` pass, when there is one. The file is advice written by an earlier
+    process, so each value is shown as plain, short text."""
+    from agentflow import pr_sync_run
+
+    last = pr_sync_run.last_pass(repo)
+    rows = [row for row in (last or {}).get("prs", []) if isinstance(row, dict)]
+    if not rows:
+        return
+
+    def text(value: object) -> str:
+        return re.sub(r"[^\x20-\x7e]", "?", str(value))[:200]
+
+    print(f"\nLast sync-prs pass ({text((last or {}).get('at', ''))}):")
+    for row in rows:
+        tail = f" -> {text(row['record'])} {text(row.get('status') or '')}" if row.get("record") else ""
+        print(f"  {text(row.get('url', ''))} {text(row.get('verdict', ''))} {text(row.get('reason', ''))}{tail}")
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     from agentflow.state import display_status, find_run, list_runs
 
@@ -342,6 +361,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         st = run.state
         rows.append([run.id, str(st["pipeline"]), st["phase"] or "-", st["step"] or "-", display_status(run), _spend(st)])
     print("\n".join(_table(rows)))
+    _print_last_pass(repo)
     try:
         _print_retro_due(_load_cfg(args), repo)
     except _human_errors():  # status needs no pack: with none there is no reminder
@@ -350,7 +370,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 def cmd_inbox(args: argparse.Namespace) -> int:
-    from agentflow.config import RETRO_PIPELINE
+    from agentflow.config import PR_SYNC_PIPELINE, RETRO_PIPELINE
     from agentflow.hitl import inbox_items
     from agentflow.park import radius_line
 
@@ -373,6 +393,10 @@ def cmd_inbox(args: argparse.Namespace) -> int:
             print(f"  file: {item['inbox_path']}")
         if item.get("pipeline") == RETRO_PIPELINE:  # a retro is never resumed: cancel it and run another
             print(f"  agentflow cancel {item['run_id']}    then    agentflow retro")
+        elif item.get("pipeline") == PR_SYNC_PIPELINE and item["kind"] != "parked":
+            print(f"  keeps {item['source_run']} · {item['url']} mergeable")
+            print(f"  agentflow approve {item['run_id']} {item['key']}    |    agentflow retry {item['run_id']} {item['key']}"
+                  f"    |    agentflow reject {item['run_id']} {item['key']} --note \"...\"")
         elif item["kind"] == "phase_approval":
             print(f"  agentflow approve {item['run_id']} {item['phase']}    |    agentflow reject {item['run_id']} {item['phase']} --note \"...\"")
         elif item["kind"] == "parked":
@@ -529,6 +553,10 @@ def cmd_reject(args: argparse.Namespace) -> int:
     try:
         run = find_run(_find_repo(), args.run)
         reject(run, args.target, _by(args), args.note)
+        if run.refresh()["status"] == "cancelled":  # a pr_sync record: ended, the pull request left alone
+            print(f"rejected {args.target} for {run.id}: the record ended; its pull request is left alone until a "
+                  "person pushes to it.")
+            return 0
         print(f"rejected {args.target} for {run.id}: refine round {run.state['refine']['round']} recorded.")
         return _continue(run, args)
     except _human_errors() as exc:
@@ -604,6 +632,7 @@ def _continue(run, args: argparse.Namespace, cfg=None, recorded: bool = True) ->
     """D13: after a human action, run on in the foreground (`--detach`: background; `--no-continue`: stop). A runner
     already working on the run takes what was `recorded` up itself (a parked stop settled while it builds); a plain
     resume records nothing, so it goes on to `advance`, which refuses a live runner."""
+    from agentflow.config import PR_SYNC_PIPELINE
     from agentflow.events import lock_state
     from agentflow.pipeline import RunOptions, advance
 
@@ -625,6 +654,11 @@ def _continue(run, args: argparse.Namespace, cfg=None, recorded: bool = True) ->
         return 0
     _note_changed_layers(run, cfg)
     _survive_hangup(run)
+    if run.state.get("pipeline") == PR_SYNC_PIPELINE:  # never advanced by the phase loop: its own loop goes on
+        from agentflow import pr_sync_run
+
+        pr_sync_run.resume_record(cfg, run)
+        return 0
     _report(run, advance(run, cfg, RunOptions()))
     return 0
 
@@ -873,6 +907,25 @@ def cmd_ask(args: argparse.Namespace) -> int:
         print(f"error: {printable(exc)}")
         return 1
     return ask_run.run_ask(cfg, repo, args.question, as_json=args.json)
+
+
+def cmd_sync_prs(args: argparse.Namespace) -> int:
+    """One pass over the finished runs' ready pull requests: each one GitHub calls conflicting gets the target
+    merged in and pushed (`ci.keep_mergeable`). Exit 2 means it was refused (the line is on stderr): never inside an
+    agentflow run, whose own session must not start syncs of other runs' branches."""
+    from agentflow import graph_pin, pr_sync_run
+    from agentflow.doctor import printable
+
+    for name in (graph_pin.ENV, "AGENTFLOW_RUN"):  # present, even when empty: this process is inside a run
+        if name in os.environ:
+            print("sync-prs is refused inside an agentflow run", file=sys.stderr)
+            return 2
+    try:
+        cfg, repo = _load_cfg(args), _find_repo()
+    except _human_errors() as exc:
+        print(f"error: {printable(exc)}")
+        return 1
+    return pr_sync_run.run_pass(cfg, repo, dry_run=args.dry_run, as_json=args.json)
 
 
 def cmd_backlog(args: argparse.Namespace) -> int:
@@ -1480,6 +1533,13 @@ def build_parser() -> argparse.ArgumentParser:
     ask_o.add_argument("question", help="what to ask (1 to 2000 characters)")
     ask_o.add_argument("--json", action="store_true", help="the answer and its checked claims as JSON")
     ask_o.set_defaults(func=cmd_ask)
+
+    sync_o = sub.add_parser("sync-prs", help="one pass that keeps each finished run's ready pull request mergeable: "
+                                             "brings the target in when GitHub says it conflicts (`ci.keep_mergeable`)")
+    sync_o.add_argument("--dry-run", action="store_true", help="say what each pull request would get; change nothing")
+    sync_o.add_argument("--json", action="store_true", help="the verdicts as JSON")
+    sync_o.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
+    sync_o.set_defaults(func=cmd_sync_prs)
 
     pau = sub.add_parser("pause", help="stop a run before its next step (a live agent finishes its step)")
     pau.add_argument("run")

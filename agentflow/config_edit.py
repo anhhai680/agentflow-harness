@@ -75,7 +75,7 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "hitl.notify", "dashboard.host", "work_source", "skills", "starter", "policy",
     "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples", "autonomy.precedent",
     "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "workspace", "graph.share",
-    "ci.auto_merge", "verify",
+    "ci.auto_merge", "ci.keep_mergeable", "verify",
 )
 PROTECTED = (
     *_PROTECTED_KEYS,
