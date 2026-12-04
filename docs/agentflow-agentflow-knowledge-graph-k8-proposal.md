@@ -68,9 +68,9 @@ Not in K8:
 
 ### 2. The protocol
 
-The server speaks one pinned revision of the Model Context Protocol. The plan checks the current specification before
-any code is written, pins the newest revision it confirms, and records the revision and the date it checked in the
-plan and in a `PROTOCOL_VERSION` constant.
+The server speaks one pinned revision of the Model Context Protocol: `2025-11-25`, confirmed against the
+specification on 2026-12-04 (Open Questions, q8). The plan records the revision and the date it checked, and the
+code a `PROTOCOL_VERSION` constant. The newer `2026-07-28` revision is stateless and is not implemented here.
 
 - **Framing.** One JSON-RPC 2.0 message per line on standard input; one per line on standard output, written with
   `json.dumps` (which escapes every newline and control character) and flushed. A line longer than `MESSAGE_MAX`
@@ -301,9 +301,15 @@ None.
 - **q6 — `graph.enabled` and a missing index.** The server starts regardless (Design §1).
 - **q7 — Registration.** Claude Code line, Codex entry and the `--mcp-config` note (Design §5).
 
-The protocol revision is not a product question: the proposal (§13) gives it to the plan, which pins the
-newest revision it confirms against the current specification and checks §2's framing, methods, error codes and
-tool annotations against it.
+- **q8 — The MCP revision.** Pin `2025-11-25` (checked 2026-12-04; Design §2). The specification's current revision
+  is `2026-07-28`, which is stateless (no `initialize`, no `ping`, `server/discover`, per-request `_meta` and
+  `resultType`), but `2025-11-25` is the shape §2 describes and confirms its framing, `-32602` for an unknown tool
+  and the read-only annotation names. A dual-era client falls back to `initialize` when `server/discover` fails,
+  so it works with this server; a client that speaks only `2026-07-28` does not, and moving to it is a later
+  slice. The plan sets `PROTOCOL_VERSION = "2025-11-25"` and records the check date.
+
+The protocol revision is not a product question: the proposal (§13) gives it to the plan, which checks §2's
+framing, methods, error codes and tool annotations against the pinned revision above.
 
 ## Next step
 
