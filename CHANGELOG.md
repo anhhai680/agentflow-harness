@@ -7,11 +7,22 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.35] - 2026-12-04
+## [3.36] - 2026-12-04
 
 ### Fixed
 - A review that comes back clean after a fix round no longer leaves its earlier findings under the PR body's "Findings left open": a non-approval phase now records an empty `step_findings` for each finished review step, as the doubt-review phases already did (#95).
 - Ending an agent session whose process had just exited no longer raises on macOS, where `killpg` answers `EPERM` for a group whose leader is not yet reaped; a refusal for a running process still raises.
+
+## [3.35] - 2026-12-04
+
+### Added
+- `verify.evidence: ci` (with `verify.ci_checks` and `verify.ci_paths`): a pack can take its named CI checks, on the exact commit the runner pushed, as the evidence for the full test suite. Local `verify` then runs the affected tier, the conformance audit reports `gates:verify` as `waiting_ci`, and the `ci` step records a `ci_evidence` event before it marks the PR ready or merges it. The run keeps the full local suite (`ci_evidence_fallback`) when it changed a `ci_paths` file or its lane has no `ci` step, and `validate` warns about such a pack.
+- The `python-uv` starter ships an `affected` tier and a pytest JUnit `report`, and `init` adds `-n auto` to a proposed pytest gate when `pytest-xdist` is a dependency.
+- `agentflow init` proposes a commented `verify.evidence: ci` block, with the CI job's name quoted, when it finds a CI job that runs the tests. It never turns the block on.
+
+### Changed
+- The draft pull request now opens after `verify` is approved when the pack does not set `ci.early_pr_after` (and a `verify` phase comes before `finish`), so CI runs while review does. A pack that sets `early_pr_after: ""` keeps opening it at `finish`.
+### Fixed
 - A phase with `needs_approval: false` and a `reconciles` step now gets reconcile rounds on its review's findings, as an approval phase does, instead of plain refine rounds that re-reviewed an unchanged spec or plan (a spec committed before the run left the writer skipped). `validate` no longer warns that such a step never runs (#94).
 
 ## [3.34] - 2026-12-03
