@@ -555,6 +555,7 @@ agentflow graph diagram module TARGET [--depth N] [--max-nodes N] [--json]   # a
 agentflow graph diagram flow TARGET [--depth N] [--max-nodes N] [--json]     # from a route, symbol or file: what it references and imports
 agentflow graph diagram trace TARGET [--max-nodes N] [--json]                # a backlog item, its spec and plan, runs, PRs and touched files
 agentflow ask "QUESTION" [--json]                   # one read-only Claude session over a pinned copy of the index; prints only the claims
+agentflow graph mcp [--config F]                    # serve the index's six read-only tools over MCP on stdio (section 18 "The MCP server")
                                                     #   whose citations resolve, and its cost. Refused (2) inside a run (section 18)
 ```
 
@@ -1575,6 +1576,18 @@ K4 (`docs/agentflow-agentflow-knowledge-graph-k4-proposal.md`) lets a run cite w
 **The ramp.** The approval ramp gains a `no_precedent_applied` check, so a phase where the runner answered from a precedent is never auto-approved: a person approves it. The `precedents_applied` signal (section 15) counts these answers; a run that applied none has no key.
 
 **Validate.** `agentflow validate` refuses `autonomy.precedent: auto` together with a non-empty `ci.auto_merge` (an error), and warns until 20 observed questions have agreed at 90% (`precedent_agreement`).
+
+### The MCP server
+
+`agentflow graph mcp [--config F]` (K8, `docs/agentflow-agentflow-knowledge-graph-k8-proposal.md`) serves the index to an MCP client over stdio: newline-delimited JSON-RPC 2.0, one repository, read only. It has six tools, `graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact` and `graph_diagram`, each one the matching `graph` command run with `--json`: a tool's text is the CLI's `--json` output, and a failure the CLI would report is an `isError` result with the CLI's own message. A bad argument is an `isError` result too, and a protocol fault is a JSON-RPC error; no value a client sent is echoed back, and the server keeps serving after any bad message. It reads the store fresh on each call, so a `graph build` that runs meanwhile shows up at once.
+
+**Revision.** The server speaks MCP revision `2025-11-25` and answers `initialize` with it whatever the client offers. A client that speaks only `2026-07-28` (stateless, no `initialize`) cannot connect; support is deferred to a later slice.
+
+**Registering it.** In Claude Code: `claude mcp add agentflow-graph -- agentflow graph mcp`, or `-- agentflow -C /path/to/repo graph mcp` to name the repository. In Codex, add a `[mcp_servers.agentflow-graph]` table to `config.toml` with `command = "agentflow"` and `args = ["graph", "mcp"]`. agentflow writes no MCP configuration. A pack that wants runs to use the server adds `--mcp-config <file>` to its own `agents.claude.base_args`; read-only roles still drop that flag.
+
+**Across repositories.** `graph_impact` and `graph_diagram repos|flow` read the workspace links under the same gates as the CLI (`workspace.graph`, each side's `graph.share`). Only the eight checked values of a row cross, but a client that can call the server can read them, so register it only for a client you trust with the workspace.
+
+**Inside a run.** With `AGENTFLOW_GRAPH_SNAPSHOT` set, the tools read the run's pinned snapshot, and `graph_diagram` is refused as an `isError`, as the CLI refuses it. It has no config key.
 
 ### Troubleshooting
 

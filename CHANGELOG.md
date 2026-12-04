@@ -7,6 +7,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.37] - 2026-12-04
+
+### Added
+- `agentflow graph mcp`: an MCP server on stdio (protocol revision 2025-11-25) with six read-only knowledge-graph tools (`graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact`, `graph_diagram`) that return the CLI's `--json` output; it writes no file and no MCP config (K8).
+
 ## [3.36] - 2026-12-04
 
 ### Fixed
