@@ -1793,3 +1793,74 @@ def test_run_says_nothing_when_the_window_is_clear_or_observed(qrepo, monkeypatc
     qrepo.configure()
     flow._print_usage_note(qrepo.cfg)  # a governor that fails stops nothing and says nothing
     assert capsys.readouterr().out == ""
+
+
+# --------------------------------------------------------------------------- the pass that keeps ready PRs mergeable
+
+
+def _pass_queue(qrepo, monkeypatch, keep=("feature",), running=False, error=None):
+    """The queue with `spawn_pr_sync` replaced by a recorder; returns the list of its calls."""
+    from agentflow import pr_sync_run
+
+    qrepo.cfg.ci["keep_mergeable"] = list(keep)
+    calls: list[Path] = []
+
+    def fake(repo):
+        calls.append(repo)
+        if error:
+            raise error
+
+    monkeypatch.setattr(module_queue, "spawn_pr_sync", fake)
+    monkeypatch.setattr(pr_sync_run, "pass_running", lambda repo: running)
+    return calls
+
+
+def test_queue_starts_no_pass_when_off(qrepo, monkeypatch):
+    calls = _pass_queue(qrepo, monkeypatch, keep=())
+    assert module_queue.run_queue(qrepo.cfg, qrepo.root, 2, Starter(qrepo), once=True, log=lambda m: None) == 0
+    assert calls == []
+
+
+def test_queue_starts_a_pass_in_the_background(qrepo, monkeypatch):
+    calls = _pass_queue(qrepo, monkeypatch)
+    messages: list[str] = []
+    assert module_queue.run_queue(qrepo.cfg, qrepo.root, 2, Starter(qrepo), once=True, log=messages.append) == 0
+    assert calls == [qrepo.root]
+    assert len([m for m in messages if "sync-prs" in m]) == 1
+
+
+def test_queue_skips_the_pass_while_one_holds_the_lock(qrepo, monkeypatch):
+    calls = _pass_queue(qrepo, monkeypatch, running=True)
+    assert module_queue.run_queue(qrepo.cfg, qrepo.root, 2, Starter(qrepo), once=True, log=lambda m: None) == 0
+    assert calls == []
+
+
+def test_a_failed_pass_start_never_stops_the_queue(qrepo, monkeypatch):
+    calls = _pass_queue(qrepo, monkeypatch, error=OSError("no fork"))
+    messages: list[str] = []
+    go = Starter(qrepo)
+    assert module_queue.run_queue(qrepo.cfg, qrepo.root, 2, go, once=True, log=messages.append) == 0
+    assert len(calls) == 1 and go.started == ["platform"]
+    assert any("sync-prs" in m and "no fork" in m for m in messages)
+
+
+def test_spawn_pr_sync_detaches_one_sync_prs_child(qrepo, monkeypatch):
+    seen: dict = {}
+
+    class Child:
+        pass
+
+    real = module_queue.subprocess.Popen
+
+    def fake_popen(argv, **kwargs):
+        if "sync-prs" not in argv:  # git calls made while the paths resolve stay real
+            return real(argv, **kwargs)
+        seen["argv"], seen["kwargs"] = argv, kwargs
+        return Child()
+
+    monkeypatch.setattr(module_queue.subprocess, "Popen", fake_popen)
+    module_queue.spawn_pr_sync(qrepo.root)
+    assert seen["argv"][1:] == [str(Path(module_queue.__file__).resolve().parent / "flow.py"), "sync-prs"]
+    assert seen["kwargs"]["start_new_session"] is True
+    assert seen["kwargs"]["stdin"] == module_queue.subprocess.DEVNULL
+    assert seen["kwargs"]["cwd"] == qrepo.root

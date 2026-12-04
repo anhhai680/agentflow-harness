@@ -2001,3 +2001,47 @@ def test_a_resumed_run_with_the_graph_off_keeps_the_live_store_deny(graph_repo, 
     resumed = _captured_call(off, graph_run, monkeypatch)  # pinned with the graph on, run on with it off
     assert resumed.graph_snapshot is not None
     assert resumed.graph_dir == graph_store.path_for(pack.state_dir(graph_run.repo)).parent
+
+
+class _ExitedProc:
+    """A Popen stand-in: `wait()` gives `code`, or times out when `code` is None (a process that is still alive).
+    `poll()` always says None, as it does on Darwin while the process is still exiting or another thread holds
+    Popen's wait lock."""
+
+    pid = 999_999
+
+    def __init__(self, code):
+        self.code = code
+        self.waits = []
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        if self.code is None:
+            raise subprocess.TimeoutExpired("agent", timeout)
+        return self.code
+
+
+def _eperm(pid, sig):
+    raise PermissionError(1, "Operation not permitted")
+
+
+def test_signal_group_ignores_eperm_from_an_exiting_agent(monkeypatch):
+    # Darwin's killpg answers EPERM for a group whose only member is exiting or a zombie, and `poll()` can still say
+    # None then: the wait for its exit is what tells it from a live process, and gone is the same as signalled.
+    from agentflow import agents
+
+    monkeypatch.setattr(agents.os, "killpg", _eperm)
+    proc = _ExitedProc(0)
+    agents._signal_group(proc, 15)  # does not raise
+    assert proc.waits == [agents.EPERM_SETTLE_S]
+
+
+def test_signal_group_still_raises_eperm_for_a_live_agent(monkeypatch):
+    from agentflow import agents
+
+    monkeypatch.setattr(agents.os, "killpg", _eperm)
+    with pytest.raises(PermissionError):
+        agents._signal_group(_ExitedProc(None), 15)

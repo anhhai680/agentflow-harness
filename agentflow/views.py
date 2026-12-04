@@ -35,7 +35,7 @@ from typing import Any
 
 from agentflow.activity import activity_page
 from agentflow.artifacts import artifact_tabs
-from agentflow.config import ASK_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, check_lane, for_lane, resolve_model
+from agentflow.config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, check_lane, for_lane, resolve_model
 from agentflow import safeio
 from agentflow.events import lock_state, parse_iso
 from agentflow import governor
@@ -171,6 +171,8 @@ def gate_line(info: dict) -> str:
 
 def _label(state: dict, run_id: str) -> str:
     params = state.get("params") or {}
+    if state.get("pipeline") == PR_SYNC_PIPELINE and params.get("source_run") and params.get("url"):
+        return f"{params['source_run']} · {params['url']}"  # the run whose PR this keeps mergeable, and the PR
     for name in LABEL_PARAMS:
         if params.get(name) not in (None, ""):
             return Path(str(params[name])).stem if name == "log" else str(params[name])
@@ -317,8 +319,9 @@ def _walks(steps: list[Step], lane: str) -> bool:
 
 def lane_phases(cfg: Config, lane: str) -> list[str]:
     """The phases a run of `lane` walks, in order (a phase with nothing to run for the lane is left out). A retro
-    run or an ask record walks no phase of the workflow: its one session is its own phase, `retro` or `ask`."""
-    if lane in (RETRO_PIPELINE, ASK_PIPELINE):
+    run, an ask record or a pr_sync record walks no phase of the workflow: its one session is its own phase,
+    `retro`, `ask` or `pr_sync`."""
+    if lane in (RETRO_PIPELINE, ASK_PIPELINE, PR_SYNC_PIPELINE):
         return [lane]
     return [name for name, phase in cfg.phases.items() if _walks(phase.steps, lane)]
 

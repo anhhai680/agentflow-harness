@@ -44,7 +44,8 @@ JSON object per line) and `.../commits/<sha>/status` prints `$FAKE_GH_STATUSES_D
 missing, else the file `ANY` of that folder when there is one. `$FAKE_GH_FAIL_COMMITS` makes both fail with exit 1.
 `$FAKE_GH_VIEW_JSON`, when set, is the whole reply of every `pr view` (it replaces what is described above). The
 `pr view ... --json mergeable,...` reply is `{"mergeable", "mergeStateStatus", "headRefOid", "title", "number",
-"state"}`: `mergeStateStatus` plays the next entry of the comma-separated `$FAKE_GH_MERGE_STATE` like `mergeable`
+"state", "isDraft", "headRefName"}` (`isDraft` is true when `$FAKE_GH_DRAFT` is `1`; `headRefName` is `$FAKE_GH_HEAD_REF`,
+else the branch checked out where `gh` runs): `mergeStateStatus` plays the next entry of the comma-separated `$FAKE_GH_MERGE_STATE` like `mergeable`
 (default CLEAN; the place is kept in `$FAKE_GH_LOG.mergestate`), `headRefOid` is `$FAKE_GH_HEAD` (else the sha `origin` has for the branch checked out where `gh` runs, else 40 `a`),
 `title` is `$FAKE_GH_TITLE` (default `Fix it`), `number` is 42 and `state` is `$FAKE_GH_STATE` (default OPEN).
 `pr merge` is logged and prints nothing; it fails with exit 1 and `$FAKE_GH_MERGE_FAIL` as stderr when that is set, and
@@ -265,16 +266,18 @@ elif args[:2] == ["pr", "view"] and "--json" in args and args[args.index("--json
     head = os.environ.get("FAKE_GH_HEAD")
     if os.environ.get("FAKE_GH_HEAD_AFTER_MERGE") and os.path.exists((log or "/tmp/fake_gh") + ".moved"):
         head = os.environ["FAKE_GH_HEAD_AFTER_MERGE"]
-    if not head:  # as the `headRefOid` view: the sha `origin` has for the branch checked out here, else 40 `a`
-        import subprocess
+    import subprocess
 
-        branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
+    branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if not head:  # as the `headRefOid` view: the sha `origin` has for the branch checked out here, else 40 `a`
         remote = subprocess.run(["git", "ls-remote", "origin", f"refs/heads/{branch}"], capture_output=True, text=True)
         head = (remote.stdout.split() or ["a" * 40])[0]
     print(json.dumps({
         "mergeable": verdicts[min(place, len(verdicts) - 1)], "mergeStateStatus": states[min(at, len(states) - 1)],
         "headRefOid": head, "title": os.environ.get("FAKE_GH_TITLE", "Fix it"),
-        "number": 42, "state": os.environ.get("FAKE_GH_STATE", "OPEN")}))
+        "number": 42, "state": os.environ.get("FAKE_GH_STATE", "OPEN"),
+        "isDraft": os.environ.get("FAKE_GH_DRAFT") == "1",
+        "headRefName": os.environ.get("FAKE_GH_HEAD_REF", branch)}))
 elif args[:2] == ["pr", "view"] and "--json" in args and "state" in args[args.index("--json") + 1:][:1]:
     print(json.dumps({"state": os.environ.get("FAKE_GH_STATE", "OPEN")}))
 elif args[:2] == ["issue", "list"]:

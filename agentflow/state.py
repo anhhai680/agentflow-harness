@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from . import pack
-from .config import ASK_PIPELINE, KNOWN_EFFORT_LEVELS, RETRO_PIPELINE, Config, check_lane
+from .config import ASK_PIPELINE, KNOWN_EFFORT_LEVELS, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, check_lane
 from .events import EventError, EventLog, RunLock, lock_state, nfc, now_iso
 
 TERMINAL = ("done", "failed", "cancelled")
@@ -30,7 +30,8 @@ OPEN_HOLDS = ("run cap",)  # hold reasons with no end time: readers show no "unt
 MARKED_DONE_SKIP = "marked done after"  # the `reason` prefix of a `phase_skipped` that a mark-done caused
 SLUG_PARAMS = ("slug", "module", "issue", "topic", "task", "log")  # an explicit slug (an issue's) wins
 SLUG_MAX = 40
-ENGINE_PIPELINES = (RETRO_PIPELINE, ASK_PIPELINE)  # pipelines the engine runs itself (`Run.create(..., engine_pipeline=True)`)
+ENGINE_PIPELINES = (RETRO_PIPELINE, ASK_PIPELINE, PR_SYNC_PIPELINE)  # pipelines the engine runs itself (`Run.create(..., engine_pipeline=True)`)
+NEVER_RESUMED = (RETRO_PIPELINE, ASK_PIPELINE)  # of those, the ones whose record is never approved, retried or resumed
 CODE_MAP_MAX = 40  # existing code a step reported that the run keeps for every later session (the newest)
 RUN_FACTS_MAX = 8  # what a resolver found that the run keeps for every later session (the newest)
 
@@ -1450,8 +1451,9 @@ class Run:
 
 
 def engine_refusal(run_id: str, pipeline: object) -> str | None:
-    """Why an engine pipeline's run is never resumed, retried, approved or answered (one line); `None` for any other.
-    The retro wording is kept byte for byte."""
+    """Why an engine pipeline's run is never resumed, retried, approved or answered (one line); `None` for any other,
+    a `pr_sync` record too (a person approves or retries it; `pipeline.advance` still refuses it). The retro wording
+    is kept byte for byte."""
     if pipeline == RETRO_PIPELINE:
         return f"{run_id} is a retro run, which cannot be resumed; cancel it and run `agentflow retro` again"
     if pipeline == ASK_PIPELINE:

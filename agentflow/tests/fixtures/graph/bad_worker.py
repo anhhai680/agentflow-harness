@@ -2,7 +2,7 @@
 
 `hang` (handshake, then sleep), `half` (half a reply, then sleep), `huge` (one 5 MB line), `wrong_id`, `other_path`
 (valid facts whose `lang` is another language), `past_end` (a definition below the file's last line), `not_json`,
-`exit` (handshake, then exit), `no_handshake` (exit before a word), `flood` (handshake, then lines just under the
+`exit` (handshake, then exit as soon as a request starts), `no_handshake` (exit before a word), `flood` (handshake, then lines just under the
 reply cap, unasked and without end), `extra` (a valid reply, then one more line), `die_idle` (a valid reply, then exit)
 and `no_languages` (a handshake that offers only an unknown language, then valid replies). A second argument names a file that gets one
 line per start, so a test can count the processes the parser started.
@@ -45,6 +45,7 @@ def main() -> int:
         while True:
             write(out, line)
     if behaviour == "exit":
+        inp.readline()  # die only once a request came: an exit while idle is a restart that blames no file
         return 0
     if behaviour == "hang":
         time.sleep(60)

@@ -39,7 +39,7 @@ from pathlib import Path
 
 from agentflow import safeio
 from agentflow.config import SLOT_TOKEN, Config
-from agentflow.state import ENGINE_PIPELINES, TERMINAL, Run, list_runs, runs_root
+from agentflow.state import NEVER_RESUMED, TERMINAL, Run, list_runs, runs_root
 
 LOCK_NAME = "slots.lock"
 
@@ -89,7 +89,7 @@ def slot_of(run: Run) -> int:
 
 def _holds(cfg: Config, run: Run) -> int | None:
     state = run.state
-    if state["status"] in TERMINAL or state.get("pipeline") in ENGINE_PIPELINES:
+    if state["status"] in TERMINAL or state.get("pipeline") in NEVER_RESUMED:
         return None
     if "slot" not in state:  # started while slots were off: once it has a worktree it renders `{slot}` as 0
         return 0 if state.get("worktree") else None

@@ -433,6 +433,29 @@ By default the runner never merges: the run ends with the PR ready for review an
 
 **What you see.** A merged run is `done`, as before. The run's activity shows `pr_merged` (url, sha, method), the PR gets a comment naming the run, the remote branch is deleted (a failure there is a `branch_delete_failed` event, never a stop), the run's claim on `origin` is released and you get a notification. `agentflow scorecard` and the Metrics tab count the signals `auto_merged` and `auto_merge_skipped:<reason>`. Nothing turns it on in a pack that doesn't write `ci.auto_merge`, and the Settings page cannot change it.
 
+### Keeping ready PRs mergeable
+
+A run that ends with its PR ready can fall behind: the base moves and the PR starts to conflict while it waits for you. With `ci.keep_mergeable: [feature, bug]` (a list of lane names, in the pack file; §14) `agentflow sync-prs` keeps those PRs mergeable. It is a command you run by hand or that `agentflow queue` starts (§9), and `--dry-run` prints each PR's verdict and creates nothing (`--json` for a machine-readable list). It refuses to run inside a run. With the list empty (the default) it prints that the feature is off.
+
+**The pass.** The command takes the repository's pass lock (a second pass prints that one is running and exits 0), lists the ready, unmerged PRs of finished runs of the listed lanes, oldest first, and reads GitHub once for each. It syncs only a PR that conflicts; every other PR is skipped with a reason, printed and kept in `<state dir>/pr_sync/last_pass.json`:
+
+| Reason | Why the pass left it alone |
+|---|---|
+| `closed` | A person merged or closed the PR |
+| `draft` | The PR is a draft again |
+| `branch` | GitHub's head branch isn't the run's branch |
+| `head_moved` | GitHub's head isn't the sha the runner pushed last: someone else pushed, so the PR is theirs |
+| `declined` | You rejected a sync of this PR and its head is still the runner's |
+| `unknown` | GitHub's answer stayed `UNKNOWN`, or `gh` failed reading it |
+| `mergeable` | Nothing to do (`CLEAN`, `BEHIND`, `BLOCKED`, `UNSTABLE`, …) |
+| `waiting` | A `pr_sync` record of the PR is waiting for you |
+
+**The record.** A conflicting PR gets one `pr_sync` record (an engine pipeline, never a lane; `agentflow status` and `agents` show it with the source run's id and the PR url). It takes a `{slot}` and waits for a machine-wide slot like a lane run, then works in a detached worktree at the PR's head: the `finish` step's sync merges `origin/<fork_from>` in (a session resolves conflicts; security, `guardrails.human_paths` and forbidden paths still go to you), the merge gates run at the full tier, the runner pushes by sha (never forced), and the `ci` loop waits for CI with fix sessions up to `ci.fix_rounds` and reruns up to `ci.rerun_rounds`. A push git refuses because the branch moved ends the record `done` with `pr_sync_skipped` `head_moved`. The record ends `done` when GitHub reports the PR mergeable, and its worktree is removed however it ends. The runner never merges here: you merge the PR.
+
+**Rounds.** `ci.sync_rounds` caps failed syncs in a row on one PR across records: a sync fails when the PR still conflicts afterwards, or CI or the merge gates fail. At the cap the record stops `blocked`. An `ok` sync or an `approve` resets the count.
+
+**Stops.** A `pr_sync` stop shows in `inbox` like any run's, and the resolver never takes it. `agentflow approve <record> <key>` earns fresh rounds and continues it (`--detach` works), `agentflow retry <record> <key>` continues from the stopped point with the same rounds, and `agentflow reject <record> <key>` ends the record `cancelled`: you take the PR, and later passes skip it as `declined`. A successful sync is quiet; you are notified only on a stop. `retro` and `ask` records are still refused by these commands.
+
 ### Review findings filed as issues
 
 With `autonomy.residual_findings: issue` (the engine's default for a pack with no `autonomy:` block; §14), a phase with `needs_approval: false` whose refine rounds still leave `medium` or `high` findings goes on, and so does a plan task's per-task review that still has them after its last round. The runner queues each finding (`findings_queued`) and, once `finish` has opened the PR, opens one GitHub issue per finding (`finding_issue_opened`, labelled `agentflow:review-finding` and `severity:<level>`, which the engine's default `issues.lane_labels` maps to the `bug` lane), then rewrites the PR's description so "Findings left open" links each one. A `critical`, unknown, empty or missing severity still goes to a human, and so does every finding of a `vuln` run or a run under the security overlay: nothing is filed for them.
@@ -452,6 +475,8 @@ agentflow queue --include-specs           # required with work_source specs: que
 ```
 
 The queue reads the pack's `work_source`: a capability map's rows (`kind: capability_map`, the default), or one module per spec file in `project.docs.specs` that fits `project.docs.spec_file` (`kind: specs`). With `specs` it refuses to start without `--include-specs`, because every spec file is a module, finished or not, and starting them all must be asked for. With `kind: backlog` (this repository's) the queue starts only the items of `backlog.yml` whose `status` is `ready`, in the file's order, and ignores `--include-specs` with a note; an idea (`backlog`) waits until `agentflow backlog set <id> status=ready`.
+
+**Keeping ready PRs mergeable.** With `ci.keep_mergeable` naming a lane, the queue starts one `agentflow sync-prs` pass in the background once per tick (after the retro check, before it starts modules) when no pass holds the lock, and logs one line (§8 "Keeping ready PRs mergeable"). It never waits for the pass: a pass can last as long as one CI run per conflicting PR. A pass that fails says so and never stops the queue. The pass counts toward `workspace.max_active_runs` through its `pr_sync` record, not toward `--max-parallel`.
 
 A module is done when its plan is fully checked and its PR is merged. A module `issue-<N>` (an issue-backed run's) is also done, as `issue closed`, once issue #N is closed on GitHub and no run of it is live; `agentflow backlog undone` overrides that, as it does origin evidence. The queue starts ready modules in the work source's order, never above `--max-parallel`. A run that is waiting for you, paused or held keeps its slot but does not block the others. The one exception is a run held on `ci_pending` (watching CI checks still pending, `ci.watch_max_h`): it frees its slot while it waits. The queue prints `queue: <module> blocked — <reason>` once per change: an unauthenticated `gh`, a failed, cancelled or crashed run, a start that failed, an unknown dependency, a dependency cycle. Failed and crashed runs are never restarted automatically. Only one `agentflow queue` runs at a time, and its start output goes to `<state dir>/runs/queue.log`.
 
@@ -513,6 +538,8 @@ agentflow dashboard                                 # token is in the URL fragme
 agentflow queue --max-parallel 2
 agentflow queue --include-specs                     # a pack with work_source specs: queue every spec file's module
                                                     #   (a backlog pack ignores it and queues the ready items)
+agentflow sync-prs [--dry-run] [--json]             # one pass: sync the conflicting ready PRs of the `ci.keep_mergeable`
+                                                    #   lanes in a `pr_sync` record (section 8); --dry-run only prints verdicts
 agentflow backlog done <module> [--by NAME]         # mark a module finished by hand (refused while it has a live run)
 agentflow backlog undone <module> [--by NAME]       # remove that hand mark; with none, ignore the origin evidence or
                                                     #   closed issue that says it is done (a merged module stays done)
@@ -555,6 +582,7 @@ agentflow graph diagram module TARGET [--depth N] [--max-nodes N] [--json]   # a
 agentflow graph diagram flow TARGET [--depth N] [--max-nodes N] [--json]     # from a route, symbol or file: what it references and imports
 agentflow graph diagram trace TARGET [--max-nodes N] [--json]                # a backlog item, its spec and plan, runs, PRs and touched files
 agentflow ask "QUESTION" [--json]                   # one read-only Claude session over a pinned copy of the index; prints only the claims
+agentflow graph mcp [--config F]                    # serve the index's six read-only tools over MCP on stdio (section 18 "The MCP server")
                                                     #   whose citations resolve, and its cost. Refused (2) inside a run (section 18)
 ```
 
@@ -802,6 +830,7 @@ A live run sees a change to any layer file between its phases: the runner takes 
 - `ci.early_pr_after`: `""` (the default, off) or a phase that comes before the phase holding the `finish` step; `validate` refuses any other phase. When that phase is approved, the runner pushes the branch by its commit and opens the draft PR (`pr_opened` with `early: true`, key `<phase>/early_pr`, the body's first line saying review is still running), so CI runs while review does. A push before the audit is a draft only: `finish` still runs the conformance audit on the final tree, then pushes it and updates the PR's description (`pr_updated`) instead of opening one, and marking the PR ready still needs that audit and a green CI: the `ci` step watches an early PR only once `finish` has updated it, and reads its checks only while GitHub's head for it is the sha the runner pushed last, the merge `finish` pushes again for a conflicting PR included. CI is never evidence for `gates:verify`. A dirty tree, a commit the runner did not make, a failed push or a failed `gh pr create` at that point is `early_pr_failed`, never a stop, and `finish` opens the PR as usual. Nothing happens on the base branch, for a lane with no `finish` step, or for a run whose `--to` ends before it. A pack that writes its own `ci` block may leave the key out, which is off. Not protected.
 - `ci.auto_merge`: `[]` (the default, never) or a list of lane names, such as `[bug]`. A run of a listed lane merges its own PR inside the `ci` step, after CI passes on the current base and the conformance audit passed, with `gh pr merge --match-head-commit <the pushed sha>`; it never uses `--admin`, `--auto` or `--delete-branch` (after the merge the runner deletes the run's remote branch itself, a failure there being an event, not a stop). A merge GitHub refuses stops the run as `merge_failed` (never resolved by a session; `approve` waits for CI once more and tries once, `reject` ends the run with the PR ready for review). `validate` refuses a value that is not a list of strings, and warns about a lane the pack lacks. Protected: a person lists lanes in the pack file, and the Settings page and a run cannot change it.
 - `ci.merge_method`: `squash` (the default), `merge` or `rebase`: the method `ci.auto_merge` uses. `validate` refuses any other value. A pack that writes its own `ci` block may leave it out, which is `squash`. Not protected.
+- `ci.keep_mergeable` (list of lanes, default `[]`, protected): the lanes whose finished runs' ready PRs `agentflow sync-prs` keeps mergeable (§8). `validate` refuses a value that is not a list of strings, and warns about a lane the pack lacks or one with no `finish` step that has a `sync:` step (its conflicts could only stop for a person).
 - `verify.evidence`: `local` (the default) or `ci`: where the `verify` gate set's evidence comes from. `local` is today's behaviour, the full suite on the final tree. `ci` lets a lane whose workflow has a `ci` step take the named CI checks (`verify.ci_checks`) as that evidence instead of the local full suite, unless the run changed a path in `verify.ci_paths`. `validate` refuses any other value, refuses `ci` with no non-empty `verify.ci_checks`, and warns about each lane with no `ci` step (that lane keeps the local suite; the check is static and evaluates no `when:`). A pack with no `verify:` block runs as `local`. Protected: the whole `verify` block is edited in the pack file, never on the Settings page or by a run.
 - `verify.ci_checks`: `[]` (the default) or a list of the CI check names (as GitHub reports them) that count as the verify evidence when `verify.evidence` is `ci`. `validate` refuses a value that is not a list of strings, and warns when it is set while `verify.evidence` is `local` (ignored). Protected with the rest of `verify`.
 - `verify.ci_paths`: a list of path patterns, default `[".github/workflows/**"]`. A run that changes one of them keeps the full local suite even with `verify.evidence: ci`, because it cannot trust a CI its own change describes. The engine's floor, `.github/workflows/**`, is always in force: a pack's list adds to it and can never drop it (`ci_evidence.effective_ci_paths`). `validate` warns about an empty list (only the floor applies). Protected with the rest of `verify`.
@@ -1575,6 +1604,18 @@ K4 (`docs/agentflow-agentflow-knowledge-graph-k4-proposal.md`) lets a run cite w
 **The ramp.** The approval ramp gains a `no_precedent_applied` check, so a phase where the runner answered from a precedent is never auto-approved: a person approves it. The `precedents_applied` signal (section 15) counts these answers; a run that applied none has no key.
 
 **Validate.** `agentflow validate` refuses `autonomy.precedent: auto` together with a non-empty `ci.auto_merge` (an error), and warns until 20 observed questions have agreed at 90% (`precedent_agreement`).
+
+### The MCP server
+
+`agentflow graph mcp [--config F]` (K8, `docs/agentflow-agentflow-knowledge-graph-k8-proposal.md`) serves the index to an MCP client over stdio: newline-delimited JSON-RPC 2.0, one repository, read only. It has six tools, `graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact` and `graph_diagram`, each one the matching `graph` command run with `--json`: a tool's text is the CLI's `--json` output, and a failure the CLI would report is an `isError` result with the CLI's own message. A bad argument is an `isError` result too, and a protocol fault is a JSON-RPC error; no value a client sent is echoed back, and the server keeps serving after any bad message. It reads the store fresh on each call, so a `graph build` that runs meanwhile shows up at once.
+
+**Revision.** The server speaks MCP revision `2025-11-25` and answers `initialize` with it whatever the client offers. A client that speaks only `2026-07-28` (stateless, no `initialize`) cannot connect; support is deferred to a later slice.
+
+**Registering it.** In Claude Code: `claude mcp add agentflow-graph -- agentflow graph mcp`, or `-- agentflow -C /path/to/repo graph mcp` to name the repository. In Codex, add a `[mcp_servers.agentflow-graph]` table to `config.toml` with `command = "agentflow"` and `args = ["graph", "mcp"]`. agentflow writes no MCP configuration. A pack that wants runs to use the server adds `--mcp-config <file>` to its own `agents.claude.base_args`; read-only roles still drop that flag.
+
+**Across repositories.** `graph_impact` and `graph_diagram repos|flow` read the workspace links under the same gates as the CLI (`workspace.graph`, each side's `graph.share`). Only the eight checked values of a row cross, but a client that can call the server can read them, so register it only for a client you trust with the workspace.
+
+**Inside a run.** With `AGENTFLOW_GRAPH_SNAPSHOT` set, the tools read the run's pinned snapshot, and `graph_diagram` is refused as an `isError`, as the CLI refuses it. It has no config key.
 
 ### Troubleshooting
 

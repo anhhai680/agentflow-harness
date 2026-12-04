@@ -7,11 +7,21 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.38] - 2026-12-04
+## [3.39] - 2026-12-04
 
 ### Changed
 
 - Settings is one page per file: a Your settings / Repository switch, a nav of collapsible groups with counts and unsaved-edit dots, one group shown at a time, a layer chip and Use default / Remove the line on each pack field, a link from an overridden pack field to Your settings, one sticky save bar (⌘S), an address for every section and field, a Protected page, and a YAML editor that never drops form edits (dashboard settings SU2).
+
+## [3.38] - 2026-12-04
+
+### Added
+- `ci.keep_mergeable` and `agentflow sync-prs`: keep a finished run's ready PR mergeable by syncing its conflicts in a `pr_sync` record that can be resumed.
+
+## [3.37] - 2026-12-04
+
+### Added
+- `agentflow graph mcp`: an MCP server on stdio (protocol revision 2025-11-25) with six read-only knowledge-graph tools (`graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact`, `graph_diagram`) that return the CLI's `--json` output; it writes no file and no MCP config (K8).
 
 ## [3.36] - 2026-12-04
 
