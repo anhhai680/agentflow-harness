@@ -420,7 +420,7 @@ Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/dashboard.
   - `useTable(section, filtering: boolean, hasProblem: boolean) -> boolean`: `section.layout === "table" && !filtering && !hasProblem && tableOf(section.fields) !== null`.
   - A table cell's entry is `{row: tr, side: null, err: null, ctl: td, group: <the row's fields>}`. `refreshRow` on an entry with no `side` sets `changed` on the `tr` when any field of `group` has an edit. `placeView` focuses through `entry.ctl`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def _phase(row, col, leaf, **kw):
@@ -458,12 +458,12 @@ def test_phases_are_one_table_and_plain_rows_under_a_search_or_a_mark():
     assert got == [["A human approves", "Resolver first", "Model (by role)"], 3, "changed", ["default: opus, build: sonnet"], False, False]
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "table_of or one_table" --import-mode=prepend -q`
 Expected: FAIL. `tableOf` isn't defined, and `settingsModel` drops `layout`.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 - `settingsModel` keeps `layout: s.layout === "table" ? "table" : null` on each section.
 - `sectionNode` draws `tableNode(model, section)` in place of the rows when `useTable(section, filtering(), section.fields.some((f) => !!rowProblem(f, model.obj)))`.
@@ -477,12 +477,12 @@ Expected: FAIL. `tableOf` isn't defined, and `settingsModel` drops `layout`.
 - `placeView` reads `entry.ctl` where SU2 read `entry.row.c[1]`.
 - CSS: the prototype's `.matrix` rules (lines 139–143) under `#settings-view`.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Look at it in a browser**
+- [x] **Step 5: Look at it in a browser**
 
 Open Approvals and autonomy:
 - Phases is a 6 × 3 table.
@@ -490,7 +490,7 @@ Open Approvals and autonomy:
 - A map model opens from its summary.
 - `#/settings/repo/phases?key=phases.plan.needs_approval` focuses that switch.
 
-- [ ] **Step 6: Lint, then the commit point**
+- [x] **Step 6: Lint, then the commit point**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/dashboard.html agentflow/tests/ && git commit -m "Show the Phases settings as one table of phases by column"`

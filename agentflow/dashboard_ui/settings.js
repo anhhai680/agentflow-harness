@@ -245,27 +245,28 @@ function mapInput(field, id, scope) {
   return el("div", { class: "full", id: id }, unset, rows, el("div", { class: "opts" }, add));
 }
 
-function fieldInput(field, id, scope) {
+// `aria` names the control when no label sits beside it (a table cell).
+function fieldInput(field, id, scope, aria) {
   const ro = !!field.readonly;
   const kind = field.kind;
   const edit = (value) => setEdit(field, value, scope);
   const current = valueOf(field, scope);
   const hold = placeholderOf(field, scope);
   if (kind === "bool" && field.target === "user") {
-    const select = el("select", { id: id, disabled: ro },
+    const select = el("select", { id: id, "aria-label": aria, disabled: ro },
       el("option", { value: "", text: hold || "not set" }), el("option", { value: "true", text: "on" }), el("option", { value: "false", text: "off" }));
     select.value = current === null || current === undefined ? "" : String(current);
     select.addEventListener("change", () => edit(select.value === "" ? null : select.value === "true"));
     return select;
   }
   if (kind === "bool") {
-    const box = el("input", { type: "checkbox", id: id, disabled: ro });
+    const box = el("input", { type: "checkbox", id: id, "aria-label": aria, disabled: ro });
     box.checked = current === true;
     box.addEventListener("change", () => edit(box.checked || baseOf(field) !== null ? box.checked : null));  // unset stays unset
     return el("label", { class: "switch" }, box, el("span", {}));
   }
   if (kind === "int" || kind === "number") {
-    const input = el("input", { type: "number", id: id, min: field.min, max: field.max, step: kind === "int" ? "1" : "any",
+    const input = el("input", { type: "number", id: id, "aria-label": aria, min: field.min, max: field.max, step: kind === "int" ? "1" : "any",
       value: current === null || current === undefined ? "" : current, placeholder: hold, disabled: ro });
     input.addEventListener("input", () => edit(numberOf(input, kind)));
     return input;
@@ -273,7 +274,7 @@ function fieldInput(field, id, scope) {
   if (kind === "enum") {
     const options = [...field.options];
     if (current !== null && current !== undefined && !options.includes(current)) options.unshift(current);
-    const select = el("select", { id: id, disabled: ro }, options.map((o) => el("option", { value: o, text: o })));
+    const select = el("select", { id: id, "aria-label": aria, disabled: ro }, options.map((o) => el("option", { value: o, text: o })));
     select.value = current === null || current === undefined ? "" : current;
     select.addEventListener("change", () => edit(select.value));
     return select;
@@ -291,7 +292,7 @@ function fieldInput(field, id, scope) {
     return group;
   }
   if (kind === "list" && field.lines) {  // one entry per line; cleared, an optional field sends null (your value is deleted)
-    const box = el("textarea", { id: id, class: "lines", spellcheck: "false", placeholder: hold, disabled: ro });
+    const box = el("textarea", { id: id, "aria-label": aria, class: "lines", spellcheck: "false", placeholder: hold, disabled: ro });
     box.value = (current || []).join("\n");
     box.addEventListener("input", () => {
       const list = linesValue(box.value);
@@ -300,12 +301,12 @@ function fieldInput(field, id, scope) {
     return box;
   }
   if (kind === "list") {
-    const input = el("input", { type: "text", id: id, value: (current || []).join(", "), placeholder: "comma-separated", disabled: ro });
+    const input = el("input", { type: "text", id: id, "aria-label": aria, value: (current || []).join(", "), placeholder: "comma-separated", disabled: ro });
     input.addEventListener("input", () => edit(input.value.split(",").map((v) => v.trim()).filter(Boolean)));
     return input;
   }
   if (kind === "map") return mapInput(field, id, scope);
-  const input = el("input", { type: "text", id: id, value: current === null || current === undefined ? "" : current,
+  const input = el("input", { type: "text", id: id, "aria-label": aria, value: current === null || current === undefined ? "" : current,
     placeholder: hold, disabled: ro });
   input.addEventListener("input", () => edit(field.optional && !input.value.trim() ? null : input.value));
   return input;
@@ -325,9 +326,30 @@ function sideNodes(field, scope) {
   return out;
 }
 
+// A section's fields as a table: columns and rows in order of first appearance, each row's cells in column order (null where
+// the row has no field). Only the fields' own `row` and `column` build it, never a key or a title; one field without a text
+// `row` or `column` gives null, and the section is drawn as plain rows.
+function tableOf(fields) {
+  const columns = [];
+  const rows = [];
+  for (const f of fields) {
+    if (!f || typeof f.row !== "string" || typeof f.column !== "string") return null;
+    if (!columns.includes(f.column)) columns.push(f.column);
+    if (!rows.some((r) => r.name === f.row)) rows.push({ name: f.row, cells: [] });
+  }
+  for (const r of rows) {
+    r.cells = columns.map((c) => fields.find((f) => f.row === r.name && f.column === c) || null);
+  }
+  return { columns: columns, rows: rows };
+}
+
 function refreshRow(field, scope, rebuild) {
   const entry = scope.rows.get(keyId(field.key));
   if (!entry) return;
+  if (!entry.side) {  // a table cell: its row only shows whether any of its fields has an edit, and no cell is ever rebuilt
+    entry.row.classList.toggle("changed", entry.group.some((f) => scope.edits.has(keyId(f.key))));
+    return;
+  }
   if (rebuild) { entry.row.replaceWith(fieldRow(field, scope, entry.words)); return; }
   const problem = rowProblem(field, scope);
   entry.row.classList.toggle("changed", scope.edits.has(keyId(field.key)));
@@ -347,8 +369,12 @@ function markedEl(tag, props, text, words) {
 }
 
 // `words` (the page's search, already split by `matchWords`) marks what each matches in the label and the key.
+function fieldId(field) {
+  return (field.target === "user" ? "ucfg-" : "cfg-") + field.key.join("-").replace(/[^A-Za-z0-9_-]/g, "_");  // one page, two forms
+}
+
 function fieldRow(field, scope, words) {
-  const id = (field.target === "user" ? "ucfg-" : "cfg-") + field.key.join("-").replace(/[^A-Za-z0-9_-]/g, "_");  // one page, two forms
+  const id = fieldId(field);
   const dotted = field.key.join(".");
   const layer = layerOf(field);
   const label = field.kind === "map" || (field.kind === "list" && field.options)

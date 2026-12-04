@@ -235,7 +235,7 @@ function settingsModel(scope) {
   const textHolds = scope === "repo" && !obj.edits.size && obj.yamlDirty;  // the text editor holds unsaved edits: the form waits
   const sections = (Array.isArray(data.sections) ? data.sections : []).filter((s) => s && typeof s === "object").map((s, i) => ({
     id: isText(s.id) ? s.id : "section-" + i, group: groups.some((g) => g.id === s.group) ? s.group : null,
-    title: isText(s.title) ? s.title : (isText(s.id) ? s.id : "Settings"), note: s.note,
+    title: isText(s.title) ? s.title : (isText(s.id) ? s.id : "Settings"), note: s.note, layout: s.layout === "table" ? "table" : null,
     fields: (Array.isArray(s.fields) ? s.fields : []).map((f) => (locked ? { ...f, readonly: f.readonly || data.error || "read only" }
       : (textHolds ? { ...f, readonly: "the text editor holds unsaved edits" } : f))),
   }));
@@ -330,13 +330,43 @@ function textWaitsNode() {
       el("button", { type: "button", text: "Discard the text", onclick: discard })));
 }
 
+// A section is drawn as one table only when it asks for one, nothing narrows the page (a search or a filter draws plain
+// rows), no field of it holds a problem (the inline message needs a row), and its fields all name a row and a column.
+function useTable(section, filtering, hasProblem) {
+  return section.layout === "table" && !filtering && !hasProblem && tableOf(section.fields) !== null;
+}
+
+// The section's fields as `table.matrix`: one row per `row`, one column per `column`, a control in each cell. A cell is
+// registered like a row, with no side and no message: it keeps its row's `changed` mark and is never rebuilt.
+function tableNode(model, section) {
+  const { columns, rows } = tableOf(section.fields);
+  const last = columns.length - 1;
+  const head = el("thead", {}, el("tr", {}, el("th", {}),
+    ...columns.map((c, i) => el("th", i < last ? { class: "c", text: c } : { text: c }))));
+  const body = rows.map((r) => {
+    const group = r.cells.filter((f) => f);
+    const cells = r.cells.map((f, i) => {
+      const props = i < last ? { class: "c" } : {};
+      if (!f) return el("td", props);
+      const input = fieldInput(f, fieldId(f), model.obj, f.label);
+      return el("td", props, f.kind === "map" ? el("details", {}, el("summary", { text: shown(valueOf(f, model.obj)) }), input) : input);
+    });
+    const tr = el("tr", group.some((f) => model.obj.edits.has(keyId(f.key))) ? { class: "changed" } : {},
+      el("td", {}, el("b", { text: r.name })), ...cells);
+    r.cells.forEach((f, i) => { if (f) model.obj.rows.set(keyId(f.key), { row: tr, side: null, err: null, ctl: cells[i], group: group }); });
+    return tr;
+  });
+  return el("table", { class: "matrix" }, head, el("tbody", {}, ...body));
+}
+
 // `fields` (default: all of the section's) are the rows to draw, `words` the search words to mark in them.
 function sectionNode(model, section, words, fields) {
   const group = model.groups.find((g) => g.id === section.group);
   const note = model.scope === "you" ? sectionNote(section, model.data.rescans) : (isText(section.note) ? section.note : "");
+  const tabled = useTable(section, settingsFiltering(), section.fields.some((f) => !!rowProblem(f, model.obj)));
   return el("section", { class: "sec", id: "set-sec-" + model.scope + "-" + section.id },
     el("div", { class: "sh" }, el("h3", { text: section.title }), group ? el("span", { class: "crumb", text: group.title }) : null, note ? el("p", { text: note }) : null),
-    ...(fields || section.fields).map((f) => fieldRow(f, model.obj, words)));
+    ...(tabled ? [tableNode(model, section)] : (fields || section.fields).map((f) => fieldRow(f, model.obj, words))));
 }
 
 // The page's body while a search or a filter is on: the matching rows of each file, a section at a time. A search draws
@@ -398,7 +428,7 @@ function placeView(model, panels, routed) {
   if (key) for (const [id, e] of model.obj.rows) if (JSON.parse(id).join(".") === key) { entry = e; break; }
   if (entry) {
     entry.row.scrollIntoView({ block: "center" });
-    const ctl = entry.row.c ? entry.row.c[1] : entry.row.children[1];
+    const ctl = entry.ctl;
     const control = (ctl && ctl.querySelector && ctl.querySelector("input,select,textarea,button")) || ctl;
     if (control && control.focus) control.focus();
     entry.row.classList.add("flash");

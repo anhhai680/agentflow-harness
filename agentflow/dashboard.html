@@ -258,6 +258,11 @@ dialog .row > * { flex: 1; }
 #settings-view .empty { color: var(--muted); margin: 10px 0; }
 #settings-view mark.hit { background: var(--hl); color: inherit; border-radius: 2px; }
 #settings-view .snav .dim { opacity: .45; }
+#settings-view .matrix td, #settings-view .matrix th { padding: 6px 14px; }
+#settings-view .matrix td.c, #settings-view .matrix th.c { text-align: center; }
+#settings-view .matrix tr.changed td { background: color-mix(in srgb, var(--hl) 45%, var(--panel)); }
+#settings-view .matrix .mono { font-size: 12px; }
+#settings-view .matrix details summary { cursor: pointer; font-size: 12px; color: var(--accent); }
 .chip.warn { color: var(--warn); }
 @media (max-width: 900px) { #settings-view .set-layout { grid-template-columns: 1fr; } #settings-view .snav { position: static; max-height: none; } #settings-view .frow { grid-template-columns: 1fr; } #settings-view .frow .side { flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; text-align: left; } }
 .set-prompt { background: var(--panel); border: 1px solid var(--accent); border-left-width: 4px; border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }

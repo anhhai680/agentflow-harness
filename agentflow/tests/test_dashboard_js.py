@@ -2214,3 +2214,42 @@ def test_save_key_and_unsaved_warning():
     assert js(SP, "args.map(isSaveKey)", keys) == [True, True, False, False, False]
     assert js(SP, "[anyUnsaved(0, false, 0), anyUnsaved(1, false, 0), anyUnsaved(0, true, 0), anyUnsaved(0, false, 2)]", None) == \
         [False, True, True, True]
+
+
+# ---- the Phases table (SU3)
+def _phase(row, col, leaf, **kw):
+    base = {"key": ["phases", row, leaf], "label": f"{row}: {col}", "kind": "bool", "value": True, "present": True,
+            "source": "project", "target": "project", "row": row, "column": col}
+    return {**base, **kw}
+
+
+PHASES = {"id": "phases", "group": "approvals", "title": "Phases", "note": "", "layout": "table", "fields": [
+    _phase("define", "A human approves", "needs_approval"), _phase("define", "Resolver first", "resolve"),
+    _phase("define", "Model (by role)", "model", kind="text", optional=True, value=None, present=False),
+    _phase("build", "A human approves", "needs_approval"),
+    _phase("build", "Model (by role)", "model", kind="map", value_kind="text", value={"default": "opus", "build": "sonnet"})]}
+
+
+def test_table_of_builds_rows_and_columns_from_the_fields_alone():
+    got = js([DOM_STUB, "settings.js"], "(({columns, rows}) => [columns, rows.map((r) => [r.name, r.cells.map((f) => f && f.key.join('.'))])])(tableOf(args))", PHASES["fields"])
+    assert got == [["A human approves", "Resolver first", "Model (by role)"],
+                   [["define", ["phases.define.needs_approval", "phases.define.resolve", "phases.define.model"]],
+                    ["build", ["phases.build.needs_approval", None, "phases.build.model"]]]]
+    assert js([DOM_STUB, "settings.js"], "tableOf(args)", [{"key": ["a"], "row": "x"}]) is None
+
+
+def test_phases_are_one_table_and_plain_rows_under_a_search_or_a_mark():
+    data = _repo_data()
+    data["groups"].append({"id": "approvals", "title": "Approvals and autonomy"})
+    data["sections"].append(PHASES)
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'phases', key: null});
+      const table = () => walkAll(nodes['set-body']).find((n) => n.tag === 'table');
+      const t = table(); const head = texts(t.c[0]); const trs = walkAll(t).filter((n) => n.tag === 'tr').length;
+      const entry = settings.rows.get(keyId(['phases', 'define', 'resolve']));
+      const box = walkAll(entry.ctl).find((n) => n.tag === 'input'); box.checked = false; box.on.change();
+      const summary = texts(walkAll(t).find((n) => n.tag === 'summary'));
+      openSettings({scope: 'repo', section: 'phases', key: null, q: 'define', show: null}); const searched = !!table();
+      settings.issues.set(keyId(['phases', 'build', 'model']), 'm'); openSettings({scope: 'repo', section: 'phases', key: null, q: null, show: null});
+      [head, trs, entry.row.p.class, summary, searched, !!table()]""", data)
+    assert got == [["A human approves", "Resolver first", "Model (by role)"], 3, "changed", ["default: opus, build: sonnet"], False, False]

@@ -20,6 +20,7 @@ var el = (tag, p, ...c) => {
         n.p.class = words.join(" ");
       } },
     addEventListener(t, f) { n.on[t] = f; }, replaceChildren(...k) { n.c = k.flat().filter((x) => x); }, replaceWith() {},
+    append(...k) { n.c = n.c.concat(k.flat().filter((x) => x)); },
     focus() { n.focused = true; }, scrollIntoView() { n.scrolled = true; },
     querySelector(tags) {
       const want = tags.split(",").map((t) => t.trim());
