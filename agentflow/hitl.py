@@ -28,7 +28,8 @@ import yaml
 
 from . import layers, pack, repo_set, safeio
 from .config import (
-    ASK_PIPELINE, CONFORMANCE_FAILED, QUESTION_KINDS, RECONCILE_CHANGED, RETRO_PIPELINE, Config, for_lane,
+    ASK_PIPELINE, CONFORMANCE_FAILED, PR_SYNC_PIPELINE, QUESTION_KINDS, RECONCILE_CHANGED, RETRO_PIPELINE, Config,
+    for_lane,
 )
 from .events import nfc, parse_iso
 from .park import radius_line
@@ -834,6 +835,11 @@ def _way_on(run: Run, kind: str, key: str, has_questions: bool, cfg: Config, tim
                 f"add the rest as a new task.\n"
                 f"- Descope: `agentflow approve {run.id} {key} --note \"Drop <part>: <why>\"`.\n"
                 f"- Start over: `agentflow retry {run.id} {key}` starts a fresh session.")
+    if pipeline == PR_SYNC_PIPELINE:
+        return (f"- `agentflow approve {run.id} {key}` earns fresh sync rounds and goes on.\n"
+                f"- `agentflow retry {run.id} {key}` goes on with the same rounds.\n"
+                f"- `agentflow reject {run.id} {key} --note \"...\"` ends this record and leaves the pull request alone "
+                f"until a person pushes to it.")
     scoped = rejected_scope(run, key.split("/")[0], key)
     back = f"task {scoped[1]}" if scoped else "the phase"
     reject = f"`agentflow reject {run.id} {key} --note \"...\"` sends {back} back for a refine round."
@@ -1244,10 +1250,19 @@ def reject(run: Run, target: str, by: str, note: str) -> None:
         if (run.state["waiting"] or {}).get("kind") == ENVIRONMENT:
             raise NotWaiting("an environment stop has nothing to refine: approve it once the machine is fixed, "
                              "or cancel the run")
-        phase = name if kind == "phase" else (run.state["waiting"]["phase"] or name.split("/")[0])
-        scoped = rejected_scope(run, phase, name) if kind == "checkpoint" else None
-        open_refine(run, phase, by, note, {"key": name} if kind == "checkpoint" else {},
-                    scope=scoped[0] if scoped else None)
+        if run.state.get("pipeline") == PR_SYNC_PIPELINE:  # no phase to refine: the record ends, the PR is left alone
+            run.emit("run_cancelled", by=by, reason="rejected", note=note)
+            ended = True
+        else:
+            ended = False
+            phase = name if kind == "phase" else (run.state["waiting"]["phase"] or name.split("/")[0])
+            scoped = rejected_scope(run, phase, name) if kind == "checkpoint" else None
+            open_refine(run, phase, by, note, {"key": name} if kind == "checkpoint" else {},
+                        scope=scoped[0] if scoped else None)
+    if ended:
+        from agentflow import pr_sync_run  # it imports lanes, which import this module
+
+        pr_sync_run.drop_worktree(None, Path(run.repo), run)  # outside the lock: removing a tree is slow and never raises
 
 
 def open_refine(run: Run, phase: str, by: str, note: str, extra: dict | None = None,
@@ -1305,6 +1320,14 @@ def remind_due(cfg: Config, repo: Path, now: datetime | None = None) -> list[str
     return due
 
 
+def _pr_sync_params(run: Run) -> dict:
+    """`source_run` and `url` of a `pr_sync` record, for the inbox line that names them; nothing for any other run."""
+    if run.state.get("pipeline") != PR_SYNC_PIPELINE:
+        return {}
+    params = run.state.get("params") or {}
+    return {"source_run": str(params.get("source_run") or ""), "url": str(params.get("url") or "")}
+
+
 def inbox_items(repo: Path, runs: list[Run] | None = None) -> list[dict]:
     """One dict per thing a human can act on: each run's wait, then its parked stops (kind `parked`, with the park's
     own kind as `stop_kind` and its `blast_radius`).
@@ -1327,6 +1350,7 @@ def inbox_items(repo: Path, runs: list[Run] | None = None) -> list[dict]:
                 "questions": waiting["questions"],
                 "since": waiting["since"],
                 "inbox_path": str(path) if path is not None and path.exists() else None,
+                **_pr_sync_params(run),
             })
         for item in (run.state.get("parked") or {}).values():
             path = run.inbox_path(item["key"])

@@ -33,6 +33,7 @@ SIZER_STEP_ID = re.compile(r"size(?:-\d+)?")  # the last part of a sizer's key (
 ROUTE_STEP_ID = "route"  # the run triage's owner is `<first phase>/route` (`route_lane.py`): no step's id
 RETRO_PIPELINE = "retro"  # the retro run's pipeline name: its runs never count as evidence for or against a lesson
 ASK_PIPELINE = "ask"  # the ask record's pipeline name: a record nothing lists, counts or resumes
+PR_SYNC_PIPELINE = "pr_sync"  # the record of one sync of a finished run's PR: approved and retried like a run, never advanced
 BUILTIN_CHECKS = (
     "file_exists",
     "grep",
@@ -75,11 +76,11 @@ RAMP_SAMPLES_MIN, RAMP_SAMPLES_MAX = 3, 50
 # The `kind` of a `needs_human` question. `boundary`: the repository's docs reserve the decision for a human.
 QUESTION_KINDS = ("spec_gap", "ambiguity", "conflict", "review_dispute", "boundary", "other")
 CI_KEYS = ("poll_s", "appear_min", "timeout_min", "fix_rounds", "rerun_rounds", "sync_rounds", "watch_max_h",
-           "early_pr_after", "auto_merge", "merge_method")
+           "early_pr_after", "auto_merge", "merge_method", "keep_mergeable")
 # missing from a pack that writes its own `ci` block: off
-CI_OPTIONAL = ("watch_max_h", "early_pr_after", "auto_merge", "merge_method")
+CI_OPTIONAL = ("watch_max_h", "early_pr_after", "auto_merge", "merge_method", "keep_mergeable")
 CI_TEXT = ("early_pr_after", "merge_method")  # the `ci` keys that are not numbers
-CI_LISTS = ("auto_merge",)  # ...and the ones that are lists
+CI_LISTS = ("auto_merge", "keep_mergeable")  # ...and the ones that are lists
 CI_WATCH_MAX_H = 720  # `ci.watch_max_h` above this (30 days) is a typo, not a plan
 FLOOR_BLOCKING = ("critical", "high", "medium")  # severities that always block, whatever `non_blocking_severities` lists
 STEP_KEYS = (
@@ -2960,10 +2961,10 @@ class _Validator:
                                           "reconciles step: its findings go straight to the human")
 
     def lanes(self) -> None:
-        """`retro` and `ask` are the engine's own pipelines (`RETRO_PIPELINE`, `ASK_PIPELINE`): a lane of that name
-        would make its runs read as retros or asks, which no digest reads and no lesson counts, and a phase of that
-        name would own the pipeline's stops."""
-        for name, what in ((RETRO_PIPELINE, "retro"), (ASK_PIPELINE, "ask")):
+        """`retro`, `ask` and `pr_sync` are the engine's own pipelines (`RETRO_PIPELINE`, `ASK_PIPELINE`,
+        `PR_SYNC_PIPELINE`): a lane of that name would make its runs read as retros, asks or syncs, which no digest
+        reads and no lesson counts, and a phase of that name would own the pipeline's stops."""
+        for name, what in ((RETRO_PIPELINE, "retro"), (ASK_PIPELINE, "ask"), (PR_SYNC_PIPELINE, "pr_sync")):
             for i, lane in enumerate(self.cfg.lanes):
                 if lane == name:
                     self.error(f"lanes[{i}]", f"`{name}` is the engine's {what} pipeline, not a lane: "
@@ -3584,6 +3585,24 @@ class _Validator:
                 self.error(f"ci.{key}", "unknown ci key")
         self.early_pr_after()
         self.auto_merge()
+        self.keep_mergeable()
+
+    def keep_mergeable(self) -> None:
+        """`ci.keep_mergeable`: not a list is an error; a lane the pack lacks, or one with no finish sync, a warning."""
+        listed = self.cfg.ci.get("keep_mergeable")
+        if listed is None:
+            return
+        if not isinstance(listed, list) or any(not isinstance(lane, str) for lane in listed):
+            self.error("ci.keep_mergeable", "keep_mergeable must be a list of lane names")
+            return
+        for lane in listed:
+            if lane not in self.cfg.lanes:
+                self.add("warning", "ci.keep_mergeable",
+                         f"{lane!r} is not a lane of this pack, so its PRs are never kept mergeable; "
+                         f"known: {', '.join(self.cfg.lanes)}")
+            elif not _lane_finish_syncs(self.cfg, lane):
+                self.add("warning", "ci.keep_mergeable",
+                         f"{lane!r} has no finish step with a `sync:` step, so its conflicts could only stop for a person")
 
     def auto_merge(self) -> None:
         """`ci.auto_merge` and `ci.merge_method`: one error per key; a lane the pack lacks is only a warning."""
@@ -3845,6 +3864,13 @@ def _walk_steps(steps: list[Step]):
         if step.review is not None:
             yield from _walk_steps([step.review])
         yield from _walk_steps(step.steps)
+
+
+def _lane_finish_syncs(cfg: Config, lane: str) -> bool:
+    """Whether a run of `lane` walks a `finish` step that has a `sync:` sub-step."""
+    return any(step.type == "finish" and step.sync is not None
+               for phase in cfg.phases.values()
+               for step in _walk_steps(for_lane(phase.steps, lane)))
 
 
 def _all_step_ids(steps: list[Step]) -> set[str]:

@@ -273,6 +273,7 @@ ci:
   # "" keeps the PR for `finish` (config.early_pr_phase)
   auto_merge: []  # lanes whose runs merge their PR when every check passes (protected: lists lanes, and a run never changes it); [] = never
   merge_method: squash  # merge | squash | rebase: the method the auto-merge uses
+  keep_mergeable: []  # lanes whose finished runs' ready PRs `agentflow sync-prs` keeps mergeable (protected: lists lanes); [] = none
 
 phases:
   define:

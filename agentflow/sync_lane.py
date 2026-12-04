@@ -43,6 +43,7 @@ from agentflow.gitops import (
     GhError,
     GitError,
     PullResult,
+    PushRejected,
     _git_or_raise,
     commit_sync,
     conflict_markers,
@@ -304,9 +305,11 @@ class SyncLane:
                    f"{url} still conflicts with origin/{self.cfg.project.fork_from} after {rounds} sync(s).")
         return "stopped"
 
-    def sync_and_push(self, phase: Phase, step: Step, key: str) -> tuple[str, str]:
+    def sync_and_push(self, phase: Phase, step: Step, key: str, *, moved_ok: bool = False) -> tuple[str, str]:
         """One round of bringing the target in and pushing the result, with the `sync` gates at the full tier and the
-        vuln probe before the push. Returns `("done", pushed sha)`, or `("stopped", "")` once a stop is raised."""
+        vuln probe before the push. Returns `("done", pushed sha)`, or `("stopped", "")` once a stop is raised.
+        With `moved_ok`, a push git refused because the remote branch moved returns `("moved", "")` with no stop and
+        no event; any other push failure is still a stop."""
         full = replace(step, sync=replace(step.sync, gate_tier="full")) if step.sync is not None else step
         branch = str(self.run.state.get("branch") or "")
         if self.run_sync(phase, full, key) != "done":
@@ -323,6 +326,8 @@ class SyncLane:
         try:
             push(self.worktree, branch, sha=sha)
         except GitError as exc:
+            if moved_ok and isinstance(exc, PushRejected):
+                return "moved", ""
             raise_hitl(self.cfg, self.run, "blocked", key, f"Could not push {branch} after syncing it: {exc}")
             return "stopped", ""
         return "done", sha

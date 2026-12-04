@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 
 from agentflow import finding_issues, preflight, route
 from agentflow.commit_checks import runner_head
-from agentflow.config import FLOOR_BLOCKING, QUESTION_KINDS, RESIDUAL_MODES, Config, Phase, Step
+from agentflow.config import FLOOR_BLOCKING, PR_SYNC_PIPELINE, QUESTION_KINDS, RESIDUAL_MODES, Config, Phase, Step
 from agentflow.flow_control import halted
 from agentflow.gates import run_gates
 from agentflow.gitops import GitError, restore_paths, tree_state
@@ -364,7 +364,10 @@ def runner_settles(cfg: Config, run: Run, kind: str, key: str, questions: list[d
     accepted precedent is a person's: they answer it with the earlier decision in front of them. With `auto`, a set
     with an accepted precedent is the runner's when every question has a precedent or (with `answer_recommended`) a
     recommended option and none is of a reserved kind, even when `answer_recommended` is off; with no accepted
-    precedent the rule above applies."""
+    precedent the rule above applies. A `pr_sync` record's stop is never the runner's: a person decides what a sync of
+    a finished run's PR does next."""
+    if run.state.get("pipeline") == PR_SYNC_PIPELINE:
+        return False
     if asks(kind, questions) and cfg.autonomy.get("precedent", "off") == "auto":
         accepted = accepted_entries(run, key, questions)
         if accepted:
