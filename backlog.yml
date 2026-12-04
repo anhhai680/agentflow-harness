@@ -162,7 +162,7 @@ items:
     title: "Dashboard Settings SU3: find and fix"
     status: ready
     spec: docs/specs/agentflow-dashboard-settings-proposal.md
-    plan: docs/plans/2026-12-04-agentflow-harness-settings-su3-find-and-fix.md
+    plan: docs/plans/2026-12-04-dashboard-settings-su3-dashboard-settings-su3.md
     depends_on: [dashboard-settings-su2]
     notes: "Spec §8 slice SU3: search across scopes, filters, inline bounds checks, issue-to-row marking, Phases table, conflict reload that keeps edits."
   - id: dashboard-settings-su4
