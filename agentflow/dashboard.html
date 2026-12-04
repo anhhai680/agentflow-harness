@@ -252,6 +252,12 @@ dialog .row > * { flex: 1; }
 @keyframes flash { 0% { background: var(--hl); } 100% { background: transparent; } }
 #settings-view { padding-bottom: 72px; }
 #settings-view .grow { flex: 1; }
+#settings-view .sethead .search { display: inline-flex; gap: 6px; align-items: center; }
+#settings-view .sethead .search input { width: 220px; }
+#settings-view .resgrp { margin: 14px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+#settings-view .empty { color: var(--muted); margin: 10px 0; }
+#settings-view mark.hit { background: var(--hl); color: inherit; border-radius: 2px; }
+#settings-view .snav .dim { opacity: .45; }
 .chip.warn { color: var(--warn); }
 @media (max-width: 900px) { #settings-view .set-layout { grid-template-columns: 1fr; } #settings-view .snav { position: static; max-height: none; } #settings-view .frow { grid-template-columns: 1fr; } #settings-view .frow .side { flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; text-align: left; } }
 .set-prompt { background: var(--panel); border: 1px solid var(--accent); border-left-width: 4px; border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }
@@ -523,6 +529,13 @@ button.src { font-size: 11px; padding: 1px 6px; margin: 2px 4px 2px 0; }
       <span class="seg" role="group" aria-label="Which file">
         <button id="set-scope-you" type="button">Your settings <span id="set-count-you" class="chip warn" hidden></span></button>
         <button id="set-scope-repo" type="button"><span id="set-repo-name">Repository</span> <span id="set-count-repo" class="chip warn" hidden></span></button>
+      </span>
+      <span class="grow"></span>
+      <span class="search"><input id="set-q" type="search" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off" spellcheck="false"><kbd>/</kbd></span>
+      <span class="seg" role="group" aria-label="Show">
+        <button id="set-show-all" type="button" aria-pressed="true">All</button>
+        <button id="set-show-set" type="button" aria-pressed="false">Set in this pack</button>
+        <button id="set-show-changed" type="button" aria-pressed="false">Unsaved (0)</button>
       </span>
     </div>
     <p id="scope-you" class="scopeline">

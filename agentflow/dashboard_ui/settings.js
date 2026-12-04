@@ -328,7 +328,7 @@ function sideNodes(field, scope) {
 function refreshRow(field, scope, rebuild) {
   const entry = scope.rows.get(keyId(field.key));
   if (!entry) return;
-  if (rebuild) { entry.row.replaceWith(fieldRow(field, scope)); return; }
+  if (rebuild) { entry.row.replaceWith(fieldRow(field, scope, entry.words)); return; }
   const problem = rowProblem(field, scope);
   entry.row.classList.toggle("changed", scope.edits.has(keyId(field.key)));
   entry.row.classList.toggle("invalid", !!problem);
@@ -339,12 +339,20 @@ function refreshRow(field, scope, rebuild) {
   }
 }
 
-function fieldRow(field, scope) {
+// What `props` and `text` make as one element: with `words`, the text's pieces (a `mark` per hit, the rest plain text); without,
+// the element's own `text`. The text only ever reaches the page as text, so a word that looks like markup is shown, never parsed.
+function markedEl(tag, props, text, words) {
+  if (!words || !words.length) return el(tag, { ...props, text: text });
+  return el(tag, props, ...hitParts(text, words).map(([part, hit]) => (hit ? el("mark", { class: "hit", text: part }) : part)));
+}
+
+// `words` (the page's search, already split by `matchWords`) marks what each matches in the label and the key.
+function fieldRow(field, scope, words) {
   const id = (field.target === "user" ? "ucfg-" : "cfg-") + field.key.join("-").replace(/[^A-Za-z0-9_-]/g, "_");  // one page, two forms
   const dotted = field.key.join(".");
   const layer = layerOf(field);
   const label = field.kind === "map" || (field.kind === "list" && field.options)
-    ? el("label", { text: field.label }) : el("label", { for: id, text: field.label });
+    ? markedEl("label", {}, field.label, words) : markedEl("label", { for: id }, field.label, words);
   const copy = () => {
     const done = () => toast("Copied " + dotted);
     const fail = () => toast("Press Ctrl-C / ⌘C to copy " + dotted);
@@ -352,7 +360,7 @@ function fieldRow(field, scope) {
   };
   const left = el("div", { class: "left" }, el("div", { class: "lbl" }, label),
     field.help ? el("div", { class: "help", text: field.help }) : null,
-    el("button", { type: "button", class: "key", text: dotted, onclick: copy }));
+    markedEl("button", { type: "button", class: "key", onclick: copy }, dotted, words));
   const note = layer.chip === "note" || (layer.chip === "user" && !field.hint) ? el("div", { class: "sub", text: field.readonly }) : null;
   const problem = rowProblem(field, scope);
   const err = el("div", { class: "err", "aria-live": "polite" }, problem);
@@ -367,7 +375,7 @@ function fieldRow(field, scope) {
     : null;
   const state = ["frow"].concat(scope.edits.has(keyId(field.key)) ? ["changed"] : [], problem ? ["invalid"] : []);
   const row = el("div", { class: state.join(" ") }, left, ctl, side, over);
-  scope.rows.set(keyId(field.key), { row, side, err, ctl });
+  scope.rows.set(keyId(field.key), { row, side, err, ctl, words });
   return row;
 }
 

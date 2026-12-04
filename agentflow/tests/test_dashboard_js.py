@@ -1380,15 +1380,20 @@ def test_a_settings_route_parses_and_formats_both_ways():
 
     for h in ("#/settings", "#/settings/you", "#/settings/repo/run-defaults", "#/settings/repo/protected",
               "#/settings/repo/yaml", "#/settings/repo/ci?key=ci.poll_s", "#/settings/you/agent-my-agent-2",
-              "#/repo/api-1a2b3c4d/settings/repo/ci?key=ci.poll_s"):
+              "#/repo/api-1a2b3c4d/settings/repo/ci?key=ci.poll_s", "#/settings/repo?q=budget",
+              "#/settings/you/budgets?key=defaults.run_budget_usd&q=budget&show=changed"):
         assert back(h) == h, h
     got = parse("#/repo/api-1a2b3c4d/settings/repo/ci?key=ci.poll_s&q=x&show=set")
-    assert {k: got[k] for k in ("view", "repo", "scope", "section", "key")} == \
-        {"view": "settings", "repo": "api-1a2b3c4d", "scope": "repo", "section": "ci", "key": "ci.poll_s"}
-    assert back("#/settings/repo/ci?q=x&show=set") == "#/settings/repo/ci"  # q and show are SU3's
+    assert {k: got[k] for k in ("view", "repo", "scope", "section", "key", "q", "show")} == \
+        {"view": "settings", "repo": "api-1a2b3c4d", "scope": "repo", "section": "ci", "key": "ci.poll_s", "q": "x", "show": "set"}
+    assert back("#/settings/repo/ci?q=x&show=set") == "#/settings/repo/ci?q=x&show=set"
 
     def pick(h):
         return [parse(h)[k] for k in ("scope", "section", "key")]
+
+    assert parse("#/settings/repo?show=other")["show"] is None  # only set and changed are filters
+    assert parse("#/settings/repo?q=%20%20")["q"] is None  # a blank query is no query
+    assert parse("#/settings?q=x")["q"] is None  # a query needs a scope
 
     assert pick("#/settings/them/ci") == [None, None, None]  # an unknown scope: the page decides
     assert pick("#/settings/repo/ci/extra") == ["repo", "ci", None]
@@ -1506,6 +1511,92 @@ def test_a_key_in_the_address_focuses_its_field_once():
       const entry = settings.rows.get(keyId(['ci', 'poll_s'])); const first = [entry.row.scrolled, entry.row.c[1].c[0].focused, replaced.length];
       renderSettingsPage(); [first, !!settings.rows.get(keyId(['ci', 'poll_s'])).row.scrolled]""", _repo_data())
     assert got == [[True, True, 0], False]  # focused, the address kept as is; a later render does not focus it again
+
+
+# ---- find and filter (SU3)
+def test_search_matches_label_key_help_and_titles_as_plain_text():
+    f = {"key": ["defaults", "run_budget_usd"], "label": "Run budget (USD)", "help": "soft cap per run"}
+    cases = [("budget", True), ("RUN_BUDGET", True), ("soft cap", True), ("run defaults", True), ("runs", True),
+             ("budget poll", False), ("(usd)", True), ("*", False), ("", True)]
+    got = js(SP, "args.cases.map(([q]) => fieldMatches(args.f, {title: 'Run defaults'}, {title: 'Runs'}, matchWords(q)))", {"f": f, "cases": cases})
+    assert got == [want for _, want in cases]
+    assert js(SP, "hitParts(args, matchWords('(min) a.b'))", "Step timeout (min) for a.b and A.B") == \
+        [["Step timeout ", False], ["(min)", True], [" for ", False], ["a.b", True], [" and ", False], ["A.B", True]]
+
+
+def test_a_search_opens_exactly_the_groups_with_a_match_until_it_is_cleared():
+    ids = ["runs", "agents", "github"]
+    got = js(SP, "[filterOpen(args.ids, args.n, []), filterOpen(args.ids, args.n, [['runs', false], ['github', true]])]",
+             {"ids": ids, "n": {"runs": 2, "agents": 1, "github": 0}})
+    assert got == [["runs", "agents"], ["agents", "github"]]
+
+
+def test_slash_finds_a_setting_unless_the_reader_is_typing():
+    evs = [{"key": "/", "target": {"tagName": "BODY"}}, {"key": "/", "target": {"tagName": "INPUT"}},
+           {"key": "/", "ctrlKey": True, "target": {"tagName": "BODY"}}, {"key": "/", "target": {"tagName": "DIV", "isContentEditable": True}},
+           {"key": "?", "target": {"tagName": "BODY"}}]
+    assert js(SP, "args.map(isFindKey)", evs) == [True, False, False, False, False]
+
+
+KEYS = ("(() => { const flat = (n) => (typeof n === 'string' ? n : ((n.p && n.p.text) || '') + (n.c || []).map(flat).join('')); "
+        "return walkAll(nodes['set-body']).filter((n) => /^frow/.test(n.p && n.p.class || '')).map((n) => flat(n.c[0].c.find((k) => k.p.class === 'key'))); })()")
+GHEADS = "walkAll(nodes['set-nav']).filter((n) => n.p && /^gh\\b/.test(n.p.class || '')).map((n) => [n.p['aria-expanded'], n.p.class, n.c[n.c.length - 1].p.text])"
+
+
+def _budget_data():
+    repo = _repo_data()
+    repo["sections"][0]["fields"].append({"key": ["defaults", "run_budget_usd"], "label": "Run budget (USD)", "kind": "number", "value": 25,
+                                          "present": False, "source": "engine", "target": "project", "help": ""})
+    repo["protected"] = ["version", "agents.<name> (all but session_budget_usd)"]
+    user = {"path": "/u/c.yaml", "sha256": "b" * 64, "exists": True, "editable": True, "groups": [{"id": "runs", "title": "Runs"}],
+            "sections": [{"id": "budgets", "group": "runs", "title": "Budgets", "note": "", "fields": [
+                {"key": ["defaults", "run_budget_usd"], "label": "Run budget (USD)", "kind": "number", "value": 25, "present": False,
+                 "source": "engine", "target": "user", "optional": True}]}]}
+    return {"repo": repo, "user": user}
+
+
+def test_a_search_lists_both_files_and_an_edit_counts_toward_its_own_file():
+    got = js(PAGE, """settings.data = args.repo; userSettings.data = args.user;
+      openSettings({scope: 'repo', section: 'ci', key: null, q: 'budget', show: null});
+      const heads = walkAll(nodes['set-body']).filter((n) => n.p && n.p.class === 'resgrp').map((n) => n.p.text);
+      const keys = KEYS_; const prot = texts(nodes['set-body']).filter((t) => t.startsWith('agents.<name>')).length;
+      const marks = walkAll(nodes['set-body']).filter((n) => n.tag === 'mark').length > 0; const nav = GHEADS_;
+      const ctl = userSettings.rows.get(keyId(['defaults', 'run_budget_usd'])).row.c[1].c[0]; ctl.value = '30'; ctl.on.input();
+      [heads, keys, prot, marks, nav, nodes['set-count-you'].textContent, nodes['set-count-repo'].hidden, nodes['set-foot-other'].textContent]"""
+             .replace("KEYS_", KEYS).replace("GHEADS_", GHEADS), _budget_data())
+    heads, keys, prot, marks, nav, you, repo_hidden, other = got
+    assert heads == ["Your settings", "Repository · a", "Protected (read-only here)"]
+    assert keys == ["defaults.run_budget_usd", "defaults.run_budget_usd"] and prot >= 1 and marks
+    assert [n[0] for n in nav] == ["true", "false", "false"] and [n[2] for n in nav] == ["1", "0", "0"]
+    assert "dim" in nav[1][1] and "dim" not in nav[0][1]  # groups with no match are collapsed and dimmed
+    assert you == "1" and repo_hidden is True and other == "1 unsaved in Your settings ▸"
+
+
+def test_the_set_filter_lists_what_the_file_states_in_every_group():
+    got = js(PAGE, """settings.data = args.repo; userSettings.data = args.user;
+      openSettings({scope: 'repo', section: 'run-defaults', key: null, q: null, show: 'set'});
+      const c = settings.rows.get(keyId(['ci', 'poll_s'])).row.c[1].c[0]; c.value = '7'; c.on.input();
+      [KEYS_, GHEADS_.map((n) => n[2]), nodes['set-show-set'].textContent, nodes['set-show-set']['aria-pressed'],
+       nodes['set-show-changed'].textContent, nodes['set-foot-other'].href]""".replace("KEYS_", KEYS).replace("GHEADS_", GHEADS), _budget_data())
+    assert got[0] == ["defaults.a", "ci.poll_s"] and got[1] == ["1", "0", "1"]  # the counts are the fields the file states
+    assert got[2:5] == ["Set in this pack", "true", "Unsaved (1)"]
+    assert got[5] == "#/settings/you?show=changed"  # the other scope's link opens its Unsaved filter (§4.4)
+
+
+def test_a_search_while_the_text_holds_edits_leaves_repository_rows_read_only():
+    got = js(PAGE, """settings.data = args.repo; userSettings.data = args.user; settings.yamlDirty = true;
+      openSettings({scope: 'repo', section: 'ci', key: null, q: 'budget', show: null});
+      [settings.rows.get(keyId(['defaults', 'run_budget_usd'])).row.c[1].c[0].p.disabled,
+       userSettings.rows.get(keyId(['defaults', 'run_budget_usd'])).row.c[1].c[0].p.disabled]""", _budget_data())
+    assert got == [True, False]
+
+
+def test_clearing_the_search_restores_the_address_and_the_remembered_groups():
+    got = js(PAGE, """settings.data = args.repo; userSettings.data = args.user;
+      openSettings({scope: 'repo', section: 'ci', key: null}); setSearch('budget'); const during = replaced[replaced.length - 1];
+      setSearch('  '); [during, replaced[replaced.length - 1], GHEADS_.map((n) => n[0]), settingsPage.q]"""
+             .replace("GHEADS_", GHEADS), _budget_data())
+    assert got == ["#/settings/repo/ci?q=budget", "#/settings/repo/ci", ["false", "false", "true"], None]
 
 
 def test_a_section_the_new_pack_lacks_falls_back_and_rewrites_the_address():

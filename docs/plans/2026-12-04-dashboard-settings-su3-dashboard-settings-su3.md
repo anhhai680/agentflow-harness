@@ -245,7 +245,7 @@ Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/dashboard.
   - `setSearch(text)`.
   - `fieldRow(field, scope, words?)`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_a_settings_route_parses_and_formats_both_ways`:
 - Replace the `q and show are SU3's` line with `assert back("#/settings/repo/ci?q=x&show=set") == "#/settings/repo/ci?q=x&show=set"`.
@@ -333,18 +333,18 @@ def test_clearing_the_search_restores_the_address_and_the_remembered_groups():
     assert got == ["#/settings/repo/ci?q=budget", "#/settings/repo/ci", ["false", "false", "true"], None]
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "settings_route or plain_text or exactly_the_groups or slash_finds or both_files or set_filter or text_holds or clearing_the_search" --import-mode=prepend -q`
 Expected: FAIL. The route has no `q`, and `matchWords` isn't defined.
 
-- [ ] **Step 3: Implement the route in `run.js`**
+- [x] **Step 3: Implement the route in `run.js`**
 
 - `settingsRoute` reads `q` and `show` from the same `URLSearchParams`, only when there is a scope.
 - `viewHash` builds one `URLSearchParams` from `key` (with a section), `q` and `show` (with a scope), in that order, and appends it when it isn't empty.
 - Update the header comment's settings shape.
 
-- [ ] **Step 4: Implement search and the filters in `settings_page.js`, `settings.js` and the shell**
+- [x] **Step 4: Implement search and the filters in `settings_page.js`, `settings.js` and the shell**
 
 - **The state.** `openSettings(route)` sets `q` and `show` from the route. When either differs from before, it also resets `temp` to `[]`.
 - **Filtering.** `filtering()` is `!!(q || show)`. A field is visible when its own scope passes `show` (`set`: `present`; `changed`: its scope's `edits` has it) and `fieldMatches` passes with `matchWords(q)`.
@@ -380,12 +380,12 @@ Expected: FAIL. The route has no `q`, and `matchWords` isn't defined.
   - `set-q` `keydown` Escape sets the value to `""`, calls `setSearch("")` and blurs the input.
   - A `document` keydown with `ui.view === "settings" && isFindKey(ev)` calls `preventDefault()`, then focuses and selects `set-q`.
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py agentflow/tests/test_dashboard.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 6: Look at it in a browser**
+- [x] **Step 6: Look at it in a browser**
 
 In `bin/agentflow dashboard`, open Settings and check these:
 - `/` then `budget` lists the three user budgets, the three pack budgets and `agents.claude.session_budget_usd`, plus the protected `agents.<name>` rule (Verification SU3).
@@ -396,7 +396,7 @@ In `bin/agentflow dashboard`, open Settings and check these:
 
 Note anything that differs from the prototype in the task's report.
 
-- [ ] **Step 7: Lint, then the commit point**
+- [x] **Step 7: Lint, then the commit point**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/dashboard.html agentflow/tests/ && git commit -m "Find any Settings field from both files with a search, and filter the page to what the file sets or what is unsaved"`
