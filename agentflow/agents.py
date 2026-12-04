@@ -28,6 +28,7 @@ from . import layers, pack, safeio
 from .config import AgentSpec, Config, ContextPolicy
 
 KILL_GRACE_S = 10
+EXITED_GROUP_WAIT_S = 1  # how long a group `killpg` refused may take to show its leader has exited (macOS EPERM)
 WATCH_MAX_POLL_S = 5.0  # the watchdog wakes at least this often, and four times per limit when that is shorter
 WATCH_MIN_POLL_S = 0.05  # ... but never more often than this, however small the limit
 WATCHDOG_THREAD = "agentflow-watchdog"

@@ -869,6 +869,47 @@ def test_rollover_terminates_after_turn(fake, fake_claude, call):
     assert events[-1][0] == "agent_exited"
 
 
+class _ExitingProc:
+    """A Popen stand-in whose `poll` always says it runs (as Popen's does while another thread holds its waitpid
+    lock); `wait` tells whether it has really exited."""
+
+    pid = 424242
+
+    def __init__(self, exits: bool):
+        self.exits = exits
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        if self.exits:
+            return 0
+        raise subprocess.TimeoutExpired("agent", timeout)
+
+
+def test_a_group_that_exited_while_being_ended_is_not_an_error(monkeypatch):
+    # macOS answers killpg with EPERM, not ESRCH, when every process of the group has exited but is not yet reaped:
+    # the session ended on its own between the runner's poll and its signal, which is no failure.
+    from agentflow import agents
+
+    def refuse(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(agents.os, "killpg", refuse)
+    agents._terminate(_ExitingProc(exits=True))
+
+
+def test_a_refused_signal_to_a_group_still_running_is_raised(monkeypatch):
+    from agentflow import agents
+
+    def refuse(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(agents.os, "killpg", refuse)
+    with pytest.raises(PermissionError):
+        agents._terminate(_ExitingProc(exits=False))
+
+
 def test_no_rollover_below_threshold(fake, fake_claude, call):
     fake.script({STEP: [{"usage_pct": [50, 79]}]})
     events, on_event = collect()
