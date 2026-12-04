@@ -581,7 +581,7 @@ Run `uvx ruff@0.17.4 check .` and `git diff --exit-code agentflow/tests/fixtures
   - `retry` continues with no `hitl_approved`, so the rounds stay the same.
   - The dashboard's approve, reject and retry go through the same `hitl` and `run_control` functions: check that its continuation also routes `pr_sync` (`run_control.spawn_resume` runs `flow.py resume`, which `cmd_resume` routes).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_approve_earns_fresh_rounds_and_continues(...):   # a blocked record after sync_rounds; approve -> syncs again, ends done
@@ -599,20 +599,20 @@ def test_status_shows_last_pass(capsys, ...)
 def test_cancel_drops_the_record_worktree(...)
 ```
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pr_sync.py agentflow/tests/test_hitl.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement the branches listed under Files**
+- [x] **Step 3: Implement the branches listed under Files**
 
 `hitl.py` and `run_control.py` import `pr_sync_run` only inside the function, because `pr_sync_run` imports `lanes`.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run the command from Step 2, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_retro.py --import-mode=prepend -q`.
 
-- [ ] **Step 5: Lint, then commit** "Let a person approve, retry or reject a pr_sync stop".
+- [x] **Step 5: Lint, then commit** "Let a person approve, retry or reject a pr_sync stop".
 
 **Depends on:** Task 4, Task 6
 

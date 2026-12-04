@@ -171,6 +171,8 @@ def gate_line(info: dict) -> str:
 
 def _label(state: dict, run_id: str) -> str:
     params = state.get("params") or {}
+    if state.get("pipeline") == PR_SYNC_PIPELINE and params.get("source_run") and params.get("url"):
+        return f"{params['source_run']} · {params['url']}"  # the run whose PR this keeps mergeable, and the PR
     for name in LABEL_PARAMS:
         if params.get(name) not in (None, ""):
             return Path(str(params[name])).stem if name == "log" else str(params[name])

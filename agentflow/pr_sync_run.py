@@ -39,7 +39,7 @@ from .gitops import (
     remote_branch_sha,
     remove_worktree,
 )
-from .hitl import EVENT_EXTRA_MAX, raise_hitl
+from .hitl import EVENT_EXTRA_MAX, NotWaiting, raise_hitl
 from .lanes import Executor
 from .state import TERMINAL, Run, list_runs, runs_root
 from .sync_lane import DEFAULT_ROUNDS, MERGEABLE_TRIES
@@ -220,7 +220,7 @@ def _sync_one(cfg: Config, repo: Path, cand: pr_sync.Candidate) -> tuple[Run | N
 # --------------------------------------------------------------------------- one record
 
 
-def drop_worktree(cfg: Config, repo: Path, run: Run) -> None:
+def drop_worktree(cfg: Config | None, repo: Path, run: Run) -> None:
     """Remove the record's work tree. Never raises."""
     del cfg
     try:
@@ -382,17 +382,38 @@ class _Sync:
             return self._end("pr_sync_finished", outcome="ok", sha=sha, url=self.url)
 
 
+def _refuse_unsettled(run: Run) -> None:
+    """`NotWaiting` for a record that ended (a rejected or finished one is never resumed: its work tree is gone), or
+    that still waits on a stop no person has approved or retried since it was raised."""
+    state = run.refresh()
+    if state["status"] in TERMINAL:
+        raise NotWaiting(f"{run.id} is {state['status']}; a pr_sync record that ended is not resumed: "
+                         "the next `agentflow sync-prs` pass starts a new one if the pull request needs it")
+    if state["waiting"] is None:
+        return
+    since_raise = []
+    for event in run.events.read():
+        if event["type"] == "hitl_raised":
+            since_raise = []
+        since_raise.append(event["type"])
+    if "hitl_approved" not in since_raise and "step_retry" not in since_raise:
+        raise NotWaiting(f"{run.id} is waiting on {state['waiting'].get('key')!r}: approve it or retry it first")
+
+
 def resume_record(cfg: Config, run: Run, *, out: TextIO | None = None) -> str:
     """Go on with a `pr_sync` record a person approved or retried: wait for any running pass, take the record's run
     lock and slot, re-read GitHub, and enter the loop where the work stands. Returns the record's status."""
+    from .pipeline import RunLocked  # pipeline imports lanes, as this module does: kept local like hitl's own import
+
     out = out or sys.stdout
     repo = Path(run.repo)
     params = run.refresh().get("params") or {}
     with _pass_lock(repo, blocking=True):
         lock = run.lock()
         if not lock.acquire():
-            raise RuntimeError(f"another runner is working on {run.id}")
+            raise RunLocked(f"another runner is working on {run.id}; see `agentflow status {run.id}`")
         try:
+            _refuse_unsettled(run)
             slot = slots.acquire(cfg, run)
             source = Run.load(repo, str(params.get("source_run") or ""))
         except BaseException:

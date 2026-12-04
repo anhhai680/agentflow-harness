@@ -670,3 +670,187 @@ def test_sync_count_is_carried_across_passes_until_approved(flow_repo, gh, monke
     sync_prs(flow_repo)
     third = [r for r in records(flow_repo) if r.id not in (first.id, second.id)][0]
     assert synced(third) == 2
+
+
+# ---- a person's way out of a stop: approve, retry, reject ----
+
+
+def blocked(flow_repo, gh, monkeypatch, tmp_path):
+    """A source run and its `pr_sync` record, stopped for a person: one sync round, and GitHub still says conflicting."""
+    run = finished(flow_repo, gh, {**KEPT, "ci": {**KEPT["ci"], "sync_rounds": 1}})
+    hub(monkeypatch, flow_repo, run, CONFLICT)
+    conflict(flow_repo, tmp_path)
+    flow_repo.script({SYNC1: [RESOLVE]})
+    sync_prs(flow_repo)
+    record = only_record(flow_repo)
+    assert record.refresh()["status"] == "waiting_human"
+    return run, record
+
+
+def kinds(record) -> list[str]:
+    return [e["type"] for e in record.events.read()]
+
+
+def test_approve_earns_fresh_rounds_and_continues(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    key = record.state["waiting"]["key"]
+    hub(monkeypatch, flow_repo, run, CONFLICT, CLEAN)  # the read on resume, then the read once CI passed on the new head
+    land_on_origin(flow_repo, tmp_path, {"fixed.txt": "theirs again\n"}, fetch=False)
+    flow_repo.script({"ship/ci/sync-2": [RESOLVE]})  # the round's first session was sync-1; the approved one is the next
+    assert main(["approve", record.id, key, "--config", str(flow_repo.cfg.path)]) == 0
+    assert record.refresh()["status"] == "done", record.state["waiting"]
+    assert kinds(record).count("pr_synced") == 2 # the first round, and the one the approval earned
+    assert kinds(record).index("hitl_approved") < kinds(record).index("pr_synced", kinds(record).index("hitl_approved"))
+    assert not Path(record.state["worktree"]).exists()
+
+
+def test_approve_detach_continues_through_pr_sync_run(flow_repo, gh, monkeypatch, tmp_path, notified):
+    from agentflow import flow
+
+    _run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    key = record.state["waiting"]["key"]
+    called: list[str] = []
+
+    def advance(*_a, **_k):
+        raise AssertionError("a pr_sync record is never advanced by the pipeline")
+
+    monkeypatch.setattr(pipeline, "advance", advance)
+    monkeypatch.setattr(flow, "_preflight", lambda _cfg: None)
+    monkeypatch.setattr(pr_sync_run, "resume_record", lambda _cfg, rec, **_k: called.append(rec.id) or "done")
+    assert main(["approve", record.id, key, "--no-continue"]) == 0
+    assert called == []  # a held approval continues nothing
+    assert main(["resume", record.id, "--config", str(flow_repo.cfg.path)]) == 0  # what `--detach` and the dashboard spawn
+    assert called == [record.id]
+
+
+def test_retry_keeps_the_rounds(flow_repo, gh, monkeypatch, tmp_path, notified):
+    _run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    key = record.state["waiting"]["key"]
+    assert pr_sync.failed_in_a_row([record.events.read()]) == 1
+    assert main(["retry", record.id, key, "--no-continue"]) == 0
+    assert "hitl_approved" not in kinds(record) and "step_retry" in kinds(record)
+    assert pr_sync.failed_in_a_row([record.events.read()]) == 1  # a retry earns no round
+    assert main(["resume", record.id, "--config", str(flow_repo.cfg.path)]) == 0
+    assert kinds(record).count("pr_synced") == 1  # still over the limit: stopped again, not synced again
+    assert record.refresh()["status"] == "waiting_human"
+
+
+def test_reject_ends_cancelled_and_next_pass_declines(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    key = record.state["waiting"]["key"]
+    worktree = Path(record.state["worktree"])
+    assert worktree.is_dir()
+    assert main(["reject", record.id, key, "--note", "leave this one"]) == 0
+    assert record.refresh()["status"] == "cancelled" and not worktree.exists()
+    ended = [e for e in record.events.read() if e["type"] == "run_cancelled"][-1]
+    assert ended["reason"] == "rejected" and ended["note"] == "leave this one"
+    assert "phase_rejected" not in kinds(record)  # no refine round
+    pushes = spy_pushes(monkeypatch)
+    code, text = sync_prs(flow_repo)
+    assert code == 0 and len(records(flow_repo)) == 1 and pushes == []
+    (row,) = pr_sync_run.last_pass(flow_repo.root)["prs"]
+    assert (row["verdict"], row["reason"], row["record"]) == ("skip", "declined", None)
+    push_other(flow_repo, tmp_path, run.state["branch"])  # a person pushes: the rejection is over
+    hub(monkeypatch, flow_repo, run, CONFLICT)
+    sync_prs(flow_repo)
+    (row,) = pr_sync_run.last_pass(flow_repo.root)["prs"]
+    assert (row["verdict"], row["reason"]) == ("skip", "head_moved") and len(records(flow_repo)) == 1
+
+
+def test_cancel_drops_the_record_worktree(flow_repo, gh, monkeypatch, tmp_path, notified):
+    _run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    worktree = Path(record.state["worktree"])
+    assert worktree.is_dir()
+    run_control.cancel(record, "test")
+    assert record.refresh()["status"] == "cancelled" and not worktree.exists()
+
+
+def test_archive_drops_a_record_worktree_left_behind(flow_repo, gh, monkeypatch, tmp_path, notified):
+    _run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    worktree = Path(record.state["worktree"])
+    with record.locked():
+        record.emit("run_cancelled", by="test", reason="a crash before the tree was dropped")
+    assert worktree.is_dir()
+    run_control.archive(record, "test")
+    assert not worktree.exists()
+
+
+def test_inbox_names_source_run_and_url(flow_repo, gh, monkeypatch, tmp_path, notified, capsys):
+    run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    key = record.state["waiting"]["key"]
+    capsys.readouterr()
+    assert main(["-C", str(flow_repo.root), "inbox"]) == 0
+    out = capsys.readouterr().out
+    assert f"{run.id} · {run.state['pr_url']}" in out
+    assert f"agentflow approve {record.id} {key}" in out and f"agentflow retry {record.id} {key}" in out
+    assert f"agentflow reject {record.id} {key} --note" in out
+
+
+def test_agents_and_dashboard_label_name_source_run_and_url(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    assert views._label(record.state, record.id) == f"{run.id} · {run.state['pr_url']}"
+
+
+def test_status_shows_last_pass(flow_repo, gh, monkeypatch, tmp_path, notified, capsys):
+    run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    capsys.readouterr()
+    assert main(["-C", str(flow_repo.root), "status"]) == 0
+    out = capsys.readouterr().out
+    assert "Last sync-prs pass" in out
+    assert f"{run.state['pr_url']} sync conflicts -> {record.id} waiting_human" in out
+
+
+@pytest.mark.parametrize("name", ["retro", "ask"])
+def test_retro_and_ask_records_still_refuse_a_way_on(flow_repo, name):
+    rec = Run.create(flow_repo.cfg, flow_repo.root, name, {}, engine_pipeline=True)
+    rec.emit("phase_started", phase=name)
+    hitl.raise_hitl(flow_repo.cfg, rec, "blocked", f"{name}/{name}", "Stopped", [])
+    with pytest.raises(hitl.NotWaiting):
+        hitl.approve(rec, f"{name}/{name}", by="me")
+    with pytest.raises(hitl.NotWaiting):
+        hitl.reject(rec,f"{name}/{name}", by="me", note="no")
+    assert rec.refresh()["status"] != "cancelled"
+
+
+def test_resume_never_goes_on_with_a_rejected_record(flow_repo, gh, monkeypatch, tmp_path, notified, capsys):
+    _run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    key = record.state["waiting"]["key"]
+    assert main(["reject", record.id, key, "--note", "leave this one"]) == 0
+    before = record.events.read()
+    capsys.readouterr()
+    assert main(["resume", record.id, "--config", str(flow_repo.cfg.path)]) == 1
+    assert "cancelled" in capsys.readouterr().out
+    assert record.refresh()["status"] == "cancelled" and record.events.read() == before
+
+
+def test_resume_of_a_waiting_record_needs_an_approval_or_a_retry_first(flow_repo, gh, monkeypatch, tmp_path, notified,
+                                                                       capsys):
+    _run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    before = record.events.read()
+    capsys.readouterr()
+    assert main(["resume", record.id, "--config", str(flow_repo.cfg.path)]) == 1
+    assert "approve it or retry it first" in capsys.readouterr().out
+    assert record.refresh()["status"] == "waiting_human" and record.events.read() == before
+
+
+def test_resume_of_a_record_another_runner_holds_is_an_error_line(flow_repo, gh, monkeypatch, tmp_path, notified,
+                                                                  capsys):
+    _run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    assert main(["retry", record.id, record.state["waiting"]["key"], "--no-continue"]) == 0
+    held = record.lock()
+    assert held.acquire()
+    try:
+        capsys.readouterr()
+        assert main(["resume", record.id, "--config", str(flow_repo.cfg.path)]) == 1
+        assert "another runner is working on" in capsys.readouterr().out
+    finally:
+        held.release()
+
+
+def test_dashboard_reject_of_a_pr_sync_record_goes_on_with_nothing(flow_repo, gh, monkeypatch, tmp_path, notified):
+    from agentflow import dashboard
+
+    _run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
+    body, go_on = dashboard._reject(record, {"note": "leave this one"})
+    assert body == {} and go_on is False
+    assert record.refresh()["status"] == "cancelled"
