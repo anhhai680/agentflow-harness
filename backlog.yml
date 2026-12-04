@@ -160,7 +160,7 @@ items:
     notes: "Spec §8 slice SU2: scope switch, collapsible nav, field row and layer chips, sticky footer, addresses, Protected page, YAML guard."
   - id: dashboard-settings-su3
     title: "Dashboard Settings SU3: find and fix"
-    status: ready
+    status: done
     spec: docs/specs/agentflow-dashboard-settings-proposal.md
     plan: docs/plans/2026-12-04-dashboard-settings-su3-dashboard-settings-su3.md
     depends_on: [dashboard-settings-su2]
