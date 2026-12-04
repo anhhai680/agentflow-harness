@@ -531,7 +531,7 @@ Expected: FAIL.
 
 **Depends on:** Task 1, Task 2, Task 3, Task 4, Task 5, Task 6, Task 7, Task 8, Task 9
 
-- [ ] **Step 1: Update the docs and the changelog**
+- [x] **Step 1: Update the docs and the changelog**
 
 Under `[Unreleased]`:
 - `Added`: `verify.evidence: ci`; the `python-uv` affected tier; init's commented block.
@@ -541,7 +541,7 @@ Then:
 - Bump `pyproject.toml` `[project] version` and `ENGINE_VERSION` from `3.34` to `3.35`. If `main` has moved past `3.34`, use the next minor past it.
 - Rename `[Unreleased]` to `## [3.35] - 2026-12-04` and add a fresh empty `## [Unreleased]` above it.
 
-- [ ] **Step 2: Run the checks**
+- [x] **Step 2: Run the checks**
 
 Run each of these:
 - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q`
@@ -551,4 +551,4 @@ Run each of these:
 
 Expected: the tests pass, ruff prints `All checks passed!`, validate prints `0 warnings`, and the explain diff is empty.
 
-- [ ] **Step 3: Commit**: "Document CI evidence and release 3.35"
+- [x] **Step 3: Commit**: "Document CI evidence and release 3.35"

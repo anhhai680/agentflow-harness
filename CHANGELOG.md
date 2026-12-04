@@ -7,6 +7,13 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.35] - 2026-12-04
+
+### Added
+- `verify.evidence: ci` (with `verify.ci_checks` and `verify.ci_paths`): a pack can take its named CI checks, on the exact commit the runner pushed, as the evidence for the full test suite. Local `verify` then runs the affected tier, the conformance audit reports `gates:verify` as `waiting_ci`, and the `ci` step records a `ci_evidence` event before it marks the PR ready or merges it. The run keeps the full local suite (`ci_evidence_fallback`) when it changed a `ci_paths` file or its lane has no `ci` step, and `validate` warns about such a pack.
+- The `python-uv` starter ships an `affected` tier and a pytest JUnit `report`, and `init` adds `-n auto` to a proposed pytest gate when `pytest-xdist` is a dependency.
+- `agentflow init` proposes a commented `verify.evidence: ci` block, with the CI job's name quoted, when it finds a CI job that runs the tests. It never turns the block on.
+
 ### Changed
 - The draft pull request now opens after `verify` is approved when the pack does not set `ci.early_pr_after` (and a `verify` phase comes before `finish`), so CI runs while review does. A pack that sets `early_pr_after: ""` keeps opening it at `finish`.
 
