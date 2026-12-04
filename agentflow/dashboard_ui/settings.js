@@ -310,13 +310,19 @@ function showRepoSettings() {
   loadSettings();
 }
 
-async function reviewSettings() {
+// What a preview and a save send for this repository's file: the fields that changed while any did (the text cannot be
+// edited then, see guardOf), the whole text once it was edited, or nothing.
+function settingsBody() {
   const d = settings.data;
-  if (!d) return;
-  // The text is what is sent once it was edited; otherwise only the fields that changed.
-  const body = settings.yamlDirty
-    ? { base_sha256: d.sha256, text: $("settings-yaml").value }
-    : { base_sha256: d.sha256, changes: [...settings.edits.values()] };
+  if (!d) return null;
+  if (settings.edits.size) return { base_sha256: d.sha256, changes: [...settings.edits.values()] };
+  if (settings.yamlDirty) return { base_sha256: d.sha256, text: $("settings-yaml").value };
+  return null;
+}
+
+async function reviewSettings() {
+  const body = settingsBody();
+  if (!body) return;
   let result;
   try {
     result = await api("/api/config/preview", body);

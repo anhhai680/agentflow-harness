@@ -614,7 +614,7 @@ Commit (interactive only): `git add agentflow/dashboard.html agentflow/dashboard
   - `anyUnsaved(repoEdits: number, yamlDirty: boolean, userEdits: number) -> boolean`.
   - `settingsBody() -> {changes}|{text}|null`, the preview and save body for the repository scope.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_protected_rows_say_where_each_comes_from_and_how_to_change_it():
@@ -654,12 +654,12 @@ def test_save_key_and_unsaved_warning():
 
 `texts` is a helper in `_settings_stub.js` that lists every `p.text` and string child under a node.
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "protected_rows or block_each_other or entry_waits or save_key" --import-mode=prepend -q`
 Expected: FAIL. `protectedRows`, `guardOf` and `settingsBody` aren't defined.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 - **The nav**, in the `repo` scope only, under an `hr`:
   - `a` "🔒 Protected" with `span.n` holding `data.protected.length`.
@@ -675,12 +675,12 @@ Expected: FAIL. `protectedRows`, `guardOf` and `settingsBody` aren't defined.
 - **⌘S:** one `document` keydown listener. With `ui.view === "settings"` and `isSaveKey(ev)`: call `ev.preventDefault()`, then click `set-review` unless it is disabled. `isSaveKey` is `(metaKey || ctrlKey) && !altKey && !shiftKey && key.toLowerCase() === "s"`.
 - **`beforeunload`:** `if (anyUnsaved(settings.edits.size, settings.yamlDirty, userSettings.edits.size)) { ev.preventDefault(); ev.returnValue = ""; }`.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py agentflow/tests/test_dashboard.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Look at it in a browser**
+- [x] **Step 5: Look at it in a browser**
 
 In `bin/agentflow dashboard`:
 - Edit two fields, open "config.yaml as text": the waiting panel shows.
@@ -689,7 +689,7 @@ In `bin/agentflow dashboard`:
 - Reloading the tab with an edit asks first.
 - `#/settings/repo/ci?key=ci.poll_s` focuses Poll after a reload.
 
-- [ ] **Step 6: Lint, then the commit point**
+- [x] **Step 6: Lint, then the commit point**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/tests/ && git commit -m "Add the Protected page and a YAML entry that never drops form edits, with Cmd-S and an unsaved-edits warning"`

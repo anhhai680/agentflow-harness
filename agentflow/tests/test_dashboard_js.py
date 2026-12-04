@@ -1953,3 +1953,66 @@ def test_the_gone_text_names_a_precedent_answer():
                "ts": "2026-11-16T14:00:00+00:00"}]
     got = js(["inbox.js"], "goneText(args.item, args.recent)", {"item": stop, "recent": recent})
     assert got.startswith("Answered from a precedent at ") and "CLI" not in got
+
+
+# ---- the Protected page, the YAML entry and its guard, Cmd-S and the unsaved warning (SU2)
+
+
+def test_protected_rows_say_where_each_comes_from_and_how_to_change_it():
+    data = {"protected": ["version", "workspace", "agents.<name> (all but models)"],
+            "protected_sources": {"version": "engine", "workspace": "user"}}
+    got = js([SETTINGS_STUB, "settings.js", "settings_page.js"], "protectedRows(args).map((r) => [r.key, r.from, r.chip, r.how])", data)
+    assert got == [["version", "engine default", "layer", "edit .agentflow/config.yaml, commit, push"],
+                   ["workspace", "your config", "user", "edit your user config by hand"],
+                   ["agents.<name> (all but models)", "this pack", "pack", "edit .agentflow/config.yaml, commit, push"]]
+
+
+def test_yaml_and_form_edits_block_each_other():
+    got = js(SP, "[guardOf('yaml', 2, false), guardOf('yaml', 0, true), guardOf('ci', 0, true), guardOf('protected', 0, true), guardOf('ci', 1, false)]", None)
+    assert got == ["form-waits", None, "text-waits", None, None]
+    body = """settings.data = {sha256: 's'}; nodes['settings-yaml'].value = 'new: 1\\n';
+      const a = settingsBody(); settings.yamlDirty = true; const b = settingsBody();
+      settings.edits.set('k', {key: ['ci', 'poll_s'], value: 7}); [a, b, settingsBody()]"""
+    assert js(PAGE, body, None) == [None, {"base_sha256": "s", "text": "new: 1\n"},
+                                    {"base_sha256": "s", "changes": [{"key": ["ci", "poll_s"], "value": 7}]}]
+
+
+def test_the_yaml_entry_waits_while_form_edits_do_and_a_form_section_locks_while_text_does():
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      settings.edits.set(keyId(['ci', 'poll_s']), {key: ['ci', 'poll_s'], value: 7}); settings.edits.set('x', {key: ['ci', 'e'], value: 2});
+      openSettings({scope: 'repo', section: 'yaml', key: null});
+      const waiting = [nodes['settings-text'].hidden, texts(nodes['set-body']).some((t) => t.startsWith('2 form changes are waiting.'))];
+      settings.edits.clear(); settings.yamlDirty = true; openSettings({scope: 'repo', section: 'ci', key: null});
+      [waiting, nodes['settings-text'].hidden, settings.rows.get(keyId(['ci', 'poll_s'])).row.c[1].c[0].p.disabled,
+       walkAll(nodes['set-nav']).some((n) => n.p && n.p.class === 'pend')]""", _repo_data())
+    assert got == [[True, True], True, True, True]  # the YAML entry carries the dot
+
+
+def test_the_text_waits_banner_offers_review_and_discard_and_discard_restores_the_file():
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      nodes['settings-yaml'].value = 'edited: 1\\n'; settings.yamlDirty = true;
+      openSettings({scope: 'repo', section: 'ci', key: null});
+      const buttons = walkAll(nodes['set-body']).filter((n) => n.tag === 'button' && n.p.class !== 'key');
+      const names = buttons.map((b) => b.p.text);
+      const banner = texts(nodes['set-body']).some((t) => t.startsWith('Unsaved edits in the text are waiting.'));
+      buttons.find((b) => b.p.text === 'Discard the text').on.click();
+      [banner, names, nodes['settings-yaml'].value, settings.yamlDirty]""", _repo_data())
+    assert got == [True, ["Review and save the text", "Discard the text"], "version: 1\n", False]
+
+
+def test_discarding_the_waiting_form_edits_shows_the_text_editor():
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      settings.edits.set('x', {key: ['ci', 'e'], value: 2});
+      openSettings({scope: 'repo', section: 'yaml', key: null});
+      const names = walkAll(nodes['set-body']).filter((n) => n.tag === 'button').map((b) => b.p.text);
+      walkAll(nodes['set-body']).find((n) => n.p && n.p.text === 'Discard them').on.click();
+      [names, settings.edits.size, nodes['settings-text'].hidden, nodes['set-body'].hidden]""", _repo_data())
+    assert got == [["Review and save the form's changes", "Discard them"], 0, False, True]
+
+
+def test_save_key_and_unsaved_warning():
+    keys = [{"key": "s", "metaKey": True}, {"key": "S", "ctrlKey": True}, {"key": "s"}, {"key": "s", "metaKey": True, "shiftKey": True},
+            {"key": "s", "ctrlKey": True, "altKey": True}]
+    assert js(SP, "args.map(isSaveKey)", keys) == [True, True, False, False, False]
+    assert js(SP, "[anyUnsaved(0, false, 0), anyUnsaved(1, false, 0), anyUnsaved(0, true, 0), anyUnsaved(0, false, 2)]", None) == \
+        [False, True, True, True]

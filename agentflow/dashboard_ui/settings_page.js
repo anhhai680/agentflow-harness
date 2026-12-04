@@ -108,6 +108,35 @@ function sectionNote(section, rescans) {
   return (base ? base + " " : "") + "This dashboard serves one repository, so it takes a workspace change only after a restart.";
 }
 
+const PACK_HOW = "edit .agentflow/config.yaml, commit, push";
+
+// The protected keys, each with the layer it comes from (as `sourceText` says it) and the one way to change it. A key the
+// server names no source for comes from this pack.
+function protectedRows(data) {
+  const names = Array.isArray(data.protected) ? data.protected.filter(isText) : [];
+  const sources = data.protected_sources && typeof data.protected_sources === "object" ? data.protected_sources : {};
+  return names.map((name) => {
+    const source = isText(sources[name]) ? sources[name] : "project";
+    const chip = source === "user" ? "user" : (source === "engine" || source.startsWith("starter:") ? "layer" : "pack");
+    return { key: name, from: sourceText(source), chip: chip, how: source === "user" ? "edit your user config by hand" : PACK_HOW };
+  });
+}
+
+// What stops a section of the repository's page from changing the file: the text editor saves the whole file, so it waits
+// while form edits do ("form-waits"), and a form section waits while the text holds edits ("text-waits"). Protected has no
+// control, so nothing waits on it.
+function guardOf(section, formEdits, yamlDirty) {
+  if (section === "yaml") return formEdits > 0 ? "form-waits" : null;
+  if (section === "protected") return null;
+  return yamlDirty ? "text-waits" : null;
+}
+
+// Cmd-S or Ctrl-S, with no other modifier.
+const isSaveKey = (ev) => !!(ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && String(ev.key).toLowerCase() === "s";
+
+// Whether closing or reloading the tab would lose something: field edits, text edits, or Your settings' field edits.
+const anyUnsaved = (repoEdits, yamlDirty, userEdits) => repoEdits > 0 || !!yamlDirty || userEdits > 0;
+
 // ------------------------------------------------------------------ the page
 
 // `want` is the route waiting to be applied (null once settled); `section` is the one drawn; `key` is a field to focus once.
@@ -130,10 +159,12 @@ function settingsModel(scope) {
   if (!data) return null;
   const groups = (Array.isArray(data.groups) ? data.groups : []).filter((g) => g && isText(g.id)).map((g) => ({ id: g.id, title: isText(g.title) ? g.title : g.id }));
   const locked = scope === "you" && data.editable === false;
+  const textHolds = scope === "repo" && !obj.edits.size && obj.yamlDirty;  // the text editor holds unsaved edits: the form waits
   const sections = (Array.isArray(data.sections) ? data.sections : []).filter((s) => s && typeof s === "object").map((s, i) => ({
     id: isText(s.id) ? s.id : "section-" + i, group: groups.some((g) => g.id === s.group) ? s.group : null,
     title: isText(s.title) ? s.title : (isText(s.id) ? s.id : "Settings"), note: s.note,
-    fields: (Array.isArray(s.fields) ? s.fields : []).map((f) => (locked ? { ...f, readonly: f.readonly || data.error || "read only" } : f)),
+    fields: (Array.isArray(s.fields) ? s.fields : []).map((f) => (locked ? { ...f, readonly: f.readonly || data.error || "read only" }
+      : (textHolds ? { ...f, readonly: "the text editor holds unsaved edits" } : f))),
   }));
   if (sections.some((s) => s.group === null)) {
     groups.push({ id: "ungrouped", title: groups.length ? "Other" : "Settings" });
@@ -171,19 +202,50 @@ function renderSettingsNav(model, focusGroup) {
   }
   if (model.scope === "repo") {
     const keys = Array.isArray(model.data.protected) ? model.data.protected.length : 0;
-    out.push(el("hr", {}), link("protected", "Protected keys", { dot: null }, String(keys)),
-      link("yaml", "config.yaml text", { dot: model.obj.yamlDirty ? "pend" : null }, ""));
+    out.push(el("hr", {}), link("protected", "🔒 Protected", { dot: null }, String(keys)),
+      link("yaml", "config.yaml as text", { dot: model.obj.yamlDirty ? "pend" : null }, ""));
   }
   nav.replaceChildren(...out);
   if (focusGroup !== undefined && heads.has(focusGroup)) heads.get(focusGroup).focus();
 }
 
 function protectedNode(model) {
-  const names = Array.isArray(model.data.protected) ? model.data.protected.filter(isText) : [];
-  const sources = model.data.protected_sources && typeof model.data.protected_sources === "object" ? model.data.protected_sources : {};
-  return el("section", { class: "sec", id: "set-sec-repo-protected" },
-    el("div", { class: "sh" }, el("h3", { text: "Protected keys" }), el("p", { text: "The runner owns these keys. Change them in the file by hand." })),
-    ...names.map((name) => el("p", { class: "pk" }, el("code", { text: name }), isText(sources[name]) ? " · " + sources[name] : null)));
+  const rows = protectedRows(model.data);
+  return el("section", { class: "panel sec", id: "set-sec-repo-protected" },
+    el("div", { class: "sh" }, el("h3", { text: "Protected settings" }),
+      el("p", { text: "Commands, fences and paths the runner reads or writes. The dashboard token must not be able to weaken them, so only config.yaml changes them, through git." })),
+    el("table", {}, el("thead", {}, el("tr", {}, el("th", { text: "Key" }), el("th", { text: "Comes from" }), el("th", { text: "How to change it" }))),
+      el("tbody", {}, ...rows.map((r) => el("tr", {}, el("td", {}, el("code", { text: r.key })),
+        el("td", {}, el("span", { class: "layer " + r.chip, text: r.from })), el("td", { text: r.how }))))));
+}
+
+// The YAML entry while form edits are unsaved: the text would drop them, so it asks what to do with them first.
+function formWaitsNode() {
+  const n = settings.edits.size;
+  const discard = () => {
+    if (!confirm("Discard your unsaved form changes?")) return;
+    settings.edits.clear();
+    renderSettingsPage();
+  };
+  return el("section", { class: "panel sec", id: "set-sec-repo-yaml" },
+    el("div", { class: "sh" }, el("h3", { text: "config.yaml as text" }),
+      el("p", { text: n + " form change" + (n === 1 ? " is" : "s are") + " waiting. The text editor saves the whole file, so it would drop them. Save or discard them first." })),
+    el("div", { class: "opts" }, el("button", { type: "button", class: "primary", text: "Review and save the form's changes", onclick: () => reviewSettings() }),
+      el("button", { type: "button", text: "Discard them", onclick: discard })));
+}
+
+// A form section while the text holds edits: its controls are read only (see `settingsModel`) under this banner.
+function textWaitsNode() {
+  const discard = () => {
+    if (!confirm("Discard your unsaved edits in the text?")) return;
+    $("settings-yaml").value = (settings.data || {}).text;
+    settings.yamlDirty = false;
+    renderSettingsPage();
+  };
+  return el("div", { class: "sec banner", role: "note" },
+    el("p", { text: "Unsaved edits in the text are waiting. The form can't change the file until they are saved or discarded." }),
+    el("div", { class: "opts" }, el("button", { type: "button", class: "primary", text: "Review and save the text", onclick: () => reviewSettings() }),
+      el("button", { type: "button", text: "Discard the text", onclick: discard })));
 }
 
 function sectionNode(model, section) {
@@ -218,7 +280,8 @@ function placeView(model, panels, routed) {
 // Draws the section's group (one group at a time); gives back the drawn sections as [{id, node}] for `placeView`.
 function renderSettingsBody(model) {
   const body = $("set-body");
-  const textOn = !!model && model.scope === "repo" && settingsPage.section === "yaml";
+  const guard = model && model.scope === "repo" ? guardOf(settingsPage.section, settings.edits.size, settings.yamlDirty) : null;
+  const textOn = !!model && model.scope === "repo" && settingsPage.section === "yaml" && guard === null;
   body.hidden = textOn;
   $("settings-text").hidden = !textOn;
   if (!model) {
@@ -231,12 +294,14 @@ function renderSettingsBody(model) {
   let nodes = [];
   let panels = [];
   if (settingsPage.section === "protected" && model.scope === "repo") nodes = [protectedNode(model)];
+  else if (guard === "form-waits") nodes = [formWaitsNode()];
   else if (!textOn) {
     const found = model.sections.find((s) => s.id === settingsPage.section);
     const group = found ? found.group : null;
     panels = model.sections.filter((s) => s.group === group).map((s) => ({ id: s.id, node: sectionNode(model, s) }));
     nodes = panels.map((p) => p.node);
     if (!nodes.length) nodes = [el("p", { class: "muted", text: "Nothing to show." })];
+    if (guard === "text-waits") nodes.unshift(textWaitsNode());
   }
   body.replaceChildren(...nodes);
   return panels;
@@ -279,7 +344,7 @@ function renderSettingsChrome() {
   }
   const problem = problems.length ? problems.join(" · ") : null;
   if (data) {
-    $("set-foot-status").textContent = footLine({ pending: obj.yamlDirty ? 1 : pending, text: !!obj.yamlDirty, file: String(data.path || ""),
+    $("set-foot-status").textContent = footLine({ pending: pending, text: !obj.edits.size && !!obj.yamlDirty, file: String(data.path || ""),
       sha: data.exists === false ? null : data.sha256, problem: problem });
   } else {
     $("set-foot-status").textContent = problem || "loading…";
@@ -344,3 +409,18 @@ $("set-scope-you").addEventListener("click", () => { location.hash = settingsLin
 $("set-scope-repo").addEventListener("click", () => { location.hash = settingsLink("repo", null); });
 $("set-review").addEventListener("click", () => { if (settingsPage.scope === "repo") reviewSettings(); else reviewUserSettings(); });
 $("set-discard").addEventListener("click", () => { if (settingsPage.scope === "repo") discardSettings(); else discardUserSettings(); });
+
+// Cmd-S (Ctrl-S) on the Settings page opens Review for the scope shown, when it has something to save.
+document.addEventListener("keydown", (ev) => {
+  if (ui.view !== "settings" || !isSaveKey(ev)) return;
+  ev.preventDefault();
+  const review = $("set-review");
+  if (!review.disabled) review.click();
+});
+
+// Closing or reloading the tab with unsaved edits asks first.
+window.addEventListener("beforeunload", (ev) => {
+  if (!anyUnsaved(settings.edits.size, settings.yamlDirty, userSettings.edits.size)) return;
+  ev.preventDefault();
+  ev.returnValue = "";
+});
