@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from conftest import NODE, js, js_async, walk
 
+from agentflow import config_edit
+
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is not on PATH")
 
 T = lambda n, status, **kw: {"n": n, "status": status, "wave": kw.get("wave", 0), "blocks": kw.get("blocks", []),  # noqa: E731
@@ -1561,8 +1563,112 @@ def test_the_footer_shows_a_scopes_problem_in_red():
 def test_the_marks_of_a_section_and_the_pending_count():
     got = js(SP, """const sec = {fields: [{key: ['a', 'b'], present: true}, {key: ['a', 'c'], present: false}]};
       [sectionMarks(sec, new Map()), sectionMarks(sec, new Map([[JSON.stringify(['a', 'c']), {}]])), sectionMarks({}, new Map()),
-       pendingOf(new Map([[1, 1], [2, 2]]), false), pendingOf(new Map(), true)]""", None)
-    assert got == [{"set": 1, "total": 2, "dot": None}, {"set": 1, "total": 2, "dot": "pend"}, {"set": 0, "total": 0, "dot": None}, 2, 1]
+       pendingOf(new Map([[1, 1], [2, 2]]), false), pendingOf(new Map(), true),
+       sectionMarks(sec, new Map(), (f) => f.key[1] === 'c')]""", None)
+    assert got == [{"set": 1, "total": 2, "dot": None}, {"set": 1, "total": 2, "dot": "pend"}, {"set": 0, "total": 0, "dot": None}, 2, 1,
+                   {"set": 1, "total": 2, "dot": "bad"}]
+
+
+BOUNDS = [  # (field definition, value): the page and _check_value must agree on accept or refuse
+    ({"kind": "int", "min": 1}, 1), ({"kind": "int", "min": 1}, 0), ({"kind": "int", "min": 1}, 1.5), ({"kind": "int", "min": 1}, "x"),
+    ({"kind": "int", "min": 0, "max": 1000000}, 1000000), ({"kind": "int", "min": 0, "max": 1000000}, 1000001),
+    ({"kind": "number", "min": 0, "exclusive_min": True}, 0), ({"kind": "number", "min": 0, "exclusive_min": True}, 0.01),
+    ({"kind": "number"}, "abc"), ({"kind": "text"}, ""), ({"kind": "text", "allow_empty": True}, ""), ({"kind": "text"}, "x" * 501),
+    ({"kind": "map", "value_kind": "int", "min": 0}, {"a": -1}), ({"kind": "map", "value_kind": "number", "min": 0}, {"a": 0.5}),
+    ({"kind": "enum", "options": ["a", "b"]}, "a"), ({"kind": "bool"}, True),
+]
+
+
+def test_the_page_and_the_server_agree_on_a_value_out_of_bounds():
+    def check(f, v):
+        return js([DOM_STUB, "settings.js"], "problemOf(args.f, args.v)", {"f": {"key": ["a"], "target": "project", **f}, "v": v})
+
+    for fdef, value in BOUNDS:
+        assert (check(fdef, value) is None) == (config_edit._check_value({"label": "X", **fdef}, value) is None), (fdef, value)
+    assert check({"kind": "int", "min": 1}, 0) == "must be at least 1"
+    assert check({"kind": "number", "min": 0, "exclusive_min": True}, 0) == "must be more than 0"
+    assert check({"kind": "int", "max": 10}, 11) == "must be at most 10"
+    assert check({"kind": "int"}, "1.5") == "must be a whole number"
+    assert check({"kind": "map", "value_kind": "int", "min": 0}, {"a": -1}) == "each value must be at least 0"
+    assert [check({"kind": "int"}, None), check({"kind": "int", "optional": True}, None),
+            check({"kind": "int", "inherited_source": "engine"}, None), check({"kind": "int", "target": "user"}, None)] == \
+        ["needs a value", None, None, None]
+
+
+def test_an_issue_finds_the_field_it_names():
+    secs = [{"fields": [{"key": ["ci", "poll_s"]}, {"key": ["agents", "claude", "models"]}]}]
+    issues = [{"level": "error", "path": "ci.poll_s", "message": "a"}, {"level": "error", "path": "ci.poll_s", "message": "b"},
+              {"level": "error", "path": "agents.claude.models.build", "message": "c"}, {"level": "error", "path": "agents.claude", "message": "d"},
+              {"level": "warning", "path": "ci.poll_s", "message": "w"}, {"level": "error", "path": "", "message": "e"},
+              {"level": "error", "path": "ci.poll", "message": "f"}]
+    got = js([DOM_STUB, "settings.js"], "[...issueKeys(args.i, args.s)]", {"i": issues, "s": secs})
+    assert got == [['["ci","poll_s"]', "a; b"], ['["agents","claude","models"]', "c"]]
+
+
+def test_an_out_of_range_edit_is_marked_on_its_row_and_holds_review_back():
+    data = _repo_data()
+    data["sections"][0]["fields"][0].update({"label": "Step timeout", "min": 1})
+    got = js(PAGE, """settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'run-defaults', key: null});
+      const entry = settings.rows.get(keyId(['defaults', 'a'])); const ctl = entry.row.c[1].c[0];
+      ctl.value = '0'; ctl.on.input();
+      const bad = [entry.row.p.class, texts(entry.err), nodes['set-review'].disabled, nodes['set-foot-fix'].hidden,
+                   nodes['set-foot-fix'].textContent, nodes['set-foot-fix'].href,
+                   walkAll(nodes['set-nav']).some((n) => n.p && n.p.class === 'bad-dot')];
+      ctl.value = '5'; ctl.on.input();
+      [settings.rows.get(keyId(['defaults', 'a'])).row === entry.row, bad, entry.row.p.class, entry.err.hidden,
+       nodes['set-review'].disabled, nodes['set-foot-fix'].hidden]""", data)
+    assert got[0] is True  # typed twice, never rebuilt
+    assert got[1] == ["frow changed invalid", ["must be at least 1"], True, False, "Fix 1 field first ▸",
+                      "#/settings/repo/run-defaults?key=defaults.a", True]
+    assert got[2:] == ["frow changed", True, False, True]
+
+
+def test_a_review_issue_marks_its_row_until_the_field_is_edited():
+    got = js_async(PAGE, """(async () => { settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'ci', key: null});
+      const e = settings.rows.get(keyId(['ci', 'e'])).row.c[1].c[0]; e.value = '3'; e.on.input();
+      api = async () => ({changed: true, ok: false, diff: '', issues: [{level: 'error', path: 'ci.poll_s', message: 'must be a finite number, 0 or more'},
+        {level: 'warning', path: 'ci.e', message: 'w'}, {level: 'error', path: 'gates', message: 'g'}]});
+      await reviewSettings();
+      const row = () => settings.rows.get(keyId(['ci', 'poll_s'])).row;
+      const marked = [row().p.class, texts(row()).includes('must be a finite number, 0 or more'),
+                      settings.rows.get(keyId(['ci', 'e'])).row.p.class, nodes['set-foot-fix'].textContent, nodes['set-review'].disabled, dialogs.length];
+      const c = row().c[1].c[0]; c.value = '9'; c.on.input();
+      return [marked, row().p.class, nodes['set-foot-fix'].hidden]; })()""", _repo_data())
+    assert got == [["frow invalid", True, "frow changed", "Fix 1 field first ▸", False, 1], "frow changed", True]
+
+
+def test_your_settings_review_keeps_its_own_issues():
+    data = {"path": "/u/c.yaml", "sha256": "b", "editable": True, "groups": [{"id": "runs", "title": "Runs"}],
+            "sections": [{"id": "budgets", "group": "runs", "title": "Budgets", "note": "", "fields": [
+                {"key": ["defaults", "run_budget_usd"], "label": "Run budget", "kind": "number", "value": None, "present": False,
+                 "source": "user", "target": "user", "optional": True, "help": ""}]}]}
+    got = js_async(PAGE, """(async () => { userSettings.data = args;
+      openSettings({scope: 'you', section: 'budgets', key: null});
+      const c = userSettings.rows.get(keyId(['defaults', 'run_budget_usd'])).row.c[1].c[0]; c.value = '3'; c.on.input();
+      api = async () => ({changed: true, ok: false, diff: '', issues: [{level: 'error', path: 'defaults.run_budget_usd', message: 'bad'}]});
+      await reviewUserSettings();
+      const entry = () => userSettings.rows.get(keyId(['defaults', 'run_budget_usd']));
+      const shown = [entry().row.p.class, texts(entry().err), entry().err.hidden];
+      const d = entry().row.c[1].c[0]; d.value = '4'; d.on.input();
+      return [[...userSettings.issues], shown, entry().row.p.class, entry().err.hidden]; })()""", data)
+    # the issue names a field that was edited (the value is in bounds, the server still refused it): its row says so
+    assert got == [[], ["frow changed invalid", ["bad"], False], "frow changed", True]
+
+
+def test_a_review_issue_on_an_edited_field_marks_its_row_until_it_is_edited_again():
+    got = js_async(PAGE, """(async () => { settings.data = args; userSettings.data = {sections: [], groups: [], editable: true, sha256: 'b'};
+      openSettings({scope: 'repo', section: 'ci', key: null});
+      const e = () => settings.rows.get(keyId(['ci', 'e']));
+      const c = e().row.c[1].c[0]; c.value = '3'; c.on.input();
+      api = async () => ({changed: true, ok: false, diff: '', issues: [{level: 'error', path: 'ci.e', message: 'refused'}]});
+      await reviewSettings();
+      const marked = [e().row.p.class, texts(e().err), e().err.hidden, nodes['set-foot-fix'].textContent,
+                      walkAll(nodes['set-nav']).some((n) => n.p && n.p.class === 'bad-dot')];
+      const d = e().row.c[1].c[0]; d.value = '4'; d.on.input();
+      return [marked, e().row.p.class, e().err.hidden, nodes['set-foot-fix'].hidden]; })()""", _repo_data())
+    assert got == [["frow changed invalid", ["refused"], False, "Fix 1 field first ▸", True], "frow changed", True, True]
 
 
 def test_the_footer_names_the_file_and_the_other_scope():
@@ -1757,7 +1863,8 @@ def test_a_user_save_reloads_the_form_and_the_repositories_and_wakes_an_empty_pa
     assert asked == [["/api/user-config/preview", True], ["/api/user-config/save", True], ["/api/user-config", True]]
     assert toasts == ["Saved to your user config; the workspace was scanned again"]
     # none to some: the form loads, the list is read again, the page is drawn again (the folder prompt goes), then it wakes up
-    assert calls == ["render", "repos", "render", "info", "board"]
+    # (the first render is the preview's: the rows show what it refused)
+    assert calls == ["render", "render", "repos", "render", "info", "board"]
 
 
 def test_an_empty_start_asks_for_a_folder_and_disables_the_repository_scope():

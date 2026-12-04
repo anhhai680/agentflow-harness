@@ -73,11 +73,17 @@ function dotOf(marks) {
 
 // ------------------------------------------------------------------ pure helpers of the page
 
-// A section's counts and mark: how many of its fields the file sets, how many it has, and "pend" when any holds an
-// unsaved edit (`edits` is a scope's Map, keyed by the field's key).
-function sectionMarks(section, edits) {
+// A section's counts and mark: how many of its fields the file sets, how many it has, "bad" when `bad` holds for any of
+// them (a field with a problem), else "pend" when any holds an unsaved edit (`edits` is a scope's Map, keyed by the field's key).
+function sectionMarks(section, edits, bad) {
   const fields = section.fields || [];
-  return { set: fields.filter((f) => f.present).length, total: fields.length, dot: fields.some((f) => edits.has(JSON.stringify(f.key))) ? "pend" : null };
+  const dot = bad && fields.some(bad) ? "bad" : (fields.some((f) => edits.has(JSON.stringify(f.key))) ? "pend" : null);
+  return { set: fields.filter((f) => f.present).length, total: fields.length, dot: dot };
+}
+
+// Every field of the model that has a problem (an edit out of bounds, or a preview's issue), in display order.
+function problemFields(model) {
+  return model.sections.flatMap((s) => s.fields.filter((f) => rowProblem(f, model.obj)).map((f) => ({ section: s.id, key: f.key.join(".") })));
 }
 
 // How many changes a scope holds that are not saved: the field edits, and the text when it was edited.
@@ -180,13 +186,14 @@ function renderSettingsNav(model, focusGroup) {
   const place = settingsPage.places[model.scope];
   const open = place.open || [];
   const edits = model.obj.edits;
-  const dot = (mark) => (mark ? el("span", { class: mark === "bad" ? "bad-dot" : "pend", title: "Unsaved changes" }) : null);
+  const dot = (mark) => (mark ? el("span", { class: mark === "bad" ? "bad-dot" : "pend", title: mark === "bad" ? "Needs a fix" : "Unsaved changes" }) : null);
+  const bad = (f) => !!rowProblem(f, model.obj);
   const link = (id, title, marks, n) => el("a", { href: settingsLink(model.scope, id), "aria-current": id === settingsPage.section ? "page" : null },
     title, dot(marks.dot), el("span", { class: "n", text: n === undefined ? marks.set + "/" + marks.total : n }));
   const out = [];
   const heads = new Map();
   for (const group of model.groups) {
-    const marks = model.sections.filter((s) => s.group === group.id).map((s) => ({ s: s, m: sectionMarks(s, edits) }));
+    const marks = model.sections.filter((s) => s.group === group.id).map((s) => ({ s: s, m: sectionMarks(s, edits, bad) }));
     const isOpen = open.includes(group.id);
     const listId = "set-ng-" + model.scope + "-" + group.id;
     const head = el("button", { type: "button", class: "gh", "data-g": group.id, "aria-expanded": String(isOpen), "aria-controls": listId, onclick: () => {
@@ -354,7 +361,14 @@ function renderSettingsChrome() {
   $("set-foot-other").hidden = !line;
   $("set-foot-other").textContent = line || "";
   $("set-foot-other").href = settingsLink(otherName, null);
-  $("set-review").disabled = !(canSave && pending > 0);
+  const model = settingsModel(scope);
+  const fix = model ? problemFields(model) : [];
+  const fixLink = $("set-foot-fix");
+  fixLink.hidden = !fix.length;
+  fixLink.textContent = fix.length ? "Fix " + fix.length + " field" + (fix.length === 1 ? "" : "s") + " first ▸" : "";
+  if (fix.length) fixLink.href = routeHash({ view: "settings", scope: scope, section: fix[0].section, key: fix[0].key });
+  const held = !!data && invalidEdits(data.sections, obj.edits).length > 0;  // a preview of an out-of-bounds edit would only be refused
+  $("set-review").disabled = !(canSave && pending > 0) || held;
   $("set-discard").disabled = !(canSave && pending > 0);
   $("set-foot").classList.toggle("idle", pending === 0);
 }

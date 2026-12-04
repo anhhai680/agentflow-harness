@@ -242,6 +242,7 @@ dialog .row > * { flex: 1; }
 #settings-view .foot .in { max-width: 1280px; margin: 0 auto; padding: 10px 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 #settings-view .foot .st { font-size: 13px; }
 #settings-view .foot .st b { font-variant-numeric: tabular-nums; }
+#settings-view .foot a.bad { color: var(--bad); font-size: 13px; font-weight: 600; }
 #settings-view .foot.idle { box-shadow: none; }
 #settings-view .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 #settings-view .seg button { border: 0; border-radius: 0; background: var(--panel); }
@@ -546,6 +547,7 @@ button.src { font-size: 11px; padding: 1px 6px; margin: 2px 4px 2px 0; }
         <span id="set-foot-status" class="st" role="status">loading…</span>
         <a id="set-foot-other" href="#/settings" hidden></a>
         <span class="grow"></span>
+        <a id="set-foot-fix" class="bad" hidden></a>
         <button id="set-discard" type="button" disabled>Discard</button>
         <button id="set-review" type="button" class="primary" disabled>Review and save</button>
         <kbd>⌘S</kbd>

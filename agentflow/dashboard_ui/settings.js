@@ -8,7 +8,7 @@
 // saves to its pack, and Your settings (user_settings.js), which saves to your user file. A field's `target` says which.
 
 // `request`: the newest load; `failed`: its error text; `update` is set by settings_page.js (counts, nav and footer).
-const settings = { data: null, edits: new Map(), rows: new Map(), yamlDirty: false, request: 0, failed: null, update: () => {} };
+const settings = { data: null, edits: new Map(), rows: new Map(), issues: new Map(), yamlDirty: false, request: 0, failed: null, update: () => {} };
 const keyId = (key) => JSON.stringify(key);
 
 // One value in a canonical form (object keys sorted, `undefined` read as null), so two maps compare by content.
@@ -101,14 +101,94 @@ function settingsRepoName() {
 function setEdit(field, value, scope) {
   const id = keyId(field.key);
   if (sameValue(value, baseOf(field))) scope.edits.delete(id); else scope.edits.set(id, { key: field.key, value: value });
+  if (scope.issues) scope.issues.delete(id);  // a preview's complaint is about the value that was sent, not this one
   refreshRow(field, scope, false);
   scope.update(field);
 }
 
 function undoEdit(field, scope) {
   scope.edits.delete(keyId(field.key));
+  if (scope.issues) scope.issues.delete(keyId(field.key));
   refreshRow(field, scope, true);
   scope.update(field);
+}
+
+// ------------------------------------------------------------------ bounds the server enforces, checked as you type
+
+const TEXT_MAX = 500;
+
+// Why the server would refuse `value` for this field, or null. It mirrors config_edit._check_value: a number must be a
+// finite whole number (`int`) within `min` (strictly above it with `exclusive_min`) and `max`; a text holds one line of up
+// to 500 characters, and is not blank unless `allow_empty`; a map's values are checked as its `value_kind`.
+function problemOf(field, value) {
+  if (value === null || value === undefined) {
+    return field.optional || field.target === "user" || field.inherited_source ? null : "needs a value";
+  }
+  const kind = field.kind;
+  if (kind === "int" || kind === "number") {
+    if (typeof value !== "number" || !Number.isFinite(value)) return kind === "int" ? "must be a whole number" : "must be a number";
+    if (kind === "int" && !Number.isInteger(value)) return "must be a whole number";
+    const low = field.min;
+    if (low !== undefined && low !== null && (field.exclusive_min ? value <= low : value < low)) {
+      return (field.exclusive_min ? "must be more than " : "must be at least ") + low;
+    }
+    if (field.max !== undefined && field.max !== null && value > field.max) return "must be at most " + field.max;
+    return null;
+  }
+  if (kind === "text") {
+    if (typeof value !== "string") return "must be text";
+    if (!value.trim() && !(field.allow_empty && value === "")) return "needs a value";
+    return value.includes("\n") || value.length > TEXT_MAX ? "must be one line of up to " + TEXT_MAX + " characters" : null;
+  }
+  if (kind === "map") {
+    if (typeof value !== "object" || Array.isArray(value)) return "must map names to values";
+    const inner = { kind: field.value_kind || "text", min: field.min };
+    for (const v of Object.values(value)) {
+      const problem = problemOf(inner, v);
+      if (problem) return "each value " + problem;
+    }
+  }
+  return null;
+}
+
+// What the row of `field` says is wrong: its edit's value out of bounds, else what the last preview said of the key. An
+// edited field can have both (a value within bounds that the server's validation still refused); setEdit and undoEdit drop
+// the preview's entry as soon as the value changes, so a stale one never sticks.
+function rowProblem(field, scope) {
+  const id = keyId(field.key);
+  const edit = scope.edits.get(id);
+  return (edit && problemOf(field, edit.value)) || (scope.issues && scope.issues.get(id)) || null;
+}
+
+// The preview's `error` issues, each given to the field its path names: the field whose dotted key equals the path, else
+// the one with the longest key the path goes below (`agents.claude.models.build` is the `models` field). A path that names
+// no field is left out (the dialog still lists it). Messages for one field are joined.
+function issueKeys(issues, sections) {
+  const fields = (sections || []).flatMap((s) => s.fields || []).map((f) => ({ id: keyId(f.key), dotted: f.key.join(".") }));
+  const out = new Map();
+  for (const issue of issues || []) {
+    if (!issue || issue.level !== "error" || typeof issue.path !== "string" || !issue.path) continue;
+    let hit = fields.find((f) => f.dotted === issue.path);
+    if (!hit) {
+      for (const f of fields) {
+        if (issue.path.startsWith(f.dotted + ".") && (!hit || f.dotted.length > hit.dotted.length)) hit = f;
+      }
+    }
+    if (hit) out.set(hit.id, out.has(hit.id) ? out.get(hit.id) + "; " + issue.message : String(issue.message));
+  }
+  return out;
+}
+
+// The edits whose value is out of bounds, in display order (a preview of them would only be refused).
+function invalidEdits(sections, edits) {
+  const out = [];
+  for (const s of sections || []) {
+    for (const f of s.fields || []) {
+      const edit = edits.get(keyId(f.key));
+      if (edit && problemOf(f, edit.value)) out.push({ section: s.id, key: f.key.join(".") });
+    }
+  }
+  return out;
 }
 
 function numberOf(input, kind) {
@@ -249,8 +329,14 @@ function refreshRow(field, scope, rebuild) {
   const entry = scope.rows.get(keyId(field.key));
   if (!entry) return;
   if (rebuild) { entry.row.replaceWith(fieldRow(field, scope)); return; }
+  const problem = rowProblem(field, scope);
   entry.row.classList.toggle("changed", scope.edits.has(keyId(field.key)));
+  entry.row.classList.toggle("invalid", !!problem);
   entry.side.replaceChildren(...sideNodes(field, scope));
+  if (entry.err) {
+    entry.err.replaceChildren(...(problem ? [problem] : []));
+    entry.err.hidden = !problem;
+  }
 }
 
 function fieldRow(field, scope) {
@@ -268,7 +354,10 @@ function fieldRow(field, scope) {
     field.help ? el("div", { class: "help", text: field.help }) : null,
     el("button", { type: "button", class: "key", text: dotted, onclick: copy }));
   const note = layer.chip === "note" || (layer.chip === "user" && !field.hint) ? el("div", { class: "sub", text: field.readonly }) : null;
-  const ctl = el("div", { class: "ctl" }, fieldInput(field, id, scope), note);
+  const problem = rowProblem(field, scope);
+  const err = el("div", { class: "err", "aria-live": "polite" }, problem);
+  err.hidden = !problem;
+  const ctl = el("div", { class: "ctl" }, fieldInput(field, id, scope), note, err);
   const side = el("div", { class: "side" }, ...sideNodes(field, scope));
   const over = field.hint && Object.prototype.hasOwnProperty.call(field, "pack_value")
     ? el("div", { class: "over" }, "Your user config sets ", el("b", { text: shown(field.value) }), " over this pack's ",
@@ -276,8 +365,9 @@ function fieldRow(field, scope) {
       el("a", { text: "Change it in Your settings ▸", href: routeHash({ view: "settings", scope: "you",
         section: userSectionOf(userSettings.data, field.key), key: dotted }) }))
     : null;
-  const row = el("div", { class: scope.edits.has(keyId(field.key)) ? "frow changed" : "frow" }, left, ctl, side, over);
-  scope.rows.set(keyId(field.key), { row, side });
+  const state = ["frow"].concat(scope.edits.has(keyId(field.key)) ? ["changed"] : [], problem ? ["invalid"] : []);
+  const row = el("div", { class: state.join(" ") }, left, ctl, side, over);
+  scope.rows.set(keyId(field.key), { row, side, err, ctl });
   return row;
 }
 
@@ -290,6 +380,7 @@ async function loadSettings() {
     $("settings-yaml").value = data.text;
     settings.failed = null;
     settings.edits.clear();
+    settings.issues.clear();
     settings.yamlDirty = false;
   } catch (err) {
     if (request !== settings.request) return;
@@ -323,6 +414,8 @@ function settingsBody() {
 async function reviewSettings() {
   const body = settingsBody();
   if (!body) return;
+  const sections = settings.data.sections;
+  if (invalidEdits(sections, settings.edits).length) { toast("Fix the marked fields first"); return; }
   let result;
   try {
     result = await api("/api/config/preview", body);
@@ -331,6 +424,8 @@ async function reviewSettings() {
     return;
   }
   if (!result.changed) { toast("Nothing in the file changes"); return; }
+  settings.issues = issueKeys(result.issues || [], sections);  // the rows say what the preview refused
+  renderSettingsPage();
   const issues = result.issues.map((i) => el("li", { class: i.level === "error" ? "st-bad" : "muted",
     text: i.level + " " + (i.path ? i.path + ": " : "") + i.message }));
   const verdict = result.ok ? "It validates." : "It does not validate: fix the errors below first.";

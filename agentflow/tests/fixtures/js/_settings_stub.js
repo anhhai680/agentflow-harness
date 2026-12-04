@@ -5,12 +5,20 @@ var $ = (id) => nodes[id] || (nodes[id] = { id, hidden: false, disabled: false, 
   classList: { toggle(c, on) { this[c] = on; }, add(c) { this[c] = true; } },
   replaceChildren(...k) { this.c = k.flat().filter((x) => x); },
   append(...k) { this.c = this.c.concat(k.flat().filter((x) => x)); }, focus() { this.focused = true; }, scrollIntoView() { this.scrolled = true; },
-  setAttribute(k, v) { this[k] = v; }, getAttribute(k) { return this[k]; }, addEventListener() {} });
+  setAttribute(k, v) { this[k] = v; }, getAttribute(k) { return this[k]; }, addEventListener() {}, close() {}, blur() {}, select() {} });
 
 // An element of the tree a render builds: its props on `p`, its children on `c`, its listeners on `on`.
 var el = (tag, p, ...c) => {
   const n = { tag, p: p || {}, c: c.flat().filter((x) => x), on: {}, focused: false, scrolled: false,
-    classList: { add(cls) { n.p.class = (n.p.class ? n.p.class + " " : "") + cls; }, toggle() {} },
+    classList: { add(cls) { n.p.class = (n.p.class ? n.p.class + " " : "") + cls; },
+      toggle(cls, on) {
+        const words = (n.p.class || "").split(" ").filter(Boolean);
+        const has = words.includes(cls);
+        const want = on === undefined ? !has : !!on;
+        if (want && !has) words.push(cls);
+        if (!want && has) words.splice(words.indexOf(cls), 1);
+        n.p.class = words.join(" ");
+      } },
     addEventListener(t, f) { n.on[t] = f; }, replaceChildren(...k) { n.c = k.flat().filter((x) => x); }, replaceWith() {},
     focus() { n.focused = true; }, scrollIntoView() { n.scrolled = true; },
     querySelector(tags) {
@@ -42,4 +50,7 @@ var confirm = () => true;
 var asked = [];
 var api = async (path) => { asked.push(path); return {}; };
 var loadRepos = async () => {};
+var dialogs = [];
+var dialog = (title, body, onOk, okText) => { dialogs.push({ title, body, onOk, okText }); };
+var diffNode = () => null;
 var ui = { repos: { repos: [{ id: "a", name: "a", state: "live" }] }, repo: null, multi: false, view: "settings" };

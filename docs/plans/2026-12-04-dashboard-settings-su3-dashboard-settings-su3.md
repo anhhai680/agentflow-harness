@@ -60,7 +60,7 @@ The server already returns everything this needs: field bounds, `row`/`column`/`
 | `agentflow/dashboard.html` | Shell and CSS | `.sethead` gains the search input and the filter group. The footer gains `#set-foot-fix`. CSS for `.search`, `mark.hit`, `.resgrp`, `.dim`, `.matrix` and `.empty` |
 | `agentflow/tests/fixtures/js/_settings_stub.js` | The node page | `classList.toggle` edits `p.class`. `$` nodes get `close`, `blur` and `select`. New `dialogs`/`dialog` and `diffNode` recorders |
 | `agentflow/tests/test_dashboard_js.py`, `agentflow/tests/test_dashboard.py` | Tests | Below, per task |
-| `docs/agentflow-playbook.md`, `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`, `backlog.yml` | Docs and release | Task 5 |
+| `docs/agentflow-playbook.md`, `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` | Docs and release | Task 5 |
 
 New shell ids:
 - In the header: `set-q`, `set-show-all`, `set-show-set` and `set-show-changed`.
@@ -99,7 +99,7 @@ New shell ids:
   - `sectionMarks(section, edits, bad?: (field) => boolean)`: its `dot` is `"bad"` when `bad` holds for any field, then `"pend"` as before.
   - `problemFields(model) -> {section, key}[]`: every field where `rowProblem` holds, in display order.
 
-- [ ] **Step 1: Extend the stub, then write the failing tests**
+- [x] **Step 1: Extend the stub, then write the failing tests**
 
 In `_settings_stub.js`:
 - `el`'s `classList.toggle(cls, on)` adds or removes `cls` among `p.class`'s space-separated words. With no `on`, it flips the word.
@@ -178,12 +178,12 @@ In `test_the_marks_of_a_section_and_the_pending_count`, add the case `sectionMar
 
 In the same file, add a Your settings case to the issue test or to a new two-line test. `reviewUserSettings` with an answer whose issue path is `defaults.run_budget_usd` sets `userSettings.issues` to that one key.
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "out_of_bounds or issue_finds or out_of_range or review_issue or marks_of_a_section" --import-mode=prepend -q`
 Expected: FAIL. `problemOf` and `issueKeys` aren't defined, and there is no `set-foot-fix`.
 
-- [ ] **Step 3: Implement the checks and the row's error line in `settings.js`**
+- [x] **Step 3: Implement the checks and the row's error line in `settings.js`**
 
 - `problemOf` mirrors `_check_value`/`_number_ok`:
   - `int` and `number`: a boolean, a non-number or a non-finite number is refused, and so is a non-integer for `int`. Then `min` is checked (strictly with `exclusive_min`), then `max`.
@@ -200,7 +200,7 @@ Expected: FAIL. `problemOf` and `issueKeys` aren't defined, and there is no `set
 - After a preview answers, `reviewSettings`/`reviewUserSettings` replace the scope's `issues` with `issueKeys(result.issues || [], data.sections)` and call `renderSettingsPage()` before opening the dialog.
 - `reviewSettings` returns early with `toast("Fix the marked fields first")` while `invalidEdits(settings.data.sections, settings.edits)` isn't empty. The YAML waiting panel's button calls it directly. `reviewUserSettings` does the same with its own edits.
 
-- [ ] **Step 4: Implement the marks and the Fix link in `settings_page.js` and the shell**
+- [x] **Step 4: Implement the marks and the Fix link in `settings_page.js` and the shell**
 
 - `renderSettingsNav` passes `(f) => !!rowProblem(f, model.obj)` to `sectionMarks`, so a section and a collapsed group carry `bad-dot`.
 - `renderSettingsChrome`:
@@ -208,12 +208,12 @@ Expected: FAIL. `problemOf` and `issueKeys` aren't defined, and there is no `set
   - `set-review` is also disabled while `invalidEdits(data.sections, obj.edits)` isn't empty.
 - `dashboard.html` gets `<a id="set-foot-fix" class="bad" hidden></a>` after `span.grow`.
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`
 Expected: PASS (the SU2 tests too).
 
-- [ ] **Step 6: Lint, then the commit point**
+- [x] **Step 6: Lint, then the commit point**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/dashboard.html agentflow/tests/ && git commit -m "Check Settings values against their bounds while typing and mark Review's errors on the rows they name"`
@@ -606,7 +606,7 @@ Commit (interactive only): `git add agentflow/dashboard_ui/ agentflow/tests/ && 
 **Depends on:** Task 1, Task 2, Task 3, Task 4
 
 **Files:**
-- Modify: `docs/agentflow-playbook.md` (the Settings paragraph SU2 wrote, which starts "`agentflow config show --effective [PREFIX]`…"), `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`, `backlog.yml`
+- Modify: `docs/agentflow-playbook.md` (the Settings paragraph SU2 wrote, which starts "`agentflow config show --effective [PREFIX]`…"), `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`
 - Test: `agentflow/tests/test_packaging.py` (existing)
 
 - [ ] **Step 1: The playbook.** After the sentence that ends "…which waits while form changes are unsaved, and the other way round.", add:
@@ -627,7 +627,7 @@ Run: `bin/agentflow validate` → `0 warnings`
 The full suite is the verify gate (`engine_tests`). Interactively, run it once before the PR.
 - [ ] **Step 5: The commit point**
 
-Commit (interactive only; in a run the runner commits, without `backlog.yml`): `git add docs/agentflow-playbook.md CHANGELOG.md pyproject.toml agentflow/pack.py backlog.yml && git commit -m "Document Settings search, filters and inline errors, and release them"`
+Commit (interactive only; in a run the runner commits): `git add docs/agentflow-playbook.md CHANGELOG.md pyproject.toml agentflow/pack.py && git commit -m "Document Settings search, filters and inline errors, and release them"`
 
 ---
 
