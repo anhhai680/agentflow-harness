@@ -16,6 +16,8 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ### Changed
 - The draft pull request now opens after `verify` is approved when the pack does not set `ci.early_pr_after` (and a `verify` phase comes before `finish`), so CI runs while review does. A pack that sets `early_pr_after: ""` keeps opening it at `finish`.
+### Fixed
+- A phase with `needs_approval: false` and a `reconciles` step now gets reconcile rounds on its review's findings, as an approval phase does, instead of plain refine rounds that re-reviewed an unchanged spec or plan (a spec committed before the run left the writer skipped). `validate` no longer warns that such a step never runs (#94).
 
 ## [3.34] - 2026-12-03
 
