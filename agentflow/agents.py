@@ -809,15 +809,14 @@ def _signal_group(proc: subprocess.Popen, sig: int) -> None:
         os.killpg(proc.pid, sig)
     except ProcessLookupError:
         return
-    except PermissionError as refused:
-        # macOS refuses a group whose processes have all exited but are not reaped yet with EPERM, not ESRCH: the
-        # session ended on its own after the last poll. A refusal while the leader still runs is real, so it stays.
-        # `poll()` is no proof the leader runs: it answers None while another thread (the watchdog's own `poll()`)
-        # holds Popen's waitpid lock, so a short `wait`, which retries for that lock, decides instead.
+    except PermissionError:
+        # macOS answers EPERM, not ESRCH, for a group whose leader has exited and is not yet reaped: nothing is left
+        # to signal. The leader may be mid-exit and not yet reapable, so give it a moment to finish. A refusal for a
+        # process that is still running after that is real and still raises.
         try:
-            proc.wait(timeout=EXITED_GROUP_WAIT_S)
+            proc.wait(timeout=1.0)
         except subprocess.TimeoutExpired:
-            raise refused from None
+            raise PermissionError(1, "Operation not permitted") from None
 
 
 def _terminate(proc: subprocess.Popen) -> None:

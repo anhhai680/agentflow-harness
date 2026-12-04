@@ -827,6 +827,37 @@ def test_run_git_commit_act(fake, fake_claude, call, wt):
     assert log.stdout.splitlines() == ["agent commit"]
 
 
+def test_a_group_signal_refused_for_a_process_that_just_exited_is_not_an_error(monkeypatch):
+    # macOS answers `killpg` with EPERM, not ESRCH, for a group whose leader has exited and is not yet reaped.
+    from agentflow.agents import _signal_group
+
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+
+    def refuse(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", refuse)
+    _signal_group(proc, 15)  # must not raise
+
+
+def test_a_group_signal_refused_for_a_live_process_still_raises(monkeypatch):
+    from agentflow.agents import _signal_group
+
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        def refuse(pid, sig):
+            raise PermissionError(1, "Operation not permitted")
+
+        monkeypatch.setattr(os, "killpg", refuse)
+        with pytest.raises(PermissionError):
+            _signal_group(proc, 15)
+    finally:
+        monkeypatch.undo()
+        proc.kill()
+        proc.wait()
+
+
 def test_rollover_terminates_after_turn(fake, fake_claude, call):
     fake.script({STEP: [{"usage_pct": [50, 81, 90], "result": {"status": "done"}}]})
     events, on_event = collect()
