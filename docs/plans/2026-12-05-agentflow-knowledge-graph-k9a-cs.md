@@ -109,15 +109,15 @@ The spec's Next step asks for three shares to be measured before this plan's cod
   - `HANDLER_WINDOW: int`, which Task 8 uses; it stays 3 unless the measurement says otherwise;
   - the Java check's verdict.
 
-- [ ] **Step 1: Pick the repositories.** Run `agentflow workspace list --json`. Choose one C# web repository with controllers, and one TypeScript backend.
-- [ ] **Step 2: Measure the handler rule.** Write a scratch script in the session's scratchpad, never in the repository. It opens each repository's live store with `graph_store.open_read`. For every `route` node it takes the file's `symbol` nodes (`graph_store.nodes_at`) and counts:
+- [x] **Step 1: Pick the repositories.** Run `agentflow workspace list --json`. Choose one C# web repository with controllers, and one TypeScript backend.
+- [x] **Step 2: Measure the handler rule.** Write a scratch script in the session's scratchpad, never in the repository. It opens each repository's live store with `graph_store.open_read`. For every `route` node it takes the file's `symbol` nodes (`graph_store.nodes_at`) and counts:
   - the routes with a symbol whose `line ≤ route.line ≤ end`;
   - the routes with none, but whose first symbol starts within 1, 2, 3 or 5 lines below the route.
 
   Record the share for each window. Set `HANDLER_WINDOW` to the smallest window that reaches the share plateau. Keep 3 when 3 is on it.
-- [ ] **Step 3: Measure routes no reader sees.** On each base branch, run `git grep -cE '\.Map(Get|Post|Put|Delete|Patch|Methods|Group)\(' origin/<base> -- '*.cs'` and `git grep -cE '\b(app|router|fastify)\.(get|post|put|delete|patch|use)\(' origin/<base> -- '*.ts' '*.js'`. Record those counts next to the route nodes the index holds.
-- [ ] **Step 4: Measure calls through wiring.** In the C# repository's controller files, use `git grep` to count the method calls whose receiver is a field or constructor parameter typed `I<Upper>…`, then the `.Send(` and `.Publish(` calls on a mediator-typed field, and divide each by all member calls in those files. Record the two shares.
-- [ ] **Step 5: The Java check (§4, "C#'s adapter design must carry it without a rewrite").** Write a table of one row per Java family. The columns are the `graph_bind` row kind it needs (`register`, `handler_base`, `entity_container`, `entity_set`, `store_receiver`) and what is missing. The families are:
+- [x] **Step 3: Measure routes no reader sees.** On each base branch, run `git grep -cE '\.Map(Get|Post|Put|Delete|Patch|Methods|Group)\(' origin/<base> -- '*.cs'` and `git grep -cE '\b(app|router|fastify)\.(get|post|put|delete|patch|use)\(' origin/<base> -- '*.ts' '*.js'`. Record those counts next to the route nodes the index holds.
+- [x] **Step 4: Measure calls through wiring.** In the C# repository's controller files, use `git grep` to count the method calls whose receiver is a field or constructor parameter typed `I<Upper>…`, then the `.Send(` and `.Publish(` calls on a mediator-typed field, and divide each by all member calls in those files. Record the two shares.
+- [x] **Step 5: The Java check (§4, "C#'s adapter design must carry it without a rewrite").** Write a table of one row per Java family. The columns are the `graph_bind` row kind it needs (`register`, `handler_base`, `entity_container`, `entity_set`, `store_receiver`) and what is missing. The families are:
   - Spring `@Service`/`@Component`/`@Repository` beans;
   - `@Autowired` and constructor injection;
   - Guice `bind(I).to(T)`;
@@ -125,7 +125,7 @@ The spec's Next step asks for three shares to be measured before this plan's cod
   - JPA `@Entity` with an `EntityManager`.
 
   A family that needs a row kind the tables lack is named as a K9c addition. A family that needs a change to an existing row's fields is a failure: fix Task 6's table shape before Task 6 starts.
-- [ ] **Step 6: Commit.** Message: "Record the K9a-cs measurements and the Java check of the adapter tables."
+- [x] **Step 6: Commit.** Message: "Record the K9a-cs measurements and the Java check of the adapter tables."
 
 ---
 
@@ -874,3 +874,58 @@ Then run the final whole-branch review with the `security-auditor` agent. Its fo
 - Messages, gRPC clients and cross-repository continuation: K9d.
 - The schema, client state and the `domain` view: K9e. Commands and jobs: K9f.
 - Blazor child components in markup, and a generic `@model`. Spec §1 says markup is never read.
+
+## Measurements
+
+Task 1's record, taken on 2026-12-05 before any K9a-cs code. The scratch scripts (`graph_store.open_read` over each live store, and `git` over the repository) lived outside the repository and are not kept. Counts are exact; the shares are rounded to four places.
+
+**The repositories.** `agentflow workspace list --json` holds 17 repositories, 6 of them `live` besides this one. Chosen:
+
+- **C# web repository with controllers:** `Tiva.PGB.BFF` (56 `*Controller.cs` files, 305 `route` nodes). The index is at `964237aa`, which is `origin/master` (the base branch). `Tiva.PGB.IdentityServer` (94 `route` nodes) is the cross-check.
+- **TypeScript backend:** none. No repository of the workspace has one: the `.ts`/`.tsx` files of `customers-support-agentic-ai` (`webadmin/`) and of `Tiva.PGB.Client` are frontends, and neither store holds a `route` node in a `.ts`, `.tsx` or `.js` file. The one non-C# evidence is `customers-support-agentic-ai`'s Python routes (232 `route` nodes: 220 in `.py` files and 12 from OpenAPI `.json`), which have the same shape as a decorated TypeScript handler (the route line above the handler). **Task 12's labelled sample must include a TypeScript backend** (K9a-node's plan owns it): this plan has no measurement for one.
+
+**Step 2, the handler rule** (a route's line against the `symbol` nodes of its file; "member" means a symbol that is not a class, interface, record, struct or enum):
+
+| Repository | Routes | A member contains the route line | + first member starting 1 / 2 / 3 / 5 lines below | None |
+|---|---|---|---|---|
+| `Tiva.PGB.BFF` | 305 | 304 (0.9967) | +0 / +0 / +0 / +0 (0.9967 each) | 1, its next member is 17 lines below |
+| `Tiva.PGB.IdentityServer` | 94 | 92 (0.9787) | +0 / +0 / +0 / +0 (0.9787 each) | 2, their next members are 11 and 18 lines below |
+| `customers-support-agentic-ai` (Python, decorated) | 232 | 67 (0.2888) | +135 / +135 / +138 / +145 (0.8707 / 0.8707 / 0.8836 / 0.9138) | 12 (the OpenAPI routes, which have no handler) |
+
+- In C# the route line is the method's own line, so containment gives the whole share and a window adds nothing: the plateau starts at window 0, and 3 is on it. The only routes left over sit 11 to 18 lines from a member, where a window wide enough to take them would bind a neighbour.
+- In the Python repository a decorated handler sits 1 line below its route for 135 of 220 routes; windows 3 and 5 add 3 and 7 more. That is a slow tail, not a plateau: a window of 5 or more would start to take other members' routes, which the C# data does not need.
+- **`HANDLER_WINDOW = 3`** (unchanged). Task 8 keeps the `heuristic` fallback at `(route.line, route.line + 3]`.
+
+**Step 3, routes no reader sees** (`git grep -cE` on the base branch's tree):
+
+| Pattern | `Tiva.PGB.BFF` | `Tiva.APIGateway` | `Tiva.PGB.IdentityServer` | `customers-support-agentic-ai` | `Tiva.PGB.Client` |
+|---|---|---|---|---|---|
+| `\.Map(Get\|Post\|Put\|Delete\|Patch\|Methods\|Group)\(` in `*.cs` | 0 | 0 | 0 | not C# | not C# |
+| `\b(app\|router\|fastify)\.(get\|post\|put\|delete\|patch\|use)\(` in `*.ts`, `*.js` | not run | not run | not run | 0 | 0 |
+
+The BFF count ran on the indexed commit; the `Tiva.APIGateway` and `Tiva.PGB.IdentityServer` counts ran on each checkout's `HEAD`. No repository of the workspace uses minimal APIs or an Express-style router, so the share of routes no reader sees is 0 on this evidence, for the C# repositories and for the two with TypeScript. As a control, `\[Http(Get|Post|Put|Delete|Patch)` finds 309 lines in the BFF's 56 controller files against 305 `route` nodes. Four lines do not make a node (a duplicate key, a commented-out line or an attribute on a non-action); that difference was not traced.
+
+**Step 4, calls through wiring** (the 56 `Tiva.PGB.BFF` controller files; comments removed; "member call" is every `.name(` or `.name<T>(`, 437 in all):
+
+| Share | Calls | Of 437 |
+|---|---|---|
+| A call on a field or constructor parameter typed `I<Upper>…`, a mediator type excluded | 0 | 0.0000 |
+| `.Send(` or `.Publish(` on a mediator-typed field declared in the same file | 0 | 0.0000 |
+| `.Send(` or `.Publish(` on `Mediator`, the field the base class declares | 309 | 0.7071 |
+
+- Every controller has `public XController(IMediator mediator) : base(mediator)` and no field of its own; `Mediator` is `protected IMediator Mediator;` in `CustomBaseApiController` (`Presentation/Controllers/CustomBaseApiController.cs:17`). 70.7% of the controllers' member calls are `Mediator.Send(`, and all of them reach the handler through the base class's field. **Task 8's `TypeScope` must therefore resolve a receiver that is an inherited field** (depth-bounded by `INHERIT_DEPTH`), and Task 11's fixtures need a controller whose mediator is inherited, not constructor-bound in the same file. A scope that reads only the file's own fields would resolve none of the 309.
+- The BFF's controllers call no domain service directly: the `I<Upper>` share is for these files only. The handlers behind `Send` are a different set of files and were not measured.
+
+## Java check
+
+Spec §4 asks that "C#'s adapter design must carry [Java] without a rewrite". Task 6's tables (`REGISTER`, `HANDLER_BASES`, `ENTITY_CONTAINERS`, `ENTITY_SETS`, whose second use is the `store_receiver` row) give three wire kinds: `register`, `handles` and `entity`. A name triggers a row; the reading of arguments, generic arguments and call chains is the per-language reader's (`graph_bind_csharp.read`, and in K9c a Java one). A family "fits" when a table row plus that reader covers it.
+
+| Java family | Row kinds it needs | Fits the tables as Task 6 shapes them? | What is missing |
+|---|---|---|---|
+| Spring `@Service`, `@Component`, `@Repository` beans (and `@Bean` methods) | `register` | No row: the trigger is an annotation on a class (or a method's return type), not a call name | **K9c addition:** a `REGISTER_ANNOTATIONS` table (annotation name to the wire `Wire("register", <interface it implements>, <class>)`; for `@Bean`, the method's return type) |
+| `@Autowired` and constructor injection | none | Yes: this is the consuming side, a typed field or constructor parameter, which the `TypeScope` already reads for C# | Nothing in `graph_bind`. The Java walker's scope reads `@Autowired` fields, constructor parameters and Lombok `final` fields; `@Qualifier` and `@Primary` pick among several implementations, which is the resolver's `MAX_SAME_NAME` fallback, not a table |
+| Guice `bind(I).to(T)` | `register` | Yes: `REGISTER["java"] = frozenset({"bind"})`, and the `graph_bind_java` reader climbs the chain to `.to(`, as the C# reader reads `typeof(I), typeof(T)` | A reader, no table field. `bind(I.class).toInstance(...)` gives no wire (one type) |
+| Spring Data `JpaRepository<T, ID>` | `store_receiver` (derived from the receiver type's base, not a generic argument of the receiver) | No row: C#'s `ENTITY_SETS` names a type whose own generic argument is the entity | **K9c addition:** a `STORE_BASES` table (base name to the index of the generic argument that is the entity: `JpaRepository`, `CrudRepository`, `ListCrudRepository`, `PagingAndSortingRepository` at 0), giving `Wire("entity", "<Interface>", T)`. The `entity` wire's `src` has no `.<Member>` part here; Task 9's consumer must accept that |
+| JPA `@Entity` with an `EntityManager` | `entity_container` (none: there is no container class) and `store_receiver` (derived from a call argument, `em.persist(x)`, `em.find(X.class, id)`) | No row for either | **K9c addition:** an `ENTITY_ANNOTATIONS` table (`Entity`, `Table`, which gives `Wire("entity", "<Class>", "<Class>")`) and a `STORE_CALLS` table (receiver type to `{method: argument position}`, e.g. `EntityManager: {persist: 0, merge: 0, remove: 0, find: 0}`). C#'s own `Set<T>()` and `Add(entity)` forms would use the same table later |
+
+**Verdict: the design carries Java without a rewrite.** Every family is either covered by an existing row plus a reader (Guice, `@Autowired`) or needs a new table (`REGISTER_ANNOTATIONS`, `STORE_BASES`, `ENTITY_ANNOTATIONS`, `STORE_CALLS`, all K9c additions). None needs a change to the fields of an existing row, and the three wire kinds (`register`, `handles`, `entity`) and the `Wire(kind, src, dst, line)` shape are enough for all five. Task 6's table shape stands as written. Out of the five families, Spring's `ApplicationListener<E>` fits `HANDLER_BASES` as it is (`{"ApplicationListener": "onApplicationEvent"}`), and `@EventListener` would be another annotation-triggered table.
