@@ -172,6 +172,24 @@ def read_many(data: bytes):
     return extract("Pages/a.cshtml", data)
 
 
+def test_pages_past_the_cap_are_counted_without_building_routes(monkeypatch):
+    from agentflow import graph_razor
+
+    built = []
+    real = graph_razor.code_template
+    monkeypatch.setattr(graph_razor, "code_template", lambda p: built.append(p) or real(p))
+    many_pages = b'@page "/a"\n' * 1_000
+    facts = extract("Pages/a.cshtml", many_pages)
+    assert len(facts.routes) == PAGES_PER_FILE and facts.notes == (f"routes_skipped: {1_000 - PAGES_PER_FILE}",)
+    many_screens = b'@page "/a"\n' * 1_000
+    screens = extract("A.razor", many_screens)
+    assert len(screens.routes) == PAGES_PER_FILE and screens.notes == (f"routes_skipped: {1_000 - PAGES_PER_FILE}",)
+    many_index = b'@page "x"\n' * 1_000
+    index = extract("Pages/Index.cshtml", many_index)
+    assert len(index.routes) == PAGES_PER_FILE and index.notes == (f"routes_skipped: {2 * 1_000 - PAGES_PER_FILE}",)
+    assert len(built) <= 3 * PAGES_PER_FILE
+
+
 def test_razor_is_a_language():
     assert graph_select.language("a/b.cshtml") == "razor"
     assert graph_select.language("a/b.razor") == "razor"

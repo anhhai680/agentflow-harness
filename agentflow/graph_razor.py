@@ -191,8 +191,12 @@ class _Reader:
         return module(name) is not None and all(name.split("."))
 
     def _page(self, number: int, written: str | None) -> None:
+        full = len(self.routes) >= PAGES_PER_FILE  # past the cap a page is only counted, never built (a hostile file has many)
         if self.component:
             if written is None or not written.startswith("/"):
+                return
+            if full:
+                self.skip("routes_skipped")
                 return
             key = code_template(written)
             self._route(Route("screen", "", key or "", "", number, "", ""), key)
@@ -203,6 +207,9 @@ class _Reader:
         paths = page_paths(self.path, written)
         if not paths:
             self.skip("routes_skipped")
+        if full:
+            self.skipped["routes_skipped"] = self.skipped.get("routes_skipped", 0) + len(paths)
+            return
         for p in paths:
             key = code_template(p)
             self._route(Route("http", "ANY", key or "", "", number, signature("ANY", p), ""), key)
