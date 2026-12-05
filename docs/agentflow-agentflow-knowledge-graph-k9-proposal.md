@@ -616,6 +616,244 @@ Config keys (K9w), both user keys: `workspace.graph` gains a Settings field (it 
 Settings field in "Your settings", a `validate` check, a `tests/test_config_edit.py` case and a playbook §14 line. No
 pack key is added.
 
+## Contracts
+
+API review, 2026-12-05. This section fixes the shapes the Design and Commands sections name. Everything in it is
+additive to K6's interfaces and routes (K6 §1, §7) and to K8's tools (K8 §3, §4), except where Open Questions 17 to
+21 say otherwise; those answers are filed here when they are resolved. Two sets of contracts live in their plans and
+are not repeated: the K9a fact records (`Ref.how`, `Route.handler`, `Bind`, `Wire`, `Convention`, `Action`), in the
+K9a-cs and K9a-node plans' Interfaces (Decision 44), and K9w's (`graph_refresh.Status`, `graph_report.status_json`'s
+`behind` and `dropped`, `graph_view.freshness()`), in the K9w plan's Interfaces.
+
+Two audiences, two models. The dashboard's answers (C3) name nodes by the diagram's own ids (`n0`, `n1`, …), send a
+store key only for a node K6 lets a click draw, and carry cleaned labels only. The CLI's and the MCP tools' `--json`
+answers (C2, C4, C5) are for a person or an agent that will ask the next question, so they name nodes by store node
+id (as `graph show` and `graph query` already do). Neither ever carries a node's `text`, a doc's prose, a summary or a
+model-written answer.
+
+### C1. The walk and the diagram (K9b, K9v, K9e)
+
+```python
+# graph_walk.py
+VIEWS = ("repos", "module", "flow", "trace", "domain")   # "domain" from K9e; "neighbours" is a route view, not a walk (C3)
+DIRECTIONS = ("out", "in")
+
+@dataclass(frozen=True)
+class Why:                 # one `--why` pointer (§3); pointers only
+    kind: str              # "specifies" | "decision" | "item" | "run" | "contract"
+    ref: str               # "path:line", a node id or a checked key; SAFE_ID-gated, at most 512 characters
+
+# DNode gains, each with a default, so K6's callers and outputs are unchanged:
+    path: str = ""         # the node's repository-relative path; "" for repo, link and more nodes
+    line: int = 0          # its line, 0 when it has none
+    repo: str = ""         # a sibling's graph_impact.label for a node a K9d continuation reached; "" here
+    leaves: bool = False   # a step that leaves the repository ("-> leaves repository")
+    branches: int = 0      # the binds or name-fallback branches the node fans out to ("3 bindings; showing 3")
+    cut: int = 0           # children the depth or the cap cut, reported on this parent (§3)
+    why: tuple[Why, ...] = ()
+# DEdge gains:
+    proposed: bool = False # a K9d proposal: drawn dashed and labelled `proposed`, never in a prompt
+    count: int = 1         # the edges between one pair bundled into this one (K9v)
+# Subgraph gains:
+    direction: str = "out" # flow only; a DIRECTIONS value
+    tests: tuple[str, ...] = ()  # "path:line" of the tests that reach the walked symbols, sorted, at most 20
+    tests_total: int = 0   # all of them; tests are pointers in both directions and never become nodes
+
+def flow(conn, root: Target, depth: int, max_nodes: int, links: LinkSet | None, here: str, *,
+         direction: str = "out", all_edges: bool = False, why: bool = False,
+         include_tests: bool = False) -> Subgraph
+    # include_tests fills `tests` in `out`; `in` always fills it
+def domain(conn, root: Target | None, max_nodes: int, *, why: bool = False) -> Subgraph   # K9e; None = all entities
+def module(conn, root: Target, depth: int, max_nodes: int, *, expand: tuple[str, ...] = ()) -> Subgraph  # K9e
+
+# graph_diagram.py
+MAP_MAX_NODES = 150        # the default cap of the repos, module and domain views (K9v); flow and trace keep 60
+CLUSTERS = ("dir", "links")  # "dir" is the default (Decision 24)
+# Diagram gains: clusters: tuple[tuple[str, str, int], ...] (id "c0", cleaned label, nodes cut in it),
+#   cluster: Mapping[str, str] (DNode.key -> cluster id), degree: Mapping[str, int],
+#   cycles: frozenset[tuple[str, str]] (edges inside a strongly connected component of imports and calls),
+#   seed: Mapping[str, tuple[int, int]] (start positions, a pure function of the node ids)
+def build(sub: Subgraph, max_nodes: int = MAX_NODES, *, target: str = "", cluster: str = "dir") -> Diagram
+```
+
+`degree` counts the answer's own edges (the sum of `count` over the edges that touch the node), so it needs no
+further query; the details panel (C3) gives the store's counts by edge kind.
+
+### C2. The CLI's JSON (K9b, K9d)
+
+`graph flow ... --json` prints one object (exit 0). A target that is `Missing` or `Ambiguous` prints what `graph
+diagram` prints today, with or without `--json`: an `error:` line and, for an ambiguous one, its candidate node ids one
+per line, on standard output, exit 1 (so K8's `isError` text is unchanged in kind):
+
+```json
+{"commit": "<12 hex>", "target": "<as typed, cleaned, 80 characters>", "direction": "out",
+ "indexed": [{"repo": "", "commit": "1a2b3c4d", "indexed_on": "2026-12-05"}],
+ "nodes": [{"id": "<store node id>", "repo": "", "kind": "route", "label": "<cleaned>", "path": "orders/api.py",
+            "line": 40, "key": "http:POST:/orders", "layer": 0, "leaves": false, "branches": 0, "cut": 0,
+            "why": [{"kind": "specifies", "ref": "docs/orders.md:12"}]}],
+ "edges": [{"src": "<node id>", "dst": "<node id>", "dst_repo": "", "kind": "handled_by", "confidence": "exact",
+            "proposed": false, "grain": ""}],
+ "tests": ["tests/test_orders.py:10"], "tests_total": 4, "more": 0, "more_plus": false}
+```
+
+A node is named by `(repo, id)`: `repo` is `""` for this repository and a sibling's label for a node a confirmed link
+reached. `key` is a checked entry-point key or `""`. `grain` is set on a cross-repository edge only (`package`,
+`proto`, `http`, `grpc` or `message`). `why` is present only with `--why`. The text outline of §3 prints the same
+answer.
+
+`graph card [REPO] --json` prints:
+
+```json
+{"repo": "<label>", "commit": "<12 hex>", "indexed_on": "2026-12-05",
+ "entry_points": [{"kind": "http", "owner": "<cleaned label of the declaring type, router or file>",
+                   "rows": [{"id": "<node id>", "key": "http:POST:/orders", "path": "orders/api.py", "line": 40,
+                             "tests": 2}], "more": 0}],
+ "entities": [{"id": "<node id>", "label": "<cleaned>", "path": "orders/models.py", "line": 7,
+               "docs": ["docs/orders.md:12"]}],
+ "packages": ["<package name>"], "tests": 41,
+ "calls": [{"repo": "<label>", "grain": "http", "count": 3, "indexed_on": "2026-12-01"}],
+ "called_by": [{"repo": "<label>", "grain": "message", "count": 1, "indexed_on": "2026-12-03"}]}
+```
+
+`kind` is `http`, `grpc`, `msg`, `screen`, `cmd` or `job`. `calls` and `called_by` are K9d's, from confirmed links
+only, and are `[]` before it. `--json` carries every row up to each list's cap with its `more` count; only the text
+card and the prompt's card are cut to their token share (§7).
+
+### C3. The dashboard's routes (K9v, K9e)
+
+Every route below is reached through `dashboard.py`'s dispatch as K6's are (the token, the same-site check,
+`refusal(ctx)`), has a scoped form under `/api/repos/<id>/`, reads the live store and the gated links per request,
+writes nothing, and answers a refusal with the dashboard's error body `{"error": "<message>"}` under K6's status
+rules: 400 for a refused parameter, 404 for no index or nothing found, 409 for `graph.enabled` off, `workspace.graph`
+off or no links file. A parameter name not listed is refused (`unknown parameter <name>`), each listed one is sent
+at most once unless the table says it repeats, and no value from the browser appears in a message.
+
+**`GET /api/graph`** gains these parameters beside K6's `view`, `target`, `depth` and `max`:
+
+| Name | Views | Value |
+|---|---|---|
+| `view` | | gains `domain` (K9e) and `neighbours` (K9v) |
+| `target` | `neighbours`: required, a store node id (C3's node identity, Open Question 17); `domain`: optional | 1 to 512 characters |
+| `direction` | `flow` | `out` (default) or `in` |
+| `expand` | `module` | a directory the answer holds; repeats, at most `graph_walk.EXPAND_MAX` times (a constant the K9e plan sets) |
+| `why` | `flow`, `domain` | `1`; absent means off |
+| `cluster` | `repos`, `module`, `domain` | `dir` (default) or `links` |
+| `max` | all | 1 to `MAX_NODES_LIMIT`; default `MAP_MAX_NODES` for `repos`, `module`, `domain` and `neighbours`, else `MAX_NODES` |
+
+A parameter sent to a view that does not take it is refused with `the <view> view takes no <name>` (K6's message
+for `repos` and `target`, generalised). `view=neighbours` answers a diagram of the target and its direct neighbours,
+one hop each way over every edge kind, and the page merges it into the drawn map by `key`.
+
+The answer `as_json(d)` gains, all additive: per node `degree` (an integer) and `cluster` (a `clusters` id or `""`)
+and `seed` (`[x, y]`, integers); per edge `kind`, `count`, `cycle` and `proposed` (`dashed` stays, true when the edge
+is `heuristic` or `proposed`); and at the top `clusters` (`[{"id": "c0", "label": "<cleaned>", "more": 0}]`, `[]`
+when the view has none), and, for `flow`, `direction`, `tests` and `tests_total`. `graph_diagram.CLICKABLE` gains
+each store node kind K9 adds that a click can draw (the plans list them); `repo:` and `link:` keys still never reach
+the browser.
+
+**`GET /api/graph/node?id=ID`** takes `id` only (required, 1 to 512 characters; which ids, Open Question 17). Its
+200 answer is the details panel's model, not `graph_report.node_json` (which carries `text`):
+
+```json
+{"id": "<store node id>", "kind": "route", "label": "<cleaned>", "path": "orders/api.py", "line": 40,
+ "key": "http:POST:/orders", "signature": "<cleaned, 80 characters, or \"\">", "repo": "",
+ "indexed": {"repo": "", "commit": "1a2b3c4d", "indexed_on": "2026-12-05"},
+ "degree": {"in": {"calls": 3}, "out": {"handled_by": 1}}, "confidence": {"exact": 3, "heuristic": 1},
+ "route": {"method": "POST", "template": "/orders"}}
+```
+
+`route` is `null` for every other kind. A node the store does not hold is 404 `no such node in the index`.
+
+**`GET /api/graph/choices?list=NAME[&repo=ID]`**:
+
+| Name | Value |
+|---|---|
+| `list` | required: `repos`, `dirs`, `entries`, `targets` or `entities` |
+| `repo` | `dirs`, `entries`, `targets`: required, once; `entities`: optional, repeats (the multi-select; absent means every indexed repository); `repos`: refused. Each must be a row id the `repos` list holds (a `pack.repo_id`, as `/api/repos/<id>/` already uses), else 404 `no such repository in the workspace` |
+
+```json
+{"list": "entries", "groups": [{"label": "<engine text or a cleaned owner label>",
+   "rows": [{"id": "<store node id, or a repo id in the repos list>", "key": "<checked key or \"\">",
+             "label": "<cleaned>", "kind": "route", "inferred": false,
+             "counts": {"files": 0, "routes": 0, "tests": 2}, "indexed_on": ""}]}],
+ "more": 0, "looked_for": "<engine text, or \"\">"}
+```
+
+A `repos` row also carries `language` (the main one, or `""`), `has_pack` (a boolean) and `cluster`, the fields its
+filters read; the page filters rows itself and asks again only when the list or the repository changes. The rows of
+all groups together are capped at 200, and `more` counts the rest. `looked_for` is set only for an `entries` list
+with no entry point.
+
+```python
+# graph_choices.py (pure; reads no file and no clock; the caller passes the open stores and the gated links)
+LISTS = ("repos", "dirs", "entries", "targets", "entities")
+ROWS_MAX = 200
+def choices(name: str, stores: Mapping[str, sqlite3.Connection], links: LinkSet | None,
+            members: Sequence[Member]) -> dict
+# graph_view.py (dashboard.py writes the pair with its own _json, as K6's diagram() does)
+def node(repo: Path, cfg: Config | None, query: Mapping[str, list[str]]) -> tuple[int, dict]
+def choices(repo: Path, cfg: Config | None, query: Mapping[str, list[str]]) -> tuple[int, dict]
+```
+
+### C4. The MCP tools (K9b, K9d)
+
+| Tool | CLI equivalent | Arguments |
+|---|---|---|
+| `graph_flow` | `graph flow TARGET [...]` | `target` (string, required), `direction` (`out` or `in`, default `out`), `depth` (integer 1 to 8, default 4), `max_nodes` (integer 1 to 300, default 60), `all_edges`, `why`, `include_tests` (booleans, default false) |
+| `graph_card` | `graph card [REPO]` | none of its own: the CLI's `REPO` is the `repo` argument every tool gains |
+| `graph_diagram` | `graph diagram VIEW [...]` | `view` gains `domain`; gains `direction` (`flow` only), `expand` (array of strings, `module` only, `_graph_path`-checked) and `why` (`domain` only, boolean) |
+
+Every tool gains `format` (`outline` or `json`) and `repo` (string). `outline` is the text the CLI prints without
+`--json`, and `json` is what K8 returns today. The default is `json` for K8's six tools, so their replies are
+unchanged, and `outline` for `graph_flow` and `graph_card` (Decision 9). How a reply is capped, and how `repo`
+reaches a sibling, are Open Questions 18 and 19. A `repo` that names no indexed member is a tool error with the fixed
+text `no such indexed repository in the workspace`; inside a run, any `repo` other than the run's own is a tool error
+with the fixed text `cannot read another repository inside an agentflow run`. Neither echoes the value.
+
+### C5. Links (K9d)
+
+```python
+# graph_topology.py (pure)
+@dataclass(frozen=True)
+class Evidence:
+    kind: str     # "name" | "image" | "contract" | "message" | "grpc"
+    ref: str      # the checked key, or the endpoint's name (a key path, service or cluster name), cleaned
+    repo: str     # the label of the repository the evidence was read in
+    path: str     # its repository-relative path
+    line: int
+@dataclass(frozen=True)
+class Proposal:
+    n: str        # the number `confirm` takes (Open Question 20)
+    consumer: str # member labels, as a workspace.calls line names them
+    provider: str
+    evidence: tuple[Evidence, ...]
+def propose(endpoints, members: Sequence[Member], links: LinkSet, calls: Sequence[str]) -> tuple[Proposal, ...]
+    # a pair already in workspace.calls is never proposed; sorted by (consumer, provider)
+
+# config_edit.py: the one writer of workspace.calls lines (the path save_user uses; no symlink followed)
+def append_calls(lines: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]   # (added, already there)
+    # every line checked as layers.workspace_settings checks it, all or nothing; refused inside a run
+```
+
+- `graph links propose --json` prints `{"proposals": [{"n", "line": "web -> api", "consumer", "provider",
+  "evidence": [{"kind", "ref", "repo", "path", "line"}]}], "more": 0}`; the text form prints one numbered line per
+  proposal and its evidence under it.
+- `graph links confirm N [N ...]` writes all the named lines or none: an `N` the current list does not hold is exit 2
+  with nothing written. It prints `added: <line>` or `already there: <line>` for each.
+- `graph links export FILE` writes the user's `workspace.calls` lines, one per line, UTF-8, through `safeio`, and
+  refuses a `FILE` that exists. `graph links import FILE` reads at most `IMPORT_MAX` (64 KiB), ignores blank lines,
+  and refuses the whole file (exit 2, naming the first bad line by its number, never its text) when a line fails
+  `layers.workspace_settings`' check or the result would pass `MAX_WORKSPACE_ENTRIES`. `confirm`, `import` and
+  `export` all refuse inside a run (`cannot run inside an agentflow run`, exit 2).
+
+### C6. Compatibility
+
+- K6's `as_json` keys keep their meaning, K8's six tools answer as today when `format` and `repo` are absent, and
+  `graph status --json` only gains keys (K9w). A reader that ignores unknown keys keeps working.
+- `graph diagram flow` and the dashboard's flow view change what they draw (the K9b walk; Amendments), not their
+  shape. The changelog records it, as Decision 32's route change.
+- `agentflow/tests/fixtures/explain/*.txt` do not change: K9 adds no lane, step or condition.
+
 ## Project structure
 
 ```
@@ -933,7 +1171,8 @@ Decisions 27 to 44 were confirmed in grilling on 2026-12-05, while planning K9a-
 
 ## Open Questions
 
-All resolved in grilling on 2026-12-05. Kept as a record of what was asked.
+Questions 1 to 16 were resolved in grilling on 2026-12-05 and are kept as a record of what was asked. Questions 17
+to 21 are open, from the API review of 2026-12-05 (the Contracts section).
 
 1. **Resolved: PHP's parser.** K9a is C#, TypeScript and JavaScript; K9c is Python, Java, then Go (Decision 10). PHP
    is read by patterns in K9p (Decision 18). A PHP parser (a pinned tree-sitter package, a reviewed change) is its own
@@ -961,6 +1200,44 @@ All resolved in grilling on 2026-12-05. Kept as a record of what was asked.
 14. **Resolved: Copy SVG, Copy Mermaid and Download SVG**, the download built by the browser (Decision 24, §6).
 15. **Resolved: no canvas renderer.** SVG to 300 nodes; collapse, clusters and filters keep a view under it.
 16. **Resolved: clusters default to directories**, with "cluster by links" as a switch.
+17. **Open: how the browser names a node for `/api/graph/node` and `view=neighbours`.** §6 says both take "only an id
+    the drawn answer holds", but the server keeps no answer, and K6 (§7, decision 8) sends a store key only for a
+    clickable node and never a `repo:` or `link:` key, while the details panel must show a repository's and a link's
+    values too. Options: (A, recommended) both routes take a store node id of a kind whose key `as_json` sends (K6's
+    rule, with `CLICKABLE` grown by K9's store kinds), so "the answer holds" becomes "the store holds, of a kind a
+    click may draw"; a repository's and a link's details travel inside the answer as structured, cleaned `attrs` on
+    the node, and Expand is offered only on a node with a key; (B) both routes repeat the drawn answer's query plus
+    the diagram id (`node=n7`), and the server walks again and answers from that walk, so any drawn node works at the
+    cost of a walk per click; (C) send `repo:` and `link:` keys to the browser, which reverses K6's rule.
+18. **Open: the MCP reply cap.** §7 gives every tool "a reply cap with a 'cut: N more' line", but names no unit or
+    size, and K8 §4 says a reply is exactly the CLI's output and the server adds "no query, cap, filter or gate of its
+    own"; cutting a `json` reply mid-way would also break the JSON. Options: (A, recommended) cap only `outline`
+    replies, at an engine constant `REPLY_MAX_LINES` (200), ending in `cut: N more lines`; a `json` reply stays the
+    CLI's whole output, bounded by each command's own caps (`--max-nodes`, `--limit`, the 200-row lists); (B) cap
+    both forms at a character count, cutting `json` by dropping list items and adding a `"cut"` key; (C) no server
+    cap: the bounds stay the commands' own, and the line is dropped from §7.
+19. **Open: how `repo` reaches a sibling through MCP.** §7 adds `repo` to every tool, but no CLI read command takes a
+    repository (`graph card [REPO]` aside), so K8's "one code path" has no CLI equivalent to run, and the spec does not
+    say whose config the call reads. Options: (A, recommended) the CLI gains nothing; the server resolves `repo` to one
+    indexed member (an id first, else a label exactly one member has) and runs the same subcommand with that member's
+    main checkout as its repository and `graph_workspace.settings_for(member)` as its graph settings, never the
+    sibling's pack (as K3a reads a sibling); (B) every read `graph` subcommand gains `--repo NAME` with the same
+    resolution, and the tool maps to it one to one; (C) `repo` is taken by `graph_flow` and `graph_card` only.
+20. **Open: what `N` in `graph links confirm N` names.** With `workspace.graph_refresh: auto`, a background pass can
+    change the proposals between `propose` and `confirm`, so a position in the list can name a different pair by the
+    time it is confirmed (C5). Options: (A, recommended) `N` is a short id derived from the pair (the first 6 hex of
+    the SHA-256 of `<consumer> -> <provider>`), printed by `propose`, so a changed list cannot shift it, and an id the
+    current list does not hold writes nothing; (B) `N` is the 1-based position in the sorted list, recomputed by
+    `confirm`, which prints each line it adds; (C) `confirm` takes the line itself (`"web -> api"`) instead of `N`.
+21. **Open: three earlier decision records this spec changes.** The API review found that K9 alters decisions other
+    specs record, and left those records as they are: (a) K3c §6 keeps `workspace.graph` off the Settings page,
+    "because it widens what crosses between repositories", and K9 §0 puts it there; (b) K8 q3 says no tool takes
+    `json` because `--json` is always on, and K9 §7 makes `outline` the default of two tools; (c) K8 §4 says the
+    server adds no cap or filter and a reply equals the CLI's, and K9 §7 adds a reply cap and `repo`. Options:
+    (A, recommended) name the three in this spec's "Amendments to the proposal", which already notes the MCP server's
+    `format` and `repo`, and leave the K3c and K8 records unedited, as completed records are; (B) also add a dated
+    "Amended by K9" line to each of the two specs; (C) reconsider (a) and keep `workspace.graph` off the Settings
+    page, with only `workspace.graph_refresh` on it.
 
 ## Next step
 
