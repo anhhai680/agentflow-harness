@@ -76,9 +76,9 @@ As with `MAX_LOOKUPS`, the cut is silent, and so are the candidate files past `H
 call edge.
 
 Code edges (K9a). `TypeScope` is the lookup order above, lifted out of the references pass: the type names one Java, C# or
-Razor file can see, each lookup charged to the file's `MAX_LOOKUPS`. Three edge kinds are made on top of it, each `exact`
-for one target and `heuristic` for each of several (more than `MAX_SAME_NAME` makes none), and a coarse file's stay
-`heuristic`:
+Razor file can see, each lookup charged to the file's `MAX_LOOKUPS`. Five edge kinds are made on top of it, each `exact`
+for one target and `heuristic` for each of several (more than `MAX_SAME_NAME` makes none) unless a rule below says
+otherwise, and a coarse file's stay `heuristic`:
 
 - `handled_by`, route to symbol, for each `http` or `screen` route (an `rpc` route has none). A `Route.handler` that is an
   inline lambda's name is the file's own definition; a dotted name with an upper-case head is `Type.Method`, looked up
@@ -96,6 +96,18 @@ for one target and `heuristic` for each of several (more than `MAX_SAME_NAME` ma
   Anything else makes no edge, and C# never falls back to the method's name. A ref made outside any definition makes no
   `calls` edge.
 
+- `binds`, from the file's `Wire`s and from implementations. A `register` wire gives an edge from each type its `src` means
+  to each type its `dst` means (`exact` for one pair, `heuristic` for several, none for a type onto itself); a `handles`
+  wire gives `exact` edges from each type its `src` means to the file's own `dst`. An abstract type (an interface or an
+  abstract class) gets a `heuristic` edge to each class that names it in a base list, when the class is in the type's
+  namespace, imports it or writes it qualified, and at most `MAX_SAME_NAME` do (more give none); a registration's `exact`
+  edge sits beside them, from another file's resolution. A C# file provides `impl:csharp:<short name>` for each base it
+  names, and wants it for each abstract type it declares, so a change to a base list re-resolves the type's file (at most
+  `MAX_IMPL_FILES` of the files that name it are read).
+- `stores`, C# only, `heuristic`: a call `x.m` on a bind typed with an entity set (`DbSet<Order>`) stores the set's
+  argument, and `x.Y.m` on a bind whose type has the `entity` wire `<Type>.Y` stores that wire's entity, each resolved in
+  the scope of the file that wrote it (the accepted gap below).
+
 A `calls` edge sits beside the `references` edge of the same pair, but a receiver call (`this`, `base`, or a bind visible
 in the same file) is left out of the references pass and spends no lookup there; a `decorate` ref reads `<name>Attribute`
 before `<name>`; every other ref is resolved as before.
@@ -104,7 +116,7 @@ The accepted gap (the plan's Decision 3). A supertype, and a field or member it 
 is resolved in that file's scope, whose imports are not this file's wanted keys. Such an edge is refreshed when this file
 or the named file changes, and may stay stale when only a third file changes, until `graph build --full`.
 
-It imports only `graph_model`, `graph_http` and `graph_select`, and the parser worker does not import it.
+It imports only `graph_model`, `graph_bind`, `graph_http` and `graph_select`, and the parser worker does not import it.
 """
 
 from __future__ import annotations
@@ -116,6 +128,7 @@ from dataclasses import dataclass
 from itertools import chain
 from typing import Protocol
 
+from agentflow.graph_bind import ENTITY_SETS, is_abstract_type
 from agentflow.graph_http import CALL, HTTP, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, match, seg_keys, split_key
 from agentflow.graph_model import (JS_LANGS, SIGNATURE_MAX, Bind, Def, Edge, Facts, Import, Node, Ref, Route, module, node_id,
                                    proto_candidates, text)
@@ -129,6 +142,7 @@ MAX_GO_SEGMENTS = 32  # a Go import path with more segments names no directory a
 MAX_HTTP_WORK = 1_000_000  # provider paths read, candidate files visited, routes tabled and scored for one file's calls
 HANDLER_WINDOW = 3  # a route's handler may start this many lines below it (an attribute or decorator sits above the method)
 INHERIT_DEPTH = 4  # the levels of supertypes a member is looked up in
+MAX_IMPL_FILES = 1000  # the files that name one abstract type in a base list that are read for its implementations
 _METHODS = ("method", "function")
 _GO_PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _GO_VERSION = re.compile(r"v[0-9]+")
@@ -267,6 +281,8 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
     if facts.lang in NAMESPACE_LANGS:
         keys.add(_ns_key(facts.lang, facts.package))
         keys.update(_type_key(facts.lang, facts.package, d.name) for d in facts.defs if d.kind == "class")
+    if facts.lang == "csharp":
+        keys.update(_impl_key(facts.lang, _short(r.name)) for r in facts.refs if r.how == "inherit")
     if facts.lang == "go" and not _go_test(path):
         directories = _directories(path)
         keys.update(_godir_key(directories[k:]) for k in range(len(directories) or 1))  # a root file: `godir:`
@@ -348,6 +364,22 @@ def _ns_key(lang: str, namespace: str) -> str:
 
 def _type_key(lang: str, namespace: str, name: str) -> str:
     return f"type:{lang}:{namespace}.{name}" if namespace else f"type:{lang}:{name}"
+
+
+def _short(name: str) -> str:
+    """The last segment of a dotted name."""
+    return name.rpartition(".")[2]
+
+
+def _impl_key(lang: str, short: str) -> str:
+    """The key of a type name written in a base list: a file provides it for each base it names, and a file that declares
+    an abstract type of that short name wants it, to find the types that implement it."""
+    return f"impl:{lang}:{short}"
+
+
+def _abstract_types(facts: Facts) -> list[Def]:
+    """The type definitions of a C# file that cannot be built themselves (an interface, an abstract class)."""
+    return [d for d in facts.defs if d.kind == "class" and is_abstract_type(facts.lang, d.signature)]
 
 
 def _own_namespaces(lang: str, package: str) -> list[str]:
@@ -497,6 +529,8 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
                 keys.add(key)
     if facts.lang in NAMESPACE_LANGS:
         keys |= _namespace_wanted(facts)
+    if facts.lang == "csharp":
+        keys.update(_impl_key(facts.lang, _short(d.name)) for d in _abstract_types(facts))
     if facts.lang == "go":
         keys |= _go_wanted(path, facts)
     if facts.lang == "proto":
@@ -551,6 +585,7 @@ class _Lookups:
     def __init__(self, index: Index) -> None:
         self.index = index
         self.memo: dict[str, Sequence[str]] = {}
+        self.read: dict[str, Facts | None] = {}
         self.spent = 0
         self.charged = False
 
@@ -565,7 +600,10 @@ class _Lookups:
         return found
 
     def facts(self, path: str) -> Facts | None:
-        return self.index.facts(path)
+        """The facts of `path`, read from the index once per file's resolution."""
+        if path not in self.read:
+            self.read[path] = self.index.facts(path)
+        return self.read[path]
 
     def others(self, key: str, path: str) -> bool:
         """Whether a file other than `path` provides `key`."""
@@ -1048,6 +1086,33 @@ class _Flow:
         return []
 
 
+    def stores(self, ref: Ref) -> list[tuple[str, str]]:
+        """The entity types a `call` ref reads or writes. `x.m`, where `x` is a bind typed with an entity set
+        (`DbSet<Order>`): the set's argument. `x.Y.m`, where `x` is a bind whose type has an `entity` wire `<Type>.Y`: that
+        wire's entity. Either is resolved in the scope of the file that wrote it (the bind's, the wire's: Decision 3)."""
+        parts = ref.name.split(".")
+        if parts[0] == "this":
+            parts = parts[1:]
+        if len(parts) not in (2, 3):
+            return []
+        found = self._receiver(ref, parts[0])
+        if found is None:
+            return []
+        file, bind = found
+        if len(parts) == 2:
+            scope = self.scope_of(file)
+            if scope is None or not bind.args or _short(bind.type) not in ENTITY_SETS.get(self.scope.lang, ()):
+                return []
+            return scope.types(bind.args[0])
+        out: list[tuple[str, str]] = []
+        for holder, name in self._type_of(file, bind):
+            scope = self.scope_of(holder)
+            for wire in scope.facts.wires if scope is not None else ():
+                if wire.how == "entity" and wire.src == f"{name}.{parts[1]}":
+                    out.extend(scope.types(wire.dst))
+        return list(dict.fromkeys(out))
+
+
 def _innermost(own: Mapping[str, Def], line: int, kinds: tuple[str, ...] | None) -> Def | None:
     """The definition of `own` (of one of `kinds`, when given) that contains `line` and starts latest, ending earliest."""
     best: Def | None = None
@@ -1294,11 +1359,55 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
                     hits = [(file, name) for file, name in statics.get(ref, ())
                             if name == ref.name and parts[0][:1].isupper() and flow.scope.kind(file, name) in _METHODS]
                 link(src, "calls", hits)
+                link(src, "stores", flow.stores(ref), "heuristic")
+
+    def wiring(flow: _Flow) -> None:
+        """`binds` from the file's registrations (`exact`, `heuristic` among several pairs) and mediator handlers."""
+        for wire in facts.wires:
+            if wire.how == "register":
+                pairs = [(a, b) for a in flow.scope.types(wire.src) for b in flow.scope.types(wire.dst) if a != b]
+                for a, b in pairs:
+                    add(symbol(*a), symbol(*b), "binds", "exact" if len(pairs) == 1 else "heuristic")
+            elif wire.how == "handles" and wire.dst in own:
+                for a in flow.scope.types(wire.src):
+                    add(symbol(*a), symbol(path, wire.dst), "binds", "exact")
+
+    def implementations(flow: _Flow) -> None:
+        """`binds` from each abstract type of the file to the classes that name it in a base list, `heuristic`, when the
+        class is in the type's namespace, imports it or writes it qualified, and there are at most `MAX_SAME_NAME`."""
+        abstracts = _abstract_types(facts)
+        if not abstracts:
+            return
+        by_short: dict[str, list[Def]] = {}
+        for abstract in abstracts:
+            by_short.setdefault(_short(abstract.name), []).append(abstract)
+        names = {path}
+        for short in by_short:
+            names.update(flow.lookups.providers(_impl_key(facts.lang, short)))
+        found: dict[str, dict[tuple[str, str], None]] = {a.name: {} for a in abstracts}
+        for file in sorted(names)[:MAX_IMPL_FILES]:  # each file is read once, whatever the number of abstract types
+            other = facts if file == path else flow.lookups.facts(file)
+            if other is None:
+                continue
+            classes = {d.name for d in other.defs if d.kind == "class"}
+            near = other.package == facts.package or any(i.level == 0 and i.module == facts.package for i in other.imports)
+            for ref in other.refs:
+                if ref.how != "inherit" or ref.scope not in classes:
+                    continue
+                for abstract in by_short.get(_short(ref.name), ()):
+                    if (file, ref.scope) != (path, abstract.name) and (near or ref.name == _join(facts.package, abstract.name)):
+                        found[abstract.name][(file, ref.scope)] = None
+            if all(len(hits) > MAX_SAME_NAME for hits in found.values()):
+                break
+        for abstract in abstracts:
+            if len(found[abstract.name]) <= MAX_SAME_NAME:
+                for file, name in found[abstract.name]:
+                    add(symbol(path, abstract.name), symbol(file, name), "binds", "heuristic")
 
     if facts.lang in NAMESPACE_LANGS:
         flow = _Flow(TypeScope(path, facts, index, _Lookups(index)))
         imported, reached = _namespace_reach(flow.scope, flow.skip)
-        for step in (lambda: code(flow, reached), lambda: handled(flow)):
+        for step in (lambda: code(flow, reached), lambda: handled(flow), lambda: wiring(flow), lambda: implementations(flow)):
             try:
                 step()
             except _Spent:

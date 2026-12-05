@@ -1,20 +1,23 @@
-"""graph_resolve's K9a code edges for C#: `handled_by`, `calls` and `inherits`, and the references pass beside them."""
+"""graph_resolve's K9a code edges for C#: `handled_by`, `calls`, `inherits`, `binds` and `stores`, and the references
+pass beside them."""
 
 from __future__ import annotations
 
 import pytest
 
-from agentflow.graph_model import Bind, Def, Facts, Import, Ref, Route
-from agentflow.graph_resolve import HANDLER_WINDOW, INHERIT_DEPTH, MAX_SAME_NAME, enclosing_type, resolve, wanted
+from agentflow.graph_model import Bind, Def, Facts, Import, Ref, Route, Wire
+from agentflow.graph_resolve import (HANDLER_WINDOW, INHERIT_DEPTH, MAX_LOOKUPS, MAX_SAME_NAME, enclosing_type, provided,
+                                     resolve, wanted)
 from agentflow.tests.test_graph_resolve import Idx, _edges
 from agentflow.tests.test_graph_resolve_jvm import CS, Counting
 
 
-def _cs(package, imports=(), defs=(), refs=(), binds=(), routes=()):
+def _cs(package, imports=(), defs=(), refs=(), binds=(), routes=(), wires=()):
     return Facts(lang="csharp", package=package, imports=tuple(imports), defs=tuple(defs), refs=tuple(refs),
-                 binds=tuple(binds), routes=tuple(routes))
+                 binds=tuple(binds), routes=tuple(routes), wires=tuple(wires))
 
 
+def _iface(name, line=1, end=50): return Def(name, "class", line, end, f"public interface {name}", "", True)
 def _cls(name, line=1, end=50): return Def(name, "class", line, end, "", "", True)
 def _meth(name, line=2, end=None): return Def(name, "method", line, end or line, "", "", True)
 def _call(name, line, scope): return Ref(name, line, scope, "call")
@@ -348,3 +351,187 @@ def test_every_key_resolve_asks_is_wanted_for_the_k9_facts():
     unwanted = {k for k in spy.asked if not covered(k, want)}
     assert all(covered(k, exempt) for k in unwanted), {k for k in unwanted if not covered(k, exempt)}
     assert unwanted, "the fixture should exercise the exemption"
+
+
+def _binds(resolved):
+    return [(e.src.split(":", 2)[2], e.dst.split(":", 2)[2], e.confidence, e.origin) for e in resolved[1] if e.kind == "binds"]
+
+
+def test_registration_binds():
+    files = {
+        "IOrderService.cs": _cs("App.Orders", defs=[_iface("IOrderService")]),
+        "OrderService.cs": _cs("App.Svc", defs=[_cls("OrderService")]),
+    }
+    program = _cs("App", imports=[Import("App.Orders", "*", "", 0, 1), Import("App.Svc", "*", "", 0, 2)],
+                  wires=[Wire("register", "IOrderService", "OrderService", 4)])
+    assert _kind("Program.cs", program, files, "binds") == [
+        ("IOrderService.cs#IOrderService", "OrderService.cs#OrderService", "exact")]
+    selfish = _cs("App", imports=program.imports, wires=[Wire("register", "OrderService", "OrderService", 4)])
+    assert _kind("Program.cs", selfish, files, "binds") == []
+    unknown = _cs("App", imports=program.imports, wires=[Wire("register", "IOrderService", "Missing", 4)])
+    assert _kind("Program.cs", unknown, files, "binds") == []
+
+
+def test_several_types_of_one_name_make_heuristic_registration_binds():
+    files = {"a/IRepo.cs": _cs("App", defs=[_iface("IRepo")]), "b/IRepo.cs": _cs("App", defs=[_iface("IRepo")]),
+             "Repo.cs": _cs("App", defs=[_cls("Repo")])}
+    program = _cs("App", wires=[Wire("register", "IRepo", "Repo", 4)])
+    assert _kind("Program.cs", program, files, "binds") == [
+        ("a/IRepo.cs#IRepo", "Repo.cs#Repo", "heuristic"), ("b/IRepo.cs#IRepo", "Repo.cs#Repo", "heuristic")]
+
+
+def test_mediator_binds():
+    files = {"PlaceOrder.cs": _cs("App.Orders", defs=[_cls("PlaceOrder")])}
+    handler = _cs("App.Orders", defs=[_cls("PlaceOrderHandler"), _meth("PlaceOrderHandler.Handle", 3)],
+                  wires=[Wire("handles", "PlaceOrder", "PlaceOrderHandler.Handle", 3)])
+    assert _kind("PlaceOrderHandler.cs", handler, files, "binds") == [
+        ("PlaceOrder.cs#PlaceOrder", "PlaceOrderHandler.cs#PlaceOrderHandler.Handle", "exact")]
+    none = _cs("App.Orders", defs=[_cls("PlaceOrderHandler")], wires=[Wire("handles", "PlaceOrder", "PlaceOrderHandler.Handle", 3)])
+    assert _kind("PlaceOrderHandler.cs", none, files, "binds") == []  # the handler is not a definition of this file
+
+
+def _impl(i, package="App.Time", base="IClock", imports=()):
+    name = f"Clock{i}"
+    return f"Time/{name}.cs", _cs(package, imports=imports, defs=[_cls(name)], refs=[Ref(base, 1, name, "inherit")])
+
+
+def test_implementations_bind_heuristically():
+    clock = _cs("App.Time", defs=[_iface("IClock")])
+
+    def got(*impls, extra=None):
+        files = {"Time/IClock.cs": clock, **dict(impls), **(extra or {})}
+        return _kind("Time/IClock.cs", clock, files, "binds")
+
+    assert got(_impl(1)) == [("Time/IClock.cs#IClock", "Time/Clock1.cs#Clock1", "heuristic")]
+    assert [d for _, d, _ in got(_impl(1), _impl(2))] == ["Time/Clock1.cs#Clock1", "Time/Clock2.cs#Clock2"]
+    assert len(got(*[_impl(i) for i in range(MAX_SAME_NAME)])) == MAX_SAME_NAME
+    assert got(*[_impl(i) for i in range(MAX_SAME_NAME + 1)]) == []
+    # another IClock that this implementer neither imports nor shares a namespace with
+    assert got(_impl(1, package="Other.Ns")) == []
+    assert [d for _, d, _ in got(_impl(1, package="Other.Ns", imports=[Import("App.Time", "*", "", 0, 1)]))] == ["Time/Clock1.cs#Clock1"]
+    assert [d for _, d, _ in got(_impl(1, package="Other.Ns", base="App.Time.IClock"))] == ["Time/Clock1.cs#Clock1"]
+    assert got(_impl(1, package="Other.Ns", base="Elsewhere.IClock")) == []
+    base =_cs("App.Time", defs=[_cls("Base")])
+    sub = {"Time/Sub.cs": _cs("App.Time", defs=[_cls("Sub")], refs=[Ref("Base", 1, "Sub", "inherit")])}
+    assert _kind("Time/Base.cs", base, {"Time/Base.cs": base, **sub}, "binds") == []  # a class that is not abstract binds nothing
+
+
+def test_many_abstract_types_and_many_unrelated_implementers_read_each_file_once():
+    names = [f"I{i}" for i in range(30)]
+    many = _cs("App.Time", defs=[_iface(n) for n in names])
+    # 1,200 files in unrelated namespaces, each inheriting every interface by its bare name: none qualifies
+    others = {
+        f"Other/C{j}.cs": _cs(f"Other.N{j}", defs=[_cls(f"C{j}")], refs=[Ref(n, 1, f"C{j}", "inherit") for n in names])
+        for j in range(1_200)
+    }
+
+    class Reads(Counting):
+        def __init__(self, facts):
+            super().__init__(facts)
+            self.reads: list[str] = []
+
+        def facts(self, path):
+            self.reads.append(path)
+            return super().facts(path)
+
+    idx = Reads({"Time/Many.cs": many, **others})
+    got = [e for e in _edges("Time/Many.cs", many, idx) if e[0] == "binds"]
+    assert got == []  # no implementer shares the namespace, imports it or writes it qualified
+    assert len(idx.reads) == len(set(idx.reads)) <= 1_000  # one read per file, not one per interface and file
+
+
+def test_an_abstract_class_binds_its_subclasses_and_an_implementer_in_the_same_file_counts():
+    shape = Def("Shape", "class", 1, 9, "public abstract class Shape", "", True)
+    both = _cs("App", defs=[shape, _cls("Circle", 10, 20)], refs=[Ref("Shape", 10, "Circle", "inherit")])
+    assert _kind("Shape.cs", both, {"Shape.cs": both}, "binds") == [("Shape.cs#Shape", "Shape.cs#Circle", "heuristic")]
+
+
+def test_registration_and_implementation_sit_side_by_side():
+    iface = _cs("App", defs=[_iface("IOrderService")])
+    impl = _cs("App", defs=[_cls("OrderService")], refs=[Ref("IOrderService", 1, "OrderService", "inherit")])
+    program = _cs("App", wires=[Wire("register", "IOrderService", "OrderService", 4)])
+    files = {"IOrderService.cs": iface, "OrderService.cs": impl, "Program.cs": program}
+    idx = Idx(files)
+    by_registration = _binds(resolve("r", "Program.cs", program, idx))
+    by_implementation = _binds(resolve("r", "IOrderService.cs", iface, idx))
+    assert by_registration == [("IOrderService.cs#IOrderService", "OrderService.cs#OrderService", "exact", "Program.cs")]
+    assert by_implementation == [("IOrderService.cs#IOrderService", "OrderService.cs#OrderService", "heuristic", "IOrderService.cs")]
+
+
+def test_stores_through_a_db_context_and_a_db_set():
+    files = {
+        "Order.cs": _cs("App", defs=[_cls("Order")]),
+        "ShopDb.cs": _cs("App", defs=[_cls("ShopDb")], wires=[Wire("entity", "ShopDb.Orders", "Order", 5)]),
+    }
+    place = _meth("OrderService.Place", 3, 9)
+    through_context = _cs("App", defs=[_cls("OrderService"), place], binds=[Bind("OrderService", "_db", "ShopDb", (), "field", 2)],
+                          refs=[_call("_db.Orders.Add", 4, "OrderService.Place")])
+    assert _kind("OrderService.cs", through_context, files, "stores") == [
+        ("OrderService.cs#OrderService.Place", "Order.cs#Order", "heuristic")]
+    through_set = _cs("App", defs=[_cls("OrderService"), place], binds=[Bind("OrderService", "_set", "DbSet", ("Order",), "field", 2)],
+                      refs=[_call("_set.Add", 4, "OrderService.Place")])
+    assert _kind("OrderService.cs", through_set, files, "stores") == [("OrderService.cs#OrderService.Place", "Order.cs#Order", "heuristic")]
+    other_member = _cs("App", defs=through_context.defs, binds=through_context.binds, refs=[_call("_db.Other.Add", 4, "OrderService.Place")])
+    assert _kind("OrderService.cs", other_member, files, "stores") == []  # no entity wire for `ShopDb.Other`
+    not_a_set = _cs("App", defs=through_set.defs, binds=[Bind("OrderService", "_set", "List", ("Order",), "field", 2)],
+                    refs=through_set.refs)
+    assert _kind("OrderService.cs", not_a_set, files, "stores") == []
+    no_arg = _cs("App", defs=through_set.defs, binds=[Bind("OrderService", "_set", "DbSet", (), "field", 2)], refs=through_set.refs)
+    assert _kind("OrderService.cs", no_arg, files, "stores") == []
+
+
+def test_an_entity_is_resolved_in_the_context_files_scope():
+    files = {
+        "Domain/Order.cs": _cs("Domain", defs=[_cls("Order")]),
+        "Data/ShopDb.cs": _cs("Data", imports=[Import("Domain", "*", "", 0, 1)], defs=[_cls("ShopDb")],
+                              wires=[Wire("entity", "ShopDb.Orders", "Order", 5)]),
+    }
+    svc = _cs("App", imports=[Import("Data", "*", "", 0, 1)], defs=[_cls("Svc"), _meth("Svc.Go", 3, 9)],
+              binds=[Bind("Svc", "_db", "ShopDb", (), "field", 2)], refs=[_call("_db.Orders.Add", 4, "Svc.Go")])
+    assert _kind("Svc.cs", svc, files, "stores") == [("Svc.cs#Svc.Go", "Domain/Order.cs#Order", "heuristic")]  # Svc cannot see Domain
+
+
+def test_hostile_wiring():
+    cycle_files = {"I.cs": _cs("App", defs=[_iface("I")]), "T.cs": _cs("App", defs=[_cls("T")])}
+    cycle = _cs("App", wires=[Wire("register", "I", "T", 1), Wire("register", "T", "I", 2)])
+    got = _kind("Program.cs", cycle, cycle_files, "binds")
+    assert got == [("I.cs#I", "T.cs#T", "exact"), ("T.cs#T", "I.cs#I", "exact")]
+    many = {f"impl/C{i}.cs": _cs("App", defs=[_cls(f"C{i}")], refs=[Ref("I", 1, f"C{i}", "inherit")]) for i in range(500)}
+    iface = cycle_files["I.cs"]
+    assert _kind("I.cs", iface, {**many, "I.cs": iface}, "binds") == []
+    wires = [Wire("register", "I", "I", n) for n in range(100)] + [Wire("register", "I", "T", n) for n in range(100)]
+    heavy = _cs("App", wires=wires)
+    idx = Counting({**cycle_files, **many, "Program.cs": heavy})
+    edges = [e for e in resolve("r", "Program.cs", heavy, idx)[1] if e.kind == "binds"]
+    assert len(edges) == 1 and idx.asked <= MAX_LOOKUPS
+
+
+def test_impl_keys_are_wanted_and_provided():
+    clock = _cs("App.Time", defs=[_iface("IClock"), Def("IClock.Nested", "class", 3, 4, "public interface Nested", "", True),
+                                  _cls("Plain"), Def("Shape", "class", 9, 10, "public abstract class Shape", "", True)])
+    assert {k for k in wanted("IClock.cs", clock) if k.startswith("impl:")} == {
+        "impl:csharp:IClock", "impl:csharp:Nested", "impl:csharp:Shape"}
+    _, impl = _impl(1)
+    assert provided("Clock1.cs", impl) >= {"impl:csharp:IClock"}
+    qualified = _cs("Other", defs=[_cls("X")], refs=[Ref("App.Time.IClock", 1, "X", "inherit"), Ref("Other", 2, "X", "type")])
+    assert {k for k in provided("X.cs", qualified) if k.startswith("impl:")} == {"impl:csharp:IClock"}
+    plain = _cs("Other", defs=[_cls("Y")], refs=[Ref("IClock", 1, "Y", "type")])
+    assert not [k for k in provided("Y.cs", plain) if k.startswith("impl:")]  # only a base list provides it
+    changed = _cs("App.Time", defs=[_cls("Clock1")], refs=[Ref("IClock", 1, "Clock1", "inherit")])
+    unrelated = _cs("App.Time", defs=[_cls("Clock1")], refs=[Ref("IOther", 1, "Clock1", "inherit")])
+    assert wanted("IClock.cs", clock) & provided("Clock1.cs", changed)  # a base list that gains IClock re-resolves the interface
+    assert not wanted("IClock.cs", clock) & {k for k in provided("Clock1.cs", unrelated) if k.startswith("impl:")}
+
+    class Spy(Idx):
+        asked: set[str] = set()
+
+        def providers(self, key: str) -> list[str]:
+            self.asked.add(key)
+            return super().providers(key)
+
+    files = {"IClock.cs": clock, "Clock1.cs": changed}
+    spy = Spy(files)
+    spy.asked = set()
+    resolve("r", "IClock.cs", clock, spy)
+    assert "impl:csharp:IClock" in spy.asked
+    assert spy.asked <= wanted("IClock.cs", clock) | {k for k in spy.asked if k.startswith("ns:")}

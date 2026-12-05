@@ -646,7 +646,7 @@ def enclosing_type(scope: str, own: Mapping[str, Def]) -> str   # the type ownin
     - `x.m` where `x`'s `Bind.type` head is in `ENTITY_SETS` gives a `stores` edge from the scope to `types(args[0])`;
     - `x.Y.m` where `x`'s bind type `T` resolves to a file whose `entity` wire has `src == "<T>.Y"` gives a `stores` edge to that wire's `dst`, resolved in `T`'s file's scope (Decision 3).
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_registration_binds`: `Program.cs` with `Wire("register", "IOrderService", "OrderService", 4)` and usings of both namespaces gives `("binds", "IOrderService.cs#IOrderService", "OrderService.cs#OrderService", "exact")`. A self-registration gives none.
   - `test_mediator_binds`: `Wire("handles", "PlaceOrder", "PlaceOrderHandler.Handle", 3)` gives `binds` from `PlaceOrder` to `PlaceOrderHandler.Handle`, `exact`.
   - `test_implementations_bind_heuristically` (Success criterion 4):
@@ -659,10 +659,10 @@ def enclosing_type(scope: str, own: Mapping[str, Def]) -> str   # the type ownin
   - `test_stores_through_a_db_context_and_a_db_set`: `OrderService.Place` with `Bind(..., "_db", "ShopDb", ...)` and ref `_db.Orders.Add`, where `ShopDb.cs` has `Wire("entity", "ShopDb.Orders", "Order", 5)`, gives `("stores", "...#OrderService.Place", "Order.cs#Order", "heuristic")`. A `Bind` typed `DbSet` with `args=("Order",)` and ref `_set.Add` gives the same edge.
   - `test_hostile_wiring` (Hostile input): a binding cycle (`I → T` and `T → I` registered), 500 implementers of one interface, and a registration naming itself each give a bounded edge set and no exception, within `MAX_LOOKUPS`.
   - `test_impl_keys_are_wanted_and_provided`: the `provided` and `wanted` sets above, and a change to an implementer's base list re-resolves the interface's file (`Idx` with the keys).
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Resolve C# registrations, mediator handlers, implementations and entity sets into binds and stores edges."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Resolve C# registrations, mediator handlers, implementations and entity sets into binds and stores edges."
 
 ---
 
