@@ -230,17 +230,17 @@ graph_report.status_json(meta, counts, now, languages=None, *, behind=None, drop
 
   `status_lines`' first line becomes `graph: <sha12>, built <age>, <n> commits behind <base>` (`1 commit behind` in the singular) when `behind >= 1`, and is unchanged when `behind` is 0 or None, so existing status tests pass unchanged. `dropped_line` goes after the left-out line.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_behind_counts_commits` (temp repo, three commits): `behind(repo, c1, c3) == 2`; `behind(repo, c3, c3) == 0`; `behind(repo, "x", c3) is None`; `behind(repo, "-n", c3) is None`; `behind(repo, "0"*40, c3) is None`.
   - `test_dropped_sums_notes`: file rows with notes `"dropped 2 definitions with names outside [A-Za-z0-9_$.]"`, `"cut imports from 900 to 500; dropped 1 references with names outside [A-Za-z0-9_$.]"`, `"cut sections to 200"` and `""` give `{"definitions": 2, "references": 1, "cut": 2}`. A note `"dropped 99999999999 x with names outside"` (over 9 digits) adds nothing.
   - `test_graph_cli.py::test_status_shows_behind_and_dropped`: build a fixture repo, commit once more on its base branch without building; `graph status` prints `1 commit behind`; with a `.py` file holding `def café(): ...`, it prints a `dropped:` line naming `definitions`; `graph status --json` has `"behind": 1` and `"dropped": {"definitions": 1}`.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_git.py agentflow/tests/test_graph_store.py agentflow/tests/test_graph_cli.py -k "behind or dropped"`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_git.py agentflow/tests/test_graph_store.py agentflow/tests/test_graph_cli.py -k "behind or dropped"`. Expected: FAIL.
+- [x] **Step 3: Implement.**
   - `graph_git.behind` uses `_git` and `_is_id`, as `_rev` does, with a 64-byte output limit, and parses one int.
   - `graph_store.dropped` reads `SELECT note FROM files WHERE note != ''` and applies anchored regexes to each `"; "` part: `^dropped (\d{1,9}) ([a-z_]{1,32}) with names outside` and `^cut [a-z_]{1,32} (from \d{1,9} )?to \d{1,9}$`. A part cut short by `graph_build`'s `NOTE_MAX` matches neither and counts nothing.
   - In `_graph_read`'s status branch, `behind` comes from the store's `meta["commit"]` and `graph_git.base_commit(repo, base)`, with `base` from `cfg.project.base_branch`, or `graph_workspace.settings_for(member).base_branch` for a member with no pack (as `_graph_all` does). With a snapshot (inside a run), `behind` is None.
-- [ ] **Step 4: Run the tests to see them pass**, plus the whole of `test_graph_cli.py` and `test_graph_report*.py` if present. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Show in graph status how far an index is behind its base branch and how many names its extractors dropped."
+- [x] **Step 4: Run the tests to see them pass**, plus the whole of `test_graph_cli.py` and `test_graph_report*.py` if present. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Show in graph status how far an index is behind its base branch and how many names its extractors dropped."
 
 ---
 

@@ -979,6 +979,17 @@ def test_build_in_a_no_pack_repository_needs_the_key(workspace, user_file, monke
     assert code == 1 and out.startswith("error: ") and "config.yaml" in out
 
 
+def test_status_in_a_no_pack_repository_says_how_far_behind_it_is(workspace, monkeypatch, capsys):
+    # a repository with no pack is read only through `--all` (a single `graph status` needs a pack)
+    code, out = graph(capsys, "graph", "status", "--all")
+    assert code == 0 and "behind" not in blocks(out)["stray"]
+    commit_file(workspace.stray, "later.py", b"x = 1\n")
+    code, out = graph(capsys, "graph", "status", "--all")
+    first = blocks(out)["stray"].splitlines()[0]
+    assert code == 0 and re.fullmatch(r"graph: [0-9a-f]{12}, built .+, 1 commit behind \S+", first)
+    assert "behind" not in blocks(out)["lib"]
+
+
 def test_build_in_a_graph_off_pack_builds_with_the_key_on(workspace, user_file, monkeypatch, capsys):
     monkeypatch.chdir(workspace.app)
     code, out = graph(capsys, "graph", "build")
@@ -1200,6 +1211,58 @@ def test_status_counts_calls(workspace, capsys, monkeypatch):
     monkeypatch.chdir(workspace.lib)
     code, out = graph(capsys, "graph", "status")
     assert code == 0 and re.fullmatch(r"files \d+ · nodes \d+ · edges \d+ · routes \d+ · calls 1", out.splitlines()[1])
+
+
+def test_status_shows_behind_and_dropped(repo, capsys):
+    assert graph(capsys, "graph", "build")[0] == 0
+    code, out = graph(capsys, "graph", "status")
+    assert code == 0 and "behind" not in out and "dropped" not in out
+    data = json.loads(graph(capsys, "graph", "status", "--json")[1])
+    assert data["behind"] == 0 and data["dropped"] == {}
+    commit_file(repo, "later.py", b"x = 1\n")
+    code, out = graph(capsys, "graph", "status")
+    first = out.splitlines()[0]
+    assert code == 0 and re.fullmatch(r"graph: [0-9a-f]{12}, built .+, 1 commit behind main", first)
+    commit_file(repo, "later2.py", "def café():\n    return 1\n".encode())
+    code, out = graph(capsys, "graph", "status")
+    assert code == 0 and out.splitlines()[0].endswith(", 2 commits behind main") and "dropped" not in out
+    assert graph(capsys, "graph", "build")[0] == 0
+    code, out = graph(capsys, "graph", "status")
+    assert code == 0 and "behind" not in out
+    line = next(line for line in out.splitlines() if line.startswith("dropped:"))
+    assert "1 definitions" in line
+    data = json.loads(graph(capsys, "graph", "status", "--json")[1])
+    assert data["behind"] == 0 and data["dropped"] == {"definitions": 1}
+    commit_file(repo, "later3.py", b"x = 3\n")
+    assert json.loads(graph(capsys, "graph", "status", "--json")[1])["behind"] == 1
+
+
+def test_status_inside_a_run_does_not_say_how_far_behind(repo, monkeypatch, capsys):
+    assert graph(capsys, "graph", "build")[0] == 0
+    snapshot = pinned(repo)
+    commit_file(repo, "later.py", b"x = 1\n")
+    monkeypatch.setenv(graph_pin.ENV, str(snapshot))
+    code, out = graph(capsys, "graph", "status")
+    assert code == 0 and "behind" not in out
+    assert json.loads(graph(capsys, "graph", "status", "--json")[1])["behind"] is None
+
+
+def test_status_lines_say_commit_or_commits_behind():
+    meta = {"commit": "a" * 40, "built_at": "1000"}
+    one = graph_report.status_lines(meta, {}, 1000.0, {}, behind=1, base="main")[0]
+    many = graph_report.status_lines(meta, {}, 1000.0, {}, behind=3, base="main")[0]
+    assert one == f"graph: {'a' * 12}, built just now, 1 commit behind main"
+    assert many == f"graph: {'a' * 12}, built just now, 3 commits behind main"
+    for none in (0, None):
+        assert "behind" not in graph_report.status_lines(meta, {}, 1000.0, {}, behind=none, base="main")[0]
+
+
+def test_dropped_line_names_each_kind_and_the_cut_lists():
+    assert graph_report.dropped_line({}) is None
+    assert graph_report.dropped_line({"definitions": 0, "cut": 0}) is None
+    assert graph_report.dropped_line({"definitions": 12, "references": 3, "cut": 2}) == (
+        "dropped: 12 definitions, 3 references (names outside the identifier set); 2 lists cut at their cap")
+    assert graph_report.dropped_line({"cut": 1}) == "dropped: 1 list cut at its cap"
 
 
 def test_status_always_carries_calls_in_json_and_has_no_word_for_none(indexed, capsys):

@@ -1701,6 +1701,29 @@ def _graph_json(data: dict) -> str:
     return json.dumps(data, allow_nan=False)
 
 
+def _graph_base_branch(repo: Path) -> str | None:
+    """The repository's base branch: its pack's `project.base_branch`, else the engine's pick for a repository with no
+    pack (as `graph build --all` does); None when neither can be read, which only means "no behind count"."""
+    from agentflow import graph_build, pack
+    from agentflow.config import load_config
+
+    try:
+        config = pack.pack_config_path(repo)
+        if not config.is_file():  # no pack: the engine's pick, as `graph build` makes for such a member
+            return graph_build.Settings.engine(repo).base_branch
+        return load_config(config).project.base_branch
+    except Exception:  # a pack that does not load: no behind count
+        return None
+
+
+def _graph_behind(repo: Path, base: str, commit: str) -> int | None:
+    """How many commits `base` has that the indexed `commit` has not, or None when there is no such branch."""
+    from agentflow import graph_git
+
+    tip = graph_git.base_commit(repo, base)
+    return graph_git.behind(repo, commit, tip) if tip is not None else None
+
+
 def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = None) -> tuple[list[str], int] | None:
     """What `graph status`, `query`, `show` or `why` print and exit with, read from the repository's index in one
     pass (from the run's `snapshot` when there is one, never the live store then); None when there is no index to
@@ -1723,9 +1746,12 @@ def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = No
             if args.graph_command == "status":
                 counts = graph_store.counts(conn)
                 langs = report.language_states(graph_store.files(conn).values(), report.offered(meta))
+                base = _graph_base_branch(repo) if snapshot is None else None  # a run's snapshot is read as it was pinned
+                behind = _graph_behind(repo, base, commit) if base else None
+                lost = graph_store.dropped(conn)
                 if args.json:
-                    return [_graph_json(report.status_json(meta, counts, now, langs))], 0
-                return report.status_lines(meta, counts, now, langs), 0
+                    return [_graph_json(report.status_json(meta, counts, now, langs, behind=behind, dropped=lost))], 0
+                return report.status_lines(meta, counts, now, langs, behind=behind, dropped=lost, base=base or ""), 0
             if args.graph_command == "impact":
                 return _graph_impact(conn, repo, args, commit, snapshot)
             if args.graph_command == "query":
