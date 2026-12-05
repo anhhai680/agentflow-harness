@@ -36,7 +36,7 @@ This plan supersedes the earlier draft `docs/plans/2026-12-05-agentflow-knowledg
 
 ## Measurements
 
-> Filled in by the user before this plan is approved, by running the steps below from a normal shell in the main checkout, **outside any agentflow run**. Until the table holds numbers, Task 1 stops as `blocked`. The user gives the table and the two constants in the plan approval's request-changes note, and the refine round writes them here (decided 2026-12-05, plan question q1: A; Decision 25 holds).
+> Filled in by the user before this plan is approved, by running the steps below from a normal shell in the main checkout, **outside any agentflow run**. Until the table holds numbers, Task 1 stops as `blocked` (changed by task 1 question q1: B, below: the provisional budget is kept). The user gives the table and the two constants in the plan approval's request-changes note, and the refine round writes them here (decided 2026-12-05, plan question q1: A; Decision 25 holds).
 
 Steps (for the user):
 1. `agentflow workspace list --json` and `agentflow config show --effective workspace`: expect 17 repositories and `workspace.graph: true`.
@@ -52,6 +52,7 @@ Steps (for the user):
 - rev-parse total (step 3): not measured yet. If over 2 s, say so here: the dashboard starts a pass every 60 s.
 - Relink estimate: not measured yet.
 - `MAX_BUILDS_PER_PASS`: not measured yet. `PASS_BUDGET_S`: not measured yet. Date: not measured yet.
+- **Decided 2026-12-05 (task 1 question q1: B):** the plan was approved without these numbers, so K9w keeps the provisional constants, `MAX_BUILDS_PER_PASS = 2` and `PASS_BUDGET_S = 30.0`. Decision 25 stays open until a later measurement replaces them; Task 1 sets no budget and only records that it is provisional.
 
 ## Review Focus
 
@@ -65,7 +66,7 @@ Steps (for the user):
 
 ### Task 1: Record the measured refresh budget
 
-The numbers in "Measurements" replace the provisional budget before any code uses it (Decision 25). A document change only.
+The numbers in "Measurements" replace the provisional budget before any code uses it (Decision 25). A document change only. **Changed 2026-12-05 (q1: B):** nothing was measured, so this task keeps the provisional budget (2 and 30.0) and follows Steps 1b and 3b below instead of Steps 1 to 3.
 
 **Depends on:** none
 
@@ -73,12 +74,14 @@ The numbers in "Measurements" replace the provisional budget before any code use
 - Modify: `docs/agentflow-agentflow-knowledge-graph-k9-proposal.md` (§0, the sentence that starts "The bound is a constant"; Open Questions' resolved item 13)
 
 **Interfaces:**
-- Produces: the values of `MAX_BUILDS_PER_PASS: int` and `PASS_BUDGET_S: float`, which Task 3 writes into `graph_refresh.py`.
+- Produces: the values of `MAX_BUILDS_PER_PASS: int` and `PASS_BUDGET_S: float`, which Task 3 writes into `graph_refresh.py` (with q1: B, the provisional 2 and 30.0).
 
-- [ ] **Step 1: Read the "Measurements" section of this plan.** If any of `MAX_BUILDS_PER_PASS`, `PASS_BUDGET_S` or the date still says "not measured yet", stop with `status: blocked` and the summary "the refresh budget is not measured yet: the user runs the plan's Measurements steps outside a run". Never run `graph build` or `git fetch` yourself.
-- [ ] **Step 2: Check the constants against the rule** in Measurements step 5 using the table's delta column. If they disagree, stop with `needs_human` naming both values.
-- [ ] **Step 3: Update the proposal.** In §0, replace "provisionally 2 repositories or 30 seconds per pass, whichever comes first, replaced by numbers measured on the 17-repository workspace in the K9w plan's first task, before K9w ships" with "`MAX_BUILDS_PER_PASS` repositories or `PASS_BUDGET_S` seconds per pass, whichever comes first (<N> and <S>, measured on the 17-repository workspace on <date>)". In Open Questions' resolved item 13, replace "provisionally 2 repositories or 30 seconds per pass" with "<N> repositories or <S> seconds per pass, measured on <date>".
-- [ ] **Step 4: Commit.** Message: "Set the graph refresh budget from the measured workspace."
+- [x] **(Superseded by Step 1b, q1: B; skip.) Step 1: Read the "Measurements" section of this plan.** If any of `MAX_BUILDS_PER_PASS`, `PASS_BUDGET_S` or the date still says "not measured yet", stop with `status: blocked` and the summary "the refresh budget is not measured yet: the user runs the plan's Measurements steps outside a run". Never run `graph build` or `git fetch` yourself.
+- [x] **(Superseded by Step 1b, q1: B; skip.) Step 2: Check the constants against the rule** in Measurements step 5 using the table's delta column. If they disagree, stop with `needs_human` naming both values.
+- [x] **(Superseded by Step 3b, q1: B; skip.) Step 3: Update the proposal.** In §0, replace "provisionally 2 repositories or 30 seconds per pass, whichever comes first, replaced by numbers measured on the 17-repository workspace in the K9w plan's first task, before K9w ships" with "`MAX_BUILDS_PER_PASS` repositories or `PASS_BUDGET_S` seconds per pass, whichever comes first (<N> and <S>, measured on the 17-repository workspace on <date>)". In Open Questions' resolved item 13, replace "provisionally 2 repositories or 30 seconds per pass" with "<N> repositories or <S> seconds per pass, measured on <date>".
+- [x] **Step 1b (replaces Steps 1 and 2, q1: B): Keep the provisional budget.** Do not stop as `blocked`: the Measurements section records that the budget is provisional, `MAX_BUILDS_PER_PASS = 2` and `PASS_BUDGET_S = 30.0`. Never run `graph build` or `git fetch` yourself.
+- [x] **Step 3b (replaces Step 3, q1: B): Update the proposal.** In §0, replace "replaced by numbers measured on the 17-repository workspace in the K9w plan's first task, before K9w ships" with "to be replaced by numbers measured on the 17-repository workspace; K9w ships with these provisional values (decided 2026-12-05)". Leave Open Questions' resolved item 13's "provisionally 2 repositories or 30 seconds per pass" as it is, and add to Decision 25 one sentence: "The K9w plan was approved without the measurement, so K9w ships the provisional constants and this decision stays open until a measurement replaces them."
+- [x] **Step 4: Commit.** Message: "Record that the graph refresh budget stays provisional." (q1: B; the original message was "Set the graph refresh budget from the measured workspace.")
 
 ---
 

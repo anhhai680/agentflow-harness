@@ -169,8 +169,8 @@ Assumptions that carried design weight were grilled with the Open Questions on 2
   has not moved), applies the delta build of the ones that moved, at most a bounded number of repositories and a
   bounded time per pass, oldest first, then relinks the repositories it rebuilt. The bound is a constant in
   `graph_refresh.py`, not a config key: provisionally 2 repositories or 30 seconds per pass, whichever comes first,
-  replaced by numbers measured on the 17-repository workspace in the K9w plan's first task, before K9w ships
-  (Decision 25). The first full build of a large workspace therefore spreads over several passes. A pass never fetches, never runs inside a run
+  to be replaced by numbers measured on the 17-repository workspace; K9w ships with these provisional values
+  (decided 2026-12-05) (Decision 25). The first full build of a large workspace therefore spreads over several passes. A pass never fetches, never runs inside a run
   (`AGENTFLOW_RUN` or `AGENTFLOW_GRAPH_SNAPSHOT` set), and a failure is a note on that repository, never a stop.
 - **Visible age.** `graph status --all`, the Graph tab and the card show each index's commit, its age, how far behind
   its base branch it is, and whether a refresh pass is building it ("indexed 5 of 17"). A run's context pack heading
@@ -1153,7 +1153,7 @@ All decisions below were confirmed in grilling on 2026-12-05, when the proposal 
     the server writes nothing. SVG only, to 300 nodes; clusters default to directories, with "cluster by links" a
     switch.
 25. **Measure, then set the refresh budget (decided 2026-12-05).** The K9w plan's first task measures a pass on the
-    17-repository workspace; until then the budget is a provisional constant, never a config key.
+    17-repository workspace; until then the budget is a provisional constant, never a config key. The K9w plan was approved without the measurement, so K9w ships the provisional constants and this decision stays open until a measurement replaces them.
 26. **The card has a share, not a budget of its own (decided 2026-12-05).** `memory.context_max_tokens` stays 800 and
     the card takes at most 250 of it; a raise waits for `context_tokens` and `turns_to_first_edit` after K9b.
 
