@@ -931,6 +931,62 @@ def test_a_controller_and_a_client_in_one_file_give_both(exact):
     assert [(c.method, c.path) for c in f.calls] == [("GET", "/other/:/x")]
 
 
+# --- minimal APIs ---
+
+
+MINIMAL = '''var app = builder.Build();
+var api = app.MapGroup("/api"); var v1 = api.MapGroup("v1");
+v1.MapGet("/orders/{id:int}", (int id, IOrderService s) => s.Find(id));
+api.MapPost("/orders", OrderEndpoints.Create);
+app.MapGroup("/admin").MapDelete("/orders/{id}", Remove);
+app.MapMethods("/ping", new[] { "GET", "HEAD" }, () => "ok");
+'''
+
+
+def test_minimal_api_routes_and_handlers(exact):
+    f = _http(exact, MINIMAL, "Program.cs")
+    assert [(r.kind, r.method, r.path, r.name, r.handler) for r in f.routes] == [
+        ("http", "GET", "/api/v1/orders/:", "", "$handler_3"),
+        ("http", "POST", "/api/orders", "", "OrderEndpoints.Create"),
+        ("http", "DELETE", "/admin/orders/:", "", "Remove"),
+        ("http", "GET", "/ping", "", "$handler_6"),
+        ("http", "HEAD", "/ping", "", "$handler_6")]
+    assert [(r.line, r.signature) for r in f.routes][:2] == [(3, "GET /api/v1/orders/{id:int}"), (4, "POST /api/orders")]
+    assert f.notes == ()
+
+
+def test_a_minimal_api_lambda_in_a_method_names_its_scope(exact):
+    src = 'class Api { void Wire(WebApplication app) {\n  app.MapGet("/x", () => 1);\n} }\n'
+    (r,) = _http(exact, src, "Api.cs").routes
+    assert r.handler == "Api.Wire.$handler_2"
+
+
+def test_minimal_api_prefix_only_from_the_same_scope(exact):
+    src = ('class P {\n'
+           'static void A(WebApplication app) { var g = app.MapGroup("/a"); g.MapGet("/one", H); }\n'
+           'static void B() { g.MapGet("/two", H); }\n'
+           'static void C(WebApplication app) { var h = app.MapGroup("/c"); h = app.MapGroup("/d"); h.MapGet("/three", H); }\n'
+           'static void D(string path) { app.MapGet(path, H); }\n'
+           '}\n')
+    f = _http(exact, src, "P.cs")
+    assert [(r.path, r.handler) for r in f.routes] == [("/a/one", "H"), ("/two", "H"), ("/three", "H")]
+    assert f.notes == ("routes_skipped: 2",)
+
+
+def test_attribute_routes_have_no_handler_name(exact):
+    routes = _http(exact, ASPNET).routes
+    assert routes and all(r.handler == "" for r in routes)
+
+
+def test_a_thousand_groups_are_bounded(exact):
+    body = "".join(f'var g{i} = app.MapGroup("/g{i}");\n' for i in range(1000))
+    start = time.monotonic()
+    f = _http(exact, body + 'g999.MapGet("/x", H);\ng0.MapGet("/y", H);\n', "Big.cs")
+    assert time.monotonic() - start < 2
+    assert [r.path for r in f.routes] == ["/x", "/g0/y"]
+    assert f.notes == ("routes_skipped: 936",)  # each group past the 64 kept; `g999` is one of them, so its route has no prefix
+
+
 def test_attributes_stay_out_of_definitions_and_references(exact):
     f = _http(exact, ASPNET)
     assert [d.name for d in f.defs] == [

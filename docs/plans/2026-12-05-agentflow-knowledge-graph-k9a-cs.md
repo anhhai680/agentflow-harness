@@ -326,7 +326,7 @@ def note(self, parts: list[str], node, scope: str, how: str = "") -> None  # kee
   - A path that is not a literal is counted (`routes_skipped`), as K3c does.
   - The gate is the method names, per the plan's Decision 4.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_minimal_api_routes_and_handlers`, on this source:
 
     ```csharp
@@ -347,10 +347,10 @@ def note(self, parts: list[str], node, scope: str, how: str = "") -> None  # kee
   - `test_minimal_api_prefix_only_from_the_same_scope` (Review Focus 5): a group declared in `static void A()` and used in `static void B()` gives the route with no prefix. A group variable assigned twice gives no prefix and one `routes_skipped`. `MapGet(path, h)` with `path` a variable gives no route and one `routes_skipped`.
   - `test_attribute_routes_have_no_handler_name`: the existing controller test's routes all have `handler == ""`.
   - `test_a_thousand_groups_are_bounded` (Hostile input): 1,000 chained `MapGroup` declarations keep 64 groups, add `routes_skipped`, and parse in under 2 s.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it** in `read`. Groups are tracked per scope, in a dict keyed by `(scope, variable)` that is filled as the explicit stack meets `local_declaration_statement`s, in document order. Update the module docstring.
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read ASP.NET Core minimal API routes and the handlers they name."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it** in `read`. Groups are tracked per scope, in a dict keyed by `(scope, variable)` that is filled as the explicit stack meets `local_declaration_statement`s, in document order. Update the module docstring.
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read ASP.NET Core minimal API routes and the handlers they name."
 
 ---
 
