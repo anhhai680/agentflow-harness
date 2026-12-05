@@ -1999,7 +1999,7 @@ def _graph_all(args: argparse.Namespace) -> int:
     others. It is not `_run_all`: it includes the repositories with no pack when `workspace.graph` is on."""
     import time
 
-    from agentflow import graph_build, graph_links, graph_report, graph_store, graph_workspace
+    from agentflow import graph_build, graph_links, graph_refresh_run, graph_report, graph_store, graph_workspace
     from agentflow.doctor import printable
 
     building = args.graph_command == "build"
@@ -2022,6 +2022,10 @@ def _graph_all(args: argparse.Namespace) -> int:
     failed = False
     first = True
     shown_lines: list[str] = []
+    if not building:  # the last refresh pass, before the first block; none when there is no well-formed status file
+        if fresh := graph_report.refresh_lines(graph_refresh_run.read_status(), time.time()):
+            print("\n".join(fresh))
+            first = False  # the first block follows after a blank line
     for place in placed:
         member = place.member
         if not member.indexed:

@@ -10,7 +10,18 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from agentflow import graph_diagram, graph_links, graph_report, graph_runs, graph_store, graph_walk, graph_workspace, pack
+from agentflow import (
+    graph_diagram,
+    graph_links,
+    graph_refresh,
+    graph_refresh_run,
+    graph_report,
+    graph_runs,
+    graph_store,
+    graph_walk,
+    graph_workspace,
+    pack,
+)
 from agentflow.config import Config
 from agentflow.graph_impact import indexed_on
 
@@ -20,6 +31,7 @@ NO_LINKS = "no links yet: run `agentflow graph build --all`"
 LIVE_NOTE = "This run joins the index after it ends and the next `agentflow graph build`."
 TARGET_MAX = graph_walk.TEXT_MAX
 NAMES = ("view", "target", "max", "depth")
+FRESH_ROWS = 20  # the most index rows `freshness` lists
 UNREADABLE = (graph_store.Unusable, sqlite3.Error, TypeError, ValueError, OverflowError)
 
 
@@ -97,14 +109,30 @@ def _links(repo: Path) -> tuple[graph_links.LinkSet | None, str]:
     return graph_links.http_gated(links, graph_workspace.allowed_calls()), ""
 
 
+def freshness() -> dict | None:
+    """The last refresh pass for the Graph tab: None with no well-formed status file, else how many indexes are current,
+    whether a pass is running, the names dropped, and a row for each index that is not current (at most `FRESH_ROWS`),
+    each with only its label, a short commit, its date, how far behind it is and its state: never a note or a path."""
+    status = graph_refresh_run.read_status()
+    if status is None:
+        return None
+    rows = [{"label": r.label, "commit": r.commit[: graph_report.SHA_CHARS],
+             "indexed_on": indexed_on(None if r.built_at is None else int(r.built_at)), "behind": r.behind,
+             "state": r.state}
+            for r in status.repos if r.state not in graph_refresh.CURRENT_STATES]
+    return {"running": status.running, "current": status.current, "total": len(status.repos),
+            "dropped": sum(r.dropped for r in status.repos), "repos": rows[:FRESH_ROWS]}
+
+
 def info(repo: Path, cfg: Config | None) -> dict:
-    """`/api/info`'s `graph` value: whether this repository's graph is on, and whether the repos view has links to draw."""
+    """`/api/info`'s `graph` value: whether this repository's graph is on, whether the repos view has links to draw, and
+    the last refresh pass (`freshness`)."""
     enabled = cfg is not None and cfg.graph.enabled
     try:
         links, _ = _links(repo)
     except (OSError, ValueError, sqlite3.Error):
         links = None
-    return {"enabled": bool(enabled), "repos": links is not None}
+    return {"enabled": bool(enabled), "repos": links is not None, "freshness": freshness()}
 
 
 def diagram(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tuple[int, dict]:

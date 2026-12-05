@@ -12,7 +12,7 @@ const ROW = 60;   // an order's step down (across, for a trace)
 const LABEL_MAX = 22;
 const TRACE_TAB = "trace";
 
-const graphUi = { view: "module", target: "", depth: "", repos: false, request: 0 };
+const graphUi = { view: "module", target: "", depth: "", repos: false, freshness: null, request: 0 };
 
 // ---- pure rules (no DOM)
 
@@ -123,6 +123,17 @@ function indexedLine(answer) {
   return el("p", { class: "muted graph-indexed", text: rows.length ? "Indexed: " + rows.join("; ") : "No index of this repository yet." });
 }
 
+// The last refresh pass, from /api/info's graph.freshness: how many indexes are current, each one that is not, whether a
+// pass is running and how many names the extractors dropped. Every value is set as text; null when there is no status.
+function freshnessLine(f) {
+  if (!f) return null;
+  const parts = ["Indexes: " + f.current + " of " + f.total + " current"];
+  for (const r of f.repos || []) parts.push(r.label + " " + (r.behind ? r.behind + (r.behind === 1 ? " commit" : " commits") + " behind" : r.state));
+  if (f.running) parts.push("a refresh pass is running");
+  if (f.dropped) parts.push(f.dropped + (f.dropped === 1 ? " name" : " names") + " dropped");
+  return el("p", { class: "muted graph-fresh", text: parts.join(" \u00b7 ") });
+}
+
 function graphBody(answer) {
   if (Array.isArray(answer.candidates)) {
     return [el("p", { class: "muted", text: "More than one match. Pick one:" }),
@@ -143,7 +154,8 @@ function graphBody(answer) {
 }
 
 function drawGraph(answer, into) {
-  into.replaceChildren(indexedLine(answer), ...graphBody(answer));
+  const fresh = freshnessLine(graphUi.freshness);
+  into.replaceChildren(indexedLine(answer), ...(fresh ? [fresh] : []), ...graphBody(answer));
 }
 
 // ---- the Graph tab
@@ -207,6 +219,7 @@ function showGraph() {
 // What /api/info says: whether the tab shows, and whether the repos view is offered.
 function graphInfo(info) {
   graphUi.repos = !!(info && info.graph && info.graph.repos);
+  graphUi.freshness = (info && info.graph && info.graph.freshness) || null;
   const tab = $("tab-graph");
   if (tab) tab.hidden = !graphTabShown(info);
   renderGraphBar();

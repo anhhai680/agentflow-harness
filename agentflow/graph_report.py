@@ -16,7 +16,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
-from agentflow import graph_impact
+from agentflow import graph_impact, graph_refresh
 from agentflow.doctor import printable
 from agentflow.graph_http import CALL, HTTP, key_text
 from agentflow.graph_model import COARSE_ONLY, is_coarse
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from agentflow.graph_link import Row
     from agentflow.graph_links import LinkSet
     from agentflow.graph_model import Edge, Node
+    from agentflow.graph_refresh import Status
     from agentflow.graph_store import FileRow, Hit
     from agentflow.graph_workspace import CallLine, RelinkResult
 
@@ -363,6 +364,33 @@ def links_status_lines(links: LinkSet, now: float) -> list[str]:
         lines.append(f"  and {len(shown) - PAIRS_SHOWN} more pairs")
     if not counts:
         lines.append("  no repository's package is used by another one")
+    return lines
+
+
+def refresh_lines(status: Status | None, now: float) -> list[str]:
+    """The last refresh pass as `graph status --all` prints it before the first block: how many indexes are current and
+    whether a pass is running (else how long ago the last one ended), a row for each index that is not current, and
+    the names dropped across the workspace. `[]` for no status. The status file is untrusted: `read_status` has checked
+    its shape, and every label and note is printed cleaned all the same."""
+    if status is None:
+        return []
+    total = len(status.repos)
+    ended = status.started_at if status.finished_at is None else status.finished_at
+    when = "a pass is running" if status.running else f"last pass {_age(max(now - ended, 0.0))}"
+    lines = [f"refresh: {status.current} of {total} indexes current; {when}"]
+    for row in status.repos:
+        if row.state in graph_refresh.CURRENT_STATES:
+            continue
+        parts = [printable(row.label), row.state]
+        if row.behind is not None:
+            parts.append(f"{_plural(row.behind, 'commit')} behind")
+        if note := _clean_note(row.note):
+            parts.append(note)
+        lines.append("  " + "  ".join(parts))
+    dropped = [row.dropped for row in status.repos if row.dropped > 0]
+    if dropped:
+        lines.append(f"dropped: {_plural(sum(dropped), 'name')} across {_plural(len(dropped), 'repository', 'repositories')} "
+                     "(graph status in each says which)")
     return lines
 
 

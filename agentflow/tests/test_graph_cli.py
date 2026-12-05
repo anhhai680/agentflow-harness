@@ -15,7 +15,19 @@ import test_graph_workspace as wks
 from conftest import SPARSE_PACK, run_git
 from test_graph_build import need_grammars, spy_on_parser
 
-from agentflow import flow, graph_build, graph_links, graph_parse, graph_pin, graph_report, graph_store, layers, pack
+from agentflow import (
+    flow,
+    graph_build,
+    graph_links,
+    graph_parse,
+    graph_pin,
+    graph_refresh,
+    graph_refresh_run,
+    graph_report,
+    graph_store,
+    layers,
+    pack,
+)
 from agentflow.config import load_config
 from agentflow.graph_build import Result
 from agentflow.graph_model import Edge, Node
@@ -1377,3 +1389,57 @@ def test_diagram_off_still_reads(built, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(copy)
     code, out = graph(capsys, "graph", "diagram", "module", "pkg/cap.py")
     assert code == 0 and out.splitlines()[2] == "flowchart LR"
+
+
+# --- freshness: the last refresh pass, first in `graph status --all` ---
+
+
+def refresh_row(label: str, state: str = "current", *, behind: int | None = 0, dropped: int = 0, note: str = "") -> graph_refresh.RepoStatus:
+    return graph_refresh.RepoStatus(id=label, label=label, commit="a" * 40, built_at=1_700_000_000.0, behind=behind,
+                                    state=state, dropped=dropped, note=note)
+
+
+def write_refresh(rows: list[graph_refresh.RepoStatus], *, running: bool = False, finished_at: float | None = 100.0) -> Path:
+    status = graph_refresh.Status(running=running, started_at=50.0, finished_at=finished_at, repos=tuple(rows))
+    path = graph_refresh_run.graph_dir() / graph_refresh_run.STATUS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(graph_refresh.status_json(status)), encoding="utf-8")
+    return path
+
+
+def test_status_all_prints_the_refresh_line(workspace, capsys):
+    write_refresh([refresh_row("lib"), refresh_row("app", "moved", behind=3, dropped=7, note="base moved"),
+                   refresh_row("stray", "failed", behind=None, dropped=5, note="boom")])
+    code, out = graph(capsys, "graph", "status", "--all")
+    lines = out.splitlines()
+    assert code == 0 and lines[0].startswith("refresh: 1 of 3 indexes current; last pass ")
+    assert lines[0].endswith(" ago")
+    assert "  app  moved  3 commits behind  base moved" in lines
+    assert "  stray  failed  boom" in lines
+    head = lines[: next(i for i, line in enumerate(lines) if line.startswith("== "))]
+    assert not any(line.startswith("  lib") for line in head)  # a current repository gets no row
+    assert "dropped: 12 names across 2 repositories (graph status in each says which)" in lines
+    assert set(blocks(out)) == {"lib", "app", "stray"}  # the blocks follow, as before
+
+
+def test_status_all_without_a_refresh_file_prints_no_refresh_line(workspace, capsys):
+    code, out = graph(capsys, "graph", "status", "--all")
+    assert code == 0 and "refresh:" not in out
+
+
+def test_status_all_says_a_pass_is_running(workspace, capsys):
+    write_refresh([refresh_row("lib"), refresh_row("app")], running=True, finished_at=None)
+    code, out = graph(capsys, "graph", "status", "--all")
+    assert code == 0 and out.splitlines()[0] == "refresh: 2 of 2 indexes current; a pass is running"
+
+
+def test_status_all_ignores_a_bad_status_file(workspace, capsys):  # Review Focus 3
+    baseline_code, baseline = graph(capsys, "graph", "status", "--all")
+    path = write_refresh([refresh_row("lib")])
+    for payload in (b"not json", b"[" * 300_000,
+                    json.dumps(graph_refresh.status_json(graph_refresh.Status(
+                        False, 50.0, 100.0, (refresh_row("x\x1b[31mred"),)))).encode()):
+        path.write_bytes(payload)
+        code, out = graph(capsys, "graph", "status", "--all")
+        assert code == baseline_code and "refresh:" not in out and "\x1b" not in out
+        assert out == baseline

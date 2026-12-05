@@ -23,6 +23,7 @@ PASS_BUDGET_S = 30.0
 STATUS_BYTES_MAX = 262_144  # a status file larger than this is not read
 STATUS_ROWS_MAX = layers.MAX_WORKSPACE_ENTRIES  # one row per repository of the workspace
 STATES = ("current", "built", "moved", "busy", "failed", "no_commit", "refused")
+CURRENT_STATES = ("current", "built")  # the states in which an index is at its base commit
 NOTE_MAX = 200
 BUSY_NOTE = "another build is running"
 
@@ -102,7 +103,7 @@ class Status:
 
     @property
     def current(self) -> int:
-        return sum(1 for r in self.repos if r.state in ("current", "built"))
+        return sum(1 for r in self.repos if r.state in CURRENT_STATES)
 
 
 def status_json(status: Status) -> dict:

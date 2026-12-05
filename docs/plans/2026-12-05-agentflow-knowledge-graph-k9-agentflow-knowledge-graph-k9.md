@@ -340,15 +340,15 @@ def main(argv: Sequence[str]) -> int       # `--repo PATH` (repeatable); prints 
   - `graph_view.freshness() -> dict | None`: None with no status; else `{"running": bool, "current": int, "total": int, "dropped": int, "repos": [{"label", "commit" (12 hex), "indexed_on", "behind", "state"}]}`, only the rows not current, at most 20.
   - `graph.js` `freshnessLine(f)`: a `<p class="muted graph-fresh">` set as text, e.g. `Indexes: 15 of 17 current · Shop.Orders 3 commits behind · a refresh pass is running · 12 names dropped`; null when `f` is null.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_status_all_prints_the_refresh_line`: a valid `refresh.json`; `graph status --all` starts with `refresh: 1 of 2 indexes current`.
   - `test_status_all_ignores_a_bad_status_file` (Review Focus 3): for non-JSON, 300 KB of `[`, and a label holding `\x1b[31m`: no `refresh:` line, the exit code unchanged, no escape byte printed.
   - `test_info_has_freshness`: `graph_view.info(...)["freshness"]` has the shape above, and is None with no file.
   - `test_dashboard_js.py`: `freshnessLine` builds the text above from a sample, returns null for null, and sets a label holding `<b>x</b>` as text (`textContent` equals the label); the existing `innerHTML` scan stays green.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_view.py agentflow/tests/test_dashboard_js.py -k "refresh or freshness"`. Expected: FAIL.
-- [ ] **Step 3: Implement** to the interfaces; `graph.js` stores `graph.freshness` when `/api/info` is read and renders the line where it renders `indexedLine`.
-- [ ] **Step 4: Run the tests to see them pass**, plus the whole of `test_graph_view.py` and `test_dashboard_js.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Show each index's freshness and the dropped names in graph status --all and on the Graph tab."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_view.py agentflow/tests/test_dashboard_js.py -k "refresh or freshness"`. Expected: FAIL.
+- [x] **Step 3: Implement** to the interfaces; `graph.js` stores `graph.freshness` when `/api/info` is read and renders the line where it renders `indexedLine`.
+- [x] **Step 4: Run the tests to see them pass**, plus the whole of `test_graph_view.py` and `test_dashboard_js.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Show each index's freshness and the dropped names in graph status --all and on the Graph tab."
 
 ---
 

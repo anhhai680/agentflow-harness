@@ -2373,6 +2373,42 @@ def test_graph_js_labels_are_text():
         "viewBox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "class", "stroke-dasharray", "text-anchor", "data-kind"}
 
 
+FRESH = {"running": True, "current": 15, "total": 17, "dropped": 12, "repos": [
+    {"label": "Shop.Orders", "commit": "abcdef123456", "indexed_on": "2026-12-01", "behind": 3, "state": "moved"},
+    {"label": "Shop.Pay", "commit": "abcdef123456", "indexed_on": "2026-12-01", "behind": None, "state": "failed"}]}
+
+
+def test_freshness_line_text():
+    got = js(["graph.js"], GRAPH_DOM + "dump(freshnessLine(args))", FRESH)
+    assert got["tag"] == "p" and got["p"]["class"] == "muted graph-fresh"
+    assert got["p"]["text"] == ("Indexes: 15 of 17 current \u00b7 Shop.Orders 3 commits behind \u00b7 Shop.Pay failed"
+                                " \u00b7 a refresh pass is running \u00b7 12 names dropped")
+    quiet = {**FRESH, "running": False, "dropped": 0, "repos": []}
+    assert js(["graph.js"], GRAPH_DOM + "freshnessLine(args).p.text", quiet) == "Indexes: 15 of 17 current"
+    one = {**quiet, "repos": [{"label": "a", "commit": "x", "indexed_on": "d", "behind": 1, "state": "moved"}]}
+    assert js(["graph.js"], GRAPH_DOM + "freshnessLine(args).p.text", one) == "Indexes: 15 of 17 current \u00b7 a 1 commit behind"
+
+
+def test_freshness_line_is_null_without_a_status():
+    assert js(["graph.js"], GRAPH_DOM + "[freshnessLine(null), freshnessLine(undefined)]", None) == [None, None]
+
+
+def test_freshness_line_sets_a_label_as_text():
+    label = "<b>x</b>"
+    bad = {**FRESH, "repos": [{"label": label, "commit": "x", "indexed_on": "d", "behind": 2, "state": "moved"}]}
+    got = js(["graph.js"], GRAPH_DOM + "const n = freshnessLine(args); [n.p.text, n.textContent, n.innerHTML === undefined]", bad)
+    assert label + " 2 commits behind" in got[0] and got[1] == ""  # carried as the `text` prop (set as textContent by `el`)
+    # a label that is no markup is no attribute, id or class either
+    assert js(["graph.js"], GRAPH_DOM + "Object.keys(freshnessLine(args).p).sort()", bad) == ["class", "text"]
+
+
+def test_graph_info_keeps_the_freshness():
+    got = js(["graph.js"], GRAPH_DOM + """var $ = () => null; renderGraphBar = () => {};
+      graphInfo({graph: {enabled: true, repos: false, freshness: args}}); const a = graphUi.freshness;
+      graphInfo({graph: {enabled: true, repos: false}}); [a.current, graphUi.freshness]""", FRESH)
+    assert got == [15, None]
+
+
 def test_graph_svg_up_to_60_mermaid_above():
     def draw(count, extra=""):
         answer = {"view": "module", "indexed": [], "nodes": [], "groups": [], "edges": [], "more": 0, "more_plus": False,
