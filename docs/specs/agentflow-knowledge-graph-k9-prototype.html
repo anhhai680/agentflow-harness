@@ -1,0 +1,989 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentflow knowledge graph after K9 · UX prototype</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1d2330; --muted: #5f6b7a; --line: #dde2e8;
+  --accent: #2f6fd6; --ok: #1f8a4c; --bad: #c23b3b; --warn: #b7791f; --wait: #7a4fd0;
+  --chip: #eef1f5; --hl: #fff4c2; --add: #e3f5e9; --del: #fbe7e7; --soft: #f0f4fb;
+}
+:root.dark {
+  color-scheme: dark;
+  --bg: #12151b; --panel: #1b2029; --ink: #e6e9ef; --muted: #9aa5b4; --line: #2c3340;
+  --accent: #6ea0ff; --ok: #4cc584; --bad: #ff7676; --warn: #f0b44c; --wait: #b294ff;
+  --chip: #262d39; --hl: #3d3519; --add: #16301f; --del: #3b1e1e; --soft: #1f2633;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button, select, input, textarea { font: inherit; color: inherit; }
+button, select { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button.danger { color: var(--bad); }
+button.ghost { background: transparent; border-color: transparent; color: var(--accent); padding: 2px 6px; }
+button[disabled] { opacity: .5; cursor: not-allowed; }
+input[type=text], input[type=search], textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+textarea { width: 100%; min-height: 64px; resize: vertical; }
+code, pre, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+code { background: var(--chip); padding: 0 4px; border-radius: 4px; }
+.muted { color: var(--muted); } .small { font-size: 12px; }
+.ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); } .wait { color: var(--wait); } .run { color: var(--accent); }
+kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--panel); }
+
+/* prototype bar */
+#proto { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 6px 16px; background: repeating-linear-gradient(45deg, var(--hl), var(--hl) 10px, var(--panel) 10px, var(--panel) 20px); border-bottom: 1px solid var(--line); font-size: 12px; }
+#proto strong { color: var(--warn); }
+#proto .grow { flex: 1; }
+#proto label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+
+/* header */
+header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+header h1 { font-size: 16px; margin: 0 6px 0 0; }
+.pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); }
+.pill.live { color: var(--ok); }
+.pill.live::before { content: "● "; }
+.pill.live.pulse::before { animation: pulse 1s ease-in-out; }
+@keyframes pulse { 0% { opacity: .2; } 50% { opacity: 1; } 100% { opacity: .2; } }
+nav { display: flex; gap: 4px; flex-wrap: wrap; }
+nav a { padding: 4px 10px; border-radius: 6px; color: var(--ink); border: 1px solid transparent; }
+nav a:hover { text-decoration: none; background: var(--chip); }
+nav a[aria-current=page] { background: var(--accent); color: #fff; }
+nav a.dim { color: var(--muted); }
+.count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--wait); color: #fff; font-size: 11px; text-align: center; font-weight: 700; }
+nav a[aria-current=page] .count { background: #fff; color: var(--wait); }
+#hdr-summary { flex: 1; color: var(--muted); font-size: 12px; text-align: right; }
+main { padding: 14px 16px 60px; max-width: 1500px; margin: 0 auto; }
+
+/* generic */
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.row-flex { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.grow { flex: 1; }
+.chip { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 4px; background: var(--chip); margin: 1px 4px 1px 0; white-space: nowrap; }
+.chip.ok { color: var(--ok); } .chip.bad { color: var(--bad); } .chip.wait { color: var(--wait); } .chip.warn { color: var(--warn); } .chip.run { color: var(--accent); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: var(--panel); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed=true] { background: var(--accent); color: #fff; }
+h2.sec { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 8px; }
+table { border-collapse: collapse; width: 100%; background: var(--panel); }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; background: var(--panel); position: sticky; top: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.click { cursor: pointer; } tr.click:hover td { background: var(--soft); }
+.note { background: var(--soft); border: 1px dashed var(--accent); border-radius: 8px; padding: 8px 12px; font-size: 12px; color: var(--muted); }
+.note b { color: var(--ink); }
+.callout { border-left: 3px solid var(--accent); padding: 2px 10px; margin: 6px 0; font-size: 12px; color: var(--muted); }
+
+/* board */
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); gap: 10px; overflow-x: auto; padding-bottom: 8px; }
+.col { background: var(--chip); border-radius: 8px; padding: 8px; min-height: 160px; }
+.col h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; display: flex; justify-content: space-between; }
+.card { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 6px; padding: 8px; margin-bottom: 8px; cursor: pointer; }
+.card:hover { border-color: var(--accent); }
+.card.waiting { border-left-color: var(--wait); }
+.card.done { border-left-color: var(--ok); }
+.card.backlog { border-left-color: var(--muted); cursor: default; }
+.card .t { font-weight: 600; }
+.card .s { font-size: 12px; color: var(--muted); }
+.needs { margin-top: 6px; font-size: 12px; color: var(--wait); font-weight: 600; }
+.needs::before { content: "◆ "; }
+.strip { display: flex; gap: 2px; margin: 6px 0 4px; }
+.strip span { flex: 1; height: 5px; border-radius: 2px; background: var(--line); }
+.strip span.d { background: var(--ok); } .strip span.r { background: var(--accent); } .strip span.w { background: var(--wait); }
+.agentline { font-size: 12px; display: flex; gap: 6px; align-items: baseline; }
+.agentline::before { content: "●"; color: var(--ok); font-size: 9px; }
+.statusbtn { font-size: 11px; padding: 0 6px; margin-top: 4px; }
+
+/* inbox */
+.inbox-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; }
+@media (max-width: 1000px) { .inbox-grid { grid-template-columns: 1fr; } }
+.dcard { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--wait); border-radius: 8px; margin-bottom: 12px; }
+.dcard.sel { outline: 2px solid var(--accent); }
+.dcard.decided { border-left-color: var(--ok); opacity: .75; }
+.dcard .dh { display: flex; gap: 10px; align-items: baseline; padding: 10px 14px 4px; flex-wrap: wrap; }
+.dcard .dh .title { font-size: 15px; font-weight: 650; }
+.dcard .db { padding: 2px 14px 12px; }
+.dcard .meta { font-size: 12px; color: var(--muted); }
+.dcard .what { margin: 6px 0; }
+.dcard .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
+.blast { font-size: 12px; margin: 6px 0; padding: 6px 8px; border-radius: 6px; background: var(--soft); }
+.blast b { color: var(--bad); }
+.q { border-top: 1px solid var(--line); padding: 8px 0; }
+.q .opt { display: flex; gap: 8px; align-items: flex-start; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+.q .opt:hover { background: var(--soft); }
+.q .opt .why { font-size: 12px; color: var(--muted); }
+.rec { font-size: 11px; color: var(--ok); border: 1px solid var(--ok); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+details.cli summary, details.more summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+details.cli pre { margin: 6px 0 0; }
+pre { background: var(--chip); padding: 8px; border-radius: 6px; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 6px 0; }
+
+/* run page */
+.runhead { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+.runhead .top { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.runhead h2 { font-size: 18px; margin: 0; }
+.banner { display: flex; gap: 10px; align-items: center; background: color-mix(in srgb, var(--wait) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--wait) 45%, var(--line)); border-radius: 8px; padding: 8px 12px; margin: 10px 0; flex-wrap: wrap; }
+.banner .grow { min-width: 240px; }
+.facts { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.facts b { color: var(--ink); font-weight: 600; }
+.rail { display: flex; align-items: stretch; margin: 12px 0 4px; overflow-x: auto; }
+.rail .ph { flex: 1; min-width: 120px; position: relative; padding: 6px 8px 6px 24px; cursor: pointer; border-radius: 6px; }
+.rail .ph:hover { background: var(--soft); }
+.rail .ph::before { content: ""; position: absolute; left: 6px; top: 11px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--line); background: var(--panel); }
+.rail .ph.done::before { background: var(--ok); border-color: var(--ok); }
+.rail .ph.wait::before { background: var(--wait); border-color: var(--wait); }
+.rail .ph.run::before { background: var(--accent); border-color: var(--accent); }
+.rail .ph .n { font-weight: 650; }
+.rail .ph .d { font-size: 12px; color: var(--muted); }
+.rail .bar { height: 3px; border-radius: 2px; background: var(--line); margin-top: 5px; }
+.rail .bar i { display: block; height: 100%; border-radius: 2px; background: var(--ok); }
+.rail .ph.wait .bar i { background: var(--wait); }
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 12px; overflow-x: auto; }
+.tabs a { padding: 7px 12px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+.tabs a:hover { text-decoration: none; color: var(--ink); }
+.tabs a[aria-current=page] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.tabs .c { font-size: 11px; color: var(--muted); margin-left: 4px; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; align-items: start; }
+@media (max-width: 1100px) { .two { grid-template-columns: 1fr; } }
+.sticky { position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; }
+
+/* document viewer */
+.doctool { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.doc { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 0; }
+.drow { display: grid; grid-template-columns: 46px 16px minmax(0, 1fr); gap: 0 6px; padding: 0 14px 0 0; align-items: start; }
+.drow:hover { background: var(--soft); }
+.drow.flash { background: var(--hl); transition: background 1.2s; }
+.drow .ln { font: 11px ui-monospace, Menlo, monospace; color: var(--muted); text-align: right; padding-top: 4px; cursor: pointer; user-select: none; border: 0; background: none; }
+.drow .ln:hover { color: var(--accent); }
+.drow .ln:hover::after { content: " +"; }
+.drow .dots { padding-top: 5px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; cursor: pointer; }
+.dot.high, .dot.critical { background: var(--bad); } .dot.medium { background: var(--warn); } .dot.low, .dot.minor { background: var(--muted); }
+.dot.res { background: transparent; border: 2px solid var(--muted); width: 8px; height: 8px; }
+.drow .c { min-width: 0; overflow-wrap: anywhere; }
+.drow .c p { margin: 3px 0; }
+.drow .c h1, .drow .c h2, .drow .c h3, .drow .c h4 { margin: 10px 0 4px; }
+.drow .c h1 { font-size: 20px; } .drow .c h2 { font-size: 17px; border-bottom: 1px solid var(--line); padding-bottom: 3px; } .drow .c h3 { font-size: 15px; } .drow .c h4 { font-size: 14px; }
+.drow .c table { width: auto; margin: 4px 0; font-size: 12px; }
+.drow .c td, .drow .c th { border: 1px solid var(--line); padding: 3px 6px; position: static; }
+.drow .c blockquote { margin: 3px 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.li { display: flex; gap: 6px; margin: 2px 0; }
+.li .mk { color: var(--muted); min-width: 14px; }
+.link { color: var(--accent); border-bottom: 1px dotted var(--accent); }
+.cmt { grid-column: 3; margin: 4px 0 8px; padding: 6px 8px; border-radius: 6px; background: var(--hl); font-size: 12px; }
+.cmt .who { font-weight: 600; }
+.cmt textarea { min-height: 50px; margin: 4px 0; }
+.docfoot { position: sticky; bottom: 0; z-index: 3; margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 -4px 16px rgba(0,0,0,.08); }
+.find { border-top: 1px solid var(--line); padding: 8px 2px; font-size: 12px; cursor: pointer; }
+.find:hover { background: var(--soft); }
+.find .hd { display: flex; gap: 6px; align-items: center; margin-bottom: 2px; }
+.find.resolved { opacity: .6; }
+.sev { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 0 5px; border-radius: 3px; color: #fff; }
+.sev.high, .sev.critical { background: var(--bad); } .sev.medium { background: var(--warn); } .sev.low, .sev.minor { background: var(--muted); }
+
+/* diff */
+.diff { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font: 12px/1.5 ui-monospace, Menlo, monospace; overflow: hidden; }
+.dl { display: grid; grid-template-columns: 40px 40px 16px minmax(0, 1fr); white-space: pre-wrap; overflow-wrap: anywhere; }
+.dl span:nth-child(-n+2) { color: var(--muted); text-align: right; padding-right: 6px; user-select: none; }
+.dl.add { background: var(--add); } .dl.del { background: var(--del); }
+.dl.gap { background: var(--chip); color: var(--muted); display: block; padding: 2px 12px; }
+
+/* plan tasks */
+.st { font-size: 12px; white-space: nowrap; }
+.taskrow td:first-child { font-weight: 700; color: var(--muted); }
+.taskrow.blocked td { background: color-mix(in srgb, var(--bad) 7%, var(--panel)); }
+.taskrow.open td { background: var(--soft); }
+.taskdetail td { background: var(--bg); padding: 10px 14px; }
+.taskdetail .grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px; }
+.wave td { background: var(--chip); font-size: 12px; color: var(--muted); font-weight: 600; }
+.stats { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; }
+.stat .v { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.stat .k { font-size: 11px; color: var(--muted); }
+
+/* agents / transcript */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 14px; align-items: start; }
+@media (max-width: 1100px) { .split { grid-template-columns: 1fr; } }
+tr.grp td { background: var(--chip); font-size: 12px; font-weight: 600; color: var(--muted); }
+tr.sel td { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.turn { margin: 6px 0; }
+.turn.text { background: var(--soft); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; }
+.turn.tool { font-size: 12px; }
+.turn.tool summary { display: flex; gap: 6px; align-items: baseline; cursor: pointer; list-style: none; }
+.turn.tool summary::-webkit-details-marker { display: none; }
+.tname { font-weight: 700; font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--chip); }
+.tname.Bash { color: var(--warn); } .tname.Edit, .tname.Write { color: var(--ok); } .tname.Read, .tname.Grep, .tname.Glob { color: var(--accent); }
+.turn.think { font-size: 12px; color: var(--muted); font-style: italic; }
+.tv { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, monospace; min-width: 0; }
+.idle td { color: var(--warn); }
+
+/* activity */
+.act { display: grid; grid-template-columns: 92px 22px minmax(0, 1fr); gap: 4px 8px; padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.act .tm { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.act .ic { text-align: center; }
+.act .k { font-size: 12px; color: var(--muted); }
+.act details summary { font-size: 11px; color: var(--muted); cursor: pointer; }
+.act.turns { color: var(--muted); font-size: 12px; font-style: italic; }
+
+/* files */
+.flist a { display: block; padding: 5px 8px; border-radius: 6px; color: var(--ink); }
+.flist a[aria-current=page] { background: var(--accent); color: #fff; }
+.flist a:hover { text-decoration: none; background: var(--chip); }
+.flist .grp { font-size: 11px; text-transform: uppercase; color: var(--muted); margin: 10px 8px 4px; }
+
+/* peek, dialog, toast */
+#peek { position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 100%); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -4px 0 18px rgba(0,0,0,.18); padding: 14px 16px; z-index: 8; overflow: auto; }
+dialog { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); width: min(640px, 92vw); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+#toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 10; max-width: 80vw; font-size: 13px; }
+#toast.show { opacity: .96; }
+#toast code { background: transparent; color: inherit; }
+.tour li { margin: 6px 0; }
+.annot { display: inline-block; font-size: 10px; font-weight: 700; color: #fff; background: var(--warn); border-radius: 3px; padding: 0 5px; margin-left: 6px; vertical-align: middle; cursor: help; }
+body.no-annot .annot { display: none; }
+
+/* ---- K9: the Graph tab ---- */
+.ghead { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin: 4px 0 6px; }
+.ghead h2 { margin: 0; font-size: 18px; }
+.gtool { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.gtool .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 2px; }
+.gtool label { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); cursor: pointer; }
+.gtool input[type=text] { width: 220px; }
+.gtool input.find { width: 170px; }
+.gmap { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.gmap svg { display: block; width: 100%; height: 640px; cursor: grab; touch-action: none; user-select: none; }
+.gmap svg.panning { cursor: grabbing; }
+.gzoom { position: absolute; top: 10px; right: 10px; display: flex; gap: 4px; }
+.gzoom button { min-width: 32px; min-height: 32px; background: var(--panel); }
+.ghint { position: absolute; left: 12px; bottom: 8px; font-size: 11px; color: var(--muted); pointer-events: none; }
+.gcut { position: absolute; left: 12px; top: 10px; font-size: 11px; }
+.gnode { cursor: pointer; outline: none; }
+.gnode:focus-visible .body, .gnode:hover .body { stroke: var(--accent); stroke-width: 3; }
+.glabel { fill: var(--ink); font-size: 11.5px; paint-order: stroke; stroke: var(--panel); stroke-width: 3.5px; stroke-linejoin: round; }
+.gbadge { fill: #10131a; font-size: 10.5px; font-weight: 700; pointer-events: none; }
+.gchip rect { fill: var(--panel); }
+.gchip text { fill: var(--ink); font-size: 10.5px; }
+.ghull text, .gband text { fill: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
+.gband rect { fill: var(--soft); stroke: var(--line); stroke-dasharray: 4 4; }
+.glegend { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 8px; font-size: 12px; }
+.glegend .grp { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.glegend label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.sw { display: inline-block; width: 11px; height: 11px; border-radius: 50%; }
+.swl { display: inline-block; width: 18px; height: 0; border-top: 2.5px solid; vertical-align: middle; }
+.swl.dash { border-top-style: dashed; }
+.gdet h3 { margin: 4px 0 2px; font-size: 16px; overflow-wrap: anywhere; }
+.gdet .key { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.gdet table { margin: 8px 0; font-size: 12px; }
+.gdet td { padding: 4px 6px; overflow-wrap: anywhere; } .gdet td:first-child { color: var(--muted); white-space: nowrap; width: 1%; }
+.gdet h4 { margin: 12px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.rel { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; font-size: 12px; }
+.rel .dir { color: var(--muted); width: 14px; flex: none; }
+.rel button { padding: 0 4px; border: 0; background: none; color: var(--accent); text-align: left; }
+.gdet .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.outline { font-size: 11.5px; line-height: 1.5; white-space: pre; overflow-x: auto; }
+.fresh td { font-size: 12px; padding: 3px 6px; }
+.agebar { display: inline-block; height: 6px; border-radius: 3px; vertical-align: middle; }
+.cardgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.cardgrid h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.cardgrid td { font-size: 12px; padding: 4px 6px; } .cardgrid td:first-child { font-weight: 600; white-space: nowrap; }
+.agentgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-top: 12px; }
+.setrow { display: flex; gap: 8px; align-items: center; font-size: 12px; margin: 4px 0; flex-wrap: wrap; }
+.gscope { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 2px 0 8px; }
+.gscope .crumb { color: var(--muted); font-size: 16px; }
+.gscope-note { margin-left: auto; }
+.pickw { position: relative; }
+.pick { display: inline-flex; align-items: baseline; gap: 6px; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); cursor: pointer; }
+.pick:hover, .pick[aria-expanded=true] { border-color: var(--accent); }
+.pick .pl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.pick .pv { font-weight: 600; }
+.pick .pm { font-size: 11px; color: var(--muted); }
+.pick .caret { color: var(--muted); font-size: 11px; }
+.pop { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; width: 380px; max-width: 92vw; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 8px; }
+.pop.wide { width: 480px; }
+.pop input[type=search] { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+.facets { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.frow { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.fname { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; width: 70px; }
+.fchip { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--soft); color: var(--ink); cursor: pointer; }
+.fchip[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.plist { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; }
+.pgrp { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding: 8px 6px 2px; }
+.popt { display: flex; gap: 6px; align-items: baseline; padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12.5px; }
+.popt.ind { padding-left: 26px; }
+.popt:hover, .popt.act { background: var(--soft); }
+.popt[aria-selected=true] .ptext { font-weight: 600; }
+.popt .tick { width: 14px; flex: none; color: var(--accent); text-align: center; }
+.popt .pbadge { font-size: 10px; padding: 0 5px; border-radius: 4px; background: var(--chip); color: var(--muted); flex: none; }
+.popt .ptext { flex: none; }
+.popt .pmeta { margin-left: auto; font-size: 11px; color: var(--muted); text-align: right; }
+.popt .chip { font-size: 10px; padding: 0 6px; }
+.popt.find-all { border-top: 1px solid var(--line); margin-top: 4px; color: var(--accent); }
+.pnone { padding: 8px 6px; color: var(--muted); font-size: 12px; }
+.pfoot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+.pfoot button { font-size: 12px; padding: 2px 8px; }
+.gstub { padding: 28px; }
+.pnote { padding: 8px 6px; margin-bottom: 4px; font-size: 12px; color: var(--warn); border-bottom: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<div id="proto">
+  <strong>PROTOTYPE</strong>
+  <span class="grow">The Graph tab after <b>K9</b> (docs/agentflow-agentflow-knowledge-graph-k9-proposal.md). Mock data: an invented 14-repository workspace in C#, TypeScript, Python, Java and PHP, with APIs, an MVC site, a Next.js front end and a PHP site. Nothing is sent anywhere.</span>
+  <label><input type="checkbox" id="annot-toggle" checked> Proposal tags</label>
+  <button type="button" id="theme">◐ Theme</button>
+</div>
+<header>
+  <h1>agentflow</h1>
+  <span class="pill">v4.x · K9</span>
+  <nav id="nav">
+    <a href="#" class="dim" data-mock="1">Inbox<span class="count">3</span></a>
+    <a href="#" class="dim" data-mock="1">Board</a>
+    <a href="#" class="dim" data-mock="1">Agents</a>
+    <a href="#" class="dim" data-mock="1">Workflow</a>
+    <a href="#" class="dim" data-mock="1">Metrics</a>
+    <a href="#" class="dim" data-mock="1">Lessons</a>
+    <a href="#/graph" aria-current="page">Graph</a>
+    <a href="#" class="dim" data-mock="1">Settings</a>
+  </nav>
+  <span id="hdr-summary">Workspace · 14 repositories</span>
+  <span id="fresh" class="pill live" title="workspace.graph_refresh: auto"></span>
+</header>
+<main id="main"></main>
+<div id="toast" role="status"></div>
+<script type="application/json" id="gdata">{"views": {"ws": {"title": "Workspace map", "sub": "repos view · 14 repositories indexed, 13 linked · drawn from links.sqlite", "annot": [["K9v", "§6 The map"], ["K9w", "§0 every repository indexed, refreshed in the background"]], "nodes": [{"id": "gateway", "label": "Shop.Gateway", "kind": "service", "r": 32, "badge": "C#", "x": 267, "y": 355, "hub": true, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "C#", "index age": "< 15 min", "cluster": "Edge"}, "info": {"key": "repo:4be1c09a", "rows": [["Language", "C#"], ["Pack", "no pack (read from git)"], ["Index", "4be1c09a · 6 min"], ["Files indexed", "118"], ["Entry points", "64 gateway routes"]], "attrs": {"language": "C#", "index age": "< 15 min", "cluster": "Edge"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}, {"id": "web", "label": "Shop.Web", "kind": "web", "r": 26, "badge": "TS", "x": 299, "y": 151, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "TypeScript", "index age": "< 15 min", "cluster": "Edge"}, "info": {"key": "repo:9a0d2c11", "rows": [["Language", "TypeScript (Next.js)"], ["Pack", "yes"], ["Index", "9a0d2c11 · 2 min"], ["Files indexed", "342"], ["Entry points", "14 screens · 28 BFF routes"]], "attrs": {"language": "TypeScript", "index age": "< 15 min", "cluster": "Edge"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}, {"id": "admin", "label": "Shop.Admin", "kind": "web", "r": 24, "badge": "C#", "x": 125, "y": 213, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "C#", "index age": "1–6 h", "cluster": "Edge"}, "info": {"key": "repo:77e0b1f3", "rows": [["Language", "C# (ASP.NET Core MVC)"], ["Pack", "no pack (read from git)"], ["Index", "77e0b1f3 · 3 h"], ["Files indexed", "210"], ["Entry points", "41 pages (MVC convention routes) · 1 Razor Page"]], "attrs": {"language": "C#", "index age": "1–6 h", "cluster": "Edge"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}, {"id": "orders", "label": "Shop.Orders", "kind": "service", "r": 40, "badge": "C#", "x": 554, "y": 214, "hub": true, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "C#", "index age": "< 15 min", "cluster": "Ordering"}, "info": {"key": "repo:3c9e1a2f", "rows": [["Language", "C#"], ["Pack", "yes"], ["Index", "3c9e1a2f · 2 min"], ["Files indexed", "412"], ["Entry points", "38 routes · 2 consumers"]], "attrs": {"language": "C#", "index age": "< 15 min", "cluster": "Ordering"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"], "expand": [{"id": "x1", "label": "POST /api/orders", "kind": "route", "r": 16, "edge": "offers"}, {"id": "x2", "label": "GET /api/orders/{id}", "kind": "route", "r": 16, "edge": "offers"}, {"id": "x3", "label": "OrderPlaced", "kind": "message", "r": 16, "edge": "publishes"}, {"id": "x4", "label": "PaymentCaptured", "kind": "message", "r": 16, "edge": "consumes"}]}}, {"id": "payments", "label": "Shop.Payments", "kind": "service", "r": 30, "badge": "C#", "x": 499, "y": 567, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "C#", "index age": "< 15 min", "cluster": "Money"}, "info": {"key": "repo:5d77aa01", "rows": [["Language", "C#"], ["Pack", "yes"], ["Index", "5d77aa01 · 14 min"], ["Files indexed", "296"], ["Entry points", "22 routes · 1 consumer"]], "attrs": {"language": "C#", "index age": "< 15 min", "cluster": "Money"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}, {"id": "customers", "label": "Shop.Customers", "kind": "service", "r": 26, "badge": "TS", "x": 96, "y": 556, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "TypeScript", "index age": "< 1 h", "cluster": "(none)"}, "info": {"key": "repo:81b2e4d0", "rows": [["Language", "TypeScript"], ["Pack", "no pack (read from git)"], ["Index", "81b2e4d0 · 25 min"], ["Files indexed", "188"], ["Entry points", "17 routes (Express)"]], "attrs": {"language": "TypeScript", "index age": "< 1 h", "cluster": "(none)"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}, {"id": "pricing", "label": "Shop.Pricing", "kind": "service", "r": 26, "badge": "Py", "x": 585, "y": 66, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "Python", "index age": "< 1 h", "cluster": "Ordering"}, "info": {"key": "repo:2f6a9b3e", "rows": [["Language", "Python"], ["Pack", "no pack (read from git)"], ["Index", "2f6a9b3e · 41 min"], ["Files indexed", "96"], ["Entry points", "6 routes (FastAPI) · 1 gRPC service"]], "attrs": {"language": "Python", "index age": "< 1 h", "cluster": "Ordering"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}, {"id": "inventory", "label": "Shop.Inventory", "kind": "service", "r": 28, "badge": "Jv", "x": 821, "y": 128, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "Java", "index age": "< 15 min", "cluster": "Ordering"}, "info": {"key": "repo:e19d3c75", "rows": [["Language", "Java"], ["Pack", "yes"], ["Index", "e19d3c75 · 9 min"], ["Files indexed", "254"], ["Entry points", "19 routes (Spring) · 2 listeners"]], "attrs": {"language": "Java", "index age": "< 15 min", "cluster": "Ordering"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}, {"id": "ledger", "label": "Shop.Ledger", "kind": "service", "r": 24, "badge": "Jv", "x": 731, "y": 579, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "Java", "index age": "1–6 h", "cluster": "Money"}, "info": {"key": "repo:6b0f8e2a", "rows": [["Language", "Java"], ["Pack", "no pack (read from git)"], ["Index", "6b0f8e2a · 1 h"], ["Files indexed", "143"], ["Entry points", "4 gRPC methods"]], "attrs": {"language": "Java", "index age": "1–6 h", "cluster": "Money"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}, {"id": "notifications", "label": "Shop.Notifications", "kind": "service", "r": 28, "badge": "TS", "x": 289, "y": 503, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "TypeScript", "index age": "< 15 min", "cluster": "(none)"}, "info": {"key": "repo:d4a6c218", "rows": [["Language", "TypeScript"], ["Pack", "yes"], ["Index", "d4a6c218 · 5 min"], ["Files indexed", "131"], ["Entry points", "3 routes · 5 consumers (NestJS)"]], "attrs": {"language": "TypeScript", "index age": "< 15 min", "cluster": "(none)"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}, {"id": "shared", "label": "Shop.Shared", "kind": "library", "r": 30, "badge": "C#", "x": 610, "y": 401, "hub": true, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "C#", "index age": "1–6 h", "cluster": "Libraries"}, "info": {"key": "repo:0e5f7b94", "rows": [["Language", "C#"], ["Pack", "no pack (read from git)"], ["Index", "0e5f7b94 · 2 h"], ["Files indexed", "77"], ["Entry points", "none"], ["Offers", "package Shop.Shared (NuGet)"]], "attrs": {"language": "C#", "index age": "1–6 h", "cluster": "Libraries"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}, {"id": "contracts", "label": "Shop.Contracts", "kind": "library", "r": 26, "badge": "proto", "x": 849, "y": 276, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "proto", "index age": "1–6 h", "cluster": "Libraries"}, "info": {"key": "repo:7c3d1e08", "rows": [["Language", "proto"], ["Pack", "no pack (read from git)"], ["Index", "7c3d1e08 · 2 h"], ["Files indexed", "24"], ["Entry points", "none"], ["Offers", "3 proto packages"]], "attrs": {"language": "proto", "index age": "1–6 h", "cluster": "Libraries"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}, {"id": "deploy", "label": "Shop.Deploy", "kind": "config", "r": 22, "badge": "Helm", "x": 423, "y": 45, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"language": "Helm", "index age": "1–6 h", "cluster": "(none)"}, "info": {"key": "repo:a8e2f610", "rows": [["Language", "Helm / YAML"], ["Pack", "no pack (read from git)"], ["Index", "a8e2f610 · 1 h"], ["Files indexed", "61"], ["Entry points", "none"], ["Offers", "14 endpoint names (no hosts kept)"]], "attrs": {"language": "Helm", "index age": "1–6 h", "cluster": "(none)"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}, {"id": "reports", "label": "Shop.Reports", "kind": "web", "r": 22, "badge": "PHP", "x": 833, "y": 503, "hub": false, "orphan": true, "current": false, "shape": "circle", "attrs": {"language": "PHP", "index age": "stale (> 1 day)", "cluster": "(none)"}, "info": {"key": "repo:5a1b9c0d", "rows": [["Language", "PHP (Laravel)"], ["Pack", "no pack (read from git)"], ["Index", "5a1b9c0d · 3 days"], ["Files indexed", "58"], ["Entry points", "9 routes · 3 plain .php pages · 2 commands (heuristic)"], ["Note", "no link to any repository: an orphan"]], "attrs": {"language": "PHP", "index age": "stale (> 1 day)", "cluster": "(none)"}, "actions": ["Open its Graph", "Card", "Expand entry points", "Hide"]}}], "edges": [{"s": "web", "d": "gateway", "label": "http ×12", "tone": "http", "dashed": false, "count": 12, "t": 0.65, "both": false}, {"s": "admin", "d": "gateway", "label": "http ×7", "tone": "http", "dashed": false, "count": 7, "t": 0.45, "both": false}, {"s": "gateway", "d": "orders", "label": "http ×9", "tone": "http", "dashed": false, "count": 9, "t": 0.4, "both": false}, {"s": "gateway", "d": "payments", "label": "http ×5", "tone": "http", "dashed": false, "count": 5, "t": 0.65, "both": false}, {"s": "gateway", "d": "customers", "label": "http ×4", "tone": "http", "dashed": false, "count": 4, "t": 0.4, "both": false}, {"s": "orders", "d": "pricing", "label": "http ×2 · grpc", "tone": "http", "dashed": false, "count": 3, "t": 0.6, "both": false}, {"s": "orders", "d": "payments", "label": "http ×3", "tone": "http", "dashed": false, "count": 3, "t": 0.4, "both": false}, {"s": "orders", "d": "inventory", "label": "msg OrderPlaced", "tone": "msg", "dashed": false, "count": 2, "t": 0.55, "both": false}, {"s": "orders", "d": "notifications", "label": "msg ×2", "tone": "msg", "dashed": false, "count": 2, "t": 0.6, "both": false}, {"s": "payments", "d": "notifications", "label": "msg ×1", "tone": "msg", "dashed": false, "count": 1, "t": 0.4, "both": false}, {"s": "payments", "d": "ledger", "label": "grpc ×2", "tone": "http", "dashed": false, "count": 2, "t": 0.7, "both": false}, {"s": "customers", "d": "notifications", "label": "msg ×1", "tone": "msg", "dashed": false, "count": 1, "t": 0.6, "both": false}, {"s": "orders", "d": "shared", "label": "package ×14", "tone": "pkg", "dashed": false, "count": 14, "t": 0.6, "both": false}, {"s": "payments", "d": "shared", "label": "package ×9", "tone": "pkg", "dashed": false, "count": 9, "t": 0.6, "both": false}, {"s": "orders", "d": "contracts", "label": "proto ×3", "tone": "pkg", "dashed": false, "count": 3, "t": 0.3, "both": false}, {"s": "pricing", "d": "contracts", "label": "proto ×1", "tone": "pkg", "dashed": false, "count": 1, "t": 0.35, "both": false}, {"s": "inventory", "d": "contracts", "label": "proto ×1", "tone": "pkg", "dashed": false, "count": 1, "t": 0.45, "both": false}, {"s": "deploy", "d": "gateway", "label": "endpoints ×14", "tone": "pkg", "dashed": false, "count": 4, "t": 0.3, "both": false}, {"s": "inventory", "d": "pricing", "label": "http ×2 proposed", "tone": "proposed", "dashed": true, "count": 2, "t": 0.45, "both": false}], "clusters": [{"label": "Edge", "members": ["gateway", "web", "admin"]}, {"label": "Ordering", "members": ["orders", "pricing", "inventory"]}, {"label": "Money", "members": ["payments", "ledger"]}, {"label": "Shared code", "members": ["shared", "contracts"]}], "colours": ["kind", "language", "index age", "cluster"], "default": "orders", "target": "(the workspace)", "depth": null}, "md": {"title": "Module map · Shop.Orders", "sub": "module view · directories collapsed, one expanded · 15 of 214 nodes drawn", "annot": [["K9e", "§6 module collapses, then expands; cut by degree"]], "nodes": [{"id": "api", "label": "src/Orders.Api", "kind": "dir", "r": 30, "badge": "42", "x": 470, "y": 70, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "(none)"}, "info": {"rows": [["Path", "src/Orders.Api/"], ["Files", "42 (6 controllers)"], ["Routes", "38"]], "key": "path:src/Orders.Api/"}}, {"id": "app", "label": "src/Orders.Application", "kind": "dir", "r": 36, "badge": "64", "x": 470, "y": 300, "hub": true, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "src/Orders.Application (expanded)"}, "info": {"rows": [["Path", "src/Orders.Application/"], ["Files", "64 (4 drawn, 60 collapsed)"], ["Mediator handlers", "21"]], "key": "path:src/Orders.Application/"}}, {"id": "domain", "label": "src/Orders.Domain", "kind": "dir", "r": 34, "badge": "31", "x": 470, "y": 505, "hub": true, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "(none)"}, "info": {"rows": [["Path", "src/Orders.Domain/"], ["Files", "31"], ["Entities", "Order, OrderLine, Customer, Money"]], "key": "path:src/Orders.Domain/", "expand": [{"id": "f1", "label": "Order.cs", "kind": "file", "r": 14, "edge": "contains"}, {"id": "f2", "label": "OrderLine.cs", "kind": "file", "r": 14, "edge": "contains"}, {"id": "f3", "label": "Money.cs", "kind": "file", "r": 14, "edge": "contains"}]}}, {"id": "infra", "label": "src/Orders.Infrastructure", "kind": "dir", "r": 30, "badge": "27", "x": 790, "y": 330, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "(none)"}, "info": {"rows": [["Path", "src/Orders.Infrastructure/"], ["Files", "27"], ["Cycle", "imports src/Orders.Application (6), imported by it (2)"]], "key": "path:src/Orders.Infrastructure/"}}, {"id": "contracts", "label": "src/Orders.Contracts", "kind": "dir", "r": 24, "badge": "9", "x": 760, "y": 90, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "(none)"}, "info": {"rows": [["Path", "src/Orders.Contracts/"], ["Files", "9"], ["Messages", "OrderPlaced, OrderCancelled"]], "key": "path:src/Orders.Contracts/"}}, {"id": "tests", "label": "tests/Orders.Tests", "kind": "test", "r": 30, "badge": "56", "x": 110, "y": 300, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "tests"}, "info": {"rows": [["Path", "tests/Orders.Tests/"], ["Files", "56"], ["Tests", "168"]], "key": "path:tests/Orders.Tests/"}}, {"id": "itests", "label": "tests/Orders.IntegrationTests", "kind": "test", "r": 24, "badge": "21", "x": 200, "y": 70, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "tests"}, "info": {"rows": [["Path", "tests/Orders.IntegrationTests/"], ["Files", "21"], ["Tests", "46"]], "key": "path:tests/Orders.IntegrationTests/"}}, {"id": "handler", "label": "CreateOrderHandler.cs", "kind": "file", "r": 18, "badge": ".cs", "x": 330, "y": 375, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "src/Orders.Application (expanded)"}, "info": {"rows": [["Path", "src/Orders.Application/Orders/CreateOrderHandler.cs"], ["Defines", "CreateOrderHandler, Handle (line 24)"], ["Tests reaching it", "3"]], "key": "path:src/Orders.Application/Orders/CreateOrderHandler.cs"}}, {"id": "cancel", "label": "CancelOrderHandler.cs", "kind": "file", "r": 16, "badge": ".cs", "x": 330, "y": 225, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "src/Orders.Application (expanded)"}, "info": {"rows": [["Path", "src/Orders.Application/Orders/CancelOrderHandler.cs"], ["Defines", "CancelOrderHandler, Handle (line 19)"], ["Tests reaching it", "2"]], "key": "path:src/Orders.Application/Orders/CancelOrderHandler.cs"}}, {"id": "pricingc", "label": "PricingClient.cs", "kind": "file", "r": 16, "badge": ".cs", "x": 610, "y": 205, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "src/Orders.Application (expanded)"}, "info": {"rows": [["Path", "src/Orders.Application/Pricing/PricingClient.cs"], ["Defines", "IPricingClient, PricingHttpClient"], ["Calls out", "Shop.Pricing over http"]], "key": "path:src/Orders.Application/Pricing/PricingClient.cs"}}, {"id": "shared", "label": "Shop.Shared", "kind": "package", "r": 24, "badge": "pkg", "x": 720, "y": 565, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "(none)"}, "info": {"rows": [["Package", "Shop.Shared 1.8.2 (NuGet)"], ["Provided by", "Shop.Shared repository"]], "key": ""}}, {"id": "mediatr", "label": "MediatR", "kind": "package", "r": 20, "badge": "pkg", "x": 175, "y": 480, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "(none)"}, "info": {"rows": [["Package", "MediatR 12.2"], ["Read by", "the mediator adapter (K9a)"]], "key": ""}}, {"id": "efcore", "label": "EF Core", "kind": "package", "r": 20, "badge": "pkg", "x": 915, "y": 470, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "(none)"}, "info": {"rows": [["Package", "Microsoft.EntityFrameworkCore 8.0"], ["Read by", "the ORM adapter: 9 entities"]], "key": ""}}, {"id": "docs", "label": "docs/", "kind": "doc", "r": 22, "badge": "12", "x": 320, "y": 110, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"cluster": "(none)"}, "info": {"rows": [["Path", "docs/"], ["Files", "12"], ["Specifies", "5 handlers by name"]], "key": "path:docs/"}}, {"id": "tools", "label": "tools/", "kind": "dir", "r": 18, "badge": "3", "x": 920, "y": 60, "hub": false, "orphan": true, "current": false, "shape": "circle", "attrs": {"cluster": "(none)"}, "info": {"rows": [["Path", "tools/"], ["Files", "3"], ["Note", "no edge in or out: an orphan"]], "key": "path:tools/"}}], "edges": [{"s": "api", "d": "app", "label": "imports ×38", "tone": "code", "dashed": false, "count": 10, "t": 0.5, "both": false}, {"s": "app", "d": "domain", "label": "imports ×51", "tone": "code", "dashed": false, "count": 12, "t": 0.5, "both": false}, {"s": "infra", "d": "domain", "label": "imports ×22", "tone": "code", "dashed": false, "count": 7, "t": 0.5, "both": false}, {"s": "infra", "d": "app", "label": "cycle: imports ×6 / ×2", "tone": "cycle", "dashed": false, "count": 3, "t": 0.5, "both": true}, {"s": "api", "d": "contracts", "label": "imports ×9", "tone": "code", "dashed": false, "count": 4, "t": 0.5, "both": false}, {"s": "tests", "d": "app", "label": "tests ×44", "tone": "test", "dashed": false, "count": 8, "t": 0.5, "both": false}, {"s": "itests", "d": "api", "label": "tests ×19", "tone": "test", "dashed": false, "count": 5, "t": 0.5, "both": false}, {"s": "handler", "d": "domain", "label": "calls ×7", "tone": "code", "dashed": false, "count": 4, "t": 0.5, "both": false}, {"s": "handler", "d": "mediatr", "label": "binds", "tone": "pkg", "dashed": false, "count": 2, "t": 0.5, "both": false}, {"s": "pricingc", "d": "app", "label": "in", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "domain", "d": "shared", "label": "package ×12", "tone": "pkg", "dashed": false, "count": 6, "t": 0.6, "both": false}, {"s": "infra", "d": "efcore", "label": "stores ×9", "tone": "pkg", "dashed": false, "count": 5, "t": 0.5, "both": false}, {"s": "docs", "d": "app", "label": "specifies ×5", "tone": "why", "dashed": true, "count": 2, "t": 0.4, "both": false}, {"s": "cancel", "d": "app", "label": "in", "tone": "code", "dashed": false, "count": 1, "t": 0.62, "both": false}], "clusters": [{"label": "src/Orders.Application (expanded)", "members": ["app", "handler", "cancel", "pricingc"]}, {"label": "tests", "members": ["tests", "itests"]}], "colours": ["kind", "cluster"], "default": "app", "target": "src/Orders.Application", "depth": 2, "cut": "cut at this level: 23 files of src/Orders.Api, 41 of src/Orders.Application (counts on each cluster)"}, "fo": {"title": "Flow · what POST /api/orders runs", "sub": "flow view · direction out · depth 4 · --why · crosses 3 repositories over confirmed links", "annot": [["K9b", "§3 the flow, out"], ["K9a", "handled_by, sends, binds, stores"], ["K9d", "§5 http and messages across repositories"]], "nodes": [{"id": "route", "label": "POST /api/orders", "kind": "route", "r": 24, "badge": "", "x": 70, "y": 290, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Key", "http:POST:/api/orders"], ["Declared", "src/Orders.Api/Controllers/OrdersController.cs:31"], ["Reader", "ASP.NET Core controller"]]}}, {"id": "ctrl", "label": "OrdersController\n.Create", "kind": "symbol", "r": 22, "badge": "", "x": 215, "y": 290, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Symbol", "OrdersController.Create"], ["At", "src/Orders.Api/Controllers/OrdersController.cs:32"], ["Confidence", "exact"]]}}, {"id": "handler", "label": "CreateOrderHandler\n.Handle", "kind": "symbol", "r": 26, "badge": "", "x": 370, "y": 290, "hub": false, "orphan": false, "current": true, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Symbol", "CreateOrderHandler.Handle"], ["At", "src/Orders.Application/Orders/CreateOrderHandler.cs:24"], ["Reached by", "mediator send of CreateOrderCommand (exact)"], ["Tests reaching it", "3 (Flow in lists them)"]]}}, {"id": "ipricing", "label": "IPricingClient\n.QuoteAsync", "kind": "interface", "r": 18, "badge": "", "x": 530, "y": 150, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Interface", "IPricingClient.QuoteAsync"], ["At", "src/Orders.Application/Pricing/PricingClient.cs:8"], ["Implementations", "1, bound in Program.cs:44"]]}}, {"id": "repoadd", "label": "OrderRepository\n.Add", "kind": "symbol", "r": 20, "badge": "", "x": 530, "y": 290, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Symbol", "OrderRepository.Add"], ["At", "src/Orders.Infrastructure/OrderRepository.cs:17"]]}}, {"id": "publish", "label": "IEventBus\n.Publish", "kind": "interface", "r": 18, "badge": "", "x": 530, "y": 430, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Interface", "IEventBus.Publish"], ["Adapter", "MassTransit"], ["Implementations", "framework (not walked)"]]}}, {"id": "impl", "label": "PricingHttpClient\n.QuoteAsync", "kind": "symbol", "r": 20, "badge": "", "x": 690, "y": 150, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Symbol", "PricingHttpClient.QuoteAsync"], ["At", "src/Orders.Application/Pricing/PricingClient.cs:21"], ["Calls", "POST /quotes (literal path)"]]}}, {"id": "order", "label": "Order", "kind": "entity", "r": 24, "badge": "", "x": 690, "y": 290, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Entity", "Order (EF Core)"], ["At", "src/Orders.Domain/Order.cs:9"], ["Table", "orders"]]}}, {"id": "msg", "label": "OrderPlaced", "kind": "message", "r": 22, "badge": "", "x": 690, "y": 430, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Key", "msg:type:OrderPlaced"], ["Contract", "Shop.Contracts (shared package)"], ["Consumers", "2 in other repositories (confirmed)"]]}}, {"id": "quotes", "label": "POST /quotes\n→ quote()", "kind": "route", "r": 22, "badge": "", "x": 890, "y": 110, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Pricing"}, "info": {"rows": [["Repository", "Shop.Pricing (Python)"], ["Key", "http:POST:/quotes"], ["Handler", "pricing/api.py:40 quote()"], ["Link", "workspace.calls: Shop.Orders -> Shop.Pricing"]]}}, {"id": "reserve", "label": "ReserveStock\nListener", "kind": "symbol", "r": 20, "badge": "", "x": 890, "y": 370, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Inventory"}, "info": {"rows": [["Repository", "Shop.Inventory (Java)"], ["Symbol", "ReserveStockListener.onOrderPlaced"], ["Adapter", "Spring @KafkaListener"]]}}, {"id": "notify", "label": "OrderPlaced\nConsumer", "kind": "symbol", "r": 20, "badge": "", "x": 890, "y": 490, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Notifications"}, "info": {"rows": [["Repository", "Shop.Notifications (TypeScript)"], ["Symbol", "OrderPlacedConsumer.handle"], ["Adapter", "NestJS @EventPattern"]]}}, {"id": "spec", "label": "orders.md §2", "kind": "doc", "r": 16, "badge": "", "x": 70, "y": 120, "hub": false, "orphan": false, "current": false, "shape": "rect", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Pointer", "docs/specs/orders.md:12"], ["Section", "§2 Create an order"], ["Note", "a pointer: the text stays in the file"]]}}, {"id": "openapi", "label": "openapi: createOrder", "kind": "doc", "r": 16, "badge": "", "x": 70, "y": 450, "hub": false, "orphan": false, "current": false, "shape": "rect", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Pointer", "api/openapi.yaml:88"], ["Operation", "createOrder"]]}}, {"id": "item", "label": "ORD-14", "kind": "item", "r": 16, "badge": "", "x": 370, "y": 120, "hub": false, "orphan": false, "current": false, "shape": "rect", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Backlog item", "ORD-14 Checkout with saved cart"], ["Status", "done (PR 412)"]]}}, {"id": "decision", "label": "D-07 idempotency", "kind": "decision", "r": 16, "badge": "", "x": 370, "y": 450, "hub": false, "orphan": false, "current": false, "shape": "rect", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Decision", "D-07 Order create is idempotent"], ["Pointer", "docs/decisions/0007-idempotency.md"]]}}], "edges": [{"s": "route", "d": "ctrl", "label": "handled_by", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "ctrl", "d": "handler", "label": "sends", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "handler", "d": "ipricing", "label": "calls", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "ipricing", "d": "impl", "label": "binds (DI)", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "handler", "d": "repoadd", "label": "calls", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "repoadd", "d": "order", "label": "stores", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "handler", "d": "publish", "label": "calls", "tone": "code", "dashed": false, "count": 1, "t": 0.58, "both": false}, {"s": "publish", "d": "msg", "label": "publishes", "tone": "msg", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "impl", "d": "quotes", "label": "http POST", "tone": "http", "dashed": false, "count": 1, "t": 0.45, "both": false}, {"s": "msg", "d": "reserve", "label": "consumed by", "tone": "msg", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "msg", "d": "notify", "label": "consumed by", "tone": "msg", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "spec", "d": "route", "label": "specifies", "tone": "why", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "openapi", "d": "route", "label": "contract", "tone": "why", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "item", "d": "handler", "label": "delivers", "tone": "why", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "decision", "d": "handler", "label": "constrains", "tone": "why", "dashed": true, "count": 1, "t": 0.5, "both": false}], "clusters": [], "bands": [{"label": "Shop.Orders", "x": 20, "y": 40, "w": 770, "h": 520}, {"label": "Shop.Pricing", "x": 800, "y": 40, "w": 180, "h": 150}, {"label": "Shop.Inventory", "x": 800, "y": 310, "w": 180, "h": 105}, {"label": "Shop.Notifications", "x": 800, "y": 425, "w": 180, "h": 135}], "colours": ["kind", "repository"], "default": "handler", "target": "POST /api/orders", "depth": 4, "outline": "$ agentflow graph flow \"http:POST:/api/orders\" --depth 4 --why\nroute POST /api/orders                   src/Orders.Api/Controllers/OrdersController.cs:31\n│                                        why: docs/specs/orders.md:12 (specifies) · api/openapi.yaml:88 (createOrder)\n└─ handled_by OrdersController.Create    src/Orders.Api/Controllers/OrdersController.cs:32         (exact)\n   └─ sends CreateOrderHandler.Handle    src/Orders.Application/Orders/CreateOrderHandler.cs:24    (exact, mediator)\n      │                                  why: item ORD-14 · decision D-07\n      ├─ calls IPricingClient.QuoteAsync src/Orders.Application/Pricing/PricingClient.cs:8          (exact)\n      │  └─ binds PricingHttpClient.QuoteAsync  ...Pricing/PricingClient.cs:21  (exact, Program.cs:44)\n      │     └─ http POST /quotes -> Shop.Pricing  pricing/api.py:40 quote()     (heuristic, confirmed)\n      ├─ calls OrderRepository.Add       src/Orders.Infrastructure/OrderRepository.cs:17            (exact)\n      │  └─ stores Order                 src/Orders.Domain/Order.cs:9                               (exact, EF Core)\n      └─ calls IEventBus.Publish                                                                    (exact, MassTransit)\n         └─ publishes OrderPlaced        msg:type:OrderPlaced\n            ├─ -> Shop.Inventory      ReserveStockListener.onOrderPlaced     (heuristic, confirmed)\n            └─ -> Shop.Notifications  OrderPlacedConsumer.handle             (heuristic, confirmed)\ntests reaching this flow: 4 (listed with --direction in)\nindexed: Shop.Orders 3c9e1a2f 2 min · Shop.Pricing 2f6a9b3e 41 min · Shop.Inventory e19d3c75 9 min · Shop.Notifications d4a6c218 5 min", "layered": true, "why": true}, "fi": {"title": "Flow · what reaches Order (impact)", "sub": "flow view · direction in · every entry point, test and repository that writes this entity", "annot": [["K9b", "§3 the flow, in: impact analysis"], ["K9d", "callers in other repositories"]], "nodes": [{"id": "order", "label": "Order", "kind": "entity", "r": 30, "badge": "", "x": 900, "y": 300, "hub": false, "orphan": false, "current": true, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Entity", "Order (EF Core)"], ["At", "src/Orders.Domain/Order.cs:9"], ["Written by", "2 repository methods"], ["Reached from", "2 routes, 1 message, 1 other repository"]]}}, {"id": "repoadd", "label": "OrderRepository\n.Add", "kind": "symbol", "r": 20, "badge": "", "x": 740, "y": 200, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Symbol", "OrderRepository.Add"], ["At", "src/Orders.Infrastructure/OrderRepository.cs:17"]]}}, {"id": "repoupd", "label": "OrderRepository\n.Update", "kind": "symbol", "r": 20, "badge": "", "x": 740, "y": 400, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Symbol", "OrderRepository.Update"], ["At", "src/Orders.Infrastructure/OrderRepository.cs:29"]]}}, {"id": "handler", "label": "CreateOrderHandler\n.Handle", "kind": "symbol", "r": 20, "badge": "", "x": 570, "y": 120, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Symbol", "CreateOrderHandler.Handle"], ["At", "src/Orders.Application/Orders/CreateOrderHandler.cs:24"]]}}, {"id": "cancel", "label": "CancelOrderHandler\n.Handle", "kind": "symbol", "r": 20, "badge": "", "x": 570, "y": 300, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Symbol", "CancelOrderHandler.Handle"], ["At", "src/Orders.Application/Orders/CancelOrderHandler.cs:19"]]}}, {"id": "paid", "label": "PaymentCaptured\nConsumer", "kind": "symbol", "r": 20, "badge": "", "x": 570, "y": 470, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Symbol", "PaymentCapturedConsumer.Consume"], ["Adapter", "MassTransit IConsumer<PaymentCaptured>"]]}}, {"id": "post", "label": "POST /api/orders", "kind": "route", "r": 22, "badge": "", "x": 400, "y": 110, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Key", "http:POST:/api/orders"]]}}, {"id": "cancelroute", "label": "POST /api/orders\n/{id}/cancel", "kind": "route", "r": 22, "badge": "", "x": 400, "y": 290, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Key", "http:POST:/api/orders/:/cancel"]]}}, {"id": "paymsg", "label": "PaymentCaptured", "kind": "message", "r": 22, "badge": "", "x": 400, "y": 470, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Key", "msg:type:PaymentCaptured"], ["Contract", "Shop.Contracts"]]}}, {"id": "web", "label": "placeOrder()\nShop.Web", "kind": "symbol", "r": 20, "badge": "", "x": 210, "y": 60, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Web"}, "info": {"rows": [["Repository", "Shop.Web (TypeScript)"], ["At", "lib/orders.ts:52 placeOrder()"], ["Link", "confirmed, through Shop.Gateway"]]}}, {"id": "tests", "label": "CreateOrderTests\n3 tests", "kind": "test", "r": 18, "badge": "", "x": 210, "y": 180, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Tests", "tests/Orders.Tests/CreateOrderTests.cs:18, :44, :71"]]}}, {"id": "ctests", "label": "CancelOrderTests\n2 tests", "kind": "test", "r": 18, "badge": "", "x": 210, "y": 320, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Tests", "tests/Orders.Tests/CancelOrderTests.cs:15, :39"]]}}, {"id": "paysvc", "label": "CaptureHandler\nShop.Payments", "kind": "symbol", "r": 20, "badge": "", "x": 210, "y": 470, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Payments"}, "info": {"rows": [["Repository", "Shop.Payments (C#)"], ["At", "src/Payments.Application/CaptureHandler.cs:33"]]}}, {"id": "spec", "label": "domain/order.md", "kind": "doc", "r": 16, "badge": "", "x": 900, "y": 120, "hub": false, "orphan": false, "current": false, "shape": "rect", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Pointer", "docs/domain/order.md:5"], ["Section", "Order lifecycle"]]}}], "edges": [{"s": "web", "d": "post", "label": "http POST", "tone": "http", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "tests", "d": "post", "label": "exercise", "tone": "test", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "ctests", "d": "cancelroute", "label": "exercise", "tone": "test", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "paysvc", "d": "paymsg", "label": "publishes", "tone": "msg", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "post", "d": "handler", "label": "handled_by", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "cancelroute", "d": "cancel", "label": "handled_by", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "paymsg", "d": "paid", "label": "consumed by", "tone": "msg", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "handler", "d": "repoadd", "label": "calls", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "cancel", "d": "repoupd", "label": "calls", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "paid", "d": "repoupd", "label": "calls", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "repoadd", "d": "order", "label": "stores", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "repoupd", "d": "order", "label": "stores", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "spec", "d": "order", "label": "specifies", "tone": "why", "dashed": true, "count": 1, "t": 0.5, "both": false}], "clusters": [], "bands": [{"label": "Shop.Orders", "x": 300, "y": 20, "w": 680, "h": 540}, {"label": "Shop.Web", "x": 120, "y": 15, "w": 170, "h": 95}, {"label": "Shop.Payments", "x": 120, "y": 420, "w": 170, "h": 120}], "colours": ["kind", "repository"], "default": "order", "target": "Order", "depth": 4, "outline": "$ agentflow graph flow Order --direction in --why\nentity Order                         src/Orders.Domain/Order.cs:9      why: docs/domain/order.md:5\n├─ stored by OrderRepository.Add     src/Orders.Infrastructure/OrderRepository.cs:17\n│  └─ called by CreateOrderHandler.Handle   src/Orders.Application/Orders/CreateOrderHandler.cs:24\n│     └─ handles POST /api/orders\n│        ├─ called by Shop.Web placeOrder()    lib/orders.ts:52  via Shop.Gateway (confirmed)\n│        └─ tests: tests/Orders.Tests/CreateOrderTests.cs:18, :44, :71\n└─ stored by OrderRepository.Update  src/Orders.Infrastructure/OrderRepository.cs:29\n   ├─ called by CancelOrderHandler.Handle   src/Orders.Application/Orders/CancelOrderHandler.cs:19\n   │  └─ handles POST /api/orders/{id}/cancel\n   │     └─ tests: tests/Orders.Tests/CancelOrderTests.cs:15, :39\n   └─ called by PaymentCapturedConsumer.Consume\n      └─ consumes PaymentCaptured <- Shop.Payments CaptureHandler.cs:33     (confirmed link)\nimpact: 2 routes · 1 message · 2 other repositories (Shop.Web, Shop.Payments) · 5 tests", "layered": true, "why": true}, "dm": {"title": "Domain map · the business shape", "sub": "domain view · entities, how they relate, and what reads, writes, specifies and tests them", "annot": [["K9e", "§6 domain, the business map (needs K9a's stores and typed fields)"], ["K9b", "--why pointers"]], "nodes": [{"id": "order", "label": "Order", "kind": "entity", "r": 40, "badge": "", "x": 516, "y": 353, "hub": true, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders", "source": "ORM (EF Core)"}, "info": {"rows": [["Entity", "Order"], ["Class", "src/Orders.Domain/Order.cs:9"], ["Table", "orders"], ["Fields", "Id, CustomerId, Lines, Status, Total"], ["Specified by", "docs/specs/orders.md §2, D-07"]]}}, {"id": "line", "label": "OrderLine", "kind": "entity", "r": 26, "badge": "", "x": 191, "y": 294, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders", "source": "ORM (EF Core)"}, "info": {"rows": [["Entity", "OrderLine"], ["Class", "src/Orders.Domain/OrderLine.cs:6"], ["Table", "order_lines"]]}}, {"id": "product", "label": "Product", "kind": "entity", "r": 30, "badge": "", "x": 58, "y": 83, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders", "source": "ORM (EF Core)"}, "info": {"rows": [["Entity", "Product"], ["Class", "src/Catalog/Product.cs (Shop.Orders)"], ["Also in", "Shop.Inventory (StockItem.productId)"]]}}, {"id": "customer", "label": "Customer", "kind": "entity", "r": 28, "badge": "", "x": 687, "y": 476, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders", "source": "ORM (EF Core)"}, "info": {"rows": [["Entity", "Customer"], ["Class", "src/Orders.Domain/Customer.cs:4"], ["Owner", "Shop.Customers (TypeScript, Prisma)"]]}}, {"id": "payment", "label": "Payment", "kind": "entity", "r": 30, "badge": "", "x": 703, "y": 350, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Payments", "source": "ORM (EF Core)"}, "info": {"rows": [["Entity", "Payment"], ["Repository", "Shop.Payments"], ["Table", "payments"]]}}, {"id": "invoice", "label": "Invoice", "kind": "entity", "r": 24, "badge": "", "x": 930, "y": 399, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Ledger", "source": "ORM (JPA)"}, "info": {"rows": [["Entity", "Invoice"], ["Repository", "Shop.Ledger (Java, JPA)"], ["Table", "invoices"]]}}, {"id": "shipment", "label": "Shipment", "kind": "entity", "r": 24, "badge": "", "x": 956, "y": 205, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Inventory", "source": "ORM (JPA)"}, "info": {"rows": [["Entity", "Shipment"], ["Repository", "Shop.Inventory (JPA)"], ["Table", "shipments"]]}}, {"id": "stock", "label": "StockItem", "kind": "entity", "r": 26, "badge": "", "x": 60, "y": 304, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Inventory", "source": "ORM (JPA)"}, "info": {"rows": [["Entity", "StockItem"], ["Repository", "Shop.Inventory (JPA)"], ["Table", "stock_items"]]}}, {"id": "warehouse", "label": "Warehouse", "kind": "entity", "r": 22, "badge": "", "x": 122, "y": 489, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Inventory", "source": "ORM (JPA)"}, "info": {"rows": [["Entity", "Warehouse"], ["Repository", "Shop.Inventory (JPA)"]]}}, {"id": "post", "label": "POST /orders", "kind": "route", "r": 24, "badge": "", "x": 461, "y": 47, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders", "source": "(none)"}, "info": {"rows": [["Route", "http:POST:/api/orders"], ["Handler", "CreateOrderHandler.Handle"]]}}, {"id": "get", "label": "GET /orders/{id}", "kind": "route", "r": 20, "badge": "", "x": 878, "y": 54, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders", "source": "(none)"}, "info": {"rows": [["Route", "http:GET:/api/orders/:"], ["Handler", "GetOrderHandler.Handle"]]}}, {"id": "placed", "label": "OrderPlaced", "kind": "message", "r": 24, "badge": "", "x": 442, "y": 474, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders", "source": "(none)"}, "info": {"rows": [["Message", "msg:type:OrderPlaced"], ["Published by", "Shop.Orders"], ["Consumed by", "Shop.Inventory, Shop.Notifications"]]}}, {"id": "reserve", "label": "ReserveStock\nconsumer", "kind": "message", "r": 22, "badge": "", "x": 207, "y": 498, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Inventory", "source": "(none)"}, "info": {"rows": [["Consumer", "ReserveStockListener"], ["Repository", "Shop.Inventory"]]}}, {"id": "spec", "label": "spec: orders.md", "kind": "doc", "r": 22, "badge": "", "x": 331, "y": 377, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders", "source": "(none)"}, "info": {"rows": [["Pointer", "docs/specs/orders.md:12"], ["Note", "a pointer: the text stays in the file"]]}}, {"id": "payspec", "label": "spec: payments.md", "kind": "doc", "r": 20, "badge": "", "x": 927, "y": 494, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Payments", "source": "(none)"}, "info": {"rows": [["Pointer", "docs/specs/payments.md:3"]]}}, {"id": "item", "label": "ORD-14 Checkout", "kind": "item", "r": 22, "badge": "", "x": 139, "y": 66, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders", "source": "(none)"}, "info": {"rows": [["Backlog item", "ORD-14 Checkout with saved cart"], ["Status", "done (PR 412)"]]}}, {"id": "decision", "label": "D-07 Idempotent\ncreate", "kind": "decision", "r": 20, "badge": "", "x": 271, "y": 220, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders", "source": "(none)"}, "info": {"rows": [["Decision", "D-07 Order create is idempotent"], ["Pointer", "docs/decisions/0007-idempotency.md"]]}}, {"id": "tests", "label": "4 tests", "kind": "test", "r": 20, "badge": "", "x": 192, "y": 184, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders", "source": "(none)"}, "info": {"rows": [["Tests", "CreateOrderTests.cs:18, :44, :71; OrdersApiTests.cs:22"]]}}, {"id": "paysvc", "label": "Shop.Payments", "kind": "repo", "r": 24, "badge": "", "x": 926, "y": 295, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Payments", "source": "(none)"}, "info": {"rows": [["Repository", "Shop.Payments (C#)"]]}}, {"id": "invsvc", "label": "Shop.Inventory", "kind": "repo", "r": 24, "badge": "", "x": 235, "y": 426, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Inventory", "source": "(none)"}, "info": {"rows": [["Repository", "Shop.Inventory (Java)"]]}}, {"id": "cartstate", "label": "cartSlice\n(Redux)", "kind": "state", "r": 20, "badge": "", "x": 945, "y": 114, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Web", "source": "client state"}, "info": {"rows": [["Client state", "cartSlice (Redux Toolkit createSlice)"], ["At", "store/cartSlice.ts:9"], ["Source", "a client state adapter (Redux, Zustand, Pinia, NgRx)"]]}}, {"id": "cart", "label": "Cart", "kind": "entity", "r": 22, "badge": "", "x": 839, "y": 145, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Web", "source": "client state"}, "info": {"rows": [["Type", "Cart (client)"], ["At", "types/cart.ts:3"], ["Fields", "items, couponCode, total"], ["Sent as", "the body of POST /api/orders (a typed fetch)"]]}}, {"id": "sale", "label": "Sale\n(Eloquent)", "kind": "entity", "r": 20, "badge": "", "x": 628, "y": 555, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Reports", "source": "ORM by patterns (Eloquent)"}, "info": {"rows": [["Entity", "Sale (Eloquent: extends Model)"], ["At", "app/Models/Sale.php:8"], ["Confidence", "heuristic (PHP by patterns)"]]}}, {"id": "salestable", "label": "sales_daily", "kind": "table", "r": 20, "badge": "", "x": 930, "y": 565, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Reports", "source": "schema (migration)"}, "info": {"rows": [["Table", "sales_daily"], ["Source", "the schema: database/migrations/2023_04_02_create_sales_daily.php:9"], ["Columns", "day, sku, qty, revenue"], ["Note", "no link to another repository's data"]]}}], "edges": [{"s": "order", "d": "line", "label": "has lines", "tone": "code", "dashed": false, "count": 1, "t": 0.3, "both": false}, {"s": "line", "d": "product", "label": "for product", "tone": "code", "dashed": false, "count": 1, "t": 0.55, "both": false}, {"s": "order", "d": "customer", "label": "placed by", "tone": "code", "dashed": false, "count": 1, "t": 0.45, "both": false}, {"s": "payment", "d": "order", "label": "pays for", "tone": "code", "dashed": false, "count": 1, "t": 0.4, "both": false}, {"s": "invoice", "d": "payment", "label": "settled by", "tone": "code", "dashed": false, "count": 1, "t": 0.3, "both": false}, {"s": "shipment", "d": "order", "label": "ships", "tone": "code", "dashed": false, "count": 1, "t": 0.35, "both": false}, {"s": "stock", "d": "product", "label": "of product", "tone": "code", "dashed": false, "count": 1, "t": 0.35, "both": false}, {"s": "stock", "d": "warehouse", "label": "held in", "tone": "code", "dashed": false, "count": 1, "t": 0.4, "both": false}, {"s": "post", "d": "order", "label": "writes", "tone": "http", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "get", "d": "order", "label": "reads", "tone": "http", "dashed": false, "count": 1, "t": 0.4, "both": false}, {"s": "placed", "d": "order", "label": "carries", "tone": "msg", "dashed": false, "count": 1, "t": 0.3, "both": false}, {"s": "reserve", "d": "stock", "label": "writes", "tone": "msg", "dashed": false, "count": 1, "t": 0.3, "both": false}, {"s": "placed", "d": "reserve", "label": "consumed by", "tone": "msg", "dashed": false, "count": 1, "t": 0.65, "both": false}, {"s": "spec", "d": "order", "label": "specifies", "tone": "why", "dashed": true, "count": 1, "t": 0.55, "both": false}, {"s": "payspec", "d": "payment", "label": "specifies", "tone": "why", "dashed": true, "count": 1, "t": 0.3, "both": false}, {"s": "item", "d": "post", "label": "delivered by", "tone": "why", "dashed": true, "count": 1, "t": 0.4, "both": false}, {"s": "decision", "d": "post", "label": "constrains", "tone": "why", "dashed": true, "count": 1, "t": 0.4, "both": false}, {"s": "tests", "d": "post", "label": "exercise", "tone": "test", "dashed": false, "count": 1, "t": 0.6, "both": false}, {"s": "paysvc", "d": "payment", "label": "owns", "tone": "pkg", "dashed": false, "count": 1, "t": 0.55, "both": false}, {"s": "invsvc", "d": "stock", "label": "owns", "tone": "pkg", "dashed": false, "count": 1, "t": 0.45, "both": false}, {"s": "cartstate", "d": "cart", "label": "holds", "tone": "code", "dashed": false, "count": 1, "t": 0.45, "both": false}, {"s": "cart", "d": "post", "label": "sent as", "tone": "http", "dashed": false, "count": 1, "t": 0.65, "both": false}, {"s": "sale", "d": "salestable", "label": "maps to", "tone": "code", "dashed": true, "count": 1, "t": 0.3, "both": false}], "clusters": [], "colours": ["kind", "repository", "source"], "default": "order", "target": "Order", "depth": null, "why": true}, "fw": {"title": "Flow · what the /checkout screen runs", "sub": "flow view · a client screen (Next.js) · through the gateway into Shop.Orders", "annot": [["K9a", "§1 pages and screens: screen keys, renders edges"], ["K9d", "the screen's call crosses repositories"]], "nodes": [{"id": "screen", "label": "/checkout", "kind": "screen", "r": 24, "badge": "", "x": 70, "y": 300, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Web"}, "info": {"rows": [["Key", "screen:/checkout"], ["Declared", "app/checkout/page.tsx (Next.js app router: the file's path)"], ["Kind", "client screen, never matched by an HTTP call"]]}}, {"id": "page", "label": "CheckoutPage", "kind": "component", "r": 22, "badge": "", "x": 200, "y": 300, "hub": false, "orphan": false, "current": true, "shape": "circle", "attrs": {"repository": "Shop.Web"}, "info": {"rows": [["Component", "CheckoutPage"], ["At", "app/checkout/page.tsx:12"], ["Renders", "CartSummary, PaymentForm"]]}}, {"id": "summary", "label": "CartSummary", "kind": "component", "r": 18, "badge": "", "x": 330, "y": 170, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Web"}, "info": {"rows": [["Component", "CartSummary"], ["At", "components/cart/CartSummary.tsx:8"], ["Edge", "renders (a JSX element naming it)"]]}}, {"id": "form", "label": "PaymentForm", "kind": "component", "r": 18, "badge": "", "x": 330, "y": 430, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Web"}, "info": {"rows": [["Component", "PaymentForm"], ["At", "components/checkout/PaymentForm.tsx:15"]]}}, {"id": "usecart", "label": "useCart()", "kind": "symbol", "r": 18, "badge": "", "x": 460, "y": 170, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Web"}, "info": {"rows": [["Hook", "useCart"], ["At", "lib/cart/useCart.ts:4"]]}}, {"id": "slice", "label": "cartSlice", "kind": "state", "r": 20, "badge": "", "x": 460, "y": 300, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Web"}, "info": {"rows": [["Client state", "cartSlice (Redux Toolkit createSlice)"], ["At", "store/cartSlice.ts:9"], ["Holds", "Cart, CartItem"]]}}, {"id": "place", "label": "placeOrder()", "kind": "symbol", "r": 20, "badge": "", "x": 460, "y": 430, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Web"}, "info": {"rows": [["Function", "placeOrder"], ["At", "lib/orders.ts:52"], ["Calls", "fetch POST /api/orders (literal path)"]]}}, {"id": "gw", "label": "POST /api/orders\n(gateway)", "kind": "route", "r": 20, "badge": "", "x": 620, "y": 430, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Gateway"}, "info": {"rows": [["Repository", "Shop.Gateway (C#, YARP)"], ["Key", "http:POST:/api/orders"], ["Link", "workspace.calls: Shop.Web -> Shop.Gateway"]]}}, {"id": "oroute", "label": "POST /api/orders", "kind": "route", "r": 22, "badge": "", "x": 790, "y": 430, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Repository", "Shop.Orders (C#)"], ["Key", "http:POST:/api/orders"], ["Link", "confirmed: Shop.Gateway -> Shop.Orders"]]}}, {"id": "handler", "label": "CreateOrderHandler\n.Handle", "kind": "symbol", "r": 20, "badge": "", "x": 910, "y": 300, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Repository", "Shop.Orders"], ["Symbol", "CreateOrderHandler.Handle"]]}}, {"id": "order", "label": "Order", "kind": "entity", "r": 22, "badge": "", "x": 790, "y": 170, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Repository", "Shop.Orders"], ["Entity", "Order (EF Core)"]]}}, {"id": "e2e", "label": "checkout.spec.ts\n2 tests", "kind": "test", "r": 16, "badge": "", "x": 70, "y": 470, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Web"}, "info": {"rows": [["Tests", "e2e/checkout.spec.ts:10, :41 (Playwright)"], ["Reaches", "screen:/checkout by page.goto"]]}}, {"id": "spec", "label": "checkout.md §1", "kind": "doc", "r": 16, "badge": "", "x": 200, "y": 110, "hub": false, "orphan": false, "current": false, "shape": "rect", "attrs": {"repository": "Shop.Web"}, "info": {"rows": [["Pointer", "docs/specs/checkout.md:4"]]}}, {"id": "item", "label": "ORD-14", "kind": "item", "r": 16, "badge": "", "x": 70, "y": 130, "hub": false, "orphan": false, "current": false, "shape": "rect", "attrs": {"repository": "Shop.Web"}, "info": {"rows": [["Backlog item", "ORD-14 Checkout with saved cart"]]}}], "edges": [{"s": "screen", "d": "page", "label": "handled_by", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "page", "d": "summary", "label": "renders", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "page", "d": "form", "label": "renders", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "summary", "d": "usecart", "label": "calls", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "usecart", "d": "slice", "label": "reads", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "form", "d": "place", "label": "onSubmit", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "place", "d": "slice", "label": "reads", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "place", "d": "gw", "label": "http POST", "tone": "http", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "gw", "d": "oroute", "label": "forwards", "tone": "http", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "oroute", "d": "handler", "label": "handled_by", "tone": "code", "dashed": false, "count": 1, "t": 0.4, "both": false}, {"s": "handler", "d": "order", "label": "stores", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "e2e", "d": "screen", "label": "exercise", "tone": "test", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "spec", "d": "page", "label": "specifies", "tone": "why", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "item", "d": "screen", "label": "delivers", "tone": "why", "dashed": true, "count": 1, "t": 0.5, "both": false}], "clusters": [], "bands": [{"label": "Shop.Web · Next.js", "x": 20, "y": 40, "w": 530, "h": 520}, {"label": "Shop.Gateway", "x": 560, "y": 360, "w": 130, "h": 130}, {"label": "Shop.Orders", "x": 700, "y": 100, "w": 280, "h": 400}], "colours": ["kind", "repository"], "default": "page", "target": "screen:/checkout", "depth": 4, "outline": "$ agentflow graph flow \"screen:/checkout\" --repo Shop.Web --depth 6 --why\nscreen /checkout                          app/checkout/page.tsx                 why: docs/specs/checkout.md:4 · item ORD-14\n└─ handled_by CheckoutPage                app/checkout/page.tsx:12              (exact)\n   ├─ renders CartSummary                 components/cart/CartSummary.tsx:8     (exact)\n   │  └─ calls useCart -> reads cartSlice  store/cartSlice.ts:9                  (exact, Redux Toolkit)\n   └─ renders PaymentForm                 components/checkout/PaymentForm.tsx:15\n      └─ calls placeOrder                 lib/orders.ts:52                      (exact)\n         └─ http POST /api/orders -> Shop.Gateway -> Shop.Orders                (heuristic, confirmed)\n            └─ handled_by CreateOrderHandler.Handle -> stores Order             (see Shop.Orders' flow)\ntests reaching this screen: 2 (e2e/checkout.spec.ts)", "layered": true, "why": true}, "fa": {"title": "Flow · what the MVC page /Orders/Details runs", "sub": "flow view · a server-rendered page (convention route) · its view, its form and its API call", "annot": [["K9a", "§1 pages: MVC convention routes, Razor views"]], "nodes": [{"id": "page", "label": "GET /Orders\n/Details/{id}", "kind": "page", "r": 24, "badge": "", "x": 70, "y": 300, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Admin"}, "info": {"rows": [["Key", "http:GET:/Orders/Details/:"], ["Declared", "Program.cs:38 MapControllerRoute \"{controller=Home}/{action=Index}/{id?}\""], ["How", "convention-based route: no [HttpGet] on the action, the template names it"], ["Renders", "a view (a page, not an API)"]]}}, {"id": "action", "label": "OrdersController\n.Details", "kind": "symbol", "r": 22, "badge": "", "x": 210, "y": 300, "hub": false, "orphan": false, "current": true, "shape": "circle", "attrs": {"repository": "Shop.Admin"}, "info": {"rows": [["Symbol", "OrdersController.Details"], ["At", "Controllers/OrdersController.cs:27"], ["Returns", "View(model)"]]}}, {"id": "iapi", "label": "IOrdersApi\n.GetAsync", "kind": "interface", "r": 18, "badge": "", "x": 360, "y": 170, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Admin"}, "info": {"rows": [["Interface", "IOrdersApi.GetAsync"], ["At", "Services/IOrdersApi.cs:6"], ["Implementations", "1, AddHttpClient<IOrdersApi, OrdersApiClient> in Program.cs:21"]]}}, {"id": "impl", "label": "OrdersApiClient\n.GetAsync", "kind": "symbol", "r": 18, "badge": "", "x": 500, "y": 170, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Admin"}, "info": {"rows": [["Symbol", "OrdersApiClient.GetAsync"], ["At", "Services/OrdersApiClient.cs:18"], ["Calls", "GET /api/orders/{id} (interpolated path)"]]}}, {"id": "view", "label": "Views/Orders\n/Details.cshtml", "kind": "view", "r": 20, "badge": "", "x": 360, "y": 430, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Admin"}, "info": {"rows": [["View", "Views/Orders/Details.cshtml"], ["Found by", "the convention Views/<controller>/<action>.cshtml"], ["Reader", "Razor, by line patterns (@model, @inject, asp-* tag helpers)"]]}}, {"id": "vm", "label": "OrderDetails\nViewModel", "kind": "symbol", "r": 16, "badge": "", "x": 520, "y": 430, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Admin"}, "info": {"rows": [["Class", "OrderDetailsViewModel"], ["At", "Models/OrderDetailsViewModel.cs:5"], ["Edge", "@model line of the view"]]}}, {"id": "refund", "label": "POST /Orders\n/Refund", "kind": "page", "r": 20, "badge": "", "x": 210, "y": 540, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Admin"}, "info": {"rows": [["Key", "http:POST:/Orders/Refund"], ["Declared", "Controllers/OrdersController.cs:44 [HttpPost]"], ["Reached from", "the view's form: asp-controller=\"Orders\" asp-action=\"Refund\" (heuristic)"]]}}, {"id": "gw", "label": "GET /api/orders/{id}\n(gateway)", "kind": "route", "r": 20, "badge": "", "x": 660, "y": 170, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Gateway"}, "info": {"rows": [["Repository", "Shop.Gateway"], ["Key", "http:GET:/api/orders/:"], ["Link", "workspace.calls: Shop.Admin -> Shop.Gateway"]]}}, {"id": "oroute", "label": "GET /api/orders/{id}", "kind": "route", "r": 22, "badge": "", "x": 840, "y": 170, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Repository", "Shop.Orders"], ["Key", "http:GET:/api/orders/:"]]}}, {"id": "handler", "label": "GetOrderHandler\n.Handle", "kind": "symbol", "r": 20, "badge": "", "x": 935, "y": 330, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Repository", "Shop.Orders"], ["Symbol", "GetOrderHandler.Handle"]]}}, {"id": "order", "label": "Order", "kind": "entity", "r": 22, "badge": "", "x": 840, "y": 470, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Orders"}, "info": {"rows": [["Repository", "Shop.Orders"], ["Entity", "Order (EF Core)"]]}}, {"id": "tests", "label": "OrdersController\nTests · 2", "kind": "test", "r": 16, "badge": "", "x": 70, "y": 130, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Admin"}, "info": {"rows": [["Tests", "tests/Admin.Tests/OrdersControllerTests.cs:14, :37"]]}}, {"id": "adr", "label": "ADR-12 via gateway", "kind": "decision", "r": 16, "badge": "", "x": 360, "y": 60, "hub": false, "orphan": false, "current": false, "shape": "rect", "attrs": {"repository": "Shop.Admin"}, "info": {"rows": [["Decision", "ADR-12 the admin site reads orders through the gateway"], ["Pointer", "docs/adr/0012-admin-via-gateway.md"]]}}], "edges": [{"s": "page", "d": "action", "label": "handled_by", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "action", "d": "iapi", "label": "calls", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "iapi", "d": "impl", "label": "binds", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "action", "d": "view", "label": "renders", "tone": "code", "dashed": false, "count": 1, "t": 0.6, "both": false}, {"s": "view", "d": "vm", "label": "@model", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "view", "d": "refund", "label": "form posts", "tone": "code", "dashed": true, "count": 1, "t": 0.68, "both": false}, {"s": "impl", "d": "gw", "label": "http GET", "tone": "http", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "gw", "d": "oroute", "label": "forwards", "tone": "http", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "oroute", "d": "handler", "label": "handled_by", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "handler", "d": "order", "label": "reads", "tone": "code", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "tests", "d": "page", "label": "exercise", "tone": "test", "dashed": false, "count": 1, "t": 0.5, "both": false}, {"s": "adr", "d": "iapi", "label": "constrains", "tone": "why", "dashed": true, "count": 1, "t": 0.6, "both": false}], "clusters": [], "bands": [{"label": "Shop.Admin · ASP.NET Core MVC", "x": 20, "y": 30, "w": 570, "h": 560}, {"label": "Shop.Gateway", "x": 598, "y": 100, "w": 124, "h": 130}, {"label": "Shop.Orders", "x": 732, "y": 100, "w": 255, "h": 440}], "colours": ["kind", "repository"], "default": "action", "target": "http:GET:/Orders/Details/:", "depth": 4, "outline": "$ agentflow graph flow \"http:GET:/Orders/Details/:\" --repo Shop.Admin --why\npage GET /Orders/Details/{id}              Program.cs:38 (convention route)   tests: OrdersControllerTests.cs:14, :37\n└─ handled_by OrdersController.Details     Controllers/OrdersController.cs:27   (exact)\n   ├─ calls IOrdersApi.GetAsync            Services/IOrdersApi.cs:6              why: ADR-12\n   │  └─ binds OrdersApiClient.GetAsync    Services/OrdersApiClient.cs:18        (exact, typed HttpClient)\n   │     └─ http GET /api/orders/{id} -> Shop.Gateway -> Shop.Orders GetOrderHandler.Handle -> reads Order\n   └─ renders Views/Orders/Details.cshtml  (convention)                          (exact)\n      ├─ @model OrderDetailsViewModel      Models/OrderDetailsViewModel.cs:5\n      └─ form posts POST /Orders/Refund    asp-action=\"Refund\"                   (heuristic)", "layered": true, "why": true}, "fr": {"title": "Flow · what GET /reports/sales runs (PHP)", "sub": "flow view · Laravel route, plain PHP page and artisan command · read by line patterns", "annot": [["K9p", "§4 PHP by patterns: every step heuristic"]], "nodes": [{"id": "route", "label": "GET /reports/sales", "kind": "route", "r": 22, "badge": "", "x": 90, "y": 300, "hub": false, "orphan": false, "current": true, "shape": "circle", "attrs": {"repository": "Shop.Reports"}, "info": {"rows": [["Key", "http:GET:/reports/sales"], ["Declared", "routes/web.php:14 Route::get('/reports/sales', [ReportController::class, 'sales'])"], ["Confidence", "heuristic (PHP is read by line patterns)"]]}}, {"id": "ctrl", "label": "ReportController\n@sales", "kind": "symbol", "r": 20, "badge": "", "x": 260, "y": 300, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Reports"}, "info": {"rows": [["Method", "ReportController::sales"], ["At", "app/Http/Controllers/ReportController.php:22"], ["Edge", "handled_by from the [Class::class, 'method'] pair"]]}}, {"id": "svc", "label": "SalesReport", "kind": "symbol", "r": 18, "badge": "", "x": 450, "y": 300, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Reports"}, "info": {"rows": [["Class", "SalesReport"], ["At", "app/Reports/SalesReport.php:9"], ["Edge", "names: a class name on a line, not a typed call"]]}}, {"id": "model", "label": "Sale\n(Eloquent)", "kind": "entity", "r": 20, "badge": "", "x": 640, "y": 300, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Reports"}, "info": {"rows": [["Entity", "Sale (Eloquent: extends Model)"], ["At", "app/Models/Sale.php:8"], ["Table", "sales_daily ($table)"]]}}, {"id": "table", "label": "sales_daily", "kind": "table", "r": 20, "badge": "", "x": 860, "y": 300, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Reports"}, "info": {"rows": [["Table", "sales_daily"], ["Source", "the schema: database/migrations/2023_04_02_create_sales_daily.php"], ["Columns", "day, sku, qty, revenue"]]}}, {"id": "blade", "label": "reports/sales\n.blade.php", "kind": "view", "r": 18, "badge": "", "x": 260, "y": 470, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Reports"}, "info": {"rows": [["View", "resources/views/reports/sales.blade.php"], ["Edge", "view('reports.sales') on a line"]]}}, {"id": "cmd", "label": "reports:rebuild", "kind": "command", "r": 20, "badge": "", "x": 90, "y": 120, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Reports"}, "info": {"rows": [["Key", "cmd:reports:rebuild"], ["Declared", "app/Console/Commands/RebuildSales.php:12 protected $signature"]]}}, {"id": "cmdh", "label": "RebuildSales\n::handle", "kind": "symbol", "r": 18, "badge": "", "x": 260, "y": 120, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Reports"}, "info": {"rows": [["Method", "RebuildSales::handle"], ["At", "app/Console/Commands/RebuildSales.php:20"]]}}, {"id": "plain", "label": "public/export.php", "kind": "page", "r": 20, "badge": "", "x": 90, "y": 560, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Reports"}, "info": {"rows": [["Key", "http:ANY:/export.php"], ["Declared", "a .php file under public/: the file is the page"], ["Confidence", "heuristic"]]}}, {"id": "inc", "label": "lib/db.php", "kind": "file", "r": 16, "badge": "", "x": 450, "y": 560, "hub": false, "orphan": false, "current": false, "shape": "circle", "attrs": {"repository": "Shop.Reports"}, "info": {"rows": [["File", "lib/db.php"], ["Edge", "require_once on a line of public/export.php"]]}}, {"id": "mig", "label": "migration: sales_daily", "kind": "doc", "r": 16, "badge": "", "x": 860, "y": 120, "hub": false, "orphan": false, "current": false, "shape": "rect", "attrs": {"repository": "Shop.Reports"}, "info": {"rows": [["Pointer", "database/migrations/2023_04_02_create_sales_daily.php:9"], ["Reads", "Schema::create('sales_daily', ...)"]]}}], "edges": [{"s": "route", "d": "ctrl", "label": "handled_by", "tone": "code", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "ctrl", "d": "svc", "label": "names", "tone": "code", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "svc", "d": "model", "label": "names", "tone": "code", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "model", "d": "table", "label": "maps to ($table)", "tone": "code", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "ctrl", "d": "blade", "label": "renders view()", "tone": "code", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "cmd", "d": "cmdh", "label": "handled_by", "tone": "code", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "cmdh", "d": "svc", "label": "names", "tone": "code", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "plain", "d": "inc", "label": "require", "tone": "code", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "inc", "d": "table", "label": "SQL names", "tone": "code", "dashed": true, "count": 1, "t": 0.5, "both": false}, {"s": "mig", "d": "table", "label": "defines", "tone": "why", "dashed": true, "count": 1, "t": 0.5, "both": false}], "clusters": [], "bands": [{"label": "Shop.Reports · PHP (Laravel + plain pages)", "x": 20, "y": 40, "w": 960, "h": 540}], "colours": ["kind", "repository"], "default": "route", "target": "http:GET:/reports/sales", "depth": 4, "outline": "$ agentflow graph flow \"http:GET:/reports/sales\" --repo Shop.Reports\nroute GET /reports/sales                 routes/web.php:14                       (heuristic: PHP by patterns)\n└─ handled_by ReportController::sales    app/Http/Controllers/ReportController.php:22   (heuristic)\n   ├─ names SalesReport                  app/Reports/SalesReport.php:9           (heuristic)\n   │  └─ names Sale -> maps to table sales_daily   database/migrations/2023_04_02_create_sales_daily.php:9\n   └─ renders reports/sales.blade.php                                            (heuristic)\nnote: every step is heuristic until PHP has a parser; calls are names on a line, not resolved calls", "layered": true, "why": true, "cut": "PHP is read by line patterns: every step is heuristic (dashed) until a PHP parser lands"}}, "flows": {"orders|http:POST:/api/orders": "fo", "web|screen:/checkout": "fw", "admin|http:GET:/Orders/Details/:": "fa", "reports|http:GET:/reports/sales": "fr"}, "card": {"repo": "Shop.Orders", "chips": ["C# (.NET 8)", "pack: yes", "index 3c9e1a2f · 2 min ago", "412 files", "refresh: auto"], "sections": [{"title": "Entry points, by controller", "rows": [["OrdersController", "6 routes · POST /api/orders, GET /api/orders/{id}, POST /api/orders/{id}/cancel …"], ["CartController", "4 routes · /api/cart …"], ["AdminOrdersController", "3 routes · /admin/orders …"], ["Minimal APIs (Program.cs)", "2 routes · /health, /api/orders/export"], ["Consumers", "PaymentCapturedConsumer (PaymentCaptured) · StockReservedConsumer (StockReserved)"]]}, {"title": "Domain entities and what specifies them", "rows": [["Order", "docs/specs/orders.md:12 · D-07"], ["OrderLine", "docs/specs/orders.md:40"], ["Customer", "owned by Shop.Customers"], ["Money", "docs/domain/money.md:3"]]}, {"title": "Shared libraries", "rows": [["Shop.Shared 1.8.2", "used by 14 files · from the Shop.Shared repository"], ["Shop.Contracts", "3 proto packages, 2 message types"], ["MediatR 12.2", "21 handlers"], ["MassTransit 8.1", "2 consumers, 3 publishers"], ["EF Core 8.0", "9 entities"]]}, {"title": "Across repositories (confirmed links)", "rows": [["Calls", "Shop.Pricing (http ×2, grpc ×1) · Shop.Payments (http ×3)"], ["Publishes", "OrderPlaced → Shop.Inventory, Shop.Notifications"], ["Consumes", "PaymentCaptured ← Shop.Payments"], ["Called by", "Shop.Gateway (http ×9) · Shop.Web via the gateway"], ["Proposed", "Shop.Inventory → Shop.Pricing (http ×2) · confirm with graph links confirm 3"]]}, {"title": "Tests", "rows": [["Total", "214 (168 unit, 46 integration)"], ["Routes no test reaches", "3 · /api/orders/export, /admin/orders/{id}/refund, /api/cart/merge"]]}, {"title": "Requirements behind it", "rows": [["Specs", "4 files in docs/specs/"], ["Decisions", "7 (D-01 … D-07)"], ["Backlog items", "12 open, 31 done"]]}], "context": "## Context (knowledge graph · Shop.Orders @ 3c9e1a2f · indexed 2 min ago)\nCard: C#, 38 routes in 6 controllers, 2 consumers; entities Order, OrderLine, Customer, Money\nEntry point in this task: route POST /api/orders  src/Orders.Api/Controllers/OrdersController.cs:31\n  -> OrdersController.Create :32 -> sends CreateOrderHandler.Handle  src/Orders.Application/Orders/CreateOrderHandler.cs:24\n  in: tests/Orders.Tests/CreateOrderTests.cs:18, :44, :71\nSpecified by: docs/specs/orders.md:12 · decision D-07 docs/decisions/0007-idempotency.md · item ORD-14\nUsed outside this repository: Shop.Gateway (http x9) · Shop.Web (via the gateway)\nAsk for more: agentflow graph flow \"http:POST:/api/orders\" --why", "mcp": "graph_card {\"repo\": \"Shop.Orders\"}            format: outline (default)\nShop.Orders  C#  index 3c9e1a2f (2 min)  412 files\nentry points  38 routes / 6 controllers, 2 consumers\n  OrdersController     6   POST /api/orders, GET /api/orders/{id}, ...\n  CartController       4   ...\nentities      Order (docs/specs/orders.md:12), OrderLine, Customer*, Money\nlibraries     Shop.Shared 1.8.2, Shop.Contracts, MediatR, MassTransit, EF Core\ncalls         Shop.Pricing http x2 grpc x1; Shop.Payments http x3\npublishes     OrderPlaced -> Shop.Inventory, Shop.Notifications\ncalled by     Shop.Gateway http x9\ntests         214; 3 routes unreached\ncut: 0 more"}, "fresh": {"text": "14 indexed · refresh: auto · newest 2 min · oldest 3 days", "rows": [["Shop.Gateway", "4be1c09a · 6 min", "< 15 min", "no pack (read from git)"], ["Shop.Web", "9a0d2c11 · 2 min", "< 15 min", "yes"], ["Shop.Admin", "77e0b1f3 · 3 h", "1–6 h", "no pack (read from git)"], ["Shop.Orders", "3c9e1a2f · 2 min", "< 15 min", "yes"], ["Shop.Payments", "5d77aa01 · 14 min", "< 15 min", "yes"], ["Shop.Customers", "81b2e4d0 · 25 min", "< 1 h", "no pack (read from git)"], ["Shop.Pricing", "2f6a9b3e · 41 min", "< 1 h", "no pack (read from git)"], ["Shop.Inventory", "e19d3c75 · 9 min", "< 15 min", "yes"], ["Shop.Ledger", "6b0f8e2a · 1 h", "1–6 h", "no pack (read from git)"], ["Shop.Notifications", "d4a6c218 · 5 min", "< 15 min", "yes"], ["Shop.Shared", "0e5f7b94 · 2 h", "1–6 h", "no pack (read from git)"], ["Shop.Contracts", "7c3d1e08 · 2 h", "1–6 h", "no pack (read from git)"], ["Shop.Deploy", "a8e2f610 · 1 h", "1–6 h", "no pack (read from git)"], ["Shop.Reports", "5a1b9c0d · 3 days", "stale (> 1 day)", "no pack (read from git)"]]}, "pick": {"repos": [{"id": "gateway", "text": "Shop.Gateway", "meta": "C# · 118 files · 6 min", "badge": "C#", "facets": {"Language": "C#", "Kind": "service", "Cluster": "Edge", "Pack": "git only"}, "stale": false}, {"id": "web", "text": "Shop.Web", "meta": "TypeScript (Next.js) · 342 files · 2 min", "badge": "TS", "facets": {"Language": "TypeScript", "Kind": "web app", "Cluster": "Edge", "Pack": "pack"}, "stale": false}, {"id": "admin", "text": "Shop.Admin", "meta": "C# (ASP.NET Core MVC) · 210 files · 3 h", "badge": "C#", "facets": {"Language": "C#", "Kind": "web app", "Cluster": "Edge", "Pack": "git only"}, "stale": false}, {"id": "orders", "text": "Shop.Orders", "meta": "C# · 412 files · 2 min", "badge": "C#", "facets": {"Language": "C#", "Kind": "service", "Cluster": "Ordering", "Pack": "pack"}, "stale": false}, {"id": "payments", "text": "Shop.Payments", "meta": "C# · 296 files · 14 min", "badge": "C#", "facets": {"Language": "C#", "Kind": "service", "Cluster": "Money", "Pack": "pack"}, "stale": false}, {"id": "customers", "text": "Shop.Customers", "meta": "TypeScript · 188 files · 25 min", "badge": "TS", "facets": {"Language": "TypeScript", "Kind": "service", "Cluster": "(none)", "Pack": "git only"}, "stale": false}, {"id": "pricing", "text": "Shop.Pricing", "meta": "Python · 96 files · 41 min", "badge": "Py", "facets": {"Language": "Python", "Kind": "service", "Cluster": "Ordering", "Pack": "git only"}, "stale": false}, {"id": "inventory", "text": "Shop.Inventory", "meta": "Java · 254 files · 9 min", "badge": "Jv", "facets": {"Language": "Java", "Kind": "service", "Cluster": "Ordering", "Pack": "pack"}, "stale": false}, {"id": "ledger", "text": "Shop.Ledger", "meta": "Java · 143 files · 1 h", "badge": "Jv", "facets": {"Language": "Java", "Kind": "service", "Cluster": "Money", "Pack": "git only"}, "stale": false}, {"id": "notifications", "text": "Shop.Notifications", "meta": "TypeScript · 131 files · 5 min", "badge": "TS", "facets": {"Language": "TypeScript", "Kind": "service", "Cluster": "(none)", "Pack": "pack"}, "stale": false}, {"id": "shared", "text": "Shop.Shared", "meta": "C# · 77 files · 2 h", "badge": "C#", "facets": {"Language": "C#", "Kind": "library", "Cluster": "Libraries", "Pack": "git only"}, "stale": false}, {"id": "contracts", "text": "Shop.Contracts", "meta": "proto · 24 files · 2 h", "badge": "proto", "facets": {"Language": "proto", "Kind": "library", "Cluster": "Libraries", "Pack": "git only"}, "stale": false}, {"id": "deploy", "text": "Shop.Deploy", "meta": "Helm / YAML · 61 files · 1 h", "badge": "Helm", "facets": {"Language": "Helm", "Kind": "config", "Cluster": "(none)", "Pack": "git only"}, "stale": false}, {"id": "reports", "text": "Shop.Reports", "meta": "PHP (Laravel) · 58 files · 3 days", "badge": "PHP", "facets": {"Language": "PHP", "Kind": "web app", "Cluster": "(none)", "Pack": "git only"}, "stale": true}], "dirs": [{"id": "", "text": "(whole repository)", "meta": "412 files · 9 top directories"}, {"id": "api", "text": "src/Orders.Api", "meta": "42 files · 38 routes"}, {"id": "app", "text": "src/Orders.Application", "meta": "64 files · 21 handlers"}, {"id": "handler", "text": "Orders/CreateOrderHandler.cs", "meta": "file", "indent": 1}, {"id": "cancel", "text": "Orders/CancelOrderHandler.cs", "meta": "file", "indent": 1}, {"id": "pricingc", "text": "Pricing/PricingClient.cs", "meta": "file", "indent": 1}, {"id": "domain", "text": "src/Orders.Domain", "meta": "31 files · 4 entities"}, {"id": "infra", "text": "src/Orders.Infrastructure", "meta": "27 files · in a cycle"}, {"id": "contracts", "text": "src/Orders.Contracts", "meta": "9 files"}, {"id": "tests", "text": "tests/Orders.Tests", "meta": "56 files"}, {"id": "itests", "text": "tests/Orders.IntegrationTests", "meta": "21 files"}, {"id": "docs", "text": "docs/", "meta": "12 files"}, {"id": "tools", "text": "tools/", "meta": "3 files · no edges"}], "entries": {"orders": {"items": [{"id": "http:POST:/api/orders", "text": "POST /api/orders", "group": "OrdersController", "meta": "OrdersController.cs:31 · 4 tests", "drawn": true, "facets": {"Kind": "HTTP route", "Tests": "tested"}}, {"id": "http:GET:/api/orders/:", "text": "GET /api/orders/{id}", "group": "OrdersController", "meta": "OrdersController.cs:48 · 2 tests", "drawn": false, "facets": {"Kind": "HTTP route", "Tests": "tested"}}, {"id": "http:GET:/api/orders", "text": "GET /api/orders", "group": "OrdersController", "meta": "OrdersController.cs:57 · 1 test", "drawn": false, "facets": {"Kind": "HTTP route", "Tests": "tested"}}, {"id": "http:POST:/api/orders/:/cancel", "text": "POST /api/orders/{id}/cancel", "group": "OrdersController", "meta": "OrdersController.cs:66 · 2 tests", "drawn": false, "facets": {"Kind": "HTTP route", "Tests": "tested"}}, {"id": "http:PUT:/api/orders/:/address", "text": "PUT /api/orders/{id}/address", "group": "OrdersController", "meta": "OrdersController.cs:80 · 1 test", "drawn": false, "facets": {"Kind": "HTTP route", "Tests": "tested"}}, {"id": "http:DELETE:/api/orders/:", "text": "DELETE /api/orders/{id}", "group": "OrdersController", "meta": "OrdersController.cs:91 · 1 test", "drawn": false, "facets": {"Kind": "HTTP route", "Tests": "tested"}}, {"id": "http:POST:/api/cart/merge", "text": "POST /api/cart/merge", "group": "CartController", "meta": "CartController.cs:22", "drawn": false, "facets": {"Kind": "HTTP route", "Tests": "no test reaches it"}}, {"id": "http:PUT:/api/cart/items/:", "text": "PUT /api/cart/items/{id}", "group": "CartController", "meta": "CartController.cs:35 · 3 tests", "drawn": false, "facets": {"Kind": "HTTP route", "Tests": "tested"}}, {"id": "http:POST:/admin/orders/:/refund", "text": "POST /admin/orders/{id}/refund", "group": "AdminOrdersController", "meta": "AdminOrdersController.cs:40", "drawn": false, "facets": {"Kind": "HTTP route", "Tests": "no test reaches it"}}, {"id": "http:GET:/api/orders/export", "text": "GET /api/orders/export", "group": "Minimal APIs (Program.cs)", "meta": "Program.cs:61", "drawn": false, "facets": {"Kind": "HTTP route", "Tests": "no test reaches it"}}, {"id": "msg:type:PaymentCaptured", "text": "PaymentCaptured", "group": "Message consumers", "meta": "PaymentCapturedConsumer.cs:14 · from Shop.Payments", "drawn": false, "facets": {"Kind": "message", "Tests": "tested"}}, {"id": "msg:type:StockReserved", "text": "StockReserved", "group": "Message consumers", "meta": "StockReservedConsumer.cs:11 · from Shop.Inventory", "drawn": false, "facets": {"Kind": "message", "Tests": "tested"}}, {"id": "job:ExpireUnpaidOrdersJob", "text": "ExpireUnpaidOrdersJob", "group": "Background jobs", "meta": "hosted service · every 5 min", "drawn": false, "facets": {"Kind": "job", "Tests": "tested"}}, {"id": "grpc:orders.v1.OrderService/GetOrder", "text": "OrderService/GetOrder", "group": "gRPC", "meta": "orders.proto:12", "drawn": false, "facets": {"Kind": "gRPC", "Tests": "tested"}}, {"id": "root:Program.cs", "text": "Program.cs", "group": "Roots (inferred)", "meta": "nothing imports it", "facets": {"Kind": "inferred root", "Tests": "tested"}}, {"id": "code:", "text": "Browse files and symbols…", "group": "Start from code", "meta": "directory › file › symbol", "facets": {"Kind": "code", "Tests": "tested"}}], "note": ""}, "web": {"items": [{"id": "screen:/checkout", "text": "/checkout", "group": "Screens (Next.js app router)", "meta": "app/checkout/page.tsx · 2 e2e tests", "drawn": true, "facets": {"Kind": "screen", "Tests": "tested"}}, {"id": "screen:/cart", "text": "/cart", "group": "Screens (Next.js app router)", "meta": "app/cart/page.tsx · 1 e2e test", "drawn": false, "facets": {"Kind": "screen", "Tests": "tested"}}, {"id": "screen:/orders/:", "text": "/orders/[id]", "group": "Screens (Next.js app router)", "meta": "app/orders/[id]/page.tsx", "drawn": false, "facets": {"Kind": "screen", "Tests": "no test reaches it"}}, {"id": "screen:/account", "text": "/account", "group": "Screens (Next.js app router)", "meta": "app/account/page.tsx", "drawn": false, "facets": {"Kind": "screen", "Tests": "no test reaches it"}}, {"id": "http:POST:/api/session", "text": "POST /api/session", "group": "BFF routes (route handlers)", "meta": "app/api/session/route.ts:5 · 3 tests", "drawn": false, "facets": {"Kind": "HTTP route", "Tests": "tested"}}, {"id": "root:middleware.ts", "text": "middleware.ts", "group": "Roots (inferred)", "meta": "nothing imports it", "facets": {"Kind": "inferred root", "Tests": "tested"}}, {"id": "code:", "text": "Browse files and symbols…", "group": "Start from code", "meta": "directory › file › symbol", "facets": {"Kind": "code", "Tests": "tested"}}], "note": ""}, "admin": {"items": [{"id": "http:GET:/Orders/Index", "text": "GET /Orders/Index", "group": "Pages · OrdersController (convention route)", "meta": "OrdersController.cs:15 · renders Views/Orders/Index", "drawn": false, "facets": {"Kind": "page", "Tests": "tested"}}, {"id": "http:GET:/Orders/Details/:", "text": "GET /Orders/Details/{id}", "group": "Pages · OrdersController (convention route)", "meta": "OrdersController.cs:27 · 2 tests", "drawn": true, "facets": {"Kind": "page", "Tests": "tested"}}, {"id": "http:POST:/Orders/Refund", "text": "POST /Orders/Refund", "group": "Pages · OrdersController (convention route)", "meta": "OrdersController.cs:44", "drawn": false, "facets": {"Kind": "page", "Tests": "no test reaches it"}}, {"id": "http:GET:/Customers/Index", "text": "GET /Customers/Index", "group": "Pages · CustomersController (convention route)", "meta": "CustomersController.cs:12", "drawn": false, "facets": {"Kind": "page", "Tests": "tested"}}, {"id": "http:GET:/Reports/Daily", "text": "GET /Reports/Daily", "group": "Razor Pages", "meta": "Pages/Reports/Daily.cshtml · OnGet", "drawn": false, "facets": {"Kind": "page", "Tests": "no test reaches it"}}, {"id": "root:Program.cs", "text": "Program.cs", "group": "Roots (inferred)", "meta": "nothing imports it", "facets": {"Kind": "inferred root", "Tests": "tested"}}, {"id": "code:", "text": "Browse files and symbols…", "group": "Start from code", "meta": "directory › file › symbol", "facets": {"Kind": "code", "Tests": "tested"}}], "note": ""}, "reports": {"items": [{"id": "http:GET:/reports/sales", "text": "GET /reports/sales", "group": "Routes (routes/web.php)", "meta": "ReportController@sales · heuristic", "drawn": true, "facets": {"Kind": "HTTP route", "Tests": "no test reaches it"}}, {"id": "http:GET:/reports/stock", "text": "GET /reports/stock", "group": "Routes (routes/web.php)", "meta": "ReportController@stock · heuristic", "drawn": false, "facets": {"Kind": "HTTP route", "Tests": "no test reaches it"}}, {"id": "http:ANY:/export.php", "text": "export.php", "group": "Plain PHP pages (public/)", "meta": "the file is the page · heuristic", "drawn": false, "facets": {"Kind": "page", "Tests": "no test reaches it"}}, {"id": "cmd:reports:rebuild", "text": "reports:rebuild", "group": "Commands (artisan)", "meta": "RebuildSales::handle · heuristic", "drawn": false, "facets": {"Kind": "command", "Tests": "no test reaches it"}}, {"id": "root:artisan", "text": "artisan", "group": "Roots (inferred)", "meta": "nothing requires it", "facets": {"Kind": "inferred root", "Tests": "tested"}}, {"id": "root:public/index.php", "text": "public/index.php", "group": "Roots (inferred)", "meta": "nothing requires it", "facets": {"Kind": "inferred root", "Tests": "tested"}}, {"id": "code:", "text": "Browse files and symbols…", "group": "Start from code", "meta": "directory › file › symbol", "facets": {"Kind": "code", "Tests": "tested"}}], "note": ""}, "shared": {"items": [{"id": "root:src/Shop.Shared/Money.cs", "text": "src/Shop.Shared/Money.cs", "group": "Roots (inferred)", "meta": "public, used only by other repositories", "facets": {"Kind": "inferred root", "Tests": "tested"}}, {"id": "root:src/Shop.Shared/Guard.cs", "text": "src/Shop.Shared/Guard.cs", "group": "Roots (inferred)", "meta": "public, used only by other repositories", "facets": {"Kind": "inferred root", "Tests": "tested"}}, {"id": "code:", "text": "Browse files and symbols…", "group": "Start from code", "meta": "directory › file › symbol", "facets": {"Kind": "code", "Tests": "tested"}}], "note": "No entry points found in Shop.Shared (C#, library). Looked for: controllers, minimal APIs, MVC pages, Razor Pages, Blazor @page, consumers, gRPC services, jobs and commands."}}, "targets": [{"id": "Order", "text": "Order", "group": "Entities", "meta": "Order.cs:9 · written by 4 methods", "drawn": true, "facets": {"Kind": "entitie"}}, {"id": "OrderLine", "text": "OrderLine", "group": "Entities", "meta": "OrderLine.cs:6 · written by 2", "drawn": false, "facets": {"Kind": "entitie"}}, {"id": "Money", "text": "Money", "group": "Entities", "meta": "Money.cs:3 · value object", "drawn": false, "facets": {"Kind": "entitie"}}, {"id": "IOrderRepository", "text": "IOrderRepository", "group": "Interfaces", "meta": "1 implementation", "drawn": false, "facets": {"Kind": "interface"}}, {"id": "IPricingClient", "text": "IPricingClient", "group": "Interfaces", "meta": "1 implementation · calls Shop.Pricing", "drawn": false, "facets": {"Kind": "interface"}}, {"id": "IEventBus", "text": "IEventBus", "group": "Interfaces", "meta": "MassTransit", "drawn": false, "facets": {"Kind": "interface"}}, {"id": "CreateOrderHandler.Handle", "text": "CreateOrderHandler.Handle", "group": "Methods", "meta": "CreateOrderHandler.cs:24", "drawn": false, "facets": {"Kind": "method"}}, {"id": "OrderRepository.Add", "text": "OrderRepository.Add", "group": "Methods", "meta": "OrderRepository.cs:17", "drawn": false, "facets": {"Kind": "method"}}, {"id": "msg:type:OrderPlaced", "text": "OrderPlaced", "group": "Messages", "meta": "published here · 2 consumers elsewhere", "drawn": false, "facets": {"Kind": "message"}}], "dmRepos": ["Shop.Orders", "Shop.Payments", "Shop.Inventory", "Shop.Ledger", "Shop.Web", "Shop.Reports"], "entities": [{"id": "", "text": "(all entities)", "meta": "12 entities and tables in 6 repositories"}, {"id": "order", "text": "Order", "meta": "Shop.Orders · 2 writers, 1 reader · spec", "facets": {"Repository": "Shop.Orders"}}, {"id": "line", "text": "OrderLine", "meta": "Shop.Orders", "facets": {"Repository": "Shop.Orders"}}, {"id": "product", "text": "Product", "meta": "Shop.Orders · also in Shop.Inventory", "facets": {"Repository": "Shop.Orders"}}, {"id": "customer", "text": "Customer", "meta": "Shop.Orders · owned by Shop.Customers", "facets": {"Repository": "Shop.Orders"}}, {"id": "payment", "text": "Payment", "meta": "Shop.Payments · spec", "facets": {"Repository": "Shop.Payments"}}, {"id": "invoice", "text": "Invoice", "meta": "Shop.Ledger", "facets": {"Repository": "Shop.Ledger"}}, {"id": "shipment", "text": "Shipment", "meta": "Shop.Inventory", "facets": {"Repository": "Shop.Inventory"}}, {"id": "stock", "text": "StockItem", "meta": "Shop.Inventory · 1 writer", "facets": {"Repository": "Shop.Inventory"}}, {"id": "warehouse", "text": "Warehouse", "meta": "Shop.Inventory", "facets": {"Repository": "Shop.Inventory"}}, {"id": "cart", "text": "Cart", "meta": "Shop.Web · client state", "facets": {"Repository": "Shop.Web"}}, {"id": "sale", "text": "Sale (Eloquent)", "meta": "Shop.Reports · Eloquent (heuristic)", "facets": {"Repository": "Shop.Reports"}}, {"id": "salestable", "text": "sales_daily", "meta": "Shop.Reports · from a migration", "facets": {"Repository": "Shop.Reports"}}]}, "wsInfo": {"gateway": [["Language", "C#"], ["Pack", "no pack (read from git)"], ["Index", "4be1c09a · 6 min"], ["Files indexed", "118"], ["Entry points", "64 gateway routes"]], "web": [["Language", "TypeScript (Next.js)"], ["Pack", "yes"], ["Index", "9a0d2c11 · 2 min"], ["Files indexed", "342"], ["Entry points", "14 screens · 28 BFF routes"]], "admin": [["Language", "C# (ASP.NET Core MVC)"], ["Pack", "no pack (read from git)"], ["Index", "77e0b1f3 · 3 h"], ["Files indexed", "210"], ["Entry points", "41 pages (MVC convention routes) · 1 Razor Page"]], "orders": [["Language", "C#"], ["Pack", "yes"], ["Index", "3c9e1a2f · 2 min"], ["Files indexed", "412"], ["Entry points", "38 routes · 2 consumers"]], "payments": [["Language", "C#"], ["Pack", "yes"], ["Index", "5d77aa01 · 14 min"], ["Files indexed", "296"], ["Entry points", "22 routes · 1 consumer"]], "customers": [["Language", "TypeScript"], ["Pack", "no pack (read from git)"], ["Index", "81b2e4d0 · 25 min"], ["Files indexed", "188"], ["Entry points", "17 routes (Express)"]], "pricing": [["Language", "Python"], ["Pack", "no pack (read from git)"], ["Index", "2f6a9b3e · 41 min"], ["Files indexed", "96"], ["Entry points", "6 routes (FastAPI) · 1 gRPC service"]], "inventory": [["Language", "Java"], ["Pack", "yes"], ["Index", "e19d3c75 · 9 min"], ["Files indexed", "254"], ["Entry points", "19 routes (Spring) · 2 listeners"]], "ledger": [["Language", "Java"], ["Pack", "no pack (read from git)"], ["Index", "6b0f8e2a · 1 h"], ["Files indexed", "143"], ["Entry points", "4 gRPC methods"]], "notifications": [["Language", "TypeScript"], ["Pack", "yes"], ["Index", "d4a6c218 · 5 min"], ["Files indexed", "131"], ["Entry points", "3 routes · 5 consumers (NestJS)"]], "shared": [["Language", "C#"], ["Pack", "no pack (read from git)"], ["Index", "0e5f7b94 · 2 h"], ["Files indexed", "77"], ["Entry points", "none"], ["Offers", "package Shop.Shared (NuGet)"]], "contracts": [["Language", "proto"], ["Pack", "no pack (read from git)"], ["Index", "7c3d1e08 · 2 h"], ["Files indexed", "24"], ["Entry points", "none"], ["Offers", "3 proto packages"]], "deploy": [["Language", "Helm / YAML"], ["Pack", "no pack (read from git)"], ["Index", "a8e2f610 · 1 h"], ["Files indexed", "61"], ["Entry points", "none"], ["Offers", "14 endpoint names (no hosts kept)"]], "reports": [["Language", "PHP (Laravel)"], ["Pack", "no pack (read from git)"], ["Index", "5a1b9c0d · 3 days"], ["Files indexed", "58"], ["Entry points", "9 routes · 3 plain .php pages · 2 commands (heuristic)"], ["Note", "no link to any repository: an orphan"]]}}</script>
+<script>
+"use strict";
+// Every label below is set with textContent or an SVG text node: nothing from the data is parsed as markup.
+const G = JSON.parse(document.getElementById("gdata").textContent);
+const SVGNS = "http:" + "//www.w3.org/2000/svg";
+const KIND = { service: "#4f86f7", web: "#a77bf3", library: "#14b8a6", config: "#8b95a5", entity: "#4f86f7",
+  route: "#2bb673", message: "#f59e0b", doc: "#c9a27e", item: "#b07cf0", decision: "#ec6fa8", test: "#d9b526",
+  symbol: "#4f86f7", interface: "#7fb0ff", dir: "#4f86f7", file: "#7fb0ff", package: "#14b8a6", repo: "#8b95a5",
+  page: "#5fd38d", screen: "#22c3e6", component: "#a77bf3", state: "#93c5fd", view: "#b8c0cc", command: "#ff8a65", job: "#e58f3a", table: "#7c9cf0" };
+const KIND_NAME = { service: "service", web: "web app", library: "library", config: "config, no pack", entity: "entity",
+  route: "route", message: "message", doc: "doc", item: "backlog item", decision: "decision", test: "tests",
+  symbol: "method", interface: "interface", dir: "directory", file: "file", package: "package", repo: "repository",
+  page: "page (server-rendered)", screen: "screen (client route)", component: "UI component", state: "client state", view: "view template",
+  command: "command", job: "job", table: "table (schema)" };
+const PALETTE = ["#4f86f7", "#f59e0b", "#14b8a6", "#ec6fa8", "#a77bf3", "#2bb673", "#c9a27e", "#e5484d", "#8b95a5", "#7fb0ff"];
+const AGE_COLOUR = { "< 15 min": "#2bb673", "< 1 h": "#14b8a6", "1–6 h": "#f59e0b", "stale (> 1 day)": "#e5484d" };
+const TONE = { code: "#8a96a8", http: "#4f86f7", msg: "#f59e0b", pkg: "#14b8a6", why: "#c9a27e", test: "#c9a514", proposed: "#8a96a8", cycle: "#e5484d" };
+const TONE_NAME = { code: "calls, imports, has", http: "http / gRPC", msg: "message", pkg: "package, owns", why: "why (pointer)", test: "tests", proposed: "proposed link", cycle: "import cycle" };
+const VIEWS = [["ws", "Workspace"], ["md", "Module"], ["flow", "Flow"], ["dm", "Domain"], ["card", "Card"]];
+
+const S = { view: "ws", dir: "out", per: {},
+  scope: { repo: "orders", dir: "app", entry: "http:POST:/api/orders", target: "Order", entity: "order",
+    ws: new Set(G.pick.repos.map((r) => r.id)), wsNear: false, dm: new Set(G.pick.dmRepos) } };
+const REPO = new Map(G.pick.repos.map((r) => [r.id, r]));
+const $ = (id) => document.getElementById(id);
+
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k) n.append(k);
+  return n;
+}
+function sv(tag, attrs, text) {
+  const n = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined) n.setAttribute(k, v);
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 2200);
+}
+function annot(tags) {
+  return (tags || []).map(([t, why]) => el("span", { class: "annot", title: why, text: t }));
+}
+
+// ---- state per view
+function flowId() { return S.dir === "in" ? "fi" : G.flows[S.scope.repo + "|" + S.scope.entry] || "fo"; }
+function V() { return S.view === "flow" ? G.views[flowId()] : G.views[S.view]; }
+const entriesOf = (repo) => G.pick.entries[repo] || { items: [], note: "" };
+// A repository's first drawn entry point, else its first one, else none.
+function entryFor(repo) { const l = entriesOf(repo).items; const d = l.find((x) => x.drawn) || l[0]; return d ? d.id : ""; }
+function setRepo(id) { if (S.scope.repo === id) return; S.scope.repo = id; S.scope.dir = ""; S.scope.entry = entryFor(id); resetView(); }
+function st() {
+  const key = S.view === "flow" ? "flow-" + S.dir + "-" + flowId() : S.view;
+  if (!S.per[key]) {
+    const v = V();
+    S.per[key] = { nodes: v.nodes.map((n) => ({ ...n, attrs: { ...n.attrs, kind: n.kind } })), edges: v.edges.map((e) => ({ ...e })),
+      sel: v.default, focus: false, colour: v.colours[0], hubs: true, cycles: true, orphans: true, why: true,
+      hidden: new Set(), hideVals: new Set(), hideTones: new Set(), search: "", vb: [0, 0, 1000, 640],
+      layout: v.layered ? "layers" : "map", saved: null };
+  }
+  return S.per[key];
+}
+const byId = (s) => new Map(s.nodes.map((n) => [n.id, n]));
+const labelOne = (n) => n.label.replace("\n", " ");
+
+function colourVal(s, n) { return s.colour === "kind" ? n.kind : (n.attrs[s.colour] || "(none)"); }
+function colourOf(s, n) {
+  if (s.colour === "kind") return KIND[n.kind] || "#8b95a5";
+  if (s.colour === "index age") return AGE_COLOUR[n.attrs["index age"]] || "#8b95a5";
+  const vals = [...new Set(V().nodes.map((m) => m.attrs[s.colour] || "(none)"))].sort();
+  const v = colourVal(s, n);
+  return v === "(none)" ? "#8b95a5" : PALETTE[vals.indexOf(v) % PALETTE.length];
+}
+function inScope(s, n) {
+  if (S.view === "ws") {
+    if (!REPO.has(n.id)) return true;
+    if (S.scope.ws.has(n.id)) return true;
+    return S.scope.wsNear && s.edges.some((e) => (e.s === n.id && S.scope.ws.has(e.d)) || (e.d === n.id && S.scope.ws.has(e.s)));
+  }
+  if (S.view === "dm") return S.scope.dm.has(n.attrs.repository);
+  return true;
+}
+function visible(s) {
+  return s.nodes.filter((n) => !s.hidden.has(n.id) && inScope(s, n) && !s.hideVals.has(colourVal(s, n)) &&
+    (s.why || !["doc", "item", "decision"].includes(n.kind) || S.view === "md"));
+}
+function neighbours(s, id) {
+  const near = new Set([id]);
+  for (const e of s.edges) { if (e.s === id) near.add(e.d); if (e.d === id) near.add(e.s); }
+  return near;
+}
+function nodeWidth(n) { return Math.max(...n.label.split("\n").map((l) => l.length)) * 6.6 + 18; }
+function reach(n, ux, uy) {
+  if (n.shape !== "rect") return n.r;
+  const w = nodeWidth(n) / 2, h = 13;
+  return Math.min(Math.abs(ux) > 1e-6 ? w / Math.abs(ux) : 1e9, Math.abs(uy) > 1e-6 ? h / Math.abs(uy) : 1e9);
+}
+
+// ---- the page
+function hashOf() {
+  const q = new URLSearchParams(), sc = S.scope;
+  if (S.view === "ws" && sc.ws.size !== G.pick.repos.length) q.set("repos", [...sc.ws].map((id) => REPO.get(id).text).join(","));
+  if (S.view === "ws" && sc.wsNear) q.set("near", "1");
+  if (["md", "flow", "card"].includes(S.view)) q.set("repo", REPO.get(sc.repo).text);
+  if (S.view === "md" && sc.dir) q.set("dir", G.pick.dirs.find((d) => d.id === sc.dir).text);
+  if (S.view === "flow") q.set("target", S.dir === "out" ? sc.entry : sc.target);
+  if (S.view === "dm" && sc.dm.size !== G.pick.dmRepos.length) q.set("repos", [...sc.dm].join(","));
+  if (S.view === "dm" && sc.entity) q.set("entity", G.pick.entities.find((x) => x.id === sc.entity).text);
+  const qs = q.toString();
+  return "#/graph/" + (S.view === "flow" ? "flow-" + S.dir : S.view) + (qs ? "?" + qs : "");
+}
+// What the mock can draw: only Shop.Orders, and in a flow only the two drawn targets.
+function mockMiss() {
+  const sc = S.scope, r = REPO.get(sc.repo).text;
+  if (S.view === "md" && sc.repo !== "orders") return `${r}'s module map`;
+  if (S.view === "flow" && S.dir === "in" && sc.repo !== "orders") return `what reaches an entity or method of ${r}`;
+  if (S.view === "flow" && S.dir === "in" && sc.target !== "Order") return "what reaches " + G.pick.targets.find((x) => x.id === sc.target).text;
+  if (S.view === "flow" && S.dir === "out") {
+    const e = entriesOf(sc.repo).items.find((x) => x.id === sc.entry);
+    if (!e) return entriesOf(sc.repo).note ? "nothing until you pick a root or a file: " + entriesOf(sc.repo).note : `${r}'s flows (this mock lists entry points for Shop.Orders, Shop.Web, Shop.Admin, Shop.Reports and Shop.Shared)`;
+    if (e.id === "code:") return `a flow from any file or symbol of ${r}: the picker opens its directory › file › symbol tree`;
+    if (e.id.startsWith("root:")) return `the flow from ${e.text}, a root found because nothing in ${r} imports or calls it (marked inferred)`;
+    if (!G.flows[sc.repo + "|" + sc.entry]) return "the flow of " + e.text;
+  }
+  return "";
+}
+function render() {
+  closePop();
+  const want = hashOf();
+  if (location.hash !== want) history.replaceState(null, "", want);
+  const main = $("main");
+  const tabs = el("div", { class: "tabs" }, VIEWS.map(([k, name]) => el("a", { href: "#", "aria-current": S.view === k ? "page" : null,
+    text: name, onclick: (ev) => { ev.preventDefault(); S.view = k; render(); } })));
+  if (S.view === "card") { main.replaceChildren(tabs, scopeRow(), cardView()); return; }
+  const v = V(), s = st(), miss = mockMiss();
+  const head = el("div", { class: "ghead" }, el("h2", { text: miss ? (S.view === "md" ? "Module map · " + REPO.get(S.scope.repo).text : "Flow") : v.title }),
+    el("span", { class: "muted small", text: miss ? "" : v.sub }), ...annot(v.annot));
+  if (miss) {
+    main.replaceChildren(tabs, scopeRow(), head, el("div", { class: "panel gstub" },
+      el("p", {}, el("b", { text: "In the product this draws " + miss + "." })),
+      el("p", { class: "muted", text: "The prototype's mock data holds Shop.Orders only, with one flow out (POST /api/orders) and one flow in (Order)." }),
+      el("div", { class: "row-flex" }, el("button", { type: "button", class: "primary", text: "Show what the mock holds", onclick: () => {
+        S.scope.repo = "orders"; S.scope.entry = "http:POST:/api/orders"; S.scope.target = "Order"; resetView(); render(); } }))));
+    return;
+  }
+  main.replaceChildren(tabs, scopeRow(), head, toolbar(v, s),
+    el("div", { class: "two" },
+      el("div", {}, el("div", { class: "gmap", id: "gmap" }), el("div", { class: "glegend", id: "glegend" }),
+        v.outline ? outlinePanel(v) : null,
+        el("details", { class: "more", style: "margin-top:10px" }, el("summary", { text: "Mermaid text (copy into a document)" }), el("pre", { id: "gmermaid", class: "mono" }))),
+      el("div", { class: "sticky" }, el("div", { class: "panel gdet", id: "gdet" }), S.view === "ws" ? freshPanel() : null)));
+  mapShell(); drawMap(); drawLegend(); drawDetails();
+}
+
+// ---- choosing what to draw: pickers, never a free-text box
+let openPop = null;
+function closePop() {
+  if (!openPop) return;
+  const b = openPop.parentNode && openPop.parentNode.querySelector(".pick"); if (b) b.setAttribute("aria-expanded", "false");
+  openPop.remove(); openPop = null;
+}
+document.addEventListener("pointerdown", (ev) => { if (openPop && !ev.target.closest(".pickw")) closePop(); });
+
+// o: { label, value, meta, items, facets, multi, chosen (id or Set), onPick(id) | onChange(set), footer(set, redraw), wide }
+function picker(o) {
+  const w = el("div", { class: "pickw" });
+  const btn = el("button", { type: "button", class: "pick", "aria-haspopup": "listbox", "aria-expanded": "false" },
+    el("span", { class: "pl", text: o.label }), el("span", { class: "pv", text: o.value }), o.meta ? el("span", { class: "pm", text: o.meta }) : null,
+    el("span", { class: "caret", "aria-hidden": "true", text: "▾" }));
+  btn.addEventListener("click", () => { if (openPop && openPop.parentNode === w) { closePop(); return; } closePop(); open(); });
+  w.append(btn);
+  function open() {
+    const on = {};  // facet -> Set of values switched on
+    let q = "", active = 0;
+    const box = el("div", { class: "pop" + (o.wide ? " wide" : ""), role: "dialog", "aria-label": o.label });
+    const find = el("input", { type: "search", placeholder: o.search || "Filter", "aria-label": "Filter " + o.label.toLowerCase() });
+    const facetRow = el("div", { class: "facets" });
+    const list = el("ul", { class: "plist", role: "listbox", "aria-multiselectable": o.multi ? "true" : null });
+    const foot = el("div", { class: "pfoot" });
+    const shown = () => o.items.filter((it) => (!q || (it.text + " " + (it.meta || "") + " " + (it.group || "")).toLowerCase().includes(q)) &&
+      Object.entries(on).every(([f, vals]) => !vals.size || (it.facets && vals.has(it.facets[f]))));
+    function draw() {
+      facetRow.replaceChildren(...(o.facets || []).map((f) => {
+        const vals = [...new Set(o.items.filter((it) => it.facets).map((it) => it.facets[f]))];
+        return el("div", { class: "frow" }, el("span", { class: "fname", text: f }), vals.map((val) => el("button", { type: "button",
+          class: "fchip", "aria-pressed": String(!!(on[f] && on[f].has(val))), text: val,
+          onclick: () => { on[f] = on[f] || new Set(); on[f].has(val) ? on[f].delete(val) : on[f].add(val); active = 0; draw(); } })));
+      }));
+      const items = shown(); let group = null;
+      active = Math.min(active, Math.max(0, items.length - 1));
+      const rows = [];
+      items.forEach((it, i) => {
+        if (it.group && it.group !== group) { group = it.group; rows.push(el("li", { class: "pgrp", role: "presentation", text: group })); }
+        const sel = o.multi ? o.chosen.has(it.id) : o.chosen === it.id;
+        const li = el("li", { role: "option", "aria-selected": String(sel), class: "popt" + (i === active ? " act" : "") + (it.indent ? " ind" : ""), "data-i": i },
+          o.multi ? el("span", { class: "tick" + (sel ? " on" : ""), "aria-hidden": "true", text: sel ? "✓" : "" }) : el("span", { class: "tick", "aria-hidden": "true", text: sel ? "●" : "" }),
+          it.badge ? el("span", { class: "pbadge", text: it.badge }) : null,
+          el("span", { class: "ptext", text: it.text }), it.drawn ? el("span", { class: "chip ok", text: "in mock" }) : null,
+          it.stale ? el("span", { class: "chip bad", text: "stale" }) : null,
+          el("span", { class: "pmeta", text: it.meta || "" }));
+        li.addEventListener("pointerdown", (ev) => ev.preventDefault());
+        li.addEventListener("click", () => choose(it));
+        rows.push(li);
+      });
+      if (o.note) rows.unshift(el("li", { class: "pnote", role: "presentation", text: o.note }));
+      if (!items.length) rows.push(el("li", { class: "pnone", text: o.items.length ? "Nothing here matches." : "Nothing found." }));
+      if (q) rows.push(el("li", { class: "popt find-all", role: "option", onclick: () => { closePop(); toast(`Mock: the server would search the index for “${q}” (one match draws it, several list as candidates)`); } },
+        el("span", { class: "tick", text: "⌕" }), el("span", { class: "ptext", text: `Search the whole index for “${q}”` })));
+      list.replaceChildren(...rows);
+      const act = list.querySelector(".act"); if (act) act.scrollIntoView({ block: "nearest" });
+      if (o.multi) foot.replaceChildren(el("span", { class: "muted small", text: `${o.chosen.size} of ${o.items.length} chosen` }),
+        el("button", { type: "button", text: "Choose shown", onclick: () => { for (const it of shown()) o.chosen.add(it.id); changed(); } }),
+        el("button", { type: "button", text: "Clear shown", onclick: () => { for (const it of shown()) o.chosen.delete(it.id); changed(); } }),
+        ...(o.footer ? o.footer(changed) : []));
+    }
+    function changed() { o.onChange(o.chosen); btn.querySelector(".pv").textContent = o.valueOf(); draw(); }
+    function choose(it) {
+      if (o.multi) { o.chosen.has(it.id) ? o.chosen.delete(it.id) : o.chosen.add(it.id); changed(); return; }
+      closePop(); o.onPick(it.id);
+    }
+    find.addEventListener("input", () => { q = find.value.trim().toLowerCase(); active = 0; draw(); });
+    find.addEventListener("keydown", (ev) => {
+      const n = shown().length;
+      if (ev.key === "ArrowDown") { ev.preventDefault(); active = Math.min(n - 1, active + 1); draw(); }
+      else if (ev.key === "ArrowUp") { ev.preventDefault(); active = Math.max(0, active - 1); draw(); }
+      else if (ev.key === "Enter") { ev.preventDefault(); const it = shown()[active]; if (it) choose(it); }
+      else if (ev.key === "Escape") { closePop(); btn.focus(); }
+    });
+    box.append(find, facetRow, list, foot);
+    w.append(box); openPop = box; btn.setAttribute("aria-expanded", "true");
+    draw(); find.focus();
+  }
+  return w;
+}
+
+function repoPicker() {
+  const r = REPO.get(S.scope.repo);
+  return picker({ label: "Repository", value: r.text, meta: r.meta.split(" · ")[0], items: G.pick.repos, facets: ["Language", "Kind", "Pack"],
+    chosen: S.scope.repo, search: "Filter 14 repositories", onPick: (id) => { setRepo(id); render(); } });
+}
+function resetView() { for (const k of Object.keys(S.per)) if (k !== "ws" && k !== "dm") delete S.per[k]; }
+function scopeRow() {
+  const sc = S.scope, parts = [];
+  const sep = () => el("span", { class: "crumb", "aria-hidden": "true", text: "›" });
+  if (S.view === "ws") {
+    const label = () => (sc.ws.size === G.pick.repos.length ? "All " + sc.ws.size : `${sc.ws.size} of ${G.pick.repos.length}`) + (sc.wsNear ? " + neighbours" : "");
+    parts.push(picker({ label: "Repositories", value: label(), valueOf: label, multi: true, wide: true, items: G.pick.repos, facets: ["Language", "Kind", "Cluster", "Pack"],
+      chosen: sc.ws, search: "Filter by name, language or age", onChange: () => { drawMap(); history.replaceState(null, "", hashOf()); },
+      footer: (changed) => [el("label", { class: "small" }, el("input", { type: "checkbox", checked: sc.wsNear, onchange: (ev) => { sc.wsNear = ev.target.checked; changed(); } }), " + their direct neighbours")] }));
+  } else if (S.view === "md") {
+    parts.push(repoPicker(), sep());
+    const d = G.pick.dirs.find((x) => x.id === sc.dir) || G.pick.dirs[0];
+    parts.push(picker({ label: "Directory", value: d.text, items: sc.repo === "orders" ? G.pick.dirs : [G.pick.dirs[0]], chosen: sc.dir, wide: true, search: "Filter directories and files",
+      onPick: (id) => { sc.dir = id; const s = st(); s.sel = id || V().default; s.focus = !!id; render(); if (id) toast("Centred on " + G.pick.dirs.find((x) => x.id === id).text + " · Show all clears the focus"); } }));
+  } else if (S.view === "flow") {
+    parts.push(repoPicker(), sep());
+    const isOut = S.dir === "out";
+    const items = isOut ? entriesOf(sc.repo).items : sc.repo === "orders" ? G.pick.targets : [];
+    const cur = items.find((x) => x.id === (isOut ? sc.entry : sc.target)) || { text: items.length ? "(choose)" : "(none found)", group: "" };
+    parts.push(picker({ label: isOut ? "Entry point" : "Target", value: cur.text, meta: cur.group, items, wide: true, note: isOut ? entriesOf(sc.repo).note : "",
+      facets: isOut ? ["Kind", "Tests"] : ["Kind"], chosen: isOut ? sc.entry : sc.target,
+      search: isOut ? "Filter routes, pages, screens, consumers, commands" : "Filter entities, interfaces, methods",
+      onPick: (id) => { if (isOut) sc.entry = id; else sc.target = id; render(); } }));
+    parts.push(el("span", { class: "seg" }, ["out", "in"].map((d) => el("button", { type: "button", "aria-pressed": String(S.dir === d),
+      text: d === "out" ? "Out: what it runs" : "In: what reaches it", onclick: () => { S.dir = d; render(); } }))));
+  } else if (S.view === "dm") {
+    const label = () => (sc.dm.size === G.pick.dmRepos.length ? "All " + sc.dm.size : `${sc.dm.size} of ${G.pick.dmRepos.length}`);
+    parts.push(picker({ label: "Repositories", value: label(), valueOf: label, multi: true, items: G.pick.dmRepos.map((r) => ({ id: r, text: r, meta: "" })),
+      chosen: sc.dm, onChange: () => { drawMap(); history.replaceState(null, "", hashOf()); } }), sep());
+    const e = G.pick.entities.find((x) => x.id === sc.entity);
+    parts.push(picker({ label: "Entity", value: e.text, items: G.pick.entities, facets: ["Repository"], chosen: sc.entity, wide: true, search: "Filter entities",
+      onPick: (id) => { sc.entity = id; const s = st(); s.sel = id || null; s.focus = !!id; render(); } }));
+  } else if (S.view === "card") {
+    parts.push(repoPicker());
+  }
+  return el("div", { class: "gscope" }, parts, el("span", { class: "muted small gscope-note", text: "pick, don't type · the URL keeps the choice" }),
+    ...annot([["K9v", "§6 choosing what to draw: pickers fed by GET /api/graph/choices"]]));
+}
+
+function toolbar(v, s) {
+  const parts = [];
+  if (v.depth) parts.push(el("label", {}, "Depth", el("select", { "aria-label": "Depth", onchange: () => toast("Mock: the depth is fixed in this prototype") },
+    [1, 2, 3, 4, 6].map((d) => el("option", { value: d, text: d, selected: d === v.depth })))));
+  parts.push(el("span", { class: "sep" }));
+  parts.push(el("label", {}, "Colour by", el("select", { "aria-label": "Colour by", onchange: (ev) => { s.colour = ev.target.value; s.hideVals.clear(); drawMap(); drawLegend(); } },
+    v.colours.map((c) => el("option", { value: c, text: c, selected: s.colour === c })))));
+  const check = (key, name, title) => el("label", { title }, el("input", { type: "checkbox", checked: s[key], onchange: (ev) => { s[key] = ev.target.checked; drawMap(); } }), name);
+  parts.push(check("hubs", "Hubs", "light the most connected nodes"));
+  if (v.edges.some((e) => e.tone === "cycle")) parts.push(check("cycles", "Cycles", "light import cycles"));
+  if (v.nodes.some((n) => n.orphan)) parts.push(check("orphans", "Orphans", "mark nodes with no edge"));
+  if (v.why) parts.push(check("why", "Why", "show the docs, decisions and items behind each node (--why)"));
+  parts.push(el("span", { class: "sep" }));
+  parts.push(el("span", { class: "seg" }, ["map", "layers"].map((l) => el("button", { type: "button", "aria-pressed": String(s.layout === l),
+    text: l === "map" ? "Map" : "Layers", onclick: () => setLayout(s, l) }))));
+  parts.push(el("input", { type: "search", class: "find", placeholder: "Find on the map", value: s.search, "aria-label": "Find on the map",
+    oninput: (ev) => { s.search = ev.target.value.trim().toLowerCase(); drawMap(); } }));
+  parts.push(el("button", { type: "button", id: "focusbtn", text: s.focus ? "Show all" : "Focus on selection", onclick: () => {
+    s.focus = !s.focus; if (!s.focus) { s.hidden.clear(); s.search = ""; } render(); } }));
+  return el("div", { class: "gtool" }, parts);
+}
+
+// ---- the map
+let drag = null;
+function mapShell() {
+  const box = $("gmap");
+  const svg = sv("svg", { id: "gsvg", role: "img", "aria-label": V().title, preserveAspectRatio: "xMidYMid meet" });
+  const zoom = el("div", { class: "gzoom" },
+    el("button", { type: "button", "aria-label": "Zoom out", text: "−", onclick: () => zoomBy(1.25) }),
+    el("button", { type: "button", "aria-label": "Zoom in", text: "+", onclick: () => zoomBy(0.8) }),
+    el("button", { type: "button", text: "Fit", onclick: fit }));
+  box.append(svg, zoom);
+  if (V().cut) box.append(el("div", { class: "gcut chip warn", text: V().cut }));
+  svg.addEventListener("wheel", (ev) => { ev.preventDefault(); const p = world(ev); zoomBy(ev.deltaY > 0 ? 1.1 : 0.9, p); }, { passive: false });
+  svg.addEventListener("pointerdown", (ev) => {
+    const g = ev.target.closest(".gnode");
+    svg.setPointerCapture(ev.pointerId);
+    drag = g ? { node: g.dataset.id, start: world(ev), moved: false } : { pan: true, start: [ev.clientX, ev.clientY], vb: [...st().vb], moved: false };
+    if (!g) svg.classList.add("panning");
+  });
+  svg.addEventListener("pointermove", (ev) => {
+    if (!drag) return;
+    const s = st();
+    if (drag.pan) {
+      const k = s.vb[2] / svg.clientWidth;
+      const dx = (ev.clientX - drag.start[0]) * k, dy = (ev.clientY - drag.start[1]) * k;
+      if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
+      s.vb = [drag.vb[0] - dx, drag.vb[1] - dy, s.vb[2], s.vb[3]];
+      svg.setAttribute("viewBox", s.vb.join(" "));
+      return;
+    }
+    const p = world(ev);
+    if (!drag.moved && Math.hypot(p[0] - drag.start[0], p[1] - drag.start[1]) < 4) return;
+    drag.moved = true;
+    const n = byId(s).get(drag.node); n.x = p[0]; n.y = p[1]; n.pinned = true;
+    drawMap();
+  });
+  svg.addEventListener("pointerup", () => {
+    svg.classList.remove("panning");
+    if (drag && drag.node && !drag.moved) select(drag.node);
+    drag = null;
+  });
+  svg.addEventListener("dblclick", (ev) => { const g = ev.target.closest(".gnode"); if (g) expand(g.dataset.id); });
+}
+function world(ev) {
+  const svg = $("gsvg"); const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse()); return [p.x, p.y];
+}
+function zoomBy(f, at) {
+  const s = st(); const [x, y, w, h] = s.vb; const nw = Math.min(3000, Math.max(250, w * f)); const k = nw / w;
+  const cx = at ? at[0] : x + w / 2, cy = at ? at[1] : y + h / 2;
+  s.vb = [cx - (cx - x) * k, cy - (cy - y) * k, nw, h * k];
+  $("gsvg").setAttribute("viewBox", s.vb.join(" "));
+}
+function fit() {
+  const s = st(); const ns = visible(s); if (!ns.length) return;
+  const xs = ns.flatMap((n) => [n.x - nodeWidth(n) / 2, n.x + nodeWidth(n) / 2]), ys = ns.flatMap((n) => [n.y - n.r - 14, n.y + n.r + 36]);
+  const x0 = Math.min(...xs) - 30, x1 = Math.max(...xs) + 30, y0 = Math.min(...ys) - 20, y1 = Math.max(...ys) + 20;
+  s.vb = [x0, y0, x1 - x0, y1 - y0]; $("gsvg").setAttribute("viewBox", s.vb.join(" "));
+}
+
+function setLayout(s, l) {
+  if (s.layout === l) return;
+  if (l === "layers") {
+    s.saved = s.nodes.map((n) => [n.id, n.x, n.y]);
+    const rank = {}; const out = {};
+    for (const n of s.nodes) { rank[n.id] = 0; out[n.id] = []; }
+    for (const e of s.edges) out[e.s].push(e.d);
+    for (let i = 0; i < s.nodes.length; i++) for (const e of s.edges) if (e.tone !== "cycle" && rank[e.d] < rank[e.s] + 1 && rank[e.s] < s.nodes.length) rank[e.d] = rank[e.s] + 1;
+    const cols = {}; for (const n of s.nodes) (cols[rank[n.id]] = cols[rank[n.id]] || []).push(n);
+    const ranks = Object.keys(cols).map(Number).sort((a, b) => a - b);
+    const step = Math.min(190, 880 / Math.max(1, ranks.length - 1));
+    ranks.forEach((r, i) => { const col = cols[r].sort((a, b) => a.y - b.y); col.forEach((n, j) => { n.x = 70 + i * step; n.y = 50 + (j + 0.5) * (540 / col.length); }); });
+  } else if (s.saved) {
+    const m = new Map(s.saved.map(([id, x, y]) => [id, [x, y]]));
+    for (const n of s.nodes) if (m.has(n.id)) [n.x, n.y] = m.get(n.id);
+  } else if (V().layered) {
+    toast("A flow reads left to right; Map spreads it by force"); s.saved = s.nodes.map((n) => [n.id, n.x, n.y]);
+  }
+  s.layout = l; s.vb = [0, 0, 1000, 640];
+  render();
+}
+
+function hullPath(pts) {
+  if (pts.length === 1) return `M${pts[0][0]},${pts[0][1]}Z`;
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  const h = lo.slice(0, -1).concat(up.slice(0, -1));
+  return "M" + h.map((q) => q.join(",")).join("L") + "Z";
+}
+
+function drawMap() {
+  const v = V(), s = st(), svg = $("gsvg");
+  if (!svg) return;
+  svg.replaceChildren(); svg.setAttribute("viewBox", s.vb.join(" "));
+  const defs = sv("defs");
+  for (const [t, c] of Object.entries(TONE)) {
+    const m = sv("marker", { id: "ah-" + t, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "9", markerHeight: "9", markerUnits: "userSpaceOnUse", orient: "auto-start-reverse" });
+    m.append(sv("path", { d: "M0,0 L10,5 L0,10 Z", fill: c })); defs.append(m);
+  }
+  svg.append(defs);
+  const shown = visible(s); const ids = new Set(shown.map((n) => n.id)); const map = byId(s);
+  const near = s.sel ? neighbours(s, s.sel) : new Set();
+  const match = (n) => s.search && (n.label.toLowerCase().includes(s.search) || JSON.stringify(n.info.rows || []).toLowerCase().includes(s.search));
+  const pulledIn = (n) => S.view === "ws" && REPO.has(n.id) && !S.scope.ws.has(n.id);  // shown only as a neighbour of a chosen repository
+  const dimNode = (n) => (s.search ? !match(n) : s.focus && s.sel && !near.has(n.id));
+  if (v.bands && s.layout === "layers") for (const b of v.bands) {
+    const g = sv("g", { class: "gband" }); g.append(sv("rect", { x: b.x, y: b.y, width: b.w, height: b.h, rx: 10 }), sv("text", { x: b.x + 10, y: b.y + 16 }, b.label)); svg.append(g);
+  }
+  if (s.layout === "map") for (const c of v.clusters || []) {
+    const mem = c.members.map((id) => map.get(id)).filter((n) => n && ids.has(n.id)); if (!mem.length) continue;
+    const col = s.colour === "cluster" ? colourOf(s, mem[0]) : "#8a96a8"; const R = Math.max(...mem.map((n) => n.r)) + 22;
+    const g = sv("g", { class: "ghull" }), blob = sv("g", { opacity: .09 });
+    blob.append(sv("path", { d: hullPath(mem.map((n) => [n.x, n.y])), fill: col, stroke: col, "stroke-width": R * 2, "stroke-linejoin": "round" }));
+    g.append(blob);
+    const top = mem.reduce((a, b) => (a.y < b.y ? a : b)), low = mem.reduce((a, b) => (a.y > b.y ? a : b));
+    const above = top.y - R - 6 > s.vb[1] + 14;
+    g.append(sv("text", { x: above ? top.x : low.x, y: above ? top.y - R - 6 : low.y + R + 34, "text-anchor": "middle" }, c.label));
+    svg.append(g);
+  }
+  s.edges.forEach((e) => {
+    if (!ids.has(e.s) || !ids.has(e.d) || s.hideTones.has(e.tone)) return;
+    const a = map.get(e.s), b = map.get(e.d);
+    const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
+    const ra = reach(a, ux, uy) + (e.both ? 4 : 2), rb = reach(b, ux, uy) + 4;
+    const tone = e.tone === "cycle" && !s.cycles ? "code" : e.tone;
+    const dim = (s.search && !(match(a) || match(b))) || (s.focus && s.sel && e.s !== s.sel && e.d !== s.sel);
+    const g = sv("g", { opacity: dim ? 0.12 : 1 });
+    g.append(sv("line", { x1: a.x + ux * ra, y1: a.y + uy * ra, x2: b.x - ux * rb, y2: b.y - uy * rb, stroke: TONE[tone],
+      "stroke-width": 1.2 + Math.min(e.count || 1, 14) * 0.22 + (tone === "cycle" ? 0.8 : 0), "stroke-dasharray": e.dashed ? "5 4" : null,
+      "marker-end": `url(#ah-${tone})`, "marker-start": e.both ? `url(#ah-${tone})` : null }));
+    const t = e.t || 0.5, px = a.x + dx * t, py = a.y + dy * t, w = e.label.length * 6.1 + 12;
+    const chip = sv("g", { class: "gchip" });
+    chip.append(sv("rect", { x: px - w / 2, y: py - 9, width: w, height: 18, rx: 4, stroke: TONE[tone], "stroke-opacity": .55 }),
+      sv("text", { x: px, y: py + 3.5, "text-anchor": "middle" }, e.label));
+    g.append(chip, sv("title", {}, `${labelOne(a)} → ${labelOne(b)}: ${e.label}${e.dashed ? " (dashed: heuristic, pointer or proposed)" : ""}`));
+    svg.append(g);
+  });
+  for (const n of shown) {
+    const c = colourOf(s, n);
+    const g = sv("g", { class: "gnode", "data-id": n.id, tabindex: "0", role: "button", "aria-label": `${KIND_NAME[n.kind] || n.kind} ${labelOne(n)}`, opacity: dimNode(n) ? 0.18 : pulledIn(n) ? 0.5 : 1 });
+    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); select(n.id); } });
+    if (n.hub && s.hubs) g.append(sv("circle", { cx: n.x, cy: n.y, r: n.r + 12, fill: c, "fill-opacity": .2 }));
+    if (n.orphan && s.orphans) g.append(sv("circle", { cx: n.x, cy: n.y, r: n.r + 6, fill: "none", stroke: "var(--warn)", "stroke-width": 2, "stroke-dasharray": "4 3" }));
+    if (n.id === s.sel) {
+      if (n.shape === "rect") { const w = nodeWidth(n); g.append(sv("rect", { x: n.x - w / 2 - 5, y: n.y - 18, width: w + 10, height: 36, rx: 9, fill: "none", stroke: "var(--accent)", "stroke-width": 3 })); }
+      else g.append(sv("circle", { cx: n.x, cy: n.y, r: n.r + 6, fill: "none", stroke: "var(--accent)", "stroke-width": 3 }));
+    }
+    if (match(n)) g.append(sv("circle", { cx: n.x, cy: n.y, r: n.r + 9, fill: "none", stroke: "var(--warn)", "stroke-width": 3 }));
+    if (n.shape === "rect") {
+      const w = nodeWidth(n);
+      g.append(sv("rect", { class: "body", x: n.x - w / 2, y: n.y - 13, width: w, height: 26, rx: 6, fill: "var(--panel)", stroke: c, "stroke-width": 2 }),
+        sv("text", { class: "glabel", x: n.x, y: n.y + 4, "text-anchor": "middle", style: "stroke-width:0" }, labelOne(n)));
+    } else {
+      const hollow = n.kind === "interface";
+      if (n.current) g.append(sv("circle", { cx: n.x, cy: n.y, r: n.r + 3, fill: "none", stroke: c, "stroke-width": 1.5 }));
+      g.append(sv("circle", { class: "body", cx: n.x, cy: n.y, r: n.r, fill: hollow ? "var(--panel)" : c, stroke: hollow ? c : "var(--panel)", "stroke-width": hollow ? 3 : 2, "stroke-dasharray": hollow ? "5 3" : null }));
+      if (n.badge && n.r >= 18) g.append(sv("text", { class: "gbadge", x: n.x, y: n.y + 4, "text-anchor": "middle" }, n.badge));
+      n.label.split("\n").forEach((line, i) => g.append(sv("text", { class: "glabel", x: n.x, y: n.y + n.r + 15 + i * 13.5, "text-anchor": "middle" }, line)));
+    }
+    if (n.pinned) g.append(sv("circle", { cx: n.x + n.r * 0.75, cy: n.y - n.r * 0.75, r: 3.5, fill: "var(--ink)" }));
+    g.append(sv("title", {}, `${KIND_NAME[n.kind] || n.kind}: ${labelOne(n)}`));
+    svg.append(g);
+  }
+  const mm = $("gmermaid"); if (mm) mm.textContent = mermaid(s, shown);
+}
+
+function mermaid(s, shown) {
+  const id = new Map(shown.map((n, i) => [n.id, "n" + i]));
+  const clean = (t) => t.replace(/\n/g, " ").replace(/[^A-Za-z0-9 _.,:/()@+=*-]+/g, "_");
+  const lines = [`%% agentflow graph diagram ${S.view === "flow" ? "flow " + V().target : V().title}`, "flowchart LR"];
+  for (const n of shown) lines.push(`  ${id.get(n.id)}["${clean(n.label)}"]`);
+  for (const e of s.edges) if (id.has(e.s) && id.has(e.d)) lines.push(`  ${id.get(e.s)} ${e.dashed ? "-.->" : "-->"}|"${clean(e.label)}"| ${id.get(e.d)}`);
+  return lines.join("\n");
+}
+
+function drawLegend() {
+  const s = st(), v = V(), box = $("glegend"); if (!box) return;
+  const vals = [...new Set(s.nodes.map((n) => colourVal(s, n)))];
+  const items = vals.map((val) => {
+    const sample = s.nodes.find((n) => colourVal(s, n) === val);
+    return el("label", {}, el("input", { type: "checkbox", checked: !s.hideVals.has(val), onchange: (ev) => { ev.target.checked ? s.hideVals.delete(val) : s.hideVals.add(val); drawMap(); } }),
+      el("span", { class: "sw", style: `background:${colourOf(s, sample)}` }), s.colour === "kind" ? (KIND_NAME[val] || val) : val);
+  });
+  const tones = [...new Set(v.edges.map((e) => e.tone))].map((t) => el("label", {},
+    el("input", { type: "checkbox", checked: !s.hideTones.has(t), onchange: (ev) => { ev.target.checked ? s.hideTones.delete(t) : s.hideTones.add(t); drawMap(); } }),
+    el("span", { class: "swl" + (["why", "proposed"].includes(t) ? " dash" : ""), style: `border-color:${TONE[t]}` }), TONE_NAME[t]));
+  box.replaceChildren(el("span", { class: "grp", text: "Nodes" }), ...items, el("span", { class: "grp", text: "Edges" }), ...tones,
+    el("span", { class: "muted small", text: "· size = connections · dashed = heuristic, pointer or proposed" }),
+    el("div", { class: "muted small", style: "flex-basis:100%", text: "Drag the background to pan · wheel to zoom · drag a node to pin it · click for its attributes · double-click to expand · Tab and Enter work too" }));
+}
+
+// ---- selection, details, expand
+function select(id) { const s = st(); s.sel = id; drawMap(); drawDetails(); }
+function expand(id) {
+  const s = st(); const n = byId(s).get(id); const more = n && n.info.expand;
+  if (!more) { toast("Expand: nothing more is indexed under this node in the mock"); return; }
+  if (n.expanded) { toast("Already expanded"); return; }
+  n.expanded = true;
+  for (const m of more) {
+    let best = null;
+    for (let a = 0; a < 360; a += 20) {
+      const x = n.x + Math.cos(a * Math.PI / 180) * (n.r + 80), y = n.y + Math.sin(a * Math.PI / 180) * (n.r + 80);
+      const d = Math.min(...s.nodes.map((o) => Math.hypot(o.x - x, o.y - y) - o.r));
+      if (x > 30 && x < 970 && y > 30 && y < 610 && (!best || d > best[2])) best = [x, y, d];
+    }
+    best = best || [n.x + 90, n.y];
+    s.nodes.push({ id: m.id, label: m.label, kind: m.kind, r: m.r, badge: "", x: best[0], y: best[1], hub: false, orphan: false, current: false,
+      shape: "circle", attrs: { ...n.attrs, kind: m.kind }, info: { rows: [["Added by", "Expand on " + labelOne(n)]] } });
+    s.edges.push({ s: n.id, d: m.id, label: m.edge, tone: m.kind === "message" ? "msg" : m.kind === "route" ? "http" : "code", dashed: false, count: 1, t: 0.5 });
+  }
+  drawMap(); drawDetails(); toast(`Expanded ${labelOne(n)}: ${more.length} nodes added in place`);
+}
+
+function drawDetails() {
+  const s = st(), box = $("gdet"); if (!box) return;
+  const map = byId(s); const n = map.get(s.sel);
+  if (!n) { box.replaceChildren(el("p", { class: "muted", text: "Click a node to see its attributes." })); return; }
+  const rows = [["Kind", KIND_NAME[n.kind] || n.kind], ...(n.info.rows || [])];
+  if (n.attrs.repository && !rows.some(([k]) => k === "Repository")) rows.splice(1, 0, ["Repository", n.attrs.repository]);
+  const outs = s.edges.filter((e) => e.s === n.id), ins = s.edges.filter((e) => e.d === n.id);
+  const rel = (e, dir) => { const o = map.get(dir === "→" ? e.d : e.s); return el("div", { class: "rel" }, el("span", { class: "dir", text: dir }),
+    el("span", { class: "muted", text: e.label }), el("button", { type: "button", text: labelOne(o), onclick: () => select(o.id) })); };
+  const why = ins.filter((e) => e.tone === "why");
+  const degree = {}; for (const e of outs.concat(ins)) degree[e.label.split(" ")[0]] = (degree[e.label.split(" ")[0]] || 0) + 1;
+  const acts = [];
+  acts.push(el("button", { type: "button", text: "Focus on neighbours", onclick: () => { s.focus = true; render(); } }));
+  if (S.view === "ws" && REPO.has(n.id)) {
+    const go = (view, dir) => () => { setRepo(n.id); S.view = view; if (dir) S.dir = dir; render(); };
+    acts.push(el("button", { type: "button", text: "Card", onclick: go("card") }), el("button", { type: "button", text: "Module map", onclick: go("md") }),
+      el("button", { type: "button", text: "Flows", onclick: go("flow", "out") }));
+  }
+  if (["md", "dm"].includes(S.view)) acts.push(el("button", { type: "button", text: "Flow out", onclick: () => { S.view = "flow"; S.dir = "out"; render(); } }),
+    el("button", { type: "button", text: "Flow in (impact)", onclick: () => { S.view = "flow"; S.dir = "in"; render(); } }));
+  if (n.info.expand) acts.push(el("button", { type: "button", class: "primary", text: "Expand", onclick: () => expand(n.id) }));
+  acts.push(el("button", { type: "button", text: "Copy key", onclick: () => toast("Copied " + (n.info.key || n.id)) }),
+    el("button", { type: "button", class: "danger", text: "Hide", onclick: () => { s.hidden.add(n.id); s.focus = true; drawMap(); toast("Hidden; Show all brings it back"); $("focusbtn").textContent = "Show all"; } }));
+  box.replaceChildren(...[
+    el("div", { class: "row-flex" }, el("span", { class: "sw", style: `background:${colourOf(s, n)}` }), el("span", { class: "chip", text: KIND_NAME[n.kind] || n.kind }),
+      n.current ? el("span", { class: "chip run", text: "target" }) : null, n.hub ? el("span", { class: "chip warn", text: "hub" }) : null,
+      n.orphan ? el("span", { class: "chip bad", text: "orphan" }) : null, ...annot([["K9v", "the details panel: structured values only, never doc text"]])),
+    el("h3", { text: labelOne(n) }), n.info.key ? el("div", { class: "key mono", text: n.info.key }) : null,
+    el("table", {}, el("tbody", {}, rows.map(([k, v]) => el("tr", {}, el("td", { text: k }), el("td", { text: v }))))),
+    el("div", { class: "small muted", text: `${outs.length} out · ${ins.length} in · ` + Object.entries(degree).map(([k, c]) => `${k} ${c}`).join(", ") }),
+    outs.length ? el("h4", { text: "Relationships out" }) : null, ...outs.map((e) => rel(e, "→")),
+    ins.filter((e) => e.tone !== "why").length ? el("h4", { text: "Relationships in" }) : null, ...ins.filter((e) => e.tone !== "why").map((e) => rel(e, "←")),
+    why.length ? el("h4", { text: "Why: the requirement behind it (pointers)" }) : null, ...why.map((e) => rel(e, "←")),
+    el("div", { class: "acts" }, acts)].filter(Boolean));
+}
+
+// ---- side panels
+function outlinePanel(v) {
+  return el("div", { class: "panel", style: "margin-top:12px" },
+    el("div", { class: "row-flex" }, el("b", { text: "The same flow as text" }), el("span", { class: "muted small", text: "what graph flow prints and what the MCP graph_flow tool returns (format: outline)" }),
+      ...annot([["K9b", "§3 the outline is the primary form"], ["K9 §7", "outline ≈ ⅓ the tokens of JSON"]])),
+    el("pre", { class: "outline mono", text: v.outline }));
+}
+function freshPanel() {
+  const bar = { "< 15 min": ["var(--ok)", 18], "< 1 h": ["#14b8a6", 34], "1–6 h": ["var(--warn)", 60], "stale (> 1 day)": ["var(--bad)", 90] };
+  return el("div", { class: "panel", style: "margin-top:12px" },
+    el("div", { class: "row-flex" }, el("b", { text: "Indexing" }), ...annot([["K9w", "§0 one switch, every repository, refreshed in the background"]])),
+    el("div", { class: "setrow" }, el("label", {}, el("input", { type: "checkbox", checked: true }), " Knowledge graph across repositories"), el("code", { text: "workspace.graph" })),
+    el("div", { class: "setrow" }, "Refresh indexes", el("select", {}, el("option", { text: "auto", selected: true }), el("option", { text: "off" })), el("code", { text: "workspace.graph_refresh" })),
+    el("div", { class: "small muted", text: "Repositories without a pack are indexed too, read from git; nothing is written in them. A pass runs on the dashboard's rescan and each queue tick, never inside a run." }),
+    el("table", { class: "fresh", style: "margin-top:6px" }, el("tbody", {}, G.fresh.rows.map(([name, idx, age, pack]) => el("tr", {},
+      el("td", { text: name }), el("td", { class: "muted", text: idx.split(" · ")[1] }),
+      el("td", {}, el("span", { class: "agebar", style: `background:${bar[age][0]};width:${bar[age][1]}px`, title: age })),
+      el("td", { class: "muted", text: pack.startsWith("yes") ? "pack" : "git only" })))))) ;
+}
+function cardView() {
+  const c = G.card;
+  if (S.scope.repo !== "orders") {
+    const r = REPO.get(S.scope.repo), rows = G.wsInfo[S.scope.repo];
+    return el("div", {},
+      el("div", { class: "ghead" }, el("h2", { text: "Card · " + r.text }), el("span", { class: "muted small", text: "one-page orientation for a person, and for an agent before it plans" })),
+      el("div", { class: "cardgrid" }, el("div", { class: "panel" }, el("h4", { text: "From the workspace index" }),
+        el("table", {}, el("tbody", {}, rows.map(([k, v]) => el("tr", {}, el("td", { text: k }), el("td", { text: v }))))))),
+      el("p", { class: "muted", text: "The prototype's mock data has the full card (entry points, entities, libraries, links, tests, requirements) for Shop.Orders only." }));
+  }
+  return el("div", {},
+    el("div", { class: "ghead" }, el("h2", { text: "Card · " + c.repo }), el("span", { class: "muted small", text: "one-page orientation for a person, and for an agent before it plans" }),
+      ...annot([["K9b", "graph card"], ["K9d", "links in the card"]])),
+    el("div", { class: "row-flex", style: "margin-bottom:10px" }, c.chips.map((t) => el("span", { class: "chip", text: t }))),
+    el("div", { class: "cardgrid" }, c.sections.map((sec) => el("div", { class: "panel" }, el("h4", { text: sec.title }),
+      el("table", {}, el("tbody", {}, sec.rows.map(([k, v]) => el("tr", {}, el("td", { text: k }), el("td", { text: v })))))))),
+    el("h2", { class: "sec", text: "What an agent gets" }),
+    el("div", { class: "agentgrid" },
+      el("div", { class: "panel" }, el("div", { class: "row-flex" }, el("b", { text: "{context} in a run's plan step" }), el("span", { class: "chip ok", text: "612 of 800 tokens" }),
+        ...annot([["K9 §7", "the card and a one-level flow, pointers only, inside memory.context_max_tokens"]])),
+        el("pre", { class: "outline mono", text: c.context })),
+      el("div", { class: "panel" }, el("div", { class: "row-flex" }, el("b", { text: "MCP graph_card reply" }), el("span", { class: "chip ok", text: "≈ 190 tokens" }),
+        ...annot([["K9 §7", "format: outline by default, with a reply cap"]])),
+        el("pre", { class: "outline mono", text: c.mcp }))));
+}
+
+// ---- chrome
+$("fresh").textContent = G.fresh.text;
+$("annot-toggle").addEventListener("change", (ev) => document.body.classList.toggle("no-annot", !ev.target.checked));
+$("theme").addEventListener("click", () => { document.documentElement.classList.toggle("dark"); render(); });
+for (const a of document.querySelectorAll("[data-mock]")) a.addEventListener("click", (ev) => { ev.preventDefault(); toast("Only the Graph tab is in this prototype"); });
+if (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark");
+{
+  const m = /^#\/graph\/(ws|md|dm|card|flow-out|flow-in)(?:\?(.*))?$/.exec(location.hash);
+  if (m) {
+    if (m[1].startsWith("flow")) { S.view = "flow"; S.dir = m[1].slice(5); } else S.view = m[1];
+    const q = new URLSearchParams(m[2] || ""), sc = S.scope, byText = (list, t) => list.find((x) => x.text === t);
+    const repo = byText(G.pick.repos, q.get("repo")); if (repo) { sc.repo = repo.id; sc.entry = entryFor(repo.id); }
+    const dir = byText(G.pick.dirs, q.get("dir")); if (dir) sc.dir = dir.id;
+    const t = q.get("target"); if (t && S.view === "flow") { const l = S.dir === "out" ? entriesOf(sc.repo).items : G.pick.targets; if (l.some((x) => x.id === t)) { if (S.dir === "out") sc.entry = t; else sc.target = t; } }
+    if (q.get("repos") && S.view === "ws") sc.ws = new Set(q.get("repos").split(",").map((n) => byText(G.pick.repos, n)).filter(Boolean).map((r) => r.id));
+    if (q.get("repos") && S.view === "dm") sc.dm = new Set(q.get("repos").split(",").filter((n) => G.pick.dmRepos.includes(n)));
+    if (q.get("near")) sc.wsNear = true;
+    const ent = byText(G.pick.entities, q.get("entity")); if (ent) sc.entity = ent.id;
+    if (S.view === "md" && sc.dir) { const s = st(); s.sel = sc.dir; s.focus = sc.dir !== "app"; }
+  }
+}
+render();
+
+</script>
+</body>
+</html>
