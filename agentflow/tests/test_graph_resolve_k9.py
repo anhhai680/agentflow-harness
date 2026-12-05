@@ -1,0 +1,350 @@
+"""graph_resolve's K9a code edges for C#: `handled_by`, `calls` and `inherits`, and the references pass beside them."""
+
+from __future__ import annotations
+
+import pytest
+
+from agentflow.graph_model import Bind, Def, Facts, Import, Ref, Route
+from agentflow.graph_resolve import HANDLER_WINDOW, INHERIT_DEPTH, MAX_SAME_NAME, enclosing_type, resolve, wanted
+from agentflow.tests.test_graph_resolve import Idx, _edges
+from agentflow.tests.test_graph_resolve_jvm import CS, Counting
+
+
+def _cs(package, imports=(), defs=(), refs=(), binds=(), routes=()):
+    return Facts(lang="csharp", package=package, imports=tuple(imports), defs=tuple(defs), refs=tuple(refs),
+                 binds=tuple(binds), routes=tuple(routes))
+
+
+def _cls(name, line=1, end=50): return Def(name, "class", line, end, "", "", True)
+def _meth(name, line=2, end=None): return Def(name, "method", line, end or line, "", "", True)
+def _call(name, line, scope): return Ref(name, line, scope, "call")
+
+
+def _kind(path, facts, files, kind):
+    return sorted((s, d, c) for k, s, d, c in _edges(path, facts, Idx(files)) if k == kind)
+
+
+def test_enclosing_type():
+    own = {d.name: d for d in (_cls("Svc"), _cls("Svc.Inner", 3), _meth("Svc.Run", 5), _meth("Svc.Inner.Go", 6), _meth("Free", 9))}
+    assert enclosing_type("Svc", own) == "Svc"
+    assert enclosing_type("Svc.Run", own) == "Svc"
+    assert enclosing_type("Svc.Inner.Go", own) == "Svc.Inner"
+    assert enclosing_type("Free", own) == ""
+    assert enclosing_type("", own) == ""
+    assert enclosing_type("Nope.Run", own) == ""
+
+
+def test_calls_through_this_and_a_bare_name():
+    svc = _cs("App", defs=[_cls("Svc"), _meth("Svc.Run", 2, 5), _meth("Svc.Save", 6, 9)],
+              refs=[_call("this.Save", 3, "Svc.Run"), _call("Save", 4, "Svc.Run")])
+    _, edges = resolve("r", "Svc.cs", svc, Idx({"Svc.cs": svc}))
+    got = [(e.src.split(":", 2)[2], e.dst.split(":", 2)[2], e.confidence) for e in edges if e.kind == "calls"]
+    assert got == [("Svc.cs#Svc.Run", "Svc.cs#Svc.Save", "exact")]
+
+
+def test_calls_through_a_typed_field_and_a_typed_parameter():
+    files = {
+        "Orders/IOrderService.cs": _cs("App.Orders", defs=[_cls("IOrderService"), _meth("IOrderService.Place")]),
+        "Orders/PlaceOrder.cs": _cs("App.Orders", defs=[_cls("PlaceOrder"), _meth("PlaceOrder.Validate")]),
+    }
+    ctl = _cs("App.Web", imports=[Import("App.Orders", "*", "", 0, 1)], defs=[_cls("Ctl"), _meth("Ctl.Create", 3, 10)],
+              binds=[Bind("Ctl", "_s", "IOrderService", (), "field", 3), Bind("Ctl.Create", "cmd", "PlaceOrder", (), "param", 5)],
+              refs=[_call("_s.Place", 6, "Ctl.Create"), _call("cmd.Validate", 7, "Ctl.Create")])
+    files["Web/Ctl.cs"] = ctl
+    assert _kind("Web/Ctl.cs", ctl, files, "calls") == [
+        ("Web/Ctl.cs#Ctl.Create", "Orders/IOrderService.cs#IOrderService.Place", "exact"),
+        ("Web/Ctl.cs#Ctl.Create", "Orders/PlaceOrder.cs#PlaceOrder.Validate", "exact")]
+    assert _kind("Web/Ctl.cs", ctl, files, "references") == []  # a receiver call makes no `references` edge
+
+
+def test_a_local_shadows_a_field():
+    files = {
+        "OrderRepo.cs": _cs("App", defs=[_cls("OrderRepo"), _meth("OrderRepo.Get")]),
+        "OrderCache.cs": _cs("App", defs=[_cls("OrderCache"), _meth("OrderCache.Get")]),
+    }
+    ctl = _cs("App", defs=[_cls("Ctl"), _meth("Ctl.Get", 4, 9)],
+              binds=[Bind("Ctl", "orders", "OrderRepo", (), "field", 2), Bind("Ctl.Get", "orders", "OrderCache", (), "local", 5)],
+              refs=[_call("orders.Get", 6, "Ctl.Get")])
+    files["Ctl.cs"] = ctl
+    assert _kind("Ctl.cs", ctl, files, "calls") == [("Ctl.cs#Ctl.Get", "OrderCache.cs#OrderCache.Get", "exact")]
+    other = _cs("App", defs=[_cls("Ctl"), _meth("Ctl.Put", 4, 9)], binds=ctl.binds, refs=[_call("orders.Get", 6, "Ctl.Put")])
+    files["Ctl.cs"] = other  # a method with no local sees the field
+    assert _kind("Ctl.cs", other, files, "calls") == [("Ctl.cs#Ctl.Put", "OrderRepo.cs#OrderRepo.Get", "exact")]
+
+
+def test_a_static_call_and_a_construct():
+    files = {
+        "Money.cs": _cs("App", defs=[_cls("Money"), _meth("Money.Of")]),
+        "Receipt.cs": _cs("App", defs=[_cls("Receipt")]),
+    }
+    ep = _cs("App", defs=[_cls("Ep"), _meth("Ep.Post", 3, 9)],
+             refs=[_call("Money.Of", 4, "Ep.Post"), Ref("Receipt", 5, "Ep.Post", "construct")])
+    files["Ep.cs"] = ep
+    assert _kind("Ep.cs", ep, files, "calls") == [
+        ("Ep.cs#Ep.Post", "Money.cs#Money.Of", "exact"), ("Ep.cs#Ep.Post", "Receipt.cs#Receipt", "exact")]
+    assert _kind("Ep.cs", ep, files, "references") == [  # the references pass is unchanged beside them
+        ("Ep.cs#Ep.Post", "Money.cs#Money.Of", "heuristic"), ("Ep.cs#Ep.Post", "Receipt.cs#Receipt", "heuristic")]
+    typed = _cs("App", defs=ep.defs, refs=[_call("Money", 4, "Ep.Post"), _call("Money.Nope", 5, "Ep.Post")])
+    assert _kind("Ep.cs", typed, {**files, "Ep.cs": typed}, "calls") == []  # only `T.m` where `T.m` is a method
+
+
+def test_an_inherited_method():
+    files = {
+        "Svc.cs": _cs("App", defs=[_cls("Svc"), _meth("Svc.Run", 3, 8)],
+                      refs=[Ref("BaseSvc", 1, "Svc", "inherit"), _call("this.Log", 4, "Svc.Run"), _call("base.Log", 5, "Svc.Run")]),
+        "BaseSvc.cs": _cs("App", defs=[_cls("BaseSvc"), _meth("BaseSvc.Log")]),
+    }
+    assert _kind("Svc.cs", files["Svc.cs"], files, "calls") == [("Svc.cs#Svc.Run", "BaseSvc.cs#BaseSvc.Log", "exact")]
+    cycle = {
+        "A.cs": _cs("App", defs=[_cls("A"), _meth("A.M", 3, 8)], refs=[Ref("B", 1, "A", "inherit"), _call("this.Nope", 4, "A.M"),
+                                                                        _call("this.Deep", 5, "A.M")]),
+        "B.cs": _cs("App", defs=[_cls("B")], refs=[Ref("C", 1, "B", "inherit")]),
+        "C.cs": _cs("App", defs=[_cls("C"), _meth("C.Deep")], refs=[Ref("A", 1, "C", "inherit")]),
+    }
+    assert _kind("A.cs", cycle["A.cs"], cycle, "calls") == [("A.cs#A.M", "C.cs#C.Deep", "exact")]  # two levels up; Nope ends
+
+
+def test_a_base_call_skips_the_own_type_and_the_depth_is_bounded():
+    files = {"Svc.cs": _cs("App", defs=[_cls("Svc"), _meth("Svc.Log", 2), _meth("Svc.Run", 3, 8)],
+                           refs=[Ref("BaseSvc", 1, "Svc", "inherit"), _call("base.Log", 4, "Svc.Run"), _call("this.Log", 5, "Svc.Run")]),
+             "BaseSvc.cs": _cs("App", defs=[_cls("BaseSvc"), _meth("BaseSvc.Log")])}
+    assert _kind("Svc.cs", files["Svc.cs"], files, "calls") == [
+        ("Svc.cs#Svc.Run", "BaseSvc.cs#BaseSvc.Log", "exact"), ("Svc.cs#Svc.Run", "Svc.cs#Svc.Log", "exact")]  # base.Log and this.Log
+    chain = {f"T{i}.cs": _cs("App", defs=[_cls(f"T{i}")], refs=[Ref(f"T{i + 1}", 1, f"T{i}", "inherit")])
+             for i in range(1, INHERIT_DEPTH + 2)}
+    chain["T0.cs"] = _cs("App", defs=[_cls("T0"), _meth("T0.M", 3, 8)], refs=[Ref("T1", 1, "T0", "inherit"), _call("this.Far", 4, "T0.M")])
+    last = f"T{INHERIT_DEPTH + 1}"
+    chain[f"{last}.cs"] = _cs("App", defs=[_cls(last), _meth(f"{last}.Far")])
+    assert _kind("T0.cs", chain["T0.cs"], chain, "calls") == []  # Far is one level past INHERIT_DEPTH
+    near = f"T{INHERIT_DEPTH}"
+    chain[f"{near}.cs"] = _cs("App", defs=[_cls(near), _meth(f"{near}.Far")], refs=[Ref(last, 1, near, "inherit")])
+    assert _kind("T0.cs", chain["T0.cs"], chain, "calls") == [("T0.cs#T0.M", f"{near}.cs#{near}.Far", "exact")]  # the last level
+
+
+def test_partial_type_members():
+    biller = _cs("Acme", defs=[_cls("Biller"), _meth("Biller.Bill", 3, 8)], refs=[_call("this.Audit", 4, "Biller.Bill")])
+    one = {"Biller.cs": biller, "Biller.Audit.cs": _cs("Acme", defs=[_cls("Biller"), _meth("Biller.Audit")])}
+    assert _kind("Biller.cs", biller, one, "calls") == [("Biller.cs#Biller.Bill", "Biller.Audit.cs#Biller.Audit", "exact")]
+    two = {**one, "Biller.Audit2.cs": _cs("Acme", defs=[_cls("Biller"), _meth("Biller.Audit")])}
+    assert _kind("Biller.cs", biller, two, "calls") == [
+        ("Biller.cs#Biller.Bill", "Biller.Audit.cs#Biller.Audit", "heuristic"),
+        ("Biller.cs#Biller.Bill", "Biller.Audit2.cs#Biller.Audit", "heuristic")]
+    own = _cs("Acme", defs=[_cls("Biller"), _meth("Biller.Bill", 3, 8), _meth("Biller.Audit", 9)], refs=biller.refs)
+    assert _kind("Biller.cs", own, {**two, "Biller.cs": own}, "calls") == [  # the own file decides first
+        ("Biller.cs#Biller.Bill", "Biller.cs#Biller.Audit", "exact")]
+
+
+def test_ambiguous_and_unresolved_make_no_call():
+    many = {f"p{i}/Dup.cs": _cs("App", defs=[_cls("Dup"), _meth("Dup.M")]) for i in range(MAX_SAME_NAME + 1)}
+    ctl = _cs("App.Web", imports=[Import("App", "*", "", 0, 1)], defs=[_cls("Ctl"), _meth("Ctl.Go", 3, 8)],
+              binds=[Bind("Ctl", "_d", "Dup", (), "field", 2), Bind("Ctl", "_s", "Missing", (), "field", 2)],
+              refs=[_call("_d.M", 4, "Ctl.Go"), _call("_s.Place", 5, "Ctl.Go")])
+    files = {**many, "Ctl.cs": ctl}
+    got = _edges("Ctl.cs", ctl, Idx(files))
+    assert not [e for e in got if e[0] in ("calls", "references")]
+    capped = {k: v for k, v in list(many.items())[:MAX_SAME_NAME]}
+    assert len([e for e in _edges("Ctl.cs", ctl, Idx({**capped, "Ctl.cs": ctl})) if e[0] == "calls"]) == MAX_SAME_NAME
+
+
+def test_inherits():
+    files = {"BaseSvc.cs": _cs("App", defs=[_cls("BaseSvc")]), "IAudited.cs": _cs("App", defs=[_cls("IAudited")])}
+    svc = _cs("App", defs=[_cls("Svc")], refs=[Ref("BaseSvc", 1, "Svc", "inherit"), Ref("IAudited", 1, "Svc", "inherit")])
+    assert _kind("Svc.cs", svc, {**files, "Svc.cs": svc}, "inherits") == [
+        ("Svc.cs#Svc", "BaseSvc.cs#BaseSvc", "exact"), ("Svc.cs#Svc", "IAudited.cs#IAudited", "exact")]
+    both = {**files, "BaseSvc2.cs": _cs("App", defs=[_cls("BaseSvc")]), "Svc.cs": svc}
+    assert _kind("Svc.cs", svc, both, "inherits")[0] == ("Svc.cs#Svc", "BaseSvc.cs#BaseSvc", "heuristic")
+
+
+def test_an_inherited_field_is_a_receiver():
+    files = {
+        "Base.cs": _cs("App.Base", defs=[_cls("ApiBase")], binds=[Bind("ApiBase", "Mediator", "IMediator", (), "field", 3)]),
+        "IMediator.cs": _cs("App.Base", defs=[_cls("IMediator"), _meth("IMediator.Send")]),
+    }
+    ctl = _cs("App.Web", imports=[Import("App.Base", "*", "", 0, 1)], defs=[_cls("OrdersCtl"), _meth("OrdersCtl.Get", 3, 8)],
+              refs=[Ref("ApiBase", 1, "OrdersCtl", "inherit"), _call("Mediator.Send", 4, "OrdersCtl.Get")])
+    files["Ctl.cs"] = ctl
+    assert _kind("Ctl.cs", ctl, files, "calls") == [("Ctl.cs#OrdersCtl.Get", "IMediator.cs#IMediator.Send", "exact")]
+
+
+def test_a_chained_receiver_follows_the_member_types():
+    files = {
+        "Svc.cs": _cs("App", defs=[_cls("Svc")], binds=[Bind("Svc", "Repo", "OrderRepo", (), "field", 2)]),
+        "OrderRepo.cs": _cs("App", defs=[_cls("OrderRepo"), _meth("OrderRepo.Save")]),
+    }
+    ctl = _cs("App", defs=[_cls("Ctl"), _meth("Ctl.Go", 3, 8)], binds=[Bind("Ctl", "_svc", "Svc", (), "field", 2)],
+              refs=[_call("_svc.Repo.Save", 4, "Ctl.Go"), _call("this._svc.Repo.Save", 5, "Ctl.Go"), _call("_svc.Nope.Save", 6, "Ctl.Go")])
+    files["Ctl.cs"] = ctl
+    assert _kind("Ctl.cs", ctl, files, "calls") == [("Ctl.cs#Ctl.Go", "OrderRepo.cs#OrderRepo.Save", "exact")]
+
+
+def test_a_supertype_is_resolved_in_its_own_files_scope():
+    files = {
+        "Other/Repo.cs": _cs("Other", defs=[_cls("Repo"), _meth("Repo.Log")]),
+        "Base/Svc.cs": _cs("Base", imports=[Import("Other", "*", "", 0, 1)], defs=[_cls("BaseSvc")],
+                           refs=[Ref("Repo", 1, "BaseSvc", "inherit")]),
+    }
+    svc = _cs("App", imports=[Import("Base", "*", "", 0, 1)], defs=[_cls("Svc"), _meth("Svc.Run", 3, 8)],
+              refs=[Ref("BaseSvc", 1, "Svc", "inherit"), _call("this.Log", 4, "Svc.Run")])
+    files["Svc.cs"] = svc  # Svc cannot see `Other`, but BaseSvc's file can
+    assert _kind("Svc.cs", svc, files, "calls") == [("Svc.cs#Svc.Run", "Other/Repo.cs#Repo.Log", "exact")]
+
+
+def test_handled_by_rules():
+    cases = []
+    ctl = _cs("App", defs=[_cls("Ctl"), _meth("Ctl.Get", 5, 9)], routes=[Route("http", "GET", "/x", "", 5, "GET /x", "")])
+    cases.append((ctl, {}, [("Ctl.cs#http:GET:/x", "Ctl.cs#Ctl.Get", "exact")]))
+    orphan = _cs("App", defs=[_meth("Orphan", 7, 9)], routes=[Route("http", "GET", "/o", "", 5, "GET /o", "")])
+    cases.append((orphan, {}, [("Ctl.cs#http:GET:/o", "Ctl.cs#Orphan", "heuristic")]))
+    far = _cs("App", defs=[_meth("Far", 5 + HANDLER_WINDOW + 1, 20)], routes=[Route("http", "GET", "/f", "", 5, "GET /f", "")])
+    cases.append((far, {}, []))
+    inline = _cs("App", defs=[_meth("Program.Main", 1, 9), Def("Program.Main.$handler_3", "function", 3, 3, "", "", False)],
+                 routes=[Route("http", "GET", "/i", "", 3, "GET /i", "", "Program.Main.$handler_3")])
+    cases.append((inline, {}, [("Ctl.cs#http:GET:/i", "Ctl.cs#Program.Main.$handler_3", "exact")]))
+    top = _cs("App", defs=[Def("$handler_3", "function", 3, 3, "", "", False)],
+              routes=[Route("http", "GET", "/t", "", 3, "GET /t", "", "$handler_3")])
+    cases.append((top, {}, [("Ctl.cs#http:GET:/t", "Ctl.cs#$handler_3", "exact")]))
+    ends = {"Orders/OrderEndpoints.cs": _cs("Acme.Orders", defs=[_cls("OrderEndpoints"), _meth("OrderEndpoints.Create")])}
+    named = _cs("Acme.Api", imports=[Import("Acme.Orders", "*", "", 0, 1)], defs=[_meth("Program.Main", 1, 9)],
+                routes=[Route("http", "POST", "/o", "", 4, "POST /o", "", "OrderEndpoints.Create")])
+    cases.append((named, ends, [("Ctl.cs#http:POST:/o", "Orders/OrderEndpoints.cs#OrderEndpoints.Create", "exact")]))
+    api = _cs("App", defs=[_cls("Api"), _meth("Api.Map", 3, 12), _meth("Api.Remove", 14, 16)],
+              routes=[Route("http", "DELETE", "/r", "", 5, "DELETE /r", "", "Remove")])
+    cases.append((api, {}, [("Ctl.cs#http:DELETE:/r", "Ctl.cs#Api.Remove", "exact")]))
+    local = _cs("App", defs=[_cls("Api"), _meth("Api.Map", 3, 12)],
+                routes=[Route("http", "DELETE", "/l", "", 5, "DELETE /l", "", "Local")])
+    cases.append((local, {}, []))
+    rpc = _cs("App", defs=[_meth("Svc.Say", 4, 6)], routes=[Route("rpc", "Say", "App.Svc/Say", "", 4, "rpc Say", "")])
+    cases.append((rpc, {}, []))
+    screen = _cs("App", defs=[_meth("Page.Show", 4, 6)], routes=[Route("screen", "", "/s", "", 4, "screen /s", "")])
+    cases.append((screen, {}, [("Ctl.cs#screen:/s", "Ctl.cs#Page.Show", "exact")]))
+    for facts, others, want in cases:
+        got = _kind("Ctl.cs", facts, {**others, "Ctl.cs": facts}, "handled_by")
+        assert got == want, (facts.routes, got)
+
+
+def test_a_route_handler_in_an_unparsed_or_missing_type_makes_no_edge():
+    named = _cs("Acme.Api", defs=[_meth("Program.Main", 1, 9)],
+                routes=[Route("http", "POST", "/o", "", 4, "POST /o", "", "Nowhere.Create")])
+    assert _kind("Api.cs", named, {"Api.cs": named}, "handled_by") == []
+
+
+def test_references_are_unchanged():
+    kinds = {"contains", "imports", "references"}
+    for path, facts in CS.items():
+        _, edges = resolve("r", path, facts, Idx(CS))
+        assert {e.kind for e in edges} <= kinds, path  # facts with no `how` make none of the new kinds
+    got = _edges("Billing/Api/Endpoint.cs", CS["Billing/Api/Endpoint.cs"], Idx(CS))
+    assert {d for k, _, d, _ in got if k == "imports"} == {"Money/Money.cs#", "Core/Clock.cs#", "Core/Guard.cs#"}
+    assert {(d, c) for k, s, d, c in got if k == "references"} == {
+        ("Money/Money.cs#Money.Of", "heuristic"), ("Core/Clock.cs#Clock.Now", "heuristic"), ("Core/Guard.cs#Guard.NotNull", "heuristic"),
+        ("Billing/Tax.cs#Tax", "heuristic"), ("Billing/Biller.cs#Biller.Bill", "heuristic"), ("Billing/Biller.Load.cs#Biller", "heuristic")}
+    # the same files with each ref's `how` written read the same: only `this`, `base` and a bound receiver leave the pass
+    hows = {}
+    for path, facts in CS.items():
+        refs = tuple(Ref(r.name, r.line, r.scope, "call" if "." in r.name else "type") for r in facts.refs)
+        hows[path] = Facts(lang="csharp", package=facts.package, imports=facts.imports, defs=facts.defs, refs=refs)
+    for path in CS:
+        plain = {(k, s, d, c) for k, s, d, c in _edges(path, CS[path], Idx(CS)) if k in ("imports", "references")}
+        said = {(k, s, d, c) for k, s, d, c in _edges(path, hows[path], Idx(hows)) if k in ("imports", "references")}
+        assert said == plain, path
+
+
+def test_a_decorate_ref_tries_the_attribute_name_first():
+    files = {"Attr.cs": _cs("App", defs=[_cls("AuditAttribute")]), "Audit.cs": _cs("App", defs=[_cls("Audit")]),
+             "Plain.cs": _cs("App", defs=[_cls("Plain")])}
+    ctl = _cs("App", defs=[_cls("Ctl")], refs=[Ref("Audit", 1, "Ctl", "decorate"), Ref("Plain", 2, "Ctl", "decorate")])
+    got = _kind("Ctl.cs", ctl, {**files, "Ctl.cs": ctl}, "references")
+    assert got == [("Ctl.cs#Ctl", "Attr.cs#AuditAttribute", "heuristic"), ("Ctl.cs#Ctl", "Plain.cs#Plain", "heuristic")]
+    typed = _cs("App", defs=[_cls("Ctl")], refs=[Ref("Audit", 1, "Ctl", "type")])
+    assert _kind("Ctl.cs", typed, {**files, "Ctl.cs": typed}, "references") == [("Ctl.cs#Ctl", "Audit.cs#Audit", "heuristic")]
+
+
+def test_coarse_facts_make_none_of_the_new_kinds():
+    svc = _cs("App", defs=[_cls("Svc"), _meth("Svc.Run", 2, 5), _meth("Svc.Save", 6, 9)],
+              refs=[_call("this.Save", 3, "Svc.Run"), Ref("Base", 1, "Svc", "inherit")],
+              routes=[Route("http", "GET", "/x", "", 2, "GET /x", "")])
+    _, edges = resolve("r", "Svc.cs", svc, Idx({"Svc.cs": svc}), coarse=True)
+    assert {e.confidence for e in edges} == {"heuristic"}
+
+
+def test_receiver_calls_spend_no_reference_lookup():
+    def count(binds: int) -> int:
+        files = {"Svc.cs": _cs("App", defs=[_cls("Svc"), _meth("Svc.M")])}
+        ctl = _cs("App.Web", imports=[Import("App", "*", "", 0, 1)], defs=[_cls("Ctl"), _meth("Ctl.Go", 3, 9)],
+                  binds=[Bind("Ctl", f"f{i}", "Svc", (), "field", 2) for i in range(binds)],
+                  refs=[_call(f"f{i}.M", 4, "Ctl.Go") for i in range(binds)])
+        idx = Counting({**files, "Ctl.cs": ctl})
+        got = _edges("Ctl.cs", ctl, idx)
+        assert ("calls", "Ctl.cs#Ctl.Go", "Svc.cs#Svc.M", "exact") in got
+        return idx.asked
+
+    assert count(1000) <= count(1)  # each head would be its own reference lookup if the pass did not skip it
+
+
+def test_this_and_base_receivers_make_no_references_edge():
+    svc = _cs("App", defs=[_cls("Svc"), _meth("Svc.Run", 2, 5), _meth("Svc.Save", 6, 9)],
+              refs=[_call("this.Save", 3, "Svc.Run"), _call("base.Save", 4, "Svc.Run")])
+    assert _kind("Svc.cs", svc, {"Svc.cs": svc}, "references") == []
+
+
+@pytest.mark.parametrize("path", ["Billing/Api/Endpoint.cs", "Web/Page.cs"])
+def test_every_key_resolve_asks_is_wanted_in_the_plain_facts(path):
+    class Spy(Idx):
+        asked: set[str] = set()
+
+        def providers(self, key: str) -> list[str]:
+            self.asked.add(key)
+            return super().providers(key)
+
+    spy = Spy(CS)
+    spy.asked = set()
+    resolve("r", path, CS[path], spy)
+    want = wanted(path, CS[path])
+    for key in spy.asked:
+        _, lang, name = key.split(":", 2)
+        assert key in want or f"ns:{lang}:{name.rpartition('.')[0]}" in want, key
+
+
+def test_every_key_resolve_asks_is_wanted_for_the_k9_facts():
+    """Every key asked is wanted or covered by a wanted `ns:` key, except those asked while `TypeScope` resolves a
+    supertype's name in the supertype's own file (Decision 3, the accepted gap): that file's imports are not this
+    file's wanted keys, so they are exempted by name as `wanted(<that file>)`."""
+    class Spy(Idx):
+        asked: set[str] = set()
+
+        def providers(self, key: str) -> list[str]:
+            self.asked.add(key)
+            return super().providers(key)
+
+    files = {
+        "Other/Repo.cs": _cs("Other", defs=[_cls("Repo"), _meth("Repo.Log")]),
+        "Base/Base.cs": _cs("Base", imports=[Import("Other", "*", "", 0, 1)], defs=[_cls("BaseSvc")],
+                            refs=[Ref("Repo", 1, "BaseSvc", "inherit")], binds=[Bind("BaseSvc", "_r", "Repo", (), "field", 2)]),
+        "Orders/IOrders.cs": _cs("App.Orders", defs=[_cls("IOrders"), _meth("IOrders.Place")]),
+        "Orders/PlaceOrder.cs": _cs("App.Orders", defs=[_cls("PlaceOrder"), _meth("PlaceOrder.Validate")]),
+        "Orders/OrderEndpoints.cs": _cs("App.Orders", defs=[_cls("OrderEndpoints"), _meth("OrderEndpoints.Create")]),
+        "Money.cs": _cs("App", defs=[_cls("Money"), _meth("Money.Of")]),
+        "Svc.Part.cs": _cs("App.Web", defs=[_cls("Svc"), _meth("Svc.Audit")]),
+        "Attr.cs": _cs("App", defs=[_cls("AuditAttribute")]),
+    }
+    svc = _cs("App.Web", imports=[Import("Base", "*", "", 0, 1), Import("App.Orders", "*", "", 0, 2)],
+              defs=[_cls("Svc"), _meth("Svc.Run", 3, 12)],
+              binds=[Bind("Svc", "_o", "IOrders", (), "field", 2), Bind("Svc.Run", "cmd", "PlaceOrder", (), "param", 3)],
+              refs=[Ref("BaseSvc", 1, "Svc", "inherit"), _call("this.Log", 4, "Svc.Run"), _call("this.Audit", 5, "Svc.Run"),
+                    _call("_o.Place", 6, "Svc.Run"), _call("cmd.Validate", 7, "Svc.Run"), _call("Money.Of", 8, "Svc.Run"),
+                    _call("_r.Log", 9, "Svc.Run"), Ref("Audit", 10, "Svc", "decorate"), Ref("Nowhere", 11, "Svc.Run", "construct")],
+              routes=[Route("http", "POST", "/o", "", 4, "POST /o", "", "OrderEndpoints.Create")])
+    files["Svc.cs"] = svc
+    spy = Spy(files)
+    spy.asked = set()
+    _, edges = resolve("r", "Svc.cs", svc, spy)
+    assert {e.kind for e in edges} >= {"calls", "inherits", "handled_by"}
+    def covered(key: str, want: frozenset[str]) -> bool:
+        _, lang, name = key.split(":", 2)
+        return key in want or f"ns:{lang}:{name.rpartition('.')[0]}" in want
+
+    want = wanted("Svc.cs", svc)
+    exempt = wanted("Base/Base.cs", files["Base/Base.cs"])  # the keys asked in BaseSvc's file's scope
+    unwanted = {k for k in spy.asked if not covered(k, want)}
+    assert all(covered(k, exempt) for k in unwanted), {k for k in unwanted if not covered(k, exempt)}
+    assert unwanted, "the fixture should exercise the exemption"

@@ -594,7 +594,7 @@ def enclosing_type(scope: str, own: Mapping[str, Def]) -> str   # the type ownin
 - **Confidence:** one target is `exact`, and each of several is `heuristic`. The `handled_by` window rule is `heuristic`. With `coarse`, every edge stays `heuristic`, and coarse facts carry no `how`, so they make none of the new kinds.
 - Update the module docstring with a "Code edges (K9a)" paragraph, including the gap of the plan's Decision 3.
 
-- [ ] **Step 1: Write the failing tests**, table-driven, with `Idx` and hand-built `Facts`. These are the spec's resolver cases:
+- [x] **Step 1: Write the failing tests**, table-driven, with `Idx` and hand-built `Facts`. These are the spec's resolver cases:
   - `test_calls_through_this_and_a_bare_name`: `Svc.Run` calling `this.Save` and `Save` gives `("calls", "Svc.cs#Svc.Run", "Svc.cs#Svc.Save", "exact")`, once.
   - `test_calls_through_a_typed_field_and_a_typed_parameter`: `Bind("Ctl", "_s", "IOrderService", (), "field", 3)` and `Bind("Ctl.Create", "cmd", "PlaceOrder", (), "param", 5)`, with refs `_s.Place` and `cmd.Validate` in another namespace's files imported by `using`, give `calls` edges to `IOrderService.Place` and `PlaceOrder.Validate`, `exact`.
   - `test_a_local_shadows_a_field` (Review Focus 2): a field `orders: OrderRepo` and a local `orders: OrderCache` in `Ctl.Get` make `orders.Get` call `OrderCache.Get` only.
@@ -614,10 +614,10 @@ def enclosing_type(scope: str, own: Mapping[str, Def]) -> str   # the type ownin
   - `test_references_are_unchanged`: for every file of `test_graph_resolve_jvm.py`'s C# set, the `references` and `imports` edges are the same as before. Assert it by running that module's expectations through the new code: import its `_cs` facts and compare against its asserted sets.
   - `test_receiver_calls_spend_no_reference_lookup`: with the counting index from `test_graph_resolve_jvm.py`, a file of 1,000 `_s.M{i}` refs on one bound field spends no more `providers` calls than one ref does.
   - `test_every_key_resolve_asks_is_wanted` (extend the JVM test to the K9 facts): every key `Index.providers` is asked while resolving these files is in `wanted(path, facts)` or covered by a wanted `ns:` key, except the keys asked while `TypeScope` resolves a supertype's name in its own file (Decision 3). The test names that exemption.
-- [ ] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_k9.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement it.** First the `TypeScope` refactor: run `test_graph_resolve_jvm.py` and `test_graph_languages.py -k csharp` and see them pass before writing any new edge. Then add the edges.
-- [ ] **Step 4: Run the tests to see them pass**: the new file, `test_graph_resolve*.py` and `test_graph_languages.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Resolve C# handlers, calls and supertypes into handled_by, calls and inherits edges."
+- [x] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_k9.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement it.** First the `TypeScope` refactor: run `test_graph_resolve_jvm.py` and `test_graph_languages.py -k csharp` and see them pass before writing any new edge. Then add the edges.
+- [x] **Step 4: Run the tests to see them pass**: the new file, `test_graph_resolve*.py` and `test_graph_languages.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Resolve C# handlers, calls and supertypes into handled_by, calls and inherits edges."
 
 ---
 

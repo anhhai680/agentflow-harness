@@ -75,6 +75,35 @@ read into its table, a route scored): past it the rest of its calls are not matc
 As with `MAX_LOOKUPS`, the cut is silent, and so are the candidate files past `HTTP_CANDIDATES`. Coarse facts make no
 call edge.
 
+Code edges (K9a). `TypeScope` is the lookup order above, lifted out of the references pass: the type names one Java, C# or
+Razor file can see, each lookup charged to the file's `MAX_LOOKUPS`. Three edge kinds are made on top of it, each `exact`
+for one target and `heuristic` for each of several (more than `MAX_SAME_NAME` makes none), and a coarse file's stay
+`heuristic`:
+
+- `handled_by`, route to symbol, for each `http` or `screen` route (an `rpc` route has none). A `Route.handler` that is an
+  inline lambda's name is the file's own definition; a dotted name with an upper-case head is `Type.Method`, looked up
+  through `TypeScope` and then the type's supertypes; a bare name is a method of the type enclosing the route's line, else
+  the file's own top-level definition. With no handler, the innermost own method or function containing the route's line
+  is the handler, and failing that the first one starting within `HANDLER_WINDOW` lines below it (`heuristic`).
+- `inherits`, class to class, for each ref whose `how` is `inherit`.
+- `calls`, symbol to symbol, in C# only, for each ref whose `how` is `call` or `construct`. A `construct` is the class.
+  `this.m` and a bare `m` look `<Type>.m` up in the file's own definitions, then in the other files that declare the type (a
+  `partial`, through its `type:` key), then in its supertypes breadth-first, at most `INHERIT_DEPTH` levels and no type
+  twice; `base.m` starts at the supertypes. `x.m`, `this.x.m` and `x.y.m` take `x` from a `Bind`, the nearest owner first
+  (the scope, the definitions around it, its type, then the type's partial files and supertypes, so a base class's field
+  is a receiver), resolve its type with `TypeScope` and look `m` up in that type and its supertypes, a `y` being a bind of the
+  type before it. `T.m` with an upper-case `T` is the target the references pass reaches when its name is exactly `T.m`.
+  Anything else makes no edge, and C# never falls back to the method's name. A ref made outside any definition makes no
+  `calls` edge.
+
+A `calls` edge sits beside the `references` edge of the same pair, but a receiver call (`this`, `base`, or a bind visible
+in the same file) is left out of the references pass and spends no lookup there; a `decorate` ref reads `<name>Attribute`
+before `<name>`; every other ref is resolved as before.
+
+The accepted gap (the plan's Decision 3). A supertype, and a field or member it declares, is named in another file, so it
+is resolved in that file's scope, whose imports are not this file's wanted keys. Such an edge is refreshed when this file
+or the named file changes, and may stay stale when only a third file changes, until `graph build --full`.
+
 It imports only `graph_model`, `graph_http` and `graph_select`, and the parser worker does not import it.
 """
 
@@ -82,13 +111,13 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import chain
 from typing import Protocol
 
 from agentflow.graph_http import CALL, HTTP, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, match, seg_keys, split_key
-from agentflow.graph_model import (JS_LANGS, SIGNATURE_MAX, Def, Edge, Facts, Import, Node, Ref, Route, module, node_id,
+from agentflow.graph_model import (JS_LANGS, SIGNATURE_MAX, Bind, Def, Edge, Facts, Import, Node, Ref, Route, module, node_id,
                                    proto_candidates, text)
 from agentflow.graph_select import is_test, language
 
@@ -98,6 +127,9 @@ MAX_SAME_NAME = 8  # the most files that define one name and still get an edge f
 MAX_LOOKUPS = 50_000  # distinct provider lookups one Java, C# or Go file's references may make
 MAX_GO_SEGMENTS = 32  # a Go import path with more segments names no directory and wants no key
 MAX_HTTP_WORK = 1_000_000  # provider paths read, candidate files visited, routes tabled and scored for one file's calls
+HANDLER_WINDOW = 3  # a route's handler may start this many lines below it (an attribute or decorator sits above the method)
+INHERIT_DEPTH = 4  # the levels of supertypes a member is looked up in
+_METHODS = ("method", "function")
 _GO_PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _GO_VERSION = re.compile(r"v[0-9]+")
 
@@ -656,12 +688,20 @@ class _Types:
         self.index = index
         self.cache: dict[str, tuple[str, dict[str, Def]]] = {}
 
-    def member(self, file: str, full: str, rest: Sequence[str], least: int) -> str | None:
-        """The longest `<type>.rest[:j]` (`j >= least`) `file` defines, `<type>` being `full` less the file's package."""
+    def _load(self, file: str) -> tuple[str, dict[str, Def]]:
         if file not in self.cache:
             found = self.index.facts(file)
             self.cache[file] = (found.package, _defs_by_name(found.defs)) if found is not None else ("", {})
-        package, defs = self.cache[file]
+        return self.cache[file]
+
+    def kind(self, file: str, name: str) -> str:
+        """The kind of the definition `name` in `file`, or "" when it has none."""
+        found = self._load(file)[1].get(name)
+        return found.kind if found is not None else ""
+
+    def member(self, file: str, full: str, rest: Sequence[str], least: int) -> str | None:
+        """The longest `<type>.rest[:j]` (`j >= least`) `file` defines, `<type>` being `full` less the file's package."""
+        package, defs = self._load(file)
         if package and not full.startswith(package + "."):
             return None
         return _hit(defs, full[len(package) + 1 :] if package else full, rest, least)
@@ -680,92 +720,366 @@ class _Named:
     member: tuple[str, ...]  # (m,) for a named static import, () for a type
 
 
-def _namespace_reach(
-    path: str, facts: Facts, own: dict[str, Def], index: Index
-) -> tuple[list[str], list[tuple[Ref, str, str]]]:
+def enclosing_type(scope: str, own: Mapping[str, Def]) -> str:
+    """The type that owns the definition `scope`: `scope` itself for a type, the nearest type among its dotted prefixes
+    for a method or a function, and "" for a scope the file does not define or that no type owns."""
+    found = own.get(scope)
+    if found is None:
+        return ""
+    if found.kind == "class":
+        return scope
+    parts = scope.split(".")
+    for k in range(len(parts) - 1, 0, -1):
+        outer = own.get(".".join(parts[:k]))
+        if outer is not None and outer.kind == "class":
+            return outer.name
+    return ""
+
+
+class TypeScope:
+    """The type names one Java, C# or Razor file can see, with every lookup charged to the file's budget (`lookups`).
+
+    The order is the references' own: a definition of the file; an explicit single-type, alias or named static import
+    that binds the head; the file's namespace (C#: and each enclosing one), the nearest that declares the head
+    deciding even past `MAX_SAME_NAME`; then the namespace imports and the static `*` imports. The imports' own
+    lookups are made when the scope is built, before `lookups.charged` is set, so an import of a namespace no file
+    declares costs nothing per name. `lang` overrides the file's language as the key language (a Razor file reads as
+    C#). `imported` holds the files the explicit imports name, and the references pass adds the files a namespace
+    import reached (`reach`); `types` never adds to it.
+    """
+
+    def __init__(self, path: str, facts: Facts, index: Index, lookups: _Lookups, lang: str | None = None) -> None:
+        self.path = path
+        self.facts = facts
+        self.lang = lang or facts.lang
+        self.lookups = lookups
+        self.own = _defs_by_name(facts.defs)
+        self.imported: list[str] = []
+        self._types = _Types(index)
+        self._bound: dict[str, list[_Named]] = {}
+        self._stars: list[str] = []  # the namespace imports some other file declares, each once
+        self._statics: list[_Named] = []
+        lang = self.lang
+        seen: set[str] = set()
+        for imp in facts.imports:
+            if not imp.module:
+                continue
+            if imp.level == 0 and imp.name in ("", "*"):
+                if imp.module not in seen and (lookups.others(_ns_key(lang, imp.module), path)
+                                               or lang == "java" and lookups.others(f"type:{lang}:{imp.module}", path)):
+                    self._stars.append(imp.module)  # a Java `*` may also take the nested types of a type
+                seen.add(imp.module)
+                continue
+            if imp.level == 0:
+                named = _Named(_join(imp.module, imp.name), tuple(namespace_targets(lang, imp.module, imp.name, path, lookups)), ())
+            else:
+                namespace, _, name = imp.module.rpartition(".")
+                member = () if imp.name in ("", "*") else (imp.name,)
+                named = _Named(imp.module, tuple(namespace_targets(lang, namespace, name, path, lookups)), member)
+            self.imported.extend(named.files)
+            if imp.level and not named.member:
+                if named.files:
+                    self._statics.append(named)
+            elif imp.alias:
+                self._bound.setdefault(imp.alias, []).append(named)
+        self._mine = [ns for ns in _own_namespaces(lang, facts.package) if lookups.others(_ns_key(lang, ns), path)]
+
+    def kind(self, file: str, name: str) -> str:
+        """The kind of the definition `name` of `file` ("" when it has none)."""
+        if file == self.path:
+            found = self.own.get(name)
+            return found.kind if found is not None else ""
+        return self._types.kind(file, name)
+
+    def _through(self, named: Sequence[_Named], rest: Sequence[str], whole: bool) -> list[tuple[str, str]]:
+        out = []
+        for n in named:
+            tail = [*n.member, *rest]
+            for file in n.files:
+                found = self._types.member(file, n.full, tail, len(tail) if whole else len(n.member))
+                if found is not None and (not whole or self._types.kind(file, found) == "class"):
+                    out.append((file, found))
+        return out
+
+    def reach(self, name: str, whole: bool = False) -> tuple[list[tuple[str, str]], bool]:
+        """`(hits, via_star)`: the `(file, definition name)` a dotted `name` as written means, and whether a namespace
+        import (not an explicit one or the own namespaces) reached them. A hit is the longest defined `<type>.<rest>`
+        (`whole`: only the whole name, and only a type). Never raises but `_Spent`."""
+        parts = name.split(".")
+        local = next((".".join(parts[:k]) for k in range(len(parts), 0, -1) if ".".join(parts[:k]) in self.own), None)
+        if local is not None:
+            return ([(self.path, local)] if not whole or local == name and self.own[local].kind == "class" else []), False
+        head, rest = parts[0], parts[1:]
+        if head in self._bound:
+            return self._through(self._bound[head], rest, whole), False
+        for namespace in self._mine:
+            declared = _declaring(self.lang, namespace, head, self.path, self.lookups)
+            if declared:  # the nearest own namespace that declares the head decides, even past the cap
+                if len(declared) > MAX_SAME_NAME:
+                    return [], False
+                return self._through([_Named(_join(namespace, head), tuple(declared), ())], rest, whole), False
+        named = []
+        for star in self._stars:
+            found = _declaring(self.lang, star, head, self.path, self.lookups)
+            if len(found) > MAX_SAME_NAME:
+                return [], False
+            named.append(_Named(_join(star, head), tuple(found), ()))
+        hits = self._through(named, rest, whole) + self._through([_Named(n.full, n.files, (head,)) for n in self._statics], rest, whole)
+        if len({file for file, _ in hits}) > MAX_SAME_NAME:
+            return [], False
+        return hits, True
+
+    def types(self, name: str) -> list[tuple[str, str]]:
+        """The `(file, definition name)` of each type a dotted `name` as written means; [] past `MAX_SAME_NAME`."""
+        found = list(dict.fromkeys(self.reach(name, True)[0]))
+        return found if len(found) <= MAX_SAME_NAME else []
+
+
+def _namespace_reach(scope: TypeScope, skip: Callable[[Ref], bool]) -> tuple[list[str], list[tuple[Ref, str, str]]]:
     """For a Java or C# file: the files its explicit imports name, and each reference's `(ref, file, name)` reached.
 
     A reference reached through a namespace import also puts its file in the first list, so it gets an `imports` edge;
-    one reached through the own namespace does not.
+    one reached through the own namespace does not. A reference `skip` says is answered elsewhere (a receiver call)
+    spends no lookup. A `decorate` reference tries `<name>Attribute` first.
 
     Only the namespaces some other file declares are looked in (one lookup each, before the references), so an import
     of a namespace the repository does not declare costs nothing per reference. The first own (C#: or enclosing)
     namespace that declares the head decides, even past `MAX_SAME_NAME` (then no edge). The references stop, keeping
     what they reached, once they have made `MAX_LOOKUPS` distinct lookups.
     """
-    lang = facts.lang
-    index = _Lookups(index)
-    types = _Types(index)
-    imported: list[str] = []
-    bound: dict[str, list[_Named]] = {}
-    stars: list[str] = []  # the namespace imports some other file declares, each once
-    seen: set[str] = set()
-    statics: list[_Named] = []
-    for imp in facts.imports:
-        if not imp.module:
-            continue
-        if imp.level == 0 and imp.name in ("", "*"):
-            if imp.module not in seen and (index.others(_ns_key(lang, imp.module), path)
-                                           or lang == "java" and index.others(f"type:{lang}:{imp.module}", path)):
-                stars.append(imp.module)  # a Java `*` may also take the nested types of a type
-            seen.add(imp.module)
-            continue
-        if imp.level == 0:
-            named = _Named(_join(imp.module, imp.name), tuple(namespace_targets(lang, imp.module, imp.name, path, index)), ())
-        else:
-            namespace, _, name = imp.module.rpartition(".")
-            member = () if imp.name in ("", "*") else (imp.name,)
-            named = _Named(imp.module, tuple(namespace_targets(lang, namespace, name, path, index)), member)
-        imported.extend(named.files)
-        if imp.level and not named.member:
-            if named.files:
-                statics.append(named)
-        elif imp.alias:
-            bound.setdefault(imp.alias, []).append(named)
-
-    def through(named: Sequence[_Named], rest: Sequence[str]) -> list[tuple[str, str]]:
-        hits = ((file, types.member(file, n.full, [*n.member, *rest], len(n.member))) for n in named for file in n.files)
-        return [(file, name) for file, name in hits if name is not None]
-
-    mine = [ns for ns in _own_namespaces(lang, facts.package) if index.others(_ns_key(lang, ns), path)]
+    imported = list(scope.imported)
     reached: list[tuple[Ref, str, str]] = []
-    index.charged = True
+    scope.lookups.charged = True
     try:
-        for ref in facts.refs:
-            parts = ref.name.split(".")
-            local = next((".".join(parts[:k]) for k in range(len(parts), 0, -1) if ".".join(parts[:k]) in own), None)
-            if local is not None:
-                reached.append((ref, path, local))
+        for ref in scope.facts.refs:
+            if skip(ref):
                 continue
-            head, rest = parts[0], parts[1:]
-            if head in bound:
-                reached.extend((ref, file, name) for file, name in through(bound[head], rest))
-                continue
-            declared: list[str] = []
-            for namespace in mine:
-                declared = _declaring(lang, namespace, head, path, index)
-                if declared:  # the nearest own namespace that declares the head decides, even past the cap
-                    if len(declared) <= MAX_SAME_NAME:
-                        reached.extend((ref, file, name) for file, name in through([_Named(_join(namespace, head), tuple(declared), ())], rest))
+            for name in (ref.name + "Attribute", ref.name) if ref.how == "decorate" else (ref.name,):
+                hits, via_star = scope.reach(name)
+                if hits:
                     break
-            if declared:
-                continue
-            named = []
-            for module in stars:
-                found = _declaring(lang, module, head, path, index)
-                if len(found) > MAX_SAME_NAME:
-                    break
-                named.append(_Named(_join(module, head), tuple(found), ()))
-            else:
-                hits = through(named, rest) + through([_Named(n.full, n.files, (head,)) for n in statics], rest)
-                if len({file for file, _ in hits}) > MAX_SAME_NAME:
-                    continue
-                for file, name in hits:
+            for file, found in hits:
+                if via_star:
                     imported.append(file)
-                    reached.append((ref, file, name))
+                reached.append((ref, file, found))
     except _Spent:
         pass  # the references so far keep their edges; the rest of this file's are not resolved
     return imported, reached
+
+
+class _Flow:
+    """The `calls` and `inherits` targets of one Java-like file, found through its `TypeScope`.
+
+    Another file's facts (a `partial` declaration, a supertype) are read in that file's own scope, with its own
+    `TypeScope` built on the same `lookups`, so what it looks up is charged to this file's budget.
+    """
+
+    def __init__(self, scope: TypeScope) -> None:
+        self.scope = scope
+        self.path = scope.path
+        self.own = scope.own
+        self.lookups = scope.lookups
+        self._scopes: dict[str, TypeScope | None] = {scope.path: scope}
+        self._binds: dict[str, dict[tuple[str, str], Bind]] = {}
+        self._bases: dict[str, dict[str, list[str]]] = {}
+        self._supers: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        self._receivers: dict[tuple[str, str], tuple[str, Bind] | None] = {}
+
+    def scope_of(self, file: str) -> TypeScope | None:
+        """The scope of `file`'s own facts, or None when it is not parsed or is not read like this file."""
+        if file not in self._scopes:
+            found = self.lookups.facts(file)
+            usable = found is not None and found.lang == self.scope.lang
+            self._scopes[file] = TypeScope(file, found, self.lookups.index, self.lookups, self.scope.lang) if usable else None
+        return self._scopes[file]
+
+    def _defs(self, file: str) -> dict[str, Def]:
+        scope = self.scope_of(file)
+        return scope.own if scope is not None else {}
+
+    def _binds_of(self, file: str) -> dict[tuple[str, str], Bind]:
+        if file not in self._binds:
+            scope = self.scope_of(file)
+            table: dict[tuple[str, str], Bind] = {}
+            for bind in scope.facts.binds if scope is not None else ():
+                table.setdefault((bind.owner, bind.name), bind)
+            self._binds[file] = table
+        return self._binds[file]
+
+    def groups(self, owner: str) -> list[list[tuple[str, str]]]:
+        """The declarations of the type `owner` of this file: this file's, then (a `partial` type) each other file's that
+        declares it, found by its `type:` key; the others are dropped past `MAX_SAME_NAME`."""
+        key = _type_key(self.scope.lang, self.scope.facts.package, owner)
+        others = sorted({p for p in self.lookups.providers(key) if p != self.path})
+        return [[(self.path, owner)], *([[(p, owner) for p in others]] if 0 < len(others) <= MAX_SAME_NAME else [])]
+
+    def supers(self, file: str, name: str) -> list[tuple[str, str]]:
+        """The types the type `name` of `file` names in its base list, resolved in `file`'s scope."""
+        if (file, name) not in self._supers:
+            scope = self.scope_of(file)
+            if file not in self._bases:
+                bases: dict[str, list[str]] = {}
+                for ref in scope.facts.refs if scope is not None else ():
+                    if ref.how == "inherit":
+                        bases.setdefault(ref.scope, []).append(ref.name)
+                self._bases[file] = bases
+            found = [t for base in self._bases[file].get(name, ()) for t in scope.types(base)] if scope is not None else []
+            self._supers[(file, name)] = list(dict.fromkeys(found))
+        return self._supers[(file, name)]
+
+    def search(self, groups: Sequence[Sequence[tuple[str, str]]], find: Callable[[Sequence[tuple[str, str]]], list],
+               roots: Sequence[tuple[str, str]] | None = None) -> list:
+        """What `find` returns for the first of `groups` it finds something in, else for the first level of supertypes
+        (of `roots`, by default every type of `groups`), breadth-first, up to `INHERIT_DEPTH` levels, no type twice."""
+        seen: set[tuple[str, str]] = set()
+        for group in groups:
+            found = find(group)
+            if found:
+                return found
+            seen.update(group)
+        frontier = list(dict.fromkeys(roots if roots is not None else (t for group in groups for t in group)))
+        seen.update(frontier)
+        for _ in range(INHERIT_DEPTH):
+            level = []
+            for file, name in frontier:
+                for above in self.supers(file, name):
+                    if above not in seen:
+                        seen.add(above)
+                        level.append(above)
+            if not level:
+                break
+            found = find(level)
+            if found:
+                return found
+            frontier = level
+        return []
+
+    def _method(self, member: str) -> Callable[[Sequence[tuple[str, str]]], list]:
+        def find(group: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
+            out = []
+            for file, name in group:
+                found = self._defs(file).get(f"{name}.{member}")
+                if found is not None and found.kind in _METHODS:
+                    out.append((file, found.name))
+            return out
+
+        return find
+
+    def _field(self, name: str) -> Callable[[Sequence[tuple[str, str]]], list]:
+        def find(group: Sequence[tuple[str, str]]) -> list[tuple[str, Bind]]:
+            return [(file, bind) for file, owner in group if (bind := self._binds_of(file).get((owner, name))) is not None]
+
+        return find
+
+    def _owners(self, scope: str, enclosing: str) -> list[str]:
+        """The owners whose binds a reference in `scope` sees in this file, innermost first; "" (the top-level statements)
+        only outside every type."""
+        parts = scope.split(".") if scope else []
+        owners = [".".join(parts[:k]) for k in range(len(parts), 0, -1)]
+        if enclosing:
+            return owners if enclosing in owners else [*owners, enclosing]
+        return [*owners, ""]
+
+    def visible(self, ref: Ref, name: str) -> bool:
+        """Whether this file has a bind `name` in the scope of `ref` (no lookup)."""
+        binds = self._binds_of(self.path)
+        return any((owner, name) in binds for owner in self._owners(ref.scope, enclosing_type(ref.scope, self.own)))
+
+    def skip(self, ref: Ref) -> bool:
+        """Whether the references pass leaves `ref` to the calls: a call on `this` or `base`, or on a visible bind."""
+        parts = ref.name.split(".")
+        return ref.how == "call" and len(parts) >= 2 and (parts[0] in ("this", "base") or self.visible(ref, parts[0]))
+
+    def _receiver(self, ref: Ref, name: str) -> tuple[str, Bind] | None:
+        """The bind `name` a call in `ref`'s scope means: the scope's, its enclosing definitions' and its type's in this
+        file, innermost first, the first owner that has `name` deciding, then the type's partial declarations and its
+        supertypes' (a field the base class declares)."""
+        if (ref.scope, name) not in self._receivers:
+            enclosing = enclosing_type(ref.scope, self.own)
+            binds = self._binds_of(self.path)
+            found = next(((self.path, binds[(o, name)]) for o in self._owners(ref.scope, enclosing) if (o, name) in binds), None)
+            if found is None and enclosing:
+                hits = self.search(self.groups(enclosing), self._field(name))
+                found = hits[0] if hits else None
+            self._receivers[(ref.scope, name)] = found
+        return self._receivers[(ref.scope, name)]
+
+    def _type_of(self, file: str, bind: Bind) -> list[tuple[str, str]]:
+        scope = self.scope_of(file)
+        return scope.types(bind.type) if scope is not None else []
+
+    def targets(self, ref: Ref) -> list[tuple[str, str]] | None:
+        """The `(file, definition)` a `call` ref means, or None for what is not a member call (`T.m` of a type `T`, which
+        the references pass resolves, or a name no rule reads). `this.m`, a bare `m`: the type's own definitions, then its
+        other `partial` files', then its supertypes'. `base.m`: the supertypes. `x.m`, `this.x.m`, `x.y.m`: `x` is a bind
+        (its type's members, each `y` a bind of the type before it), looked up in the type and then its supertypes."""
+        parts = ref.name.split(".")
+        enclosing = enclosing_type(ref.scope, self.own)
+        if parts[0] == "base":
+            if len(parts) != 2 or not enclosing:
+                return []
+            return self.search([], self._method(parts[1]), roots=[t for group in self.groups(enclosing) for t in group])
+        this = parts[0] == "this"
+        if this:
+            parts = parts[1:]
+        if len(parts) <= 1:
+            return self.search(self.groups(enclosing), self._method(parts[0])) if parts and enclosing else []
+        found = self._receiver(ref, parts[0])
+        if found is None:
+            return [] if this else None
+        file, bind = found
+        group = self._type_of(file, bind)
+        for name in parts[1:-1]:
+            hits = self.search([group], self._field(name))
+            if len(hits) != 1:
+                return []
+            file, bind = hits[0]
+            group = self._type_of(file, bind)
+        return self.search([group], self._method(parts[-1]))
+
+    def qualified(self, name: str) -> list[tuple[str, str]]:
+        """The method a route's dotted `Type.Method` handler names: the longest type prefix that resolves, then its member
+        (and its supertypes')."""
+        parts = name.split(".")
+        for k in range(len(parts) - 1, 0, -1):
+            group = self.scope.types(".".join(parts[:k]))
+            if group:
+                return self.search([group], self._method(".".join(parts[k:])))
+        return []
+
+
+def _innermost(own: Mapping[str, Def], line: int, kinds: tuple[str, ...] | None) -> Def | None:
+    """The definition of `own` (of one of `kinds`, when given) that contains `line` and starts latest, ending earliest."""
+    best: Def | None = None
+    for d in own.values():
+        if (kinds is None or d.kind in kinds) and d.line <= line <= d.end:
+            if best is None or (d.line, -d.end) > (best.line, -best.end):
+                best = d
+    return best
+
+
+def _handlers(route: Route, path: str, own: Mapping[str, Def], flow: _Flow | None) -> tuple[list[tuple[str, str]], str]:
+    """`(targets, confidence)` of the method or function an HTTP or screen route is handled by; `flow` is None where the
+    file's language has no type scope (a dotted handler is then left unresolved). The confidence is that of one target:
+    several are `heuristic` whatever it says."""
+    given = route.handler
+    if given:
+        if given.rpartition(".")[2].startswith("$handler_"):
+            return ([(path, given)] if given in own else []), "exact"
+        if "." in given:
+            return (flow.qualified(given) if flow is not None and given[:1].isupper() else []), "exact"
+        inner = _innermost(own, route.line, None)
+        outer = enclosing_type(inner.name, own) if inner is not None else ""
+        for name in (f"{outer}.{given}" if outer else "", given):
+            found = own.get(name) if name else None
+            if found is not None and found.kind in _METHODS:
+                return [(path, name)], "exact"
+        return [], "exact"
+    inner = _innermost(own, route.line, _METHODS)
+    if inner is not None:
+        return [(path, inner.name)], "exact"
+    below = [d for d in own.values() if d.kind in _METHODS and route.line < d.line <= route.line + HANDLER_WINDOW]
+    return ([(path, min(below, key=lambda d: (d.line, d.name)).name)] if below else []), "heuristic"
 
 
 def _go_reach(path: str, facts: Facts, own: dict[str, Def], index: Index) -> tuple[list[str], list[tuple[Ref, str, str]]]:
@@ -943,9 +1257,57 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
     def scope(ref: Ref) -> str:
         return node_id(repo_id, "symbol", path, ref.scope) if ref.scope in own else me
 
+    def symbol(file: str, name: str) -> str:
+        return node_id(repo_id, "symbol", file, name)
+
+    def link(src: str, kind: str, hits: Sequence[tuple[str, str]], confidence: str = "exact") -> None:
+        found = list(dict.fromkeys(hits))
+        if 0 < len(found) <= MAX_SAME_NAME:
+            for file, name in found:
+                add(src, symbol(file, name), kind, confidence if len(found) == 1 else "heuristic")
+
+    def handled(flow: _Flow | None) -> None:
+        for route in facts.routes:
+            if route.kind in ("http", "screen"):
+                hits, confidence = _handlers(route, path, own, flow)
+                link(node_id(repo_id, "route", path, route_key(route)), "handled_by", hits, confidence)
+
+    def code(flow: _Flow, reached: Sequence[tuple[Ref, str, str]]) -> None:
+        """`inherits` and, in C#, `calls`, from the refs that say how a name is used (a ref with no `how` makes neither)."""
+        statics: dict[Ref, list[tuple[str, str]]] = {}
+        for ref, file, name in reached:
+            statics.setdefault(ref, []).append((file, name))
+        for ref in facts.refs:
+            if ref.scope not in own or ref.how not in ("inherit", "construct", "call"):
+                continue
+            src = symbol(path, ref.scope)
+            if ref.how == "inherit":
+                link(src, "inherits", flow.scope.types(ref.name))
+            elif facts.lang != "csharp":
+                continue
+            elif ref.how == "construct":
+                link(src, "calls", flow.scope.types(ref.name))
+            else:
+                hits = flow.targets(ref)
+                if hits is None:  # `T.m` of a type `T`: the one the references pass reached, when it is that method
+                    parts = ref.name.split(".")
+                    hits = [(file, name) for file, name in statics.get(ref, ())
+                            if name == ref.name and parts[0][:1].isupper() and flow.scope.kind(file, name) in _METHODS]
+                link(src, "calls", hits)
+
+    if facts.lang in NAMESPACE_LANGS:
+        flow = _Flow(TypeScope(path, facts, index, _Lookups(index)))
+        imported, reached = _namespace_reach(flow.scope, flow.skip)
+        for step in (lambda: code(flow, reached), lambda: handled(flow)):
+            try:
+                step()
+            except _Spent:
+                pass  # the edges so far stay; the rest of this file's code edges are not resolved
+    else:
+        handled(None)
     if facts.lang in (*NAMESPACE_LANGS, "go"):
-        reach = _go_reach if facts.lang == "go" else _namespace_reach
-        imported, reached = reach(path, facts, own, index)
+        if facts.lang == "go":
+            imported, reached = _go_reach(path, facts, own, index)
         for file in imported:
             add(me, target(file), "imports", "exact")
         for ref, file, name in reached:
