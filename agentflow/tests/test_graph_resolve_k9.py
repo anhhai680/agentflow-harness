@@ -3,11 +3,14 @@ pass beside them."""
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
-from agentflow.graph_model import Bind, Def, Facts, Import, Ref, Route, Wire
-from agentflow.graph_resolve import (HANDLER_WINDOW, INHERIT_DEPTH, MAX_LOOKUPS, MAX_SAME_NAME, enclosing_type, provided,
-                                     resolve, wanted)
+from agentflow.graph_model import Action, Bind, Call, Convention, Def, Facts, Import, Ref, Route, Wire
+from agentflow.graph_pages_csharp import DEFAULT_TEMPLATE
+from agentflow.graph_resolve import (CONVENTION_FILES_MAX, HANDLER_WINDOW, INHERIT_DEPTH, MAX_LOOKUPS, MAX_SAME_NAME,
+                                     convention_routes, derived_keys, enclosing_type, provided, resolve, wanted)
 from agentflow.tests.test_graph_resolve import Idx, _edges
 from agentflow.tests.test_graph_resolve_jvm import CS, Counting
 
@@ -535,3 +538,65 @@ def test_impl_keys_are_wanted_and_provided():
     resolve("r", "IClock.cs", clock, spy)
     assert "impl:csharp:IClock" in spy.asked
     assert spy.asked <= wanted("IClock.cs", clock) | {k for k in spy.asked if k.startswith("ns:")}
+
+
+# --- convention routes (Task 10) ---
+
+
+def _derived(files):
+    """An `Idx` whose providers also hold each file's derived keys, as the build stores them."""
+    idx = Idx(files)
+    for path, facts in files.items():
+        for key in derived_keys(path, facts, idx):
+            idx._keys.setdefault(key, set()).add(path)
+    return idx
+
+
+def _mvc(controller_line=5):
+    home = _cs("Shop", defs=[_cls("HomeController"), _meth("HomeController.Index", controller_line, controller_line + 2)])
+    home = dataclasses.replace(home, actions=(Action("HomeController", "Index", "GET", "", controller_line),))
+    program = dataclasses.replace(_cs("Shop"), conventions=(Convention(DEFAULT_TEMPLATE, "", 3),))
+    return {"HomeController.cs": home, "Program.cs": program}
+
+
+def test_convention_routes():
+    files = _mvc()
+    idx = Idx(files)
+    got = convention_routes("HomeController.cs", files["HomeController.cs"], idx)
+    assert [(r.method, r.path, r.line, name) for r, name in got] == [
+        ("GET", "/", 5, "HomeController.Index"), ("GET", "/Home", 5, "HomeController.Index"),
+        ("GET", "/Home/Index", 5, "HomeController.Index"), ("GET", "/Home/Index/:", 5, "HomeController.Index")]
+    assert convention_routes("Program.cs", files["Program.cs"], idx) == []  # no actions, no routes
+    nodes, edges = resolve("r", "HomeController.cs", files["HomeController.cs"], idx)
+    assert sorted(n.name for n in nodes if n.kind == "route") == [
+        "http:GET:/", "http:GET:/Home", "http:GET:/Home/Index", "http:GET:/Home/Index/:"]
+    handled = sorted((s, d, c) for k, s, d, c in _edges("HomeController.cs", files["HomeController.cs"], idx) if k == "handled_by")
+    assert handled == [(f"HomeController.cs#{key}", "HomeController.cs#HomeController.Index", "exact")
+                       for key in ("http:GET:/", "http:GET:/Home", "http:GET:/Home/Index", "http:GET:/Home/Index/:")]
+    contains = {d for k, s, d, c in _edges("HomeController.cs", files["HomeController.cs"], idx) if k == "contains"}
+    assert "HomeController.cs#http:GET:/Home/Index" in contains
+    assert wanted("HomeController.cs", files["HomeController.cs"]) >= {"conv:csharp"}
+    assert "conv:csharp" in provided("Program.cs", files["Program.cs"])
+    assert "conv:csharp" not in provided("HomeController.cs", files["HomeController.cs"])
+    assert derived_keys("HomeController.cs", files["HomeController.cs"], idx) >= {"http:GET:/Home/Index", "httpseg:home"}
+
+
+def test_a_call_matches_a_convention_route():
+    files = _mvc()
+    caller = dataclasses.replace(_cs("Shop.Client"), calls=(Call("GET", "/Home/Index", 2, "client"),))
+    files["Caller.cs"] = caller
+    idx = _derived(files)
+    got = [(d, c) for k, s, d, c in _edges("Caller.cs", caller, idx) if k == "references"]
+    assert got == [("HomeController.cs#http:GET:/Home/Index", "heuristic")]
+    assert not [e for e in _edges("Caller.cs", caller, Idx(files)) if e[0] == "references"]  # the keys are what finds the file
+
+
+def test_too_many_convention_files_give_none():
+    files = _mvc()
+    for i in range(CONVENTION_FILES_MAX):
+        files[f"Routes{i}.cs"] = dataclasses.replace(_cs("Shop"), conventions=(Convention(DEFAULT_TEMPLATE, "", 3),))
+    idx = Idx(files)
+    assert len(idx.providers("conv:csharp")) == CONVENTION_FILES_MAX + 1
+    assert convention_routes("HomeController.cs", files["HomeController.cs"], idx) == []
+    del files["Routes0.cs"]
+    assert len(convention_routes("HomeController.cs", files["HomeController.cs"], Idx(files))) == 4

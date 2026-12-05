@@ -695,7 +695,7 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
   - The keys that differ from what the path provided before this build are collected.
   - After the loop, the paths that want any of them and were not resolved in this build are resolved once more. That is one wave, and a path in it never adds a further wave. The module docstring's step 4 says so.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_convention_routes`: a `HomeController.cs` with `Action("HomeController", "Index", "GET", "", 5)` and a `Program.cs` with `Convention(DEFAULT_TEMPLATE, "", 3)` give route nodes `http:GET:/`, `http:GET:/Home`, `http:GET:/Home/Index` and `http:GET:/Home/Index/:`, each `handled_by` to `HomeController.Index`, `exact`.
   - `test_a_call_matches_a_convention_route`: a third file with `Call("GET", "/Home/Index", 2, "client")` gets K3c's `references` edge to `http:GET:/Home/Index`.
   - `test_too_many_convention_files_give_none`: `CONVENTION_FILES_MAX + 1` providers of `conv:csharp` give no convention route.
@@ -704,10 +704,10 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
     - the caller's route edge now points at nothing, because the new route is `/site/Home/Index`;
     - `graph_store.providers(conn, "http:GET:/site/Home/Index")` lists the controller.
   - `test_the_offer_carries_convention_routes`: `graph_store.offer` of that store includes `http:GET:/site/Home/Index`.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_build.py`, `test_graph_links.py` and `test_graph_impact.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Store MVC convention routes with their handlers and re-resolve the calls they touch."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_build.py`, `test_graph_links.py` and `test_graph_impact.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Store MVC convention routes with their handlers and re-resolve the calls they touch."
 
 ---
 

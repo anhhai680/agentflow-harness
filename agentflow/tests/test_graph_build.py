@@ -1182,3 +1182,76 @@ def test_coarse_facts_hold_no_route_or_call(tmp_path, cfg, monkeypatch):
     assert [n for n in dumped["nodes"] if n[1] == "route"] == []
     keys = [k for k, _ in (*dumped["provides"], *dumped["wants"]) if k.startswith(("http:", "call:", "httpseg:"))]
     assert keys == [] and "calls" not in read(repo, graph_store.counts)
+
+
+# --- MVC convention routes (K9a-cs) ---
+
+MVC = {
+    "Program.cs": b'var app = WebApplication.Create();\napp.MapControllerRoute("default", "{controller=Home}/{action=Index}/{id?}");\n',
+    "HomeController.cs": (b"using Microsoft.AspNetCore.Mvc;\nnamespace Shop;\npublic class HomeController : Controller {\n"
+                          b"    public IActionResult Index() => View();\n}\n"),
+    "Caller.cs": b'namespace Shop.Client;\nclass Caller { async System.Threading.Tasks.Task Run(System.Net.Http.HttpClient c) {\n'
+                 b'  await c.GetAsync("/Home/Index");\n} }\n',
+}
+SITE = b'var app = WebApplication.Create();\napp.MapControllerRoute("site", "site/{controller}/{action}");\n'
+
+
+def _route_edges(repo: Path, src: str) -> list[str]:
+    return sorted(e[1] for e in graph_of(repo)["edges"] if e[0].endswith(f"{src}#") and e[2] == "references")
+
+
+def test_a_template_change_reaches_the_calls(tmp_path, cfg, monkeypatch):
+    need_grammars()
+    repo = make_repo(tmp_path, MVC)
+    build(repo, cfg)
+    before = _route_edges(repo, "Caller.cs")
+    assert before and all(dst.endswith("#http:GET:/Home/Index") for dst in before)
+    resolved: list[str] = []
+    real = graph_store.replace_graph
+    monkeypatch.setattr(graph_store, "replace_graph", lambda conn, path, *rest: (resolved.append(path), real(conn, path, *rest))[1])
+    commit(repo, {"Program.cs": SITE})
+    build(repo, cfg)
+    assert {"Program.cs", "HomeController.cs", "Caller.cs"} <= set(resolved)
+    assert resolved.count("Caller.cs") == 1  # one wave, no more
+    after = _route_edges(repo, "Caller.cs")  # a call matches a route it is the tail of: `/Home/Index` ends `/site/Home/Index`
+    assert [dst.split("#", 1)[1] for dst in after] == ["http:GET:/site/Home/Index"]
+    assert read(repo, graph_store.providers, "http:GET:/site/Home/Index") == ["HomeController.cs"]
+    assert read(repo, graph_store.providers, "http:GET:/Home/Index") == []
+
+
+def test_the_offer_carries_convention_routes(tmp_path, cfg):
+    need_grammars()
+    repo = make_repo(tmp_path, {**MVC, "Program.cs": SITE})
+    build(repo, cfg)
+    offered = read(repo, graph_store.offer, "r")
+    assert "http:GET:/site/Home/Index" in {r.key for r in offered.http}
+
+
+def test_a_delta_of_a_convention_change_equals_a_full_build(tmp_path, cfg, monkeypatch):
+    need_grammars()
+    repo = make_repo(tmp_path, MVC)
+    build(repo, cfg)
+    commit(repo, {"Program.cs": SITE})
+    build(repo, cfg)
+    assert graph_of(repo) == full_graph_of(repo, cfg, monkeypatch, tmp_path / "elsewhere")
+
+
+def test_a_build_with_nothing_changed_resolves_no_convention_file_again(tmp_path, cfg):
+    need_grammars()
+    repo = make_repo(tmp_path, MVC)
+    build(repo, cfg)
+    assert build(repo, cfg).resolved == 0
+    commit(repo, {"Caller.cs": MVC["Caller.cs"] + b"// a comment\n"})
+    assert build(repo, cfg).resolved == 1  # the caller only: the controller's keys did not move
+
+
+def test_a_body_only_edit_of_a_controller_keeps_the_calls_that_sort_before_it(tmp_path, cfg, monkeypatch):
+    need_grammars()
+    repo = make_repo(tmp_path, MVC)
+    build(repo, cfg)
+    before = _route_edges(repo, "Caller.cs")
+    assert before
+    commit(repo, {"HomeController.cs": MVC["HomeController.cs"].replace(b"View()", b"View(null)")})
+    build(repo, cfg)
+    assert _route_edges(repo, "Caller.cs") == before  # `Caller.cs` is resolved before `HomeController.cs`
+    assert graph_of(repo) == full_graph_of(repo, cfg, monkeypatch, tmp_path / "elsewhere")

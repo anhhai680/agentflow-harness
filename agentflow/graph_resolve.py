@@ -108,6 +108,13 @@ otherwise, and a coarse file's stay `heuristic`:
   argument, and `x.Y.m` on a bind whose type has the `entity` wire `<Type>.Y` stores that wire's entity, each resolved in
   the scope of the file that wrote it (the accepted gap below).
 
+MVC conventions (K9a-cs). A C# file with `Convention`s provides `conv:csharp`, and a file with `Action`s wants it. Each action
+is expanded through each convention of the (at most `CONVENTION_FILES_MAX`, sorted; more give none) files that provide the
+key and of its own file (`convention_routes`); every result is a `route` node in the controller's file, `contained`, with an
+`exact` `handled_by` edge to the action's method, and `_route_table` tables it, so a call in this repository matches it as
+it matches any route. The file provides the `http:` and `httpseg:` keys of those routes (`derived_keys`), which depend on
+other files: `graph_build` stores them after the file is resolved, so `provided` does not name them.
+
 A `calls` edge sits beside the `references` edge of the same pair, but a receiver call (`this`, `base`, or a bind visible
 in the same file) is left out of the references pass and spends no lookup there; a `decorate` ref reads `<name>Attribute`
 before `<name>`; every other ref is resolved as before.
@@ -129,9 +136,11 @@ from itertools import chain
 from typing import Protocol
 
 from agentflow.graph_bind import ENTITY_SETS, is_abstract_type
-from agentflow.graph_http import CALL, HTTP, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, match, seg_keys, split_key
+from agentflow.graph_http import (CALL, HTTP, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, code_template, match, seg_keys,
+                                  signature, split_key)
 from agentflow.graph_model import (JS_LANGS, SIGNATURE_MAX, Bind, Def, Edge, Facts, Import, Node, Ref, Route, module, node_id,
                                    proto_candidates, text)
+from agentflow.graph_pages_csharp import expand_convention
 from agentflow.graph_select import is_test, language
 
 _JS_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js")
@@ -141,6 +150,8 @@ MAX_LOOKUPS = 50_000  # distinct provider lookups one Java, C# or Go file's refe
 MAX_GO_SEGMENTS = 32  # a Go import path with more segments names no directory and wants no key
 MAX_HTTP_WORK = 1_000_000  # provider paths read, candidate files visited, routes tabled and scored for one file's calls
 HANDLER_WINDOW = 3  # a route's handler may start this many lines below it (an attribute or decorator sits above the method)
+CONVENTION_FILES_MAX = 8  # the files that provide `conv:csharp` whose conventions an action is expanded through; more give none
+CONV_KEY = "conv:csharp"  # a file with MVC conventions provides it, a file with conventional actions wants it
 INHERIT_DEPTH = 4  # the levels of supertypes a member is looked up in
 MAX_IMPL_FILES = 1000  # the files that name one abstract type in a base list that are read for its implementations
 _METHODS = ("method", "function")
@@ -249,6 +260,45 @@ def _http_routes(facts: Facts) -> list[tuple[str, str, str]]:
     return out
 
 
+def convention_routes(path: str, facts: Facts, index: Index) -> list[tuple[Route, str]]:
+    """`(route, the action's definition name)` of each conventional route the `Action`s of `facts` answer at, through
+    each `Convention` of the files that provide `conv:csharp` (and of `path` itself): at most `CONVENTION_FILES_MAX`
+    files, sorted, and none past it. A route is `http`, its path the written one's key template, deduplicated by method
+    and path, in the order actions, conventions, variants. A file with no action never reads the index."""
+    if not facts.actions:
+        return []
+    sources = {*index.providers(CONV_KEY)}
+    if facts.conventions:
+        sources.add(path)
+    if len(sources) > CONVENTION_FILES_MAX:
+        return []
+    found: dict[tuple[str, str], tuple[Route, str]] = {}
+    for source in sorted(sources):
+        other = facts if source == path else index.facts(source)
+        for convention in other.conventions if other is not None else ():
+            for action in facts.actions:
+                for written in expand_convention(convention.template, action.area, action.controller, action.action,
+                                                 convention_area=convention.area):
+                    template = code_template(written)
+                    if template is not None and (action.method, template) not in found:
+                        route = Route("http", action.method, template, "", action.line, signature(action.method, written), "")
+                        found[(action.method, template)] = (route, f"{action.controller}.{action.action}")
+    return list(found.values())
+
+
+def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]:
+    """The `http:` key and the `httpseg:` keys of each of the file's `convention_routes`: provided by the file, but made
+    from other files' conventions, so a build stores them after resolving the file (`graph_build`)."""
+    keys: set[str] = set()
+    for route, _ in convention_routes(path, facts, index):
+        key = route_key(route)
+        pair = split_key(key, HTTP)
+        if pair is not None:
+            keys.add(key)
+            keys.update(seg_keys(pair[1]))
+    return frozenset(keys)
+
+
 def _http_calls(facts: Facts) -> list[tuple[str, str, str]]:
     """`(key, method, template)` of each distinct call of `facts` whose `call:` key passes `split_key`, sorted."""
     out = set()
@@ -283,6 +333,8 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
         keys.update(_type_key(facts.lang, facts.package, d.name) for d in facts.defs if d.kind == "class")
     if facts.lang == "csharp":
         keys.update(_impl_key(facts.lang, _short(r.name)) for r in facts.refs if r.how == "inherit")
+        if facts.conventions:
+            keys.add(CONV_KEY)
     if facts.lang == "go" and not _go_test(path):
         directories = _directories(path)
         keys.update(_godir_key(directories[k:]) for k in range(len(directories) or 1))  # a root file: `godir:`
@@ -531,6 +583,8 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
         keys |= _namespace_wanted(facts)
     if facts.lang == "csharp":
         keys.update(_impl_key(facts.lang, _short(d.name)) for d in _abstract_types(facts))
+        if facts.actions:
+            keys.add(CONV_KEY)
     if facts.lang == "go":
         keys |= _go_wanted(path, facts)
     if facts.lang == "proto":
@@ -1219,10 +1273,19 @@ def _last(template: str) -> str:
     return last if last == ":" else last.lower()
 
 
-def _route_table(facts: Facts | None) -> dict[str, list[tuple[str, str, str]]]:
-    """A file's checked HTTP routes `(key, method, template)` by the bucket of their last segment (`_last`)."""
+def _route_table(path: str, facts: Facts | None, index: Index) -> dict[str, list[tuple[str, str, str]]]:
+    """A file's checked HTTP routes `(key, method, template)`, its conventional ones too, by the bucket of their last
+    segment (`_last`)."""
     table: dict[str, list[tuple[str, str, str]]] = {}
-    for route in _http_routes(facts) if facts is not None else ():
+    if facts is None:
+        return table
+    found = _http_routes(facts)
+    for route, _ in convention_routes(path, facts, index):
+        key = route_key(route)
+        pair = split_key(key, HTTP)
+        if pair is not None and (key, *pair) not in found:
+            found.append((key, *pair))
+    for route in found:
         table.setdefault(_last(route[2]), []).append(route)
     return table
 
@@ -1257,8 +1320,8 @@ def _call_targets(path: str, facts: Facts, index: Index) -> list[tuple[str, str]
             for file in files:
                 if file not in tables:
                     other = index.facts(file)
-                    spend(len(other.routes) if other is not None else 0)  # each route read into the table, once a file
-                    tables[file] = _route_table(other)
+                    spend(len(other.routes) + len(other.actions) if other is not None else 0)  # each route (or action) read, once a file
+                    tables[file] = _route_table(file, other, index)
                 table = tables[file]
                 routes = list(chain.from_iterable(table.values())) if last == ":" else [*table.get(last, ()), *table.get(":", ())]
                 spend(len(routes))
@@ -1297,6 +1360,12 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
         add(me, node_id(repo_id, section.kind, path, name), "contains", "exact")
     for route in facts.routes:
         add(me, node_id(repo_id, "route", path, route_key(route)), "contains", "exact")
+    conventional = convention_routes(path, facts, index)
+    for route, _ in conventional:
+        key = route_key(route)
+        route_id = node_id(repo_id, "route", path, key)
+        nodes.setdefault(route_id, Node(route_id, "route", key, path, route.line, route.line, "code", route.signature, ""))
+        add(me, route_id, "contains", "exact")
     gradle = _basename(path).startswith("build.gradle")  # Gradle is code matched by line: every edge from it is a guess
     if facts.lang == "manifest":
         owner = node_id(repo_id, "package", path, facts.package) if facts.package else me
@@ -1336,6 +1405,8 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             if route.kind in ("http", "screen"):
                 hits, confidence = _handlers(route, path, own, flow)
                 link(node_id(repo_id, "route", path, route_key(route)), "handled_by", hits, confidence)
+        for route, name in conventional:  # the action's own method, whatever the file's other routes say
+            link(node_id(repo_id, "route", path, route_key(route)), "handled_by", [(path, name)] if name in own else [])
 
     def code(flow: _Flow, reached: Sequence[tuple[Ref, str, str]]) -> None:
         """`inherits` and, in C#, `calls`, from the refs that say how a name is used (a ref with no `how` makes neither)."""
