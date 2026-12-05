@@ -23,7 +23,11 @@ The steps, in order:
 3. **Facts.** A changed blob's facts come from the cache by blob id, language and extractor version, else from the
    parser worker, which runs in a child process; nothing in the repository is ever executed.
 4. **Resolution.** Every changed path, and every path that wants a key a changed path provided before or provides now,
-   is resolved again from stored facts. An affected path is never re-read, whatever its key set did.
+   is resolved again from stored facts. An affected path is never re-read, whatever its key set did. A C# file's
+   conventional routes are made from other files' conventions, so a changed file's keys are completed with `derived_keys` before any path is resolved, and each other
+   file's after it is resolved: the stored keys become `provided` plus `derived_keys`, and when they differ from what the file provided before, the
+   `http:` and `httpseg:` keys of both sets are collected. After the loop, the paths that want any of those and were not
+   resolved after the last such change are resolved once more: one wave, which never starts another.
 
 5. **Context.** The backlog file and the lessons file become item and lesson nodes (`graph_backlog`), and every
    finished run in the state dir becomes a run node with its answers, pull request and touched files (`graph_runs`).
@@ -96,7 +100,7 @@ from agentflow.graph_model import (
     is_coarse,
 )
 from agentflow.graph_report import DISABLED, language_states
-from agentflow.graph_resolve import file_node, provided, resolve, wanted
+from agentflow.graph_resolve import derived_keys, file_node, provided, resolve, wanted
 from agentflow.graph_select import parses, state
 from agentflow.graph_store import HAS_NODES, FileRow, run_source
 from agentflow.state import TERMINAL, replay, runs_root
@@ -281,6 +285,12 @@ class _Index:
         self.conn, self.rows, self.fresh, self.versions = conn, rows, fresh, versions
         self._facts: dict[str, Facts | None] = {}
         self._providers: dict[str, list[str]] = {}
+        self.conv_cache: dict = {}  # `graph_resolve.convention_routes`' memo
+
+    def forget(self) -> None:
+        """Drop the provider cache: keys were stored since it was filled (`_Build._derive`)."""
+        self._providers.clear()
+        self.conv_cache.clear()
 
     def providers(self, key: str) -> Sequence[str]:
         found = self._providers.get(key)
@@ -598,21 +608,60 @@ class _Build:
             graph_store.set_keys(self.conn, path, keys, wanted(path, facts) if facts is not None else ())
         affected = graph_store.wanting(self.conn, touched) - set(self.changed)
         index = _Index(self.conn, self.rows, self.fresh, self.versions)
+        order: dict[str, int] = {}  # each path resolved this build, by its place in the run
+        differ: set[str] = set()  # the route keys a derived key change touched (`_derive`)
+        for path in given:  # the loop above reset these files' keys to `provided`: put their derived keys back before any path looks one up
+            self._derive(path, index, differ)
+        stamp = 0  # the place at which `differ` last grew
         count = 0
         for path in sorted({*given, *affected}):
             self._check_deadline()
-            facts = index.facts(path)
-            if facts is not None:
-                nodes, edges = resolve(self.repo_id, path, facts, index, coarse=index.coarse(path))
-            elif path in self.fresh:
-                nodes, edges = [file_node(self.repo_id, path, None)], []
-            else:  # an affected row whose cached facts are gone: its graph is left as it was
-                self.file_notes.append(f"{path}: its cached facts are missing, not resolved again")
-                continue
-            graph_store.replace_graph(self.conn, path, nodes, edges)
-            self.resolved_paths.add(path)
-            count += 1
+            if self._resolve_one(path, index):
+                order[path] = len(order) + 1
+                count += 1
+                if self._derive(path, index, differ):
+                    stamp = len(order)
+        wave = sorted(p for p in graph_store.wanting(self.conn, differ) if order.get(p, 0) <= stamp) if differ else []
+        index.forget()
+        for path in wave:
+            self._check_deadline()
+            if self._resolve_one(path, index):
+                count += 1
+                self._derive(path, index, None)
         return count
+
+    def _resolve_one(self, path: str, index: _Index) -> bool:
+        """Make `path`'s nodes and edges from its facts; False when its cached facts are gone and its graph is left as it was."""
+        facts = index.facts(path)
+        if facts is not None:
+            nodes, edges = resolve(self.repo_id, path, facts, index, coarse=index.coarse(path))
+        elif path in self.fresh:
+            nodes, edges = [file_node(self.repo_id, path, None)], []
+        else:  # an affected row whose cached facts are gone: its graph is left as it was
+            self.file_notes.append(f"{path}: its cached facts are missing, not resolved again")
+            return False
+        graph_store.replace_graph(self.conn, path, nodes, edges)
+        self.resolved_paths.add(path)
+        return True
+
+    def _derive(self, path: str, index: _Index, differ: set[str] | None) -> bool:
+        """Store the keys a C# file's conventional routes give it (`provided` plus `derived_keys`, which other files'
+        conventions decide). With `differ`, a change against the keys the file provided before this build adds the `http:`
+        and `httpseg:` keys of both sets (a key that is still provided may have lost the route a call matched); whether it
+        did is the answer."""
+        facts = index.facts(path)
+        if facts is None or facts.lang != "csharp":
+            return False
+        keys = provided(path, facts) | derived_keys(path, facts, index)
+        stored = graph_store.provided_by(self.conn, path)
+        before = self.old_keys.get(path, stored)
+        if keys != stored:
+            graph_store.set_keys(self.conn, path, keys, wanted(path, facts))
+            index.forget()  # a lookup made before this is out of date
+        if differ is None or keys == before:
+            return False
+        differ.update(key for key in keys | before if key.startswith(("http:", "httpseg:")))
+        return True
 
     # --- 5. the context files: the backlog's items and the pack's lessons ---
 

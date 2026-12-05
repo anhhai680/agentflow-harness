@@ -17,6 +17,13 @@ template that starts with `/` or `~/` ignores the prefixes. `[controller]` is th
 `[action]` is the method name; any other `[token]` drops the route. A path that is not a literal drops the route; so
 does every other way a route can not be written. Each of these is counted (`routes_skipped`).
 
+A minimal API route is `<recv>.MapGet(path, handler)` (and `MapPost`, `MapPut`, `MapDelete`, `MapPatch`) or `<recv>.
+MapMethods(path, new[] {"GET", ...}, handler)` with a literal path; the gate is the method names. Its prefix comes from
+`var g = <recv>.MapGroup("/p")` declared in the same method or the top-level statements (a group of a group joins, and
+so does a chained `app.MapGroup("/p").MapGet(...)`); a receiver that is no known group has no prefix. A group variable
+assigned twice, one over `GROUPS_PER_FILE` groups, or a path that is not a literal is counted (`routes_skipped`). The
+route's `handler` is the method group as written, `inline_handler(scope, line)` for a lambda, or "" for anything else.
+
 A call is `<expr>.<Name>(path, ...)` for the `HttpClient` method names, in every file, and `new HttpRequestMessage(
 HttpMethod.<Verb>, path)`. A Refit interface (`using Refit;`) gives a `declared` call for each method with `[Get]`,
 `[Post]`, `[Put]`, `[Delete]`, `[Patch]`, `[Head]` or `[Options]`, and never a route.
@@ -25,7 +32,7 @@ HttpMethod.<Verb>, path)`. A Refit interface (`using Refit;`) gives a `declared`
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from agentflow.graph_http import (
     OPERANDS_MAX,
@@ -35,6 +42,7 @@ from agentflow.graph_http import (
     call_template,
     code_template,
     imports_any,
+    inline_handler,
     join,
     signature,
 )
@@ -50,6 +58,10 @@ CLIENT_METHODS = {
     "GetFromJsonAsync": "GET", "PostAsync": "POST", "PostAsJsonAsync": "POST", "PutAsync": "PUT",
     "PutAsJsonAsync": "PUT", "PatchAsync": "PATCH", "PatchAsJsonAsync": "PATCH", "DeleteAsync": "DELETE",
     "DeleteFromJsonAsync": "DELETE"}
+MINIMAL_METHODS = {"MapGet": "GET", "MapPost": "POST", "MapPut": "PUT", "MapDelete": "DELETE", "MapPatch": "PATCH",
+                   "MapMethods": ""}
+GROUP_CHAIN = 16  # `MapGroup` links followed in one receiver
+GROUPS_PER_FILE = 64  # group variables kept for one file; one more is one skip
 CLASS_ATTRIBUTES = frozenset({"ApiController", "Route"})
 HANDLER_ATTRIBUTES = frozenset({*VERB_ATTRIBUTES, "AcceptVerbs", "Route"})
 ATTRIBUTES_PER_DECL = 2 * ROUTES_PER_HANDLER  # route attributes kept for one declaration; one more is one skip
@@ -63,30 +75,46 @@ _TOKEN = re.compile(r"\[([^\[\]]*)\]")
 _ABSENT = object()  # an attribute with no template argument
 
 
-def read(walk, root, imports: Sequence[Import]) -> Found:
+def read(walk, root, imports: Sequence[Import], conventional: Callable[[object, object], bool] | None = None) -> Found:
     """The routes and calls of one C# file, and the counts of what was dropped.
 
     `walk` is the file's `graph_syntax_csharp.Walk` (its `text`, `line` and `doc`); `root` is the tree's root node.
-    Never raises on a tree."""
+    `conventional(walk, class_node)` says whether a class is routed by convention (`graph_pages_csharp.conventional`;
+    it is passed in because that module imports this one): such a class's methods give a route only for a template of
+    their own. Never raises on a tree."""
     found = Found()
     refit = imports_any(imports, REFIT_GATE)
-    stack: list[tuple[object, str]] = [(root, "")]
+    groups: dict[tuple[str, str], str | None] = {}  # (scope, variable) -> a group's prefix, None when it is not known
+    handlers: dict[int, str] = {}  # start byte of an inline handler's lambda -> its scope
+    stack: list[tuple[object, str, str]] = [(root, "", "")]
     while stack:
-        node, outer = stack.pop()
+        node, outer, scope = stack.pop()
         kind = node.type
         inner = outer
+        if kind == "lambda_expression":
+            scope = handlers.pop(node.start_byte, scope)
         if kind == "class_declaration":
-            _class(walk, node, outer, found)
+            _class(walk, node, outer, found, conventional)
         elif kind == "interface_declaration" and refit:
             _interface(walk, node, found)
         elif kind == "invocation_expression":
             _invocation(walk, node, found)
+            _minimal(walk, node, scope, groups, handlers, found)
         elif kind == "object_creation_expression":
             _creation(walk, node, found)
+        elif kind == "local_declaration_statement":
+            _declare_groups(walk, node, scope, groups, found)
+        elif kind == "assignment_expression":
+            _reassign(walk, node, scope, groups)
         if kind in _TYPES:
             name = node.child_by_field_name("name")
             inner = (outer + (walk.text(name) if name is not None else "") + ".")[: NAME_MAX + 1]
-        stack.extend((c, inner) for c in reversed(node.named_children))
+            scope = inner[:-1]
+        elif kind == "method_declaration":
+            name = node.child_by_field_name("name")
+            if name is not None and name.type == "identifier":
+                scope = ident(outer + walk.text(name)) or scope
+        stack.extend((c, inner, scope) for c in reversed(node.named_children))
     return found
 
 
@@ -317,8 +345,9 @@ def _tokens(raw: str, controller: str, action: str) -> str | None:
     return None if bad or "[" in out or "]" in out else out
 
 
-def _class(walk, node, outer: str, found: Found) -> None:
-    """The routes of the handlers of one class, when it is a controller."""
+def _class(walk, node, outer: str, found: Found, conventional: Callable[[object, object], bool] | None = None) -> None:
+    """The routes of the handlers of one class, when it is a controller. A conventional class's methods give a route
+    only for a template of their own: the others are its actions (`graph_pages_csharp`)."""
     name_node = node.child_by_field_name("name")
     cname = walk.text(name_node) if name_node is not None else ""
     attrs, _, over = _attributes(walk, node, CLASS_ATTRIBUTES, ATTRIBUTES_PER_DECL)
@@ -341,17 +370,19 @@ def _class(walk, node, outer: str, found: Found) -> None:
     if body is None:
         return
     qualified = outer + cname
+    by_convention = conventional is not None and conventional(walk, node)
     pending: list = []
     for member in body.named_children:
         if member.type in _COMMENTS:
             pending.append(member)
             continue
         if member.type == "method_declaration":
-            _handler(walk, member, qualified, short, prefixes or [""], pending, found)
+            _handler(walk, member, qualified, short, prefixes or [""], pending, found, by_convention)
         pending = []
 
 
-def _handler(walk, method, qualified: str, short: str, prefixes: list[str | None], pending: list, found: Found) -> None:
+def _handler(walk, method, qualified: str, short: str, prefixes: list[str | None], pending: list, found: Found,
+             by_convention: bool = False) -> None:
     name_node = method.child_by_field_name("name")
     mname = walk.text(name_node) if name_node is not None and name_node.type == "identifier" else ""
     attrs, first, over = _attributes(walk, method, HANDLER_ATTRIBUTES, ATTRIBUTES_PER_DECL)
@@ -386,7 +417,7 @@ def _handler(walk, method, qualified: str, short: str, prefixes: list[str | None
     jobs: list[tuple[str, str | None]] = [(verb, template) for verbs, template in templated for verb in verbs]
     if templates:
         jobs += [(verb, template) for verb in (plain or ("ANY",)) for template in templates]
-    else:
+    elif not by_convention:  # a verb attribute with no template, in a conventional class, is an action and no route
         jobs += [(verb, "") for verb in plain]
     if not jobs:
         return
@@ -414,6 +445,163 @@ def _handler(walk, method, qualified: str, short: str, prefixes: list[str | None
                 return
             seen.add((verb, template))
             found.routes.append(Route("http", verb, template, name, line, signature(verb, joined), doc))
+
+
+# --- minimal APIs ---
+
+
+def _method_name(walk, node) -> str:
+    """The name of the method an invocation calls through a member access (`recv.Name(...)`), or ""."""
+    func = node.child_by_field_name("function")
+    if func is None or func.type != "member_access_expression":
+        return ""
+    return _simple_name(walk, func.child_by_field_name("name"))
+
+
+def _prefix_of(walk, expr, scope: str, groups: dict[tuple[str, str], str | None]) -> str | None:
+    """The prefix `expr` (a `MapGroup(...)` chain on a group variable or on anything) puts before a route's path: ""
+    when it is no group; None when a group on the way is not known (assigned twice, a path that is not a literal, too
+    many links, more groups than are kept). The chain is walked down with a loop, never by recursion."""
+    literals: list[str | None] = []
+    node = expr
+    while node is not None and node.type == "invocation_expression" and _method_name(walk, node) == "MapGroup":
+        if len(literals) >= GROUP_CHAIN:
+            return None
+        args = node.child_by_field_name("arguments")
+        given = _first_arguments(args, 1) if args is not None else []
+        literals.append(_literal(walk, given[0][1]) if given else None)
+        node = node.child_by_field_name("function").child_by_field_name("expression")
+    base: str | None = ""
+    if node is not None and node.type == "identifier":
+        key = (scope, walk.text(node))
+        if key in groups:
+            base = groups[key]
+    if base is None or None in literals:
+        return None
+    for lit in reversed(literals):
+        base = join(base, lit)
+    return base
+
+
+def _declare_groups(walk, node, scope: str, groups: dict[tuple[str, str], str | None], found: Found) -> None:
+    """Record each `var g = <recv>.MapGroup("/p")` of a local declaration, under `(scope, g)`. A name declared again is
+    not known; more than `GROUPS_PER_FILE` groups is a skip each."""
+    for i in range(min(node.child_count, 4)):
+        decl = node.child(i)
+        if decl is None or decl.type != "variable_declaration":
+            continue
+        for j in range(min(decl.child_count, SCAN)):
+            item = decl.child(j)
+            if item is None or item.type != "variable_declarator":
+                continue
+            name = item.child_by_field_name("name")
+            value = item.named_children[-1] if item.named_children else None
+            if value is not None and value.type == "equals_value_clause" and value.named_children:
+                value = value.named_children[-1]
+            if name is None or value is None or value.type != "invocation_expression" \
+                    or _method_name(walk, value) != "MapGroup":
+                continue
+            key = (scope, walk.text(name))
+            if key in groups:
+                groups[key] = None
+            elif len(groups) >= GROUPS_PER_FILE:
+                found.skip("routes")
+            else:
+                groups[key] = _prefix_of(walk, value, scope, groups)
+
+
+def _reassign(walk, node, scope: str, groups: dict[tuple[str, str], str | None]) -> None:
+    """`g = ...` of a known group variable makes it unknown."""
+    left = node.child_by_field_name("left")
+    if left is not None and left.type == "identifier":
+        key = (scope, walk.text(left))
+        if key in groups:
+            groups[key] = None
+
+
+def _verbs(walk, expr, found: Found) -> list[str]:
+    """The verbs of the array `MapMethods` is given (at most `PATHS_PER_DECL`); one that is not a literal HTTP verb, or an
+    array that gives none, is a skip."""
+    items = None
+    if expr is not None and expr.type == "collection_expression":
+        items = expr
+    elif expr is not None:
+        for i in range(min(expr.child_count, SCAN)):
+            child = expr.child(i)
+            if child is not None and child.type == "initializer_expression":
+                items = child
+                break
+    verbs: list[str] = []
+    over = items is None
+    for i in range(min(items.child_count, SCAN) if items is not None else 0):
+        child = items.child(i)
+        if child is None or not child.is_named or child.type in _COMMENTS:
+            continue
+        word = _literal(walk, child)
+        word = word.upper() if word is not None else None
+        if word is None or word not in ROUTE_METHODS or word == "ANY":
+            over = True
+        elif word not in verbs:
+            if len(verbs) >= PATHS_PER_DECL:
+                over = True
+            else:
+                verbs.append(word)
+    if items is not None and items.child_count > SCAN:
+        over = True
+    if over:
+        found.skip("routes")
+    return verbs
+
+
+def _handler_name(walk, expr, scope: str, handlers: dict[int, str]) -> str:
+    """What `handler` is for a minimal API route: the method group as written, the inline lambda's definition, or ""."""
+    if expr is None:
+        return ""
+    if expr.type == "lambda_expression":
+        named = inline_handler(scope, walk.line(expr.start_point[0]))
+        if named:
+            handlers[expr.start_byte] = named
+        return named
+    if expr.type in ("identifier", "member_access_expression"):
+        return ident(walk.text(expr)) or ""
+    return ""
+
+
+def _minimal(walk, node, scope: str, groups: dict[tuple[str, str], str | None], handlers: dict[int, str],
+             found: Found) -> None:
+    """`<recv>.MapGet(path, handler)` and the other verbs, and `<recv>.MapMethods(path, verbs, handler)`."""
+    method = _method_name(walk, node)
+    if method not in MINIMAL_METHODS:
+        return
+    args = node.child_by_field_name("arguments")
+    given = _first_arguments(args, 3) if args is not None else []
+    if not given or given[0][0] is not None and walk.text(given[0][0]) != "pattern":
+        return
+    verbs = [MINIMAL_METHODS[method]] if method != "MapMethods" else None
+    handler_at = 1
+    if verbs is None:
+        if len(given) < 2:
+            return
+        verbs = _verbs(walk, given[1][1], found)
+        handler_at = 2
+    written = _literal(walk, given[0][1])
+    if written is None:
+        found.skip("routes")
+        return
+    receiver = node.child_by_field_name("function").child_by_field_name("expression")
+    prefix = _prefix_of(walk, receiver, scope, groups)
+    if prefix is None:
+        found.skip("routes")
+        prefix = ""
+    joined = join(prefix, written)
+    template = code_template(joined)
+    if template is None:
+        found.skip("routes")
+        return
+    handler = _handler_name(walk, given[handler_at][1], scope, handlers) if len(given) > handler_at else ""
+    line = walk.line(node.start_point[0])
+    for verb in verbs:
+        found.routes.append(Route("http", verb, template, "", line, signature(verb, joined), "", handler))
 
 
 # --- Refit ---

@@ -1560,6 +1560,33 @@ It shows where every other row shows: `graph impact`, the plan and review prompt
 - A call looks up only its last 8 literal segments (`httpseg:` keys), so after a delta build a call with more than 8 can miss a route that matches only on an earlier segment until its own file is resolved again (`calls_long: <n>`). Inside the repository each call reads at most 200 candidate files and each calling file spends at most 1,000,000 units; both cuts are silent.
 - gRPC calls in code, GraphQL, WebSocket and server-sent-event routes are not read. A file read `coarse` has no route and no call.
 
+### What the index reads from C# (K9a)
+
+Slice K9a-cs of `docs/agentflow-agentflow-knowledge-graph-k9-proposal.md` ties a C# route to the code that handles it and a method to what it calls, with no config key and no new command. After upgrading, the next build parses every C# file again (and reads `.cshtml` and `.razor` for the first time); run `agentflow graph build` once.
+
+**Six edge kinds.** An edge is `exact` when its rule names one target and `heuristic` when it names several (more than 8 gives none), and every edge made from a `coarse` file is `heuristic`.
+
+| Edge | From, to | `exact` when |
+|---|---|---|
+| `handled_by` | a route to the method that serves it | the framework names the method: an attribute route's own method, a minimal API's lambda or `Type.Method` group, a convention route's action. With no name, the innermost method around the route's line, else the first one starting 3 lines below, is `heuristic` |
+| `calls` | a method to the method it calls | the receiver's type is known: `this`, `base`, an unqualified name, or a field, parameter or local with a declared type (a base class's field too), looked up in the type and its supertypes (at most 4 levels). C# never falls back to the method's name |
+| `inherits` | a class to its base class or interface | one type of that name is in sight |
+| `binds` | an interface to the class that implements it | a dependency-injection registration (`AddScoped`, `AddTransient`, `AddSingleton`, their `Try…` forms and `AddHttpClient<I, C>`) or a MediatR handler class (`IRequestHandler<TMessage, …>`, `INotificationHandler<TMessage>`, `IStreamRequestHandler<TMessage, …>`: the message type to the handler's `Handle`) names one pair. An abstract type's implementers found by their base lists are `heuristic` |
+| `stores` | a method to the entity it reads or writes | never: a call on a `DbSet<T>`, or on a member of a `DbContext` subclass, is `heuristic` |
+| `renders` | an action to its view file, or a Razor Page's model class to its page | a controller's `View(...)` to the first view file the conventions allow; a page model to its page is `heuristic` |
+
+**Routes.** Besides attribute routes (K3c), the index reads ASP.NET Core minimal APIs (`app.MapGet("/x", handler)`, the other `Map…` verbs and `MapMethods`, with `MapGroup` prefixes declared in the same method or top-level statements, with a lambda, a method group or a `Type.Method` handler), the MVC convention routes of the repository (`MapControllerRoute` and `MapAreaControllerRoute` templates with `{controller=Home}/{action=Index}` defaults, applied to each controller action that has no route template of its own), Razor Pages (`@page`, `@page "/x"`, the folder under `Pages/` and the `@page` route template, with the `.cshtml.cs` model's `On<Verb>` methods as handlers) and Blazor screens (`@page "/x"` in a `.razor` file, a route of the new `screen` kind handled by its component). A convention route is a `route` node in the controller's file, found by `graph query --kind route` and matched by a call exactly like any other. The convention's file is read through the `conv:csharp` key, so a change to `Program.cs` re-resolves the controllers, and at most 8 convention files count (more give none). A controller method that has no route template and no verb attribute is an action reached only through those conventions: it no longer gets a route at `/`.
+
+**Adapters.** Three libraries are read as wires, gated by the library's own names alone, so a repository's own method called `AddScoped` counts too: dependency injection (above), MediatR (the handler classes above) and Entity Framework Core (a `DbContext` or `IdentityDbContext` subclass's `DbSet<T>` members, and `DbSet<T>` receivers). The name tables live in `graph_bind.py`, keyed by language, so a library is one row away.
+
+**The `razor` language.** `.cshtml` and `.razor` files are indexed as `razor`, by a reader that uses only the stdlib and line patterns (`graph_razor.py`): a line that is one `@page`, `@model`, `@inject`, `@using` or `@namespace` directive, and, in a `.cshtml`, an `asp-action` or `asp-page` attribute with a literal value (`asp-controller` names the controller of an `asp-action`). Types are resolved in the scope of the file's own `@using`s and of every ancestor directory's `_ViewImports.cshtml` or `_Imports.razor`, nearest last. Every Razor edge is `heuristic`. A line longer than 2,000 characters is skipped and every list is cut at the model's cap, each counted in the build's notes.
+
+**Not read.**
+- A convention that is not written as `MapControllerRoute`, `MapAreaControllerRoute` or a controller-wide `[Route]` (a custom `IApplicationModelConvention`), and a route template built in code (a constant, a concatenation with a variable).
+- A top-level local function: it is no definition, so a minimal API route that names one has no `handled_by` edge.
+- A generic `@model` (`@model Page<Order>`): the outer type is read, not its argument. Markup is never parsed: no tag, `<partial>` or component's name is an edge, only the `@` directives and the three `asp-` attributes above.
+- A registration through reflection or assembly scanning (`Scan`, `AddMediatR(cfg => …)`) and a message type the call does not write literally.
+
 ### Diagrams
 
 Slice K6 draws what the graph holds around one thing as a Mermaid flowchart. It reads the index and never changes it, and its text goes to your terminal or your browser: **a diagram is never written to a file**.

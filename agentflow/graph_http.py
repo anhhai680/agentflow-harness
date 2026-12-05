@@ -23,6 +23,7 @@ from agentflow.graph_model import (
     Call,
     Import,
     Route,
+    ident,
     route_path_ok,
     route_template,
     rpc_path_ok,
@@ -45,6 +46,14 @@ _ANGLES = re.compile(r"<[^<>/]*>")  # `<id>`, `<int:id>`
 _COLON_SEGMENT = re.compile(r":[A-Za-z_][A-Za-z0-9_]*\??")  # a whole segment: `:id`
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 _DOT_LEAD = re.compile(r"(?:\.\.?/)*")  # leading `./` and `../` segments
+
+
+def inline_handler(scope: str, line: int) -> str:
+    """The name of the definition a walker makes for a lambda written inline as a route's handler, and the name a
+    reader gives that route's `handler`: `<scope>.$handler_<line>`, or `$handler_<line>` at the top level; "" when the
+    store would refuse it as a name."""
+    name = f"{scope}.$handler_{line}" if scope else f"$handler_{line}"
+    return name if ident(name) is not None else ""
 
 
 def token_safe(template: str) -> str:

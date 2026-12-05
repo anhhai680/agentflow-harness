@@ -61,7 +61,7 @@ def test_csharp(exact):
         ("System", "*", "", 0), ("Acme.Money", "*", "", 0), ("Acme.Core", "SystemClock", "Clock", 0), ("Acme.Core.Guard", "*", "", 1)]
     assert {(r.name, r.scope) for r in f.refs} >= {
         ("Money.Of", "Biller.Bill"), ("Clock.Now", "Biller.Bill"), ("Ledger", "Biller"), ("BaseBiller", "Biller")}
-    assert exact.languages["csharp"] == "2+0.24.0"
+    assert exact.languages["csharp"] == "3+0.24.0"
 
 
 def test_lines_signature_and_notes(exact):
@@ -201,7 +201,10 @@ def test_type_positions_and_upper_case_chains(exact):
     names = {r.name for r in f.refs}
     assert names >= {"Item", "Foo", "Baz", "MyEx", "Tup", "Util.Do", "Gen", "List", "List", "Cst", "Dfl", "Typ",
                      "Dictionary", "Val", "System.IO.File.ReadAllText", "Create", "Mk"}
-    assert not names & {"lower.Chain.Go", "this.D", "a.b", "x", "o"}
+    assert names >= {"x.Y.Z", "a.b", "this.D", "lower.Chain.Go", "Create"}  # an invoked chain with a lower-case head
+    assert not names & {"x", "o", "a", "lower", "global", "a.b.C"}  # a head alone, and a chain that is not invoked
+    assert {(r.name, r.how) for r in f.refs if r.name in ("x.Y.Z", "a.b", "this.D", "lower.Chain.Go")} == {
+        ("x.Y.Z", "call"), ("a.b", "call"), ("this.D", "call"), ("lower.Chain.Go", "call")}
     assert all(r.scope == "P.M" for r in f.refs)
 
 
@@ -212,6 +215,112 @@ def test_a_type_parameter_is_filtered_only_where_it_is_declared(exact):
     refs = {(r.name, r.scope) for r in f.refs}
     assert ("Other", "Box.M") in refs and ("T", "Plain") in refs and ("T", "Plain.N") in refs
     assert not any(r[0] == "T" and r[1].startswith("Box") for r in refs) and ("U", "Plain.N") not in refs
+
+
+FLOW = b'''namespace Shop;
+[Serializable] public class OrdersController : ControllerBase, IAudited {
+    private readonly IOrderService _orders; private IRepository<Order>? _repo; public IClock Clock { get; }
+    public OrdersController(IOrderService orders, IMediator mediator) { _orders = orders; }
+    public object Create(PlaceOrder cmd, int n) { var cache = new OrderCache(); cache.Get(); _orders.Place(cmd); this.Save(); Save(); base.Run(); return new Receipt(); }
+    void Save() {} }
+'''
+
+
+def test_how_labels(exact):
+    f = exact.parse("Shop/OrdersController.cs", "csharp", FLOW)
+    got = {(r.name, r.scope, r.how) for r in f.refs}
+    assert got >= {
+        ("ControllerBase", "OrdersController", "inherit"), ("IAudited", "OrdersController", "inherit"),
+        ("Serializable", "OrdersController", "decorate"), ("PlaceOrder", "OrdersController.Create", "type"),
+        ("Receipt", "OrdersController.Create", "construct"), ("OrderCache", "OrdersController.Create", "construct")}
+    assert f.notes == ()
+
+
+def test_receiver_calls(exact):
+    f = exact.parse("Shop/OrdersController.cs", "csharp", FLOW)
+    calls = {r.name for r in f.refs if r.how == "call" and r.scope == "OrdersController.Create"}
+    assert calls == {"cache.Get", "_orders.Place", "this.Save", "Save", "base.Run"}
+
+
+def test_binds(exact):
+    f = exact.parse("Shop/OrdersController.cs", "csharp", FLOW)
+    assert [(b.owner, b.name, b.type, b.args, b.how) for b in f.binds] == [
+        ("OrdersController", "_orders", "IOrderService", (), "field"),
+        ("OrdersController", "_repo", "IRepository", ("Order",), "field"),
+        ("OrdersController", "Clock", "IClock", (), "field"),
+        ("OrdersController", "orders", "IOrderService", (), "param"),
+        ("OrdersController", "mediator", "IMediator", (), "param"),
+        ("OrdersController.Create", "cmd", "PlaceOrder", (), "param"),
+        ("OrdersController.Create", "cache", "OrderCache", (), "local")]
+    assert [b.line for b in f.binds] == [3, 3, 3, 4, 4, 5, 5]
+
+
+def test_a_primary_constructor_parameter_binds_to_its_type(exact):
+    f = exact.parse("p.cs", "csharp", b"class D(IClock clock, int n) : Base(clock) { }\n")
+    assert [(b.owner, b.name, b.type, b.how) for b in f.binds] == [("D", "clock", "IClock", "param")]
+    assert ("Base", "D", "inherit") in {(r.name, r.scope, r.how) for r in f.refs}
+
+
+def test_generic_arguments_of_an_inherited_type_are_types(exact):
+    f = exact.parse("g.cs", "csharp", b"class R : Repo<Order>, IFoo<Bar.Baz> { }\n")
+    assert {(r.name, r.how) for r in f.refs} == {("Repo", "inherit"), ("Order", "type"), ("IFoo", "inherit"),
+                                                 ("Bar.Baz", "type")}
+
+
+def test_no_bind_for_untyped_or_shapeless_types(exact):
+    src = (b"class C { void M() { var x = Make(); int[] a; (int, int) t; dynamic d; object o; var arr = new Foo[2]; } }\n")
+    f = exact.parse("n.cs", "csharp", src)
+    assert f.binds == ()
+    q = exact.parse("q.cs", "csharp", b"class C { void M() { Shop.Core.IClock c = null; Foo? n = null; } }\n")
+    assert [(b.name, b.type) for b in q.binds] == [("c", "Shop.Core.IClock"), ("n", "Foo")]
+
+
+def test_bind_args_are_cut_to_the_cap_and_only_plain_or_qualified_names(exact):
+    src = b"class C { Dictionary<A, List<B>> m; Map<A, B, C, D, E, F> big; Opt<int, X.Y> q; }\n"
+    f = exact.parse("a.cs", "csharp", src)
+    assert [(b.name, b.args) for b in f.binds] == [
+        ("m", ("A",)), ("big", ("A", "B", "C", "D")), ("q", ("X.Y",))]
+    assert len(f.binds[1].args) == gm.BIND_ARGS_MAX
+
+
+def test_a_declarator_list_binds_each_name_and_an_invalid_name_is_dropped_and_counted(exact):
+    f = exact.parse("d.cs", "csharp", b"class C { Foo a, b; Bar @class; }\n")
+    assert [(b.name, b.type) for b in f.binds] == [("a", "Foo"), ("b", "Foo")]
+    assert f.notes == ("dropped 1 binds with names outside [A-Za-z0-9_$.]",)
+
+
+def test_minimal_api_lambda_is_a_definition(exact):
+    src = b'using System;\n\napp.MapGet("/x", (IOrderService s) => s.Find(1));\n'  # the lambda is on line 3
+    f = exact.parse("Program.cs", "csharp", src)
+    handler = [d for d in f.defs if d.name == "$handler_3"]
+    assert [(d.kind, d.line, d.exported) for d in handler] == [("function", 3, False)]
+    assert [(b.owner, b.name, b.type, b.args, b.how, b.line) for b in f.binds] == [
+        ("$handler_3", "s", "IOrderService", (), "param", 3)]
+    assert ("s.Find", "$handler_3", "call") in {(r.name, r.scope, r.how) for r in f.refs}
+    assert ("IOrderService", "$handler_3", "type") in {(r.name, r.scope, r.how) for r in f.refs}
+
+
+def test_a_map_methods_handler_is_its_third_argument_and_other_calls_define_nothing(exact):
+    src = (b'class Api { void Wire(WebApplication app) {\n'
+           b'  app.MapMethods("/y", new[] { "GET" }, (IThing t) => t.Go());\n'
+           b'  app.MapPost("/z", Handle);\n'
+           b'  app.Other("/w", (IThing u) => u.Go());\n'
+           b'} }\n')
+    f = exact.parse("Api.cs", "csharp", src)
+    assert [d.name for d in f.defs if d.kind == "function"] == ["Api.Wire.$handler_2"]
+    assert [(b.owner, b.name, b.type) for b in f.binds] == [
+        ("Api.Wire", "app", "WebApplication"), ("Api.Wire.$handler_2", "t", "IThing")]  # `u`'s lambda is no handler
+    scopes = {r.name: r.scope for r in f.refs if r.how == "call"}
+    assert scopes["t.Go"] == "Api.Wire.$handler_2" and scopes["u.Go"] == "Api.Wire" and scopes["app.MapPost"] == "Api.Wire"
+
+
+def test_a_ten_thousand_link_chain_is_bounded(exact):
+    chain = "a" + ".b" * 10_000
+    t0 = time.monotonic()
+    f = exact.parse("c.cs", "csharp", f"class C {{ void M() {{ {chain}(); }} }}\n".encode())
+    assert time.monotonic() - t0 < 2.0
+    assert [r for r in f.refs if r.how == "call"] == []
+    assert "dropped 1 references with names outside [A-Za-z0-9_$.]" in f.notes
 
 
 CANARY = "zqxcanary7731"
@@ -492,7 +601,7 @@ def test_attribute_names_are_matched_by_their_last_name_without_the_suffix(exact
     ('[HttpGet("a/[[x]")]', None),
 ])
 def test_every_verb_attribute_and_template_form(exact, attr, want):
-    f = _http(exact, _controller(f"    {attr} public int Do() => 1;", ""))
+    f = _http(exact, _controller(f"    {attr} public int Do() => 1;", "[ApiController]"))  # a conventional class has actions, not these routes
     if want is None:
         assert f.routes == () and f.notes == ("routes_skipped: 1",)
         return
@@ -506,7 +615,7 @@ def test_prefixes_join_and_a_rooted_template_ignores_them(exact):
     f = _http(exact, _controller(body, '[Route("/api/v1/[controller]/")]'))
     assert [(r.method, r.path) for r in f.routes] == [
         ("GET", "/api/v1/Items"), ("GET", "/api/v1/Items"), ("GET", "/r"), ("GET", "/api/v1/Items/D"), ("ANY", "/r2")]
-    root = _http(exact, _controller('    [HttpGet] public int A() => 1;', ""))
+    root = _http(exact, _controller('    [HttpGet] public int A() => 1;', "[ApiController]"))
     assert [r.path for r in root.routes] == ["/"]
 
 
@@ -622,7 +731,7 @@ def test_thousands_of_attribute_lists_on_a_class_cost_one_skip_not_time(exact):
 def test_a_huge_argument_list_is_cut_fast(exact):
     args = ", ".join('"GET"' for _ in range(20000))
     t0 = time.monotonic()
-    f = _http(exact, _controller(f"    [AcceptVerbs({args})] public int X() => 1;", ""))
+    f = _http(exact, _controller(f"    [AcceptVerbs({args})] public int X() => 1;", "[ApiController]"))
     assert time.monotonic() - t0 < LINEAR_S
     assert [(r.method, r.path) for r in f.routes] == [("GET", "/")] and f.notes == ("routes_skipped: 1",)
 
@@ -822,6 +931,62 @@ def test_a_controller_and_a_client_in_one_file_give_both(exact):
     assert [(c.method, c.path) for c in f.calls] == [("GET", "/other/:/x")]
 
 
+# --- minimal APIs ---
+
+
+MINIMAL = '''var app = builder.Build();
+var api = app.MapGroup("/api"); var v1 = api.MapGroup("v1");
+v1.MapGet("/orders/{id:int}", (int id, IOrderService s) => s.Find(id));
+api.MapPost("/orders", OrderEndpoints.Create);
+app.MapGroup("/admin").MapDelete("/orders/{id}", Remove);
+app.MapMethods("/ping", new[] { "GET", "HEAD" }, () => "ok");
+'''
+
+
+def test_minimal_api_routes_and_handlers(exact):
+    f = _http(exact, MINIMAL, "Program.cs")
+    assert [(r.kind, r.method, r.path, r.name, r.handler) for r in f.routes] == [
+        ("http", "GET", "/api/v1/orders/:", "", "$handler_3"),
+        ("http", "POST", "/api/orders", "", "OrderEndpoints.Create"),
+        ("http", "DELETE", "/admin/orders/:", "", "Remove"),
+        ("http", "GET", "/ping", "", "$handler_6"),
+        ("http", "HEAD", "/ping", "", "$handler_6")]
+    assert [(r.line, r.signature) for r in f.routes][:2] == [(3, "GET /api/v1/orders/{id:int}"), (4, "POST /api/orders")]
+    assert f.notes == ()
+
+
+def test_a_minimal_api_lambda_in_a_method_names_its_scope(exact):
+    src = 'class Api { void Wire(WebApplication app) {\n  app.MapGet("/x", () => 1);\n} }\n'
+    (r,) = _http(exact, src, "Api.cs").routes
+    assert r.handler == "Api.Wire.$handler_2"
+
+
+def test_minimal_api_prefix_only_from_the_same_scope(exact):
+    src = ('class P {\n'
+           'static void A(WebApplication app) { var g = app.MapGroup("/a"); g.MapGet("/one", H); }\n'
+           'static void B() { g.MapGet("/two", H); }\n'
+           'static void C(WebApplication app) { var h = app.MapGroup("/c"); h = app.MapGroup("/d"); h.MapGet("/three", H); }\n'
+           'static void D(string path) { app.MapGet(path, H); }\n'
+           '}\n')
+    f = _http(exact, src, "P.cs")
+    assert [(r.path, r.handler) for r in f.routes] == [("/a/one", "H"), ("/two", "H"), ("/three", "H")]
+    assert f.notes == ("routes_skipped: 2",)
+
+
+def test_attribute_routes_have_no_handler_name(exact):
+    routes = _http(exact, ASPNET).routes
+    assert routes and all(r.handler == "" for r in routes)
+
+
+def test_a_thousand_groups_are_bounded(exact):
+    body = "".join(f'var g{i} = app.MapGroup("/g{i}");\n' for i in range(1000))
+    start = time.monotonic()
+    f = _http(exact, body + 'g999.MapGet("/x", H);\ng0.MapGet("/y", H);\n', "Big.cs")
+    assert time.monotonic() - start < 2
+    assert [r.path for r in f.routes] == ["/x", "/g0/y"]
+    assert f.notes == ("routes_skipped: 936",)  # each group past the 64 kept; `g999` is one of them, so its route has no prefix
+
+
 def test_attributes_stay_out_of_definitions_and_references(exact):
     f = _http(exact, ASPNET)
     assert [d.name for d in f.defs] == [
@@ -846,3 +1011,95 @@ def test_the_csharp_http_reader_imports_only_the_standard_library_and_the_graph_
     assert engine[1:] == ["from agentflow.graph_model import NAME_MAX, ROUTE_METHODS, Call, Import, Route, ident"]
     with open(graph_syntax.__file__.replace("graph_syntax.py", "graph_syntax_csharp.py"), encoding="utf-8") as fh:
         assert "from agentflow.graph_http_csharp import read as read_http" in fh.read().splitlines()
+
+
+# --- dependency injection, mediator handlers and EF Core entity sets (Task 6) ---
+
+
+def _wires(exact, src: str) -> list[tuple[str, str, str]]:
+    return [(w.how, w.src, w.dst) for w in _http(exact, src).wires]
+
+
+def test_register_wires(exact):
+    src = ('class Startup { void Configure(IServiceCollection services) {\n'
+           '    services.AddScoped<IOrderService, OrderService>();\n'
+           '    services.AddSingleton(typeof(IClock), typeof(SystemClock));\n'
+           '    services.AddScoped<OrderService>();\n'
+           '    services.AddScoped<Foo, Foo>();\n'
+           '} }\n')
+    f = _http(exact, src)
+    assert [(w.how, w.src, w.dst, w.line) for w in f.wires] == [
+        ("register", "IOrderService", "OrderService", 2), ("register", "IClock", "SystemClock", 3),
+        ("register", "Foo", "Foo", 5)]
+    assert f.notes == ()
+
+
+def test_register_wires_by_method_name_and_receiver(exact):
+    src = ('class S { void C() {\n'
+           '    b.Services.TryAddTransient<IA, A>();\n'
+           '    services.AddHttpClient<IB, B>();\n'
+           '    services.AddOther<IC, C>();\n'
+           '    services.AddScoped(typeof(IRepo<>), typeof(Repo<>));\n'
+           '    services.AddScoped(typeof(ID), sp => new D());\n'
+           '    services.AddSingleton<Acme.IE, Acme.E>();\n'
+           '    AddScoped<IF, F>();\n'
+           '} }\n')
+    assert _wires(exact, src) == [
+        ("register", "IA", "A"), ("register", "IB", "B"), ("register", "IRepo", "Repo"), ("register", "Acme.IE", "Acme.E")]
+
+
+def test_handles_wires(exact):
+    src = ('class PlaceOrderHandler : IRequestHandler<PlaceOrder, OrderDto> {\n'
+           '    public Task<OrderDto> Handle(PlaceOrder r, CancellationToken c) { return null; }\n'
+           '}\n'
+           'class NoHandle : IRequestHandler<Cancel, Unit> { }\n'
+           'class Told : INotificationHandler<OrderPlaced> { public Task Handle(OrderPlaced n, CancellationToken c) => null; }\n'
+           'class Many : IRequestHandler<A, B, C> { }\n'
+           'class Plain : IRequestHandler { }\n'
+           'class Other : IHandler<X, Y> { }\n')
+    f = _http(exact, src)
+    assert [(w.how, w.src, w.dst, w.line) for w in f.wires] == [
+        ("handles", "PlaceOrder", "PlaceOrderHandler.Handle", 1), ("handles", "Cancel", "NoHandle", 4),
+        ("handles", "OrderPlaced", "Told.Handle", 5)]
+
+
+def test_a_nested_handler_is_named_through_its_outer_type(exact):
+    src = ('class Outer { class H : IRequestHandler<Q, R> { public R Handle(Q q) => null; } }\n')
+    assert _wires(exact, src) == [("handles", "Q", "Outer.H.Handle")]
+
+
+def test_entity_wires(exact):
+    src = ('class ShopDb : DbContext {\n'
+           '    public DbSet<Order> Orders { get; set; }\n'
+           '    public DbSet<Line> Lines => Set<Line>();\n'
+           '    public DbSet<Tag> Tags, More;\n'
+           '    public List<Order> Not { get; set; }\n'
+           '}\n'
+           'class Idy : IdentityDbContext<User> { public DbSet<Role> Roles { get; set; } }\n'
+           'class NotDb { public DbSet<Order> Orders { get; set; } }\n')
+    assert _wires(exact, src) == [
+        ("entity", "ShopDb.Orders", "Order"), ("entity", "ShopDb.Lines", "Line"), ("entity", "ShopDb.Tags", "Tag"),
+        ("entity", "ShopDb.More", "Tag"), ("entity", "Idy.Roles", "Role")]
+
+
+def test_view_wires_come_before_these(exact):
+    src = ('class HomeController : Controller { IActionResult I() { return View(); } }\n'
+           'class S { void C() { services.AddScoped<IA, A>(); } }\n')
+    assert _wires(exact, src) == [("view", "HomeController.I", ""), ("register", "IA", "A")]
+
+
+def test_a_wire_name_the_model_would_refuse_is_dropped_and_counted(exact):
+    src = ('class S { void C() { services.AddScoped<string, A>(); services.AddScoped<int[], B>(); '
+           'services.AddScoped<IA, A>(); } }\n')
+    f = _http(exact, src)
+    assert [(w.src, w.dst) for w in f.wires] == [("IA", "A")]
+    assert f.notes == ("wires_skipped: 2",)
+
+
+def test_a_hostile_registration_file_is_bounded(exact):
+    body = "".join(f"services.AddScoped<I{i}, T{i}>();\n" for i in range(10000))
+    start = time.monotonic()
+    f = _http(exact, f"class S {{ void C() {{\n{body}}} }}\n", "Big.cs")
+    assert time.monotonic() - start < 3
+    assert len(f.wires) == gm.MAX_WIRES and (f.wires[0].src, f.wires[-1].src) == ("I0", f"I{gm.MAX_WIRES - 1}")
+    assert f"cut wires from 10000 to {gm.MAX_WIRES}" in f.notes

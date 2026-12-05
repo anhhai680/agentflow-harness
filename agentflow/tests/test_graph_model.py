@@ -374,7 +374,8 @@ def test_coarse_version_and_language_sets():
     assert gm.COARSE_VERSION == "c1"
     assert gm.is_coarse("c1") and not gm.is_coarse("1+0.23.5") and not gm.is_coarse("1")
     assert set(gm.SYNTAX_LANGS) | set(gm.COARSE_ONLY) <= set(gm.LANGUAGES)
-    assert gm.EXTRACTOR_VERSIONS["csharp"] == gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "2"
+    assert gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "2"
+    assert gm.EXTRACTOR_VERSIONS["csharp"] == "3"  # how a name is used, typed members, inline handlers
     assert not set(gm.COARSE_ONLY) & set(gm.EXTRACTOR_VERSIONS)
     assert all(gm.EXTRACTOR_VERSIONS[lang] == "3" for lang in ("python", "typescript", "tsx", "javascript"))
     assert gm.ECOSYSTEMS == ("", "pypi", "npm", "nuget", "maven", "go")
@@ -612,3 +613,172 @@ def test_calls_are_capped():
     raw["calls"] = [{"method": "GET", "path": "/a", "line": 1, "how": "client"}] * (gm.MAX_CALLS + 1)
     assert gm.check_facts(raw, "python", 1) is None
     assert gm.CALL_HOWS == ("client", "declared") and gm.ROUTE_METHODS == (*gm.HTTP_METHODS, "ANY")
+
+
+# --- K9: the records of a flow ---
+
+K9_LINES = 50
+
+
+def _k9() -> gm.Facts:
+    return gm.Facts(
+        lang="csharp",
+        refs=(gm.Ref("Orders.Place", 4, "Shop.Cart", "call"),),
+        routes=(
+            gm.Route("http", "GET", "/y", "y", 6, "GET /y", "", "Program.$handler_12"),
+            gm.Route("screen", "", "/cart", "", 7, "", "", "Cart.Index"),
+        ),
+        binds=(gm.Bind("Cart", "orders", "IOrders", ("a", "b"), "field", 8), gm.Bind("", "x", "T", (), "local", 9)),
+        wires=(gm.Wire("register", "IOrders", "Orders", 9), gm.Wire("view", "Cart.Index", "", 10)),
+        conventions=(gm.Convention("{controller=Home}/{action=Index}/{id?}", "", 11),),
+        actions=(gm.Action("Home", "Index", "GET", "", 12),),
+    )
+
+
+def _k9_json() -> dict:
+    return json.loads(json.dumps(gm.to_json(_k9())))
+
+
+def _k9_with(table: str, **over) -> dict:
+    raw = _k9_json()
+    raw[table][0].update(over)
+    return raw
+
+
+def _k9_check(raw: dict) -> gm.Facts | None:
+    return gm.check_facts(raw, "csharp", K9_LINES)
+
+
+def test_new_records_round_trip():
+    f = _k9()
+    assert gm.check_facts(gm.to_json(f), "csharp", K9_LINES) == f
+    assert _k9_check(_k9_json()) == f
+    assert gm.to_json(f)["binds"][0]["args"] == ["a", "b"]  # a list, so the JSON is plain data
+    assert f.refs[0].how == "call" and f.routes[0].handler == "Program.$handler_12"
+
+
+def test_ref_how_must_be_known():
+    for how in gm.REF_HOWS:
+        assert _k9_check(_k9_with("refs", how=how)) is not None, how
+    assert _k9_check(_k9_with("refs", how="invoke")) is None
+
+
+def test_bind_checks():
+    assert _k9_check(_k9_with("binds", owner="")) is not None  # a top-level statement
+    for field, bad in (
+        ("name", "a.b"), ("type", "a b"), ("args", ["a"] * 5), ("how", "global"), ("line", K9_LINES + 1), ("owner", "1x"),
+        ("args", ["a b"]), ("args", "ab"), ("type", ""), ("name", ""),
+    ):
+        assert _k9_check(_k9_with("binds", **{field: bad})) is None, (field, bad)
+    assert _k9_check(_k9_with("binds", args=["a"] * gm.BIND_ARGS_MAX)) is not None
+
+
+def test_wire_checks():
+    assert _k9_check(_k9_with("wires", how="register", dst="")) is None
+    assert _k9_check(_k9_with("wires", how="view", dst="")) is not None
+    assert _k9_check(_k9_with("wires", src="a b")) is None
+    assert _k9_check(_k9_with("wires", src="")) is None
+    assert _k9_check(_k9_with("wires", how="resolve")) is None
+    for how in ("register", "handles", "entity", "view"):
+        assert _k9_check(_k9_with("wires", how=how)) is not None, how
+    assert _k9_check(_k9_with("wires", dst="a b")) is None
+    assert _k9_check(_k9_with("wires", line=K9_LINES + 1)) is None
+
+
+def test_convention_checks():
+    assert _k9_check(_k9_with("conventions", template="{area:exists}/{controller}/{action}")) is not None
+    for bad in ("a<b", "a b", "a" * 201, "a/../b", "../a"):
+        assert _k9_check(_k9_with("conventions", template=bad)) is None, bad
+    assert _k9_check(_k9_with("conventions", template="a" * 200)) is not None
+    assert _k9_check(_k9_with("conventions", area="Admin")) is not None
+    assert _k9_check(_k9_with("conventions", area="a.b")) is None
+    assert _k9_check(_k9_with("conventions", line=K9_LINES + 1)) is None
+
+
+def test_action_checks():
+    assert _k9_check(_k9_with("actions", method="ANY")) is None  # an action's verb is a real verb
+    assert _k9_check(_k9_with("actions", method="POST")) is not None
+    assert _k9_check(_k9_with("actions", action="a.b")) is None
+    assert _k9_check(_k9_with("actions", controller="a.b")) is None
+    assert _k9_check(_k9_with("actions", area="")) is not None
+    assert _k9_check(_k9_with("actions", area="a.b")) is None
+
+
+def test_screen_routes():
+    screen = gm.Route("screen", "", "/cart", "", 3, "", "")
+    raw = gm.to_json(gm.Facts(lang="csharp", routes=(screen,)))
+    assert gm.check_facts(raw, "csharp", 3).routes == (screen,)
+    raw["routes"][0]["method"] = "GET"
+    assert gm.check_facts(raw, "csharp", 3) is None
+    raw["routes"][0]["method"] = ""
+    raw["routes"][0]["path"] = "/a b"
+    assert gm.check_facts(raw, "csharp", 3) is None
+    assert gm.ROUTE_KINDS == ("http", "rpc", "screen")
+    from agentflow import graph_resolve
+
+    assert graph_resolve.route_key(screen) == "screen:/cart"
+    assert graph_resolve.route_key(gm.Route("http", "GET", "/u", "", 1, "", "")) == "http:GET:/u"  # unchanged
+    assert graph_resolve.route_key(gm.Route("rpc", "M", "S/M", "", 1, "", "")) == "grpc:S/M"  # unchanged
+
+
+def test_a_route_handler_is_a_dotted_name_or_empty():
+    assert _k9_check(_k9_with("routes", handler="")) is not None
+    for bad in ("a b", "1x", "a<b"):
+        assert _k9_check(_k9_with("routes", handler=bad)) is None, bad
+
+
+def test_caps():
+    raw = _k9_json()
+    raw["binds"] = [raw["binds"][0]] * (gm.MAX_BINDS + 1)
+    assert _k9_check(raw) is None
+    raw = _k9_json()
+    raw["conventions"] = [raw["conventions"][0]] * (gm.CONVENTIONS_MAX + 1)
+    assert _k9_check(raw) is None
+    raw = _k9_json()
+    raw["conventions"] = [raw["conventions"][0]] * gm.CONVENTIONS_MAX
+    assert _k9_check(raw) is not None
+    raw = _k9_json()
+    raw["wires"] = [raw["wires"][0]] * (gm.MAX_WIRES + 1)
+    assert _k9_check(raw) is None
+    raw = _k9_json()
+    raw["actions"] = [raw["actions"][0]] * (gm.MAX_ACTIONS + 1)
+    assert _k9_check(raw) is None
+    assert (gm.MAX_BINDS, gm.MAX_WIRES, gm.MAX_ACTIONS, gm.CONVENTIONS_MAX, gm.BIND_ARGS_MAX) == (5000, 2000, 5000, 16, 4)
+
+
+def test_a_cached_row_from_before_k9_loads():
+    raw = gm.to_json(gm.Facts(
+        lang="csharp",
+        refs=(gm.Ref("A.b", 1, ""),),
+        routes=(gm.Route("http", "GET", "/x", "", 2, "", ""),),
+    ))
+    for key in gm.LATE_FIELDS[2:]:
+        del raw[key]
+    del raw["refs"][0]["how"]
+    del raw["routes"][0]["handler"]
+    assert gm.check_facts(raw, "csharp", 3) is None
+    old = gm.check_facts(raw, "csharp", 3, cached=True)
+    assert old is not None
+    assert (old.binds, old.wires, old.conventions, old.actions) == ((), (), (), ())
+    assert old.refs[0].how == "" and old.routes[0].handler == ""
+    assert gm.LATE_FIELDS == ("routes", "calls", "binds", "wires", "conventions", "actions")
+    # a row that has the new tables but not the new record keys is not a row from before K9
+    half = gm.to_json(_k9())
+    del half["refs"][0]["how"]
+    assert gm.check_facts(half, "csharp", K9_LINES) is None
+
+
+def test_a_cached_row_may_not_lack_anything_else():
+    raw = gm.to_json(gm.Facts(lang="csharp"))
+    del raw["binds"]
+    del raw["doc"]
+    assert gm.check_facts(raw, "csharp", 1, cached=True) is None
+
+
+def test_edge_kinds_are_additive():
+    k8 = ("contains", "imports", "references", "tests", "depends_on", "mentions", "specifies", "implements", "touches")
+    assert gm.EDGE_KINDS[:9] == k8
+    assert gm.EDGE_KINDS[9:] == ("handled_by", "calls", "inherits", "binds", "stores", "renders")
+    assert gm.REF_HOWS == ("", "call", "construct", "inherit", "type", "decorate", "render")
+    assert gm.BIND_HOWS == ("field", "param", "local", "return")
+    assert gm.WIRE_HOWS == ("register", "handles", "entity", "view")

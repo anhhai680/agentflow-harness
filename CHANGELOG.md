@@ -7,6 +7,17 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.45] - 2026-12-05
+
+### Added
+
+- The knowledge graph ties C# routes to their handlers (attribute routes, minimal APIs, MVC convention routes, Razor Pages and Blazor `@page` screens) and records `calls`, `inherits`, `binds` (dependency injection, MediatR, implementations), `stores` (EF Core) and `renders` edges.
+- `.cshtml` and `.razor` files are indexed as the `razor` language.
+
+### Changed
+
+- An MVC controller method with no route template no longer gets a route at `/`; it is reached through the repository's convention routes.
+
 ## [3.44] - 2026-12-05
 
 ### Added

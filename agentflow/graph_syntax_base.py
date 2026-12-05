@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from agentflow.graph_bind import merge_how
 from agentflow.graph_model import DOC_MAX, SIGNATURE_MAX, ident, text
 
 NAME_SET = "[A-Za-z0-9_$.]"
@@ -44,6 +45,7 @@ class Base:
         self.drops = {"definitions": 0, "imports": 0, "references": 0}
         self.clamped = 0
         self.chains: dict[tuple[str, str], int] = {}  # (reference name, scope) -> its first line
+        self.hows: dict[tuple[str, str], str] = {}  # (reference name, scope) -> how it is used, when any walk said
 
     def text(self, node) -> str:
         return self.body[node.start_byte : node.end_byte].decode("utf-8", "replace")
@@ -56,13 +58,16 @@ class Base:
             return self.lines
         return max(line, 1)
 
-    def note(self, parts: list[str], node, scope: str) -> None:
-        """Record the reference `parts` joined with dots, once per `(name, scope)`, at its lowest line."""
+    def note(self, parts: list[str], node, scope: str, how: str = "") -> None:
+        """Record the reference `parts` joined with dots, once per `(name, scope)`, at its lowest line. Its `how` is the
+        strongest of the labels it was noted with (`graph_bind.merge_how`); a walker that passes none leaves it unsaid."""
         name = ".".join(parts)
         if ident(name) is None:
             self.drops["references"] += 1
             return
         key = (name, scope)
+        if how:
+            self.hows[key] = merge_how(self.hows.get(key, ""), how)
         line = self.line(node.start_point[0])
         if key not in self.chains or line < self.chains[key]:
             self.chains[key] = line

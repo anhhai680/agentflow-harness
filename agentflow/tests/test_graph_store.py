@@ -463,6 +463,17 @@ def test_facts_round_trip_and_miss_on_another_version_or_language(conn):
     assert gs.facts(conn, "other", "python", "1") is None
 
 
+@pytest.mark.parametrize("kind", ["binds", "wires", "conventions", "actions"])
+def test_facts_whose_latest_line_is_a_k9a_record_round_trip(conn, kind):
+    from agentflow.graph_model import Action, Bind, Convention, Wire
+    record = {"binds": Bind("", "x", "T", (), "local", 90), "wires": Wire("register", "A", "B", 90),
+              "conventions": Convention("{controller}/{action}", "", 90),
+              "actions": Action("Home", "Index", "GET", "", 90)}[kind]
+    facts = Facts(lang="csharp", **{kind: (record,)})
+    gs.put_facts(conn, "b9", "csharp", "1", facts)
+    assert gs.facts(conn, "b9", "csharp", "1") == facts
+
+
 def test_stored_facts_that_fail_the_check_read_as_a_miss(conn):
     gs.put_facts(conn, "b1", "python", "1", FACTS)
     conn.execute("UPDATE facts SET json = ?", ('{"lang": "python"}',))

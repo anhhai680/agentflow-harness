@@ -109,15 +109,15 @@ The spec's Next step asks for three shares to be measured before this plan's cod
   - `HANDLER_WINDOW: int`, which Task 8 uses; it stays 3 unless the measurement says otherwise;
   - the Java check's verdict.
 
-- [ ] **Step 1: Pick the repositories.** Run `agentflow workspace list --json`. Choose one C# web repository with controllers, and one TypeScript backend.
-- [ ] **Step 2: Measure the handler rule.** Write a scratch script in the session's scratchpad, never in the repository. It opens each repository's live store with `graph_store.open_read`. For every `route` node it takes the file's `symbol` nodes (`graph_store.nodes_at`) and counts:
+- [x] **Step 1: Pick the repositories.** Run `agentflow workspace list --json`. Choose one C# web repository with controllers, and one TypeScript backend.
+- [x] **Step 2: Measure the handler rule.** Write a scratch script in the session's scratchpad, never in the repository. It opens each repository's live store with `graph_store.open_read`. For every `route` node it takes the file's `symbol` nodes (`graph_store.nodes_at`) and counts:
   - the routes with a symbol whose `line ≤ route.line ≤ end`;
   - the routes with none, but whose first symbol starts within 1, 2, 3 or 5 lines below the route.
 
   Record the share for each window. Set `HANDLER_WINDOW` to the smallest window that reaches the share plateau. Keep 3 when 3 is on it.
-- [ ] **Step 3: Measure routes no reader sees.** On each base branch, run `git grep -cE '\.Map(Get|Post|Put|Delete|Patch|Methods|Group)\(' origin/<base> -- '*.cs'` and `git grep -cE '\b(app|router|fastify)\.(get|post|put|delete|patch|use)\(' origin/<base> -- '*.ts' '*.js'`. Record those counts next to the route nodes the index holds.
-- [ ] **Step 4: Measure calls through wiring.** In the C# repository's controller files, use `git grep` to count the method calls whose receiver is a field or constructor parameter typed `I<Upper>…`, then the `.Send(` and `.Publish(` calls on a mediator-typed field, and divide each by all member calls in those files. Record the two shares.
-- [ ] **Step 5: The Java check (§4, "C#'s adapter design must carry it without a rewrite").** Write a table of one row per Java family. The columns are the `graph_bind` row kind it needs (`register`, `handler_base`, `entity_container`, `entity_set`, `store_receiver`) and what is missing. The families are:
+- [x] **Step 3: Measure routes no reader sees.** On each base branch, run `git grep -cE '\.Map(Get|Post|Put|Delete|Patch|Methods|Group)\(' origin/<base> -- '*.cs'` and `git grep -cE '\b(app|router|fastify)\.(get|post|put|delete|patch|use)\(' origin/<base> -- '*.ts' '*.js'`. Record those counts next to the route nodes the index holds.
+- [x] **Step 4: Measure calls through wiring.** In the C# repository's controller files, use `git grep` to count the method calls whose receiver is a field or constructor parameter typed `I<Upper>…`, then the `.Send(` and `.Publish(` calls on a mediator-typed field, and divide each by all member calls in those files. Record the two shares.
+- [x] **Step 5: The Java check (§4, "C#'s adapter design must carry it without a rewrite").** Write a table of one row per Java family. The columns are the `graph_bind` row kind it needs (`register`, `handler_base`, `entity_container`, `entity_set`, `store_receiver`) and what is missing. The families are:
   - Spring `@Service`/`@Component`/`@Repository` beans;
   - `@Autowired` and constructor injection;
   - Guice `bind(I).to(T)`;
@@ -125,7 +125,7 @@ The spec's Next step asks for three shares to be measured before this plan's cod
   - JPA `@Entity` with an `EntityManager`.
 
   A family that needs a row kind the tables lack is named as a K9c addition. A family that needs a change to an existing row's fields is a failure: fix Task 6's table shape before Task 6 starts.
-- [ ] **Step 6: Commit.** Message: "Record the K9a-cs measurements and the Java check of the adapter tables."
+- [x] **Step 6: Commit.** Message: "Record the K9a-cs measurements and the Java check of the adapter tables."
 
 ---
 
@@ -165,7 +165,7 @@ class Action: controller: str; action: str; method: str; area: str; line: int   
 
 - `route_key(route)`: `screen:<path>` for `kind == "screen"`; `http` and `rpc` keys are unchanged.
 
-- [ ] **Step 1: Write the failing tests** in `test_graph_model.py`:
+- [x] **Step 1: Write the failing tests** in `test_graph_model.py`:
   - `test_new_records_round_trip`: `check_facts(to_json(f), "csharp", 50) == f`, where `f` holds one record of each new kind, a `Ref` with `how="call"` and a `Route` with `handler="Program.$handler_12"`.
   - `test_ref_how_must_be_known`: `how="invoke"` refuses the whole reply (None).
   - `test_bind_checks`: each of these gives None:
@@ -197,15 +197,15 @@ class Action: controller: str; action: str; method: str; area: str; line: int   
   - `test_caps`: `MAX_BINDS + 1` binds refuses the reply, and so do `CONVENTIONS_MAX + 1` conventions.
   - `test_a_cached_row_from_before_k9_loads` (Testing strategy): a dict with no `binds`, `wires`, `conventions` or `actions` key, whose refs have no `how` and whose routes have no `handler`, loads with `cached=True` (all empty, `how == ""`, `handler == ""`). The same dict with `cached=False` gives None.
   - `test_edge_kinds_are_additive`: `EDGE_KINDS[:9]` equals the K8 tuple, written out in the test, and the six new kinds follow in the order above.
-- [ ] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_model.py --import-mode=prepend -q`. Expected: FAIL, `ImportError` or `AttributeError`.
-- [ ] **Step 3: Implement it.**
+- [x] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_model.py --import-mode=prepend -q`. Expected: FAIL, `ImportError` or `AttributeError`.
+- [x] **Step 3: Implement it.**
   - Keep the dataclass field order above, so that every existing positional `Ref(...)` and `Route(...)` call still works.
   - `to_json` writes `args` as a list.
   - The convention template pattern is `[A-Za-z0-9._@+/{}=?:*~-]{0,200}`, with no `..` segment.
   - For a cached row, extend the existing "absent keys" rule to `LATE_FIELDS`, and fill a missing `how` or `handler` on each record.
   - Update the module docstring's paragraph on `check_facts`.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_resolve.py`, `test_graph_build.py` and `test_graph_store.py`. Expected: PASS. Nothing else changed behaviour.
-- [ ] **Step 5: Commit.** Message: "Add the K9 fact records, the screen route kind and six edge kinds to the graph model."
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_resolve.py`, `test_graph_build.py` and `test_graph_store.py`. Expected: PASS. Nothing else changed behaviour.
+- [x] **Step 5: Commit.** Message: "Add the K9 fact records, the screen route kind and six edge kinds to the graph model."
 
 ---
 
@@ -252,7 +252,7 @@ def note(self, parts: list[str], node, scope: str, how: str = "") -> None  # kee
     `type` is the head of a `generic_name` or `qualified_name`, with a nullable `?` removed. `args` are the generic arguments that are plain or qualified names, at most `BIND_ARGS_MAX`, and more are cut. `var` from anything but `new`, and array, tuple, pointer, `dynamic` and `object` types, give no `Bind`. C# emits no `return` binds.
   - **Inline handlers:** a lambda passed as the second argument of a minimal-API `Map{Get,Post,Put,Delete,Patch}`, or as the third argument of `MapMethods`, is a `Def` named `inline_handler(scope, line)` of kind `function`, spanning the lambda. Its body's refs and its parameters' binds are scoped to it. Task 4's reader names the same handler.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - In `test_graph_bind.py`:
     - `test_merge_how_keeps_the_strongest`: `merge_how("type", "construct") == "construct"` and `merge_how("call", "inherit") == "inherit"`.
     - `test_is_abstract_type`: `"public interface IClock"` and `"public abstract class Repo"` are true. `"public class InterfaceThing : IFoo"` and `"public sealed class Repo"` are false.
@@ -293,15 +293,15 @@ def note(self, parts: list[str], node, scope: str, how: str = "") -> None  # kee
   - Update the existing tests:
     - `exact.languages["csharp"]` is now `"3+0.24.0"`;
     - each exact-set refs assertion (e.g. the one asserting `{("Baz", "C.M"), ("Qux", "C.M")}`) gains only the receiver-call and decorate refs this task adds, and keeps every pair it had.
-- [ ] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py agentflow/tests/test_graph_bind.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement it.**
+- [x] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py agentflow/tests/test_graph_bind.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement it.**
   - `Base` keeps a `hows: dict[tuple[str, str], str]` beside `chains`, so the Java, Go and JS walkers are untouched and emit `how=""`.
   - In the C# walker, the reference stack's items become `(node, scope, typed, how)`.
   - Bind collection hangs off `members` (fields and properties), `method` (parameters), the type's primary-constructor parameters, constructors (which today are roots) and `walk_references` (locals).
   - `Walk.facts` passes `binds` to `Facts`. Cut them to `MAX_BINDS` with `cut_rows`, and count drops in `self.drops["binds"]`.
   - Update the module docstring's rules paragraph.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_languages.py -k csharp`. Expected: PASS. K1b's C# expected edges are unchanged; the global constraint says why.
-- [ ] **Step 5: Commit.** Message: "Label how C# names are used and read typed members and receiver calls."
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_languages.py -k csharp`. Expected: PASS. K1b's C# expected edges are unchanged; the global constraint says why.
+- [x] **Step 5: Commit.** Message: "Label how C# names are used and read typed members and receiver calls."
 
 ---
 
@@ -326,7 +326,7 @@ def note(self, parts: list[str], node, scope: str, how: str = "") -> None  # kee
   - A path that is not a literal is counted (`routes_skipped`), as K3c does.
   - The gate is the method names, per the plan's Decision 4.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_minimal_api_routes_and_handlers`, on this source:
 
     ```csharp
@@ -347,10 +347,10 @@ def note(self, parts: list[str], node, scope: str, how: str = "") -> None  # kee
   - `test_minimal_api_prefix_only_from_the_same_scope` (Review Focus 5): a group declared in `static void A()` and used in `static void B()` gives the route with no prefix. A group variable assigned twice gives no prefix and one `routes_skipped`. `MapGet(path, h)` with `path` a variable gives no route and one `routes_skipped`.
   - `test_attribute_routes_have_no_handler_name`: the existing controller test's routes all have `handler == ""`.
   - `test_a_thousand_groups_are_bounded` (Hostile input): 1,000 chained `MapGroup` declarations keep 64 groups, add `routes_skipped`, and parse in under 2 s.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it** in `read`. Groups are tracked per scope, in a dict keyed by `(scope, variable)` that is filled as the explicit stack meets `local_declaration_statement`s, in document order. Update the module docstring.
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read ASP.NET Core minimal API routes and the handlers they name."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it** in `read`. Groups are tracked per scope, in a dict keyed by `(scope, variable)` that is filled as the explicit stack meets `local_declaration_statement`s, in document order. Update the module docstring.
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read ASP.NET Core minimal API routes and the handlers they name."
 
 ---
 
@@ -409,7 +409,7 @@ def controller_paths(view_file: str, controller: str, area: str) -> list[str]
   - `view_paths` gives `<D>/Views/<C>/<V>.cshtml`, then `<D>/Views/Shared/<V>.cshtml`, for each ancestor `D` of the controller file, nearest first, at most `VIEW_DEPTH`. With an area it gives `<D>/Areas/<A>/Views/<C>/<V>.cshtml` and `<D>/Areas/<A>/Views/Shared/<V>.cshtml` first.
   - `controller_paths` gives `<D>/Controllers/<C>Controller.cs` (and the `Areas/<A>/Controllers/` form first, with an area) for each ancestor `D` of the view file, nearest first, at most `VIEW_DEPTH`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_expand_the_default_template`: `expand_convention(DEFAULT_TEMPLATE, "", "HomeController", "Index")` is `["/", "/Home", "/Home/Index", "/Home/Index/{id?}"]` in some fixed order. `("OrdersController", "Edit")` gives `["/Orders/Edit", "/Orders/Edit/{id?}"]`.
   - `test_expand_areas`:
     - `("{area:exists}/{controller=Home}/{action=Index}/{id?}", "", "AdminController", "Index")` with action area `"Ops"` includes `"/Ops/Admin"`;
@@ -426,12 +426,12 @@ def controller_paths(view_file: str, controller: str, area: str) -> list[str]
 
     An `[ApiController] class OrdersController` with `[HttpGet("{id}")]` gives its K3c route and no `Action`.
   - `test_view_wires`: `return View();` in `HomeController.Index` gives `Wire("view", "HomeController.Index", "", line)`. `View("Saved")` gives `dst == "Saved"`. `View("~/Views/X.cshtml")` gives no wire and `views_skipped: 1`.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
   - `Walk.facts` adds `conventions`, `actions` and the view `wires` to `Facts`, and the `Pages` notes to `notes`.
   - The reading walks the same tree with its own explicit stack, and reads at most `SCAN` positions of every list, as `graph_http_csharp` does.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_syntax_csharp.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read MVC convention routes, conventional actions and View calls from C#."
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_syntax_csharp.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read MVC convention routes, conventional actions and View calls from C#."
 
 ---
 
@@ -465,7 +465,7 @@ def read(walk, root) -> tuple[list[Wire], dict[str, int]]   # wires, and skipped
   - **`entity`:** in a class whose base list names an `ENTITY_CONTAINERS` row, either bare or generic, a property or field typed `DbSet<T>` gives `Wire("entity", "<Class>.<Member>", T, line)`.
   - A name that fails `ident` is dropped and counted. At most `MAX_WIRES` wires are kept; more are cut with a note.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_tables_are_language_keyed` (`test_graph_bind.py`): every table's keys are languages in `graph_model.LANGUAGES`, and every name is an identifier.
   - `test_register_wires`: `services.AddScoped<IOrderService, OrderService>(); services.AddSingleton(typeof(IClock), typeof(SystemClock)); services.AddScoped<OrderService>(); services.AddScoped<Foo, Foo>();` gives these, in order, and nothing for the one-type form:
     - `("register", "IOrderService", "OrderService")`;
@@ -476,13 +476,13 @@ def read(walk, root) -> tuple[list[Wire], dict[str, int]]   # wires, and skipped
   - `test_handles_wires`: `class PlaceOrderHandler : IRequestHandler<PlaceOrder, OrderDto> { public Task<OrderDto> Handle(PlaceOrder r, CancellationToken c) {...} }` gives `("handles", "PlaceOrder", "PlaceOrderHandler.Handle")`. A class with no `Handle` gives `dst == "PlaceOrderHandler"`.
   - `test_entity_wires`: `class ShopDb : DbContext { public DbSet<Order> Orders { get; set; } public DbSet<Line> Lines => Set<Line>(); }` gives `("entity", "ShopDb.Orders", "Order")` and `("entity", "ShopDb.Lines", "Line")`. The same members in a class that does not derive an entity container give nothing.
   - `test_a_hostile_registration_file_is_bounded` (Hostile input): 10,000 registrations keep `MAX_WIRES` wires, add the cut note, and parse in under 3 s.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
   - `Walk.facts` concatenates the view wires (Task 5) and these, in that order, before the cut.
   - Reads are bounded by `SCAN`, as in Task 5.
   - Each table row has a one-line comment naming its library. The module docstring says why the gate is the library's names (the plan's Decision 4).
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read C# dependency injection, mediator handlers and EF Core entity sets as wires."
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read C# dependency injection, mediator handlers and EF Core entity sets as wires."
 
 ---
 
@@ -521,7 +521,7 @@ def page_paths(path: str, written: str | None) -> list[str]  # a Razor Page's wr
   - **A `.razor` component** is a `Def(<file stem>, "class", 1, lines, "", "", True)` when the stem is an identifier. A `.cshtml` file defines nothing.
   - A non-UTF-8 file gives `empty("razor", "UnicodeDecodeError")`. Records that fail a check are dropped and counted, as the walkers do, so `check_facts` always accepts the reply.
 
-- [ ] **Step 1: Write the failing tests** (no grammar needed):
+- [x] **Step 1: Write the failing tests** (no grammar needed):
   - `test_razor_page_routes`: `Pages/Orders/Edit.cshtml` with `@page "{id:int}"` gives `[("http", "ANY", "/Orders/Edit/:")]`. `Pages/Orders/Index.cshtml` with a bare `@page` gives `"/Orders"` and `"/Orders/Index"`. `Areas/Ops/Pages/Jobs.cshtml` gives `"/Ops/Jobs"`. `@page "/custom"` gives `"/custom"`.
   - `test_page_outside_pages_or_a_partial_is_skipped`: `Views/Home/Index.cshtml` with `@page` gives no route and the note `routes_skipped: 1`. `Pages/_Layout.cshtml` gives the same.
   - `test_blazor_screen`: `Components/Cart.razor` with `@page "/cart"` and `@inject ICartService Cart` gives:
@@ -537,14 +537,14 @@ def page_paths(path: str, written: str | None) -> list[str]  # a Razor Page's wr
   - `test_markup_is_never_read`: `<p>@Model.Secret @("x" + y)</p>` and `@{ var token = "abc"; }` give no record beyond the file's own.
   - `test_hostile_razor_is_bounded` (Hostile input): a 5 MB file of one line, 100,000 `@page` lines, and a non-UTF-8 file each give a bounded result, accepted by `check_facts`, in under 2 s.
   - `test_razor_is_a_language`: `graph_select.language("a/b.cshtml") == "razor"` and the same for `.razor`. The stdlib worker's handshake offers `razor` at `"1"`.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
   - Each pattern is a compiled `re` with no nested quantifier.
   - Lines longer than `LINE_MAX` are skipped and counted.
   - Records are capped with the `graph_model` caps.
   - Update `graph_worker.py`'s docstring list of extractors, and `graph_select.py`'s language table.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_select.py`, `test_graph_parse.py` and `test_graph_build.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read Razor pages, views and Blazor components by line patterns."
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_select.py`, `test_graph_parse.py` and `test_graph_build.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read Razor pages, views and Blazor components by line patterns."
 
 ---
 
@@ -594,7 +594,7 @@ def enclosing_type(scope: str, own: Mapping[str, Def]) -> str   # the type ownin
 - **Confidence:** one target is `exact`, and each of several is `heuristic`. The `handled_by` window rule is `heuristic`. With `coarse`, every edge stays `heuristic`, and coarse facts carry no `how`, so they make none of the new kinds.
 - Update the module docstring with a "Code edges (K9a)" paragraph, including the gap of the plan's Decision 3.
 
-- [ ] **Step 1: Write the failing tests**, table-driven, with `Idx` and hand-built `Facts`. These are the spec's resolver cases:
+- [x] **Step 1: Write the failing tests**, table-driven, with `Idx` and hand-built `Facts`. These are the spec's resolver cases:
   - `test_calls_through_this_and_a_bare_name`: `Svc.Run` calling `this.Save` and `Save` gives `("calls", "Svc.cs#Svc.Run", "Svc.cs#Svc.Save", "exact")`, once.
   - `test_calls_through_a_typed_field_and_a_typed_parameter`: `Bind("Ctl", "_s", "IOrderService", (), "field", 3)` and `Bind("Ctl.Create", "cmd", "PlaceOrder", (), "param", 5)`, with refs `_s.Place` and `cmd.Validate` in another namespace's files imported by `using`, give `calls` edges to `IOrderService.Place` and `PlaceOrder.Validate`, `exact`.
   - `test_a_local_shadows_a_field` (Review Focus 2): a field `orders: OrderRepo` and a local `orders: OrderCache` in `Ctl.Get` make `orders.Get` call `OrderCache.Get` only.
@@ -614,10 +614,10 @@ def enclosing_type(scope: str, own: Mapping[str, Def]) -> str   # the type ownin
   - `test_references_are_unchanged`: for every file of `test_graph_resolve_jvm.py`'s C# set, the `references` and `imports` edges are the same as before. Assert it by running that module's expectations through the new code: import its `_cs` facts and compare against its asserted sets.
   - `test_receiver_calls_spend_no_reference_lookup`: with the counting index from `test_graph_resolve_jvm.py`, a file of 1,000 `_s.M{i}` refs on one bound field spends no more `providers` calls than one ref does.
   - `test_every_key_resolve_asks_is_wanted` (extend the JVM test to the K9 facts): every key `Index.providers` is asked while resolving these files is in `wanted(path, facts)` or covered by a wanted `ns:` key, except the keys asked while `TypeScope` resolves a supertype's name in its own file (Decision 3). The test names that exemption.
-- [ ] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_k9.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement it.** First the `TypeScope` refactor: run `test_graph_resolve_jvm.py` and `test_graph_languages.py -k csharp` and see them pass before writing any new edge. Then add the edges.
-- [ ] **Step 4: Run the tests to see them pass**: the new file, `test_graph_resolve*.py` and `test_graph_languages.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Resolve C# handlers, calls and supertypes into handled_by, calls and inherits edges."
+- [x] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_k9.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement it.** First the `TypeScope` refactor: run `test_graph_resolve_jvm.py` and `test_graph_languages.py -k csharp` and see them pass before writing any new edge. Then add the edges.
+- [x] **Step 4: Run the tests to see them pass**: the new file, `test_graph_resolve*.py` and `test_graph_languages.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Resolve C# handlers, calls and supertypes into handled_by, calls and inherits edges."
 
 ---
 
@@ -646,7 +646,7 @@ def enclosing_type(scope: str, own: Mapping[str, Def]) -> str   # the type ownin
     - `x.m` where `x`'s `Bind.type` head is in `ENTITY_SETS` gives a `stores` edge from the scope to `types(args[0])`;
     - `x.Y.m` where `x`'s bind type `T` resolves to a file whose `entity` wire has `src == "<T>.Y"` gives a `stores` edge to that wire's `dst`, resolved in `T`'s file's scope (Decision 3).
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_registration_binds`: `Program.cs` with `Wire("register", "IOrderService", "OrderService", 4)` and usings of both namespaces gives `("binds", "IOrderService.cs#IOrderService", "OrderService.cs#OrderService", "exact")`. A self-registration gives none.
   - `test_mediator_binds`: `Wire("handles", "PlaceOrder", "PlaceOrderHandler.Handle", 3)` gives `binds` from `PlaceOrder` to `PlaceOrderHandler.Handle`, `exact`.
   - `test_implementations_bind_heuristically` (Success criterion 4):
@@ -659,10 +659,10 @@ def enclosing_type(scope: str, own: Mapping[str, Def]) -> str   # the type ownin
   - `test_stores_through_a_db_context_and_a_db_set`: `OrderService.Place` with `Bind(..., "_db", "ShopDb", ...)` and ref `_db.Orders.Add`, where `ShopDb.cs` has `Wire("entity", "ShopDb.Orders", "Order", 5)`, gives `("stores", "...#OrderService.Place", "Order.cs#Order", "heuristic")`. A `Bind` typed `DbSet` with `args=("Order",)` and ref `_set.Add` gives the same edge.
   - `test_hostile_wiring` (Hostile input): a binding cycle (`I → T` and `T → I` registered), 500 implementers of one interface, and a registration naming itself each give a bounded edge set and no exception, within `MAX_LOOKUPS`.
   - `test_impl_keys_are_wanted_and_provided`: the `provided` and `wanted` sets above, and a change to an implementer's base list re-resolves the interface's file (`Idx` with the keys).
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Resolve C# registrations, mediator handlers, implementations and entity sets into binds and stores edges."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Resolve C# registrations, mediator handlers, implementations and entity sets into binds and stores edges."
 
 ---
 
@@ -695,7 +695,7 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
   - The keys that differ from what the path provided before this build are collected.
   - After the loop, the paths that want any of them and were not resolved in this build are resolved once more. That is one wave, and a path in it never adds a further wave. The module docstring's step 4 says so.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_convention_routes`: a `HomeController.cs` with `Action("HomeController", "Index", "GET", "", 5)` and a `Program.cs` with `Convention(DEFAULT_TEMPLATE, "", 3)` give route nodes `http:GET:/`, `http:GET:/Home`, `http:GET:/Home/Index` and `http:GET:/Home/Index/:`, each `handled_by` to `HomeController.Index`, `exact`.
   - `test_a_call_matches_a_convention_route`: a third file with `Call("GET", "/Home/Index", 2, "client")` gets K3c's `references` edge to `http:GET:/Home/Index`.
   - `test_too_many_convention_files_give_none`: `CONVENTION_FILES_MAX + 1` providers of `conv:csharp` give no convention route.
@@ -704,10 +704,10 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
     - the caller's route edge now points at nothing, because the new route is `/site/Home/Index`;
     - `graph_store.providers(conn, "http:GET:/site/Home/Index")` lists the controller.
   - `test_the_offer_carries_convention_routes`: `graph_store.offer` of that store includes `http:GET:/site/Home/Index`.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_build.py`, `test_graph_links.py` and `test_graph_impact.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Store MVC convention routes with their handlers and re-resolve the calls they touch."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_build.py`, `test_graph_links.py` and `test_graph_impact.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Store MVC convention routes with their handlers and re-resolve the calls they touch."
 
 ---
 
@@ -735,7 +735,7 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
     - **Tag helper:** a `call` ref `C.A` gives `calls` from the file node to `C.A` in the first `controller_paths` file that has a provider and defines it.
   - **C# view wires:** `Wire("view", action, name)` gives `renders` from the action to the file node of the first `view_paths(path, <controller less Controller>, <the action's area>, name or <action>)` with a provider, `exact`. A C# file wants those `path:` keys.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_mvc_action_renders_its_view`:
     - `HomeController.Index` with `View()`, plus a listed `Views/Home/Index.cshtml`, gives `("renders", "...#HomeController.Index", "file:Views/Home/Index.cshtml#", "exact")`;
     - `View("Saved")` with only `Views/Shared/Saved.cshtml` listed renders the shared view;
@@ -750,10 +750,10 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
   - `test_blazor_screen_is_handled_by_its_component`: `screen:/cart` is `handled_by` `Components/Cart.razor#Cart`.
   - `test_screen_keys_never_match_calls`: a `Call("GET", "/cart", ...)` gets no edge to `screen:/cart`.
   - `test_razor_keys_are_wanted`: the wanted keys above. A change to `_ViewImports.cshtml` re-resolves the views under it (`Idx`).
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Resolve Razor pages, views and components, and the views MVC actions render."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Resolve Razor pages, views and components, and the views MVC actions render."
 
 ---
 
@@ -803,7 +803,7 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
 - Consumes: everything above, through the real build (`graph_build.build`, with grammars).
 - Produces: `PRECISION_MIN: float` and `RECALL_MIN: float` in the test module (Success criterion 2).
 
-- [ ] **Step 1: Write the fixture, the expected file and the tests:**
+- [x] **Step 1: Write the fixture, the expected file and the tests:**
   - `test_the_route_keys`: the built store's route nodes equal `routes`.
   - `test_inherits_binds_stores_renders_are_exact_sets`: for each of those four kinds, `(src, dst, confidence)` equals its section.
   - `test_handled_by_and_calls_precision_and_recall` (Success criterion 2):
@@ -817,11 +817,11 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
     - `http:GET:/api/orders/:` is `handled_by` the inline `$handler_N` only;
     - every `calls` edge out of the lambda's body has `$handler_N` as its source, never the file or `OrderEndpoints.Create`.
   - `test_the_index_is_the_same_twice` (Success criterion 9, rows): two builds of the fixture into two state dirs give identical `edges` rows of the six kinds.
-- [ ] **Step 2: Run the test file once with `PRECISION_MIN = RECALL_MIN = 0.0`** and read the printed shares.
+- [x] **Step 2: Run the test file once with `PRECISION_MIN = RECALL_MIN = 0.0`** and read the printed shares.
   - Shares at or above the spec's starting guesses (0.90 and 0.80): set the floors to the measured shares, rounded down to 0.05.
   - Shares below them: record the misses, edge by edge, in "Measurements". Fix the misses that are bugs in Tasks 3 to 11 in the owning module, with a test in that module's test file. Set the floors only after that.
-- [ ] **Step 3: Run it to see it pass.** Expected: PASS.
-- [ ] **Step 4: Commit.** Message: "Add the K9a C# fixture with its hand-written edges and the precision and recall floors."
+- [x] **Step 3: Run it to see it pass.** Expected: PASS.
+- [x] **Step 4: Commit.** Message: "Add the K9a C# fixture with its hand-written edges and the precision and recall floors."
 
 ---
 
@@ -840,13 +840,13 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
 - Modify: `CLAUDE.md`: a K9a paragraph after K8's, naming the records, the six kinds, the C# modules and the razor reader. It is one paragraph, in the existing style.
 - Modify: `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` (`ENGINE_VERSION`)
 
-- [ ] **Step 1: Write the docs above.**
-- [ ] **Step 2: Add the changelog entries** under `## [Unreleased]`:
+- [x] **Step 1: Write the docs above.**
+- [x] **Step 2: Add the changelog entries** under `## [Unreleased]`:
   - `Added`: "the knowledge graph ties C# routes to their handlers (attribute routes, minimal APIs, MVC convention routes, Razor Pages and Blazor `@page` screens) and records `calls`, `inherits`, `binds` (dependency injection, MediatR, implementations), `stores` (EF Core) and `renders` edges";
   - `Added`: "`.cshtml` and `.razor` files are indexed as the `razor` language";
   - `Changed`: "an MVC controller method with no route template no longer gets a route at `/`; it is reached through the repository's convention routes".
-- [ ] **Step 3: Bump the version** to the next minor past `main`'s. Check it with `git fetch && git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`. Rename `## [Unreleased]` to `## [<version>] - <today>` and open a fresh one.
-- [ ] **Step 4: Verify everything.**
+- [x] **Step 3: Bump the version** to the next minor past `main`'s. Check it with `git fetch && git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`. Rename `## [Unreleased]` to `## [<version>] - <today>` and open a fresh one.
+- [x] **Step 4: Verify everything.**
   - `test_packaging.py` and `test_portability.py` PASS.
   - `git diff --exit-code agentflow/tests/fixtures/explain/` shows no diff.
   - `bin/agentflow validate` prints `0 warnings`.
@@ -858,7 +858,7 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
     - the store size before and after.
 
     These are observed, not gating (Success criteria, "Observed on the two real indexes").
-- [ ] **Step 5: Commit.** Message: "Document the K9a C# facts and release <version>."
+- [x] **Step 5: Commit.** Message: "Document the K9a C# facts and release <version>."
 
 Then run the final whole-branch review with the `security-auditor` agent. Its focus:
 - `graph_razor.py`'s patterns (backtracking, line and file caps, what reaches a record);
@@ -874,3 +874,72 @@ Then run the final whole-branch review with the `security-auditor` agent. Its fo
 - Messages, gRPC clients and cross-repository continuation: K9d.
 - The schema, client state and the `domain` view: K9e. Commands and jobs: K9f.
 - Blazor child components in markup, and a generic `@model`. Spec §1 says markup is never read.
+
+## Measurements
+
+Task 1's record, taken on 2026-12-05 before any K9a-cs code. The scratch scripts (`graph_store.open_read` over each live store, and `git` over the repository) lived outside the repository and are not kept. Counts are exact; the shares are rounded to four places.
+
+**The repositories.** `agentflow workspace list --json` holds 17 repositories, 6 of them `live` besides this one. Chosen:
+
+- **C# web repository with controllers:** `Tiva.PGB.BFF` (56 `*Controller.cs` files, 305 `route` nodes). The index is at `964237aa`, which is `origin/master` (the base branch). `Tiva.PGB.IdentityServer` (94 `route` nodes) is the cross-check.
+- **TypeScript backend:** none. No repository of the workspace has one: the `.ts`/`.tsx` files of `customers-support-agentic-ai` (`webadmin/`) and of `Tiva.PGB.Client` are frontends, and neither store holds a `route` node in a `.ts`, `.tsx` or `.js` file. The one non-C# evidence is `customers-support-agentic-ai`'s Python routes (232 `route` nodes: 220 in `.py` files and 12 from OpenAPI `.json`), which have the same shape as a decorated TypeScript handler (the route line above the handler). **Task 12's labelled sample must include a TypeScript backend** (K9a-node's plan owns it): this plan has no measurement for one.
+
+**Step 2, the handler rule** (a route's line against the `symbol` nodes of its file; "member" means a symbol that is not a class, interface, record, struct or enum):
+
+| Repository | Routes | A member contains the route line | + first member starting 1 / 2 / 3 / 5 lines below | None |
+|---|---|---|---|---|
+| `Tiva.PGB.BFF` | 305 | 304 (0.9967) | +0 / +0 / +0 / +0 (0.9967 each) | 1, its next member is 17 lines below |
+| `Tiva.PGB.IdentityServer` | 94 | 92 (0.9787) | +0 / +0 / +0 / +0 (0.9787 each) | 2, their next members are 11 and 18 lines below |
+| `customers-support-agentic-ai` (Python, decorated) | 232 | 67 (0.2888) | +135 / +135 / +138 / +145 (0.8707 / 0.8707 / 0.8836 / 0.9138) | 12 (the OpenAPI routes, which have no handler) |
+
+- In C# the route line is the method's own line, so containment gives the whole share and a window adds nothing: the plateau starts at window 0, and 3 is on it. The only routes left over sit 11 to 18 lines from a member, where a window wide enough to take them would bind a neighbour.
+- In the Python repository a decorated handler sits 1 line below its route for 135 of 220 routes; windows 3 and 5 add 3 and 7 more. That is a slow tail, not a plateau: a window of 5 or more would start to take other members' routes, which the C# data does not need.
+- **`HANDLER_WINDOW = 3`** (unchanged). Task 8 keeps the `heuristic` fallback at `(route.line, route.line + 3]`.
+
+**Step 3, routes no reader sees** (`git grep -cE` on the base branch's tree):
+
+| Pattern | `Tiva.PGB.BFF` | `Tiva.APIGateway` | `Tiva.PGB.IdentityServer` | `customers-support-agentic-ai` | `Tiva.PGB.Client` |
+|---|---|---|---|---|---|
+| `\.Map(Get\|Post\|Put\|Delete\|Patch\|Methods\|Group)\(` in `*.cs` | 0 | 0 | 0 | not C# | not C# |
+| `\b(app\|router\|fastify)\.(get\|post\|put\|delete\|patch\|use)\(` in `*.ts`, `*.js` | not run | not run | not run | 0 | 0 |
+
+The BFF count ran on the indexed commit; the `Tiva.APIGateway` and `Tiva.PGB.IdentityServer` counts ran on each checkout's `HEAD`. No repository of the workspace uses minimal APIs or an Express-style router, so the share of routes no reader sees is 0 on this evidence, for the C# repositories and for the two with TypeScript. As a control, `\[Http(Get|Post|Put|Delete|Patch)` finds 309 lines in the BFF's 56 controller files against 305 `route` nodes. Four lines do not make a node (a duplicate key, a commented-out line or an attribute on a non-action); that difference was not traced.
+
+**Step 4, calls through wiring** (the 56 `Tiva.PGB.BFF` controller files; comments removed; "member call" is every `.name(` or `.name<T>(`, 437 in all):
+
+| Share | Calls | Of 437 |
+|---|---|---|
+| A call on a field or constructor parameter typed `I<Upper>…`, a mediator type excluded | 0 | 0.0000 |
+| `.Send(` or `.Publish(` on a mediator-typed field declared in the same file | 0 | 0.0000 |
+| `.Send(` or `.Publish(` on `Mediator`, the field the base class declares | 309 | 0.7071 |
+
+- Every controller has `public XController(IMediator mediator) : base(mediator)` and no field of its own; `Mediator` is `protected IMediator Mediator;` in `CustomBaseApiController` (`Presentation/Controllers/CustomBaseApiController.cs:17`). 70.7% of the controllers' member calls are `Mediator.Send(`, and all of them reach the handler through the base class's field. **Task 8's `TypeScope` must therefore resolve a receiver that is an inherited field** (depth-bounded by `INHERIT_DEPTH`), and Task 11's fixtures need a controller whose mediator is inherited, not constructor-bound in the same file. A scope that reads only the file's own fields would resolve none of the 309.
+- The BFF's controllers call no domain service directly: the `I<Upper>` share is for these files only. The handlers behind `Send` are a different set of files and were not measured.
+
+**Task 12, the floors** (the spec's starting guesses were 0.90 precision and 0.80 recall; measured on 2026-12-05 by `test_graph_k9_csharp.py` with both floors at 0.0, on `fixtures/graph/k9-csharp`, 23 files, built with the real grammars):
+
+| Share | Measured | Floor set | Definition |
+|---|---|---|---|
+| Precision | 1.000 | `PRECISION_MIN = 1.0` | the found `exact` `calls` and `handled_by` edges that are in the hand-written expected set as `exact` |
+| Recall | 1.000 | `RECALL_MIN = 1.0` | the expected `calls` and `handled_by` edges found, a `heuristic` edge counting as found (4 heuristic edges: the Razor Page's two handlers, the Blazor screen's component and the tag helper's call) |
+
+- Both shares are at or above the spec's guesses, so no miss is recorded and nothing in Tasks 3 to 11 was changed. The floors are the measured shares rounded down to 0.05, which on a fixture of 16 expected `calls` and 12 expected `handled_by` edges is the whole set: one missed or wrong edge fails the test. They are floors for this fixture only; a real repository's shares (the BFF's inherited-field mediator calls above) are not claimed by them, and the fixture's controller injects its mediator into a field of its own, as the task text says, because the inherited-field receiver is covered by Task 8's tests.
+- The other four kinds (`inherits`, `binds`, `stores`, `renders`) are exact sets, not shares.
+
+## Java check
+
+Spec §4 asks that "C#'s adapter design must carry [Java] without a rewrite". Task 6's tables (`REGISTER`, `HANDLER_BASES`, `ENTITY_CONTAINERS`, `ENTITY_SETS`, whose second use is the `store_receiver` row) give three wire kinds: `register`, `handles` and `entity`. A name triggers a row; the reading of arguments, generic arguments and call chains is the per-language reader's (`graph_bind_csharp.read`, and in K9c a Java one). A family "fits" when a table row plus that reader covers it.
+
+| Java family | Row kinds it needs | Fits the tables as Task 6 shapes them? | What is missing |
+|---|---|---|---|
+| Spring `@Service`, `@Component`, `@Repository` beans (and `@Bean` methods) | `register` | No row: the trigger is an annotation on a class (or a method's return type), not a call name | **K9c addition:** a `REGISTER_ANNOTATIONS` table (annotation name to the wire `Wire("register", <interface it implements>, <class>)`; for `@Bean`, the method's return type) |
+| `@Autowired` and constructor injection | none | Yes: this is the consuming side, a typed field or constructor parameter, which the `TypeScope` already reads for C# | Nothing in `graph_bind`. The Java walker's scope reads `@Autowired` fields, constructor parameters and Lombok `final` fields; `@Qualifier` and `@Primary` pick among several implementations, which is the resolver's `MAX_SAME_NAME` fallback, not a table |
+| Guice `bind(I).to(T)` | `register` | Yes: `REGISTER["java"] = frozenset({"bind"})`, and the `graph_bind_java` reader climbs the chain to `.to(`, as the C# reader reads `typeof(I), typeof(T)` | A reader, no table field. `bind(I.class).toInstance(...)` gives no wire (one type) |
+| Spring Data `JpaRepository<T, ID>` | `store_receiver` (derived from the receiver type's base, not a generic argument of the receiver) | No row: C#'s `ENTITY_SETS` names a type whose own generic argument is the entity | **K9c addition:** a `STORE_BASES` table (base name to the index of the generic argument that is the entity: `JpaRepository`, `CrudRepository`, `ListCrudRepository`, `PagingAndSortingRepository` at 0), giving `Wire("entity", "<Interface>", T)`. The `entity` wire's `src` has no `.<Member>` part here; Task 9's consumer must accept that |
+| JPA `@Entity` with an `EntityManager` | `entity_container` (none: there is no container class) and `store_receiver` (derived from a call argument, `em.persist(x)`, `em.find(X.class, id)`) | No row for either | **K9c addition:** an `ENTITY_ANNOTATIONS` table (`Entity`, `Table`, which gives `Wire("entity", "<Class>", "<Class>")`) and a `STORE_CALLS` table (receiver type to `{method: argument position}`, e.g. `EntityManager: {persist: 0, merge: 0, remove: 0, find: 0}`). C#'s own `Set<T>()` and `Add(entity)` forms would use the same table later |
+
+**Verdict: the design carries Java without a rewrite.** Every family is either covered by an existing row plus a reader (Guice, `@Autowired`) or needs a new table (`REGISTER_ANNOTATIONS`, `STORE_BASES`, `ENTITY_ANNOTATIONS`, `STORE_CALLS`, all K9c additions). None needs a change to the fields of an existing row, and the three wire kinds (`register`, `handles`, `entity`) and the `Wire(kind, src, dst, line)` shape are enough for all five. Task 6's table shape stands as written. Out of the five families, Spring's `ApplicationListener<E>` fits `HANDLER_BASES` as it is (`{"ApplicationListener": "onApplicationEvent"}`), and `@EventListener` would be another annotation-triggered table.
+
+## Task 13: the build on the measured repository
+
+Not taken in the build step: `agentflow graph build` refuses inside a run (`AGENTFLOW_RUN` is set), and it would rewrite the user's live store of `Tiva.PGB.BFF`. The three observed figures (the share of routes with a `handled_by` edge, the share of symbols with a `calls` edge, the store size before and after) are not gating (Success criteria, "Observed on the two real indexes"); run `agentflow graph build` in `Tiva.PGB.BFF` after merging, note its first-build size against the pre-K9a store, and compare with the Step 2 and Step 4 shares above.

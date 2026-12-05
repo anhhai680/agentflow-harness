@@ -440,6 +440,8 @@ def _max_line(facts: Facts) -> int:
     lines += [link.line for link in facts.links]
     lines += [route.line for route in facts.routes]
     lines += [call.line for call in facts.calls]
+    for extra in (facts.binds, facts.wires, facts.conventions, facts.actions):
+        lines += [record.line for record in extra]
     return max(lines)
 
 
