@@ -447,7 +447,7 @@ row. K9d connects them to the flow and widens what is matched.
   normalised name (case and separators folded, a prefix common to most repositories of the workspace dropped), by
   declared image or service name, by a contract the provider offers, and by message and gRPC keys both sides use,
   then lists each candidate with its evidence. The `repos` view and a flow draw proposals dashed and labelled
-  `proposed`. `graph links confirm <n>` appends the pair to the user's `workspace.calls` through
+  `proposed`. `graph links confirm <n>` (`<n>` is the pair's 6-hex id that `propose` prints, Decision 48) appends the pair to the user's `workspace.calls` through
   `config_edit.py`'s user-file writer (the path `save_user` uses: no symlink followed, refused inside a run), skips a
   line already there and prints each line it adds (Decision 20); only confirmed pairs reach a
   prompt, a PR body or the context pack, which keeps K3c's gate exactly as it is. A pack can propose nothing: its
@@ -528,9 +528,11 @@ network.
   signature, repository, index commit and age, degree in and out by edge kind, and the count of its `exact` and
   `heuristic` edges; for a route its method and template, for a repository its files, routes, packages and links
   by grain, for a link its eight checked values. Its actions open the node's flow, module or trace and copy its
-  key. The panel reads `GET /api/graph/node?id=`, which takes only an id the current answer holds, and shows only
-  structured, cleaned values: no doc text, summary, comment or model-written answer, and of a sibling only its
-  link row, as K6 allows today.
+  key. The panel reads `GET /api/graph/node?id=`, which takes a store node id of a kind a click may draw
+  (Decision 45), and shows only structured, cleaned values: no doc text, summary, comment or model-written answer,
+  and of a sibling only its link row, as K6 allows today. A repository's and a link's values (which have no key the
+  browser may hold) arrive inside the `/api/graph` answer as structured, cleaned `attrs` on the node, and the panel
+  reads them from there; "Expand" and the node route are offered only on a node that has a key.
 - **Patterns.** "Colour by" kind, repository, directory or cluster. A cluster is computed in `graph_diagram.py`
   (directories by default; a deterministic label propagation over the drawn edges on request), drawn as a soft
   hull with its name. The legend's toggles hide node kinds and edge kinds, and three switches light the hubs (the
@@ -569,11 +571,16 @@ network.
   26), ranked by `context_pack.py`, which already gates every identifier
   through `SAFE_ID`. Deeper answers are the agent's to ask for, through `graph flow` (§8), so the prompt stays small.
 - **Through MCP.** The server gains `graph_flow` and `graph_card`. Every tool gains `format` (`outline`, the default
-  for `graph_flow` and `graph_card`, or `json`) and a reply cap with a "cut: N more" line, since an agent pays for
-  every token of a reply. Every tool gains an optional `repo` (a workspace member's id or label, as `graph status
-  --all` prints it) so a session opened at a workspace can follow a flow into a sibling; a sibling's store is opened
-  as hostile input, as `graph_workspace` opens it, and only an indexed member is reachable. Inside a run, a `repo`
-  other than the run's own is refused, and the tools read the pinned snapshot and links only, as today.
+  for `graph_flow` and `graph_card`, or `json`). An `outline` reply is capped at `REPLY_MAX_LINES` (200, an engine
+  constant) and ends in `cut: N more lines`, since an agent pays for every token of a reply; a `json` reply is never
+  cut, so it stays the CLI's whole output, parseable and bounded by each command's own caps (Decision 46). Every
+  tool gains an optional `repo` (a workspace member's id or label, as `graph status --all` prints it) so a session
+  opened at a workspace can follow a flow into a sibling. The CLI gains no flag for it: the server resolves `repo` to
+  exactly one indexed member (an id first, else a label exactly one member has) and runs the same subcommand with
+  that member's main checkout as its repository and `graph_workspace.settings_for(member)` as its graph settings,
+  never the sibling's pack (§0, as K3a reads a sibling). A sibling's store is opened as hostile input, as
+  `graph_workspace` opens it, and only an indexed member is reachable (Decision 47). Inside a run, a `repo` other
+  than the run's own is refused, and the tools read the pinned snapshot and links only, as today.
 - **Build cost.** `calls`, `inherits` and `handled_by` edges are added beside `references`, so the store grows and every
   run copies it at its start. The store gains an index on edges by destination and kind, so `in` walks are indexed
   lookups. Budgets are in Success criteria 10 and 11.
@@ -619,8 +626,8 @@ pack key is added.
 ## Contracts
 
 API review, 2026-12-05. This section fixes the shapes the Design and Commands sections name. Everything in it is
-additive to K6's interfaces and routes (K6 §1, §7) and to K8's tools (K8 §3, §4), except where Open Questions 17 to
-21 say otherwise; those answers are filed here when they are resolved. Two sets of contracts live in their plans and
+additive to K6's interfaces and routes (K6 §1, §7) and to K8's tools (K8 §3, §4), except for the three changes the
+Amendments section names (Decisions 47 to 49 record how the API review settled them). Two sets of contracts live in their plans and
 are not repeated: the K9a fact records (`Ref.how`, `Route.handler`, `Bind`, `Wire`, `Convention`, `Action`), in the
 K9a-cs and K9a-node plans' Interfaces (Decision 44), and K9w's (`graph_refresh.Status`, `graph_report.status_json`'s
 `behind` and `dropped`, `graph_view.freshness()`), in the K9w plan's Interfaces.
@@ -733,7 +740,7 @@ at most once unless the table says it repeats, and no value from the browser app
 | Name | Views | Value |
 |---|---|---|
 | `view` | | gains `domain` (K9e) and `neighbours` (K9v) |
-| `target` | `neighbours`: required, a store node id (C3's node identity, Open Question 17); `domain`: optional | 1 to 512 characters |
+| `target` | `neighbours`: required, a store node id of a kind `CLICKABLE` lists (Decision 45); `domain`: optional | 1 to 512 characters |
 | `direction` | `flow` | `out` (default) or `in` |
 | `expand` | `module` | a directory the answer holds; repeats, at most `graph_walk.EXPAND_MAX` times (a constant the K9e plan sets) |
 | `why` | `flow`, `domain` | `1`; absent means off |
@@ -745,14 +752,18 @@ for `repos` and `target`, generalised). `view=neighbours` answers a diagram of t
 one hop each way over every edge kind, and the page merges it into the drawn map by `key`.
 
 The answer `as_json(d)` gains, all additive: per node `degree` (an integer) and `cluster` (a `clusters` id or `""`)
-and `seed` (`[x, y]`, integers); per edge `kind`, `count`, `cycle` and `proposed` (`dashed` stays, true when the edge
+and `seed` (`[x, y]`, integers) and `attrs` (a flat object of cleaned, structured values, set only on a `repo` or
+`link` node: a repository's counts, index commit and age, a link's eight checked values; `{}` elsewhere); per edge `kind`, `count`, `cycle` and `proposed` (`dashed` stays, true when the edge
 is `heuristic` or `proposed`); and at the top `clusters` (`[{"id": "c0", "label": "<cleaned>", "more": 0}]`, `[]`
 when the view has none), and, for `flow`, `direction`, `tests` and `tests_total`. `graph_diagram.CLICKABLE` gains
 each store node kind K9 adds that a click can draw (the plans list them); `repo:` and `link:` keys still never reach
 the browser.
 
-**`GET /api/graph/node?id=ID`** takes `id` only (required, 1 to 512 characters; which ids, Open Question 17). Its
-200 answer is the details panel's model, not `graph_report.node_json` (which carries `text`):
+**`GET /api/graph/node?id=ID`** takes `id` only (required, 1 to 512 characters): a store node id of a kind
+`CLICKABLE` lists, the same ids `as_json` sends as a node's `key` (Decision 45); the server keeps no copy of a drawn
+answer. An id of any other kind, a `repo:` or `link:` key included, is 400 `unknown node`, and the panel never asks
+for one (their details are the node's `attrs`). Its 200 answer is the details panel's model, not
+`graph_report.node_json` (which carries `text`):
 
 ```json
 {"id": "<store node id>", "kind": "route", "label": "<cleaned>", "path": "orders/api.py", "line": 40,
@@ -762,7 +773,8 @@ the browser.
  "route": {"method": "POST", "template": "/orders"}}
 ```
 
-`route` is `null` for every other kind. A node the store does not hold is 404 `no such node in the index`.
+`route` is `null` for every other kind. A node of a drawable kind the store does not hold is 404
+`no such node in the index`.
 
 **`GET /api/graph/choices?list=NAME[&repo=ID]`**:
 
@@ -805,10 +817,19 @@ def choices(repo: Path, cfg: Config | None, query: Mapping[str, list[str]]) -> t
 
 Every tool gains `format` (`outline` or `json`) and `repo` (string). `outline` is the text the CLI prints without
 `--json`, and `json` is what K8 returns today. The default is `json` for K8's six tools, so their replies are
-unchanged, and `outline` for `graph_flow` and `graph_card` (Decision 9). How a reply is capped, and how `repo`
-reaches a sibling, are Open Questions 18 and 19. A `repo` that names no indexed member is a tool error with the fixed
-text `no such indexed repository in the workspace`; inside a run, any `repo` other than the run's own is a tool error
-with the fixed text `cannot read another repository inside an agentflow run`. Neither echoes the value.
+unchanged, and `outline` for `graph_flow` and `graph_card` (Decision 9).
+
+```python
+# graph_mcp.py
+REPLY_MAX_LINES = 200   # an outline reply keeps this many lines, then one `cut: N more lines` line
+# a json reply is the CLI's stdout byte for byte, never cut (Decision 46)
+# repo -> one Member (graph_workspace; an id, else a label exactly one member has) -> that main checkout and
+#   graph_workspace.settings_for(member); the CLI parser has no --repo flag (Decision 47)
+```
+
+A `repo` that names no indexed member, or a label more than one member has, is a tool error with the fixed text
+`no such indexed repository in the workspace`; inside a run, any `repo` other than the run's own is a tool error with
+the fixed text `cannot read another repository inside an agentflow run`. Neither echoes the value.
 
 ### C5. Links (K9d)
 
@@ -823,7 +844,7 @@ class Evidence:
     line: int
 @dataclass(frozen=True)
 class Proposal:
-    n: str        # the number `confirm` takes (Open Question 20)
+    n: str        # the id `confirm` takes: sha256("<consumer> -> <provider>").hexdigest()[:6] (Decision 48)
     consumer: str # member labels, as a workspace.calls line names them
     provider: str
     evidence: tuple[Evidence, ...]
@@ -836,10 +857,12 @@ def append_calls(lines: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]
 ```
 
 - `graph links propose --json` prints `{"proposals": [{"n", "line": "web -> api", "consumer", "provider",
-  "evidence": [{"kind", "ref", "repo", "path", "line"}]}], "more": 0}`; the text form prints one numbered line per
-  proposal and its evidence under it.
-- `graph links confirm N [N ...]` writes all the named lines or none: an `N` the current list does not hold is exit 2
-  with nothing written. It prints `added: <line>` or `already there: <line>` for each.
+  "evidence": [{"kind", "ref", "repo", "path", "line"}]}], "more": 0}`, where `n` is the 6-hex id; the text form
+  prints one line per proposal, led by its id, and its evidence under it.
+- `graph links confirm N [N ...]` takes ids as `propose` printed them, not positions, so a background refresh
+  (`workspace.graph_refresh: auto`) that changes the list between the two commands cannot make an id name a pair the
+  user did not see. It writes all the named lines or none: an `N` the current list does not hold (or that two pairs
+  of it share) is exit 2 with nothing written. It prints `added: <line>` or `already there: <line>` for each.
 - `graph links export FILE` writes the user's `workspace.calls` lines, one per line, UTF-8, through `safeio`, and
   refuses a `FILE` that exists. `graph links import FILE` reads at most `IMPORT_MAX` (64 KiB), ignores blank lines,
   and refuses the whole file (exit 2, naming the first bad line by its number, never its text) when a line fails
@@ -1048,7 +1071,12 @@ one (the K6 view's roots were a route's whole file, Assumption 3). The proposal'
 `table:`. `graph show` for a symbol lists them. K3c's statement that a call's
 `references` edge goes "from the file node to the route node" stays; K9d adds the continuation beside it. Section 10
 ("Freshness")'s dashboard delta is built by K9w, under the user's `workspace.graph_refresh`. Section 13's MCP server
-gains `format` and `repo`. K6's dashboard drawing (boxes on a layer grid) is replaced by K9v's map; K6's views,
+gains `format` and `repo`. Three earlier decision records change, and their specs stay as they are (completed records
+are not edited afterwards; Decision 49): K3c's decision 1 and amendment 6 keep `workspace.graph` off the Settings page
+"because it widens what crosses", and §0 puts it on the page (a repository with no pack has nowhere else to hold the
+key; Assumption 10); K8's q3 says no tool takes `json` because `--json` is always on, and §7 makes `outline` the
+default of `graph_flow` and `graph_card` (Decision 9); K8 §4 says the server adds no cap, filter or gate and a reply
+is exactly the CLI's, and §7 adds an `outline` reply cap and `repo` (Decisions 46 and 47). K6's dashboard drawing (boxes on a layer grid) is replaced by K9v's map; K6's views,
 routes, label cleaner and Mermaid text stay, and its rule that a diagram is never written to a file holds: the map's
 "Download SVG" is the browser's, not the engine's. The playbook's §14 gets the two user keys, §17 the refresh, and §18 a "Following a flow"
 section in K9b and a "Topology and messages" section in K9d.
@@ -1169,10 +1197,45 @@ Decisions 27 to 44 were confirmed in grilling on 2026-12-05, while planning K9a-
 44. **The plans' decisions live in this spec.** The K9a plans cite these decisions and do not amend the spec at build
     time.
 
+Decisions 45 to 49 were confirmed on 2026-12-05, in the answers to the API review (Contracts section), each as
+recommended.
+
+45. **The browser names a node by a store id of a kind a click may draw.** `GET /api/graph/node` and
+    `view=neighbours` take it, K6's rule that no `repo:` or `link:` key reaches the browser holds, and `CLICKABLE`
+    grows by K9's store kinds. A repository's and a link's details travel as cleaned `attrs` in the `/api/graph`
+    answer, and Expand is offered only on a node with a key. Cost: no click walks again; the routes stay stateless.
+46. **Only an `outline` MCP reply is capped.** `REPLY_MAX_LINES` (200) lines, then `cut: N more lines`. A `json` reply
+    is the CLI's whole output, parseable, bounded by each command's own caps, so K8's six tools answer as today.
+47. **`repo` reaches a sibling in the MCP server, not in the CLI.** The server resolves it to one indexed member and
+    runs the same subcommand over that member's main checkout with `graph_workspace.settings_for(member)`, never
+    the sibling's pack. The fixed refusals in C4 apply unchanged.
+48. **`graph links confirm` takes a pair-derived id.** The first 6 hex characters of the SHA-256 of
+    `<consumer> -> <provider>`, printed by `propose`; a changed list cannot shift it, and an id the current list does
+    not hold writes nothing. `confirm` stays tied to a proposal, so it never writes a pair the user did not see.
+49. **Changes to earlier records are named here, not edited there.** `workspace.graph` on the Settings page (K3c),
+    `outline` as a tool default (K8 q3) and the `outline` reply cap and `repo` (K8 §4) are listed in "Amendments to
+    the proposal"; the K3c and K8 specs stay as the completed records they are.
+
 ## Open Questions
 
-Questions 1 to 16 were resolved in grilling on 2026-12-05 and are kept as a record of what was asked. Questions 17
-to 21 are open, from the API review of 2026-12-05 (the Contracts section).
+All 21 questions are resolved: 1 to 16 in grilling on 2026-12-05, and 17 to 21 in the API review of the same day.
+They are kept as a record of what was asked.
+
+**Resolved (2026-12-05, API review, each as recommended)**
+
+- **Q17 — How the browser names a node.** Store node ids of a kind `CLICKABLE` lists, for both
+  `GET /api/graph/node` and `view=neighbours`; repository and link details are `attrs` in the `/api/graph` answer
+  (Decision 45; §6 Attributes, C3).
+- **Q18 — The MCP reply cap.** Only `outline` replies, `REPLY_MAX_LINES` = 200, ending in `cut: N more lines`; `json`
+  is never cut (Decision 46; §7, C4).
+- **Q19 — How `repo` reaches a sibling.** The server resolves it and uses `graph_workspace.settings_for(member)`; the
+  CLI gains no flag and the sibling's pack is never read (Decision 47; §7, C4).
+- **Q20 — What `N` in `graph links confirm` names.** A 6-hex id derived from the pair, not a position (Decision 48;
+  §5, C5, Commands).
+- **Q21 — Three earlier decision records this spec changes.** Named in "Amendments to the proposal", with the K3c and
+  K8 specs left unedited (Decision 49).
+
+Questions 1 to 16, resolved in grilling:
 
 1. **Resolved: PHP's parser.** K9a is C#, TypeScript and JavaScript; K9c is Python, Java, then Go (Decision 10). PHP
    is read by patterns in K9p (Decision 18). A PHP parser (a pinned tree-sitter package, a reviewed change) is its own
@@ -1200,44 +1263,6 @@ to 21 are open, from the API review of 2026-12-05 (the Contracts section).
 14. **Resolved: Copy SVG, Copy Mermaid and Download SVG**, the download built by the browser (Decision 24, §6).
 15. **Resolved: no canvas renderer.** SVG to 300 nodes; collapse, clusters and filters keep a view under it.
 16. **Resolved: clusters default to directories**, with "cluster by links" as a switch.
-17. **Open: how the browser names a node for `/api/graph/node` and `view=neighbours`.** §6 says both take "only an id
-    the drawn answer holds", but the server keeps no answer, and K6 (§7, decision 8) sends a store key only for a
-    clickable node and never a `repo:` or `link:` key, while the details panel must show a repository's and a link's
-    values too. Options: (A, recommended) both routes take a store node id of a kind whose key `as_json` sends (K6's
-    rule, with `CLICKABLE` grown by K9's store kinds), so "the answer holds" becomes "the store holds, of a kind a
-    click may draw"; a repository's and a link's details travel inside the answer as structured, cleaned `attrs` on
-    the node, and Expand is offered only on a node with a key; (B) both routes repeat the drawn answer's query plus
-    the diagram id (`node=n7`), and the server walks again and answers from that walk, so any drawn node works at the
-    cost of a walk per click; (C) send `repo:` and `link:` keys to the browser, which reverses K6's rule.
-18. **Open: the MCP reply cap.** §7 gives every tool "a reply cap with a 'cut: N more' line", but names no unit or
-    size, and K8 §4 says a reply is exactly the CLI's output and the server adds "no query, cap, filter or gate of its
-    own"; cutting a `json` reply mid-way would also break the JSON. Options: (A, recommended) cap only `outline`
-    replies, at an engine constant `REPLY_MAX_LINES` (200), ending in `cut: N more lines`; a `json` reply stays the
-    CLI's whole output, bounded by each command's own caps (`--max-nodes`, `--limit`, the 200-row lists); (B) cap
-    both forms at a character count, cutting `json` by dropping list items and adding a `"cut"` key; (C) no server
-    cap: the bounds stay the commands' own, and the line is dropped from §7.
-19. **Open: how `repo` reaches a sibling through MCP.** §7 adds `repo` to every tool, but no CLI read command takes a
-    repository (`graph card [REPO]` aside), so K8's "one code path" has no CLI equivalent to run, and the spec does not
-    say whose config the call reads. Options: (A, recommended) the CLI gains nothing; the server resolves `repo` to one
-    indexed member (an id first, else a label exactly one member has) and runs the same subcommand with that member's
-    main checkout as its repository and `graph_workspace.settings_for(member)` as its graph settings, never the
-    sibling's pack (as K3a reads a sibling); (B) every read `graph` subcommand gains `--repo NAME` with the same
-    resolution, and the tool maps to it one to one; (C) `repo` is taken by `graph_flow` and `graph_card` only.
-20. **Open: what `N` in `graph links confirm N` names.** With `workspace.graph_refresh: auto`, a background pass can
-    change the proposals between `propose` and `confirm`, so a position in the list can name a different pair by the
-    time it is confirmed (C5). Options: (A, recommended) `N` is a short id derived from the pair (the first 6 hex of
-    the SHA-256 of `<consumer> -> <provider>`), printed by `propose`, so a changed list cannot shift it, and an id the
-    current list does not hold writes nothing; (B) `N` is the 1-based position in the sorted list, recomputed by
-    `confirm`, which prints each line it adds; (C) `confirm` takes the line itself (`"web -> api"`) instead of `N`.
-21. **Open: three earlier decision records this spec changes.** The API review found that K9 alters decisions other
-    specs record, and left those records as they are: (a) K3c §6 keeps `workspace.graph` off the Settings page,
-    "because it widens what crosses between repositories", and K9 §0 puts it there; (b) K8 q3 says no tool takes
-    `json` because `--json` is always on, and K9 §7 makes `outline` the default of two tools; (c) K8 §4 says the
-    server adds no cap or filter and a reply equals the CLI's, and K9 §7 adds a reply cap and `repo`. Options:
-    (A, recommended) name the three in this spec's "Amendments to the proposal", which already notes the MCP server's
-    `format` and `repo`, and leave the K3c and K8 records unedited, as completed records are; (B) also add a dated
-    "Amended by K9" line to each of the two specs; (C) reconsider (a) and keep `workspace.graph` off the Settings
-    page, with only `workspace.graph_refresh` on it.
 
 ## Next step
 
