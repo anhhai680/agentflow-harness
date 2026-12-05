@@ -49,7 +49,8 @@ that `graph_model.check_facts` would refuse is dropped and counted in one note p
 with a note, so the facts are always accepted.
 
 It also reads ASP.NET Core routes, `HttpClient` and `HttpRequestMessage` calls and Refit interfaces
-(`graph_http_csharp`, over the same tree, which the attribute rules above do not touch).
+(`graph_http_csharp`, over the same tree, which the attribute rules above do not touch), and MVC's convention routes,
+conventional actions and `View()` calls (`graph_pages_csharp`, the same way).
 
 The worker process imports this module, so it uses the standard library and `graph_model` only.
 """
@@ -58,6 +59,8 @@ from __future__ import annotations
 
 from agentflow.graph_http import inline_handler
 from agentflow.graph_http_csharp import read as read_http
+from agentflow.graph_pages_csharp import conventional
+from agentflow.graph_pages_csharp import read as read_pages
 from agentflow.graph_model import (
     BIND_ARGS_MAX,
     DOC_MAX,
@@ -188,10 +191,13 @@ class Walk(Base):
         imports = cut_rows(imports, MAX_IMPORTS, "imports", notes)
         refs = cut_rows(refs, MAX_REFS, "references", notes)
         binds = cut_rows(binds, MAX_BINDS, "binds", notes)
-        http = read_http(self, root, imports)
+        http = read_http(self, root, imports, conventional)
         notes.extend(http.notes())
+        mvc = read_pages(self, root)
+        notes.extend(mvc.notes())
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), package=package,
-                     notes=tuple(notes), routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds))
+                     notes=tuple(notes), routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds),
+                     wires=tuple(mvc.wires), conventions=tuple(mvc.conventions), actions=tuple(mvc.actions))
 
     def unique_defs(self) -> list[Def]:
         """The definitions in document order, an overload's later ones left out."""

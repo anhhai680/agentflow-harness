@@ -409,7 +409,7 @@ def controller_paths(view_file: str, controller: str, area: str) -> list[str]
   - `view_paths` gives `<D>/Views/<C>/<V>.cshtml`, then `<D>/Views/Shared/<V>.cshtml`, for each ancestor `D` of the controller file, nearest first, at most `VIEW_DEPTH`. With an area it gives `<D>/Areas/<A>/Views/<C>/<V>.cshtml` and `<D>/Areas/<A>/Views/Shared/<V>.cshtml` first.
   - `controller_paths` gives `<D>/Controllers/<C>Controller.cs` (and the `Areas/<A>/Controllers/` form first, with an area) for each ancestor `D` of the view file, nearest first, at most `VIEW_DEPTH`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_expand_the_default_template`: `expand_convention(DEFAULT_TEMPLATE, "", "HomeController", "Index")` is `["/", "/Home", "/Home/Index", "/Home/Index/{id?}"]` in some fixed order. `("OrdersController", "Edit")` gives `["/Orders/Edit", "/Orders/Edit/{id?}"]`.
   - `test_expand_areas`:
     - `("{area:exists}/{controller=Home}/{action=Index}/{id?}", "", "AdminController", "Index")` with action area `"Ops"` includes `"/Ops/Admin"`;
@@ -426,12 +426,12 @@ def controller_paths(view_file: str, controller: str, area: str) -> list[str]
 
     An `[ApiController] class OrdersController` with `[HttpGet("{id}")]` gives its K3c route and no `Action`.
   - `test_view_wires`: `return View();` in `HomeController.Index` gives `Wire("view", "HomeController.Index", "", line)`. `View("Saved")` gives `dst == "Saved"`. `View("~/Views/X.cshtml")` gives no wire and `views_skipped: 1`.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
   - `Walk.facts` adds `conventions`, `actions` and the view `wires` to `Facts`, and the `Pages` notes to `notes`.
   - The reading walks the same tree with its own explicit stack, and reads at most `SCAN` positions of every list, as `graph_http_csharp` does.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_syntax_csharp.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read MVC convention routes, conventional actions and View calls from C#."
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_syntax_csharp.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read MVC convention routes, conventional actions and View calls from C#."
 
 ---
 

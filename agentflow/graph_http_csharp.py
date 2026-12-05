@@ -32,7 +32,7 @@ HttpMethod.<Verb>, path)`. A Refit interface (`using Refit;`) gives a `declared`
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from agentflow.graph_http import (
     OPERANDS_MAX,
@@ -75,11 +75,13 @@ _TOKEN = re.compile(r"\[([^\[\]]*)\]")
 _ABSENT = object()  # an attribute with no template argument
 
 
-def read(walk, root, imports: Sequence[Import]) -> Found:
+def read(walk, root, imports: Sequence[Import], conventional: Callable[[object, object], bool] | None = None) -> Found:
     """The routes and calls of one C# file, and the counts of what was dropped.
 
     `walk` is the file's `graph_syntax_csharp.Walk` (its `text`, `line` and `doc`); `root` is the tree's root node.
-    Never raises on a tree."""
+    `conventional(walk, class_node)` says whether a class is routed by convention (`graph_pages_csharp.conventional`;
+    it is passed in because that module imports this one): such a class's methods give a route only for a template of
+    their own. Never raises on a tree."""
     found = Found()
     refit = imports_any(imports, REFIT_GATE)
     groups: dict[tuple[str, str], str | None] = {}  # (scope, variable) -> a group's prefix, None when it is not known
@@ -92,7 +94,7 @@ def read(walk, root, imports: Sequence[Import]) -> Found:
         if kind == "lambda_expression":
             scope = handlers.pop(node.start_byte, scope)
         if kind == "class_declaration":
-            _class(walk, node, outer, found)
+            _class(walk, node, outer, found, conventional)
         elif kind == "interface_declaration" and refit:
             _interface(walk, node, found)
         elif kind == "invocation_expression":
@@ -343,8 +345,9 @@ def _tokens(raw: str, controller: str, action: str) -> str | None:
     return None if bad or "[" in out or "]" in out else out
 
 
-def _class(walk, node, outer: str, found: Found) -> None:
-    """The routes of the handlers of one class, when it is a controller."""
+def _class(walk, node, outer: str, found: Found, conventional: Callable[[object, object], bool] | None = None) -> None:
+    """The routes of the handlers of one class, when it is a controller. A conventional class's methods give a route
+    only for a template of their own: the others are its actions (`graph_pages_csharp`)."""
     name_node = node.child_by_field_name("name")
     cname = walk.text(name_node) if name_node is not None else ""
     attrs, _, over = _attributes(walk, node, CLASS_ATTRIBUTES, ATTRIBUTES_PER_DECL)
@@ -367,17 +370,19 @@ def _class(walk, node, outer: str, found: Found) -> None:
     if body is None:
         return
     qualified = outer + cname
+    by_convention = conventional is not None and conventional(walk, node)
     pending: list = []
     for member in body.named_children:
         if member.type in _COMMENTS:
             pending.append(member)
             continue
         if member.type == "method_declaration":
-            _handler(walk, member, qualified, short, prefixes or [""], pending, found)
+            _handler(walk, member, qualified, short, prefixes or [""], pending, found, by_convention)
         pending = []
 
 
-def _handler(walk, method, qualified: str, short: str, prefixes: list[str | None], pending: list, found: Found) -> None:
+def _handler(walk, method, qualified: str, short: str, prefixes: list[str | None], pending: list, found: Found,
+             by_convention: bool = False) -> None:
     name_node = method.child_by_field_name("name")
     mname = walk.text(name_node) if name_node is not None and name_node.type == "identifier" else ""
     attrs, first, over = _attributes(walk, method, HANDLER_ATTRIBUTES, ATTRIBUTES_PER_DECL)
@@ -412,7 +417,7 @@ def _handler(walk, method, qualified: str, short: str, prefixes: list[str | None
     jobs: list[tuple[str, str | None]] = [(verb, template) for verbs, template in templated for verb in verbs]
     if templates:
         jobs += [(verb, template) for verb in (plain or ("ANY",)) for template in templates]
-    else:
+    elif not by_convention:  # a verb attribute with no template, in a conventional class, is an action and no route
         jobs += [(verb, "") for verb in plain]
     if not jobs:
         return

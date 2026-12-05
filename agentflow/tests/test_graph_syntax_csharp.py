@@ -601,7 +601,7 @@ def test_attribute_names_are_matched_by_their_last_name_without_the_suffix(exact
     ('[HttpGet("a/[[x]")]', None),
 ])
 def test_every_verb_attribute_and_template_form(exact, attr, want):
-    f = _http(exact, _controller(f"    {attr} public int Do() => 1;", ""))
+    f = _http(exact, _controller(f"    {attr} public int Do() => 1;", "[ApiController]"))  # a conventional class has actions, not these routes
     if want is None:
         assert f.routes == () and f.notes == ("routes_skipped: 1",)
         return
@@ -615,7 +615,7 @@ def test_prefixes_join_and_a_rooted_template_ignores_them(exact):
     f = _http(exact, _controller(body, '[Route("/api/v1/[controller]/")]'))
     assert [(r.method, r.path) for r in f.routes] == [
         ("GET", "/api/v1/Items"), ("GET", "/api/v1/Items"), ("GET", "/r"), ("GET", "/api/v1/Items/D"), ("ANY", "/r2")]
-    root = _http(exact, _controller('    [HttpGet] public int A() => 1;', ""))
+    root = _http(exact, _controller('    [HttpGet] public int A() => 1;', "[ApiController]"))
     assert [r.path for r in root.routes] == ["/"]
 
 
@@ -731,7 +731,7 @@ def test_thousands_of_attribute_lists_on_a_class_cost_one_skip_not_time(exact):
 def test_a_huge_argument_list_is_cut_fast(exact):
     args = ", ".join('"GET"' for _ in range(20000))
     t0 = time.monotonic()
-    f = _http(exact, _controller(f"    [AcceptVerbs({args})] public int X() => 1;", ""))
+    f = _http(exact, _controller(f"    [AcceptVerbs({args})] public int X() => 1;", "[ApiController]"))
     assert time.monotonic() - t0 < LINEAR_S
     assert [(r.method, r.path) for r in f.routes] == [("GET", "/")] and f.notes == ("routes_skipped: 1",)
 
