@@ -109,16 +109,20 @@ def impact_block(result: graph_impact.Impact, links: graph_links.LinkSet, provid
         index.setdefault(id(row), n)  # `impact` hands back the same row objects it was given
     lines: list[tuple[str, str]] = []
     total = 0
+    dates: list[str] = []
     for group in result.outside:
         total += len(group.rows) + group.more
         commit = _COMMIT_DROP.sub("", str(group.commit))[:7]
         date = graph_impact.indexed_on(group.built_at)
+        if date != graph_impact.DATE_UNKNOWN:
+            dates.append(date)  # `YYYY-MM-DD`, so the least string is the oldest day
         for row in group.rows:
             ident = f"link:{provider}:{row.consumer}:{index.get(id(row), -1)}"
             if id(row) in index and context_pack.SAFE_ID.fullmatch(ident) and len(lines) < context_pack.IMPACT_LINES:
                 lines.append((ident, f"- {group.label} (index at {commit}, {date}): {graph_impact.row_text(row)}"))
     more = total - len(lines) + result.dropped + result.repos_more
-    return context_pack.ImpactBlock(tuple(lines), more, len([rid for rid in links.repos if rid != provider]))
+    return context_pack.ImpactBlock(tuple(lines), more, len([rid for rid in links.repos if rid != provider]),
+                                    min(dates, default=""))
 
 
 def record_stale(run: Run, reason: str) -> None:

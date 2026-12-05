@@ -364,14 +364,14 @@ def main(argv: Sequence[str]) -> int       # `--repo PATH` (repeatable); prints 
 **Interfaces:**
 - Produces: `context_pack.ImpactBlock.oldest: str = ""` (a `YYYY-MM-DD` date or `""`, the last field); `context_pack.IMPACT_HEADING_DATED = "Used outside this repository (each repository as it was last indexed, the oldest on {date}; nothing there was changed):"`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_impact_heading_names_the_oldest_index`: `oldest="2026-12-01"` renders `IMPACT_HEADING_DATED` with that date.
   - `test_impact_heading_without_a_date_is_unchanged`: with `""` or `"2026-13-99x"` (fails `^\d{4}-\d{2}-\d{2}$`), the heading is today's `IMPACT_HEADING`.
   - `test_impact_block_oldest_is_the_earliest_group_date`: groups with `built_at` on 2026-12-01 and 2026-12-03 give `oldest == "2026-12-01"`; a group whose date is `graph_impact.DATE_UNKNOWN` is ignored.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_context_pack.py agentflow/tests/test_graph_lane.py -k "oldest or impact_heading"`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `_group` uses the dated heading only when `oldest` matches the regex; the heading counts toward the token cap as before.
-- [ ] **Step 4: Run the tests to see them pass**, plus the whole of `test_context_pack.py` and `test_graph_lane.py` (the cap tests included). Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Name the oldest sibling index's date in the run's Used outside this repository group."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_context_pack.py agentflow/tests/test_graph_lane.py -k "oldest or impact_heading"`. Expected: FAIL.
+- [x] **Step 3: Implement.** `_group` uses the dated heading only when `oldest` matches the regex; the heading counts toward the token cap as before.
+- [x] **Step 4: Run the tests to see them pass**, plus the whole of `test_context_pack.py` and `test_graph_lane.py` (the cap tests included). Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Name the oldest sibling index's date in the run's Used outside this repository group."
 
 ---
 
