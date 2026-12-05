@@ -165,7 +165,7 @@ class Action: controller: str; action: str; method: str; area: str; line: int   
 
 - `route_key(route)`: `screen:<path>` for `kind == "screen"`; `http` and `rpc` keys are unchanged.
 
-- [ ] **Step 1: Write the failing tests** in `test_graph_model.py`:
+- [x] **Step 1: Write the failing tests** in `test_graph_model.py`:
   - `test_new_records_round_trip`: `check_facts(to_json(f), "csharp", 50) == f`, where `f` holds one record of each new kind, a `Ref` with `how="call"` and a `Route` with `handler="Program.$handler_12"`.
   - `test_ref_how_must_be_known`: `how="invoke"` refuses the whole reply (None).
   - `test_bind_checks`: each of these gives None:
@@ -197,15 +197,15 @@ class Action: controller: str; action: str; method: str; area: str; line: int   
   - `test_caps`: `MAX_BINDS + 1` binds refuses the reply, and so do `CONVENTIONS_MAX + 1` conventions.
   - `test_a_cached_row_from_before_k9_loads` (Testing strategy): a dict with no `binds`, `wires`, `conventions` or `actions` key, whose refs have no `how` and whose routes have no `handler`, loads with `cached=True` (all empty, `how == ""`, `handler == ""`). The same dict with `cached=False` gives None.
   - `test_edge_kinds_are_additive`: `EDGE_KINDS[:9]` equals the K8 tuple, written out in the test, and the six new kinds follow in the order above.
-- [ ] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_model.py --import-mode=prepend -q`. Expected: FAIL, `ImportError` or `AttributeError`.
-- [ ] **Step 3: Implement it.**
+- [x] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_model.py --import-mode=prepend -q`. Expected: FAIL, `ImportError` or `AttributeError`.
+- [x] **Step 3: Implement it.**
   - Keep the dataclass field order above, so that every existing positional `Ref(...)` and `Route(...)` call still works.
   - `to_json` writes `args` as a list.
   - The convention template pattern is `[A-Za-z0-9._@+/{}=?:*~-]{0,200}`, with no `..` segment.
   - For a cached row, extend the existing "absent keys" rule to `LATE_FIELDS`, and fill a missing `how` or `handler` on each record.
   - Update the module docstring's paragraph on `check_facts`.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_resolve.py`, `test_graph_build.py` and `test_graph_store.py`. Expected: PASS. Nothing else changed behaviour.
-- [ ] **Step 5: Commit.** Message: "Add the K9 fact records, the screen route kind and six edge kinds to the graph model."
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_resolve.py`, `test_graph_build.py` and `test_graph_store.py`. Expected: PASS. Nothing else changed behaviour.
+- [x] **Step 5: Commit.** Message: "Add the K9 fact records, the screen route kind and six edge kinds to the graph model."
 
 ---
 

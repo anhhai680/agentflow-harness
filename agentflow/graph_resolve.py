@@ -185,7 +185,9 @@ def _route_signature(route: Route) -> str:
 
 
 def route_key(route: Route) -> str:
-    """The key a route is found by: `http:<METHOD>:<template>`, or `grpc:<path>` for an RPC."""
+    """The key a route is found by: `http:<METHOD>:<template>`, `grpc:<path>` for an RPC, `screen:<path>` for a screen."""
+    if route.kind == "screen":
+        return f"screen:{route.path}"
     return f"http:{route.method}:{route.path}" if route.kind == "http" else f"grpc:{route.path}"
 
 

@@ -3,7 +3,9 @@
 An extractor (Python `ast`, Markdown, manifests, tree-sitter) reads one file's bytes and returns `Facts`. For
 tree-sitter that happens in a child process that sends the facts back as JSON, so what arrives is untrusted:
 `check_facts` accepts it only when it is a mapping of exactly the `Facts` fields, every list is within its cap,
-every name is plain ASCII, every enumerated field is known and every line lies inside the file. Free text
+every name is plain ASCII, every enumerated field is known and every line lies inside the file. K9's records
+(`Bind`, `Wire`, `Convention`, `Action`, a ref's `how`, a route's `handler`) are checked the same way; a cached row
+written before they existed may lack them (`LATE_FIELDS`), a fresh reply may not. Free text
 (signatures, doc lines, section text) is cleaned of control characters and cut to its limit, never refused.
 `Node` and `Edge` are what the resolver builds from the facts.
 
@@ -18,7 +20,8 @@ from dataclasses import dataclass, field
 SCHEMA_VERSION = 2  # 2: the context layer's kinds (item, lesson, run, answer, pr; specifies, implements, touches)
 NODE_KINDS = ("file", "symbol", "doc", "section", "decision", "question", "requirement", "package", "provides", "needs",
               "item", "lesson", "run", "answer", "pr", "route")
-EDGE_KINDS = ("contains", "imports", "references", "tests", "depends_on", "mentions", "specifies", "implements", "touches")
+EDGE_KINDS = ("contains", "imports", "references", "tests", "depends_on", "mentions", "specifies", "implements", "touches",
+              "handled_by", "calls", "inherits", "binds", "stores", "renders")  # the last six are K9's flow edges
 SYNTAX_LANGS = ("typescript", "tsx", "javascript", "csharp", "java", "go")  # the languages tree-sitter parses exactly
 COARSE_ONLY = ("kotlin", "rust", "ruby", "php", "swift", "scala", "c", "cpp")  # read only by the coarse extractor
 LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", "proto", "openapi", *COARSE_ONLY)
@@ -37,7 +40,10 @@ EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so ca
     "openapi": "1",
 }  # COARSE_ONLY languages have none: their facts carry COARSE_VERSION
 
-ROUTE_KINDS = ("http", "rpc")
+ROUTE_KINDS = ("http", "rpc", "screen")  # a screen is a page the user opens: no method, a key template for a path
+REF_HOWS = ("", "call", "construct", "inherit", "type", "decorate", "render")  # why a name is referenced; "" is unsaid
+BIND_HOWS = ("field", "param", "local", "return")  # where a name's type was declared
+WIRE_HOWS = ("register", "handles", "entity", "view")  # how a language's wiring ties one name to another
 HTTP_METHODS = ("GET", "PUT", "POST", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE")
 ROUTE_METHODS = (*HTTP_METHODS, "ANY")  # a route read from code may answer any method; a document's never does
 CALL_HOWS = ("client", "declared")  # a call made by an HTTP client, or one declared (a typed client's interface)
@@ -50,6 +56,8 @@ NAME_MAX, SIGNATURE_MAX, DOC_MAX, SECTION_TEXT_MAX = 200, 300, 200, 4000
 MAX_DEFS, MAX_IMPORTS, MAX_REFS, MAX_SECTIONS, MAX_LINKS, MAX_DEPS, MAX_NOTES = 5000, 2000, 20000, 2000, 2000, 2000, 20
 NOTE_MAX = SIGNATURE_MAX
 MAX_CALLS = 5000
+MAX_BINDS, MAX_WIRES, MAX_ACTIONS, CONVENTIONS_MAX, BIND_ARGS_MAX = 5000, 2000, 5000, 16, 4
+LATE_FIELDS = ("routes", "calls", "binds", "wires", "conventions", "actions")  # a cached row may lack these
 MAX_ROUTES, ROUTE_SEGMENTS_MAX, ROUTE_PATH_MAX, PROTO_CANDIDATES_MAX = 5000, 32, 200, 16
 SECTION_LEVEL_MAX = 6  # a Markdown heading is 1 to 6; 0 is for text that comes before the first heading
 
@@ -59,6 +67,7 @@ _PACKAGE = re.compile(r"[A-Za-z0-9_@./:-]{1,200}")
 _ROUTE_RAW = re.compile(r"(?:[A-Za-z0-9._@+/-]|\{[^{}/]+\})*")  # a written template: a parameter is `{name}`
 _ROUTE_PARAM = re.compile(r"\{[^{}/]+\}")
 _ROUTE_KEY = re.compile(r"[A-Za-z0-9._@+:/-]*")  # a key template: a parameter is `:`
+_CONVENTION = re.compile(r"[A-Za-z0-9._@+/{}=?:*~-]{0,200}")  # a conventional route template as written, never a key
 _BREAKS = "  "
 
 
@@ -87,6 +96,7 @@ class Ref:
     name: str  # a dotted name as written
     line: int
     scope: str  # the enclosing Def.name, or ""
+    how: str = ""  # one of REF_HOWS
 
 
 @dataclass(frozen=True)
@@ -114,13 +124,14 @@ class Dep:
 
 @dataclass(frozen=True)
 class Route:
-    kind: str  # http | rpc
-    method: str  # an HTTP method, or an RPC's method name
+    kind: str  # http | rpc | screen
+    method: str  # an HTTP method, an RPC's method name, or "" for a screen
     path: str  # a key template (`/users/:`), or `[<package>.]<Service>/<Method>`
     name: str  # an operationId, or ""
     line: int
     signature: str
     doc: str
+    handler: str = ""  # a dotted name, or "" (declared on the handler)
 
 
 @dataclass(frozen=True)
@@ -129,6 +140,40 @@ class Call:
     path: str  # a key template (`/users/:`)
     line: int
     how: str  # client | declared
+
+
+@dataclass(frozen=True)
+class Bind:
+    owner: str  # the enclosing type's name, or "" for a top-level statement
+    name: str  # a field, parameter or variable, no dot
+    type: str  # its declared type as a dotted name
+    args: tuple[str, ...]  # the names of the arguments the initializer passed, at most BIND_ARGS_MAX
+    how: str  # one of BIND_HOWS
+    line: int
+
+
+@dataclass(frozen=True)
+class Wire:
+    how: str  # one of WIRE_HOWS
+    src: str
+    dst: str  # "" only for a view
+    line: int
+
+
+@dataclass(frozen=True)
+class Convention:
+    template: str  # as written: "{controller=Home}/{action=Index}/{id?}"
+    area: str  # "" or an area's name
+    line: int
+
+
+@dataclass(frozen=True)
+class Action:
+    controller: str
+    action: str
+    method: str  # a real HTTP verb, never ANY: one record per verb
+    area: str
+    line: int
 
 
 @dataclass(frozen=True)
@@ -147,6 +192,10 @@ class Facts:
     notes: tuple[str, ...] = field(default=())
     routes: tuple[Route, ...] = ()
     calls: tuple[Call, ...] = ()
+    binds: tuple[Bind, ...] = ()
+    wires: tuple[Wire, ...] = ()
+    conventions: tuple[Convention, ...] = ()
+    actions: tuple[Action, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -343,18 +392,26 @@ def to_json(facts: Facts) -> dict:
         "notes": list(facts.notes),
         "routes": [vars(r).copy() for r in facts.routes],
         "calls": [vars(c).copy() for c in facts.calls],
+        "binds": [{**vars(b), "args": list(b.args)} for b in facts.binds],
+        "wires": [vars(w).copy() for w in facts.wires],
+        "conventions": [vars(c).copy() for c in facts.conventions],
+        "actions": [vars(a).copy() for a in facts.actions],
     }
 
 
 _FACT_KEYS = frozenset(to_json(Facts(lang="")))
 _DEF_KEYS = frozenset(("name", "kind", "line", "end", "signature", "doc", "exported"))
 _IMPORT_KEYS = frozenset(("module", "name", "alias", "level", "line"))
-_REF_KEYS = frozenset(("name", "line", "scope"))
+_REF_KEYS = frozenset(("name", "line", "scope", "how"))
 _SECTION_KEYS = frozenset(("title", "level", "line", "end", "kind", "text"))
 _LINK_KEYS = frozenset(("target", "line"))
 _DEP_KEYS = frozenset(("name", "spec", "group"))
-_ROUTE_KEYS = frozenset(("kind", "method", "path", "name", "line", "signature", "doc"))
+_ROUTE_KEYS = frozenset(("kind", "method", "path", "name", "line", "signature", "doc", "handler"))
 _CALL_KEYS = frozenset(("method", "path", "line", "how"))
+_BIND_KEYS = frozenset(("owner", "name", "type", "args", "how", "line"))
+_WIRE_KEYS = frozenset(("how", "src", "dst", "line"))
+_CONVENTION_KEYS = frozenset(("template", "area", "line"))
+_ACTION_KEYS = frozenset(("controller", "action", "method", "area", "line"))
 JS_LANGS = ("typescript", "tsx", "javascript")
 
 
@@ -415,7 +472,7 @@ def _import(raw: object, lang: str, lines: int) -> Import | None:
 
 def _ref(raw: object, lang: str, lines: int) -> Ref | None:
     r = _record(raw, _REF_KEYS)
-    if r is None or (r["scope"] != "" and ident(r["scope"]) is None):
+    if r is None or (r["scope"] != "" and ident(r["scope"]) is None) or r["how"] not in REF_HOWS:
         return None
     name = r["name"]
     if lang == "proto" and isinstance(name, str) and name.startswith("."):  # proto writes a rooted type name with a dot
@@ -424,7 +481,7 @@ def _ref(raw: object, lang: str, lines: int) -> Ref | None:
         return None
     if not _span(r["line"], r["line"], lines):
         return None
-    return Ref(r["name"], r["line"], r["scope"])
+    return Ref(r["name"], r["line"], r["scope"], r["how"])
 
 
 def _route(raw: object, lang: str, lines: int) -> Route | None:
@@ -433,12 +490,67 @@ def _route(raw: object, lang: str, lines: int) -> Route | None:
         return None
     if r["name"] != "" and ident(r["name"]) is None:
         return None
+    if r["handler"] != "" and ident(r["handler"]) is None:
+        return None
     if r["kind"] == "http":
         if r["method"] not in (HTTP_METHODS if lang == "openapi" else ROUTE_METHODS) or not route_path_ok(r["path"]):
             return None
+    elif r["kind"] == "screen":
+        if r["method"] != "" or not route_path_ok(r["path"]):
+            return None
     elif ident(r["method"]) is None or "." in r["method"] or not rpc_path_ok(r["path"]):
         return None
-    return Route(r["kind"], r["method"], r["path"], r["name"], r["line"], text(r["signature"], SIGNATURE_MAX), text(r["doc"], DOC_MAX))
+    return Route(r["kind"], r["method"], r["path"], r["name"], r["line"], text(r["signature"], SIGNATURE_MAX), text(r["doc"], DOC_MAX),
+                 r["handler"])
+
+
+def _simple(value: object, *, empty: bool = False) -> bool:
+    """Whether `value` is an identifier without a dot (or "" when `empty`)."""
+    if value == "":
+        return empty
+    return ident(value) is not None and "." not in value
+
+
+def _bind(raw: object, lines: int) -> Bind | None:
+    r = _record(raw, _BIND_KEYS)
+    if r is None or (r["owner"] != "" and ident(r["owner"]) is None):  # a nested type's name is dotted
+        return None
+    if not _simple(r["name"]) or ident(r["type"]) is None or r["how"] not in BIND_HOWS or not _span(r["line"], r["line"], lines):
+        return None
+    args = r["args"]
+    if not isinstance(args, (list, tuple)) or len(args) > BIND_ARGS_MAX or any(ident(a) is None for a in args):
+        return None
+    return Bind(r["owner"], r["name"], r["type"], tuple(args), r["how"], r["line"])
+
+
+def _wire(raw: object, lines: int) -> Wire | None:
+    r = _record(raw, _WIRE_KEYS)
+    if r is None or r["how"] not in WIRE_HOWS or ident(r["src"]) is None or not _span(r["line"], r["line"], lines):
+        return None
+    if r["dst"] == "":
+        if r["how"] != "view":
+            return None
+    elif ident(r["dst"]) is None:
+        return None
+    return Wire(r["how"], r["src"], r["dst"], r["line"])
+
+
+def _convention(raw: object, lines: int) -> Convention | None:
+    r = _record(raw, _CONVENTION_KEYS)
+    if r is None or not isinstance(r["template"], str) or not _CONVENTION.fullmatch(r["template"]):
+        return None
+    if ".." in r["template"].split("/") or not _simple(r["area"], empty=True) or not _span(r["line"], r["line"], lines):
+        return None
+    return Convention(r["template"], r["area"], r["line"])
+
+
+def _action(raw: object, lines: int) -> Action | None:
+    r = _record(raw, _ACTION_KEYS)
+    if r is None or not _simple(r["controller"]) or not _simple(r["action"]) or r["method"] not in HTTP_METHODS:
+        return None
+    if not _simple(r["area"], empty=True) or not _span(r["line"], r["line"], lines):
+        return None
+    return Action(r["controller"], r["action"], r["method"], r["area"], r["line"])
 
 
 def _call(raw: object, lines: int) -> Call | None:
@@ -483,6 +595,13 @@ def _each(rows: list, make) -> tuple | None:
     return tuple(out)
 
 
+def _filled(rows: object, key: str) -> object:
+    """`rows` with `key` set to "" on each record that lacks it: a cached row from before the field existed."""
+    if not isinstance(rows, (list, tuple)):
+        return rows
+    return [{**row, key: ""} if isinstance(row, dict) and key not in row else row for row in rows]
+
+
 def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> Facts | None:
     """The `Facts` in `raw` (JSON from an extractor), or None when anything in it is not as it must be.
 
@@ -491,13 +610,15 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
     identifier or module path, every `kind`, `group` and `ecosystem` known, every `Import.module` and
     `Link.target` valid for the language, and every line an int inside `1..lines`, with `line <= end`.
     Free text is cleaned with `text()` and cut to its limit, never refused. One bad record refuses the lot:
-    an extractor that wants to survive an odd record drops it first, with a note. A reply must carry `routes` and
-    `calls`; only a `cached` row, written before they existed, may lack either (or both) and then has none.
+    an extractor that wants to survive an odd record drops it first, with a note. A reply must carry every field of
+    `LATE_FIELDS` (`routes`, `calls`, `binds`, `wires`, `conventions`, `actions`), a `how` on each ref and a `handler` on
+    each route; only a `cached` row, written before they existed, may lack any of them and then has none (an absent
+    table is empty, an absent `how` or `handler` is "").
     """
-    if cached and isinstance(raw, dict):
-        absent = _FACT_KEYS - set(raw)
-        if absent and absent <= {"routes", "calls"} and set(raw) <= _FACT_KEYS:
-            raw = {**raw, **{key: [] for key in absent}}
+    if cached and isinstance(raw, dict) and set(raw) <= _FACT_KEYS and _FACT_KEYS - set(raw) <= set(LATE_FIELDS):
+        raw = {**{key: [] for key in _FACT_KEYS - set(raw)}, **raw}
+        raw["refs"] = _filled(raw["refs"], "how")
+        raw["routes"] = _filled(raw["routes"], "handler")
     if lang not in LANGUAGES or not _int(lines) or not isinstance(raw, dict) or set(raw) != _FACT_KEYS:
         return None
     if raw["lang"] != lang or raw["ecosystem"] not in ECOSYSTEMS:
@@ -505,7 +626,8 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
     if raw["package"] != "" and (package_name if lang == "manifest" else module)(raw["package"]) is None:
         return None
     caps = (("defs", MAX_DEFS), ("imports", MAX_IMPORTS), ("refs", MAX_REFS), ("sections", MAX_SECTIONS), ("links", MAX_LINKS), ("deps", MAX_DEPS),
-            ("routes", MAX_ROUTES), ("calls", MAX_CALLS))
+            ("routes", MAX_ROUTES), ("calls", MAX_CALLS), ("binds", MAX_BINDS), ("wires", MAX_WIRES), ("conventions", CONVENTIONS_MAX),
+            ("actions", MAX_ACTIONS))
     rows = {name: _rows(raw[name], cap) for name, cap in caps}
     if any(v is None for v in rows.values()) or not isinstance(raw["notes"], (list, tuple)):
         return None
@@ -517,7 +639,11 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
     deps = _each(rows["deps"], _dep)
     routes = _each(rows["routes"], lambda r: _route(r, lang, lines))
     calls = _each(rows["calls"], lambda r: _call(r, lines))
-    if any(v is None for v in (defs, imports, refs, sections, links, deps, routes, calls)):
+    binds = _each(rows["binds"], lambda r: _bind(r, lines))
+    wires = _each(rows["wires"], lambda r: _wire(r, lines))
+    conventions = _each(rows["conventions"], lambda r: _convention(r, lines))
+    actions = _each(rows["actions"], lambda r: _action(r, lines))
+    if any(v is None for v in (defs, imports, refs, sections, links, deps, routes, calls, binds, wires, conventions, actions)):
         return None
     return Facts(
         lang=lang,
@@ -534,4 +660,8 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
         notes=_clean_notes(raw["notes"]),
         routes=routes,
         calls=calls,
+        binds=binds,
+        wires=wires,
+        conventions=conventions,
+        actions=actions,
     )
