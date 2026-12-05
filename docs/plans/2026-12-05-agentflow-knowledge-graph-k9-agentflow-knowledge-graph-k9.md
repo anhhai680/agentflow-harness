@@ -184,7 +184,7 @@ def status_json(status: Status) -> dict   # {"version": 1, ...}
 def parse_status(raw: object) -> Status | None
 ```
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_moved`: `indexed="a"*40, base="b"*40` has moved; the same commit has not; `base=None` has not (Review Focus 2); one with a `note` has not.
   - `test_due_orders_never_built_first_then_oldest`: `built_at` `None`, 100.0, 50.0, `None` with ids `d`, `c`, `b`, `a`, all moved: `[c.id for c in due(...)] == ["a", "d", "b", "c"]`.
   - `test_may_build`: `may_build(0, 0.0)` is True; `may_build(MAX_BUILDS_PER_PASS, 0.0)` and `may_build(0, PASS_BUDGET_S)` are False.
@@ -193,10 +193,10 @@ def parse_status(raw: object) -> Status | None
   - `test_status_round_trips`: `parse_status(status_json(s)) == s` for a status with two rows.
   - `test_parse_status_refuses_bad_shapes` (Review Focus 3), each None: not a dict; `version` 2; a missing key; `running` not a bool; a negative `behind` or `dropped`; a `commit` neither 40 lowercase hex nor `""`; a `state` outside `STATES`; more than `STATUS_ROWS_MAX` rows; a `built_at` of `float("nan")` or `float("inf")`; a label holding `"\x1b"`; an id outside the id pattern.
   - `test_parse_status_cuts_long_notes`: a row's note is cut to `NOTE_MAX` characters, never refused; a note's control characters are replaced, never printed.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_refresh.py`. Expected: FAIL, `ModuleNotFoundError`.
-- [ ] **Step 3: Implement `graph_refresh.py`.** Imports: stdlib and `layers` only (for `STATUS_ROWS_MAX`). A label is accepted when printable and 1 to 100 characters (`graph_workspace.LABEL_MAX`; copy the value, as `graph_workspace` reads files). An id must match the id pattern `graph_links` / `graph_workspace` use (`grep -n "_ID = " agentflow/graph_links.py agentflow/graph_workspace.py`); copy it the same way, with a comment naming its source.
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Add the pure rules of a graph refresh pass."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_refresh.py`. Expected: FAIL, `ModuleNotFoundError`.
+- [x] **Step 3: Implement `graph_refresh.py`.** Imports: stdlib and `layers` only (for `STATUS_ROWS_MAX`). A label is accepted when printable and 1 to 100 characters (`graph_workspace.LABEL_MAX`; copy the value, as `graph_workspace` reads files). An id must match the id pattern `graph_links` / `graph_workspace` use (`grep -n "_ID = " agentflow/graph_links.py agentflow/graph_workspace.py`); copy it the same way, with a comment naming its source.
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Add the pure rules of a graph refresh pass."
 
 ---
 
