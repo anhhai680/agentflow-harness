@@ -1,0 +1,103 @@
+# Hand-written from docs/agentflow-agentflow-knowledge-graph-k9-proposal.md (K9a-cs: "Design", "Success criteria") and
+# docs/plans/2026-12-05-agentflow-knowledge-graph-k9a-cs.md (Tasks 3 to 11), never generated from the code's output.
+# A failure in test_graph_k9_csharp.py is a bug in the code, not in this file.
+#
+# What the fixture holds (each name is invented):
+# - Shop.Api/Program.cs: `AddScoped<IOrderService, OrderService>()`, `AddSingleton<IClock, SystemClock>()`, a `/api` group
+#   with an inline `MapGet` lambda (the file's own `$handler_<line>` definition) and a `MapPost` whose handler is
+#   `OrderEndpoints.Create`, and `MapControllerRoute` with the default template (so a controller's conventional actions are
+#   routed from another file).
+# - OrdersController is `[ApiController]` with an attribute route: one route, no conventional action. HomeController has a
+#   conventional `Index` and a verb-only `[HttpPost] Save`: both are expanded through the default template.
+# - OrderService derives the abstract `Repo`, calls the inherited `Log`, the injected `IClock` and `_db.Orders.Add`
+#   (an entity set: `stores`). `IClock` has `SystemClock` (registered) and `FrozenClock` (not).
+# - PlaceOrderHandler is the mediator handler of PlaceOrder; OrdersController builds a PlaceOrder.
+# - Views: `View()` of Index renders Views/Home/Index.cshtml, `View("Saved")` of Save renders the shared view, a Razor Page
+#   is handled by the `On<Verb>` methods of its model (never `Helper`) and rendered by the model class, a Blazor
+#   `@page` is handled by its component, and a tag helper calls the action.
+# Every edge is `[src, dst, confidence]` with node ids as `<kind>:<path>#<name>` (a file's name is empty). An `exact` edge
+# needs one target; a Razor file's edges and every edge of an abstract type to its implementers are `heuristic`.
+language: csharp
+
+# The route nodes, by the file that holds each: an `http:<METHOD>:<template>` key (a parameter is `:`) or a `screen:<path>`.
+routes:
+  Shop.Api/Controllers/OrdersController.cs:
+    - "http:POST:/api/Orders"
+  Shop.Api/Program.cs:
+    - "http:GET:/api/orders/:"
+    - "http:POST:/api/orders"
+  Shop.Web/Components/Cart.razor:
+    - "screen:/cart"
+  Shop.Web/Controllers/HomeController.cs:
+    - "http:GET:/"
+    - "http:GET:/Home"
+    - "http:GET:/Home/Index"
+    - "http:GET:/Home/Index/:"
+    - "http:POST:/Home/Save"
+    - "http:POST:/Home/Save/:"
+  Shop.Web/Pages/Orders/Edit.cshtml:
+    - "http:ANY:/Orders/Edit/:"
+
+# Route to the method (or component) that answers it.
+handled_by:
+  - ["route:Shop.Api/Controllers/OrdersController.cs#http:POST:/api/Orders", "symbol:Shop.Api/Controllers/OrdersController.cs#OrdersController.Create", exact]
+  - ["route:Shop.Api/Program.cs#http:GET:/api/orders/:", "symbol:Shop.Api/Program.cs#$handler_12", exact]
+  - ["route:Shop.Api/Program.cs#http:POST:/api/orders", "symbol:Shop.Api/Endpoints/OrderEndpoints.cs#OrderEndpoints.Create", exact]
+  - ["route:Shop.Web/Components/Cart.razor#screen:/cart", "symbol:Shop.Web/Components/Cart.razor#Cart", heuristic]
+  - ["route:Shop.Web/Controllers/HomeController.cs#http:GET:/", "symbol:Shop.Web/Controllers/HomeController.cs#HomeController.Index", exact]
+  - ["route:Shop.Web/Controllers/HomeController.cs#http:GET:/Home", "symbol:Shop.Web/Controllers/HomeController.cs#HomeController.Index", exact]
+  - ["route:Shop.Web/Controllers/HomeController.cs#http:GET:/Home/Index", "symbol:Shop.Web/Controllers/HomeController.cs#HomeController.Index", exact]
+  - ["route:Shop.Web/Controllers/HomeController.cs#http:GET:/Home/Index/:", "symbol:Shop.Web/Controllers/HomeController.cs#HomeController.Index", exact]
+  - ["route:Shop.Web/Controllers/HomeController.cs#http:POST:/Home/Save", "symbol:Shop.Web/Controllers/HomeController.cs#HomeController.Save", exact]
+  - ["route:Shop.Web/Controllers/HomeController.cs#http:POST:/Home/Save/:", "symbol:Shop.Web/Controllers/HomeController.cs#HomeController.Save", exact]
+  - ["route:Shop.Web/Pages/Orders/Edit.cshtml#http:ANY:/Orders/Edit/:", "symbol:Shop.Web/Pages/Orders/Edit.cshtml.cs#EditModel.OnGet", heuristic]
+  - ["route:Shop.Web/Pages/Orders/Edit.cshtml#http:ANY:/Orders/Edit/:", "symbol:Shop.Web/Pages/Orders/Edit.cshtml.cs#EditModel.OnPostAsync", heuristic]
+
+# Caller to callee: a method call through `this`, an inherited member, a typed field or parameter, or `new T` (the class).
+calls:
+  - ["file:Shop.Web/Views/Home/Index.cshtml#", "symbol:Shop.Web/Controllers/HomeController.cs#HomeController.Save", heuristic]
+  - ["symbol:Shop.Api/Controllers/OrdersController.cs#OrdersController.Create", "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Place", exact]
+  - ["symbol:Shop.Api/Controllers/OrdersController.cs#OrdersController.Create", "symbol:Shop.Core/Orders/PlaceOrder.cs#PlaceOrder", exact]
+  - ["symbol:Shop.Api/Endpoints/OrderEndpoints.cs#OrderEndpoints.Create", "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Place", exact]
+  - ["symbol:Shop.Api/Program.cs#$handler_12", "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Find", exact]
+  - ["symbol:Shop.Core/Orders/OrderService.cs#OrderService.Place", "symbol:Shop.Core/Orders/IClock.cs#IClock.Now", exact]
+  - ["symbol:Shop.Core/Orders/OrderService.cs#OrderService.Place", "symbol:Shop.Core/Orders/Order.cs#Order", exact]
+  - ["symbol:Shop.Core/Orders/OrderService.cs#OrderService.Place", "symbol:Shop.Core/Orders/Repo.cs#Repo.Log", exact]
+  - ["symbol:Shop.Core/Orders/PlaceOrderHandler.cs#PlaceOrderHandler.Handle", "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Place", exact]
+  - ["symbol:Shop.Core/Orders/PlaceOrderHandler.cs#PlaceOrderHandler.Handle", "symbol:Shop.Core/Orders/OrderDto.cs#OrderDto", exact]
+  - ["symbol:Shop.Tests/OrderServiceTests.cs#OrderServiceTests.Place_stores_the_order", "symbol:Shop.Core/Orders/FrozenClock.cs#FrozenClock", exact]
+  - ["symbol:Shop.Tests/OrderServiceTests.cs#OrderServiceTests.Place_stores_the_order", "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Place", exact]
+  - ["symbol:Shop.Tests/OrderServiceTests.cs#OrderServiceTests.Place_stores_the_order", "symbol:Shop.Core/Orders/OrderService.cs#OrderService", exact]
+  - ["symbol:Shop.Web/Controllers/HomeController.cs#HomeController.Index", "symbol:Shop.Web/Models/HomeModel.cs#HomeModel", exact]
+  - ["symbol:Shop.Web/Pages/Orders/Edit.cshtml.cs#EditModel.OnGet", "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Find", exact]
+  - ["symbol:Shop.Web/Pages/Orders/Edit.cshtml.cs#EditModel.OnPostAsync", "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Place", exact]
+
+# Class to each class or interface in its base list that the repository defines (`ControllerBase`, `DbContext`,
+# `IRequestHandler<,>` and the like are not in it).
+inherits:
+  - ["symbol:Shop.Core/Orders/FrozenClock.cs#FrozenClock", "symbol:Shop.Core/Orders/IClock.cs#IClock", exact]
+  - ["symbol:Shop.Core/Orders/OrderService.cs#OrderService", "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService", exact]
+  - ["symbol:Shop.Core/Orders/OrderService.cs#OrderService", "symbol:Shop.Core/Orders/Repo.cs#Repo", exact]
+  - ["symbol:Shop.Core/Orders/SystemClock.cs#SystemClock", "symbol:Shop.Core/Orders/IClock.cs#IClock", exact]
+
+# A registration (exact, from Program.cs), a mediator handler (exact) and an abstract type to each class that names it
+# in a base list (heuristic, from the abstract type's own file: so a registered pair has both rows, an unregistered
+# implementation `FrozenClock` only the heuristic one).
+binds:
+  - ["symbol:Shop.Core/Orders/IClock.cs#IClock", "symbol:Shop.Core/Orders/FrozenClock.cs#FrozenClock", heuristic]
+  - ["symbol:Shop.Core/Orders/IClock.cs#IClock", "symbol:Shop.Core/Orders/SystemClock.cs#SystemClock", exact]
+  - ["symbol:Shop.Core/Orders/IClock.cs#IClock", "symbol:Shop.Core/Orders/SystemClock.cs#SystemClock", heuristic]
+  - ["symbol:Shop.Core/Orders/IOrderService.cs#IOrderService", "symbol:Shop.Core/Orders/OrderService.cs#OrderService", exact]
+  - ["symbol:Shop.Core/Orders/IOrderService.cs#IOrderService", "symbol:Shop.Core/Orders/OrderService.cs#OrderService", heuristic]
+  - ["symbol:Shop.Core/Orders/PlaceOrder.cs#PlaceOrder", "symbol:Shop.Core/Orders/PlaceOrderHandler.cs#PlaceOrderHandler.Handle", exact]
+  - ["symbol:Shop.Core/Orders/Repo.cs#Repo", "symbol:Shop.Core/Orders/OrderService.cs#OrderService", heuristic]
+
+# A call through an entity set of a DbContext (`_db.Orders.Add`) stores the set's entity.
+stores:
+  - ["symbol:Shop.Core/Orders/OrderService.cs#OrderService.Place", "symbol:Shop.Core/Orders/Order.cs#Order", heuristic]
+
+# An action to the view it returns, and a Razor Page's model class to the page.
+renders:
+  - ["symbol:Shop.Web/Controllers/HomeController.cs#HomeController.Index", "file:Shop.Web/Views/Home/Index.cshtml#", exact]
+  - ["symbol:Shop.Web/Controllers/HomeController.cs#HomeController.Save", "file:Shop.Web/Views/Shared/Saved.cshtml#", exact]
+  - ["symbol:Shop.Web/Pages/Orders/Edit.cshtml.cs#EditModel", "file:Shop.Web/Pages/Orders/Edit.cshtml#", heuristic]

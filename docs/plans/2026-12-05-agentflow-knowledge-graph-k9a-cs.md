@@ -803,7 +803,7 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
 - Consumes: everything above, through the real build (`graph_build.build`, with grammars).
 - Produces: `PRECISION_MIN: float` and `RECALL_MIN: float` in the test module (Success criterion 2).
 
-- [ ] **Step 1: Write the fixture, the expected file and the tests:**
+- [x] **Step 1: Write the fixture, the expected file and the tests:**
   - `test_the_route_keys`: the built store's route nodes equal `routes`.
   - `test_inherits_binds_stores_renders_are_exact_sets`: for each of those four kinds, `(src, dst, confidence)` equals its section.
   - `test_handled_by_and_calls_precision_and_recall` (Success criterion 2):
@@ -817,11 +817,11 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
     - `http:GET:/api/orders/:` is `handled_by` the inline `$handler_N` only;
     - every `calls` edge out of the lambda's body has `$handler_N` as its source, never the file or `OrderEndpoints.Create`.
   - `test_the_index_is_the_same_twice` (Success criterion 9, rows): two builds of the fixture into two state dirs give identical `edges` rows of the six kinds.
-- [ ] **Step 2: Run the test file once with `PRECISION_MIN = RECALL_MIN = 0.0`** and read the printed shares.
+- [x] **Step 2: Run the test file once with `PRECISION_MIN = RECALL_MIN = 0.0`** and read the printed shares.
   - Shares at or above the spec's starting guesses (0.90 and 0.80): set the floors to the measured shares, rounded down to 0.05.
   - Shares below them: record the misses, edge by edge, in "Measurements". Fix the misses that are bugs in Tasks 3 to 11 in the owning module, with a test in that module's test file. Set the floors only after that.
-- [ ] **Step 3: Run it to see it pass.** Expected: PASS.
-- [ ] **Step 4: Commit.** Message: "Add the K9a C# fixture with its hand-written edges and the precision and recall floors."
+- [x] **Step 3: Run it to see it pass.** Expected: PASS.
+- [x] **Step 4: Commit.** Message: "Add the K9a C# fixture with its hand-written edges and the precision and recall floors."
 
 ---
 
@@ -915,6 +915,16 @@ The BFF count ran on the indexed commit; the `Tiva.APIGateway` and `Tiva.PGB.Ide
 
 - Every controller has `public XController(IMediator mediator) : base(mediator)` and no field of its own; `Mediator` is `protected IMediator Mediator;` in `CustomBaseApiController` (`Presentation/Controllers/CustomBaseApiController.cs:17`). 70.7% of the controllers' member calls are `Mediator.Send(`, and all of them reach the handler through the base class's field. **Task 8's `TypeScope` must therefore resolve a receiver that is an inherited field** (depth-bounded by `INHERIT_DEPTH`), and Task 11's fixtures need a controller whose mediator is inherited, not constructor-bound in the same file. A scope that reads only the file's own fields would resolve none of the 309.
 - The BFF's controllers call no domain service directly: the `I<Upper>` share is for these files only. The handlers behind `Send` are a different set of files and were not measured.
+
+**Task 12, the floors** (the spec's starting guesses were 0.90 precision and 0.80 recall; measured on 2026-12-05 by `test_graph_k9_csharp.py` with both floors at 0.0, on `fixtures/graph/k9-csharp`, 23 files, built with the real grammars):
+
+| Share | Measured | Floor set | Definition |
+|---|---|---|---|
+| Precision | 1.000 | `PRECISION_MIN = 1.0` | the found `exact` `calls` and `handled_by` edges that are in the hand-written expected set as `exact` |
+| Recall | 1.000 | `RECALL_MIN = 1.0` | the expected `calls` and `handled_by` edges found, a `heuristic` edge counting as found (4 heuristic edges: the Razor Page's two handlers, the Blazor screen's component and the tag helper's call) |
+
+- Both shares are at or above the spec's guesses, so no miss is recorded and nothing in Tasks 3 to 11 was changed. The floors are the measured shares rounded down to 0.05, which on a fixture of 16 expected `calls` and 12 expected `handled_by` edges is the whole set: one missed or wrong edge fails the test. They are floors for this fixture only; a real repository's shares (the BFF's inherited-field mediator calls above) are not claimed by them, and the fixture's controller injects its mediator into a field of its own, as the task text says, because the inherited-field receiver is covered by Task 8's tests.
+- The other four kinds (`inherits`, `binds`, `stores`, `renders`) are exact sets, not shares.
 
 ## Java check
 
