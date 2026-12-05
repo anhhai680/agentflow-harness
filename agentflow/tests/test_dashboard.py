@@ -143,7 +143,7 @@ def test_info_names_the_engine_version(dash):
     assert status == 200 and headers["content-type"].startswith("application/json")
     assert json.loads(body) == {"name": "agentflow-harness", "version": pack.ENGINE_VERSION, "board_refresh_s": 2.0,
                                "inbox_legacy": False, "done_shown": 10,
-                               "graph": {"enabled": False, "repos": False}}
+                               "graph": {"enabled": False, "repos": False, "freshness": None}}
     assert dash.get("/api/info", token=None)[0] == 403
     page = page_source()
     assert 'id="version"' in page and "/api/info" in page
