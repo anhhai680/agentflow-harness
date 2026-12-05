@@ -56,10 +56,11 @@ def test_stdlib_worker_parses_python_markdown_and_manifests(parser):
     assert [d.name for d in parser.parse("a.py", "python", b"def f(): pass\n").defs] == ["f"]
     assert parser.parse("a.md", "markdown", b"# T\n").doc == "T"
     assert parser.parse("package.json", "manifest", b'{"name": "x"}').package == "x"
+    assert [r.path for r in parser.parse("Pages/A.cshtml", "razor", b"@page\n").routes] == ["/A"]
 
 
 def test_the_handshake_names_each_extractor_version(parser):
-    exact = {lang: gm.EXTRACTOR_VERSIONS[lang] for lang in ("python", "markdown", "manifest", "proto", "openapi")}
+    exact = {lang: gm.EXTRACTOR_VERSIONS[lang] for lang in ("python", "markdown", "manifest", "proto", "openapi", "razor")}
     assert parser.languages == {**exact, **{lang: gm.COARSE_VERSION for lang in (*gm.SYNTAX_LANGS, *gm.COARSE_ONLY)}}
 
 

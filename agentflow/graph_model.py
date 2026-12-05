@@ -24,7 +24,7 @@ EDGE_KINDS = ("contains", "imports", "references", "tests", "depends_on", "menti
               "handled_by", "calls", "inherits", "binds", "stores", "renders")  # the last six are K9's flow edges
 SYNTAX_LANGS = ("typescript", "tsx", "javascript", "csharp", "java", "go")  # the languages tree-sitter parses exactly
 COARSE_ONLY = ("kotlin", "rust", "ruby", "php", "swift", "scala", "c", "cpp")  # read only by the coarse extractor
-LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", "proto", "openapi", *COARSE_ONLY)
+LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", "proto", "openapi", "razor", *COARSE_ONLY)
 COARSE_VERSION = "c1"  # the version a worker reports for a language it reads only coarsely
 EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so cached facts are extracted again
     "python": "3",  # 2: no default's or class keyword's value in a signature; 3: code routes and HTTP client calls
@@ -38,6 +38,7 @@ EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so ca
     "go": "2",
     "proto": "1",
     "openapi": "1",
+    "razor": "1",
 }  # COARSE_ONLY languages have none: their facts carry COARSE_VERSION
 
 ROUTE_KINDS = ("http", "rpc", "screen")  # a screen is a page the user opens: no method, a key template for a path

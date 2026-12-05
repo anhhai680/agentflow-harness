@@ -29,6 +29,7 @@ _LANGUAGES = {
     ".cs": "csharp", ".java": "java", ".go": "go", ".kt": "kotlin", ".kts": "kotlin", ".rs": "rust", ".rb": "ruby",
     ".php": "php", ".swift": "swift", ".scala": "scala", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp",
     ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp", ".proto": "proto",
+    ".cshtml": "razor", ".razor": "razor",
 }
 _CONTRACT_SUFFIXES = (".yaml", ".yml", ".json")
 _CONTRACT_STEMS = ("openapi", "swagger")

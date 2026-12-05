@@ -114,6 +114,8 @@ def test_parses_other_languages_anywhere():
         ("scripts/x.kts", "kotlin"), ("a.rs", "rust"), ("a.rb", "ruby"), ("a.php", "php"), ("a.swift", "swift"),
         ("a.scala", "scala"), ("c/x.c", "c"), ("c/x.h", "c"), ("c/x.cc", "cpp"), ("c/x.cpp", "cpp"),
         ("c/x.cxx", "cpp"), ("c/x.hpp", "cpp"), ("c/x.hh", "cpp"), ("Foo.csproj.user", None),
+        ("Views/Home/Index.cshtml", "razor"), ("Components/Cart.razor", "razor"), ("Pages/_Imports.razor", "razor"),
+        ("Index.cshtml.cs", "csharp"), ("a.cshtml.txt", None),
     ],
 )
 def test_new_languages(path, lang):

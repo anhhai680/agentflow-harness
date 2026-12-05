@@ -521,7 +521,7 @@ def page_paths(path: str, written: str | None) -> list[str]  # a Razor Page's wr
   - **A `.razor` component** is a `Def(<file stem>, "class", 1, lines, "", "", True)` when the stem is an identifier. A `.cshtml` file defines nothing.
   - A non-UTF-8 file gives `empty("razor", "UnicodeDecodeError")`. Records that fail a check are dropped and counted, as the walkers do, so `check_facts` always accepts the reply.
 
-- [ ] **Step 1: Write the failing tests** (no grammar needed):
+- [x] **Step 1: Write the failing tests** (no grammar needed):
   - `test_razor_page_routes`: `Pages/Orders/Edit.cshtml` with `@page "{id:int}"` gives `[("http", "ANY", "/Orders/Edit/:")]`. `Pages/Orders/Index.cshtml` with a bare `@page` gives `"/Orders"` and `"/Orders/Index"`. `Areas/Ops/Pages/Jobs.cshtml` gives `"/Ops/Jobs"`. `@page "/custom"` gives `"/custom"`.
   - `test_page_outside_pages_or_a_partial_is_skipped`: `Views/Home/Index.cshtml` with `@page` gives no route and the note `routes_skipped: 1`. `Pages/_Layout.cshtml` gives the same.
   - `test_blazor_screen`: `Components/Cart.razor` with `@page "/cart"` and `@inject ICartService Cart` gives:
@@ -537,14 +537,14 @@ def page_paths(path: str, written: str | None) -> list[str]  # a Razor Page's wr
   - `test_markup_is_never_read`: `<p>@Model.Secret @("x" + y)</p>` and `@{ var token = "abc"; }` give no record beyond the file's own.
   - `test_hostile_razor_is_bounded` (Hostile input): a 5 MB file of one line, 100,000 `@page` lines, and a non-UTF-8 file each give a bounded result, accepted by `check_facts`, in under 2 s.
   - `test_razor_is_a_language`: `graph_select.language("a/b.cshtml") == "razor"` and the same for `.razor`. The stdlib worker's handshake offers `razor` at `"1"`.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
   - Each pattern is a compiled `re` with no nested quantifier.
   - Lines longer than `LINE_MAX` are skipped and counted.
   - Records are capped with the `graph_model` caps.
   - Update `graph_worker.py`'s docstring list of extractors, and `graph_select.py`'s language table.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_select.py`, `test_graph_parse.py` and `test_graph_build.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read Razor pages, views and Blazor components by line patterns."
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_select.py`, `test_graph_parse.py` and `test_graph_build.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read Razor pages, views and Blazor components by line patterns."
 
 ---
 
