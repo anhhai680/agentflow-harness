@@ -285,10 +285,12 @@ class _Index:
         self.conn, self.rows, self.fresh, self.versions = conn, rows, fresh, versions
         self._facts: dict[str, Facts | None] = {}
         self._providers: dict[str, list[str]] = {}
+        self.conv_cache: dict = {}  # `graph_resolve.convention_routes`' memo
 
     def forget(self) -> None:
         """Drop the provider cache: keys were stored since it was filled (`_Build._derive`)."""
         self._providers.clear()
+        self.conv_cache.clear()
 
     def providers(self, key: str) -> Sequence[str]:
         found = self._providers.get(key)

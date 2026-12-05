@@ -163,6 +163,7 @@ MAX_GO_SEGMENTS = 32  # a Go import path with more segments names no directory a
 MAX_HTTP_WORK = 1_000_000  # provider paths read, candidate files visited, routes tabled and scored for one file's calls
 HANDLER_WINDOW = 3  # a route's handler may start this many lines below it (an attribute or decorator sits above the method)
 CONVENTION_FILES_MAX = 8  # the files that provide `conv:csharp` whose conventions an action is expanded through; more give none
+CONVENTION_WORK_MAX = 50_000  # the expansions (actions x conventions) one file's conventional routes may cost; more give none
 CONV_KEY = "conv:csharp"  # a file with MVC conventions provides it, a file with conventional actions wants it
 INHERIT_DEPTH = 4  # the levels of supertypes a member is looked up in
 MAX_IMPL_FILES = 1000  # the files that name one abstract type in a base list that are read for its implementations
@@ -286,18 +287,34 @@ def convention_routes(path: str, facts: Facts, index: Index) -> list[tuple[Route
         sources.add(path)
     if len(sources) > CONVENTION_FILES_MAX:
         return []
-    found: dict[tuple[str, str], tuple[Route, str]] = {}
-    for source in sorted(sources):
+    ordered = sorted(sources)
+    cache = getattr(index, "conv_cache", None)  # the build's memo: a controller is expanded once, not once per caller
+    cache_key = (path, tuple(ordered))
+    if cache is not None:
+        hit = cache.get(cache_key)
+        if hit is not None and hit[0] is facts:
+            return hit[1]
+    pairs = []
+    for source in ordered:
         other = facts if source == path else index.facts(source)
-        for convention in other.conventions if other is not None else ():
-            for action in facts.actions:
-                for written in expand_convention(convention.template, action.area, action.controller, action.action,
-                                                 convention_area=convention.area):
-                    template = code_template(written)
-                    if template is not None and (action.method, template) not in found:
-                        route = Route("http", action.method, template, "", action.line, signature(action.method, written), "")
-                        found[(action.method, template)] = (route, f"{action.controller}.{action.action}")
-    return list(found.values())
+        pairs += other.conventions if other is not None else ()
+    if len(pairs) * len(facts.actions) > CONVENTION_WORK_MAX:
+        return []  # too many expansions for one file: none, like too many source files
+    found: dict[tuple[str, str], tuple[Route, str]] = {}
+    for convention in pairs:
+        for action in facts.actions:
+            for written in expand_convention(convention.template, action.area, action.controller, action.action,
+                                             convention_area=convention.area):
+                template = code_template(written)
+                if template is not None and (action.method, template) not in found:
+                    route = Route("http", action.method, template, "", action.line, signature(action.method, written), "")
+                    found[(action.method, template)] = (route, f"{action.controller}.{action.action}")
+    result = list(found.values())
+    if cache is not None:
+        if len(cache) >= 256:
+            cache.clear()
+        cache[cache_key] = (facts, result)
+    return result
 
 
 def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]:
