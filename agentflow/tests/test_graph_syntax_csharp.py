@@ -1011,3 +1011,95 @@ def test_the_csharp_http_reader_imports_only_the_standard_library_and_the_graph_
     assert engine[1:] == ["from agentflow.graph_model import NAME_MAX, ROUTE_METHODS, Call, Import, Route, ident"]
     with open(graph_syntax.__file__.replace("graph_syntax.py", "graph_syntax_csharp.py"), encoding="utf-8") as fh:
         assert "from agentflow.graph_http_csharp import read as read_http" in fh.read().splitlines()
+
+
+# --- dependency injection, mediator handlers and EF Core entity sets (Task 6) ---
+
+
+def _wires(exact, src: str) -> list[tuple[str, str, str]]:
+    return [(w.how, w.src, w.dst) for w in _http(exact, src).wires]
+
+
+def test_register_wires(exact):
+    src = ('class Startup { void Configure(IServiceCollection services) {\n'
+           '    services.AddScoped<IOrderService, OrderService>();\n'
+           '    services.AddSingleton(typeof(IClock), typeof(SystemClock));\n'
+           '    services.AddScoped<OrderService>();\n'
+           '    services.AddScoped<Foo, Foo>();\n'
+           '} }\n')
+    f = _http(exact, src)
+    assert [(w.how, w.src, w.dst, w.line) for w in f.wires] == [
+        ("register", "IOrderService", "OrderService", 2), ("register", "IClock", "SystemClock", 3),
+        ("register", "Foo", "Foo", 5)]
+    assert f.notes == ()
+
+
+def test_register_wires_by_method_name_and_receiver(exact):
+    src = ('class S { void C() {\n'
+           '    b.Services.TryAddTransient<IA, A>();\n'
+           '    services.AddHttpClient<IB, B>();\n'
+           '    services.AddOther<IC, C>();\n'
+           '    services.AddScoped(typeof(IRepo<>), typeof(Repo<>));\n'
+           '    services.AddScoped(typeof(ID), sp => new D());\n'
+           '    services.AddSingleton<Acme.IE, Acme.E>();\n'
+           '    AddScoped<IF, F>();\n'
+           '} }\n')
+    assert _wires(exact, src) == [
+        ("register", "IA", "A"), ("register", "IB", "B"), ("register", "IRepo", "Repo"), ("register", "Acme.IE", "Acme.E")]
+
+
+def test_handles_wires(exact):
+    src = ('class PlaceOrderHandler : IRequestHandler<PlaceOrder, OrderDto> {\n'
+           '    public Task<OrderDto> Handle(PlaceOrder r, CancellationToken c) { return null; }\n'
+           '}\n'
+           'class NoHandle : IRequestHandler<Cancel, Unit> { }\n'
+           'class Told : INotificationHandler<OrderPlaced> { public Task Handle(OrderPlaced n, CancellationToken c) => null; }\n'
+           'class Many : IRequestHandler<A, B, C> { }\n'
+           'class Plain : IRequestHandler { }\n'
+           'class Other : IHandler<X, Y> { }\n')
+    f = _http(exact, src)
+    assert [(w.how, w.src, w.dst, w.line) for w in f.wires] == [
+        ("handles", "PlaceOrder", "PlaceOrderHandler.Handle", 1), ("handles", "Cancel", "NoHandle", 4),
+        ("handles", "OrderPlaced", "Told.Handle", 5)]
+
+
+def test_a_nested_handler_is_named_through_its_outer_type(exact):
+    src = ('class Outer { class H : IRequestHandler<Q, R> { public R Handle(Q q) => null; } }\n')
+    assert _wires(exact, src) == [("handles", "Q", "Outer.H.Handle")]
+
+
+def test_entity_wires(exact):
+    src = ('class ShopDb : DbContext {\n'
+           '    public DbSet<Order> Orders { get; set; }\n'
+           '    public DbSet<Line> Lines => Set<Line>();\n'
+           '    public DbSet<Tag> Tags, More;\n'
+           '    public List<Order> Not { get; set; }\n'
+           '}\n'
+           'class Idy : IdentityDbContext<User> { public DbSet<Role> Roles { get; set; } }\n'
+           'class NotDb { public DbSet<Order> Orders { get; set; } }\n')
+    assert _wires(exact, src) == [
+        ("entity", "ShopDb.Orders", "Order"), ("entity", "ShopDb.Lines", "Line"), ("entity", "ShopDb.Tags", "Tag"),
+        ("entity", "ShopDb.More", "Tag"), ("entity", "Idy.Roles", "Role")]
+
+
+def test_view_wires_come_before_these(exact):
+    src = ('class HomeController : Controller { IActionResult I() { return View(); } }\n'
+           'class S { void C() { services.AddScoped<IA, A>(); } }\n')
+    assert _wires(exact, src) == [("view", "HomeController.I", ""), ("register", "IA", "A")]
+
+
+def test_a_wire_name_the_model_would_refuse_is_dropped_and_counted(exact):
+    src = ('class S { void C() { services.AddScoped<string, A>(); services.AddScoped<int[], B>(); '
+           'services.AddScoped<IA, A>(); } }\n')
+    f = _http(exact, src)
+    assert [(w.src, w.dst) for w in f.wires] == [("IA", "A")]
+    assert f.notes == ("wires_skipped: 2",)
+
+
+def test_a_hostile_registration_file_is_bounded(exact):
+    body = "".join(f"services.AddScoped<I{i}, T{i}>();\n" for i in range(10000))
+    start = time.monotonic()
+    f = _http(exact, f"class S {{ void C() {{\n{body}}} }}\n", "Big.cs")
+    assert time.monotonic() - start < 3
+    assert len(f.wires) == gm.MAX_WIRES and (f.wires[0].src, f.wires[-1].src) == ("I0", f"I{gm.MAX_WIRES - 1}")
+    assert f"cut wires from 10000 to {gm.MAX_WIRES}" in f.notes

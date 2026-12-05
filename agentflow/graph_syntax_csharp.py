@@ -50,13 +50,16 @@ with a note, so the facts are always accepted.
 
 It also reads ASP.NET Core routes, `HttpClient` and `HttpRequestMessage` calls and Refit interfaces
 (`graph_http_csharp`, over the same tree, which the attribute rules above do not touch), and MVC's convention routes,
-conventional actions and `View()` calls (`graph_pages_csharp`, the same way).
+conventional actions and `View()` calls (`graph_pages_csharp`, the same way), and dependency injection registrations,
+mediator handlers and EF Core entity sets as `Wire`s (`graph_bind_csharp`, the same way; its names come from the
+tables of `graph_bind`). The view wires come first, and the file's wires are cut to `MAX_WIRES` with a note.
 
 The worker process imports this module, so it uses the standard library and `graph_model` only.
 """
 
 from __future__ import annotations
 
+from agentflow.graph_bind_csharp import read as read_bind
 from agentflow.graph_http import inline_handler
 from agentflow.graph_http_csharp import read as read_http
 from agentflow.graph_pages_csharp import conventional
@@ -68,6 +71,7 @@ from agentflow.graph_model import (
     MAX_DEFS,
     MAX_IMPORTS,
     MAX_REFS,
+    MAX_WIRES,
     NAME_MAX,
     Bind,
     Def,
@@ -195,9 +199,12 @@ class Walk(Base):
         notes.extend(http.notes())
         mvc = read_pages(self, root)
         notes.extend(mvc.notes())
+        bound, dropped = read_bind(self, root)
+        notes.extend(f"{name}: {n}" for name, n in dropped.items())
+        wires = cut_rows(mvc.wires + bound, MAX_WIRES, "wires", notes)  # the views first, then the bindings
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), package=package,
                      notes=tuple(notes), routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds),
-                     wires=tuple(mvc.wires), conventions=tuple(mvc.conventions), actions=tuple(mvc.actions))
+                     wires=tuple(wires), conventions=tuple(mvc.conventions), actions=tuple(mvc.actions))
 
     def unique_defs(self) -> list[Def]:
         """The definitions in document order, an overload's later ones left out."""

@@ -28,6 +28,22 @@ def test_is_abstract_type():
     assert not graph_bind.is_abstract_type("go", "public interface IClock")
 
 
+def test_tables_are_language_keyed():
+    from agentflow import graph_model as gm
+
+    tables = (graph_bind.REGISTER, graph_bind.HANDLER_BASES, graph_bind.ENTITY_CONTAINERS, graph_bind.ENTITY_SETS)
+    for table in tables:
+        assert table and set(table) <= set(gm.LANGUAGES)
+        for names in table.values():
+            keys = names.items() if isinstance(names, dict) else [(n, "") for n in names]
+            for key, value in keys:
+                assert gm.ident(key) == key
+                assert value == "" or gm.ident(value) == value
+    assert graph_bind.HANDLER_BASES["csharp"]["IRequestHandler"] == "Handle"
+    assert "AddScoped" in graph_bind.REGISTER["csharp"] and "DbContext" in graph_bind.ENTITY_CONTAINERS["csharp"]
+    assert graph_bind.ENTITY_SETS["csharp"] == frozenset({"DbSet"})
+
+
 def test_inline_handler():
     assert graph_http.inline_handler("", 12) == "$handler_12"
     assert graph_http.inline_handler("Api", 7) == "Api.$handler_7"

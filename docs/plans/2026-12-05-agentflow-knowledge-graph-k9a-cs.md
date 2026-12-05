@@ -465,7 +465,7 @@ def read(walk, root) -> tuple[list[Wire], dict[str, int]]   # wires, and skipped
   - **`entity`:** in a class whose base list names an `ENTITY_CONTAINERS` row, either bare or generic, a property or field typed `DbSet<T>` gives `Wire("entity", "<Class>.<Member>", T, line)`.
   - A name that fails `ident` is dropped and counted. At most `MAX_WIRES` wires are kept; more are cut with a note.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_tables_are_language_keyed` (`test_graph_bind.py`): every table's keys are languages in `graph_model.LANGUAGES`, and every name is an identifier.
   - `test_register_wires`: `services.AddScoped<IOrderService, OrderService>(); services.AddSingleton(typeof(IClock), typeof(SystemClock)); services.AddScoped<OrderService>(); services.AddScoped<Foo, Foo>();` gives these, in order, and nothing for the one-type form:
     - `("register", "IOrderService", "OrderService")`;
@@ -476,13 +476,13 @@ def read(walk, root) -> tuple[list[Wire], dict[str, int]]   # wires, and skipped
   - `test_handles_wires`: `class PlaceOrderHandler : IRequestHandler<PlaceOrder, OrderDto> { public Task<OrderDto> Handle(PlaceOrder r, CancellationToken c) {...} }` gives `("handles", "PlaceOrder", "PlaceOrderHandler.Handle")`. A class with no `Handle` gives `dst == "PlaceOrderHandler"`.
   - `test_entity_wires`: `class ShopDb : DbContext { public DbSet<Order> Orders { get; set; } public DbSet<Line> Lines => Set<Line>(); }` gives `("entity", "ShopDb.Orders", "Order")` and `("entity", "ShopDb.Lines", "Line")`. The same members in a class that does not derive an entity container give nothing.
   - `test_a_hostile_registration_file_is_bounded` (Hostile input): 10,000 registrations keep `MAX_WIRES` wires, add the cut note, and parse in under 3 s.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
   - `Walk.facts` concatenates the view wires (Task 5) and these, in that order, before the cut.
   - Reads are bounded by `SCAN`, as in Task 5.
   - Each table row has a one-line comment naming its library. The module docstring says why the gate is the library's names (the plan's Decision 4).
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read C# dependency injection, mediator handlers and EF Core entity sets as wires."
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read C# dependency injection, mediator handlers and EF Core entity sets as wires."
 
 ---
 

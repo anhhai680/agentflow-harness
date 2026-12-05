@@ -6,10 +6,32 @@ parameter type and also built with `new`), so the strongest use is the one kept.
 inherited, built or called says more about the file than one that only appears in a type position.
 
 Pure: it reads no file and no clock, and it uses the standard library and `graph_model` only (the parser worker imports
-the walkers that call it). Task 6 of the K9a-cs plan adds the binder's tables here.
+the walkers that call it).
+
+The tables below are the library names a language's wiring is read by. A wire's gate is the library's own names, never the
+shape of a call: `services.AddScoped<I, T>()` is dependency injection because `AddScoped` is ASP.NET Core's, and a method
+a project names the same is read the same way, with the same cost of being wrong (one `heuristic` edge). Each table is
+keyed by language, so a language with no row reads no wire.
 """
 
 from __future__ import annotations
+
+# the methods that register one type for another in a language's container (`Wire("register", interface, type)`)
+REGISTER = {"csharp": frozenset({
+    "AddScoped", "AddTransient", "AddSingleton",  # Microsoft.Extensions.DependencyInjection
+    "TryAddScoped", "TryAddTransient", "TryAddSingleton",  # Microsoft.Extensions.DependencyInjection.Extensions
+    "AddHttpClient"})}  # Microsoft.Extensions.Http: `AddHttpClient<IClient, Client>()`
+# the handler interfaces that name the message a class handles, and the method that does it (`Wire("handles", ...)`)
+HANDLER_BASES = {"csharp": {
+    "IRequestHandler": "Handle",  # MediatR
+    "INotificationHandler": "Handle",  # MediatR
+    "IStreamRequestHandler": "Handle"}}  # MediatR
+# the base classes whose set members are database entities (`Wire("entity", "<Class>.<Member>", entity)`)
+ENTITY_CONTAINERS = {"csharp": frozenset({
+    "DbContext",  # Entity Framework Core
+    "IdentityDbContext"})}  # ASP.NET Core Identity, over Entity Framework Core
+# the generic types that hold entities of one kind: also the store receiver, since a call on a `DbSet<T>` stores a `T`
+ENTITY_SETS = {"csharp": frozenset({"DbSet"})}  # Entity Framework Core
 
 HOW_RANK = {"inherit": 6, "construct": 5, "call": 4, "render": 3, "decorate": 2, "type": 1, "": 0}  # one per REF_HOWS
 
