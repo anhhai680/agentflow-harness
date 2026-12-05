@@ -78,8 +78,8 @@ Routes:
   or `depth` change, or when the user file did not load or a repository was in `error` before the save (the save may have
   mended either), and `restart`
   lists what needs a restart (`dashboard.port`, and those four `workspace` keys on a server that does not rescan;
-  `workspace.max_active_runs`, `workspace.digest`, `workspace.graph` and `workspace.default` are read per use and
-  need neither).
+  `workspace.max_active_runs`, `workspace.digest`, `workspace.graph`, `workspace.graph_refresh` and
+  `workspace.default` are read per use and need neither).
 - `POST /api/user-config/default` with `{repo}`: the repository dropdown's "Set as default". `repo` is an id the
   server's map holds as a usable repository (else 404 or 409), or null to clear; the server writes that context's
   own checkout path (`~/` when under the home directory) as `workspace.default` through the same check and save as

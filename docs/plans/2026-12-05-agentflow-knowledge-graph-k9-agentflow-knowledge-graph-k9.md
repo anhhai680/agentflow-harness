@@ -98,7 +98,7 @@ The numbers in "Measurements" replace the provisional budget before any code use
 **Interfaces:**
 - Produces: `layers.REFRESH_VALUES = ("auto", "off")`; `layers.WorkspaceSettings.graph_refresh: str = "auto"`, placed last among the fields so positional construction elsewhere still works.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 ```python
 # test_layers.py
@@ -124,14 +124,14 @@ def test_workspace_graph_and_refresh_are_on_the_user_form(tmp_path):
 ```
 
   Read `user_form_fields` (`config_edit.py:1250`) for the real field shape before writing the field assertions. Add `test_workspace_graph_and_refresh_save_to_the_user_file`, shaped like `test_the_cap_and_the_digest_save_to_the_user_file` (:1940): `propose_user` + `save_user` with `graph: true` and `graph_refresh: off`, then `load_user_settings` reads both; a third value (`"sometimes"`) is refused and writes nothing. In `test_config.py`, a pack that sets `workspace.graph_refresh: off` gets a `validate` warning naming the key, as the digest case does.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_layers.py agentflow/tests/test_config_edit.py agentflow/tests/test_config.py -k "graph_refresh or graph_and_refresh"`. Expected: FAIL (unknown key, no field).
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_layers.py agentflow/tests/test_config_edit.py agentflow/tests/test_config.py -k "graph_refresh or graph_and_refresh"`. Expected: FAIL (unknown key, no field).
+- [x] **Step 3: Implement.**
   - `layers.py`: add `"workspace.graph_refresh"` to `USER_KEYS` and `"graph_refresh"` to `WORKSPACE_KEYS`. In `workspace_settings`, an absent value gives `"auto"`; a value outside `REFRESH_VALUES` (strings only; `True` is refused) raises `LayerError("workspace.graph_refresh", "must be auto or off")`, following how `digest` is checked.
   - `config_edit._USER_SECTIONS`, "Across repositories", after `digest`: `(("workspace", "graph"), "Index and link every repository of the workspace, with or without an agentflow pack", {"kind": "bool"})` and `(("workspace", "graph_refresh"), "Keep the indexes current", {"kind": "enum", "options": list(layers.REFRESH_VALUES)})`.
   - Check `dashboard.user_saved` and the rescan key set near `dashboard.py:219`: neither key needs a rescan or a restart, because a pass reads the user file each time.
   - Playbook §14: the `workspace.graph` line drops "Not on the Settings page: edit it in your user file" and says "On the Settings page under Across repositories". New line: "`workspace.graph_refresh`: `auto` (the default) or `off`. With `auto` and `workspace.graph` on, the dashboard and the queue keep each indexed repository's index at its base commit in the background (section 17, "Keeping the indexes current"); `off` leaves builds to `agentflow graph build`. User file only: a pack that sets it gets a `validate` warning and the value is ignored." §17 "What it writes": add both keys.
-- [ ] **Step 4: Run the tests to see them pass**, plus the whole of `test_layers.py`, `test_config_edit.py`, `test_config.py` and `test_dashboard.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Put workspace.graph and the new workspace.graph_refresh user key on the Settings page."
+- [x] **Step 4: Run the tests to see them pass**, plus the whole of `test_layers.py`, `test_config_edit.py`, `test_config.py` and `test_dashboard.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Put workspace.graph and the new workspace.graph_refresh user key on the Settings page."
 
 ---
 
