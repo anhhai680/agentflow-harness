@@ -219,7 +219,7 @@ items:
     notes: "Slices K9w freshness, K9v map, K9a-cs and K9a-node facts, K9b flow, K9c, K9d, K9e, K9f, K9p (spec Objective). The plan covers K9w."
   - id: agentflow-knowledge-graph-k9a-cs
     title: "Knowledge graph K9a-cs: the model, and its C# facts"
-    status: ready
+    status: done
     spec: docs/agentflow-agentflow-knowledge-graph-k9-proposal.md
     plan: docs/plans/2026-12-05-agentflow-knowledge-graph-k9a-cs.md
     depends_on: [agentflow-knowledge-graph-k9]
