@@ -840,13 +840,13 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
 - Modify: `CLAUDE.md`: a K9a paragraph after K8's, naming the records, the six kinds, the C# modules and the razor reader. It is one paragraph, in the existing style.
 - Modify: `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` (`ENGINE_VERSION`)
 
-- [ ] **Step 1: Write the docs above.**
-- [ ] **Step 2: Add the changelog entries** under `## [Unreleased]`:
+- [x] **Step 1: Write the docs above.**
+- [x] **Step 2: Add the changelog entries** under `## [Unreleased]`:
   - `Added`: "the knowledge graph ties C# routes to their handlers (attribute routes, minimal APIs, MVC convention routes, Razor Pages and Blazor `@page` screens) and records `calls`, `inherits`, `binds` (dependency injection, MediatR, implementations), `stores` (EF Core) and `renders` edges";
   - `Added`: "`.cshtml` and `.razor` files are indexed as the `razor` language";
   - `Changed`: "an MVC controller method with no route template no longer gets a route at `/`; it is reached through the repository's convention routes".
-- [ ] **Step 3: Bump the version** to the next minor past `main`'s. Check it with `git fetch && git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`. Rename `## [Unreleased]` to `## [<version>] - <today>` and open a fresh one.
-- [ ] **Step 4: Verify everything.**
+- [x] **Step 3: Bump the version** to the next minor past `main`'s. Check it with `git fetch && git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`. Rename `## [Unreleased]` to `## [<version>] - <today>` and open a fresh one.
+- [x] **Step 4: Verify everything.**
   - `test_packaging.py` and `test_portability.py` PASS.
   - `git diff --exit-code agentflow/tests/fixtures/explain/` shows no diff.
   - `bin/agentflow validate` prints `0 warnings`.
@@ -858,7 +858,7 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
     - the store size before and after.
 
     These are observed, not gating (Success criteria, "Observed on the two real indexes").
-- [ ] **Step 5: Commit.** Message: "Document the K9a C# facts and release <version>."
+- [x] **Step 5: Commit.** Message: "Document the K9a C# facts and release <version>."
 
 Then run the final whole-branch review with the `security-auditor` agent. Its focus:
 - `graph_razor.py`'s patterns (backtracking, line and file caps, what reaches a record);
@@ -939,3 +939,7 @@ Spec §4 asks that "C#'s adapter design must carry [Java] without a rewrite". Ta
 | JPA `@Entity` with an `EntityManager` | `entity_container` (none: there is no container class) and `store_receiver` (derived from a call argument, `em.persist(x)`, `em.find(X.class, id)`) | No row for either | **K9c addition:** an `ENTITY_ANNOTATIONS` table (`Entity`, `Table`, which gives `Wire("entity", "<Class>", "<Class>")`) and a `STORE_CALLS` table (receiver type to `{method: argument position}`, e.g. `EntityManager: {persist: 0, merge: 0, remove: 0, find: 0}`). C#'s own `Set<T>()` and `Add(entity)` forms would use the same table later |
 
 **Verdict: the design carries Java without a rewrite.** Every family is either covered by an existing row plus a reader (Guice, `@Autowired`) or needs a new table (`REGISTER_ANNOTATIONS`, `STORE_BASES`, `ENTITY_ANNOTATIONS`, `STORE_CALLS`, all K9c additions). None needs a change to the fields of an existing row, and the three wire kinds (`register`, `handles`, `entity`) and the `Wire(kind, src, dst, line)` shape are enough for all five. Task 6's table shape stands as written. Out of the five families, Spring's `ApplicationListener<E>` fits `HANDLER_BASES` as it is (`{"ApplicationListener": "onApplicationEvent"}`), and `@EventListener` would be another annotation-triggered table.
+
+## Task 13: the build on the measured repository
+
+Not taken in the build step: `agentflow graph build` refuses inside a run (`AGENTFLOW_RUN` is set), and it would rewrite the user's live store of `Tiva.PGB.BFF`. The three observed figures (the share of routes with a `handled_by` edge, the share of symbols with a `calls` edge, the store size before and after) are not gating (Success criteria, "Observed on the two real indexes"); run `agentflow graph build` in `Tiva.PGB.BFF` after merging, note its first-build size against the pre-K9a store, and compare with the Step 2 and Step 4 shares above.
