@@ -211,7 +211,7 @@ items:
     status: done
     issue: 92
   - id: agentflow-knowledge-graph-k9
-    plan: docs/plans/2026-12-05-agentflow-knowledge-graph-k9w.md
+    plan: docs/plans/2026-12-05-agentflow-knowledge-graph-k9-agentflow-knowledge-graph-k9.md
     spec: docs/agentflow-agentflow-knowledge-graph-k9-proposal.md
     title: "Spec: knowledge graph slice K9 — follow an entry point through the code"
     status: ready
