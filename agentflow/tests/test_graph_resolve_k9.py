@@ -600,3 +600,161 @@ def test_too_many_convention_files_give_none():
     assert convention_routes("HomeController.cs", files["HomeController.cs"], idx) == []
     del files["Routes0.cs"]
     assert len(convention_routes("HomeController.cs", files["HomeController.cs"], Idx(files))) == 4
+
+
+# --- Razor resolution and `renders` (Task 11) ---
+
+
+def _razor(imports=(), refs=(), routes=(), defs=(), package=""):
+    return Facts(lang="razor", imports=tuple(imports), refs=tuple(refs), routes=tuple(routes), defs=tuple(defs), package=package)
+
+
+def _using(module): return Import(module, "*", "", 0, 1)
+def _type(name, line=2): return Ref(name, line, "", "type")
+
+
+def _controller(wire_name="", area=""):
+    facts = _cs("Shop.Web", defs=[_cls("HomeController"), _meth("HomeController.Index", 3, 6)],
+                wires=[Wire("view", "HomeController.Index", wire_name, 4)])
+    if area:
+        facts = dataclasses.replace(facts, actions=(Action("HomeController", "Index", "GET", area, 3),))
+    return facts
+
+
+def _renders(files, unparsed=(), path="Controllers/HomeController.cs"):
+    return sorted(e for e in _edges(path, files[path], Idx(files, unparsed=unparsed)) if e[0] == "renders")
+
+
+def test_mvc_action_renders_its_view():
+    path = "Controllers/HomeController.cs"
+    got = _renders({path: _controller()}, ("Views/Home/Index.cshtml",))
+    assert got == [("renders", f"{path}#HomeController.Index", "Views/Home/Index.cshtml#", "exact")]
+    got = _renders({path: _controller("Saved")}, ("Views/Shared/Saved.cshtml", "Views/Home/Index.cshtml"))
+    assert got == [("renders", f"{path}#HomeController.Index", "Views/Shared/Saved.cshtml#", "exact")]  # a named view, shared
+    assert _renders({path: _controller()}) == []  # no view file, no edge
+    assert _renders({path: _controller()}, ("Views/Home/Other.cshtml",)) == []
+    got = _renders({path: _controller(area="Admin")}, ("Views/Home/Index.cshtml", "Areas/Admin/Views/Home/Index.cshtml"))
+    assert got == [("renders", f"{path}#HomeController.Index", "Areas/Admin/Views/Home/Index.cshtml#", "exact")]  # the area's first
+    assert {k for k, *_ in _edges(path, _controller(), Idx({path: _controller()}, ("Views/Home/Index.cshtml",)))} >= {"renders"}
+
+
+def test_a_view_wire_of_an_unknown_method_makes_no_edge():
+    path = "Controllers/HomeController.cs"
+    facts = dataclasses.replace(_controller(), wires=(Wire("view", "HomeController.Gone", "", 4),))
+    assert _renders({path: facts}, ("Views/Home/Gone.cshtml",)) == []  # the action is not a definition of the file
+
+
+def test_razor_page_handlers_and_render():
+    page = _razor(refs=[_type("EditModel")], routes=[Route("http", "ANY", "/Orders/Edit/:", "", 1, "ANY /Orders/Edit/:", "")])
+    code = _cs("Shop.Pages.Orders", defs=[_cls("EditModel"), _meth("EditModel.OnGet", 5), _meth("EditModel.OnPostAsync", 9),
+                                          _meth("EditModel.Helper", 14)])
+    files = {"Pages/Orders/Edit.cshtml": page, "Pages/Orders/Edit.cshtml.cs": code}
+    got = sorted(e for e in _edges("Pages/Orders/Edit.cshtml", page, Idx(files)) if e[0] in ("handled_by", "renders"))
+    route = "Pages/Orders/Edit.cshtml#http:ANY:/Orders/Edit/:"
+    assert got == [("handled_by", route, "Pages/Orders/Edit.cshtml.cs#EditModel.OnGet", "heuristic"),
+                   ("handled_by", route, "Pages/Orders/Edit.cshtml.cs#EditModel.OnPostAsync", "heuristic"),
+                   ("renders", "Pages/Orders/Edit.cshtml.cs#EditModel", "Pages/Orders/Edit.cshtml#", "heuristic")]
+    other = _razor(refs=[_type("Other.Models.EditModel")], routes=page.routes)  # only the last segment of the model counts
+    assert [e for e in _edges("Pages/Orders/Edit.cshtml", other, Idx(files)) if e[0] == "handled_by"]
+    unnamed = _razor(routes=page.routes)  # no @model: no handler, no render
+    assert not [e for e in _edges("Pages/Orders/Edit.cshtml", unnamed, Idx(files)) if e[0] in ("handled_by", "renders")]
+    assert not [e for e in _edges("Pages/Orders/Edit.cshtml", page, Idx({"Pages/Orders/Edit.cshtml": page}))
+                if e[0] in ("handled_by", "renders")]  # no sibling
+
+
+def test_a_view_without_a_page_route_is_not_rendered_by_its_model():
+    view = _razor(refs=[_type("EditModel")])
+    code = _cs("Shop", defs=[_cls("EditModel"), _meth("EditModel.OnGet", 5)])
+    files = {"Views/Orders/Edit.cshtml": view, "Views/Orders/Edit.cshtml.cs": code}
+    assert not [e for e in _edges("Views/Orders/Edit.cshtml", view, Idx(files)) if e[0] in ("handled_by", "renders")]
+
+
+def test_view_imports_resolve_the_model():
+    view = _razor(refs=[_type("HomeModel", 1)])
+    model = _cs("Shop.Web.Models", defs=[_cls("HomeModel")])
+    imports = _razor(imports=[_using("Shop.Web.Models")])
+    files = {"Views/Home/Index.cshtml": view, "Views/_ViewImports.cshtml": imports, "Models/HomeModel.cs": model}
+    got = sorted(e for e in _edges("Views/Home/Index.cshtml", view, Idx(files)) if e[0] == "references")
+    assert got == [("references", "Views/Home/Index.cshtml#", "Models/HomeModel.cs#HomeModel", "heuristic")]
+    del files["Views/_ViewImports.cshtml"]
+    assert not [e for e in _edges("Views/Home/Index.cshtml", view, Idx(files)) if e[0] == "references"]
+    own = _razor(imports=[_using("Shop.Web.Models")], refs=[_type("HomeModel", 2)])  # the file's own @using
+    assert [e for e in _edges("Views/Home/Index.cshtml", own, Idx(files)) if e[0] == "references"]
+
+
+def test_a_components_imports_file_is_not_a_views_one():
+    model = _cs("Shop.Web.Models", defs=[_cls("HomeModel")])
+    component = _razor(refs=[_type("HomeModel", 1)], defs=[Def("Cart", "class", 1, 9, "", "", True)])
+    wrong = {"Components/Cart.razor": component, "Components/_ViewImports.cshtml": _razor(imports=[_using("Shop.Web.Models")]),
+             "Models/HomeModel.cs": model}
+    assert not [e for e in _edges("Components/Cart.razor", component, Idx(wrong)) if e[0] == "references"]
+    right = {"Components/Cart.razor": component, "_Imports.razor": _razor(imports=[_using("Shop.Web.Models")]),
+             "Models/HomeModel.cs": model}
+    assert [e for e in _edges("Components/Cart.razor", component, Idx(right)) if e[0] == "references"]
+
+
+def test_tag_helper_calls_the_action():
+    view = _razor(refs=[Ref("HomeController.Save", 4, "", "call")])
+    controller = _cs("Shop.Web", defs=[_cls("HomeController"), _meth("HomeController.Save", 8)])
+    files = {"Views/Home/Index.cshtml": view, "Controllers/HomeController.cs": controller}
+    got = sorted(e for e in _edges("Views/Home/Index.cshtml", view, Idx(files)) if e[0] == "calls")
+    assert got == [("calls", "Views/Home/Index.cshtml#", "Controllers/HomeController.cs#HomeController.Save", "heuristic")]
+    files["Controllers/HomeController.cs"] = _cs("Shop.Web", defs=[_cls("HomeController"), _meth("HomeController.Other", 8)])
+    assert not [e for e in _edges("Views/Home/Index.cshtml", view, Idx(files)) if e[0] == "calls"]  # it must define the action
+    both = {**files, "Views/Controllers/HomeController.cs": controller}  # the nearest file that defines it
+    got = [d for k, s, d, c in _edges("Views/Home/Index.cshtml", view, Idx(both)) if k == "calls"]
+    assert got == ["Views/Controllers/HomeController.cs#HomeController.Save"]
+
+
+def test_blazor_screen_is_handled_by_its_component():
+    cart = _razor(defs=[Def("Cart", "class", 1, 9, "", "", True)], routes=[Route("screen", "", "/cart", "", 1, "", "")])
+    got = sorted(e for e in _edges("Components/Cart.razor", cart, Idx({"Components/Cart.razor": cart})) if e[0] == "handled_by")
+    assert got == [("handled_by", "Components/Cart.razor#screen:/cart", "Components/Cart.razor#Cart", "heuristic")]
+
+
+def test_screen_keys_never_match_calls():
+    cart = _razor(defs=[Def("Cart", "class", 1, 9, "", "", True)], routes=[Route("screen", "", "/cart", "", 1, "", "")])
+    assert not [k for k in provided("Components/Cart.razor", cart) if k.startswith(("screen:", "http:", "httpseg:"))]
+    caller = dataclasses.replace(_cs("Shop.Client"), calls=(Call("GET", "/cart", 2, "client"),))
+    files = {"Components/Cart.razor": cart, "Caller.cs": caller}
+    assert not [e for e in _edges("Caller.cs", caller, Idx(files)) if e[0] == "references"]
+
+
+def test_razor_keys_are_wanted():
+    view = _razor(imports=[_using("Shop.Web.Models")], refs=[Ref("HomeController.Save", 4, "", "call"), _type("HomeModel")])
+    want = wanted("Views/Home/Index.cshtml", view)
+    assert want >= {"path:_ViewImports.cshtml", "path:Views/_ViewImports.cshtml", "path:Views/Home/_ViewImports.cshtml",
+                    "path:Views/Home/Index.cshtml.cs", "path:Controllers/HomeController.cs", "ns:csharp:Shop.Web.Models"}
+    assert not {k for k in want if "_Imports.razor" in k}
+    component = wanted("Components/Cart.razor", _razor())
+    assert component >= {"path:_Imports.razor", "path:Components/_Imports.razor", "path:Components/Cart.razor.cs"}
+    assert not {k for k in component if "_ViewImports" in k}
+    imports = wanted("Views/_ViewImports.cshtml", _razor(imports=[_using("A")]))
+    assert "path:Views/_ViewImports.cshtml" not in imports  # a file is not its own ancestor
+    # a change to the imports file re-resolves the views under it: it provides a key they want
+    assert "path:Views/_ViewImports.cshtml" in provided("Views/_ViewImports.cshtml", _razor()) & want
+    controller = wanted("Controllers/HomeController.cs", _controller())
+    assert controller >= {"path:Views/Home/Index.cshtml", "path:Views/Shared/Index.cshtml", "path:Controllers/Views/Home/Index.cshtml"}
+    named = wanted("Controllers/HomeController.cs", _controller("Saved", "Admin"))
+    assert named >= {"path:Areas/Admin/Views/Home/Saved.cshtml", "path:Views/Shared/Saved.cshtml"}
+
+
+def test_every_key_a_razor_file_resolution_asks_is_wanted():
+    class Spy(Idx):
+        asked: set[str] = set()
+
+        def providers(self, key: str) -> list[str]:
+            self.asked.add(key)
+            return super().providers(key)
+
+    page = _razor(imports=[_using("Shop.Web.Models")],
+                  refs=[_type("EditModel", 1), Ref("HomeController.Save", 4, "", "call")],
+                  routes=[Route("http", "ANY", "/Orders/Edit/:", "", 1, "ANY /Orders/Edit/:", "")])
+    files = {"Pages/Orders/Edit.cshtml": page, "Models/M.cs": _cs("Shop.Web.Models", defs=[_cls("EditModel")]),
+             "Pages/Orders/Edit.cshtml.cs": _cs("Shop", defs=[_cls("EditModel"), _meth("EditModel.OnGet")])}
+    spy = Spy(files)
+    spy.asked = set()
+    resolve("r", "Pages/Orders/Edit.cshtml", page, spy)
+    want = wanted("Pages/Orders/Edit.cshtml", page)
+    for key in spy.asked:
+        assert key in want or key.startswith("type:csharp:") and f"ns:csharp:{key[12:].rpartition('.')[0]}" in want, key

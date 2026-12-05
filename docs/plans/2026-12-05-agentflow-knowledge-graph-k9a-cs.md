@@ -735,7 +735,7 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
     - **Tag helper:** a `call` ref `C.A` gives `calls` from the file node to `C.A` in the first `controller_paths` file that has a provider and defines it.
   - **C# view wires:** `Wire("view", action, name)` gives `renders` from the action to the file node of the first `view_paths(path, <controller less Controller>, <the action's area>, name or <action>)` with a provider, `exact`. A C# file wants those `path:` keys.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_mvc_action_renders_its_view`:
     - `HomeController.Index` with `View()`, plus a listed `Views/Home/Index.cshtml`, gives `("renders", "...#HomeController.Index", "file:Views/Home/Index.cshtml#", "exact")`;
     - `View("Saved")` with only `Views/Shared/Saved.cshtml` listed renders the shared view;
@@ -750,10 +750,10 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]
   - `test_blazor_screen_is_handled_by_its_component`: `screen:/cart` is `handled_by` `Components/Cart.razor#Cart`.
   - `test_screen_keys_never_match_calls`: a `Call("GET", "/cart", ...)` gets no edge to `screen:/cart`.
   - `test_razor_keys_are_wanted`: the wanted keys above. A change to `_ViewImports.cshtml` re-resolves the views under it (`Idx`).
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Resolve Razor pages, views and components, and the views MVC actions render."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Resolve Razor pages, views and components, and the views MVC actions render."
 
 ---
 
