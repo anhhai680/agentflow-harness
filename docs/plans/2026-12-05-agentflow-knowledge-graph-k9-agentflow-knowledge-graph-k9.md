@@ -311,14 +311,14 @@ def main(argv: Sequence[str]) -> int       # `--repo PATH` (repeatable); prints 
 - Consumes: Task 5's `graph_refresh_run.start(repos) -> bool`.
 - Produces: `dashboard.graph_refresh_round(server) -> bool` (one call to `start`, with `ctx.repo` for each of `server.live_contexts(server.snap)` whose `ctx.cfg` has `graph.enabled`); `module_queue._graph_refresh_if_due(cfg, repo, say) -> None`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_graph_refresh_round_passes_the_graph_enabled_repositories`: a workspace server with two live contexts, one with `graph.enabled`; with `start` patched, it is called once with that repository's path.
   - `test_graph_refresh_loop_runs_at_once_then_every_rescan`: the loop calls the round before its first wait; use the stopping event as the existing loop tests do (`grep -n "_rescan_loop\|_refresh_loop" agentflow/tests/test_dashboard.py`).
   - `test_queue_starts_a_graph_refresh_each_tick`: `run_queue(..., once=True)` with `start` patched to return True says `"graph: started a refresh pass in the background"`; patched to raise, it says `"graph: could not start a refresh pass: …"` and the queue goes on.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_dashboard.py agentflow/tests/test_module_queue.py -k graph_refresh`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `_graph_refresh_loop` is `while not server.stopping.is_set(): graph_refresh_round(server); server.stopping.wait(RESCAN_EVERY_S)` in a daemon thread. `_graph_refresh_if_due` calls `start([repo] if cfg.graph.enabled else [])`, says the line only when it returns True, and catches every exception into the "could not start" line, as `_pr_sync_if_due` does.
-- [ ] **Step 4: Run the tests to see them pass**, plus the whole of `test_dashboard.py` and `test_module_queue.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Start a graph refresh pass from the dashboard and each queue tick, in the background."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_dashboard.py agentflow/tests/test_module_queue.py -k graph_refresh`. Expected: FAIL.
+- [x] **Step 3: Implement.** `_graph_refresh_loop` is `while not server.stopping.is_set(): graph_refresh_round(server); server.stopping.wait(RESCAN_EVERY_S)` in a daemon thread. `_graph_refresh_if_due` calls `start([repo] if cfg.graph.enabled else [])`, says the line only when it returns True, and catches every exception into the "could not start" line, as `_pr_sync_if_due` does.
+- [x] **Step 4: Run the tests to see them pass**, plus the whole of `test_dashboard.py` and `test_module_queue.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Start a graph refresh pass from the dashboard and each queue tick, in the background."
 
 ---
 
