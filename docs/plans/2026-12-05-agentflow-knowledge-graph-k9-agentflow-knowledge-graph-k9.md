@@ -275,7 +275,7 @@ def main(argv: Sequence[str]) -> int       # `--repo PATH` (repeatable); prints 
 
   `start(repos)` returns False and spawns nothing when `refused_here(os.environ)` is set, the user file does not load, `graph_refresh != "auto"`, `workspace.graph` is off and `repos` is empty, or `pass_running()`. Otherwise it runs `subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *(f"--repo={p}" for p in repos)], cwd=graph_dir(), stdin=DEVNULL, stdout=log, stderr=STDOUT, start_new_session=True)` with `log = safeio.open_append(graph_dir() / LOG)`, and returns True. The module ends with the same `sys.path` bootstrap as `flow.py:26-29`, under `if __name__ == "__main__": sys.exit(main(sys.argv[1:]))`.
 
-- [ ] **Step 1: Write the failing tests.** Real temp repos (as `test_graph_workspace.py` builds them); `XDG_STATE_HOME` is isolated by `conftest.py`; a user file with `workspace.roots` and `workspace.graph: true`; a fake `clock` returning set values.
+- [x] **Step 1: Write the failing tests.** Real temp repos (as `test_graph_workspace.py` builds them); `XDG_STATE_HOME` is isolated by `conftest.py`; a user file with `workspace.roots` and `workspace.graph: true`; a fake `clock` returning set values.
   - `test_nothing_moved_builds_nothing`: after a pass builds both repositories, a second pass builds none, leaves every row `current`, calls `graph_build.build_with` zero times and `graph_git.base_commit` once per repository (both patched to count, the latter wrapping the real one).
   - `test_moved_base_builds_and_relinks`: commit in one repository after a pass; the next pass has `built == (that id,)`, `relinked is True`, and that row `behind == 0`.
   - `test_budget_stops_new_builds_not_a_running_one`: three moved repositories, `MAX_BUILDS_PER_PASS` patched to 5, the clock past `PASS_BUDGET_S` after the first build: exactly one built, the other two `moved`, and the next pass builds them oldest first.
@@ -291,10 +291,10 @@ def main(argv: Sequence[str]) -> int       # `--repo PATH` (repeatable); prints 
   - `test_start_spawns_detached`: with `Popen` patched, `start([repo])` is True; the argv ends with `--repo=<repo>`; the call has `start_new_session=True` and `cwd=graph_dir()`.
   - `test_builds_never_download`: `graph_build.build_with` patched to record kwargs: `download` is False every time.
   - `test_status_file_is_not_followed_through_a_symlink`: `refresh.json` is a symlink to a file outside the graph dir: the pass does not write through it, and `read_status()` is None.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_refresh_run.py`. Expected: FAIL, `ModuleNotFoundError`.
-- [ ] **Step 3: Implement `graph_refresh_run.py`** to the interfaces. The lock follows `pr_sync_run._pass_lock` (:55) but creates the directory with `safeio.ensure_dir` and opens the file with `O_NOFOLLOW`, as `graph_build._locked` (:167) does.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_workspace.py` and `test_graph_build.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Add the graph refresh pass: one rev-parse per repository, delta builds within a budget, one relink."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_refresh_run.py`. Expected: FAIL, `ModuleNotFoundError`.
+- [x] **Step 3: Implement `graph_refresh_run.py`** to the interfaces. The lock follows `pr_sync_run._pass_lock` (:55) but creates the directory with `safeio.ensure_dir` and opens the file with `O_NOFOLLOW`, as `graph_build._locked` (:167) does.
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_workspace.py` and `test_graph_build.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Add the graph refresh pass: one rev-parse per repository, delta builds within a budget, one relink."
 
 ---
 
