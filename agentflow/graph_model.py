@@ -33,7 +33,7 @@ EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so ca
     "javascript": "3",
     "markdown": "1",
     "manifest": "1",
-    "csharp": "2",  # 2: code routes
+    "csharp": "3",  # 2: code routes; 3: how a name is used, receiver calls, typed members, inline handlers
     "java": "2",
     "go": "2",
     "proto": "1",

@@ -253,7 +253,7 @@ def test_a_grammar_without_a_walker_is_not_offered():
 
 
 def test_the_locked_worker_offers_all_five_tree_sitter_languages_exactly(exact):
-    assert exact.languages["java"] == "2+0.23.5" and exact.languages["csharp"] == "2+0.24.0"
+    assert exact.languages["java"] == "2+0.23.5" and exact.languages["csharp"] == "3+0.24.0"
     assert exact.languages["go"] == "2+0.25.0"
     assert not any(gm.is_coarse(exact.languages[lang]) for lang in ("typescript", "tsx", "javascript", "java", "csharp", "go"))
 

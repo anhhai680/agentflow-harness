@@ -374,7 +374,8 @@ def test_coarse_version_and_language_sets():
     assert gm.COARSE_VERSION == "c1"
     assert gm.is_coarse("c1") and not gm.is_coarse("1+0.23.5") and not gm.is_coarse("1")
     assert set(gm.SYNTAX_LANGS) | set(gm.COARSE_ONLY) <= set(gm.LANGUAGES)
-    assert gm.EXTRACTOR_VERSIONS["csharp"] == gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "2"
+    assert gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "2"
+    assert gm.EXTRACTOR_VERSIONS["csharp"] == "3"  # how a name is used, typed members, inline handlers
     assert not set(gm.COARSE_ONLY) & set(gm.EXTRACTOR_VERSIONS)
     assert all(gm.EXTRACTOR_VERSIONS[lang] == "3" for lang in ("python", "typescript", "tsx", "javascript"))
     assert gm.ECOSYSTEMS == ("", "pypi", "npm", "nuget", "maven", "go")

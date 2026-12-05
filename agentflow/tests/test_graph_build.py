@@ -1161,7 +1161,7 @@ def test_the_upgrade_reparses_the_seven_languages_only(tmp_path, cfg, monkeypatc
                             ("web/a.ts", "typescript"), ("web/b.tsx", "tsx"), ("web/c.js", "javascript")]
     assert upgraded.parsed == 7
     assert {row.lang: row.version.split("+")[0] for row in rows(repo).values() if row.lang in BEFORE_K3C} == {
-        "python": "3", "typescript": "3", "tsx": "3", "javascript": "3", "csharp": "2", "java": "2", "go": "2"}
+        "python": "3", "typescript": "3", "tsx": "3", "javascript": "3", "csharp": "3", "java": "2", "go": "2"}
     assert read(repo, graph_store.counts)["calls"] == 2  # the Python and the TypeScript call, read by the new extractors
     dumped = read(repo, graph_store.dump)
     assert upgraded.full is True  # the settings name the engine: an upgrade resolves every path again

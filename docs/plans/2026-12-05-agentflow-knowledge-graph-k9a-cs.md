@@ -252,7 +252,7 @@ def note(self, parts: list[str], node, scope: str, how: str = "") -> None  # kee
     `type` is the head of a `generic_name` or `qualified_name`, with a nullable `?` removed. `args` are the generic arguments that are plain or qualified names, at most `BIND_ARGS_MAX`, and more are cut. `var` from anything but `new`, and array, tuple, pointer, `dynamic` and `object` types, give no `Bind`. C# emits no `return` binds.
   - **Inline handlers:** a lambda passed as the second argument of a minimal-API `Map{Get,Post,Put,Delete,Patch}`, or as the third argument of `MapMethods`, is a `Def` named `inline_handler(scope, line)` of kind `function`, spanning the lambda. Its body's refs and its parameters' binds are scoped to it. Task 4's reader names the same handler.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - In `test_graph_bind.py`:
     - `test_merge_how_keeps_the_strongest`: `merge_how("type", "construct") == "construct"` and `merge_how("call", "inherit") == "inherit"`.
     - `test_is_abstract_type`: `"public interface IClock"` and `"public abstract class Repo"` are true. `"public class InterfaceThing : IFoo"` and `"public sealed class Repo"` are false.
@@ -293,15 +293,15 @@ def note(self, parts: list[str], node, scope: str, how: str = "") -> None  # kee
   - Update the existing tests:
     - `exact.languages["csharp"]` is now `"3+0.24.0"`;
     - each exact-set refs assertion (e.g. the one asserting `{("Baz", "C.M"), ("Qux", "C.M")}`) gains only the receiver-call and decorate refs this task adds, and keeps every pair it had.
-- [ ] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py agentflow/tests/test_graph_bind.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement it.**
+- [x] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py agentflow/tests/test_graph_bind.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement it.**
   - `Base` keeps a `hows: dict[tuple[str, str], str]` beside `chains`, so the Java, Go and JS walkers are untouched and emit `how=""`.
   - In the C# walker, the reference stack's items become `(node, scope, typed, how)`.
   - Bind collection hangs off `members` (fields and properties), `method` (parameters), the type's primary-constructor parameters, constructors (which today are roots) and `walk_references` (locals).
   - `Walk.facts` passes `binds` to `Facts`. Cut them to `MAX_BINDS` with `cut_rows`, and count drops in `self.drops["binds"]`.
   - Update the module docstring's rules paragraph.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_languages.py -k csharp`. Expected: PASS. K1b's C# expected edges are unchanged; the global constraint says why.
-- [ ] **Step 5: Commit.** Message: "Label how C# names are used and read typed members and receiver calls."
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_languages.py -k csharp`. Expected: PASS. K1b's C# expected edges are unchanged; the global constraint says why.
+- [x] **Step 5: Commit.** Message: "Label how C# names are used and read typed members and receiver calls."
 
 ---
 

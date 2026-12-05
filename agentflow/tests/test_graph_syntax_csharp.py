@@ -61,7 +61,7 @@ def test_csharp(exact):
         ("System", "*", "", 0), ("Acme.Money", "*", "", 0), ("Acme.Core", "SystemClock", "Clock", 0), ("Acme.Core.Guard", "*", "", 1)]
     assert {(r.name, r.scope) for r in f.refs} >= {
         ("Money.Of", "Biller.Bill"), ("Clock.Now", "Biller.Bill"), ("Ledger", "Biller"), ("BaseBiller", "Biller")}
-    assert exact.languages["csharp"] == "2+0.24.0"
+    assert exact.languages["csharp"] == "3+0.24.0"
 
 
 def test_lines_signature_and_notes(exact):
@@ -201,7 +201,10 @@ def test_type_positions_and_upper_case_chains(exact):
     names = {r.name for r in f.refs}
     assert names >= {"Item", "Foo", "Baz", "MyEx", "Tup", "Util.Do", "Gen", "List", "List", "Cst", "Dfl", "Typ",
                      "Dictionary", "Val", "System.IO.File.ReadAllText", "Create", "Mk"}
-    assert not names & {"lower.Chain.Go", "this.D", "a.b", "x", "o"}
+    assert names >= {"x.Y.Z", "a.b", "this.D", "lower.Chain.Go", "Create"}  # an invoked chain with a lower-case head
+    assert not names & {"x", "o", "a", "lower", "global", "a.b.C"}  # a head alone, and a chain that is not invoked
+    assert {(r.name, r.how) for r in f.refs if r.name in ("x.Y.Z", "a.b", "this.D", "lower.Chain.Go")} == {
+        ("x.Y.Z", "call"), ("a.b", "call"), ("this.D", "call"), ("lower.Chain.Go", "call")}
     assert all(r.scope == "P.M" for r in f.refs)
 
 
@@ -212,6 +215,112 @@ def test_a_type_parameter_is_filtered_only_where_it_is_declared(exact):
     refs = {(r.name, r.scope) for r in f.refs}
     assert ("Other", "Box.M") in refs and ("T", "Plain") in refs and ("T", "Plain.N") in refs
     assert not any(r[0] == "T" and r[1].startswith("Box") for r in refs) and ("U", "Plain.N") not in refs
+
+
+FLOW = b'''namespace Shop;
+[Serializable] public class OrdersController : ControllerBase, IAudited {
+    private readonly IOrderService _orders; private IRepository<Order>? _repo; public IClock Clock { get; }
+    public OrdersController(IOrderService orders, IMediator mediator) { _orders = orders; }
+    public object Create(PlaceOrder cmd, int n) { var cache = new OrderCache(); cache.Get(); _orders.Place(cmd); this.Save(); Save(); base.Run(); return new Receipt(); }
+    void Save() {} }
+'''
+
+
+def test_how_labels(exact):
+    f = exact.parse("Shop/OrdersController.cs", "csharp", FLOW)
+    got = {(r.name, r.scope, r.how) for r in f.refs}
+    assert got >= {
+        ("ControllerBase", "OrdersController", "inherit"), ("IAudited", "OrdersController", "inherit"),
+        ("Serializable", "OrdersController", "decorate"), ("PlaceOrder", "OrdersController.Create", "type"),
+        ("Receipt", "OrdersController.Create", "construct"), ("OrderCache", "OrdersController.Create", "construct")}
+    assert f.notes == ()
+
+
+def test_receiver_calls(exact):
+    f = exact.parse("Shop/OrdersController.cs", "csharp", FLOW)
+    calls = {r.name for r in f.refs if r.how == "call" and r.scope == "OrdersController.Create"}
+    assert calls == {"cache.Get", "_orders.Place", "this.Save", "Save", "base.Run"}
+
+
+def test_binds(exact):
+    f = exact.parse("Shop/OrdersController.cs", "csharp", FLOW)
+    assert [(b.owner, b.name, b.type, b.args, b.how) for b in f.binds] == [
+        ("OrdersController", "_orders", "IOrderService", (), "field"),
+        ("OrdersController", "_repo", "IRepository", ("Order",), "field"),
+        ("OrdersController", "Clock", "IClock", (), "field"),
+        ("OrdersController", "orders", "IOrderService", (), "param"),
+        ("OrdersController", "mediator", "IMediator", (), "param"),
+        ("OrdersController.Create", "cmd", "PlaceOrder", (), "param"),
+        ("OrdersController.Create", "cache", "OrderCache", (), "local")]
+    assert [b.line for b in f.binds] == [3, 3, 3, 4, 4, 5, 5]
+
+
+def test_a_primary_constructor_parameter_binds_to_its_type(exact):
+    f = exact.parse("p.cs", "csharp", b"class D(IClock clock, int n) : Base(clock) { }\n")
+    assert [(b.owner, b.name, b.type, b.how) for b in f.binds] == [("D", "clock", "IClock", "param")]
+    assert ("Base", "D", "inherit") in {(r.name, r.scope, r.how) for r in f.refs}
+
+
+def test_generic_arguments_of_an_inherited_type_are_types(exact):
+    f = exact.parse("g.cs", "csharp", b"class R : Repo<Order>, IFoo<Bar.Baz> { }\n")
+    assert {(r.name, r.how) for r in f.refs} == {("Repo", "inherit"), ("Order", "type"), ("IFoo", "inherit"),
+                                                 ("Bar.Baz", "type")}
+
+
+def test_no_bind_for_untyped_or_shapeless_types(exact):
+    src = (b"class C { void M() { var x = Make(); int[] a; (int, int) t; dynamic d; object o; var arr = new Foo[2]; } }\n")
+    f = exact.parse("n.cs", "csharp", src)
+    assert f.binds == ()
+    q = exact.parse("q.cs", "csharp", b"class C { void M() { Shop.Core.IClock c = null; Foo? n = null; } }\n")
+    assert [(b.name, b.type) for b in q.binds] == [("c", "Shop.Core.IClock"), ("n", "Foo")]
+
+
+def test_bind_args_are_cut_to_the_cap_and_only_plain_or_qualified_names(exact):
+    src = b"class C { Dictionary<A, List<B>> m; Map<A, B, C, D, E, F> big; Opt<int, X.Y> q; }\n"
+    f = exact.parse("a.cs", "csharp", src)
+    assert [(b.name, b.args) for b in f.binds] == [
+        ("m", ("A",)), ("big", ("A", "B", "C", "D")), ("q", ("X.Y",))]
+    assert len(f.binds[1].args) == gm.BIND_ARGS_MAX
+
+
+def test_a_declarator_list_binds_each_name_and_an_invalid_name_is_dropped_and_counted(exact):
+    f = exact.parse("d.cs", "csharp", b"class C { Foo a, b; Bar @class; }\n")
+    assert [(b.name, b.type) for b in f.binds] == [("a", "Foo"), ("b", "Foo")]
+    assert f.notes == ("dropped 1 binds with names outside [A-Za-z0-9_$.]",)
+
+
+def test_minimal_api_lambda_is_a_definition(exact):
+    src = b'using System;\n\napp.MapGet("/x", (IOrderService s) => s.Find(1));\n'  # the lambda is on line 3
+    f = exact.parse("Program.cs", "csharp", src)
+    handler = [d for d in f.defs if d.name == "$handler_3"]
+    assert [(d.kind, d.line, d.exported) for d in handler] == [("function", 3, False)]
+    assert [(b.owner, b.name, b.type, b.args, b.how, b.line) for b in f.binds] == [
+        ("$handler_3", "s", "IOrderService", (), "param", 3)]
+    assert ("s.Find", "$handler_3", "call") in {(r.name, r.scope, r.how) for r in f.refs}
+    assert ("IOrderService", "$handler_3", "type") in {(r.name, r.scope, r.how) for r in f.refs}
+
+
+def test_a_map_methods_handler_is_its_third_argument_and_other_calls_define_nothing(exact):
+    src = (b'class Api { void Wire(WebApplication app) {\n'
+           b'  app.MapMethods("/y", new[] { "GET" }, (IThing t) => t.Go());\n'
+           b'  app.MapPost("/z", Handle);\n'
+           b'  app.Other("/w", (IThing u) => u.Go());\n'
+           b'} }\n')
+    f = exact.parse("Api.cs", "csharp", src)
+    assert [d.name for d in f.defs if d.kind == "function"] == ["Api.Wire.$handler_2"]
+    assert [(b.owner, b.name, b.type) for b in f.binds] == [
+        ("Api.Wire", "app", "WebApplication"), ("Api.Wire.$handler_2", "t", "IThing")]  # `u`'s lambda is no handler
+    scopes = {r.name: r.scope for r in f.refs if r.how == "call"}
+    assert scopes["t.Go"] == "Api.Wire.$handler_2" and scopes["u.Go"] == "Api.Wire" and scopes["app.MapPost"] == "Api.Wire"
+
+
+def test_a_ten_thousand_link_chain_is_bounded(exact):
+    chain = "a" + ".b" * 10_000
+    t0 = time.monotonic()
+    f = exact.parse("c.cs", "csharp", f"class C {{ void M() {{ {chain}(); }} }}\n".encode())
+    assert time.monotonic() - t0 < 2.0
+    assert [r for r in f.refs if r.how == "call"] == []
+    assert "dropped 1 references with names outside [A-Za-z0-9_$.]" in f.notes
 
 
 CANARY = "zqxcanary7731"
