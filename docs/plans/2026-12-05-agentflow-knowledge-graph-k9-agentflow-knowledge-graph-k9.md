@@ -386,16 +386,16 @@ def main(argv: Sequence[str]) -> int       # `--repo PATH` (repeatable); prints 
 - Modify: `docs/agentflow-agentflow-knowledge-graph-k9-proposal.md`: in Contracts, "in the K9w plan's Interfaces" names this plan's path
 - Modify: `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` (`ENGINE_VERSION`)
 
-- [ ] **Step 1: Write the docs above.** Task 2's §14 lines stay as written.
-- [ ] **Step 2: Add the changelog entries** under `## [Unreleased]`, `Added`: "the Settings page's Across repositories has `workspace.graph` and the new `workspace.graph_refresh`; with both on, the dashboard and the queue keep every indexed repository's knowledge graph current in the background"; "`graph status` shows how far an index is behind its base branch and how many names its extractors dropped; `status --all` and the Graph tab show each index's freshness".
-- [ ] **Step 3: Bump the version** to the next minor past `main`'s (`3.44` while `main` is at `3.43`; check with `git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`) in `pyproject.toml` and `ENGINE_VERSION`; rename `## [Unreleased]` to `## [3.44] - <today>` and open a fresh `## [Unreleased]`.
-- [ ] **Step 4: Verify.**
+- [x] **Step 1: Write the docs above.** Task 2's §14 lines stay as written.
+- [x] **Step 2: Add the changelog entries** under `## [Unreleased]`, `Added`: "the Settings page's Across repositories has `workspace.graph` and the new `workspace.graph_refresh`; with both on, the dashboard and the queue keep every indexed repository's knowledge graph current in the background"; "`graph status` shows how far an index is behind its base branch and how many names its extractors dropped; `status --all` and the Graph tab show each index's freshness".
+- [x] **Step 3: Bump the version** to the next minor past `main`'s (`3.44` while `main` is at `3.43`; check with `git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`) in `pyproject.toml` and `ENGINE_VERSION`; rename `## [Unreleased]` to `## [3.44] - <today>` and open a fresh `## [Unreleased]`.
+- [x] **Step 4: Verify.**
   - `PYTEST agentflow/tests/test_packaging.py agentflow/tests/test_portability.py`: PASS.
   - `git diff --exit-code agentflow/tests/fixtures/explain/`: no diff.
   - `bin/agentflow validate`: prints `0 warnings`.
   - `uvx ruff@0.17.4 check .`: `All checks passed!`.
   - The full suite runs in the runner's `engine_tests` gate.
-- [ ] **Step 5: Commit.** Message: "Document the graph refresh and release 3.44."
+- [x] **Step 5: Commit.** Message: "Document the graph refresh and release 3.44."
 
 The final whole-branch review uses the `security-auditor` agent, focused on: the detached spawn's argv, cwd and environment; the three machine-wide files (symlinks, the read size cap, the parser's refusals); that no pass downloads, fetches or writes in a checkout; the new user key's validation in `layers.py`.
 

@@ -630,7 +630,8 @@ additive to K6's interfaces and routes (K6 §1, §7) and to K8's tools (K8 §3, 
 Amendments section names (Decisions 47 to 49 record how the API review settled them). Two sets of contracts live in their plans and
 are not repeated: the K9a fact records (`Ref.how`, `Route.handler`, `Bind`, `Wire`, `Convention`, `Action`), in the
 K9a-cs and K9a-node plans' Interfaces (Decision 44), and K9w's (`graph_refresh.Status`, `graph_report.status_json`'s
-`behind` and `dropped`, `graph_view.freshness()`), in the K9w plan's Interfaces.
+`behind` and `dropped`, `graph_view.freshness()`), in the Interfaces of
+`docs/plans/2026-12-05-agentflow-knowledge-graph-k9-agentflow-knowledge-graph-k9.md`.
 
 Two audiences, two models. The dashboard's answers (C3) name nodes by the diagram's own ids (`n0`, `n1`, …), send a
 store key only for a node K6 lets a click draw, and carry cleaned labels only. The CLI's and the MCP tools' `--json`

@@ -7,6 +7,13 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.44] - 2026-12-05
+
+### Added
+
+- The Settings page's Across repositories has `workspace.graph` and the new `workspace.graph_refresh`; with both on, the dashboard and the queue keep every indexed repository's knowledge graph current in the background.
+- `graph status` shows how far an index is behind its base branch and how many names its extractors dropped; `status --all` and the Graph tab show each index's freshness.
+
 ### Changed
 
 - README: the `vuln` lane, the backlog and workspace, `ci.keep_mergeable`, `agentflow metrics` and the knowledge graph (`ask`, `graph mcp`) are named, and the documentation table points at playbook sections 16 to 18 and the `docs/` proposals.
