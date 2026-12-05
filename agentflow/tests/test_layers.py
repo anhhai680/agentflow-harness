@@ -572,6 +572,34 @@ def test_workspace_settings_refuses_a_bad_cap_or_digest(block, path):
     assert err.value.path == path
 
 
+def test_workspace_graph_refresh_is_personal_and_defaults_to_auto(tmp_path):
+    user = tmp_path / "u.yaml"
+    user.write_text("workspace:\n  graph_refresh: off\n", encoding="utf-8")
+    assert load_user_settings(user).workspace.graph_refresh == "off"
+    assert load_user_settings(tmp_path / "none.yaml").workspace.graph_refresh == "auto"
+    assert workspace_settings(None).graph_refresh == "auto"
+    assert workspace_settings({"graph_refresh": None}).graph_refresh == "auto"
+    assert layers.REFRESH_VALUES == ("auto", "off")
+
+
+def test_an_unquoted_off_in_yaml_reads_as_off(tmp_path):
+    user = tmp_path / "u.yaml"
+    user.write_text("workspace:\n  graph_refresh: false\n", encoding="utf-8")
+    assert load_user_settings(user).workspace.graph_refresh == "off"
+
+
+@pytest.mark.parametrize("value", ["on", True, 1, 0, [], "AUTO", ""])
+def test_workspace_graph_refresh_must_be_auto_or_off(tmp_path, value):
+    user = tmp_path / "u.yaml"
+    user.write_text(yaml.safe_dump({"workspace": {"graph_refresh": value}}), encoding="utf-8")
+    with pytest.raises(LayerError) as err:
+        load_user_settings(user)
+    assert "workspace.graph_refresh" in str(err.value) and "auto or off" in str(err.value)
+    with pytest.raises(LayerError) as err:
+        workspace_settings({"graph_refresh": value})
+    assert err.value.path == "workspace.graph_refresh"
+
+
 def test_workspace_settings_reads_the_default():
     assert workspace_settings(None).default is None and workspace_settings({"default": None}).default is None
     assert workspace_settings({"default": "~/code/app"}).default == "~/code/app"

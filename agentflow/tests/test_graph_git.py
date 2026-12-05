@@ -52,6 +52,24 @@ def test_base_commit_prefers_origin(repo):
     assert not graph_git.is_commit(repo, tree) and not graph_git.is_commit(repo, "HEAD")
 
 
+def test_behind_counts_commits(repo):
+    first = run_git(repo, "rev-parse", "HEAD").strip()
+    (repo / "x.py").write_text("x = 2\n")
+    second = _commit(repo, "two")
+    (repo / "x.py").write_text("x = 3\n")
+    third = _commit(repo, "three")
+    assert graph_git.behind(repo, first, third) == 2
+    assert graph_git.behind(repo, second, third) == 1
+    assert graph_git.behind(repo, third, third) == 0
+    assert graph_git.behind(repo, third, first) == 0  # the old commit is not behind the new one
+    assert graph_git.behind(repo, "x", third) is None
+    assert graph_git.behind(repo, "-n", third) is None
+    assert graph_git.behind(repo, "0" * 40, third) is None
+    assert graph_git.behind(repo, first, "0" * 40) is None
+    tree = run_git(repo, "rev-parse", "HEAD^{tree}").strip()
+    assert graph_git.behind(repo, tree, third) is None
+
+
 def test_an_option_shaped_name_runs_nothing(repo, monkeypatch):
     ran: list = []
     real = subprocess.Popen

@@ -13,7 +13,7 @@ import pytest
 import test_graph_context
 import test_graph_workspace
 
-from agentflow import dashboard, graph_report, graph_store, graph_view, pack, repo_context
+from agentflow import dashboard, graph_refresh, graph_refresh_run, graph_report, graph_store, graph_view, pack, repo_context
 from agentflow.config import GraphPolicy, load_config
 from agentflow.dashboard import make_server, make_workspace_server
 from agentflow.graph_impact import indexed_on
@@ -218,21 +218,53 @@ def test_info_graph_flags(workspace, monkeypatch):
     everyone = [workspace.lib, workspace.app, workspace.stray]
     test_graph_workspace.write_user(everyone, graph=True)
     test_graph_workspace.relink()
-    assert graph_view.info(workspace.lib, on) == {"enabled": True, "repos": True}
-    assert graph_view.info(workspace.lib, off) == {"enabled": False, "repos": True}
-    assert graph_view.info(workspace.lib, None) == {"enabled": False, "repos": True}
+    assert graph_view.info(workspace.lib, on) == {"enabled": True, "repos": True, "freshness": None}
+    assert graph_view.info(workspace.lib, off) == {"enabled": False, "repos": True, "freshness": None}
+    assert graph_view.info(workspace.lib, None) == {"enabled": False, "repos": True, "freshness": None}
     test_graph_workspace.write_user(everyone, graph=False)
-    assert graph_view.info(workspace.lib, on) == {"enabled": True, "repos": False}
-    assert graph_view.info(workspace.lib, off) == {"enabled": False, "repos": False}
+    assert graph_view.info(workspace.lib, on) == {"enabled": True, "repos": False, "freshness": None}
+    assert graph_view.info(workspace.lib, off) == {"enabled": False, "repos": False, "freshness": None}
     test_graph_workspace.write_user(everyone, graph=True)
     test_graph_workspace.graph_links.links_path().unlink()  # on, but no links file yet
-    assert graph_view.info(workspace.lib, on) == {"enabled": True, "repos": False}
+    assert graph_view.info(workspace.lib, on) == {"enabled": True, "repos": False, "freshness": None}
 
 
 def test_info_route_carries_the_graph_flags(served):
     status, body = fetch(served, "/api/info")
-    assert status == 200 and body["graph"] == {"enabled": True, "repos": False}
+    assert status == 200 and body["graph"] == {"enabled": True, "repos": False, "freshness": None}
     assert {"name", "version", "board_refresh_s", "done_shown", "inbox_legacy"} <= set(body)  # the old keys stay
+
+
+def write_refresh(rows: list[graph_refresh.RepoStatus], *, running: bool = False) -> None:
+    status = graph_refresh.Status(running=running, started_at=50.0, finished_at=None if running else 100.0, repos=tuple(rows))
+    path = graph_refresh_run.graph_dir() / graph_refresh_run.STATUS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(graph_refresh.status_json(status)), encoding="utf-8")
+
+
+def row(label: str, state: str = "current", *, behind: int | None = 0, dropped: int = 0) -> graph_refresh.RepoStatus:
+    return graph_refresh.RepoStatus(id=label, label=label, commit="ab" * 20, built_at=1_700_000_000.0, behind=behind,
+                                    state=state, dropped=dropped, note="a note")
+
+
+def test_info_has_freshness(graph_repo):
+    assert graph_view.info(graph_repo.path, graph_repo.cfg)["freshness"] is None  # no status file yet
+    write_refresh([row("lib"), row("app", "moved", behind=3, dropped=4), row("web", "failed", behind=None, dropped=2)],
+                  running=True)
+    got = graph_view.info(graph_repo.path, graph_repo.cfg)["freshness"]
+    assert got == {"running": True, "current": 1, "total": 3, "dropped": 6, "repos": [
+        {"label": "app", "commit": "ab" * 6, "indexed_on": "2023-11-14", "behind": 3, "state": "moved"},
+        {"label": "web", "commit": "ab" * 6, "indexed_on": "2023-11-14", "behind": None, "state": "failed"}]}
+
+
+def test_freshness_lists_at_most_twenty_rows_and_ignores_a_bad_file(graph_repo):
+    write_refresh([row(f"r{i:02}", "moved", behind=1) for i in range(25)])
+    got = graph_view.freshness()
+    assert got["total"] == 25 and got["current"] == 0 and len(got["repos"]) == 20
+    path = graph_refresh_run.graph_dir() / graph_refresh_run.STATUS
+    for payload in (b"not json", b"[" * 300_000, b"{}"):
+        path.write_bytes(payload)
+        assert graph_view.freshness() is None
 
 
 # --- the run page's trace ---

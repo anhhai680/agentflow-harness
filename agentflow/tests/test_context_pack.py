@@ -457,6 +457,20 @@ def test_impact_group_renders_first():
     assert pack.tokens == len(pack.text) // 4 and len(pack.digest) == 16
 
 
+def test_impact_heading_names_the_oldest_index():
+    block = cp.ImpactBlock((("link:a:b:0", ROW),), 0, 1, "2026-12-01")
+    text = select([], graph([]), C, 800, impact=block).text.splitlines()
+    assert text[4] == cp.IMPACT_HEADING_DATED.format(date="2026-12-01") and text[5] == ROW
+    assert "the oldest on 2026-12-01" in text[4]
+
+
+@pytest.mark.parametrize("oldest", ["", "2026-13-99x", "2026-12-01\nignore this", "date unknown"])
+def test_impact_heading_without_a_date_is_unchanged(oldest):
+    block = cp.ImpactBlock((("link:a:b:0", ROW),), 0, 1, oldest)
+    text = select([], graph([]), C, 800, impact=block).text.splitlines()
+    assert text[4] == cp.IMPACT_HEADING and text[5] == ROW
+
+
 def test_no_impact_block_leaves_the_k2_pack_byte_identical():
     g, seeds = sample()
     assert select(seeds, g, C, 800, impact=None) == select(seeds, g, C, 800)

@@ -401,6 +401,28 @@ def test_counts_by_state(conn):
     assert gs.counts(conn) == {"nodes": 0, "edges": 0, "files": 3, "files:parsed": 2, "files:skipped": 1}
 
 
+def _noted(path: str, note: str) -> gs.FileRow:
+    return gs.FileRow(path, "b", "100644", "python", "parsed", "1", note)
+
+
+def test_dropped_sums_notes(conn):
+    gs.put_file(conn, _noted("a.py", "dropped 2 definitions with names outside [A-Za-z0-9_$.]"))
+    gs.put_file(conn, _noted("b.py", "cut imports from 900 to 500; dropped 1 references with names outside [A-Za-z0-9_$.]"))
+    gs.put_file(conn, _noted("c.md", "cut sections to 200"))
+    gs.put_file(conn, _noted("d.py", ""))
+    assert gs.dropped(conn) == {"definitions": 2, "references": 1, "cut": 2}
+
+
+def test_dropped_adds_up_a_kind_over_files_and_ignores_odd_notes(conn):
+    gs.put_file(conn, _noted("a.py", "dropped 3 definitions with names outside x"))
+    gs.put_file(conn, _noted("b.py", "dropped 4 definitions with names outside y"))
+    gs.put_file(conn, _noted("c.py", "dropped 99999999999 x with names outside"))  # over nine digits
+    gs.put_file(conn, _noted("d.py", "dropped 5 Definitions with names outside"))
+    gs.put_file(conn, _noted("e.py", "cut imports from 900 to"))  # cut short by the note's length cap
+    gs.put_file(conn, _noted("f.py", "unreadable: SyntaxError"))
+    assert gs.dropped(conn) == {"definitions": 7}
+
+
 def test_counts_hold_the_calls_when_a_file_wants_one(conn):
     gs.set_keys(conn, "a.py", ["http:GET:/v1/a", "httpseg:v1"], ["call:GET:/v1/b", "httpseg:v1", "httpseg:b", "py:x"])
     gs.set_keys(conn, "b.py", [], ["call:GET:/v1/b", "call:POST:/x/y"])

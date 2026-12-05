@@ -47,6 +47,51 @@ def test_queue_skips_a_claimed_item_and_starts_ready_ones(flow_repo, tmp_path):
     assert module_queue.assess_modules(cb.cfg, cb.root).claims_error.startswith("could not read claims on origin: ")
 
 
+def test_queue_starts_a_graph_refresh_each_tick(flow_repo, tmp_path, monkeypatch):
+    from agentflow import graph_refresh_run
+
+    cb = ClaimBoard(flow_repo, tmp_path, QUEUE_YML)
+    cb.cfg.graph.enabled = True
+    calls: list[list] = []
+    outcome: list = [True]
+
+    def fake_start(repos) -> bool:
+        calls.append(list(repos))
+        if isinstance(outcome[0], Exception):
+            raise outcome[0]
+        return outcome[0]
+
+    monkeypatch.setattr(graph_refresh_run, "start", fake_start)
+    started: list[str] = []
+
+    def go(module: str) -> str:
+        started.append(module)
+        return f"run-{module}"
+
+    said: list[str] = []
+    assert module_queue.run_queue(cb.cfg, cb.root, 5, go, once=True, log=said.append) == 0
+    assert calls == [[cb.root]]
+    assert "graph: started a refresh pass in the background" in said
+
+    outcome[0] = OSError("no fork")  # a pass that cannot start never stops the queue
+    said.clear()
+    started.clear()
+    assert module_queue.run_queue(cb.cfg, cb.root, 5, go, once=True, log=said.append) == 0
+    assert "graph: could not start a refresh pass: OSError: no fork" in said
+    assert started  # the modules still start
+
+    outcome[0] = False  # refused or already running: nothing is said
+    said.clear()
+    assert module_queue.run_queue(cb.cfg, cb.root, 5, go, once=True, log=said.append) == 0
+    assert not [line for line in said if line.startswith("graph:")]
+
+    cb.cfg.graph.enabled = False  # graph off: the pass is asked about no repository
+    calls.clear()
+    outcome[0] = True
+    assert module_queue.run_queue(cb.cfg, cb.root, 5, go, once=True, log=said.append) == 0
+    assert calls == [[]]
+
+
 def test_a_failed_run_here_gives_way_to_a_claim_elsewhere(flow_repo, tmp_path):
     from agentflow.state import Run
 

@@ -2282,10 +2282,32 @@ def test_ci_merge_method_field(shipped):
         form(shipped, (["ci", "merge_method"], "admin"))
 
 
-def test_workspace_graph_is_not_on_the_user_form():
-    assert ("workspace", "graph") not in config_edit.USER_FIELD_KEYS
-    with pytest.raises(Refused):
-        _user_propose((["workspace", "graph"], True))
+def test_workspace_graph_and_refresh_are_on_the_user_form():
+    assert ("workspace", "graph") in config_edit.USER_FIELD_KEYS
+    assert ("workspace", "graph_refresh") in config_edit.USER_FIELD_KEYS
+    form_sections = config_edit.user_form_fields()["sections"]
+    across = next(s for s in form_sections if s["title"] == "Across repositories")
+    keys = [tuple(f["key"]) for f in across["fields"]]
+    assert ("workspace", "graph") in keys and ("workspace", "graph_refresh") in keys
+    fields = _user_fields()
+    assert fields[("workspace", "graph")]["kind"] == "bool"
+    assert fields[("workspace", "graph_refresh")]["kind"] == "enum"
+    assert fields[("workspace", "graph_refresh")]["options"] == ["auto", "off"]
+    assert fields[("workspace", "graph_refresh")]["present"] is False  # empty: the default, `auto`
+
+
+def test_workspace_graph_and_refresh_save_to_the_user_file():
+    from agentflow import layers
+
+    _user_save((["workspace", "graph"], True), (["workspace", "graph_refresh"], "off"))
+    path = layers.user_config_path()
+    assert yaml.safe_load(path.read_text(encoding="utf-8")) == {"workspace": {"graph": True, "graph_refresh": "off"}}
+    got = layers.load_user_settings(path).workspace
+    assert (got.graph, got.graph_refresh) == (True, "off")
+    before = path.read_text(encoding="utf-8")
+    with pytest.raises(config_edit.EditError):
+        _user_propose((["workspace", "graph_refresh"], "sometimes"))
+    assert path.read_text(encoding="utf-8") == before
 
 
 def test_gate_timeout_and_report_are_protected(shipped):

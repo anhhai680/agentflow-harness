@@ -752,6 +752,25 @@ def counts(conn: sqlite3.Connection) -> dict[str, int]:
     return out
 
 
+_DROPPED = re.compile(r"dropped (\d{1,9}) ([a-z_]{1,32}) with names outside")
+_CUT = re.compile(r"cut [a-z_]{1,32} (?:from \d{1,9} )?to \d{1,9}")
+
+
+def dropped(conn: sqlite3.Connection) -> dict[str, int]:
+    """What the extractors left out of the indexed files, summed from the files' notes (each split at `; `):
+    `dropped <N> <kind> with names outside ...` adds N to `<kind>`, and `cut <kind> from <N> to <M>` or
+    `cut <kind> to <M>` adds 1 to `cut`. A part that is cut short by the note's length cap, or spelled any other
+    way, counts nothing. The notes are untrusted text, so each number is at most nine digits."""
+    out: dict[str, int] = {}
+    for (note,) in conn.execute("SELECT note FROM files WHERE note != ''"):
+        for part in note.split("; ") if isinstance(note, str) else ():
+            if (hit := _DROPPED.match(part)) is not None:
+                out[hit.group(2)] = out.get(hit.group(2), 0) + int(hit.group(1))
+            elif _CUT.fullmatch(part) is not None:
+                out["cut"] = out.get("cut", 0) + 1
+    return {kind: n for kind, n in out.items() if n}
+
+
 WHY_GROUPS = ("docs", "runs", "items", "specs", "plans", "decisions", "prs", "answers")
 WHY_CAP = 20
 

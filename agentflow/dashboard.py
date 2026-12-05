@@ -78,8 +78,8 @@ Routes:
   or `depth` change, or when the user file did not load or a repository was in `error` before the save (the save may have
   mended either), and `restart`
   lists what needs a restart (`dashboard.port`, and those four `workspace` keys on a server that does not rescan;
-  `workspace.max_active_runs`, `workspace.digest`, `workspace.graph` and `workspace.default` are read per use and
-  need neither).
+  `workspace.max_active_runs`, `workspace.digest`, `workspace.graph`, `workspace.graph_refresh` and
+  `workspace.default` are read per use and need neither).
 - `POST /api/user-config/default` with `{repo}`: the repository dropdown's "Set as default". `repo` is an id the
   server's map holds as a usable repository (else 404 or 409), or null to clear; the server writes that context's
   own checkout path (`~/` when under the home directory) as `workspace.default` through the same check and save as
@@ -785,6 +785,26 @@ def _refresh_loop(server: DashboardServer) -> None:
         server.stopping.wait(REFRESH_EVERY_S)
 
 
+def graph_refresh_round(server: DashboardServer) -> bool:
+    """One graph refresh pass over one snapshot: `graph_refresh_run.start` once, with each usable repository whose
+    `graph.enabled` is on. It starts a detached pass and never waits for it; False when none started. Never raises."""
+    from agentflow import graph_refresh_run
+
+    try:
+        repos = [ctx.repo for ctx in server.live_contexts(server.snap) if ctx.cfg.graph.enabled]
+        return graph_refresh_run.start(repos)
+    except Exception as exc:  # `start` never raises; this keeps the thread alive if it ever does
+        sys.stderr.write(f"dashboard: graph refresh failed: {doctor.printable(exc)}\n")
+        return False
+
+
+def _graph_refresh_loop(server: DashboardServer) -> None:
+    """A pass at once, then one every `RESCAN_EVERY_S`; a pass already running is left alone (`start` says no)."""
+    while not server.stopping.is_set():
+        graph_refresh_round(server)
+        server.stopping.wait(RESCAN_EVERY_S)
+
+
 def _rescan_loop(server: DashboardServer) -> None:
     """A workspace dashboard's rescan, every `RESCAN_EVERY_S`; a pass that raises costs that pass only."""
     while not server.stopping.wait(RESCAN_EVERY_S):
@@ -808,6 +828,7 @@ def _bring_up(server: DashboardServer, announce: Callable[[str], object], covers
              "Keep this URL private: the token lets anyone with it approve checkpoints. Ctrl-C stops the server.")
     threading.Thread(target=_remind_loop, args=(server,), daemon=True).start()
     threading.Thread(target=_refresh_loop, args=(server,), daemon=True).start()  # a Settings save may turn sync on
+    threading.Thread(target=_graph_refresh_loop, args=(server,), daemon=True).start()
     if server.workspace:
         threading.Thread(target=_rescan_loop, args=(server,), daemon=True).start()
     try:

@@ -1128,6 +1128,19 @@ def _pr_sync_if_due(cfg: Config, repo: Path, say: Callable[[str], None]) -> None
         say(f"sync-prs: could not start a pass: {type(exc).__name__}: {_first_line(str(exc))}")
 
 
+def _graph_refresh_if_due(cfg: Config, repo: Path, say: Callable[[str], None]) -> None:
+    """Start one background graph refresh pass (`graph_refresh_run.start`), over this repository when `graph.enabled`
+    and over none otherwise (the workspace's other repositories, when `workspace.graph` is on). It says so only when
+    a pass started, never raises and never waits: a pass that cannot start must not stop the modules."""
+    from agentflow import graph_refresh_run
+
+    try:
+        if graph_refresh_run.start([repo] if cfg.graph.enabled else []):
+            say("graph: started a refresh pass in the background")
+    except Exception as exc:  # noqa: BLE001 - whatever went wrong, the queue goes on with its modules
+        say(f"graph: could not start a refresh pass: {type(exc).__name__}: {_first_line(str(exc))}")
+
+
 def usage_hold(cfg: Config) -> str | None:
     """Why no new run may start now: the usage window's reason (`governor.start_gate`), or None. It reads the `usage`
     keys afresh, so `usage.governor: off` frees the queue and the Backlog with no restart. It fails open: a governor
@@ -1166,6 +1179,7 @@ def run_queue(
                 if not retro_gave_up and hold is None:
                     retro_gave_up = _retro_if_due(cfg, repo, say, say_first)
                 _pr_sync_if_due(cfg, repo, say)
+                _graph_refresh_if_due(cfg, repo, say)
                 for module in queue_tick(cfg, repo, max_parallel, start, log=say, hold=hold):
                     say(f"started {module}")
                 hitl.remind_due(cfg, repo, datetime.now(UTC))  # waits past `hitl.remind_after_h` are notified again

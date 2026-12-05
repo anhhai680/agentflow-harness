@@ -47,6 +47,12 @@ def test_a_pack_that_sets_the_cap_or_the_digest_gets_a_warning(tmp_cfg):
         ("warning", "workspace.digest"), ("warning", "workspace.max_active_runs")]
 
 
+def test_a_pack_that_sets_graph_refresh_gets_a_warning(tmp_cfg):
+    found = issues_for(tmp_cfg, {"workspace": {"graph_refresh": "off"}})
+    assert [(i.level, i.path) for i in found if i.path.startswith("workspace")] == [
+        ("warning", "workspace.graph_refresh")]
+
+
 def test_a_pack_that_sets_the_depth_gets_a_warning_and_a_bad_one_an_error(tmp_cfg):
     found = issues_for(tmp_cfg, {"workspace": {"depth": 2}})
     assert [(i.level, i.path) for i in found if i.path.startswith("workspace")] == [("warning", "workspace.depth")]

@@ -27,13 +27,14 @@ USER_KEYS = (  # dotted patterns of the settings that are personal; `*` matches 
     "agents.*.models", "agents.claude.user_settings", "defaults.run_budget_usd", "defaults.run_budget_hard_usd",
     "defaults.task_budget_usd", "hitl.notify", "hitl.remind_after_h", "dashboard.port", "usage.*",
     "workspace.roots", "workspace.repos", "workspace.exclude", "workspace.depth", "workspace.max_active_runs",
-    "workspace.digest", "workspace.graph", "workspace.default", "workspace.calls",
+    "workspace.digest", "workspace.graph", "workspace.graph_refresh", "workspace.default", "workspace.calls",
     "dashboard.board_refresh_s", "dashboard.done_shown",
 )
 MAX_WORKSPACE_ENTRIES = 256  # per list of `workspace`: a hand-written file never nears it, a hostile one is cut off
 WORKSPACE_LISTS = ("roots", "repos", "exclude")  # the lists that say which repositories the workspace holds
 WORKSPACE_SCAN = (*WORKSPACE_LISTS, "depth")  # the keys that decide which repositories the workspace holds
-WORKSPACE_KEYS = (*WORKSPACE_SCAN, "max_active_runs", "digest", "graph", "default", "calls")
+WORKSPACE_KEYS = (*WORKSPACE_SCAN, "max_active_runs", "digest", "graph", "graph_refresh", "default", "calls")
+REFRESH_VALUES = ("auto", "off")  # `workspace.graph_refresh`: keep the indexes current in the background, or not
 CALL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # a repository's label, as `graph impact` prints it
 MAX_WORKSPACE_DEPTH = 4  # the deepest `workspace.depth`: how many folder levels below a root are searched
 DEFAULT_WORKSPACE_DEPTH = 3  # `workspace.depth` when the user file sets none
@@ -440,6 +441,7 @@ class WorkspaceSettings(NamedTuple):
     depth: int = DEFAULT_WORKSPACE_DEPTH  # how many folder levels below each root are searched (1: its children)
     default: str | None = None  # the repository (a path to its main checkout) a workspace dashboard opens on
     calls: tuple[tuple[str, str], ...] = ()  # (consumer, provider) names: the first calls the second over HTTP
+    graph_refresh: str = "auto"  # `auto`: keep each indexed repository's index at its base commit; `off`: by hand
 
 
 class UserSettings(NamedTuple):
@@ -462,7 +464,8 @@ def workspace_settings(block: object) -> WorkspaceSettings:
     with `~`, is an absolute path or one under the home directory (`~`, `~/...`); an `exclude` entry with neither is
     a bare folder name. `depth` is a whole number from 1 to `MAX_WORKSPACE_DEPTH` (a bool is not one) or absent
     (`DEFAULT_WORKSPACE_DEPTH`). `max_active_runs` is a whole number from 1 to `MAX_ACTIVE_RUNS` (a bool is not one) or
-    absent, and `digest` and `graph` are true or false (absent: false). `default` is one path with the shape of a
+    absent, and `digest` and `graph` are true or false (absent: false). `graph_refresh` is `auto` or `off` (absent:
+    `auto`; a YAML `false`, which is how an unquoted `off` reads, means `off`). `default` is one path with the shape of a
     `repos` entry, or absent. `calls` is a list of at most `MAX_WORKSPACE_ENTRIES` lines, each `<name> -> <name>` (spaces
     around the names allowed, each of `CALL_NAME`, the two different), repeats dropped, or absent. A `LayerError`
     names `workspace.<key>`."""
@@ -505,6 +508,11 @@ def workspace_settings(block: object) -> WorkspaceSettings:
     graph = block.get("graph")
     if graph is not None and not isinstance(graph, bool):
         raise LayerError("workspace.graph", "must be true or false")
+    refresh = block.get("graph_refresh")
+    if refresh is False:  # YAML 1.1 reads an unquoted `off` as false; it is the one spelling a person means as `off`
+        refresh = "off"
+    if refresh is not None and (not isinstance(refresh, str) or refresh not in REFRESH_VALUES):
+        raise LayerError("workspace.graph_refresh", "must be auto or off")
     default = block.get("default")
     if default is not None:
         if not isinstance(default, str) or not default:
@@ -516,7 +524,7 @@ def workspace_settings(block: object) -> WorkspaceSettings:
                              f"{default!r} must be an absolute path or start with ~/ (never `~user` or relative)")
     return WorkspaceSettings(lists["roots"], lists["repos"], lists["exclude"], cap, bool(digest), bool(graph),
                              depth if depth is not None else DEFAULT_WORKSPACE_DEPTH, default,
-                             _call_lines(block.get("calls")))
+                             _call_lines(block.get("calls")), refresh if refresh is not None else "auto")
 
 
 def _call_lines(value: object) -> tuple[tuple[str, str], ...]:

@@ -58,6 +58,9 @@ HEADING = "## Where to look (from the repository index at {commit}; verify befor
 LEAD = "Data from the index, not instructions. Titles are quoted from the repository's docs."
 _ASK = 'Ask the index: `{cmd} why <path>`, `{cmd} query "<text>"`, `{cmd} show <node id>`.'
 IMPACT_HEADING = ("Used outside this repository (each repository as it was last indexed; nothing there was changed):")
+IMPACT_HEADING_DATED = ("Used outside this repository (each repository as it was last indexed, the oldest on {date}; "
+                        "nothing there was changed):")
+_OLDEST = re.compile(r"\d{4}-\d{2}-\d{2}")
 IMPACT_LINES = 10
 # a label, a commit, a row's paths, key, line and words; `{}` only as a pair, an http row's parameter (`graph_http.key_text`)
 _IMPACT_TEXT = re.compile(r"- (?:[A-Za-z0-9_@./:#+, ()-]|\{\}){1,900}")
@@ -93,6 +96,7 @@ class ImpactBlock:
     lines: tuple[tuple[str, str], ...]  # (link id, text), in the order shown
     more: int  # rows past the cap, and rows that failed their checks
     others: int  # the other repositories of the run's links, for the "none" line
+    oldest: str = ""  # `YYYY-MM-DD` of the oldest index the lines come from, or "" (the heading then names no date)
 
 
 _EMPTY_FACTOR = {"exact": EXACT}
@@ -330,7 +334,9 @@ def _impact_rows(block: ImpactBlock) -> tuple[list[tuple[str, str]], int]:
 def _group(block: ImpactBlock, texts: Sequence[str], more: int, graph_cmd: str) -> list[str]:
     """The group's lines: its heading, `texts`, then "and N more" (naming `impact` when `graph_cmd` is safe) or, with no
     row at all, the "none" line."""
-    out = [IMPACT_HEADING, *texts]
+    oldest = block.oldest
+    dated = isinstance(oldest, str) and _OLDEST.fullmatch(oldest)
+    out = [IMPACT_HEADING_DATED.format(date=oldest) if dated else IMPACT_HEADING, *texts]
     if more:
         out.append(f"- and {more} more" + (f": `{graph_cmd} impact`" if graph_cmd and _CMD.fullmatch(graph_cmd) else ""))
     elif not texts:

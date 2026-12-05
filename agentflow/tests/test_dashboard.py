@@ -143,7 +143,7 @@ def test_info_names_the_engine_version(dash):
     assert status == 200 and headers["content-type"].startswith("application/json")
     assert json.loads(body) == {"name": "agentflow-harness", "version": pack.ENGINE_VERSION, "board_refresh_s": 2.0,
                                "inbox_legacy": False, "done_shown": 10,
-                               "graph": {"enabled": False, "repos": False}}
+                               "graph": {"enabled": False, "repos": False, "freshness": None}}
     assert dash.get("/api/info", token=None)[0] == 403
     page = page_source()
     assert 'id="version"' in page and "/api/info" in page
@@ -3788,7 +3788,7 @@ def quiet_loops(monkeypatch) -> list[str]:
     """Replace the background loops `serve` starts by recorders, so a test serves nothing in the background; the
     list names each loop started."""
     started: list[str] = []
-    for name in ("_remind_loop", "_refresh_loop", "_rescan_loop"):
+    for name in ("_remind_loop", "_refresh_loop", "_graph_refresh_loop", "_rescan_loop"):
         monkeypatch.setattr(dashboard, name, lambda server, name=name: started.append(name))
     return started
 
@@ -3864,6 +3864,54 @@ def test_rescan_never_raises_and_the_thread_survives_a_hostile_pack(wsd, monkeyp
     thread.join(timeout=5)
     assert len(calls) >= 3 and not thread.is_alive()
     assert "dashboard: rescan failed: boom\n" in capsys.readouterr().err
+
+
+def test_graph_refresh_round_passes_the_graph_enabled_repositories(wsd, monkeypatch):
+    from agentflow import graph_refresh_run
+
+    server = wsd.server
+    b = ws_repo(wsd.root, "b")
+    server.rescan()
+    a_ctx, b_ctx = server.repos[wsd.id("a")], server.repos[id_of(b)]
+    monkeypatch.setattr(b_ctx.cfg, "graph", dataclasses.replace(b_ctx.cfg.graph, enabled=True))
+    assert not a_ctx.cfg.graph.enabled
+    passed: list[list[Path]] = []
+
+    def fake_start(repos) -> bool:
+        passed.append([Path(p) for p in repos])
+        return True
+
+    monkeypatch.setattr(graph_refresh_run, "start", fake_start)
+    assert dashboard.graph_refresh_round(server) is True
+    assert passed == [[b_ctx.repo]]
+
+
+def test_graph_refresh_loop_runs_at_once_then_every_rescan(wsd, monkeypatch):
+    server = wsd.server
+    rounds: list[int] = []
+    monkeypatch.setattr(dashboard, "graph_refresh_round", lambda srv: rounds.append(1) or False)
+    monkeypatch.setattr(dashboard, "RESCAN_EVERY_S", 3600.0)
+    thread = threading.Thread(target=dashboard._graph_refresh_loop, args=(server,), daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 5
+    while not rounds and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert rounds == [1]  # before its first wait: an hour would not have passed
+    server.stopping.set()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+
+    server.stopping.clear()
+    rounds.clear()
+    monkeypatch.setattr(dashboard, "RESCAN_EVERY_S", 0.01)
+    thread = threading.Thread(target=dashboard._graph_refresh_loop, args=(server,), daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 5
+    while len(rounds) < 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    server.stopping.set()
+    thread.join(timeout=5)
+    assert len(rounds) >= 3 and not thread.is_alive()
 
 
 def test_rescan_with_an_unusable_user_file_keeps_the_map_and_reports_it(wsd):
@@ -4143,7 +4191,7 @@ def test_prepare_settles_every_repository_that_is_live_at_start(ws_root, monkeyp
     assert len(failures) == 1
     assert "dashboard: b: card card:x was starting when the last dashboard stopped" in err
     assert item_status(late["c"], "card:y") == "starting"
-    assert started == ["_remind_loop", "_refresh_loop", "_rescan_loop"]
+    assert started == ["_remind_loop", "_refresh_loop", "_graph_refresh_loop", "_rescan_loop"]
 
 
 def test_a_context_that_stops_being_usable_leaves_every_background_pass(two, monkeypatch, tmp_path):
@@ -4211,7 +4259,7 @@ def test_serve_workspace_announces_how_many_repositories_it_covers(ws_root, monk
     dashboard.serve_workspace(contexts, settings, "127.0.0.1", 0, TOKEN, skipped=skipped, announce=texts.append)
     first, last = texts
     assert f"/#token={TOKEN}" in first and "2 repositories" in first and last == "dashboard stopped"
-    assert started == ["_remind_loop", "_refresh_loop", "_rescan_loop"]
+    assert started == ["_remind_loop", "_refresh_loop", "_graph_refresh_loop", "_rescan_loop"]
 
     started.clear()
     texts.clear()
@@ -4222,7 +4270,7 @@ def test_serve_workspace_announces_how_many_repositories_it_covers(ws_root, monk
                         r"Keep this URL private: the token lets anyone with it approve checkpoints\. "
                         r"Ctrl-C stops the server\.", first)
     assert last == "dashboard stopped"
-    assert started == ["_remind_loop", "_refresh_loop"]  # one repository: no rescan
+    assert started == ["_remind_loop", "_refresh_loop", "_graph_refresh_loop"]  # one repository: no rescan
 
 
 # --------------------------------------------------------------------------- merged and tagged views (W3)

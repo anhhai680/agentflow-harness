@@ -16,7 +16,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
-from agentflow import graph_impact
+from agentflow import graph_impact, graph_refresh
 from agentflow.doctor import printable
 from agentflow.graph_http import CALL, HTTP, key_text
 from agentflow.graph_model import COARSE_ONLY, is_coarse
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from agentflow.graph_link import Row
     from agentflow.graph_links import LinkSet
     from agentflow.graph_model import Edge, Node
+    from agentflow.graph_refresh import Status
     from agentflow.graph_store import FileRow, Hit
     from agentflow.graph_workspace import CallLine, RelinkResult
 
@@ -121,6 +122,20 @@ def left_out_line(left_out: Mapping[str, int]) -> str | None:
     parts = [f"{label} {_int(left_out.get(state, 0))}" for state, label in _LEFT_OUT_NAMES]
     parts.append(f"other {sum(_int(left_out.get(state, 0)) for state in _OTHER_STATES)}")
     return "left out: " + " · ".join(parts)
+
+
+def dropped_line(counts: Mapping[str, int]) -> str | None:
+    """`dropped: 12 definitions, 3 references (names outside the identifier set); 2 lists cut at their cap`, or None
+    when every count is 0. `cut` is the number of lists an extractor cut at its cap; any other key is a kind of
+    record dropped for a name outside the identifier set."""
+    cut = _int(counts.get("cut"))
+    kinds = [(kind, _int(n)) for kind, n in sorted(counts.items()) if kind != "cut" and _int(n) > 0]
+    parts = []
+    if kinds:
+        parts.append(", ".join(f"{n} {printable(kind)}" for kind, n in kinds) + " (names outside the identifier set)")
+    if cut:
+        parts.append(f"{_plural(cut, 'list')} cut at {'its' if cut == 1 else 'their'} cap")
+    return "dropped: " + "; ".join(parts) if parts else None
 
 
 def _age(seconds: float) -> str:
@@ -247,11 +262,15 @@ def _offered_states(meta: Mapping[str, str]) -> dict[str, str]:
 
 
 def status_lines(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
-                 languages: Mapping[str, str] | None = None) -> list[str]:
-    """The commit and its age, the counts, the languages and what is left out. `languages` is `language_states` of
-    the stored files; without it the languages are the ones the last build's parser offered."""
+                 languages: Mapping[str, str] | None = None, *, behind: int | None = None,
+                 dropped: Mapping[str, int] | None = None, base: str = "") -> list[str]:
+    """The commit, its age and how far it is behind `base` (when `behind` is 1 or more), the counts, the languages,
+    what is left out and what the extractors dropped. `languages` is `language_states` of the stored files; without
+    it the languages are the ones the last build's parser offered."""
     built = _built_at(meta)
     age = f", built {_age(max(now - built, 0.0))}" if built is not None else ""
+    if behind is not None and behind >= 1:
+        age += f", {_plural(behind, 'commit')} behind {printable(base)}".rstrip()
     states = {key.partition(":")[2]: n for key, n in counts.items() if key.startswith("files:")}
     shown = languages if languages is not None else _offered_states(meta)
     routes, calls = _int(counts.get("nodes:route")), _int(counts.get("calls"))
@@ -261,6 +280,8 @@ def status_lines(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
              languages_line(shown)]
     if (left := left_out_line(left_out_counts(states))) is not None:
         lines.append(left)
+    if (cut := dropped_line(dropped or {})) is not None:
+        lines.append(cut)
     if (context := context_line(counts)) is not None:
         lines.append(context)
     return lines
@@ -289,7 +310,8 @@ def context_line(counts: Mapping[str, int]) -> str | None:
 
 
 def status_json(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
-                languages: Mapping[str, str] | None = None) -> dict:
+                languages: Mapping[str, str] | None = None, *, behind: int | None = None,
+                dropped: Mapping[str, int] | None = None) -> dict:
     built = _built_at(meta)
     states = {key.partition(":")[2]: n for key, n in counts.items() if key.startswith("files:")}
     return {"commit": str(meta.get("commit", "")), "built_at": built,
@@ -297,7 +319,8 @@ def status_json(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
             "files": _int(counts.get("files")), "nodes": _int(counts.get("nodes")), "edges": _int(counts.get("edges")),
             "routes": _int(counts.get("nodes:route")), "calls": _int(counts.get("calls")),
             "left_out": left_out_counts(states), "context": context_counts(counts),
-            "languages": dict(languages) if languages is not None else _offered_states(meta)}
+            "languages": dict(languages) if languages is not None else _offered_states(meta),
+            "behind": behind, "dropped": {str(kind): _int(n) for kind, n in (dropped or {}).items() if _int(n) > 0}}
 
 
 def _clean_note(note: str) -> str:
@@ -341,6 +364,33 @@ def links_status_lines(links: LinkSet, now: float) -> list[str]:
         lines.append(f"  and {len(shown) - PAIRS_SHOWN} more pairs")
     if not counts:
         lines.append("  no repository's package is used by another one")
+    return lines
+
+
+def refresh_lines(status: Status | None, now: float) -> list[str]:
+    """The last refresh pass as `graph status --all` prints it before the first block: how many indexes are current and
+    whether a pass is running (else how long ago the last one ended), a row for each index that is not current, and
+    the names dropped across the workspace. `[]` for no status. The status file is untrusted: `read_status` has checked
+    its shape, and every label and note is printed cleaned all the same."""
+    if status is None:
+        return []
+    total = len(status.repos)
+    ended = status.started_at if status.finished_at is None else status.finished_at
+    when = "a pass is running" if status.running else f"last pass {_age(max(now - ended, 0.0))}"
+    lines = [f"refresh: {status.current} of {total} indexes current; {when}"]
+    for row in status.repos:
+        if row.state in graph_refresh.CURRENT_STATES:
+            continue
+        parts = [printable(row.label), row.state]
+        if row.behind is not None:
+            parts.append(f"{_plural(row.behind, 'commit')} behind")
+        if note := _clean_note(row.note):
+            parts.append(note)
+        lines.append("  " + "  ".join(parts))
+    dropped = [row.dropped for row in status.repos if row.dropped > 0]
+    if dropped:
+        lines.append(f"dropped: {_plural(sum(dropped), 'name')} across {_plural(len(dropped), 'repository', 'repositories')} "
+                     "(graph status in each says which)")
     return lines
 
 

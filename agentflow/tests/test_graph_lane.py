@@ -642,11 +642,37 @@ def graph_run(gflow) -> Run:
     return run
 
 
+GROUP = "Used outside this repository ("  # the start of the group's heading, with or without the oldest date
+
+
 def _group_lines(prompt: str) -> list[str]:
     """The group's lines in `prompt`: its heading's next lines up to the blank line."""
-    if context_pack.IMPACT_HEADING not in prompt:
+    if GROUP not in prompt:
         return []
-    return prompt.split(context_pack.IMPACT_HEADING + "\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    return prompt[prompt.index(GROUP):].split("\n", 1)[1].split("\n\n", 1)[0].splitlines()
+
+
+def test_impact_block_oldest_is_the_earliest_group_date():
+    from agentflow.graph_link import Row
+
+    def row(consumer: str) -> Row:
+        return Row("lib", "toylib/greet.py", "", "py:toylib.greet", "module", consumer, "main.py", 3, "exact")
+
+    rows = [row("a"), row("b"), row("c")]
+    links = graph_links.LinkSet(rows=tuple(rows))
+
+    def impact(*groups: tuple[str, str]) -> graph_impact.Impact:
+        made = tuple(graph_impact.Group(name, name, "9f1c2ab0", built, (rows[i],), 0)
+                     for i, (name, built) in enumerate(groups))
+        return graph_impact.Impact("c", (), (), 0, made, 0, "", 0)
+
+    # 1796256000 is 2026-12-03 and 1796083200 is 2026-12-01, both UTC
+    both = graph_lane.impact_block(impact(("a", "1796256000"), ("b", "1796083200")), links, "lib")
+    assert both.oldest == "2026-12-01"
+    unknown = graph_lane.impact_block(impact(("a", "1796256000"), ("c", "not a date")), links, "lib")
+    assert graph_impact.indexed_on("not a date") == graph_impact.DATE_UNKNOWN and unknown.oldest == "2026-12-03"
+    only_unknown = graph_lane.impact_block(impact(("c", "not a date")), links, "lib")
+    assert only_unknown.oldest == ""
 
 
 def test_takes_impact(python_cfg_with_graph):
@@ -679,8 +705,10 @@ def test_plan_and_review_prompts_get_the_group(workspace_run):
         assert f"- app (index at {commit}): app/main.py:3 imports toylib.greet (module, exact), from toylib/greet.py" in group
         assert f"- app (index at {commit}): pyproject.toml depends on pypi/toylib (package, exact)" in group
         assert len(group) == 4 and not any("more" in line or "none in" in line for line in group), group
-        assert prompt.index(context_pack.IMPACT_HEADING) > prompt.index(HEADING)
-        assert prompt.index(context_pack.IMPACT_HEADING) < prompt.index("- toylib/greet.py")  # first, before K2's lines
+        assert prompt.index(GROUP) > prompt.index(HEADING)
+        assert prompt.index(GROUP) < prompt.index("- toylib/greet.py")  # first, before K2's lines
+        heading = context_pack.IMPACT_HEADING_DATED.format(date=graph_impact.indexed_on(app.built_at))
+        assert heading in prompt  # app is the only sibling, so its date is the oldest
         [injected] = [e for e in events(lib.run, "context_injected") if e["key"] == key]
         assert set(injected["ids"][:4]) == set(ids)  # the rows' ids come first, in the lines' order
         assert injected["ids"][:4] == [by_path[p] for p in ("app/main.py", "package.json", "pyproject.toml", "web.js")] and by_path["app/main.py"] in injected["ids"]
@@ -712,7 +740,7 @@ def test_plan_and_review_prompts_name_the_proto_consumer(workspace_run):  # K3b 
         group = _group_lines(lib.prompt(key))
         assert [line for line in group if "(package, " not in line] == [f"- app (index at {commit}): {PROTO_LINE}"], key
         assert len(group) == 4, group  # with K3a's three package rows: the proto file lies in lib's packages
-        assert "stray" not in lib.prompt(key).split(context_pack.IMPACT_HEADING, 1)[1].split("\n\n", 1)[0]
+        assert "stray" not in "\n".join(group)
 
 
 # K3c success criterion 1: a route file's HTTP callers in app, through `workspace.calls: [app -> lib]`.
@@ -746,7 +774,7 @@ def check_http_group(lib: LibRun, prompt: str, setup: str, change: str) -> None:
     else:
         assert "(http, " not in prompt and "app/client.py:9" not in prompt and "web.js:5" not in prompt
         if setup == "workspace.graph off":
-            assert group == [] and context_pack.IMPACT_HEADING not in prompt  # no links pinned: no group
+            assert group == [] and GROUP not in prompt  # no links pinned: no group
         elif setup == "line removed":  # app is still linked, through K3a's package rows
             assert len(group) == 3 and all(line.startswith("- app (index at ") and "(package, exact)" in line
                                            for line in group), group
@@ -804,7 +832,7 @@ def test_build_and_verify_prompts_get_no_group(workspace_run, monkeypatch):
     for key in ("build/build/task-1", "verify/verify"):
         assert lib.step(key, "build", {"task_files": "toylib/greet.py"} if key.startswith("build") else None) == "done"
         prompt = lib.prompt(key)
-        assert HEADING in prompt and context_pack.IMPACT_HEADING not in prompt  # K2's pack, no group
+        assert HEADING in prompt and GROUP not in prompt  # K2's pack, no group
         [injected] = [e for e in events(lib.run, "context_injected") if e["key"] == key]
         assert not any(i.startswith("link:") for i in injected["ids"])
     assert read == []  # the run's links are never read for a step that takes no group
@@ -827,7 +855,7 @@ def test_no_links_pinned_no_group(graph_run, gflow, monkeypatch):
     [k2] = events(twin, "context_injected")
     assert (with_k3a["digest"], with_k3a["ids"], with_k3a["tokens"]) == (k2["digest"], k2["ids"], k2["tokens"])
     first, second = prompts(gflow, "review/branch_review")
-    assert context_pack.IMPACT_HEADING not in first
+    assert GROUP not in first
     assert first[first.index(HEADING):].split("\n## Step", 1)[0] == second[second.index(HEADING):].split("\n## Step", 1)[0]
     assert read == [] and "graph_stale" not in {e["type"] for e in graph_run.events.read()}
 
@@ -919,11 +947,11 @@ def test_a_missing_or_unusable_links_file_is_one_stale_and_no_group(workspace_ru
     assert lib.step("review/branch_review", "review") == "done"
     assert lib.step("plan/plan", "plan") == "done"
     assert [e["reason"] for e in events(lib.run, "graph_stale")] == ["links: the run's links file is missing"]
-    assert all(context_pack.IMPACT_HEADING not in lib.prompt(k) and HEADING in lib.prompt(k)
+    assert all(GROUP not in lib.prompt(k) and HEADING in lib.prompt(k)
                for k in ("review/branch_review", "plan/plan"))  # K2's pack still goes in
 
     (lib.run.dir / graph_links.RUN_FILE).write_bytes(b"not a database: /secret/path")
     assert lib.step("build/build/task-1/review", "review") == "done"
     reasons = [e["reason"] for e in events(lib.run, "graph_stale")]
     assert reasons == ["links: the run's links file is missing", "links: the run's links file cannot be read"]
-    assert context_pack.IMPACT_HEADING not in lib.prompt("build/build/task-1/review")
+    assert GROUP not in lib.prompt("build/build/task-1/review")

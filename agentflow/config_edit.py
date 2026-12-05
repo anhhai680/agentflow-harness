@@ -1116,6 +1116,10 @@ _USER_SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str | None, dic
          {"kind": "int", "min": 1, "max": layers.MAX_ACTIVE_RUNS}),
         (("workspace", "digest"),
          "One notification line over every repository (replaces each repository's digest)", {"kind": "bool"}),
+        (("workspace", "graph"),
+         "Index and link every repository of the workspace, with or without an agentflow pack", {"kind": "bool"}),
+        (("workspace", "graph_refresh"), "Keep the indexes current",
+         {"kind": "enum", "options": list(layers.REFRESH_VALUES)}),
     ]),
     ("Dashboard", "The page reads these at once; a new port needs a dashboard restart.", [
         (("dashboard", "port"), None, None),

@@ -152,6 +152,19 @@ def base_commit(repo: Path, base_branch: str) -> str | None:
     return None
 
 
+def behind(repo: Path, old: str, new: str) -> int | None:
+    """How many commits `new` has that `old` has not (`git rev-list --count old..new`), or None unless both are full
+    ids of commits in `repo` and git answers with one number."""
+    if not (is_commit(repo, old) and is_commit(repo, new)):
+        return None
+    out = _git(repo, ["rev-list", "--count", "--end-of-options", f"{old}..{new}"], limit=64)
+    try:
+        text = out.decode("ascii").strip() if out is not None else ""
+    except UnicodeDecodeError:
+        return None
+    return int(text) if text.isdigit() and len(text) <= 9 else None
+
+
 def is_commit(repo: Path, sha: str) -> bool:
     """Whether `sha` is the full id of a commit object in `repo`."""
     return _is_id(sha) and _rev(repo, sha) == sha

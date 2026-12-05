@@ -984,10 +984,11 @@ def test_a_feature_run_names_the_consumers_end_to_end(flow_repo, gh, tmp_path): 
     e2e_walk(flow_repo, run, at_plan=the_consumer_moves_on)
     for key in ("plan/plan", "review/branch_review"):
         prompt = first_prompt(flow_repo, key)
-        assert context_pack.IMPACT_HEADING in prompt, key
+        heading = context_pack.IMPACT_HEADING_DATED.split("{date}")[0]  # the sibling was indexed, so the heading is dated
+        assert heading in prompt, key
         assert "app/main.py:3 imports toylib.greet (module, exact), from toylib/greet.py" in prompt, key
         assert "pyproject.toml depends on pypi/toylib (package, exact)" in prompt, key
-        assert "stray" not in prompt.split(context_pack.IMPACT_HEADING, 1)[1].split("\n\n", 1)[0], key
+        assert "stray" not in prompt.split(heading, 1)[1].split("\n\n", 1)[0], key
         assert "app/late.py" not in prompt, key  # pinned at the start
     body = (run.dir / "pr.md").read_text(encoding="utf-8")
     section = body.split("## Cross-repository impact\n\n", 1)[1].split("\n\n## ", 1)[0]
@@ -1009,7 +1010,7 @@ def test_a_feature_run_names_the_consumers_end_to_end(flow_repo, gh, tmp_path): 
 def test_with_the_key_off_the_run_is_k2s(flow_repo, gh, tmp_path):  # criterion 1's off half, and 8
     from test_graph_lane import HEADING
 
-    from agentflow import context_pack, flow
+    from agentflow import flow
     from agentflow.pipeline import RunOptions, start
 
     e2e_provider(flow_repo, tmp_path, graph=False)
@@ -1022,7 +1023,7 @@ def test_with_the_key_off_the_run_is_k2s(flow_repo, gh, tmp_path):  # criterion 
     e2e_walk(flow_repo, run)
     prompts = [c["argv"][-1] for c in flow_repo.calls()]
     assert any(HEADING in p for p in prompts)  # K2's pack is still there
-    assert not any(context_pack.IMPACT_HEADING in p for p in prompts)
+    assert not any("Used outside this repository (" in p for p in prompts)  # either heading, dated or not
     body = (run.dir / "pr.md").read_text(encoding="utf-8")
     assert "## Cross-repository impact" not in body and "app/main.py" not in body
     assert "impact_listed" not in {e["type"] for e in run.events.read()}
