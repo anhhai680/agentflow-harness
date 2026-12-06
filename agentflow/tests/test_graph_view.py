@@ -79,7 +79,7 @@ def test_graph_route_serves_each_view(graph_repo_with_runs):
 
 
 @pytest.mark.parametrize("query, message", [
-    ({"view": "x"}, "view must be one of repos, module, flow, trace"),
+    ({"view": "x"}, "view must be one of repos, module, flow, trace, neighbours"),
     ({"view": ["module", "flow"]}, "send exactly one view"),
     ({"view": ""}, "send exactly one view"),
     ({}, "send exactly one view"),
@@ -102,11 +102,101 @@ def test_graph_route_serves_each_view(graph_repo_with_runs):
     ({"view": "module", "target": "pkg", "max": "9" * 5000}, "max must be a whole number from 1 to 300"),
     ({"view": "module", "target": "pkg", "depth": "9" * 5000}, "depth must be a whole number from 1 to 3"),
     ({"view": "module", "target": "pkg", "max": "0" * 5000 + "1"}, "max must be a whole number from 1 to 300"),
+    ({"view": "neighbours"}, "send exactly one target"),
+    ({"view": "neighbours", "target": ["a", "b"]}, "send exactly one target"),
+    ({"view": "neighbours", "target": "x" * 513}, "target must be 1 to 512 characters"),
+    ({"view": "neighbours", "target": "a", "depth": "1"}, "unknown parameter depth"),
+    ({"view": "neighbours", "target": "a", "direction": "in"}, "unknown parameter direction"),
+    ({"view": "neighbours", "target": "a", "max": "0"}, "max must be a whole number from 1 to 300"),
+    ({"view": "flow", "target": "a", "cluster": "dir"}, "the flow view takes no cluster"),
+    ({"view": "trace", "target": "a", "cluster": "dir"}, "the trace view takes no cluster"),
+    ({"view": "trace", "cluster": "links"}, "the trace view takes no cluster"),
+    ({"view": "module", "target": "a", "cluster": "x"}, "cluster must be one of dir, links"),
+    ({"view": "module", "target": "a", "cluster": ""}, "cluster must be one of dir, links"),
+    ({"view": "module", "target": "a", "cluster": ["dir", "dir"]}, "cluster must be one of dir, links"),
+    ({"view": "neighbours", "target": "a", "cluster": "x"}, "cluster must be one of dir, links"),
+    ({"view": "repos", "cluster": "x"}, "cluster must be one of dir, links"),
+    ({"view": "flow", "target": "a", "why": "1"}, "unknown parameter why"),
 ])
 def test_graph_route_param_checks(graph_repo_with_runs, query, message):
     repo = graph_repo_with_runs
     assert ask(repo, repo.cfg, **query) == (400, {"error": message})
     assert ask(repo, graph_off(repo.cfg), **query) == (400, {"error": message})  # before graph.enabled is looked at
+
+
+def a_py_id(repo) -> str:
+    return f"{repo.repo_id}:file:pkg/a.py#"
+
+
+def test_neighbours_refusals_never_echo(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    section = repo.read(lambda c: next(n.id for n in graph_store.nodes_at(c, "docs/specs/web.md") if n.kind == "section"))
+    for target in ("repo:abc", "link:p:x:k", section, f"run:{RUN}", "pr:7"):
+        got = ask(repo, repo.cfg, view="neighbours", target=target)
+        assert got == (400, {"error": "unknown node"}), target
+        assert target not in json.dumps(got)
+    for target in ("nope:file:x#", f"{repo.repo_id}:file:pkg/missing.py#", "../../etc/passwd"):
+        got = ask(repo, repo.cfg, view="neighbours", target=target)
+        assert got == (404, {"error": "no such node in the index"}), target
+        assert target not in json.dumps(got)
+    assert ask(repo, graph_off(repo.cfg), view="neighbours", target="repo:abc") == (409, {"error": "graph.enabled is off"})
+
+
+def test_neighbours_refuses_a_model_trust_node(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    answers = repo.read(lambda c: [r[0] for r in c.execute("SELECT id FROM nodes WHERE kind = 'answer'")])
+    assert answers  # the fixture's runs asked two questions
+    for node_id in answers:
+        assert ask(repo, repo.cfg, view="neighbours", target=node_id) == (400, {"error": "unknown node"})
+
+
+def test_neighbours_answers_hop_one(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    status, body = ask(repo, repo.cfg, view="neighbours", target=a_py_id(repo))
+    assert status == 200 and body["view"] == "neighbours" and body["direction"] == ""
+    assert {n["kind"] for n in body["nodes"]}.isdisjoint({"answer", "pr"})
+    current = [n for n in body["nodes"] if n["current"]]
+    assert [n["key"] for n in current] == [a_py_id(repo)] and current[0]["layer"] == 0
+    assert len(body["nodes"]) >= 2 and all(n["layer"] == 1 for n in body["nodes"] if not n["current"])
+    assert "\nflowchart LR\n" in body["mermaid"]
+    status, again = ask(repo, repo.cfg, view="neighbours", target=a_py_id(repo), cluster="links")
+    assert status == 200 and [n["key"] for n in again["nodes"]] == [n["key"] for n in body["nodes"]]
+
+
+def test_default_caps(graph_repo_with_runs, monkeypatch):
+    repo = graph_repo_with_runs
+    seen = []
+    real = graph_view.graph_diagram.build
+
+    def spy(sub, max_nodes=60, **kwargs):
+        seen.append((sub.view, max_nodes, kwargs.get("cluster")))
+        return real(sub, max_nodes, **kwargs)
+
+    monkeypatch.setattr(graph_view.graph_diagram, "build", spy)
+    queries = {"module": {"target": "pkg/a.py"}, "neighbours": {"target": a_py_id(repo)}, "flow": {"target": "pkg/a.py"},
+               "trace": {"target": "web"}}
+    for view, extra in queries.items():
+        assert ask(repo, repo.cfg, view=view, **extra)[0] == 200
+        assert ask(repo, repo.cfg, view=view, max="7", **extra)[0] == 200
+    assert seen == [("module", 150, "dir"), ("module", 7, "dir"), ("neighbours", 150, "dir"), ("neighbours", 7, "dir"),
+                    ("flow", 60, "dir"), ("flow", 7, "dir"), ("trace", 60, "dir"), ("trace", 7, "dir")]
+    del seen[:]
+    ask(repo, repo.cfg, view="module", target="pkg/a.py", cluster="links")
+    ask(repo, repo.cfg, view="neighbours", target=a_py_id(repo), cluster="links")
+    assert seen == [("module", 150, "links"), ("neighbours", 150, "links")]
+
+
+def test_as_json_tests_keys_on_every_answer(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    for view, target in (("module", "pkg/a.py"), ("trace", "web"), ("neighbours", a_py_id(repo)), ("flow", "pkg/a.py")):
+        status, body = ask(repo, repo.cfg, view=view, target=target)
+        assert status == 200 and isinstance(body["clusters"], list), view
+        assert isinstance(body["tests"], list) and body["tests_total"] == len(body["tests"]), view
+        assert all({"degree", "cluster", "seed", "attrs"} <= set(n) for n in body["nodes"]), view
+        if view != "flow":
+            assert body["tests"] == [] and body["tests_total"] == 0
+    status, body = ask(repo, repo.cfg, view="trace", target="web")
+    assert all(n["attrs"] == {} for n in body["nodes"])
 
 
 def test_api_graph_direction(graph_repo_with_runs):
@@ -332,6 +422,7 @@ def test_run_trace_odd_module_is_no_item(graph_repo_with_runs, module):
     assert status == 200 and body["note"] == f"This run's item is not in the index (built {built})."
     assert body["nodes"] == [] and body["groups"] == [] and body["edges"] == []
     assert body["mermaid"] == "" and body["more"] == 0
+    assert body["clusters"] == [] and body["tests"] == [] and body["tests_total"] == 0  # the additive keys, too
 
 
 def graph_store_meta(repo) -> dict:
@@ -369,3 +460,40 @@ def test_run_trace_no_index(graph_repo):
 
 def test_dashboard_names_the_trace_route():
     assert dashboard.ARTIFACT_ROUTE.match("/api/runs/20261129-0900-web/trace")
+
+
+def test_link_attrs_are_the_first_rows_checked_values(workspace, monkeypatch):
+    from agentflow.graph_diagram import LINK_ATTRS
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    test_graph_workspace.set_up_http(workspace, "declared")
+    cfg = dataclasses.replace(load_config(pack.pack_config(workspace.app)), graph=GraphPolicy(enabled=True))
+    status, body = ask(workspace.app, cfg, view="flow", target="app/client.py")
+    assert status == 200
+    links = [n for n in body["nodes"] if n["kind"] == "link"]
+    assert links
+    for link in links:
+        attrs = link["attrs"]
+        assert list(attrs) == list(LINK_ATTRS)
+        assert attrs["provider"] == "lib" and attrs["provider"] != workspace.lib_id
+        assert attrs["rows"] >= 1 and type(attrs["line"]) is int and attrs["line"] >= 1
+        assert attrs["grain"] == "http" and attrs["consumer_path"] == "app/client.py"
+        assert attrs["key"].startswith("http:") and attrs["confidence"] in ("exact", "heuristic")
+    assert str(workspace.lib) not in json.dumps(body) and workspace.lib_id not in json.dumps(body)
+    assert all(n["attrs"] == {} for n in body["nodes"] if n["kind"] != "link")
+
+
+def test_repos_default_cap_is_150(workspace, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    test_graph_workspace.write_user([workspace.lib, workspace.app, workspace.stray], graph=True)
+    test_graph_workspace.relink()
+    cfg = dataclasses.replace(load_config(pack.pack_config(workspace.app)), graph=GraphPolicy(enabled=True))
+    seen = []
+    real = graph_view.graph_diagram.build
+    monkeypatch.setattr(graph_view.graph_diagram, "build",
+                        lambda sub, max_nodes=60, **kw: seen.append((max_nodes, kw.get("cluster"))) or real(sub, max_nodes, **kw))
+    assert ask(workspace.app, cfg, view="repos")[0] == 200
+    assert ask(workspace.app, cfg, view="repos", max="9", cluster="links")[0] == 200
+    assert seen == [(150, "dir"), (9, "links")]

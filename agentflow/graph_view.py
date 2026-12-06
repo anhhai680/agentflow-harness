@@ -8,10 +8,13 @@ key of another repository and no path of this machine (`graph_diagram.as_json` b
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 from agentflow import (
     graph_diagram,
+    graph_impact,
     graph_links,
     graph_refresh,
     graph_refresh_run,
@@ -24,13 +27,19 @@ from agentflow import (
 )
 from agentflow.config import Config
 from agentflow.graph_impact import indexed_on
+from agentflow.graph_link import Row
+from agentflow.graph_model import Node
 
 OFF = "graph.enabled is off"
 NO_LINKS_OFF = "cross-repository links are off (workspace.graph)"
 NO_LINKS = "no links yet: run `agentflow graph build --all`"
 LIVE_NOTE = "This run joins the index after it ends and the next `agentflow graph build`."
 TARGET_MAX = graph_walk.TEXT_MAX
-NAMES = ("view", "target", "max", "depth", "direction")
+NAMES = ("view", "target", "max", "depth", "direction", "cluster")
+VIEWS = graph_walk.VIEWS + ("neighbours",)  # `neighbours` is a route view, not a walk
+MAP_VIEWS = ("repos", "module", "neighbours")  # the views that default to `MAP_MAX_NODES` and take a `cluster`
+UNKNOWN_NODE = "unknown node"
+NO_NODE = "no such node in the index"
 FRESH_ROWS = 20  # the most index rows `freshness` lists
 UNREADABLE = (graph_store.Unusable, sqlite3.Error, TypeError, ValueError, OverflowError)
 
@@ -51,25 +60,37 @@ def _whole(text: str, low: int, high: int) -> int | None:
     return number if low <= number <= high else None
 
 
-def _params(query: dict[str, list[str]]) -> tuple[str, str, int, int, str] | str:
-    """`(view, target, depth, max_nodes, direction)` of a diagram request, or the one-line reason it is refused (400)."""
+@dataclass(frozen=True)
+class Params:
+    view: str
+    target: str
+    depth: int
+    max_nodes: int
+    direction: str
+    cluster: str
+
+
+def _params(query: dict[str, list[str]]) -> Params | str:
+    """The checked parameters of a diagram request, or the one-line reason it is refused (400). The checks run in the
+    order the K9v spec §2 lists, and no browser value is echoed."""
     for name in sorted(query):
         if name not in NAMES:
             return f"unknown parameter {name}"
     if "view" not in query or _one(query, "view") is None:
         return "send exactly one view"
     view = query["view"][0]
-    if view not in graph_walk.VIEWS:
-        return f"view must be one of {', '.join(graph_walk.VIEWS)}"
+    if view not in VIEWS:
+        return f"view must be one of {', '.join(VIEWS)}"
     if "depth" in query and view not in graph_walk.DEPTHS:
         return "unknown parameter depth"
     if "direction" in query and view != "flow":
         return "unknown parameter direction"
+    if view == "repos" and "target" in query:
+        return "the repos view takes no target"
+    if "cluster" in query and view not in MAP_VIEWS:
+        return f"the {view} view takes no cluster"
     target = ""
-    if view == "repos":
-        if "target" in query:
-            return "the repos view takes no target"
-    else:
+    if view != "repos":
         found = _one(query, "target")
         if found is None:
             return "send exactly one target"
@@ -85,7 +106,7 @@ def _params(query: dict[str, list[str]]) -> tuple[str, str, int, int, str] | str
             depth = None if text is None else _whole(text, 1, high)
             if depth is None:
                 return f"depth must be a whole number from 1 to {high}"
-    max_nodes = graph_diagram.MAX_NODES
+    max_nodes = graph_diagram.MAP_MAX_NODES if view in MAP_VIEWS else graph_diagram.MAX_NODES
     if "max" in query:
         text = _one(query, "max")
         limit = graph_diagram.MAX_NODES_LIMIT
@@ -97,7 +118,54 @@ def _params(query: dict[str, list[str]]) -> tuple[str, str, int, int, str] | str
         direction = _one(query, "direction")
         if direction not in graph_walk.DIRECTIONS:  # the value is never echoed
             return f"direction must be one of {', '.join(graph_walk.DIRECTIONS)}"
-    return view, target, depth, max_nodes, direction
+    cluster = graph_diagram.CLUSTERS[0]
+    if "cluster" in query:
+        cluster = _one(query, "cluster")
+        if cluster not in graph_diagram.CLUSTERS:
+            return f"cluster must be one of {', '.join(graph_diagram.CLUSTERS)}"
+    return Params(view, target, depth, max_nodes, direction, cluster)
+
+
+def _lookup(conn: sqlite3.Connection, text: str) -> Node | tuple[int, str]:
+    """The store node a browser names by id, or `(status, message)`: 400 for a `repo:` or `link:` key (which are no
+    store ids), a kind a click cannot draw and a node of `model` trust; 404 for an id the index does not hold. The text
+    is only ever bound as an SQL parameter, never opened as a path, and never echoed."""
+    if text.startswith(("repo:", "link:")):
+        return 400, UNKNOWN_NODE
+    try:
+        found = graph_store.node(conn, text)
+    except UnicodeEncodeError:  # a lone surrogate cannot be bound, so no node has it
+        return 404, NO_NODE
+    if found is None:
+        return 404, NO_NODE
+    if found.kind not in graph_diagram.CLICKABLE or found.trust == "model":
+        return 400, UNKNOWN_NODE
+    return found
+
+
+def _link_attrs(links: graph_links.LinkSet | None, here: str, keys: Iterable[str]) -> dict[str, dict]:
+    """The `attrs` of each link node of a flow walk named in `keys`: the checked values of its first row (by consumer
+    path, line, key, provider path and grain) and the number of rows. A row is used only if its consumer is this
+    repository, its provider is another member of `links`, and it passes `graph_impact.safe_row`; the provider is its
+    cleaned label, never an id or a path of this machine."""
+    if links is None:
+        return {}
+    wanted = set(keys)
+    groups: dict[str, list[Row]] = {}
+    for r in links.rows:
+        if r.consumer == here and r.provider != here and r.provider in links.repos and graph_impact.safe_row(r, links.repos):
+            key = f"link:{r.provider}:{r.provider_path}:{r.key}"
+            if key in wanted:
+                groups.setdefault(key, []).append(r)
+    out: dict[str, dict] = {}
+    for key, rows in groups.items():
+        rows.sort(key=lambda r: (r.consumer_path, r.line, r.key, r.provider_path, r.grain))
+        first = rows[0]
+        out[key] = {"provider": graph_impact.label(links.repos[first.provider]), "provider_path": first.provider_path,
+                    "package_path": first.package_path, "key": first.key, "grain": first.grain,
+                    "consumer_path": first.consumer_path, "line": first.line, "confidence": first.confidence,
+                    "rows": len(rows)}
+    return out
 
 
 def _links(repo: Path) -> tuple[graph_links.LinkSet | None, str]:
@@ -148,38 +216,49 @@ def diagram(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
     checked = _params(query)
     if isinstance(checked, str):
         return 400, {"error": checked}
-    view, target, depth, max_nodes, direction = checked
+    view, target, depth, max_nodes, direction, cluster = (checked.view, checked.target, checked.depth,
+                                                          checked.max_nodes, checked.direction, checked.cluster)
     if cfg is None or not cfg.graph.enabled:
         return 409, {"error": OFF}
+    attrs = None
     try:
         if view == "repos":
             links, why = _links(repo)
             if links is None:
                 return 409, {"error": why}
             sub = graph_walk.repos(links)
-            return 200, graph_diagram.as_json(graph_diagram.build(sub, max_nodes))
+            return 200, graph_diagram.as_json(graph_diagram.build(sub, max_nodes, cluster=cluster))
         conn = graph_store.open_read(graph_store.path_for(pack.state_dir(repo)), checkout=pack.checkout_root(repo))
         try:
             if not graph_store.meta(conn).get("commit"):
                 return 404, {"error": graph_report.NO_INDEX}
-            found = graph_walk.resolve(conn, view, target)
-            if isinstance(found, graph_walk.Missing):
-                return (404 if found.message.startswith("no such target") else 400), {"error": found.message}
-            if isinstance(found, graph_walk.Ambiguous):
-                return 200, {"candidates": list(found.candidates)}
-            if view == "module":
-                sub = graph_walk.module(conn, found, depth, max_nodes)
-            elif view == "trace":
-                sub = graph_walk.trace(conn, found, max_nodes)
+            if view == "neighbours":
+                found = _lookup(conn, target)
+                if isinstance(found, tuple):
+                    return found[0], {"error": found[1]}
+                sub = graph_walk.neighbours(conn, found, max_nodes)
             else:
-                links, _ = _links(repo)  # off or unusable: the flow has no link nodes
-                here = graph_workspace.member_id(pack.checkout_root(repo))
-                sub = graph_walk.flow(conn, found, depth, max_nodes, links, here, direction=direction)
+                found = graph_walk.resolve(conn, view, target)
+                if isinstance(found, graph_walk.Missing):
+                    return (404 if found.message.startswith("no such target") else 400), {"error": found.message}
+                if isinstance(found, graph_walk.Ambiguous):
+                    return 200, {"candidates": list(found.candidates)}
+                if view == "module":
+                    sub = graph_walk.module(conn, found, depth, max_nodes)
+                elif view == "trace":
+                    sub = graph_walk.trace(conn, found, max_nodes)
+                else:
+                    links, _ = _links(repo)  # off or unusable: the flow has no link nodes
+                    here = graph_workspace.member_id(pack.checkout_root(repo))
+                    sub = graph_walk.flow(conn, found, depth, max_nodes, links, here, direction=direction)
+                    attrs = _link_attrs(links, here, (n.key for n in sub.nodes if n.kind == "link"))
         finally:
             conn.close()
     except UNREADABLE:
         return 404, {"error": graph_report.NO_INDEX}  # a store that opens but cannot be read is no index
-    return 200, graph_diagram.as_json(graph_diagram.build(sub, max_nodes, target=target))
+    if view in ("flow", "trace"):
+        cluster = graph_diagram.CLUSTERS[0]  # these two always cluster by directory
+    return 200, graph_diagram.as_json(graph_diagram.build(sub, max_nodes, target=target, cluster=cluster), attrs)
 
 
 def run_trace(run, repo: Path, cfg: Config | None) -> tuple[int, dict]:
@@ -221,4 +300,5 @@ def run_trace(run, repo: Path, cfg: Config | None) -> tuple[int, dict]:
 def _empty_trace(indexed: graph_walk.Indexed) -> dict:
     return {"view": "trace", "indexed": [{"repo": indexed.repo, "commit": indexed.commit,
                                           "indexed_on": indexed.indexed_on}],
-            "nodes": [], "groups": [], "edges": [], "more": 0, "more_plus": False, "mermaid": ""}
+            "nodes": [], "groups": [], "edges": [], "more": 0, "more_plus": False, "mermaid": "",
+            "clusters": [], "tests": [], "tests_total": 0}

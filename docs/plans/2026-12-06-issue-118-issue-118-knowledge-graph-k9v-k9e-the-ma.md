@@ -286,7 +286,7 @@ Expected: PASS.
   - `_lookup(conn, text: str) -> Node | tuple[int, str]`: `(400, UNKNOWN_NODE)` for text starting `repo:` or `link:`, `(404, NO_NODE)` when `graph_store.node` finds nothing, `(400, UNKNOWN_NODE)` when the kind is not in `CLICKABLE` or the trust is `model`, else the `Node`. Task 5 reuses it.
   - `_link_attrs(links: LinkSet | None, here: str, keys: Iterable[str]) -> dict[str, dict]`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 @pytest.mark.parametrize("query, message", [
@@ -327,12 +327,12 @@ def test_link_attrs_are_the_first_rows_checked_values(workspace, monkeypatch):
   The existing `test_graph_route_param_checks` row `({"view": "x"}, "view must be one of repos, module, flow, trace")`
   changes to the new text. No other existing assertion changes.
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_view.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
   - `_params` keeps K6's check order (spec §2 "The refusals"). The view list is `graph_walk.VIEWS + ("neighbours",)`.
     `neighbours` takes a target, no depth and no direction. `cluster` on `flow`/`trace` gives
@@ -351,12 +351,12 @@ Expected: FAIL.
     "consumer_path", "line", "confidence", "rows": len(group)}`.
   - The `repos` view's repo `attrs` are Task 4's. Until then, `repos` passes `attrs=None`.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_view.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
 
 ---
 
