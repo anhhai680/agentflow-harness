@@ -7,7 +7,7 @@ import re
 import pytest
 from test_graph_flow_k9b import build, edge_set, link, node_of, route, sym, walk
 
-from agentflow import graph_links, graph_store, graph_walk
+from agentflow import graph_links, graph_report, graph_store, graph_walk
 from agentflow.graph_link import Row
 from agentflow.graph_model import Call, Node
 from agentflow.graph_walk import Target
@@ -446,3 +446,78 @@ def test_subgraph_here_set_only_on_a_crossing(tmp_path):
     finally:
         web.close()
         backend.close()
+
+
+# --- the outline and the flow JSON across a crossing (Task 12) ---
+
+K9B_COMMIT = "0123456789abcdef0123"
+
+
+def crossing_walk(tmp_path, kind="msg", **world):
+    place, top, web, backend, links = pair_world(tmp_path, kind, **world)
+    try:
+        return cross(web, place, links, Opener({"backend": backend}))
+    finally:
+        web.close()
+        backend.close()
+
+
+def test_flow_lines_marks_a_crossing(tmp_path):
+    sub = crossing_walk(tmp_path)
+    lines = [re.sub(r" +", " ", line) for line in graph_report.flow_lines(sub, "A.Place", K9B_COMMIT)]
+    [crossing] = [line for line in lines if "link message" in line]
+    assert "`- link message [backend] route msg:orders.placed" in crossing
+    assert crossing.endswith("(heuristic, declared web -> backend)")
+    [handler] = [line for line in lines if "handled_by" in line]
+    assert "handled_by [backend] B.Handle" in handler and handler.endswith("(exact)")  # an edge inside the sibling names no declaration
+    assert not any("[backend]" in line for line in lines if "A.Place" in line or "publishes" in line)
+
+
+def test_flow_lines_names_this_repository_on_a_crossing_back(tmp_path):
+    place, handle = sym("a.cs", "A.Place", 3, 9), sym("b.cs", "B.Handle", 2, 6)
+    audit = route("a.cs", "msg:orders.audited", 1)
+    web = build(graph_store.path_for(tmp_path / "web3"), [place, audit], [link(audit, place, "handled_by")],
+                [("a.cs", "csharp", "3", [Call("", "orders.placed", 5, "client", "msg")])])
+    back = route("b.cs", "msg:orders.placed", 2)
+    backend = build(graph_store.path_for(tmp_path / "backend3"), [back, handle], [link(back, handle, "handled_by")],
+                    [("b.cs", "csharp", "3", [Call("", "orders.audited", 4, "client", "msg")])])
+    links = graph_links.LinkSet(repo_rows("web", "backend"), {}, (
+        declared("backend", "b.cs", "msg:orders.placed", "message", "web", "a.cs"),
+        declared("web", "a.cs", "msg:orders.audited", "message", "backend", "b.cs", 4)))
+    try:
+        sub = cross(web, place, links, Opener({"backend": backend}))
+    finally:
+        web.close()
+        backend.close()
+    cells = [re.sub(r" +", " ", line) for line in graph_report.flow_lines(sub, "A.Place", K9B_COMMIT)]
+    assert any(line.endswith("(heuristic, declared web -> backend)") for line in cells)
+    [back_line] = [line for line in cells if "route msg:orders.audited" in line and "link message" in line]
+    assert "link message route msg:orders.audited" in back_line  # this repository's node has no prefix
+    assert back_line.endswith("(heuristic, declared backend -> web)")
+
+
+def test_flow_json_names_sibling_nodes_by_repo_and_id(tmp_path):
+    sub = crossing_walk(tmp_path)
+    got = graph_report.flow_json(sub, "A.Place", K9B_COMMIT)
+    [landed] = [n for n in got["nodes"] if n["repo"] == "backend" and n["kind"] == "route"]
+    assert landed["id"] == "r:route:b.cs#msg:orders.placed"  # the bare store id, no `backend|`
+    assert not any("|" in n["id"] for n in got["nodes"])
+    assert [n["repo"] for n in got["nodes"]].count("") == 2
+    [crossing] = [e for e in got["edges"] if e["kind"] == "link"]
+    assert (crossing["src_repo"], crossing["dst_repo"], crossing["grain"], crossing["evidence"]) == ("", "backend", "message", "declared")
+    assert crossing["dst"] == landed["id"]
+    others = [e for e in got["edges"] if e["kind"] != "link"]
+    assert others and all(e["evidence"] == "" for e in others)
+    [inside] = [e for e in others if e["kind"] == "handled_by"]
+    assert (inside["src_repo"], inside["dst_repo"], inside["src"]) == ("backend", "backend", landed["id"])
+
+
+def test_k9b_outputs_unchanged():
+    from test_graph_flow_k9b import SPEC_EXAMPLE, collapse, json_world, spec_example
+
+    assert collapse(graph_report.flow_lines(spec_example(), "http:POST:/api/orders", K9B_COMMIT)) == collapse(SPEC_EXAMPLE.splitlines())
+    got = graph_report.flow_json(json_world(), "GET /a", K9B_COMMIT)
+    assert all(n["repo"] == "" for n in got["nodes"])
+    assert [n["id"] for n in got["nodes"]] == [n.key for n in json_world().nodes]
+    assert all(e["src_repo"] == "" and e["dst_repo"] == "" and e["evidence"] == "" for e in got["edges"])
+    assert [e["src"] for e in got["edges"]] == [e.src for e in json_world().edges]

@@ -42,7 +42,7 @@ function graphQuery(view, target, depth, direction) {
 
 // A click on a drawn node asks again with that node as the target; a node that names nothing asks nothing.
 function graphClick(node) {
-  if (!node || !node.key) return null;
+  if (!node || !node.key || node.repo) return null;
   if (node.kind === "file" || node.kind === "doc" || node.kind === "package") return { view: "module", target: node.key };
   if (node.kind === "symbol" || node.kind === "route") return { view: "flow", target: node.key };
   if (node.kind === "item") return { view: "trace", target: node.key };
@@ -84,7 +84,8 @@ function svgEl(tag, attrs, text) {
 function svgNode(box) {
   const node = box.node;
   const go = graphClick(node);
-  const g = svgEl("g", { class: go ? "graph-node clickable" : "graph-node", "data-kind": node.kind });
+  // a node of a sibling repository (a non-empty repo) is drawn as a link node is, and routes no click
+  const g = svgEl("g", { class: go ? "graph-node clickable" : "graph-node", "data-kind": node.repo ? "link" : node.kind });
   if (node.current) g.setAttribute("class", go ? "graph-node clickable current" : "graph-node current");
   g.append(svgEl("title", {}, node.label),
     svgEl("rect", { x: box.x, y: box.y, width: BOX_W, height: BOX_H }),

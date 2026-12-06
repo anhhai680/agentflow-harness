@@ -585,16 +585,16 @@ def siblings(here: str) -> Iterator[Callable[[str], sqlite3.Connection | None]]
   - `as_json`: a node gains `"repo"`, and its `"key"` is `""` whenever `repo != ""`.
   - `graph.js`: a node with a non-empty `repo` is drawn as K6 draws a `link` node and routes no click.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_flow_lines_marks_a_crossing`: over Task 10's crossing walk, the lines contain `link message  [backend] route msg:orders.placed` and `(heuristic, declared web -> backend)`.
   - `test_flow_json_names_sibling_nodes_by_repo_and_id`: the sibling route's node has `"id"` equal to its bare store id and `"repo": "backend"`. The crossing edge has `src_repo ""`, `dst_repo "backend"`, `grain "message"` and `evidence "declared"`. Every other edge has `evidence ""`.
   - `test_k9b_outputs_unchanged`: K9b's outline and JSON fixtures in `test_graph_flow_k9b.py` pass unchanged. With no crossing, the new keys are `""`.
   - `test_as_json_sibling_node_has_repo_and_no_key` (`test_graph_diagram.py`).
   - `test_graph_js_sibling_node_is_not_clickable` (`test_dashboard_js.py`, in the existing JS harness).
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_flow_k9d.py agentflow/tests/test_graph_diagram.py agentflow/tests/test_dashboard_js.py`. Expected: FAIL.
-- [ ] **Step 3: Implement** the four changes.
-- [ ] **Step 4: Run** the same files plus `agentflow/tests/test_graph_flow_k9b.py` and `agentflow/tests/test_graph_view.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Name a sibling's nodes and each crossing in the flow outline, JSON and diagram."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_flow_k9d.py agentflow/tests/test_graph_diagram.py agentflow/tests/test_dashboard_js.py`. Expected: FAIL.
+- [x] **Step 3: Implement** the four changes.
+- [x] **Step 4: Run** the same files plus `agentflow/tests/test_graph_flow_k9b.py` and `agentflow/tests/test_graph_view.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Name a sibling's nodes and each crossing in the flow outline, JSON and diagram."
 
 **Depends on:** Task 10
 

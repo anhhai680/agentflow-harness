@@ -2453,6 +2453,18 @@ def test_graph_click_routes():
         [None] * 9
 
 
+def test_graph_js_sibling_node_is_not_clickable():
+    answer = {"view": "flow", "indexed": [], "groups": [], "edges": [], "more": 0, "more_plus": False, "mermaid": "",
+              "nodes": [{"id": "n0", "key": "r:route:a.cs#msg:x", "kind": "route", "label": "route msg:x", "layer": 0, "order": 0,
+                         "group": "", "current": False, "repo": ""},
+                        {"id": "n1", "key": "r:route:b.cs#msg:x", "kind": "route", "label": "[backend] route msg:x", "layer": 1,
+                         "order": 0, "group": "", "current": False, "repo": "backend"}]}
+    assert js(["graph.js"], "args.map(graphClick)", answer["nodes"]) == [{"view": "flow", "target": "r:route:a.cs#msg:x"}, None]
+    got = js(["graph.js"], GRAPH_DOM + "const into = made('div'); drawGraph(args, into); "
+             "walkAll(into).filter((n) => n.tag === 'g').map((n) => [n.attrs['data-kind'], n.attrs.class])", answer)
+    assert got == [["route", "graph-node clickable"], ["link", "graph-node"]]  # drawn as K6 draws a link node, no click
+
+
 def test_graph_candidates_are_buttons():
     answer = {"candidates": ["web:file:a.py", "web:file:b.py"]}
     got = js(["graph.js"], GRAPH_DOM + """var sent = []; graphGo = (query) => sent.push(query); graphUi.view = 'flow';
