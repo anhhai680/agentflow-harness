@@ -1391,6 +1391,135 @@ def test_diagram_off_still_reads(built, tmp_path, monkeypatch, capsys):
     assert code == 0 and out.splitlines()[2] == "flowchart LR"
 
 
+# --- K9b: `graph flow`, `graph card`, `diagram flow --direction`, and the `GraphAt` seam ---
+
+
+def test_graph_flow_text_and_json(indexed, capsys):
+    code, out = graph(capsys, "graph", "flow", "lease")
+    assert code == 0 and out.splitlines()[0].startswith("flow out from ")
+    code, out = graph(capsys, "graph", "flow", "lease", "--direction", "in")
+    assert code == 0 and out.splitlines()[0].startswith("flow in to ")
+    code, out = graph(capsys, "graph", "flow", "lease", "--json", "--all-edges", "--why", "--include-tests",
+                      "--depth", "8", "--max-nodes", "300")
+    data = json.loads(out)
+    assert code == 0 and data["direction"] == "out" and data["target"] == "lease"
+    assert {"nodes", "edges", "fallback"} <= set(data) and data["nodes"]
+
+
+def test_graph_flow_missing_and_ambiguous_print_what_diagram_prints(repo, capsys):
+    assert graph(capsys, "graph", "build")[0] == 0
+    for extra in ([], ["--json"]):
+        flowed = graph(capsys, "graph", "flow", "nope.py", *extra)
+        drawn = graph(capsys, "graph", "diagram", "flow", "nope.py", *extra)
+        assert flowed == drawn == (1, "error: no such target in the index: nope.py\n")
+    (repo / "pkg" / "other.py").write_bytes(b"def lease():\n    return 2\n")
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", "second lease")
+    assert graph(capsys, "graph", "build")[0] == 0
+    for extra in ([], ["--json"]):
+        flowed = graph(capsys, "graph", "flow", "lease", *extra)
+        drawn = graph(capsys, "graph", "diagram", "flow", "lease", *extra)
+        assert flowed == drawn and flowed[0] == 1
+        assert flowed[1].splitlines()[0] == "error: more than one node matches; name one of:"
+        assert len(flowed[1].splitlines()) == 3
+
+
+@pytest.mark.parametrize("tail", [["--depth", "9"], ["--depth", "0"], ["--max-nodes", "0"], ["--max-nodes", "301"],
+                                  ["--direction", "sideways"], []])
+def test_graph_flow_argument_ranges(indexed, tail):
+    argv = ["graph", "flow", *(["lease"] if tail else []), *tail]
+    with pytest.raises(SystemExit) as raised:
+        flow.main(argv)
+    assert raised.value.code == 2
+
+
+def test_graph_card_text_and_json(indexed, capsys):
+    code, out = graph(capsys, "graph", "card")
+    assert code == 0 and out.splitlines()[0].startswith("card this repository   (index ")
+    code, out = graph(capsys, "graph", "card", "--json")
+    data = json.loads(out)
+    assert code == 0 and data["repo"] == "" and data["commit"]
+
+
+def test_graph_card_takes_no_positional(indexed):
+    with pytest.raises(SystemExit) as raised:
+        flow.main(["graph", "card", "x"])
+    assert raised.value.code == 2
+
+
+def test_diagram_direction_only_on_flow(indexed, capsys):
+    for tail in (["module", "pkg/cap.py"], ["trace", "pkg/cap.py"], ["repos"]):
+        with pytest.raises(SystemExit) as raised:
+            flow.main(["graph", "diagram", *tail, "--direction", "in"])
+        assert raised.value.code == 2
+    code, out = graph(capsys, "graph", "diagram", "flow", "lease", "--direction", "in", "--json")
+    assert code == 0 and json.loads(out)["view"] == "flow"
+    outward = graph(capsys, "graph", "diagram", "flow", "lease", "--json")[1]
+    assert outward != out  # the flag reaches the walk: `lease` is used by `hold`, and uses nothing
+
+
+def test_flow_and_card_read_the_snapshot_in_a_run(repo, monkeypatch, capsys):
+    assert graph(capsys, "graph", "build")[0] == 0
+    snapshot = pinned(repo)
+    store_of(repo).unlink()  # the live store is gone: only the pin can answer
+    monkeypatch.setenv(graph_pin.ENV, str(snapshot))
+    code, out = graph(capsys, "graph", "flow", "lease")
+    assert code == 0 and out.startswith("flow out from ")
+    code, out = graph(capsys, "graph", "flow", "lease", "--json")
+    assert code == 0 and json.loads(out)["nodes"]
+    code, out = graph(capsys, "graph", "card")
+    assert code == 0 and out.startswith("card ")
+    code, out = graph(capsys, "graph", "diagram", "flow", "lease")
+    assert (code, out.strip()) == (1, f"error: graph diagram cannot run inside an agentflow run ({graph_pin.ENV} is set)")
+
+
+def test_no_index_exits_1(repo, capsys):
+    for tail in (["flow", "lease"], ["flow", "lease", "--json"], ["card"], ["card", "--json"]):
+        code, out = graph(capsys, "graph", *tail)
+        assert (code, out.strip()) == (1, graph_report.NO_INDEX.strip()), tail
+
+
+def test_card_label_is_empty_in_a_run_and_with_workspace_graph_off(repo, monkeypatch):
+    assert flow._card_label(repo, None) == ""  # workspace.graph is off
+    assert flow._card_label(repo, repo / "graph.sqlite") == ""  # a run's snapshot: no member is looked up
+
+
+def test_cmd_graph_with_at_loads_no_pack(indexed, tmp_path, monkeypatch, capsys):
+    from agentflow import config, graph_workspace
+
+    def boom(*a, **k):
+        raise AssertionError("a pack or the repository was looked up")
+
+    for owner, name in ((flow, "_find_repo"), (flow, "_load_cfg"), (config, "load_config"),
+                        (graph_workspace, "settings_for")):
+        monkeypatch.setattr(owner, name, boom)
+    monkeypatch.chdir(tmp_path)  # nothing here is a repository
+    at = flow.GraphAt(repo=indexed, store=store_of(indexed), member="toy-12345678", label="toy", base_branch="")
+
+    def run(*argv: str) -> tuple[int, str]:
+        code = flow.cmd_graph(flow.build_parser().parse_args(["graph", *argv]), at)
+        return code, capsys.readouterr().out
+
+    code, out = run("status")
+    assert code == 0 and "behind" not in out and out.startswith("graph: ")
+    code, out = run("flow", "lease", "--json")
+    assert code == 0 and json.loads(out)["nodes"]
+    code, out = run("card", "--json")
+    assert code == 0 and json.loads(out)["repo"] == "toy"
+    code, out = run("diagram", "flow", "lease")
+    assert code == 0 and out.splitlines()[2] == "flowchart LR"
+    code, out = run("query", "lease")
+    assert code == 0 and "pkg/slots.py" in out
+    code, out = run("build")
+    assert (code, out.strip()) == (1, "error: graph build cannot run for another repository")
+
+
+def test_cmd_graph_with_at_and_a_missing_store_is_no_index(indexed, tmp_path, monkeypatch, capsys):
+    at = flow.GraphAt(repo=indexed, store=tmp_path / "none.sqlite", member="toy-12345678", label="toy", base_branch="")
+    code = flow.cmd_graph(flow.build_parser().parse_args(["graph", "card"]), at)
+    assert (code, capsys.readouterr().out.strip()) == (1, graph_report.NO_INDEX.strip())
+
+
 # --- freshness: the last refresh pass, first in `graph status --all` ---
 
 

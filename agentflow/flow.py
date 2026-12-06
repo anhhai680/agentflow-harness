@@ -21,6 +21,7 @@ import signal
 import subprocess
 import sys
 import traceback
+from dataclasses import dataclass
 from pathlib import Path
 
 # The repo root goes on sys.path so `agentflow.*` imports work when this file runs as a script.
@@ -1582,8 +1583,10 @@ def build_parser() -> argparse.ArgumentParser:
     wks_list.set_defaults(func=cmd_workspace_list)
 
     from agentflow.graph_model import NODE_KINDS
+    from agentflow.graph_walk import DIRECTIONS
 
-    gph = sub.add_parser("graph", help="the knowledge graph of the base branch's code and docs: build, status, query, show, why")
+    gph = sub.add_parser("graph", help="the knowledge graph of the base branch's code and docs: build, status, query, show, why, "
+                                       "flow, card")
     gph_sub = gph.add_subparsers(dest="graph_command", required=True)
 
     def _graph_arg(parser: argparse.ArgumentParser, with_json: bool = True) -> None:
@@ -1621,6 +1624,23 @@ def build_parser() -> argparse.ArgumentParser:
     gph_impact.add_argument("--path", action="append", type=_graph_path, metavar="PATH",
                             help="a changed path, repeatable (default: the tracked paths that differ from --base)")
     _graph_arg(gph_impact)
+    gph_flow = gph_sub.add_parser("flow", help="what a route, symbol or file calls, stores and renders (or, with --direction in, "
+                                               "what reaches it), as an outline")
+    gph_flow.add_argument("target", metavar="TARGET", help="a node id, a path, a name or an item id")
+    gph_flow.add_argument("--direction", choices=DIRECTIONS, default="out",
+                          help="out: what the target uses; in: what reaches it (default out)")
+    gph_flow.add_argument("--depth", type=_graph_number(1, 8), default=4, metavar="N",
+                          help="how many hops to follow, 1 to 8 (default 4)")
+    gph_flow.add_argument("--max-nodes", dest="max_nodes", type=_graph_number(1, 300), default=60, metavar="N",
+                          help="most nodes to show, 1 to 300 (default 60); the rest is counted as `more`")
+    gph_flow.add_argument("--all-edges", dest="all_edges", action="store_true",
+                          help="also follow the `inherits` and `references` edges a walk leaves out by default")
+    gph_flow.add_argument("--why", action="store_true", help="add each node's pointers to the docs, items and runs that explain it")
+    gph_flow.add_argument("--include-tests", dest="include_tests", action="store_true",
+                          help="list the tests that reach the walk (always listed with --direction in)")
+    _graph_arg(gph_flow)
+    gph_card = gph_sub.add_parser("card", help="the repository on one page: its entry points, entities, packages and tests")
+    _graph_arg(gph_card)
     gph_diagram = gph_sub.add_parser("diagram", help="a Mermaid diagram of the index: repos, module, flow or trace")
     diagram_sub = gph_diagram.add_subparsers(dest="diagram_view", required=True)
     for view, summary in (("repos", "the workspace's repositories and the links between them"),
@@ -1635,6 +1655,9 @@ def build_parser() -> argparse.ArgumentParser:
                                      default=1 if view == "module" else 4, metavar="N",
                                      help="how many hops to follow, 1 to 3 (default 1)" if view == "module"
                                      else "how many hops to follow, 1 to 8 (default 4)")
+        if view == "flow":
+            view_parser.add_argument("--direction", choices=DIRECTIONS, default="out",
+                                     help="out: what the target uses; in: what reaches it (default out)")
         view_parser.add_argument("--max-nodes", dest="max_nodes", type=_graph_number(1, 300), default=60, metavar="N",
                                  help="most nodes to draw, 1 to 300 (default 60); the rest is one 'and N more' node")
         _graph_arg(view_parser)
@@ -1701,6 +1724,32 @@ def _graph_json(data: dict) -> str:
     return json.dumps(data, allow_nan=False)
 
 
+@dataclass(frozen=True)
+class GraphAt:
+    """What a graph read uses instead of `_find_repo()` and the pack: built only by `graph_mcp`, for the workspace member
+    its `repo` argument names. No pack of that repository is ever loaded."""
+
+    repo: Path  # the member's main checkout
+    store: Path  # its store as `graph_workspace.placements()` names it, opened read-only as named
+    member: str  # its `graph_workspace.member_id`: flow's `here` and impact's provider id
+    label: str  # `graph_impact.label` of the member: the card's "repo"
+    base_branch: str  # "" for every sibling: `status` prints no `behind`
+
+
+def _card_label(repo: Path, snapshot: Path | None) -> str:
+    """The card's `repo`: the served repository's label as `graph_impact.label` prints it. "" inside a run (its
+    `snapshot` is pinned, and no member is looked up), with the user's `workspace.graph` off, or when the repository is
+    no member of the workspace."""
+    from agentflow import graph_impact, graph_links, graph_workspace
+
+    if snapshot is not None or "AGENTFLOW_RUN" in os.environ or not graph_workspace.enabled():
+        return ""
+    member = _graph_member(repo)
+    if member is None:
+        return ""
+    return graph_impact.label(graph_links.RepoRow(member.id, member.label, "", "", ""))
+
+
 def _graph_base_branch(repo: Path) -> str | None:
     """The repository's base branch: its pack's `project.base_branch`, else the engine's pick for a repository with no
     pack (as `graph build --all` does); None when neither can be read, which only means "no behind count"."""
@@ -1724,11 +1773,26 @@ def _graph_behind(repo: Path, base: str, commit: str) -> int | None:
     return graph_git.behind(repo, commit, tip) if tip is not None else None
 
 
-def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = None) -> tuple[list[str], int] | None:
-    """What `graph status`, `query`, `show` or `why` print and exit with, read from the repository's index in one
-    pass (from the run's `snapshot` when there is one, never the live store then); None when there is no index to
-    read. The store is untrusted: a file that opens but fails at a query (a damaged middle page, a table with other
-    columns) raises `sqlite3.Error`, which also means "no index"."""
+def _target_error_lines(found) -> list[str]:
+    """The `error:` lines for a `Missing` or `Ambiguous` target (`graph diagram` and `graph flow` print the same ones),
+    or [] for a `Target`."""
+    from agentflow import graph_walk
+    from agentflow.doctor import printable
+
+    if isinstance(found, graph_walk.Missing):
+        return [f"error: {printable(found.message)}"]
+    if isinstance(found, graph_walk.Ambiguous):
+        return ["error: more than one node matches; name one of:", *(printable(c) for c in found.candidates)]
+    return []
+
+
+def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = None,
+                at: GraphAt | None = None) -> tuple[list[str], int] | None:
+    """What `graph status`, `query`, `show`, `why`, `impact`, `flow` or `card` print and exit with, read from the
+    repository's index in one pass (from the run's `snapshot` when there is one, never the live store then); None when
+    there is no index to read. With `at`, its store and checkout replace the repository's own and no pack is read. The
+    store is untrusted: a file that opens but fails at a query (a damaged middle page, a table with other columns)
+    raises `sqlite3.Error`, which also means "no index"."""
     import sqlite3
     import time
 
@@ -1736,24 +1800,40 @@ def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = No
     from agentflow import graph_store, pack
 
     try:
-        live = snapshot if snapshot is not None else graph_store.path_for(pack.state_dir(repo))
-        conn = graph_store.open_read(live, checkout=pack.checkout_root(repo))
+        if at is not None:
+            live, checkout = at.store, at.repo
+        else:
+            live = snapshot if snapshot is not None else graph_store.path_for(pack.state_dir(repo))
+            checkout = pack.checkout_root(repo)
+        conn = graph_store.open_read(live, checkout=checkout)
         try:
             meta = graph_store.meta(conn)
             if not meta.get("commit"):
                 return None
             commit, now = meta["commit"], time.time()
+            if args.graph_command == "flow":
+                return _graph_flow(conn, repo, args, commit, snapshot, at)
+            if args.graph_command == "card":
+                from agentflow import graph_card
+
+                shown = graph_card.card(conn, at.label if at else _card_label(repo, snapshot))
+                if args.json:
+                    return [_graph_json(report.card_json(shown))], 0
+                return report.card_lines(shown), 0
             if args.graph_command == "status":
                 counts = graph_store.counts(conn)
                 langs = report.language_states(graph_store.files(conn).values(), report.offered(meta))
-                base = _graph_base_branch(repo) if snapshot is None else None  # a run's snapshot is read as it was pinned
-                behind = _graph_behind(repo, base, commit) if base else None
+                if at is not None:  # a sibling's pack is never loaded: no base branch, no behind count
+                    base = at.base_branch or None
+                else:
+                    base = _graph_base_branch(repo) if snapshot is None else None  # a run's snapshot is read as it was pinned
+                behind = _graph_behind(at.repo if at else repo, base, commit) if base else None
                 lost = graph_store.dropped(conn)
                 if args.json:
                     return [_graph_json(report.status_json(meta, counts, now, langs, behind=behind, dropped=lost))], 0
                 return report.status_lines(meta, counts, now, langs, behind=behind, dropped=lost, base=base or ""), 0
             if args.graph_command == "impact":
-                return _graph_impact(conn, repo, args, commit, snapshot)
+                return _graph_impact(conn, repo, args, commit, snapshot, at)
             if args.graph_command == "query":
                 hits = graph_store.search(conn, args.text, args.kind, args.limit)
                 if args.json:
@@ -1782,11 +1862,11 @@ def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = No
         return None  # a store that opens but holds a value of another type is no index either; never a traceback
 
 
-def _impact_links(repo: Path, snapshot: Path | None):
+def _impact_links(repo: Path, snapshot: Path | None, at: GraphAt | None = None):
     """`(the links, the provider's id, why there are none)` for `graph impact`: inside a run, only the run's pinned
     `links.sqlite` beside the snapshot, and no links at all when the run has none (the live file is never read);
     outside a run, the live links file, and only with the user's `workspace.graph` on. Either way an HTTP row shows only
-    for a pair a `workspace.calls` line declares now."""
+    for a pair a `workspace.calls` line declares now. With `at`, the provider is `at.member`."""
     import sqlite3
 
     from agentflow import graph_links, graph_store, graph_workspace, pack
@@ -1806,7 +1886,7 @@ def _impact_links(repo: Path, snapshot: Path | None):
     except (graph_store.Unusable, sqlite3.Error, OSError, ValueError):
         return None, "", none
     links = graph_links.http_gated(links, graph_workspace.allowed_calls())  # a `workspace.calls` line removed since
-    ident = graph_workspace.member_id(pack.checkout_root(repo))
+    ident = at.member if at is not None else graph_workspace.member_id(pack.checkout_root(repo))
     if not links.repos:  # no file at all reads as no links
         return None, ident, none
     if ident not in links.repos:
@@ -1835,11 +1915,34 @@ def _diagram_links(repo: Path):
     return graph_links.http_gated(links, graph_workspace.allowed_calls()), ""
 
 
-def _graph_diagram(repo: Path, args: argparse.Namespace) -> int:
+def _graph_flow(conn, repo: Path, args: argparse.Namespace, commit: str, snapshot: Path | None,
+                at: GraphAt | None) -> tuple[list[str], int]:
+    """What `graph flow` prints: the outline (or `--json`) of the walk from the target, or, for a target that is no node
+    or more than one, `graph diagram`'s `error:` lines (text even with `--json`) and exit 1. Links come from the run's
+    pinned file inside a run and from the gated live links outside one."""
+    from agentflow import graph_report, graph_walk, graph_workspace, pack
+
+    found = graph_walk.resolve(conn, "flow", args.target)
+    refused = _target_error_lines(found)
+    if refused:
+        return refused, 1
+    if snapshot is not None or "AGENTFLOW_RUN" in os.environ:
+        links = _impact_links(repo, snapshot)[0]
+    else:
+        links = _diagram_links(repo)[0]  # off or unusable: the flow has no link nodes
+    here = at.member if at is not None else graph_workspace.member_id(pack.checkout_root(repo))
+    sub = graph_walk.flow(conn, found, args.depth, args.max_nodes, links, here, direction=args.direction,
+                          all_edges=args.all_edges, why=args.why, include_tests=args.include_tests)
+    if args.json:
+        return [_graph_json(graph_report.flow_json(sub, args.target, commit))], 0
+    return graph_report.flow_lines(sub, args.target, commit), 0
+
+
+def _graph_diagram(repo: Path, args: argparse.Namespace, at: GraphAt | None = None) -> int:
     """`graph diagram <view>`: a Mermaid diagram (or `--json`) of the live index, read-only. `repos` reads only the
     gated links; the other views read this repository's store even when `graph.enabled` has since been turned off, and
     `flow` adds the link nodes when the links are on. A refusal is one `error:` line, text even with `--json`. Every
-    printed line goes through `printable`."""
+    printed line goes through `printable`. With `at`, its store and checkout are read and no pack is."""
     import sqlite3
 
     from agentflow import graph_diagram, graph_report, graph_store, graph_walk, graph_workspace, pack
@@ -1859,26 +1962,27 @@ def _graph_diagram(repo: Path, args: argparse.Namespace) -> int:
                 print(f"error: {why}")
                 return 1
             return emit(graph_walk.repos(links))
-        conn = graph_store.open_read(graph_store.path_for(pack.state_dir(repo)), checkout=pack.checkout_root(repo))
+        if at is not None:
+            conn = graph_store.open_read(at.store, checkout=at.repo)
+        else:
+            conn = graph_store.open_read(graph_store.path_for(pack.state_dir(repo)), checkout=pack.checkout_root(repo))
         try:
             if not graph_store.meta(conn).get("commit"):
                 print(graph_report.NO_INDEX)
                 return 1
             found = graph_walk.resolve(conn, view, args.target)
-            if isinstance(found, graph_walk.Missing):
-                print(f"error: {printable(found.message)}")
-                return 1
-            if isinstance(found, graph_walk.Ambiguous):
-                print("error: more than one node matches; name one of:")
-                print("\n".join(printable(c) for c in found.candidates))
+            refused = _target_error_lines(found)
+            if refused:
+                print("\n".join(refused))
                 return 1
             if view == "module":
                 return emit(graph_walk.module(conn, found, args.depth, args.max_nodes))
             if view == "trace":
                 return emit(graph_walk.trace(conn, found, args.max_nodes))
             links, _ = _diagram_links(repo)  # off or unusable: the flow has no link nodes
-            here = graph_workspace.member_id(pack.checkout_root(repo))
-            return emit(graph_walk.flow(conn, found, args.depth, args.max_nodes, links, here))
+            here = at.member if at is not None else graph_workspace.member_id(pack.checkout_root(repo))
+            return emit(graph_walk.flow(conn, found, args.depth, args.max_nodes, links, here,
+                                        direction=getattr(args, "direction", "out")))
         finally:
             conn.close()
     except (graph_store.Unusable, sqlite3.Error, TypeError, ValueError, OverflowError):
@@ -1886,15 +1990,17 @@ def _graph_diagram(repo: Path, args: argparse.Namespace) -> int:
         return 1
 
 
-def _graph_impact(conn, repo: Path, args: argparse.Namespace, commit: str, snapshot: Path | None) -> tuple[list[str], int]:
+def _graph_impact(conn, repo: Path, args: argparse.Namespace, commit: str, snapshot: Path | None,
+                  at: GraphAt | None = None) -> tuple[list[str], int]:
     """What `graph impact` prints: the changed paths (`--path`, else the tracked paths that differ from `--base`, which
     is the index's commit by default), the files here that use them (from the store) and the rows other repositories
-    hold on them (from the links). Exit 1 only when `--base` is refused or git cannot diff it."""
+    hold on them (from the links). Exit 1 only when `--base` is refused or git cannot diff it. With `at`, git runs in
+    its checkout and its member is the provider."""
     import dataclasses
 
     from agentflow import graph_git, graph_impact, graph_report, graph_store
 
-    here_dir = Path.cwd()
+    here_dir = at.repo if at is not None else Path.cwd()
     base = args.base if args.base is not None else commit
     if not graph_git.is_commit(here_dir, base):
         if args.base is None:
@@ -1909,7 +2015,7 @@ def _graph_impact(conn, repo: Path, args: argparse.Namespace, commit: str, snaps
     limit = graph_impact.JSON_CAP + 1  # one more than `--json` shows: "and N more"
     routes = graph_store.routes_at(conn, paths, limit)
     capped = len(routes) >= min(limit, graph_store.ROUTES_MAX)  # the read stopped at its cap: "and at least N more"
-    links, provider, off = _impact_links(repo, snapshot)
+    links, provider, off = _impact_links(repo, snapshot, at)
     caps = {"rows_cap": graph_impact.JSON_CAP, "repos_cap": graph_impact.JSON_CAP} if args.json else {}
     result = dataclasses.replace(graph_impact.impact(paths, used, links, provider, commit=commit, off=off, routes=routes,
                                                      routes_capped=capped, **caps), paths_more=cut)
@@ -2075,18 +2181,32 @@ def _graph_all(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
-def cmd_graph(args: argparse.Namespace) -> int:
-    """`graph build` indexes the base branch; `status`, `query`, `show` and `why` read what it built, even when
-    `graph.enabled` has since been turned off. Inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` set) they read the run's
-    pinned snapshot. `build` refuses in any agent session: `AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` present, even
-    empty (the runner never sets either in its own process: its pin calls `graph_build.build`). Every store byte and every message is printed through `printable`;
+def cmd_graph(args: argparse.Namespace, at: GraphAt | None = None) -> int:
+    """`graph build` indexes the base branch; `status`, `query`, `show`, `why`, `impact`, `flow` and `card` read what
+    it built, even when `graph.enabled` has since been turned off. Inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` set) they
+    read the run's pinned snapshot. `build` refuses in any agent session: `AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN`
+    present, even empty (the runner never sets either in its own process: its pin calls `graph_build.build`). Every
+    store byte and every message is printed through `printable`;
     the `--json` views go through `json.dumps`, which writes every control and non-ASCII character as an escape.
     `build` and `status` take `--all` (`_graph_all`); with the user's `workspace.graph` on, `build` also works in a
-    repository whose pack has the graph off or that has no pack."""
+    repository whose pack has the graph off or that has no pack. With `at` (the MCP server's `repo` argument) the read
+    subcommands read that repository's store with no pack, no `_find_repo()` and no snapshot; `build` returns 1 unrun."""
     from agentflow import graph_pin, graph_report
     from agentflow.doctor import printable
     from agentflow.pack import PackError
 
+    if at is not None:
+        if args.graph_command == "build":
+            print("error: graph build cannot run for another repository")
+            return 1
+        if args.graph_command == "diagram":
+            return _graph_diagram(at.repo, args, at)
+        found = _graph_read(at.repo, args, None, at)
+        if found is None:
+            print(graph_report.NO_INDEX)
+            return 1
+        print("\n".join(found[0]))
+        return found[1]
     every = getattr(args, "graph_all", False)
     if args.graph_command in ("build", "diagram") or every:  # `status --all` and `diagram` read live files: never in a run
         for name in (graph_pin.ENV, "AGENTFLOW_RUN"):

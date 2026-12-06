@@ -192,6 +192,8 @@ def check_arguments(name: str, arguments: dict) -> argparse.Namespace | str:
             if isinstance(depth, str):
                 return depth
             space["depth"] = depth
+        if view == "flow":
+            space["direction"] = "out"  # the parser's default for `diagram flow`; Task 8 lets a client choose it
     return argparse.Namespace(**space)
 
 

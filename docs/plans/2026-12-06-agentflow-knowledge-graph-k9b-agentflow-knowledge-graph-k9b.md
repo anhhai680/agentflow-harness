@@ -435,7 +435,7 @@ def _card_label(repo: Path, snapshot: Path | None) -> str
   - With `at`, `status` uses `at.base_branch`, and `""` means no `behind`.
 - **`cmd_graph(args, at)`:** with `at`, it skips `_find_repo`, `_load_cfg` and `env_snapshot`. `build` returns 1 unrun with `error: graph build cannot run for another repository`. `diagram` goes to `_graph_diagram(at.repo, args, at)`, and the rest to `_graph_read(at.repo, args, None, at)`. The `at=None` path is unchanged. `flow` and `card` are not in the in-run refusal, while `diagram` still is.
 
-- [ ] **Step 1: Write the failing tests** (on `test_graph_cli`'s built toy repository):
+- [x] **Step 1: Write the failing tests** (on `test_graph_cli`'s built toy repository):
   - `test_graph_flow_text_and_json`: exit 0. The text starts `flow out from`. The JSON loads and has `direction`, `nodes`, `edges` and `fallback`.
   - `test_graph_flow_missing_and_ambiguous_print_what_diagram_prints`: the same lines and exit 1, with and without `--json`.
   - `test_graph_flow_argument_ranges`: `--depth 9`, `--max-nodes 0` and `--direction sideways` exit 2.
@@ -444,10 +444,10 @@ def _card_label(repo: Path, snapshot: Path | None) -> str
   - `test_flow_and_card_read_the_snapshot_in_a_run`: with `AGENTFLOW_GRAPH_SNAPSHOT` set to a pinned copy and the live store removed, both answer from the snapshot. `diagram` is refused.
   - `test_no_index_exits_1`.
   - `test_cmd_graph_with_at_loads_no_pack`: patch `flow._find_repo`, `flow._load_cfg`, `config.load_config` and `graph_workspace.settings_for` to raise. `cmd_graph(ns, GraphAt(...))` for `status`, `flow`, `card` and `diagram` answers from `at.store`, `status` shows no `behind`, and `build` returns 1.
-- [ ] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `test_graph_cli.py`, `test_graph_mcp.py` (K8's six still pass) and `test_graph_pin.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Add graph flow and graph card to the CLI, direction to the flow diagram, and the GraphAt seam."
+- [x] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `test_graph_cli.py`, `test_graph_mcp.py` (K8's six still pass) and `test_graph_pin.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Add graph flow and graph card to the CLI, direction to the flow diagram, and the GraphAt seam."
 
 **Depends on:** Task 4, Task 5, Task 6
 
