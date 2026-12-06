@@ -687,12 +687,12 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
 - Modify: `CLAUDE.md`: extend K9a-cs's K9a paragraph with one sentence naming the TypeScript and JavaScript readers and the fallback.
 - Modify: `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` (`ENGINE_VERSION`)
 
-- [ ] **Step 1: Write the docs above.**
-- [ ] **Step 2: Add the changelog entries** under `## [Unreleased]`:
+- [x] **Step 1: Write the docs above.**
+- [x] **Step 2: Add the changelog entries** under `## [Unreleased]`:
   - `Added`: "the knowledge graph ties Express, Fastify, Koa and NestJS routes to their handlers and Next.js, React Router, Angular and Vue screens to their components, and records `calls`, `inherits`, `binds` (NestJS providers, CQRS handlers, implementations), `stores` (TypeORM, Mongoose, Sequelize) and `renders` edges for TypeScript and JavaScript";
   - `Added`: "an untyped JavaScript call whose method name at most 3 methods share is a `heuristic` `calls` edge to each".
-- [ ] **Step 3: Bump the version** to the next minor past `main`'s. Check it with `git fetch && git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`. Rename `## [Unreleased]` to `## [<version>] - <today>` and open a fresh one.
-- [ ] **Step 4: Verify everything.**
+- [x] **Step 3: Bump the version** to the next minor past `main`'s. Check it with `git fetch && git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`. Rename `## [Unreleased]` to `## [<version>] - <today>` and open a fresh one.
+- [x] **Step 4: Verify everything.**
   - `test_packaging.py` and `test_portability.py` PASS.
   - `git diff --exit-code agentflow/tests/fixtures/explain/` shows no diff.
   - `bin/agentflow validate` prints `0 warnings`.
@@ -705,7 +705,7 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
     - the store size before and after.
 
     These are observed, not gating.
-- [ ] **Step 5: Commit.** Message: "Document the K9a TypeScript and JavaScript facts and release <version>."
+- [x] **Step 5: Commit.** Message: "Document the K9a TypeScript and JavaScript facts and release <version>."
 
 Then run the final whole-branch review with the `security-auditor` agent. Its focus:
 - `graph_screens.py`'s and the routers' tree walks (every list bounded, nesting depth, what reaches a record);
@@ -740,3 +740,12 @@ Misses found on the way, each fixed or recorded:
 - Fixed (bug in `graph_syntax.py`): an `abstract` method signature was no method, so a call through an injected abstract class (`OrdersPort.find`) had no target. `_METHODS` now holds `abstract_method_signature` (`test_an_abstract_method_is_a_method_of_its_class`); overload signatures stay out.
 - Recorded, not changed: a default import (`const X = require("./x")`, `import X from`) binds no name in `ScriptScope`, as K1 already did (`test_references_are_unchanged`). The fixture's `legacy/` files import by name (`const { CartService } = require(...)`).
 - Recorded, not changed: a `new X()` or call made at the top level of a file is made in no definition, so it gives no `calls` edge (a top-level `render` does give a `renders` edge from the file).
+
+### Task 9: the real TypeScript repository
+
+Not measured. These are observed values, not gates, and two facts of this run stop them:
+
+- K9a-cs Task 1 found no TypeScript backend in the workspace (its "Measurements" section: the `.ts` and `.tsx` files of `customers-support-agentic-ai` and `Tiva.PGB.Client` are frontends, and no store holds a `route` node in one). There is no repository to name.
+- `agentflow graph build` and `graph status` refuse inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` is set, `error: AGENTFLOW_GRAPH_SNAPSHOT is not a run's graph snapshot`), so a build of another repository cannot be started from this step.
+
+To fill the four shares in (routes with a `handled_by` edge, symbols with a `calls` edge, the fallback edges' share of all `calls` edges, the store size before and after), run `agentflow graph build` outside a run on a repository with a Node backend, after upgrading to 3.46. The shares on the 24-file k9-node fixture are above.
