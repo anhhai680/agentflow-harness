@@ -20,6 +20,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 - `graph diagram flow` and the Graph tab now start at a route's handler instead of its whole file, and take `direction` (`out` or `in`); a branching node's label shows `(N bindings)` and a leaving one `(leaves)`.
 - The store's `edges_dst` index is replaced by `edges_dst_kind` on the next write-open (no schema bump); run `agentflow graph build` once.
+- The knowledge graph ties Express, Fastify, Koa and NestJS routes to their handlers and Next.js, React Router, Angular and Vue screens to their components, and records `calls`, `inherits`, `binds` (NestJS providers, CQRS handlers, implementations), `stores` (TypeORM, Mongoose, Sequelize) and `renders` edges for TypeScript and JavaScript.
+- An untyped JavaScript call whose method name at most 3 methods share is a `heuristic` `calls` edge to each.
+
+### Fixed
+
+- A CommonJS file's `const x = require("m")` is read as an import before its routers are, so Express and Koa routes of such a file are found; a TypeScript `abstract` method is now a method of its class.
 
 ## [3.45] - 2026-12-05
 

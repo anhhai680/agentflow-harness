@@ -1,0 +1,103 @@
+# Hand-written from docs/agentflow-agentflow-knowledge-graph-k9-proposal.md (K9a: "Design", "Success criteria", Decisions
+# 33 to 41) and docs/plans/2026-12-05-agentflow-knowledge-graph-k9a-node.md (Tasks 1 to 7), never generated from the code's
+# output. A failure in test_graph_k9_node.py is a bug in the code, not in this file.
+#
+# What the fixture holds (each name is invented):
+# - api/src (NestJS, TypeScript): `AppModule` registers `{ provide: OrdersPort, useClass: OrderService }` (through the
+#   `orders/index.ts` barrel). OrdersController is `@Controller("orders")`: `show` has four stacked decorators, `create`
+#   sends a `PlaceOrder` through the command bus, and the controller is injected with the abstract `OrdersPort`.
+#   OrderService extends `BaseService` (the inherited `log`), implements `OrdersPort` and saves through a TypeORM
+#   `Repository<Order>`. `PlaceOrderHandler` is the CQRS handler of `PlaceOrder`. `Clock` has one implementation,
+#   `SystemClock`, that no module registers.
+# - legacy (plain JavaScript): server.js mounts `./carts.routes` (a mount across files gives no prefix) and has one inline
+#   handler. carts.routes.js routes to `ctrl.add` (an arrow-field method of a class instance) and `ctrl.show`. A `require`
+#   imports a name by destructuring (`const { CartService } = require(...)`), as the resolver reads no default import.
+#   `CartsController.add` calls `this.svc.addItem` on a parameter that nothing types: the name fallback. koa.js has a prefix.
+#   cart.model.js is a Mongoose model.
+# - web: Next.js (`app/` and `pages/`), a React Router table with a child, an Angular table with one lazy entry and a Vue
+#   router whose component is a `.vue` file (not indexed). OrderView fetches `/orders/${id}`, which the HTTP route of
+#   OrdersController answers and no screen does.
+# Every edge is `[src, dst, confidence]` with node ids as `<kind>:<path>#<name>` (a file's name is empty). An `exact` edge
+# needs one target; the name fallback's edge, and an abstract type's edge to its implementers, are `heuristic`.
+language: node
+
+# The route nodes, by the file that holds each: an `http:<METHOD>:<template>` key (a parameter is `:`) or a `screen:<path>`.
+routes:
+  api/src/orders/orders.controller.ts:
+    - "http:GET:/orders/:"
+    - "http:POST:/orders"
+  legacy/carts.routes.js:
+    - "http:GET:/:"
+    - "http:POST:/:/items"
+  legacy/koa.js:
+    - "http:GET:/v2/carts/:/total"
+  legacy/server.js:
+    - "http:GET:/health"
+  web/app/(shop)/cart/page.tsx:
+    - "screen:/cart"
+  web/app/orders/[id]/page.tsx:
+    - "screen:/orders/:"
+  web/ng/app.routes.ts:
+    - "screen:/orders"
+    - "screen:/reports"
+  web/pages/about.tsx:
+    - "screen:/about"
+  web/spa/routes.tsx:
+    - "screen:/shop"
+    - "screen:/shop/orders"
+  web/vue/router.ts:
+    - "screen:/home"
+
+# Route to the function or method that answers it. Not here: the lazy Angular screen and the Vue screen of a `.vue` file.
+handled_by:
+  - ["route:api/src/orders/orders.controller.ts#http:GET:/orders/:", "symbol:api/src/orders/orders.controller.ts#OrdersController.show", exact]
+  - ["route:api/src/orders/orders.controller.ts#http:POST:/orders", "symbol:api/src/orders/orders.controller.ts#OrdersController.create", exact]
+  - ["route:legacy/carts.routes.js#http:GET:/:", "symbol:legacy/carts.controller.js#CartsController.show", exact]
+  - ["route:legacy/carts.routes.js#http:POST:/:/items", "symbol:legacy/carts.controller.js#CartsController.add", exact]
+  - ["route:legacy/koa.js#http:GET:/v2/carts/:/total", "symbol:legacy/koa.js#$handler_5", exact]
+  - ["route:legacy/server.js#http:GET:/health", "symbol:legacy/server.js#$handler_9", exact]
+  - ["route:web/app/(shop)/cart/page.tsx#screen:/cart", "symbol:web/app/(shop)/cart/page.tsx#CartPage", exact]
+  - ["route:web/app/orders/[id]/page.tsx#screen:/orders/:", "symbol:web/app/orders/[id]/page.tsx#OrderPage", exact]
+  - ["route:web/ng/app.routes.ts#screen:/orders", "symbol:web/ng/app.routes.ts#OrderListComponent", exact]
+  - ["route:web/pages/about.tsx#screen:/about", "symbol:web/pages/about.tsx#AboutPage", exact]
+  - ["route:web/spa/routes.tsx#screen:/shop", "symbol:web/spa/routes.tsx#Shell", exact]
+  - ["route:web/spa/routes.tsx#screen:/shop/orders", "symbol:web/components/OrderView.tsx#OrderView", exact]
+
+# Caller to callee: a method call through `this`, an inherited member, a typed field, parameter or local variable, `new T`
+# (the class), and, in plain JavaScript only, the name fallback (`heuristic`, once).
+calls:
+  - ["symbol:api/src/orders/order.service.ts#OrderService.find", "symbol:api/src/orders/base.service.ts#BaseService.log", exact]
+  - ["symbol:api/src/orders/order.service.ts#OrderService.place", "symbol:api/src/orders/base.service.ts#BaseService.log", exact]
+  - ["symbol:api/src/orders/order.service.ts#OrderService.place", "symbol:api/src/orders/order.entity.ts#Order", exact]
+  - ["symbol:api/src/orders/orders.controller.ts#OrdersController.create", "symbol:api/src/orders/place-order.ts#PlaceOrder", exact]
+  - ["symbol:api/src/orders/orders.controller.ts#OrdersController.show", "symbol:api/src/orders/orders.port.ts#OrdersPort.find", exact]
+  - ["symbol:api/src/orders/place-order.handler.ts#PlaceOrderHandler.execute", "symbol:api/src/orders/orders.port.ts#OrdersPort.place", exact]
+  - ["symbol:api/test/orders.controller.spec.ts#showsAnOrder", "symbol:api/src/orders/order.service.ts#OrderService", exact]
+  - ["symbol:api/test/orders.controller.spec.ts#showsAnOrder", "symbol:api/src/orders/orders.controller.ts#OrdersController", exact]
+  - ["symbol:api/test/orders.controller.spec.ts#showsAnOrder", "symbol:api/src/orders/orders.controller.ts#OrdersController.show", exact]
+  - ["symbol:legacy/carts.controller.js#CartsController.add", "symbol:legacy/cart.service.js#CartService.addItem", heuristic]
+  - ["symbol:legacy/server.js#$handler_9", "symbol:legacy/cart.service.js#CartService.count", exact]
+
+# Class to each class or interface in its base list that the repository defines (`ICommandHandler` is not in it).
+inherits:
+  - ["symbol:api/src/clock/system-clock.ts#SystemClock", "symbol:api/src/clock/clock.ts#Clock", exact]
+  - ["symbol:api/src/orders/order.service.ts#OrderService", "symbol:api/src/orders/base.service.ts#BaseService", exact]
+  - ["symbol:api/src/orders/order.service.ts#OrderService", "symbol:api/src/orders/orders.port.ts#OrdersPort", exact]
+
+# A registration (exact, from app.module.ts, through the barrel), a CQRS handler (exact) and an abstract type to each class
+# that names it in a base list (heuristic, from the abstract type's own file: so a registered pair has both rows, an
+# unregistered implementation `SystemClock` only the heuristic one).
+binds:
+  - ["symbol:api/src/clock/clock.ts#Clock", "symbol:api/src/clock/system-clock.ts#SystemClock", heuristic]
+  - ["symbol:api/src/orders/orders.port.ts#OrdersPort", "symbol:api/src/orders/order.service.ts#OrderService", exact]
+  - ["symbol:api/src/orders/orders.port.ts#OrdersPort", "symbol:api/src/orders/order.service.ts#OrderService", heuristic]
+  - ["symbol:api/src/orders/place-order.ts#PlaceOrder", "symbol:api/src/orders/place-order.handler.ts#PlaceOrderHandler.execute", exact]
+
+# A call through a TypeORM `Repository<Order>` or on a Mongoose model stores the entity.
+stores:
+  - ["symbol:api/src/orders/order.service.ts#OrderService.place", "symbol:api/src/orders/order.entity.ts#Order", heuristic]
+  - ["symbol:legacy/cart.service.js#CartService.addItem", "symbol:legacy/cart.model.js#Cart", heuristic]
+
+# A component to each component its JSX element names.
+renders:
+  - ["symbol:web/app/orders/[id]/page.tsx#OrderPage", "symbol:web/components/OrderView.tsx#OrderView", exact]

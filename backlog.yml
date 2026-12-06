@@ -226,7 +226,7 @@ items:
     notes: "Spec §1, §2, §4 for C#; Decisions 23 and 27 to 32. Security overlay (worker readers)."
   - id: agentflow-knowledge-graph-k9a-node
     title: "Knowledge graph K9a-node: TypeScript and JavaScript facts, and call resolution for them"
-    status: backlog
+    status: done
     spec: docs/agentflow-agentflow-knowledge-graph-k9-proposal.md
     plan: docs/plans/2026-12-05-agentflow-knowledge-graph-k9a-node.md
     depends_on: [agentflow-knowledge-graph-k9a-cs]
