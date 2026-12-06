@@ -149,7 +149,7 @@ C# and JS read none of them.
   `python_abstract(signature: str, bases: Sequence[str], imports: Sequence[Import]) -> bool` (Decision 1: `bases` are
   the class's `inherit` ref names).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_graph_model.py, beside test_wire_checks (its `_k9_with` / `_k9_check` helpers; a bad record makes check_facts None)
@@ -196,23 +196,23 @@ def test_is_abstract_type_still_says_no_for_python():
     assert is_abstract_type("python", "class S(ABC)") is False
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_model.py agentflow/tests/test_graph_bind.py --import-mode=prepend -q`
 Expected: FAIL (`query` not in `WIRE_HOWS`; `python_abstract` not defined; Python gate cases False).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `WIRE_HOWS` gains `"query"` (comment: "a call in `src` is typed over entity `dst`", K9c). Add the tables. `gated` gains a
 `lang == "python"` branch (Decision 6), the JS branch unchanged. `python_abstract` reads `metaclass=` from the signature
 with one engine-defined pattern `metaclass=([A-Za-z_][A-Za-z0-9_.]*)`. Update `graph_bind`'s module docstring with one
 paragraph on the Python gate.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: the Step 2 command. Expected: PASS.
 
-- [ ] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .` → `All checks passed!`; the runner commits.
+- [x] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .` → `All checks passed!`; the runner commits.
 
 ---
 
@@ -751,7 +751,7 @@ def test_java_still_falls_back(): ...                      # the K9b java fixtur
 
 ---
 
-### Task 10: Docs, backlog items, changelog and the version bump
+### Task 10: Docs, changelog and the version bump
 
 **Depends on:** Task 9
 
@@ -762,11 +762,9 @@ def test_java_still_falls_back(): ...                      # the K9b java fixtur
   names the languages with call facts.
 - Modify: `CLAUDE.md` (a K9c-py paragraph after K9b's; the code map's `CALL_FACT_LANGS` mention), `ARCHITECTURES.md`
   (the module lines for `graph_bind_python.py`, `graph_python.py`, `graph_http_python.py`, `graph_resolve.py`).
-- Modify: `backlog.yml`: add, after `issue-116`, two items with `status: backlog`, no `spec:` key, and
-  `depends_on: [issue-116]`: `agentflow-knowledge-graph-k9c-java` ("Knowledge graph K9c-java: Spring beans,
-  constructor injection, Lombok, Spring Data and JPA"; notes: "K9 proposal §4; spec of issue-116, Out of scope; q6 A
-  (Lombok). Security overlay (worker readers).") and `agentflow-knowledge-graph-k9c-go` ("Knowledge graph K9c-go: typed
-  receivers, struct fields and NewX returns"; notes: "… q7 A …").
+- Not in this run: the backlog file is a forbidden path in every run (the runner owns it), so no task edits it. The
+  two follow-up items are listed under "Not in K9c-py" below for a human to add after the run with
+  `agentflow backlog add`.
 - Modify: `CHANGELOG.md`: under `## [Unreleased]`, `Added`: Python call facts, bindings and data access in the index
   (FastAPI `Depends`, ABC/Protocol, SQLAlchemy and Django ORM, Django `urls.py`), so `graph flow` follows a Python
   route; `Changed`: `graph flow` no longer reports Python (and, with Task 9, TypeScript and JavaScript) as a fallback
@@ -776,7 +774,7 @@ def test_java_still_falls_back(): ...                      # the K9b java fixtur
 - [ ] **Step 1: Make the edits.**
 - [ ] **Step 2: Run the checks**
   - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q` → PASS
-  - `bin/agentflow validate` → `0 warnings` (if a backlog item without `spec:` warns, give it the field the warning names, still `status: backlog`)
+  - `bin/agentflow validate` → `0 warnings`
   - `uvx ruff@0.17.4 check .` → `All checks passed!`
   - Observed, not gating, and only outside a run (`graph build` refuses inside one): `bin/agentflow graph build`, then
     `bin/agentflow graph status`, noting the share of routes with an `exact` handler and of `calls` from the fallback.
@@ -784,7 +782,12 @@ def test_java_still_falls_back(): ...                      # the K9b java fixtur
 
 ## Not in K9c-py
 
-Java (`agentflow-knowledge-graph-k9c-java`) and Go (`agentflow-knowledge-graph-k9c-go`), recorded in Task 10; Flask's
+Java (`agentflow-knowledge-graph-k9c-java`) and Go (`agentflow-knowledge-graph-k9c-go`), which a human adds to the
+backlog after the run (the backlog file is forbidden in a run): two items with `status: backlog`, no `spec:` key, and
+`depends_on: [issue-116]`: `agentflow-knowledge-graph-k9c-java` ("Knowledge graph K9c-java: Spring beans, constructor
+injection, Lombok, Spring Data and JPA"; notes: "K9 proposal §4; spec of issue-116, Out of scope; q6 A (Lombok).
+Security overlay (worker readers).") and `agentflow-knowledge-graph-k9c-go` ("Knowledge graph K9c-go: typed receivers,
+struct fields and NewX returns"; notes: "… q7 A …"). Flask's
 `add_url_rule` and Flask-SQLAlchemy; Django models through a project base class, DRF routers and viewsets; cross-file
 prefixes; Python DI libraries and structural Protocol matching; commands and jobs (K9f); schema joins (K9e);
 cross-repository continuation (K9d).

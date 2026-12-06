@@ -45,7 +45,8 @@ EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so ca
 ROUTE_KINDS = ("http", "rpc", "screen")  # a screen is a page the user opens: no method, a key template for a path
 REF_HOWS = ("", "call", "construct", "inherit", "type", "decorate", "render")  # why a name is referenced; "" is unsaid
 BIND_HOWS = ("field", "param", "local", "return")  # where a name's type was declared
-WIRE_HOWS = ("register", "handles", "entity", "view")  # how a language's wiring ties one name to another
+WIRE_HOWS = ("register", "handles", "entity", "view", "query")  # how a language's wiring ties one name to another
+# ("query": a call in `src` is typed over entity `dst`, K9c)
 HTTP_METHODS = ("GET", "PUT", "POST", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE")
 ROUTE_METHODS = (*HTTP_METHODS, "ANY")  # a route read from code may answer any method; a document's never does
 CALL_HOWS = ("client", "declared")  # a call made by an HTTP client, or one declared (a typed client's interface)
