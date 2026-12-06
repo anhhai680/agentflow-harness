@@ -650,7 +650,7 @@ class _Build:
         and `httpseg:` keys of both sets (a key that is still provided may have lost the route a call matched); whether it
         did is the answer."""
         facts = index.facts(path)
-        if facts is None or facts.lang != "csharp":
+        if facts is None or (facts.lang != "csharp" and not any(r.kind == "rpc" for r in facts.routes)):
             return False
         keys = provided(path, facts) | derived_keys(path, facts, index)
         stored = graph_store.provided_by(self.conn, path)
@@ -660,7 +660,7 @@ class _Build:
             index.forget()  # a lookup made before this is out of date
         if differ is None or keys == before:
             return False
-        differ.update(key for key in keys | before if key.startswith(("http:", "httpseg:")))
+        differ.update(key for key in keys | before if key.startswith(("http:", "httpseg:", "grpc:", "grpcm:")))
         return True
 
     # --- 5. the context files: the backlog's items and the pack's lessons ---

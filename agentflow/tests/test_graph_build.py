@@ -1245,6 +1245,29 @@ def test_a_build_with_nothing_changed_resolves_no_convention_file_again(tmp_path
     assert build(repo, cfg).resolved == 1  # the caller only: the controller's keys did not move
 
 
+NODE_RPC = {
+    "server.ts": (b'import { Controller } from "@nestjs/common";\nimport { GrpcMethod } from "@nestjs/microservices";\n\n'
+                  b'@Controller()\nexport class OrdersController {\n  @GrpcMethod("Orders", "Reserve")\n'
+                  b'  reserve(data: unknown) {\n    return data;\n  }\n}\n'),
+    "client.ts": (b'import { ClientGrpc } from "@nestjs/microservices";\n'
+                  b'export function run(client: ClientGrpc) {\n  const svc = client.getService<Orders>("Orders");\n'
+                  b'  svc.reserve(1);\n}\n'),
+}
+
+
+def test_a_node_grpc_server_with_no_proto_stores_and_offers_its_key(tmp_path, cfg, monkeypatch):
+    need_grammars()
+    repo = make_repo(tmp_path, NODE_RPC)
+    build(repo, cfg)
+    assert read(repo, graph_store.providers, "grpc:Orders/Reserve") == ["server.ts"]
+    assert "grpc:Orders/Reserve" in {r.key for r in read(repo, graph_store.offer, "r").grpc}
+    commit(repo, {"server.ts": NODE_RPC["server.ts"].replace(b'"Reserve"', b'"Place"')})
+    build(repo, cfg)
+    assert read(repo, graph_store.providers, "grpc:Orders/Reserve") == []
+    assert read(repo, graph_store.providers, "grpc:Orders/Place") == ["server.ts"]
+    assert graph_of(repo) == full_graph_of(repo, cfg, monkeypatch, tmp_path / "elsewhere")
+
+
 def test_a_body_only_edit_of_a_controller_keeps_the_calls_that_sort_before_it(tmp_path, cfg, monkeypatch):
     need_grammars()
     repo = make_repo(tmp_path, MVC)
