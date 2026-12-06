@@ -350,7 +350,8 @@ def test_an_http_row_loads_only_when_its_key_fits(tmp_path):
     _plant(path, "INSERT INTO rows VALUES ('a', 'openapi.yaml', 'openapi.yaml', 'http:ANY:/v1/users/:', 'http', 'b', "
                  "'web.js', 5, 'heuristic')")
     got = load(path)
-    assert gl.GRAINS == ("package", "module", "proto", "http")
+    assert gl.GRAINS == ("package", "module", "proto", "http", "grpc", "message")
+    assert gl.GATED_GRAINS == ("http", "grpc", "message")
     assert [(r.key, r.grain, r.consumer_path, r.line) for r in got.rows[1:]] == [
         ("http:ANY:/v1/users/:", "http", "web.js", 5)]
 
@@ -374,3 +375,37 @@ def test_http_gated_keeps_the_http_rows_of_the_allowed_pairs_only():  # final au
     assert gl.http_gated(links, frozenset()).rows == (ROW,)
     assert gl.http_gated(links, frozenset({("a", "b")})).rows == (ROW,)  # the pairs are (consumer, provider)
     assert gl.http_gated(links, frozenset({("b", "a")})) == links
+
+
+GRPC_ROW = Row("a", "orders.proto", "orders.proto", "grpc:shop.Orders/Reserve", "grpc", "b", "web.cs", 7, "exact")
+MESSAGE_ROW = Row("a", "handler.cs", "handler.cs", "msg:orders.placed", "message", "b", "pub.cs", 12, "heuristic")
+
+
+def test_http_gated_drops_grpc_and_message_of_an_undeclared_pair():
+    links = LinkSet(sample().repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", True)},
+                    (ROW, HTTP_ROW, GRPC_ROW, MESSAGE_ROW))
+    assert gl.http_gated(links, frozenset()).rows == (ROW,)
+    assert gl.http_gated(links, frozenset({("b", "a")})) == links  # the pairs are (consumer, provider)
+    assert gl.http_gated(links, frozenset({("a", "b")})).rows == (ROW,)  # the pair declared the other way round
+
+
+def test_load_drops_a_message_row_whose_pair_calls_is_off(tmp_path):
+    path = tmp_path / "links.sqlite"
+    repos = sample().repos
+    rows = (ROW, GRPC_ROW, MESSAGE_ROW)
+    save(path, LinkSet(repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", True)}, rows))
+    assert load(path).rows == rows
+    save(path, LinkSet(repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", False)}, rows))
+    assert load(path).rows == (ROW,)
+    save(path, LinkSet(repos, {}, rows))
+    assert load(path).rows == (ROW,)
+
+
+def test_an_older_grain_set_drops_new_rows(tmp_path, monkeypatch):
+    path = tmp_path / "links.sqlite"
+    save(path, LinkSet(sample().repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", True)},
+                       (ROW, HTTP_ROW, GRPC_ROW, MESSAGE_ROW)))
+    assert load(path).rows == (ROW, HTTP_ROW, GRPC_ROW, MESSAGE_ROW)
+    monkeypatch.setattr(gl, "GRAINS", ("package", "module", "proto", "http"))  # the K3c engine's set
+    assert load(path).rows == (ROW, HTTP_ROW)
+    assert gl.LINKS_SCHEMA == 1

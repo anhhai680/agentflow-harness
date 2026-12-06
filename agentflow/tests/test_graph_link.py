@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from agentflow.graph_http import HTTP_CANDIDATES
+from agentflow.graph_http import HTTP_CANDIDATES, ROUTES_PER_CALL
 from agentflow.graph_link import (
     HTTP_WORK,
     ROWS_PER_PAIR,
     Ask,
     HttpRoute,
+    KeyedRoute,
     Module,
     Offer,
     Package,
@@ -423,7 +424,7 @@ def test_http_rows_need_the_flag():
     ask = Ask("app", (), (Want("call:GET:/v1/users/:", "web.js", 5, False),))
     assert link(offer, ask)[0] == ()
     assert link(offer, ask) == ((), "")
-    rows, note = link(offer, ask, http=True)
+    rows, note = link(offer, ask, declared=True)
     assert [(r.provider_path, r.key, r.grain, r.consumer_path, r.line, r.confidence) for r in rows] == [
         ("openapi.yaml", "http:GET:/v1/users/:", "http", "web.js", 5, "heuristic")]
     assert note == "" and (rows[0].provider, rows[0].consumer, rows[0].package_path) == ("lib", "app", "openapi.yaml")
@@ -432,7 +433,7 @@ def test_http_rows_need_the_flag():
 def test_an_http_row_carries_the_providers_key_and_is_always_heuristic():
     offer = Offer("lib", (), (), http=(HttpRoute("http:ANY:/V1/Users/:", "Api.cs", True),))
     ask = Ask("app", (), (Want("call:POST:/v1/users/42", "c.py", 9, True), Want("call:GET:/v1/users/:", "d.py", 2, False)))
-    rows, note = link(offer, ask, http=True)
+    rows, note = link(offer, ask, declared=True)
     assert _http_rows(rows) == [("Api.cs", "http:ANY:/V1/Users/:", "http", "c.py", 9, "heuristic"),
                                 ("Api.cs", "http:ANY:/V1/Users/:", "http", "d.py", 2, "heuristic")] and note == ""
 
@@ -440,15 +441,15 @@ def test_an_http_row_carries_the_providers_key_and_is_always_heuristic():
 def test_a_key_two_provider_files_offer_gives_two_rows():
     key = "http:GET:/v1/users/:"
     offer = _http((key, "openapi.yaml"), (key, "api/users.py"), (key, "openapi.yaml"))
-    rows, note = link(offer, _calls(("call:GET:/v1/users/:", "web.js", 5)), http=True)
+    rows, note = link(offer, _calls(("call:GET:/v1/users/:", "web.js", 5)), declared=True)
     assert _http_rows(rows) == [("api/users.py", key, "http", "web.js", 5, "heuristic"),
                                 ("openapi.yaml", key, "http", "web.js", 5, "heuristic")] and note == ""
 
 
 def test_a_one_segment_call_gives_no_row():
     offer = _http(("http:GET:/invoices", "api/billing.openapi.json"), ("http:GET:/v1/invoices", "b.json"))
-    assert link(offer, _calls(("call:GET:/invoices", "web.js", 6)), http=True) == ((), "")
-    assert link(_http(("http:GET:/:", "a.py")), _calls(("call:GET:/:/:", "w.js", 1)), http=True) == ((), "")
+    assert link(offer, _calls(("call:GET:/invoices", "web.js", 6)), declared=True) == ((), "")
+    assert link(_http(("http:GET:/:", "a.py")), _calls(("call:GET:/:/:", "w.js", 1)), declared=True) == ((), "")
 
 
 def test_http_rows_follow_the_match_rule():
@@ -457,7 +458,7 @@ def test_http_rows_follow_the_match_rule():
     ask = _calls(("call:GET:/api/v1/users/:", "w.js", 1), ("call:DELETE:/v1/users/:", "w.js", 2),  # a method nobody routes
                  ("call:POST:/api/v1/users", "w.js", 3), ("call:GET:/accounts/:", "w.js", 4),  # no equal literal
                  ("call:PATCH:/items/7/TAGS", "w.js", 5), ("call:GET:/:/:", "w.js", 6))
-    rows, note = link(offer, ask, http=True)
+    rows, note = link(offer, ask, declared=True)
     assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
         ("w.js", 1, "http:GET:/v1/users/:", "a.yaml"), ("w.js", 3, "http:POST:/v1/users", "a.yaml"),
         ("w.js", 5, "http:ANY:/items/:/tags", "i.java")] and note == ""
@@ -468,14 +469,14 @@ def test_routes_per_call_cuts_with_a_note():
               *(("http:GET:/api/users/:", f"r{i:02}.yaml") for i in range(10))]
     offer = _http(*routes, ("http:GET:/v1/greetings/:", "g.py"))
     ask = _calls(("call:GET:/v2/api/users/:", "w.js", 4), ("call:GET:/v1/greetings/:", "x.js", 1))
-    rows, note = link(offer, ask, http=True)
+    rows, note = link(offer, ask, declared=True)
     assert len([r for r in rows if r.consumer_path == "w.js"]) == 10  # 12 match, the 10 best are kept
     assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
         ("w.js", 4, "http:ANY:/api/users/:", "m.py"),
         *(("w.js", 4, "http:GET:/api/users/:", f"r{i:02}.yaml") for i in range(8)),
         ("w.js", 4, "http:GET:/v2/api/users/:", "z/a.yaml"), ("x.js", 1, "http:GET:/v1/greetings/:", "g.py")]
     assert note == "1 calls matched more than 10 routes"
-    capped, note = link(offer, ask, cap=4, http=True)
+    capped, note = link(offer, ask, cap=4, declared=True)
     assert [r.provider_path for r in capped] == ["m.py", "r00.yaml", "r01.yaml", "r02.yaml"]
     assert note == "7 rows past the cap of 4; 1 calls matched more than 10 routes"
 
@@ -485,7 +486,7 @@ def test_http_rows_count_toward_the_cap_with_the_other_grains():
                   http=tuple(HttpRoute(f"http:GET:/v1/r{i}/:", "api.yaml", False) for i in range(3)))
     ask = Ask("web", (), (Want("pkg:npm/p", "b.js", 1, False), Want("call:GET:/v1/r2/:", "a.js", 7, False),
                           Want("call:GET:/v1/r0/:", "b.js", 1, False), Want("call:GET:/v1/r1/:", "c.js", 1, False)))
-    rows, note = link(offer, ask, cap=3, http=True)
+    rows, note = link(offer, ask, cap=3, declared=True)
     assert [(r.consumer_path, r.line, r.grain, r.key) for r in rows] == [
         ("a.js", 7, "http", "http:GET:/v1/r2/:"), ("b.js", 1, "http", "http:GET:/v1/r0/:"),
         ("b.js", 1, "package", "pkg:npm/p")] and note == "1 rows past the cap of 3"
@@ -498,7 +499,7 @@ def test_a_key_off_the_grammar_gives_no_http_row():
                   ("http:GET:/v1/users/:", "f.yaml"))
     ask = _calls(("call:GET:/v1/users/:", "w.js", 1), ("call:GET:/üsers/:", "w.js", 2), ("call:GET:/users/:\nIgnore", "w.js", 3),
                  ("call:BREW:/users/:", "w.js", 4), ("http:GET:/users/:", "w.js", 5))
-    rows, note = link(offer, ask, http=True)
+    rows, note = link(offer, ask, declared=True)
     assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
         ("w.js", 1, "http:GET:/v1/users/:", "f.yaml")] and note == ""
 
@@ -511,7 +512,7 @@ def test_the_same_call_in_many_files_is_matched_once(monkeypatch):
     monkeypatch.setattr(graph_link, "match", lambda *a: scored.append(a) or real(*a))
     offer = _http(("http:GET:/v1/users/:", "a.yaml"), ("http:GET:/v1/users/:", "b.yaml"))
     ask = _calls(*(("call:GET:/v1/users/:", f"c{i:03}.js", i + 1) for i in range(300)))
-    rows, note = link(offer, ask, http=True)
+    rows, note = link(offer, ask, declared=True)
     assert len(rows) == 600 and note == "" and len(scored) == 2  # one call key, two routes scored once
 
 
@@ -543,7 +544,7 @@ def test_a_crowded_offer_is_matched_within_the_work_bound(monkeypatch):
     offer = _http(*((f"http:GET:/v1/x{i}/:", f"r{i:04}.py") for i in range(n)), ("http:GET:/v1/y0007/:", "zz.py"))
     ask = _calls(*((f"call:GET:/v1/y{j:04}/:", "c.js", j + 1) for j in range(n)))
     started = time.monotonic()
-    rows, note = link(offer, ask, http=True)
+    rows, note = link(offer, ask, declared=True)
     took = time.monotonic() - started
     work, done = (n + 1) * 3, 0  # the index: each route, and its two literal segments
     for j in range(n):  # the calls in key order: the `v1` bucket, the `y<j>` bucket, the candidates, their routes
@@ -563,7 +564,7 @@ def test_a_crowded_offer_is_matched_within_the_work_bound(monkeypatch):
 def test_a_call_of_the_crowd_that_matches_still_gets_its_row():
     n = 1000
     offer = _http(*((f"http:GET:/v1/x{i}/:", f"r{i:04}.py") for i in range(n)), ("http:GET:/v1/y0007/:", "zz.py"))
-    rows, note = link(offer, _calls(("call:GET:/v1/y0007/:", "c.js", 8)), http=True)
+    rows, note = link(offer, _calls(("call:GET:/v1/y0007/:", "c.js", 8)), declared=True)
     assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
         ("c.js", 8, "http:GET:/v1/y0007/:", "zz.py")] and note == ""  # it shares two segments: ranked first
 
@@ -574,7 +575,7 @@ def test_a_huge_offer_spends_the_bound_on_its_index(monkeypatch):
     monkeypatch.setattr(graph_link, "HTTP_WORK", 30)
     offer = _http(*((f"http:GET:/a/b{i:02}", f"r{i:02}.py") for i in range(20)))
     ask = _calls(("call:GET:/a/b00", "c.js", 1), ("call:GET:/a/b19", "c.js", 2))
-    rows, note = link(offer, ask, http=True)
+    rows, note = link(offer, ask, declared=True)
     assert rows == () and note == "2 calls past the work bound of 30 were not matched"  # 10 routes indexed, then spent
 
 
@@ -594,11 +595,11 @@ def test_the_bounded_http_join_equals_the_whole_join_cut_to_the_cap():
         wants = tuple(Want(rng.choice([f"call:{rng.choice(methods)}:{template()}", "pkg:npm/x"]), f"c{rng.randint(0, 2)}.js",
                            rng.randint(1, 3), False) for _ in range(rng.randint(0, 20)))
         ask = Ask("app", (Want("pkg:npm/x", "package.json", 1, False),), wants)
-        whole, _ = link(offer, ask, cap=10**9, http=True)
+        whole, _ = link(offer, ask, cap=10**9, declared=True)
         assert len(set(whole)) == len(whole) and list(whole) == sorted(whole, key=lambda r: (
             r.consumer_path, r.line, r.key, r.provider_path, r.grain))
         cap = rng.randint(0, len(whole) + 2)
-        rows, note = link(offer, ask, cap=cap, http=True)
+        rows, note = link(offer, ask, cap=cap, declared=True)
         assert rows == whole[:cap]
         assert (f"{len(whole) - cap} rows past the cap of {cap}" in note) == (len(whole) > cap)
 
@@ -610,7 +611,7 @@ def test_a_broad_provider_route_never_links_on_one_literal():  # final audit M1,
                   ("http:ANY:/keys/:", "d.py"), ("http:GET:/v1/greetings/:", "g.py"))
     ask = _calls(("call:POST:/v1/stripe/charges", "w.js", 1), ("call:GET:/internal/payroll/export", "w.js", 2),
                  ("call:DELETE:/vault/keys/:", "w.js", 3), ("call:GET:/v1/greetings/:", "x.js", 4))
-    rows, note = link(offer, ask, http=True)
+    rows, note = link(offer, ask, declared=True)
     assert [(r.consumer_path, r.line, r.key, r.provider_path) for r in rows] == [
         ("x.js", 4, "http:GET:/v1/greetings/:", "g.py")]
     assert note == "3 calls matched routes on one literal only, which were not linked"
@@ -618,6 +619,104 @@ def test_a_broad_provider_route_never_links_on_one_literal():  # final audit M1,
 
 def test_a_call_with_one_two_literal_match_keeps_it_and_drops_the_rest():  # final audit M1
     offer = _http(("http:GET:/v1/users/:", "a.yaml"), ("http:ANY:/:/users/:", "b.py"))
-    rows, note = link(offer, _calls(("call:GET:/v1/users/:", "w.js", 1)), http=True)
+    rows, note = link(offer, _calls(("call:GET:/v1/users/:", "w.js", 1)), declared=True)
     assert [(r.key, r.provider_path) for r in rows] == [("http:GET:/v1/users/:", "a.yaml")]
     assert note == "1 calls matched routes on one literal only, which were not linked"
+
+
+# --- gRPC and message rows (steps 6 and 7, K9d) ---
+
+
+def _keyed(*, grpc=(), messages=(), repo: str = "lib") -> Offer:
+    return Offer(repo, (), (), grpc=tuple(KeyedRoute(key, path, False) for key, path in grpc),
+                 messages=tuple(KeyedRoute(key, path, False) for key, path in messages))
+
+
+def _grpc_rows(rows):
+    return [(r.provider_path, r.key, r.grain, r.consumer_path, r.line, r.confidence) for r in rows]
+
+
+def test_step_6_grpc_rows():
+    offer = _keyed(grpc=(("grpc:shop.Orders/Reserve", "orders.proto"), ("grpc:other.Orders/Reserve", "other.proto")))
+    named = link(offer, _calls(("grpcsvc:shop.Orders/Reserve", "web.cs", 7)), declared=True)
+    assert _grpc_rows(named[0]) == [("orders.proto", "grpc:shop.Orders/Reserve", "grpc", "web.cs", 7, "exact")]
+    assert named[0][0].package_path == "orders.proto" and named[1] == ""
+    bare = link(offer, _calls(("grpcsvc:Orders/Reserve", "web.cs", 7)), declared=True)
+    assert _grpc_rows(bare[0]) == [("other.proto", "grpc:other.Orders/Reserve", "grpc", "web.cs", 7, "heuristic"),
+                                   ("orders.proto", "grpc:shop.Orders/Reserve", "grpc", "web.cs", 7, "heuristic")]
+    assert link(offer, _calls(("grpcsvc:shop.Orders/Reserve", "web.cs", 7))) == ((), "")
+
+
+def test_step_6_a_coarse_side_or_two_routes_is_heuristic():
+    coarse = Offer("lib", (), (), grpc=(KeyedRoute("grpc:shop.Orders/Reserve", "orders.proto", True),))
+    assert [r.confidence for r in link(coarse, _calls(("grpcsvc:shop.Orders/Reserve", "w.cs", 1)), declared=True)[0]] == [
+        "heuristic"]
+    twice = _keyed(grpc=(("grpc:shop.Orders/Reserve", "a.proto"), ("grpc:shop.Orders/Reserve", "b.proto")))
+    assert [r.confidence for r in link(twice, _calls(("grpcsvc:shop.Orders/Reserve", "w.cs", 1)), declared=True)[0]] == [
+        "heuristic", "heuristic"]
+    ask = Ask("app", (), (Want("grpcsvc:shop.Orders/Reserve", "w.cs", 1, True),))
+    assert [r.confidence for r in link(_keyed(grpc=(("grpc:shop.Orders/Reserve", "a.proto"),)), ask, declared=True)[0]] == [
+        "heuristic"]
+
+
+def test_step_6_folds_only_the_first_letter():
+    offer = _keyed(grpc=(("grpc:Orders/Reserve", "orders.proto"),))
+    assert len(link(offer, _calls(("grpcsvc:Orders/reserve", "w.js", 1)), declared=True)[0]) == 1
+    assert link(offer, _calls(("grpcsvc:Orders/reServe", "w.js", 1)), declared=True)[0] == ()
+    assert link(offer, _calls(("grpcsvc:orders/Reserve", "w.js", 1)), declared=True)[0] == ()  # the service is not folded
+
+
+def test_step_6_makes_at_most_routes_per_call_sorted_by_key_then_path():
+    routes = tuple((f"grpc:p{i:02}.S/M", f"f{i:02}.proto") for i in range(ROUTES_PER_CALL + 3))
+    rows, _ = link(_keyed(grpc=tuple(reversed(routes))), _calls(("grpcsvc:S/M", "w.js", 1)), declared=True)
+    assert [r.provider_path for r in rows] == [path for _, path in routes[:ROUTES_PER_CALL]]
+
+
+def test_step_7_message_rows():
+    offer = _keyed(messages=(("msg:orders.placed", "handler.cs"), ("msg:orders.paid", "paid.cs")))
+    rows, note = link(offer, _calls(("msgcall:orders.placed", "pub.cs", 12)), declared=True)
+    assert _grpc_rows(rows) == [("handler.cs", "msg:orders.placed", "message", "pub.cs", 12, "heuristic")]
+    assert note == "" and link(offer, _calls(("msgcall:orders.placed", "pub.cs", 12))) == ((), "")
+    short = link(_keyed(messages=(("msg:events", "h.cs"),)), _calls(("msgcall:events", "p.cs", 3)), declared=True)[0]
+    assert _grpc_rows(short) == [("h.cs", "msg:events", "message", "p.cs", 3, "heuristic")]  # Decision 51
+
+
+def test_step_7_type_name_needs_shared_types():
+    offer = _keyed(messages=(("msg:type:OrderPlaced", "h.cs"),))
+    ask = _calls(("msgcall:type:OrderPlaced", "p.cs", 4))
+    assert link(offer, ask, declared=True)[0] == ()
+    assert link(offer, ask, declared=True, shared_types=frozenset({"Other"}))[0] == ()
+    rows, _ = link(offer, ask, declared=True, shared_types=frozenset({"OrderPlaced"}))
+    assert _grpc_rows(rows) == [("h.cs", "msg:type:OrderPlaced", "message", "p.cs", 4, "heuristic")]
+
+
+def test_step_7_literal_vs_type_name():
+    ask = _calls(("msgcall:OrderPlaced", "p.cs", 4))
+    shared = frozenset({"OrderPlaced"})
+    assert link(_keyed(messages=(("msg:type:OrderPlaced", "h.cs"),)), ask, declared=True, shared_types=shared)[0] == ()
+    typed = _calls(("msgcall:type:OrderPlaced", "p.cs", 4))
+    assert link(_keyed(messages=(("msg:OrderPlaced", "h.cs"),)), typed, declared=True, shared_types=shared)[0] == ()
+
+
+def test_step_7_makes_at_most_routes_per_call_providing_files():
+    offer = _keyed(messages=tuple(("msg:topic", f"h{i:02}.cs") for i in range(ROUTES_PER_CALL + 2)))
+    rows, _ = link(offer, _calls(("msgcall:topic", "p.cs", 1)), declared=True)
+    assert [r.provider_path for r in rows] == [f"h{i:02}.cs" for i in range(ROUTES_PER_CALL)]
+
+
+def test_steps_6_and_7_count_in_the_cap():
+    offer = _keyed(grpc=(("grpc:S/M", "s.proto"),), messages=(("msg:a", "a.cs"), ("msg:b", "b.cs")))
+    ask = _calls(("grpcsvc:S/M", "w.js", 1), ("msgcall:a", "w.js", 2), ("msgcall:b", "w.js", 3))
+    rows, note = link(offer, ask, cap=2, declared=True)
+    assert [(r.grain, r.line) for r in rows] == [("grpc", 1), ("message", 2)]
+    assert note == "1 rows past the cap of 2"
+    rows, note = link(offer, ask, cap=3, declared=True)
+    assert len(rows) == 3 and note == ""
+
+
+def test_matching_covers_grpc_and_message():
+    grpc = _row(grain="grpc", key="grpc:S/M", provider_path="s.proto", package_path="s.proto", consumer_path="w.js")
+    message = _row(grain="message", key="msg:a", provider_path="a.cs", package_path="a.cs", consumer_path="p.cs")
+    assert matching([grpc, message], {"s.proto"}) == [grpc]
+    assert matching([grpc, message], {"a.cs"}) == [message]
+    assert matching([grpc, message], {"w.js", "p.cs", "s", "x/a.cs"}) == []

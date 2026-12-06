@@ -231,7 +231,7 @@ def http_gated(links: LinkSet, calls) -> LinkSet   # drops every GATED_GRAINS ro
 - Both steps' rows are counted in the cap and in the note, as step 5's are. The module docstring lists steps 6 and 7.
 - `load` drops a `GATED_GRAINS` row whose pair's recorded `calls` is off. `http_gated` keeps its name, and its docstring says it gates every grain in `GATED_GRAINS` (spec Amendments).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_link.py::test_step_6_grpc_rows`: a want `grpcsvc:shop.Orders/Reserve` against the routes `grpc:shop.Orders/Reserve` and `grpc:other.Orders/Reserve` gives one `exact` row. The want `grpcsvc:Orders/Reserve` gives two `heuristic` rows. With `declared=False`, no row.
   - `test_link.py::test_step_6_folds_only_the_first_letter`: `grpcsvc:Orders/reserve` matches `grpc:Orders/Reserve`, and `grpcsvc:Orders/reServe` does not.
   - `test_link.py::test_step_7_message_rows`: `msgcall:orders.placed` against `msg:orders.placed` gives one `heuristic` `message` row with the provider's key. A short literal, `msgcall:events` against `msg:events`, also gives a row (Decision 51).
@@ -242,10 +242,10 @@ def http_gated(links: LinkSet, calls) -> LinkSet   # drops every GATED_GRAINS ro
   - `test_links.py::test_http_gated_drops_grpc_and_message_of_an_undeclared_pair` and `test_links.py::test_load_drops_a_message_row_whose_pair_calls_is_off`.
   - `test_links.py::test_an_older_grain_set_drops_new_rows`: with `GRAINS` monkeypatched to the K3c tuple, `load` drops the `grpc` and `message` rows and keeps the rest (`LINKS_SCHEMA` stays 1).
   - `test_impact.py::test_row_text_grpc_and_message`: the two texts of Decision 11.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_link.py agentflow/tests/test_graph_links.py agentflow/tests/test_graph_impact.py`. Expected: FAIL.
-- [ ] **Step 3: Implement** steps 6 and 7, the `declared` rename (and its one caller at `graph_workspace.py:624`), `GRAINS`, `GATED_GRAINS`, `load`, `http_gated`, `matching` and `row_text`. Update every test that passes `http=` to pass `declared=`.
-- [ ] **Step 4: Run** the three files above and `agentflow/tests/test_graph_workspace.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Join gRPC and message rows for declared pairs, and gate them as HTTP rows are gated."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_link.py agentflow/tests/test_graph_links.py agentflow/tests/test_graph_impact.py`. Expected: FAIL.
+- [x] **Step 3: Implement** steps 6 and 7, the `declared` rename (and its one caller at `graph_workspace.py:624`), `GRAINS`, `GATED_GRAINS`, `load`, `http_gated`, `matching` and `row_text`. Update every test that passes `http=` to pass `declared=`.
+- [x] **Step 4: Run** the three files above and `agentflow/tests/test_graph_workspace.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Join gRPC and message rows for declared pairs, and gate them as HTTP rows are gated."
 
 **Depends on:** Task 2
 

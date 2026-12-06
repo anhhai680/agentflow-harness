@@ -620,11 +620,11 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
         if not failed.isdisjoint(ends):
             continue
         provider, consumer = ends
-        http = (consumer, provider) in calls
+        declared = (consumer, provider) in calls
         rows, note = graph_link.link(stores[provider].reads["offer"], stores[consumer].reads["ask"],  # type: ignore[arg-type]
-                                     http=http)
+                                     declared=declared)
         pairs[ends] = graph_links.Pair(provider, consumer, stores[provider].repo.digest,
-                                       stores[consumer].repo.digest, note, http)
+                                       stores[consumer].repo.digest, note, declared)
         rows_of[ends] = rows
         joined += 1
     out: list[graph_link.Row] = []

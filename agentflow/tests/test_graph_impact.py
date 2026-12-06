@@ -692,6 +692,18 @@ def test_the_http_row_text():
     assert row_text(code) == "app/client.py:12 calls ANY /v1/{}/items/{}.json (http, heuristic), from src/Api.cs"
 
 
+def test_row_text_grpc_and_message():
+    grpc = row(grain="grpc", key="grpc:shop.Orders/Reserve", provider_path="orders.proto", package_path="orders.proto",
+               path="web.cs", line=7, confidence="exact")
+    assert row_text(grpc) == "web.cs:7 calls shop.Orders/Reserve (grpc, exact), from orders.proto"
+    message = row(grain="message", key="msg:orders.placed", provider_path="handler.cs", package_path="handler.cs",
+                  path="pub.cs", line=12, confidence="heuristic")
+    assert row_text(message) == "pub.cs:12 publishes msg:orders.placed (message, heuristic), from handler.cs"
+    repos = {"app-1": repo_row()}
+    assert safe_row(grpc, repos) and safe_row(message, repos)
+    assert not safe_row(replace(grpc, key="grpc:a b/C"), repos) and not safe_row(replace(message, key="msg:a b"), repos)
+
+
 def test_an_http_row_passes_safe_row_only_when_its_key_fits():
     repos = {"app-1": repo_row()}
     assert safe_row(http_row(), repos)

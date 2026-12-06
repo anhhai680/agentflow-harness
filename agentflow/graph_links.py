@@ -33,7 +33,8 @@ MAX_REPOS = 50  # repositories in a workspace's links
 MAX_PAIRS = MAX_REPOS * (MAX_REPOS - 1)  # an ordered pair of two different repositories
 MAX_ROWS = 250_000  # rows read in all: 50 repositories' worth of pairs rarely hold more, and 250k rows are some 50 MB
 MAX_TEXT = 500  # the longest value a row, repository or pair may hold
-GRAINS = ("package", "module", "proto", "http")
+GRAINS = ("package", "module", "proto", "http", "grpc", "message")
+GATED_GRAINS = ("http", "grpc", "message")  # the grains of rows that exist only for a pair `workspace.calls` declares
 CONFIDENCES = ("exact", "heuristic")
 # C0 and C1 controls, bidi overrides and isolates, and the line and paragraph separators.
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
@@ -190,7 +191,8 @@ def load(path: Path) -> LinkSet:
     """The links at `path`: `EMPTY` when there is no file, `Unusable` when it is not a links file of this schema.
 
     Rows that fail a check drop out, and a pair or row naming a repository that is not among the valid `repos` goes
-    with it. An `http` row loads only when its pair was joined with `calls` (a `workspace.calls` line's consent). At
+    with it. A row of a `GATED_GRAINS` grain (`http`, `grpc`, `message`) loads only when its pair was joined with `calls`
+    (a `workspace.calls` line's consent), and a row of a grain this engine does not know never loads. At
     most `MAX_REPOS` repositories, `MAX_PAIRS` pairs, `ROWS_PER_PAIR` rows for one provider and consumer and
     `MAX_ROWS` rows in all are read."""
     path = Path(path)
@@ -222,8 +224,8 @@ def load(path: Path) -> LinkSet:
             row = _row(raw)
             if row is None or row.provider not in repos or row.consumer not in repos:
                 continue  # a row of a repository that was dropped (or never listed) is dropped with it
-            if row.grain == "http" and not getattr(pairs.get((row.provider, row.consumer)), "calls", False):
-                continue  # an HTTP row needs the consent its pair was joined with
+            if row.grain in GATED_GRAINS and not getattr(pairs.get((row.provider, row.consumer)), "calls", False):
+                continue  # an HTTP, gRPC or message row needs the consent its pair was joined with
             ends = (row.provider, row.consumer)
             if per_pair.get(ends, 0) >= ROWS_PER_PAIR:
                 continue
@@ -255,9 +257,10 @@ def restricted(links: LinkSet, keep: set[str] | frozenset[str]) -> LinkSet:
 
 
 def http_gated(links: LinkSet, calls: set[tuple[str, str]] | frozenset[tuple[str, str]]) -> LinkSet:
-    """`links` without the `http` rows whose `(consumer, provider)` is not in `calls` (`graph_workspace.allowed_calls`):
-    a `workspace.calls` line removed since the rows were joined takes its consent with it where they are read."""
-    rows = tuple(row for row in links.rows if row.grain != "http" or (row.consumer, row.provider) in calls)
+    """`links` without the rows of every grain in `GATED_GRAINS` (`http`, `grpc`, `message`) whose `(consumer, provider)`
+    is not in `calls` (`graph_workspace.allowed_calls`): a `workspace.calls` line removed since the rows were joined
+    takes its consent with it where they are read. The name is the K3c one, kept for its callers."""
+    rows = tuple(row for row in links.rows if row.grain not in GATED_GRAINS or (row.consumer, row.provider) in calls)
     return links if len(rows) == len(links.rows) else LinkSet(links.repos, links.pairs, rows)
 
 
