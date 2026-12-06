@@ -1,0 +1,423 @@
+# Spec: knowledge graph slice K9d-flow — flows across repositories, messages and gRPC
+
+Status: proposed
+
+**Depends on:** agentflow-knowledge-graph-k9b, agentflow-knowledge-graph-k9a-node (both done)
+
+This spec is GitHub issue #117, the first of two parts of K9d in `docs/agentflow-agentflow-knowledge-graph-k9-proposal.md`
+(status `approved`). That proposal is the design and this spec does not repeat it: §5 "Across repositories (K9d)", §7
+"Cost", Contracts C1, C2, C4 and C6, Boundaries, and Decisions 1 to 49 hold as written. K9b's walk
+(`docs/specs/agentflow-knowledge-graph-k9b.md` §1 to §12) and K3c's HTTP gate stay as built except where this spec says
+otherwise.
+
+The human's answers to the idea questions (2026-12-06, `questions.md` of run
+`20261206-1641-feature-issue-117-knowledge-graph-k9d-flows-acro`) settle the scope:
+
+- **Q1 = A. K9d ships as two PRs.** This one, **K9d-flow**: continuation, and messages and gRPC read from code, with a
+  pair confirmed by a `workspace.calls` line the user writes by hand. A follow-up backlog item, **K9d-topology**, does the
+  rest: the `graph_gateway.py` readers, `graph_topology.py`, `graph links propose|confirm|export|import`,
+  `config_edit.append_calls`, the card's links and the drawing of proposals. Topology holds the hostile file readers
+  and the writer of the user file, so it gets its own security review.
+- **Q2 = A. C# and Node only.** MassTransit, NServiceBus, Azure Service Bus, RabbitMQ, Kafka, SQS/SNS and NestJS
+  `@EventPattern`/`@MessagePattern`, plus generated gRPC clients and servers. The Spring, Java, Python and Go rows are
+  added as table rows once K9c lands.
+- **Q3 = A. A line points `publisher -> subscriber`.** The side whose code starts the step is on the left, as for HTTP
+  and gRPC callers. One line covers every grain (`http`, `grpc`, `message`) between the pair. The syntax does not
+  change.
+- **Q4 = A. Outside a run, continuation opens the provider's store** read-only as hostile input, as the MCP `repo`
+  argument and `graph_workspace` already do: only for a member whose `graph.share` is not `none`, only across a pair a
+  `workspace.calls` line declares, and never inside a run. The links file still decides which pairs exist.
+- **Q5 = A and Q6 = A** (relink computes proposals into a separate `proposals` table of `links.sqlite`; a proposed
+  edge sets `DEdge.proposed`, is drawn with the existing `dashed` flag and labelled `proposed`) belong to K9d-topology.
+  They are recorded here so that spec starts from them. This slice builds neither.
+
+This spec settles:
+- how a flow step crosses into a sibling, which node it lands on, and how the budget, the gate and the run boundary
+  hold across it;
+- the fact shapes for a message consumer, a publish, a gRPC client call and a gRPC server override, and the
+  per-library table rows for C# and Node;
+- the two new link grains and how they are gated;
+- what of the issue's acceptance criteria this slice meets, and which move to K9d-topology (Amendments).
+
+## Objective
+
+After K9b a developer can follow a route through one repository, but a flow ends at the repository's edge:
+`graph_walk._link_nodes` (`agentflow/graph_walk.py:313`) draws one terminal `link` node per row of the links file and
+"a sibling's store is never opened". Only HTTP is matched across repositories (K3c). A message consumer is not an entry
+point, a publish is not a call, and a gRPC client call links to nothing. K9d-flow makes a flow follow the request:
+
+- **A developer** of a client service types `agentflow graph flow "http:POST:/checkout"` and reads, in one outline, the
+  client's handler, its HTTP call to the backend, the backend's route handler and what it stores. They also see its gRPC
+  call to the backend's service implementation and the message it publishes to the backend's consumer. Each step
+  that crosses names its grain (`http`, `grpc`, `message`) and its evidence, and every node a sibling holds names the
+  sibling.
+- **The same developer** types `agentflow graph flow "msg:orders.placed"` in the backend and starts at the consumer's
+  handler, as at any entry point.
+- **An agent** asks the same through MCP `graph_flow`, outside a run. Inside a run, the flow stops at the link as it
+  does today.
+- **Nothing crosses without a person's line.** A pair no `workspace.calls` line declares gives no row and no
+  continuation. The flow stops at the edge with `-> leaves repository`, as K9b does.
+
+## Assumptions
+
+Read from the code on 2026-12-06 (`main` at 8da571f).
+
+1. **The walk.** `graph_walk.flow(conn, root, depth, max_nodes, links, here, *, direction, all_edges, why,
+   include_tests)` walks one store (`_Out`, `_In`). It makes a walk-only `call` node per stored HTTP call
+   (`call:<METHOD>:<template>@<path>:<line>`, `graph_walk.py:589`), matches it to the routes of the same store
+   (`_Out.matches`, at most `graph_http.ROUTES_PER_CALL` = 10), and marks one that matches none `leaves`. With `links`,
+   `_link_nodes` adds a `link` node per gated row whose `consumer_path` is the file of a walked node. A `link` node is
+   attached to the file's lowest-layer walked node, not to the call.
+2. **The facts.** `Route.kind` is one of `ROUTE_KINDS = ("http", "rpc", "screen")`. A `rpc` route comes only from a
+   `.proto` file (K3b) and is keyed `grpc:[<package>.]<Service>/<Method>` (`graph_resolve.py:314`). `Call` is
+   `(method, path, line, how)` with `how` in `("client", "declared")`, HTTP only. `Facts.calls` is in `LATE_FIELDS`. No
+   walker reads a message library or a generated gRPC client or base class. `graph_card.FAMILIES` already lists `msg`.
+3. **The links.** `graph_links.GRAINS = ("package", "module", "proto", "http")`, `LINKS_SCHEMA = 1`. `load` drops a
+   row whose grain is not in `GRAINS` or whose key fails `graph_store.link_key_fits(key, grain)`. It also drops an
+   `http` row of a pair whose recorded `calls` flag is off. `http_gated(links, calls)` drops the `http` rows of a pair
+   not in `calls`. Every reader applies it: `flow._impact_links`/`_diagram_links`, `graph_view`, `graph_lane`,
+   `graph_pin` and `feature_lane`. `graph_link.link(offer, ask, cap, *, http=False)` makes HTTP rows (step 5) only
+   with `http=True`, which `graph_workspace._join` passes for a declared pair.
+4. **Siblings.** `graph_workspace` opens each sibling store as hostile input (`_open`, deadline-bounded, every value
+   checked). `flow.GraphAt` and `graph_mcp.resolve_repo` already read one indexed member's store with
+   `graph_workspace.settings_for(member)` and never its pack. A member whose `graph.share` is `none` is never linked.
+5. **In a run** a flow reads the pinned snapshot and the pinned `links.sqlite` (`AGENTFLOW_GRAPH_SNAPSHOT`), never a
+   live store. `agents.GRAPH_READ` already holds `flow` and `card`.
+
+## Design
+
+### 1. Continuation
+
+A flow out (`direction="out"`) continues across a row only when all of these hold:
+
+- the walk is not inside a run (`AGENTFLOW_RUN` and `AGENTFLOW_GRAPH_SNAPSHOT` unset);
+- the row passed `graph_links.restricted(links, graph_workspace.linked_ids())` and the widened gate (§4), so its pair
+  is declared by a `workspace.calls` line now;
+- the row's grain is `http`, `grpc` or `message`, and it starts at a walked `call` node. The row's `consumer_path` and
+  `line` equal the call node's `path` and `line`, and its grain is the call's kind;
+- the provider is an indexed member whose `graph.share` is not `none`, and its store opens (`graph_workspace`'s
+  hostile-input open, under a per-walk deadline).
+
+The crossing is: the `call` node, then an edge of kind `link` (the row's grain as its label, `heuristic` as the row's
+confidence says), then the provider's `route` node found by the row's `key` in the provider's store (the provider's
+own route key, never the consumer's literal), then the walk goes on in the provider's store from that route as K9b §1
+goes on from any route (`handled_by`, then `calls`, `stores`, `renders`, `binds`, and that store's own calls). When the
+route key is not in the provider's store (an index older than the links file), the walk keeps today's terminal `link`
+node for that row and the outline says `(sibling index has no such route)`.
+
+- **One budget.** Depth and `max_nodes` count every node, in any repository. `layer` goes on increasing across the
+  crossing, `cut`, `more` and `HARD_STOP` behave as K9b §5, and a walk opens at most `SIBLINGS_MAX` (8, an engine
+  constant) sibling stores, each at most once.
+- **Chains.** A walk that reached a sibling may cross again from a sibling's `call` node, under the same rules, with
+  that sibling as the consumer of the next pair.
+- **Node names.** A node a sibling holds has `DNode.repo` set to its `graph_impact.label`, and its `DNode.key` is
+  `<member id>|<store node id>` (unique in a `Subgraph`, never a store id of this repository). The JSON (C2) names it
+  by `(repo, id)`, with `id` the bare store node id. `Subgraph.indexed` lists each sibling read with its commit and
+  index date.
+- **What a sibling's node may carry.** Its kind, a label built by `graph_diagram.clean`, its repository-relative path
+  and line, its checked key and its confidence. Never its text, signature, doc, summary or `why` pointers. `--why`
+  and `--include-tests` read this repository only.
+- **Rows that are not calls.** `package`, `module` and `proto` rows keep today's terminal `link` nodes on the file, so
+  the K6 and K9b outputs for them are unchanged.
+- **`in` is unchanged.** A walk in never opens a sibling (Out of scope).
+- **The dashboard** flow view (`graph_view`) continues as the CLI does. A sibling's node is not clickable: it is drawn
+  as K6 draws a `link` node and is never sent as a `CLICKABLE` key.
+- **MCP.** `graph_flow` runs `flow.cmd_graph`, so it continues outside a run, reads the links the way the CLI does, and
+  inside a run stops at the link.
+
+The outline (K9b §7) marks a crossing on the edge and a sibling's node by its repository:
+
+```
+route POST /checkout                           Web/Checkout.cs:10       (index 1a2b3c4d, 2026-12-06)
+`- handled_by CheckoutController.Post          Web/Checkout.cs:12       (exact)
+   |- http  calls POST /orders                 Web/OrdersClient.cs:20   (heuristic)
+   |  `- link http  [backend] route POST /orders   Api/Orders.cs:8      (heuristic, declared web -> backend)
+   |     `- handled_by [backend] OrdersEndpoint.Create  Api/Orders.cs:9 (exact)
+   |- grpc  calls Orders/Reserve               Web/Stock.cs:14          (heuristic)
+   |  `- link grpc  [backend] route grpc:shop.Orders/Reserve  protos/orders.proto:7  (heuristic, declared web -> backend)
+   `- msg   publishes msg:type:OrderPlaced     Web/Checkout.cs:30       (heuristic)  -> leaves repository
+```
+
+`declared <consumer> -> <provider>` is the evidence: the `workspace.calls` line that let the row exist. With `--json`,
+the crossing edge has `dst_repo` (the provider's label) and `grain` set, as C2 fixes. An edge also gains `evidence`,
+`"declared"` on a crossing and `""` elsewhere.
+
+### 2. Messages
+
+- **A consumer** is a `Route` of the new kind `msg`. `method` is `""`, `path` is the message name, `handler` is the
+  handling method, and its key is `msg:<name>`. A consumer is an entry point: `graph card` lists it under its `msg`
+  family and `graph flow "msg:<name>"` starts there.
+- **A publish or send** is a `Call` of the new kind `msg`: `method` `""`, `path` the name, `how` `client`.
+- **The name** is the literal topic, queue, subject, exchange or pattern when the code writes one as a literal
+  (concatenation follows `graph_http.OPERANDS_MAX`, and a name that is not wholly literal gives no fact). Otherwise
+  it is `type:<Name>`, the message type's simple name (`IConsumer<OrderPlaced>`, `Publish(new OrderPlaced(...))`). A
+  literal that is a URL or ARN keeps only its last path segment or resource name. The scheme, host, account,
+  region and port are dropped. A name that fails `MSG_NAME` (letters, digits and `._-/:*#>`, 1 to 200 characters), or
+  any of whose segments `graph_http.token_shaped` calls a possible secret, is dropped with a note. It is never
+  rewritten.
+- **Adapters are table rows** in `graph_bind.py`, chosen by imports (C# `using` namespaces, Node `IMPORT_GATES`). The
+  first column is the library, the second is a consumer, the third a publish:
+
+  | Library | Consumer | Publish |
+  |---|---|---|
+  | MassTransit (C#) | a class implementing `IConsumer<T>`; its `Consume` handles `type:T` | `Publish<T>`, `Publish(new T(...))`, `Send(new T(...))` |
+  | NServiceBus (C#) | `IHandleMessages<T>`; its `Handle` handles `type:T` | `Publish`/`Send` of `new T(...)` or `<T>` |
+  | Azure Service Bus (C#, Node) | `CreateProcessor("q")` with `ProcessMessageAsync += H` (C#), `createReceiver("q")`/`subscribe({processMessage})` (Node) | `CreateSender("q")`/`createSender("q")`, then a send |
+  | RabbitMQ (`RabbitMQ.Client`, `amqplib`) | `BasicConsume("q", ...)`, `channel.consume("q", h)` | `BasicPublish(exchange, routingKey)` (the exchange, else the routing key), `publish(ex, key)`, `sendToQueue("q")` |
+  | Kafka (`Confluent.Kafka`, `kafkajs`) | `Subscribe("t")`, `consumer.subscribe({topic: "t"})` | `ProduceAsync("t", ...)`, `producer.send({topic: "t"})` |
+  | SQS/SNS (AWS SDK, C# and Node) | a receive on a literal queue URL or name | `SendMessage`/`Publish` with a literal `QueueUrl`/`TopicArn` (the last segment only) |
+  | NestJS microservices | `@EventPattern("p")`, `@MessagePattern("p")` on a method | `ClientProxy.emit("p", ...)`, `.send("p", ...)` |
+
+  When a consumer is registered rather than declared (Service Bus, RabbitMQ, Kafka), its handler is the method passed
+  as the handler. When it is a lambda, the handler is the enclosing method, and the route's `handled_by` is
+  `heuristic`. The plan fixes the exact rows from the fixtures and adds none for a library outside the list.
+- **Inside a repository** the resolver stores a `heuristic` `calls` edge from the method whose span holds the
+  publish's line (else a `references` edge from the file, as K3c does) to each `msg:` route of the repository whose name
+  equals the call's name, at most `ROUTES_PER_CALL`. The walk shows a publish as a `call` node (`publishes
+  msg:<name>`, edge kind `msg`), steps to each matched consumer route and its handler, and marks one that matches
+  none `leaves`. A walk in from a consumer reaches its publishers through the stored edges.
+- **Across repositories** a publish matches a consumer as a row of grain `message`: the provider is the subscriber, the
+  key is the subscriber's route key, and the row is always `heuristic`. It exists only for a declared pair (§4).
+  A `msg:type:<Name>` key gives a row only when both sides take the type from the same shared package: a member P such
+  that the publisher and the subscriber each have a K3a module row to P, or for npm the package row that stands for
+  the module, and P declares a type named `<Name>`. A literal name needs no shared package. (Open Question 1.)
+
+### 3. gRPC
+
+- **A client call** through a generated client is a `Call` of the new kind `grpc`. `method` is the RPC's name, `path`
+  is `[<package>.]<Service>/<Method>`, and `how` is `client`. C#: `new <Service>.<Service>Client(channel)` (or a field
+  or parameter of that type, through K9a's `Bind`), then `<Method>` or `<Method>Async`, with `Async` dropped. Node:
+  NestJS `ClientGrpc.getService<T>("<Service>")` then a method, and an `@grpc/grpc-js` client built from a loaded
+  package's `<Service>`. The method name is matched with its first letter folded, because the generated Node client
+  lowercases it. The package is set only when the code names it. A C# namespace is not a proto package.
+- **A server** is a class extending the generated base (C# `<Service>.<Service>Base`) or a NestJS method with
+  `@GrpcMethod("<Service>", "<Method>")`. Each override or decorated method is the handler of the RPC: the resolver
+  makes a `handled_by` edge from each `grpc:` route of the repository whose key ends in `<Service>/<Method>`
+  (`exact` for one, `heuristic` for several). When the repository has no `.proto` route for it, the walker emits a
+  code route (`kind` `rpc`, `path` `<Service>/<Method>`, `handler` set), and the resolver drops it when a proto route
+  of the same service and method exists.
+- **Matching.** A call's key matches a route key when the route's `<Service>/<Method>` equals the call's, and the
+  route's package equals the call's package when the call names one. Inside a repository that is a `heuristic` `calls`
+  edge from the calling method to each matched route, at most `ROUTES_PER_CALL`, and the walk shows a `call` node (edge
+  kind `grpc`) as for HTTP. Across repositories it is a row of grain `grpc` with the provider's route key, `exact`
+  when the call named the package and one route matched, else `heuristic`, only for a declared pair (§4).
+
+### 4. Links and the gate
+
+- `graph_links.GRAINS` gains `grpc` and `message`. `graph_store.link_key_fits` checks a `grpc` row's key with a new
+  `_grpc_key` (`grpc:` plus the checked `[<package>.]<Service>/<Method>` path K3b's route keys use) and a `message` row's key with `msg:` plus `MSG_NAME`.
+  `LINKS_SCHEMA` stays 1: an older engine drops the rows of a grain it does not know, which `load` already does.
+- `graph_links.GATED_GRAINS = ("http", "grpc", "message")`. `http_gated` keeps its name and signature and drops a row
+  of any gated grain whose `(consumer, provider)` the user's `workspace.calls` does not declare now. `load`'s
+  recorded-`calls` check applies to every gated grain. Every reader that calls `http_gated` today gets the widened gate
+  without a change of its own.
+- `graph_link.link`'s keyword `http` is renamed `declared` and makes the `http`, `grpc` and `message` rows (steps 5 to
+  7). `graph_workspace._join` passes it as it passes `http` now. The type-name check of §2 needs the module rows of other
+  pairs, so `_join` hands `link` the set of `(member, type name)` pairs the shared packages of the workspace declare.
+  `link` stays pure.
+- A `message` or `grpc` row is a row like an `http` row everywhere rows are read: `graph impact`'s groups, the plan and
+  review prompts' "Used outside this repository" group and the PR body's Cross-repository impact section (each only
+  for a declared pair, as today), and `graph_walk.repos`. Only the eight checked values of a row cross, as K3a fixes.
+- A pack's `workspace.calls` is still ignored with a warning. No config key is added or changed.
+
+### 5. The store and the facts
+
+- `ROUTE_KINDS` gains `msg`. `Call` gains `kind: str = "http"` (`CALL_KINDS = ("http", "grpc", "msg")`), checked by
+  `check_facts`. A cached row without `kind` reads as `http`, so no cached HTTP call changes. `EXTRACTOR_VERSIONS` of
+  `csharp`, `typescript`, `tsx` and `javascript` are bumped, so their files are read again. `SCHEMA_VERSION` stays 2.
+- A `msg` call wants `msg:<name>`. A `grpc` call wants `grpcsvc:<Service>/<Method>` (the lookup key, so a call
+  without a package finds a route of any package). Both are checked keys.
+- Each new fact field gets a `check_facts` case: over-cap, a wrong type, a name failing its grammar, a kind not in its
+  list.
+
+## Commands
+
+```bash
+# What K9d-flow changes (no new command)
+agentflow graph flow "http:POST:/checkout" [--depth N] [--max-nodes N] [--json]   # continues across declared pairs, outside a run
+agentflow graph flow "msg:orders.placed"                                         # a consumer is an entry point
+agentflow graph card                                                             # lists msg consumers and grpc services as entry points
+agentflow graph build --all                                                      # relinks the new grains
+
+# While working (the files a task touched)
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py --import-mode=prepend -q
+
+# Before the PR
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_packaging.py --import-mode=prepend -q
+uvx ruff@0.17.4 check .
+bin/agentflow validate
+```
+
+## Contracts
+
+```python
+# graph_model.py
+ROUTE_KINDS = ("http", "rpc", "screen", "msg")
+CALL_KINDS = ("http", "grpc", "msg")
+MSG_NAME = re.compile(r"[A-Za-z0-9._/:*#>-]{1,200}")
+@dataclass(frozen=True)
+class Call:
+    method: str     # an HTTP method or ANY; an RPC's method name; "" for msg
+    path: str       # a key template; "[<package>.]<Service>/<Method>"; a message name or "type:<Name>"
+    line: int
+    how: str        # client | declared
+    kind: str = "http"
+
+# graph_links.py
+GRAINS = ("package", "module", "proto", "http", "grpc", "message")
+GATED_GRAINS = ("http", "grpc", "message")
+def http_gated(links: LinkSet, calls: frozenset[tuple[str, str]]) -> LinkSet   # every GATED_GRAINS row, by its pair
+
+# graph_link.py
+def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, declared: bool = False,
+         shared_types: frozenset[tuple[str, str]] = frozenset()) -> tuple[tuple[Row, ...], str]
+
+# graph_walk.py
+SIBLINGS_MAX = 8        # sibling stores one walk opens
+def flow(conn, root, depth, max_nodes, links, here, *, direction="out", all_edges=False, why=False,
+         include_tests=False, siblings: Callable[[str], sqlite3.Connection | None] | None = None) -> Subgraph
+    # `siblings(member_id)` opens a provider's store read-only, or None; the CLI passes one outside a run, never in
+    # one, and only for a linked member whose graph.share is not none. None (the default) keeps K9b's behaviour.
+```
+
+`flow`'s new argument is a callable rather than the walk opening stores itself, so `graph_walk` stays a reader of
+connections it is handed. The opening rules (§1) live with `graph_workspace` and are tested there.
+
+## Project structure
+
+```
+agentflow/graph_model.py         ROUTE_KINDS msg, Call.kind, MSG_NAME, check_facts cases
+agentflow/graph_bind.py          the messaging and gRPC table rows (C#, Node), chosen by imports
+agentflow/graph_msg_csharp.py    C# consumers and publishes over the tables (new)
+agentflow/graph_msg_script.py    TypeScript/JavaScript consumers and publishes over the tables (new)
+agentflow/graph_http_csharp.py   gRPC client calls and server overrides (C#)
+agentflow/graph_http_script.py   gRPC client calls and @GrpcMethod servers (Node)
+agentflow/graph_resolve.py       msg/grpc routes, handled_by for overrides, in-repository calls edges, code-route drop
+agentflow/graph_link.py          steps 6 (message) and 7 (grpc); `declared`; shared types
+agentflow/graph_links.py         GRAINS, GATED_GRAINS, the widened gate
+agentflow/graph_store.py         link_key_fits for grpc and message
+agentflow/graph_workspace.py     the sibling opener for continuation; shared types for _join
+agentflow/graph_walk.py          continuation; call nodes for grpc and msg
+agentflow/graph_report.py        the crossing in the outline and the JSON (dst_repo, grain, evidence)
+agentflow/graph_diagram.py       a sibling node drawn as a link node, never CLICKABLE
+agentflow/flow.py, graph_view.py pass `siblings` outside a run
+agentflow/tests/fixtures/graph/k9d/{gateway,web,backend,contracts}/   the fixture workspace
+docs/agentflow-playbook.md       §17 and §18 "Topology and messages"
+CHANGELOG.md, pyproject.toml, agentflow/pack.py   the version bump (3.47 -> 3.48 or past main)
+ARCHITECTURES.md, CLAUDE.md      the module map lines for the new modules
+```
+
+## Testing strategy
+
+- **The fixture workspace** (`fixtures/graph/k9d/`), names invented: `web` (a C# client service: an HTTP endpoint whose
+  handler makes an HTTP call to `backend`, a gRPC call through a generated client, and a MassTransit publish of a
+  type from `contracts`), `backend` (C# and a Node service: the matching HTTP route, a `<Service>Base` override, a
+  MassTransit consumer, and one consumer per library of §2's table, each with a literal-name or type-name publish in
+  `web` or `backend`), `contracts` (a shared package both take `OrderPlaced` from) and `gateway`. The gateway's files
+  are present so K9d-topology can reuse the workspace, but nothing reads them in this slice. Each repository is
+  copied into a temp git repo and indexed with `graph build --all`, with `workspace.graph` on.
+- **Continuation.** With `web -> backend` in the user file, a flow out from `web`'s endpoint reaches `backend`'s handler
+  over `http`, `grpc` and `message`. The expected edge set is hand-written and compared as a set. Without the line
+  the same flow stops at the three `call` nodes, each `leaves`, and no sibling node is in the answer. With the line
+  but `backend`'s `graph.share: none`, it stops too. Inside a run (`AGENTFLOW_RUN` set) it stops at the link, and the
+  sibling opener is never called (a test opener fails if it is).
+- **Budget.** At `--depth 2` the crossing is cut and reported (`cut`). At `--max-nodes 5`, `more` counts the sibling
+  nodes past the cap. A chain of 9 declared repositories opens at most `SIBLINGS_MAX` stores.
+- **Grain and evidence.** Each crossing edge in `--json` has `grain`, `dst_repo` and `evidence: "declared"`. A
+  sibling node has `repo` set and no `why`, signature or text.
+- **Messages.** Each library row has a fixture consumer that becomes a `msg:` route with `handled_by`. A publish in the
+  same repository is a `heuristic` `calls` edge to it. A `msg:type:` key links across `web -> backend` through
+  `contracts`, and the same key with the type copied into both repositories (no shared package) gives no row.
+- **gRPC.** The client's `Call` and the server override resolve to the same `grpc:` route key, with and without the
+  proto route in the backend (the code route is dropped when the proto route exists).
+- **Gate.** `http_gated` drops `grpc` and `message` rows of an undeclared pair. A links file with a `message` row
+  whose recorded `calls` is off loads without it. Removing the line after a relink hides the rows at once.
+- **Hostile input.** A credential-looking topic name, a 10,000-character name, a URL with a host, port and
+  credentials as a queue name, an ARN with an account id, 5,000 consumers in one file, and a server base that names
+  itself. Each gives a bounded result and a note, and nothing machine-specific is stored.
+- **No machine detail leaks.** A test walks every `nodes`, `edges` and link row built from the K9d fixtures, and every
+  flow answer's JSON, and fails on an absolute path, a hostname, an IP address or a port.
+- **Frozen.** K9b's flow over a single repository, K6's diagrams, K8's six tools and the `package`/`module`/`proto`
+  rows answer as before. The golden `explain` files do not change. `test_portability.py` stays green.
+- **MCP.** `graph_flow` with `format: json` continues outside a run and does not inside one.
+
+## Boundaries
+
+- Always: open a sibling's store only through `graph_workspace`'s hostile-input open; gate every crossing on the user's
+  `workspace.calls` now; build every label with `graph_diagram.clean` and every key through its grammar; keep one
+  budget across repositories and say what it cut; mark every inferred edge and row `heuristic`.
+- Ask first: a new grain beyond `grpc` and `message`; a messaging library outside §2's table; continuation in `in`;
+  letting a sibling's node into a prompt or a PR body.
+- Never: continue a flow inside a run; read a sibling's pack; store or print a host, address, port, scheme, account id
+  or absolute path; write a `workspace.calls` line (that is K9d-topology's, with a person's confirmation); let a pack
+  declare a pair; add a config key; follow a URL or an include.
+- The plan uses `security-and-hardening` and the `security-auditor` agent (K9 Boundaries): this slice adds worker
+  readers of untrusted code and opens sibling stores in a new place.
+
+## Success criteria
+
+1. In the fixture workspace with `web -> backend` declared, a flow from `web`'s entry point crosses into `backend`'s
+   handler over HTTP, gRPC and a published message, and each crossing edge names its grain and evidence.
+2. Without the line, the same flow stops at the repository's edge (`-> leaves repository`), and no sibling node, row
+   or name appears in a flow, a prompt, a PR body or the context pack.
+3. Depth, `max_nodes`, `HARD_STOP` and `SIBLINGS_MAX` hold across the boundary, and `cut`/`more` report what they cut.
+4. Each library of §2's table has a fixture consumer that is a `msg:` route with `handled_by`. A publish in one
+   repository matches it as a `heuristic` `calls` edge. A type-name key links across repositories only through a
+   shared package.
+5. A generated gRPC client call and a server override of the generated base resolve to the same `grpc:` route key.
+6. Inside a run, a flow (CLI or MCP) never opens a sibling store and answers as K9b does.
+7. The hostile fixtures each give a bounded result and a note with nothing stored, and the no-machine-detail test
+   passes on the K9d fixtures.
+8. `test_portability.py`, `validate` (0 warnings), the golden `explain` files and `uvx ruff@0.17.4 check .` pass.
+   `test_packaging.py` passes with the version bump and the changelog line.
+
+## Out of scope (deferred)
+
+- **K9d-topology** (a follow-up backlog item, Q1): `graph_gateway.py` (gateway, ingress, compose, Kubernetes, Helm and
+  config-URL readers, `endpoint` facts), `graph_topology.py` and the `proposals` table (Q5), `graph links
+  propose|confirm|export|import`, `config_edit.append_calls`, the card's `calls`/`called_by`, and drawing a
+  proposed step dashed and labelled `proposed` (Q6). The issue's acceptance criteria on propose, confirm,
+  export/import, the card's links and the gateway hostile fixtures move there.
+- Message and gRPC rows for Spring, Java, Python and Go (Q2): added as table rows once K9c lands.
+- Continuation in a flow `in` (from a route here to a sibling's caller). It needs the reverse lookup over consumer
+  rows, and the issue asks only for the outbound step.
+- Continuation inside a run (Q4): a run reads its pinned snapshot and links only.
+- Following a flow through a repository that is not indexed, or reading a sibling's pack.
+- K9e/K9f (domain and module maps, commands and jobs) and dashboard drawing beyond today's.
+
+## Amendments
+
+- Issue #117's acceptance criterion 2 says that before confirmation the flow "labels the step `proposed`". In this
+  slice the step stops with K9b's `-> leaves repository`. The `proposed` label needs proposals, which come with
+  K9d-topology (Q1, Q6).
+- K9 §5's "Across repositories it is a row of grain `message`, gated exactly like HTTP (a declared or confirmed
+  pair)": in this slice only a declared (hand-written) line exists. Confirmation writes the same line in K9d-topology,
+  so the gate does not change then.
+- `graph_link.link`'s keyword `http` becomes `declared`, since it now gates three grains. `http_gated` keeps its name,
+  which CLAUDE.md and the playbook use, and its docstring says it gates every grain in `GATED_GRAINS`.
+- The C2 edge JSON gains `evidence` beside `dst_repo` and `grain`.
+
+## Open Questions
+
+1. **A type-name message match on a declared pair with no shared package.** K9 §5 says a type-name key "matches only
+   a type both sides take from the same shared package", and that a name-only match is a proposal that `graph links
+   confirm` "turns into a link like any other". But a confirmed pair *is* a `workspace.calls` line, and this slice
+   already has declared lines. When `web -> backend` is declared and both copy `OrderPlaced` with no shared package,
+   is there a `message` row?
+   - A (recommended, the strict reading of §5 and the issue's criterion "only through a shared package"): no row.
+     The flow stops at the edge. K9d-topology decides how a confirmed name-only proposal is kept so that it can make
+     a row.
+   - B: the declared line is the confirmation, so a row is made, `heuristic`, with evidence `name` instead of
+     `package`.
+2. **A literal message name that two unrelated pairs share** (`events`, `default`). With a declared line, a literal
+   match makes a row whatever the name. Should a very short or generic literal (one segment, under 4 characters, or
+   on a small stoplist) need the shared-package check too?
+   - A (recommended): no. The declared line is the person's decision about the pair, and a literal is written on both
+     sides. Every message row is `heuristic`.
+   - B: yes. A one-segment literal under 4 characters or on a stoplist links only as a type-name key would.
+
+## Next step
+
+Approve this spec by changing `Status: proposed` to `Status: approved`, then `writing-plans` (lane: feature). The plan
+adds `security-and-hardening` and the `security-auditor` agent: the slice adds worker readers of untrusted code and
+opens sibling stores in a new place. Add a backlog item `issue-117-topology` (K9d-topology) when this spec is approved.
