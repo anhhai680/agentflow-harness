@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import dataclasses
+import json
+import sqlite3
+from pathlib import Path
 
 import pytest
 import test_graph_k9_csharp as k9_csharp
 import test_graph_k9_node as k9_node
-from conftest import PYTHON_CONFIG
+import yaml
+from conftest import PYTHON_CONFIG, SPARSE_PACK
+from test_graph_build import make_repo, read, store_of
+from test_graph_languages import edges_of, short
+from test_portability import DENYLIST
 
+from agentflow import context_pack, graph_build, graph_pin, graph_store, graph_walk, pack
+from agentflow import flow as flow_cli
 from agentflow.config import GraphPolicy, load_config
-from agentflow.graph_model import Bind, Def, Facts, Ref, Route
+from agentflow.graph_model import Bind, Def, Edge, Facts, Node, Ref, Route
 from agentflow.graph_python import extract
 from agentflow.graph_resolve import ScriptScope, _Lookups, resolve
 from agentflow.tests.test_graph_resolve import Idx
@@ -494,3 +503,197 @@ def test_the_fallback_is_python_only_here():
     ts = Facts(lang="typescript", defs=(Def("f", "function", 1, 3, "", "", True),), refs=(Ref("a.ship", 2, "f", "call"),))
     other = Facts(lang="typescript", defs=(Def("C", "class", 1, 3, "", "", True), Def("C.ship", "method", 2, 3, "", "", True)))
     assert not _kinds(_resolve_one("a.ts", ts, {"b.ts": other}), "calls")  # TypeScript never falls back
+
+
+# --- the fixtures end to end: `fixtures/graph/k9-python`, real git, `graph_build.build` ---
+
+PY_ROOT = Path(__file__).parent / "fixtures" / "graph" / "k9-python"
+PY_EXPECTED = ("expected_edges.yaml", "expected_flow.yaml", ".DS_Store")
+PY_KINDS = ("handled_by", "calls", "inherits", "binds", "stores")
+PY_NEW_KINDS = ("handled_by", "calls", "inherits", "binds", "stores", "renders")  # the kinds K2 and K3 never read
+ROUTE = "http:POST:/orders"
+
+
+def py_files() -> dict[str, bytes]:
+    return {p.relative_to(PY_ROOT).as_posix(): p.read_bytes() for p in sorted(PY_ROOT.rglob("*"))
+            if p.is_file() and p.name not in PY_EXPECTED and "__pycache__" not in p.parts}
+
+
+def py_expected(name: str = "expected_edges.yaml") -> dict:
+    return yaml.safe_load((PY_ROOT / name).read_text(encoding="utf-8"))
+
+
+def py_pack_bytes() -> bytes:
+    config = {**SPARSE_PACK, "graph": {"enabled": True}, "paths": {"state_dir": "../graph-state"},
+              "project": {"base_branch": "main"}}
+    return yaml.safe_dump(config, sort_keys=False).encode("utf-8")
+
+
+def py_indexed(where: Path, name: str = "repo") -> Path:
+    """The fixture and a pack in a git repository `where/<name>`, indexed (the state dir is `where/graph-state`)."""
+    repo = make_repo(where, {**py_files(), ".agentflow/config.yaml": py_pack_bytes()}, name)
+    graph_build.build(repo, load_config(repo / ".agentflow" / "config.yaml"), download=False)
+    return repo
+
+
+@pytest.fixture(scope="module")
+def python_fixture(tmp_path_factory) -> Path:
+    return py_indexed(tmp_path_factory.mktemp("k9c-py"))
+
+
+@pytest.fixture(autouse=True)
+def outside_a_run(monkeypatch):
+    """The suite may itself run inside an agentflow session: the CLI would then read that run's snapshot."""
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv(graph_pin.ENV, raising=False)
+
+
+def py_edges(repo: Path) -> list[tuple[str, str, str, str, str]]:
+    return sorted(edges_of(repo))
+
+
+def py_of_kind(edges, kind: str) -> list[tuple[str, str, str]]:
+    return sorted((src, dst, confidence) for k, src, dst, confidence, _ in edges if k == kind)
+
+
+def py_walked(repo: Path, target: str, direction: str = "out"):
+    def run(conn):
+        found = graph_walk.resolve(conn, "flow", target)
+        assert isinstance(found, graph_walk.Target), found
+        return graph_walk.flow(conn, found, 4, 60, None, "", direction=direction)
+
+    return read(repo, run)
+
+
+def py_flow_edges(repo: Path, sub) -> set[tuple[str, str, str, str]]:
+    return {(short(repo, e.src), short(repo, e.dst), e.kind, "heuristic" if e.heuristic else "exact") for e in sub.edges}
+
+
+def py_keys(repo: Path, sub) -> list[str]:
+    return [short(repo, n.key) for n in sub.nodes]
+
+
+def py_cli(capsys, repo: Path, *argv: str) -> tuple[int, str]:
+    code = flow_cli.main(["-C", str(repo), "graph", *argv])
+    return code, capsys.readouterr().out
+
+
+def test_fixture_is_complete_and_portable(python_fixture):
+    files = py_files()
+    assert len(files) + 2 <= 30
+    expected = py_expected()
+    assert set(expected) == {"language", "routes", *PY_KINDS}
+    nodes = {short(python_fixture, row[0]) for row in read(python_fixture, graph_store.dump)["nodes"]}
+    wanted = {f"route:{path}#{key}" for path, keys in expected["routes"].items() for key in keys}
+    for kind in PY_KINDS:
+        rows = [tuple(row) for row in expected[kind]]
+        assert rows and len(set(rows)) == len(rows), kind
+        assert all(len(row) == 3 and row[2] in ("exact", "heuristic") for row in rows), kind
+        wanted |= {node for row in rows for node in row[:2]}
+    assert wanted <= nodes, sorted(wanted - nodes)
+    assert {n for n in nodes if n.startswith("route:")} == {w for w in wanted if w.startswith("route:")}
+    flow = py_expected("expected_flow.yaml")
+    assert set(flow) == {"language", "post_target", "entity", "post", "post_order", "never", "in", "django"}
+    texts = [*(p.read_text(encoding="utf-8") for p in PY_ROOT.rglob("*") if p.is_file() and p.name != ".DS_Store")]
+    assert not [line for text in texts for line in text.splitlines() if DENYLIST.search(line)]
+
+
+@pytest.mark.parametrize("kind", PY_KINDS)
+def test_edges_match_expected(kind, python_fixture):
+    """Success criterion: each kind is exactly the hand-written set, confidences included."""
+    got = py_of_kind(py_edges(python_fixture), kind)
+    assert len(got) == len(set(got))
+    assert got == sorted(tuple(row) for row in py_expected()[kind])
+
+
+def test_the_same_files_make_no_other_new_kind(python_fixture):
+    assert {k for k, *_ in py_edges(python_fixture)} & set(PY_NEW_KINDS) == set(PY_KINDS)  # no `renders` for Python
+
+
+def test_fastapi_flow(python_fixture):
+    """Success criterion 1: route, handler (`exact`), provider, service method, the declared implementation (`exact`,
+    first) and the undeclared one (`heuristic`), the entity: and no fallback."""
+    spec = py_expected("expected_flow.yaml")
+    sub = py_walked(python_fixture, spec["post_target"])
+    assert py_flow_edges(python_fixture, sub) == {tuple(row) for row in spec["post"]}
+    keys = py_keys(python_fixture, sub)
+    assert not set(spec["never"]) & set(keys)
+    declared, other = spec["post_order"]
+    assert keys.index(declared) < keys.index(other)  # the `exact` branch is listed before the `heuristic` one
+    assert sub.fallback == () and not sub.stopped and sub.more == 0
+
+
+def test_in_from_the_entity_reaches_the_route(python_fixture):
+    spec = py_expected("expected_flow.yaml")
+    sub = py_walked(python_fixture, f"{pack.repo_id(python_fixture)}:{spec['entity']}", "in")
+    keys = py_keys(python_fixture, sub)
+    assert set(spec["in"]) <= set(keys), set(spec["in"]) - set(keys)
+    assert sub.fallback == ()
+    assert "route:shop/api.py#http:POST:/orders" in keys
+
+
+def test_django_flows_reach_the_model(python_fixture):
+    """Success criterion 2: from both views, through the route's `handled_by`, to the model the view queries."""
+    for target, rows in py_expected("expected_flow.yaml")["django"].items():
+        sub = py_walked(python_fixture, target)
+        assert py_flow_edges(python_fixture, sub) == {tuple(row) for row in rows}, target
+        assert "symbol:blog/models.py#Article" in py_keys(python_fixture, sub) and sub.fallback == ()
+
+
+def test_a_non_literal_re_path_and_another_files_include_make_no_route(python_fixture):
+    keys = {short(python_fixture, row[0]) for row in read(python_fixture, graph_store.dump)["nodes"]}
+    routes = {k for k in keys if k.startswith("route:blog/")}
+    assert routes == {"route:blog/urls.py#http:ANY:/archive/:", "route:blog/urls.py#http:ANY:/articles",
+                      "route:blog/urls.py#http:ANY:/articles/:", "route:blog/shop/urls.py#http:ANY:/cart"}
+    assert not any("legacy" in k for k in routes)  # `(\d+|new)` is not segments and named groups
+
+
+def test_the_cli_prints_no_fallback_note(python_fixture, capsys):
+    code, out = py_cli(capsys, python_fixture, "flow", ROUTE)
+    assert code == 0 and "note:" not in out and "references (heuristic)" not in out
+    assert "create_order" in out and "OrderService.place" in out and "SqlOrderService.place" in out
+    code, as_json = py_cli(capsys, python_fixture, "flow", ROUTE, "--json")
+    assert code == 0 and json.loads(as_json)["fallback"] == []
+
+
+def test_the_index_is_the_same_twice(tmp_path, monkeypatch):
+    """The same facts make the same edges of the five kinds, built into two state dirs."""
+    runs = []
+    for name in ("one", "two"):
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / f"state-{name}"))
+        (tmp_path / name).mkdir()
+        runs.append(py_edges(py_indexed(tmp_path / name)))
+    first, second = ([e for e in edges if e[0] in PY_KINDS] for edges in runs)
+    assert first and first == second
+    assert {k for k, *_ in first} == set(PY_KINDS)
+
+
+def _pack_text(rows: dict, kinds_out: tuple[str, ...]) -> str:
+    """The context pack of every symbol, route and file as a seed, from the stored rows minus the edges of `kinds_out`."""
+    nodes = {row[0]: Node(*row[:9]) for row in rows["nodes"]}
+    edges = [Edge(*row) for row in rows["edges"] if row[2] not in kinds_out]
+    seeds = [context_pack.Seed(node_id, 1.0) for node_id in sorted(nodes)]
+    return context_pack.select(seeds, context_pack.Subgraph(nodes, edges), "0123456789ab", 100_000).text
+
+
+def test_context_pack_and_impact_unchanged_by_new_edge_kinds(tmp_path, capsys):
+    """Decision 1: K2's pointer lines and K3's impact groups read `references`, `imports`, `tests` and the routes, so the
+    new kinds' edges, taken out of the store, change neither."""
+    repo = py_indexed(tmp_path)
+    rows = read(repo, graph_store.dump)
+    assert {e[2] for e in rows["edges"]} >= set(PY_KINDS)
+    argv = ["impact", "--path", "shop/api.py", "--path", "blog/urls.py"]
+    code, before = py_cli(capsys, repo, *argv)
+    assert code == 0 and "POST /orders (shop/api.py:9)" in before and "ANY /articles (blog/urls.py:7)" in before
+    assert "- shop/tests/test_api.py references shop/api.py" in before  # the mention the new `calls` edge sits beside
+    full = _pack_text(rows, ())
+    assert "shop/api.py:" in full and "referenced from" in full  # the pack is not empty
+    assert _pack_text(rows, PY_NEW_KINDS) == full
+    conn = sqlite3.connect(store_of(repo))
+    try:
+        with conn:
+            conn.executemany("DELETE FROM edges WHERE kind = ?", [(kind,) for kind in PY_NEW_KINDS])
+    finally:
+        conn.close()
+    assert not {e[2] for e in read(repo, graph_store.dump)["edges"]} & set(PY_NEW_KINDS)
+    assert py_cli(capsys, repo, *argv) == (0, before)

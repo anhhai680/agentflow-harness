@@ -266,9 +266,10 @@ def test_flow_from_a_route_starts_at_its_handler(conn):
     assert nodes["route GET /users/_"].layer == 0 and nodes["symbol get_user"].layer == 0
     assert "file api/routes.py" not in nodes  # no walk starts at a whole file for a route any more
     assert ("route GET /users/_", "symbol get_user", "handled_by", False) in edges  # K9c: the decorator's function, stored, exact
-    assert nodes["symbol RunCapHold"].layer == 1  # Python is a fallback language: a reference is a step
-    assert ("symbol get_user", "symbol RunCapHold", "references", True) in edges
-    assert sub.fallback == ("python",)
+    assert nodes["symbol RunCapHold"].layer == 1  # Python has call facts: building a class is a `calls` step, not a mention
+    assert ("symbol get_user", "symbol RunCapHold", "calls", False) in edges
+    assert not any(kind == "references" for _, _, kind, _ in edges)
+    assert sub.fallback == ()
     assert not sub.stopped and sub.more == 0
     shallow = graph_walk.flow(conn, target(conn, "flow", ROUTE), 0, 60, None, "")  # the walk stops at depth
     assert {n.layer for n in shallow.nodes} == {0} and "symbol RunCapHold" not in by_label(shallow)

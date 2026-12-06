@@ -1,0 +1,83 @@
+# Hand-written from docs/agentflow-issue-116-proposal.md (K9c-py: "Design" 1 to 5 and "Testing strategy") and the sources
+# next to this file, never generated from the code's output. A failure in test_graph_resolve_k9c.py is a bug in the walker
+# or the resolver, not in this file.
+#
+# What the fixture holds (each name is invented):
+# - shop (FastAPI and SQLAlchemy): `api.py` has a router with the prefix `/orders` and `create_order`, which takes
+#   `svc: OrderService = Depends(get_order_service)` and calls `svc.place`. `deps.py` has the providers: `get_order_service`
+#   is declared to return `SqlOrderService` and takes `Depends(get_repo)`. `services.py` has the abstract `OrderService(ABC)`,
+#   its implementation `SqlOrderService` (a typed `self.repo`, built `Order`) that `get_order_service` returns, and
+#   `CachedOrderService`, which nothing registers. `notify.py` has a `Notifier` Protocol with two subclasses. `models.py`
+#   has the entity `Order` (`__tablename__`, `Mapped`) and `repo.py` the repository that queries it (`select(Order)`,
+#   `session.add(order)`). `tests/test_api.py` calls `create_order`.
+# - blog (Django): `urls.py` has a same-file `include` of a local list (the prefix `articles/` applies), two `re_path`s (one
+#   reads as segments, one with an alternation does not and makes no route) and an `include("blog.shop.urls")`, which gives
+#   no prefix to the routes of `shop/urls.py`. `views.py` has a function view, a class-based view with `get` and `post`, and
+#   queries `Article` through `Article.objects.filter`, `Article.objects.create` and `get_object_or_404`.
+# Every edge is `[src, dst, confidence]` with node ids as `<kind>:<path>#<name>`. An `exact` edge needs one target; an abstract
+# type's edge to each class that names it in a base list, and every store, are `heuristic`. A call that builds a class is a
+# `calls` edge to the class.
+language: python
+
+# The route nodes, by the file that holds each: an `http:<METHOD>:<template>` key (a parameter is `:`, a Django route is `ANY`).
+routes:
+  blog/shop/urls.py:
+    - "http:ANY:/cart"
+  blog/urls.py:
+    - "http:ANY:/archive/:"
+    - "http:ANY:/articles"
+    - "http:ANY:/articles/:"
+  shop/api.py:
+    - "http:POST:/orders"
+
+# Route to the function or method that answers it. A class-based view is handled by each verb method it defines.
+handled_by:
+  - ["route:blog/shop/urls.py#http:ANY:/cart", "symbol:blog/views.py#cart", exact]
+  - ["route:blog/urls.py#http:ANY:/archive/:", "symbol:blog/views.py#archive", exact]
+  - ["route:blog/urls.py#http:ANY:/articles", "symbol:blog/views.py#ArticleList.get", exact]
+  - ["route:blog/urls.py#http:ANY:/articles", "symbol:blog/views.py#ArticleList.post", exact]
+  - ["route:blog/urls.py#http:ANY:/articles/:", "symbol:blog/views.py#article_detail", exact]
+  - ["route:shop/api.py#http:POST:/orders", "symbol:shop/api.py#create_order", exact]
+
+# Caller to callee: a `Depends` provider (one edge to the function), a method call through a typed parameter or field, a
+# call that builds a class (the class), and a call from the test. A call on the session (`self.session.add`) leaves the
+# repository, and `add` is on the stoplist besides.
+calls:
+  - ["symbol:shop/api.py#create_order", "symbol:shop/deps.py#get_order_service", exact]
+  - ["symbol:shop/api.py#create_order", "symbol:shop/services.py#OrderService.place", exact]
+  - ["symbol:shop/deps.py#get_order_service", "symbol:shop/deps.py#get_repo", exact]
+  - ["symbol:shop/deps.py#get_order_service", "symbol:shop/services.py#SqlOrderService", exact]
+  - ["symbol:shop/deps.py#get_repo", "symbol:shop/repo.py#OrderRepo", exact]
+  - ["symbol:shop/services.py#CachedOrderService.place", "symbol:shop/models.py#Order", exact]
+  - ["symbol:shop/services.py#SqlOrderService.place", "symbol:shop/models.py#Order", exact]
+  - ["symbol:shop/services.py#SqlOrderService.place", "symbol:shop/repo.py#OrderRepo.add", exact]
+  - ["symbol:shop/tests/test_api.py#test_create_order_places_through_the_service", "symbol:shop/api.py#create_order", exact]
+  - ["symbol:shop/tests/test_api.py#test_create_order_places_through_the_service", "symbol:shop/services.py#CachedOrderService", exact]
+
+# Class to each class in its base list that the repository defines (`ABC`, `Protocol`, `DeclarativeBase` and `View` are not in it).
+inherits:
+  - ["symbol:shop/models.py#Order", "symbol:shop/models.py#Base", exact]
+  - ["symbol:shop/notify.py#EmailNotifier", "symbol:shop/notify.py#Notifier", exact]
+  - ["symbol:shop/notify.py#SmsNotifier", "symbol:shop/notify.py#Notifier", exact]
+  - ["symbol:shop/services.py#CachedOrderService", "symbol:shop/services.py#OrderService", exact]
+  - ["symbol:shop/services.py#SqlOrderService", "symbol:shop/services.py#OrderService", exact]
+
+# A `Depends` registration (exact, from api.py: the parameter's annotation `OrderService`, the provider's declared type
+# `SqlOrderService`) and an abstract type to each class that names it in a base list (heuristic, from the abstract type's own
+# file: so the registered pair has both rows, the undeclared `CachedOrderService` and each Protocol implementation only the
+# heuristic one). A Protocol is never matched structurally.
+binds:
+  - ["symbol:shop/notify.py#Notifier", "symbol:shop/notify.py#EmailNotifier", heuristic]
+  - ["symbol:shop/notify.py#Notifier", "symbol:shop/notify.py#SmsNotifier", heuristic]
+  - ["symbol:shop/services.py#OrderService", "symbol:shop/services.py#CachedOrderService", heuristic]
+  - ["symbol:shop/services.py#OrderService", "symbol:shop/services.py#SqlOrderService", exact]
+  - ["symbol:shop/services.py#OrderService", "symbol:shop/services.py#SqlOrderService", heuristic]
+
+# A `select(Order)` or `session.add(order)` on a typed session, and `Article.objects.<m>` or `get_object_or_404(Article, ...)`,
+# store the entity. A class built inline (`Order(**body)`) stores nothing.
+stores:
+  - ["symbol:blog/views.py#ArticleList.get", "symbol:blog/models.py#Article", heuristic]
+  - ["symbol:blog/views.py#ArticleList.post", "symbol:blog/models.py#Article", heuristic]
+  - ["symbol:blog/views.py#article_detail", "symbol:blog/models.py#Article", heuristic]
+  - ["symbol:shop/repo.py#OrderRepo.add", "symbol:shop/models.py#Order", heuristic]
+  - ["symbol:shop/repo.py#OrderRepo.list", "symbol:shop/models.py#Order", heuristic]

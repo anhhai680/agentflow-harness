@@ -683,7 +683,7 @@ has `def get_order_service(repo: OrderRepo = Depends(get_repo)) -> SqlOrderServi
 and `add`/`list` using `self.session.add(order)` and `select(Order)`; `tests/test_api.py` imports `api`. The Django app
 per spec "Testing strategy". Every name is invented and passes `test_portability.py`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_fixture_is_complete_and_portable(): ...          # every expected node exists; DENYLIST clean
@@ -702,15 +702,15 @@ def test_the_index_is_the_same_twice(tmp_path, cfg, monkeypatch): ...
 def test_context_pack_and_impact_unchanged_by_new_edge_kinds(): ...  # K2/K3 output over the fixture ignores the new kinds (Decision 1)
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_k9c.py agentflow/tests/test_graph_flow_k9b.py --import-mode=prepend -q`. Expected: FAIL (`sub.fallback == ("python",)`; no `k9b/java`).
+- [x] **Step 2: Run the tests to verify they fail** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_k9c.py agentflow/tests/test_graph_flow_k9b.py --import-mode=prepend -q`. Expected: FAIL (`sub.fallback == ("python",)`; no `k9b/java`).
 
-- [ ] **Step 3: Implement**: write the fixtures and YAML by hand; fix the resolver or walker where a fixture edge is
+- [x] **Step 3: Implement**: write the fixtures and YAML by hand; fix the resolver or walker where a fixture edge is
 missing (a failure is a code bug, not a YAML bug); only once `test_fastapi_flow` and the Django flow pass, change
 `CALL_FACT_LANGS`. Move the K9b fallback cases.
 
-- [ ] **Step 4: Run the tests to verify they pass** — the Step 2 command plus `agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_portability.py`. Expected: PASS.
+- [x] **Step 4: Run the tests to verify they pass** — the Step 2 command plus `agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_portability.py`. Expected: PASS.
 
-- [ ] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
+- [x] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
 
 ---
 
