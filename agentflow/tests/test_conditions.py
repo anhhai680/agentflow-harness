@@ -199,6 +199,23 @@ def test_default_open_questions_stop_at_any_resolved_heading(cfg, tmp_path, head
     assert r.value is False and r.reason == "0 open items, 1 resolved"
 
 
+def test_default_open_questions_ignore_plain_prose_above_resolved(cfg, tmp_path):
+    """Plain prose above a `Resolved` marker is a note, not an open question (issue #112)."""
+    defaults = Path(__file__).resolve().parents[1] / "defaults" / "config.yaml"
+    check = yaml.safe_load(defaults.read_text(encoding="utf-8"))["conditions"]["spec_has_open_questions"]
+    spec = tmp_path / "docs" / "specs" / "SPEC-x.md"
+    spec.parent.mkdir(parents=True)
+    spec.write_text(
+        "# Spec\n\n## Open Questions\n\n"
+        "Every question was settled in the grilling session.\n"
+        "The record is kept below for the reviewers.\n\n"
+        "**Resolved (2026-11-17, grilling)**\n\n- **Q1 (answered A): a key.** Decided.\n\n## Next\n",
+        encoding="utf-8",
+    )
+    r = evaluate(cfg, check, make_ctx(cfg, tmp_path, "feature", {"module": "x", "spec": "docs/specs/SPEC-x.md"}))
+    assert r.value is False and r.reason == "0 open items, 1 resolved"
+
+
 # ------------------------------------------------------------------ composition
 
 

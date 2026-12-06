@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.47] - 2026-12-06
+
+### Fixed
+
+- A `section_items` check (the default `spec_has_open_questions`) counts only list items, headings and lines ending in `?` above its `stop_at` marker, so plain prose above a `**Resolved …**` marker is no longer read as an open question (issue #112).
+
 ## [3.46] - 2026-12-06
 
 ### Added
