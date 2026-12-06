@@ -5,9 +5,11 @@ no label can close a Mermaid label or start a directive, whatever a node's name 
 """
 from __future__ import annotations
 
+import hashlib
+import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from agentflow.graph_model import NODE_KINDS
 from agentflow.graph_walk import DEdge, DNode, Indexed, Subgraph
@@ -18,6 +20,23 @@ MAX_NODES_LIMIT = 300
 KIND_ORDER = NODE_KINDS + ("repo", "link")  # the kept order's kind rank (§4)
 CLICKABLE = ("file", "doc", "package", "symbol", "route", "item")  # a node whose store key reaches the browser (§7)
 KEY_MAX = 512
+MAP_MAX_NODES = 150  # graph_view's default for repos, module and neighbours
+CLUSTERS = ("dir", "links")
+CLUSTER_DEPTH = 2
+PROPAGATION_ROUNDS = 10
+CLUSTERS_MAX = 24
+CYCLE_KINDS = ("imports", "calls")
+SEED_BUCKETS = (17, 60, 150, 300)
+SEED_SPREAD = 12
+SEED_RING = 3
+REPO_ATTRS = ("id", "files", "routes", "language", "has_pack", "commit", "indexed_on",
+              "links_package", "links_module", "links_proto", "links_http")
+LINK_ATTRS = ("provider", "provider_path", "package_path", "key", "grain", "consumer_path", "line", "confidence",
+              "rows")
+_ATTRS = {"repo": REPO_ATTRS, "link": LINK_ATTRS}
+_INT_ATTRS = frozenset({"files", "routes", "links_package", "links_module", "links_proto", "links_http", "line",
+                        "rows"})
+_BOOL_ATTRS = frozenset({"has_pack"})
 _SYNTAX = re.compile(r"[^A-Za-z0-9 _.,:/()@+=*-]+")
 _RUNS = re.compile(r"_+")
 
@@ -35,6 +54,13 @@ class Diagram:
     indexed: tuple[Indexed, ...]
     target: str = ""  # the target as typed, for the header only; "" for `repos` and the run page's trace
     direction: str = ""  # a flow's walk direction ("out" or "in"); "" for every other view
+    degree: Mapping[str, int] = field(default_factory=dict)  # DNode.key -> sum of `count` over the kept edges touching it
+    cluster: Mapping[str, str] = field(default_factory=dict)  # DNode.key -> "c0", ...; absent when in no listed cluster
+    clusters: tuple[tuple[str, str, int], ...] = ()  # (id "c0", cleaned label, more)
+    cycles: frozenset[tuple[str, str]] = frozenset()  # (src, dst) of each kept CYCLE_KINDS edge inside a cycle
+    seed: Mapping[str, tuple[int, int]] = field(default_factory=dict)  # DNode.key -> (x, y), centred on (0, 0)
+    tests: tuple[str, ...] = ()  # the walk's `path:line` tests, for the JSON only
+    tests_total: int = 0
 
 
 def clean(text: str, limit: int = 80) -> str:
@@ -83,8 +109,130 @@ def _flow_label(n: DNode) -> str:
     return clean(n.label, 80 - len(marks)) + marks
 
 
-def build(sub: Subgraph, max_nodes: int = MAX_NODES, *, target: str = "") -> Diagram:
-    """The cap (§4), the ids, the cleaned labels and the layout of a walk."""
+def _directory(path: str) -> str:
+    """A path's directory cut to its first `CLUSTER_DEPTH` segments; "." for a file at the root."""
+    head = "/".join(path.rpartition("/")[0].split("/")[:CLUSTER_DEPTH])
+    return head or "."
+
+
+def _propagate(kept: list[DNode], edges: list[DEdge]) -> dict[str, int]:
+    """Label propagation over the kept edges taken as undirected: each node starts with its kept index, and for
+    `PROPAGATION_ROUNDS` rounds in kept order takes, in place, the label most of its neighbours hold (ties to the
+    smallest). A node with no neighbour keeps its own."""
+    index = {n.key: i for i, n in enumerate(kept)}
+    near: dict[str, set[str]] = {n.key: set() for n in kept}
+    for e in edges:
+        if e.src != e.dst:
+            near[e.src].add(e.dst)
+            near[e.dst].add(e.src)
+    label = dict(index)
+    for _ in range(PROPAGATION_ROUNDS):
+        for n in kept:
+            votes: dict[int, int] = {}
+            for other in near[n.key]:
+                votes[label[other]] = votes.get(label[other], 0) + 1
+            if votes:
+                label[n.key] = min(votes, key=lambda lab: (-votes[lab], lab))
+    return label
+
+
+def _clusters(kept: list[DNode], edges: list[DEdge], degree: Mapping[str, int], mode: str):
+    """The listed clusters (groups of 2 or more, by size then label, at most `CLUSTERS_MAX`) and each member's id."""
+    groups: dict[object, list[DNode]] = {}
+    if mode == "dir":
+        for n in kept:
+            if n.path:
+                groups.setdefault(_directory(n.path), []).append(n)
+    else:
+        label = _propagate(kept, edges)
+        for n in kept:
+            groups.setdefault(label[n.key], []).append(n)
+    listed = sorted((g for g in groups.items() if len(g[1]) >= 2), key=lambda g: (-len(g[1]), g[0]))[:CLUSTERS_MAX]
+    clusters, member = [], {}
+    for i, (label, nodes) in enumerate(listed):
+        name = label if mode == "dir" else max(nodes, key=lambda n: degree[n.key]).label  # max keeps the first of a tie
+        clusters.append((f"c{i}", clean(str(name)), 0))
+        for n in nodes:
+            member[n.key] = f"c{i}"
+    return tuple(clusters), member
+
+
+def _cycles(kept: list[DNode], edges: list[DEdge]) -> frozenset[tuple[str, str]]:
+    """The kept `CYCLE_KINDS` edges whose ends share a strongly connected component of 2 or more nodes (iterative
+    Tarjan: a hostile graph cannot reach the recursion limit)."""
+    pairs = [e for e in edges if e.kind in CYCLE_KINDS]
+    out: dict[str, list[str]] = {n.key: [] for n in kept}
+    for e in pairs:
+        out[e.src].append(e.dst)
+    number: dict[str, int] = {}
+    low: dict[str, int] = {}
+    on_stack: set[str] = set()
+    stack: list[str] = []
+    component: dict[str, int] = {}
+    size: dict[int, int] = {}
+    for root in out:
+        if root in number:
+            continue
+        number[root] = low[root] = len(number)
+        stack.append(root)
+        on_stack.add(root)
+        work = [(root, iter(out[root]))]
+        while work:
+            key, it = work[-1]
+            advanced = False
+            for nxt in it:
+                if nxt not in number:
+                    number[nxt] = low[nxt] = len(number)
+                    stack.append(nxt)
+                    on_stack.add(nxt)
+                    work.append((nxt, iter(out[nxt])))
+                    advanced = True
+                    break
+                if nxt in on_stack:
+                    low[key] = min(low[key], number[nxt])
+            if advanced:
+                continue
+            work.pop()
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[key])
+            if low[key] == number[key]:
+                cid = len(size)
+                size[cid] = 0
+                while True:
+                    top = stack.pop()
+                    on_stack.discard(top)
+                    component[top] = cid
+                    size[cid] += 1
+                    if top == key:
+                        break
+    return frozenset((e.src, e.dst) for e in pairs if component[e.src] == component[e.dst] and size[component[e.src]] >= 2)
+
+
+def _seeds(kept: list[DNode], clusters: tuple[tuple[str, str, int], ...], member: Mapping[str, str]):
+    """Each node's start position: a pure function of its key, its cluster's place on the ring and the node count."""
+    bucket = next((b for b in SEED_BUCKETS if b >= len(kept)), SEED_BUCKETS[-1])
+    spread = SEED_SPREAD * math.sqrt(bucket)
+    count = len(clusters)
+    centre = {}
+    for i, (cid, _label, _more) in enumerate(clusters):
+        turn = 2 * math.pi * i / count
+        centre[cid] = (SEED_RING * spread * math.cos(turn), SEED_RING * spread * math.sin(turn))
+    seed = {}
+    for n in kept:
+        cx, cy = centre.get(member.get(n.key, ""), (0.0, 0.0))
+        h = hashlib.sha256(n.key.encode("utf-8", "surrogatepass")).digest()
+        angle = 2 * math.pi * int.from_bytes(h[0:4], "big") / 2**32
+        radius = spread * math.sqrt(int.from_bytes(h[4:8], "big") / 2**32)
+        seed[n.key] = (round(cx + radius * math.cos(angle)), round(cy + radius * math.sin(angle)))
+    return seed
+
+
+def build(sub: Subgraph, max_nodes: int = MAX_NODES, *, target: str = "", cluster: str = "dir") -> Diagram:
+    """The cap (§4), the ids, the cleaned labels and the layout of a walk, with K9v's degree, clusters, cycles and
+    seeds."""
+    if cluster not in CLUSTERS:
+        raise ValueError("cluster must be one of " + ", ".join(CLUSTERS))
     cleaned = [replace(n, label=_flow_label(n), group=clean(n.group)) for n in sub.nodes]
     ranked = sorted(cleaned, key=lambda n: (n.layer, _rank(n.kind), n.key))
     root_layer = 1 if sub.view == "trace" else 0  # a trace's layer 0 is the item's dependencies; the item is layer 1
@@ -97,9 +245,15 @@ def build(sub: Subgraph, max_nodes: int = MAX_NODES, *, target: str = "") -> Dia
         (replace(e, label=clean(e.label)) for e in sub.edges if e.src in ids and e.dst in ids),
         key=lambda e: (int(ids[e.src][1:]), int(ids[e.dst][1:]), e.label, e.heuristic, e.kind),
     )
+    degree = {n.key: 0 for n in kept}
+    for e in edges:
+        degree[e.src] += e.count
+        degree[e.dst] += e.count
+    clusters, member = _clusters(kept, edges, degree, cluster)
     return Diagram(sub.view, tuple(kept), ids, groups, tuple(edges), _layout(kept, edges),
                    len(ranked) - len(kept) + sub.more, sub.stopped, tuple(sub.indexed), target,
-                   sub.direction if sub.view == "flow" else "")
+                   sub.direction if sub.view == "flow" else "", degree, member, clusters, _cycles(kept, edges),
+                   _seeds(kept, clusters, member), tuple(sub.tests), sub.tests_total)
 
 
 def _indexed_line(indexed: tuple[Indexed, ...]) -> str:
@@ -143,8 +297,28 @@ def mermaid(d: Diagram) -> str:
     return "\n".join(lines) + "\n"
 
 
-def as_json(d: Diagram) -> dict:
-    """The diagram's JSON shape (§7): edges name nodes by id, and only a clickable node carries its store key."""
+def _attrs(n: DNode, given: Mapping[str, Mapping[str, object]]) -> dict:
+    """A repo or link node's flat attrs: exactly the fixed keys, each value kept only if it has the key's type."""
+    keys = _ATTRS.get(n.kind)
+    if keys is None:
+        return {}
+    have = given.get(n.key) or {}
+    out: dict = {}
+    for key in keys:
+        value = have.get(key)
+        if key in _INT_ATTRS:
+            out[key] = value if type(value) is int else 0
+        elif key in _BOOL_ATTRS:
+            out[key] = value if type(value) is bool else False
+        else:
+            out[key] = clean(value, 80) if isinstance(value, str) else ""
+    return out
+
+
+def as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None) -> dict:
+    """The diagram's JSON shape (§7): edges name nodes by id, and only a clickable node carries its store key.
+    `attrs` is keyed by `DNode.key` and read only for `repo` and `link` nodes."""
+    given = attrs or {}
     group_id = {label: gid for gid, label in d.groups}
     nodes = []
     for n in d.nodes:
@@ -161,6 +335,10 @@ def as_json(d: Diagram) -> dict:
             "leaves": n.leaves,
             "branches": n.branches,
             "cut": n.cut,
+            "degree": d.degree.get(n.key, 0),
+            "cluster": d.cluster.get(n.key, ""),
+            "seed": list(d.seed.get(n.key, (0, 0))),
+            "attrs": _attrs(n, given),
         })
     return {
         "view": d.view,
@@ -168,9 +346,14 @@ def as_json(d: Diagram) -> dict:
         "indexed": [{"repo": i.repo, "commit": i.commit, "indexed_on": i.indexed_on} for i in d.indexed],
         "nodes": nodes,
         "groups": [{"id": gid, "label": label} for gid, label in d.groups],
-        "edges": [{"src": d.ids[e.src], "dst": d.ids[e.dst], "label": clean(e.label), "dashed": e.heuristic}
+        "edges": [{"src": d.ids[e.src], "dst": d.ids[e.dst], "label": clean(e.label),
+                   "dashed": e.heuristic or e.proposed, "kind": e.kind, "count": e.count,
+                   "cycle": e.kind in CYCLE_KINDS and (e.src, e.dst) in d.cycles, "proposed": e.proposed}
                   for e in d.edges if e.src in d.ids and e.dst in d.ids],
         "more": d.more,
         "more_plus": d.more_plus,
         "mermaid": mermaid(d),
+        "clusters": [{"id": cid, "label": label, "more": more} for cid, label, more in d.clusters],
+        "tests": list(d.tests),
+        "tests_total": d.tests_total,
     }

@@ -5,17 +5,29 @@ import random
 import re
 from dataclasses import replace
 
-from agentflow.graph_diagram import MAX_NODES, MAX_NODES_LIMIT, Diagram, as_json, build, clean, mermaid
+import pytest
+
+from agentflow.graph_diagram import (
+    LINK_ATTRS,
+    MAX_NODES,
+    MAX_NODES_LIMIT,
+    REPO_ATTRS,
+    Diagram,
+    as_json,
+    build,
+    clean,
+    mermaid,
+)
 from agentflow.graph_model import NODE_KINDS
 from agentflow.graph_walk import DEPTHS, HARD_STOP, VIEWS, DEdge, DNode, Indexed, Subgraph
 
 
-def node(key, kind="file", layer=0, group="", current=False, label=""):
-    return DNode(key, kind, label or f"{kind} {key}", layer, group, current)
+def node(key, kind="file", layer=0, group="", current=False, label="", path=""):
+    return DNode(key, kind, label or f"{kind} {key}", layer, group, current, path)
 
 
-def edge(src, dst, label="", heuristic=False, kind="imports"):
-    return DEdge(src, dst, kind, label, heuristic)
+def edge(src, dst, label="", heuristic=False, kind="imports", count=1):
+    return DEdge(src, dst, kind, label, heuristic, count=count)
 
 
 def sub(nodes, edges=(), view="flow", indexed=(), stopped=False):
@@ -233,6 +245,7 @@ def test_mermaid_of_hostile_labels_is_inert():
 
 
 K6_NODE_KEYS = {"id", "key", "kind", "label", "layer", "order", "group", "current"}
+K9_NODE_KEYS = {"leaves", "branches", "cut", "degree", "cluster", "seed", "attrs"}
 
 
 def test_as_json_direction_and_node_keys():
@@ -241,7 +254,7 @@ def test_as_json_direction_and_node_keys():
     for direction in ("out", "in"):
         out = as_json(build(replace(sub(nodes, edges, view="flow"), direction=direction)))
         assert out["direction"] == direction
-        assert all(set(n) == K6_NODE_KEYS | {"leaves", "branches", "cut"} for n in out["nodes"])
+        assert all(set(n) == K6_NODE_KEYS | K9_NODE_KEYS for n in out["nodes"])
         assert all(n["leaves"] is False and n["branches"] == 0 and n["cut"] == 0 for n in out["nodes"])
     for view in ("module", "trace", "repos"):
         out = as_json(build(sub(nodes, edges, view=view)))
@@ -289,14 +302,15 @@ def test_as_json_shape():
              edge("zz", "file:a.py")]
     d = build(sub(nodes, edges, view="module", indexed=[Indexed("", "1a2b3c4d", "2026-12-02")]), 10)
     out = as_json(d)
-    assert list(out) == ["view", "direction", "indexed", "nodes", "groups", "edges", "more", "more_plus", "mermaid"]
+    assert list(out) == ["view", "direction", "indexed", "nodes", "groups", "edges", "more", "more_plus", "mermaid",
+                         "clusters", "tests", "tests_total"]
     assert out["view"] == "module"
     assert out["indexed"] == [{"repo": "", "commit": "1a2b3c4d", "indexed_on": "2026-12-02"}]
     assert out["more"] == 1 and out["more_plus"] is False
     assert out["mermaid"] == mermaid(d)
     assert out["groups"] == [{"id": "s0", "label": "module pkg"}]
     assert len(out["nodes"]) == 10
-    assert all(set(n) == K6_NODE_KEYS | {"leaves", "branches", "cut"} for n in out["nodes"])
+    assert all(set(n) == K6_NODE_KEYS | K9_NODE_KEYS for n in out["nodes"])
     assert [n["id"] for n in out["nodes"]] == [f"n{i}" for i in range(10)]
     by_label = {n["label"]: n for n in out["nodes"]}
     assert by_label["file file:a.py"]["key"] == "file:a.py"
@@ -311,5 +325,178 @@ def test_as_json_shape():
     assert not any(n["id"] == "more" for n in out["nodes"])
     first = by_label["file file:a.py"]
     assert (first["layer"], first["order"]) == (0, 0)
-    assert out["edges"] == [{"src": "n0", "dst": "n1", "label": "imports", "dashed": False},
-                            {"src": "n1", "dst": "n9", "label": "", "dashed": True}]
+    assert out["edges"] == [
+        {"src": "n0", "dst": "n1", "label": "imports", "dashed": False, "kind": "imports", "count": 1,
+         "cycle": False, "proposed": False},
+        {"src": "n1", "dst": "n9", "label": "", "dashed": True, "kind": "imports", "count": 1,
+         "cycle": False, "proposed": False}]
+
+
+def test_degree_is_the_summed_count():
+    d = build(sub([node("a"), node("b"), node("c")], [edge("a", "b", count=3), edge("b", "c")]))
+    assert dict(d.degree) == {"a": 3, "b": 4, "c": 1}
+    assert as_json(d)["nodes"][0]["degree"] == 3
+    assert dict(build(sub([node("a")])).degree) == {"a": 0}
+
+
+def test_dir_clusters_cut_at_two_segments_and_drop_singletons():
+    nodes = [node("a", path="x/y/z/a.py"), node("b", path="x/y/b.py"), node("c", path="q/c.py"), node("r", kind="repo")]
+    d = build(sub(nodes, view="module"))
+    assert d.clusters == (("c0", "x/y", 0),)
+    assert d.cluster == {"a": "c0", "b": "c0"}  # c alone in q is not listed; r has no path, so no cluster
+
+
+def test_a_root_level_file_clusters_under_dot_and_clusters_are_numbered_by_size():
+    nodes = [node("a", path="a.py"), node("b", path="b.py"), node("c", path="p/q/c.py"), node("d", path="p/q/d.py"),
+             node("e", path="p/q/e.py")]
+    d = build(sub(nodes, view="module"))
+    assert d.clusters == (("c0", "p/q", 0), ("c1", ".", 0))
+    assert d.cluster == {"a": "c1", "b": "c1", "c": "c0", "d": "c0", "e": "c0"}
+
+
+def test_at_most_clusters_max_clusters_are_listed():
+    nodes = [node(f"{i}{j}", path=f"d{i:02d}/f{j}.py") for i in range(30) for j in range(2)]
+    d = build(sub(nodes, view="module"), 100)
+    assert len(d.clusters) == 24 and len(d.cluster) == 48
+    assert [c[0] for c in d.clusters] == [f"c{i}" for i in range(24)]
+
+
+def test_links_clusters_are_stable_under_reorder():
+    nodes = [node(k) for k in "abcdef"]
+    edges = [edge("a", "b"), edge("b", "c"), edge("c", "a"), edge("d", "e"), edge("e", "f"), edge("f", "d")]
+    one = build(sub(nodes, edges, view="module"), cluster="links")
+    two = build(sub(list(reversed(nodes)), list(reversed(edges)), view="module"), cluster="links")
+    assert one.clusters == two.clusters and one.cluster == two.cluster and len(one.clusters) == 2
+    assert sorted(one.cluster) == list("abcdef")
+    assert one.cluster["a"] == one.cluster["b"] == one.cluster["c"] != one.cluster["d"] == one.cluster["e"]
+
+
+def test_links_cluster_label_is_that_of_the_highest_degree_node():
+    nodes = [node("a", label="alpha"), node("b", label="bravo"), node("c", label="charlie")]
+    edges = [edge("a", "b", count=5), edge("b", "c")]
+    d = build(sub(nodes, edges, view="module"), cluster="links")
+    assert len(d.clusters) == 1 and d.clusters[0][1] == "bravo"
+
+
+def test_cycles_mark_imports_not_references():
+    nodes = [node(k) for k in "abcxyz"]
+    edges = [edge("a", "b"), edge("b", "c"), edge("c", "a"),
+             edge("x", "y", kind="references"), edge("y", "z", kind="references"), edge("z", "x", kind="references")]
+    d = build(sub(nodes, edges, view="module"))
+    assert d.cycles == {("a", "b"), ("b", "c"), ("c", "a")}
+    marked = {(e["src"], e["dst"]) for e in as_json(d)["edges"] if e["cycle"]}
+    assert len(marked) == 3
+    assert all(not e["cycle"] for e in as_json(d)["edges"] if e["kind"] == "references")
+
+
+def test_a_chain_is_no_cycle_and_a_long_chain_does_not_recurse():
+    nodes = [node(f"n{i:05d}") for i in range(3000)]
+    edges = [edge(f"n{i:05d}", f"n{i + 1:05d}") for i in range(2999)]
+    assert build(sub(nodes, edges, view="module"), 3000).cycles == frozenset()
+    closed = edges + [edge("n02999", "n00000")]
+    assert len(build(sub(nodes, closed, view="module"), 3000).cycles) == 3000
+
+
+def test_a_references_edge_inside_an_imports_cycle_is_not_marked():
+    nodes = [node("a"), node("b")]
+    edges = [edge("a", "b"), edge("b", "a"), edge("a", "b", kind="references", heuristic=True)]
+    body = as_json(build(sub(nodes, edges, view="module")))
+    assert sorted((e["kind"], e["cycle"]) for e in body["edges"]) == [("imports", True), ("imports", True),
+                                                                      ("references", False)]
+
+
+def test_seed_is_stable_and_unmoved_by_an_unrelated_node():
+    nodes = [node("a", path="p/a.py"), node("b", path="p/b.py")]
+    first = build(sub(nodes, view="module")).seed
+    again = build(sub(nodes + [node("r", kind="repo")], view="module")).seed  # no path: joins no cluster
+    assert first == build(sub(nodes, view="module")).seed
+    assert first["a"] == again["a"] and all(isinstance(v, int) for xy in first.values() for v in xy)
+    assert set(first) == {"a", "b"} and first["a"] != first["b"]
+    assert set(again) == {"a", "b", "r"}
+
+
+def test_seed_of_a_clusterless_node_is_within_the_spread_of_the_centre():
+    d = build(sub([node("a"), node("b"), node("c")], view="module"))
+    assert all(x * x + y * y <= (12 * 17**0.5 + 1.5) ** 2 for x, y in d.seed.values())
+
+
+def test_unknown_cluster_raises():
+    with pytest.raises(ValueError, match="cluster must be one of dir, links"):
+        build(sub([node("a")]), cluster="x")
+
+
+def test_as_json_additive_keys_on_every_view():
+    for view in VIEWS:
+        body = as_json(build(sub([node("a"), node("b")], [edge("a", "b")], view=view)))
+        assert body["clusters"] == [] or all(set(c) == {"id", "label", "more"} for c in body["clusters"])
+        assert body["tests"] == [] and body["tests_total"] == 0
+        assert {"degree", "cluster", "seed", "attrs"} <= set(body["nodes"][0])
+        assert body["edges"][0] == {"src": "n0", "dst": "n1", "label": "", "dashed": False,
+                                    "kind": "imports", "count": 1, "cycle": False, "proposed": False}
+
+
+def test_as_json_dashed_is_heuristic_or_proposed():
+    nodes = [node("a"), node("b")]
+    one = DEdge("a", "b", "imports", "", False, True)
+    body = as_json(build(sub(nodes, [one])))
+    assert body["edges"][0]["dashed"] is True and body["edges"][0]["proposed"] is True
+
+
+def test_as_json_tests_and_clusters_come_from_the_walk():
+    nodes = [node("a", path="x/a.py"), node("b", path="x/b.py")]
+    walk = replace(sub(nodes, view="flow"), tests=("t/test_a.py:3",), tests_total=7)
+    body = as_json(build(walk))
+    assert body["tests"] == ["t/test_a.py:3"] and body["tests_total"] == 7
+    assert body["clusters"] == [{"id": "c0", "label": "x", "more": 0}]
+    assert [n["cluster"] for n in body["nodes"]] == ["c0", "c0"]
+
+
+def test_as_json_attrs_are_flat_and_fixed_per_kind():
+    repo = node("repo:r1", kind="repo")
+    d = build(sub([repo, node("link:p:a.py:k", kind="link")], view="repos"))
+    body = as_json(d, {"repo:r1": {"id": "r1", "files": 3, "language": "<b>" + "x" * 200, "evil": {"a": 1}}})
+    attrs = {n["kind"]: n["attrs"] for n in body["nodes"]}
+    assert list(attrs["repo"]) == list(REPO_ATTRS) and attrs["repo"]["files"] == 3 and attrs["repo"]["routes"] == 0
+    assert attrs["repo"]["has_pack"] is False and len(attrs["repo"]["language"]) <= 80 and "<" not in attrs["repo"]["language"]
+    assert attrs["repo"]["id"] == "r1" and "evil" not in attrs["repo"]
+    assert list(attrs["link"]) == list(LINK_ATTRS)
+    assert as_json(build(sub([node("a")])))["nodes"][0]["attrs"] == {}
+
+
+def test_as_json_attrs_of_the_wrong_type_fall_back_to_the_default():
+    d = build(sub([node("repo:r1", kind="repo")], view="repos"))
+    given = {"id": 5, "files": True, "routes": "9", "language": ["x"], "has_pack": 1, "commit": "abc",
+             "links_http": 4, "indexed_on": "2026-12-05"}
+    got = as_json(d, {"repo:r1": given})["nodes"][0]["attrs"]
+    assert (got["id"], got["files"], got["routes"], got["language"], got["has_pack"]) == ("", 0, 0, "", False)
+    assert (got["commit"], got["links_http"], got["indexed_on"]) == ("abc", 4, "2026-12-05")
+    assert as_json(d, {"repo:r1": {"has_pack": True}})["nodes"][0]["attrs"]["has_pack"] is True
+    link = build(sub([node("link:p:a.py:k", kind="link")], view="repos"))
+    attrs = as_json(link, {"link:p:a.py:k": {"line": 12, "rows": 2, "grain": "http", "key": "k"}})["nodes"][0]["attrs"]
+    assert (attrs["line"], attrs["rows"], attrs["grain"], attrs["key"]) == (12, 2, "http", "k")
+
+
+def test_k6_keys_and_mermaid_unchanged_by_the_new_fields():
+    d = literal_diagram("pkg/a.py", (Indexed("", "1a2b3c4d", "2026-12-05"),))
+    body = as_json(d)
+    assert mermaid(d) == body["mermaid"]
+    assert body["view"] == "module" and body["direction"] == ""
+    assert body["indexed"] == [{"repo": "", "commit": "1a2b3c4d", "indexed_on": "2026-12-05"}]
+    assert body["groups"] == [{"id": "s0", "label": "module pkg"}]
+    assert (body["more"], body["more_plus"]) == (2, False)
+    assert body["mermaid"] == (
+        "%% agentflow graph diagram module pkg/a.py\n%% indexed: 1a2b3c4d 2026-12-05\nflowchart LR\n"
+        '  subgraph s0["module pkg"]\n    n0["file pkg/a.py"]\n    n1["file pkg/b.py"]\n  end\n'
+        '  n2["symbol a.f"]\n  more["and 2 more"]\n  n0 -->|"imports"| n1\n  n2 -.->|"references"| n0\n')
+    want = [
+        {"branches": 0, "current": False, "cut": 0, "group": "s0", "id": "n0", "key": "file:pkg/a.py", "kind": "file",
+         "label": "file pkg/a.py", "layer": 0, "leaves": False, "order": 0},
+        {"branches": 0, "current": False, "cut": 0, "group": "s0", "id": "n1", "key": "file:pkg/b.py", "kind": "file",
+         "label": "file pkg/b.py", "layer": 1, "leaves": False, "order": 0},
+        {"branches": 0, "current": False, "cut": 0, "group": "", "id": "n2", "key": "symbol:a.f", "kind": "symbol",
+         "label": "symbol a.f", "layer": 1, "leaves": False, "order": 1},
+    ]
+    old = set(want[0])
+    assert [{k: v for k, v in n.items() if k in old} for n in body["nodes"]] == want
+    assert [(e["src"], e["dst"], e["label"], e["dashed"]) for e in body["edges"]] == [
+        ("n0", "n1", "imports", False), ("n2", "n0", "references", True)]

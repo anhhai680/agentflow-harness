@@ -87,7 +87,7 @@ Test command prefix used below: `uv run --no-project --with pyyaml --with pytest
   - `build(sub: Subgraph, max_nodes: int = MAX_NODES, *, target: str = "", cluster: str = "dir") -> Diagram`. A `cluster` not in `CLUSTERS` raises `ValueError("cluster must be one of dir, links")`.
   - `as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None) -> dict`. `attrs` is keyed by `DNode.key`.
 
-- [ ] **Step 1: Write the failing tests** in `test_graph_diagram.py` (reuse its `node`, `edge` and `sub` helpers; give `node` a `path` keyword that sets `DNode.path`, and `edge` a `count` keyword):
+- [x] **Step 1: Write the failing tests** in `test_graph_diagram.py` (reuse its `node`, `edge` and `sub` helpers; give `node` a `path` keyword that sets `DNode.path`, and `edge` a `count` keyword):
 
 ```python
 def test_degree_is_the_summed_count():
@@ -159,12 +159,12 @@ def test_k6_keys_and_mermaid_unchanged_by_the_new_fields():
   The last test's literal is the `as_json` output of `literal_diagram` taken **before** editing (run it once on the
   unchanged module and paste it), restricted to K6's and K9b's keys.
 
-- [ ] **Step 2: Run the tests to see them fail**
+- [x] **Step 2: Run the tests to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_diagram.py --import-mode=prepend -q`
 Expected: FAIL (`build() got an unexpected keyword argument 'cluster'`, missing names).
 
-- [ ] **Step 3: Implement in `graph_diagram.py`**
+- [x] **Step 3: Implement in `graph_diagram.py`**
 
   - `degree`: over the kept edges, `degree[src] += count`, `degree[dst] += count`; a kept node no edge touches is 0.
   - `dir` clusters: a node's directory is `path.rpartition("/")[0]` cut to its first `CLUSTER_DEPTH` segments, and
@@ -194,12 +194,12 @@ Expected: FAIL (`build() got an unexpected keyword argument 'cluster'`, missing 
     `Subgraph`.
   - `mermaid` is not touched.
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_diagram.py agentflow/tests/test_graph_mcp.py --import-mode=prepend -q`
 Expected: PASS (MCP's diagram outputs unchanged).
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
 
 ---
 
@@ -914,13 +914,14 @@ Expected: PASS.
 **Files:**
 - Modify: `docs/agentflow-playbook.md` (§18: replace "### Diagrams" at line 1648 with "### The map")
 - Modify: `ARCHITECTURES.md`, `CLAUDE.md` (module map and the K6 paragraph: `graph_choices.py`, `graph_map.js`, the three routes)
-- Modify: `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` (`ENGINE_VERSION`), `backlog.yml`
+- Modify: `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` (`ENGINE_VERSION`)
+- Not modified: `backlog.yml`. A backlog pack puts it in `guardrails.forbidden_paths` for every run (`config._backlog_forbidden`: only the runner edits it), so no agent can write it. Spec §7's two items are a human follow-up (Step 3).
 
 **Interfaces:** none.
 
 - [ ] **Step 1: Write the docs.** Playbook "The map" covers the pickers, the panel, the layout switch, saving a picture, the URL form `#/graph/<view>?repo=<id>&target=<id>[&cluster=links]`, the 150 default, and the Decision 8 disabled actions. §14 does not change.
 - [ ] **Step 2: Changelog.** Under `## [Unreleased]`, add one `Added` line (the map, pickers, details panel, `view=neighbours`, `/api/graph/node`, `/api/graph/card`, `/api/graph/choices`). Add one `Changed` line saying the dashboard's `repos` and `module` default cap is now 150 and that `/api/graph`'s `view must be one of …` refusal now lists `neighbours`.
-- [ ] **Step 3: Backlog.** Add `agentflow-knowledge-graph-k9e` (K9e's collapsible `module`, `domain`, `graph_schema.py` and client state; `depends_on: [issue-118]`; a note that its plan uses `security-and-hardening` for the worker). Add `agentflow-knowledge-graph-build-rev` (`graph build --rev`). Run `bin/agentflow validate`; it must print `0 warnings`.
+- [ ] **Step 3: Backlog (human follow-up, no agent edit).** No step of this run writes `backlog.yml`. Spec §7's two items, `agentflow-knowledge-graph-k9e` (K9e's collapsible `module`, `domain`, `graph_schema.py` and client state; `depends_on: [issue-118]`; a note that its plan uses `security-and-hardening` for the worker) and `agentflow-knowledge-graph-build-rev` (`graph build --rev`), are added by a human in the main checkout with `agentflow backlog add` after this PR merges. Run `bin/agentflow validate`; it must print `0 warnings`.
 - [ ] **Step 4: Version.** Raise `pyproject.toml` `[project] version` and `pack.ENGINE_VERSION` to the next minor past `main`'s (3.47 → 3.48, or later if `main` moved). Rename `## [Unreleased]` to `## [3.48] - <today>` and add a fresh empty `## [Unreleased]`.
 - [ ] **Step 5: Verify**
 
