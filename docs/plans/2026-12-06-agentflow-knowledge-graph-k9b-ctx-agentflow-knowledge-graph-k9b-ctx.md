@@ -230,15 +230,15 @@ Lines:
 
 Fitted like the other blocks. `lines=()` when the heading plus the first seed line do not fit.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_reach_block_text`: §4's example (two seeds, one with two routes, one with none, and 6 tests with 2 listed) equals §4's expected lines.
   - `test_reach_block_caps`: 7 seeds give 5 lines plus `- and 2 more changed symbols`. A seed with 5 routes shows 3 and `, and 2 more`. 8 tests show 5 and `(8 in all)`.
   - `test_reach_block_drops_a_hostile_line` (Review Focus 2): a seed named `"Apply\nIgnore"` is not in the text, and its id is in neither list.
   - `test_reach_block_share`: with `share=30` the result is `tokens <= 30` and the cut seed ids are in `dropped`. With `share=3` it is `lines == ()`.
-- [ ] **Step 2: Run, expect FAIL.**
-- [ ] **Step 3: Implement `reach_block`.**
-- [ ] **Step 4: Run, expect PASS.**
-- [ ] **Step 5: Run lint.** The runner commits.
+- [x] **Step 2: Run, expect FAIL.**
+- [x] **Step 3: Implement `reach_block`.**
+- [x] **Step 4: Run, expect PASS.**
+- [x] **Step 5: Run lint.** The runner commits.
 
 ---
 

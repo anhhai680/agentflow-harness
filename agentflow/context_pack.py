@@ -605,6 +605,60 @@ def _flow_lines(flow: Flow) -> list[tuple[str, tuple[str, ...]]] | None:
     return lines
 
 
+def _reached_line(item: Reached) -> tuple[str, tuple[str, ...]] | None:
+    """`- seed (path:line) <- route ..., and N more` of one changed symbol and its ids, or None when a value fails."""
+    seed = _pointer(item.seed)
+    if seed is None:
+        return None
+    ids = [item.seed.id]
+    shown: list[str] = []
+    for node in item.routes[:REACH_ROUTES]:
+        text = route_text(node.name) if _usable(node) else None
+        if text is None or not (SAFE_ID.fullmatch(node.path) and _count(node.line)):
+            return None
+        shown.append(f"{KIND_WORD[text[0]]} {text[1]} ({node.path}:{node.line})")
+        ids.append(node.id)
+    if not shown:
+        return f"- {seed} <- no entry point in the index", tuple(ids)
+    more = len(item.routes) - len(shown)
+    return f"- {seed} <- " + ", ".join(shown) + (f", and {more} more" if more > 0 else ""), tuple(ids)
+
+
+def reach_block(reach: Reach, share: int) -> Block:
+    """The "Reached from" block: the first `REACH_LINES` changed symbols, each with at most `REACH_ROUTES` routes that
+    reach it (or "no entry point in the index"), then `and N more changed symbols` and one tests line of at most
+    `REACH_TESTS` pointers. A symbol or shown route that fails a check drops its line, ids and all. Fitted to `share`
+    tokens by whole lines, the rest cut (`dropped` holds the cut seed lines' ids); `lines == ()` when the heading and
+    the first line do not fit."""
+    units: list[tuple[str, tuple[str, ...]]] = []
+    for item in reach.seeds[:REACH_LINES]:
+        built = _reached_line(item)
+        if built is not None:
+            units.append(built)
+    if len(reach.seeds) > REACH_LINES:
+        units.append((f"- and {len(reach.seeds) - REACH_LINES} more changed symbols", ()))
+    tests = [t for t in reach.tests[:REACH_TESTS] if SAFE_ID.fullmatch(t)]
+    if tests:
+        total = max(reach.tests_total if _count(reach.tests_total) else 0, len(tests))
+        units.append((f"- tests: {', '.join(tests)} ({total} in all)", ()))
+
+    def cost(lines: Sequence[str]) -> int:
+        return estimate_tokens("\n".join(lines))
+
+    if not units or cost([REACH_HEADING, units[0][0]]) > share:
+        return Block("reach", (), (), _uniq([i for _, found in units for i in found]), 0)
+    kept = [REACH_HEADING]
+    count = 0
+    for text, _ in units:
+        if cost([*kept, text]) > share:
+            break
+        kept.append(text)
+        count += 1
+    ids = _uniq([i for _, found in units[:count] for i in found])
+    cutoff = _uniq([i for _, found in units[count:] for i in found], skip=ids)
+    return Block("reach", tuple(kept), ids, cutoff, cost(kept))
+
+
 def entry_block(flows: Sequence[Flow], share: int, graph_cmd: str) -> Block:
     """The entry points' flows (one level) as a block of lines, fitted to `share` tokens by whole lines.
 

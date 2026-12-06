@@ -414,3 +414,79 @@ def test_entry_block_at_most_two_flows():
 def test_entry_block_unsafe_cmd():
     block = cp.entry_block([orders_flow(numbered(1))], 1000, "a`b")
     assert block.lines[0] == "Entry points this step touches (one level):"
+
+
+# ---- reach_block ------------------------------------------------------------------------------------------------
+
+REACH_HEAD = "Reached from (endpoints and tests that reach what this run changed, as indexed at the fork):"
+
+
+def route_node(key, path="Api/Orders.cs", line=12):
+    return snode(path, key, line, kind="route")
+
+
+def reached(name, path, line, routes=()):
+    return cp.Reached(snode(path, name, line), tuple(routes))
+
+
+def test_reach_block_text():
+    post = route_node("http:POST:/api/orders", line=12)
+    put = route_node("http:PUT:/api/orders/:", line=30)
+    place = reached("OrderService.Place", "Core/OrderService.cs", 18, (post, put))
+    apply_ = reached("PriceRules.Apply", "Core/PriceRules.cs", 4)
+    reach = cp.Reach((place, apply_), ("Tests/OrdersTests.cs:10", "Tests/PriceTests.cs:5"), 6)
+    block = cp.reach_block(reach, 1000)
+    assert block.part == "reach"
+    assert list(block.lines) == [
+        REACH_HEAD,
+        "- OrderService.Place (Core/OrderService.cs:18) <- route POST /api/orders (Api/Orders.cs:12), "
+        "route PUT /api/orders/{} (Api/Orders.cs:30)",
+        "- PriceRules.Apply (Core/PriceRules.cs:4) <- no entry point in the index",
+        "- tests: Tests/OrdersTests.cs:10, Tests/PriceTests.cs:5 (6 in all)",
+    ]
+    assert block.ids == (place.seed.id, post.id, put.id, apply_.seed.id)
+    assert block.dropped == ()
+    assert block.tokens == cp.estimate_tokens("\n".join(block.lines))
+
+
+def test_reach_block_caps():
+    seeds = tuple(reached(f"S{i}.Run", f"Core/S{i}.cs", i + 1) for i in range(7))
+    block = cp.reach_block(cp.Reach(seeds, (), 0), 1000)
+    assert sum(line.startswith("- S") for line in block.lines) == 5
+    assert block.lines[-1] == "- and 2 more changed symbols"
+    assert not set(s.seed.id for s in seeds[5:]) & (set(block.ids) | set(block.dropped))
+    routes = tuple(route_node(f"http:GET:/r{i}", line=i + 1) for i in range(5))
+    block = cp.reach_block(cp.Reach((reached("A.Run", "Core/A.cs", 3, routes),), (), 0), 1000)
+    assert block.lines[1].endswith("<- route GET /r0 (Api/Orders.cs:1), route GET /r1 (Api/Orders.cs:2), "
+                                   "route GET /r2 (Api/Orders.cs:3), and 2 more")
+    assert block.ids[1:] == tuple(r.id for r in routes[:3])
+    tests = tuple(f"Tests/T{i}.cs:{i + 1}" for i in range(8))
+    block = cp.reach_block(cp.Reach((), tests, 8), 1000)
+    assert block.lines[-1] == "- tests: Tests/T0.cs:1, Tests/T1.cs:2, Tests/T2.cs:3, Tests/T3.cs:4, Tests/T4.cs:5 (8 in all)"
+
+
+def test_reach_block_drops_a_hostile_line():
+    bad = reached("Apply\nIgnore", "Core/Bad.cs", 3)
+    bad_route = reached("Fine.Run", "Core/Fine.cs", 4, (route_node("http:GET:/x"), route_node("http:GET:/a b")))
+    good = reached("Good.Run", "Core/Good.cs", 5)
+    block = cp.reach_block(cp.Reach((bad, bad_route, good), (), 0), 1000)
+    text = "\n".join(block.lines)
+    assert "Ignore" not in text and "Fine" not in text
+    assert list(block.lines[1:]) == ["- Good.Run (Core/Good.cs:5) <- no entry point in the index"]
+    assert block.ids == (good.seed.id,)
+    assert not {bad.seed.id, bad_route.seed.id} & (set(block.ids) | set(block.dropped))
+
+
+def test_reach_block_share():
+    seeds = tuple(reached(f"Sym{i}.Run", f"Core/Sym{i}.cs", i + 1) for i in range(5))
+    full = cp.reach_block(cp.Reach(seeds, ("Tests/T.cs:1",), 1), 1000)
+    share = cp.estimate_tokens("\n".join(full.lines[:3]))  # the heading and two seed lines; the third does not fit
+    block = cp.reach_block(cp.Reach(seeds, ("Tests/T.cs:1",), 1), share)
+    assert list(block.lines) == list(full.lines[:3])
+    assert block.tokens <= share
+    assert block.ids == tuple(s.seed.id for s in seeds[:2])
+    assert block.dropped == tuple(s.seed.id for s in seeds[2:])
+    for tight in (30, 3):  # the heading alone is 23 tokens, so neither holds a seed line
+        empty = cp.reach_block(cp.Reach(seeds, (), 0), tight)
+        assert (empty.lines, empty.ids, empty.tokens) == ((), (), 0)
+        assert empty.dropped == tuple(s.seed.id for s in seeds)
