@@ -31,6 +31,8 @@ _LANGUAGES = {
     ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp", ".proto": "proto",
     ".cshtml": "razor", ".razor": "razor",
 }
+# Every value a `files.lang` can hold: the languages of the extension table, and the two read by name.
+LANGUAGES = frozenset(_LANGUAGES.values()) | {"manifest", "openapi"}
 _CONTRACT_SUFFIXES = (".yaml", ".yml", ".json")
 _CONTRACT_STEMS = ("openapi", "swagger")
 _MANIFEST_NAMES = frozenset({"pyproject.toml", "package.json", "go.mod", "Directory.Packages.props", "pom.xml",

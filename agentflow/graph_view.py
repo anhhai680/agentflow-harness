@@ -8,11 +8,13 @@ key of another repository and no path of this machine (`graph_diagram.as_json` b
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 from agentflow import (
+    graph_choices,
     graph_diagram,
     graph_impact,
     graph_links,
@@ -26,9 +28,11 @@ from agentflow import (
     pack,
 )
 from agentflow.config import Config
+from agentflow.graph_choices import Aggregate
 from agentflow.graph_impact import indexed_on
 from agentflow.graph_link import Row
 from agentflow.graph_model import Node
+from agentflow.graph_workspace import Member
 
 OFF = "graph.enabled is off"
 NO_LINKS_OFF = "cross-repository links are off (workspace.graph)"
@@ -42,6 +46,8 @@ UNKNOWN_NODE = "unknown node"
 NO_NODE = "no such node in the index"
 FRESH_ROWS = 20  # the most index rows `freshness` lists
 UNREADABLE = (graph_store.Unusable, sqlite3.Error, TypeError, ValueError, OverflowError)
+AGGREGATE_S = 2.0  # the whole of one request's reads of the repositories' counts
+STORE_READ_S = 0.25  # one store's share of it
 
 
 def _one(query: dict[str, list[str]], name: str) -> str | None:
@@ -184,6 +190,69 @@ def _links(repo: Path) -> tuple[graph_links.LinkSet | None, str]:
     return graph_links.http_gated(links, graph_workspace.allowed_calls()), ""
 
 
+def _read_aggregate(conn: sqlite3.Connection, deadline: float) -> Aggregate:
+    """`graph_choices.aggregate` of `conn`, stopped once `STORE_READ_S` has passed or the request's `deadline` has (the
+    progress handler interrupts the statement and the read gives `EMPTY`)."""
+    limit = min(deadline, time.monotonic() + STORE_READ_S)
+
+    def stop() -> int:
+        return 1 if time.monotonic() > limit else 0
+
+    conn.set_progress_handler(stop, 1000)
+    return graph_choices.aggregate(conn)
+
+
+def _aggregates(repo: Path, cfg: Config) -> tuple[list[Member], dict[str, Aggregate]]:
+    """The repos list's members and their aggregates: this repository first, read from its own live store, then the
+    linked siblings (`graph_workspace.open_linked`, which refuses and checks every store as hostile input). The whole
+    request is bounded by `AGGREGATE_S` and each store by `STORE_READ_S`; a store that is refused, unreadable or too slow
+    gives `EMPTY`. Every connection is closed, and nothing is read from a store but `graph_choices.aggregate`'s three
+    queries."""
+    deadline = time.monotonic() + AGGREGATE_S
+    checkout = pack.checkout_root(repo)
+    own = graph_workspace.member_of(checkout)
+    members, aggs = [own], {own.id: graph_choices.EMPTY}
+    try:
+        conn = graph_store.open_read(graph_store.path_for(pack.state_dir(repo)), checkout=checkout)
+    except UNREADABLE:
+        conn = None
+    if conn is not None:
+        try:
+            aggs[own.id] = _read_aggregate(conn, deadline)
+        finally:
+            conn.close()
+    siblings = graph_workspace.open_linked(own.id, deadline)
+    try:
+        for member, conn in siblings:
+            members.append(member)
+            aggs[member.id] = graph_choices.EMPTY if conn is None else _read_aggregate(conn, deadline)
+    finally:
+        for _, conn in siblings:
+            if conn is not None:
+                conn.close()
+    return members, aggs
+
+
+def _repo_attrs(links: graph_links.LinkSet, members: Iterable[Member], aggs: dict[str, Aggregate]) -> dict[str, dict]:
+    """The `attrs` of each `repo` node, keyed `repo:<member id>`: the member's id, whether it has a pack, its aggregate,
+    and for each grain of `graph_links.GRAINS` the number of rows (passing `graph_impact.safe_row`, between two
+    repositories of `links`) where it is the consumer or the provider."""
+    counts: dict[tuple[str, str], int] = {}
+    for r in links.rows:
+        if r.consumer != r.provider and r.provider in links.repos and graph_impact.safe_row(r, links.repos):
+            for side in (r.consumer, r.provider):
+                counts[(side, r.grain)] = counts.get((side, r.grain), 0) + 1
+    out: dict[str, dict] = {}
+    for member in members:
+        agg = aggs.get(member.id, graph_choices.EMPTY)
+        out[f"repo:{member.id}"] = {
+            "id": member.id, "has_pack": member.has_pack, "files": agg.files, "routes": agg.routes,
+            "language": agg.language, "commit": agg.commit, "indexed_on": agg.indexed_on,
+            **{f"links_{grain}": counts.get((member.id, grain), 0) for grain in graph_links.GRAINS},
+        }
+    return out
+
+
 def freshness() -> dict | None:
     """The last refresh pass for the Graph tab: None with no well-formed status file, else how many indexes are current,
     whether a pass is running, the names dropped, and a row for each index that is not current (at most `FRESH_ROWS`),
@@ -227,7 +296,9 @@ def diagram(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
             if links is None:
                 return 409, {"error": why}
             sub = graph_walk.repos(links)
-            return 200, graph_diagram.as_json(graph_diagram.build(sub, max_nodes, cluster=cluster))
+            members, aggs = _aggregates(repo, cfg)  # only now: a 409 above opened no store
+            return 200, graph_diagram.as_json(graph_diagram.build(sub, max_nodes, cluster=cluster),
+                                              _repo_attrs(links, members, aggs))
         conn = graph_store.open_read(graph_store.path_for(pack.state_dir(repo)), checkout=pack.checkout_root(repo))
         try:
             if not graph_store.meta(conn).get("commit"):

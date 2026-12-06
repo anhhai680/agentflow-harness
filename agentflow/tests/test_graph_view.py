@@ -7,13 +7,28 @@ from __future__ import annotations
 import dataclasses
 import http.client
 import json
+import os
+import re
+import sqlite3
 import threading
 
 import pytest
 import test_graph_context
 import test_graph_workspace
 
-from agentflow import dashboard, graph_refresh, graph_refresh_run, graph_report, graph_store, graph_view, pack, repo_context
+from agentflow import (
+    dashboard,
+    graph_diagram,
+    graph_links,
+    graph_refresh,
+    graph_refresh_run,
+    graph_report,
+    graph_select,
+    graph_store,
+    graph_view,
+    pack,
+    repo_context,
+)
 from agentflow.config import GraphPolicy, load_config
 from agentflow.dashboard import make_server, make_workspace_server
 from agentflow.graph_impact import indexed_on
@@ -291,6 +306,83 @@ def test_graph_route_json_never_sends_sibling_keys(workspace, monkeypatch):
     assert link["key"] == ""
     assert not any(isinstance(v, str) and v.startswith(("repo:", "link:")) for n in body["nodes"] for v in n.values())
     assert str(workspace.lib) not in json.dumps(body) and workspace.lib_id not in json.dumps(body)
+
+
+def repos_body(workspace, monkeypatch) -> tuple[int, dict]:
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    cfg = dataclasses.replace(load_config(pack.pack_config(workspace.app)), graph=GraphPolicy(enabled=True))
+    return ask(workspace.app, cfg, view="repos")
+
+
+def raw_counts(repo) -> tuple[int, int, str]:
+    """`(files, routes, language)` of a repository's store, counted with plain SQL here, not by the engine."""
+    raw = sqlite3.connect(f"file:{test_graph_workspace.store_of(repo)}?mode=ro", uri=True)
+    try:
+        langs = dict(raw.execute("SELECT lang, COUNT(*) FROM files WHERE state IN ('indexed', 'unparsed') GROUP BY lang"))
+        routes = raw.execute("SELECT COUNT(*) FROM nodes WHERE kind = 'route' AND trust != 'model'").fetchone()[0]
+    finally:
+        raw.close()
+    known = {lang: n for lang, n in langs.items() if lang in graph_select.LANGUAGES}
+    source = {lang: n for lang, n in known.items() if lang not in ("markdown", "manifest")}
+    best = sorted(source.items(), key=lambda item: (-item[1], item[0]))
+    return sum(known.values()), routes, best[0][0] if best else ""
+
+
+def test_repo_attrs_are_flat_and_use_the_member_id(workspace, monkeypatch):
+    test_graph_workspace.relink()
+    status, body = repos_body(workspace, monkeypatch)
+    assert status == 200
+    repo_nodes = [n for n in body["nodes"] if n["kind"] == "repo"]
+    assert {n["attrs"]["id"] for n in repo_nodes} >= {workspace.lib_id, workspace.app_id}
+    for n in repo_nodes:
+        assert list(n["attrs"]) == list(graph_diagram.REPO_ATTRS)
+        assert not n["attrs"]["id"].startswith("repo:")
+        assert all(type(v) in (int, bool, str) and (type(v) is not str or len(v) <= 80) for v in n["attrs"].values())
+        assert n["key"] == ""
+    lib = next(n["attrs"] for n in repo_nodes if n["attrs"]["id"] == workspace.lib_id)
+    files, routes, language = raw_counts(workspace.lib)
+    assert files > 0 and routes > 0
+    assert (lib["files"], lib["routes"], lib["language"]) == (files, routes, language)
+    assert re.fullmatch(r"[0-9a-f]{8}", lib["commit"]) and re.fullmatch(r"\d{4}-\d\d-\d\d", lib["indexed_on"])
+    assert lib["has_pack"] is True
+    assert sum(lib[f"links_{g}"] for g in graph_links.GRAINS) == sum(
+        1 for r in test_graph_workspace.links().rows if workspace.lib_id in (r.consumer, r.provider)
+        and r.consumer != r.provider)
+
+
+def test_a_share_none_sibling_is_never_opened(workspace, monkeypatch):
+    stray_store = test_graph_workspace.store_of(workspace.stray)
+    (workspace.stray / ".agentflow").mkdir()
+    (workspace.stray / ".agentflow" / "config.yaml").write_text(
+        test_graph_workspace.pack_text({"share": "none"}), encoding="utf-8")  # the share gate reads the file itself
+    test_graph_workspace.relink()
+    opened: list[str] = []
+    real = graph_store.open_read
+
+    def spy(path, **kwargs):
+        opened.append(os.path.realpath(path))
+        return real(path, **kwargs)
+
+    monkeypatch.setattr(graph_store, "open_read", spy)
+    status, body = repos_body(workspace, monkeypatch)
+    assert status == 200
+    assert os.path.realpath(stray_store) not in opened and opened  # the others were read
+    assert workspace.stray_id not in {n["attrs"]["id"] for n in body["nodes"] if n["kind"] == "repo"}
+
+
+def test_a_corrupt_or_slow_sibling_gives_zeros(workspace, monkeypatch):
+    test_graph_workspace.relink()
+    test_graph_workspace.store_of(workspace.lib).write_bytes(b"not sqlite" * 100)
+    status, body = repos_body(workspace, monkeypatch)
+    assert status == 200
+    lib = next(n["attrs"] for n in body["nodes"] if n["kind"] == "repo" and n["attrs"]["id"] == workspace.lib_id)
+    assert (lib["files"], lib["language"], lib["commit"]) == (0, "", "")
+    monkeypatch.setattr(graph_view, "AGGREGATE_S", 0)
+    status, body = repos_body(workspace, monkeypatch)
+    assert status == 200
+    siblings = [n["attrs"] for n in body["nodes"] if n["kind"] == "repo" and n["attrs"]["id"] != workspace.app_id]
+    assert siblings and all((a["files"], a["routes"], a["language"], a["commit"]) == (0, 0, "", "") for a in siblings)
 
 
 def test_graph_routes_by_repository(graph_repo_with_runs, sparse_repo):

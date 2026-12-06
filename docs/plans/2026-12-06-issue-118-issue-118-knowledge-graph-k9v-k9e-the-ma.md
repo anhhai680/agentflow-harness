@@ -388,7 +388,7 @@ time.
   - `graph_view._aggregates(repo: Path, cfg: Config) -> tuple[list[Member], dict[str, Aggregate]]`: the repos list's members (Task 6 reuses it) and their aggregates. The serving repository is always a member: `member_of(checkout)`, read from its own live store with `graph_store.open_read`. The linked siblings come from `open_linked(own_id, time.monotonic() + AGGREGATE_S)`. Before `aggregate`, each connection gets `conn.set_progress_handler(stop, 1000)`, where `stop` returns 1 once `min(deadline, start + STORE_READ_S)` has passed. Every connection is closed in a `finally`.
   - `graph_view._repo_attrs(links, members, aggs) -> dict[str, dict]` keyed `repo:<id>`. Values: `id` (member id), `has_pack`, `files`, `routes`, `language`, `commit`, `indexed_on` from the aggregate (or `EMPTY`), and `links_<grain>` for each of `graph_links.GRAINS`: the rows passing `safe_row` with `consumer != provider` where the member is the consumer or the provider.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
   In `test_graph_choices.py` (stores built with `graph_store.begin`/`put_file`/`replace_graph`/`set_meta`/`publish`,
   as `test_graph_card.make` does):
@@ -430,23 +430,23 @@ def test_a_corrupt_or_slow_sibling_gives_zeros(workspace, monkeypatch):
     # then monkeypatch graph_view.AGGREGATE_S = 0 -> 200 and every sibling's counts are 0
 ```
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_choices.py agentflow/tests/test_graph_view.py --import-mode=prepend -q`
 Expected: FAIL (no module `graph_choices`).
 
-- [ ] **Step 3: Implement** as the Interfaces block says. The `repos` branch of `diagram` calls `_aggregates` only
+- [x] **Step 3: Implement** as the Interfaces block says. The `repos` branch of `diagram` calls `_aggregates` only
   after `_links` gives links (no store is opened on a 409). Then it passes
   `as_json(build(...), _repo_attrs(links, members, aggs))`. `open_linked` reuses `_members()` once per call, so the
   user file and each sibling's pack are read once. No SQL other than the three in `aggregate` runs on a sibling
   connection.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_choices.py agentflow/tests/test_graph_view.py agentflow/tests/test_graph_workspace.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
 
 ---
 
