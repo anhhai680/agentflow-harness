@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from agentflow import graph_resolve
 from agentflow.graph_model import Bind, Def, Facts, Import, Ref, Route
-from agentflow.graph_resolve import MAX_SAME_NAME, ScriptScope, _Lookups, resolve, wanted
+from agentflow.graph_resolve import (MAX_SAME_NAME, NAME_FALLBACK_MAX, ScriptScope, _Lookups, fallback_name, provided, resolve,
+                                     wanted)
 from agentflow.tests.test_graph_resolve import Idx, _edges
 
 
@@ -294,3 +296,108 @@ def test_the_script_scope_names_what_a_file_imports_and_charges_other_files():
     other = ScriptScope("base.ts", base, index, fresh, own_file=False)
     assert other.imported == ["b.ts"]
     assert fresh.spent > 0 and not fresh.charged
+
+
+# --- the name fallback of plain JavaScript (the plan's Decision 1) ---
+
+
+def _svc(cls: str = "OrderService", method: str = "placeOrder") -> Facts:
+    return _f(defs=[_class(cls, 1, 5), _method(f"{cls}.{method}", 2, 3)])
+
+
+def _app(lang: str, *refs: Ref, binds=()) -> Facts:
+    return _f(lang, defs=[_d("run", "function", 1, 9)], refs=list(refs), binds=list(binds))
+
+
+def _fallbacks(path: str, facts: Facts, files: dict[str, Facts]) -> set[tuple[str, str, str, str]]:
+    return _kinds(_edges(path, facts, Idx({path: facts, **files})), "calls")
+
+
+def test_fallback_unique_name():
+    app = _app("javascript", Ref("x.placeOrder", 3, "run", "call"))
+    assert _fallbacks("app.js", app, {"svc.ts": _svc()}) == {("calls", "app.js#run", "svc.ts#OrderService.placeOrder", "heuristic")}
+
+
+def test_fallback_three_way_fan_out():
+    app = _app("javascript", Ref("x.charge", 3, "run", "call"))
+    files = {f"c{i}.js": _svc(f"C{i}", "charge") for i in range(3)}
+    assert _fallbacks("app.js", app, files) == {("calls", "app.js#run", f"c{i}.js#C{i}.charge", "heuristic") for i in range(3)}
+
+
+def test_fallback_past_the_cap_or_on_the_stoplist():
+    app = _app("javascript", Ref("x.charge", 3, "run", "call"))
+    files = {f"c{i}.js": _svc(f"C{i}", "charge") for i in range(NAME_FALLBACK_MAX + 1)}
+    assert not _fallbacks("app.js", app, files)
+    assert not _fallbacks("app.js", _app("javascript", Ref("x.save", 3, "run", "call")), {"repo.ts": _svc("Repo", "save")})
+    many = {"big.js": _f("javascript", defs=[_class("A", 1, 20), *(_method(f"{c}.charge", 2 + i, 2 + i) for i, c in enumerate("ABCD"))])}
+    assert not _fallbacks("app.js", app, many)  # four methods in one file are past the cap too
+
+
+def test_typescript_never_falls_back():
+    ref = Ref("x.placeOrder", 3, "run", "call")
+    for lang in ("typescript", "tsx"):
+        assert not _fallbacks("app.ts", _app(lang, ref), {"svc.ts": _svc()})
+        bound = _app(lang, ref, binds=[Bind("", "x", "Gone", (), "local", 1)])
+        assert not _fallbacks("app.ts", bound, {"svc.ts": _svc()})
+
+
+def test_a_typed_call_does_not_fall_back():
+    app = _f("javascript", imports=[Import("./svc", "OrderService", "OrderService", 0, 1)],
+             defs=[_class("Ctl", 2, 8), _method("Ctl.go", 3, 6)], refs=[Ref("this.repo.placeOrder", 4, "Ctl.go", "call")],
+             binds=[Bind("Ctl", "repo", "OrderService", (), "field", 2)])
+    other = {"other.js": _svc("Other", "placeOrder")}
+    assert _fallbacks("app.js", app, {"svc.ts": _svc(), **other}) == {
+        ("calls", "app.js#Ctl.go", "svc.ts#OrderService.placeOrder", "exact")}
+
+
+def test_a_fallback_makes_no_reference_edge():
+    app = _app("javascript", Ref("x.placeOrder", 3, "run", "call"))
+    edges = _edges("app.js", app, Idx({"app.js": app, "svc.ts": _svc()}))
+    assert not _kinds(edges, "references")
+
+
+def test_fallback_name():
+    assert fallback_name(Ref("x.placeOrder", 1, "", "call")) == "placeOrder"
+    assert fallback_name(Ref("a.b.placeOrder", 1, "", "call")) == "placeOrder"
+    assert fallback_name(Ref("placeOrder", 1, "", "call")) is None  # one segment
+    assert fallback_name(Ref("x.save", 1, "", "call")) is None  # on the stoplist
+    assert fallback_name(Ref("x.placeOrder", 1, "", "construct")) is None
+    assert fallback_name(Ref("x.placeOrder", 1, "", "")) is None
+
+
+def test_fallback_keys():
+    svc = _f(defs=[_class("OrderService", 1, 9), _method("OrderService.placeOrder", 2, 3), _method("OrderService.constructor", 4, 5),
+                   _method("OrderService.Inner.deep", 6, 7), _d("free", "function", 8, 8)])
+    assert {k for k in provided("svc.ts", svc) if k.startswith("method:")} == {"method:js:placeOrder"}
+    ref = Ref("x.placeOrder", 3, "run", "call")
+    assert "method:js:placeOrder" in wanted("app.js", _app("javascript", ref))
+    assert "method:js:placeOrder" not in wanted("app.ts", _app("typescript", ref))
+    assert "method:js:save" not in wanted("app.js", _app("javascript", Ref("x.save", 3, "run", "call")))
+    app = _app("javascript", Ref("x.charge", 3, "run", "call"))
+    files = {f"c{i}.js": _svc(f"C{i}", "charge") for i in range(NAME_FALLBACK_MAX)}
+    assert len(_fallbacks("app.js", app, files)) == NAME_FALLBACK_MAX
+    files["extra.js"] = _svc("Extra", "charge")  # a fourth provider of the key changes app.js's edges
+    assert not _fallbacks("app.js", app, files)
+
+
+def test_fallback_is_bounded(monkeypatch):  # hostile input: a file of thousands of distinct names
+    count = 2000
+    lib = _f("javascript", defs=[_class("K", 1, count + 2), *(_method(f"K.m{i}", i + 2, i + 2) for i in range(count))])
+    app = _app("javascript", *(Ref(f"x.m{i}", 3, "run", "call") for i in range(count)))
+    asked: list[str] = []
+
+    class Spy(Idx):
+        def providers(self, key: str) -> list[str]:
+            asked.append(key)
+            return super().providers(key)
+
+    index = Spy({"app.js": app, "lib.js": lib})
+    asked.clear()
+    _, edges = resolve("r", "app.js", app, index)
+    assert len([k for k in asked if k.startswith("method:js:")]) == count
+    assert len([e for e in edges if e.kind == "calls"]) == count
+    monkeypatch.setattr(graph_resolve, "MAX_LOOKUPS", 50)
+    asked.clear()
+    _, edges = resolve("r", "app.js", app, index)
+    assert len([k for k in asked if k.startswith("method:js:")]) == 50
+    assert len([e for e in edges if e.kind == "calls"]) == 50

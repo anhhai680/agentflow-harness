@@ -156,6 +156,14 @@ the file's budget, as a `TypeScope`'s are. The edges, `exact` for one target and
   function named like `Route.name` (a decorator's route), else by the innermost one around its line, else the first one
   within `HANDLER_WINDOW` lines below it (`heuristic`).
 
+The name fallback (K9a, plain JavaScript only). Every TypeScript, TSX and JavaScript file provides `method:js:<m>` for each
+`method` definition `C.m` (one segment after the class, never `constructor`), and a `javascript` file wants `method:js:<m>`
+for each `fallback_name` of its refs (a `call` ref of two segments or more, its last segment, unless it is on
+`NAME_STOPLIST`). A `calls` ref in a `javascript` file that `script_call_targets` left with no target asks `providers` for
+that key (one charged lookup); more than `NAME_FALLBACK_MAX` providers give no edge, else the `method`s named `*.m` in them
+are counted and, when there are 1 to `NAME_FALLBACK_MAX`, each gets a `heuristic` `calls` edge. The fallback makes no
+`references` edge, and TypeScript, TSX, C#, Java and Go never use it.
+
 The accepted gap (the plan's Decision 3). A supertype, and a field or member it declares, is named in another file, so it
 is resolved in that file's scope, whose imports are not this file's wanted keys. Such an edge is refreshed when this file
 or the named file changes, and may stay stale when only a third file changes, until `graph build --full`. The same holds
@@ -194,6 +202,13 @@ CONV_KEY = "conv:csharp"  # a file with MVC conventions provides it, a file with
 INHERIT_DEPTH = 4  # the levels of supertypes a member is looked up in
 BARREL_DEPTH = 1  # the files a TypeScript or JavaScript name is followed through when its import's file only re-exports it
 MAX_IMPL_FILES = 1000  # the files that name one abstract type in a base list that are read for its implementations
+NAME_FALLBACK_MAX = 3  # the most files, and then the most methods, a plain JavaScript call's name may mean and still get edges
+NAME_STOPLIST = frozenset({
+    "get", "set", "has", "add", "delete", "remove", "clear", "then", "catch", "finally", "map", "filter", "reduce",
+    "forEach", "find", "some", "every", "push", "pop", "shift", "unshift", "slice", "splice", "concat", "join",
+    "split", "replace", "includes", "indexOf", "keys", "values", "entries", "toString", "valueOf", "send", "save",
+    "update", "create", "emit", "on", "off", "once", "log", "error", "warn", "info", "debug", "next", "json", "end",
+    "write", "read", "call", "apply", "bind", "init", "run", "start", "stop", "close", "open", "constructor"})  # names too common to mean one method
 _METHODS = ("method", "function")
 RAZOR_IMPORTS = {".cshtml": "_ViewImports.cshtml", ".razor": "_Imports.razor"}  # the file a Razor file's ancestors share its `@using`s in
 _PAGE_HANDLER = re.compile(r"On(?:Get|Post|Put|Delete|Patch)[A-Za-z0-9_]*")  # a Razor Page's handler method, as `<Model>.On<Verb>…`
@@ -368,6 +383,22 @@ def _http_calls(facts: Facts) -> list[tuple[str, str, str]]:
     return sorted(out)
 
 
+def _method_key(name: str) -> str:
+    return f"method:js:{name}"
+
+
+def _js_methods(facts: Facts) -> list[Def]:
+    """The `method` definitions `C.m` of a file (one segment after the class), `constructor` left out."""
+    return [d for d in facts.defs if d.kind == "method" and d.name.count(".") == 1 and not d.name.endswith(".constructor")]
+
+
+def fallback_name(ref: Ref) -> str | None:
+    """The method name a plain JavaScript call ref falls back on: its last segment, when the ref has two segments or more,
+    its `how` is `call` and the name is not on `NAME_STOPLIST`; else None."""
+    parts = ref.name.split(".")
+    return parts[-1] if ref.how == "call" and len(parts) >= 2 and parts[-1] not in NAME_STOPLIST else None
+
+
 def provided(path: str, facts: Facts | None) -> frozenset[str]:
     """The keys other files may resolve to: its path, its module or package names, and its route keys (an HTTP route's
     `http:` key and an `httpseg:` key for each of its literal segments, from code or a contract file)."""
@@ -389,6 +420,8 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
     if facts.lang in NAMESPACE_LANGS:
         keys.add(_ns_key(facts.lang, facts.package))
         keys.update(_type_key(facts.lang, facts.package, d.name) for d in facts.defs if d.kind == "class")
+    if facts.lang in JS_LANGS:
+        keys.update(_method_key(d.name.rpartition(".")[2]) for d in _js_methods(facts))
     if facts.lang == "csharp":
         keys.update(_impl_key(facts.lang, _short(r.name)) for r in facts.refs if r.how == "inherit")
         if facts.conventions:
@@ -706,6 +739,8 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
             keys.update(f"path:{p}" for p in candidates)
     if facts.lang == "razor":
         keys |= _razor_wanted(path, facts)
+    if facts.lang == "javascript":
+        keys.update(_method_key(name) for name in (fallback_name(ref) for ref in facts.refs) if name is not None)
     if facts.lang == "go":
         keys |= _go_wanted(path, facts)
     if facts.lang == "proto":
@@ -1459,6 +1494,19 @@ def script_call_targets(scope: ScriptScope, ref: Ref, facts: Facts, own: Mapping
     return [t for t in scope.symbols(ref.name) if scope.kind(*t) in _METHODS]
 
 
+def _methods_named(path: str, facts: Facts, lookups: _Lookups, name: str) -> list[tuple[str, str]]:
+    """The `(file, C.name)` methods named `name` in the files that provide `method:js:<name>` (one charged lookup): [] when
+    more than `NAME_FALLBACK_MAX` files provide it, or when more than that many methods are named so."""
+    files = sorted(lookups.providers(_method_key(name)))
+    if len(files) > NAME_FALLBACK_MAX:
+        return []
+    found: list[tuple[str, str]] = []
+    for file in files:
+        other = facts if file == path else lookups.facts(file)
+        found.extend((file, d.name) for d in (_js_methods(other) if other is not None else ()) if d.name.endswith("." + name))
+    return found if len(found) <= NAME_FALLBACK_MAX else []
+
+
 def _innermost(own: Mapping[str, Def], line: int, kinds: tuple[str, ...] | None) -> Def | None:
     """The definition of `own` (of one of `kinds`, when given) that contains `line` and starts latest, ending earliest."""
     best: Def | None = None
@@ -1891,7 +1939,12 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             elif ref.how == "inherit":
                 link(symbol(path, ref.scope), "inherits", names.classes(ref.name))
             elif ref.how in ("call", "construct"):
-                link(symbol(path, ref.scope), "calls", script_call_targets(names, ref, facts, own))
+                hits = script_call_targets(names, ref, facts, own)
+                name = fallback_name(ref) if facts.lang == "javascript" and not hits else None
+                if name is not None:  # an untyped call in plain JavaScript: a narrow match on the method's name
+                    link(symbol(path, ref.scope), "calls", _methods_named(path, facts, lookups, name), "heuristic")
+                else:
+                    link(symbol(path, ref.scope), "calls", hits)
 
     if facts.lang in JS_LANGS:
         lookups.charged = True  # what is looked up from here on, in another file's scope, is charged

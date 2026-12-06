@@ -548,7 +548,7 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
 - A call that falls back still makes no `references` edge, as before.
 - TypeScript, TSX, C#, Java and Go never call it (§2).
 
-- [ ] **Step 1: Write the failing tests** (the spec's Testing strategy sentence):
+- [x] **Step 1: Write the failing tests** (the spec's Testing strategy sentence):
   - `test_fallback_unique_name`: `x.placeOrder` in `app.js`, with one `OrderService.placeOrder` in `svc.ts`, gives one `calls` edge, `heuristic`.
   - `test_fallback_three_way_fan_out`: three classes defining `charge` give three edges.
   - `test_fallback_past_the_cap_or_on_the_stoplist`: four classes defining `charge` give none, and `x.save` with one `Repo.save` gives none.
@@ -559,10 +559,10 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
     - `wanted` holds it for `app.js`, and not for `app.ts`;
     - adding a fourth `charge` method elsewhere re-resolves `app.js` through the key and removes its three edges (`Idx` with the keys).
   - `test_fallback_is_bounded` (Hostile input): 2,000 distinct `x.m{i}` refs, each matching one method, spend at most 2,000 lookups and stop at `MAX_LOOKUPS` when it is set lower in the test.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Fall back to a narrow method-name match for untyped JavaScript calls."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Fall back to a narrow method-name match for untyped JavaScript calls."
 
 ---
 
