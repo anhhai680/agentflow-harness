@@ -609,11 +609,11 @@ def call_tool(repo: Path, config: str | None, name: str, arguments: object) -> d
 - Modify: `CHANGELOG.md` (`Added`: graph flow, graph card, MCP tools and arguments; `Changed`: `graph diagram flow` and the Graph tab now start at a route's handler, plus the `edges_dst_kind` index), `pyproject.toml` and `agentflow/pack.py` (3.45 → 3.46, or past `main`'s version at PR time)
 - Modify: `docs/specs/agentflow-knowledge-graph-k9b.md`: record Q1 (the walk-time handler's innermost rule skips a type) and Q2 (`Subgraph.more`) as Decisions 11 and 12, "settled in the plan on 2026-12-06 (each as recommended)", and add `more: int = 0` to the Contracts' `Subgraph gains` line.
 
-- [ ] **Step 1:** Write the docs and the changelog lines, and bump the version (CLAUDE.md "Changelog" steps 1-3).
-- [ ] **Step 2:** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 3:** Run `uvx ruff@0.17.4 check .`. Expected: `All checks passed!`.
-- [ ] **Step 4:** Run `git diff --exit-code agentflow/tests/fixtures/explain/` (exit 0). The full suite, `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-mode=prepend -q`, is the runner's `engine_tests` gate.
-- [ ] **Step 5: Commit.** "Document graph flow and graph card, and release 3.46."
+- [x] **Step 1:** Write the docs and the changelog lines, and bump the version (CLAUDE.md "Changelog" steps 1-3).
+- [x] **Step 2:** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 3:** Run `uvx ruff@0.17.4 check .`. Expected: `All checks passed!`.
+- [x] **Step 4:** Run `git diff --exit-code agentflow/tests/fixtures/explain/` (exit 0). The full suite, `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-mode=prepend -q`, is the runner's `engine_tests` gate.
+- [x] **Step 5: Commit.** "Document graph flow and graph card, and release 3.46."
 
 **Depends on:** Task 11
 

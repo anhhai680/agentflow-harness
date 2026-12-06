@@ -669,6 +669,10 @@ Settled in the plan phase on 2026-12-06 (as recommended):
 11. **The innermost rule skips a type.** A symbol with members named `<name>.<x>` in its file is never the walk-time
     handler, so a route line inside a class body falls through to the `HANDLER_WINDOW` rule. A class takes no step
     out, so the literal rule would leave Java and TypeScript flows empty (§3).
+12. **`Subgraph` gains `more`.** The walk applies `max_nodes` in breadth-first order, computes each node's `cut`
+    against that cap and sets `Subgraph.more` to the distinct nodes it found past the cap (up to the hard stop);
+    `graph_diagram.build` adds `sub.more` to its own count, and `flow_lines`/`flow_json` keep their signatures (§5).
+    Both Decisions 11 and 12 were settled in the plan on 2026-12-06 (each as recommended).
 
 ## Open Questions
 

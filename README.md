@@ -60,7 +60,7 @@ agentflow ask "where is X released, and who calls it?"   # one read-only Claude 
 # 3. Runs use it with no more setup: each run pins a copy and its prompts get a "Where to look" block
 ```
 
-**The MCP server** (`agentflow graph mcp`) serves six read-only tools (`graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact`, `graph_diagram`) over stdio. Build the index first, then test it in this order:
+**The MCP server** (`agentflow graph mcp`) serves eight read-only tools (`graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact`, `graph_diagram`, `graph_flow`, `graph_card`) over stdio. Build the index first, then test it in this order:
 
 ```bash
 # a. By hand, with no client. Expect four reply lines; the last is an expected isError ("missing required argument: text")
