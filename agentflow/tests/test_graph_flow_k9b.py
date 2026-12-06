@@ -1,0 +1,339 @@
+"""graph_walk's K9b flow: the walk out over handled_by, calls, binds, stores and renders, on a hand-made store."""
+
+from __future__ import annotations
+
+import pytest
+
+from agentflow import graph_store, graph_walk
+from agentflow.graph_model import Node
+from agentflow.graph_walk import Target
+
+
+def sym(path: str, name: str, line: int = 1, end: int | None = None) -> Node:
+    return Node(f"r:symbol:{path}#{name}", "symbol", name, path, line, line if end is None else end, "code", "", "")
+
+
+def route(path: str, key: str, line: int = 1) -> Node:
+    return Node(f"r:route:{path}#{key}", "route", key, path, line, line, "code", "", "")
+
+
+def file_node(path: str) -> Node:
+    return Node(f"r:file:{path}#", "file", path, path, 1, 1, "code", "", "")
+
+
+def link(src: Node, dst: Node, kind: str, confidence: str = "exact", origin: str | None = None):
+    return (src.id, dst.id, kind, confidence, src.path if origin is None else origin)
+
+
+@pytest.fixture
+def store(tmp_path):
+    return graph_store.path_for(tmp_path / "state")
+
+
+def build(store, nodes, edges=()):
+    """A published store holding `nodes` and the raw edge rows `edges`, opened for reading."""
+    conn, temp = graph_store.begin(store)
+    for path in sorted({n.path for n in nodes}):
+        graph_store.replace_graph(conn, path, [n for n in nodes if n.path == path], [])
+    conn.executemany("INSERT INTO edges (src, dst, kind, confidence, origin) VALUES (?, ?, ?, ?, ?)", list(edges))
+    graph_store.publish(conn, temp, store)
+    return graph_store.open_read(store)
+
+
+def walk(conn, start: Node, depth: int = 4, max_nodes: int = 60, **kwargs):
+    return graph_walk.flow(conn, Target(start), depth, max_nodes, None, "", **kwargs)
+
+
+def labels(sub) -> list[str]:
+    """The walk's node labels in the order they were kept: layer 0, then breadth first in step order."""
+    return [n.label for n in sub.nodes]
+
+
+def edge_set(sub) -> set[tuple[str, str, str, bool]]:
+    name = {n.key: n.label for n in sub.nodes}
+    return {(name[e.src], name[e.dst], e.kind, e.heuristic) for e in sub.edges}
+
+
+def node_of(sub, label: str) -> graph_walk.DNode:
+    return next(n for n in sub.nodes if n.label == label)
+
+
+# --- layer 0 ---
+
+
+def test_layer_0_per_target_kind(store):
+    rt, handler = route("ctl.cs", "http:GET:/a", 10), sym("ctl.cs", "C.get", 11, 15)
+    cls, top = sym("ctl.cs", "C", 1, 30), sym("ctl.cs", "helper", 40, 45)
+    conn = build(store, [rt, handler, cls, top, file_node("ctl.cs")], [link(rt, handler, "handled_by")])
+    try:
+        from_route = walk(conn, rt, depth=0)
+        assert labels(from_route) == ["route GET /a", "symbol C.get"]
+        assert edge_set(from_route) == {("route GET /a", "symbol C.get", "handled_by", False)}
+        assert labels(walk(conn, handler, depth=0)) == ["symbol C.get"]
+        from_file = walk(conn, file_node("ctl.cs"), depth=0)
+        assert labels(from_file) == ["file ctl.cs", "symbol C", "symbol helper"]  # never `C.get`
+        assert edge_set(from_file) == {("file ctl.cs", "symbol C", "contains", False),
+                                       ("file ctl.cs", "symbol helper", "contains", False)}
+        assert {n.layer for n in from_file.nodes} == {0}
+        assert (node_of(from_route, "symbol C.get").path, node_of(from_route, "symbol C.get").line) == ("ctl.cs", 11)
+    finally:
+        conn.close()
+
+
+def test_each_step_kind_out(store):
+    m, n_ = sym("c.cs", "C.m", 1, 5), sym("d.cs", "D.n")
+    e, e_member = sym("e.cs", "E", 1, 9), sym("e.cs", "E.x", 2, 3)
+    ent, other = sym("o.cs", "O"), sym("x.cs", "X")
+    view, comp, deep = file_node("v.cshtml"), sym("k.cs", "K"), sym("q.cs", "Q")
+    conn = build(store, [m, n_, e, e_member, ent, other, view, comp, deep], [
+        link(m, n_, "calls"), link(m, e, "calls"), link(m, ent, "stores"), link(m, view, "renders"),
+        link(m, comp, "renders"), link(ent, other, "calls"), link(comp, deep, "calls")])
+    try:
+        sub = walk(conn, m)
+        assert labels(sub) == ["symbol C.m", "symbol D.n", "symbol E", "symbol O", "file v.cshtml", "symbol K", "symbol Q"]
+        assert edge_set(sub) == {
+            ("symbol C.m", "symbol D.n", "calls", False), ("symbol C.m", "symbol E", "calls", False),
+            ("symbol C.m", "symbol O", "stores", False), ("symbol C.m", "file v.cshtml", "renders", False),
+            ("symbol C.m", "symbol K", "renders", False), ("symbol K", "symbol Q", "calls", False)}
+        assert "symbol X" not in labels(sub)  # the entity takes no step out
+    finally:
+        conn.close()
+
+
+# --- the interface hop and fan-out ---
+
+
+@pytest.mark.parametrize("has_um, base_has_m, want", [(True, True, "U.m"), (False, True, "B.m"), (False, False, "U")])
+def test_the_interface_hop(store, has_um, base_has_m, want):
+    im, i = sym("i.cs", "I.m", 2, 3), sym("i.cs", "I", 1, 5)
+    u, base = sym("u.cs", "U", 1, 9), sym("b.cs", "B", 1, 9)
+    nodes = [im, i, u, base]
+    nodes += [sym("u.cs", "U.m", 2, 3)] if has_um else []
+    nodes += [sym("b.cs", "B.m", 2, 3)] if base_has_m else []
+    conn = build(store, nodes, [link(i, u, "binds", "heuristic"), link(u, base, "inherits")])
+    try:
+        sub = walk(conn, im)
+        assert labels(sub) == ["symbol I.m", f"symbol {want}"]
+        assert edge_set(sub) == {("symbol I.m", f"symbol {want}", "binds", True)}  # the confidence of the I -> U edge
+        assert node_of(sub, "symbol I.m").branches == 0  # one target is no fan-out
+    finally:
+        conn.close()
+
+
+def test_the_hop_never_visits_a_type_twice_up_a_cycle(store):
+    im, i, u, a, b = sym("i.cs", "I.m", 2, 3), sym("i.cs", "I", 1, 5), sym("u.cs", "U"), sym("a.cs", "A"), sym("b.cs", "B")
+    conn = build(store, [im, i, u, a, b], [link(i, u, "binds"), link(u, a, "inherits"), link(a, b, "inherits"),
+                                           link(b, a, "inherits")])
+    try:
+        assert labels(walk(conn, im)) == ["symbol I.m", "symbol U"]
+    finally:
+        conn.close()
+
+
+def test_exact_and_heuristic_to_one_target_is_one_exact_branch(store):
+    im, i, a = sym("i.cs", "I.m", 2, 3), sym("i.cs", "I", 1, 5), sym("a.cs", "A", 1, 9)
+    am = sym("a.cs", "A.m", 2, 3)
+    conn = build(store, [im, i, a, am], [link(i, a, "binds", "heuristic", "x"), link(i, a, "binds", "exact", "y")])
+    try:
+        sub = walk(conn, im)
+        assert labels(sub) == ["symbol I.m", "symbol A.m"]
+        assert edge_set(sub) == {("symbol I.m", "symbol A.m", "binds", False)}
+        assert node_of(sub, "symbol I.m").branches == 0
+    finally:
+        conn.close()
+
+
+def fan_out(store):
+    im, i = sym("i.cs", "I.m", 2, 3), sym("i.cs", "I", 1, 5)
+    impls = [sym(f"{x.lower()}.cs", f"{x}.m", 2, 3) for x in "AZB"]
+    owners = [sym(f"{x.lower()}.cs", x, 1, 9) for x in "AZB"]
+    edges = [link(i, owners[0], "binds", "exact"), link(i, owners[1], "binds", "heuristic"),
+             link(i, owners[2], "binds", "heuristic")]
+    return im, build(store, [im, i, *impls, *owners], edges)
+
+
+def test_n_implementations_are_n_branches_exact_first(store):
+    im, conn = fan_out(store)
+    try:
+        sub = walk(conn, im)
+        assert labels(sub) == ["symbol I.m", "symbol A.m", "symbol B.m", "symbol Z.m"]
+        assert node_of(sub, "symbol I.m").branches == 3 and node_of(sub, "symbol I.m").cut == 0
+        assert sub.more == 0
+        small = walk(conn, im, max_nodes=2)
+        assert labels(small) == ["symbol I.m", "symbol A.m"]
+        assert node_of(small, "symbol I.m").cut == 2 and node_of(small, "symbol I.m").branches == 3
+        assert small.more == 2 and not small.stopped
+    finally:
+        conn.close()
+
+
+def test_a_mediator_request_reaches_its_handler(store):
+    caller, req, handler = sym("c.cs", "C.send", 1, 5), sym("req.cs", "Req"), sym("h.cs", "ReqHandler.Handle", 3, 6)
+    conn = build(store, [caller, req, handler], [link(caller, req, "calls"), link(req, handler, "binds")])
+    try:
+        sub = walk(conn, caller)
+        assert labels(sub) == ["symbol C.send", "symbol Req", "symbol ReqHandler.Handle"]
+        assert edge_set(sub) == {("symbol C.send", "symbol Req", "calls", False),
+                                 ("symbol Req", "symbol ReqHandler.Handle", "binds", False)}
+    finally:
+        conn.close()
+
+
+def test_inherits_and_references_only_with_all_edges(store):
+    m, d, r1, r2 = sym("c.cs", "C.m", 1, 5), sym("d.cs", "D.n"), sym("r1.cs", "R1"), sym("r2.cs", "R2")
+    k, base, k_member = sym("k.cs", "K", 1, 9), sym("base.cs", "Base"), sym("k.cs", "K.x", 2, 3)
+    conn = build(store, [m, d, r1, r2, k, base, k_member], [
+        link(m, d, "calls"), link(m, d, "references", "heuristic"), link(m, r1, "references", "heuristic"),
+        link(m, r2, "references", "exact"), link(k, base, "inherits", "heuristic")])
+    try:
+        assert edge_set(walk(conn, m)) == {("symbol C.m", "symbol D.n", "calls", False)}
+        assert labels(walk(conn, k)) == ["symbol K"]
+        wide = walk(conn, m, all_edges=True)
+        assert edge_set(wide) == {("symbol C.m", "symbol D.n", "calls", False), ("symbol C.m", "symbol R1", "references", True),
+                                  ("symbol C.m", "symbol R2", "references", False)}  # drawn as stored; D.n is not twice
+        assert edge_set(walk(conn, k, all_edges=True)) == {("symbol K", "symbol Base", "inherits", True)}
+    finally:
+        conn.close()
+
+
+def test_binds_and_call_cycles_end(store):
+    a, b, f, g = sym("a.cs", "A"), sym("b.cs", "B"), sym("f.cs", "f", 1, 3), sym("g.cs", "g", 1, 3)
+    conn = build(store, [a, b, f, g], [link(a, b, "binds"), link(b, a, "binds"), link(f, g, "calls"), link(g, f, "calls")])
+    try:
+        sub = walk(conn, a)
+        assert labels(sub) == ["symbol A", "symbol B"]
+        assert edge_set(sub) == {("symbol A", "symbol B", "binds", False), ("symbol B", "symbol A", "binds", False)}
+        sub = walk(conn, f)
+        assert labels(sub) == ["symbol f", "symbol g"]
+        assert edge_set(sub) == {("symbol f", "symbol g", "calls", False), ("symbol g", "symbol f", "calls", False)}
+        assert all(n.cut == 0 for n in sub.nodes)  # both ends are kept
+    finally:
+        conn.close()
+
+
+def test_cut_counts_what_depth_left_out(store):
+    a, b, c, d = (sym(f"{x}.cs", x) for x in "abcd")
+    conn = build(store, [a, b, c, d], [link(a, b, "calls"), link(b, c, "calls"), link(c, d, "calls")])
+    try:
+        sub = walk(conn, a, depth=2)
+        assert labels(sub) == ["symbol a", "symbol b", "symbol c"]
+        assert {n.label: n.cut for n in sub.nodes} == {"symbol a": 0, "symbol b": 0, "symbol c": 1}
+        assert [n.layer for n in sub.nodes] == [0, 1, 2] and sub.more == 0
+        assert {n.cut for n in walk(conn, a, depth=3).nodes} == {0}
+    finally:
+        conn.close()
+
+
+def test_the_hard_stop_ends_the_walk(store, monkeypatch):
+    monkeypatch.setattr(graph_walk, "HARD_STOP", 2)
+    root = sym("a.cs", "root", 1, 3)
+    kids = [sym(f"k{i}.cs", f"k{i}") for i in range(6)]
+    conn = build(store, [root, *kids], [link(root, k, "calls") for k in kids])
+    try:
+        sub = walk(conn, root, max_nodes=2)  # keeps 2, sees 4 at most, then stops
+        assert len(sub.nodes) == 2 and sub.stopped and sub.more == 2
+    finally:
+        conn.close()
+
+
+# --- handlers and owner ---
+
+
+def test_a_stored_handled_by_edge_wins(store):
+    rt, h, inner = route("ctl.cs", "http:GET:/a", 10), sym("h.cs", "h", 1, 3), sym("ctl.cs", "inner", 8, 12)
+    conn = build(store, [rt, h, inner], [link(rt, h, "handled_by", "exact")])
+    try:
+        assert graph_walk.handlers(conn, rt) == ((h, False),)
+    finally:
+        conn.close()
+
+
+def test_handlers_walk_time_rules(store):
+    rt = route("ctl.cs", "http:GET:/a", 10)
+    outer, inner = sym("ctl.cs", "outer", 1, 30), sym("ctl.cs", "inner", 8, 12)
+    conn = build(store, [rt, outer, inner])
+    try:
+        assert graph_walk.handlers(conn, rt) == ((inner, True),)  # the smallest span that holds the line
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("start, want", [(11, "h"), (13, "h"), (14, None)])
+def test_handlers_window_below_the_route(store, start, want):
+    rt, h = route("ctl.cs", "http:GET:/a", 10), sym("ctl.cs", "h", start, start + 2)
+    late = sym("ctl.cs", "later", 20, 22)
+    conn = build(store, [rt, h, late])
+    try:
+        found = graph_walk.handlers(conn, rt)
+        assert found == (((h, True),) if want else ())
+    finally:
+        conn.close()
+
+
+def test_handlers_window_takes_the_first_by_line_then_id(store, tmp_path):
+    rt = route("ctl.cs", "http:GET:/a", 10)
+    b, a, low = sym("ctl.cs", "b", 12), sym("ctl.cs", "a", 12), sym("ctl.cs", "z", 11)
+    conn = build(store, [rt, a, b, low])
+    try:
+        assert graph_walk.handlers(conn, rt) == ((low, True),)  # the lower line wins over the lower id
+    finally:
+        conn.close()
+    tie = build(graph_store.path_for(tmp_path / "tie"), [rt, a, b])
+    try:
+        assert graph_walk.handlers(tie, rt) == ((a, True),)  # the same line: the lower id
+    finally:
+        tie.close()
+
+
+def test_handlers_none(store):
+    rt = route("ctl.cs", "http:GET:/a", 10)
+    conn = build(store, [rt, sym("ctl.cs", "far", 2, 3), sym("other.cs", "o", 11)])
+    try:
+        assert graph_walk.handlers(conn, rt) == ()
+    finally:
+        conn.close()
+
+
+def test_walk_time_handler_skips_an_enclosing_type(store):
+    rt, ctl, get = route("Ctl.java", "http:GET:/a", 10), sym("Ctl.java", "Ctl", 1, 30), sym("Ctl.java", "Ctl.get", 11, 15)
+    conn = build(store, [rt, ctl, get])
+    try:
+        assert graph_walk.handlers(conn, rt) == ((get, True),)
+        sub = walk(conn, rt, depth=0)
+        assert labels(sub) == ["route GET /a", "symbol Ctl.get"]
+        assert edge_set(sub) == {("route GET /a", "symbol Ctl.get", "handled_by", True)}
+    finally:
+        conn.close()
+
+
+def test_owner(store):
+    svc, run, free = sym("s.cs", "Svc", 1, 9), sym("s.cs", "Svc.Run", 2, 3), sym("s.cs", "run", 20, 22)
+    other = sym("t.cs", "Svc.Other", 2, 3)  # `Svc` is defined in another file only: no owner here
+    conn = build(store, [svc, run, free, other])
+    try:
+        assert graph_walk.owner(conn, run) == svc
+        assert graph_walk.owner(conn, free) is None
+        assert graph_walk.owner(conn, other) is None
+    finally:
+        conn.close()
+
+
+def test_a_bad_direction_raises(store):
+    a = sym("a.cs", "a")
+    conn = build(store, [a])
+    try:
+        with pytest.raises(ValueError):
+            walk(conn, a, direction="sideways")
+    finally:
+        conn.close()
+
+
+def test_the_store_is_unchanged_by_a_walk(store):
+    im, conn = fan_out(store)
+    try:
+        before = graph_store.dump(conn)
+        walk(conn, im, all_edges=True)
+        walk(conn, route("a.cs", "http:GET:/zz", 3))
+        assert graph_store.dump(conn) == before
+    finally:
+        conn.close()

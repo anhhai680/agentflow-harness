@@ -184,7 +184,7 @@ def flow(conn, root: Target, depth: int, max_nodes: int, links, here: str, *, di
 - **The cap (Q2):** nodes are kept in BFS order up to `max_nodes`. The walk goes on counting distinct new nodes into `more` until `HARD_STOP * max_nodes` nodes have been seen, and then sets `stopped`. A kept node at layer `depth`, or one whose children the cap dropped, gets `cut` = its distinct step targets that are not kept.
 - A `direction` outside `DIRECTIONS` raises `ValueError`. Links are K6's `_link_nodes` over the walked files, unchanged.
 
-- [ ] **Step 1: Write the failing tests** in `test_graph_flow_k9b.py`, table-driven over the helper store. All files are `csharp` unless named:
+- [x] **Step 1: Write the failing tests** in `test_graph_flow_k9b.py`, table-driven over the helper store. All files are `csharp` unless named:
   - `test_layer_0_per_target_kind`: a route with a `handled_by` edge gives `{route, handler}` at layer 0, joined by an `exact` `handled_by` edge. A symbol gives itself. A file gives itself plus its top-level symbols, with `contains` edges, and never a `Class.member`.
   - `test_each_step_kind_out`: from `C.m`, `calls` to `D.n` and to class `E`, `stores` to entity `O`, `renders` to view file `v.cshtml` and to component `K`. The children are exactly these, in this order. `O` and `v.cshtml` have no children. `K`'s `calls` target is walked.
   - `test_the_interface_hop` (three rows):
@@ -207,10 +207,10 @@ def flow(conn, root: Target, depth: int, max_nodes: int, links, here: str, *, di
   - `test_a_bad_direction_raises`.
   - `test_the_store_is_unchanged_by_a_walk`: `graph_store.dump(conn)` is equal before and after.
   - Rewrite `test_graph_walk.py`'s `test_flow_from_a_route_steps_to_its_file` as `test_flow_from_a_route_starts_at_its_handler`. Layer 0 is `route GET /users/_` and `symbol get_user` (the walk-time handler, a `heuristic` `handled_by` edge), with no `file api/routes.py` node. Keep the depth-0 assertions. In `test_flow_from_a_symbol_and_a_file`, drop the `imports` assertions and keep the layer-0 and `misc/dup.py` ones. (Python is a fallback language, so `RunCapHold` is reached in Task 3.)
-- [ ] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_flow_k9b.py agentflow/tests/test_graph_walk.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement** the fields, `handlers`, `owner` and the out walk.
-- [ ] **Step 4: Run** the two files, plus `test_graph_diagram.py`, `test_graph_view.py` and `test_graph_cli.py -k diagram`. Expected: PASS, except any K6 assertion that pinned the file-start flow. Rewrite those to K9b's rules in this task and list them in the commit body.
-- [ ] **Step 5: Commit.** "Walk a flow out over handled_by, calls, binds, stores and renders, with the interface hop and fan-out."
+- [x] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_flow_k9b.py agentflow/tests/test_graph_walk.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement** the fields, `handlers`, `owner` and the out walk.
+- [x] **Step 4: Run** the two files, plus `test_graph_diagram.py`, `test_graph_view.py` and `test_graph_cli.py -k diagram`. Expected: PASS, except any K6 assertion that pinned the file-start flow. Rewrite those to K9b's rules in this task and list them in the commit body.
+- [x] **Step 5: Commit.** "Walk a flow out over handled_by, calls, binds, stores and renders, with the interface hop and fan-out."
 
 **Depends on:** Task 1
 
