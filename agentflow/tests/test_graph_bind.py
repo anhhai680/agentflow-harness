@@ -28,6 +28,17 @@ def test_is_abstract_type():
     assert not graph_bind.is_abstract_type("go", "public interface IClock")
 
 
+def test_is_abstract_type_for_typescript():
+    assert graph_bind.is_abstract_type("typescript", "export interface IClock")
+    assert graph_bind.is_abstract_type("tsx", "export abstract class Repo")
+    assert graph_bind.is_abstract_type("typescript", "export interface IRepo<T> extends IBase")
+    assert not graph_bind.is_abstract_type("typescript", "export class InterfaceThing implements IFoo")
+    assert not graph_bind.is_abstract_type("typescript", "export class Repo extends abstract")
+    assert not graph_bind.is_abstract_type("typescript", "export type Clock")
+    assert not graph_bind.is_abstract_type("javascript", "class Repo")
+    assert not graph_bind.is_abstract_type("javascript", "interface IClock")
+
+
 def test_tables_are_language_keyed():
     from agentflow import graph_model as gm
 

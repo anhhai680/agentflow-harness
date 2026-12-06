@@ -43,10 +43,18 @@ def merge_how(a: str, b: str) -> str:
 
 def is_abstract_type(lang: str, signature: str) -> bool:
     """Whether a type definition's `signature` declares something that cannot be built itself: for C#, an `interface` or
-    an `abstract` class. Any other language says no until it has a rule."""
-    if lang != "csharp":
+    an `abstract` class; for TypeScript and TSX the same, read from the declaration's first keyword (`class Foo
+    implements interface` is a class). JavaScript has none, and any other language says no until it has a rule."""
+    if lang not in ("csharp", "typescript", "tsx"):
         return False
     words = signature.split("(", 1)[0].split(":", 1)[0].replace("<", " <").split()
+    if lang != "csharp":
+        for at, word in enumerate(words):
+            if word == "interface":
+                return True
+            if word == "class":
+                return "abstract" in words[:at]
+        return False
     if "interface" in words:
         return True
     return "abstract" in words and "class" in words

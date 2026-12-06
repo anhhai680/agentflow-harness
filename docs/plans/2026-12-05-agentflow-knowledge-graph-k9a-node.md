@@ -134,7 +134,7 @@ def is_abstract_type(lang: str, signature: str) -> bool   # + typescript/tsx: `i
     `type` is a `type_identifier` or a dotted `nested_type_identifier`. A generic's head is the type and its plain-name arguments are `args` (at most `BIND_ARGS_MAX`). `T | null`, `T | undefined` and `T?` give `T`. Any other union, an array, tuple, function, object-literal, `any`, `unknown` or primitive type gives no `Bind`. No `return` binds.
   - `extract` passes `path` to `facts`. `Walk.facts` passes `binds` (cut to `MAX_BINDS` with `cut_rows`, drops in `self.drops["binds"]`).
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - In `test_graph_bind.py`, `test_is_abstract_type_for_typescript`:
     - `("typescript", "export interface IClock")` and `("tsx", "export abstract class Repo")` are true;
     - `("typescript", "export class InterfaceThing implements IFoo")` is false;
@@ -199,15 +199,15 @@ def is_abstract_type(lang: str, signature: str) -> bool   # + typescript/tsx: `i
   - Update `test_graph_syntax.py`:
     - the languages assertion for `typescript`, `tsx` and `javascript` is now `"4+…"`;
     - each refs assertion gains only the refs this task adds.
-- [ ] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_node.py agentflow/tests/test_graph_bind.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement it.**
+- [x] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_node.py agentflow/tests/test_graph_bind.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement it.**
   - `chain` accepts a `this` or `super` base.
   - The reference stack's items become `(node, scope, how)`.
   - Inherit refs come from `class_heritage`; render refs from `jsx_opening_element` and `jsx_self_closing_element` names.
   - Bind collection hangs off `klass` (fields, constructor parameters), the method and function `add` paths (parameters), and `walk_references` (`variable_declarator` locals and `this.x = new` assignments, whose class is the scope's head).
   - Update the module docstring's JavaScript-rules paragraph.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_syntax.py`, `test_graph_resolve.py` and `test_graph_build.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Label how TypeScript and JavaScript names are used and read receiver calls, typed members and JSX elements."
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_syntax.py`, `test_graph_resolve.py` and `test_graph_build.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Label how TypeScript and JavaScript names are used and read receiver calls, typed members and JSX elements."
 
 ---
 
