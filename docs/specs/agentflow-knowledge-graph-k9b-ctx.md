@@ -213,8 +213,8 @@ from `graph_cmd`, which `agents.graph_cmd_ok` checks, and `GRAPH_READ` already l
 Every line is rebuilt from checked values, like K2's (Assumption 5):
 
 - a path through `SAFE_ID`; a symbol by its `name` through `SAFE_ID` (never its signature); a route through
-  `context_pack._route`'s key rule (`http:`, `grpc:`, and `screen:` when K9a-node adds its grammar); a package name
-  through `SAFE_ID`;
+  `context_pack.route_text` (`http:` and `grpc:` as `context_pack._route` reads them, and `screen:`, whose grammar
+  K9a-node added; K2's `_route` itself is unchanged, see Contracts); a package name through `SAFE_ID`;
 - never a node's `text` or `summary`, never an `answer`, `pr` or `model`-trust node, and never any of the task's
   text or the plan's (§2);
 - a line with any value that fails is dropped and counted, never repaired.
@@ -255,43 +255,189 @@ agentflow scorecard
 
 ## Contracts
 
+The API review (2026-12-06) made the shapes below exact. K9b-ctx has no route, no CLI flag, no config key and no
+file format; its contracts are the pure functions and records of `context_pack.py`, the rules and fixed reasons of
+`graph_lane.py`, one `gitops` reader, and two added keys of the `context_injected` event. One audience only: the
+agent's prompt. Every line is rebuilt from checked values of the snapshot's nodes (§8); no record below carries a
+node's `text`, `summary` or `signature`, a `DNode.label` as written, or any of the task's or the plan's text. K9b's
+`graph_walk.flow`, `graph_walk.handlers`, `graph_card.card` and its `Card`, and K2's `Seed`, `Subgraph`, `rank` and
+`select` are used as built; `context_pack.Subgraph` (K2's) and `graph_walk.Subgraph` (K9b's) are different types and
+are always written qualified below.
+
+### `context_pack.py` (pure: reads no file, no clock, no store)
+
 ```python
-# context_pack.py (pure)
 CARD_PHASES = ("define", "plan")
-ENTRIES_MAX, PHRASES_MAX, ENTRY_NODES, STEPS_SHOWN, BRANCHES_SHOWN = 2, 8, 12, 6, 3
+ENTRIES_MAX, PHRASES_MAX, PHRASE_CHARS = 2, 8, 200
+ENTRY_NODES, STEPS_SHOWN, BRANCHES_SHOWN, ENTRY_TESTS = 12, 6, 3, 3
 PLAN_BYTES = 256 * 1024           # the most of the plan under review that §2's source 0 reads
-REACH_SEEDS, REACH_WORK, REACH_LINES, REACH_TESTS = 20, 600, 5, 5
-CARD_ENTRIES, CARD_ENTITIES_SHOWN = 8, 5
-def shares(max_tokens: int) -> tuple[int, int]                      # (card, flow): max_tokens * 5 // 16 each
-def phrases(text: str) -> list[Phrase]                               # §2: route keys and METHOD /path, at most PHRASES_MAX
-def card_block(card: graph_card.Card, share: int, graph_cmd: str) -> Block
-def entry_block(flows: Sequence[graph_walk.Subgraph], share: int, graph_cmd: str) -> Block
-def reach_block(reach: Reach, share: int) -> Block
+REACH_SEEDS, REACH_WORK, REACH_LINES, REACH_ROUTES, REACH_TESTS = 20, 600, 5, 3, 5
+CARD_ENTRIES, CARD_ENTITIES_SHOWN, CARD_PACKAGES_SHOWN = 8, 5, 10
+PARTS = ("card", "entries", "reach")   # Block.part values, in the pack's order (§7)
+CARD_HEADING = "Repository card (from the index; `{cmd} card` for the whole card):"
+ENTRY_HEADING = "Entry points this step touches (one level; `{cmd} flow <key>` for the whole flow):"
+REACH_HEADING = ("Reached from (endpoints and tests that reach what this run changed, as indexed at the fork):")
+_ASK_FLOW = ('Ask the index: `{cmd} why <path>`, `{cmd} query "<text>"`, `{cmd} show <node id>`, '
+             '`{cmd} flow <entry point>`, `{cmd} card`.')
+
+def shares(max_tokens: int, graph_cmd: str = "") -> tuple[int, int]  # the flow share is 5/16 less the longer ask line and the blank lines
+    # (card share, flow share): (max_tokens * 5 // 16, max_tokens * 5 // 16); (0, 0) for max_tokens <= 0.
+
+def route_text(key: str) -> tuple[str, str] | None
+    # (family, text) of a checked route key, else None: ("http", "POST /api/orders/{}") through graph_http.key_text,
+    # ("grpc", "<pkg>.<Svc>/<Method>") through graph_http.key_text, ("screen", "/cart/{}") for `screen:<template>` whose
+    # template passes graph_http.route_path_ok (each `:` written `{}`). The blocks' one key rule. K2's `_route` is
+    # unchanged (it still drops a `screen:` node), so a prompt with no block is K2's byte for byte (Decision 5).
+
+def phrases(texts: Sequence[str]) -> tuple[str, ...]
+    # §2's phrases of `texts` (source 0's plan first, then the task's text), as route keys, in order of appearance,
+    # each once, at most PHRASES_MAX in all. A route key as written must pass route_text; `METHOD /path` (METHOD in
+    # graph_model.ROUTE_METHODS, upper case; the path up to the next whitespace) becomes `http:METHOD:<t>` with
+    # t = graph_http.code_template(path), and is skipped when that is None. A candidate longer than PHRASE_CHARS is
+    # skipped. A non-str item is skipped. The keys are lookup keys only: no block line is ever built from them.
+
+@dataclass(frozen=True)
+class Flow:                       # one entry point and its walk (§3)
+    entry: Node                   # the entry point: a `route` node of the snapshot
+    sub: graph_walk.Subgraph      # graph_walk.flow(conn, Target(entry), 1, ENTRY_NODES, None, "", direction="out")
+    nodes: Mapping[str, Node]     # the snapshot node of each `sub.nodes` key that is a store node id; a walk-only
+                                  # `call` node has none
+
+@dataclass(frozen=True)
+class Reached:                    # one changed symbol and what reaches it (§4)
+    seed: Node                    # a `symbol` node of the snapshot
+    routes: tuple[Node, ...]      # the `route` nodes its `in` walk reached, by path, then line, then id; () says
+                                  # "no entry point in the index"
+
+@dataclass(frozen=True)
+class Reach:
+    seeds: tuple[Reached, ...]    # by seed path, then line; at most REACH_SEEDS
+    tests: tuple[str, ...]        # pooled `path:line` of every walk's `tests`, distinct, sorted
+    tests_total: int              # max(len(tests), each walk's tests_total): a floor, printed as "(N in all)"
+
 @dataclass(frozen=True)
 class Block:
-    lines: tuple[str, ...]   # the heading first; () when it does not fit
-    ids: tuple[str, ...]     # the node ids its lines name
+    part: str                     # a PARTS value
+    lines: tuple[str, ...]        # the heading first; () when the heading and the first line do not fit the share
+    ids: tuple[str, ...]          # the snapshot node ids its kept lines name, in line order, each once
+    dropped: tuple[str, ...]      # the node ids of the lines the share cut (all of them when lines is ())
+    tokens: int                   # estimate_tokens("\n".join(lines)); 0 when lines is ()
+    roots: tuple[str, ...] = ()   # entry block only: the ids of the entry points whose route line is kept
+
+def card_block(card: graph_card.Card, share: int, graph_cmd: str) -> Block           # §5
+def entry_block(flows: Sequence[Flow], share: int, graph_cmd: str) -> Block          # §3; at most ENTRIES_MAX flows
+def reach_block(reach: Reach, share: int) -> Block                                   # §4
+
+def select(seeds: Sequence[Seed], graph: Subgraph, commit: str, max_tokens: int, *, graph_cmd: str = "",
+           skip_paths: Collection[str] = (), impact: ImpactBlock | None = None,
+           blocks: Sequence[Block] = ()) -> Pack
+
+@dataclass(frozen=True)
+class Pack:                       # K2's, with two keys added at the end (defaults keep K2's callers)
+    text: str
+    ids: tuple[str, ...]
     dropped: tuple[str, ...]
     tokens: int
-def select(seeds, graph, commit, max_tokens, *, graph_cmd="", skip_paths=(), impact=None,
-           blocks: Sequence[Block] = ()) -> Pack                     # blocks placed after the impact group (§7)
-
-# graph_lane.py
-def takes_card(cfg, step, key) -> bool
-def takes_reach(cfg, step, key) -> bool
-# GraphLane._pick builds the blocks (each fail-open, §10) and passes them to select
-
-# gitops.py
-def changed_spans(worktree: Path, sha: str) -> dict[str, list[tuple[int, int]]]   # base-side ranges per path (§4)
+    digest: str
+    parts: tuple[tuple[str, int], ...] = ()   # (Block.part, Block.tokens) of each block placed, in PARTS order
+    entries: tuple[str, ...] = ()             # the placed entry block's roots
 ```
 
-`Phrase` and `Reach` are small frozen records the plan names. `select` with `blocks=()` is K2's `select`.
+The blocks' rules:
+
+- A heading's `{cmd}` is `graph_cmd` when `_CMD` matches it; otherwise the heading's backticked pointer is left out
+  (`Repository card (from the index):`, `Entry points this step touches (one level):`), never filled with other text.
+- A block names only what passes §8: a path through `SAFE_ID`; a symbol by its `Node.name` through `SAFE_ID`; a route
+  through `route_text`; a package name through `SAFE_ID`; a card `Handler.label` or `Entity.label` through `SAFE_ID`;
+  a test pointer through `SAFE_ID`. A walk-only `call` node is named from its `DNode.label` only when it fullmatches
+  `calls <METHOD> <template>` with `METHOD` in `ROUTE_METHODS` and the template's text passing `route_text`'s rule;
+  its path through `SAFE_ID`. A line with one failing value is dropped and its ids go to neither `ids` nor `dropped`.
+- A `heuristic` value (a `DEdge.heuristic`, a `Handler.heuristic`, a walk that used the fallback) says `(heuristic)`
+  on its line, as §3 shows.
+- Caps that are counts (`STEPS_SHOWN`, `BRANCHES_SHOWN`, `ENTRY_TESTS`, `REACH_LINES`, `REACH_ROUTES`, `REACH_TESTS`,
+  `CARD_ENTRIES`, `CARD_ENTITIES_SHOWN`, `CARD_PACKAGES_SHOWN`) end in an "and N more" text and name no id. Only the
+  share's cut (§6) records ids in `dropped`. Each block is fitted to its own share by whole lines, keeping the
+  heading; the one `- and N more` line §5 reserves for the card is counted inside the share.
+- In `entry_block`, the head line of an entry point is `- <route|rpc|screen> <text> (<path>:<line>)` (for `http`,
+  `grpc`, `screen` keys) followed by ` -> <handler name> (<path>:<line>)` for each layer-0 handler; its step lines are
+  §3's, each a `DEdge` kind of `sub.edges` from a handler (`calls`, `stores`, `renders`, `http`), with `binds` targets
+  folded into their step as `bound to ...` and a mediator's `handled_by` as `handled by ...`. `sub.tests` give the
+  `tests:` line with `sub.tests_total`. `sub.fallback` gives the `note:` line, its languages through `_WORD`.
+
+`select` with `blocks=()` (or only blocks whose `lines` is `()`) returns K2's `Pack` byte for byte: the same text,
+ids, dropped, tokens and digest, `parts=()` and `entries=()`. With a placed block:
+
+- the text is §7's: the impact group, then the placed blocks in `PARTS` order, each followed by one blank line, then
+  K2's lines, then the ask line, which is `_ASK_FLOW` instead of `_ASK` (only when `_CMD` matches `graph_cmd`, as
+  today);
+- `ids` are the impact group's, then each placed block's `ids`, then K2's lines'; `dropped` adds each block's
+  `dropped`;
+- the whole text is measured against `max_tokens` as today, and a block is never cut by `select`: K2's lines are cut
+  first and the impact rows second (as today); if the text still does not fit with no K2 line and no impact row, the
+  placed blocks are left out last first (`reach`, `entries`, `card`), each one's `ids` going to `dropped`, until it
+  fits; with nothing left the `Pack` is K2's empty one;
+- a pack with at least one placed block is not empty, even with no K2 line and no impact group.
+
+### `graph_lane.py`
+
+```python
+CARD_FAILED = "context: the card could not be built"           # graph_stale reasons (§10), fixed text
+ENTRIES_FAILED = "context: the entry points could not be built"
+REACH_FAILED = "context: the reach could not be built"
+
+def takes_card(cfg: Config, step: Step, key: str) -> bool
+    # takes_context(cfg, step, key, "first") and key's first segment is in context_pack.CARD_PHASES. Pure.
+def takes_flow(cfg: Config, step: Step, key: str) -> bool
+    # takes_context(cfg, step, key, "first"). Pure.
+def takes_reach(cfg: Config, step: Step, key: str) -> bool
+    # takes_context(cfg, step, key, "first"), step.role == "review", and key's first segment is not in CARD_PHASES.
+    # Pure; whether the run changed a symbol is decided in _pick.
+```
+
+`GraphLane._pick` keeps its signature and builds, each in its own `try` (§10): the card block (when `takes_card`;
+`graph_card.card(conn, "")`, cached on the executor per snapshot commit), the entry block (when `takes_flow` and §2
+finds at least one entry point), and the reach block (when `takes_reach` and §4 finds at least one changed symbol),
+then calls `select` with `max_tokens = cfg.memory.context_max_tokens` and those blocks. A failure records the block's
+fixed reason through `record_stale` (once per reason per run) and leaves that block out. Source 0's plan is read with
+`gitops.read_blob(self.worktree, commit_checks.runner_head(run), <plan_target>, PLAN_BYTES)` and decoded as UTF-8;
+`None`, a missing runner head or a decode error gives no phrases and records nothing. `_record_context` adds to
+`context_injected` `parts` (the `Pack.parts` as an object, only when non-empty) and `entries` (the `Pack.entries` as a
+list, only when non-empty); `ids` and `memory_truncated`'s `dropped` already carry the blocks' ids through the `Pack`.
+
+### `gitops.py`
+
+```python
+def changed_spans(worktree: Path, sha: str) -> dict[str, list[tuple[int, int]]]
+```
+
+The base-side line ranges each hunk of `git diff --unified=0 --no-color --no-ext-diff --no-textconv --no-renames
+--src-prefix=a/ --dst-prefix=b/ <sha>` replaced (committed since `sha`, staged and unstaged; untracked files are not
+read, as they have no symbols in the snapshot), keyed by the `--- a/<path>` header's path. Ranges are 1-based and
+inclusive, sorted and merged per path: a hunk `-s,c` with `c > 0` is `(s, s + c - 1)` (a missing `,c` is `c = 1`), and
+a pure insertion (`c = 0`) is `(max(s, 1), max(s, 1))`. A file added since `sha` (`--- /dev/null`), a binary file and a
+quoted header path are left out. `sha` must be hex (`_READ_SHA`), else `ValueError`; a git failure raises `GitError`
+as `changed_since` does, and `_pick`'s reach `try` turns either into `REACH_FAILED`.
+
+### The `context_injected` event
+
+K2's event with two keys added, each present only when its value is non-empty (C6: keys are only added; readers that
+ignore unknown keys keep working):
+
+```json
+{"type": "context_injected", "key": "review/review", "ids": ["..."], "commit": "...", "digest": "...", "tokens": 640,
+ "parts": {"entries": 180, "reach": 62}, "entries": ["<route node id>"]}
+```
+
+`parts` holds only the blocks placed (a block whose `lines` is `()` is not placed, so `card` never appears outside
+`CARD_PHASES`), in `PARTS` order, each value its `Block.tokens` (an int above 0). `entries` lists the placed entry
+block's `roots`, at most `ENTRIES_MAX`.
 
 ## Project structure
 
 ```
-agentflow/context_pack.py      shares, phrases, the three blocks, select's blocks argument, the extended _ASK   (modify)
-agentflow/graph_lane.py        takes_card, takes_reach; _pick finds entry points (the plan under review for the
+agentflow/context_pack.py      shares, route_text, phrases, Flow/Reached/Reach/Block, the three blocks,
+                               select's blocks argument, Pack's parts and entries, _ASK_FLOW                      (modify)
+agentflow/graph_lane.py        takes_card, takes_flow, takes_reach, the three fixed reasons; _pick finds entry points (the plan under review for the
                                plan's doubt reviewer) and changed symbols, builds the blocks fail-open, caches
                                the card per run; context_injected's parts and entries                           (modify)
 agentflow/gitops.py            changed_spans                                                                    (modify)
@@ -414,6 +560,21 @@ Settled in the spec session on 2026-12-05.
 
 None. The one question raised in review (whether `plan_review` gets the entry-point block, and from which text) is
 settled by Decision 7.
+
+**Resolved (2026-12-06, API review)**
+
+1. The module has no route, CLI flag, config key or file format; its interfaces were checked against the code they
+   join (`context_pack.select`/`Pack`/`_route`, `graph_lane.takes_context`/`_pick`/`_record_context`/`record_stale`,
+   `gitops.changed_since`/`read_blob`, `graph_walk.flow`/`Subgraph`/`DNode`, `graph_card.Card`, `graph_http.key_text`/
+   `code_template`) and K9b's Contracts. Made exact in Contracts, with no new decision: `Phrase` is a checked route
+   key (`phrases` takes the plan's and the task's texts together, so `PHRASES_MAX` counts both); `Flow`, `Reached`,
+   `Reach` and `Block.part`/`roots` are defined, and blocks rebuild lines from snapshot `Node`s, never a `DNode.label`
+   (a walk-only `call` label only through a fixed pattern); `Pack` gains defaulted `parts` and `entries` so
+   `_record_context` can write §9's keys; `screen:` keys use a new `route_text` while K2's `_route` stays as built
+   (Decision 5); `takes_flow` and `takes_reach` call `takes_context(..., "first")` as `takes_impact` does; the §10
+   reasons are named constants; `select` measures the whole text, never cuts a block, and leaves blocks out last first
+   only when they cannot fit at all (K2's "at most `max_tokens`"); `changed_spans`' argv, range arithmetic and
+   failures are fixed. No decision record changes.
 
 ## Next step
 

@@ -21,6 +21,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 - Every pair `workspace.calls` declares is joined again at every `graph build --all`, in two passes (the second adds the message rows that depend on a third repository), so the joined and unchanged counts of a workspace with a declared line can differ from before; the gate `graph_links.http_gated` now covers the `http`, `grpc` and `message` grains, and `graph_link.link`'s keyword `http` is renamed `declared`.
 - `graph flow --json` edges gain `src_repo`, `evidence` and a `dst_repo` on every edge (`""` in this repository), and `graph diagram flow --json` nodes gain `repo`, with an empty `key` for a node another repository holds. The C# and the JavaScript and TypeScript extractors changed, so run `agentflow graph build` once to read those files again.
 
+## [3.48] - 2026-12-06
+
+### Added
+
+- A run's prompt can carry the repository card (define and plan steps and their doubt reviews), the one-level flow of the entry points a step touches (every step that takes the context pack) and "Reached from" (review steps outside define and plan), the card fitted to 5/16 of `memory.context_max_tokens` and the other two sharing another 5/16 less the cost of the longer ask line, with the fixed `graph_stale` reasons `context: the card could not be built`, `context: the entry points could not be built` and `context: the reach could not be built`; a prompt with no block is unchanged.
+
 ## [3.47] - 2026-12-06
 
 ### Fixed
