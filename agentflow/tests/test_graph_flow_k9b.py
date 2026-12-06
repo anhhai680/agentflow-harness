@@ -462,3 +462,254 @@ def test_a_link_hangs_under_a_walked_node_of_the_consumer_file(store):
         assert not any(n.kind == "link" for n in far.nodes)
     finally:
         conn.close()
+
+
+# --- the walk in (§2) ---
+
+
+def walk_in(conn, start: Node, depth: int = 4, max_nodes: int = 60, **kwargs):
+    return walk(conn, start, depth, max_nodes, direction="in", **kwargs)
+
+
+def test_each_step_kind_in(store):
+    """The mirror of `test_each_step_kind_out`: each edge the walk out draws is drawn again, with the same direction and
+    confidence, by the walk in from its target."""
+    rt, h = route("ctl.cs", "http:GET:/a", 1), sym("ctl.cs", "C.get", 2, 9)
+    d_n, e, e_x, ent = sym("d.cs", "D.n"), sym("e.cs", "E", 1, 9), sym("e.cs", "E.x", 2, 3), sym("o.cs", "O")
+    view, comp, deep = file_node("v.cshtml"), sym("k.cs", "K"), sym("q.cs", "Q")
+    i, i_m, u, u_m = sym("i.cs", "I", 1, 5), sym("i.cs", "I.m", 2, 3), sym("u.cs", "U", 1, 9), sym("u.cs", "U.m", 2, 3)
+    req, rh = sym("req.cs", "Req"), sym("rh.cs", "ReqHandler.Handle", 3, 6)
+    nodes = [rt, h, d_n, e, e_x, ent, view, comp, deep, i, i_m, u, u_m, req, rh]
+    conn = build(store, nodes, [
+        link(rt, h, "handled_by"), link(h, d_n, "calls"), link(h, e, "calls", "heuristic"), link(h, ent, "stores"),
+        link(h, view, "renders"), link(h, comp, "renders"), link(comp, deep, "calls"), link(h, i_m, "calls"),
+        link(i, u, "binds", "heuristic"), link(h, req, "calls"), link(req, rh, "binds")])
+    by_label = {graph_walk._flow_label(n): n for n in nodes}
+    try:
+        out = walk(conn, rt)
+        assert {e.kind for e in out.edges} == {"handled_by", "calls", "stores", "renders", "binds"}
+        names = {n.key: n.label for n in out.nodes}
+        for edge in out.edges:
+            back = walk_in(conn, by_label[names[edge.dst]], depth=1)
+            want = (names[edge.src], names[edge.dst], edge.kind, edge.heuristic)
+            assert want in edge_set(back), want
+            assert node_of(back, names[edge.src]).layer == 1
+    finally:
+        conn.close()
+
+
+def test_in_from_a_type_includes_its_members(store):
+    e, e_x, e_y, helper = sym("e.cs", "E", 1, 9), sym("e.cs", "E.x", 2, 3), sym("e.cs", "E.y", 4, 5), sym("e.cs", "helper", 20, 22)
+    caller = sym("c.cs", "C.m", 1, 5)
+    conn = build(store, [e, e_x, e_y, helper, caller], [link(caller, e_x, "calls")])
+    try:
+        sub = walk_in(conn, e)
+        assert labels(sub)[:3] == ["symbol E", "symbol E.x", "symbol E.y"]
+        assert "symbol helper" not in labels(sub)  # not a member
+        assert edge_set(sub) == {("symbol E", "symbol E.x", "contains", False), ("symbol E", "symbol E.y", "contains", False),
+                                 ("symbol C.m", "symbol E.x", "calls", False)}
+        assert node_of(sub, "symbol E.x").layer == 0 and node_of(sub, "symbol C.m").layer == 1
+    finally:
+        conn.close()
+
+
+def test_in_from_a_type_takes_stores_construct_and_binds_sources(store):
+    ent, saver, maker, iface = sym("o.cs", "O", 1, 9), sym("s.cs", "S.save"), sym("m.cs", "M.make"), sym("i.cs", "I")
+    conn = build(store, [ent, saver, maker, iface], [link(saver, ent, "stores"), link(maker, ent, "calls"),
+                                                     link(iface, ent, "binds", "heuristic")])
+    try:
+        assert edge_set(walk_in(conn, ent)) == {("symbol S.save", "symbol O", "stores", False),
+                                                ("symbol M.make", "symbol O", "calls", False),
+                                                ("symbol I", "symbol O", "binds", True)}
+    finally:
+        conn.close()
+
+
+def test_a_route_is_a_stop(store):
+    """A call that matches a route is not walked back into the route's callers (K9d's crossing)."""
+    rt, h = route("ctl.cs", "http:GET:/a", 1), sym("ctl.cs", "C.get", 2, 9)
+    caller = sym("svc.cs", "S.m", 1, 9)
+    conn = build(store, [rt, h, caller], [link(rt, h, "handled_by")],
+                 [("svc.cs", "csharp", "3", [Call("GET", "/a", 4, "client")]), ("ctl.cs", "csharp", "3", ())])
+    try:
+        assert labels(walk_in(conn, rt)) == ["route GET /a"]
+        from_handler = walk_in(conn, h)
+        assert labels(from_handler) == ["symbol C.get", "route GET /a"]
+        assert edge_set(from_handler) == {("route GET /a", "symbol C.get", "handled_by", False)}
+        assert not any(n.kind == "call" for n in from_handler.nodes) and "symbol S.m" not in labels(from_handler)
+    finally:
+        conn.close()
+
+
+def test_in_through_the_hop_and_a_walk_time_handler(store):
+    i, i_m, u, u_m = sym("i.cs", "I", 1, 5), sym("i.cs", "I.m", 2, 3), sym("u.cs", "U", 1, 9), sym("u.cs", "U.m", 2, 3)
+    u_n = sym("u.cs", "U.n", 4, 5)
+    rt, create, caller = route("orders.py", "http:POST:/orders", 5), sym("orders.py", "create", 6, 9), sym("svc.py", "place", 1, 4)
+    cs_caller = sym("cs.cs", "Cs.run", 1, 4)
+    conn = build(store, [i, i_m, u, u_m, u_n, rt, create, caller, cs_caller],
+                 [link(i, u, "binds"), link(caller, create, "references", "exact"), link(cs_caller, create, "references")],
+                 [("orders.py", "python", "3", ()), ("svc.py", "python", "3", ()), ("cs.cs", "csharp", "3", ())])
+    try:
+        hop = walk_in(conn, u_m)  # `I` has `m`: the step is `I.m`
+        assert edge_set(hop) == {("symbol I.m", "symbol U.m", "binds", False)}
+        assert edge_set(walk_in(conn, u_n)) == {("symbol I", "symbol U.n", "binds", False)}  # no `I.n`: `I` itself
+        sub = walk_in(conn, create)
+        assert edge_set(sub) == {("route POST /orders", "symbol create", "handled_by", True),  # the walk-time handler
+                                 ("symbol place", "symbol create", "references", True)}  # a fallback file's mention
+        assert "symbol Cs.run" not in labels(sub)  # a mention from a file with call facts is not a step
+        assert sub.fallback == ("python",)
+    finally:
+        conn.close()
+
+
+def test_in_takes_references_and_inherits_only_with_all_edges(store):
+    k, base, sub_type = sym("k.cs", "K", 1, 9), sym("base.cs", "Base"), sym("sub.cs", "Sub")
+    m, r = sym("c.cs", "C.m"), sym("r.cs", "R")
+    conn = build(store, [k, base, sub_type, m, r], [link(sub_type, k, "inherits"), link(r, k, "references", "heuristic"),
+                                                    link(m, k, "calls")])
+    try:
+        assert edge_set(walk_in(conn, k)) == {("symbol C.m", "symbol K", "calls", False)}
+        assert edge_set(walk_in(conn, k, all_edges=True)) == {
+            ("symbol C.m", "symbol K", "calls", False), ("symbol Sub", "symbol K", "inherits", False),
+            ("symbol R", "symbol K", "references", True)}
+    finally:
+        conn.close()
+
+
+def test_in_from_a_busy_node_reports_cut(store):
+    log = sym("log.cs", "Log.write", 1, 3)
+    callers = [sym(f"c{i:03d}.cs", f"C{i:03d}.m") for i in range(300)]
+    conn = build(store, [log, *callers], [link(c, log, "calls") for c in callers])
+    try:
+        sub = walk_in(conn, log, max_nodes=60)
+        assert len(sub.nodes) == 60 and not sub.stopped
+        read = graph_store.NEIGHBOURS_MAX  # one read of the edges takes at most this many
+        assert sub.more == read - 59  # the callers found past the cap
+        assert node_of(sub, "symbol Log.write").cut == read - 59
+        assert sub.more + node_of(sub, "symbol Log.write").cut <= 2 * read
+    finally:
+        conn.close()
+
+
+# --- tests are pointers (§4) ---
+
+
+def test_tests_are_pointers(store):
+    svc, place = sym("svc.py", "place", 3, 9), file_node("svc.py")
+    t1, t2, t3 = sym("tests/t_b.py", "test_b", 7), sym("tests/t_a.py", "test_a", 3), sym("tests/t_c.py", "test_c", 5)
+    conn = build(store, [svc, place, t1, t2, t3], [link(t1, place, "tests"), link(t2, svc, "tests"), link(t3, place, "tests")])
+    try:
+        sub = walk_in(conn, svc)
+        assert sub.tests == ("tests/t_a.py:3", "tests/t_b.py:7", "tests/t_c.py:5") and sub.tests_total == 3
+        assert not any(n.path.startswith("tests/") for n in sub.nodes)  # a pointer, never a node
+        assert walk(conn, svc).tests == () and walk(conn, svc).tests_total == 0
+        assert walk(conn, svc, include_tests=True).tests == sub.tests
+    finally:
+        conn.close()
+
+
+def test_tests_are_cut_to_the_first_twenty_by_name(store):
+    place = sym("svc.py", "place", 3, 9)
+    tests = [sym(f"tests/t{i:02d}.py", f"test_{i:02d}", 2) for i in range(25)]
+    conn = build(store, [place, *tests], [link(t, place, "tests") for t in tests])
+    try:
+        sub = walk_in(conn, place)
+        assert len(sub.tests) == graph_walk.TESTS_MAX == 20 and sub.tests_total == 25
+        assert sub.tests == tuple(f"tests/t{i:02d}.py:2" for i in range(20))
+    finally:
+        conn.close()
+
+
+# --- why pointers (§4) ---
+
+MARKER = "ZZ-PROSE-MARKER"
+
+
+def doc(path: str, line: int = 1, text: str = "") -> Node:
+    return Node(f"r:doc:{path}#", "doc", path, path, line, line, "code", "", text)
+
+
+def other(kind: str, path: str, name: str, line: int = 1, trust: str = "code") -> Node:
+    return Node(f"r:{kind}:{path}#{name}", kind, name, path, line, line, trust, "", "")
+
+
+def why_world(store, mentioning: list[Node], spec_mentions: bool = False):
+    rt, h, file_ = route("ctl.cs", "http:GET:/a", 1), sym("ctl.cs", "C.get", 2, 9), file_node("ctl.cs")
+    spec, plan = doc("docs/spec.md", 1, MARKER), doc("docs/plan.md")
+    decision = other("decision", "docs/spec.md", "d1", 7)
+    item, run = other("item", "backlog.yml", "k9", 4), other("run", "/runs/r1", "r1")
+    pr, answer = other("pr", "/runs/r1", "pr1"), other("answer", "/runs/r1", "a1", trust="human")
+    nodes = [rt, h, file_, spec, plan, decision, item, run, pr, answer, *mentioning]
+    edges = [link(run, file_, "touches"), link(run, item, "implements"), link(spec, item, "specifies"),
+             link(plan, item, "implements"), link(run, pr, "contains"), link(run, answer, "contains"),
+             *[link(d, file_, "mentions") for d in mentioning], *([link(spec, file_, "mentions")] if spec_mentions else [])]
+    conn = build(store, nodes, edges, [("ctl.cs", "csharp", "3", ())])
+    return conn, h, item, run, spec
+
+
+def test_why_pointers(store):
+    conn, h, item, _, _ = why_world(store, [], spec_mentions=True)
+    try:
+        sub = walk(conn, h, why=True)
+        assert [(w.kind, w.ref) for w in node_of(sub, "symbol C.get").why] == [
+            ("specifies", "docs/spec.md:1"), ("decision", "docs/spec.md:7"), ("item", item.id)]  # at most 3
+        assert all(n.why == () for n in walk(conn, h).nodes)  # only with why=True
+        assert MARKER not in repr(sub)
+    finally:
+        conn.close()
+
+
+def test_why_order_and_the_kinds_it_never_carries(store, monkeypatch):
+    monkeypatch.setattr(graph_walk, "WHY_PER_NODE", 10)
+    spaced, notes = doc("docs/with space.md"), doc("docs/notes.md", 2, MARKER)
+    conn, h, item, run, _ = why_world(store, [notes, spaced])
+    try:
+        sub = walk(conn, h, why=True)
+        found = [(w.kind, w.ref) for w in node_of(sub, "symbol C.get").why]
+        assert found == [("specifies", "docs/spec.md:1"), ("specifies", "docs/notes.md:2"), ("decision", "docs/spec.md:7"),
+                         ("item", item.id), ("run", run.id)]  # specs, docs, decisions, items, runs
+        text = repr(sub)
+        assert "plan" not in text and "pr1" not in text and "a1" not in text  # plans, prs and answers are never used
+        assert "with space" not in text and MARKER not in text
+    finally:
+        conn.close()
+
+
+def test_why_is_looked_up_only_for_kept_nodes(store, monkeypatch):
+    seen: list[str] = []
+    real = graph_store.why
+
+    def spy(conn, ids, *args, **kwargs):
+        seen.extend(ids)
+        return real(conn, ids, *args, **kwargs)
+
+    monkeypatch.setattr(graph_store, "why", spy)
+    a, b, c = sym("a.cs", "A.m"), sym("b.cs", "B.m"), sym("c.cs", "C.m")
+    conn = build(store, [a, b, c, file_node("a.cs"), file_node("b.cs"), file_node("c.cs")],
+                 [link(a, b, "calls"), link(b, c, "calls")])
+    try:
+        sub = walk(conn, a, max_nodes=2, why=True)
+        assert len(sub.nodes) == 2 and sub.more == 1
+        assert seen and not any("C.m" in i or "c.cs" in i for i in seen)
+        seen.clear()
+        walk(conn, a, max_nodes=2)
+        assert seen == []
+    finally:
+        conn.close()
+
+
+def test_a_route_gets_its_contract_first(store, monkeypatch):
+    monkeypatch.setattr(graph_walk, "WHY_PER_NODE", 10)
+    rt, h = route("ctl.cs", "http:GET:/users/:", 3), sym("ctl.cs", "C.get", 4, 8)
+    oas, proto_twin, code_twin = route("api.yaml", "http:GET:/users/:", 9), route("a.proto", "http:GET:/users/:", 6), \
+        route("other.py", "http:GET:/users/:", 2)
+    conn = build(store, [rt, h, oas, proto_twin, code_twin], [link(rt, h, "handled_by")],
+                 [("ctl.cs", "csharp", "3", ()), ("api.yaml", "openapi", "1", ()), ("a.proto", "proto", "1", ()),
+                  ("other.py", "python", "3", ())])
+    try:
+        sub = walk(conn, rt, why=True)
+        assert [(w.kind, w.ref) for w in node_of(sub, "route GET /users/_").why] == [
+            ("contract", "a.proto:6"), ("contract", "api.yaml:9")]  # a code route of the same name is no contract
+        assert node_of(sub, "symbol C.get").why == ()
+    finally:
+        conn.close()

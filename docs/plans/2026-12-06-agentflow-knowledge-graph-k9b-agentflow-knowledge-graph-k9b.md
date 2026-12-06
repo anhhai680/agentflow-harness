@@ -276,7 +276,7 @@ def flow(conn, root: Target, depth: int, max_nodes: int, links, here: str, *, di
 - **Tests** (§4): the sources of `tests` edges whose target is a walked node or the file of one. Each is `"path:line"` of the source node, distinct and sorted, the first `TESTS_MAX`. `tests_total` counts all of them. They are always filled for `in`, and for `out` only with `include_tests`.
 - **`why`** (Decision 7): for each kept node, `graph_store.why` on the node and, for a symbol, its file. The pointers are taken in order `specs`, `docs` (`specifies`), `decisions`, `items`, `runs`, the first `WHY_PER_NODE` whose ref passes `SAFE_ID`. A route first gets `contract`: another route node with the same name whose file's lang is `openapi` or `proto`. `why` is looked up only for kept nodes, and only when `why=True`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_each_step_kind_in`: the mirror of Task 2's `test_each_step_kind_out`. Every out edge's source is reached `in` from its target (Criterion 3 over the hand-built store), and the edges keep their real direction.
   - `test_in_from_a_type_includes_its_members`.
   - `test_a_route_is_a_stop`: a call that matches route R gives no in-step into R's callers.
@@ -289,10 +289,10 @@ def flow(conn, root: Target, depth: int, max_nodes: int, links, here: str, *, di
     - the marker string `ZZ-PROSE-MARKER` in a doc's text appears nowhere in `repr(sub)`;
     - a route with an OpenAPI twin gets `contract` first.
   - `test_in_from_a_busy_node_reports_cut` (Review Focus 2): 300 `calls` sources into `log`, walked `in` with `max_nodes` 60. It does not raise, keeps 60 nodes, and `more + cut` accounts for the rest within Task 1's read cap.
-- [ ] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_flow_k9b.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the same command and `test_graph_walk.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Walk a flow in, and add tests and why pointers to the flow."
+- [x] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_flow_k9b.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** the same command and `test_graph_walk.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Walk a flow in, and add tests and why pointers to the flow."
 
 **Depends on:** Task 3
 

@@ -26,6 +26,9 @@ DIRECTIONS = ("out", "in")
 CALL_FACT_LANGS = ("csharp",)  # K9a-node and K9c extend it
 TESTS_MAX = 20  # the most test pointers a walk lists
 WHY_PER_NODE = 3  # the most `why` pointers a node carries
+WHY_ORDER = (("specs", "specifies"), ("docs", "specifies"), ("decisions", "decision"), ("items", "item"), ("runs", "run"))
+CONTRACT_LANGS = ("openapi", "proto")  # the languages of a contract document's file
+WHY_TWINS_MAX = 20  # the routes of one name a route's contract is looked for among
 
 
 @dataclass(frozen=True)
@@ -448,6 +451,7 @@ class _Out:
         self.matched: dict[str, list[Node]] = {}
         self.routes: list[tuple[Node, str, str]] | None = None
         self.fallback: set[str] = set()
+        self.route_cache: dict[str, list[Node]] = {}  # the walk in's: a path -> the route nodes of its file
 
     def row(self, path: str) -> graph_store.FileRow | None:
         if path not in self.rows:
@@ -481,11 +485,14 @@ class _Out:
         self.dropped.add(node.id)
         return False
 
-    def link(self, src: Node, dst: Node, kind: str, heuristic: bool, label: str = "") -> None:
-        key = (src.id, dst.id, kind)
+    def link_edge(self, edge: DEdge) -> None:
+        key = (edge.src, edge.dst, edge.kind)
         old = self.edges.get(key)
-        if old is None or (old.heuristic and not heuristic):
-            self.edges[key] = DEdge(src.id, dst.id, kind, label, heuristic)
+        if old is None or (old.heuristic and not edge.heuristic):
+            self.edges[key] = edge
+
+    def link(self, src: Node, dst: Node, kind: str, heuristic: bool, label: str = "") -> None:
+        self.link_edge(DEdge(src.id, dst.id, kind, label, heuristic))
 
     def layer_zero(self, start: Node) -> list[Node]:
         """The layer-0 nodes (§1), with the edges between them recorded."""
@@ -661,17 +668,182 @@ class _Out:
                         self.leaves.add(step.far.id)
                     if self.add(step.far, layer + 1):
                         fresh.append(step.far)
-                    self.link(node, step.far, step.edge.kind, step.edge.heuristic, step.edge.label)
+                    self.link_edge(step.edge)
             frontier = fresh
 
-    def dnodes(self) -> dict[str, DNode]:
+    def dnodes(self, why: dict[str, tuple[Why, ...]] | None = None) -> dict[str, DNode]:
         out = {}
         for key, node in self.kept.items():
             cut = len({t for t in self.targets.get(key, ()) if t not in self.kept})
             out[key] = DNode(key, node.kind, _flow_label(node), self.layers[key], path=node.path, line=node.line,
                              leaves=node.kind == "call" and not self.matches(node),
-                             branches=self.branches.get(key, 0), cut=cut)
+                             branches=self.branches.get(key, 0), cut=cut, why=(why or {}).get(key, ()))
         return out
+
+
+FILE_ROUTES_MAX = 1000  # the route nodes of one file the walk in looks through for a walk-time handler
+
+
+class _In(_Out):
+    """One walk in (§2): the same edges backwards from the target. A step's edge keeps its real direction, so it runs
+    from the far end (the caller) to the node it was found from. A route is a stop, and no call node is ever made."""
+
+    def layer_zero(self, start: Node) -> list[Node]:
+        if start.kind in FILE_KINDS:
+            return super().layer_zero(start)
+        out = [start]
+        if start.kind == "symbol":
+            symbols = _symbols_at(self.conn, start.path, self.cache)
+            if _is_type(symbols, start):
+                prefix = start.name + "."
+                for member in [s for s in symbols if s.name.startswith(prefix)][: self.limit]:
+                    out.append(member)
+                    self.link(start, member, "contains", False)
+        self.targets[start.id] = [n.id for n in out[1:]]
+        return out
+
+    def _sources(self, node: Node, kind: str, kinds: tuple[str, ...] = ("symbol", "file")) -> list[tuple[Node, bool]]:
+        """The nodes with an edge of `kind` that ends at `node`, each with whether that edge is `heuristic`."""
+        edges, _ = graph_store.edges_to(self.conn, node.id, [kind])
+        out = []
+        for edge in edges:
+            far = _get(self.conn, edge.src)
+            if far is not None and far.kind in kinds and far.trust != "model":
+                out.append((far, edge.confidence == "heuristic"))
+        return out
+
+    def _routes_at(self, path: str) -> list[Node]:
+        if path not in self.route_cache:
+            try:
+                found = [n for n in graph_store.nodes_at(self.conn, path) if n.kind == "route" and n.trust != "model"]
+            except graph_store.Unusable:
+                found = []
+            self.route_cache[path] = found[:FILE_ROUTES_MAX]
+        return self.route_cache[path]
+
+    def steps(self, node: Node) -> list[_Step]:
+        """What reaches `node` in one step, each source once (§2)."""
+        out: dict[str, _Step] = {}
+
+        def put(far: Node, kind: str, heuristic: bool) -> None:
+            if far.id != node.id and far.id not in out:
+                out[far.id] = _Step(DEdge(far.id, node.id, kind, kind, heuristic), far)
+
+        if node.kind in FILE_KINDS:  # a view or a component file: whoever renders it
+            for far, heuristic in self._sources(node, "renders"):
+                put(far, "renders", heuristic)
+            return list(out.values())
+        if node.kind != "symbol":  # a route is a stop
+            return []
+        symbols = _symbols_at(self.conn, node.path, self.cache)
+        for kind in ("calls", "stores", "renders", "binds"):  # `binds` here is a mediator's request, or a type's binder
+            for far, heuristic in self._sources(node, kind):
+                put(far, kind, heuristic)
+        head, _, member = node.name.rpartition(".")
+        home = next((s for s in symbols if s.name == head), None) if head else None
+        if home is not None:  # the interface hop, backwards: `T.m` (else `T`) for each `T` that binds `home`
+            for binder, heuristic in self._sources(home, "binds", ("symbol",)):
+                same = [s for s in _symbols_at(self.conn, binder.path, self.cache) if s.name == f"{binder.name}.{member}"]
+                put(min(same, key=lambda s: (s.line, s.id)) if same else binder, "binds", heuristic)
+        for far, heuristic in self._sources(node, "handled_by", ("route",)):
+            put(far, "handled_by", heuristic)
+        for found in self._routes_at(node.path):  # a route without an edge, whose walk-time handler this is
+            handled, inferred = _handlers(self.conn, found, self.cache)
+            for handler, heuristic in handled:
+                if handler.id == node.id:
+                    put(found, "handled_by", heuristic)
+                    if inferred:
+                        self.note_fallback(found.path)
+        for far, _ in self._sources(node, "references", ("symbol",)):
+            if self.is_fallback(far.path):  # a mention in a file with no call facts is a step, never a proven call
+                put(far, "references", True)
+                self.note_fallback(far.path)
+        if self.all_edges:
+            for far, heuristic in self._sources(node, "inherits"):
+                put(far, "inherits", heuristic)
+            for far, heuristic in self._sources(node, "references"):
+                put(far, "references", heuristic)
+        return list(out.values())
+
+
+def _file_id(conn: sqlite3.Connection, path: str, cache: dict[str, str]) -> str:
+    """The id of the `file` node of `path`, or "" when it has none."""
+    if path not in cache:
+        try:
+            cache[path] = next((n.id for n in graph_store.nodes_at(conn, path) if n.kind == "file"), "")
+        except graph_store.Unusable:
+            cache[path] = ""
+    return cache[path]
+
+
+TESTS_SCAN_MAX = 5000  # the most distinct test pointers a walk reads before it stops counting
+
+
+def _tests(conn: sqlite3.Connection, kept: dict[str, Node]) -> tuple[tuple[str, ...], int]:
+    """The sources of `tests` edges that end at a kept node or at the file of one (§4), as `path:line`, distinct and
+    sorted: the first `TESTS_MAX`, and how many there were (counted up to `TESTS_SCAN_MAX`)."""
+    files: dict[str, str] = {}
+    targets: dict[str, None] = {}
+    for node in kept.values():
+        if node.kind == "call":
+            continue
+        targets[node.id] = None
+        if node.path:
+            targets[_file_id(conn, node.path, files)] = None
+    pointers: set[str] = set()
+    for target in targets:
+        if not target:
+            continue
+        if len(pointers) >= TESTS_SCAN_MAX:
+            break
+        try:
+            edges, _ = graph_store.edges_to(conn, target, ["tests"])
+        except sqlite3.Error:
+            continue
+        for edge in edges:
+            far = _get(conn, edge.src)
+            if far is not None and far.trust != "model":
+                pointers.add(f"{far.path}:{far.line}")
+    ordered = sorted(pointers)
+    return tuple(ordered[:TESTS_MAX]), len(ordered)
+
+
+def _why(conn: sqlite3.Connection, kept: dict[str, Node]) -> dict[str, tuple[Why, ...]]:
+    """The `why` pointers of each kept node (§4, Decision 7): `graph_store.why` on the node and, for a symbol, its file,
+    in the order specs, docs, decisions, items, runs, the first `WHY_PER_NODE` whose ref passes `SAFE_ID`. A route
+    first gets a `contract`: another route of the same name in an OpenAPI or proto file. Nothing else of a node is
+    carried."""
+    files: dict[str, str] = {}
+    out: dict[str, tuple[Why, ...]] = {}
+    for key, node in kept.items():
+        if node.kind == "call":
+            continue
+        found: list[Why] = []
+        try:
+            if node.kind == "route":
+                for twin in graph_store.nodes_of(conn, "route", name=node.name, cap=WHY_TWINS_MAX):
+                    row = graph_store.file_row(conn, twin.path) if twin.id != node.id else None
+                    if row is not None and row.lang in CONTRACT_LANGS:
+                        _take(found, "contract", f"{twin.path}:{twin.line}")
+            file_id = _file_id(conn, node.path, files) if node.kind == "symbol" else ""
+            groups = graph_store.why(conn, [node.id, file_id] if file_id else [node.id])
+        except (sqlite3.Error, graph_store.Unusable):
+            groups = {}
+        for group, kind in WHY_ORDER:
+            for row in groups.get(group, ([], 0))[0]:
+                _take(found, kind, row.id if kind in ("item", "run") else f"{row.path}:{row.line}")
+        if found:
+            out[key] = tuple(found[:WHY_PER_NODE])
+    return out
+
+
+def _take(found: list[Why], kind: str, ref: str) -> None:
+    """Add the pointer `kind` `ref` to `found` unless it is there or its ref does not pass `SAFE_ID`."""
+    from agentflow.context_pack import SAFE_ID
+
+    item = Why(kind, ref)
+    if SAFE_ID.fullmatch(ref) is not None and item not in found:
+        found.append(item)
 
 
 def flow(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int, links: graph_links.LinkSet | None,
@@ -682,17 +854,17 @@ def flow(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int, lin
     `max_nodes` nodes kept in breadth-first order; `more` counts what the cap dropped. With `links`, a `link` node for
     each place a file of the walk reaches into another repository of the workspace (`here` is this repository's member
     id). Stops at `HARD_STOP * max_nodes` nodes seen. `ValueError` for a `direction` not in `DIRECTIONS`; a store row
-    that cannot be read is skipped. (`why` and `include_tests` are filled in by later K9b steps.)"""
+    that cannot be read is skipped. With `direction="in"` the same edges are walked backwards (§2). `tests` lists the
+    tests that reach the walk (always for `in`, for `out` with `include_tests`); `why` fills each kept node's pointers."""
     if direction not in DIRECTIONS:
         raise ValueError(f"direction is one of {', '.join(DIRECTIONS)}")
     start = root.node
     if start is None:
         return Subgraph("flow", (), (), (_indexed(conn, ""),), False, direction)
-    if direction == "in":
-        raise NotImplementedError("the walk in is not built yet")
-    walk = _Out(conn, depth, max_nodes, all_edges)
+    walk = (_In if direction == "in" else _Out)(conn, depth, max_nodes, all_edges)
     walk.run(start)
-    nodes = walk.dnodes()
+    nodes = walk.dnodes(_why(conn, walk.kept) if why else None)
+    tests, tests_total = _tests(conn, walk.kept) if direction == "in" or include_tests else ((), 0)
     edges = dict(walk.edges)
     stopped = walk.stopped
     indexed = [_indexed(conn, "")]
@@ -709,7 +881,7 @@ def flow(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int, lin
                                    graph_impact.indexed_on(repo.built_at)))
     kept = tuple(e for k, e in sorted(edges.items()) if e.src in nodes and e.dst in nodes and e.src != e.dst)
     return Subgraph("flow", tuple(nodes.values()), kept, tuple(sorted(indexed, key=lambda i: i.repo)), stopped, direction,
-                    fallback=tuple(sorted(walk.fallback)), more=len(walk.dropped))
+                    tests=tests, tests_total=tests_total, fallback=tuple(sorted(walk.fallback)), more=len(walk.dropped))
 
 
 class _Trace:
