@@ -176,6 +176,13 @@ that key (one charged lookup); more than `NAME_FALLBACK_MAX` providers give no e
 are counted and, when there are 1 to `NAME_FALLBACK_MAX`, each gets a `heuristic` `calls` edge. The fallback makes no
 `references` edge, and TypeScript, TSX, C#, Java and Go never use it.
 
+The same fallback for Python (K9c-py), over `method:py:<m>` keys (a Python file provides one for each `method` `C.m`, never a
+dunder). A `call` ref of two segments or more is a candidate when its head is `self`, `cls` or a name that no import or own
+top-level definition binds, it is not `super.*`, and its last segment is no dunder and on neither `NAME_STOPLIST` nor
+`PY_NAME_STOPLIST`. It falls back (`heuristic` `calls` edges, at most `NAME_FALLBACK_MAX` files and methods) only when
+`python_call_targets` gave no target and the receiver's bind means no class (`_python_receiver_classes`): an annotated
+receiver that resolves to a class never does, even when that class has no such method.
+
 Code edges in Python (K9c-py). A Python file uses the same `ScriptScope` with `py:` keys and no barrel hop (`symbols` follows
 no re-export), and every lookup past the file's own imports is charged. `ScriptScope.types(name)` is `classes(name)`, else, for
 each function `name` means (a `Depends` provider), the classes its declared return type means in its own file (one hop);
@@ -215,7 +222,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import chain
 from typing import Protocol
@@ -242,6 +249,12 @@ INHERIT_DEPTH = 4  # the levels of supertypes a member is looked up in
 BARREL_DEPTH = 1  # the files a TypeScript or JavaScript name is followed through when its import's file only re-exports it
 MAX_IMPL_FILES = 1000  # the files that name one abstract type in a base list that are read for its implementations
 NAME_FALLBACK_MAX = 3  # the most files, and then the most methods, a plain JavaScript call's name may mean and still get edges
+PY_NAME_STOPLIST = frozenset({  # Python names too common to mean one method (the standard library's and the common ORMs' methods)
+    "append", "extend", "insert", "items", "pop", "copy", "format", "strip", "lstrip", "rstrip", "encode", "decode", "lower",
+    "upper", "startswith", "endswith", "count", "index", "sort", "setdefault", "discard", "commit", "rollback", "execute",
+    "executemany", "fetchone", "fetchall", "fetchmany", "flush", "refresh", "merge", "query", "scalar", "scalars", "first",
+    "all", "one", "exclude", "order_by", "exists", "readline", "readlines", "writelines", "seek", "tell", "dump", "dumps",
+    "load", "loads", "warning", "exception", "critical", "group", "match", "search", "sub"})
 NAME_STOPLIST = frozenset({
     "get", "set", "has", "add", "delete", "remove", "clear", "then", "catch", "finally", "map", "filter", "reduce",
     "forEach", "find", "some", "every", "push", "pop", "shift", "unshift", "slice", "splice", "concat", "join",
@@ -422,8 +435,8 @@ def _http_calls(facts: Facts) -> list[tuple[str, str, str]]:
     return sorted(out)
 
 
-def _method_key(name: str) -> str:
-    return f"method:js:{name}"
+def _method_key(name: str, family: str = "js") -> str:
+    return f"method:{family}:{name}"
 
 
 def _js_methods(facts: Facts) -> list[Def]:
@@ -431,11 +444,31 @@ def _js_methods(facts: Facts) -> list[Def]:
     return [d for d in facts.defs if d.kind == "method" and d.name.count(".") == 1 and not d.name.endswith(".constructor")]
 
 
-def fallback_name(ref: Ref) -> str | None:
-    """The method name a plain JavaScript call ref falls back on: its last segment, when the ref has two segments or more,
-    its `how` is `call` and the name is not on `NAME_STOPLIST`; else None."""
+def _dunder(name: str) -> bool:
+    return len(name) > 4 and name.startswith("__") and name.endswith("__")
+
+
+def _py_methods(facts: Facts) -> list[Def]:
+    """The `method` definitions `C.m` of a Python file (one segment after the class), dunder methods left out."""
+    return [d for d in facts.defs if d.kind == "method" and d.name.count(".") == 1 and not _dunder(d.name.rpartition(".")[2])]
+
+
+def _bound_heads(facts: Facts) -> frozenset[str]:
+    """The names a Python file's imports and own top-level definitions bind: a call headed by one is no untyped receiver."""
+    return frozenset({i.alias for i in facts.imports if i.alias} | {d.name for d in facts.defs if "." not in d.name})
+
+
+def fallback_name(ref: Ref, lang: str = "javascript", bound: Collection[str] = ()) -> str | None:
+    """The method name a plain call ref falls back on: its last segment, when the ref has two segments or more, its `how` is
+    `call` and the name is not on `NAME_STOPLIST`; else None. For `python` the head must be `self`, `cls` or a name not in
+    `bound` (the file's `_bound_heads`), never `super`, and the name is neither a dunder nor on `PY_NAME_STOPLIST`."""
     parts = ref.name.split(".")
-    return parts[-1] if ref.how == "call" and len(parts) >= 2 and parts[-1] not in NAME_STOPLIST else None
+    if ref.how != "call" or len(parts) < 2 or parts[-1] in NAME_STOPLIST:
+        return None
+    if lang == "python" and (parts[0] == "super" or _dunder(parts[-1]) or parts[-1] in PY_NAME_STOPLIST
+                             or parts[0] not in ("self", "cls") and parts[0] in bound):
+        return None
+    return parts[-1]
 
 
 def provided(path: str, facts: Facts | None) -> frozenset[str]:
@@ -447,6 +480,7 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
     if facts.lang == "python":
         keys |= _python_keys(path)
         keys.update(_impl_key("py", _short(r.name)) for r in facts.refs if r.how == "inherit")
+        keys.update(_method_key(d.name.rpartition(".")[2], "py") for d in _py_methods(facts))
     if facts.lang == "manifest" and facts.package:
         keys.add(_package_key(facts.ecosystem, facts.package))
     for key, _, template in _http_routes(facts):
@@ -791,6 +825,8 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
         keys.update(_impl_key("js", _short(d.name)) for d in _abstract_types(facts))
     if facts.lang == "python":
         keys.update(_impl_key("py", _short(d.name)) for d in _abstract_types(facts))
+        bound = _bound_heads(facts)
+        keys.update(_method_key(name, "py") for name in (fallback_name(ref, "python", bound) for ref in facts.refs) if name is not None)
     if facts.lang == "javascript":
         keys.update(_method_key(name) for name in (fallback_name(ref) for ref in facts.refs) if name is not None)
     if facts.lang == "go":
@@ -1658,6 +1694,29 @@ def _python_stores(scope: ScriptScope, ref: Ref) -> list[tuple[str, str]]:
     return found
 
 
+def _python_receiver_classes(scope: ScriptScope, ref: Ref, own: Mapping[str, Def]) -> list[tuple[str, str]]:
+    """The classes the receiver of a `call` ref means: `self.x.m` takes `x` from a field of the enclosing class or a supertype,
+    `x.m` from a parameter or local variable of the ref's scope or a dotted ancestor (innermost first), and the bind's type is
+    read in the scope of the file that declares it (`types`). [] when the receiver has no bind or its type means no class."""
+    parts = ref.name.split(".")
+    holder, bind = scope.path, None
+    if parts[0] in ("self", "cls"):
+        enclosing = enclosing_type(ref.scope, own)
+        held = scope.field(scope.path, enclosing, parts[1]) if enclosing and len(parts) == 3 else None
+        if held is not None:
+            holder, bind = held
+    else:
+        pieces = ref.scope.split(".") if ref.scope else []
+        for owner in (*(".".join(pieces[:k]) for k in range(len(pieces), 0, -1)), ""):
+            bind = scope.locals.get((owner, parts[0]))
+            if bind is not None:
+                break
+    if bind is None:
+        return []
+    reading = scope if holder == scope.path else scope.of(holder)
+    return reading.types(bind.type) if reading is not None else []
+
+
 def _python_through(scope: ScriptScope, holder: str, bind: Bind, member: str) -> list[tuple[str, str]]:
     """The method `member` of the class `bind` (declared in `holder`, whose scope reads its type) is typed with, or of that
     class's supertypes."""
@@ -1728,16 +1787,17 @@ def _imports_here(path: str, provider: str, facts: Facts, name: str) -> bool:
     return False
 
 
-def _methods_named(path: str, facts: Facts, lookups: _Lookups, name: str) -> list[tuple[str, str]]:
-    """The `(file, C.name)` methods named `name` in the files that provide `method:js:<name>` (one charged lookup): [] when
-    more than `NAME_FALLBACK_MAX` files provide it, or when more than that many methods are named so."""
-    files = sorted(lookups.providers(_method_key(name)))
+def _methods_named(path: str, facts: Facts, lookups: _Lookups, name: str, family: str = "js") -> list[tuple[str, str]]:
+    """The `(file, C.name)` methods named `name` in the files that provide `method:<family>:<name>` (one charged lookup):
+    [] when more than `NAME_FALLBACK_MAX` files provide it, or when more than that many methods are named so."""
+    files = sorted(lookups.providers(_method_key(name, family)))
     if len(files) > NAME_FALLBACK_MAX:
         return []
+    methods = _py_methods if family == "py" else _js_methods
     found: list[tuple[str, str]] = []
     for file in files:
         other = facts if file == path else lookups.facts(file)
-        found.extend((file, d.name) for d in (_js_methods(other) if other is not None else ()) if d.name.endswith("." + name))
+        found.extend((file, d.name) for d in (methods(other) if other is not None else ()) if d.name.endswith("." + name))
     return found if len(found) <= NAME_FALLBACK_MAX else []
 
 
@@ -2248,14 +2308,21 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
                 link(route_id, "handled_by", hits, confidence)
 
     def py_code() -> None:
-        """`inherits` and `calls` of a Python file, from the refs made inside one of its own definitions."""
+        """`inherits` and `calls` of a Python file, from the refs made inside one of its own definitions. A `call` that has no
+        target and whose receiver means no class falls back on its method name (`heuristic`, `_methods_named`)."""
+        bound = _bound_heads(facts)
         for ref in facts.refs:
             if ref.scope not in own:
                 continue
             if ref.how == "inherit":
                 link(symbol(path, ref.scope), "inherits", names.classes(ref.name))
             elif ref.how in ("call", "construct"):
-                link(symbol(path, ref.scope), "calls", python_call_targets(names, ref, own))
+                hits = python_call_targets(names, ref, own)
+                name = fallback_name(ref, "python", bound) if not hits else None
+                if name is not None and not _python_receiver_classes(names, ref, own):
+                    link(symbol(path, ref.scope), "calls", _methods_named(path, facts, lookups, name, "py"), "heuristic")
+                else:
+                    link(symbol(path, ref.scope), "calls", hits)
 
     def py_wiring() -> None:
         """`binds` from each `Depends` registration: from each class its abstract type means to each class the provider

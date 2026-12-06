@@ -621,7 +621,7 @@ def test_a_10000_deep_chain_stays_in_the_caps(): ...        # resolve returns; l
   - `provided`: a Python file adds `method:py:<m>` for each `_py_methods` def; `wanted`: `method:py:<m>` for each
     `fallback_name(ref, "python")`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 @pytest.mark.parametrize("n_methods, want", [(1, 1), (3, 3), (4, 0)])
@@ -635,16 +635,16 @@ def test_javascript_fallback_unchanged_and_typescript_never_falls_back():
     ...   # and the k9-node fixture's calls edges equal its expected_edges.yaml
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_k9c.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 2: Run the tests to verify they fail** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_k9c.py --import-mode=prepend -q`. Expected: FAIL.
 
-- [ ] **Step 3: Implement**: in `py_code`, when `python_call_targets` gives nothing, `fallback_name(ref, "python")` is
+- [x] **Step 3: Implement**: in `py_code`, when `python_call_targets` gives nothing, `fallback_name(ref, "python")` is
 not None and the receiver bind (if any) means no class (`names.types(bind.type) == []`), link
 `_methods_named(path, facts, lookups, name, "py")` as `heuristic` `calls`. Update the resolver docstring's fallback
 paragraph (Python too; TypeScript, TSX, C#, Java and Go never).
 
-- [ ] **Step 4: Run the tests to verify they pass** — the Step 2 command plus `agentflow/tests/test_graph_resolve_node.py agentflow/tests/test_graph_k9_node.py`. Expected: PASS.
+- [x] **Step 4: Run the tests to verify they pass** — the Step 2 command plus `agentflow/tests/test_graph_resolve_node.py agentflow/tests/test_graph_k9_node.py`. Expected: PASS.
 
-- [ ] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
+- [x] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
 
 ---
 

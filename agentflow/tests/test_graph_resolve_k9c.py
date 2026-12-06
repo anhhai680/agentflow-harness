@@ -99,7 +99,8 @@ def _chain(depth: int) -> str:
 
 def test_self_method_through_supertypes_and_depth():
     assert ("calls", "a.py#D.run", "a.py#T0.m", "exact") in resolved({"a.py": _chain(4)})  # the fourth level is read
-    assert not _kinds(resolved({"a.py": _chain(5)}), "calls")  # the fifth is not
+    # the fifth is not read as a supertype: the call has no exact edge, only the name fallback's guess
+    assert _kinds(resolved({"a.py": _chain(5)}), "calls") == {("calls", "a.py#D.run", "a.py#T0.m", "heuristic")}
 
 
 def test_self_cls_and_super_method_calls():
@@ -414,3 +415,82 @@ def test_a_10000_deep_chain_stays_in_the_caps():
         _, edges = resolve("r", path, facts[path], index)
         assert {e.kind for e in edges} <= {"contains", "inherits", "binds", "calls", "imports", "references"}
     assert Counting.looked <= 2 * MAX_LOOKUPS
+
+
+# --- the Python name fallback (K9c-py) ---
+
+
+def _shippers(count: int, method: str = "ship") -> dict[str, str]:
+    return {f"s{n}.py": f"class Ship{n}:\n    def {method}(self): ...\n" for n in range(count)}
+
+
+def _fallback_calls(caller: str, others: dict[str, str]) -> set[tuple[str, str, str, str]]:
+    return _kinds(resolved({"caller.py": caller, **others}), "calls")
+
+
+UNTYPED = "class Svc:\n    def run(self):\n        self.helper.ship()\n"
+
+
+@pytest.mark.parametrize("n_methods, want", [(1, 1), (3, 3), (4, 0)])
+def test_fallback_counts(n_methods, want):
+    edges = _fallback_calls(UNTYPED, _shippers(n_methods))
+    assert len(edges) == want
+    assert all(e[1] == "caller.py#Svc.run" and e[3] == "heuristic" and e[2].endswith(".ship") for e in edges)
+
+
+def test_the_fallback_counts_methods_as_well_as_files():
+    one_file = "class A:\n    def ship(self): ...\nclass B:\n    def ship(self): ...\n"
+    many = "".join(f"class C{n}:\n    def ship(self): ...\n" for n in range(4))
+    assert len(_fallback_calls(UNTYPED, {"s.py": one_file})) == 2
+    assert not _fallback_calls(UNTYPED, {"s.py": many})
+
+
+def test_stoplisted_and_dunder_names_never_fall_back():
+    caller = ("class Svc:\n    def run(self):\n        self.x.append(1)\n        self.x.__enter__()\n"
+              "        self.x.execute()\n        self.x.get()\n")
+    lib = ("class L:\n    def append(self): ...\n    def __enter__(self): ...\n    def execute(self): ...\n"
+           "    def get(self): ...\n")
+    assert not _fallback_calls(caller, {"lib.py": lib})
+
+
+def test_a_self_call_with_no_target_falls_back_on_its_name():
+    caller = "class Svc:\n    def run(self):\n        self.ship()\n"
+    assert _fallback_calls(caller, _shippers(1)) == {("calls", "caller.py#Svc.run", "s0.py#Ship0.ship", "heuristic")}
+
+
+def test_a_resolved_annotated_receiver_never_falls_back():
+    helper = "class Helper:\n    def other(self): ...\n"
+    caller = ("from helper import Helper\nclass Svc:\n    def __init__(self, h: Helper):\n        self.h = h\n"
+              "    def run(self, arg: Helper):\n        arg.ship()\n        self.h.ship()\n")
+    assert not _fallback_calls(caller, {"helper.py": helper, **_shippers(1)})
+
+
+def test_an_annotation_that_means_no_class_still_falls_back():
+    caller = ("from nowhere import Unknown\nclass Svc:\n    def run(self, arg: Unknown):\n        arg.ship()\n")
+    assert _fallback_calls(caller, _shippers(1)) == {("calls", "caller.py#Svc.run", "s0.py#Ship0.ship", "heuristic")}
+
+
+def test_import_headed_and_super_calls_never_fall_back():
+    caller = ("import json\nfrom helper import Helper\nclass Svc:\n    def run(self):\n"
+              "        json.ship()\n        Helper.ship()\n        super().ship()\n")
+    assert not _fallback_calls(caller, {"helper.py": "class Helper: ...\n", **_shippers(1)})
+
+
+def test_fallback_makes_no_references_edge():
+    edges = resolved({"caller.py": UNTYPED, **_shippers(1)})
+    assert not _kinds(edges, "references")
+
+
+def test_the_fallback_is_python_only_here():
+    from agentflow.graph_resolve import fallback_name
+
+    assert fallback_name(Ref("a.append", 1, "f", "call")) == "append"  # the JavaScript default: no Python stoplist
+    assert fallback_name(Ref("a.append", 1, "f", "call"), "python") is None
+    assert fallback_name(Ref("self.ship", 1, "f", "call"), "python") == "ship"
+    assert fallback_name(Ref("self.__enter__", 1, "f", "call"), "python") is None
+    assert fallback_name(Ref("self.ship", 1, "f", "construct"), "python") is None
+    assert fallback_name(Ref("ship", 1, "f", "call"), "python") is None
+    assert fallback_name(Ref("other.ship", 1, "f", "call"), "python", frozenset({"other"})) is None  # bound by an import
+    ts = Facts(lang="typescript", defs=(Def("f", "function", 1, 3, "", "", True),), refs=(Ref("a.ship", 2, "f", "call"),))
+    other = Facts(lang="typescript", defs=(Def("C", "class", 1, 3, "", "", True), Def("C.ship", "method", 2, 3, "", "", True)))
+    assert not _kinds(_resolve_one("a.ts", ts, {"b.ts": other}), "calls")  # TypeScript never falls back
