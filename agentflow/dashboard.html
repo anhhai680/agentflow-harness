@@ -474,6 +474,11 @@ marker path { fill: var(--muted); }
 .graph-mermaid, .graph-card { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; max-height: 50vh; overflow: auto; }
 .graph-card { font: 12px ui-monospace, Menlo, monospace; }
 .graph-candidates { display: flex; flex-wrap: wrap; gap: 6px; }
+.graph-panel { margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow-wrap: anywhere; } .graph-panel:empty { display: none; }
+.graph-panel-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 4px; }
+.graph-panel-row { display: flex; gap: 8px; font-size: 12px; } .graph-panel-row > span:first-child { min-width: 90px; }
+.graph-panel-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; } .graph-panel-actions button[disabled] { opacity: .5; cursor: not-allowed; }
+.graph-tests { margin-top: 6px; font-size: 12px; } .graph-tests p { margin: 0; }
 </style>
 </head>
 <body>

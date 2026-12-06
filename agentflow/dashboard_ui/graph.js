@@ -17,7 +17,7 @@ const TRACE_TAB = "trace";
 const graphUi = {
   view: "module", repo: null, repos: [], target: "", cluster: "", layout: "auto", colour: "kind", lists: {}, served: [], answer: null,
   request: 0, search: "", neighbours: false, repoText: "", repoFacets: { language: "", cluster: "", pack: "" }, entryFacets: { family: "", untested: false },
-  workspace: false, freshness: null,
+  workspace: false, freshness: null, live: [],
 };
 
 // ---- pure rules (no DOM)
@@ -255,18 +255,195 @@ function fadeNodes(svg, nodes, faint) {
   nodes.forEach((nd, i) => { if (faint.includes(nd.id) && drawn[i]) drawn[i].classList.add("faint"); });
 }
 
+// ---- the details panel and Expand
+
+const NOT_SERVED = { not_set_up: "not set up here", graph_off: "graph.enabled is off" };
+const REPO_ATTRS = ["id", "files", "routes", "language", "has_pack", "commit", "indexed_on", "links_package", "links_module", "links_proto", "links_http"];
+const LINK_ATTRS = ["provider", "provider_path", "package_path", "key", "grain", "consumer_path", "line", "confidence", "rows"];
+const PANEL_ATTRS = { repo: REPO_ATTRS, link: LINK_ATTRS };
+
+const panelText = (v) => (v === null || v === undefined ? "" : String(v));
+
+// The rows of one `GET /api/graph/node` answer, each `[label, value]` with both as strings.
+function panelRows(body) {
+  const b = body || {};
+  const rows = [["Kind", panelText(b.kind)]];
+  if (b.path) rows.push(["Location", panelText(b.path) + (b.line > 0 ? ":" + b.line : "")]);
+  if (b.signature) rows.push(["Signature", panelText(b.signature)]);
+  rows.push(["Repository", b.repo ? panelText(b.repo) : "this repository"]);
+  const at = b.indexed || {};
+  if (at.commit) rows.push(["Indexed", panelText(at.commit) + (at.indexed_on ? " on " + panelText(at.indexed_on) : "")]);
+  for (const side of ["in", "out"]) {
+    const kinds = (b.degree || {})[side] || {};
+    for (const kind of Object.keys(kinds).sort()) rows.push(["Edges", side + " " + kind + " " + panelText(kinds[kind])]);
+  }
+  const how = b.confidence || {};
+  const sure = ["exact", "heuristic"].filter((k) => how[k] > 0).map((k) => k + " " + how[k]);
+  if (sure.length) rows.push(["Confidence", sure.join(", ")]);
+  if (b.route) rows.push(["Method", panelText(b.route.method)], ["Template", panelText(b.route.template)]);
+  return rows;
+}
+
+// A `repo` or `link` node's `attrs` as `[name, value]` rows, in the server's order; any other kind has none.
+function attrRows(node) {
+  const names = PANEL_ATTRS[(node || {}).kind];
+  const attrs = (node && node.attrs) || {};
+  return names ? names.filter((n) => n in attrs).map((n) => [n, panelText(attrs[n])]) : [];
+}
+
+const servedIds = (list) => new Set((list || []).map((s) => graphMemberId(typeof s === "string" ? s : s && s.id)));
+
+// The buttons of a node's panel. A view button's `go` is a choice `graphApiQuery` takes (with the node's key as target);
+// `copy` and `expand` act on the node; a repository's buttons name the repository and are disabled, with the reason, unless
+// this page serves its graph.
+function panelActions(node, served, live) {
+  if (!node) return [];
+  if (node.kind === "repo") {
+    const id = panelText((node.attrs || {}).id);
+    const on = id !== "" && servedIds(served).has(id);
+    const why = servedIds(live).has(id) ? NOT_SERVED.graph_off : NOT_SERVED.not_set_up;
+    const make = (label, go) => (on ? { label: label, go: go } : { label: label, disabled: why });
+    return [make("Open", { open: id }), make("Card", { view: "card", repo: id }), make("Module map", { view: "module", repo: id }),
+      make("Flows", { view: "flow-out", repo: id })];
+  }
+  if (!node.key) return [];
+  const k = node.key;
+  const out = [];
+  if (node.kind === "file" || node.kind === "doc" || node.kind === "package") out.push({ label: "Module map", go: { view: "module", target: k } });
+  if (node.kind === "symbol") out.push({ label: "Flow out", go: { view: "flow-out", target: k } }, { label: "Flow in", go: { view: "flow-in", target: k } });
+  if (node.kind === "route") out.push({ label: "Flow out", go: { view: "flow-out", target: k } });
+  if (node.kind === "item") out.push({ label: "Trace", go: { view: "trace", target: k } });
+  if (node.kind === "more" || node.kind === "call") return [];
+  out.push({ label: "Copy key", go: { copy: k } }, { label: "Expand", go: { expand: k } });
+  return out;
+}
+
+const graphPageId = (member) => ((graphUi.served.find((s) => graphMemberId(s.id) === member) || {}).id || null);
+
+function graphAct(go, node) {
+  if (go.copy) return copyText(go.copy);
+  if (go.expand) return graphExpand(node);
+  if (go.open !== undefined) {
+    const id = graphPageId(go.open);
+    if (id) location.hash = "#/repo/" + encodeURIComponent(id) + "/graph/module";
+    return;
+  }
+  if (go.repo !== undefined) {
+    const id = graphPageId(go.repo);
+    if (!id) return;
+    graphUi.repo = id;
+    graphUi.view = go.view;
+    graphUi.target = "";
+    graphUi.search = "";
+    graphUi.lists = {};
+    graphUi.layout = "auto";
+    renderGraphBar();
+    return loadGraph();
+  }
+  return graphGo(go);
+}
+
+// The panel under the map. `live` holds the drawing the buttons act on.
+let graphLive = null;
+let panelRequest = 0;
+
+const panelTable = (rows) => el("div", { class: "graph-panel-rows" }, rows.map(([label, value]) =>
+  el("div", { class: "graph-panel-row" }, el("span", { class: "muted", text: label }), el("span", { text: value }))));
+
+// Fill `host` with what is known of `node` at once, then, for a node that has a key, what the node route says. Every value
+// is text. A later click wins: an answer for an earlier one is dropped.
+async function showPanel(node, host) {
+  const mine = ++panelRequest;
+  const actions = panelActions(node, graphUi.served, graphUi.live);
+  const buttons = actions.map((a) => el("button", { type: "button", text: a.label, disabled: a.disabled ? "disabled" : null, title: a.disabled || null,
+    onclick: a.disabled ? null : () => graphAct(a.go, node) }));
+  const paint = (rows, note) => host.replaceChildren(
+    el("div", { class: "graph-panel-head" }, el("strong", { text: panelText(node.label) }),
+      el("button", { type: "button", text: "Close", "aria-label": "Close details", onclick: () => host.replaceChildren() })),
+    panelTable(rows), ...(note ? [el("p", { class: "muted", text: note })] : []),
+    ...(buttons.length ? [el("div", { class: "graph-panel-actions" }, buttons)] : []));
+  paint(attrRows(node).length ? attrRows(node) : [["Kind", panelText(node.kind)]]);
+  if (!node.key) return;
+  try {
+    const body = await api("/api/graph/node?" + new URLSearchParams({ id: node.key }).toString(), undefined, graphUi.repo);
+    if (mine === panelRequest) paint(panelRows(body));
+  } catch (err) {
+    if (mine === panelRequest) paint([["Kind", panelText(node.kind)]], err.message);
+  }
+}
+
 function graphPick(node) {
-  const go = graphClick(node);
-  if (go) graphGo(go);
+  if (graphLive && node) showPanel(node, graphLive.panel);
+}
+
+// What a flow's tests say: how many reach it and up to the first few `path:line`; nothing for any other view.
+function flowTestLines(answer) {
+  if (!answer || answer.view !== "flow") return [];
+  const total = answer.tests_total || 0;
+  if (!total) return ["No test reaches this flow"];
+  return [total + (total === 1 ? " test reaches this flow" : " tests reach this flow"), ...(answer.tests || []).map(panelText)];
+}
+
+const liveOpts = (layout) => ({ layout: layout, colour: graphUi.colour, onPick: graphPick, onExpand: (nd) => graphExpand(nd), onSearch: (text) => graphSearch(text) });
+
+// The layers layout reads each node's own `layer` and `order`, which for a node an expansion brought are relative to the
+// neighbours answer. Put each new node (one `old` does not hold) in the layer after the expanded node's, below every
+// order already used in that layer, so it never lands on an old node.
+function relayerNew(merged, old, expandedId) {
+  const was = new Set(old.nodes.map((nd) => nd.id));
+  const from = old.nodes.find((nd) => nd.id === expandedId);
+  const layer = (from ? Number(from.layer) || 0 : 0) + 1;
+  let order = Math.max(-1, ...merged.nodes.filter((nd) => was.has(nd.id) && nd.layer === layer).map((nd) => Number(nd.order) || 0));
+  return { ...merged, nodes: merged.nodes.map((nd) => (was.has(nd.id) ? nd : { ...nd, layer: layer, order: ++order })) };
+}
+
+// Ask the neighbours of one node and merge them into the drawn map. Past the cap the map stays as it is and the panel says
+// so; otherwise the old nodes keep their places (pinned) and only the new ones settle.
+async function graphExpand(node) {
+  const live = graphLive;
+  if (!live || !node || !node.key) return;
+  const say = (text) => live.panel.append(el("p", { class: "muted", text: text }));
+  let extra;
+  try {
+    extra = await api("/api/graph?" + new URLSearchParams({ view: "neighbours", target: node.key }).toString(), undefined, graphUi.repo);
+  } catch (err) {
+    say(err.message);
+    return;
+  }
+  if (graphLive !== live) return;
+  if (!extra || !Array.isArray(extra.nodes)) {
+    say("Nothing to add.");
+    return;
+  }
+  const before = { ...live.view.positions };
+  const merged = mergeAnswer(live.answer, extra, before, node.id);
+  if (!merged) {
+    say(MERGE_REFUSED);
+    return;
+  }
+  if (live.layout === "layers") merged.answer = relayerNew(merged.answer, live.answer, node.id);
+  const next = drawMap(merged.answer, live.host, liveOpts(live.layout));
+  if (live.layout === "map") {
+    Object.assign(next.positions, mapLayout(merged.answer, SETTLE_STEPS, { ...before, ...merged.start }, merged.pinned));
+    next.redraw();
+    next.fit();
+  }
+  if (graphUi.answer === live.answer) graphUi.answer = merged.answer;
+  live.answer = merged.answer;
+  live.view = next;
 }
 
 // The map, its Mermaid text under a `<details>`; `layout` is the one the caller wants (the Trace tab's is always layers).
 function mapParts(answer, layout) {
   const slice = answer.view === "repos" ? workspaceSlice(answer, graphUi.repos, graphUi.neighbours) : { answer: answer, faint: [] };
   const host = el("div", { class: "graph-map-host" });
-  const view = drawMap(slice.answer, host, { layout: layout, colour: graphUi.colour, onPick: graphPick, onSearch: (text) => graphSearch(text) });
+  const panel = el("div", { class: "graph-panel", role: "region", "aria-label": "Node details" });
+  const view = drawMap(slice.answer, host, liveOpts(layout));
+  graphLive = { answer: slice.answer, view: view, host: host, panel: panel, layout: layout };
   fadeNodes(view.svg, slice.answer.nodes || [], slice.faint);
-  const parts = [host];
+  const parts = [host, panel];
+  const tests = flowTestLines(answer);
+  if (tests.length) parts.push(el("div", { class: "graph-tests" }, tests.map((t) => el("p", { class: "muted", text: t }))));
   if (typeof answer.mermaid === "string" && answer.mermaid) {
     parts.push(el("details", { class: "graph-text" }, el("summary", { text: "Mermaid" }), ...mermaidBlock(answer.mermaid)));
   }
@@ -633,6 +810,7 @@ async function loadServed() {
   try {
     const body = await api("/api/repos", undefined, null);
     const live = (body.repos || []).filter((r) => r && r.state === "live");
+    graphUi.live = live.map((r) => r.id);
     const infos = {};
     await Promise.all(live.map(async (r) => {
       try { infos[r.id] = await api("/api/info", undefined, r.id); } catch (err) { infos[r.id] = null; }

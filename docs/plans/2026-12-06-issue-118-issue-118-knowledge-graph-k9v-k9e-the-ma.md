@@ -872,7 +872,7 @@ Expected: PASS.
   - `panelActions(node, served, live) -> [{label, go} | {label, disabled}]`. A file, doc or package gives "Module map". A symbol gives "Flow out" and "Flow in". A route gives "Flow out". An item gives "Trace". A node with a key gets "Copy key" and "Expand". A `repo` node gets "Open", "Card", "Module map" and "Flows", enabled when `attrs.id` is in `served`. Otherwise they are `disabled: NOT_SERVED.graph_off` when the id is a live context, else `NOT_SERVED.not_set_up`. A `more` or `call` node gets no action.
   - `graphExpand(node)`: asks `view=neighbours&target=<key>` of the shared repository, then `mergeAnswer`. On `null` it shows `MERGE_REFUSED` and leaves the map as drawn. Otherwise it lays out with the old ids pinned.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_panel_rows_are_text(): ...            # a hostile label/path come back as strings; no innerHTML write over GRAPH_DOM
@@ -888,22 +888,22 @@ def test_expand_merges_and_refuses_past_the_cap():
     # js_async with api stubbed: a merge keeps old positions equal; a 299-node map + 2 new -> MERGE_REFUSED shown, nodes unchanged
 ```
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "panel or expand or repo_actions or flow_panel" --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.** A click opens the panel. A keyed node reads `/api/graph/node?id=` through
+- [x] **Step 3: Implement.** A click opens the panel. A keyed node reads `/api/graph/node?id=` through
   `URLSearchParams`. A `repo` or `link` node uses `attrRows`. A `more` or `call` node shows its label alone. "Open"
   switches the page's repository (`location.hash` under `#/repo/<id>/graph`). "Card", "Module map" and "Flows" set
   `graphUi.repo` and open that view. "Copy key" uses `copyText`. Every value is set as text.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py agentflow/tests/test_graph_map_js.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
 
 ---
 

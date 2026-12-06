@@ -2739,6 +2739,153 @@ def test_graph_click_routes():
         [None] * 9
 
 
+NODE_BODY = {"id": "r1:symbol:a.py#S", "kind": "route", "label": "<b>S</b>", "path": "a.py", "line": 12, "key": "http:GET:/x", "signature": "",
+             "repo": "", "indexed": {"repo": "web", "commit": "abc1234", "indexed_on": "2026-12-01"},
+             "degree": {"in": {"calls": 3}, "out": {"handled_by": 1}}, "confidence": {"exact": 3, "heuristic": 1},
+             "route": {"method": "GET", "template": "/x"}}
+
+
+def test_panel_rows_are_text():
+    body = {**NODE_BODY, "label": "<img onerror=x>", "path": "<b>a.py</b>"}
+    rows = js(GM, GRAPH_DOM + "const rows = panelRows(args); [rows, rows.every((r) => typeof r[0] === 'string' && typeof r[1] === 'string')]", body)
+    assert rows_to_dict(rows[0]) == {"Kind": "route", "Location": "<b>a.py</b>:12", "Repository": "this repository", "Indexed": "abc1234 on 2026-12-01",
+                                     "Edges": "in calls 3", "Confidence": "exact 3, heuristic 1", "Method": "GET", "Template": "/x"}
+    assert ["Edges", "in calls 3"] in rows[0] and ["Edges", "out handled_by 1"] in rows[0]
+    assert rows[1] is True
+    # no innerHTML write over the DOM stub (it throws), and a path with no line is only the path
+    got = js(GM, GRAPH_DOM + "const host = made('div'); showPanel(args.node, host, null); texts(host)", {"node": {"id": "n", "kind": "more", "key": "", "label": "<i>3 more</i>"}})
+    assert "<i>3 more</i>" in got
+    assert js(GM, "panelRows(args).find((r) => r[0] === 'Location')[1]", {**NODE_BODY, "line": 0}) == "a.py"
+    assert js(GM, "panelRows(args).find((r) => r[0] === 'Repository')[1]", {**NODE_BODY, "repo": "other"}) == "other"
+
+
+def rows_to_dict(rows):
+    out = {}
+    for label, value in rows:
+        out.setdefault(label, value)
+    return out
+
+
+def test_panel_actions_route_by_kind():
+    got = js(GM, """const n = (kind, key = 'k') => ({kind, key, id: 'x'});
+      const acts = (kind, key) => panelActions(n(kind, key), [], []);
+      ({file: acts('file'), doc: acts('doc'), package: acts('package'), symbol: acts('symbol'), route: acts('route'), item: acts('item'),
+        more: acts('more'), call: acts('call'), nokey: acts('file', ''), run: acts('run'),
+        queries: acts('symbol').concat(acts('file'), acts('route'), acts('item')).filter((a) => a.go.view).map((a) => graphApiQuery({...a.go, target: a.go.target}))})""", None)
+    labels = {k: [a["label"] for a in v] for k, v in got.items() if k != "queries"}
+    assert labels["file"] == labels["doc"] == labels["package"] == ["Module map", "Copy key", "Expand"]
+    assert labels["symbol"] == ["Flow out", "Flow in", "Copy key", "Expand"]
+    assert labels["route"] == ["Flow out", "Copy key", "Expand"]
+    assert labels["item"] == ["Trace", "Copy key", "Expand"]
+    assert labels["more"] == labels["call"] == labels["nokey"] == []
+    assert labels["run"] == ["Copy key", "Expand"]  # a keyed node of any other kind can still be copied and expanded
+    assert got["file"][0]["go"] == {"view": "module", "target": "k"}
+    assert got["symbol"][1]["go"] == {"view": "flow-in", "target": "k"}
+    assert got["queries"] == ["view=flow&target=k", "view=flow&target=k&direction=in", "view=module&target=k", "view=flow&target=k", "view=trace&target=k"]
+
+
+def test_repo_actions_are_disabled_with_the_reason():
+    node = {"kind": "repo", "key": "", "id": "repo:web", "attrs": {"id": "web"}}
+    got = js(GM, "[panelActions(args, ['web'], ['web']), panelActions(args, [{id: 'web', name: 'w'}], []), panelActions(args, [], ['web']), panelActions(args, [], [])]", node)
+    assert [a["label"] for a in got[0]] == ["Open", "Card", "Module map", "Flows"]
+    assert all("disabled" not in a and a["go"] for a in got[0]) and all("disabled" not in a for a in got[1])
+    assert {a["disabled"] for a in got[2]} == {"graph.enabled is off"} and len(got[2]) == 4
+    assert {a["disabled"] for a in got[3]} == {"not set up here"} and len(got[3]) == 4
+    assert js(GM, "NOT_SERVED", None) == {"not_set_up": "not set up here", "graph_off": "graph.enabled is off"}
+
+
+def test_attr_rows_follow_the_attrs_order():
+    repo = {"kind": "repo", "attrs": {"routes": 2, "id": "web", "has_pack": True, "files": 9, "links_http": 1, "extra": "x"}}
+    assert js(GM, "attrRows(args)", repo) == [["id", "web"], ["files", "9"], ["routes", "2"], ["has_pack", "true"], ["links_http", "1"]]
+    link = {"kind": "link", "attrs": {"rows": 4, "provider": "api", "grain": "http"}}
+    assert js(GM, "attrRows(args)", link) == [["provider", "api"], ["grain", "http"], ["rows", "4"]]
+    assert js(GM, "attrRows(args)", {"kind": "file", "attrs": {"id": "x"}}) == []
+
+
+def test_panel_reads_the_node_route_for_a_keyed_node():
+    got = js_async(GM, GRAPH_DOM + """var paths = []; api = async (path) => { paths.push(path); return args; };
+      (async () => { const host = made('div');
+      await showPanel({id: 'n1', key: 'r1:symbol:a b.py#S', kind: 'symbol', label: 'S'}, host);
+      await showPanel({id: 'repo:web', key: '', kind: 'repo', label: 'web', attrs: {id: 'web', files: 3}}, host);
+      return [paths, texts(host)]; })()""", NODE_BODY)
+    assert got[0] == ["/api/graph/node?id=r1%3Asymbol%3Aa+b.py%23S"]  # once, for the keyed node; the repo node asks nothing
+    assert "files" in " ".join(got[1]) and any("3" == t for t in got[1])
+
+
+def test_flow_panel_lists_tests():
+    got = js(GM, "flowTestLines(args)", {"view": "flow", "tests": ["t.py:3"], "tests_total": 4})
+    assert got == ["4 tests reach this flow", "t.py:3"]
+    assert js(GM, "flowTestLines(args)", {"view": "flow", "tests": ["t.py:3"], "tests_total": 1}) == ["1 test reaches this flow", "t.py:3"]
+    assert js(GM, "flowTestLines(args)", {"view": "flow", "tests": [], "tests_total": 0}) == ["No test reaches this flow"]
+    assert js(GM, "flowTestLines(args)", {"view": "module", "tests": ["t.py:3"], "tests_total": 4}) == []
+    # drawn as text beside the map
+    answer = {"view": "flow", "indexed": [], "nodes": boxes_nodes(2), "edges": [], "clusters": [], "groups": [], "more": 0, "more_plus": False,
+              "mermaid": "", "tests": ["<b>t.py:3</b>"], "tests_total": 4}
+    drawn = js(GM, GRAPH_DOM + "const into = made('div'); drawGraph(args, into); texts(into)", answer)
+    assert "4 tests reach this flow" in drawn and "<b>t.py:3</b>" in drawn
+
+
+def boxes_nodes(count, key="k"):
+    return [{"id": f"n{i}", "key": f"{key}{i}", "kind": "symbol", "label": f"f{i}", "layer": i % 3, "order": i // 3, "group": "", "current": False,
+             "degree": 0, "cluster": "", "seed": [i * 10, 0], "attrs": {}} for i in range(count)]
+
+
+def test_expand_merges_and_refuses_past_the_cap():
+    base = {"view": "flow", "indexed": [], "nodes": boxes_nodes(2), "edges": [{"src": "n0", "dst": "n1", "label": "", "kind": "calls", "count": 1, "dashed": False, "cycle": False}],
+            "clusters": [], "groups": [], "more": 0, "more_plus": False, "mermaid": ""}
+    extra = {**base, "nodes": [*boxes_nodes(2)[:1], {**boxes_nodes(3, "z")[2], "id": "e1"}],
+             "edges": [{"src": "n0", "dst": "e1", "label": "", "kind": "calls", "count": 1, "dashed": False, "cycle": False}]}
+    got = js_async(GM, GRAPH_DOM + """var paths = []; api = async (path) => { paths.push(path); return args.extra; };
+      graphUi.repo = 'r1'; graphUi.answer = args.base; (async () => { const into = made('div'); drawGraph(args.base, into);
+      const before = {...graphLive.view.positions};
+      await graphExpand(graphLive.answer.nodes[0]);
+      const ids = graphUi.answer.nodes.map((nd) => nd.id);
+      return [paths, ids, ids.filter((id) => id in before).every((id) => graphLive.view.positions[id][0] === before[id][0] && graphLive.view.positions[id][1] === before[id][1]),
+       Object.keys(graphLive.view.positions).length]; })()""", {"base": base, "extra": extra})
+    assert got[0] == ["/api/graph?view=neighbours&target=k0"]
+    assert len(got[1]) == 3 and got[1][:2] == ["n0", "n1"]
+    assert got[2] is True and got[3] == 3
+    # a 299-node map and two new nodes: refused, the map is as it was
+    big = {**base, "nodes": boxes_nodes(299), "edges": []}
+    more = {**base, "nodes": [{**boxes_nodes(1)[0], "key": "new1", "id": "a"}, {**boxes_nodes(1)[0], "key": "new2", "id": "b"}],
+            "edges": []}
+    refused = js_async(GM, GRAPH_DOM + """api = async () => args.extra; graphUi.answer = args.base; (async () => { const into = made('div'); drawGraph(args.base, into);
+      const nodes = graphUi.answer.nodes; await graphExpand(nodes[0]);
+      return [graphUi.answer.nodes === nodes, graphUi.answer.nodes.length, texts(graphLive.panel)]; })()""", {"base": big, "extra": more})
+    assert refused[0] is True and refused[1] == 299
+    assert "Expanding this node would draw more than 300 nodes. Open its own view instead." in refused[2]
+
+
+def test_expand_in_layers_puts_a_colliding_new_node_clear_of_the_old_ones():
+    base = {"view": "flow", "indexed": [], "nodes": boxes_nodes(2), "edges": [], "clusters": [], "groups": [], "more": 0, "more_plus": False, "mermaid": ""}
+    # the new node's own layer and order (1, 0) are n1's: relative to the neighbours answer, not to this map
+    clash = {**boxes_nodes(1, "z")[0], "id": "e1", "layer": 1, "order": 0}
+    extra = {**base, "nodes": [boxes_nodes(2)[0], clash], "edges": []}
+    got = js_async(GM, GRAPH_DOM + """api = async () => args.extra; graphUi.answer = args.base; (async () => { const into = made('div'); drawGraph(args.base, into);
+      await graphExpand(graphLive.answer.nodes[0]);
+      const at = graphLive.view.positions; const spots = Object.values(at).map((p) => p.join(','));
+      return [Object.keys(at).length, new Set(spots).size]; })()""", {"base": base, "extra": extra})
+    assert got == [3, 3]
+
+
+def test_expand_on_the_map_pins_the_old_nodes_and_starts_the_new_one_beside_the_expanded_node():
+    base = {"view": "module", "indexed": [], "nodes": boxes_nodes(3), "clusters": [], "groups": [], "more": 0, "more_plus": False, "mermaid": "",
+            "edges": [{"src": "n0", "dst": "n1", "label": "", "kind": "imports", "count": 1, "dashed": False, "cycle": False},
+                      {"src": "n1", "dst": "n2", "label": "", "kind": "imports", "count": 1, "dashed": False, "cycle": False}]}
+    twin = {**boxes_nodes(2)[1], "id": "t", "seed": [0, 0]}
+    new = {**boxes_nodes(1, "z")[0], "id": "e1", "seed": [60, 0]}
+    extra = {**base, "nodes": [twin, new], "edges": [{"src": "t", "dst": "e1", "label": "", "kind": "imports", "count": 1, "dashed": False, "cycle": False}]}
+    got = js_async(GM, GRAPH_DOM + """api = async () => args.extra; graphUi.answer = args.base; graphUi.layout = 'map';
+      (async () => { const into = made('div'); drawGraph(args.base, into);
+      const before = JSON.parse(JSON.stringify(graphLive.view.positions)); const layout = graphLive.layout;
+      await graphExpand(graphLive.answer.nodes[1]);
+      const at = graphLive.view.positions; const fresh = graphLive.answer.nodes.find((nd) => !(nd.id in before));
+      return [layout, ['n0', 'n1', 'n2'].every((id) => at[id][0] === before[id][0] && at[id][1] === before[id][1]),
+              Math.hypot(at[fresh.id][0] - before.n1[0], at[fresh.id][1] - before.n1[1])]; })()""", {"base": base, "extra": extra})
+    assert got[0] == "map" and got[1] is True  # the old nodes stay where they were
+    assert 0 < got[2] < 200  # the new one settled near n1, not at the origin or the map's edge
+
+
 def test_graph_candidates_are_buttons():
     answer = {"candidates": ["web:file:a.py", "web:file:b.py"]}
     got = js(GM, GRAPH_DOM + """var sent = []; graphGo = (query) => sent.push(query); graphUi.view = 'flow';
