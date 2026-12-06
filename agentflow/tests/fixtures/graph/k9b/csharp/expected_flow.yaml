@@ -1,0 +1,57 @@
+# Hand-written from the sources of ../../k9-csharp (K9a-cs's fixture, which this directory's files are laid over) and from
+# ../../k9-csharp/expected_edges.yaml, never generated from the code's output. A failure in test_graph_flow_k9b.py that
+# this file's lines show is a bug in the walk, not in this file.
+#
+# `out`: the edges of `graph flow <route> --direction out` (depth 4) from the route of OrdersController.Create, the one
+# endpoint that calls IOrderService and builds PlaceOrder. The walk is a superset of these; the lists below it are what
+# it must never reach (the callees of the siblings in Program.cs and OrderEndpoints, and the other controller).
+#   - the route is answered by Create (the stored `handled_by`);
+#   - Create calls `IOrderService.Place`, which binds to the one registered implementation (`exact`), and builds
+#     `PlaceOrder`, which the mediator binds to its handler (`exact`);
+#   - `OrderService.Place` calls the injected clock, the inherited `Log` and `new Order`. It also stores the entity
+#     (`heuristic`, expected_edges.yaml), but a step's target is taken once and a `calls` step comes before a `stores`
+#     one (spec §1), so the walk draws the one edge to `Order`, `calls`;
+#   - `PlaceOrderHandler.Handle` calls the service again and returns an `OrderDto`;
+#   - `IClock.Now` binds to the registered `SystemClock` (`exact`, first) and to the unregistered `FrozenClock`
+#     (`heuristic`), which only the abstract type's own file names.
+# Every edge is `[src, dst, kind, confidence]` with node ids as `<kind>:<path>#<name>` (a file's name is empty).
+#
+# `in`: the nodes of `graph flow Order --direction in` (depth 4): the callers up the same edges, the endpoint of
+# OrderEndpoints, the mediator handler and, at the walk's last layer, the routes (a route is a stop walking in).
+target: "http:POST:/api/Orders"
+entity: "symbol:Shop.Core/Orders/Order.cs#Order"
+out:
+  - ["route:Shop.Api/Controllers/OrdersController.cs#http:POST:/api/Orders", "symbol:Shop.Api/Controllers/OrdersController.cs#OrdersController.Create", handled_by, exact]
+  - ["symbol:Shop.Api/Controllers/OrdersController.cs#OrdersController.Create", "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Place", calls, exact]
+  - ["symbol:Shop.Api/Controllers/OrdersController.cs#OrdersController.Create", "symbol:Shop.Core/Orders/PlaceOrder.cs#PlaceOrder", calls, exact]
+  - ["symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Place", "symbol:Shop.Core/Orders/OrderService.cs#OrderService.Place", binds, exact]
+  - ["symbol:Shop.Core/Orders/PlaceOrder.cs#PlaceOrder", "symbol:Shop.Core/Orders/PlaceOrderHandler.cs#PlaceOrderHandler.Handle", binds, exact]
+  - ["symbol:Shop.Core/Orders/OrderService.cs#OrderService.Place", "symbol:Shop.Core/Orders/IClock.cs#IClock.Now", calls, exact]
+  - ["symbol:Shop.Core/Orders/OrderService.cs#OrderService.Place", "symbol:Shop.Core/Orders/Order.cs#Order", calls, exact]
+  - ["symbol:Shop.Core/Orders/OrderService.cs#OrderService.Place", "symbol:Shop.Core/Orders/Repo.cs#Repo.Log", calls, exact]
+  - ["symbol:Shop.Core/Orders/PlaceOrderHandler.cs#PlaceOrderHandler.Handle", "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Place", calls, exact]
+  - ["symbol:Shop.Core/Orders/PlaceOrderHandler.cs#PlaceOrderHandler.Handle", "symbol:Shop.Core/Orders/OrderDto.cs#OrderDto", calls, exact]
+  - ["symbol:Shop.Core/Orders/IClock.cs#IClock.Now", "symbol:Shop.Core/Orders/SystemClock.cs#SystemClock.Now", binds, exact]
+  - ["symbol:Shop.Core/Orders/IClock.cs#IClock.Now", "symbol:Shop.Core/Orders/FrozenClock.cs#FrozenClock.Now", binds, heuristic]
+
+# Out from the route reaches none of these: the inline lambda and OrderEndpoints.Create are the other routes' handlers
+# (and the lambda alone calls `Find`), the Razor Page and the MVC controller are other endpoints.
+never:
+  - "symbol:Shop.Api/Program.cs#$handler_12"
+  - "symbol:Shop.Api/Endpoints/OrderEndpoints.cs#OrderEndpoints.Create"
+  - "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Find"
+  - "symbol:Shop.Core/Orders/OrderService.cs#OrderService.Find"
+  - "symbol:Shop.Web/Controllers/HomeController.cs#HomeController.Index"
+  - "symbol:Shop.Web/Pages/Orders/Edit.cshtml.cs#EditModel.OnGet"
+
+in:
+  - "symbol:Shop.Core/Orders/Order.cs#Order"
+  - "symbol:Shop.Core/Orders/OrderService.cs#OrderService.Place"
+  - "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Place"
+  - "symbol:Shop.Api/Controllers/OrdersController.cs#OrdersController.Create"
+  - "symbol:Shop.Api/Endpoints/OrderEndpoints.cs#OrderEndpoints.Create"
+  - "symbol:Shop.Core/Orders/PlaceOrderHandler.cs#PlaceOrderHandler.Handle"
+  - "symbol:Shop.Web/Pages/Orders/Edit.cshtml.cs#EditModel.OnPostAsync"
+  - "route:Shop.Api/Controllers/OrdersController.cs#http:POST:/api/Orders"
+  - "route:Shop.Api/Program.cs#http:POST:/api/orders"
+  - "route:Shop.Web/Pages/Orders/Edit.cshtml#http:ANY:/Orders/Edit/:"

@@ -5,10 +5,18 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import subprocess
+from pathlib import Path
 
 import pytest
+import yaml
+from conftest import SPARSE_PACK, run_git
+from test_graph_build import make_repo, need_grammars, read
+from test_graph_languages import short
 
-from agentflow import graph_links, graph_report, graph_store, graph_walk
+from agentflow import flow as flow_cli
+from agentflow import graph_build, graph_links, graph_mcp, graph_pin, graph_report, graph_store, graph_walk, pack
+from agentflow.config import load_config
 from agentflow.graph_link import Row
 from agentflow.graph_model import COARSE_VERSION, Call, Facts, Node
 from agentflow.graph_walk import DEdge, DNode, Indexed, Subgraph, Target, Why
@@ -868,3 +876,208 @@ def test_flow_json_has_no_why_without_why():
     got = graph_report.flow_json(Subgraph("flow", nodes, sub.edges, INDEXED, False), "x", COMMIT)
     assert got["nodes"][0]["why"] == [{"kind": "contract", "ref": "api.yaml:9"}]
     assert not any("why" in node for node in got["nodes"][1:])
+
+
+# --- the fixtures, end to end (Success criteria 1 to 6): real git, real grammars, `graph_build.build` ---
+
+K9B = Path(__file__).parent / "fixtures" / "graph" / "k9b"
+K9_CSHARP = Path(__file__).parent / "fixtures" / "graph" / "k9-csharp"
+EXPECTED_FILES = ("expected_edges.yaml", "expected_flow.yaml", ".DS_Store")
+ROUTE = "http:POST:/api/Orders"  # OrdersController.Create: calls IOrderService and builds PlaceOrder
+PROSE = "MARKER-ORDERS-PROSE"
+FALLBACK_NOTE = "note: no call facts for python yet; steps from these files are references (heuristic)"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def tree(root: Path) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*"))
+            if p.is_file() and p.name not in EXPECTED_FILES and "__pycache__" not in p.parts}
+
+
+def pack_bytes() -> bytes:
+    config = {**SPARSE_PACK, "graph": {"enabled": True}, "paths": {"state_dir": "../graph-state"},
+              "project": {"base_branch": "main"}}
+    return yaml.safe_dump(config, sort_keys=False).encode("utf-8")
+
+
+def indexed_repo(where: Path, files: dict[str, bytes]) -> Path:
+    """`files` and a pack in a git repository `where/repo`, indexed (the state dir is `where/graph-state`)."""
+    repo = make_repo(where, {**files, ".agentflow/config.yaml": pack_bytes()})
+    graph_build.build(repo, load_config(repo / ".agentflow" / "config.yaml"), download=False)
+    return repo
+
+
+@pytest.fixture(scope="module")
+def csharp(tmp_path_factory) -> Path:
+    """K9a-cs's C# repository with K9b's overlay laid over it."""
+    need_grammars()
+    return indexed_repo(tmp_path_factory.mktemp("k9b-cs"), {**tree(K9_CSHARP), **tree(K9B / "csharp")})
+
+
+@pytest.fixture(scope="module")
+def python_repo(tmp_path_factory) -> Path:
+    return indexed_repo(tmp_path_factory.mktemp("k9b-py"), tree(K9B / "python"))
+
+
+@pytest.fixture(autouse=True)
+def outside_a_run(monkeypatch):
+    """The suite may itself run inside an agentflow session: the CLI would then read that run's snapshot."""
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv(graph_pin.ENV, raising=False)
+
+
+def expected(name: str) -> dict:
+    return yaml.safe_load((K9B / name / "expected_flow.yaml").read_text(encoding="utf-8"))
+
+
+def walked(repo: Path, target: str, direction: str = "out", **kwargs) -> Subgraph:
+    def run(conn):
+        found = graph_walk.resolve(conn, "flow", target)
+        assert isinstance(found, Target), found
+        return graph_walk.flow(conn, found, 4, 60, None, "", direction=direction, **kwargs)
+
+    return read(repo, run)
+
+
+def node_id(repo: Path, short_id: str) -> str:
+    return f"{pack.repo_id(repo)}:{short_id}"
+
+
+def edges_of_sub(repo: Path, sub: Subgraph) -> set[tuple[str, str, str, str]]:
+    return {(short(repo, e.src), short(repo, e.dst), e.kind, "heuristic" if e.heuristic else "exact") for e in sub.edges}
+
+
+def keys_of(repo: Path, sub: Subgraph) -> list[str]:
+    return [short(repo, n.key) for n in sub.nodes]
+
+
+def want_edges(rows) -> set[tuple[str, str, str, str]]:
+    return {tuple(row) for row in rows}
+
+
+def cli(capsys, repo: Path, *argv: str) -> tuple[int, str]:
+    code = flow_cli.main(["-C", str(repo), "graph", *argv])
+    return code, capsys.readouterr().out
+
+
+def test_the_fixture_files_are_laid_over_the_k9a_repository(csharp):
+    assert not set(tree(K9_CSHARP)) & set(tree(K9B / "csharp")) - {"docs/orders.md"}  # the overlay only adds files
+    assert set(expected("csharp")) == {"target", "entity", "out", "never", "in"}
+
+
+def test_csharp_flow_out_matches_expected(csharp):
+    """Criterion 1: through the interface to the registered implementation (`exact`, first) and any other
+    (`heuristic`), through the mediator to the handler, down to the stored entity, and no sibling endpoint's callee."""
+    spec = expected("csharp")
+    sub = walked(csharp, spec["target"])
+    missing = want_edges(spec["out"]) - edges_of_sub(csharp, sub)
+    assert not missing, missing
+    keys = keys_of(csharp, sub)
+    assert not set(spec["never"]) & set(keys)
+    registered = keys.index("symbol:Shop.Core/Orders/SystemClock.cs#SystemClock.Now")
+    assert registered < keys.index("symbol:Shop.Core/Orders/FrozenClock.cs#FrozenClock.Now")
+    assert sub.fallback == () and not sub.stopped and sub.more == 0
+
+
+def test_a_sibling_route_in_the_same_file_shares_no_callee(csharp):
+    """The defect (K9 criterion 1): `Program.cs` holds two routes; the flow of each holds the other's callee in neither."""
+    posted = keys_of(csharp, walked(csharp, "http:POST:/api/orders"))
+    got = keys_of(csharp, walked(csharp, "http:GET:/api/orders/:"))
+    assert "symbol:Shop.Api/Endpoints/OrderEndpoints.cs#OrderEndpoints.Create" in posted
+    assert not any("$handler_" in key or key.endswith("#IOrderService.Find") for key in posted)
+    assert any("$handler_" in key for key in got) and "symbol:Shop.Core/Orders/IOrderService.cs#IOrderService.Find" in got
+    assert not any(key.endswith(("#OrderEndpoints.Create", "#IOrderService.Place", "#OrderService.Place")) for key in got)
+
+
+def test_in_is_the_inverse_of_out(csharp):
+    """Criterion 2: every edge of the expected flow is drawn again, as stored, by the walk in from its target."""
+    for src, dst, kind, confidence in expected("csharp")["out"]:
+        back = walked(csharp, node_id(csharp, dst), "in")
+        assert (src, dst, kind, confidence) in edges_of_sub(csharp, back), (src, dst, kind)
+        assert src in keys_of(csharp, back)
+
+
+def test_in_from_the_entity_reaches_the_endpoints_and_their_tests(csharp):
+    spec = expected("csharp")
+    sub = walked(csharp, node_id(csharp, spec["entity"]), "in")
+    keys = keys_of(csharp, sub)
+    assert set(spec["in"]) <= set(keys), set(spec["in"]) - set(keys)
+    assert sub.tests and sub.tests_total >= len(sub.tests)
+    assert all(re.fullmatch(r"Shop\.Tests/[A-Za-z]+\.cs:[0-9]+", t) for t in sub.tests), sub.tests
+
+
+def test_why_names_the_spec_and_in_lists_tests(csharp, capsys):
+    """Criterion 3: `--why` on the endpoint has a `specifies` pointer to the doc; `in` from `Order` lists the endpoint's
+    route and a non-empty `tests`; no line of the doc's prose reaches any output."""
+    spec = expected("csharp")
+    sub = walked(csharp, spec["target"], why=True)
+    handler = next(n for n in sub.nodes if short(csharp, n.key).endswith("#OrdersController.Create"))
+    assert [w for w in handler.why if w.kind == "specifies"] == [Why("specifies", "docs/orders.md:1")]
+    assert not any(w.kind in ("plan", "pr", "answer") for n in sub.nodes for w in n.why)
+    outputs = []
+    for argv in (["flow", ROUTE, "--why"], ["flow", ROUTE, "--why", "--json"], ["flow", "Order", "--direction", "in", "--why"],
+                 ["flow", "Order", "--direction", "in", "--json", "--include-tests"], ["card"], ["card", "--json"]):
+        code, out = cli(capsys, csharp, *argv)
+        assert code == 0, (argv, out)
+        outputs.append(out)
+    assert "docs/orders.md:1" in outputs[0] and "docs/orders.md:1" in outputs[1]
+    outline_in = outputs[2]
+    assert "route POST /api/Orders" in outline_in
+    assert re.search(r"^tests reaching this flow: [1-9][0-9]* \(Shop\.Tests/", outline_in, re.M), outline_in
+    assert json.loads(outputs[3])["tests_total"] > 0
+    for out in outputs:
+        assert PROSE not in out and "clerk" not in out and "basket" not in out
+
+
+def test_python_flow_falls_back(python_repo, capsys):
+    """Criterion 4: the flow starts at the decorated function (`heuristic`), every step is `heuristic`, and the outline
+    says so once; the flow from the other route holds no `place`."""
+    spec = expected("python")
+    posted = walked(python_repo, spec["post_target"])
+    assert want_edges(spec["post"]) <= edges_of_sub(python_repo, posted)
+    assert {c for *_, c in edges_of_sub(python_repo, posted)} == {"heuristic"}
+    assert posted.fallback == ("python",)
+    got = walked(python_repo, spec["get_target"])
+    assert want_edges(spec["get"]) <= edges_of_sub(python_repo, got)
+    assert not set(spec["never_in_get"]) & set(keys_of(python_repo, got))
+    code, out = cli(capsys, python_repo, "flow", spec["post_target"])
+    assert code == 0 and out.splitlines().count(FALLBACK_NOTE) == 1
+    assert "place" in out and "fetch" not in out
+
+
+def test_card_on_the_fixtures(csharp, tmp_path, capsys):
+    """Criterion 5: owners, an entity with its doc, the packages, the test count and the commit; a library says what it
+    looked for."""
+    code, out = cli(capsys, csharp, "card")
+    assert code == 0
+    assert re.search(r"^  http  OrdersController  Shop\.Api/Controllers/OrdersController\.cs$", out, re.M)
+    assert re.search(r"^  http  HomeController  Shop\.Web/Controllers/HomeController\.cs$", out, re.M)
+    assert re.search(r"^  Order  Shop\.Core/Orders/Order\.cs:[0-9]+  docs: docs/orders\.md:[0-9]+$", out, re.M), out
+    assert re.search(r"^packages: .*MediatR.*Microsoft\.EntityFrameworkCore", out, re.M), out
+    assert int(re.search(r"^tests: ([0-9]+)$", out, re.M).group(1)) > 0
+    head = run_git(csharp, "rev-parse", "HEAD").strip()
+    assert f"(index {head[:12]}," in out.splitlines()[0]
+    assert cli(capsys, csharp, "card")[1] == out  # two runs, the same bytes
+    library = indexed_repo(tmp_path, {"lib.py": b"def helper():\n    return 1\n"})
+    code, out = cli(capsys, library, "card")
+    assert code == 0 and "entry points: none found (looked for: http, grpc, screen, msg, cmd, job)" in out
+
+
+def test_outline_is_a_third_of_the_json(csharp, capsys, monkeypatch):
+    """Criterion 6, the size part: the outline of the fixture flow, on the CLI and on MCP, against its JSON."""
+    code, outline = cli(capsys, csharp, "flow", ROUTE)
+    code_json, as_json = cli(capsys, csharp, "flow", ROUTE, "--json")
+    assert code == code_json == 0 and len(outline) * 3 <= len(as_json), (len(outline), len(as_json))
+    monkeypatch.chdir(csharp)
+    answered = graph_mcp.call_tool(csharp, None, "graph_flow", {"target": ROUTE})
+    exact = graph_mcp.call_tool(csharp, None, "graph_flow", {"target": ROUTE, "format": "json"})
+    assert answered["isError"] is False and exact["isError"] is False
+    mcp_outline, mcp_json = answered["content"][0]["text"], exact["content"][0]["text"]
+    assert mcp_outline == outline.rstrip("\n") and mcp_json == as_json.rstrip("\n")
+    assert len(mcp_outline) * 3 <= len(mcp_json)
+
+
+def test_explain_goldens_untouched():
+    done = subprocess.run(["git", "diff", "--exit-code", "--", "agentflow/tests/fixtures/explain/"], cwd=REPO_ROOT,
+                          capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stdout[:500]

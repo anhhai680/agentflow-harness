@@ -584,7 +584,7 @@ def call_tool(repo: Path, config: str | None, name: str, arguments: object) -> d
 **Interfaces:**
 - Consumes: everything above. The tests build with `graph_build.build(..., download=False)` as `test_graph_k9_csharp.built` does, copying `k9-csharp` and then the overlay.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_csharp_flow_out_matches_expected` (Criterion 1): the edge set is a superset of `expected_flow.yaml`'s `out`. It goes through `IOrderService` to the registered implementation (`exact`, first) and any other (`heuristic`), through `PlaceOrder` to `PlaceOrderHandler.Handle`, and down to `stores` `Order`. It holds no callee of a sibling endpoint in `Program.cs`.
   - `test_in_is_the_inverse_of_out` (Criterion 2): for every expected `out` edge, `flow(target=dst, direction="in")` reaches its `src`.
   - `test_why_names_the_spec_and_in_lists_tests` (Criterion 3): `--why` on the endpoint has a `specifies` ref `docs/orders.md:<line>`. `in` from `Order` lists the endpoint's route and a non-empty `tests`. No line of `docs/orders.md`'s prose appears in any output.
@@ -592,10 +592,10 @@ def call_tool(repo: Path, config: str | None, name: str, arguments: object) -> d
   - `test_card_on_the_fixtures` (Criterion 5): the C# card lists `OrdersController` and `HomeController` owners, `Order` with `docs/orders.md:<line>`, the packages, `tests > 0` and the commit. A repository with no route prints `none found (looked for: http, grpc, screen, msg, cmd, job)`.
   - `test_outline_is_a_third_of_the_json` (Criterion 6, the size part): for the CLI and for MCP `graph_flow`, `len(outline) * 3 <= len(json)` on the fixture flow.
   - `test_explain_goldens_untouched`: `git diff --exit-code agentflow/tests/fixtures/explain/` (run as a subprocess) exits 0.
-- [ ] **Step 2: Run them to see them fail** (or pass where the earlier tasks already make them pass): `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_flow_k9b.py --import-mode=prepend -q`. A failure here that the fixture is not at fault for is a bug in Tasks 2 to 9, so fix it there, not in `expected_flow.yaml`.
-- [ ] **Step 3: Implement** the fixtures, and any fix they expose.
-- [ ] **Step 4: Run** the same command, plus `test_graph_k9_csharp.py` and `test_portability.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Add the K9b fixtures and their end-to-end flow, card and MCP checks."
+- [x] **Step 2: Run them to see them fail** (or pass where the earlier tasks already make them pass): `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_flow_k9b.py --import-mode=prepend -q`. A failure here that the fixture is not at fault for is a bug in Tasks 2 to 9, so fix it there, not in `expected_flow.yaml`.
+- [x] **Step 3: Implement** the fixtures, and any fix they expose.
+- [x] **Step 4: Run** the same command, plus `test_graph_k9_csharp.py` and `test_portability.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Add the K9b fixtures and their end-to-end flow, card and MCP checks."
 
 **Depends on:** Task 8, Task 9, Task 10
 
