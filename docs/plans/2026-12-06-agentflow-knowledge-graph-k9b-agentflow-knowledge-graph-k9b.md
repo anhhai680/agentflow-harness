@@ -563,11 +563,11 @@ def call_tool(repo: Path, config: str | None, name: str, arguments: object) -> d
 
 **Security checks:** the allow list gains exactly `Bash(<cmd> graph flow *)`, `Bash(<cmd> graph card)` and `Bash(<cmd> graph card *)`. `build`, `diagram` and `mcp` stay out of it. The `Edit` deny on the graph directory is unchanged.
 
-- [ ] **Step 1: Write the failing tests:** `test_graph_allow_lists_flow_and_card` checks the exact new rules in order, with no `build`, `diagram` or `mcp` rule. `test_read_only_role_runs_flow_on_the_snapshot` runs the CLI with `AGENTFLOW_GRAPH_SNAPSHOT` set and `AGENTFLOW_RUN` set; `graph flow` answers from the snapshot and `graph build` is refused.
-- [ ] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_pin.py --import-mode=prepend -q` (or the file found). Expected: FAIL.
-- [ ] **Step 3: Implement** the two tuples.
-- [ ] **Step 4: Run** the same command and `agentflow/tests/test_agents.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Let a read-only role run graph flow and graph card on its pinned snapshot."
+- [x] **Step 1: Write the failing tests:** `test_graph_allow_lists_flow_and_card` checks the exact new rules in order, with no `build`, `diagram` or `mcp` rule. `test_read_only_role_runs_flow_on_the_snapshot` runs the CLI with `AGENTFLOW_GRAPH_SNAPSHOT` set and `AGENTFLOW_RUN` set; `graph flow` answers from the snapshot and `graph build` is refused.
+- [x] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_pin.py --import-mode=prepend -q` (or the file found). Expected: FAIL.
+- [x] **Step 3: Implement** the two tuples.
+- [x] **Step 4: Run** the same command and `agentflow/tests/test_agents.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Let a read-only role run graph flow and graph card on its pinned snapshot."
 
 **Depends on:** Task 7
 

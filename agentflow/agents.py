@@ -73,8 +73,9 @@ BRIEF_ARG = "--append-system-prompt-file"  # a run session's brief (`lanes.build
 NO_CLAUDE_MDS_ENV = "CLAUDE_CODE_DISABLE_CLAUDE_MDS"
 GRAPH_SNAPSHOT_ENV = "AGENTFLOW_GRAPH_SNAPSHOT"  # the run's pinned graph snapshot, for the `agentflow graph` commands a session runs
 # The `agentflow graph` subcommands a read-only role may run on the run's snapshot (`graph_allow`). Never `build`.
-GRAPH_READ = ("status", "query", "show", "why", "impact")
-GRAPH_BARE = ("status", "impact")  # also allowed with no argument at all (`graph impact` reads the changed paths itself)
+GRAPH_READ = ("status", "query", "show", "why", "impact", "flow", "card")
+# also allowed with no argument at all (`graph impact` reads the changed paths itself; `graph card` takes none)
+GRAPH_BARE = ("status", "impact", "card")
 # A `graph_allow` command: an absolute path of these characters only, so no shell word splitting, quoting, expansion or
 # option reaches the rule; `_rule_unsafe` is checked too. Anything else gets no rule, and the call runs as it would.
 GRAPH_CMD = re.compile(r"/[A-Za-z0-9._/-]{1,4095}")
