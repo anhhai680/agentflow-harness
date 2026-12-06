@@ -223,7 +223,11 @@ def _section_items(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
             continue
         if after_stop:
             resolved += bool(_LIST_ITEM.match(line))
-        elif not _LABEL_ONLY.match(stripped) and not any(p.search(stripped) for p in nones):
+        elif (
+            (_LIST_ITEM.match(line) or stripped.startswith("#") or stripped.endswith("?"))
+            and not _LABEL_ONLY.match(stripped)
+            and not any(p.search(stripped) for p in nones)
+        ):
             open_items += 1
     minimum = int(spec.get("min", 1))
     return open_items >= minimum, f"{open_items} open items, {resolved} resolved"
