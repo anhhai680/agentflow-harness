@@ -36,7 +36,7 @@ from agentflow.graph_model import Edge, Node
 from agentflow.lessons import estimate_tokens
 
 if TYPE_CHECKING:  # the walk's type only: this module reads no store
-    from agentflow import graph_walk
+    from agentflow import graph_card, graph_walk
 
 HOPS = 2
 EXACT = 0.6
@@ -348,6 +348,142 @@ def phrases(texts: Sequence[str]) -> tuple[str, ...]:
                 if len(found) == PHRASES_MAX:
                     return tuple(found)
     return tuple(found)
+
+
+def _count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _card_row(row: graph_card.Row) -> tuple[str, tuple[str, ...]] | None:
+    """An entry-point row's line and ids, rebuilt from checked values, or None when one of them fails its check."""
+    shown = route_text(row.key)
+    if shown is None:
+        return None
+    line = f"- {shown[0]} {shown[1]}"
+    ids = [row.id]
+    found = row.handler
+    if found is not None:
+        if not (SAFE_ID.fullmatch(found.label) and SAFE_ID.fullmatch(found.path) and _count(found.line)):
+            return None
+        line += f" -> {found.label} ({found.path}:{found.line})"
+        if found.heuristic:
+            line += " (heuristic)"
+        ids.append(found.id)
+    if _count(row.tests) and row.tests > 0:
+        line += f", {row.tests} test" + ("" if row.tests == 1 else "s")
+    return line, tuple(ids)
+
+
+def _card_entity(entity: graph_card.Entity) -> tuple[str, tuple[str, ...]] | None:
+    docs = entity.docs[0] if entity.docs else None
+    if not (SAFE_ID.fullmatch(entity.label) and SAFE_ID.fullmatch(entity.path) and _count(entity.line)):
+        return None
+    if docs is not None and not SAFE_ID.fullmatch(docs):
+        return None
+    line = f"- entity {entity.label} ({entity.path}:{entity.line})"
+    return (line if docs is None else f"{line}, specified in {docs}"), (entity.id,)
+
+
+def _card_packages(card: graph_card.Card) -> str | None:
+    safe = [name for name in card.packages if SAFE_ID.fullmatch(name)]
+    if not safe:
+        return None
+    more = max(0, len(safe) - CARD_PACKAGES_SHOWN) + (card.packages_more if _count(card.packages_more) else 0)
+    line = "- packages: " + ", ".join(safe[:CARD_PACKAGES_SHOWN])
+    return f"{line}, and {more} more" if more > 0 else line
+
+
+def _uniq(ids: Sequence[str], skip: Collection[str] = ()) -> tuple[str, ...]:
+    seen = set(skip)
+    out = []
+    for value in ids:
+        if value not in seen:
+            seen.add(value)
+            out.append(value)
+    return tuple(out)
+
+
+def card_block(card: graph_card.Card, share: int, graph_cmd: str) -> Block:
+    """The repository card as a block of `- ` lines, fitted to `share` tokens by whole lines.
+
+    Every line is rebuilt from checked values (a route through `route_text`, names and paths through `SAFE_ID`); a
+    row or entity with a failing value is left out of the block and of its ids and counted in `- and N more`. Lines
+    are chosen in this order until one does not fit: the packages line, the tests line, entry-point rows up to
+    `CARD_ENTRIES`, entities up to `CARD_ENTITIES_SHOWN`, then the rest of the rows and entities. The counts line
+    comes with the heading, and a share that holds no more than those two leaves the block empty (`lines == ()`,
+    every id dropped)."""
+    cmd_ok = _CMD.fullmatch(graph_cmd) is not None
+    heading = CARD_HEADING.format(cmd=graph_cmd) if cmd_ok else "Repository card (from the index):"
+    from agentflow.graph_card import FAMILIES  # here: graph_card imports this module
+
+    counts = [f"{n} {family}" for family in FAMILIES if _count(n := card.counts.get(family)) and n > 0]
+    head = [heading, "- entry points: " + (", ".join(counts) if counts else "none found")]
+    rows: list[tuple[str, tuple[str, ...]]] = []
+    failed = 0
+    for owner in card.entry_points:
+        for item in owner.rows:
+            built = _card_row(item)
+            if built is None:
+                failed += 1
+            else:
+                rows.append(built)
+    entities: list[tuple[str, tuple[str, ...]]] = []
+    for entity in card.entities:
+        built = _card_entity(entity)
+        if built is None:
+            failed += 1
+        else:
+            entities.append(built)
+    # the candidates, in the order they are chosen: ("package"|"tests"), ("row", i) or ("entity", i)
+    order: list[tuple[str, int]] = [("tests", 0)]
+    packages = _card_packages(card)
+    if packages is not None:
+        order.insert(0, ("package", 0))
+    order += [("row", i) for i in range(min(CARD_ENTRIES, len(rows)))]
+    order += [("entity", i) for i in range(min(CARD_ENTITIES_SHOWN, len(entities)))]
+    order += [("row", i) for i in range(CARD_ENTRIES, len(rows))]
+    order += [("entity", i) for i in range(CARD_ENTITIES_SHOWN, len(entities))]
+    tests = f"- tests: {card.tests if _count(card.tests) else 0} file" + ("" if card.tests == 1 else "s")
+    left_out = failed + sum(o.more for o in card.entry_points if _count(o.more))
+    left_out += sum(n for n in (card.owners_more, card.entities_more) if _count(n))
+
+    def render(chosen: set[tuple[str, int]], *, more: bool = True) -> tuple[list[str], list[str]]:
+        lines, ids = list(head), []
+        for kind, items in (("row", rows), ("entity", entities)):
+            for i, (text, found) in enumerate(items):
+                if (kind, i) in chosen:
+                    lines.append(text)
+                    ids.extend(found)
+        if ("package", 0) in chosen and packages is not None:
+            lines.append(packages)
+        if ("tests", 0) in chosen:
+            lines.append(tests)
+        hidden = left_out + sum(1 for kind, _ in order if kind in ("row", "entity")) - sum(
+            1 for kind, _ in chosen if kind in ("row", "entity"))
+        if more and hidden > 0:
+            lines.append(f"- and {hidden} more")
+        return lines, ids
+
+    def cost(lines: Sequence[str]) -> int:
+        return estimate_tokens("\n".join(lines))
+
+    def left(chosen: set[tuple[str, int]]) -> tuple[str, ...]:
+        """The ids of the candidates not chosen, in the order they are chosen."""
+        return _uniq([v for kind, i in order if kind in ("row", "entity") and (kind, i) not in chosen
+                      for v in (rows if kind == "row" else entities)[i][1]])
+
+    if cost(head) > share:
+        return Block("card", (), (), left(set()), 0)
+    chosen: set[tuple[str, int]] = set()
+    for item in order:
+        if cost(render(chosen | {item})[0]) > share:
+            break
+        chosen.add(item)
+    lines, ids = render(chosen)
+    if cost(lines) > share:
+        lines, ids = render(chosen, more=False)
+    shown = _uniq(ids)
+    return Block("card", tuple(lines), shown, tuple(v for v in left(chosen) if v not in shown), cost(lines))
 
 
 def _file(node: Node, index: _Index, quiet: Collection[str]) -> str | None:

@@ -1962,3 +1962,25 @@ def test_changed_spans_bad_sha(tmp_path):
             gitops.changed_spans(repo, bad)
     with pytest.raises(gitops.GitError):
         gitops.changed_spans(repo, "0" * 40)
+
+
+def test_changed_spans_line_separators_in_content_are_not_headers(tmp_path):
+    repo = _repo(tmp_path)
+    _write(repo, "a.txt", "keep\nold\nkeep2\n")
+    _write(repo, "b.txt", "one\n")
+    _commit(repo, "base")
+    base = run_git(repo, "rev-parse", "HEAD").strip()
+    hostile = "x diff --git a/b.txt b/b.txt --- a/b.txt @@ -1 +1 @@\x0b@@ -1,5 +1 @@\x85--- a/b.txt\n"
+    _write(repo, "a.txt", "keep\n" + hostile + "keep2\n")
+    assert gitops.changed_spans(repo, base) == {"a.txt": [(2, 2)]}
+
+
+def test_changed_spans_non_utf8_content_keeps_the_other_paths(tmp_path):
+    repo = _repo(tmp_path)
+    _write(repo, "latin.txt", b"caf\xe9 one\nkeep\n")
+    _write(repo, "b.txt", "one\ntwo\n")
+    _commit(repo, "base")
+    base = run_git(repo, "rev-parse", "HEAD").strip()
+    _write(repo, "latin.txt", b"caf\xe9 two\nkeep\n")
+    _write(repo, "b.txt", "one\nTWO\n")
+    assert gitops.changed_spans(repo, base) == {"latin.txt": [(1, 1)], "b.txt": [(2, 2)]}

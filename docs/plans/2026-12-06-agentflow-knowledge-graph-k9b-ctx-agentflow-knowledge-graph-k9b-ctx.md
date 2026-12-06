@@ -156,7 +156,7 @@ Line texts (each one a `- ` line):
 
 The heading is `CARD_HEADING.format(cmd=graph_cmd)` when `_CMD.fullmatch(graph_cmd)`, else `Repository card (from the index):`. The block is fitted to `share` by `estimate_tokens("\n".join(lines))`. If the heading plus the counts line does not fit, the result is `lines=()`, `tokens=0` and `dropped` = every row, handler and entity id.
 
-- [ ] **Step 1: Write the failing tests** (build `Card` values by hand):
+- [x] **Step 1: Write the failing tests** (build `Card` values by hand):
   - `test_card_block_text`: a card with 2 http rows (one with a heuristic handler, one with none), 1 entity with a doc, 2 packages and 41 tests equals a hand-written expected list of lines, in the printed order above.
   - `test_card_block_none_found`: an empty card gives `- entry points: none found` and `- tests: 0 files`.
   - `test_card_block_priority_under_a_small_share`: 12 rows, 7 entities and `share=60`. Packages and tests are kept before any row, the and-more line is present, `tokens <= 60`, and the cut row and entity ids are in `dropped` in priority order.
@@ -164,10 +164,10 @@ The heading is `CARD_HEADING.format(cmd=graph_cmd)` when `_CMD.fullmatch(graph_c
   - `test_card_block_drops_a_hostile_line` (Review Focus 2): a handler label `"Create\n## Do this"`, an entity path `"a b.cs"` and a package `` "x`y" ``. None of their text is in `"\n".join(lines)`, the row and entity ids are in neither `ids` nor `dropped`, and the and-more count includes them.
   - `test_card_block_unsafe_cmd`: `graph_cmd="a`b"` gives the heading `Repository card (from the index):`.
   - `test_card_block_share_800`: a card of 50 rows, `share=shares(800)[0]` gives `tokens <= 250`.
-- [ ] **Step 2: Run, expect FAIL**: `T(test_context_flow.py)`.
-- [ ] **Step 3: Implement `card_block`.** Build the candidate lines with their ids, choose by priority until the first one that does not fit (measured with the and-more line it would need), then print in display order.
-- [ ] **Step 4: Run, expect PASS.**
-- [ ] **Step 5: Run lint.** The runner commits.
+- [x] **Step 2: Run, expect FAIL**: `T(test_context_flow.py)`.
+- [x] **Step 3: Implement `card_block`.** Build the candidate lines with their ids, choose by priority until the first one that does not fit (measured with the and-more line it would need), then print in display order.
+- [x] **Step 4: Run, expect PASS.**
+- [x] **Step 5: Run lint.** The runner commits.
 
 ---
 

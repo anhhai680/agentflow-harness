@@ -1484,7 +1484,7 @@ def changed_since(worktree: Path, sha: str) -> list[str]:
     return sorted({p for p in (tracked + untracked).split("\0") if p})
 
 
-_SPAN_HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? ")
+_SPAN_HUNK = re.compile(r"@@ -(\d{1,9})(?:,(\d{1,9}))? ")
 
 
 def changed_spans(worktree: Path, sha: str) -> dict[str, list[tuple[int, int]]]:
@@ -1498,14 +1498,22 @@ def changed_spans(worktree: Path, sha: str) -> dict[str, list[tuple[int, int]]]:
     a ref name: `ValueError` otherwise, and `GitError` for a git failure."""
     if not isinstance(sha, str) or _READ_SHA.fullmatch(sha) is None:
         raise ValueError("sha must be a hex commit id")
-    out = _git_or_raise(
-        Path(worktree), "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
-        "--src-prefix=a/", "--dst-prefix=b/", sha,
-    )
+    argv = ["git", "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+            "--src-prefix=a/", "--dst-prefix=b/", sha]
+    try:
+        proc = subprocess.run(argv, cwd=Path(worktree), capture_output=True, check=True)
+    except (subprocess.CalledProcessError, OSError) as exc:
+        stderr = getattr(exc, "stderr", None)
+        detail = (stderr.decode("utf-8", errors="replace") if stderr else "").strip() or str(exc)
+        raise GitError(f"git diff failed: {detail}") from exc
+    # Bytes, decoded without failing: a file in another encoding must not cost the other paths their spans. And only
+    # "\n" ends a git line (`str.splitlines` also splits on U+2028, \x85, \x0b...), so a changed line's own text can
+    # never be read as a header.
+    out = proc.stdout.decode("utf-8", errors="replace")
     found: dict[str, list[tuple[int, int]]] = {}
     path: str | None = None
     header = False
-    for line in out.splitlines():
+    for line in out.split("\n"):
         if line.startswith("diff --git "):
             header, path = True, None
         elif header and line.startswith("--- "):
