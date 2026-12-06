@@ -239,7 +239,9 @@ def test_the_module_imports_only_the_standard_library_and_graph_model():
         http_lines = fh.read().splitlines()
     assert not any("yaml" in line for line in http_lines)
     assert [line for line in http_lines if line.startswith(("from agentflow", "import agentflow"))] == [
-        "from agentflow.graph_http import (", "from agentflow.graph_model import DOC_MAX, ROUTE_METHODS, Call, Import, Route, ident, text"]
+        "from agentflow.graph_bind import AS_VIEW",
+        "from agentflow.graph_http import (",
+        "from agentflow.graph_model import DOC_MAX, MAX_ROUTES, ROUTE_METHODS, Call, Import, Route, ident, text"]
 
 
 FASTAPI = '''

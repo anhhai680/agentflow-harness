@@ -353,3 +353,117 @@ def test_hostile_depends():
     assert len([n for n in f.notes if n.startswith("cut wires")]) == 1
     assert len([n for n in f.notes if n.startswith("cut binds")]) == 1
     assert len(f.refs) <= gm.MAX_REFS
+
+
+# --- Django urls.py ---
+
+URLS = ("from django.urls import path, re_path, include\nfrom . import views\nfrom .views import OrderView\n"
+        "api = [path('orders/', OrderView.as_view(), name='orders')]\n"
+        "urlpatterns = [\n"
+        "    path('orders/<int:pk>/', views.order_detail, name='order_detail'),\n"
+        "    re_path(r'^archive/(?P<year>[0-9]{4})/$', views.archive),\n"
+        "    re_path(r'^legacy/.*$', views.legacy),\n"
+        "    path('api/', include(api)),\n"
+        "    path('shop/', include('shop.urls')),\n"
+        "]\n")
+
+
+def _routes(src: str, path: str = "app/urls.py") -> gm.Facts:
+    data = src.encode()
+    facts = extract(path, data)
+    assert gm.check_facts(gm.to_json(facts), "python", data.count(b"\n") + 1) == facts
+    return facts
+
+
+def _paths(facts: gm.Facts) -> set[tuple[str, str]]:
+    return {(r.path, r.handler) for r in facts.routes}
+
+
+def test_django_routes():
+    f = _routes(URLS)
+    assert {(r.method, r.path, r.handler, r.name) for r in f.routes} == {
+        ("ANY", "/orders/:", "views.order_detail", "order_detail"),
+        ("ANY", "/archive/:", "views.archive", ""),
+        ("ANY", "/api/orders", "OrderView.as_view", "orders")}  # `api` only through `include`: prefixed, no bare copy
+    assert [n for n in f.notes if "routes" in n] == ["routes_skipped: 1"]
+    assert {r.kind for r in f.routes} == {"http"} and {r.line for r in f.routes} == {6, 7, 4}
+
+
+def test_a_route_name_the_store_would_refuse_is_dropped_not_the_route():
+    src = "from django.urls import path\nurlpatterns = [path('a/', v, name='order-detail'), path('b/', v, name=n)]\n"
+    assert {(r.path, r.name) for r in _routes(src).routes} == {("/a", ""), ("/b", "")}
+
+
+def test_converters_become_parameters():
+    src = ("from django.urls import path\nurlpatterns = [path('a/<slug:s>/', v), path('b/<s>/', v),\n"
+           "    path('c/<path:p>', v)]\n")
+    assert {r.path for r in _routes(src).routes} == {"/a/:", "/b/:", "/c/:"}
+
+
+def test_another_files_include_gives_no_prefix_and_no_route():
+    src = ("from django.urls import path, include\nfrom other import patterns\n"
+           "urlpatterns = [path('a/', include(patterns)), path('b/', include('x.urls')), path('c/', v)]\n")
+    f = _routes(src)
+    assert _paths(f) == {("/c", "v")}  # `include` of another file's name or of a string gives nothing
+    assert not [n for n in f.notes if "routes" in n]
+
+
+def test_not_named_urls_py_or_no_django_import_gives_no_route():
+    assert not _routes(URLS, "app/routes.py").routes
+    assert not _routes(URLS, "urls.pyi").routes
+    assert not _routes(URLS.replace("django.urls", "myapp.urls")).routes
+    assert _routes(URLS, "urls.py").routes  # a bare file name is the last segment
+
+
+@pytest.mark.parametrize("raw, want", [
+    (r"^a/(?P<x>\d+)/b$", "/a/:/b"),
+    (r"^a/(?P<x>\d+)-(?P<y>\d+)/$", None),
+    (r"^a\.b/$", None),
+    (r"(?P<x", None),
+    (r"^a/(b|c)/$", None),
+    (r"^$", "/"),
+    (r"^a//b$", None),
+])
+def test_re_path_shapes(raw, want):
+    f = _routes(f"from django.urls import re_path\nurlpatterns = [re_path({raw!r}, v)]\n")
+    assert {r.path for r in f.routes} == (set() if want is None else {want})
+    assert [n for n in f.notes if "routes" in n] == (["routes_skipped: 1"] if want is None else [])
+
+
+def test_a_re_path_regex_is_never_compiled():
+    f = _routes("from django.urls import re_path\nurlpatterns = [re_path(r'^(a+)+$', v), re_path(r'^b/$', v)]\n")
+    assert {r.path for r in f.routes} == {"/b"}
+
+
+def test_includes_nested_past_the_depth_and_cycles():
+    from agentflow.graph_http_python import INCLUDE_DEPTH
+    assert INCLUDE_DEPTH == 4
+    lists = [f"l{i} = [path('p{i}/', v), path('n/', include(l{i + 1}))]\n" for i in range(1, 6)]
+    src = "from django.urls import path, include\n" + "".join(lists) + "l6 = [path('p6/', v)]\n"
+    src += "urlpatterns = [path('r/', v), path('n/', include(l1))]\n"
+    f = _routes(src)
+    assert {r.path for r in f.routes if r.path.endswith(("/r", "/p1", "/p2", "/p3", "/p4", "/p5", "/p6"))} == {
+        "/r", "/n/p1", "/n/n/p2", "/n/n/n/p3", "/n/n/n/n/p4"}  # root + 4 nested levels; the 5th include is cut
+    assert [n for n in f.notes if "routes" in n] == ["routes_skipped: 1"]
+    loop = "from django.urls import path, include\nurlpatterns = [path('a/', v), path('b/', include(urlpatterns))]\n"
+    g = _routes(loop)
+    assert {r.path for r in g.routes} == {"/a"}
+
+
+def test_urlpatterns_augmented():
+    src = ("from django.urls import path\nurlpatterns = [path('a/', v)]\nurlpatterns += [path('b/', v)]\n")
+    assert {r.path for r in _routes(src).routes} == {"/a", "/b"}
+
+
+def test_a_view_of_another_shape_gives_no_handler():
+    src = ("from django.urls import path\nurlpatterns = [path('a/', login_required(v)), path('b/', lambda r: 1),\n"
+           "    path('c/', v.X.as_view(k=1)), path('d/', X().as_view()), path('e/', a.b.c)]\n")
+    assert {(r.path, r.handler) for r in _routes(src).routes} == {
+        ("/a", ""), ("/b", ""), ("/c", "v.X.as_view"), ("/d", ""), ("/e", "a.b.c")}
+
+
+def test_hostile_urlpatterns():
+    entries = ", ".join(f"path('p{i}/', v)" for i in range(100_000))
+    f = _routes(f"from django.urls import path\nurlpatterns = [{entries}]\n")
+    assert len(f.routes) == gm.MAX_ROUTES
+    assert [n for n in f.notes if n.startswith("routes_cut")] == ["routes_cut: 1"]

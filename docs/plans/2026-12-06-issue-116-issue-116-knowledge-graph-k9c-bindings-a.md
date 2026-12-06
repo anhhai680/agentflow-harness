@@ -429,7 +429,7 @@ defs and top-level classes' methods; `graph_python._facts` calls it after `_bind
   signature("ANY", joined), "", handler)` with `handler` = the view's dotted name as written, or `"<X>.as_view"` for
   `X.as_view(...)`; a view of any other shape gives `handler=""`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 URLS = ("from django.urls import path, re_path, include\nfrom . import views\nfrom .views import OrderView\n"
@@ -461,9 +461,9 @@ def test_hostile_urlpatterns():   # 100 000 entries: routes cut to MAX_ROUTES wi
     ...
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_python_k9c.py --import-mode=prepend -q`. Expected: FAIL (no Django routes).
+- [x] **Step 2: Run the tests to verify they fail** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_python_k9c.py --import-mode=prepend -q`. Expected: FAIL (no Django routes).
 
-- [ ] **Step 3: Implement** a Django reader in `graph_http_python.py`: find the module-level list assigned to
+- [x] **Step 3: Implement** a Django reader in `graph_http_python.py`: find the module-level list assigned to
 `urlpatterns` (also `urlpatterns += [...]` of a list literal) and the module-level names assigned to list literals;
 walk entries with an explicit stack of `(list node, prefix, depth, seen)`; a `path`/`re_path` call whose first argument
 is a string literal and second is `include(<Name of a same-file list or an inline list>)` pushes that list with the
@@ -473,9 +473,9 @@ one engine-defined pattern per segment (`[A-Za-z0-9_~-]+` literal, or `\(\?P<[A-
 segment) after one leading `^` and one trailing `$` are dropped; any other is `found.skip("routes")`. The repository
 string is never compiled. Update the module docstring.
 
-- [ ] **Step 4: Run the tests to verify they pass** — the Step 2 command plus `agentflow/tests/test_graph_http.py`. Expected: PASS.
+- [x] **Step 4: Run the tests to verify they pass** — the Step 2 command plus `agentflow/tests/test_graph_http.py`. Expected: PASS.
 
-- [ ] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
+- [x] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
 
 ---
 

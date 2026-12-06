@@ -51,14 +51,14 @@ _NAME_SET = "[A-Za-z0-9_$.]"
 def extract(path: str, data: bytes) -> Facts:
     """The definitions, imports and references in the Python source `data`. Pure; never raises.
 
-    `path` is only the file's name for the caller: it is not read and does not reach the parser.
+    `path` is the file's name for the readers that gate on it (a Django `urls.py`): it is never opened and does not
+    reach the parser.
     """
-    del path
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             tree = ast.parse(data.decode("utf-8-sig"), filename="<blob>")  # strict UTF-8, whatever a coding line says
-        return _facts(tree, data.count(b"\n") + 1)
+        return _facts(tree, data.count(b"\n") + 1, path)
     except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
         return empty("python", type(exc).__name__)
     except Exception as exc:  # the contract is "never raises": whatever a parser bug throws is one note
@@ -88,7 +88,7 @@ class _Drops:
         return out
 
 
-def _facts(tree: ast.Module, lines: int) -> Facts:
+def _facts(tree: ast.Module, lines: int, path: str) -> Facts:
     drops = _Drops(lines)
     defs = _definitions(tree, drops)
     imports, aliases = _imports(tree, drops)
@@ -98,7 +98,7 @@ def _facts(tree: ast.Module, lines: int) -> Facts:
     drops.counts["wiring records"] += wiring.dropped
     binds = list(dict.fromkeys([*binds, *wiring.binds]))
     refs = _merge_refs(_references(tree, known, _receivers(binds), drops), wiring.refs)
-    http = read_http(tree, imports, lines)
+    http = read_http(tree, imports, lines, path)
     notes = drops.notes()
     defs = _cut(defs, MAX_DEFS, "definitions", notes)
     imports = _cut(imports, MAX_IMPORTS, "imports", notes)
