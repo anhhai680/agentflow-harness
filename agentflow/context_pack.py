@@ -29,10 +29,14 @@ import re
 import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from agentflow import graph_http, graph_model
 from agentflow.graph_model import Edge, Node
 from agentflow.lessons import estimate_tokens
+
+if TYPE_CHECKING:  # the walk's type only: this module reads no store
+    from agentflow import graph_walk
 
 HOPS = 2
 EXACT = 0.6
@@ -68,6 +72,32 @@ _NONE = "- none in the {n} other {repos} of the workspace (as last indexed)"
 _LISTED = 3  # origin paths a line may name
 _NEVER = ("answer", "pr")
 
+# K9b-ctx: the card, the entry-point flows and "Reached from" blocks of a step's pack
+CARD_PHASES = ("define", "plan")
+ENTRIES_MAX, PHRASES_MAX, PHRASE_CHARS = 2, 8, 200
+ENTRY_NODES, STEPS_SHOWN, BRANCHES_SHOWN, ENTRY_TESTS = 12, 6, 3, 3
+ENTRY_DEPTH = 2  # the walk depth `graph_lane` gives an entry point's flow
+PLAN_BYTES = 256 * 1024  # the most of the plan under review that the entry points' source 0 reads
+REACH_SEEDS, REACH_WORK, REACH_LINES, REACH_ROUTES, REACH_TESTS = 20, 600, 5, 3, 5
+REACH_DEPTH, REACH_NODES = 4, 60
+CARD_ENTRIES, CARD_ENTITIES_SHOWN, CARD_PACKAGES_SHOWN = 8, 5, 10
+PARTS = ("card", "entries", "reach")  # Block.part values, in the pack's order
+CARD_HEADING = "Repository card (from the index; `{cmd} card` for the whole card):"
+ENTRY_HEADING = "Entry points this step touches (one level; `{cmd} flow <key>` for the whole flow):"
+REACH_HEADING = ("Reached from (endpoints and tests that reach what this run changed, as indexed at the fork):")
+_ASK_FLOW = ('Ask the index: `{cmd} why <path>`, `{cmd} query "<text>"`, `{cmd} show <node id>`, '
+             '`{cmd} flow <entry point>`, `{cmd} card`.')
+KIND_WORD = {"http": "route", "grpc": "rpc", "screen": "screen"}  # the word a block line puts before a route's text
+_SCREEN = "screen:"
+# a route key as written, or `METHOD /path`; the path ends at whitespace or a quote, bracket or comma
+_PHRASE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:"
+    r"(?P<key>(?:http:[A-Z]+:|grpc:|screen:)[A-Za-z0-9._@+:/-]*)"
+    r"|(?P<method>[A-Z]+) (?P<path>/[^\s`'\"()\[\],;]*)"
+    r")"
+)
+_TRAILING = ".,;!?"
+
 
 @dataclass(frozen=True)
 class Seed:
@@ -97,6 +127,40 @@ class ImpactBlock:
     more: int  # rows past the cap, and rows that failed their checks
     others: int  # the other repositories of the run's links, for the "none" line
     oldest: str = ""  # `YYYY-MM-DD` of the oldest index the lines come from, or "" (the heading then names no date)
+
+
+@dataclass(frozen=True)
+class Flow:
+    """One entry point and its walk."""
+
+    entry: Node  # a `route` node of the snapshot
+    sub: graph_walk.Subgraph  # the out walk from the entry
+    nodes: Mapping[str, Node]  # the snapshot node of each `sub.nodes` key that is a store node id; a walk-only `call` has none
+
+
+@dataclass(frozen=True)
+class Reached:
+    """One changed symbol and what reaches it."""
+
+    seed: Node  # a `symbol` node of the snapshot
+    routes: tuple[Node, ...]  # the `route` nodes its in walk reached, by path, line, id; () says "no entry point in the index"
+
+
+@dataclass(frozen=True)
+class Reach:
+    seeds: tuple[Reached, ...]  # by seed path, then line; at most REACH_SEEDS
+    tests: tuple[str, ...]  # pooled `path:line` of every walk's tests, distinct, sorted
+    tests_total: int  # max(len(tests), each walk's tests_total): a floor
+
+
+@dataclass(frozen=True)
+class Block:
+    part: str  # a PARTS value
+    lines: tuple[str, ...]  # the heading first; () when the heading and the first line do not fit the share
+    ids: tuple[str, ...]  # the snapshot node ids its kept lines name, in line order, each once
+    dropped: tuple[str, ...]  # the node ids of the lines the share cut (all of them when lines is ())
+    tokens: int  # estimate_tokens("\n".join(lines)); 0 when lines is ()
+    roots: tuple[str, ...] = ()  # entry block only: the ids of the entry points whose route line is kept
 
 
 _EMPTY_FACTOR = {"exact": EXACT}
@@ -228,6 +292,62 @@ def _route(node: Node) -> str | None:
         return None
     kind = "route" if name.startswith(graph_http.HTTP) else "rpc"
     return f"- {node.path}:{node.line} {kind} {text} — defined here"
+
+
+def shares(max_tokens: int) -> tuple[int, int]:
+    """(card share, flow share) of a pack's `max_tokens`: 5/16 each, so 250 each at 800; (0, 0) for none."""
+    if max_tokens <= 0:
+        return 0, 0
+    return max_tokens * 5 // 16, max_tokens * 5 // 16
+
+
+def route_text(key: str) -> tuple[str, str] | None:
+    """`(family, text)` of a checked route key, else None: `("http", "POST /api/orders/{}")` and `("grpc",
+    "pkg.Svc/Method")` through `graph_http.key_text`, `("screen", "/cart/{}")` for a `screen:` key whose template
+    passes `graph_http.route_path_ok`. A block's one key rule; `_route` (K2's) is unchanged and still drops a screen."""
+    if not isinstance(key, str):
+        return None
+    if key.startswith(_SCREEN):
+        template = key[len(_SCREEN) :]
+        return ("screen", template.replace(":", "{}")) if graph_http.route_path_ok(template) else None
+    family = "http" if key.startswith(graph_http.HTTP) else "grpc" if key.startswith(graph_http.GRPC) else None
+    text = graph_http.key_text(key) if family else None
+    return None if family is None or text is None else (family, text)
+
+
+def phrases(texts: Sequence[str]) -> tuple[str, ...]:
+    """The route keys the `texts` name, in order of appearance, each once, at most `PHRASES_MAX` in all.
+
+    A route key as written must pass `route_text`. `METHOD /path` (`METHOD` upper case and in `ROUTE_METHODS`, the
+    path up to whitespace, a quote, a bracket or a comma, a trailing `.`, `,`, `;`, `!` or `?` dropped) becomes
+    `http:METHOD:<template>` through `graph_http.code_template`, and is skipped when that is None. A candidate longer
+    than `PHRASE_CHARS` and a non-str item are skipped. The texts are model-written, so the keys are lookup keys
+    only: nothing built from them is ever written into a prompt."""
+    found: list[str] = []
+    for text in texts:
+        if not isinstance(text, str):
+            continue
+        for match in _PHRASE.finditer(text):
+            if len(match.group(0)) > PHRASE_CHARS:
+                continue
+            written = match.group("key")
+            if written is not None:
+                key = written.rstrip(_TRAILING)
+                if route_text(key) is None:
+                    continue
+            else:
+                method = match.group("method")
+                if method not in graph_model.ROUTE_METHODS:
+                    continue
+                template = graph_http.code_template(match.group("path").rstrip(_TRAILING))
+                if template is None:
+                    continue
+                key = f"{graph_http.HTTP}{method}:{template}"
+            if key not in found:
+                found.append(key)
+                if len(found) == PHRASES_MAX:
+                    return tuple(found)
+    return tuple(found)
 
 
 def _file(node: Node, index: _Index, quiet: Collection[str]) -> str | None:

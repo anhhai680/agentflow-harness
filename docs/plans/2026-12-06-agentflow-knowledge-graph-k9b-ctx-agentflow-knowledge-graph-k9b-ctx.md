@@ -115,7 +115,7 @@ Test commands, in short (all run from the work tree):
   - `KIND_WORD = {"http": "route", "grpc": "rpc", "screen": "screen"}`: the word a block line puts before a route's text.
 - `graph_walk` is imported for the `Subgraph` type only. Use a `TYPE_CHECKING` import if it would create an import cycle, and keep `context_pack` free of store reads.
 
-- [ ] **Step 1: Write the failing tests** in `test_context_flow.py`:
+- [x] **Step 1: Write the failing tests** in `test_context_flow.py`:
   - `test_shares`: `shares(800) == (250, 250)`, `shares(400) == (125, 125)`, `shares(0) == (0, 0)`, `shares(-5) == (0, 0)`.
   - `test_route_text`: `route_text("http:POST:/api/orders/:") == ("http", "POST /api/orders/{}")`, `route_text("grpc:pkg.Svc/Method") == ("grpc", "pkg.Svc/Method")`, `route_text("screen:/cart/:") == ("screen", "/cart/{}")`. `None` for `"screen:cart"`, `"http:FOO:/x"`, `"http:GET:/a b"`, `"cmd:x"` and `""`.
   - `test_k2_route_still_drops_screen`: `_route(node("route", "a.ts", "screen:/cart"))` is `None` (K2 unchanged).
@@ -124,13 +124,13 @@ Test commands, in short (all run from the work tree):
   - `test_phrases_rules`: lower-case `post /x/y` gives nothing, an unknown `FETCH /x` gives nothing, `ANY /x/y` is read, a duplicate is kept once, a non-str item is skipped, a 300-character path is skipped, and the ninth distinct phrase is not read (8 kept). The plan text comes first: `phrases(["GET /p/one", "GET /t/two"])[0] == "http:GET:/p/one"`.
   - `test_records_are_frozen`: assigning to `Block(...).lines` raises `FrozenInstanceError`, and `Block(...).roots == ()` by default.
 
-- [ ] **Step 2: Run, expect FAIL**: `T(test_context_flow.py)`.
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Run, expect FAIL**: `T(test_context_flow.py)`.
+- [x] **Step 3: Implement.**
   - `route_text`: `http:` and `grpc:` go through `graph_http.key_text`. `screen:<t>` needs `graph_http.route_path_ok(t)`, and each `:` is written `{}`.
   - `phrases`: one combined regex scanned with `finditer` per text, in order (the reading above). For `METHOD /path` the method must be in `graph_model.ROUTE_METHODS` and not preceded by `[A-Za-z0-9_]`, and the key is `f"http:{M}:{graph_http.code_template(path)}"` (skipped when that is `None`). A key as written must pass `route_text`. A candidate longer than `PHRASE_CHARS` is skipped. Stop at `PHRASES_MAX` keys.
   - Docstrings on `phrases` say the keys are lookup keys only.
-- [ ] **Step 4: Run, expect PASS.** Also run `T(test_context_pack.py)`, which must stay green.
-- [ ] **Step 5: Run lint.** The runner commits.
+- [x] **Step 4: Run, expect PASS.** Also run `T(test_context_pack.py)`, which must stay green.
+- [x] **Step 5: Run lint.** The runner commits.
 
 ---
 
