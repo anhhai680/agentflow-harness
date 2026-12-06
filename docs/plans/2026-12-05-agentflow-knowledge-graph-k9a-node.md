@@ -134,7 +134,7 @@ def is_abstract_type(lang: str, signature: str) -> bool   # + typescript/tsx: `i
     `type` is a `type_identifier` or a dotted `nested_type_identifier`. A generic's head is the type and its plain-name arguments are `args` (at most `BIND_ARGS_MAX`). `T | null`, `T | undefined` and `T?` give `T`. Any other union, an array, tuple, function, object-literal, `any`, `unknown` or primitive type gives no `Bind`. No `return` binds.
   - `extract` passes `path` to `facts`. `Walk.facts` passes `binds` (cut to `MAX_BINDS` with `cut_rows`, drops in `self.drops["binds"]`).
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - In `test_graph_bind.py`, `test_is_abstract_type_for_typescript`:
     - `("typescript", "export interface IClock")` and `("tsx", "export abstract class Repo")` are true;
     - `("typescript", "export class InterfaceThing implements IFoo")` is false;
@@ -199,15 +199,15 @@ def is_abstract_type(lang: str, signature: str) -> bool   # + typescript/tsx: `i
   - Update `test_graph_syntax.py`:
     - the languages assertion for `typescript`, `tsx` and `javascript` is now `"4+…"`;
     - each refs assertion gains only the refs this task adds.
-- [ ] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_node.py agentflow/tests/test_graph_bind.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement it.**
+- [x] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_node.py agentflow/tests/test_graph_bind.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement it.**
   - `chain` accepts a `this` or `super` base.
   - The reference stack's items become `(node, scope, how)`.
   - Inherit refs come from `class_heritage`; render refs from `jsx_opening_element` and `jsx_self_closing_element` names.
   - Bind collection hangs off `klass` (fields, constructor parameters), the method and function `add` paths (parameters), and `walk_references` (`variable_declarator` locals and `this.x = new` assignments, whose class is the scope's head).
   - Update the module docstring's JavaScript-rules paragraph.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_syntax.py`, `test_graph_resolve.py` and `test_graph_build.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Label how TypeScript and JavaScript names are used and read receiver calls, typed members and JSX elements."
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_syntax.py`, `test_graph_resolve.py` and `test_graph_build.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Label how TypeScript and JavaScript names are used and read receiver calls, typed members and JSX elements."
 
 ---
 
@@ -257,7 +257,7 @@ def handler_argument(walk, call, routers: Mapping[str, tuple[str, ...]]) -> obje
   - A path that is not a literal is counted. The gate is the import: a file that imports none of the modules reads no router.
   - **Inline handler Defs:** in `walk_references`, a `call_expression` for which `handler_argument` returns a function node adds `Def(inline_handler(scope, line), "function", ...)` spanning the function. Its body is pushed with that scope, so its refs and binds belong to it.
 
-- [ ] **Step 1: Write the failing tests**, with this source:
+- [x] **Step 1: Write the failing tests**, with this source:
 
   ```typescript
   import express, { Router } from "express";
@@ -294,10 +294,10 @@ def handler_argument(walk, call, routers: Mapping[str, tuple[str, ...]]) -> obje
     - 10,000 `app.get("/x{i}", h)` calls keep `MAX_ROUTES` and note the cut;
     - a handler chain of 10,000 middleware arguments reads only `SCAN` positions.
   - Existing NestJS and `fetch` tests in `test_graph_syntax.py` pass unchanged. Their routes carry `handler == ""`.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.** `read` calls `routers` once and passes the map down. The walker calls `routers` once before `walk_references`. Update the module docstring's first paragraphs.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_syntax.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read Express, Fastify and Koa routes with their handlers and same-file prefixes."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.** `read` calls `routers` once and passes the map down. The walker calls `routers` once before `walk_references`. Update the module docstring's first paragraphs.
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_syntax.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read Express, Fastify and Koa routes with their handlers and same-file prefixes."
 
 ---
 
@@ -338,7 +338,7 @@ def read(walk, root, path: str, imports: Sequence[Import]) -> Found   # screen r
   - **Handlers:** an element `<X/>` or an identifier `X` is the handler. A lazy form gives `handler=""` (the plan's Decision 8). A screen with `method != ""` is never made.
   - At most `SCREENS_PER_FILE`; more are cut with a note.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_page_template` (pure, table-driven; each pair is a path and what it gives):
     - `web/app/orders/[id]/page.tsx` → `("app", "/orders/:")`;
     - `app/(shop)/cart/page.jsx` → `("app", "/cart")`;
@@ -364,10 +364,10 @@ def read(walk, root, path: str, imports: Sequence[Import]) -> Found   # screen r
     - children nested 1,000 deep stop at `SCREEN_DEPTH` and are counted;
     - 10,000 routes keep `SCREENS_PER_FILE`, with the cut note;
     - a `path` built with `+` or a `${}` substitution is counted, not read.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.** `Walk.facts` appends the screens to `http.routes` before `Found.notes()` cuts them. Bound every array, object and child list with `graph_http_script.SCAN`, as `graph_http_script` does.
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read Next.js, React Router, Angular and Vue screens with their components."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.** `Walk.facts` appends the screens to `http.routes` before `Found.notes()` cuts them. Bound every array, object and child list with `graph_http_script.SCAN`, as `graph_http_script` does.
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read Next.js, React Router, Angular and Vue screens with their components."
 
 ---
 
@@ -412,7 +412,7 @@ def read(walk, root, imports: Sequence[Import]) -> tuple[list[Wire], dict[str, i
     A JavaScript entity wire's `src` never holds a dot. K9a-cs's C# `"<Class>.<Member>"` form stays C#'s only.
   - Every name is checked with `ident`, and `MAX_WIRES` is applied with a note, as in K9a-cs Task 6. Reads are bounded by `graph_http_script.SCAN`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_tables_are_language_keyed`: K9a-cs's test passes with the new tables. Also, every key of every `IMPORT_GATES[lang]` appears in some table row of that language.
   - `test_gated`:
     - `Repository` imported from `typeorm` is gated;
@@ -429,10 +429,10 @@ def read(walk, root, imports: Sequence[Import]) -> tuple[list[Wire], dict[str, i
     - `class Order extends Model {}` with `Model` imported from `./base` gives none.
   - `test_wires_need_their_import`: the CQRS source with no `@nestjs/cqrs` import gives none.
   - `test_hostile_wiring_file_is_bounded` (Hostile input): 10,000 provider objects keep `MAX_WIRES` with the cut note, in under 3 s.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.** `Walk.facts` passes `wires` to `Facts`. Each table row has a one-line comment naming its library. The module docstring says why the gate is the import (the plan's Decision 4).
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read NestJS providers, CQRS handlers and TypeORM, Mongoose and Sequelize entities as wires."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.** `Walk.facts` passes `wires` to `Facts`. Each table row has a one-line comment naming its library. The module docstring says why the gate is the import (the plan's Decision 4).
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read NestJS providers, CQRS handlers and TypeORM, Mongoose and Sequelize entities as wires."
 
 ---
 
@@ -476,7 +476,7 @@ def script_call_targets(scope: ScriptScope, ref: Ref, facts: Facts, own: Mapping
 - **The references pass:** a `render` ref is skipped (the plan's Decision 2). Every other ref goes through `_reference_target` as today. An unknown head, `this` and `super` already find nothing there and spend no lookup.
 - Update the module docstring with a "Code edges in TypeScript and JavaScript (K9a)" paragraph, including the barrel gap.
 
-- [ ] **Step 1: Write the failing tests**, table-driven, with `test_graph_resolve.py`'s `Idx` and hand-built `Facts`:
+- [x] **Step 1: Write the failing tests**, table-driven, with `test_graph_resolve.py`'s `Idx` and hand-built `Facts`:
   - `test_calls_through_this_and_super`:
     - `OrderService.place` calling `this.audit` gives `("calls", "svc.ts#OrderService.place", "svc.ts#OrderService.audit", "exact")`;
     - `super.log` and `this.log`, where only `base.ts`'s `Base` (imported, `extends Base`) defines `log`, give an edge to `base.ts#Base.log`;
@@ -508,10 +508,10 @@ def script_call_targets(scope: ScriptScope, ref: Ref, facts: Facts, own: Mapping
     - a screen with `handler=""` gives none.
   - `test_references_are_unchanged`: for every TypeScript and JavaScript case in `test_graph_resolve.py`, the `references`, `imports` and `tests` edges equal what that module asserts.
   - `test_every_key_resolve_asks_is_wanted`: every key `Index.providers` is asked while resolving these files is in `wanted(path, facts)`, except the keys asked through `own_file=False` scopes (the supertype and barrel gap). The test names that exemption.
-- [ ] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_node.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement it.** First the `ScriptScope` refactor: run `test_graph_resolve.py` and see it pass before writing any new edge. Then add the edges.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_resolve*.py` and `test_graph_build.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Resolve TypeScript and JavaScript calls, supertypes, handlers and JSX into calls, inherits, handled_by and renders edges."
+- [x] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_node.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement it.** First the `ScriptScope` refactor: run `test_graph_resolve.py` and see it pass before writing any new edge. Then add the edges.
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_resolve*.py` and `test_graph_build.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Resolve TypeScript and JavaScript calls, supertypes, handlers and JSX into calls, inherits, handled_by and renders edges."
 
 ---
 
@@ -548,7 +548,7 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
 - A call that falls back still makes no `references` edge, as before.
 - TypeScript, TSX, C#, Java and Go never call it (§2).
 
-- [ ] **Step 1: Write the failing tests** (the spec's Testing strategy sentence):
+- [x] **Step 1: Write the failing tests** (the spec's Testing strategy sentence):
   - `test_fallback_unique_name`: `x.placeOrder` in `app.js`, with one `OrderService.placeOrder` in `svc.ts`, gives one `calls` edge, `heuristic`.
   - `test_fallback_three_way_fan_out`: three classes defining `charge` give three edges.
   - `test_fallback_past_the_cap_or_on_the_stoplist`: four classes defining `charge` give none, and `x.save` with one `Repo.save` gives none.
@@ -559,10 +559,10 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
     - `wanted` holds it for `app.js`, and not for `app.ts`;
     - adding a fourth `charge` method elsewhere re-resolves `app.js` through the key and removes its three edges (`Idx` with the keys).
   - `test_fallback_is_bounded` (Hostile input): 2,000 distinct `x.m{i}` refs, each matching one method, spend at most 2,000 lookups and stop at `MAX_LOOKUPS` when it is set lower in the test.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Fall back to a narrow method-name match for untyped JavaScript calls."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Fall back to a narrow method-name match for untyped JavaScript calls."
 
 ---
 
@@ -590,7 +590,7 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
     - `this.x.m` or `x.m` where `x`'s bind type head is in `ENTITY_SETS[lang]` and `gated` in this file gives a `stores` edge from the scope to `symbols(args[0])`;
     - `X.m` where `symbols(X)` gives `(file, X)` and that file's facts hold `Wire("entity", X, dst)` gives a `stores` edge to `dst`, which is `X` itself when `dst == X`, else `dst` resolved in that file's `ScriptScope(own_file=False)`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_nest_registration_binds`: `app.module.ts` with `Wire("register", "OrdersPort", "OrderService", 4)`, importing both, gives `("binds", "orders.port.ts#OrdersPort", "order.service.ts#OrderService", "exact")`.
   - `test_cqrs_binds`: `Wire("handles", "PlaceOrder", "PlaceOrderHandler.execute", 3)` gives `binds` from `place-order.ts#PlaceOrder` to `PlaceOrderHandler.execute`, `exact`.
   - `test_implementations_bind_heuristically` (Success criterion 4):
@@ -606,10 +606,10 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
     - a Sequelize `Order.findAll` gives one to `Order`.
   - `test_hostile_wiring` (Hostile input): a registration cycle, a self-registration and 500 implementers of one interface each give a bounded edge set and no exception, within `MAX_LOOKUPS`.
   - `test_impl_keys_are_wanted_and_provided`: the key sets above, and a change to an implementer's `implements` list re-resolves the interface's file.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Resolve NestJS registrations, CQRS handlers, implementations and ORM entities into binds and stores edges."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Resolve NestJS registrations, CQRS handlers, implementations and ORM entities into binds and stores edges."
 
 ---
 
@@ -652,7 +652,7 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
 - Consumes: everything above, through the real build (`graph_build.build`, with grammars).
 - Produces: `PRECISION_MIN: float` and `RECALL_MIN: float` in the test module (Success criterion 2, "K9a-node's plan sets its own").
 
-- [ ] **Step 1: Write the fixture, the expected file and the tests:**
+- [x] **Step 1: Write the fixture, the expected file and the tests:**
   - `test_the_route_keys`: the built store's route nodes equal `routes`. No `screen:` key is ever matched by a call: no `references` edge from a call lands on a `screen` route node.
   - `test_inherits_binds_stores_renders_are_exact_sets`: for each of those four kinds, `(src, dst, confidence)` equals its section.
   - `test_handled_by_and_calls_precision_and_recall`: K9a-cs Task 12's measure. It prints precision, recall and the `heuristic` count, then the fallback edges' count separately, and asserts both floors.
@@ -666,11 +666,11 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
     - `screen:/orders/:` is `handled_by` the page's default export, which `renders` `OrderView`;
     - Angular's lazy screen has no `handled_by`.
   - `test_the_index_is_the_same_twice` (Success criterion 9, rows): two builds give identical `edges` rows of the six kinds.
-- [ ] **Step 2: Run the test file once with `PRECISION_MIN = RECALL_MIN = 0.0`** and read the printed shares. The rule is K9a-cs Task 12's:
+- [x] **Step 2: Run the test file once with `PRECISION_MIN = RECALL_MIN = 0.0`** and read the printed shares. The rule is K9a-cs Task 12's:
   - shares at or above 0.90 and 0.80: set the floors to the measured shares, rounded down to 0.05;
   - shares below them: record each miss in "Measurements", fix the misses that are bugs in the owning module (with a test there), then set the floors.
-- [ ] **Step 3: Run it to see it pass.** Expected: PASS.
-- [ ] **Step 4: Commit.** Message: "Add the K9a Node fixture with its hand-written edges and the precision and recall floors."
+- [x] **Step 3: Run it to see it pass.** Expected: PASS.
+- [x] **Step 4: Commit.** Message: "Add the K9a Node fixture with its hand-written edges and the precision and recall floors."
 
 ---
 
@@ -687,12 +687,12 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
 - Modify: `CLAUDE.md`: extend K9a-cs's K9a paragraph with one sentence naming the TypeScript and JavaScript readers and the fallback.
 - Modify: `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` (`ENGINE_VERSION`)
 
-- [ ] **Step 1: Write the docs above.**
-- [ ] **Step 2: Add the changelog entries** under `## [Unreleased]`:
+- [x] **Step 1: Write the docs above.**
+- [x] **Step 2: Add the changelog entries** under `## [Unreleased]`:
   - `Added`: "the knowledge graph ties Express, Fastify, Koa and NestJS routes to their handlers and Next.js, React Router, Angular and Vue screens to their components, and records `calls`, `inherits`, `binds` (NestJS providers, CQRS handlers, implementations), `stores` (TypeORM, Mongoose, Sequelize) and `renders` edges for TypeScript and JavaScript";
   - `Added`: "an untyped JavaScript call whose method name at most 3 methods share is a `heuristic` `calls` edge to each".
-- [ ] **Step 3: Bump the version** to the next minor past `main`'s. Check it with `git fetch && git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`. Rename `## [Unreleased]` to `## [<version>] - <today>` and open a fresh one.
-- [ ] **Step 4: Verify everything.**
+- [x] **Step 3: Bump the version** to the next minor past `main`'s. Check it with `git fetch && git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`. Rename `## [Unreleased]` to `## [<version>] - <today>` and open a fresh one.
+- [x] **Step 4: Verify everything.**
   - `test_packaging.py` and `test_portability.py` PASS.
   - `git diff --exit-code agentflow/tests/fixtures/explain/` shows no diff.
   - `bin/agentflow validate` prints `0 warnings`.
@@ -705,7 +705,7 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
     - the store size before and after.
 
     These are observed, not gating.
-- [ ] **Step 5: Commit.** Message: "Document the K9a TypeScript and JavaScript facts and release <version>."
+- [x] **Step 5: Commit.** Message: "Document the K9a TypeScript and JavaScript facts and release <version>."
 
 Then run the final whole-branch review with the `security-auditor` agent. Its focus:
 - `graph_screens.py`'s and the routers' tree walks (every list bounded, nesting depth, what reaches a record);
@@ -722,3 +722,40 @@ Then run the final whole-branch review with the `security-auditor` agent. Its fo
 - NestJS string or `Symbol` injection tokens (`@Inject("TOKEN")`): counted, never bound.
 - Commands and jobs (commander, yargs, `@Cron`, node-cron): K9f. Messages and NestJS microservices: K9d.
 - `graph flow`, `graph card` and how a `heuristic` fan-out is drawn: K9b.
+
+## Measurements
+
+### Task 8: the Node fixture (`agentflow/tests/fixtures/graph/k9-node/`, 24 source files)
+
+`test_handled_by_and_calls_precision_and_recall` on the real build, with the floors first at 0.0:
+
+- Precision of the `exact` `calls` and `handled_by` edges: 1.000.
+- Recall of the expected `calls` and `handled_by` edges (a `heuristic` edge counts as found): 1.000.
+- `heuristic` edges: 1, the name fallback (`CartsController.add` to `CartService.addItem`).
+- Floors set: `PRECISION_MIN = 1.0`, `RECALL_MIN = 1.0` (the measured shares, rounded down to 0.05).
+
+Misses found on the way, each fixed or recorded:
+
+- Fixed (bug in `graph_syntax.py`): a `require` read after the routers meant a CommonJS file had no routes. A top-level `const x = require("m")` is now an import when the statements are read (`test_routes_of_a_commonjs_file_are_read_with_its_require_imports`, `test_a_nested_require_is_an_import_once`).
+- Fixed (bug in `graph_syntax.py`): an `abstract` method signature was no method, so a call through an injected abstract class (`OrdersPort.find`) had no target. `_METHODS` now holds `abstract_method_signature` (`test_an_abstract_method_is_a_method_of_its_class`); overload signatures stay out.
+- Recorded, not changed: a default import (`const X = require("./x")`, `import X from`) binds no name in `ScriptScope`, as K1 already did (`test_references_are_unchanged`). The fixture's `legacy/` files import by name (`const { CartService } = require(...)`).
+- Recorded, not changed: a `new X()` or call made at the top level of a file is made in no definition, so it gives no `calls` edge (a top-level `render` does give a `renders` edge from the file).
+
+### Task 9: the real TypeScript repository
+
+Not measured. These are observed values, not gates, and two facts of this run stop them:
+
+- K9a-cs Task 1 found no TypeScript backend in the workspace (its "Measurements" section: the `.ts` and `.tsx` files of `customers-support-agentic-ai` and `Tiva.PGB.Client` are frontends, and no store holds a `route` node in one). There is no repository to name.
+- `agentflow graph build` and `graph status` refuse inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` is set, `error: AGENTFLOW_GRAPH_SNAPSHOT is not a run's graph snapshot`), so a build of another repository cannot be started from this step.
+
+To fill the four shares in (routes with a `handled_by` edge, symbols with a `calls` edge, the fallback edges' share of all `calls` edges, the store size before and after), run `agentflow graph build` outside a run on a repository with a Node backend, after upgrading to 3.46. The shares on the 24-file k9-node fixture are above.
+
+## Security
+
+The Task 9 whole-branch audit (security-auditor) reported four Medium availability findings. Each is a hostile repository costing time, never a wrong edge. A file that exceeds the worker's `PARSE_TIMEOUT_S` is lost and the worker restarts (`MAX_RESTARTS`).
+
+- Fixed: `graph_syntax.py` `_Walk` looked up each child's mark with a scan of the whole `marks` tuple, so a 20,000-name `implements` list cost about 2e8 comparisons. The marks are now one dict per node, keyed by the child's byte span (`test_a_long_implements_list_is_linear`).
+- Open: `graph_http.code_template` and `signature` (`graph_http.py:101`, `graph_screens.py`, `graph_http_script.py`) run regexes over the whole written route path before `ROUTE_PATH_MAX` is checked. Cost: O(path length x children) in the worker for a very long literal prefix over many routes. Not fixed in this change: the file is lost at the 10 s timeout, nothing is stored wrong. Follow-up: a `RAW_PATH_MAX` check before the template.
+- Fixed: `ScriptScope._through` (`graph_resolve.py`) looped over every import of a barrel for each unresolved ref, uncharged (about 4e7 steps for one consumer file in the engine process). Each visited barrel import is now charged to `MAX_LOOKUPS` (`_Lookups.spend`, which stops the file's references with `_Spent`, keeping the edges made so far), and `ScriptScope.symbols` is memoised per name (`test_a_wide_barrel_read_for_thousands_of_refs_is_charged_and_bounded`).
+- Open: `_methods_named` (`graph_resolve.py`) sorts before the `NAME_FALLBACK_MAX` check and rescans up to 3 files' defs for each ref. Cost: refs x methods. Follow-up: check the count first and memoise per name.
+- Accepted (nit): `_climb`, `_script_stores`' wire scan, `script_implementations` and `_route_base` are bounded by `MAX_SAME_NAME`, `MAX_WIRES`, `MAX_IMPL_FILES` and the 64-step scan.

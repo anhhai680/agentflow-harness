@@ -28,9 +28,10 @@ LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest"
 COARSE_VERSION = "c1"  # the version a worker reports for a language it reads only coarsely
 EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so cached facts are extracted again
     "python": "3",  # 2: no default's or class keyword's value in a signature; 3: code routes and HTTP client calls
-    "typescript": "3",  # 2: no parameter initialiser in a signature; 3: code routes and HTTP client calls
-    "tsx": "3",
-    "javascript": "3",
+    "typescript": "4",  # 2: no parameter initialiser in a signature; 3: code routes and HTTP client calls;
+    # 4: how a name is used, receiver calls, typed members, JSX
+    "tsx": "4",
+    "javascript": "4",
     "markdown": "1",
     "manifest": "1",
     "csharp": "3",  # 2: code routes; 3: how a name is used, receiver calls, typed members, inline handlers
