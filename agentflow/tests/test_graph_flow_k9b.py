@@ -359,16 +359,16 @@ def test_the_store_is_unchanged_by_a_walk(store):
 # --- fallback files (§3) and HTTP call nodes (§6) ---
 
 
-def test_python_route_falls_back(store):
-    rt, create, place = route("orders.py", "http:POST:/orders", 5), sym("orders.py", "create", 6, 9), sym("svc.py", "place")
+def test_java_route_falls_back(store):
+    rt, create, place = route("Orders.java", "http:POST:/orders", 5), sym("Orders.java", "create", 6, 9), sym("Svc.java", "place")
     conn = build(store, [rt, create, place], [link(create, place, "references", "exact")],
-                 [("orders.py", "python", "3", ()), ("svc.py", "python", "3", ())])
+                 [("Orders.java", "java", "2", ()), ("Svc.java", "java", "2", ())])
     try:
         sub = walk(conn, rt)
         assert labels(sub) == ["route POST /orders", "symbol create", "symbol place"]
         assert edge_set(sub) == {("route POST /orders", "symbol create", "handled_by", True),
                                  ("symbol create", "symbol place", "references", True)}  # dashed whatever was stored
-        assert sub.fallback == ("python",)
+        assert sub.fallback == ("java",)
     finally:
         conn.close()
 
@@ -399,14 +399,14 @@ def test_a_coarse_csharp_file_falls_back(store):
         conn.close()
 
 
-@pytest.mark.parametrize("lang, step", [("python", "references"), ("csharp", "calls")])
+@pytest.mark.parametrize("lang, step", [("java", "references"), ("csharp", "calls")])
 def test_the_defect_is_fixed(store, lang, step):
     """One file holds two routes and their handlers: the flow from route 1 never reaches route 2's callees."""
-    path = "api.py" if lang == "python" else "Api.cs"
+    path = "Api.java" if lang == "java" else "Api.cs"
     r1, h1, r2, h2 = route(path, "http:GET:/a", 5), sym(path, "h1", 6, 8), route(path, "http:GET:/b", 10), sym(path, "h2", 11, 13)
     c1, c2 = sym("c1.x", "c1"), sym("c2.x", "c2")
     conn = build(store, [r1, h1, r2, h2, c1, c2], [link(h1, c1, step, "heuristic"), link(h2, c2, step, "heuristic")],
-                 [(path, lang, "3", ())])
+                 [(path, lang, "2" if lang == "java" else "3", ())])
     try:
         sub = walk(conn, r1)
         assert labels(sub) == ["route GET /a", "symbol h1", "symbol c1"]
@@ -457,10 +457,10 @@ def link_set(consumer_path: str, grain_key: str = "http:POST:/v1/greetings") -> 
 
 
 def test_a_link_hangs_under_a_walked_node_of_the_consumer_file(store):
-    rt, h, other = route("api.py", "http:GET:/a", 5), sym("api.py", "h", 6, 9), sym("misc.py", "m", 1, 3)
-    conn = build(store, [rt, h, other], [], [("api.py", "python", "3", ()), ("misc.py", "python", "3", ())])
+    rt, h, other = route("Api.java", "http:GET:/a", 5), sym("Api.java", "h", 6, 9), sym("Misc.java", "m", 1, 3)
+    conn = build(store, [rt, h, other], [], [("Api.java", "java", "2", ()), ("Misc.java", "java", "2", ())])
     try:
-        links = link_set("api.py")
+        links = link_set("Api.java")
         for start in (rt, h):  # no file node is walked: the route's handler and a symbol stand for their file
             sub = graph_walk.flow(conn, Target(start), 4, 60, links, "app")
             [node] = [n for n in sub.nodes if n.kind == "link"]
@@ -468,8 +468,8 @@ def test_a_link_hangs_under_a_walked_node_of_the_consumer_file(store):
             [edge] = [e for e in sub.edges if e.dst == node.key]
             walked = {n.key: n for n in sub.nodes if n.kind != "link"}
             assert edge.src in walked and (edge.kind, edge.heuristic) == ("link", True)
-            assert walked[edge.src].path == "api.py" and node.layer == walked[edge.src].layer + 1
-            assert edge.src == min((k for k, n in walked.items() if n.path == "api.py"), key=lambda k: (walked[k].layer, k))
+            assert walked[edge.src].path == "Api.java" and node.layer == walked[edge.src].layer + 1
+            assert edge.src == min((k for k, n in walked.items() if n.path == "Api.java"), key=lambda k: (walked[k].layer, k))
         far = graph_walk.flow(conn, Target(other), 4, 60, links, "app")  # a walk that never reaches the file has no link
         assert not any(n.kind == "link" for n in far.nodes)
     finally:
@@ -556,11 +556,11 @@ def test_a_route_is_a_stop(store):
 def test_in_through_the_hop_and_a_walk_time_handler(store):
     i, i_m, u, u_m = sym("i.cs", "I", 1, 5), sym("i.cs", "I.m", 2, 3), sym("u.cs", "U", 1, 9), sym("u.cs", "U.m", 2, 3)
     u_n = sym("u.cs", "U.n", 4, 5)
-    rt, create, caller = route("orders.py", "http:POST:/orders", 5), sym("orders.py", "create", 6, 9), sym("svc.py", "place", 1, 4)
+    rt, create, caller = route("Orders.java", "http:POST:/orders", 5), sym("Orders.java", "create", 6, 9), sym("Svc.java", "place", 1, 4)
     cs_caller = sym("cs.cs", "Cs.run", 1, 4)
     conn = build(store, [i, i_m, u, u_m, u_n, rt, create, caller, cs_caller],
                  [link(i, u, "binds"), link(caller, create, "references", "exact"), link(cs_caller, create, "references")],
-                 [("orders.py", "python", "3", ()), ("svc.py", "python", "3", ()), ("cs.cs", "csharp", "3", ())])
+                 [("Orders.java", "java", "2", ()), ("Svc.java", "java", "2", ()), ("cs.cs", "csharp", "3", ())])
     try:
         hop = walk_in(conn, u_m)  # `I` has `m`: the step is `I.m`
         assert edge_set(hop) == {("symbol I.m", "symbol U.m", "binds", False)}
@@ -569,7 +569,7 @@ def test_in_through_the_hop_and_a_walk_time_handler(store):
         assert edge_set(sub) == {("route POST /orders", "symbol create", "handled_by", True),  # the walk-time handler
                                  ("symbol place", "symbol create", "references", True)}  # a fallback file's mention
         assert "symbol Cs.run" not in labels(sub)  # a mention from a file with call facts is not a step
-        assert sub.fallback == ("python",)
+        assert sub.fallback == ("java",)
     finally:
         conn.close()
 
@@ -885,7 +885,7 @@ K9_CSHARP = Path(__file__).parent / "fixtures" / "graph" / "k9-csharp"
 EXPECTED_FILES = ("expected_edges.yaml", "expected_flow.yaml", ".DS_Store")
 ROUTE = "http:POST:/api/Orders"  # OrdersController.Create: calls IOrderService and builds PlaceOrder
 PROSE = "MARKER-ORDERS-PROSE"
-FALLBACK_NOTE = "note: no call facts for python yet; steps from these files are references (heuristic)"
+FALLBACK_NOTE = "note: no call facts for java yet; steps from these files are references (heuristic)"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -915,8 +915,9 @@ def csharp(tmp_path_factory) -> Path:
 
 
 @pytest.fixture(scope="module")
-def python_repo(tmp_path_factory) -> Path:
-    return indexed_repo(tmp_path_factory.mktemp("k9b-py"), tree(K9B / "python"))
+def java_repo(tmp_path_factory) -> Path:
+    need_grammars()
+    return indexed_repo(tmp_path_factory.mktemp("k9b-java"), tree(K9B / "java"))
 
 
 @pytest.fixture(autouse=True)
@@ -1029,18 +1030,18 @@ def test_why_names_the_spec_and_in_lists_tests(csharp, capsys):
         assert PROSE not in out and "clerk" not in out and "basket" not in out
 
 
-def test_python_flow_falls_back(python_repo, capsys):
-    """Criterion 4: the flow starts at the decorated function (`heuristic`), every step is `heuristic`, and the outline
-    says so once; the flow from the other route holds no `place`."""
-    spec = expected("python")
-    posted = walked(python_repo, spec["post_target"])
-    assert want_edges(spec["post"]) <= edges_of_sub(python_repo, posted)
-    assert {c for *_, c in edges_of_sub(python_repo, posted)} == {"heuristic"}
-    assert posted.fallback == ("python",)
-    got = walked(python_repo, spec["get_target"])
-    assert want_edges(spec["get"]) <= edges_of_sub(python_repo, got)
-    assert not set(spec["never_in_get"]) & set(keys_of(python_repo, got))
-    code, out = cli(capsys, python_repo, "flow", spec["post_target"])
+def test_java_flow_falls_back(java_repo, capsys):
+    """Criterion 4: the flow starts at the annotated method (K9c: `exact`, stored on the route), every step is
+    `heuristic`, and the outline says so once; the flow from the other route holds no `place`."""
+    spec = expected("java")
+    posted = walked(java_repo, spec["post_target"])
+    assert want_edges(spec["post"]) <= edges_of_sub(java_repo, posted)
+    assert {c for _, _, kind, c in edges_of_sub(java_repo, posted) if kind != "handled_by"} == {"heuristic"}
+    assert posted.fallback == ("java",)
+    got = walked(java_repo, spec["get_target"])
+    assert want_edges(spec["get"]) <= edges_of_sub(java_repo, got)
+    assert not set(spec["never_in_get"]) & set(keys_of(java_repo, got))
+    code, out = cli(capsys, java_repo, "flow", spec["post_target"])
     assert code == 0 and out.splitlines().count(FALLBACK_NOTE) == 1
     assert "place" in out and "fetch" not in out
 
