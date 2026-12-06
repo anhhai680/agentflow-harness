@@ -23,6 +23,13 @@ STATUS_APP = "status"
 _STATUS_BLOCKS = ("failure", "error")
 
 
+def left_to_ci(events: Sequence[dict]) -> bool:
+    """Whether the run's own audit left the verify gates to CI: some `conformance_checked` finding is `waiting_ci` or
+    was met `via` a `ci_evidence` event. A log with no audit (a `pr_sync` record's) gives False."""
+    return any(f.get("status") == "waiting_ci" or f.get("via") == "ci_evidence"
+               for e in events if e.get("type") == "conformance_checked" for f in e.get("obligations") or [])
+
+
 def effective_ci_paths(pack_paths: Sequence[str] | None) -> list[str]:
     """The floor first, then the pack's own `verify.ci_paths`, each pattern once and in order. A pack can add
     paths but never drop the floor, and `None` or an empty list leaves the floor alone."""

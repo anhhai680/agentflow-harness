@@ -48,7 +48,7 @@ from typing import TYPE_CHECKING, Literal
 
 from agentflow import auto_merge, claim_sync, overlays
 from agentflow.autonomy import AUTO_BY
-from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, effective_ci_paths, judge
+from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, effective_ci_paths, judge, left_to_ci
 from agentflow.config import Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
@@ -341,9 +341,7 @@ class CILane:
         if self.cfg.verify.evidence != "ci" or not sha:
             return False
         events = self.run.events.read()
-        left = any(f.get("status") == "waiting_ci" or f.get("via") == "ci_evidence"
-                   for e in events if e["type"] == "conformance_checked" for f in e.get("obligations") or [])
-        if not left:
+        if not left_to_ci(events):
             return False
         return not (satisfied_by_ci(events, sha)
                     or any(e["type"] == "ci_local_verified" and e.get("sha") == sha for e in events))

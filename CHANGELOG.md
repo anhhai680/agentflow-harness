@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.50] - 2026-12-06
+
+### Fixed
+
+- With `verify.evidence: ci`, `finish` no longer runs the full verify set locally before the audit, and the post-PR sync keeps its own gate tier, when CI stands in for the verify set (the audit leaves it `waiting_ci`); every fallback (`ci_paths`, `no_ci_step`, `base_unknown`), `evidence: local` and `pr_sync` records still run it at the full tier.
+
 ## [3.49] - 2026-12-06
 
 ### Added
