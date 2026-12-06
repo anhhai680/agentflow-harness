@@ -191,6 +191,62 @@ def test_no_checks_at_all_stops(flow_repo, gh):
     run = to_ship(flow_repo)
     assert go(flow_repo, run) == "waiting_human"
     assert "no checks" in run.state["waiting"]["summary"]
+    assert not flow_repo.events(run, "ci_synced")  # a mergeable pull request with no checks is not synced
+
+
+def conflicting_while_watched(flow, run, tmp_path, monkeypatch, *, times: int) -> None:
+    """GitHub calls the pull request `CONFLICTING` the first `times` looks the `ci` step takes (each time the target
+    moves on, so a sync has something to merge), and `MERGEABLE` before the watch and after."""
+    from conftest import land_on_origin
+    from agentflow.sync_lane import SyncLane
+
+    looks = iter(range(times))
+
+    def mergeable(self, url):
+        if not flow.events(run, "ci_watching"):  # `finish`'s own look, before the watch
+            return "MERGEABLE"
+        n = next(looks, None)
+        if n is None:
+            return "MERGEABLE"
+        land_on_origin(flow, tmp_path, {f"docs/later{n}.md": f"later {n}\n"})
+        return "CONFLICTING"
+
+    monkeypatch.setattr(SyncLane, "_mergeable", mergeable)
+
+
+def test_a_conflicting_pull_request_with_no_checks_is_synced_and_watched_again(flow_repo, gh, git, tmp_path,
+                                                                                monkeypatch):
+    """GitHub runs no pull-request CI on a branch that cannot merge: the `ci` step brings the target in and pushes,
+    and the checks of the merge decide, with no human in between."""
+    gh.play(NONE, PASS)
+    run = to_ship(flow_repo)
+    conflicting_while_watched(flow_repo, run, tmp_path, monkeypatch, times=1)
+    assert go(flow_repo, run) == "done"
+    (synced,) = flow_repo.events(run, "ci_synced")
+    merged = [e for e in flow_repo.events(run, "base_synced") if e["key"] == "ship/ci"]
+    assert synced["key"] == "ship/ci" and synced["reason"] == "conflicts" and synced["round"] == 1
+    assert merged and synced["sha"] == merged[-1]["sha"]
+    assert synced["sha"] == git(flow_repo.origin, "rev-parse", run.state["branch"]).strip()
+    assert not flow_repo.events(run, "hitl_raised")
+    assert gh.did("pr", "ready", URL)
+
+
+def test_a_pull_request_that_stays_conflicting_with_no_checks_is_a_humans(flow_repo, gh, tmp_path, monkeypatch):
+    from agentflow.sync_lane import DEFAULT_ROUNDS
+
+    gh.play(NONE)
+    run = to_ship(flow_repo)
+    conflicting_while_watched(flow_repo, run, tmp_path, monkeypatch, times=99)
+    assert go(flow_repo, run) == "waiting_human"
+    waiting = run.state["waiting"]
+    assert waiting["key"] == "ship/ci" and waiting["kind"] == "blocked" and "still conflicts" in waiting["summary"]
+    rounds = int(flow_repo.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS))
+    assert len(flow_repo.events(run, "ci_synced")) == rounds
+    assert not gh.did("pr", "ready", URL)
+    gh.play(PASS)
+    approve(run, "ship/ci", by="me")
+    monkeypatch.setattr("agentflow.sync_lane.SyncLane._mergeable", lambda self, url: "MERGEABLE")
+    assert go(flow_repo, run) == "done" and gh.did("pr", "ready", URL)
 
 
 def test_checks_that_never_settle_stop(flow_repo, gh):

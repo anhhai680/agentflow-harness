@@ -9,6 +9,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [3.50] - 2026-12-06
 
+### Fixed
+
+- The `ci` step no longer stops with "GitHub reported no checks" on a pull request that conflicts with its target: GitHub runs no pull-request CI on such a branch, so the step now brings the target in through `finish`'s sync, pushes it (`ci_synced`) and watches the new head's checks, at most `ci.sync_rounds` times before a `blocked` stop. Before, each approval waited `ci.appear_min` again for checks that could never start.
 ### Added
 
 - The dashboard's Graph tab is now a map (knowledge graph slice K9v): a force-laid-out drawing with pan, zoom, drag-to-pin, search, "Colour by", hubs/cycles/orphans switches, "Expand" and a "Layout: map | layers" switch, pickers for the repository, directory, entry point and target (`GET /api/graph/choices`), a details panel for the clicked node (`GET /api/graph/node`), the Card view (`GET /api/graph/card`), `view=neighbours` on `/api/graph`, and "Download SVG" and "Copy SVG" built in the browser. The URL form is `#/graph/<view>?repo=<id>&target=<id>[&cluster=links]`.
