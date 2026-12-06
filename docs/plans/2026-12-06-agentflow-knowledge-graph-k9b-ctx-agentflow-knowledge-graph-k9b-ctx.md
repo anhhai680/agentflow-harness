@@ -289,16 +289,16 @@ Rules (spec, Contracts "select"):
 **Interfaces:**
 - Produces: `CARD_FAILED`, `ENTRIES_FAILED` and `REACH_FAILED` (verbatim from the spec), and `takes_card(cfg, step, key) -> bool`, `takes_flow(cfg, step, key) -> bool` and `takes_reach(cfg, step, key) -> bool`, as defined in the spec's Contracts `graph_lane.py`. All three are pure.
 
-- [ ] **Step 1: Write the failing test** `test_takes_blocks`, parametrized over `(key, card, flow, reach)` on the `python` fixture pack with the graph on. Use the keys the existing `test_takes_context` table uses, and add the bug lane's `define/debug` and the vuln lane's `define/triage` (or the fixture pack's equivalents; check `cfg.phases`):
+- [x] **Step 1: Write the failing test** `test_takes_blocks`, parametrized over `(key, card, flow, reach)` on the `python` fixture pack with the graph on. Use the keys the existing `test_takes_context` table uses, and add the bug lane's `define/debug` and the vuln lane's `define/triage` (or the fixture pack's equivalents; check `cfg.phases`):
   - `define/draft`, `define/spec_review`, `plan/plan`, `plan/plan_review`, `define/debug`, `define/triage` → `(True, True, False)`;
   - a build task and its implementer (`build/<step>/task-1`, `.../task-1/implement`) → `(False, True, False)`;
   - the task review (`.../task-1/review`) and the `review` phase's step → `(False, True, True)`;
   - a resolver key (`autonomy.RESOLVE_MARK` in the key), a reconcile step, a questions step and a `mechanical` step → all `False`. A refine turn builds no pack at all (K2: `_prompt` is not called for it), so the `takes_*` functions don't take a mode. `test_fix_turn_and_refine_turn_carry_no_new_pack` already covers refine.
   - `test_takes_blocks_off_with_the_graph_off`: `graph.enabled = False` makes all three False.
-- [ ] **Step 2: Run, expect FAIL**: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_lane.py -k takes_blocks --import-mode=prepend -q`.
-- [ ] **Step 3: Implement the three functions and constants.** Update the module docstring with one bullet.
-- [ ] **Step 4: Run, expect PASS.**
-- [ ] **Step 5: Run lint.** The runner commits.
+- [x] **Step 2: Run, expect FAIL**: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_lane.py -k takes_blocks --import-mode=prepend -q`.
+- [x] **Step 3: Implement the three functions and constants.** Update the module docstring with one bullet.
+- [x] **Step 4: Run, expect PASS.**
+- [x] **Step 5: Run lint.** The runner commits.
 
 ---
 

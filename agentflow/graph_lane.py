@@ -29,6 +29,10 @@
   symbol nodes the pack ranks. `impact_block` turns it into `context_pack.ImpactBlock` lines through
   `graph_impact.row_text` and `label`. A run with no links gets no group (its pack is K2's, byte for byte), and a links
   file that is gone or unusable gives no group and one `graph_stale` with a fixed reason, never an error's text.
+- The K9b-ctx blocks: `takes_card` (a step of a `context_pack.CARD_PHASES` phase), `takes_flow` (every step that takes
+  the pack) and `takes_reach` (a `review`-role step outside `CARD_PHASES`) are pure and call `takes_context` with
+  `"first"`, as `takes_impact` does. A block that fails to build records one `graph_stale` with `CARD_FAILED`,
+  `ENTRIES_FAILED` or `REACH_FAILED`, never an error's text.
 """
 
 from __future__ import annotations
@@ -70,6 +74,9 @@ LINKS_MISSING = "links: the run's links file is missing"
 LINKS_UNREADABLE = "links: the run's links file cannot be read"
 LINKS_NO_ID = "links: this repository has no id to link"
 LINKS_FAILED = "links: the impact group could not be built"
+CARD_FAILED = "context: the card could not be built"  # `graph_stale` reasons of K9b-ctx's blocks: fixed text, no error's
+ENTRIES_FAILED = "context: the entry points could not be built"
+REACH_FAILED = "context: the reach could not be built"
 _COMMIT_DROP = re.compile(r"[^0-9a-f]")
 
 
@@ -96,6 +103,26 @@ def takes_impact(cfg: Config, step: Step, key: str) -> bool:
     if not takes_context(cfg, step, key, "first"):
         return False
     return key.split("/")[0] == "plan" or (step.role or "") == "review"
+
+
+def takes_card(cfg: Config, step: Step, key: str) -> bool:
+    """Whether the prompt of `step`, run as `key`, carries the card block: it takes the context pack and its phase is one
+    of `context_pack.CARD_PHASES`. Pure: it reads only `cfg`."""
+    return takes_context(cfg, step, key, "first") and key.split("/")[0] in context_pack.CARD_PHASES
+
+
+def takes_flow(cfg: Config, step: Step, key: str) -> bool:
+    """Whether the prompt of `step`, run as `key`, carries the entry-point block when the run has an entry point: it
+    takes the context pack. Pure: it reads only `cfg`."""
+    return takes_context(cfg, step, key, "first")
+
+
+def takes_reach(cfg: Config, step: Step, key: str) -> bool:
+    """Whether the prompt of `step`, run as `key`, carries the "Reached from" block when the run changed a symbol: it
+    takes the context pack, its role is `review` and its phase is not in `context_pack.CARD_PHASES`. Pure: it reads
+    only `cfg`; whether a symbol changed is decided in `_pick`."""
+    return (takes_context(cfg, step, key, "first") and (step.role or "") == "review"
+            and key.split("/")[0] not in context_pack.CARD_PHASES)
 
 
 def impact_block(result: graph_impact.Impact, links: graph_links.LinkSet, provider: str) -> context_pack.ImpactBlock:

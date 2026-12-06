@@ -185,6 +185,53 @@ def test_takes_context_is_off_with_the_graph_or_the_cap_off(python_cfg_with_grap
     assert graph_lane.takes_context(zero, draft, "define/draft", "first") is False
 
 
+@pytest.mark.parametrize("key, card, flow, reach", [
+    ("define/draft", True, True, False), ("define/spec_review", True, True, False),
+    ("plan/plan", True, True, False), ("plan/plan_review", True, True, False),
+    ("define/debug", True, True, False),
+    ("build/build/task-1", False, True, False), ("build/build/task-1/implement", False, True, False),
+    ("build/build/task-1/review", False, True, True), ("review/branch_review", False, True, True),
+    ("plan/plan/resolve-1", False, False, False), ("define/spec_reconcile", False, False, False),
+])
+def test_takes_blocks(python_cfg_with_graph, key, card, flow, reach):
+    cfg = python_cfg_with_graph
+    step = _step_for(cfg, key)
+    assert (graph_lane.takes_card(cfg, step, key), graph_lane.takes_flow(cfg, step, key),
+            graph_lane.takes_reach(cfg, step, key)) == (card, flow, reach)
+
+
+def test_takes_blocks_a_questions_step_and_a_mechanical_step_get_none(python_cfg_with_graph):
+    cfg = python_cfg_with_graph
+    draft = _step_for(cfg, "define/draft")
+    for step in (dataclasses.replace(draft, output="runs/{run}/questions.md"), dataclasses.replace(draft, role="mechanical")):
+        assert (graph_lane.takes_card(cfg, step, "define/draft"), graph_lane.takes_flow(cfg, step, "define/draft"),
+                graph_lane.takes_reach(cfg, step, "define/draft")) == (False, False, False)
+
+
+def test_takes_blocks_triage_of_the_vuln_lane(python_cfg_with_graph):
+    cfg = python_cfg_with_graph
+    triage = next((s for s in cfg.phases["define"].steps if s.id == "triage"), None)
+    if triage is None:  # the fixture pack has no vuln lane
+        pytest.skip("no triage step in this pack")
+    assert (graph_lane.takes_card(cfg, triage, "define/triage"), graph_lane.takes_flow(cfg, triage, "define/triage"),
+            graph_lane.takes_reach(cfg, triage, "define/triage")) == (True, True, False)
+
+
+def test_takes_blocks_off_with_the_graph_off(python_cfg_with_graph):
+    cfg = python_cfg_with_graph
+    off = dataclasses.replace(cfg, graph=dataclasses.replace(cfg.graph, enabled=False))
+    for key in ("define/draft", "plan/plan", "build/build/task-1", "build/build/task-1/review", "review/branch_review"):
+        step = _step_for(off, key)
+        assert (graph_lane.takes_card(off, step, key), graph_lane.takes_flow(off, step, key),
+                graph_lane.takes_reach(off, step, key)) == (False, False, False)
+
+
+def test_block_failure_reasons_are_the_specs_fixed_text():
+    assert graph_lane.CARD_FAILED == "context: the card could not be built"
+    assert graph_lane.ENTRIES_FAILED == "context: the entry points could not be built"
+    assert graph_lane.REACH_FAILED == "context: the reach could not be built"
+
+
 def test_context_segment_is_the_plan_names():
     assert graph_lane.CONTEXT_SEGMENT.pattern == r"task-\d+|wave-\d+|implement|review"
 
