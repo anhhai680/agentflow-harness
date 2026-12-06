@@ -367,6 +367,10 @@ SIBLINGS_MAX = 8        # sibling stores one walk opens
 def flow(conn, root, depth, max_nodes, links, here, *, direction="out", all_edges=False, why=False,
          include_tests=False, siblings: Callable[[str], sqlite3.Connection | None] | None = None) -> Subgraph
     # None (the default) keeps K9b's behaviour. With `direction="in"` it is never called.
+# Subgraph gains:
+    here: str = ""      # this repository's graph_impact.label; flow() sets it only when the walk made a crossing,
+                        # so every K9b output stays byte-identical (Decision 55). flow_lines reads it as the consumer
+                        # label of a crossing from this repository; flow_json does not emit it.
 # DNode: unchanged fields. A sibling's node: key "<member id>|<store node id>", repo = its graph_impact.label,
 #   path/line its own, label from graph_diagram.clean, why = ().
 # DEdge gains:
@@ -379,7 +383,8 @@ def flow(conn, root, depth, max_nodes, links, here, *, direction="out", all_edge
 #   between two of a sibling's nodes is addressable; gains "evidence" (DEdge.evidence); "grain" as C2 (the label of a
 #   "link" edge).
 # flow_lines: a crossing edge prints `link <grain>`, the node `[<repo label>]`, and the confidence column
-#   `(<confidence>, declared <consumer label> -> <provider label>)`; a missing route prints
+#   `(<confidence>, declared <consumer label> -> <provider label>)` (the consumer label is `Subgraph.here` for a
+#   crossing from this repository, else the crossing sibling's `DNode.repo`); a missing route prints
 #   `(sibling index has no such route)` on today's terminal link node.
 
 # graph_diagram.py: as_json, additive to K6 §7
@@ -520,7 +525,7 @@ ARCHITECTURES.md, CLAUDE.md      the module map lines for the new modules
 
 ## Open Questions
 
-None open. Q1 to Q5 below are resolved; later questions are added here.
+None open. Q1 to Q6 below are resolved; later questions are added here.
 
 **Resolved (2026-12-06, grilling of the open questions, each as recommended)**
 
@@ -540,6 +545,12 @@ None open. Q1 to Q5 below are resolved; later questions are added here.
 - **Q5 — The time budget for opening sibling stores in one walk.** `SIBLINGS_DEADLINE_S` is 5 seconds for all the
   opens of one walk, an engine constant, not a config key (§1, Contracts, Testing strategy, Decision 54).
 
+**Resolved (2026-12-06, plan phase, answered by a human as recommended)**
+
+- **Q6 — How the outline's consumer label is supplied.** `Subgraph.here` (this repository's `graph_impact.label`, default
+  `""`) is set by `flow()` only when the walk made a crossing, so K9b's outputs stay byte-identical. `flow_lines` uses
+  it for a crossing from this repository, and `flow_json` does not emit it (Contracts `graph_walk.py`, Decision 55).
+
 ## Decisions
 
 These continue the numbering of the K9 proposal's Decisions Log (1 to 49), which holds as written. The K9 proposal is
@@ -552,6 +563,7 @@ not edited: these settle what its §5 left to this slice.
 | 52 | A `msg` call wants `msgcall:<name>` (`MSG_WANT`), a key no node provides, so a repository that publishes and handles a message still links it out. | §5, Contracts |
 | 53 | Every declared pair is joined again at every relink. `graph_links.Pair` gains no column and `LINKS_SCHEMA` stays 1. | §4, Contracts |
 | 54 | `graph_workspace.SIBLINGS_DEADLINE_S` is 5 seconds for all the opens of one walk, an engine constant. Past it, a row not yet crossed keeps its terminal `link` node. | §1, Contracts |
+| 55 | `Subgraph.here` (this repository's label, default `""`) is set by `flow()` only when the walk made a crossing, and gives `flow_lines` the consumer label of a crossing from this repository. `flow_json` does not emit it. | Contracts |
 
 ## Next step
 
