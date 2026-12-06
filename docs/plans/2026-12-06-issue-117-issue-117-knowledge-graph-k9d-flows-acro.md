@@ -296,7 +296,7 @@ def http_gated(links: LinkSet, calls) -> LinkSet   # drops every GATED_GRAINS ro
   - None of this runs for `coarse` facts.
 - Security: every bound of `resolve` holds. The lookups go through `index.providers` once a key (memoized as in `_call_targets`) and are charged to `MAX_HTTP_WORK`. A server whose base names itself (`class OrdersBase : OrdersBase`) makes no edge to itself (`add` already refuses `src == dst`).
 
-- [ ] **Step 1: Write the failing tests** (`test_graph_resolve_k9.py`, over hand-made `Facts` and the existing in-memory index helper)
+- [x] **Step 1: Write the failing tests** (`test_graph_resolve_k9.py`, over hand-made `Facts` and the existing in-memory index helper)
   - `test_msg_route_key_and_handled_by`: a C# `msg` route with `handler="OrderConsumer.Consume"` gives the node `route:...#msg:type:OrderPlaced` and an `exact` `handled_by` edge to that method. With `handler=""` inside `Worker.Run`, the edge goes to `Worker.Run` and is `heuristic`.
   - `test_publish_calls_each_consumer_in_the_repository`: a publish of `orders.placed` in `A.Place` and a consumer in another file give a `heuristic` `calls` edge `A.Place -> route msg:orders.placed`. A publish outside any method gives a `references` edge from the file.
   - `test_a_literal_name_never_matches_a_type_name`: a publish of `OrderPlaced` and a consumer of `type:OrderPlaced` give no edge.
@@ -304,10 +304,10 @@ def http_gated(links: LinkSet, calls) -> LinkSet   # drops every GATED_GRAINS ro
   - `test_server_override_with_and_without_the_proto`: with no proto, the code route `grpc:Orders/Reserve` exists, provides `grpc:Orders/Reserve`, and is `handled_by` `OrdersService.Reserve`. With `orders.proto` (package `shop`), no code route node exists, its keys are not derived, and `grpc:shop.Orders/Reserve` is `handled_by` `OrdersService.Reserve`, `exact`.
   - `test_wants_and_provides_of_the_new_kinds`: a publish wants `msgcall:orders.placed` and `msg:orders.placed`. A gRPC call wants `grpcsvc:shop.Orders/Reserve` and `grpcm:Orders/reserve`. A proto route provides `grpcm:Orders/reserve`.
   - `test_resolve_bounds_hold_for_5000_consumers`: one file with 5,000 `msg` routes of one name and a publish elsewhere makes at most `ROUTES_PER_CALL` `calls` edges.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_resolve_k9.py`. Expected: FAIL.
-- [ ] **Step 3: Implement** the changes above.
-- [ ] **Step 4: Run** `PYTEST agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_build.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_graph_k9_node.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Resolve message consumers, gRPC servers and their in-repository callers."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_resolve_k9.py`. Expected: FAIL.
+- [x] **Step 3: Implement** the changes above.
+- [x] **Step 4: Run** `PYTEST agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_build.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_graph_k9_node.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Resolve message consumers, gRPC servers and their in-repository callers."
 
 **Depends on:** Task 1
 
