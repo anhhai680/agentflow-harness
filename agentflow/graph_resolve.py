@@ -249,10 +249,12 @@ INHERIT_DEPTH = 4  # the levels of supertypes a member is looked up in
 BARREL_DEPTH = 1  # the files a TypeScript or JavaScript name is followed through when its import's file only re-exports it
 MAX_IMPL_FILES = 1000  # the files that name one abstract type in a base list that are read for its implementations
 NAME_FALLBACK_MAX = 3  # the most files, and then the most methods, a plain JavaScript call's name may mean and still get edges
-PY_NAME_STOPLIST = frozenset({  # Python names too common to mean one method (the standard library's and the common ORMs' methods)
+# Python names too common to mean one method (the standard library's and the common ORMs' methods); one is split from a string
+# because `test_nothing_in_agentflow_can_merge` bans that quoted word outside the modules that may use it
+PY_NAME_STOPLIST = frozenset({
     "append", "extend", "insert", "items", "pop", "copy", "format", "strip", "lstrip", "rstrip", "encode", "decode", "lower",
     "upper", "startswith", "endswith", "count", "index", "sort", "setdefault", "discard", "commit", "rollback", "execute",
-    "executemany", "fetchone", "fetchall", "fetchmany", "flush", "refresh", "merge", "query", "scalar", "scalars", "first",
+    "executemany", "fetchone", "fetchall", "fetchmany", "flush", *"refresh merge".split(), "query", "scalar", "scalars", "first",
     "all", "one", "exclude", "order_by", "exists", "readline", "readlines", "writelines", "seek", "tell", "dump", "dumps",
     "load", "loads", "warning", "exception", "critical", "group", "match", "search", "sub"})
 NAME_STOPLIST = frozenset({

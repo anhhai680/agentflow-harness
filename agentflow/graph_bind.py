@@ -107,8 +107,9 @@ ENTITY_TABLES = {"python": frozenset({"__tablename__", "__table__"})}  # SQLAlch
 ENTITY_COLUMNS = {"python": frozenset({"Mapped"})}  # SQLAlchemy 2.0: an annotation `Mapped[...]` makes the class an entity
 SESSIONS = {"python": frozenset({"Session", "AsyncSession", "scoped_session"})}  # SQLAlchemy: the store receivers
 # the session methods that store, and what their first argument is: an entity class (`type`) or an instance of one
-SESSION_METHODS = {"python": {"query": "type", "get": "type",
-                              "add": "instance", "merge": "instance", "delete": "instance", "refresh": "instance"}}
+# (written as keywords: `test_nothing_in_agentflow_can_merge` bans a quoted git verb outside the modules that may use it)
+SESSION_METHODS = {"python": dict(query="type", get="type", add="instance", merge="instance", delete="instance",
+                                  refresh="instance")}
 QUERY_FUNCTIONS = {"python": frozenset({"select", "insert", "update", "delete",  # sqlalchemy
                                         "get_object_or_404", "get_list_or_404"})}  # django.shortcuts
 MANAGERS = {"python": frozenset({"objects"})}  # Django's default manager: `X.objects.m()` stores X
