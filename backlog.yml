@@ -239,6 +239,7 @@ items:
     depends_on: [agentflow-knowledge-graph-k9a-cs]
     notes: "K9 proposal §3, §7 (MCP part), C1, C2, C4. The prompt part of §7 is K9b-ctx. Security overlay (agents.py, sibling stores through repo)."
   - id: agentflow-knowledge-graph-k9b-ctx
+    plan: docs/plans/2026-12-06-agentflow-knowledge-graph-k9b-ctx-agentflow-knowledge-graph-k9b-ctx.md
     title: "Spec: knowledge graph slice K9b-ctx — the card and the flow in a run's prompt"
     status: ready
     spec: docs/specs/agentflow-knowledge-graph-k9b-ctx.md
