@@ -129,7 +129,10 @@ K9 Success criterion 3 holds by construction: every step out has its reverse ste
 language is not in it, or that was read coarsely, is a **fallback file**:
 
 - **The walk-time handler.** A route with no `handled_by` edge is handled by the innermost symbol of its file whose
-  span holds the route's line, else the first symbol that starts within `graph_resolve.HANDLER_WINDOW` lines below it
+  span holds the route's line (a **type** is never that symbol: one with members named `<name>.<x>` in its file is
+  skipped, so a route line inside a class body, as with Spring or NestJS annotations, falls through to the window rule
+  and finds the method below it, as `graph_resolve`'s methods-only `handled_by` rule does; Decision 11), else the first
+  symbol that starts within `graph_resolve.HANDLER_WINDOW` lines below it
   (a decorator sits above its function), as a `heuristic` `handled_by` edge in the answer only. The store is not
   written. This applies to a route in any language, so a C# route K9a-cs could not tie (a top-level local function)
   gets the same treatment.
@@ -657,6 +660,12 @@ Settled in the review on 2026-12-06 (each as recommended):
     id, with no `graph_select.is_test` rule: fakes arrive as `heuristic` binds already (§7's outline example), and no
     branch is dropped below `max_nodes`, so order is cosmetic.
 
+Settled in the plan phase on 2026-12-06 (as recommended):
+
+11. **The innermost rule skips a type.** A symbol with members named `<name>.<x>` in its file is never the walk-time
+    handler, so a route line inside a class body falls through to the `HANDLER_WINDOW` rule. A class takes no step
+    out, so the literal rule would leave Java and TypeScript flows empty (§3).
+
 ## Open Questions
 
 None open.
@@ -672,6 +681,11 @@ None open.
 - **Q3 — May `repo` reach a sibling whose `graph.share` is `none`?** No: refused with the fixed text, `share` read
   fail-closed (Decision 9; §10, the MCP `repo` bullet, Testing "MCP", Boundaries, Amendment 9). The proposal's C4 and
   Decision 47 are not edited; Amendments 8 and 9 record the change.
+
+**Resolved (2026-12-06, plan phase, as recommended)**
+
+- **Q4 — How the innermost rule treats an enclosing type.** It skips a type, so a route line inside a class body falls
+  through to the window rule and finds the method below (Decision 11; §3).
 
 ## Next step
 
