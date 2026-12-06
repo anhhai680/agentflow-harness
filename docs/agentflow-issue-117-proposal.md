@@ -98,7 +98,8 @@ A flow out (`direction="out"`) continues across a row only when all of these hol
   call in that file with the call node's want key (`graph_store.calls_of`). A row records only that lowest line
   (`graph_store.ask`), so every call of the file with the same want key continues across the same rows;
 - the provider is an indexed member whose `graph.share` is not `none`, and its store opens (`graph_workspace`'s
-  hostile-input open, under a per-walk deadline).
+  hostile-input open, under a per-walk deadline of `SIBLINGS_DEADLINE_S`, 5 seconds for all the opens of one walk;
+  Decision 54).
 
 The crossing is: the `call` node, then an edge of kind `link` (the row's grain as its label, `heuristic` as the row's
 confidence says), then the provider's `route` node found by the row's `key` in the provider's store (the provider's
@@ -187,7 +188,12 @@ the crossing edge has `dst_repo` (the provider's label) and `grain` set, as C2 f
   A `msg:type:<Name>` key gives a row only when both sides take the type from the same shared package: a third member
   Q (neither the publisher nor the subscriber) such that the publisher and the subscriber each have a K3a `module` row
   to Q, or for npm and Go the `package` row that stands for the module, and `<Name>` is in Q's `graph_store.type_names`.
-  A literal name needs no shared package. (Open Questions 1 and 4.)
+  When both sides copy the type and take it from no shared package, there is no row, even on a declared pair: the
+  declared line is not a confirmation of a name-only match, the flow stops at the edge (`leaves`), and K9d-topology
+  decides how a confirmed name-only proposal is kept so that it can make a row (Decision 50).
+  A literal name needs no shared package, whatever it is: a short or generic literal (`events`, `default`) on a
+  declared pair makes a `heuristic` row like any other, with no length check or stoplist (Decision 51). The rows of a
+  `msg:type:` key depend on a third member, so every declared pair is joined again at every relink (§4, Decision 53).
 
 ### 3. gRPC
 
@@ -225,6 +231,11 @@ the crossing edge has `dst_repo` (the provider's label) and `grain` set, as C2 f
   is the simple type names of every third member Q that both ends of the pair reach through a `module` row (or an npm
   or Go `package` row) among the first pass's rows and the kept pairs' rows, from Q's `graph_store.type_names`. `link`
   stays pure: it is handed the names for its own pair and never sees another pair's rows.
+- **Re-joining.** `_join` keeps a pair whose two store digests and recorded `calls` are unchanged, as it does today,
+  except a declared pair: every pair `workspace.calls` declares is joined again (both passes) at every relink,
+  focused on one repository or not, because a `msg:type:` row also depends on the third member Q and on the rows of
+  `web -> Q` and `backend -> Q`, and goes stale when Q gains or drops the type. `workspace.calls` lines are few and
+  hand-written, so this is cheap. `graph_links.Pair` gains no column and `LINKS_SCHEMA` stays 1 (Decision 53).
 - A `message` or `grpc` row is a row like an `http` row everywhere rows are read: `graph impact`'s groups, the plan and
   review prompts' "Used outside this repository" group and the PR body's Cross-repository impact section (each only
   for a declared pair, as today), and `graph_walk.repos`. Only the eight checked values of a row cross, as K3a fixes.
@@ -235,7 +246,11 @@ the crossing edge has `dst_repo` (the provider's label) and `grain` set, as C2 f
 - `ROUTE_KINDS` gains `msg`. `Call` gains `kind: str = "http"` (`CALL_KINDS = ("http", "grpc", "msg")`), checked by
   `check_facts`. A cached row without `kind` reads as `http`, so no cached HTTP call changes. `EXTRACTOR_VERSIONS` of
   `csharp`, `typescript`, `tsx` and `javascript` are bumped, so their files are read again. `SCHEMA_VERSION` stays 2.
-- A `msg` call wants `msg:<name>` (Open Question 3). A `grpc` call wants `grpcsvc:` plus its `path`,
+- A `msg` call wants `msgcall:<name>` (`MSG_WANT`; Decision 52), where `<name>` is the call's `path` (a literal name, or
+  `type:<Name>`). No node provides a `msgcall:` key, so, like HTTP's `call:` and gRPC's `grpcsvc:`, `graph_store.ask`
+  never drops it for a `msg:` consumer route of the same repository: a repository that publishes and handles
+  `orders.placed` still links the message out to a declared subscriber, and the resolver and `link` match the want
+  against `msg:` route keys by name (`msg:<name>`, the same name). A `grpc` call wants `grpcsvc:` plus its `path`,
   `[<package>.]<Service>/<Method>` (the lookup key: it keeps the package when the call names one, which §3's matching
   and its `exact` row need, and a call without a package finds a route of any package); no node provides a `grpcsvc:` key, so, like HTTP's
   `call:`, `graph_store.ask` never drops it for a route of the same repository, and the resolver and `link` match it
@@ -276,6 +291,7 @@ ROUTE_KINDS = ("http", "rpc", "screen", "msg")
 CALL_KINDS = ("http", "grpc", "msg")
 MSG_NAME = re.compile(r"[A-Za-z0-9._/:#-]{1,200}")   # a subset of graph_links.KEY: no `*` or `>` wildcard
 GRPC_WANT = "grpcsvc:"                                 # a grpc call's want prefix; no node provides it
+MSG_WANT = "msgcall:"                                  # a msg call's want prefix; no node provides it (Decision 52)
 @dataclass(frozen=True)
 class Route:                                           # unchanged fields; kind gains "msg"
     kind: str       # http | rpc | screen | msg
@@ -288,7 +304,7 @@ class Call:
     line: int
     how: str        # client | declared (grpc and msg calls are always client)
     kind: str = "http"   # a CALL_KINDS value; a cached row without it reads as "http"
-# Wants: http -> call:/httpseg: (K3c, unchanged); grpc -> GRPC_WANT + path; msg -> msg:<name> (Open Question 3).
+# Wants: http -> call:/httpseg: (K3c, unchanged); grpc -> GRPC_WANT + path; msg -> MSG_WANT + name (Decision 52).
 # Route keys: msg -> msg:<name>; rpc (code) -> grpc:<Service>/<Method>; proto routes keep K3b's grpc: keys.
 
 # graph_store.py
@@ -297,8 +313,9 @@ def link_key_fits(key: str, grain: str) -> bool   # grpc: _grpc_key ("grpc:" + [
 def calls_of(conn, path, cap=CALLS_MAX) -> list[tuple[str, int]]   # (want key, line) of every call kind, by line
 def offer(conn, repo_id, *, check=None) -> Offer  # also each grpc: and msg: key a file provides, after the HTTP
                                                   # routes, inside the same OFFER_MAX
-def ask(conn, repo_id, *, check=None) -> Ask      # grpcsvc: and msg: wants are read in the last query with call:,
-                                                  # each at the lowest line of a call with that key in its file
+def ask(conn, repo_id, *, check=None) -> Ask      # grpcsvc: and msgcall: wants are read in the last query with call:,
+                                                  # each at the lowest line of a call with that key in its file; no
+                                                  # local file provides either, so neither is ever dropped as local
 TYPE_NAMES_MAX = OFFER_MAX
 def type_names(conn, cap=TYPE_NAMES_MAX) -> frozenset[str]
     # the simple names of the store's class-kind symbol nodes and the last segment of each type: key it provides,
@@ -328,11 +345,15 @@ def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, declared: bool = F
     # Step 6 row: provider_path = package_path = P's file, key = P's grpc: route key, consumer_path/line = the want's,
     #   at most ROUTES_PER_CALL routes a want; exact only when the want names a package, one route matched and
     #   neither side is coarse, else heuristic.
-    # Step 7 row: the same paths, key = P's msg: route key, equal to the want's key; a msg:type: key only when its
-    #   <Name> is in shared_types; at most ROUTES_PER_CALL providing files a want; always heuristic.
+    # Step 7 row: the same paths, key = P's msg: route key, equal to "msg:" + the want's name (the want is
+    #   MSG_WANT + name); a msg:type: key only when its <Name> is in shared_types (never because the pair is
+    #   declared); a literal name needs no check, however short or generic; at most ROUTES_PER_CALL providing files
+    #   a want; always heuristic.
+    # graph_workspace._join joins every declared pair again at every relink (no Pair column, LINKS_SCHEMA stays 1).
 
 # graph_workspace.py
-SIBLINGS_DEADLINE_S = ...   # the per-walk time budget for opening sibling stores (Open Question 5)
+SIBLINGS_DEADLINE_S = 5.0   # the per-walk time budget, in seconds, for all the opens of one walk; an engine
+                            # constant, never a config key (Decision 54)
 @contextmanager
 def siblings(here: str) -> Iterator[Callable[[str], sqlite3.Connection | None]]
     # The opener `graph_walk.flow` takes. Yields a callable that returns a read-only connection to `member_id`'s
@@ -416,7 +437,13 @@ ARCHITECTURES.md, CLAUDE.md      the module map lines for the new modules
   sibling node has `repo` set and no `why`, signature or text.
 - **Messages.** Each library row has a fixture consumer that becomes a `msg:` route with `handled_by`. A publish in the
   same repository is a `heuristic` `calls` edge to it. A `msg:type:` key links across `web -> backend` through
-  `contracts`, and the same key with the type copied into both repositories (no shared package) gives no row.
+  `contracts`, and the same key with the type copied into both repositories (no shared package) gives no row, even
+  with `web -> backend` declared. A short literal (`events`) on a declared pair gives a `heuristic` row. A repository
+  that publishes and handles `orders.placed` still links the message to a declared subscriber (its call wants
+  `msgcall:`). After `contracts` drops the type, a relink focused on another repository removes the `web -> backend`
+  `msg:type:` row, because every declared pair is joined again.
+- **Sibling deadline.** With a test clock past `SIBLINGS_DEADLINE_S` (5 s), the opener returns `None` for the stores
+  not yet opened, and the walk keeps a terminal `link` node for each row it has not crossed.
 - **gRPC.** The client's `Call` and the server override resolve to the same `grpc:` route key, with and without the
   proto route in the backend (the code route is dropped when the proto route exists).
 - **Gate.** `http_gated` drops `grpc` and `message` rows of an undeclared pair. A links file with a `message` row
@@ -493,44 +520,38 @@ ARCHITECTURES.md, CLAUDE.md      the module map lines for the new modules
 
 ## Open Questions
 
-1. **A type-name message match on a declared pair with no shared package.** K9 §5 says a type-name key "matches only
-   a type both sides take from the same shared package", and that a name-only match is a proposal that `graph links
-   confirm` "turns into a link like any other". But a confirmed pair *is* a `workspace.calls` line, and this slice
-   already has declared lines. When `web -> backend` is declared and both copy `OrderPlaced` with no shared package,
-   is there a `message` row?
-   - A (recommended, the strict reading of §5 and the issue's criterion "only through a shared package"): no row.
-     The flow stops at the edge. K9d-topology decides how a confirmed name-only proposal is kept so that it can make
-     a row.
-   - B: the declared line is the confirmation, so a row is made, `heuristic`, with evidence `name` instead of
-     `package`.
-2. **A literal message name that two unrelated pairs share** (`events`, `default`). With a declared line, a literal
-   match makes a row whatever the name. Should a very short or generic literal (one segment, under 4 characters, or
-   on a small stoplist) need the shared-package check too?
-   - A (recommended): no. The declared line is the person's decision about the pair, and a literal is written on both
-     sides. Every message row is `heuristic`.
-   - B: yes. A one-segment literal under 4 characters or on a stoplist links only as a type-name key would.
-3. **A publisher that also consumes its own message** (API review). `graph_store.ask` keeps only the wants that no file
-   of the same store provides. If a `msg` call wants `msg:<name>`, the key its own consumer route provides, a
-   repository that publishes `orders.placed` and also handles it gives no `message` row to a declared provider that
-   subscribes too, although every subscriber of a published message receives it.
-   - A (recommended): a `msg` call wants `msgcall:<name>` (`MSG_WANT`), a key no node provides, as HTTP's `call:` and
-     gRPC's `grpcsvc:` are; the resolver and `link` match it against `msg:` route keys by name. The publisher links to
-     every declared subscriber, its own consumer included inside the repository.
-   - B: keep `msg:<name>`. A repository that consumes a message it publishes never links that message out.
-4. **When a declared pair's message rows are joined again** (API review). `_join` keeps a pair whose two store digests
-   and recorded `calls` are unchanged, and a relink focused on one repository keeps every pair without it. A
-   `msg:type:` row of `web -> backend` also depends on a third member Q (the shared package) and on the `web -> Q` and
-   `backend -> Q` rows, so it goes stale when Q gains or drops the type.
-   - A (recommended): every declared pair is joined again at every relink, focused or not. `workspace.calls` lines are
-     few and hand-written, and `LINKS_SCHEMA` stays 1.
-   - B: `graph_links.Pair` records a digest of its `shared_types`, and a pair whose digest differs is joined again.
-     That adds a column, so `LINKS_SCHEMA` becomes 2 and an older engine reads the links file as unusable.
-5. **The time budget for opening sibling stores in one walk** (API review). §1 says sibling stores open "under a
-   per-walk deadline", and no doc gives its value. `graph_workspace.SIBLINGS_DEADLINE_S` is an engine constant, not a
-   config key.
-   - A (recommended): 5 seconds for all the opens of one walk. Past it, the walk keeps a terminal `link` node for
-     each row not yet crossed, as when a store does not open, so `graph flow` and the dashboard view stay responsive.
-   - B: 15 seconds, so a large or slow sibling store still opens on a cold disk.
+None open. Q1 to Q5 below are resolved; later questions are added here.
+
+**Resolved (2026-12-06, grilling of the open questions, each as recommended)**
+
+- **Q1 — A type-name message match on a declared pair with no shared package.** No row: a declared line is not the
+  confirmation of a name-only match. The flow stops at the edge, and K9d-topology decides how a confirmed name-only
+  proposal is kept so that it can make a row (§2, Testing strategy, Decision 50).
+- **Q2 — A literal message name that two unrelated pairs share (`events`, `default`).** No extra check: a literal match
+  on a declared pair makes a `heuristic` row whatever the name, with no length check or stoplist (§2, Decision 51).
+
+**Resolved (2026-12-06, API review, each as recommended)**
+
+- **Q3 — A publisher that also consumes its own message.** A `msg` call wants `msgcall:<name>` (`MSG_WANT`), a key no
+  node provides, as HTTP's `call:` and gRPC's `grpcsvc:` are (§5, Contracts `MSG_WANT`, `ask` and `link` step 7,
+  Decision 52).
+- **Q4 — When a declared pair's message rows are joined again.** Every declared pair is joined again at every relink,
+  focused or not; `LINKS_SCHEMA` stays 1 (§2, §4 "Re-joining", Contracts `graph_workspace._join`, Decision 53).
+- **Q5 — The time budget for opening sibling stores in one walk.** `SIBLINGS_DEADLINE_S` is 5 seconds for all the
+  opens of one walk, an engine constant, not a config key (§1, Contracts, Testing strategy, Decision 54).
+
+## Decisions
+
+These continue the numbering of the K9 proposal's Decisions Log (1 to 49), which holds as written. The K9 proposal is
+not edited: these settle what its §5 left to this slice.
+
+| # | Decision | Where |
+|---|---|---|
+| 50 | A declared `workspace.calls` line does not confirm a type-name message match. A `msg:type:<Name>` row needs the shared package, and a name-only match makes no row until K9d-topology keeps a confirmed proposal. This is the strict reading of K9 §5 and Decision 22. | §2, Testing |
+| 51 | A literal message name on a declared pair makes a `heuristic` row whatever the name. No short-name rule, no stoplist. | §2 |
+| 52 | A `msg` call wants `msgcall:<name>` (`MSG_WANT`), a key no node provides, so a repository that publishes and handles a message still links it out. | §5, Contracts |
+| 53 | Every declared pair is joined again at every relink. `graph_links.Pair` gains no column and `LINKS_SCHEMA` stays 1. | §4, Contracts |
+| 54 | `graph_workspace.SIBLINGS_DEADLINE_S` is 5 seconds for all the opens of one walk, an engine constant. Past it, a row not yet crossed keeps its terminal `link` node. | §1, Contracts |
 
 ## Next step
 
