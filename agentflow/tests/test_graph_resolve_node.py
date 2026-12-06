@@ -142,6 +142,29 @@ def test_a_named_re_export_reaches_the_definition_and_two_barrels_end():
     assert not _kinds(edges, "calls")
 
 
+def test_a_wide_barrel_read_for_thousands_of_refs_is_charged_and_bounded():  # hostile input
+    import time
+
+    width = 2000
+    files = {f"b/m{i}.ts": _f(defs=[_class(f"M{i}", 1, 2)]) for i in range(width)}
+    files["b/index.ts"] = _f(imports=[Import(f"./m{i}", "*", "", 0, i + 1) for i in range(width)])
+    refs = [Ref(f"X.f{i}", 3, "Ctl.go", "call") for i in range(20_000)]
+    ctl = _f(imports=[Import("./b", "X", "X", 0, 1)], defs=[_class("Ctl", 2, 8), _method("Ctl.go", 3, 6)], refs=refs)
+    files["ctl.ts"] = ctl
+    start = time.monotonic()
+    resolve("r", "ctl.ts", ctl, Idx(files))
+    assert time.monotonic() - start < 5.0
+    index = Idx(files)
+    lookups = _Lookups(index)
+    scope = ScriptScope("ctl.ts", ctl, index, lookups)
+    lookups.charged = True
+    scope.symbols("X.f1")
+    spent = lookups.spent
+    assert spent > 0
+    scope.symbols("X.f1")
+    assert lookups.spent == spent  # the same name is answered from memory
+
+
 def _crowd(count: int) -> tuple[Facts, dict[str, Facts]]:
     files = {f"repos/r{i}.ts": _f(defs=[_class("Repo", 1, 4), _method("Repo.save", 2, 3)]) for i in range(count)}
     files["repos/index.ts"] = _f(imports=[Import(f"./r{i}", "*", "", 0, i + 1) for i in range(count)])

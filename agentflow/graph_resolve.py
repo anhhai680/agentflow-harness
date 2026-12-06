@@ -824,6 +824,13 @@ class _Lookups:
             found = self.memo[key] = self.index.providers(key)
         return found
 
+    def spend(self) -> None:
+        """Charge one unit of work that is not a new key (one barrel import visited), like a new key."""
+        if self.charged:
+            if self.spent >= MAX_LOOKUPS:
+                raise _Spent
+            self.spent += 1
+
     def facts(self, path: str) -> Facts | None:
         """The facts of `path`, read from the index once per file's resolution."""
         if path not in self.read:
@@ -1371,6 +1378,7 @@ class ScriptScope:
         self._cache: dict[str, dict[str, Def]] = {}
         self._scopes: dict[str, ScriptScope | None] = {path: self}
         self._supers: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        self._symbols: dict[str, list[tuple[str, str]]] = {}
         for bind in facts.binds:
             (self.fields if bind.how == "field" else self.locals).setdefault((bind.owner, bind.name), bind)
         charged = lookups.charged
@@ -1424,6 +1432,7 @@ class ScriptScope:
         barrel = self.of(file) if depth > 0 else None
         out: list[tuple[str, str]] = []
         for imp, target in barrel._files if barrel is not None else ():
+            self.lookups.spend()
             if target in seen or not imp.module.startswith("."):
                 continue
             if imp.name == "*" and not imp.alias:
@@ -1439,6 +1448,12 @@ class ScriptScope:
         """The `(file, definition name)` a dotted `name` as written means: what the references pass reaches, else, for a name
         an import binds in a file that defines no such thing, what that file re-exports it from (at most `BARREL_DEPTH`
         hops, no file twice). [] past `MAX_SAME_NAME` targets."""
+        if name in self._symbols:
+            return self._symbols[name]
+        self._symbols[name] = hits = self._symbols_of(name)
+        return hits
+
+    def _symbols_of(self, name: str) -> list[tuple[str, str]]:
         parts = name.split(".")
         found = _reference_target(name, self.path, self.own, self.bound, self.lookups, self._cache)
         hits: list[tuple[str, str]] = [found] if found is not None else []
