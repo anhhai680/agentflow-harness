@@ -333,9 +333,16 @@ class GraphLane:
         card = entries = None
         if takes_card(cfg, sr.step, sr.key):
             card = self._block(CARD_FAILED, lambda: context_pack.card_block(self._card(conn, commit), card_share, cmd))
+        flows: list[context_pack.Flow] = []
         if takes_flow(cfg, sr.step, sr.key):
-            entries = self._block(ENTRIES_FAILED, lambda: self._entry_block(sr, conn, item, changed, doubter, flow_share, cmd))
-        built = [block for block in (card, entries) if block is not None]
+            entries = self._block(ENTRIES_FAILED,
+                                  lambda: self._entry_block(sr, conn, item, changed, doubter, flow_share, cmd, flows))
+        reach = None
+        if isinstance(base, str) and base and takes_reach(cfg, sr.step, sr.key):
+            shown = [f for f in flows if entries is not None and f.entry.id in entries.roots]  # the flows the pack shows
+            left = flow_share - (entries.tokens if entries is not None else 0)
+            reach = self._block(REACH_FAILED, lambda: self._reach_block(conn, base, shown, left))
+        built = [block for block in (card, entries, reach) if block is not None]
         picked = context_pack.select(seeds, graph, commit, cfg.memory.context_max_tokens, graph_cmd=cmd, skip_paths=skip,
                                      impact=impact, blocks=built)
         for block in built:
@@ -363,9 +370,13 @@ class GraphLane:
         return found
 
     def _entry_block(self, sr, conn, item: Node | None, changed: list[str], doubter: bool, share: int,
-                     cmd: str) -> Block | None:
+                     cmd: str, flows: list[context_pack.Flow]) -> Block | None:
+        """The entry block; the walks it was built from are appended to `flows` (the reach block skips their handlers)."""
         found = self._entry_points(sr, conn, item, changed, doubter)
-        return context_pack.entry_block(self._flows(conn, found), share, cmd) if found else None
+        if not found:
+            return None
+        flows.extend(self._flows(conn, found))
+        return context_pack.entry_block(flows, share, cmd)
 
     def _entry_points(self, sr, conn, item: Node | None, changed: list[str], doubter: bool) -> list[Node]:
         """At most `ENTRIES_MAX` route nodes of the snapshot, each once, from (in order) the plan under review, the
@@ -436,6 +447,44 @@ class GraphLane:
             nodes = {d.key: n for d in sub.nodes if d.kind != "call" and (n := graph_store.node(conn, d.key)) is not None}
             flows.append(context_pack.Flow(entry, sub, nodes))
         return flows
+
+    def _reach_block(self, conn, base: str, flows: list[context_pack.Flow], share: int) -> Block | None:
+        reach = self._reach(conn, base, flows)
+        return context_pack.reach_block(reach, share) if reach is not None else None
+
+    def _reach(self, conn, base: str, flows: list[context_pack.Flow]) -> context_pack.Reach | None:
+        """What reaches the symbols the run changed (spec §4), or None when it changed none. A seed is a `symbol` node
+        of the snapshot whose span meets a base-side range of `gitops.changed_spans(worktree, base)`, the innermost
+        one where a symbol holds another (a class and its method), never a handler an entry flow already shows; the
+        first `REACH_SEEDS` by path, line, id are walked inward (`REACH_DEPTH`, `REACH_NODES`) until `REACH_WORK`
+        nodes in all have been seen. `ValueError` or `GitError` from the diff is the caller's (`_block`)."""
+        spans = gitops.changed_spans(getattr(self, "worktree"), base)
+        shown = {d.key for flow in flows for d in flow.sub.nodes if d.layer == 0 and d.kind == "symbol"}
+        seeds: list[Node] = []
+        for path in sorted(spans):
+            met = [n for n in graph_store.nodes_at(conn, path) if n.kind == "symbol" and n.trust != "model"
+                   and any(n.line <= hi and max(n.end, n.line) >= lo for lo, hi in spans[path])]
+            seeds += [n for n in met if n.id not in shown and not any(
+                o.id != n.id and n.line <= o.line and max(o.end, o.line) <= max(n.end, n.line)
+                and (n.line, max(n.end, n.line)) != (o.line, max(o.end, o.line)) for o in met)]
+        seeds = sorted(seeds, key=lambda n: (n.path, n.line, n.id))[:context_pack.REACH_SEEDS]
+        if not seeds:
+            return None
+        reached: list[context_pack.Reached] = []
+        tests: set[str] = set()
+        total = work = 0
+        for seed in seeds:
+            if work >= context_pack.REACH_WORK:
+                break
+            sub = graph_walk.flow(conn, graph_walk.Target(seed), context_pack.REACH_DEPTH, context_pack.REACH_NODES,
+                                  None, "", direction="in")
+            work += len(sub.nodes)
+            routes = {n.id: n for d in sub.nodes if d.kind == "route" and (n := graph_store.node(conn, d.key)) is not None}
+            reached.append(context_pack.Reached(seed, tuple(sorted(routes.values(), key=lambda n: (n.path, n.line, n.id)))))
+            tests.update(sub.tests)
+            total = max(total, sub.tests_total)
+        pooled = tuple(sorted(tests))
+        return context_pack.Reach(tuple(reached), pooled, max(len(pooled), total))
 
     def _impact(self, sr, seeds: list[Seed], graph: Subgraph, changed: list[str],
                 commit: str) -> context_pack.ImpactBlock | None:

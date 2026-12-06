@@ -996,7 +996,14 @@ def test_truncated_impact_lines_are_in_memory_truncated(workspace, fake):
     none_fits = _lib_run(workspace, fake, context_max_tokens=1)
     assert none_fits.step("review/branch_review", "review") == "done"
     [cut] = [e for e in events(none_fits.run, "memory_truncated") if e["tier"] == "context"]
-    assert cut["dropped"] == k2 + links  # then the group's lines, from the bottom, each id in order
+    # The full pack names each id once: the reach block's seed `hello` comes first among the non-link ids (the
+    # block sits before K2's lines), and K2's own line for it adds no second copy
+    hello = k2[0]
+    assert hello.endswith("symbol:toylib/greet.py#hello") and "reach" in whole["parts"]
+    assert len(whole["ids"]) == len(set(whole["ids"]))
+    k2_lines = k2[1:]  # K2's other lines, in order; K2's line for `hello` sits between the first and the second
+    # K2's lines, then the group's lines, from the bottom, each id in order and once
+    assert cut["dropped"] == [k2_lines[0], hello, *k2_lines[1:], *links]
     assert events(none_fits.run, "context_injected") == []
 
 
@@ -1073,6 +1080,20 @@ def test_entries_failure_is_one_fixed_stale(widgets, monkeypatch):
     assert CARD_HEADING in prompts(widgets, "plan/plan")[0]
 
 
+def test_reach_failure_is_one_fixed_stale(widgets, monkeypatch):
+    def boom(*args, **kwargs):
+        raise graph_lane.gitops.GitError("SECRET")
+
+    (widgets.root / "src" / "api.py").write_text(API.replace("return 1", "return 2"), encoding="utf-8")
+    monkeypatch.setattr(graph_lane.gitops, "changed_spans", boom)
+    run = pinned(widgets)
+    assert run_in(widgets, run, "review", "branch_review", role="review") == "done"
+    assert [e["reason"] for e in events(run, "graph_stale")] == [graph_lane.REACH_FAILED]
+    assert "SECRET" not in json.dumps(run.events.read())
+    [prompt] = prompts(widgets, "review/branch_review")
+    assert HEADING in prompt and "Reached from" not in prompt  # only the reach is lost
+
+
 def test_context_injected_parts_and_entries(widgets):
     run = pinned(widgets)
     assert run_in(widgets, run, "plan", "plan") == "done"
@@ -1099,3 +1120,25 @@ def test_tiny_cap_gives_no_block(widgets):
     for e in events(run, "context_injected"):
         assert "parts" not in e and "entries" not in e
     assert events(run, "graph_stale") == []
+
+
+HELPERS = "".join(f"def f{n:02d}():\n    return {n}\n\n\n" for n in range(25))
+
+
+def test_a_reach_block_too_big_for_its_share_is_in_memory_truncated(gflow, monkeypatch):
+    """K2's lines name the first twenty functions of the file, so the five changed after them are named by the reach
+    block alone: with its heading too big for its share the event lists exactly those five, in order."""
+    _commit(gflow.root, {"src/helpers.py": HELPERS}, "helpers")
+    changed = HELPERS
+    for n in range(20, 25):
+        changed = changed.replace(f"return {n}\n", f"return 1 + {n}\n")
+    (gflow.root / "src" / "helpers.py").write_text(changed, encoding="utf-8")
+    monkeypatch.setattr(context_pack, "REACH_HEADING", "Reached from " + "x" * 2000)
+    run = pinned(gflow)
+    assert run_in(gflow, run, "review", "branch_review", role="review") == "done"
+    [cut] = [e for e in events(run, "memory_truncated") if e["tier"] == "context"]
+    assert [i.split(":", 1)[1] for i in cut["dropped"]] == [f"symbol:src/helpers.py#f{n}" for n in range(20, 25)]
+    [injected] = events(run, "context_injected")
+    assert "parts" not in injected or "reach" not in injected["parts"]
+    assert not any(i.endswith(tuple(f"#f{n}" for n in range(20, 25))) for i in injected["ids"])
+    assert "Reached from" not in prompts(gflow, "review/branch_review")[0]

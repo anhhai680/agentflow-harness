@@ -388,7 +388,7 @@ Rules (§4):
 
 In `_pick`: when `takes_reach(...)` and `base` is set, `reach = self._block(REACH_FAILED, lambda: (r := self._reach(conn, base, flows)) and context_pack.reach_block(r, flow_share - (entries.tokens if entries else 0)))`. A `ValueError` or `GitError` from `changed_spans` becomes `REACH_FAILED` through `_block`. Pass `reach` to `select`. `flows` is kept from step 3 (an empty list when the entry block was not built).
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_review_reached_from_names_the_endpoint` (success criterion 2): on the C# fixture, edit a line inside `OrderService.Place` in the work tree, then build the `review` phase step's pack. It holds `Reached from`, a line starting `- OrderService.Place (Shop.Core/Orders/OrderService.cs:` with `<- route POST /api/Orders (`, and a `tests:` line naming `Shop.Tests/OrderServiceTests.cs`.
   - `test_review_unreached_symbol_says_no_entry_point`: a change inside a symbol no route reaches (pick one from the fixture, e.g. `FrozenClock.Now` if no route reaches it, or add one in a hand-built store) gives `<- no entry point in the index`.
   - `test_added_file_gives_no_seed`: a new file only gives no reach block.
@@ -397,10 +397,10 @@ In `_pick`: when `takes_reach(...)` and `base` is set, `reach = self._block(REAC
   - `test_reach_budget_at_800`: on the fixture, a task review whose task names the route and whose run changed `OrderService.Place` gives `parts.get("entries", 0) + parts.get("reach", 0) <= 250` and `pack.tokens <= 800`.
   - `test_block_too_big_for_its_share_is_in_memory_truncated`: monkeypatch `context_pack.REACH_HEADING` to a 2,000-character text (or patch `shares` to `(250, 3)`). The review prompt has no `Reached from`, and the step's `memory_truncated` event lists the seed ids.
   - In `test_graph_lane.py`, `test_reach_failure_is_one_fixed_stale`: monkeypatch `gitops.changed_spans` (as imported in `graph_lane`) to raise `GitError("SECRET")`. One `graph_stale` with `REACH_FAILED`, no `SECRET` in any event, and the pack is still injected.
-- [ ] **Step 2: Run, expect FAIL.**
-- [ ] **Step 3: Implement `_reach` and the `_pick` step.**
-- [ ] **Step 4: Run, expect PASS**: `T(test_context_flow.py)`, `T(test_graph_lane.py)`, and `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitops.py -k changed_spans --import-mode=prepend -q`.
-- [ ] **Step 5: Run lint.** The runner commits.
+- [x] **Step 2: Run, expect FAIL.**
+- [x] **Step 3: Implement `_reach` and the `_pick` step.**
+- [x] **Step 4: Run, expect PASS**: `T(test_context_flow.py)`, `T(test_graph_lane.py)`, and `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitops.py -k changed_spans --import-mode=prepend -q`.
+- [x] **Step 5: Run lint.** The runner commits.
 
 ---
 

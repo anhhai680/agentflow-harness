@@ -730,6 +730,24 @@ def test_select_a_block_own_dropped_ids_are_kept_and_not_repeated():
     assert pack.dropped == ("route:x",)  # "card:id1" is a line of the pack, so it is not "dropped"
 
 
+def test_select_a_block_id_that_a_k2_line_names_too_is_listed_once():
+    g, seeds = sample()
+    k2 = select(seeds, g, C, 4000).ids
+    assert len(k2) >= 2
+    shared = k2[1]  # the reach block names K2's second line's node too
+    reach = cp.Block("reach", ("reach heading", "- reach line " + "x" * 70), ("reach:id0", shared), (), 30)
+    pack = select(seeds, g, C, 4000, blocks=(reach,))
+    assert pack.ids == ("reach:id0", shared, k2[0], *k2[2:])  # once, at the block's place: it is rendered there first
+    assert pack.dropped == ()
+    cap = select([], graph([]), C, 4000, blocks=(reach,)).tokens
+    cut = select(seeds, g, C, cap, blocks=(reach,))
+    assert cut.ids == ("reach:id0", shared)
+    assert cut.dropped == (k2[0], *k2[2:])  # K2's line for `shared` is cut, but the block still names it
+    none = select(seeds, g, C, 1, blocks=(reach,))
+    assert none.ids == ()
+    assert none.dropped == (k2[0], shared, *k2[2:], "reach:id0")  # once, at K2's place; then the block's own
+
+
 def test_select_block_only_pack_is_not_empty():
     pack = select([], graph([]), C, 800, blocks=(make_block("card"),))
     assert pack.text and len(pack.digest) == 16 and pack.ids == ("card:id0", "card:id1", "card:id2")

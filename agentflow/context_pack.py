@@ -881,15 +881,15 @@ def select(seeds: Sequence[Seed], graph: Subgraph, commit: str, max_tokens: int,
         if count == 0 or not over:
             break
         count -= 1
-    dropped = [*ids[keep:], *(ident for ident, _ in rows[shown:])]
     kept = [i for b in placed[:count] for i in b.ids]
-    if placed:
-        own = [i for b in placed for i in b.dropped]
-        out = [i for b in reversed(placed[count:]) for i in b.ids]
-        dropped += _uniq([*own, *out], skip=(*kept, *ids[:keep]))
+    own = [i for b in placed for i in b.dropped]
+    out = [i for b in reversed(placed[count:]) for i in b.ids]
+    # each id once: a block's id that a kept line names too is not dropped, and one a K2 line names keeps K2's place
+    shown_ids = _uniq([*(ident for ident, _ in rows[:shown]), *kept, *ids[:keep]])
+    dropped = _uniq([*ids[keep:], *(ident for ident, _ in rows[shown:]), *own, *out], skip=shown_ids)
     if not keep and not grouped and not count:
-        return Pack("", (), tuple(dropped), 0, "")
+        return Pack("", (), dropped, 0, "")
     text = render(keep, shown, grouped, texts)
     entries = next((b.roots for b in placed[:count] if b.part == "entries"), ())
-    return Pack(text, (*(ident for ident, _ in rows[:shown]), *kept, *ids[:keep]), tuple(dropped), estimate_tokens(text),
+    return Pack(text, shown_ids, dropped, estimate_tokens(text),
                 hashlib.sha256(text.encode()).hexdigest()[:16], tuple((b.part, b.tokens) for b in placed[:count]), entries)

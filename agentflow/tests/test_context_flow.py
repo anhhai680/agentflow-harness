@@ -793,3 +793,124 @@ def test_snapshot_without_k9b_edges_still_gives_card_and_flow(tmp_path):
     assert has_block(pack, "Repository card")
     lines = entry_lines(pack)
     assert re.fullmatch(r"- route POST /orders \(app\.py:\d+\) -> create_order \(app\.py:\d+\) \(heuristic\)", lines[1]), lines
+
+
+# --- the lane: the "Reached from" block of a review step ---
+
+SERVICE = "Shop.Core/Orders/OrderService.cs"
+REACH_WORD = "Reached from"
+LONELY_PY = "def lonely():\n    return 1\n\n\ndef other():\n    return 2\n"
+
+
+def reach_pack(repo: Path, key: str, edits: dict[str, bytes], extra: dict | None = None, **memory):
+    """The pack of `key` after `edits` (path -> new bytes, a new path is an added file) are made in the work tree;
+    the shared repository is put back afterwards."""
+    old = {path: (repo / path).read_bytes() if (repo / path).exists() else None for path in edits}
+
+    def change(run):
+        for path, data in edits.items():
+            (repo / path).write_bytes(data)
+
+    try:
+        return pick(repo, key, extra, before=change, **memory)
+    finally:
+        for path, data in old.items():
+            if data is None:
+                (repo / path).unlink()
+            else:
+                (repo / path).write_bytes(data)
+
+
+def edit_line(repo: Path, path: str, number: int, suffix: str = " // edited") -> bytes:
+    lines = (repo / path).read_bytes().decode("utf-8").split("\n")
+    lines[number - 1] += suffix
+    return "\n".join(lines).encode("utf-8")
+
+
+def test_review_reached_from_names_the_endpoint(csharp):
+    pack, _ = reach_pack(csharp, "review/branch_review", {SERVICE: edit_line(csharp, SERVICE, 17)})
+    lines = section(pack.text, REACH_WORD)
+    assert lines[0] == cp.REACH_HEADING
+    seed = next(line for line in lines if line.startswith("- OrderService.Place (Shop.Core/Orders/OrderService.cs:"))
+    assert re.fullmatch(r"- OrderService\.Place \(Shop\.Core/Orders/OrderService\.cs:\d+\) <- route POST /api/Orders "
+                        r"\(Shop\.Api/Controllers/OrdersController\.cs:\d+\)(, .*)?", seed), seed
+    assert not any(line.startswith("- OrderService (") for line in lines)  # the class holds the method: innermost wins
+    tests = next(line for line in lines if line.startswith("- tests: "))
+    assert "Shop.Tests/OrderServiceTests.cs" in tests
+    assert ("reach", cp.estimate_tokens("\n".join(lines))) in pack.parts
+    assert node_id(csharp, f"symbol:{SERVICE}#OrderService.Place") in pack.ids
+
+
+def test_review_unreached_symbol_says_no_entry_point(tmp_path):
+    repo = indexed_repo(tmp_path, {"lonely.py": LONELY_PY.encode()})
+    pack, _ = reach_pack(repo, "review/branch_review", {"lonely.py": LONELY_PY.replace("return 1", "return 11").encode()})
+    lines = section(pack.text, REACH_WORD)
+    assert re.fullmatch(r"- lonely \(lonely\.py:1\) <- no entry point in the index", lines[1]), lines
+    assert not any(line.startswith("- other ") for line in lines)
+
+
+def test_added_file_gives_no_seed(csharp):
+    pack, run = reach_pack(csharp, "review/branch_review", {"Shop.Core/Orders/Brand.cs": b"namespace Shop.Core.Orders;\n\npublic class Brand\n{\n}\n"})
+    assert pack is None or not has_block(pack, REACH_WORD)
+    assert stales(run) == []
+
+
+def test_plan_review_gets_no_reach(csharp):
+    for key in ("plan/plan_review", "define/spec_review"):
+        pack, _ = reach_pack(csharp, key, {SERVICE: edit_line(csharp, SERVICE, 17)})
+        assert pack is None or not has_block(pack, REACH_WORD)
+
+
+def test_build_task_author_gets_no_reach(csharp):
+    pack, _ = reach_pack(csharp, "build/build/task-1", {SERVICE: edit_line(csharp, SERVICE, 17)}, task("Nothing named."))
+    assert pack is None or not has_block(pack, REACH_WORD)
+
+
+CONTROLLER = "Shop.Api/Controllers/OrdersController.cs"
+
+
+def test_reach_skips_shown_handlers(csharp):
+    edits = {CONTROLLER: edit_line(csharp, CONTROLLER, 23), SERVICE: edit_line(csharp, SERVICE, 17)}
+    pack, _ = reach_pack(csharp, "build/build/task-1/review", edits, task("Add a check to POST /api/Orders."),
+                         context_max_tokens=1600)  # the entry block and this one share the flow share: room for both
+    assert has_block(pack, "Entry points this step touches")
+    assert "OrdersController.Create" in "\n".join(entry_lines(pack))  # the entry block shows the handler
+    lines = section(pack.text, REACH_WORD)
+    assert not any(line.startswith("- OrdersController.Create (") for line in lines), lines
+    assert any(line.startswith("- OrderService.Place (") for line in lines), lines
+
+
+def test_reach_budget_at_800(csharp):
+    edits = {CONTROLLER: edit_line(csharp, CONTROLLER, 23), SERVICE: edit_line(csharp, SERVICE, 17)}
+    pack, _ = reach_pack(csharp, "review/branch_review", edits)
+    parts = dict(pack.parts)  # the entry block takes what it needs of the 250 and the reach block the rest, or none
+    assert parts["entries"] > 0
+    assert parts["entries"] + parts.get("reach", 0) <= 250 and pack.tokens <= 800
+
+
+def test_block_too_big_for_its_share_is_dropped(tmp_path, monkeypatch):
+    """K2's lines name the first twenty functions of the file; the five changed after them are named by the reach
+    block alone, so with its heading too big for its share they are exactly what the pack drops (the lane records
+    them as `memory_truncated`; `test_graph_lane` reads the event)."""
+    many = "".join(f"def f{n:02d}():\n    return {n}\n\n\n" for n in range(25))
+    repo = indexed_repo(tmp_path, {"many.py": many.encode()})
+    changed = many
+    for n in range(20, 25):
+        changed = changed.replace(f"return {n}\n", f"return 1 + {n}\n")
+    monkeypatch.setattr(cp, "REACH_HEADING", "Reached from " + "x" * 2000)
+    pack, run = reach_pack(repo, "review/branch_review", {"many.py": changed.encode()})
+    assert "Reached from" not in pack.text and "reach" not in dict(pack.parts)
+    assert [i.split(":", 1)[1] for i in pack.dropped] == [f"symbol:many.py#f{n}" for n in range(20, 25)]
+    assert not any(i.endswith(tuple(f"#f{n}" for n in range(20, 25))) for i in pack.ids)
+    assert stales(run) == []
+
+
+def test_reach_keeps_twenty_seeds_and_shows_five(tmp_path):
+    many = "".join(f"def f{n:02d}():\n    return {n}\n\n\n" for n in range(25))
+    repo = indexed_repo(tmp_path, {"many.py": many.encode()})
+    pack, _ = reach_pack(repo, "review/branch_review", {"many.py": many.replace("return", "return 1 +").encode()})
+    lines = section(pack.text, REACH_WORD)
+    seeds = [line for line in lines if line.startswith("- f")]
+    assert [line.split(" ")[1] for line in seeds] == [f"f{n:02d}" for n in range(5)]  # by path, then line
+    assert "- and 15 more changed symbols" in lines  # twenty seeds were kept, five are shown
+    assert all(line.endswith("<- no entry point in the index") for line in seeds)
