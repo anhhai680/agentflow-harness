@@ -7,6 +7,7 @@ import pytest
 
 from agentflow import context_pack as cp
 from agentflow import graph_card
+from agentflow import graph_walk as gw
 from agentflow.graph_model import Node
 
 
@@ -215,3 +216,201 @@ def test_card_block_share_800():
     block = cp.card_block(big, cp.shares(800)[0], CMD)
     assert 0 < block.tokens <= 250
     assert block.lines[-1].startswith("- and ")
+
+
+# ---- entry_block ------------------------------------------------------------------------------------------------
+
+ENTRY_HEAD = "Entry points this step touches (one level; `agentflow flow <key>` for the whole flow):"
+
+
+def snode(path, name, line, kind="symbol"):
+    return Node(f"{kind}:{path}#{name}", kind, name, path, line, line, "code", "", "")
+
+
+def dn(key, kind="symbol", *, layer=0, path="", line=1, label="", **more):
+    return gw.DNode(key, kind, label or key, layer, path=path, line=line, **more)
+
+
+def de(src, dst, kind, heuristic=False):
+    return gw.DEdge(src, dst, kind, kind, heuristic)
+
+
+def mkflow(entry, nodes, dnodes, edges, *, tests=(), total=0, fallback=()):
+    sub = gw.Subgraph("flow", tuple(dnodes), tuple(edges), (), False, "out", tuple(tests), total, tuple(fallback))
+    return cp.Flow(entry, sub, {n.id: n for n in nodes})
+
+
+def orders_flow(steps=(), *, key="http:POST:/api/orders", handler_name="OrdersController.Create", cut=0, tests=(),
+                total=0, fallback=(), entry_path="Api/Orders.cs", handler_path="Api/Orders.cs"):
+    """An entry point, one handler and `steps` of `(edge kind, name, path, line, heuristic)` at layer 1."""
+    entry = snode(entry_path, key, 12, kind="route")
+    handler = snode(handler_path, handler_name, 14)
+    nodes, dnodes = [entry, handler], [dn(entry.id, "route", path=entry.path, line=12),
+                                       dn(handler.id, path=handler_path, line=14, cut=cut)]
+    edges = [de(entry.id, handler.id, "handled_by")]
+    for kind, name, path, line, heuristic in steps:
+        far = snode(path, name, line)
+        nodes.append(far)
+        dnodes.append(dn(far.id, layer=1, path=path, line=line))
+        edges.append(de(handler.id, far.id, kind, heuristic))
+    return mkflow(entry, nodes, dnodes, edges, tests=tests, total=total, fallback=fallback)
+
+
+def numbered(n, kind="calls", prefix="Step"):
+    return [(kind, f"{prefix}{i}", f"Core/{prefix}{i}.cs", i + 1, False) for i in range(n)]
+
+
+def test_entry_block_text():
+    entry = snode("Api/Orders.cs", "http:POST:/api/orders", 12, kind="route")
+    handler = snode("Api/Orders.cs", "OrdersController.Create", 14)
+    iplace = snode("Core/IOrderService.cs", "IOrderService.Place", 5)
+    real = snode("Core/OrderService.cs", "OrderService.Place", 18)
+    fake = snode("Tests/Fakes.cs", "FakeOrderService.Place", 9)
+    order = snode("Core/PlaceOrder.cs", "PlaceOrder", 3)
+    mediator = snode("Core/PlaceOrderHandler.cs", "PlaceOrderHandler.Handle", 8)
+    stored = snode("Core/Order.cs", "Order", 7)
+    nodes = [entry, handler, iplace, real, fake, order, mediator, stored]
+    call = dn("call:POST:/payments@Core/OrderService.cs:30", "call", layer=1, path="Core/OrderService.cs", line=30,
+              label="calls POST /payments", leaves=True)
+    dnodes = [
+        dn(entry.id, "route", path=entry.path, line=12), dn(handler.id, path=handler.path, line=14),
+        dn(iplace.id, layer=1, path=iplace.path, line=5, branches=2), dn(order.id, layer=1, path=order.path, line=3),
+        dn(stored.id, layer=1, path=stored.path, line=7), call,
+        dn(real.id, layer=2, path=real.path, line=18), dn(fake.id, layer=2, path=fake.path, line=9),
+        dn(mediator.id, layer=2, path=mediator.path, line=8),
+    ]
+    edges = [
+        de(entry.id, handler.id, "handled_by"),
+        de(handler.id, stored.id, "stores", True), de(handler.id, order.id, "calls"), de(handler.id, iplace.id, "calls"),
+        de(handler.id, call.key, "http", True),
+        de(iplace.id, fake.id, "binds", True), de(iplace.id, real.id, "binds"), de(order.id, mediator.id, "binds"),
+    ]
+    flow = mkflow(entry, nodes, dnodes, edges, tests=("Tests/OrdersTests.cs:10", "Tests/ServiceTests.cs:22"), total=4)
+    block = cp.entry_block([flow], 1000, "agentflow")
+    assert block.part == "entries"
+    assert list(block.lines) == [
+        ENTRY_HEAD,
+        "- route POST /api/orders (Api/Orders.cs:12) -> OrdersController.Create (Api/Orders.cs:14)",
+        "  - calls IOrderService.Place (Core/IOrderService.cs:5); bound to OrderService.Place (Core/OrderService.cs:18), "
+        "FakeOrderService.Place (Tests/Fakes.cs:9) (heuristic)",
+        "  - calls PlaceOrder (Core/PlaceOrder.cs:3); handled by PlaceOrderHandler.Handle (Core/PlaceOrderHandler.cs:8)",
+        "  - stores Order (Core/Order.cs:7) (heuristic)",
+        "  - http POST /payments (Core/OrderService.cs:30) (heuristic), leaves the repository",
+        "  - tests: Tests/OrdersTests.cs:10, Tests/ServiceTests.cs:22 (4 in all)",
+    ]
+    assert block.ids == (entry.id, handler.id, iplace.id, real.id, fake.id, order.id, mediator.id, stored.id)
+    assert block.roots == (entry.id,)
+    assert block.dropped == ()
+    assert block.tokens == cp.estimate_tokens("\n".join(block.lines))
+
+
+def test_entry_block_exact_bindings_first_and_more():
+    flow = orders_flow([("calls", "IPlace.Run", "Core/IPlace.cs", 5, False)])
+    first = flow.sub.nodes[2]
+    targets = [snode("Core/T.cs", f"T{i}.Run", 10 + i) for i in range(5)]
+    heuristic = {0, 2}  # T0 and T2 are heuristic, so T1, T3 and T4 are the exact ones
+    nodes = [*flow.nodes.values(), *targets]
+    dnodes = [*flow.sub.nodes, *(dn(t.id, layer=2, path=t.path, line=t.line) for t in targets)]
+    dnodes[2] = dataclasses.replace(first, branches=5)
+    edges = [*flow.sub.edges, *(de(first.key, t.id, "binds", i in heuristic) for i, t in enumerate(targets))]
+    block = cp.entry_block([mkflow(flow.entry, nodes, dnodes, edges)], 1000, "agentflow")
+    assert block.lines[2] == ("  - calls IPlace.Run (Core/IPlace.cs:5); bound to T1.Run (Core/T.cs:11), T3.Run (Core/T.cs:13), "
+                              "T4.Run (Core/T.cs:14), and 2 more")
+    assert [t.id for t in targets if t.id in block.ids] == [targets[1].id, targets[3].id, targets[4].id]
+
+
+def test_entry_block_steps_cap():
+    block = cp.entry_block([orders_flow(numbered(9))], 1000, "agentflow")
+    steps = [line for line in block.lines if line.startswith("  - calls")]
+    assert len(steps) == 6
+    assert block.lines[-1] == "  - and 3 more steps"
+    block = cp.entry_block([orders_flow(numbered(9), cut=2)], 1000, "agentflow")
+    assert block.lines[-1] == "  - and 5 more steps"
+    block = cp.entry_block([orders_flow(numbered(6))], 1000, "agentflow")
+    assert not any("more steps" in line for line in block.lines)
+
+
+def test_entry_block_fallback_note_and_references():
+    steps = [("references", "helper", "app/util.py", 3, False), ("references", "Order", "app/models.py", 9, True)]
+    flow = orders_flow(steps, key="http:GET:/orders", handler_name="list_orders", handler_path="app/api.py",
+                       entry_path="app/api.py", fallback=("python",))
+    block = cp.entry_block([flow], 1000, "agentflow")
+    assert list(block.lines[2:]) == [
+        "  - references Order (app/models.py:9) (heuristic)",
+        "  - references helper (app/util.py:3) (heuristic)",
+        "  - note: steps in python are references (heuristic)",
+    ]
+
+
+def test_entry_block_layer_two_is_not_a_line():
+    flow = orders_flow([("calls", "Place", "Core/Place.cs", 3, False)])
+    deeper = snode("Core/Deeper.cs", "Deeper", 4)
+    nodes = [*flow.nodes.values(), deeper]
+    dnodes = [*flow.sub.nodes, dn(deeper.id, layer=2, path=deeper.path, line=4)]
+    edges = [*flow.sub.edges, de(flow.sub.nodes[2].key, deeper.id, "calls")]
+    block = cp.entry_block([mkflow(flow.entry, nodes, dnodes, edges)], 1000, "agentflow")
+    assert "Deeper" not in "\n".join(block.lines)
+    assert deeper.id not in block.ids and deeper.id not in block.dropped
+
+
+def test_entry_block_drops_a_hostile_line():
+    steps = [("calls", "Place`; rm", "Core/A.cs", 3, False), ("calls", "Fine", "a b.cs", 4, False),
+             ("stores", "Good", "Core/Good.cs", 5, False)]
+    flow = orders_flow(steps)
+    call = dn("call:POST:/x@Core/B.cs:9", "call", layer=1, path="Core/B.cs", line=9, label="calls POST /x <!--")
+    flow = dataclasses.replace(flow, sub=dataclasses.replace(flow.sub, nodes=(*flow.sub.nodes, call), edges=(
+        *flow.sub.edges, de(flow.sub.nodes[1].key, call.key, "http", True))))
+    block = cp.entry_block([flow], 1000, "agentflow")
+    text = "\n".join(block.lines)
+    for leaked in ("; rm", "a b.cs", "<!--", "Place", "Fine"):
+        assert leaked not in text
+    assert "  - stores Good (Core/Good.cs:5)" in block.lines
+    hostile = [n.id for n in flow.nodes.values() if n.name in ("Place`; rm", "Fine")] + [call.key]
+    assert not set(hostile) & (set(block.ids) | set(block.dropped))
+    assert block.lines[-1] == "  - and 3 more steps"
+
+
+def test_entry_block_a_failing_head_drops_the_whole_flow():
+    bad = orders_flow(numbered(2), handler_name="Create`x")
+    good = orders_flow(numbered(1, prefix="Other"), key="http:GET:/orders", handler_name="OrdersController.List")
+    block = cp.entry_block([bad, good], 1000, "agentflow")
+    assert block.roots == (good.entry.id,)
+    assert "Create" not in "\n".join(block.lines) and "Step0" not in "\n".join(block.lines)
+    assert not set(bad.nodes) & (set(block.ids) | set(block.dropped))
+    skipped = orders_flow(numbered(1), key="http:GET:/a b")
+    assert cp.entry_block([skipped], 1000, "agentflow").lines == ()
+
+
+def test_entry_block_share_cut_and_roots():
+    first = orders_flow(numbered(5, prefix="A"), key="http:POST:/api/orders", handler_name="First.Create")
+    second = orders_flow(numbered(5, prefix="B"), key="http:GET:/api/items", handler_name="Second.List")
+    whole = cp.entry_block([first, second], 10_000, "agentflow")
+    share = cp.estimate_tokens("\n".join(whole.lines[:4])) + 1  # the heading, the head line and two steps
+    block = cp.entry_block([first, second], share, "agentflow")
+    assert list(block.lines) == list(whole.lines[:4])
+    assert block.roots == (first.entry.id,)
+    assert block.tokens <= share
+    assert set(second.nodes) <= set(block.dropped)
+    assert set(block.ids).isdisjoint(block.dropped)
+    assert block.ids == whole.ids[:4]
+    assert block.dropped[:3] == whole.ids[4:7]
+
+
+def test_entry_block_heading_and_first_head_do_not_fit():
+    flow = orders_flow(numbered(2))
+    block = cp.entry_block([flow], 10, "agentflow")
+    assert (block.lines, block.ids, block.tokens, block.roots) == ((), (), 0, ())
+    assert set(block.dropped) == set(flow.nodes)
+
+
+def test_entry_block_at_most_two_flows():
+    flows = [orders_flow(numbered(1, prefix=f"F{n}"), key=f"http:GET:/r{n}", handler_name=f"H{n}.Run") for n in range(3)]
+    block = cp.entry_block(flows, 10_000, "agentflow")
+    assert block.roots == (flows[0].entry.id, flows[1].entry.id)
+    assert sum(line.startswith("- route") for line in block.lines) == 2
+    assert not set(flows[2].nodes) & (set(block.ids) | set(block.dropped))
+
+
+def test_entry_block_unsafe_cmd():
+    block = cp.entry_block([orders_flow(numbered(1))], 1000, "a`b")
+    assert block.lines[0] == "Entry points this step touches (one level):"

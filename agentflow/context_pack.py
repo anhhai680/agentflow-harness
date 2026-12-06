@@ -88,6 +88,8 @@ REACH_HEADING = ("Reached from (endpoints and tests that reach what this run cha
 _ASK_FLOW = ('Ask the index: `{cmd} why <path>`, `{cmd} query "<text>"`, `{cmd} show <node id>`, '
              '`{cmd} flow <entry point>`, `{cmd} card`.')
 KIND_WORD = {"http": "route", "grpc": "rpc", "screen": "screen"}  # the word a block line puts before a route's text
+STEP_KINDS = ("calls", "stores", "renders", "http", "references")  # the edge kinds an entry's step line is made of, in order
+_CALL_LABEL = re.compile(r"calls ([A-Z]+) (\S+)")  # a walk-only `call` node's label (graph_walk._flow_label)
 _SCREEN = "screen:"
 # a route key as written, or `METHOD /path`; the path ends at whitespace or a quote, bracket or comma
 _PHRASE = re.compile(
@@ -484,6 +486,156 @@ def card_block(card: graph_card.Card, share: int, graph_cmd: str) -> Block:
         lines, ids = render(chosen, more=False)
     shown = _uniq(ids)
     return Block("card", tuple(lines), shown, tuple(v for v in left(chosen) if v not in shown), cost(lines))
+
+
+def _pointer(node: Node | None) -> str | None:
+    """`name (path:line)` of a snapshot node, rebuilt from checked values, or None when one of them fails."""
+    if node is None or not _usable(node):
+        return None
+    if not (SAFE_ID.fullmatch(node.name) and SAFE_ID.fullmatch(node.path) and _count(node.line)):
+        return None
+    return f"{node.name} ({node.path}:{node.line})"
+
+
+def _folded(source: graph_walk.DNode, flow: Flow, dnodes: Mapping[str, graph_walk.DNode],
+            edges: Sequence[graph_walk.DEdge]) -> tuple[str, tuple[str, ...]]:
+    """`; bound to A (p:l), B (p:l) (heuristic)` for the `binds` targets (layer 2) of a step's target, exact first, at
+    most `BRANCHES_SHOWN` and then `, and N more`; a target that fails its checks is left out and counted in N.
+    ("", ()) when no target is left to show."""
+    found: dict[str, graph_walk.DEdge] = {}  # each target once, by its exact edge when it has one
+    for e in sorted(edges, key=lambda e: (e.heuristic, e.dst)):
+        far = dnodes.get(e.dst)
+        if e.src == source.key and e.kind == "binds" and far is not None and far.layer == 2:
+            found.setdefault(e.dst, e)
+    good: list[tuple[str, str]] = []
+    for dst, edge in found.items():
+        node = flow.nodes.get(dst)
+        pointer = _pointer(node)
+        if node is not None and pointer is not None:
+            good.append((pointer + (" (heuristic)" if edge.heuristic else ""), node.id))
+    if not good:
+        return "", ()
+    total = max(source.branches if _count(source.branches) else 0, len(found))
+    named = flow.nodes.get(source.key)
+    verb = "bound to" if named is None or "." in named.name else "handled by"
+    shown = good[:BRANCHES_SHOWN]
+    text = f"; {verb} " + ", ".join(t for t, _ in shown)
+    if total > len(shown):
+        text += f", and {total - len(shown)} more"
+    return text, tuple(i for _, i in shown)
+
+
+def _step(edge: graph_walk.DEdge, far: graph_walk.DNode, flow: Flow, dnodes: Mapping[str, graph_walk.DNode],
+          edges: Sequence[graph_walk.DEdge]) -> tuple[tuple[int, str, int, str], str, tuple[str, ...]] | None:
+    """`(sort key, line, ids)` of one step of a handler, or None when a value fails its check."""
+    order = STEP_KINDS.index(edge.kind)
+    if edge.kind == "http":
+        found = _CALL_LABEL.fullmatch(far.label)
+        if found is None or found.group(1) not in graph_model.ROUTE_METHODS:
+            return None
+        if not graph_model.route_path_ok(found.group(2).replace("{}", ":")):
+            return None
+        if not (SAFE_ID.fullmatch(far.path) and _count(far.line)):
+            return None
+        line = f"  - http {found.group(1)} {found.group(2)} ({far.path}:{far.line})"
+        line += " (heuristic)" if edge.heuristic else ""
+        line += ", leaves the repository" if far.leaves else ""
+        return (order, far.path, far.line, far.key), line, ()
+    node = flow.nodes.get(edge.dst)
+    pointer = _pointer(node)
+    if node is None or pointer is None:
+        return None
+    line = f"  - {edge.kind} {pointer}"
+    line += " (heuristic)" if edge.heuristic or edge.kind == "references" else ""
+    more, ids = _folded(far, flow, dnodes, edges)
+    return (order, node.path, node.line, node.id), line + more, (node.id, *ids)
+
+
+def _flow_lines(flow: Flow) -> list[tuple[str, tuple[str, ...]]] | None:
+    """The lines of one flow as `(text, ids)`, the head line first; None drops the whole flow."""
+    sub, entry = flow.sub, flow.entry
+    shown = route_text(entry.name)
+    if shown is None or not _usable(entry) or not (SAFE_ID.fullmatch(entry.path) and _count(entry.line)):
+        return None
+    dnodes = {d.key: d for d in sub.nodes}
+    head = f"- {KIND_WORD[shown[0]]} {shown[1]} ({entry.path}:{entry.line})"
+    ids = [entry.id]
+    handlers: set[str] = set()
+    cut = 0
+    for edge in sorted(sub.edges, key=lambda e: e.dst):
+        found = dnodes.get(edge.dst)
+        if edge.kind != "handled_by" or edge.src != entry.id or found is None or found.layer != 0 or edge.dst in handlers:
+            continue
+        node = flow.nodes.get(edge.dst)
+        pointer = _pointer(node)
+        if node is None or pointer is None:
+            return None
+        head += f" -> {pointer}" + (" (heuristic)" if edge.heuristic else "")
+        ids.append(node.id)
+        handlers.add(edge.dst)
+        cut += found.cut if _count(found.cut) else 0
+    lines: list[tuple[str, tuple[str, ...]]] = [(head, tuple(ids))]
+    steps: list[tuple[tuple[int, str, int, str], str, tuple[str, ...]]] = []
+    failed = 0
+    seen: set[str] = set()
+    for edge in sub.edges:
+        far = dnodes.get(edge.dst)
+        if edge.src not in handlers or edge.kind not in STEP_KINDS or far is None or edge.dst in seen:
+            continue
+        if far.layer != 1 or far.kind in ("repo", "link"):
+            continue
+        seen.add(edge.dst)
+        built = _step(edge, far, flow, dnodes, sub.edges)
+        if built is None:
+            failed += 1
+        else:
+            steps.append(built)
+    steps.sort(key=lambda s: s[0])
+    lines += [(line, found) for _, line, found in steps[:STEPS_SHOWN]]
+    left = max(0, len(steps) - STEPS_SHOWN) + failed + cut
+    if left > 0:
+        lines.append((f"  - and {left} more steps", ()))
+    tests = [t for t in sub.tests[:ENTRY_TESTS] if SAFE_ID.fullmatch(t)]
+    if tests:
+        total = max(sub.tests_total if _count(sub.tests_total) else 0, len(tests))
+        lines.append((f"  - tests: {', '.join(tests)} ({total} in all)", ()))
+    langs = [name for name in sub.fallback if _WORD.fullmatch(name)]
+    if langs:
+        lines.append((f"  - note: steps in {', '.join(langs)} are references (heuristic)", ()))
+    return lines
+
+
+def entry_block(flows: Sequence[Flow], share: int, graph_cmd: str) -> Block:
+    """The entry points' flows (one level) as a block of lines, fitted to `share` tokens by whole lines.
+
+    At most the first `ENTRIES_MAX` flows are read. Every line is rebuilt from checked values; a flow whose head
+    (route, handler) fails a check is left out whole, and a step that fails one is counted in `and N more steps`.
+    The lines are kept in order until one does not fit, and the ids of the rest go into `dropped`. `lines == ()`
+    when the heading and the first head line do not fit; `roots` holds the entries whose head line was kept."""
+    heading = (ENTRY_HEADING.format(cmd=graph_cmd) if _CMD.fullmatch(graph_cmd)
+               else "Entry points this step touches (one level):")
+    units: list[tuple[str, tuple[str, ...], str | None]] = []  # (line, ids, entry id when it is a head line)
+    for flow in flows[:ENTRIES_MAX]:
+        built = _flow_lines(flow)
+        if built is not None:
+            units += [(text, found, flow.entry.id if i == 0 else None) for i, (text, found) in enumerate(built)]
+
+    def cost(lines: Sequence[str]) -> int:
+        return estimate_tokens("\n".join(lines))
+
+    if not units or cost([heading, units[0][0]]) > share:
+        return Block("entries", (), (), _uniq([i for _, found, _ in units for i in found]), 0)
+    kept = [heading]
+    count = 0
+    for text, _, _ in units:
+        if cost([*kept, text]) > share:
+            break
+        kept.append(text)
+        count += 1
+    ids = _uniq([i for _, found, _ in units[:count] for i in found])
+    cutoff = _uniq([i for _, found, _ in units[count:] for i in found], skip=ids)
+    roots = tuple(root for _, _, root in units[:count] if root is not None)
+    return Block("entries", tuple(kept), ids, cutoff, cost(kept), roots)
 
 
 def _file(node: Node, index: _Index, quiet: Collection[str]) -> str | None:

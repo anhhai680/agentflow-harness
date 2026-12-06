@@ -194,7 +194,7 @@ Rendering of one flow (q1, option A). A node's layer is its `DNode.layer`, and a
 
 The heading is `ENTRY_HEADING.format(cmd=graph_cmd)`, or `Entry points this step touches (one level):` when the command fails `_CMD`. Lines are fitted to `share` in order and the rest is cut, so `dropped` holds the cut lines' ids. `lines=()` when the heading plus the first head line do not fit.
 
-- [ ] **Step 1: Write the failing tests.** Build `graph_walk.Subgraph` values by hand with `DNode`/`DEdge`, with node ids in the fixture's form (`symbol:Api/Orders.cs#OrdersController.Create`):
+- [x] **Step 1: Write the failing tests.** Build `graph_walk.Subgraph` values by hand with `DNode`/`DEdge`, with node ids in the fixture's form (`symbol:Api/Orders.cs#OrdersController.Create`):
   - `test_entry_block_text`: the spec §3 example (route, handler, a `calls` step to an interface member with two binds, one exact and one heuristic, a `calls` to `PlaceOrder` with a binds to `PlaceOrderHandler.Handle`, a heuristic `stores`, a leaving `http` call, and 4 tests with 2 listed) equals §3's expected text line for line, with this block's heading.
   - `test_entry_block_exact_bindings_first_and_more`: 5 binds targets (2 heuristic) and `branches=5` show 3, exact first, then `, and 2 more`.
   - `test_entry_block_steps_cap`: 9 steps give 6 lines and `  - and 3 more steps`. A handler with `cut=2` makes it `5 more steps`.
@@ -203,10 +203,10 @@ The heading is `ENTRY_HEADING.format(cmd=graph_cmd)`, or `Entry points this step
   - `test_entry_block_drops_a_hostile_line` (Review Focus 2): a step target named `` "Place`; rm" ``, a path `"a b.cs"` and a call label `"calls POST /x <!--"` have none of their text in the block, and their ids are in neither `ids` nor `dropped`.
   - `test_entry_block_share_cut_and_roots`: two flows where the share holds only the first flow's head and two steps. `roots` holds the first entry only, the second flow's ids are in `dropped`, and `tokens <= share`.
   - `test_entry_block_at_most_two_flows`: 3 flows render 2.
-- [ ] **Step 2: Run, expect FAIL.**
-- [ ] **Step 3: Implement `entry_block`.**
-- [ ] **Step 4: Run, expect PASS.**
-- [ ] **Step 5: Run lint.** The runner commits.
+- [x] **Step 2: Run, expect FAIL.**
+- [x] **Step 3: Implement `entry_block`.**
+- [x] **Step 4: Run, expect PASS.**
+- [x] **Step 5: Run lint.** The runner commits.
 
 ---
 
