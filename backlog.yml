@@ -255,5 +255,5 @@ items:
     plan: docs/plans/2026-12-06-issue-118-issue-118-knowledge-graph-k9v-k9e-the-ma.md
     spec: docs/agentflow-issue-118-proposal.md
     title: "GitHub issue #118"
-    status: ready
+    status: done
     issue: 118
