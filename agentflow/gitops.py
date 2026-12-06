@@ -1484,6 +1484,59 @@ def changed_since(worktree: Path, sha: str) -> list[str]:
     return sorted({p for p in (tracked + untracked).split("\0") if p})
 
 
+_SPAN_HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? ")
+
+
+def changed_spans(worktree: Path, sha: str) -> dict[str, list[tuple[int, int]]]:
+    """The base-side line ranges that differ from commit `sha`, per path: committed since, staged and unstaged.
+
+    It reads `git diff --unified=0 --no-color --no-ext-diff --no-textconv --no-renames sha` (a plain-prefix diff of
+    the tracked files), so a range is in the lines of the file as `sha` holds it: a replaced or deleted range is its
+    old lines, a pure insertion is the line it follows (line 1 for one at the top). A renamed file is its old path
+    whole and its new path an add. Untracked, added, binary and quoted (non-ASCII) paths are left out, and a path's
+    ranges are sorted and merged where one starts at or before the previous one's end + 1. `sha` must be hex, never
+    a ref name: `ValueError` otherwise, and `GitError` for a git failure."""
+    if not isinstance(sha, str) or _READ_SHA.fullmatch(sha) is None:
+        raise ValueError("sha must be a hex commit id")
+    out = _git_or_raise(
+        Path(worktree), "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+        "--src-prefix=a/", "--dst-prefix=b/", sha,
+    )
+    found: dict[str, list[tuple[int, int]]] = {}
+    path: str | None = None
+    header = False
+    for line in out.splitlines():
+        if line.startswith("diff --git "):
+            header, path = True, None
+        elif header and line.startswith("--- "):
+            name = line[4:]
+            if name.startswith("a/"):
+                path = name[2:].removesuffix("\t")
+            else:  # /dev/null (an add) or a quoted name
+                path = None
+        elif line.startswith("@@ "):
+            header = False
+            match = _SPAN_HUNK.match(line)
+            if path is None or match is None:
+                continue
+            start = int(match.group(1))
+            count = 1 if match.group(2) is None else int(match.group(2))
+            if count > 0:
+                found.setdefault(path, []).append((start, start + count - 1))
+            else:
+                found.setdefault(path, []).append((max(start, 1), max(start, 1)))
+    spans: dict[str, list[tuple[int, int]]] = {}
+    for name, ranges in found.items():
+        merged: list[tuple[int, int]] = []
+        for lo, hi in sorted(ranges):
+            if merged and lo <= merged[-1][1] + 1:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+            else:
+                merged.append((lo, hi))
+        spans[name] = merged
+    return spans
+
+
 def changed_between(worktree: Path, a: str, b: str) -> list[str]:
     """Files that differ between commits `a` and `b`: neither the work tree nor the index is read."""
     out = _git_or_raise(Path(worktree), "diff", "--name-only", "--no-renames", "-z", a, b)

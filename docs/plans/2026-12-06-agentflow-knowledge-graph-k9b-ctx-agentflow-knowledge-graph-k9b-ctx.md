@@ -71,7 +71,7 @@ Test commands, in short (all run from the work tree):
 **Interfaces:**
 - Produces: `changed_spans(worktree: Path, sha: str) -> dict[str, list[tuple[int, int]]]`. It raises `ValueError` for a `sha` that fails `_READ_SHA`, and `GitError` (from `_git_or_raise`) for a git failure.
 
-- [ ] **Step 1: Write the failing tests** (in `test_gitops.py`, names start with `test_changed_spans_` so `-k changed_spans` picks them). Each commits a base file of 10 lines `l1`..`l10`, records `base = HEAD`, then edits:
+- [x] **Step 1: Write the failing tests** (in `test_gitops.py`, names start with `test_changed_spans_` so `-k changed_spans` picks them). Each commits a base file of 10 lines `l1`..`l10`, records `base = HEAD`, then edits:
   - `test_changed_spans_replaced_range`: lines 3–4 replaced (committed) → `{"a.txt": [(3, 4)]}`.
   - `test_changed_spans_pure_insertion`: a line inserted after line 5 (unstaged) → `[(5, 5)]`. A line inserted at the top → `[(1, 1)]`.
   - `test_changed_spans_deletion`: lines 7–8 deleted (staged) → `[(7, 8)]`.
@@ -82,9 +82,9 @@ Test commands, in short (all run from the work tree):
   - `test_changed_spans_paths_with_space_and_quoted`: `my file.txt` changed → key `"my file.txt"`. `café.txt` changed → no key, no exception.
   - `test_changed_spans_bad_sha`: `"HEAD"` and `"-x"` → `pytest.raises(ValueError)`. `"0"*40` (no such commit) → `pytest.raises(GitError)`.
 
-- [ ] **Step 2: Run, expect FAIL** (`AttributeError: ... changed_spans`): `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitops.py -k changed_spans --import-mode=prepend -q`
+- [x] **Step 2: Run, expect FAIL** (`AttributeError: ... changed_spans`): `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitops.py -k changed_spans --import-mode=prepend -q`
 
-- [ ] **Step 3: Implement `changed_spans` in `agentflow/gitops.py`.** Check `sha` with `_READ_SHA.fullmatch` (else `ValueError`). Run `_git_or_raise(worktree, "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", sha)` and parse it line by line:
+- [x] **Step 3: Implement `changed_spans` in `agentflow/gitops.py`.** Check `sha` with `_READ_SHA.fullmatch` (else `ValueError`). Run `_git_or_raise(worktree, "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", sha)` and parse it line by line:
   - `--- a/<path>` sets the current path. Strip one trailing `\t`, which git adds after a path with a space.
   - `--- /dev/null` and `--- "` (quoted) clear it.
   - `@@ -s[,c] ...` adds `(s, s+c-1)` for `c > 0` (a missing `,c` is `c = 1`), or `(max(s,1), max(s,1))` for `c == 0`.
@@ -92,8 +92,8 @@ Test commands, in short (all run from the work tree):
 
   Finally, sort and merge each path's ranges. Add a docstring that states the argv and the base-side rule (spec, Contracts `gitops.py`).
 
-- [ ] **Step 4: Run, expect PASS** (same command).
-- [ ] **Step 5: Run lint** (`uvx ruff@0.17.4 check .` → `All checks passed!`). The runner commits.
+- [x] **Step 4: Run, expect PASS** (same command).
+- [x] **Step 5: Run lint** (`uvx ruff@0.17.4 check .` → `All checks passed!`). The runner commits.
 
 ---
 

@@ -1867,3 +1867,98 @@ def test_statuses_at_reads_ndjson(tmp_path, fake_gh, monkeypatch):
     (argv,) = [json.loads(line) for line in fake_gh.read_text(encoding="utf-8").splitlines()]
     assert f"repos/{{owner}}/{{repo}}/commits/{SHA}/status" in argv
     assert argv[argv.index("--jq") + 1].startswith(".statuses[]")
+
+
+def _ten_lines_repo(tmp_path: Path, rel: str = "a.txt") -> tuple[Path, str]:
+    repo = _repo(tmp_path)
+    _write(repo, rel, "".join(f"l{n}\n" for n in range(1, 11)))
+    _commit(repo, "base")
+    return repo, run_git(repo, "rev-parse", "HEAD").strip()
+
+
+def _numbered(repo: Path, rel: str, edit) -> None:
+    lines = [f"l{n}" for n in range(1, 11)]
+    _write(repo, rel, "".join(f"{line}\n" for line in edit(lines)))
+
+
+def test_changed_spans_replaced_range(tmp_path):
+    repo, base = _ten_lines_repo(tmp_path)
+    _numbered(repo, "a.txt", lambda ls: ls[:2] + ["x", "y"] + ls[4:])
+    _commit(repo, "edit")
+    assert gitops.changed_spans(repo, base) == {"a.txt": [(3, 4)]}
+
+
+def test_changed_spans_pure_insertion(tmp_path):
+    repo, base = _ten_lines_repo(tmp_path)
+    _numbered(repo, "a.txt", lambda ls: ls[:5] + ["new"] + ls[5:])
+    assert gitops.changed_spans(repo, base) == {"a.txt": [(5, 5)]}
+    _numbered(repo, "a.txt", lambda ls: ["new"] + ls)
+    assert gitops.changed_spans(repo, base) == {"a.txt": [(1, 1)]}
+
+
+def test_changed_spans_deletion(tmp_path):
+    repo, base = _ten_lines_repo(tmp_path)
+    _numbered(repo, "a.txt", lambda ls: ls[:6] + ls[8:])
+    run_git(repo, "add", "-A")
+    assert gitops.changed_spans(repo, base) == {"a.txt": [(7, 8)]}
+
+
+def test_changed_spans_deleted_line_that_looks_like_a_header(tmp_path):
+    repo = _repo(tmp_path)
+    _write(repo, "a.txt", "keep\n-- a/evil.txt\nkeep2\n")
+    _commit(repo, "base")
+    base = run_git(repo, "rev-parse", "HEAD").strip()
+    _write(repo, "a.txt", "keep\nkeep2\n")
+    assert gitops.changed_spans(repo, base) == {"a.txt": [(2, 2)]}
+
+
+def test_changed_spans_merges_and_sorts(tmp_path):
+    repo, base = _ten_lines_repo(tmp_path)
+    _numbered(repo, "a.txt", lambda ls: [ls[0], "x", "y"] + ls[3:])
+    assert gitops.changed_spans(repo, base) == {"a.txt": [(2, 3)]}
+    _numbered(repo, "a.txt", lambda ls: [ls[0], "x", "y"] + ls[3:8] + ["z", ls[9]])
+    assert gitops.changed_spans(repo, base) == {"a.txt": [(2, 3), (9, 9)]}
+
+
+def test_changed_spans_rename_is_old_path_whole(tmp_path):
+    repo, base = _ten_lines_repo(tmp_path)
+    run_git(repo, "mv", "a.txt", "b.txt")
+    _commit(repo, "rename")
+    assert gitops.changed_spans(repo, base) == {"a.txt": [(1, 10)]}
+
+
+def test_changed_spans_added_and_binary_left_out(tmp_path):
+    repo = _repo(tmp_path)
+    _write(repo, "img.bin", b"a\0b\0c")
+    _commit(repo, "base")
+    base = run_git(repo, "rev-parse", "HEAD").strip()
+    _write(repo, "img.bin", b"a\0b\0d\0")
+    _write(repo, "new.py", "x = 1\n")
+    _commit(repo, "edit")
+    assert gitops.changed_spans(repo, base) == {}
+
+
+def test_changed_spans_untracked_not_read(tmp_path):
+    repo, base = _ten_lines_repo(tmp_path)
+    _write(repo, "loose.txt", "x\n")
+    assert gitops.changed_spans(repo, base) == {}
+
+
+def test_changed_spans_paths_with_space_and_quoted(tmp_path):
+    repo = _repo(tmp_path)
+    _write(repo, "my file.txt", "one\n")
+    _write(repo, "café.txt", "one\n")
+    _commit(repo, "base")
+    base = run_git(repo, "rev-parse", "HEAD").strip()
+    _write(repo, "my file.txt", "two\n")
+    _write(repo, "café.txt", "two\n")
+    assert gitops.changed_spans(repo, base) == {"my file.txt": [(1, 1)]}
+
+
+def test_changed_spans_bad_sha(tmp_path):
+    repo, _ = _ten_lines_repo(tmp_path)
+    for bad in ("HEAD", "-x"):
+        with pytest.raises(ValueError):
+            gitops.changed_spans(repo, bad)
+    with pytest.raises(gitops.GitError):
+        gitops.changed_spans(repo, "0" * 40)
