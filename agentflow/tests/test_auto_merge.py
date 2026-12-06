@@ -636,3 +636,48 @@ def test_sync_and_push_moved_ok_still_blocks_on_another_push_failure(monkeypatch
     call, stops = stub_sync(monkeypatch, GitError("no permission"))
     assert call(moved_ok=True) == ("stopped", "")
     assert [kind for kind, _ in stops] == ["blocked"]
+
+
+def tier_of_sync(monkeypatch, evidence, events):
+    """The `gate_tier` the `sync` step's gates get from `sync_and_push`, for a log of `events` under `evidence`."""
+    import dataclasses
+
+    from agentflow import sync_lane
+
+    @dataclasses.dataclass(frozen=True)
+    class Sync:
+        gate_tier: str = "affected"
+
+    @dataclasses.dataclass(frozen=True)
+    class Step:
+        sync: Sync | None = Sync()
+
+    seen = []
+    monkeypatch.setattr(sync_lane, "push", lambda *args, **kwargs: None)
+    monkeypatch.setattr(sync_lane, "head", lambda worktree: "abc123")
+    monkeypatch.setattr(sync_lane, "probe_before_push", lambda *args: True)
+    lane = types.SimpleNamespace(
+        run=types.SimpleNamespace(state={"branch": "flow/x"}, events=types.SimpleNamespace(read=lambda: events)),
+        cfg=types.SimpleNamespace(verify=types.SimpleNamespace(evidence=evidence)), worktree=None,
+        run_sync=lambda phase, step, key: seen.append(step.sync.gate_tier) or "done",
+        runner_commits_only=lambda key: True)
+    assert sync_lane.SyncLane.sync_and_push(lane, None, Step(), "ship/ci") == ("done", "abc123")
+    return seen[0]
+
+
+def audit(**finding):
+    return [{"type": "conformance_checked", "obligations": [{"id": "verified", **finding}]}]
+
+
+@pytest.mark.parametrize("finding", [{"status": "waiting_ci"}, {"status": "met", "via": "ci_evidence"}])
+def test_sync_keeps_its_own_tier_when_the_audit_left_verify_to_ci(monkeypatch, finding):
+    assert tier_of_sync(monkeypatch, "ci", audit(**finding)) == "affected"
+
+
+@pytest.mark.parametrize("evidence, events", [
+    ("local", audit(status="waiting_ci")),
+    ("ci", audit(status="met", via="gate")),
+    ("ci", []),
+])
+def test_sync_stays_at_the_full_tier_unless_ci_stands_in(monkeypatch, evidence, events):
+    assert tier_of_sync(monkeypatch, evidence, events) == "full"

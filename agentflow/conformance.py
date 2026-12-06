@@ -403,28 +403,42 @@ def ci_step_holds(executor: Any, lane: str) -> bool:
     return any(_ci_step_holds_in(phase.steps, lane, executor._would_run) for phase in executor.cfg.phases.values())
 
 
-def _ci_scope(cfg: Config, run: Run, worktree: Path, executor: Any, lane: str) -> bool:
-    """With `verify.evidence: ci`, whether the pull request's CI stands in for the verify set. When it does not, the
-    audit goes on as `local` and `ci_evidence_fallback` records why: no `ci` step would run, a file of the effective
-    `verify.ci_paths` changed since the fork commit, or the changed files cannot be read (fail closed)."""
+def ci_scope_fallback(cfg: Config, run: Run, worktree: Path, executor: Any, lane: str) -> dict[str, Any] | None:
+    """With `verify.evidence: ci`, why the pull request's CI does not stand in for the verify set: the fields of the
+    `ci_evidence_fallback` event (no `ci` step would run, a file of the effective `verify.ci_paths` changed since the
+    fork commit, or the changed files cannot be read: fail closed), or None when CI stands in. Not `ci` at all gives
+    `{"reason": "local"}`. It emits nothing, so `finish` can ask before the audit does."""
     if cfg.verify.evidence != "ci":
-        return False
+        return {"reason": "local"}
     if not ci_step_holds(executor, lane):
-        run.emit("ci_evidence_fallback", reason="no_ci_step")
-        return False
+        return {"reason": "no_ci_step"}
     base = run.state.get("base_sha")
     try:
         changed = changed_since(worktree, base) if isinstance(base, str) and base else None
     except GitError:
         changed = None
     if changed is None:
-        run.emit("ci_evidence_fallback", reason="base_unknown")
-        return False
+        return {"reason": "base_unknown"}
     hit = ci_paths_changed(changed, effective_ci_paths(cfg.verify.ci_paths))
     if hit:
-        run.emit("ci_evidence_fallback", reason="ci_paths", paths=hit[:20])
-        return False
-    return True
+        return {"reason": "ci_paths", "paths": hit[:20]}
+    return None
+
+
+def ci_stands_in(cfg: Config, run: Run, worktree: Path, executor: Any, lane: str) -> bool:
+    """Whether the pull request's CI stands in for the verify set (`ci_scope_fallback` finds no reason against it)."""
+    return ci_scope_fallback(cfg, run, worktree, executor, lane) is None
+
+
+def _ci_scope(cfg: Config, run: Run, worktree: Path, executor: Any, lane: str) -> bool:
+    """With `verify.evidence: ci`, whether the pull request's CI stands in for the verify set. When it does not, the
+    audit goes on as `local` and `ci_evidence_fallback` records why (`ci_scope_fallback`)."""
+    fallback = ci_scope_fallback(cfg, run, worktree, executor, lane)
+    if fallback is None:
+        return True
+    if cfg.verify.evidence == "ci":
+        run.emit("ci_evidence_fallback", **fallback)
+    return False
 
 
 def _scope(cfg: Config, run: Run, worktree: Path, ctx: Ctx,

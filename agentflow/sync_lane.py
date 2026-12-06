@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow import backlog_writes, vuln
 from agentflow.backlog_file import EditRefused
+from agentflow.ci_evidence import left_to_ci
 from agentflow.config import Config, Phase, Step, backlog_path
 from agentflow.conformance import probe_before_push
 from agentflow.gates import GateResult, gates_ok, record_results, run_gates, run_gates_reusing
@@ -291,7 +292,8 @@ class SyncLane:
         """GitHub's verdict on the new pull request. Main may have moved since the fetch: on `CONFLICTING`, bring the
         target in again and push, up to `ci.sync_rounds` times, then a human. "UNKNOWN" and a failed read are not a
         verdict: the `ci` step is the backstop. Such a merge is pushed with no audit after it, so the `sync` step's
-        gates check it at the full tier, whatever its `gate_tier`, and in a vuln run the probe checks it before the
+        gates check it at the full tier, whatever its `gate_tier` (except where CI stands in for the verify set: see
+        `sync_and_push`), and in a vuln run the probe checks it before the
         push (`conformance.probe_before_push`): a resolution that took the target's vulnerable lockfile stops there."""
         rounds = int(self.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS))
         for attempt in range(rounds + 1):
@@ -310,7 +312,12 @@ class SyncLane:
         vuln probe before the push. Returns `("done", pushed sha)`, or `("stopped", "")` once a stop is raised.
         With `moved_ok`, a push git refused because the remote branch moved returns `("moved", "")` with no stop and
         no event; any other push failure is still a stop."""
-        full = replace(step, sync=replace(step.sync, gate_tier="full")) if step.sync is not None else step
+        # Under `verify.evidence: ci` the run's own audit left the verify set to CI, and the `ci` step holds the pull
+        # request back until the pushed commit has its evidence, so the sync keeps its own tier. A log with no such
+        # audit (an `evidence: local` run, a fallback, a `pr_sync` record) is not covered: it stays at the full tier.
+        full = step
+        if step.sync is not None and not (self.cfg.verify.evidence == "ci" and left_to_ci(self.run.events.read())):
+            full = replace(step, sync=replace(step.sync, gate_tier="full"))
         branch = str(self.run.state.get("branch") or "")
         if self.run_sync(phase, full, key) != "done":
             return "stopped", ""
