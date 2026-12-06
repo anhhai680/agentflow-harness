@@ -218,7 +218,7 @@ Expected: PASS (MCP's diagram outputs unchanged).
   - `module` and `trace` DNodes carry `path=node.path`, or `""` when the path starts with `graph_store.RUN_SOURCE`.
   - `repos` edges carry `count=<group count>` (label unchanged: `<grain> x<count>`).
 
-- [ ] **Step 1: Write the failing tests** in `test_graph_walk.py` (build stores the way the file's existing helpers do):
+- [x] **Step 1: Write the failing tests** in `test_graph_walk.py` (build stores the way the file's existing helpers do):
 
 ```python
 def test_neighbours_is_one_hop_each_way_without_answers_or_prs(store):
@@ -245,12 +245,12 @@ def test_repos_edges_carry_the_group_count(workspace):
     # the group of 3 package rows lib->app gives DEdge(label="package x3", count=3)
 ```
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py --import-mode=prepend -q`
 Expected: FAIL (`module 'agentflow.graph_walk' has no attribute 'neighbours'`).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
   - `neighbours`: the root is `DNode(root.id, root.kind, node_label(root), 0, current=True, path=…, line=root.line)`.
     Then, in the row order `graph_store.neighbours(conn, root.id, 1)` returns, add the far end at layer 1. Skip a far
@@ -260,12 +260,12 @@ Expected: FAIL (`module 'agentflow.graph_walk' has no attribute 'neighbours'`).
     ""),)`.
   - `graph_walk.VIEWS` does **not** gain `neighbours`.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_diagram.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
 
 ---
 
