@@ -161,7 +161,10 @@ more for a route.
 
 `--depth` defaults to 4 (1 to 8, `DEPTHS["flow"]`), `--max-nodes` to 60 (1 to 300), and `HARD_STOP` holds. A node
 whose children the depth or the cap left out carries `cut`: how many distinct step targets were not added under it.
-The answer's `more` counts nodes the cap dropped in all, and `stopped` stays K6's `HARD_STOP` flag.
+The answer's `more` counts nodes the cap dropped in all, and `stopped` stays K6's `HARD_STOP` flag. The walk applies
+the cap itself: it keeps `max_nodes` nodes in breadth-first order, computes each node's `cut` against that cap, and
+sets `Subgraph.more` to the distinct nodes it found past the cap (up to the hard stop). `flow_lines` and `flow_json`
+keep their signatures and read `sub.more`; `graph_diagram.build` adds `sub.more` to its own "and N more" count.
 
 ### 6. HTTP calls in the walk
 
@@ -306,6 +309,7 @@ WHY_PER_NODE = 3
 # Why, DNode's new fields, DEdge.count and Subgraph.direction/tests/tests_total: as C1. DEdge.proposed stays False (K9d).
 # DNode.kind gains "call" (§6). DEdge.kind gains "http" (§6) beside K6's "link"; neither is a store edge kind.
 # Subgraph gains: fallback: tuple[str, ...] = ()   # the languages §3's rules were used for, sorted
+# Subgraph gains: more: int = 0   # flow only (§5): distinct nodes found past max_nodes, up to the hard stop
 # TAKES["flow"] stays ("route", "symbol", "file"); resolve() is unchanged.
 def flow(conn, root: Target, depth: int, max_nodes: int, links: LinkSet | None, here: str, *,
          direction: str = "out", all_edges: bool = False, why: bool = False,
@@ -686,6 +690,12 @@ None open.
 
 - **Q4 — How the innermost rule treats an enclosing type.** It skips a type, so a route line inside a class body falls
   through to the window rule and finds the method below (Decision 11; §3).
+
+**Resolved (2026-12-06, build phase, human answer A)**
+
+- **Q5 — Where `cut` and `more` are computed.** In the walk: `Subgraph` gains `more: int = 0`, the walk keeps `max_nodes`
+  nodes in BFS order and computes `cut` against that cap, and `graph_diagram.build` adds `sub.more` to its own count;
+  `flow_lines`/`flow_json` take no `max_nodes` (§5, Contracts "The walk").
 
 ## Next step
 
