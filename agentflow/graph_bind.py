@@ -113,6 +113,23 @@ MSG_PUBLISH_CALLS = _js({"createSender": "servicebus", "publish": "rabbitmq", "s
                          "emit": "nest"})  # nest's `.send("p")` is read only on a ClientProxy-typed receiver
 MSG_PROXY_TYPES = _js(frozenset({"ClientProxy"}))  # the type that makes `emit` and `send` a publish in a nest file
 
+# gRPC in C#, JavaScript and TypeScript (K9d; read by `graph_http_csharp` and `graph_http_script`). A file is read only when it
+# imports one of the language's gate modules (C#: a `using` of the namespace or a namespace under it; JavaScript: the module).
+GRPC_GATES = {"csharp": ("Grpc.Core", "Grpc.Net.Client", "Grpc.Net.ClientFactory"),
+              **_js(("@grpc/grpc-js", "@nestjs/microservices"))}
+# the names the C# generator gives a service `S`: the client `S.SClient`, the server base `S.SBase`, and the `<M>Async` form
+GRPC_CLIENT_SUFFIX = "Client"
+GRPC_BASE_SUFFIX = "Base"
+GRPC_ASYNC_SUFFIX = "Async"
+GRPC_DECORATORS = _js({"GrpcMethod": "@nestjs/microservices"})  # `@GrpcMethod("<S>", "<M>")` on the handler of an RPC
+GRPC_GETTERS = _js({"getService": "@nestjs/microservices"})  # `client.getService<T>("<S>")` on a `ClientGrpc`
+GRPC_LOADERS = _js({"loadPackageDefinition": "@grpc/grpc-js"})  # its result's members are the packages and services
+# the members of a generated client that are no RPC, so a call of one is no fact
+GRPC_CLIENT_NOISE = {
+    "csharp": frozenset({"WithHost", "Equals", "GetHashCode", "GetType", "ToString"}),
+    **_js(frozenset({"close", "waitForReady", "getChannel", "makeUnaryRequest", "makeClientStreamRequest",
+                     "makeServerStreamRequest", "makeBidiStreamRequest", "constructor", "toString"}))}
+
 HOW_RANK = {"inherit": 6, "construct": 5, "call": 4, "render": 3, "decorate": 2, "type": 1, "": 0}  # one per REF_HOWS
 
 

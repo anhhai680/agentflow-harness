@@ -497,7 +497,8 @@ def test_the_http_reader_imports_only_the_standard_library_and_the_graph_vocabul
         lines = fh.read().splitlines()
     assert not any("yaml" in line or "tree_sitter" in line for line in lines)
     assert [line for line in lines if line.startswith(("from agentflow", "import agentflow"))] == [
-        "from agentflow.graph_http import (", "from agentflow.graph_model import ROUTE_METHODS, Call, Import, Route, ident"]
+        "from agentflow.graph_bind import (", "from agentflow.graph_http import (",
+        "from agentflow.graph_model import ROUTE_METHODS, SIGNATURE_MAX, Call, Import, Route, ident, rpc_path_ok, text"]
     with open(graph_syntax.__file__, encoding="utf-8") as fh:
         assert "from agentflow.graph_http_script import read as read_http" in fh.read().splitlines()
 

@@ -433,17 +433,17 @@ GRPC_DECORATORS = _js({"GrpcMethod": "@nestjs/microservices"})
 - Node server: `@GrpcMethod("<S>", "<M>")` on a method gives the code route with that method as its handler.
 - Security: a base list is read at most `SCAN` entries deep. A class whose base names itself (`class OrdersBase : OrdersBase.OrdersBase`) gives no route for `S == Class` and is noted with `routes_skipped`. Every name passes `ident` and `rpc_path_ok`.
 
-- [ ] **Step 1: Write the failing tests** (`test_graph_grpc.py`)
+- [x] **Step 1: Write the failing tests** (`test_graph_grpc.py`)
   - `test_csharp_client_call`: `var c = new Orders.OrdersClient(channel); await c.ReserveAsync(req);` gives `Call("Reserve", "Orders/Reserve", <line>, "client", "grpc")`.
   - `test_csharp_client_through_a_field`: a field `private readonly Orders.OrdersClient _orders;` then `_orders.Reserve(req)` gives the same call.
   - `test_csharp_server_override`: `class OrdersService : Orders.OrdersBase { public override Task<R> Reserve(...) }` gives the route `rpc`, `Orders/Reserve`, handler `OrdersService.Reserve`.
   - `test_nest_grpc_client_and_method`: `getService<OrdersClient>("Orders")` then `.reserve(x)` gives `Call("reserve", "Orders/reserve", ...)`. `@GrpcMethod("Orders", "Reserve")` gives the route.
   - `test_grpc_js_client_with_package`: `const client = new proto.shop.Orders(addr, creds); client.reserve(...)` gives the path `shop.Orders/reserve`, and no stored value holds `addr`'s literal host.
   - `test_no_gate_no_fact` and `test_a_base_that_names_itself`.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_grpc.py`. Expected: FAIL.
-- [ ] **Step 3: Implement** both passes and the tables.
-- [ ] **Step 4: Run** `PYTEST agentflow/tests/test_graph_grpc.py agentflow/tests/test_graph_syntax_csharp.py agentflow/tests/test_graph_syntax_node.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_graph_k9_node.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Read generated gRPC client calls and server overrides in C# and Node."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_grpc.py`. Expected: FAIL.
+- [x] **Step 3: Implement** both passes and the tables.
+- [x] **Step 4: Run** `PYTEST agentflow/tests/test_graph_grpc.py agentflow/tests/test_graph_syntax_csharp.py agentflow/tests/test_graph_syntax_node.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_graph_k9_node.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Read generated gRPC client calls and server overrides in C# and Node."
 
 **Depends on:** Task 1
 

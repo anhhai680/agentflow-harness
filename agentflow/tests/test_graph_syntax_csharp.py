@@ -1007,8 +1007,8 @@ def test_the_csharp_http_reader_imports_only_the_standard_library_and_the_graph_
         lines = fh.read().splitlines()
     assert not any("yaml" in line or "tree_sitter" in line for line in lines)
     engine = [line for line in lines if line.startswith(("from agentflow", "import agentflow"))]
-    assert engine[0] == "from agentflow.graph_http import ("
-    assert engine[1:] == ["from agentflow.graph_model import NAME_MAX, ROUTE_METHODS, Call, Import, Route, ident"]
+    assert engine == ["from agentflow.graph_bind import (", "from agentflow.graph_http import (",
+                      "from agentflow.graph_model import ("]
     with open(graph_syntax.__file__.replace("graph_syntax.py", "graph_syntax_csharp.py"), encoding="utf-8") as fh:
         assert "from agentflow.graph_http_csharp import read as read_http" in fh.read().splitlines()
 
