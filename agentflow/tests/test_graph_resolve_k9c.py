@@ -261,3 +261,156 @@ def test_a_scope_reads_only_files_of_its_own_family():
     assert ts_scope.of("a.ts") is ts_scope and py_scope.of("b.py") is py_scope
     wider = Idx({"a.ts": ts, "c.js": Facts(lang="javascript")})
     assert ScriptScope("a.ts", ts, wider, _Lookups(wider)).of("c.js") is not None  # TypeScript and JavaScript share one
+
+
+# --- binds and stores (K9c-py) ---
+
+ABSTRACT_SERVICE = "from abc import ABC\nclass OrderService(ABC):\n    def place(self): ...\n"
+
+
+def _implements(name: str, module: str = "svc") -> str:
+    return f"from {module} import OrderService\nclass {name}(OrderService):\n    pass\n"
+
+
+def test_depends_register_is_an_exact_bind_beside_the_heuristic_ones():
+    files = {
+        "svc.py": ABSTRACT_SERVICE,
+        "sql.py": _implements("SqlOrderService"),
+        "cached.py": _implements("CachedOrderService"),
+        "deps.py": "from sql import SqlOrderService\ndef get_svc() -> SqlOrderService: ...\n",
+        "api.py": ("from fastapi import Depends\nfrom svc import OrderService\nfrom deps import get_svc\n"
+                   "def place(svc: OrderService = Depends(get_svc)): ...\n"),
+    }
+    assert _kinds(resolved(files), "binds") == {
+        ("binds", "svc.py#OrderService", "sql.py#SqlOrderService", "exact"),  # the register wire
+        ("binds", "svc.py#OrderService", "sql.py#SqlOrderService", "heuristic"),  # the base list
+        ("binds", "svc.py#OrderService", "cached.py#CachedOrderService", "heuristic")}
+
+
+def test_protocol_and_abcmeta_are_abstract():
+    files = {
+        "p.py": "from typing import Protocol\nclass Repo(Protocol):\n    def get(self): ...\n",
+        "sql.py": "from p import Repo\nclass SqlRepo(Repo):\n    pass\n",
+        "m.py": "import abc\nclass Meta(metaclass=abc.ABCMeta):\n    pass\n",
+        "impl.py": "from m import Meta\nclass Impl(Meta):\n    pass\n",
+        "plain.py": "class Plain:\n    pass\n",
+        "sub.py": "from plain import Plain\nclass Sub(Plain):\n    pass\n",
+    }
+    assert _kinds(resolved(files), "binds") == {("binds", "p.py#Repo", "sql.py#SqlRepo", "heuristic"),
+                                                ("binds", "m.py#Meta", "impl.py#Impl", "heuristic")}
+
+
+def test_a_projects_own_abc_is_not_abstract():
+    files = {"base.py": "class ABC: ...\n",
+             "svc.py": "from base import ABC\nclass S(ABC):\n    pass\n",
+             "impl.py": "from svc import S\nclass I(S):\n    pass\n"}
+    assert not _kinds(resolved(files), "binds")
+
+
+def test_binds_cap():
+    from agentflow.graph_resolve import MAX_SAME_NAME
+
+    def repo(count: int) -> dict[str, str]:
+        return {"svc.py": ABSTRACT_SERVICE, **{f"i{n}.py": _implements(f"Impl{n}") for n in range(count)}}
+
+    assert not _kinds(resolved(repo(MAX_SAME_NAME + 1)), "binds")
+    assert len(_kinds(resolved(repo(MAX_SAME_NAME)), "binds")) == MAX_SAME_NAME
+    assert _kinds(resolved(repo(2)), "binds") == {("binds", "svc.py#OrderService", "i0.py#Impl0", "heuristic"),
+                                                  ("binds", "svc.py#OrderService", "i1.py#Impl1", "heuristic")}
+
+
+def test_implementations_across_files_need_an_import_of_this_file():
+    files = {"svc.py": ABSTRACT_SERVICE,
+             "other.py": "class OrderService: ...\n",
+             "stranger.py": "from other import OrderService\nclass Stranger(OrderService):\n    pass\n",
+             "friend.py": _implements("Friend"),
+             "sibling.py": "import svc\nclass Sibling(svc.OrderService):\n    pass\n",
+             "relative.py": "from .svc import OrderService\nclass Relative(OrderService):\n    pass\n"}
+    assert {dst for _, _, dst, _ in _kinds(resolved(files), "binds")} == {
+        "friend.py#Friend", "sibling.py#Sibling", "relative.py#Relative"}
+
+
+DJANGO_MODEL = "from django.db import models\nclass Order(models.Model):\n    pass\n"
+
+
+def test_django_stores_through_objects_and_shortcut():
+    views = ("from django.shortcuts import get_object_or_404\nfrom models import Order\n"
+             "def listing():\n    return Order.objects.filter(a=1)\n"
+             "def one(pk):\n    return get_object_or_404(Order, pk=pk)\n"
+             "def plain():\n    return Order.objects\n")
+    edges = _kinds(resolved({"models.py": DJANGO_MODEL, "views.py": views}), "stores")
+    assert edges == {("stores", "views.py#listing", "models.py#Order", "heuristic"),
+                     ("stores", "views.py#one", "models.py#Order", "heuristic")}
+
+
+def test_a_non_entity_manager_call_stores_nothing():
+    other = "class Order:\n    pass\n"
+    views = "from models import Order\ndef listing():\n    return Order.objects.filter(a=1)\n"
+    assert not _kinds(resolved({"models.py": other, "views.py": views}), "stores")
+
+
+def test_sqlalchemy_stores_through_select_and_session():
+    models = ("from sqlalchemy.orm import DeclarativeBase\nclass Base(DeclarativeBase): ...\n"
+              "class Order(Base):\n    __tablename__ = 'orders'\n")
+    repo = ("from sqlalchemy import select\nfrom sqlalchemy.orm import Session\nfrom models import Order\n"
+            "class Repo:\n    def __init__(self, session: Session):\n        self.session = session\n"
+            "    def everything(self):\n        return self.session.execute(select(Order))\n"
+            "    def one(self, pk):\n        return self.session.get(Order, pk)\n")
+    edges = _kinds(resolved({"models.py": models, "repo.py": repo}), "stores")
+    assert edges == {("stores", "repo.py#Repo.everything", "models.py#Order", "heuristic"),
+                     ("stores", "repo.py#Repo.one", "models.py#Order", "heuristic")}
+
+
+def test_build_and_query_keeps_both_edges():
+    models = ("from sqlalchemy.orm import DeclarativeBase\nclass Base(DeclarativeBase): ...\n"
+              "class Order(Base):\n    __tablename__ = 'orders'\n")
+    svc = ("from sqlalchemy.orm import Session\nfrom models import Order\n"
+           "def make(session: Session):\n    o = Order()\n    session.add(o)\n")
+    edges = resolved({"models.py": models, "svc.py": svc})
+    assert ("calls", "svc.py#make", "models.py#Order", "exact") in edges
+    assert ("stores", "svc.py#make", "models.py#Order", "heuristic") in edges
+
+
+def test_as_view_without_own_verbs_has_no_handler():
+    urls = ("from django.urls import path\nfrom app.views import Inherited, Helper\n"
+            "urlpatterns = [path(\"a/\", Inherited.as_view()), path(\"b/\", Helper.as_view())]\n")
+    views = ("class Base:\n    def get(self, request): ...\n"
+             "class Inherited(Base):\n    pass\n"
+             "class Helper:\n    def helper(self): ...\n")
+    edges = resolved({"app/urls.py": urls, "app/views.py": views, "app/__init__.py": ""})
+    assert not _kinds(edges, "handled_by")
+
+
+def test_an_inheritance_cycle_ends():
+    a = "from b import B\nclass A(B):\n    def run(self):\n        self.m()\n"
+    b = "from a import A\nclass B(A):\n    def m(self): ...\n"
+    edges = resolved({"a.py": a, "b.py": b})
+    assert {("inherits", "a.py#A", "b.py#B", "exact"), ("inherits", "b.py#B", "a.py#A", "exact")} <= edges
+
+
+def test_a_10000_deep_chain_stays_in_the_caps():
+    from agentflow.graph_resolve import MAX_LOOKUPS
+
+    depth = 10_000
+    files = {"t0.py": "from abc import ABC\nclass T0(ABC):\n    def m(self): ...\n"}
+    for i in range(1, depth):
+        files[f"t{i}.py"] = f"from t{i - 1} import T{i - 1}\nclass T{i}(T{i - 1}):\n    pass\n"
+    files["end.py"] = f"from t{depth - 1} import T{depth - 1}\nclass End(T{depth - 1}):\n    def run(self):\n        self.m()\n"
+    facts = _facts(files)
+
+    class Counting(Idx):
+        looked = 0
+
+        def providers(self, key):
+            Counting.looked += 1
+            return super().providers(key)
+
+        def facts(self, path):
+            Counting.looked += 1
+            return super().facts(path)
+
+    index = Counting(facts)
+    for path in ("t0.py", "end.py"):
+        _, edges = resolve("r", path, facts[path], index)
+        assert {e.kind for e in edges} <= {"contains", "inherits", "binds", "calls", "imports", "references"}
+    assert Counting.looked <= 2 * MAX_LOOKUPS

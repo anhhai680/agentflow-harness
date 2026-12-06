@@ -192,6 +192,16 @@ target and `heuristic` for each of several (`python_call_targets`, `_python_hand
 - `handled_by`, for each `http` route: its handler as an own definition, a `Class.method` or what `symbols` means; `<X>.as_view`
   is each method named after an HTTP verb (`graph_bind.VIEW_VERBS`) that the classes `X` means define; no handler: the innermost
   own function or method around the route's line, else the first one just below it (`heuristic`).
+- `binds`, from each `register` wire (a `Depends` provider written where the annotation's type would be): each class its `src`
+  means (`classes`) to each class its `dst` means (`types`: a provider function stands for its return type), `exact` for one
+  pair, `heuristic` for several, none onto itself. An abstract class (`graph_bind.python_abstract`: a gated `ABC` or `Protocol`
+  base, or `metaclass=ABCMeta`; a project's own `ABC` is not one) gets the TypeScript rule's `heuristic` `binds` edge to each
+  class that names it in a base list, when the class is in this file or the import that binds the head of its base name names
+  this file (its `path:` or `py:` keys), and at most `MAX_SAME_NAME` do; a Python file provides `impl:py:<last segment>` for each
+  `inherit` ref and wants it for each abstract class it declares.
+- `stores`, `heuristic`, from the definition that makes the call: `X.m` or `X.<manager>.m` (`graph_bind.MANAGERS`), where `X`
+  means a class whose file holds the `entity` wire `X -> X`, stores `X`; and, from each own definition, the classes the `dst` of
+  each of its `query` wires means (`select(X)`, `get_object_or_404(X, ...)`, `session.get(X, ...)`, `session.add(x)`).
 
 The accepted gap (the plan's Decision 3). A supertype, and a field or member it declares, is named in another file, so it
 is resolved in that file's scope, whose imports are not this file's wanted keys. Such an edge is refreshed when this file
@@ -210,7 +220,7 @@ from dataclasses import dataclass, replace
 from itertools import chain
 from typing import Protocol
 
-from agentflow.graph_bind import AS_VIEW, ENTITY_SETS, VIEW_VERBS, gated, is_abstract_type
+from agentflow.graph_bind import AS_VIEW, ENTITY_SETS, MANAGERS, VIEW_VERBS, gated, is_abstract_type, python_abstract
 from agentflow.graph_http import (CALL, HTTP, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, code_template, match, seg_keys,
                                   signature, split_key)
 from agentflow.graph_model import (JS_LANGS, SIGNATURE_MAX, Bind, Def, Edge, Facts, Import, Node, Ref, Route, Wire, module,
@@ -436,6 +446,7 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
         return frozenset(keys)
     if facts.lang == "python":
         keys |= _python_keys(path)
+        keys.update(_impl_key("py", _short(r.name)) for r in facts.refs if r.how == "inherit")
     if facts.lang == "manifest" and facts.package:
         keys.add(_package_key(facts.ecosystem, facts.package))
     for key, _, template in _http_routes(facts):
@@ -551,7 +562,14 @@ def _impl_key(lang: str, short: str) -> str:
 
 
 def _abstract_types(facts: Facts) -> list[Def]:
-    """The type definitions of a C#, TypeScript or TSX file that cannot be built themselves (an interface, an abstract class)."""
+    """The type definitions of a C#, TypeScript, TSX or Python file that cannot be built themselves (an interface, an abstract
+    class; in Python a class with a gated `ABC` or `Protocol` base or `ABCMeta` metaclass: `python_abstract`)."""
+    if facts.lang == "python":
+        inherited: dict[str, list[str]] = {}
+        for ref in facts.refs:
+            if ref.how == "inherit":
+                inherited.setdefault(ref.scope, []).append(ref.name)
+        return [d for d in facts.defs if d.kind == "class" and python_abstract(d.signature, inherited.get(d.name, ()), facts.imports)]
     return [d for d in facts.defs if d.kind == "class" and is_abstract_type(facts.lang, d.signature)]
 
 
@@ -771,6 +789,8 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
         keys |= _razor_wanted(path, facts)
     if facts.lang in JS_LANGS:
         keys.update(_impl_key("js", _short(d.name)) for d in _abstract_types(facts))
+    if facts.lang == "python":
+        keys.update(_impl_key("py", _short(d.name)) for d in _abstract_types(facts))
     if facts.lang == "javascript":
         keys.update(_method_key(name) for name in (fallback_name(ref) for ref in facts.refs) if name is not None)
     if facts.lang == "go":
@@ -1622,6 +1642,22 @@ def _script_stores(scope: ScriptScope, ref: Ref, own: Mapping[str, Def]) -> list
     return found
 
 
+def _python_stores(scope: ScriptScope, ref: Ref) -> list[tuple[str, str]]:
+    """The entity classes a `call` ref of a Python file reads or writes: `X.m` or `X.<manager>.m` (`MANAGERS`), where `X`
+    means a class whose file holds the `entity` wire `X -> X` (a Django model, a SQLAlchemy declarative class)."""
+    parts = ref.name.split(".")
+    if ref.how != "call" or parts[0] in ("self", "cls", "super"):
+        return []
+    if not (len(parts) == 2 or len(parts) == 3 and parts[1] in MANAGERS["python"]):
+        return []
+    found: list[tuple[str, str]] = []
+    for file, name in scope.classes(parts[0]):
+        other = scope.facts if file == scope.path else scope.lookups.facts(file)
+        if other is not None and any(w.how == "entity" and w.src == name and w.dst == name for w in other.wires):
+            found.append((file, name))
+    return found
+
+
 def _python_through(scope: ScriptScope, holder: str, bind: Bind, member: str) -> list[tuple[str, str]]:
     """The method `member` of the class `bind` (declared in `holder`, whose scope reads its type) is typed with, or of that
     class's supertypes."""
@@ -1680,12 +1716,14 @@ def _python_handlers(route: Route, path: str, own: Mapping[str, Def], names: Scr
 
 
 def _imports_here(path: str, provider: str, facts: Facts, name: str) -> bool:
-    """Whether the import that binds the head of `name` in `provider` (read as `facts`) names `path`. Pure: no lookup."""
+    """Whether the import that binds the head of `name` in `provider` (read as `facts`) names `path`: through its `path:` key
+    or, for a Python file, one of the file's `py:` keys. Pure: no lookup."""
     head = name.split(".")[0]
+    here = {f"path:{path}", *_python_keys(path)}
     for imp in facts.imports:
         if imp.alias == head:
             plan = _plan(provider, facts.lang, imp)
-            if plan is not None and any(f"path:{path}" in cand.keys for cand in plan.cands):
+            if plan is not None and any(here.intersection(cand.keys) for cand in plan.cands):
                 return True
     return False
 
@@ -2159,9 +2197,10 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
                 for a in names.classes(wire.src):
                     add(symbol(*a), symbol(path, wire.dst), "binds", "exact")
 
-    def script_implementations() -> None:
+    def script_implementations(family: str = "js") -> None:
         """`binds` from each abstract type of the file to the classes that name it in a base list, `heuristic`, when the
-        class is in this file or its file imports this one for that name, and there are at most `MAX_SAME_NAME`."""
+        class is in this file or its file imports this one for that name, and there are at most `MAX_SAME_NAME`. `family`
+        is the `impl:` key family of the file's language (`js`, or `py` for Python)."""
         abstracts = _abstract_types(facts)
         if not abstracts:
             return
@@ -2170,7 +2209,7 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             by_short.setdefault(_short(abstract.name), []).append(abstract)
         files = {path}
         for short in by_short:
-            files.update(lookups.providers(_impl_key("js", short)))
+            files.update(lookups.providers(_impl_key(family, short)))
         found: dict[str, dict[tuple[str, str], None]] = {a.name: {} for a in abstracts}
         for file in sorted(files)[:MAX_IMPL_FILES]:  # each file is read once, whatever the number of abstract types
             other = facts if file == path else lookups.facts(file)
@@ -2218,9 +2257,27 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             elif ref.how in ("call", "construct"):
                 link(symbol(path, ref.scope), "calls", python_call_targets(names, ref, own))
 
+    def py_wiring() -> None:
+        """`binds` from each `Depends` registration: from each class its abstract type means to each class the provider
+        or class it names means (`exact` for one pair, `heuristic` among several, none onto itself)."""
+        for wire in facts.wires:
+            if wire.how == "register":
+                pairs = [(a, b) for a in names.classes(wire.src) for b in names.types(wire.dst) if a != b]
+                for a, b in pairs:
+                    add(symbol(*a), symbol(*b), "binds", "exact" if len(pairs) == 1 else "heuristic")
+
+    def py_stores() -> None:
+        """`stores`, `heuristic`, from each call on an entity class or its manager and each query wire of an own definition."""
+        for ref in facts.refs:
+            if ref.how == "call" and ref.scope in own:
+                link(symbol(path, ref.scope), "stores", _python_stores(names, ref), "heuristic")
+        for wire in facts.wires:
+            if wire.how == "query" and wire.src in own:
+                link(symbol(path, wire.src), "stores", names.classes(wire.dst), "heuristic")
+
     if facts.lang == "python":
         lookups.charged = True  # what is looked up from here on, in another file's scope, is charged
-        for step in (py_handled, py_code):
+        for step in (py_handled, py_code, py_wiring, lambda: script_implementations("py"), py_stores):
             try:
                 step()
             except _Spent:

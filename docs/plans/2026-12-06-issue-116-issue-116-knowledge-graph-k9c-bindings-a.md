@@ -563,7 +563,7 @@ Every lookup past the file's own imports is charged (`_Lookups`), as for TypeScr
     the classes `X` means whose file holds `Wire("entity", X, X)` (`_script_stores`' wire rule); `py_stores` links them
     and each `query` wire's `names.classes(dst)` from `symbol(path, src)` (`src` an own definition), all `heuristic`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_depends_register_is_an_exact_bind_beside_the_heuristic_ones():
@@ -584,13 +584,13 @@ def test_an_inheritance_cycle_ends(): ...                   # A(B), B(A): self.m
 def test_a_10000_deep_chain_stays_in_the_caps(): ...        # resolve returns; lookups within MAX_LOOKUPS
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_k9c.py --import-mode=prepend -q`. Expected: FAIL on the new tests.
+- [x] **Step 2: Run the tests to verify they fail** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_k9c.py --import-mode=prepend -q`. Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement** as in Interfaces; the three new closures run after `py_code` under the same `_Spent` guard.
+- [x] **Step 3: Implement** as in Interfaces; the three new closures run after `py_code` under the same `_Spent` guard.
 
-- [ ] **Step 4: Run the tests to verify they pass** — the Step 2 command plus `agentflow/tests/test_graph_resolve_node.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_graph_k9_csharp.py`. Expected: PASS.
+- [x] **Step 4: Run the tests to verify they pass** — the Step 2 command plus `agentflow/tests/test_graph_resolve_node.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_graph_k9_csharp.py`. Expected: PASS.
 
-- [ ] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
+- [x] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
 
 ---
 
