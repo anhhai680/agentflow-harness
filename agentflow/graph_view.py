@@ -30,7 +30,7 @@ NO_LINKS_OFF = "cross-repository links are off (workspace.graph)"
 NO_LINKS = "no links yet: run `agentflow graph build --all`"
 LIVE_NOTE = "This run joins the index after it ends and the next `agentflow graph build`."
 TARGET_MAX = graph_walk.TEXT_MAX
-NAMES = ("view", "target", "max", "depth")
+NAMES = ("view", "target", "max", "depth", "direction")
 FRESH_ROWS = 20  # the most index rows `freshness` lists
 UNREADABLE = (graph_store.Unusable, sqlite3.Error, TypeError, ValueError, OverflowError)
 
@@ -51,8 +51,8 @@ def _whole(text: str, low: int, high: int) -> int | None:
     return number if low <= number <= high else None
 
 
-def _params(query: dict[str, list[str]]) -> tuple[str, str, int, int] | str:
-    """`(view, target, depth, max_nodes)` of a diagram request, or the one-line reason it is refused (400)."""
+def _params(query: dict[str, list[str]]) -> tuple[str, str, int, int, str] | str:
+    """`(view, target, depth, max_nodes, direction)` of a diagram request, or the one-line reason it is refused (400)."""
     for name in sorted(query):
         if name not in NAMES:
             return f"unknown parameter {name}"
@@ -63,6 +63,8 @@ def _params(query: dict[str, list[str]]) -> tuple[str, str, int, int] | str:
         return f"view must be one of {', '.join(graph_walk.VIEWS)}"
     if "depth" in query and view not in graph_walk.DEPTHS:
         return "unknown parameter depth"
+    if "direction" in query and view != "flow":
+        return "unknown parameter direction"
     target = ""
     if view == "repos":
         if "target" in query:
@@ -90,7 +92,12 @@ def _params(query: dict[str, list[str]]) -> tuple[str, str, int, int] | str:
         max_nodes = None if text is None else _whole(text, 1, limit)
         if max_nodes is None:
             return f"max must be a whole number from 1 to {limit}"
-    return view, target, depth, max_nodes
+    direction = graph_walk.DIRECTIONS[0]
+    if "direction" in query:
+        direction = _one(query, "direction")
+        if direction not in graph_walk.DIRECTIONS:  # the value is never echoed
+            return f"direction must be one of {', '.join(graph_walk.DIRECTIONS)}"
+    return view, target, depth, max_nodes, direction
 
 
 def _links(repo: Path) -> tuple[graph_links.LinkSet | None, str]:
@@ -141,7 +148,7 @@ def diagram(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
     checked = _params(query)
     if isinstance(checked, str):
         return 400, {"error": checked}
-    view, target, depth, max_nodes = checked
+    view, target, depth, max_nodes, direction = checked
     if cfg is None or not cfg.graph.enabled:
         return 409, {"error": OFF}
     try:
@@ -167,7 +174,7 @@ def diagram(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
             else:
                 links, _ = _links(repo)  # off or unusable: the flow has no link nodes
                 here = graph_workspace.member_id(pack.checkout_root(repo))
-                sub = graph_walk.flow(conn, found, depth, max_nodes, links, here)
+                sub = graph_walk.flow(conn, found, depth, max_nodes, links, here, direction=direction)
         finally:
             conn.close()
     except UNREADABLE:

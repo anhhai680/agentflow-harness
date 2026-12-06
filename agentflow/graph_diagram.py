@@ -34,6 +34,7 @@ class Diagram:
     more_plus: bool  # Subgraph.stopped
     indexed: tuple[Indexed, ...]
     target: str = ""  # the target as typed, for the header only; "" for `repos` and the run page's trace
+    direction: str = ""  # a flow's walk direction ("out" or "in"); "" for every other view
 
 
 def clean(text: str, limit: int = 80) -> str:
@@ -75,9 +76,16 @@ def _layout(kept: list[DNode], edges: list[DEdge]) -> dict[str, tuple[int, int]]
     return {n.key: (n.layer, place[n.key]) for n in kept}
 
 
+def _flow_label(n: DNode) -> str:
+    """A flow node's label with its K9b marks: ` (N bindings)` for two or more bound targets, ` (leaves)` for a call
+    that matches no route here. The marks are fixed text and a whole number; the name is cut to leave them room."""
+    marks = (f" ({n.branches} bindings)" if n.branches >= 2 else "") + (" (leaves)" if n.leaves else "")
+    return clean(n.label, 80 - len(marks)) + marks
+
+
 def build(sub: Subgraph, max_nodes: int = MAX_NODES, *, target: str = "") -> Diagram:
     """The cap (§4), the ids, the cleaned labels and the layout of a walk."""
-    cleaned = [replace(n, label=clean(n.label), group=clean(n.group)) for n in sub.nodes]
+    cleaned = [replace(n, label=_flow_label(n), group=clean(n.group)) for n in sub.nodes]
     ranked = sorted(cleaned, key=lambda n: (n.layer, _rank(n.kind), n.key))
     root_layer = 1 if sub.view == "trace" else 0  # a trace's layer 0 is the item's dependencies; the item is layer 1
     roots = sum(1 for n in ranked if n.layer <= root_layer)
@@ -89,8 +97,9 @@ def build(sub: Subgraph, max_nodes: int = MAX_NODES, *, target: str = "") -> Dia
         (replace(e, label=clean(e.label)) for e in sub.edges if e.src in ids and e.dst in ids),
         key=lambda e: (int(ids[e.src][1:]), int(ids[e.dst][1:]), e.label, e.heuristic, e.kind),
     )
-    return Diagram(sub.view, tuple(kept), ids, groups, tuple(edges), _layout(kept, edges), len(ranked) - len(kept),
-                   sub.stopped, tuple(sub.indexed), target)
+    return Diagram(sub.view, tuple(kept), ids, groups, tuple(edges), _layout(kept, edges),
+                   len(ranked) - len(kept) + sub.more, sub.stopped, tuple(sub.indexed), target,
+                   sub.direction if sub.view == "flow" else "")
 
 
 def _indexed_line(indexed: tuple[Indexed, ...]) -> str:
@@ -149,9 +158,13 @@ def as_json(d: Diagram) -> dict:
             "order": order,
             "group": group_id.get(clean(n.group), "") if n.group else "",
             "current": n.current,
+            "leaves": n.leaves,
+            "branches": n.branches,
+            "cut": n.cut,
         })
     return {
         "view": d.view,
+        "direction": d.direction,
         "indexed": [{"repo": i.repo, "commit": i.commit, "indexed_on": i.indexed_on} for i in d.indexed],
         "nodes": nodes,
         "groups": [{"id": gid, "label": label} for gid, label in d.groups],

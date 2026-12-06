@@ -12,7 +12,7 @@ const ROW = 60;   // an order's step down (across, for a trace)
 const LABEL_MAX = 22;
 const TRACE_TAB = "trace";
 
-const graphUi = { view: "module", target: "", depth: "", repos: false, freshness: null, request: 0 };
+const graphUi = { view: "module", target: "", depth: "", direction: "out", repos: false, freshness: null, request: 0 };
 
 // ---- pure rules (no DOM)
 
@@ -20,11 +20,12 @@ const graphTabShown = (info) => !!(info && info.graph && info.graph.enabled);
 
 const graphViewNames = (repos) => (repos ? ["module", "flow", "trace", "repos"] : ["module", "flow", "trace"]);
 
-const graphShows = (view) => ({ target: view !== "repos", depth: view === "module" || view === "flow" });
+const graphShows = (view) => ({ target: view !== "repos", depth: view === "module" || view === "flow", direction: view === "flow" });
 
 // The query string of one request, each parameter once; null when there is nothing to ask (no target for a view that
-// takes one). The repos view takes no target, and only module and flow take a depth.
-function graphQuery(view, target, depth) {
+// takes one). The repos view takes no target, only module and flow take a depth, and only a flow takes a direction
+// (`out` is the server's default, so only `in` is sent).
+function graphQuery(view, target, depth, direction) {
   const shows = graphShows(view);
   const params = new URLSearchParams();
   params.set("view", view);
@@ -35,6 +36,7 @@ function graphQuery(view, target, depth) {
   }
   const level = String(depth || "").trim();
   if (shows.depth && level) params.set("depth", level);
+  if (shows.direction && direction === "in") params.set("direction", "in");
   return params.toString();
 }
 
@@ -181,6 +183,13 @@ function renderGraphBar() {
     depth.addEventListener("input", () => { graphUi.depth = depth.value; });
     parts.push(depth);
   }
+  if (shows.direction) {
+    const dir = el("select", { id: "graph-direction", "aria-label": "Direction" },
+      ["out", "in"].map((d) => el("option", { value: d, text: d })));
+    dir.value = graphUi.direction;
+    dir.addEventListener("change", () => { graphUi.direction = dir.value; });
+    parts.push(dir);
+  }
   parts.push(el("button", { type: "button", text: "Draw", onclick: () => loadGraph() }));
   bar.replaceChildren(...parts);
 }
@@ -196,7 +205,7 @@ function graphGo(query) {
 async function loadGraph() {
   const out = $("graph-out");
   if (!out) return;
-  const query = graphQuery(graphUi.view, graphUi.target, graphUi.depth);
+  const query = graphQuery(graphUi.view, graphUi.target, graphUi.depth, graphUi.direction);
   if (query === null) {
     graphUi.request++;
     out.replaceChildren(el("p", { class: "muted", text: "Name a file, symbol, route or item, then Draw." }));

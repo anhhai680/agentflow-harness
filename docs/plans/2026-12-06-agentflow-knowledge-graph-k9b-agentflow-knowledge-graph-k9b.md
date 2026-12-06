@@ -471,16 +471,16 @@ def _card_label(repo: Path, snapshot: Path | None) -> str
 - **`_params`:** `direction` on a view other than `flow` gives `unknown parameter direction`. A value other than `out` or `in`, a repeat or a blank gives `direction must be one of out, in`. An absent value means `out`.
 - **`graph.js`:** `graphUi.direction` (default `"out"`). A `<select id="graph-direction" aria-label="Direction">` with `out` and `in` is shown only when `graphShows(view).direction`. `graphQuery` appends `direction=in` only for `flow` with `in`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_as_json_direction_and_node_keys`: flow gives `"out"`/`"in"`, other views `""`, and every node has `leaves`, `branches` and `cut`. K6's keys are unchanged (compare a module diagram's keys to a K6 key set).
   - `test_branch_and_leave_labels`: the Mermaid text has `(3 bindings)` and `(leaves)`, and heuristic edges stay `-.->`.
   - `test_build_counts_sub_more`.
   - `test_api_graph_direction`: `view=flow&direction=in` gives 200 with `direction == "in"`. `direction=sideways` gives 400 `direction must be one of out, in`, and the body does not contain `sideways`. `view=module&direction=in` gives 400 `unknown parameter direction`. A repeated `direction` gives 400.
   - In `test_dashboard_js.py`, update `test_graph_picker_without_repos`: `graphShows` gives `direction: true` only for `flow`. `graphQuery('flow', 'x', '', 'in') == "view=flow&target=x&direction=in"`, `graphQuery('flow', 'x', '', 'out') == "view=flow&target=x"` and `graphQuery('module', 'x', '2', 'in') == "view=module&target=x&depth=2"`.
-- [ ] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_diagram.py agentflow/tests/test_graph_view.py agentflow/tests/test_dashboard_js.py -k "graph or diagram or direction" --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the same command without `-k`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Draw the K9b flow on the dashboard, with a direction select."
+- [x] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_diagram.py agentflow/tests/test_graph_view.py agentflow/tests/test_dashboard_js.py -k "graph or diagram or direction" --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** the same command without `-k`. Expected: PASS.
+- [x] **Step 5: Commit.** "Draw the K9b flow on the dashboard, with a direction select."
 
 **Depends on:** Task 4
 

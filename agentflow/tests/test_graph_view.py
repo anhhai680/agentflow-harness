@@ -109,6 +109,28 @@ def test_graph_route_param_checks(graph_repo_with_runs, query, message):
     assert ask(repo, graph_off(repo.cfg), **query) == (400, {"error": message})  # before graph.enabled is looked at
 
 
+def test_api_graph_direction(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    status, body = ask(repo, repo.cfg, view="flow", target="pkg/a.py", direction="in")
+    assert status == 200 and body["direction"] == "in"
+    status, body = ask(repo, repo.cfg, view="flow", target="pkg/a.py")
+    assert status == 200 and body["direction"] == "out"
+    status, body = ask(repo, repo.cfg, view="flow", target="pkg/a.py", direction="out")
+    assert status == 200 and body["direction"] == "out"
+    status, body = ask(repo, repo.cfg, view="module", target="pkg/a.py")
+    assert status == 200 and body["direction"] == ""
+    wrong = (400, {"error": "direction must be one of out, in"})
+    assert ask(repo, repo.cfg, view="flow", target="pkg/a.py", direction="sideways") == wrong
+    assert "sideways" not in json.dumps(ask(repo, repo.cfg, view="flow", target="pkg/a.py", direction="sideways"))
+    assert ask(repo, repo.cfg, view="flow", target="pkg/a.py", direction="") == wrong
+    assert ask(repo, repo.cfg, view="flow", target="pkg/a.py", direction=["in", "in"]) == wrong
+    assert ask(repo, repo.cfg, view="flow", target="pkg/a.py", direction=["in", "out"]) == wrong
+    for view in ("module", "trace"):
+        assert ask(repo, repo.cfg, view=view, target="pkg/a.py", direction="in") == (
+            400, {"error": "unknown parameter direction"})
+    assert ask(repo, repo.cfg, view="repos", direction="in") == (400, {"error": "unknown parameter direction"})
+
+
 def test_graph_route_a_kind_refusal_is_a_400(graph_repo_with_runs):
     repo = graph_repo_with_runs
     assert ask(repo, repo.cfg, view="trace", target="pkg/a.py") == (
