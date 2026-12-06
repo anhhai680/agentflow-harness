@@ -12,6 +12,13 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Fixed
 
 - With `verify.evidence: ci`, `finish` no longer runs the full verify set locally before the audit, and the post-PR sync keeps its own gate tier, when CI stands in for the verify set (the audit leaves it `waiting_ci`); every fallback (`ci_paths`, `no_ci_step`, `base_unknown`), `evidence: local` and `pr_sync` records still run it at the full tier.
+### Added
+
+- The index reads Python call facts, bindings and data access (FastAPI `Depends`, ABC and Protocol implementations, SQLAlchemy and Django ORM, Django `urls.py`), so `graph flow` follows a Python route from its handler through calls, bindings and stores.
+
+### Changed
+
+- `graph flow` no longer reports Python, TypeScript or JavaScript as a fallback language: their steps are `calls`, `binds` and `stores` edges. Run `agentflow graph build` once after upgrading.
 
 ## [3.49] - 2026-12-06
 

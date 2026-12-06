@@ -715,7 +715,7 @@ def test_a_stored_version_that_differs_is_extracted_again(repo_a, cfg, monkeypat
     seen = spy_on_parser(monkeypatch)
     result = build(repo_a, cfg, download=False)
     assert sorted(seen) == [("pkg/cap.py", "python"), ("pkg/slots.py", "python"), ("tests/test_cap.py", "python")]
-    assert result.parsed == 3 and {row.version for row in rows(repo_a).values() if row.lang == "python"} == {"3"}
+    assert result.parsed == 3 and {row.version for row in rows(repo_a).values() if row.lang == "python"} == {"4"}
 
 
 TS = {"web/a.ts": b'import { b } from "./b";\nexport const a = b;\n', "web/b.ts": b"export const b = 1;\n",
@@ -1161,7 +1161,7 @@ def test_the_upgrade_reparses_the_seven_languages_only(tmp_path, cfg, monkeypatc
                             ("web/a.ts", "typescript"), ("web/b.tsx", "tsx"), ("web/c.js", "javascript")]
     assert upgraded.parsed == 7
     assert {row.lang: row.version.split("+")[0] for row in rows(repo).values() if row.lang in BEFORE_K3C} == {
-        "python": "3", "typescript": "5", "tsx": "5", "javascript": "5", "csharp": "4", "java": "2", "go": "2"}
+        "python": "4", "typescript": "5", "tsx": "5", "javascript": "5", "csharp": "4", "java": "2", "go": "2"}
     assert read(repo, graph_store.counts)["calls"] == 2  # the Python and the TypeScript call, read by the new extractors
     dumped = read(repo, graph_store.dump)
     assert upgraded.full is True  # the settings name the engine: an upgrade resolves every path again

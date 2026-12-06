@@ -538,8 +538,10 @@ def csharp(tmp_path_factory) -> Path:
 
 
 @pytest.fixture(scope="module")
-def python_repo(tmp_path_factory) -> Path:
-    return indexed_repo(tmp_path_factory.mktemp("ctx-py"), tree(K9B / "python"))
+def java_repo(tmp_path_factory) -> Path:
+    """A language with no call facts (K9c gave them to Python): its flow is read by the fallback rules."""
+    need_grammars()
+    return indexed_repo(tmp_path_factory.mktemp("ctx-java"), tree(K9B / "java"))
 
 
 def pinned_run(repo: Path, **memory):
@@ -768,13 +770,15 @@ def test_never_echoed(csharp):
         assert not any("`" in line for line in lines[1:])
 
 
-def test_python_fallback_blocks(python_repo):
-    pack, _ = pick(python_repo, "build/build/task-1", task("Change POST /orders."))
+def test_fallback_language_blocks(java_repo):
+    pack, _ = pick(java_repo, "build/build/task-1", task("Change POST /orders."))
     lines = entry_lines(pack)
-    assert re.fullmatch(r"- route POST /orders \(app\.py:\d+\) -> create_order \(app\.py:\d+\) \(heuristic\)", lines[1]), lines
+    ctl = r"shop/OrderController\.java"
+    assert re.fullmatch(rf"- route POST /orders \({ctl}:\d+\) -> OrderController\.create \({ctl}:\d+\)", lines[1]), lines
     refs = [line for line in lines if line.startswith("  - references ")]
     assert refs and all(line.endswith("(heuristic)") for line in refs)
-    assert lines[-1] == "  - note: steps in python are references (heuristic)"
+    assert any("OrderService.place (shop/OrderService.java:" in line for line in refs), refs
+    assert lines[-1] == "  - note: steps in java are references (heuristic)"
 
 
 def test_snapshot_without_k9b_edges_still_gives_card_and_flow(tmp_path):
