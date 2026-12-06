@@ -729,7 +729,7 @@ This task is built only if Step 1's flow passes with the JS languages listed. If
 fact or edge, drop the task (leave `CALL_FACT_LANGS` at Task 8's value, remove these tests) and say so in the result;
 the Python work is untouched.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_a_node_flow_has_no_fallback(tmp_path, cfg):
@@ -741,13 +741,13 @@ def test_a_node_flow_has_no_fallback(tmp_path, cfg):
 def test_java_still_falls_back(): ...                      # the K9b java fixture: fallback == ("java",)
 ```
 
-- [ ] **Step 2: Run it to verify it fails** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_k9_node.py --import-mode=prepend -q`. Expected: FAIL (`fallback == ("typescript",)`).
+- [x] **Step 2: Run it to verify it fails** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_k9_node.py --import-mode=prepend -q`. Expected: FAIL (`fallback == ("typescript",)`).
 
-- [ ] **Step 3: Implement** the constant change only.
+- [x] **Step 3: Implement** the constant change only.
 
-- [ ] **Step 4: Run the tests to verify they pass** — the Step 2 command plus `agentflow/tests/test_graph_flow_k9b.py agentflow/tests/test_graph_walk.py`. Expected: PASS.
+- [x] **Step 4: Run the tests to verify they pass** — the Step 2 command plus `agentflow/tests/test_graph_flow_k9b.py agentflow/tests/test_graph_walk.py`. Expected: PASS.
 
-- [ ] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
+- [x] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
 
 ---
 
