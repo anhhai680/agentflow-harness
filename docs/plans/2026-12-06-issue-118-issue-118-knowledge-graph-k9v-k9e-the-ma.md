@@ -691,7 +691,7 @@ Expected: PASS.
   - `svgMarkup(svg) -> string` (via `XMLSerializer`) and `downloadSvg(svg, name)`: a `Blob` of type `image/svg+xml`, `URL.createObjectURL`, a temporary `<a download>` clicked, then `URL.revokeObjectURL`. It calls no server route.
   - SVG elements come from typed builders (`svgCircle(cx, cy, r)`, `svgLine(...)`, `svgPath(d)`, `svgText(x, y, text)`, `svgGroup(cls)`) whose `setAttribute` calls all use literal names. Text is set with `textContent` only.
 
-- [ ] **Step 1: Write the failing tests** in `test_graph_map_js.py`:
+- [x] **Step 1: Write the failing tests** in `test_graph_map_js.py`:
 
 ```python
 def answer(n, edges_per=2):  # a deterministic generated answer: ids n0.., seeds from the server rule's shape
@@ -742,23 +742,23 @@ def test_map_source_scan():
     assert not re.search(r"setAttribute\(\s*[^\"'\s]", text)
 ```
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_map_js.py --import-mode=prepend -q`
 Expected: FAIL (file missing).
 
-- [ ] **Step 3: Implement** `graph_map.js` as the Interfaces block says. Use O(n²) repulsion; at 300 nodes and 200
+- [x] **Step 3: Implement** `graph_map.js` as the Interfaces block says. Use O(n²) repulsion; at 300 nodes and 200
   steps that stays well under the 1-second budget. Cap each step's move at 20 units and damp velocities by a fixed
   factor. Use a per-kind colour table plus a 12-colour palette for the other "Colour by" modes, as CSS custom
   properties read by class (`graph-c0` … `graph-c11`). The class value is chosen from a fixed list by index, never
   built from server text.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_map_js.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
 
 ---
 
