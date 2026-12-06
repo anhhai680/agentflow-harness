@@ -412,10 +412,10 @@ In `_pick`: when `takes_reach(...)` and `base` is set, `reach = self._block(REAC
 - Modify: `docs/agentflow-playbook.md` (§18 "Following a flow (K9b)", line ~1592: a paragraph on what a run's prompt carries); `CHANGELOG.md`; `pyproject.toml` (`version = "3.47"`); `agentflow/pack.py` (`ENGINE_VERSION = "3.47"`); `CLAUDE.md` (one K9b-ctx sentence after the K9b paragraph, line 150); `ARCHITECTURES.md` (the same sentence in its graph section)
 - Test: `agentflow/tests/test_packaging.py`, `agentflow/tests/test_portability.py`
 
-- [ ] **Step 1: Write the playbook paragraph.** Cover: the card for define/plan steps and their doubt reviewers, the entry-point block (sources: the plan under review for `plan_review`, the task's text, `Files:`, changed paths; walked two levels, shown one, with bindings folded in), "Reached from" for review steps outside define/plan, the shares (`5/16` of `memory.context_max_tokens` each, 250 at 800), the fixed `graph_stale` reasons, and that a prompt with no block is K2's byte for byte. Add the `CLAUDE.md`/`ARCHITECTURES.md` sentence.
-- [ ] **Step 2: Add the changelog line.** Under `## [Unreleased]` → `### Added`, one line for K9b-ctx. Then follow CLAUDE.md "Every new PR bumps the version": rename `[Unreleased]` to `## [3.47] - <today>`, add a fresh empty `## [Unreleased]`, and set both versions to `3.47`. If `main` has moved past 3.46 by then, bump past it.
-- [ ] **Step 3: Run the checks**: `T(test_packaging.py)`, `T(test_portability.py)`, `git diff --exit-code agentflow/tests/fixtures/explain/` (no output, exit 0), and `uvx ruff@0.17.4 check .` (`All checks passed!`). The runner's verify gate runs the full suite.
-- [ ] **Step 4:** The runner commits.
+- [x] **Step 1: Write the playbook paragraph.** Cover: the card for define/plan steps and their doubt reviewers, the entry-point block (sources: the plan under review for `plan_review`, the task's text, `Files:`, changed paths; walked two levels, shown one, with bindings folded in), "Reached from" for review steps outside define/plan, the shares (`5/16` of `memory.context_max_tokens` each, 250 at 800), the fixed `graph_stale` reasons, and that a prompt with no block is K2's byte for byte. Add the `CLAUDE.md`/`ARCHITECTURES.md` sentence.
+- [x] **Step 2: Add the changelog line.** Under `## [Unreleased]` → `### Added`, one line for K9b-ctx. Then follow CLAUDE.md "Every new PR bumps the version": rename `[Unreleased]` to `## [3.47] - <today>`, add a fresh empty `## [Unreleased]`, and set both versions to `3.47`. If `main` has moved past 3.46 by then, bump past it.
+- [x] **Step 3: Run the checks**: `T(test_packaging.py)`, `T(test_portability.py)`, `git diff --exit-code agentflow/tests/fixtures/explain/` (no output, exit 0), and `uvx ruff@0.17.4 check .` (`All checks passed!`). The runner's verify gate runs the full suite.
+- [x] **Step 4:** The runner commits.
 
 ---
 
