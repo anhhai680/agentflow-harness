@@ -26,6 +26,9 @@ The human answers to the idea questions (2026-12-06) settle the scope:
 - **q6 and q7** (Java's Lombok, Go's wiring) were answered A and are recorded for the K9c-java and K9c-go specs; they
   are not built here.
 
+The grilling answers (2026-12-06) add two more: **Q1 (A)** a `query` wire records "this definition queries entity X",
+and **Q2 (A)** the JS languages join `CALL_FACT_LANGS` in a task of their own (see "Open Questions", Resolved).
+
 ## Objective
 
 Today a Python flow is a K9b fallback: the route's handler is the function below the decorator (`heuristic`, walk-time
@@ -78,9 +81,9 @@ Read from the code on 2026-12-06 (`main` at 8da571f).
    `CALL_FACT_LANGS = ("csharp",)` or it was read coarsely. The K9b Python fixture
    (`tests/fixtures/graph/k9b/python/`) pins the Python fallback flow, and `test_graph_flow_k9b.py` asserts
    `fallback == ["python"]` on it.
-8. **The model** has every record this slice needs except one meaning (Open Question Q1): `Ref.how` (`call`,
-   `construct`, `inherit`, `type`, `decorate`), `Route.handler`, `Bind` (`field`, `param`, `local`, `return`) and `Wire`
-   (`register`, `handles`, `entity`, `view`), with their `check_facts` caps and `LATE_FIELDS`.
+8. **The model** has every record this slice needs except one meaning, added here as the `query` wire (Q1, Amendment 5):
+   `Ref.how` (`call`, `construct`, `inherit`, `type`, `decorate`), `Route.handler`, `Bind` (`field`, `param`, `local`,
+   `return`) and `Wire` (`register`, `handles`, `entity`, `view`), with their `check_facts` caps and `LATE_FIELDS`.
 
 ## Design
 
@@ -149,7 +152,9 @@ bound name and the rest of the written name, starts with a module the row lists 
   `delete` or `refresh` on a receiver whose `Bind` type is `Session`, `AsyncSession` or `scoped_session` gated from
   `sqlalchemy.orm` or `sqlalchemy.ext.asyncio`. For `add`, `merge`, `delete` and `refresh` the argument is an instance:
   its class is the `Bind` type of that name in the definition, or `X` for an inline `X(...)`. The fact that carries
-  "this definition queries `X`" is Open Question Q1.
+  "this definition queries `X`" is `Wire("query", <definition's dotted name>, <X as written>)` (Q1, resolved A): the
+  resolver turns it into the same `heuristic` `stores` edge as the `X.<m>` ref, and a definition that both builds and
+  queries `X` keeps its `construct`/`call` ref beside it.
 - **An unrecognised library costs only the edge.** A DI container, ORM or base class with no row makes no wire, no
   note and no drop: the refs, binds and routes are emitted as for any code.
 
@@ -209,13 +214,17 @@ The resolver reads only facts and the store, never runs or imports repository co
 
 ### 5. The flow
 
-- `graph_walk.CALL_FACT_LANGS` becomes `("csharp", "python")` in the task that makes the Python fixture flow pass end to
-  end, never before. A Python file read normally is then no fallback file; one read coarsely still is.
+- `graph_walk.CALL_FACT_LANGS` gains `python` in the task that makes the Python fixture flow pass end to end, never
+  before. A Python file read normally is then no fallback file; one read coarsely still is.
+- It gains `typescript`, `tsx` and `javascript` in a task of its own (Q2, resolved A), which is built only once a flow
+  over the K9a-node fixture passes end to end with those three listed; the constant then reads
+  `("csharp", "python", "typescript", "tsx", "javascript")`. If that flow fails, the task is dropped and the Python work
+  is untouched. It is a visible change (a JS flow no longer says it fell back to references), so it has a changelog line.
 - K9b's walk rules are unchanged: they already step `handled_by`, `calls`, `binds` (with the interface hop and fan-out,
   `exact` first), `stores` and HTTP `call` nodes.
 - K9b's Python fallback fixture and the tests that assert `fallback == ["python"]` move to a language still without
-  call facts (Java or Go), so §3 of the K9b spec stays covered. Whether the JS languages join `CALL_FACT_LANGS` here
-  is Open Question Q2.
+  call facts (Java or Go), so §3 of the K9b spec stays covered. The JS languages join `CALL_FACT_LANGS` here too (Q2,
+  resolved A), so any K9b fallback case on a TypeScript or JavaScript file moves to Java or Go as well.
 
 ## Commands
 
@@ -239,7 +248,7 @@ No CLI flag, JSON key, MCP argument, dashboard route or config key changes. The 
 ```python
 # graph_model.py
 EXTRACTOR_VERSIONS["python"] = "4"
-# Q1 (recommended A): WIRE_HOWS gains "query": Wire("query", src=<the definition's dotted name>, dst=<entity as written>)
+# Q1 (resolved A): WIRE_HOWS gains "query": Wire("query", src=<the definition's dotted name>, dst=<entity as written>)
 #   "a call in src is typed over entity dst"; checked by check_facts like any wire (ident src and dst).
 
 # graph_bind.py: python rows (one row per library name; a new library is a row)
@@ -268,7 +277,9 @@ INCLUDE_DEPTH = 4
 def read(tree, imports, lines, path="")       # the file name decides the Django gate; it is never opened
 
 # graph_walk.py
-CALL_FACT_LANGS = ("csharp", "python")
+CALL_FACT_LANGS = ("csharp", "python")        # Python's task
+CALL_FACT_LANGS = ("csharp", "python", "typescript", "tsx", "javascript")   # the JS task (Q2, resolved A), gated on a
+#   K9a-node fixture flow passing end to end
 ```
 
 The exact names above are the plan's to confirm; the behaviour in Design is the contract.
@@ -281,9 +292,9 @@ agentflow/graph_bind_python.py    the Python wiring reader (Depends, ABC/Protoco
                                   if graph_python.py would pass ~600 lines; else inside graph_python.py      (new, optional)
 agentflow/graph_http_python.py    Django urls.py routes, handlers for decorator routes                         (modify)
 agentflow/graph_bind.py           python rows; gated() for Python imports                                     (modify)
-agentflow/graph_model.py          EXTRACTOR_VERSIONS; WIRE_HOWS if Q1 is A                                     (modify)
+agentflow/graph_model.py          EXTRACTOR_VERSIONS; WIRE_HOWS gains `query` (Q1)                             (modify)
 agentflow/graph_resolve.py        the Python scope: handled_by, calls, inherits, binds, stores, name fallback  (modify)
-agentflow/graph_walk.py           CALL_FACT_LANGS gains python                                                (modify)
+agentflow/graph_walk.py           CALL_FACT_LANGS gains python, then typescript, tsx and javascript (Q2)      (modify)
 agentflow/tests/test_graph_python_k9c.py      walker facts, gates, Django URLs, hostile input                  (new)
 agentflow/tests/test_graph_resolve_k9c.py     resolution, binds caps, stores, fallback                         (new)
 agentflow/tests/test_graph_flow_k9b.py        the fallback cases move to a language without call facts         (modify)
@@ -329,6 +340,12 @@ CLAUDE.md, ARCHITECTURES.md       the K9c-py paragraph and module lines
 - **Hostile input.** A `urlpatterns` of 100 000 entries, deeply nested `include`s, a 10 000-deep inheritance chain and
   a circular one, 10 000 `Depends` parameters, non-ASCII class, parameter and annotation names: the worker stays inside
   its caps, drops with a note and never raises; nothing outside `SAFE_ID` reaches a flow.
+- **The query wire (Q1).** `check_facts` accepts `Wire("query", ...)` and rejects one with an unsafe `src` or `dst`; a
+  definition that builds and queries `X` keeps both its ref and its `stores` edge; a cached row with no `query` wire
+  still loads.
+- **JS call facts in flows (Q2).** A flow over the K9a-node fixture (a route, its handler, a provider, an entity) has
+  no fallback note with `typescript`, `tsx` and `javascript` listed, and `fallback` still lists a Java or Go file; the
+  task is added only once this flow passes.
 - **Frozen things.** The explain goldens; the C# and Node fixtures' expected edges; K2's context pack and K3's impact
   groups over the Python fixtures differ only by the new edge kinds they already ignore (Decision 1).
 
@@ -344,7 +361,8 @@ The K9 proposal's Boundaries hold. For this slice:
   (dependency-injector, injector, lagom) or structural Protocol matching (q4); a prompt or PR-body change.
 - **Never:** select an adapter by a project's names; follow an `include` into another file for a prefix; parse a
   regex `re_path` beyond literal segments and named groups; let a Python name fallback run in a TypeScript, TSX, C#,
-  Java or Go file; change a C# or Node output.
+  Java or Go file; change a C# or Node output (the one exception is Q2: a JS flow no longer reports a fallback, and no
+  JS fact or edge changes).
 
 The change touches the worker's input handling (`graph_python.py`, `graph_http_python.py`), so the plan uses
 `security-and-hardening` and the final review uses the `security-auditor` agent (K9 §Boundaries, the issue's Rules).
@@ -359,6 +377,8 @@ The change touches the worker's input handling (`graph_python.py`, `graph_http_p
 3. An abstract class with more than `MAX_SAME_NAME` implementations gets no `binds` edge; one with fewer gets a
    `heuristic` edge to each, beside any `exact` one.
 4. `CALL_FACT_LANGS` lists `python` only once the fixture flow passes, and no flow marks a Python step as a fallback.
+   It lists `typescript`, `tsx` and `javascript` only once a flow over the K9a-node fixture passes end to end (Q2); if
+   it does not, that task is dropped and this criterion holds for Python alone.
 5. An unrecognised ORM or DI library costs only the missing edge, with no error, note or dropped fact.
 6. The hostile fixtures stay inside the caps and drop with a note.
 7. `test_portability.py`, `validate` (0 warnings), the golden `explain` files, `uvx ruff@0.17.4 check .` and the full
@@ -397,23 +417,26 @@ To `docs/agentflow-agentflow-knowledge-graph-k9-proposal.md`, recorded here (Dec
 4. **Python's only declared binding in K9c is FastAPI `Depends`;** an abstract Python type is an explicit `ABC`,
    `ABCMeta` or `Protocol` subclass (q4).
 
+5. **A query wire.** `WIRE_HOWS` gains `query` (Q1): "a call in this definition is typed over entity X", one meaning
+   per record (Decision 27). An additive model change under Decision 1's rule, with no new edge or node kind: the
+   `stores` edge it yields already exists.
+6. **`CALL_FACT_LANGS` also lists the JS languages** (Q2), once the K9a-node fixture flow passes; K9a-node left it at
+   `("csharp",)`.
+
 ## Open Questions
 
-- **Q1 — The fact for "this definition queries entity X" (SQLAlchemy's `select(X)`, `session.add(x)`, Django's
-  `get_object_or_404(X)`).** No record has this meaning today: `Wire("entity", ...)` means "a container member holds
-  entities", and a `Ref.how` competes with `construct`/`call` for the same `(name, scope)` under `merge_how`.
-  - **A (recommended):** `WIRE_HOWS` gains `query`: `Wire("query", <definition>, <entity as written>)`, checked like any
-    wire, one meaning per record (Decision 27). An additive model change; `EXTRACTOR_VERSIONS["python"]` already bumps.
-  - B: `REF_HOWS` gains `store`, ranked above `construct` in `HOW_RANK`; a definition that both builds and queries `X`
-    keeps only the store.
-  - C: no fact; SQLAlchemy gets `stores` only through `X.<m>` refs on an entity class, and the function-argument forms
-    make no edge in K9c.
-- **Q2 — Do the JS languages join `CALL_FACT_LANGS` in this PR?** The issue's item 7 asks for it "if the K9a-node tests
-  confirm their call facts exist"; K9a-node merged with the constant at `("csharp",)`, so TypeScript and JavaScript
-  flows are still K9b fallbacks.
-  - **A (recommended):** yes, in a task of its own, once a flow over the K9a-node fixture passes end to end with
-    `typescript`, `tsx` and `javascript` listed (a visible change, in the changelog).
-  - B: no; a separate issue, so this PR changes only Python's flows.
+None.
+
+**Resolved (2026-12-06, grilling, each as recommended)**
+
+- **Q1 — The fact for "this definition queries entity X".** `Wire("query", <definition's dotted name>, <entity as
+  written>)`, added to `WIRE_HOWS` and checked by `check_facts` like any wire; B (a `store` ref how) loses information
+  when a definition builds and queries `X`, C leaves the function-argument forms with no `stores` edge (§2 SQLAlchemy and
+  Django, §3 `stores`, Contracts, Testing strategy "The query wire", Amendment 5).
+- **Q2 — JS languages in `CALL_FACT_LANGS`.** Yes: `typescript`, `tsx` and `javascript` join in a task of their own,
+  built only once a flow over the K9a-node fixture passes end to end, with a changelog line; if the flow fails, the task
+  is dropped without touching the Python work (§5, Contracts, Project structure, Testing strategy "JS call facts in
+  flows", Boundaries, Success criterion 4, Amendment 6).
 
 ## Next step
 
