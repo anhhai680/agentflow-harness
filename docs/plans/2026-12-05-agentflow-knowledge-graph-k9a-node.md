@@ -257,7 +257,7 @@ def handler_argument(walk, call, routers: Mapping[str, tuple[str, ...]]) -> obje
   - A path that is not a literal is counted. The gate is the import: a file that imports none of the modules reads no router.
   - **Inline handler Defs:** in `walk_references`, a `call_expression` for which `handler_argument` returns a function node adds `Def(inline_handler(scope, line), "function", ...)` spanning the function. Its body is pushed with that scope, so its refs and binds belong to it.
 
-- [ ] **Step 1: Write the failing tests**, with this source:
+- [x] **Step 1: Write the failing tests**, with this source:
 
   ```typescript
   import express, { Router } from "express";
@@ -294,10 +294,10 @@ def handler_argument(walk, call, routers: Mapping[str, tuple[str, ...]]) -> obje
     - 10,000 `app.get("/x{i}", h)` calls keep `MAX_ROUTES` and note the cut;
     - a handler chain of 10,000 middleware arguments reads only `SCAN` positions.
   - Existing NestJS and `fetch` tests in `test_graph_syntax.py` pass unchanged. Their routes carry `handler == ""`.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.** `read` calls `routers` once and passes the map down. The walker calls `routers` once before `walk_references`. Update the module docstring's first paragraphs.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_syntax.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read Express, Fastify and Koa routes with their handlers and same-file prefixes."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.** `read` calls `routers` once and passes the map down. The walker calls `routers` once before `walk_references`. Update the module docstring's first paragraphs.
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_syntax.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read Express, Fastify and Koa routes with their handlers and same-file prefixes."
 
 ---
 

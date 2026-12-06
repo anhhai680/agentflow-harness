@@ -41,7 +41,9 @@ is what an `export default` names (a declaration's own name, a local identifier'
 A record that `graph_model.check_facts` would refuse is dropped and counted in one note per kind, and each list is cut
 to its cap with a note, so the facts are always accepted.
 
-It also reads NestJS routes and `fetch`, axios, ky, Angular and supertest calls (`graph_http_script`, over the same tree).
+It also reads NestJS, Express, Fastify and Koa routes and `fetch`, axios, ky, Angular and supertest calls
+(`graph_http_script`, over the same tree). A function a route call registers inline (`app.post("/", (req, res) => {})`) is
+a definition `<scope>.$handler_<line>` (`graph_http.inline_handler`), and its references and binds are scoped to it.
 
 The worker process imports this module, so it uses the standard library and `graph_model` only.
 """
@@ -68,6 +70,8 @@ from agentflow.graph_model import (
     specifier,
 )
 from agentflow import graph_syntax_csharp, graph_syntax_go, graph_syntax_java
+from agentflow.graph_http import inline_handler
+from agentflow.graph_http_script import RouterMap, handler_argument, routers
 from agentflow.graph_http_script import read as read_http
 from agentflow.graph_syntax_base import Base, cut_rows
 from agentflow.graph_syntax_base import field as _field
@@ -178,6 +182,9 @@ class _Walk(Base):
         self.binds: list[Bind] = []
         self.heads: set[tuple[str, str]] = set()  # (owner, name) of each parameter and local a bare name can mean
         self.receivers: dict[tuple[str, str], str] = {}  # (reference name, scope) of an invoked chain -> its first part
+        self.routers: RouterMap = RouterMap()  # receiver name -> prefixes, read once before the reference walk
+        self.inline_defs: set[str] = set()
+        self.inline_names: dict[tuple[int, int], str] = {}  # (start, end) of an inline route handler -> its definition
         self.default_name = ""  # what `export default` names: a definition's name, "default", or "" (not one of ours)
         self.path = ""
 
@@ -196,6 +203,7 @@ class _Walk(Base):
         self.path = path
         for stmt in root.named_children:
             self.statement(stmt)
+        self.routers = routers(self, root, self.imports)
         self.walk_references()
         imports = sorted(self.imports, key=lambda i: i.line)
         known = {d.name.split(".", 1)[0] for d in self.defs} | {i.alias for i in imports if i.alias}
@@ -214,7 +222,7 @@ class _Walk(Base):
         imports = cut_rows(imports, MAX_IMPORTS, "imports", notes)
         refs = cut_rows(refs, MAX_REFS, "references", notes)
         binds = cut_rows(binds, MAX_BINDS, "binds", notes)
-        http = read_http(self, root, imports)
+        http = read_http(self, root, imports, self.routers)
         notes.extend(http.notes())
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), notes=tuple(notes),
                      routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds))
@@ -656,6 +664,16 @@ class _Walk(Base):
                 and right.type == "new_expression":
             self.new_bind(scope.split(".", 1)[0], prop, right, "field")
 
+    def inline_route_handler(self, fn, scope: str) -> None:
+        """A definition for the function a route call registers inline, named by `graph_http.inline_handler`; its parameters'
+        binds and everything its body refers to belong to it."""
+        name = inline_handler(scope, self.line(fn.start_point[0]))
+        if name and name not in self.inline_defs:  # two handlers on one line of one scope share a definition
+            name = self.add(None, "function", fn, fn, False, _field(fn, "body"), name=name, doc=False)
+            self.inline_defs.add(name)
+        self.inline_names[(fn.start_byte, fn.end_byte)] = name
+        self.param_binds(_field(fn, "parameters"), name)
+
     def walk_references(self) -> None:
         """Every call, member chain, `new`, decorator, heritage name and JSX tag under the roots, with their scopes;
         requires and `import()` on the way, and the binds of locals and `this.x = new T()`.
@@ -667,6 +685,8 @@ class _Walk(Base):
         while stack:
             node, scope, how = stack.pop()
             kind = node.type
+            if kind in _FUNCTION_VALUES and self.inline_names:  # a route's inline handler is its own scope
+                scope = self.inline_names.get((node.start_byte, node.end_byte)) or scope
             if how and kind in ("identifier", "type_identifier"):
                 self.note([self.text(node)], node, scope, how)
                 continue
@@ -709,6 +729,10 @@ class _Walk(Base):
                 elif fn is not None and fn.type == "import":
                     self.require(node, None)
                     skip = fn
+                if self.routers:
+                    handler = handler_argument(self, node, self.routers)
+                    if handler is not None:
+                        self.inline_route_handler(handler, scope)
             elif kind == "new_expression":
                 ctor = _field(node, "constructor")
                 if ctor is not None and ctor.type in _CALLEES:

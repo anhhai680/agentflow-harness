@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from agentflow import graph_model as gm
-from agentflow import graph_parse, graph_syntax
+from agentflow import graph_http_script, graph_parse, graph_syntax
 from agentflow.graph_parse import Parser
 
 
@@ -188,3 +188,154 @@ def test_hostile_jsx_and_chains_are_bounded(exact):
     assert time.monotonic() - t0 < 2.0
     assert "dropped 1 references with names outside [A-Za-z0-9_$.]" in f.notes
     assert _refs(f, how="call") == {("this.ok", "K.m", "call")}
+
+
+# --- Express, Fastify and Koa routers (Task 2) ---
+
+# `place` is imported on line 2, so the references inside the arrow function are facts and the lines stay put
+EXPRESS = b'''import express, { Router } from "express";
+import * as ctrl from "./orders.controller"; import { place } from "./orders";
+const app = express();
+const orders = Router();
+orders.get("/:id", auth, validate(schema), ctrl.show);
+orders.post("/", (req, res) => { res.json(place(req.body)); });
+app.use("/api/orders", orders);
+app.get("env");
+app.get("/health", health);
+'''
+
+
+def _routes(f: gm.Facts) -> list[tuple[str, str, str, int]]:
+    return [(r.method, r.path, r.handler, r.line) for r in f.routes]
+
+
+def test_express_routes(exact):
+    f = exact.parse("api/orders.routes.ts", "typescript", EXPRESS)
+    assert _routes(f) == [("GET", "/api/orders/:", "ctrl.show", 5), ("POST", "/api/orders", "$handler_6", 6),
+                          ("GET", "/health", "health", 9)]
+    assert [(r.kind, r.name) for r in f.routes] == [("http", "ctrl.show"), ("http", "$handler_6"), ("http", "health")]
+    assert not any("routes_skipped" in n for n in f.notes)
+
+
+def test_inline_handler_is_a_definition(exact):
+    f = exact.parse("api/orders.routes.ts", "typescript", EXPRESS)
+    assert [(d.name, d.kind, d.line, d.end) for d in f.defs if d.name.startswith("$handler")] == [
+        ("$handler_6", "function", 6, 6)]
+    assert ("place", "$handler_6", "call") in _refs(f)
+    assert {r.name for r in f.refs if r.scope == "" and r.line == 6} == {"orders.post"}  # the call, not its handler body
+
+
+def test_inline_handler_inside_a_function_is_scoped_to_it(exact):
+    src = (b'import { Router } from "express";\nconst r = Router();\n'
+           b'export function mount(svc: Svc) {\n  r.get("/a", (req: Request) => { svc.go(req); });\n}\n')
+    f = exact.parse("api/mount.ts", "typescript", src)
+    assert _routes(f) == [("GET", "/a", "mount.$handler_4", 4)]
+    assert ("mount.$handler_4", "function", 4, 4) in {(d.name, d.kind, d.line, d.end) for d in f.defs}
+    assert [(b.owner, b.name, b.type) for b in f.binds if b.how == "param"] == [
+        ("mount", "svc", "Svc"), ("mount.$handler_4", "req", "Request")]
+    assert ("svc.go", "mount.$handler_4", "call") in _refs(f)
+
+
+def test_koa_prefix_and_fastify_forms(exact):
+    koa = b'import Router from "@koa/router"; const r = new Router({ prefix: "/v1" }); r.get("/items", list);\n'
+    f = exact.parse("api/koa.ts", "typescript", koa)
+    assert [(r.method, r.path, r.handler) for r in f.routes] == [("GET", "/v1/items", "list")]
+    fastify = b'''import Fastify from "fastify";
+const f = Fastify();
+f.route({ method: ["GET", "HEAD"], url: "/p", handler: show });
+f.register(plugin, { prefix: "/x" });
+async function plugin(app) { app.get("/y", { schema: s }, yHandler); }
+'''
+    f = exact.parse("api/fastify.ts", "typescript", fastify)
+    assert sorted((r.method, r.path, r.handler) for r in f.routes) == [
+        ("GET", "/p", "show"), ("GET", "/x/y", "yHandler"), ("HEAD", "/p", "show")]
+
+
+def test_express_route_chains(exact):
+    src = b'import express from "express";\nconst app = express();\napp.route("/books").get(list).post((req, res) => {});\n'
+    f = exact.parse("api/books.ts", "typescript", src)
+    assert sorted(_routes(f)) == [("GET", "/books", "list", 3), ("POST", "/books", "$handler_3", 3)]
+    assert ("$handler_3", "function", 3, 3) in {(d.name, d.kind, d.line, d.end) for d in f.defs}
+
+
+def test_typed_parameter_and_plugin_receivers(exact):
+    typed = b'import { Router } from "express"; export function mount(r: Router) { r.delete("/z", del); }\n'
+    f = exact.parse("api/typed.ts", "typescript", typed)
+    assert [(r.method, r.path, r.handler) for r in f.routes] == [("DELETE", "/z", "del")]
+    plugin = b'import fp from "fastify-plugin"; export default fp(async (f) => { f.get("/q", q); });\n'
+    f = exact.parse("api/plugin.ts", "typescript", plugin)
+    assert [(r.method, r.path, r.handler) for r in f.routes] == [("GET", "/q", "q")]
+
+
+def test_a_typed_plugin_receiver_is_one_definition_and_keeps_its_prefix(exact):
+    named = b'''import Fastify, { FastifyInstance } from "fastify";
+const f = Fastify();
+f.register(plugin, { prefix: "/x" });
+async function plugin(app: FastifyInstance) { app.get("/y", yHandler); }
+'''
+    inline = b'''import Fastify, { FastifyInstance } from "fastify";
+const f = Fastify();
+f.register(async (app: FastifyInstance) => { app.get("/y", yHandler); }, { prefix: "/x" });
+'''
+    wrapped = b'''import fp from "fastify-plugin";
+import { FastifyInstance } from "fastify";
+export default fp(async (f: FastifyInstance) => { f.get("/y", yHandler); });
+'''
+    for src, want in ((named, "/x/y"), (inline, "/x/y"), (wrapped, "/y")):
+        f = exact.parse("api/plugin.ts", "typescript", src)
+        assert [(r.method, r.path, r.handler) for r in f.routes] == [("GET", want, "yHandler")]
+        assert not any("routes_skipped" in n for n in f.notes)
+
+
+def test_no_router_without_the_import(exact):
+    f = exact.parse("api/orders.routes.ts", "typescript", EXPRESS.split(b"\n", 1)[1])
+    assert f.routes == ()
+
+
+def test_a_router_mounted_twice_has_a_route_under_each_prefix(exact):
+    src = (b'import express, { Router } from "express";\nconst app = express(); const r = Router();\n'
+           b'app.use("/v1", r); app.use("/v2", r); r.get("/ping", ping);\n')
+    f = exact.parse("api/twice.ts", "typescript", src)
+    assert sorted(r.path for r in f.routes) == ["/v1/ping", "/v2/ping"]
+
+
+def test_a_receiver_assigned_twice_loses_its_prefix_and_is_counted(exact):
+    src = (b'import express, { Router } from "express";\nconst app = express(); let r = Router(); r = Router();\n'
+           b'const r2 = Router(); function f() { const r2 = Router(); }\n'
+           b'app.use("/v1", r2); r2.get("/ping", ping);\n')
+    f = exact.parse("api/dup.ts", "typescript", src)
+    assert [r.path for r in f.routes] == ["/ping"]
+    assert "routes_skipped: 2" in f.notes  # `r` and `r2` are each assigned twice
+
+
+def test_a_non_literal_path_is_counted_and_a_call_with_one_argument_is_not_a_route(exact):
+    src = b'import express from "express";\nconst app = express();\napp.get(base + "/x", h);\napp.get(path, h);\napp.get("/ok", h);\napp.get("env");\n'
+    f = exact.parse("api/paths.ts", "typescript", src)
+    assert _routes(f) == [("GET", "/ok", "h", 5)]
+    assert "routes_skipped: 2" in f.notes
+
+
+def test_a_router_call_is_not_also_an_axios_call(exact):
+    src = b'import axios from "axios";\nimport express from "express";\nconst app = express();\napp.get("/health", h);\naxios.get("/users");\n'
+    f = exact.parse("api/mixed.ts", "typescript", src)
+    assert [(r.path) for r in f.routes] == ["/health"]
+    assert [(c.method, c.path) for c in f.calls] == [("GET", "/users")]
+
+
+def test_router_hostile_input(exact):
+    head = b'import express, { Router } from "express";\nconst a = express(); const b = Router();\n'
+    t0 = time.monotonic()
+    f = exact.parse("api/cycle.ts", "typescript", head + b'a.use("/a", b); b.use("/b", a); a.get("/x", h); b.get("/y", h);\n')
+    assert time.monotonic() - t0 < 3.0
+    assert f.routes and all(len(r.path.split("/")) - 2 <= graph_http_script.ROUTER_PREFIX_DEPTH for r in f.routes)
+    many = b"".join(b'app.get("/x%d", h);\n' % i for i in range(10_000))
+    t0 = time.monotonic()
+    f = exact.parse("api/many.ts", "typescript", b'import express from "express";\nconst app = express();\n' + many)
+    assert time.monotonic() - t0 < 3.0
+    assert len(f.routes) == gm.MAX_ROUTES
+    assert any(n.startswith("routes_cut: ") for n in f.notes)
+    t0 = time.monotonic()
+    chain = b"mw, " * 10_000
+    f = exact.parse("api/chain.ts", "typescript", b'import express from "express";\nconst app = express();\napp.get("/m", ' + chain + b"h);\n")
+    assert time.monotonic() - t0 < 3.0
+    assert [(r.path, r.handler) for r in f.routes] == [("/m", "")]
