@@ -81,6 +81,24 @@ IMPORT_GATES = _js({
     "Model": ("mongoose", "sequelize", "sequelize-typescript"),
     "model": ("mongoose",)})
 
+# Messaging (K9d; C# only so far, read by `graph_msg_csharp`). A library's rows are read only in a file that has a `using` of
+# one of its namespaces (`graph_http.imports_any`), so a method a project names `Publish` or `Subscribe` is not a message
+# library's unless its file says so.
+MSG_GATES = {"csharp": {  # library -> the `using` namespaces that turn its rows on
+    "masstransit": ("MassTransit",), "nservicebus": ("NServiceBus",), "servicebus": ("Azure.Messaging.ServiceBus",),
+    "rabbitmq": ("RabbitMQ.Client",), "kafka": ("Confluent.Kafka",),
+    "aws": ("Amazon.SQS", "Amazon.SimpleNotificationService")}}
+# the base interfaces that make a class a consumer of the message type they are given: base -> (library, method)
+MSG_CONSUMER_BASES = {"csharp": {"IConsumer": ("masstransit", "Consume"), "IHandleMessages": ("nservicebus", "Handle")}}
+# the methods that publish the message type they are given (`Publish<T>(...)`, `Publish(new T(...))`): method -> libraries
+MSG_PUBLISH_TYPED = {"csharp": {"Publish": ("masstransit", "nservicebus"), "Send": ("masstransit", "nservicebus")}}
+# the calls that register a consumer of a name: method -> library (the name is the first literal argument)
+MSG_REGISTER = {"csharp": {"CreateProcessor": "servicebus", "BasicConsume": "rabbitmq", "Subscribe": "kafka",
+                           "ReceiveMessageAsync": "aws"}}
+# the calls that publish to a name: method -> library
+MSG_PUBLISH_NAMED = {"csharp": {"CreateSender": "servicebus", "BasicPublish": "rabbitmq", "ProduceAsync": "kafka",
+                                "Produce": "kafka", "SendMessageAsync": "aws", "PublishAsync": "aws"}}
+
 HOW_RANK = {"inherit": 6, "construct": 5, "call": 4, "render": 3, "decorate": 2, "type": 1, "": 0}  # one per REF_HOWS
 
 

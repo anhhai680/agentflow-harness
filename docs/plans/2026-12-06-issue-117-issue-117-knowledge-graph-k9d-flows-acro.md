@@ -346,17 +346,17 @@ MSG_PUBLISH_NAMED = {"csharp": {"CreateSender": "servicebus", "BasicPublish": "r
 - A name that is not wholly literal (concatenation past `graph_http.OPERANDS_MAX`, or a hole) gives no fact. A name `message_name` refuses is counted with `found.skip("routes")` or `found.skip("calls")`, which becomes a note. Nothing else is noted, and the name is never rewritten.
 - Security: the reader reads the tree only. It follows no file, no include and no URL. Every list it reads is cut at `SCAN`, and `Found.notes()` cuts the routes at `MAX_ROUTES` and the calls at `MAX_CALLS`. No value leaves without `message_name` or `ident`.
 
-- [ ] **Step 1: Write the failing tests** (`test_graph_msg_csharp.py`, through `graph_syntax.extract(path, data, "csharp")`)
+- [x] **Step 1: Write the failing tests** (`test_graph_msg_csharp.py`, through `graph_syntax.extract(path, data, "csharp")`)
   - `test_masstransit_consumer_and_publish`: `class OrderConsumer : IConsumer<OrderPlaced> { public Task Consume(...) }` gives `Route("msg", "", "type:OrderPlaced", "", <class line>, ..., handler="OrderConsumer.Consume")`. `await bus.Publish(new OrderPlaced(id));` gives `Call("", "type:OrderPlaced", <line>, "client", "msg")`.
   - `test_nservicebus_handler`, `test_service_bus_processor_and_sender`, `test_rabbitmq_consume_and_publish` (exchange, then the routing key when the exchange is `""`), `test_kafka_subscribe_and_produce`, `test_sqs_and_sns_last_segment_only`: one consumer route and one publish call each, with the names fixed in each test.
   - `test_no_gate_no_fact`: the same MassTransit code without `using MassTransit;` gives no route and no call.
   - `test_hostile_names`: a queue named `"amqp://user:secret@10.0.0.1:5672/orders"` is stored as `orders`, and no stored value contains `10.0.0.1`, `5672`, `secret` or `amqp`. A 10,000-character topic gives no fact and the note `calls_skipped: 1`. A credential-looking topic gives no fact and a note. The wildcard topic `"orders.*"` gives no fact.
   - `test_5000_consumers_are_bounded`: 5,000 `IConsumer<T>` classes in one file give `MAX_ROUTES` routes and a `routes_cut` note.
   - `test_lambda_consumer_has_no_handler`: `processor.ProcessMessageAsync += async args => {...};` gives `handler=""`.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_msg_csharp.py`. Expected: FAIL (no module `graph_msg_csharp`).
-- [ ] **Step 3: Implement** the tables, the reader and the merge in `graph_syntax_csharp`.
-- [ ] **Step 4: Run** `PYTEST agentflow/tests/test_graph_msg_csharp.py agentflow/tests/test_graph_syntax_csharp.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_portability.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Read C# message consumers and publishes from the messaging libraries' names."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_msg_csharp.py`. Expected: FAIL (no module `graph_msg_csharp`).
+- [x] **Step 3: Implement** the tables, the reader and the merge in `graph_syntax_csharp`.
+- [x] **Step 4: Run** `PYTEST agentflow/tests/test_graph_msg_csharp.py agentflow/tests/test_graph_syntax_csharp.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_portability.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Read C# message consumers and publishes from the messaging libraries' names."
 
 **Depends on:** Task 1
 
