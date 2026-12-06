@@ -24,7 +24,8 @@ import re
 import sqlite3
 import stat
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -594,6 +595,62 @@ def relink(focus: str | None = None, *, deadline: float | None = None) -> Relink
         if links != old:
             graph_links.save(path, links)
     return RelinkResult(joined, unchanged, len(links.rows), tuple(notes), len(skipped | failed))
+
+
+SIBLINGS_DEADLINE_S = 5.0  # the time one flow walk may spend opening sibling stores, from its first open
+
+
+@contextmanager
+def siblings(here: str) -> Iterator[Callable[[str], sqlite3.Connection | None]]:
+    """The opener `graph_walk.flow(siblings=...)` takes (K9d), for the walk of the member `here`: `open_member(id)` gives
+    that linked member's published store opened read-only by `_open` (its checked meta, `_builds_of` and commit check,
+    unchanged), or None. Lazy: nothing is read until the first call, which also starts the `SIBLINGS_DEADLINE_S` clock.
+    Gives None, and never raises, for a call inside a run (checked at every call: `graph_pin.ENV` or `AGENTFLOW_RUN` is
+    set), for `here` itself, a member that is not linked now, one `_refusals` names, one `_open` gives None or times out
+    for, one asked for once `graph_walk.SIBLINGS_MAX` stores are open, and any one asked for past the deadline. A member
+    is opened at most once and a None is remembered. A sibling's pack is read only by `_members`' share gate. Every
+    connection is closed on exit, also when the body raises."""
+    from agentflow import graph_pin, graph_walk  # graph_pin imports this module
+
+    opened: dict[str, sqlite3.Connection | None] = {}
+    deadline: float | None = None
+    read: tuple[dict[str, _Found], dict[str, str]] | None = None  # the members by id, and `_refusals`, read once
+
+    def open_member(member: str) -> sqlite3.Connection | None:
+        nonlocal deadline, read
+        try:
+            if graph_pin.ENV in os.environ or "AGENTFLOW_RUN" in os.environ:
+                return None
+            if member == here:
+                return None
+            if member in opened:
+                return opened[member]
+            if deadline is None:
+                deadline = time.monotonic() + SIBLINGS_DEADLINE_S
+            if time.monotonic() > deadline:
+                return None
+            if sum(conn is not None for conn in opened.values()) >= graph_walk.SIBLINGS_MAX:
+                return None
+            if read is None:
+                key, found, _, _ = _members()
+                read = ({e.member.id: e for e in found} if key else {}, _refusals(found) if key else {})
+            entry = read[0].get(member)
+            if entry is None or not entry.member.linked or member in read[1]:
+                opened[member] = None
+                return None
+            store = _open(entry, [], deadline)
+            opened[member] = None if store is None else store.conn
+            return opened[member]
+        except Exception:
+            opened.setdefault(member, None)
+            return None
+
+    try:
+        yield open_member
+    finally:
+        for conn in opened.values():
+            if conn is not None:
+                conn.close()
 
 
 def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None, deadline: float | None,

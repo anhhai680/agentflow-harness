@@ -1614,3 +1614,131 @@ def test_relink_counts_with_a_declared_line(tmp_path):
     second = relink()
     assert second.joined == 1  # the declared pair, and no other
     assert second.unchanged == 5
+
+
+# --- the sibling opener of a flow (K9d) ---
+
+
+@pytest.fixture
+def outside_a_run(monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+
+
+def spy_open(monkeypatch, after=None) -> list[str]:
+    """Record the id of each member `_open` is asked for; `after` runs once each call has returned."""
+    calls: list[str] = []
+    real = graph_workspace._open
+
+    def spy(entry, notes, deadline=None):
+        calls.append(entry.member.id)
+        got = real(entry, notes, deadline)
+        if after is not None:
+            after()
+        return got
+
+    monkeypatch.setattr(graph_workspace, "_open", spy)
+    return calls
+
+
+def test_siblings_opens_a_linked_member_once(workspace, outside_a_run, monkeypatch):
+    calls = spy_open(monkeypatch)
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert calls == []  # lazy: nothing is read until the first call
+        first = open_member(workspace.lib_id)
+        assert isinstance(first, sqlite3.Connection)
+        assert open_member(workspace.lib_id) is first
+        assert calls == [workspace.lib_id]
+        assert first.execute("SELECT COUNT(*) FROM nodes").fetchone()[0] > 0  # a usable, read-only store
+        with pytest.raises(sqlite3.OperationalError):
+            first.execute("DELETE FROM nodes")
+
+
+def test_siblings_refuses_here_unlinked_share_none_and_refused(workspace, outside_a_run, monkeypatch):
+    calls = spy_open(monkeypatch)
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert open_member(workspace.app_id) is None  # here
+        assert open_member("not-a-member") is None  # not linked
+    assert calls == []
+    set_pack(workspace.lib, pack_text({"enabled": True, "share": "none"}))
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert open_member(workspace.lib_id) is None  # share none: not linked
+    assert calls == []
+    set_pack(workspace.lib, pack_text({"enabled": True}))
+    monkeypatch.setattr(graph_workspace, "_refusals", lambda found: {workspace.lib_id: "refused"})
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert open_member(workspace.lib_id) is None
+        assert isinstance(open_member(workspace.stray_id), sqlite3.Connection)  # only the named member is refused
+    assert calls == [workspace.stray_id]
+
+
+def test_siblings_never_opens_inside_a_run(workspace, outside_a_run, monkeypatch):
+    calls = spy_open(monkeypatch)
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert isinstance(open_member(workspace.lib_id), sqlite3.Connection)
+        monkeypatch.setenv("AGENTFLOW_RUN", "")  # present, even when empty; checked at each call, so the next gives None
+        assert open_member(workspace.stray_id) is None
+        assert open_member(workspace.lib_id) is None  # even one it opened before
+    monkeypatch.delenv("AGENTFLOW_RUN")
+    monkeypatch.setenv("AGENTFLOW_GRAPH_SNAPSHOT", "")
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert open_member(workspace.lib_id) is None
+    assert calls == [workspace.lib_id]
+
+
+def test_siblings_deadline(workspace, outside_a_run, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(graph_workspace.time, "monotonic", lambda: now[0])
+    calls = spy_open(monkeypatch, after=lambda: now.__setitem__(0, now[0] + graph_workspace.SIBLINGS_DEADLINE_S + 1))
+    with graph_workspace.siblings(workspace.stray_id) as open_member:
+        first = open_member(workspace.lib_id)
+        assert isinstance(first, sqlite3.Connection)
+        assert open_member(workspace.app_id) is None  # past the deadline taken at the first call
+        assert open_member(workspace.app_id) is None
+        assert first.execute("SELECT COUNT(*) FROM nodes").fetchone()[0] > 0  # the first stays usable
+    assert calls == [workspace.lib_id]
+
+
+def test_siblings_deadline_passing_inside_open_gives_none(workspace, outside_a_run, monkeypatch):
+    def late(entry, notes, deadline=None):
+        raise graph_build.BuildError(graph_build.TIMED_OUT)
+
+    monkeypatch.setattr(graph_workspace, "_open", late)
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert open_member(workspace.lib_id) is None  # never raises
+
+
+def test_siblings_cap(workspace, outside_a_run, monkeypatch):
+    from agentflow import graph_walk
+
+    monkeypatch.setattr(graph_walk, "SIBLINGS_MAX", 1)
+    calls = spy_open(monkeypatch)
+    with graph_workspace.siblings(workspace.stray_id) as open_member:
+        assert isinstance(open_member(workspace.lib_id), sqlite3.Connection)
+        assert open_member(workspace.app_id) is None
+        assert open_member(workspace.lib_id) is not None  # an open member stays reachable
+    assert calls == [workspace.lib_id]
+
+
+def test_siblings_remembers_a_none(workspace, outside_a_run, monkeypatch):
+    calls = spy_open(monkeypatch)
+    monkeypatch.setattr(graph_workspace, "_refusals", lambda found: {workspace.lib_id: "refused"})
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert open_member(workspace.lib_id) is None and open_member(workspace.lib_id) is None
+    assert calls == []
+
+
+def test_siblings_closes_on_exit(workspace, outside_a_run):
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        conn = open_member(workspace.lib_id)
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT 1")
+
+
+def test_siblings_closes_after_an_exception(workspace, outside_a_run):
+    with pytest.raises(RuntimeError):
+        with graph_workspace.siblings(workspace.app_id) as open_member:
+            conn = open_member(workspace.lib_id)
+            raise RuntimeError("boom")
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT 1")

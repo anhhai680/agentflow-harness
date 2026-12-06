@@ -553,17 +553,17 @@ def siblings(here: str) -> Iterator[Callable[[str], sqlite3.Connection | None]]
   Each member is opened at most once, and a `None` is remembered too. On exit, every connection is closed, even after an exception in the body.
 - Security: this is the only new place that opens a sibling store, so it must reuse `_open` unchanged: the checked meta, `_builds_of` and the commit check. It never reads a sibling's pack beyond `_members`' share gate, and never calls `settings_for`.
 
-- [ ] **Step 1: Write the failing tests** (the `workspace` fixture: `lib`, `app`, `stray`)
+- [x] **Step 1: Write the failing tests** (the `workspace` fixture: `lib`, `app`, `stray`)
   - `test_siblings_opens_a_linked_member_once`: two calls for `lib` from `app` give the same connection, and `_open` is called once (spy).
   - `test_siblings_refuses_here_unlinked_share_none_and_refused`: each case gives `None`.
   - `test_siblings_never_opens_inside_a_run`: with `AGENTFLOW_RUN=""` set, every call gives `None` and `_open` is never called.
   - `test_siblings_deadline`: `graph_workspace.time.monotonic` monkeypatched to jump `SIBLINGS_DEADLINE_S + 1` after the first open. The second member gives `None`, and the first stays usable.
   - `test_siblings_cap`: with `graph_walk.SIBLINGS_MAX` monkeypatched to 1, the second member gives `None`.
   - `test_siblings_closes_on_exit`: after the `with` block (one test exits normally, one through an exception), the connection is closed (`sqlite3.ProgrammingError` on use).
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_workspace.py`. Expected: FAIL.
-- [ ] **Step 3: Implement** `siblings`.
-- [ ] **Step 4: Run** `PYTEST agentflow/tests/test_graph_workspace.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Open a declared sibling's store read-only for a flow, outside a run, under a deadline."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_workspace.py`. Expected: FAIL.
+- [x] **Step 3: Implement** `siblings`.
+- [x] **Step 4: Run** `PYTEST agentflow/tests/test_graph_workspace.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Open a declared sibling's store read-only for a flow, outside a run, under a deadline."
 
 **Depends on:** Task 10
 
