@@ -530,7 +530,7 @@ def call_tool(repo: Path, config: str | None, name: str, arguments: object) -> d
 - A sibling's store rows go through the same typed reads, which skip a bad row (Task 1).
 - The in-run check comes first.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_tools_list_names_exactly_eight_read_only_tools`, which replaces the six-tool test.
   - `test_flow_and_card_answer_the_outline_by_default`: the text starts `flow out from` / `card `.
   - `test_format_json_is_the_cli_stdout_byte_for_byte` for `graph_flow`, `graph_card`, and `graph_status` with `format: json`.
@@ -542,10 +542,10 @@ def call_tool(repo: Path, config: str | None, name: str, arguments: object) -> d
   - `test_repo_inside_a_run`: with `AGENTFLOW_RUN=""`, another repo gives `RUN_REPO`, and `graph_workspace.members` is patched to raise to prove it is not read. The served id answers normally.
   - `test_repo_label_shared_with_the_served_repo` (Review Focus 5).
   - `test_repo_naming_the_served_repo_is_the_same_as_none`.
-- [ ] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_mcp.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit.** "Serve graph_flow and graph_card over MCP, with format and repo on every tool."
+- [x] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_mcp.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit.** "Serve graph_flow and graph_card over MCP, with format and repo on every tool."
 
 **Depends on:** Task 7
 
