@@ -190,6 +190,17 @@ def test_graph_route_repos_refusals(workspace, monkeypatch):
     assert ask(workspace.app, graph_off(cfg), view="repos")[0] == 409  # graph.enabled is off, whatever the links say
 
 
+def test_view_flow_passes_the_opener(graph_repo_with_runs, monkeypatch):
+    from test_graph_cli import RecordedSiblings
+
+    repo = graph_repo_with_runs
+    seen = RecordedSiblings(monkeypatch)
+    assert ask(repo, repo.cfg, view="flow", target="pkg/a.py")[0] == 200
+    assert len(seen.entered) == 1 and seen.exited == 1 and seen.passed == [seen.opener]
+    assert ask(repo, repo.cfg, view="module", target="pkg/a.py")[0] == 200  # only the flow view walks siblings
+    assert len(seen.entered) == 1 and seen.passed == [seen.opener]
+
+
 def test_graph_route_json_never_sends_sibling_keys(workspace, monkeypatch):
     monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
     monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
@@ -197,8 +208,11 @@ def test_graph_route_json_never_sends_sibling_keys(workspace, monkeypatch):
     cfg = dataclasses.replace(load_config(pack.pack_config(workspace.app)), graph=GraphPolicy(enabled=True))
     status, body = ask(workspace.app, cfg, view="flow", target="app/client.py")
     assert status == 200
-    [link] = [n for n in body["nodes"] if n["kind"] == "link"]
-    assert link["key"] == ""
+    # K9d: outside a run the walk follows the declared call into lib, so lib's own nodes are drawn, not a link node
+    sibling = [n for n in body["nodes"] if n["repo"]]
+    assert {n["kind"] for n in sibling} == {"route", "symbol"} and {n["repo"] for n in sibling} == {"lib"}
+    assert not any(n["kind"] == "link" for n in body["nodes"])
+    assert all(n["key"] == "" for n in sibling)  # a sibling's node is no store key of this repository
     assert not any(isinstance(v, str) and v.startswith(("repo:", "link:")) for n in body["nodes"] for v in n.values())
     assert str(workspace.lib) not in json.dumps(body) and workspace.lib_id not in json.dumps(body)
 

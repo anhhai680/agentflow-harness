@@ -27,6 +27,10 @@ route's `handler` is the method group as written, `inline_handler(scope, line)` 
 A call is `<expr>.<Name>(path, ...)` for the `HttpClient` method names, in every file, and `new HttpRequestMessage(
 HttpMethod.<Verb>, path)`. A Refit interface (`using Refit;`) gives a `declared` call for each method with `[Get]`,
 `[Post]`, `[Put]`, `[Delete]`, `[Patch]`, `[Head]` or `[Options]`, and never a route.
+
+In a file with a `using` of a gRPC namespace (`graph_bind.GRPC_GATES`), a class whose base list has the generated `S.SBase`
+gives an `rpc` route `S/M` for each `override` method, and `<client>.M(...)` / `<client>.MAsync(...)` on a name of type
+`S.SClient` gives a `grpc` call `S/M` (`_grpc`). A C# namespace is not a proto package, so the path has none.
 """
 
 from __future__ import annotations
@@ -34,6 +38,13 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 
+from agentflow.graph_bind import (
+    GRPC_ASYNC_SUFFIX,
+    GRPC_BASE_SUFFIX,
+    GRPC_CLIENT_NOISE,
+    GRPC_CLIENT_SUFFIX,
+    GRPC_GATES,
+)
 from agentflow.graph_http import (
     OPERANDS_MAX,
     PATHS_PER_DECL,
@@ -46,7 +57,17 @@ from agentflow.graph_http import (
     join,
     signature,
 )
-from agentflow.graph_model import NAME_MAX, ROUTE_METHODS, Call, Import, Route, ident
+from agentflow.graph_model import (
+    NAME_MAX,
+    ROUTE_METHODS,
+    SIGNATURE_MAX,
+    Call,
+    Import,
+    Route,
+    ident,
+    rpc_path_ok,
+    text,
+)
 
 REFIT_GATE = ("Refit",)
 VERB_ATTRIBUTES = {"HttpGet": "GET", "HttpPost": "POST", "HttpPut": "PUT", "HttpDelete": "DELETE", "HttpPatch": "PATCH",
@@ -73,6 +94,8 @@ _COMMENTS = frozenset(("comment",))
 _STRINGS = frozenset(("string_literal", "verbatim_string_literal", "raw_string_literal", "interpolated_string_expression"))
 _TOKEN = re.compile(r"\[([^\[\]]*)\]")
 _ABSENT = object()  # an attribute with no template argument
+GRPC_RECEIVERS = 256  # client variables, fields and parameters kept for one file; one more is one skip
+GRPC_MEMBERS = 8192  # members of a type's body read for an `override`
 
 
 def read(walk, root, imports: Sequence[Import], conventional: Callable[[object, object], bool] | None = None) -> Found:
@@ -115,6 +138,8 @@ def read(walk, root, imports: Sequence[Import], conventional: Callable[[object, 
             if name is not None and name.type == "identifier":
                 scope = ident(outer + walk.text(name)) or scope
         stack.extend((c, inner, scope) for c in reversed(node.named_children))
+    if imports_any(imports, GRPC_GATES["csharp"]):
+        _grpc(walk, root, found)
     return found
 
 
@@ -719,3 +744,180 @@ def _add_call(walk, node, expr, method: str, found: Found) -> None:
         found.skip("calls")
         return
     found.calls.append(Call(method, template, walk.line(node.start_point[0]), "client"))
+
+
+# --- gRPC ---
+
+
+def _pair(walk, node) -> tuple[str, str]:
+    """`(qualifier, name)` of a written `A.B` type (the qualifier is its last link, a nullable `?` removed), else `("", "")`."""
+    while node is not None and node.type == "nullable_type":
+        node = node.child_by_field_name("type") or next(iter(node.named_children), None)
+    if node is None or node.type != "qualified_name":
+        return "", ""
+    name, qualifier = node.child_by_field_name("name"), node.child_by_field_name("qualifier")
+    if qualifier is not None and qualifier.type == "qualified_name":
+        qualifier = qualifier.child_by_field_name("name")
+    if name is None or name.type != "identifier" or qualifier is None or qualifier.type != "identifier":
+        return "", ""
+    return walk.text(qualifier), walk.text(name)
+
+
+def _service(walk, node, suffix: str) -> str:
+    """`S` of a written `S.S<suffix>` (the generator's name of a service's client or server base), else ""."""
+    qualifier, name = _pair(walk, node)
+    return qualifier if qualifier and name == qualifier + suffix else ""
+
+
+def _receiver_name(walk, node) -> str:
+    """The name of a variable, a field or `this.field`; "" for any other expression."""
+    if node is not None and node.type == "member_access_expression":
+        owner = node.child_by_field_name("expression")
+        if owner is None or walk.text(owner) != "this":
+            return ""
+        node = node.child_by_field_name("name")
+    return walk.text(node) if node is not None and node.type == "identifier" else ""
+
+
+def _initializer(node):
+    """The expression a declarator, or its `= ...` clause, initializes with, or None."""
+    for i in range(min(node.child_count, SCAN)):
+        child = node.child(i)
+        if child is None or not child.is_named or child.type in ("identifier", "comment"):
+            continue
+        if child.type == "equals_value_clause":
+            return _initializer(child)
+        return child
+    return None
+
+
+def _remember(walk, name: str, service: str, receivers: dict[str, str], found: Found) -> None:
+    if not name:
+        return
+    if name not in receivers and len(receivers) >= GRPC_RECEIVERS:
+        found.skip("calls")
+        return
+    receivers[name] = service
+
+
+def _typed_receivers(walk, node, receivers: dict[str, str], found: Found) -> None:
+    """The variables, fields, parameters and properties of type `S.SClient`, and the names `new S.SClient(...)` is kept in."""
+    kind = node.type
+    if kind == "variable_declaration":
+        declared = _service(walk, node.child_by_field_name("type"), GRPC_CLIENT_SUFFIX)
+        for i in range(min(node.child_count, SCAN)):
+            declarator = node.child(i)
+            if declarator is None or declarator.type != "variable_declarator":
+                continue
+            service = declared
+            built = _initializer(declarator)
+            if not service and built is not None and built.type == "object_creation_expression":  # `var c = new S.SClient(...)`
+                service = _service(walk, built.child_by_field_name("type"), GRPC_CLIENT_SUFFIX)
+            name_node = next((c for c in declarator.children[:SCAN] if c.type == "identifier"), None)
+            if service and name_node is not None:
+                _remember(walk, walk.text(name_node), service, receivers, found)
+    elif kind in ("parameter", "property_declaration"):
+        service = _service(walk, node.child_by_field_name("type"), GRPC_CLIENT_SUFFIX)
+        name_node = node.child_by_field_name("name")
+        if service and name_node is not None and name_node.type == "identifier":
+            _remember(walk, walk.text(name_node), service, receivers, found)
+    elif kind == "assignment_expression":
+        right = node.child_by_field_name("right")
+        if right is not None and right.type == "object_creation_expression":
+            service = _service(walk, right.child_by_field_name("type"), GRPC_CLIENT_SUFFIX)
+            if service:
+                _remember(walk, _receiver_name(walk, node.child_by_field_name("left")), service, receivers, found)
+
+
+def _grpc(walk, root, found: Found) -> None:
+    """The gRPC facts of a file that imports a gRPC namespace: a server's overrides, then the client calls.
+
+    A server is a class whose base list (the first `SCAN` positions) has `S.SBase`: each `override` method is a route `S/M`.
+    A base that names the class itself gives none, and is counted. A client is a variable, field, parameter or property of
+    type `S.SClient`, or the name a `new S.SClient(...)` is kept in; `<it>.M(...)` and `<it>.MAsync(...)` are the call `S/M`.
+    A receiver is matched by its name in the whole file. A name or a path `ident` or `rpc_path_ok` refuses is counted."""
+    receivers: dict[str, str] = {}
+    stack: list[tuple[object, str]] = [(root, "")]
+    while stack:
+        node, outer = stack.pop()
+        if node.type in _TYPES:
+            name_node = node.child_by_field_name("name")
+            outer = (outer + (walk.text(name_node) if name_node is not None else "") + ".")[: NAME_MAX + 1]
+            if node.type == "class_declaration":
+                _grpc_server(walk, node, outer[:-1], found)
+        else:
+            _typed_receivers(walk, node, receivers, found)
+        stack.extend((c, outer) for c in reversed(node.named_children))
+    if not receivers:
+        return
+    stack = [(root, "")]
+    while stack:
+        node = stack.pop()[0]
+        if node.type == "invocation_expression":
+            _grpc_call(walk, node, receivers, found)
+        stack.extend((c, "") for c in reversed(node.named_children))
+
+
+def _grpc_server(walk, node, qualified: str, found: Found) -> None:
+    cname = walk.text(node.child_by_field_name("name")) if node.child_by_field_name("name") is not None else ""
+    services: list[str] = []
+    for i in range(min(node.child_count, SCAN)):
+        lst = node.child(i)
+        if lst is None or lst.type != "base_list":
+            continue
+        for j in range(min(lst.child_count, SCAN)):
+            base = lst.child(j)
+            if base is not None and base.type == "primary_constructor_base_type":
+                base = base.child_by_field_name("type")
+            if base is None or not base.is_named:
+                continue
+            qualifier, name = _pair(walk, base)
+            if not name.endswith(GRPC_BASE_SUFFIX):
+                continue
+            if cname in (qualifier, name):  # `class Orders : Orders.OrdersBase`: which `Orders` is meant is no fact
+                found.skip("routes")
+            elif name == qualifier + GRPC_BASE_SUFFIX and qualifier not in services:
+                services.append(qualifier)
+        break
+    body = node.child_by_field_name("body")
+    if not services or body is None:
+        return
+    seen: set[str] = set()
+    for i in range(min(body.named_child_count, GRPC_MEMBERS)):
+        member = body.named_child(i)
+        if member is None or member.type != "method_declaration":
+            continue
+        if not any(c.type == "modifier" and walk.text(c) == "override" for c in member.children[:SCAN]):
+            continue
+        name_node = member.child_by_field_name("name")
+        method = walk.text(name_node) if name_node is not None and name_node.type == "identifier" else ""
+        if not method or method in seen:
+            continue
+        seen.add(method)
+        handler = ident(f"{qualified}.{method}") or ""
+        for service in services:
+            path = f"{service}/{method}"
+            if not handler or not rpc_path_ok(path):
+                found.skip("routes")
+                continue
+            found.routes.append(Route("rpc", method, path, "", walk.line(member.start_point[0]),
+                                      text(f"rpc {path}", SIGNATURE_MAX), "", handler))
+
+
+def _grpc_call(walk, node, receivers: dict[str, str], found: Found) -> None:
+    func = node.child_by_field_name("function")
+    if func is None or func.type != "member_access_expression":
+        return
+    service = receivers.get(_receiver_name(walk, func.child_by_field_name("expression")))
+    if service is None:
+        return
+    method = _simple_name(walk, func.child_by_field_name("name"))
+    if method.endswith(GRPC_ASYNC_SUFFIX) and len(method) > len(GRPC_ASYNC_SUFFIX):
+        method = method[: -len(GRPC_ASYNC_SUFFIX)]
+    if not method or method in GRPC_CLIENT_NOISE["csharp"]:
+        return
+    path = f"{service}/{method}"
+    if not rpc_path_ok(path):
+        found.skip("calls")
+        return
+    found.calls.append(Call(method, path, walk.line(node.start_point[0]), "client", "grpc"))

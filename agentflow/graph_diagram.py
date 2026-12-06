@@ -144,14 +144,16 @@ def mermaid(d: Diagram) -> str:
 
 
 def as_json(d: Diagram) -> dict:
-    """The diagram's JSON shape (§7): edges name nodes by id, and only a clickable node carries its store key."""
+    """The diagram's JSON shape (§7): edges name nodes by id, and only a clickable node carries its store key. A sibling
+    repository's node (`repo` not empty) carries no key whatever its kind: its id means nothing in this index."""
     group_id = {label: gid for gid, label in d.groups}
     nodes = []
     for n in d.nodes:
         layer, order = d.layout.get(n.key, (n.layer, 0))
         nodes.append({
             "id": d.ids[n.key],
-            "key": n.key if n.kind in CLICKABLE and len(n.key) <= KEY_MAX else "",
+            "key": n.key if n.kind in CLICKABLE and len(n.key) <= KEY_MAX and not n.repo else "",
+            "repo": n.repo,
             "kind": n.kind,
             "label": clean(n.label),
             "layer": layer,

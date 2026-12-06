@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import dataclasses
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from agentflow import graph_http, graph_impact, graph_links, graph_store
+from agentflow import graph_http, graph_impact, graph_link, graph_links, graph_store
 from agentflow.doctor import printable
 from agentflow.graph_resolve import HANDLER_WINDOW, INHERIT_DEPTH
-from agentflow.graph_model import Node, is_coarse
+from agentflow.graph_model import GRPC_WANT, MSG_NAME, MSG_WANT, Node, is_coarse, rpc_path_ok
 
 VIEWS = ("repos", "module", "flow", "trace")
 DEPTHS = {"module": (1, 3), "flow": (4, 8)}  # view -> (default, max); repos and trace take no depth
@@ -29,6 +30,9 @@ WHY_PER_NODE = 3  # the most `why` pointers a node carries
 WHY_ORDER = (("specs", "specifies"), ("docs", "specifies"), ("decisions", "decision"), ("items", "item"), ("runs", "run"))
 CONTRACT_LANGS = ("openapi", "proto")  # the languages of a contract document's file
 WHY_TWINS_MAX = 20  # the routes of one name a route's contract is looked for among
+SIBLINGS_MAX = 8  # the most sibling stores one flow walk opens (K9d)
+SIBLING_ROUTES_MAX = 20  # the routes of one name a crossing looks for its landing among, in a sibling's store
+NO_SIBLING_ROUTE = " (sibling index has no such route)"
 
 
 @dataclass(frozen=True)
@@ -46,7 +50,7 @@ class Why:
 
 @dataclass(frozen=True)
 class DNode:
-    key: str  # unique in a Subgraph: the store's node id; "repo:<member id>"; "link:<provider id>:<path>:<key>"
+    key: str  # unique in a Subgraph: the store's node id; "<member id>|<node id>" for a sibling's node; "repo:<member id>"; "link:<provider id>:<path>:<key>"
     kind: str  # a NODE_KINDS value, "repo" or "link" ("more" is added by graph_diagram only)
     label: str  # already cleaned (§3); graph_diagram cleans it again, which changes nothing
     layer: int = 0  # the walk's distance from a root (trace: its fixed layer), used by the cap and the layout
@@ -54,7 +58,7 @@ class DNode:
     current: bool = False  # run-page trace only (§8): the run's own `run` node and the `pr` nodes it contains
     path: str = ""  # flow: the store node's path
     line: int = 0  # flow: the store node's line
-    repo: str = ""  # flow: "" for this repository (K9d fills a sibling's)
+    repo: str = ""  # flow: "" for this repository, a sibling's `graph_impact.label` for a node read from its store
     leaves: bool = False  # flow: a call that matches no route here
     branches: int = 0  # flow: the distinct `binds` targets when there are two or more, else 0
     cut: int = 0  # flow: the distinct step targets of this node that the depth or the cap left out
@@ -70,6 +74,7 @@ class DEdge:
     heuristic: bool  # drawn dashed
     proposed: bool = False  # K9d's
     count: int = 1
+    evidence: str = ""  # flow: "declared" on an edge that crosses into a sibling repository, else ""
 
 
 @dataclass(frozen=True)
@@ -84,6 +89,7 @@ class Subgraph:
     tests_total: int = 0  # flow: how many there were
     fallback: tuple[str, ...] = ()  # flow: the languages whose files used the no-call-facts rules, sorted
     more: int = 0  # flow: distinct nodes found past `max_nodes`, up to the hard stop
+    here: str = ""  # flow: this repository's `graph_impact.label`, set only when the walk crossed into a repository
 
 
 @dataclass(frozen=True)
@@ -116,7 +122,7 @@ def _found(conn: sqlite3.Connection, view: str, text: str) -> list[Node] | Targe
         node = graph_store.node(conn, text)
         if node is not None:
             return [node]
-    if text.startswith(("http:", "grpc:")):
+    if text.startswith((graph_http.HTTP, graph_http.GRPC, graph_http.MSG)):
         hits = graph_store.search(conn, text, kind="route", limit=graph_store.SEARCH_MAX)
         routes = {h.node.id: h.node for h in hits if h.node.name == text and h.node.trust != "model"}
         if routes:
@@ -290,10 +296,40 @@ def _flow_label(node: Node) -> str:
         return clean(f"route {text}" if text else "route")
     if node.kind == "symbol":
         return clean(f"symbol {node.name}")
-    if node.kind == "call":  # `name` is the checked call key
+    if node.kind == "call":  # `name` is the checked want key
+        kind = _call_kind(node.name)
+        if kind == "grpc":
+            return clean(f"calls {node.name[len(GRPC_WANT):]}")
+        if kind == "msg":
+            text = graph_http.key_text(graph_http.MSG + node.name[len(MSG_WANT):])
+            return clean(f"publishes {text}" if text else "publishes")
         text = graph_http.key_text(graph_http.HTTP + node.name[len(graph_http.CALL):])
         return clean(f"calls {text}" if text else "calls")
     return _label(node)
+
+
+def _call_kind(want: str) -> str:
+    """The kind of a call's want key: `grpc` for `grpcsvc:`, `msg` for `msgcall:`, else `http`."""
+    if want.startswith(GRPC_WANT):
+        return "grpc"
+    return "msg" if want.startswith(MSG_WANT) else "http"
+
+
+def want_ok(want: str) -> bool:
+    """Whether `want` is a call's want key that fits its grammar (the store checks it too): nothing else becomes a node."""
+    if want.startswith(graph_http.CALL):
+        return graph_http.split_key(want, graph_http.CALL) is not None
+    if want.startswith(GRPC_WANT):
+        return rpc_path_ok(want[len(GRPC_WANT):])
+    return want.startswith(MSG_WANT) and MSG_NAME.fullmatch(want[len(MSG_WANT):]) is not None
+
+
+def _rpc_parts(path: str) -> tuple[str, str, str]:
+    """`(package, service, method)` of a checked `[<package>.]<Service>/<Method>`, the method with its first letter
+    lower-cased (the generated Node client does that, the C# one does not)."""
+    owner, _, method = path.partition("/")
+    package, _, service = owner.rpartition(".")
+    return package, service, method[:1].lower() + method[1:]
 
 
 def _calls_out(conn: sqlite3.Connection, here: Node) -> list[tuple[DEdge, Node]]:
@@ -311,10 +347,15 @@ def _calls_out(conn: sqlite3.Connection, here: Node) -> list[tuple[DEdge, Node]]
 
 
 def _link_nodes(walked: dict[str, Node], layers: dict[str, int], links: graph_links.LinkSet, here: str,
-                limit: int, room: int) -> tuple[dict[str, DNode], dict[tuple[str, str, str], DEdge], set[str], bool]:
+                limit: int, room: int, *, handled: frozenset[graph_link.Row] | set[graph_link.Row] = frozenset(),
+                terminals: list[tuple[str, graph_link.Row, str]] | tuple[()] = (), total: int | None = None,
+                ) -> tuple[dict[str, DNode], dict[tuple[str, str, str], DEdge], set[str], bool]:
     """The `link` nodes of a flow walk (§2): the rows of `links` whose consumer is this repository and whose
     consumer path is the file of a node the walk reached, each row passing `graph_impact.safe_row`, grouped by provider, provider
-    path and key. A node and its label are rebuilt from the checked values; a sibling's store is never opened.
+    path and key. A node and its label are rebuilt from the checked values; a sibling's store is never opened here.
+    With an opener (K9d) the walk has already handled some rows at their call nodes: `handled` rows are skipped, and
+    each of `terminals` (`(call key, row, label suffix)`) is a link node hung under its call node. `total` is the
+    number of nodes the walk kept in all repositories (default `len(walked)`).
     Returns the nodes, the edges, the providers named, and whether `room` cut the nodes."""
     from agentflow.graph_diagram import clean
 
@@ -323,22 +364,23 @@ def _link_nodes(walked: dict[str, Node], layers: dict[str, int], links: graph_li
         if n.kind != "call" and n.path:
             files.setdefault(n.path, key)
     rows = [r for r in links.rows if r.consumer == here and r.consumer_path in files and r.provider != here
-            and r.provider in links.repos and graph_impact.safe_row(r, links.repos)]
-    rows.sort(key=lambda r: (r.provider, r.provider_path, r.key, r.consumer_path, r.line))
+            and r.provider in links.repos and r not in handled and graph_impact.safe_row(r, links.repos)]
+    entries = [(r, files[r.consumer_path], "") for r in rows] + [(row, src, suffix) for src, row, suffix in terminals]
+    entries.sort(key=lambda e: (e[0].provider, e[0].provider_path, e[0].key, e[0].consumer_path, e[0].line))
+    base = len(walked) if total is None else total
     nodes: dict[str, DNode] = {}
     grains: dict[tuple[str, str], list[tuple[str, bool]]] = {}
     providers: set[str] = set()
     cut = False
-    for row in rows:
+    for row, src, suffix in entries:
         key = f"link:{row.provider}:{row.provider_path}:{row.key}"
-        src = files[row.consumer_path]
         layer = layers[src] + 1
         if key not in nodes:
-            if len(nodes) >= room or len(walked) + len(nodes) >= limit:
+            if len(nodes) >= room or base + len(nodes) >= limit:
                 cut = True
                 continue
             label = f"{graph_impact.label(links.repos[row.provider])}: {row.provider_path} {row.key}"
-            nodes[key] = DNode(key, "link", clean(label), layer)
+            nodes[key] = DNode(key, "link", clean(label, 80 - len(suffix)) + suffix, layer)
         elif layer < nodes[key].layer:
             nodes[key] = DNode(key, "link", nodes[key].label, layer)
         providers.add(row.provider)
@@ -425,33 +467,71 @@ class _Step:
     edge: DEdge
     far: Node
     leaf: bool = False  # the far end takes no step out
+    walker: _Out | None = None  # a crossing: the walker (repository) of `far`; `edge` then already carries final keys
 
 
 class _Out:
     """One walk out: nodes kept in breadth-first order up to `max_nodes`, the distinct nodes found past that counted up
-    to the hard stop, and each node's step targets, from which `cut` is read when the walk is done."""
+    to the hard stop, and each node's step targets, from which `cut` is read when the walk is done.
 
-    def __init__(self, conn: sqlite3.Connection, depth: int, max_nodes: int, all_edges: bool) -> None:
+    A walk reads one repository's store, and K9d's crossing may read others. The walker made first (`root`) holds the
+    one budget: `kept`, `layers`, `dropped`, `edges`, `targets`, `leaves` and `stopped` are shared by every walker of
+    the walk, each keyed by `prefix + node id` (`prefix` is "" for this repository and `<member>|` for a sibling), so
+    depth, `max_nodes`, the hard stop, `cut` and `more` count nodes of every repository. Everything that reads a store
+    (its caches, matches and `branches`) is per walker."""
+
+    def __init__(self, conn: sqlite3.Connection, depth: int, max_nodes: int, all_edges: bool, *,
+                 root: _Out | None = None, member: str = "", label: str = "") -> None:
         self.conn = conn
         self.depth = depth
         self.max_nodes = max_nodes
         self.all_edges = all_edges
         self.limit = HARD_STOP * max_nodes
-        self.stopped = False
+        self.root: _Out = root if root is not None else self
+        self.member = member  # the workspace member this walker reads ("" until `enable` names this repository's)
+        self.prefix = f"{member}|" if root is not None else ""
+        self.label = label  # a sibling's `graph_impact.label`; "" for this repository
         self.cache: dict[str, list[Node]] = {}
-        self.kept: dict[str, Node] = {}
-        self.layers: dict[str, int] = {}
-        self.dropped: set[str] = set()
-        self.edges: dict[tuple[str, str, str], DEdge] = {}
-        self.targets: dict[str, list[str]] = {}
+        if root is None:
+            self._stopped = False
+            self.kept: dict[str, Node] = {}
+            self.layers: dict[str, int] = {}
+            self.dropped: set[str] = set()
+            self.edges: dict[tuple[str, str, str], DEdge] = {}
+            self.targets: dict[str, list[str]] = {}
+            self.leaves: set[str] = set()
+            self.owner: dict[str, _Out] = {}  # a kept key -> the walker whose store it was read from
+            self.fallback: set[str] = set()
+            self.opener: Callable[[str], sqlite3.Connection | None] | None = None
+            self.links: graph_links.LinkSet | None = None
+            self.here = ""
+            self.opened: dict[str, _Out | None] = {}  # a provider -> its walker, or None when the opener gave no store
+            self.open_count = 0
+            self.handled: set[graph_link.Row] = set()  # the rows the walk dealt with at a call node
+            self.terminals: list[tuple[str, graph_link.Row, str]] = []  # `(call key, row, label suffix)` for `_link_nodes`
+        else:
+            self.kept, self.layers, self.dropped = root.kept, root.layers, root.dropped
+            self.edges, self.targets, self.leaves = root.edges, root.targets, root.leaves
+            self.owner, self.fallback = root.owner, root.fallback
         self.branches: dict[str, int] = {}
-        self.leaves: set[str] = set()
         self.rows: dict[str, graph_store.FileRow | None] = {}
         self.calls: dict[str, list[tuple[str, int]]] = {}
         self.matched: dict[str, list[Node]] = {}
         self.routes: list[tuple[Node, str, str]] | None = None
-        self.fallback: set[str] = set()
+        self.rpcs: list[tuple[Node, str, str, str]] | None = None
         self.route_cache: dict[str, list[Node]] = {}  # the walk in's: a path -> the route nodes of its file
+
+    @property
+    def stopped(self) -> bool:
+        return self.root._stopped
+
+    @stopped.setter
+    def stopped(self, value: bool) -> None:
+        self.root._stopped = value
+
+    def enable(self, opener: Callable[[str], sqlite3.Connection | None], links: graph_links.LinkSet, here: str) -> None:
+        """Let the walk cross into the repositories `links` declares, which `opener` opens (K9d, Decision 1)."""
+        self.opener, self.links, self.here, self.member = opener, links, here, here
 
     def row(self, path: str) -> graph_store.FileRow | None:
         if path not in self.rows:
@@ -473,16 +553,18 @@ class _Out:
 
     def add(self, node: Node, layer: int) -> bool:
         """Keep `node` at `layer` if the cap allows; whether it is newly kept."""
-        if node.id in self.kept or node.id in self.dropped:
+        key = self.prefix + node.id
+        if key in self.kept or key in self.dropped:
             return False
         if len(self.kept) + len(self.dropped) >= self.limit:
             self.stopped = True
             return False
         if len(self.kept) < self.max_nodes:
-            self.kept[node.id] = node
-            self.layers[node.id] = layer
+            self.kept[key] = node
+            self.layers[key] = layer
+            self.owner[key] = self
             return True
-        self.dropped.add(node.id)
+        self.dropped.add(key)
         return False
 
     def link_edge(self, edge: DEdge) -> None:
@@ -492,7 +574,7 @@ class _Out:
             self.edges[key] = edge
 
     def link(self, src: Node, dst: Node, kind: str, heuristic: bool, label: str = "") -> None:
-        self.link_edge(DEdge(src.id, dst.id, kind, label, heuristic))
+        self.link_edge(DEdge(self.prefix + src.id, self.prefix + dst.id, kind, label, heuristic))
 
     def layer_zero(self, start: Node) -> list[Node]:
         """The layer-0 nodes (§1), with the edges between them recorded."""
@@ -509,7 +591,7 @@ class _Out:
             for top in tops[: self.limit]:
                 out.append(top)
                 self.link(start, top, "contains", False)
-        self.targets[start.id] = [n.id for n in out[1:]]
+        self.targets[self.prefix + start.id] = [self.prefix + n.id for n in out[1:]]
         return out
 
     def _member(self, typ: Node, member: str) -> Node | None:
@@ -559,20 +641,60 @@ class _Out:
                     self.routes.append((found, *pair))
         return self.routes
 
+    def rpc_table(self) -> list[tuple[Node, str, str, str]]:
+        """The `grpc:` routes of this repository (a proto file's and the code's) as `(node, package, service, folded
+        method)`, a key that fails its grammar left out."""
+        if self.rpcs is None:
+            self.rpcs = []
+            try:
+                found_routes = graph_store.nodes_of(self.conn, "route", cap=ROUTES_MAX)
+            except sqlite3.Error:
+                found_routes = []
+            for found in found_routes:
+                if found.name.startswith(graph_http.GRPC) and rpc_path_ok(found.name[len(graph_http.GRPC):]):
+                    self.rpcs.append((found, *_rpc_parts(found.name[len(graph_http.GRPC):])))
+        return self.rpcs
+
+    def _grpc_matches(self, path: str) -> list[Node]:
+        """The `grpc:` routes a `grpcsvc:<path>` call reaches: the same service and method (the first letter of a method
+        compared as a lower case), and the same package when the call names one. The route of the call's own path
+        first, then a package match, then the rest; each by id; at most `ROUTES_PER_CALL`."""
+        package, service, method = _rpc_parts(path)
+        scored = []
+        for found, there, name, called in self.rpc_table():
+            if name != service or called != method or (package and there != package):
+                continue
+            scored.append((0 if found.name == graph_http.GRPC + path else 1 if package else 2, found.id, found))
+        return [r for _, _, r in sorted(scored, key=lambda t: t[:2])[: graph_http.ROUTES_PER_CALL]]
+
     def matches(self, call: Node) -> list[Node]:
-        """The routes a call node reaches (K3c's rule): at most `ROUTES_PER_CALL`, the most segments compared first."""
+        """The routes a call node reaches, at most `ROUTES_PER_CALL`. An HTTP call is K3c's rule (the most segments
+        compared first); a gRPC call is `_grpc_matches`; a message call reaches the routes named `msg:<name>`."""
         if call.id not in self.matched:
-            pair = graph_http.split_key(call.name, graph_http.CALL)
-            scored = []
-            for found, method, template in self.route_table() if pair is not None else ():
-                compared = graph_http.match(pair[0], pair[1], method, template)
-                if compared:
-                    scored.append((-compared, found.id, found))
-            self.matched[call.id] = [r for _, _, r in sorted(scored, key=lambda t: t[:2])[: graph_http.ROUTES_PER_CALL]]
+            found: list[Node] = []
+            kind = _call_kind(call.name)
+            if kind == "grpc":
+                found = self._grpc_matches(call.name[len(GRPC_WANT):])
+            elif kind == "msg":
+                try:
+                    found = graph_store.nodes_of(self.conn, "route", name=graph_http.MSG + call.name[len(MSG_WANT):],
+                                                 cap=graph_http.ROUTES_PER_CALL)
+                except sqlite3.Error:
+                    found = []
+            else:
+                pair = graph_http.split_key(call.name, graph_http.CALL)
+                scored = []
+                for route_node, method, template in self.route_table() if pair is not None else ():
+                    compared = graph_http.match(pair[0], pair[1], method, template)
+                    if compared:
+                        scored.append((-compared, route_node.id, route_node))
+                found = [r for _, _, r in sorted(scored, key=lambda t: t[:2])[: graph_http.ROUTES_PER_CALL]]
+            self.matched[call.id] = found
         return self.matched[call.id]
 
     def call_nodes(self, node: Node, symbols: list[Node]) -> list[Node]:
-        """The HTTP calls stored for `node`'s file whose line `node` is the innermost symbol holding (§6)."""
+        """The calls stored for `node`'s file (HTTP, gRPC and message) whose line `node` is the innermost symbol holding
+        (§6). A call node's id is `<want key>@<path>:<line>`."""
         if node.path not in self.calls:
             try:
                 self.calls[node.path] = graph_store.calls_of(self.conn, node.path)
@@ -580,21 +702,21 @@ class _Out:
                 self.calls[node.path] = []
         out = []
         for key, line in self.calls[node.path]:
-            pair = graph_http.split_key(key, graph_http.CALL)
-            if pair is None or not node.line <= line <= node.end:
+            if not want_ok(key) or not node.line <= line <= node.end:
                 continue
             holding = [s for s in symbols if s.line <= line <= s.end]
             if not holding or min(holding, key=lambda s: (s.end - s.line, s.id)).id != node.id:
                 continue
-            out.append(Node(f"call:{pair[0]}:{pair[1]}@{node.path}:{line}", "call", key, node.path, line, line, "code", "", ""))
+            out.append(Node(f"{key}@{node.path}:{line}", "call", key, node.path, line, line, "code", "", ""))
         return out
 
     def steps(self, node: Node) -> list[_Step]:
         """What `node` reaches in one step, each target once (§1)."""
         if node.kind == "call":
-            return [_Step(DEdge(node.id, r.id, "http", "http", True), r) for r in self.matches(node)]
+            kind = _call_kind(node.name)
+            return [_Step(DEdge(node.id, r.id, kind, kind, True), r) for r in self.matches(node)]
         if node.kind == "route":  # reached by a step: the flow goes on through its handlers
-            if self.layers.get(node.id) == 0:
+            if self.layers.get(self.prefix + node.id) == 0:
                 return []
             found, inferred = _handlers(self.conn, node, self.cache)
             if inferred:
@@ -613,14 +735,16 @@ class _Out:
 
         if not _is_type(symbols, node):
             calls = self._reach(node, "calls")
-            for far, heuristic in sorted(calls, key=lambda t: _is_type(_symbols_at(self.conn, t[0].path, self.cache), t[0])):
+            # a `calls` edge to a route is a message or gRPC call: it is shown through its call node (below), not twice
+            for far, heuristic in sorted((c for c in calls if c[0].kind != "route"),
+                                         key=lambda t: _is_type(_symbols_at(self.conn, t[0].path, self.cache), t[0])):
                 put(far, "calls", heuristic)
             for far, heuristic in self._reach(node, "stores"):
                 put(far, "stores", heuristic, leaf=True)
             for far, heuristic in self._reach(node, "renders"):
                 put(far, "renders", heuristic, leaf=far.kind in FILE_KINDS)
         for call in self.call_nodes(node, symbols):
-            put(call, "http", True)
+            put(call, _call_kind(call.name), True)
         fan: dict[str, tuple[Node, bool]] = {}
 
         def branch(far: Node, heuristic: bool) -> None:
@@ -650,34 +774,109 @@ class _Out:
                 put(far, "references", heuristic)
         return list(out.values())
 
+    def _edge(self, edge: DEdge) -> DEdge:
+        """`edge`, made by one of this walker's steps with store ids, under the budget's keys."""
+        if not self.prefix:
+            return edge
+        return dataclasses.replace(edge, src=self.prefix + edge.src, dst=self.prefix + edge.dst)
+
+    def sibling(self, provider: str) -> _Out | None:
+        """The walker for `provider`'s store: this walk's own when `provider` is this repository (Decision 6), else the
+        store `opener` gives, asked for once per provider and only while fewer than `SIBLINGS_MAX` are open. None when
+        there is no store (the opener gave none, refused or failed, or the cap is reached)."""
+        root = self.root
+        if provider == root.here:
+            return root
+        if provider in root.opened:
+            return root.opened[provider]
+        if root.open_count >= SIBLINGS_MAX or root.opener is None or root.links is None:
+            return None
+        try:
+            conn = root.opener(provider)
+        except (sqlite3.Error, OSError):
+            conn = None
+        walker = None
+        if conn is not None:
+            root.open_count += 1
+            walker = _Out(conn, self.depth, self.max_nodes, self.all_edges, root=root, member=provider,
+                          label=graph_impact.label(root.links.repos[provider]))
+        root.opened[provider] = walker
+        return walker
+
+    def _landing(self, key: str) -> Node | None:
+        """The route this store names `key`: the first non-model `route` node, by id, whose path is a safe one."""
+        try:
+            found = graph_store.nodes_of(self.conn, "route", name=key, cap=SIBLING_ROUTES_MAX)
+        except (sqlite3.Error, graph_store.Unusable):
+            return None
+        return next((n for n in found if n.trust != "model" and graph_link.safe_path(n.path)), None)
+
+    def crossings(self, call: Node, final: bool) -> list[_Step]:
+        """The steps from a call node into the repositories `links` declares for it (K9d §1): each row of this
+        repository whose consumer path, grain and line are the call's, passing `graph_impact.safe_row`. A row whose
+        provider has the route lands on it (`final` is the last layer: the step is still counted for `cut`); one whose
+        store is missing or has no such route becomes a terminal link under the call (not on the last layer, where it
+        would be a node past the depth). Each row dealt with here is not shown again by `_link_nodes`."""
+        root = self.root
+        links = root.links
+        if root.opener is None or links is None or call.kind != "call":
+            return []
+        kind = _call_kind(call.name)
+        grain = "message" if kind == "msg" else kind
+        rows = [r for r in links.rows if r.consumer == self.member and r.consumer_path == call.path and r.grain == grain
+                and r.line == call.line and r.provider != self.member and r.provider in links.repos
+                and graph_impact.safe_row(r, links.repos)]
+        rows.sort(key=lambda r: (r.provider, r.key, r.provider_path))
+        ckey = self.prefix + call.id
+        out: list[_Step] = []
+        for row in rows:
+            there = self.sibling(row.provider)
+            landing = there._landing(row.key) if there is not None else None
+            if landing is None:
+                if not final:
+                    root.handled.add(row)
+                    root.terminals.append((ckey, row, "" if there is None else NO_SIBLING_ROUTE))
+                continue
+            root.handled.add(row)
+            edge = DEdge(ckey, there.prefix + landing.id, "link", row.grain, row.confidence == "heuristic",
+                         evidence="declared")
+            out.append(_Step(edge, landing, walker=there))
+        return out
+
     def run(self, start: Node) -> None:
-        frontier = [n for n in self.layer_zero(start) if self.add(n, 0)]
+        frontier = [(self, n) for n in self.layer_zero(start) if self.add(n, 0)]
         for layer in range(self.depth + 1):
-            fresh: list[Node] = []
-            for node in frontier:
+            fresh: list[tuple[_Out, Node]] = []
+            for walker, node in frontier:
                 if self.stopped:
                     return
-                if node.id in self.leaves:
+                key = walker.prefix + node.id
+                if key in self.leaves:
                     continue
-                steps = self.steps(node)
-                self.targets.setdefault(node.id, []).extend(s.far.id for s in steps)
+                steps = walker.steps(node)
+                if walker.prefix:  # a sibling's node is shown only by a path that is safe to print
+                    steps = [s for s in steps if graph_link.safe_path(s.far.path)]
+                steps += walker.crossings(node, layer >= self.depth)
+                self.targets.setdefault(key, []).extend((s.walker or walker).prefix + s.far.id for s in steps)
                 if layer >= self.depth:
                     continue
                 for step in steps:
+                    there = step.walker or walker
                     if step.leaf:
-                        self.leaves.add(step.far.id)
-                    if self.add(step.far, layer + 1):
-                        fresh.append(step.far)
-                    self.link_edge(step.edge)
+                        self.leaves.add(there.prefix + step.far.id)
+                    if there.add(step.far, layer + 1):
+                        fresh.append((there, step.far))
+                    self.link_edge(step.edge if step.walker is not None else walker._edge(step.edge))
             frontier = fresh
 
     def dnodes(self, why: dict[str, tuple[Why, ...]] | None = None) -> dict[str, DNode]:
         out = {}
         for key, node in self.kept.items():
+            walker = self.owner[key]
             cut = len({t for t in self.targets.get(key, ()) if t not in self.kept})
             out[key] = DNode(key, node.kind, _flow_label(node), self.layers[key], path=node.path, line=node.line,
-                             leaves=node.kind == "call" and not self.matches(node),
-                             branches=self.branches.get(key, 0), cut=cut, why=(why or {}).get(key, ()))
+                             repo=walker.label, leaves=node.kind == "call" and not walker.matches(node),
+                             branches=walker.branches.get(node.id, 0), cut=cut, why=(why or {}).get(key, ()))
         return out
 
 
@@ -733,7 +932,11 @@ class _In(_Out):
             for far, heuristic in self._sources(node, "renders"):
                 put(far, "renders", heuristic)
             return list(out.values())
-        if node.kind != "symbol":  # a route is a stop
+        if node.kind == "route" and node.name.startswith((graph_http.MSG, graph_http.GRPC)):
+            for far, heuristic in self._sources(node, "calls", ("symbol",)):  # the methods that publish it or call it
+                put(far, "calls", heuristic)
+            return list(out.values())
+        if node.kind != "symbol":  # an HTTP route is a stop
             return []
         symbols = _symbols_at(self.conn, node.path, self.cache)
         for kind in ("calls", "stores", "renders", "binds"):  # `binds` here is a mediator's request, or a type's binder
@@ -848,40 +1051,58 @@ def _take(found: list[Why], kind: str, ref: str) -> None:
 
 def flow(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int, links: graph_links.LinkSet | None,
          here: str, *, direction: str = "out", all_edges: bool = False, why: bool = False,
-         include_tests: bool = False) -> Subgraph:
+         include_tests: bool = False, siblings: Callable[[str], sqlite3.Connection | None] | None = None) -> Subgraph:
     """The flow view (K9b §1): from a route its handlers, from a symbol the symbol, from a file its top-level symbols,
     then by layer what each node calls, stores, renders and binds (through the interface hop), up to `depth` and
     `max_nodes` nodes kept in breadth-first order; `more` counts what the cap dropped. With `links`, a `link` node for
     each place a file of the walk reaches into another repository of the workspace (`here` is this repository's member
     id). Stops at `HARD_STOP * max_nodes` nodes seen. `ValueError` for a `direction` not in `DIRECTIONS`; a store row
     that cannot be read is skipped. With `direction="in"` the same edges are walked backwards (§2). `tests` lists the
-    tests that reach the walk (always for `in`, for `out` with `include_tests`); `why` fills each kept node's pointers."""
+    tests that reach the walk (always for `in`, for `out` with `include_tests`); `why` fills each kept node's pointers.
+
+    `siblings` (K9d, `out` only, with `links`) opens another repository's store by its member id, or gives None. A call
+    node then goes on, for each row of `links` declared for it, into the provider's route and what that handles, under
+    the same depth, cap and hard stop; at most `SIBLINGS_MAX` stores are opened. A sibling's node carries its own
+    path and line and a label rebuilt from checked values, never `why` or tests. `here` of the result is this
+    repository's label when a crossing was made."""
     if direction not in DIRECTIONS:
         raise ValueError(f"direction is one of {', '.join(DIRECTIONS)}")
     start = root.node
     if start is None:
         return Subgraph("flow", (), (), (_indexed(conn, ""),), False, direction)
     walk = (_In if direction == "in" else _Out)(conn, depth, max_nodes, all_edges)
+    if siblings is not None and links is not None and direction == "out":
+        walk.enable(siblings, links, here)
     walk.run(start)
-    nodes = walk.dnodes(_why(conn, walk.kept) if why else None)
-    tests, tests_total = _tests(conn, walk.kept) if direction == "in" or include_tests else ((), 0)
+    mine = {key: node for key, node in walk.kept.items() if walk.owner[key] is walk}  # not a sibling's
+    nodes = walk.dnodes(_why(conn, mine) if why else None)
+    tests, tests_total = _tests(conn, mine) if direction == "in" or include_tests else ((), 0)
     edges = dict(walk.edges)
     stopped = walk.stopped
     indexed = [_indexed(conn, "")]
+    for provider, other in sorted(walk.opened.items()):
+        if other is not None and links is not None:
+            indexed.append(_indexed(other.conn, graph_impact.label(links.repos[provider])))
     if links is not None:
-        extra, link_edges, providers, cut = _link_nodes(walk.kept, walk.layers, links, here, walk.limit,
-                                                        max(walk.limit - len(nodes), 0))
+        extra, link_edges, providers, cut = _link_nodes(mine, walk.layers, links, here, walk.limit,
+                                                        max(walk.limit - len(nodes), 0), handled=walk.handled,
+                                                        terminals=walk.terminals, total=len(nodes))
         nodes.update(extra)
         edges.update(link_edges)
         stopped = stopped or cut
         for provider in sorted(providers):
             repo = links.repos[provider]
+            if any(i.repo == graph_impact.label(repo) for i in indexed):
+                continue
             commit = repo.commit if isinstance(repo.commit, str) else ""
             indexed.append(Indexed(graph_impact.label(repo), commit[:8] if graph_links.COMMIT.fullmatch(commit) else "",
                                    graph_impact.indexed_on(repo.built_at)))
     kept = tuple(e for k, e in sorted(edges.items()) if e.src in nodes and e.dst in nodes and e.src != e.dst)
+    crossed = any(e.evidence == "declared" for e in kept)  # a crossing edge whose two ends both survived the cap
     return Subgraph("flow", tuple(nodes.values()), kept, tuple(sorted(indexed, key=lambda i: i.repo)), stopped, direction,
-                    tests=tests, tests_total=tests_total, fallback=tuple(sorted(walk.fallback)), more=len(walk.dropped))
+                    tests=tests, tests_total=tests_total, fallback=tuple(sorted(walk.fallback)), more=len(walk.dropped),
+                    here=graph_impact.label(links.repos[here]) if crossed and links is not None and here in links.repos
+                    else "")
 
 
 class _Trace:

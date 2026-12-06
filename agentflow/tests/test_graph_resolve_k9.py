@@ -15,9 +15,9 @@ from agentflow.tests.test_graph_resolve import Idx, _edges
 from agentflow.tests.test_graph_resolve_jvm import CS, Counting
 
 
-def _cs(package, imports=(), defs=(), refs=(), binds=(), routes=(), wires=()):
+def _cs(package, imports=(), defs=(), refs=(), binds=(), routes=(), wires=(), calls=()):
     return Facts(lang="csharp", package=package, imports=tuple(imports), defs=tuple(defs), refs=tuple(refs),
-                 binds=tuple(binds), routes=tuple(routes), wires=tuple(wires))
+                 binds=tuple(binds), routes=tuple(routes), wires=tuple(wires), calls=tuple(calls))
 
 
 def _iface(name, line=1, end=50): return Def(name, "class", line, end, f"public interface {name}", "", True)
@@ -783,3 +783,146 @@ def test_every_key_a_razor_file_resolution_asks_is_wanted():
     want = wanted("Pages/Orders/Edit.cshtml", page)
     for key in spy.asked:
         assert key in want or key.startswith("type:csharp:") and f"ns:csharp:{key[12:].rpartition('.')[0]}" in want, key
+
+
+# --------------------------------------------------------------------------- K9d: message and gRPC routes
+
+def _msg(name, line=3, handler=""): return Route("msg", "", name, "", line, f"consume {name}", "", handler)
+def _publish(name, line): return Call("", name, line, "client", "msg")
+def _grpc_call(path, line): return Call(path.split("/")[1], path, line, "client", "grpc")
+
+
+def _proto(package="shop", service="Orders", method="Reserve"):
+    owner = f"{package}.{service}" if package else service
+    return Facts(lang="proto", package=package, routes=(Route("rpc", method, f"{owner}/{method}", "", 3, f"rpc {method}", ""),))
+
+
+def _js(defs=(), calls=(), routes=()):
+    return Facts(lang="javascript", defs=tuple(defs), calls=tuple(calls), routes=tuple(routes))
+
+
+def test_msg_route_key_and_handled_by():
+    consumer = _cs("App", defs=[_cls("OrderConsumer"), _meth("OrderConsumer.Consume", 3, 9)],
+                   routes=[_msg("type:OrderPlaced", 3, "OrderConsumer.Consume")])
+    nodes, _ = resolve("r", "C.cs", consumer, Idx({"C.cs": consumer}))
+    assert "r:route:C.cs#msg:type:OrderPlaced" in {n.id for n in nodes}
+    assert _kind("C.cs", consumer, {"C.cs": consumer}, "handled_by") == [
+        ("C.cs#msg:type:OrderPlaced", "C.cs#OrderConsumer.Consume", "exact")]
+    lambda_ = _cs("App", defs=[_cls("Worker"), _meth("Worker.Run", 3, 9)], routes=[_msg("orders.placed", 5)])
+    assert _kind("W.cs", lambda_, {"W.cs": lambda_}, "handled_by") == [("W.cs#msg:orders.placed", "W.cs#Worker.Run", "heuristic")]
+
+
+def test_publish_calls_each_consumer_in_the_repository():
+    place = _cs("App", defs=[_cls("A"), _meth("A.Place", 2, 8)], calls=[_publish("orders.placed", 5)])
+    other = _cs("App", defs=[_cls("B"), _meth("B.On", 2, 8)], routes=[_msg("orders.placed", 3, "B.On")])
+    files = {"A.cs": place, "B.cs": other}
+    assert _kind("A.cs", place, files, "calls") == [("A.cs#A.Place", "B.cs#msg:orders.placed", "heuristic")]
+    outside = _cs("App", defs=[_cls("A"), _meth("A.Place", 2, 8)], calls=[_publish("orders.placed", 20)])
+    files = {"A.cs": outside, "B.cs": other}
+    assert _kind("A.cs", outside, files, "calls") == []
+    assert _kind("A.cs", outside, files, "references") == [("A.cs#", "B.cs#msg:orders.placed", "heuristic")]
+    own = _cs("App", defs=[_cls("A"), _meth("A.Place", 2, 8), _meth("A.On", 10, 12)],
+              routes=[_msg("orders.placed", 10, "A.On")], calls=[_publish("orders.placed", 5)])
+    assert _kind("A.cs", own, {"A.cs": own}, "calls") == [("A.cs#A.Place", "A.cs#msg:orders.placed", "heuristic")]  # this file too
+
+
+def test_a_literal_name_never_matches_a_type_name():
+    place = _cs("App", defs=[_cls("A"), _meth("A.Place", 2, 8)], calls=[_publish("OrderPlaced", 5)])
+    other = _cs("App", defs=[_cls("B"), _meth("B.On", 2, 8)], routes=[_msg("type:OrderPlaced", 3, "B.On")])
+    files = {"A.cs": place, "B.cs": other}
+    got = _edges("A.cs", place, Idx(files))
+    assert not [e for e in got if e[0] in ("calls", "references") and "msg:" in e[2]]
+
+
+def test_grpc_call_matches_with_the_first_letter_folded():
+    files = {"orders.proto": _proto()}
+    for written, want in (("Orders/reserve", [("client.js#run", "orders.proto#grpc:shop.Orders/Reserve", "heuristic")]),
+                          ("Orders/Reserve", [("client.js#run", "orders.proto#grpc:shop.Orders/Reserve", "heuristic")]),
+                          ("Orders/reServe", [])):
+        client = _js(defs=[Def("run", "function", 1, 9, "", "", False)], calls=[_grpc_call(written, 3)])
+        assert _kind("client.js", client, {**files, "client.js": client}, "calls") == want, written
+    named = _js(defs=[Def("run", "function", 1, 9, "", "", False)], calls=[_grpc_call("other.Orders/reserve", 3)])
+    assert _kind("client.js", named, {**files, "client.js": named}, "calls") == []  # a named package must be the route's
+    right = _js(defs=[Def("run", "function", 1, 9, "", "", False)], calls=[_grpc_call("shop.Orders/reserve", 3)])
+    assert len(_kind("client.js", right, {**files, "client.js": right}, "calls")) == 1
+
+
+def _server(handler="OrdersService.Reserve"):
+    return _cs("App", defs=[_cls("OrdersService"), _meth("OrdersService.Reserve", 4, 8)],
+               routes=[Route("rpc", "Reserve", "Orders/Reserve", "", 4, "rpc Reserve", "", handler)])
+
+
+def test_server_override_with_and_without_the_proto():
+    server = _server()
+    alone = {"Svc.cs": server}
+    nodes, edges = resolve("r", "Svc.cs", server, Idx(alone))
+    assert "r:route:Svc.cs#grpc:Orders/Reserve" in {n.id for n in nodes}
+    assert derived_keys("Svc.cs", server, Idx(alone)) == {"grpc:Orders/Reserve", "grpcm:Orders/reserve"}
+    assert _kind("Svc.cs", server, alone, "handled_by") == [("Svc.cs#grpc:Orders/Reserve", "Svc.cs#OrdersService.Reserve", "exact")]
+    both = {"Svc.cs": server, "orders.proto": _proto()}
+    nodes, edges = resolve("r", "Svc.cs", server, Idx(both))
+    assert not [n for n in nodes if n.kind == "route"] and not [e for e in edges if e.dst.endswith("grpc:Orders/Reserve")]
+    assert derived_keys("Svc.cs", server, Idx(both)) == frozenset()
+    assert _kind("Svc.cs", server, both, "handled_by") == [
+        ("orders.proto#grpc:shop.Orders/Reserve", "Svc.cs#OrdersService.Reserve", "exact")]
+    several = {**both, "more.proto": _proto("other")}
+    assert _kind("Svc.cs", server, several, "handled_by") == [
+        ("more.proto#grpc:other.Orders/Reserve", "Svc.cs#OrdersService.Reserve", "heuristic"),
+        ("orders.proto#grpc:shop.Orders/Reserve", "Svc.cs#OrdersService.Reserve", "heuristic")]
+    nameless = _server(handler="")  # no handler: the route stands, and nothing is handled
+    assert _kind("Svc.cs", nameless, {"Svc.cs": nameless}, "handled_by") == []
+
+
+def test_wants_and_provides_of_the_new_kinds():
+    publisher = _cs("App", defs=[_cls("A"), _meth("A.Place", 2, 8)],
+                    calls=[_publish("orders.placed", 5), _grpc_call("shop.Orders/Reserve", 6)])
+    assert {"msgcall:orders.placed", "msg:orders.placed", "grpcsvc:shop.Orders/Reserve", "grpcm:Orders/reserve"} <= wanted("A.cs", publisher)
+    assert not any(key.startswith("call:") for key in wanted("A.cs", publisher))  # neither is an HTTP call
+    assert "grpcm:Orders/reserve" in wanted("Svc.cs", _server())  # a code route asks whether a proto owns its method
+    assert "grpcm:Orders/reserve" in provided("orders.proto", _proto())
+    assert "grpcm:Orders/reserve" in provided("orders.proto", _proto(package=""))
+    assert "grpc:shop.Orders/Reserve" in provided("orders.proto", _proto())
+    consumer = _cs("App", routes=[_msg("orders.placed")])
+    assert "msg:orders.placed" in provided("B.cs", consumer)
+    assert "grpc:Orders/Reserve" not in provided("Svc.cs", _server())  # a code route's keys are derived, not plain
+
+
+def test_every_new_key_resolve_asks_is_wanted():
+    class Spy(Idx):
+        asked: set[str] = set()
+
+        def providers(self, key: str) -> list[str]:
+            self.asked.add(key)
+            return super().providers(key)
+
+    both = _cs("App", defs=[_cls("A"), _meth("A.Place", 2, 8), _cls("OrdersService"), _meth("OrdersService.Reserve", 20, 25)],
+               calls=[_publish("orders.placed", 5), _grpc_call("shop.Orders/Reserve", 6)],
+               routes=[Route("rpc", "Reserve", "Orders/Reserve", "", 20, "rpc Reserve", "", "OrdersService.Reserve")])
+    spy = Spy({"A.cs": both})
+    spy.asked = set()
+    resolve("r", "A.cs", both, spy)
+    assert {"msg:orders.placed", "grpcm:Orders/reserve"} <= spy.asked
+    assert spy.asked <= wanted("A.cs", both)
+
+
+def test_coarse_facts_make_no_message_or_grpc_edges():
+    place = _cs("App", defs=[_cls("A"), _meth("A.Place", 2, 8)], calls=[_publish("orders.placed", 5)])
+    other = _cs("App", defs=[_cls("B"), _meth("B.On", 2, 8)], routes=[_msg("orders.placed", 3, "B.On")])
+    _, edges = resolve("r", "A.cs", place, Idx({"A.cs": place, "B.cs": other}), coarse=True)
+    assert not [e for e in edges if e.dst.endswith("msg:orders.placed")]
+    _, edges = resolve("r", "B.cs", other, Idx({"A.cs": place, "B.cs": other}), coarse=True)
+    assert not [e for e in edges if e.kind == "handled_by"]
+
+
+def test_resolve_bounds_hold_for_5000_consumers():
+    from agentflow.graph_http import ROUTES_PER_CALL
+
+    place = _cs("App", defs=[_cls("A"), _meth("A.Place", 2, 8)], calls=[_publish("orders.placed", 5)])
+    many = {f"c{i}.cs": _cs("App", defs=[_cls("B"), _meth("B.On", 2, 8)], routes=[_msg("orders.placed", 3, "B.On")])
+            for i in range(5000)}
+    got = _kind("A.cs", place, {"A.cs": place, **many}, "calls")
+    assert len(got) == ROUTES_PER_CALL
+    one = _cs("App", defs=[_cls("B"), _meth("B.On", 2, 8)],
+              routes=[_msg("orders.placed", 3 + i % 5, "B.On") for i in range(5000)])
+    assert len(_kind("A.cs", place, {"A.cs": place, "B.cs": one}, "calls")) == 1
+    assert len(_kind("B.cs", one, {"A.cs": place, "B.cs": one}, "handled_by")) == 1

@@ -24,7 +24,8 @@ import re
 import sqlite3
 import stat
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -514,13 +515,44 @@ def _builds_of(conn: sqlite3.Connection, checkout: Path) -> bool:
 
 
 def _read(store: _Store, what: str, deadline: float | None) -> object:
-    """The store's offer or ask, read once, with the deadline checked before it and every
-    `graph_store.CHECK_EVERY` rows of it; raises what the read raises (the caller drops the store)."""
+    """The store's offer, ask or type names (`what` is `"offer"`, `"ask"` or `"types"`), read once, with the deadline
+    checked before it and, for an offer or an ask, every `graph_store.CHECK_EVERY` rows of it; raises what the read
+    raises (the caller drops the store)."""
     if what not in store.reads:
         _check(deadline)
-        reader: Callable = graph_store.offer if what == "offer" else graph_store.ask
-        store.reads[what] = reader(store.conn, store.member.id, check=functools.partial(_check, deadline))
+        if what == "types":
+            store.reads[what] = graph_store.type_names(store.conn)
+        else:
+            reader: Callable = graph_store.offer if what == "offer" else graph_store.ask
+            store.reads[what] = reader(store.conn, store.member.id, check=functools.partial(_check, deadline))
     return store.reads[what]
+
+
+def _reaches(rows: Sequence[graph_link.Row]) -> dict[str, set[str]]:
+    """For each consumer, the providers it takes code from: a `module` row, or a `package` row of an ecosystem where
+    the package is the module (`graph_link.FILE_ECOSYSTEMS`: npm, Go)."""
+    reach: dict[str, set[str]] = {}
+    for row in rows:
+        if row.grain == "module" or (row.grain == "package" and any(
+                row.key.startswith(f"pkg:{eco}/") for eco in graph_link.FILE_ECOSYSTEMS)):
+            reach.setdefault(row.consumer, set()).add(row.provider)
+    return reach
+
+
+def _shared_types(ends: tuple[str, str], reach: dict[str, set[str]], stores: dict[str, _Store],
+                  failed: set[str], deadline: float | None) -> frozenset[str]:
+    """The type names of every third member both ends of the pair reach (`_reaches`), each read once a relink. A
+    member whose read fails adds no names: the pair is still joined (and `BuildError(TIMED_OUT)` still propagates)."""
+    provider, consumer = ends
+    names: set[str] = set()
+    for third in sorted((reach.get(provider, set()) & reach.get(consumer, set())) - set(ends) - failed):
+        try:
+            names |= _read(stores[third], "types", deadline)  # type: ignore[arg-type]
+        except graph_build.BuildError:
+            raise
+        except _READ_ERRORS:
+            stores[third].reads["types"] = frozenset()  # not read again this relink
+    return frozenset(names)
 
 
 def relink(focus: str | None = None, *, deadline: float | None = None) -> RelinkResult:
@@ -565,13 +597,72 @@ def relink(focus: str | None = None, *, deadline: float | None = None) -> Relink
     return RelinkResult(joined, unchanged, len(links.rows), tuple(notes), len(skipped | failed))
 
 
+SIBLINGS_DEADLINE_S = 5.0  # the time one flow walk may spend opening sibling stores, from its first open
+
+
+@contextmanager
+def siblings(here: str) -> Iterator[Callable[[str], sqlite3.Connection | None]]:
+    """The opener `graph_walk.flow(siblings=...)` takes (K9d), for the walk of the member `here`: `open_member(id)` gives
+    that linked member's published store opened read-only by `_open` (its checked meta, `_builds_of` and commit check,
+    unchanged), or None. Lazy: nothing is read until the first call, which also starts the `SIBLINGS_DEADLINE_S` clock.
+    Gives None, and never raises, for a call inside a run (checked at every call: `graph_pin.ENV` or `AGENTFLOW_RUN` is
+    set), for `here` itself, a member that is not linked now, one `_refusals` names, one `_open` gives None or times out
+    for, one asked for once `graph_walk.SIBLINGS_MAX` stores are open, and any one asked for past the deadline. A member
+    is opened at most once and a None is remembered. A sibling's pack is read only by `_members`' share gate. Every
+    connection is closed on exit, also when the body raises."""
+    from agentflow import graph_pin, graph_walk  # graph_pin imports this module
+
+    opened: dict[str, sqlite3.Connection | None] = {}
+    deadline: float | None = None
+    read: tuple[dict[str, _Found], dict[str, str]] | None = None  # the members by id, and `_refusals`, read once
+
+    def open_member(member: str) -> sqlite3.Connection | None:
+        nonlocal deadline, read
+        try:
+            if graph_pin.ENV in os.environ or "AGENTFLOW_RUN" in os.environ:
+                return None
+            if member == here:
+                return None
+            if member in opened:
+                return opened[member]
+            if deadline is None:
+                deadline = time.monotonic() + SIBLINGS_DEADLINE_S
+            if time.monotonic() > deadline:
+                return None
+            if sum(conn is not None for conn in opened.values()) >= graph_walk.SIBLINGS_MAX:
+                return None
+            if read is None:
+                key, found, _, _ = _members()
+                read = ({e.member.id: e for e in found} if key else {}, _refusals(found) if key else {})
+            entry = read[0].get(member)
+            if entry is None or not entry.member.linked or member in read[1]:
+                opened[member] = None
+                return None
+            store = _open(entry, [], deadline)
+            opened[member] = None if store is None else store.conn
+            return opened[member]
+        except Exception:
+            opened.setdefault(member, None)
+            return None
+
+    try:
+        yield open_member
+    finally:
+        for conn in opened.values():
+            if conn is not None:
+                conn.close()
+
+
 def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None, deadline: float | None,
           notes: list[str], calls: frozenset[tuple[str, str]] = frozenset(),
           ) -> tuple[graph_links.LinkSet, int, int, set[str]]:
     """The new links from the open `stores`, the counts of pairs joined and kept, and the ids whose read failed.
 
     `calls` holds the `(consumer id, provider id)` pairs a `workspace.calls` line declares (`call_pairs`): only those
-    are joined with HTTP rows, and a pair whose recorded `calls` differs from it is joined again."""
+    are joined with HTTP, gRPC and message rows, and each is joined again at every relink, whatever its digests are and
+    whether or not `focus` is on it (its message rows depend on the type names of third members). Two passes: every
+    fresh pair is joined without the declared rows, then each declared one again with them and with the type names
+    of the third members both its ends reach, its rows replacing the first pass's."""
     ids = sorted(stores)
     old_rows: dict[tuple[str, str], list[graph_link.Row]] = {}
     for row in old.rows:
@@ -588,7 +679,9 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
             same = (before is not None and before.provider_digest == stores[provider].repo.digest
                     and before.consumer_digest == stores[consumer].repo.digest
                     and before.calls == ((consumer, provider) in calls))
-            if focus is not None and focus not in ends:
+            if (consumer, provider) in calls:
+                fresh.append(ends)
+            elif focus is not None and focus not in ends:
                 if before is not None:
                     kept.append(ends)  # joined at another repository's relink: left as it was
             elif same:
@@ -620,13 +713,22 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
         if not failed.isdisjoint(ends):
             continue
         provider, consumer = ends
-        http = (consumer, provider) in calls
-        rows, note = graph_link.link(stores[provider].reads["offer"], stores[consumer].reads["ask"],  # type: ignore[arg-type]
-                                     http=http)
+        rows, note = graph_link.link(stores[provider].reads["offer"], stores[consumer].reads["ask"])  # type: ignore[arg-type]
         pairs[ends] = graph_links.Pair(provider, consumer, stores[provider].repo.digest,
-                                       stores[consumer].repo.digest, note, http)
+                                       stores[consumer].repo.digest, note, False)
         rows_of[ends] = rows
         joined += 1
+    reach = _reaches([row for ends in sorted(rows_of) for row in rows_of[ends]])
+    for ends in fresh:
+        provider, consumer = ends
+        if (consumer, provider) not in calls or ends not in pairs:
+            continue
+        shared = _shared_types(ends, reach, stores, failed, deadline)
+        rows, note = graph_link.link(stores[provider].reads["offer"], stores[consumer].reads["ask"],  # type: ignore[arg-type]
+                                     declared=True, shared_types=shared)
+        pairs[ends] = graph_links.Pair(provider, consumer, stores[provider].repo.digest,
+                                       stores[consumer].repo.digest, note, True)
+        rows_of[ends] = rows
     out: list[graph_link.Row] = []
     cut = 0
     for ends in sorted(pairs):

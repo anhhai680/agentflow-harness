@@ -1508,3 +1508,237 @@ def test_diagram_repos_refusals(workspace, monkeypatch, capsys):
     write_user([workspace.lib, workspace.app, workspace.stray], graph=True)
     graph_links.links_path().unlink()
     assert diagram_repos(capsys) == (1, "error: no links yet: run `agentflow graph build --all`\n")
+
+
+# --------------------------------------------------------------------------- K9d: declared pairs and shared type names
+
+CONTRACTS_PACKAGE = [("provides", "pkg:nuget/Contracts", "Contracts/Contracts.csproj", "")]
+NEEDS_CONTRACTS = [("needs", "pkg:nuget/Contracts", "{dir}/{dir}.csproj", "")]
+TYPE_NODE = ("symbol", "OrderPlaced", "{path}", "public class OrderPlaced")
+
+
+def plant_links(repo: Path, *, provides=(), wants=(), nodes=()) -> None:
+    """Put link facts straight into the sibling's published store (no grammar needed) and move its link digest."""
+    conn = sqlite3.connect(store_of(repo))
+    try:
+        conn.executemany("INSERT OR IGNORE INTO provides (key, path) VALUES (?, ?)", provides)
+        conn.executemany("INSERT OR IGNORE INTO wants (key, path) VALUES (?, ?)", wants)
+        for kind, name, path, signature in nodes:
+            conn.execute("INSERT OR IGNORE INTO nodes (id, kind, name, path, line, end_line, trust, signature, text, blob)"
+                         " VALUES (?, ?, ?, ?, 1, 1, 'code', ?, '', '')", (f"k9d:{kind}:{name}:{path}", kind, name, path, signature))
+        conn.execute("UPDATE meta SET value = ? WHERE key = 'link_digest'", (graph_store.link_digest(conn),))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@dataclass
+class Messaging:
+    contracts: Path
+    web: Path
+    backend: Path
+
+    def id(self, repo: Path) -> str:
+        return member_id(repo)
+
+    def message_rows(self) -> list[tuple]:
+        return sorted((r.provider, r.consumer, r.key, r.consumer_path, r.provider_path, r.confidence)
+                      for r in links().rows if r.grain == "message")
+
+
+def messaging(tmp_path: Path, *, shared: bool, calls: list[str] | None = None) -> Messaging:
+    """`web` publishes the message type `OrderPlaced`, `backend` consumes it. With `shared` both take the type from
+    the `contracts` package; without it each of them defines its own copy and `contracts` is nobody's dependency."""
+    root = tmp_path / "k9d"
+    root.mkdir()
+    repos: dict[str, Path] = {}
+    for name in ("contracts", "web", "backend"):
+        src = tmp_path / f"src-{name}"
+        src.mkdir()
+        (src / "README.md").write_text(f"# {name}\n", encoding="utf-8")
+        repos[name] = git_repo(src, root / name, None)
+    write_user(list(repos.values()), graph=True, calls=calls if calls is not None else ["web -> backend"])
+    build_all()
+    plant_links(repos["contracts"], provides=[("ns:csharp:Orders.Contracts", "Contracts/OrderPlaced.cs"),
+                                              ("type:csharp:Orders.Contracts.OrderPlaced", "Contracts/OrderPlaced.cs")],
+                nodes=[*CONTRACTS_PACKAGE, (*TYPE_NODE[:2], "Contracts/OrderPlaced.cs", TYPE_NODE[3])])
+    plant_links(repos["web"], wants=[("msgcall:type:OrderPlaced", "Web/Publisher.cs")] + (
+        [("ns:csharp:Orders.Contracts", "Web/Publisher.cs")] if shared else []),
+        nodes=[(k, n, p.format(dir="Web"), s) for k, n, p, s in NEEDS_CONTRACTS] if shared
+        else [(*TYPE_NODE[:2], "Web/OrderPlaced.cs", TYPE_NODE[3])],
+        provides=[] if shared else [("type:csharp:Web.OrderPlaced", "Web/OrderPlaced.cs")])
+    plant_links(repos["backend"], provides=[("msg:type:OrderPlaced", "Backend/Consumer.cs")],
+                wants=[("ns:csharp:Orders.Contracts", "Backend/Consumer.cs")] if shared else [],
+                nodes=[(k, n, p.format(dir="Backend"), s) for k, n, p, s in NEEDS_CONTRACTS] if shared
+                else [(*TYPE_NODE[:2], "Backend/OrderPlaced.cs", TYPE_NODE[3])])
+    return Messaging(repos["contracts"], repos["web"], repos["backend"])
+
+
+def test_a_type_name_row_needs_a_shared_package(tmp_path):
+    ws = messaging(tmp_path, shared=True)
+    relink()
+    assert ws.message_rows() == [(ws.id(ws.backend), ws.id(ws.web), "msg:type:OrderPlaced", "Web/Publisher.cs",
+                                  "Backend/Consumer.cs", "heuristic")]
+    pair = links().pairs[(ws.id(ws.backend), ws.id(ws.web))]
+    assert pair.calls is True
+
+
+def test_a_copied_type_gives_no_row_even_when_declared(tmp_path):  # Decision 50
+    ws = messaging(tmp_path, shared=False)
+    relink()
+    assert ws.message_rows() == []
+    assert links().pairs[(ws.id(ws.backend), ws.id(ws.web))].calls is True  # joined, with no row
+
+
+def test_no_line_means_no_message_row_though_the_package_is_shared(tmp_path):
+    ws = messaging(tmp_path, shared=True, calls=[])
+    relink()
+    assert ws.message_rows() == []
+
+
+def test_every_declared_pair_is_joined_again_at_every_relink(tmp_path):
+    ws = messaging(tmp_path, shared=True)
+    relink()
+    contracts, ends = ws.id(ws.contracts), (ws.id(ws.backend), ws.id(ws.web))
+    result = relink(focus=contracts)  # contracts is on neither end of the declared pair
+    assert result.joined >= 1 and len(ws.message_rows()) == 1
+    plant(ws.contracts, "DELETE FROM provides WHERE key LIKE 'type:%'", "DELETE FROM nodes WHERE name = 'OrderPlaced'")
+    plant_links(ws.contracts)  # moves the digest, as a rebuild of the repository without the type does
+    assert relink(focus=contracts).joined >= 2  # the two pairs of contracts, and the declared pair again
+    assert ws.message_rows() == [] and links().pairs[ends].calls is True
+
+
+def test_relink_counts_with_a_declared_line(tmp_path):
+    messaging(tmp_path, shared=True)
+    relink()
+    second = relink()
+    assert second.joined == 1  # the declared pair, and no other
+    assert second.unchanged == 5
+
+
+# --- the sibling opener of a flow (K9d) ---
+
+
+@pytest.fixture
+def outside_a_run(monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+
+
+def spy_open(monkeypatch, after=None) -> list[str]:
+    """Record the id of each member `_open` is asked for; `after` runs once each call has returned."""
+    calls: list[str] = []
+    real = graph_workspace._open
+
+    def spy(entry, notes, deadline=None):
+        calls.append(entry.member.id)
+        got = real(entry, notes, deadline)
+        if after is not None:
+            after()
+        return got
+
+    monkeypatch.setattr(graph_workspace, "_open", spy)
+    return calls
+
+
+def test_siblings_opens_a_linked_member_once(workspace, outside_a_run, monkeypatch):
+    calls = spy_open(monkeypatch)
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert calls == []  # lazy: nothing is read until the first call
+        first = open_member(workspace.lib_id)
+        assert isinstance(first, sqlite3.Connection)
+        assert open_member(workspace.lib_id) is first
+        assert calls == [workspace.lib_id]
+        assert first.execute("SELECT COUNT(*) FROM nodes").fetchone()[0] > 0  # a usable, read-only store
+        with pytest.raises(sqlite3.OperationalError):
+            first.execute("DELETE FROM nodes")
+
+
+def test_siblings_refuses_here_unlinked_share_none_and_refused(workspace, outside_a_run, monkeypatch):
+    calls = spy_open(monkeypatch)
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert open_member(workspace.app_id) is None  # here
+        assert open_member("not-a-member") is None  # not linked
+    assert calls == []
+    set_pack(workspace.lib, pack_text({"enabled": True, "share": "none"}))
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert open_member(workspace.lib_id) is None  # share none: not linked
+    assert calls == []
+    set_pack(workspace.lib, pack_text({"enabled": True}))
+    monkeypatch.setattr(graph_workspace, "_refusals", lambda found: {workspace.lib_id: "refused"})
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert open_member(workspace.lib_id) is None
+        assert isinstance(open_member(workspace.stray_id), sqlite3.Connection)  # only the named member is refused
+    assert calls == [workspace.stray_id]
+
+
+def test_siblings_never_opens_inside_a_run(workspace, outside_a_run, monkeypatch):
+    calls = spy_open(monkeypatch)
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert isinstance(open_member(workspace.lib_id), sqlite3.Connection)
+        monkeypatch.setenv("AGENTFLOW_RUN", "")  # present, even when empty; checked at each call, so the next gives None
+        assert open_member(workspace.stray_id) is None
+        assert open_member(workspace.lib_id) is None  # even one it opened before
+    monkeypatch.delenv("AGENTFLOW_RUN")
+    monkeypatch.setenv("AGENTFLOW_GRAPH_SNAPSHOT", "")
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert open_member(workspace.lib_id) is None
+    assert calls == [workspace.lib_id]
+
+
+def test_siblings_deadline(workspace, outside_a_run, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(graph_workspace.time, "monotonic", lambda: now[0])
+    calls = spy_open(monkeypatch, after=lambda: now.__setitem__(0, now[0] + graph_workspace.SIBLINGS_DEADLINE_S + 1))
+    with graph_workspace.siblings(workspace.stray_id) as open_member:
+        first = open_member(workspace.lib_id)
+        assert isinstance(first, sqlite3.Connection)
+        assert open_member(workspace.app_id) is None  # past the deadline taken at the first call
+        assert open_member(workspace.app_id) is None
+        assert first.execute("SELECT COUNT(*) FROM nodes").fetchone()[0] > 0  # the first stays usable
+    assert calls == [workspace.lib_id]
+
+
+def test_siblings_deadline_passing_inside_open_gives_none(workspace, outside_a_run, monkeypatch):
+    def late(entry, notes, deadline=None):
+        raise graph_build.BuildError(graph_build.TIMED_OUT)
+
+    monkeypatch.setattr(graph_workspace, "_open", late)
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert open_member(workspace.lib_id) is None  # never raises
+
+
+def test_siblings_cap(workspace, outside_a_run, monkeypatch):
+    from agentflow import graph_walk
+
+    monkeypatch.setattr(graph_walk, "SIBLINGS_MAX", 1)
+    calls = spy_open(monkeypatch)
+    with graph_workspace.siblings(workspace.stray_id) as open_member:
+        assert isinstance(open_member(workspace.lib_id), sqlite3.Connection)
+        assert open_member(workspace.app_id) is None
+        assert open_member(workspace.lib_id) is not None  # an open member stays reachable
+    assert calls == [workspace.lib_id]
+
+
+def test_siblings_remembers_a_none(workspace, outside_a_run, monkeypatch):
+    calls = spy_open(monkeypatch)
+    monkeypatch.setattr(graph_workspace, "_refusals", lambda found: {workspace.lib_id: "refused"})
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        assert open_member(workspace.lib_id) is None and open_member(workspace.lib_id) is None
+    assert calls == []
+
+
+def test_siblings_closes_on_exit(workspace, outside_a_run):
+    with graph_workspace.siblings(workspace.app_id) as open_member:
+        conn = open_member(workspace.lib_id)
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT 1")
+
+
+def test_siblings_closes_after_an_exception(workspace, outside_a_run):
+    with pytest.raises(RuntimeError):
+        with graph_workspace.siblings(workspace.app_id) as open_member:
+            conn = open_member(workspace.lib_id)
+            raise RuntimeError("boom")
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT 1")
