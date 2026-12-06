@@ -80,6 +80,8 @@ function mapPairAngle(i, j) {
 // The force layout. A node starts at start[id], else at its seed. Pinned ids never move. The result is
 // {id: [x, y]}. It reads no random source and no clock, so one answer gives one picture.
 function mapLayout(answer, steps, start = {}, pinned = []) {
+  // Local copies: the loops below call these millions of times, and a global lookup can be slow (a vm context).
+  const { sqrt, cos, sin } = Math;
   const nodes = answer.nodes || [];
   const n = nodes.length;
   const at = new Map(nodes.map((nd, i) => [nd.id, i]));
@@ -130,11 +132,11 @@ function mapLayout(answer, steps, start = {}, pinned = []) {
         let d2 = dx * dx + dy * dy;
         if (d2 > REPULSION_RANGE2) continue;  // too far to matter: skips the square root for most pairs
         if (d2 < 1e-9) {
-          dx = Math.cos(mapPairAngle(i, j));
-          dy = Math.sin(mapPairAngle(i, j));
+          dx = cos(mapPairAngle(i, j));
+          dy = sin(mapPairAngle(i, j));
           d2 = 1;
         }
-        const d = Math.sqrt(d2);
+        const d = sqrt(d2);
         let push = REPULSION / (d2 > REPULSION_FLOOR ? d2 : REPULSION_FLOOR);
         const overlap = ri + radius[j] - d;
         if (overlap > 0) push += COLLISION * overlap;
@@ -151,7 +153,7 @@ function mapLayout(answer, steps, start = {}, pinned = []) {
     for (const [a, b] of links) {
       const dx = x[b] - x[a];
       const dy = y[b] - y[a];
-      const d = Math.sqrt(dx * dx + dy * dy) || 1;
+      const d = sqrt(dx * dx + dy * dy) || 1;
       const pull = SPRING * (d - SPRING_LENGTH);
       fx[a] += (pull * dx) / d;
       fy[a] += (pull * dy) / d;
@@ -168,7 +170,7 @@ function mapLayout(answer, steps, start = {}, pinned = []) {
       if (fixed[i]) continue;
       vx[i] = (vx[i] + fx[i]) * DAMPING;
       vy[i] = (vy[i] + fy[i]) * DAMPING;
-      const speed = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
+      const speed = sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
       if (speed > STEP_MAX) {
         vx[i] = (vx[i] * STEP_MAX) / speed;
         vy[i] = (vy[i] * STEP_MAX) / speed;
@@ -184,12 +186,12 @@ function mapLayout(answer, steps, start = {}, pinned = []) {
         if (fixed[i] && fixed[j]) continue;
         const dx = x[i] - x[j];
         const dy = y[i] - y[j];
-        const d = Math.sqrt(dx * dx + dy * dy);
+        const d = sqrt(dx * dx + dy * dy);
         const least = radius[i] + radius[j] + SEPARATE_GAP;
         if (d >= least) continue;
         const same = d < 1e-9;  // on one point: part along a fixed direction
-        const ux = same ? Math.cos(mapPairAngle(i, j)) : dx / d;
-        const uy = same ? Math.sin(mapPairAngle(i, j)) : dy / d;
+        const ux = same ? cos(mapPairAngle(i, j)) : dx / d;
+        const uy = same ? sin(mapPairAngle(i, j)) : dy / d;
         const shift = (least - (same ? 0 : d)) / (fixed[i] || fixed[j] ? 1 : 2);
         if (!fixed[i]) {
           x[i] += ux * shift;

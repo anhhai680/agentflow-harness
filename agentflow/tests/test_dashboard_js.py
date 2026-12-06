@@ -2573,6 +2573,14 @@ def test_graph_load_asks_the_chosen_repository_and_sends_no_stale_target():
         assert got[0] == [f"/api/graph/choices?list={name}&repo=r1", "r1"]
 
 
+def test_graph_open_a_repository_goes_to_its_module_map_through_routehash():
+    got = js(GR, """location = {hash: ''}; graphUi.served = [{id: 'a+b', name: 'web'}];
+      graphAct({open: 'a+b'}, null); const opened = location.hash;
+      location.hash = ''; graphAct({open: 'unknown'}, null);   // no served repository by that name: nowhere to go
+      [opened, location.hash, parseRoute(opened).repo, parseRoute(opened).graph.view]""", None)
+    assert got == ["#/repo/a%2Bb/graph/module", "", "a+b", "module"]
+
+
 def test_graph_choices_ask_nothing_without_a_served_repository():
     got = js_async(GR, GRAPH_DOM + """var calls = [], out = made('div'); $ = () => out; history = {replaceState() {}};
       api = async (path) => { calls.push(path); return {}; }; graphUi.served = []; graphUi.repo = null; graphUi.view = 'module';

@@ -325,7 +325,7 @@ function graphAct(go, node) {
   if (go.expand) return graphExpand(node);
   if (go.open !== undefined) {
     const id = graphPageId(go.open);
-    if (id) location.hash = "#/repo/" + encodeURIComponent(id) + "/graph/module";
+    if (id) location.hash = routeHash({ view: "graph", repo: id, graph: { view: "module", repos: [], repo: "", target: "", cluster: "" } });
     return;
   }
   if (go.repo !== undefined) {
