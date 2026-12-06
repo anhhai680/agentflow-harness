@@ -1,0 +1,27 @@
+# Hand-written from docs/agentflow-issue-117-proposal.md (K9d-flow: "Design" 1 to 4, "Success criteria" 1), never
+# generated from the code's output. A failure in test_graph_k9d.py is a bug in the code, not in this file.
+#
+# The flow out of web's `POST /checkout` with `web -> backend` in the user's `workspace.calls`. What it holds:
+# - web: `MapPost("/checkout", CheckoutController.Post)`. The handler (static, so every client comes in as a parameter)
+#   makes an HTTP call (`POST /api/orders`), a gRPC call through the generated `Orders.OrdersClient` (`Orders/Reserve`,
+#   no package named) and publishes `new OrderPlaced(id)` (MassTransit: the message name is `type:OrderPlaced`).
+# - backend: `MapPost("/api/orders", OrdersEndpoint.Create)` (which stores through a `DbSet<Order>`), proto
+#   `shop.Orders/Reserve` with the override `OrdersService.Reserve`, and `OrderConsumer : IConsumer<OrderPlaced>`.
+# - contracts: the package both take `OrderPlaced` from. It is why the `msg:type:OrderPlaced` row exists, and web's file
+#   also gets K3a's terminal `module` link to it (that grain is not gated, so it is there with no declared line too).
+# Every edge is `[src repo, src label, dst repo, dst label, kind, grain, evidence]`: a repository is the label
+# `graph_impact.label` gives it ("" is the repository the command ran in), a crossing is the `link` edge from a call
+# node, whose grain is the row's and whose evidence is `declared`. A call node's label is what the call says.
+edges:
+  - ["", "route POST /checkout", "", "symbol CheckoutController.Post", handled_by, "", ""]
+  - ["", "symbol CheckoutController.Post", "", "calls POST /api/orders", http, "", ""]
+  - ["", "symbol CheckoutController.Post", "", "calls Orders/Reserve", grpc, "", ""]
+  - ["", "symbol CheckoutController.Post", "", "publishes msg:type:OrderPlaced", msg, "", ""]
+  - ["", "calls POST /api/orders", backend, "route POST /api/orders", link, http, declared]
+  - ["", "calls Orders/Reserve", backend, "route shop.Orders/Reserve", link, grpc, declared]
+  - ["", "publishes msg:type:OrderPlaced", backend, "route msg:type:OrderPlaced", link, message, declared]
+  - [backend, "route POST /api/orders", backend, "symbol OrdersEndpoint.Create", handled_by, "", ""]
+  - [backend, "route shop.Orders/Reserve", backend, "symbol OrdersService.Reserve", handled_by, "", ""]
+  - [backend, "route msg:type:OrderPlaced", backend, "symbol OrderConsumer.Consume", handled_by, "", ""]
+  - [backend, "symbol OrdersEndpoint.Create", backend, "symbol Order", stores, "", ""]
+  - ["", "route POST /checkout", "", "contracts: OrderPlaced.cs ns:csharp:Orders.Contracts", link, module, ""]

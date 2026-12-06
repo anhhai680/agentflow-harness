@@ -117,6 +117,55 @@ VIEW_VERBS = {"python": ("get", "post", "put", "patch", "delete", "head", "optio
 AS_VIEW = "as_view"  # `X.as_view(...)`: the route's handler is the view class
 _METACLASS = re.compile(r"metaclass=([A-Za-z_][A-Za-z0-9_.]*)")
 
+# Messaging in C# (K9d; read by `graph_msg_csharp`; JavaScript and TypeScript are below). A library's rows are read only in a file that has a `using` of
+# one of its namespaces (`graph_http.imports_any`), so a method a project names `Publish` or `Subscribe` is not a message
+# library's unless its file says so.
+MSG_GATES = {"csharp": {  # library -> the `using` namespaces that turn its rows on
+    "masstransit": ("MassTransit",), "nservicebus": ("NServiceBus",), "servicebus": ("Azure.Messaging.ServiceBus",),
+    "rabbitmq": ("RabbitMQ.Client",), "kafka": ("Confluent.Kafka",),
+    "aws": ("Amazon.SQS", "Amazon.SimpleNotificationService")}}
+# the base interfaces that make a class a consumer of the message type they are given: base -> (library, method)
+MSG_CONSUMER_BASES = {"csharp": {"IConsumer": ("masstransit", "Consume"), "IHandleMessages": ("nservicebus", "Handle")}}
+# the methods that publish the message type they are given (`Publish<T>(...)`, `Publish(new T(...))`): method -> libraries
+MSG_PUBLISH_TYPED = {"csharp": {"Publish": ("masstransit", "nservicebus"), "Send": ("masstransit", "nservicebus")}}
+# the calls that register a consumer of a name: method -> library (the name is the first literal argument)
+MSG_REGISTER = {"csharp": {"CreateProcessor": "servicebus", "BasicConsume": "rabbitmq", "Subscribe": "kafka",
+                           "ReceiveMessageAsync": "aws"}}
+# the calls that publish to a name: method -> library
+MSG_PUBLISH_NAMED = {"csharp": {"CreateSender": "servicebus", "BasicPublish": "rabbitmq", "ProduceAsync": "kafka",
+                                "Produce": "kafka", "SendMessageAsync": "aws", "PublishAsync": "aws"}}
+
+# Messaging in JavaScript and TypeScript (K9d; read by `graph_msg_script`). A library's rows are read only in a file that imports
+# one of its modules (`gated`, with the library's key as the name); a decorator or a command class is also read only under the
+# name the library's module exports. IMPORT_GATES is not extended: every one of its names is read by a wiring table.
+MSG_MODULES = _js({"servicebus": ("@azure/service-bus",), "rabbitmq": ("amqplib", "amqplib/callback_api"),
+                   "kafka": ("kafkajs",), "aws": ("@aws-sdk/client-sqs", "@aws-sdk/client-sns"),
+                   "nest": ("@nestjs/microservices",)})
+MSG_DECORATORS = _js({"EventPattern": "nest", "MessagePattern": "nest"})  # a consumer on the method it decorates
+MSG_CONSUME_CALLS = _js({"createReceiver": "servicebus", "consume": "rabbitmq", "subscribe": "kafka",
+                         "ReceiveMessageCommand": "aws"})
+MSG_PUBLISH_CALLS = _js({"createSender": "servicebus", "publish": "rabbitmq", "sendToQueue": "rabbitmq",
+                         "send": "kafka", "SendMessageCommand": "aws", "PublishCommand": "aws",
+                         "emit": "nest"})  # nest's `.send("p")` is read only on a ClientProxy-typed receiver
+MSG_PROXY_TYPES = _js(frozenset({"ClientProxy"}))  # the type that makes `emit` and `send` a publish in a nest file
+
+# gRPC in C#, JavaScript and TypeScript (K9d; read by `graph_http_csharp` and `graph_http_script`). A file is read only when it
+# imports one of the language's gate modules (C#: a `using` of the namespace or a namespace under it; JavaScript: the module).
+GRPC_GATES = {"csharp": ("Grpc.Core", "Grpc.Net.Client", "Grpc.Net.ClientFactory"),
+              **_js(("@grpc/grpc-js", "@nestjs/microservices"))}
+# the names the C# generator gives a service `S`: the client `S.SClient`, the server base `S.SBase`, and the `<M>Async` form
+GRPC_CLIENT_SUFFIX = "Client"
+GRPC_BASE_SUFFIX = "Base"
+GRPC_ASYNC_SUFFIX = "Async"
+GRPC_DECORATORS = _js({"GrpcMethod": "@nestjs/microservices"})  # `@GrpcMethod("<S>", "<M>")` on the handler of an RPC
+GRPC_GETTERS = _js({"getService": "@nestjs/microservices"})  # `client.getService<T>("<S>")` on a `ClientGrpc`
+GRPC_LOADERS = _js({"loadPackageDefinition": "@grpc/grpc-js"})  # its result's members are the packages and services
+# the members of a generated client that are no RPC, so a call of one is no fact
+GRPC_CLIENT_NOISE = {
+    "csharp": frozenset({"WithHost", "Equals", "GetHashCode", "GetType", "ToString"}),
+    **_js(frozenset({"close", "waitForReady", "getChannel", "makeUnaryRequest", "makeClientStreamRequest",
+                     "makeServerStreamRequest", "makeBidiStreamRequest", "constructor", "toString"}))}
+
 HOW_RANK = {"inherit": 6, "construct": 5, "call": 4, "render": 3, "decorate": 2, "type": 1, "": 0}  # one per REF_HOWS
 
 
@@ -135,7 +184,12 @@ def gated(lang: str, name: str, imports: Sequence[Import]) -> bool:
     For Python, `name` is the name as written (`Depends`, `fastapi.Depends`, `models.Model`) and its last segment is the
     key. Its head must be bound by an absolute import (never relative, never `*`); the import's full name is `<module>.<name>`
     for `from m import n`, the alias (the top package) for a bare `import a.b`, else the module; and the full name plus the
-    rest of `name` must read `<prefix>.<key>` with `prefix` a listed module or one of its submodules."""
+    rest of `name` must read `<prefix>.<key>` with `prefix` a listed module or one of its submodules.
+
+    A key of `MSG_MODULES` (a messaging library) is gated in by any import of one of its modules."""
+    libraries = MSG_MODULES.get(lang, {})
+    if name in libraries:
+        return any(i.module in libraries[name] for i in imports)
     if lang == "csharp":
         return True
     if lang == "python":

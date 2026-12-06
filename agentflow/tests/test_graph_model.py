@@ -375,10 +375,10 @@ def test_coarse_version_and_language_sets():
     assert gm.is_coarse("c1") and not gm.is_coarse("1+0.23.5") and not gm.is_coarse("1")
     assert set(gm.SYNTAX_LANGS) | set(gm.COARSE_ONLY) <= set(gm.LANGUAGES)
     assert gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "2"
-    assert gm.EXTRACTOR_VERSIONS["csharp"] == "3"  # how a name is used, typed members, inline handlers
+    assert gm.EXTRACTOR_VERSIONS["csharp"] == "4"  # 3: how a name is used, typed members, inline handlers; 4: messages, gRPC calls
     assert not set(gm.COARSE_ONLY) & set(gm.EXTRACTOR_VERSIONS)
     assert gm.EXTRACTOR_VERSIONS["python"] == "4"  # how a name is used, receiver calls, typed members, route handlers
-    assert all(gm.EXTRACTOR_VERSIONS[lang] == "4" for lang in ("typescript", "tsx", "javascript"))  # how, receivers, binds
+    assert all(gm.EXTRACTOR_VERSIONS[lang] == "5" for lang in ("typescript", "tsx", "javascript"))  # 5: messages, gRPC calls
     assert gm.ECOSYSTEMS == ("", "pypi", "npm", "nuget", "maven", "go")
 
 
@@ -591,6 +591,58 @@ def test_check_facts_calls():
     assert check_facts(any_call, "python", 3) is not None
 
 
+def test_a_cached_call_without_kind_reads_as_http():
+    raw = gm.to_json(gm.Facts(lang="python"))
+    raw["calls"] = [{"method": "GET", "path": "/a", "line": 1, "how": "client"}]
+    assert gm.check_facts(raw, "python", 1, cached=True).calls == (gm.Call("GET", "/a", 1, "client", "http"),)
+    assert gm.check_facts(raw, "python", 1).calls == (gm.Call("GET", "/a", 1, "client", "http"),)
+
+
+_MSG_ROUTE = gm.Route("msg", "", "orders.placed", "", 3, "", "", "Consumer.Consume")
+_GRPC_CALL = gm.Call("Reserve", "shop.Orders/Reserve", 4, "client", "grpc")
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        gm.Route("msg", "GET", "orders.placed", "", 3, "", ""),
+        gm.Route("msg", "", "a*", "", 3, "", ""),
+        gm.Route("msg", "", "orders.placed", "", 3, "", "", "not a name"),
+        gm.Call("", "a*", 1, "client", "msg"),
+        gm.Call("", "x" * 201, 1, "client", "msg"),
+        gm.Call("", "orders", 1, "declared", "msg"),
+        gm.Call("Orders", "Orders", 1, "client", "grpc"),
+        gm.Call("Other", "shop.Orders/Reserve", 1, "client", "grpc"),
+        gm.Call("Reserve", "shop.Orders/Reserve", 1, "declared", "grpc"),
+        gm.Call("GET", "/a", 1, "client", "sms"),
+        gm.Call("GET", "/a", 1, "client", 1),
+    ],
+)
+def test_msg_route_and_calls_are_refused(item):
+    field = "routes" if isinstance(item, gm.Route) else "calls"
+    raw = gm.to_json(gm.Facts(lang="python", **{field: (item,)}))
+    assert gm.check_facts(json.loads(json.dumps(raw)), "python", 5) is None
+
+
+def test_msg_route_and_calls_are_accepted():
+    facts = gm.Facts(lang="python", routes=(_MSG_ROUTE,), calls=(_GRPC_CALL, gm.Call("", "orders.placed", 5, "client", "msg")))
+    raw = json.loads(json.dumps(gm.to_json(facts)))
+    assert raw["calls"][0]["kind"] == "grpc"
+    assert gm.check_facts(raw, "python", 5) == facts
+
+
+def test_call_want_per_kind():
+    assert gm.call_want(gm.Call("GET", "/users/:", 1, "client")) == "call:GET:/users/:"
+    assert gm.call_want(_GRPC_CALL) == "grpcsvc:shop.Orders/Reserve"
+    assert gm.call_want(gm.Call("", "orders.placed", 1, "client", "msg")) == "msgcall:orders.placed"
+    assert gm.ROUTE_KINDS == ("http", "rpc", "screen", "msg") and gm.CALL_KINDS == ("http", "grpc", "msg")
+
+
+def test_extractor_versions_bumped():
+    assert gm.EXTRACTOR_VERSIONS["csharp"] == "4"
+    assert all(gm.EXTRACTOR_VERSIONS[lang] == "5" for lang in ("typescript", "tsx", "javascript"))
+
+
 def test_any_is_a_code_route_method_only():
     code = gm.to_json(gm.Facts(lang="java", routes=(gm.Route("http", "ANY", "/users", "list", 1, "", ""),)))
     assert gm.check_facts(code, "java", 1) is not None
@@ -727,7 +779,7 @@ def test_screen_routes():
     raw["routes"][0]["method"] = ""
     raw["routes"][0]["path"] = "/a b"
     assert gm.check_facts(raw, "csharp", 3) is None
-    assert gm.ROUTE_KINDS == ("http", "rpc", "screen")
+    assert gm.ROUTE_KINDS == ("http", "rpc", "screen", "msg")
     from agentflow import graph_resolve
 
     assert graph_resolve.route_key(screen) == "screen:/cart"

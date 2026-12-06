@@ -210,6 +210,19 @@ target and `heuristic` for each of several (`python_call_targets`, `_python_hand
   means a class whose file holds the `entity` wire `X -> X`, stores `X`; and, from each own definition, the classes the `dst` of
   each of its `query` wires means (`select(X)`, `get_object_or_404(X, ...)`, `session.get(X, ...)`, `session.add(x)`).
 
+Messages and gRPC (K9d). A `msg` route is keyed `msg:<name>` and provided under that key; a `msg` or `grpc` call wants
+`msgcall:<name>` or `grpcsvc:<path>` (`call_want`, the keys a link uses) and the lookup key `msg:<name>` or
+`grpcm:<Service>/<method>` (the method's first letter lower-cased, as the generated Node client writes it), which never leave the
+store. A proto route provides `grpcm:`, a code `rpc` route (a server's override or decorated method) wants it and, when no proto
+route of the same service and method answers it, provides `grpc:<Service>/<Method>` and `grpcm:` as derived keys (`derived_keys`);
+when one does, the code route has no node and no keys, and each proto route gets the `handled_by` edge to the server's handler
+(`exact` for one route and one exact handler, else `heuristic`). A `msg` route is `handled_by` its handler, or `heuristic`ally by the
+innermost method around its line. A `msg` or `grpc` call makes a `heuristic` `calls` edge from the method around its line
+(else a `references` edge from the file) to each route of the repository that `index.providers` names for its key, at most
+`ROUTES_PER_CALL`; a gRPC call keeps the routes whose service and method match (first letter folded) and, when the call names
+a package, whose package is the same. These lookups go through `index.providers` once a key and are charged, with the facts they
+read, to `MAX_HTTP_WORK`. Coarse facts make none of it.
+
 The accepted gap (the plan's Decision 3). A supertype, and a field or member it declares, is named in another file, so it
 is resolved in that file's scope, whose imports are not this file's wanted keys. Such an edge is refreshed when this file
 or the named file changes, and may stay stale when only a third file changes, until `graph build --full`. The same holds
@@ -228,10 +241,10 @@ from itertools import chain
 from typing import Protocol
 
 from agentflow.graph_bind import AS_VIEW, ENTITY_SETS, MANAGERS, VIEW_VERBS, gated, is_abstract_type, python_abstract
-from agentflow.graph_http import (CALL, HTTP, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, code_template, match, seg_keys,
+from agentflow.graph_http import (CALL, HTTP, MSG, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, code_template, match, seg_keys,
                                   signature, split_key)
-from agentflow.graph_model import (JS_LANGS, SIGNATURE_MAX, Bind, Def, Edge, Facts, Import, Node, Ref, Route, Wire, module,
-                                   node_id, proto_candidates, text)
+from agentflow.graph_model import (JS_LANGS, MSG_NAME, SIGNATURE_MAX, Bind, Call, Def, Edge, Facts, Import, Node, Ref, Route,
+                                   Wire, call_want, module, node_id, proto_candidates, rpc_path_ok, text)
 from agentflow.graph_pages_csharp import controller_paths, expand_convention, view_paths
 from agentflow.graph_select import is_test, language
 
@@ -353,9 +366,12 @@ def _route_signature(route: Route) -> str:
 
 
 def route_key(route: Route) -> str:
-    """The key a route is found by: `http:<METHOD>:<template>`, `grpc:<path>` for an RPC, `screen:<path>` for a screen."""
+    """The key a route is found by: `http:<METHOD>:<template>`, `grpc:<path>` for an RPC, `screen:<path>` for a screen,
+    `msg:<name>` for a message consumer."""
     if route.kind == "screen":
         return f"screen:{route.path}"
+    if route.kind == "msg":
+        return f"msg:{route.path}"
     return f"http:{route.method}:{route.path}" if route.kind == "http" else f"grpc:{route.path}"
 
 
@@ -414,9 +430,13 @@ def convention_routes(path: str, facts: Facts, index: Index) -> list[tuple[Route
 
 
 def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]:
-    """The `http:` key and the `httpseg:` keys of each of the file's `convention_routes`: provided by the file, but made
-    from other files' conventions, so a build stores them after resolving the file (`graph_build`)."""
+    """The `http:` key and the `httpseg:` keys of each of the file's `convention_routes`, and the `grpc:` and `grpcm:` keys of
+    each code `rpc` route that no proto route answers (`_rpc_shadows`): provided by the file, but made from other files, so a
+    build stores them after resolving the file (`graph_build`)."""
     keys: set[str] = set()
+    for route_path, protos in _rpc_shadows(path, facts, index).items():
+        if not protos:
+            keys.update((f"grpc:{route_path}", _grpcm(route_path)))
     for route, _ in convention_routes(path, facts, index):
         key = route_key(route)
         pair = split_key(key, HTTP)
@@ -430,11 +450,115 @@ def _http_calls(facts: Facts) -> list[tuple[str, str, str]]:
     """`(key, method, template)` of each distinct call of `facts` whose `call:` key passes `split_key`, sorted."""
     out = set()
     for call in facts.calls:
+        if call.kind != "http":
+            continue
         key = f"{CALL}{call.method}:{call.path}"
         pair = split_key(key, CALL)
         if pair is not None:
             out.add((key, *pair))
     return sorted(out)
+
+
+def _rpc_parts(path: str) -> tuple[str, str, str]:
+    """`(package, service, method)` of a checked `[<package>.]<Service>/<Method>`."""
+    owner, _, method = path.partition("/")
+    package, _, service = owner.rpartition(".")
+    return package, service, method
+
+
+def _fold(method: str) -> str:
+    """The method name with its first letter lower-cased, as the generated Node client writes it."""
+    return method[:1].lower() + method[1:]
+
+
+def _grpcm(path: str) -> str:
+    """The lookup key of a gRPC method: `grpcm:<Service>/<method>`, with no package."""
+    _, service, method = _rpc_parts(path)
+    return f"grpcm:{service}/{_fold(method)}"
+
+
+def _msg_calls(facts: Facts) -> list[Call]:
+    """The message and gRPC calls of `facts` whose name still passes its grammar, in order."""
+    return [c for c in facts.calls if (c.kind == "msg" and MSG_NAME.fullmatch(c.path)) or (c.kind == "grpc" and rpc_path_ok(c.path))]
+
+
+def _code_rpc(facts: Facts) -> list[Route]:
+    """The `rpc` routes a code file declares (a server's override or decorated method), never a proto file's."""
+    return [r for r in facts.routes if r.kind == "rpc" and facts.lang != "proto" and rpc_path_ok(r.path)]
+
+
+class _Routes:
+    """The routes of other files that one file's messages, gRPC calls and servers look up, for one resolution. Every lookup
+    is memoised, goes through `index.providers` once a key, and is charged with the facts it reads to `MAX_HTTP_WORK`
+    (`_Spent` past it)."""
+
+    def __init__(self, path: str, index: Index) -> None:
+        self.path, self.index = path, index
+        self.work = 0
+        self.providers_of: dict[str, Sequence[str]] = {}
+        self.facts_of: dict[str, Facts | None] = {}
+        self.rpcs: dict[tuple[str, bool], list[tuple[str, str]]] = {}
+
+    def spend(self, units: int) -> None:
+        if self.work + units > MAX_HTTP_WORK:
+            raise _Spent
+        self.work += units
+
+    def providers(self, key: str) -> Sequence[str]:
+        found = self.providers_of.get(key)
+        if found is None:
+            found = self.providers_of[key] = self.index.providers(key)
+            self.spend(len(found) + 1)
+        return found
+
+    def facts(self, file: str) -> Facts | None:
+        if file not in self.facts_of:
+            self.facts_of[file] = other = self.index.facts(file)
+            self.spend(len(other.routes) + 1 if other is not None else 1)
+        return self.facts_of[file]
+
+    def messages(self, name: str) -> list[tuple[str, str]]:
+        """`(file, key)` of the consumers of `name` in the repository, this file included: at most `ROUTES_PER_CALL`, by path."""
+        key = f"{MSG}{name}"
+        return [(file, key) for file in sorted(self.providers(key))[:ROUTES_PER_CALL]]
+
+    def rpc(self, path: str, *, proto_only: bool) -> list[tuple[str, str]]:
+        """`(file, route key)` of each `rpc` route of another file with the service and the method of `path` (the first letter
+        folded), and its package when `path` names one: at most `ROUTES_PER_CALL`. A proto route answers before a code
+        route does; `proto_only` keeps proto routes alone."""
+        memo = (path, proto_only)
+        if memo not in self.rpcs:
+            package, service, method = _rpc_parts(path)
+            found: list[tuple[str, str, bool]] = []
+            for file in sorted(self.providers(_grpcm(path))):
+                other = self.facts(file) if file != self.path else None
+                for route in other.routes if other is not None else ():
+                    if route.kind != "rpc" or not rpc_path_ok(route.path):
+                        continue
+                    there, name, called = _rpc_parts(route.path)
+                    if name == service and _fold(called) == _fold(method) and (not package or there == package):
+                        found.append((file, route_key(route), other.lang == "proto"))
+            protos = [(file, key) for file, key, proto in found if proto]
+            kept = protos if protos or proto_only else [(file, key) for file, key, _ in found]
+            self.rpcs[memo] = list(dict.fromkeys(kept))[:ROUTES_PER_CALL]
+        return self.rpcs[memo]
+
+
+def _rpc_shadows(path: str, facts: Facts, index: Index, routes: _Routes | None = None) -> dict[str, list[tuple[str, str]]]:
+    """For each distinct code `rpc` route path of `facts`, the proto routes `(file, key)` that answer it (the same service and
+    method, first letter folded, any package): when there are some the code route has no node and no keys. A route the
+    budget did not reach is left out, and has neither."""
+    found: dict[str, list[tuple[str, str]]] = {}
+    mine = _code_rpc(facts)
+    if mine:
+        routes = routes or _Routes(path, index)
+        try:
+            for route in mine:
+                if route.path not in found:
+                    found[route.path] = routes.rpc(route.path, proto_only=True)
+        except _Spent:
+            pass
+    return found
 
 
 def _method_key(name: str, family: str = "js") -> str:
@@ -488,8 +612,10 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
     for key, _, template in _http_routes(facts):
         keys.add(key)
         keys.update(seg_keys(template))
+    keys.update(route_key(r) for r in facts.routes if r.kind == "msg" and MSG_NAME.fullmatch(r.path))
     if facts.lang == "proto":
         keys |= protofile_keys(path)
+        keys.update(_grpcm(r.path) for r in facts.routes if r.kind == "rpc" and rpc_path_ok(r.path))  # a server asks for it
         if facts.package:  # a package-less file has routes but no key a link could use
             keys.add(f"proto:{facts.package}")
             keys.update(route_key(r) for r in facts.routes if r.kind == "rpc")
@@ -839,6 +965,10 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
     for key, _, template in _http_calls(facts):
         keys.add(key)
         keys.update(seg_keys(template, last=SEGMENT_LOOKUPS))
+    for call in _msg_calls(facts):
+        keys.add(call_want(call))
+        keys.add(f"{MSG}{call.path}" if call.kind == "msg" else _grpcm(call.path))
+    keys.update(_grpcm(route.path) for route in _code_rpc(facts))
     return frozenset(keys)
 
 
@@ -2001,6 +2131,13 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
     `coarse` (the facts came from the coarse extractor, by line pattern) every edge is `heuristic`.
     """
     own = _defs_by_name(facts.defs)
+    routes = _Routes(path, index)
+    declared = list(facts.routes)  # a code `rpc` route that a proto route answers has no node, but still names its handler
+    shadows = _rpc_shadows(path, facts, index, routes) if not coarse else {}
+    code_rpc = set() if coarse else set(_code_rpc(facts))
+    if any(shadows.get(r.path) or r.path not in shadows for r in code_rpc):
+        # a code route a proto route answers, or that the lookup budget did not reach, has no node and no keys
+        facts = replace(facts, routes=tuple(r for r in facts.routes if r not in code_rpc or (r.path in shadows and not shadows[r.path])))
     nodes = {n.id: n for n in reversed(_own_nodes(repo_id, path, facts, own))}
     me = node_id(repo_id, _kind_of(path, facts.lang), path)
     edges: dict[tuple[str, str, str], Edge] = {}
@@ -2060,11 +2197,42 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
 
     def handled(pick: Callable[[Route], tuple[list[tuple[str, str]], str]]) -> None:
         for route in facts.routes:
-            if route.kind in ("http", "screen"):
+            if route.kind in ("http", "screen") or (route.kind == "msg" and not coarse):
                 hits, confidence = pick(route)
+                if route.kind == "msg" and not route.handler:  # a lambda: the method around it, which is a guess
+                    confidence = "heuristic"
                 link(node_id(repo_id, "route", path, route_key(route)), "handled_by", hits, confidence)
         for route, name in conventional:  # the action's own method, whatever the file's other routes say
             link(node_id(repo_id, "route", path, route_key(route)), "handled_by", [(path, name)] if name in own else [])
+        for route in declared:  # a server's override: the route, or each proto route that answers it, is handled by it
+            protos = shadows.get(route.path) if route.kind == "rpc" and route.handler else None
+            if protos is None:
+                continue
+            hits, confidence = pick(route)
+            if not protos:
+                link(node_id(repo_id, "route", path, route_key(route)), "handled_by", hits, confidence)
+            for file, key in protos:
+                link(node_id(repo_id, "route", file, key), "handled_by", hits,
+                     "exact" if len(protos) == 1 and confidence == "exact" else "heuristic")
+
+    def keyed_calls() -> None:
+        """A `heuristic` `calls` edge from the method around each message or gRPC call (else a `references` edge from the
+        file) to each route it reaches in the repository."""
+        try:
+            for call in _msg_calls(facts):
+                inner = _innermost(own, call.line, _METHODS)
+                found = routes.messages(call.path) if call.kind == "msg" else routes.rpc(call.path, proto_only=False)
+                for file, key in found:
+                    dst = node_id(repo_id, "route", file, key)
+                    if inner is not None:
+                        add(symbol(path, inner.name), dst, "calls", "heuristic")
+                    else:
+                        add(me, dst, "references", "heuristic")
+        except _Spent:
+            pass  # the calls so far keep their edges
+
+    if not coarse:
+        keyed_calls()
 
     def code(flow: _Flow, reached: Sequence[tuple[Ref, str, str]]) -> None:
         """`inherits` and, in C#, `calls`, from the refs that say how a name is used (a ref with no `how` makes neither)."""

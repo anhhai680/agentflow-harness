@@ -79,6 +79,7 @@ from agentflow.graph_bind_script import read as read_wires
 from agentflow.graph_http import inline_handler
 from agentflow.graph_http_script import RouterMap, handler_argument, routers
 from agentflow.graph_http_script import read as read_http
+from agentflow.graph_msg_script import read as read_messages
 from agentflow.graph_screens import read as read_screens
 from agentflow.graph_syntax_base import Base, cut_rows
 from agentflow.graph_syntax_base import field as _field
@@ -237,6 +238,11 @@ class _Walk(Base):
         http.routes.extend(screens.routes)
         for kind, count in screens.skipped.items():
             http.skipped[kind] = http.skipped.get(kind, 0) + count
+        messages = read_messages(self, root, imports)  # merged before `notes`, which cuts the routes and calls once
+        http.routes.extend(messages.routes)
+        http.calls.extend(messages.calls)
+        for name, count in messages.skipped.items():
+            http.skipped[name] = http.skipped.get(name, 0) + count
         cut = http.skipped.pop("screens_cut", 0)  # a count `Found.notes` does not print
         notes.extend(http.notes())
         if cut:

@@ -1473,6 +1473,71 @@ def test_flow_and_card_read_the_snapshot_in_a_run(repo, monkeypatch, capsys):
     assert (code, out.strip()) == (1, f"error: graph diagram cannot run inside an agentflow run ({graph_pin.ENV} is set)")
 
 
+# --- K9d: the callers hand `graph_walk.flow` the sibling opener, outside a run only ---
+
+
+class RecordedSiblings:
+    """A stand-in for `graph_workspace.siblings` that records its entries, and a spy on the one walk each caller makes."""
+
+    def __init__(self, monkeypatch) -> None:
+        from contextlib import contextmanager
+
+        from agentflow import graph_walk, graph_workspace
+
+        self.entered: list[str] = []
+        self.exited = 0
+        self.passed: list[object] = []
+
+        def opener(member):
+            return None
+
+        self.opener = opener
+
+        @contextmanager
+        def siblings(here):
+            self.entered.append(here)
+            try:
+                yield opener
+            finally:
+                self.exited += 1
+
+        real = graph_walk.flow
+
+        def spy(*args, **kwargs):
+            self.passed.append(kwargs.get("siblings", "not passed"))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(graph_workspace, "siblings", siblings)
+        monkeypatch.setattr(graph_walk, "flow", spy)
+
+
+def test_graph_flow_passes_the_opener_outside_a_run_only(repo, monkeypatch, capsys):
+    assert graph(capsys, "graph", "build")[0] == 0
+    seen = RecordedSiblings(monkeypatch)
+    for tail in ([], ["--json"]):
+        assert graph(capsys, "graph", "flow", "lease", *tail)[0] == 0
+    assert len(seen.entered) == 2 and seen.exited == 2  # entered once per command, and left again
+    assert seen.passed == [seen.opener, seen.opener]
+    monkeypatch.setenv(graph_pin.ENV, str(pinned(repo)))
+    seen.entered.clear()
+    seen.passed.clear()
+    assert graph(capsys, "graph", "flow", "lease")[0] == 0
+    assert seen.entered == [] and seen.passed == [None]  # a run's flow never opens a sibling
+    monkeypatch.delenv(graph_pin.ENV)
+    monkeypatch.setenv("AGENTFLOW_RUN", RUN_ID)
+    assert graph(capsys, "graph", "flow", "lease")[0] == 0
+    assert seen.entered == [] and seen.passed == [None, None]
+
+
+def test_diagram_flow_passes_the_opener(indexed, capsys, monkeypatch):
+    seen = RecordedSiblings(monkeypatch)
+    assert graph(capsys, "graph", "diagram", "flow", "lease")[0] == 0
+    assert len(seen.entered) == 1 and seen.exited == 1 and seen.passed == [seen.opener]
+    seen.passed.clear()
+    assert graph(capsys, "graph", "diagram", "module", "pkg/cap.py")[0] == 0  # only the flow view walks siblings
+    assert len(seen.entered) == 1 and seen.passed == []
+
+
 def test_no_index_exits_1(repo, capsys):
     for tail in (["flow", "lease"], ["flow", "lease", "--json"], ["card"], ["card", "--json"]):
         code, out = graph(capsys, "graph", *tail)

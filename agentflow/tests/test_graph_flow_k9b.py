@@ -863,8 +863,8 @@ def test_flow_json_shape():
     assert (handler["key"], handler["branches"], handler["cut"]) == ("", 2, 3)
     assert (call["kind"], call["key"], call["leaves"]) == ("call", "call:GET:/users/:", True)
     assert (linked["kind"], linked["key"], linked["path"], linked["line"]) == ("link", "", "", 0)
-    assert got["edges"][0] == {"src": "r:route:ctl.cs#http:GET:/a", "dst": "r:symbol:ctl.cs#C.get", "dst_repo": "",
-                               "kind": "handled_by", "confidence": "exact", "proposed": False, "grain": ""}
+    assert got["edges"][0] == {"src": "r:route:ctl.cs#http:GET:/a", "src_repo": "", "dst": "r:symbol:ctl.cs#C.get", "dst_repo": "",
+                               "kind": "handled_by", "confidence": "exact", "proposed": False, "grain": "", "evidence": ""}
     assert [(e["kind"], e["confidence"], e["grain"]) for e in got["edges"][1:]] == [("http", "heuristic", ""),
                                                                                        ("link", "heuristic", "http")]
 

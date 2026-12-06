@@ -13,16 +13,25 @@ Pure: the offer and the ask go in as values, rows come out. It reads no file, no
    (at most `PROTO_FILES_PER_KEY` a key; the pair's note counts the rest), needing no package dependency. Its gate is
    the qualification, applied where the keys are read (`graph_store._proto_key`: 2 segments or more), not here. A
    `proto:` row is dropped when a `protofile:` row joins the same two files. Rows are `exact`.
-5. HTTP rows (grain `http`), only when `link` is given `http=True` (the user's `workspace.calls` declares C -> P): each
-   `call:` want of C reaches the `http:` routes of P that `graph_http.match` accepts with at least `CROSS_LITERALS`
+5. HTTP rows (grain `http`), only when `link` is given `declared=True` (the user's `workspace.calls` declares C -> P):
+   each `call:` want of C reaches the `http:` routes of P that `graph_http.match` accepts with at least `CROSS_LITERALS`
    equal literal positions (a provider's route key tells it the call's matched suffix, so one shared word is not
    enough), one row a route, at the call's line, with P's own route key and P's file as both paths. Rows are always
    `heuristic`. See `_HttpJoins`.
+6. gRPC rows (grain `grpc`), only with `declared`: a `grpcsvc:<[pkg.]S/M>` want of C reaches each `grpc:` route of P
+   with the same service and method (the method's first letter folded, the generated Node client lowercases it) and,
+   when the want names a package, the same package; at most `ROUTES_PER_CALL` routes a want. The row carries P's route
+   key and file; it is `exact` only when the want names a package, one route matched and neither side was read coarsely.
+   See `_KeyedJoins`.
+7. Message rows (grain `message`), only with `declared`: a `msgcall:<name>` want of C reaches each `msg:` route of P
+   whose key is `msg:<name>`, one row for each of at most `ROUTES_PER_CALL` providing files. A `type:<Name>` name joins
+   only when `<Name>` is in `shared_types` (the type names of a third member both ends take it from, which the caller
+   works out from other pairs' rows). Rows are always `heuristic`.
 
 A row is `heuristic` when the consumer's want or the provider's module was read coarsely, else `exact`. Rows are
 sorted by consumer path, line, key and provider path, then cut to the cap; the pair's note counts what was cut. Only
 the rows under the cap are built: a proto want's rows past it are counted, never made, and only the first `cap` HTTP
-rows (in the same order) are made. Every key is checked again here (`graph_http.split_key` for `http:` and `call:`),
+rows, and the first `cap` gRPC and message rows (in the same order) are made. Every key is checked again here (`graph_http.split_key` for `http:` and `call:`),
 so `match` only ever sees a template of the grammar. Every value is data: nothing here is free text of a repository.
 """
 
@@ -38,8 +47,10 @@ from itertools import groupby
 from agentflow.graph_http import (
     CALL,
     CROSS_LITERALS,
+    GRPC,
     HTTP,
     HTTP_CANDIDATES,
+    MSG,
     ROUTES_PER_CALL,
     SEGMENT_LOOKUPS,
     equal_literals,
@@ -47,7 +58,7 @@ from agentflow.graph_http import (
     match,
     split_key,
 )
-from agentflow.graph_model import Facts, Import, proto_candidates
+from agentflow.graph_model import GRPC_WANT, MSG_WANT, Facts, Import, call_want, proto_candidates, rpc_path_ok
 
 ROWS_PER_PAIR = 5000
 PROTO_PREFIXES = ("proto:", "protofile:")
@@ -100,12 +111,21 @@ class HttpRoute:
 
 
 @dataclass(frozen=True)
+class KeyedRoute:
+    key: str  # grpc:<package>.<Service>/<Method> or msg:<name>
+    path: str  # the file that provides it
+    coarse: bool
+
+
+@dataclass(frozen=True)
 class Offer:
     repo: str
     packages: tuple[Package, ...]
     modules: tuple[Module, ...]
     protos: tuple[Proto, ...] = ()
     http: tuple[HttpRoute, ...] = ()
+    grpc: tuple[KeyedRoute, ...] = ()
+    messages: tuple[KeyedRoute, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -121,7 +141,7 @@ class Row:
     provider_path: str
     package_path: str
     key: str
-    grain: str  # package | module | proto | http
+    grain: str  # package | module | proto | http | grpc | message
     consumer: str
     consumer_path: str
     line: int
@@ -152,9 +172,11 @@ def _holds(folder: str, path: str) -> bool:
     return not folder or path.startswith(folder + "/")
 
 
-def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, http: bool = False) -> tuple[tuple[Row, ...], str]:
+def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, declared: bool = False,
+         shared_types: frozenset[str] = frozenset()) -> tuple[tuple[Row, ...], str]:
     """The rows that join the offer to the ask, sorted and cut to `cap`, and the pair's note; never links a repository
-    to itself. Step 5 (HTTP rows) runs only with `http`: the caller's gate, a resolved `workspace.calls` line."""
+    to itself. Steps 5 to 7 (HTTP, gRPC and message rows) run only with `declared`: the caller's gate, a resolved
+    `workspace.calls` line. `shared_types` is the simple type names the two ends take from one third member (step 7)."""
     if offer.repo == ask.repo:
         return (), ""
     packages: dict[str, str] = {}  # the key to the manifest of lowest path, when several declare it
@@ -194,8 +216,9 @@ def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, http: bool = False
     past = {want.key for want in ask.wants  # the keys that have more provider files than the cap
             if want.key.startswith(PROTO_PREFIXES) and want.key in protos and len(protos[want.key]) > PROTO_FILES_PER_KEY}
     joins = _ProtoJoins(offer.repo, ask, protos)
-    calls = _HttpJoins(offer, ask) if http else None
-    total = len(rows) + joins.count + (calls.count if calls is not None else 0)
+    calls = _HttpJoins(offer, ask) if declared else None
+    keyed = _KeyedJoins(offer, ask, shared_types) if declared else None
+    total = len(rows) + joins.count + (calls.count if calls is not None else 0) + (keyed.count if keyed is not None else 0)
     # Only the first `cap` rows are built: groups (a row, or one proto want's provider files) are walked by the
     # sort key's head, and every group that shares the head of the last one taken is taken too, so the exact sort
     # below picks the same rows a sort of all of them would.
@@ -209,6 +232,8 @@ def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, http: bool = False
         count, last = count + size, head
     if calls is not None:  # the first `cap` HTTP rows: the first `cap` of all rows are among these and the others
         taken.extend(calls.first(cap))
+    if keyed is not None:
+        taken.extend(keyed.first(cap))
     ordered = sorted(taken, key=_order)
     cut = max(total - cap, 0)
     notes = [f"{cut} rows past the cap of {cap}"] if cut else []
@@ -275,7 +300,7 @@ def _last(template: str) -> str:
 
 
 class _HttpJoins:
-    """Step 5 as counts, built only when `link` is given `http=True`.
+    """Step 5 as counts, built only when `link` is given `declared=True`.
 
     The offer's checked routes are indexed once a pair: each file's routes by the bucket of their last segment, and
     each literal segment (lower-cased) to the files that hold it, in path order. Each distinct checked `call:` key of
@@ -391,11 +416,100 @@ class _HttpJoins:
         return notes
 
 
+def _fold(method: str) -> str:
+    """A method name with its first letter lower-cased: the generated Node client lowercases it, the C# one does not."""
+    return method[:1].lower() + method[1:]
+
+
+def _rpc_parts(path: str) -> tuple[str, str, str] | None:
+    """`(package, service, method)` of a checked `[<package>.]<Service>/<Method>`: the package is the owner's part before
+    its last `.` (empty when it has none). None when the path fails `rpc_path_ok`."""
+    if not rpc_path_ok(path):
+        return None
+    owner, _, method = path.partition("/")
+    package, _, service = owner.rpartition(".")
+    return package, service, method
+
+
+class _KeyedJoins:
+    """Steps 6 and 7 as counts, built only when `link` is given `declared=True`.
+
+    The offer's `grpc:` routes are indexed once by `(service, folded method)` and its `msg:` routes by key, each route
+    as the checked key and a safe path. Each distinct `grpcsvc:` or `msgcall:` want key of the ask is matched once
+    (`_hits`) and its routes sorted by key then path and cut to `ROUTES_PER_CALL`. A want site's rows are made only when
+    `first` takes them. Two wants on one line that reach one route are one row, `exact` when either want's is."""
+
+    def __init__(self, offer: Offer, ask: Ask, shared_types: frozenset[str]) -> None:
+        self.provider, self.consumer, self.shared_types = offer.repo, ask.repo, shared_types
+        self.rpcs: dict[tuple[str, str], dict[tuple[str, str], tuple[str, bool]]] = {}  # (service, method) -> (key, path) -> (package, coarse)
+        for route in offer.grpc:
+            parts = _rpc_parts(route.key[len(GRPC):]) if route.key.startswith(GRPC) else None
+            if parts is not None and safe_path(route.path):
+                package, service, method = parts
+                held = self.rpcs.setdefault((service, _fold(method)), {})
+                key = (route.key, route.path)
+                held[key] = (package, route.coarse or (key in held and held[key][1]))
+        self.messages: dict[str, dict[str, bool]] = {}  # key -> path -> coarse
+        for route in offer.messages:
+            if route.key.startswith(MSG) and safe_path(route.path):
+                held_paths = self.messages.setdefault(route.key, {})
+                held_paths[route.path] = route.coarse or held_paths.get(route.path, False)
+        self.memo: dict[str, tuple[tuple[str, str, bool], ...]] = {}  # want key -> (route key, path, may be exact)
+        sites = sorted({(want.path, want.line, want.key, want.coarse) for want in ask.wants
+                        if want.key.startswith((GRPC_WANT, MSG_WANT)) and self._hits(want.key)})
+        self.blocks = [(head, [(key, coarse) for _, _, key, coarse in group])
+                       for head, group in groupby(sites, key=lambda site: site[:2])]
+        self.count = sum(len(self._rows(wants)) for _, wants in self.blocks)
+
+    def _hits(self, key: str) -> tuple[tuple[str, str, bool], ...]:
+        if key not in self.memo:
+            self.memo[key] = self._grpc(key[len(GRPC_WANT):]) if key.startswith(GRPC_WANT) else self._message(key[len(MSG_WANT):])
+        return self.memo[key]
+
+    def _grpc(self, path: str) -> tuple[tuple[str, str, bool], ...]:
+        parts = _rpc_parts(path)
+        if parts is None:
+            return ()
+        package, service, method = parts
+        found = sorted((key, route_path, coarse) for (key, route_path), (route_package, coarse)
+                       in self.rpcs.get((service, _fold(method)), {}).items() if not package or route_package == package)
+        exact = bool(package) and len(found) == 1 and not found[0][2]
+        return tuple((key, route_path, exact) for key, route_path, _ in found[:ROUTES_PER_CALL])
+
+    def _message(self, name: str) -> tuple[tuple[str, str, bool], ...]:
+        if name.startswith("type:") and name[len("type:"):] not in self.shared_types:
+            return ()
+        key = MSG + name
+        return tuple((key, path, False) for path in sorted(self.messages.get(key, {}))[:ROUTES_PER_CALL])
+
+    def _rows(self, wants: Sequence[tuple[str, bool]]) -> dict[tuple[str, str], bool]:
+        """One `(consumer path, line)`'s routes `(route key, provider path)`, each with whether the row is `exact`."""
+        found: dict[tuple[str, str], bool] = {}
+        for want, coarse in wants:
+            for key, path, may_be_exact in self._hits(want):
+                found[(key, path)] = found.get((key, path), False) or (may_be_exact and not coarse)
+        return found
+
+    def first(self, cap: int) -> list[Row]:
+        """The first `cap` gRPC and message rows in row order: the blocks come by `(consumer path, line)`, and a block's
+        rows by key and provider path, so only the rows under the cap are made."""
+        out: list[Row] = []
+        for (path, line), wants in self.blocks:
+            if len(out) >= cap:
+                break
+            for (key, provider_path), exact in sorted(self._rows(wants).items())[:cap - len(out)]:
+                grain = "grpc" if key.startswith(GRPC) else "message"
+                out.append(Row(self.provider, provider_path, provider_path, key, grain, self.consumer, path, line,
+                               "exact" if exact else "heuristic"))
+        return out
+
+
 def call_lines(facts: Facts) -> dict[str, int]:
-    """Each `call:` key of `facts`' calls, with the lowest line of a call that has it (a line of 1 or more)."""
+    """Each want key of `facts`' calls (`call_want`: `call:`, `grpcsvc:` or `msgcall:`), with the lowest line of a call
+    that has it (a line of 1 or more)."""
     lines: dict[str, int] = {}
     for call in facts.calls:
-        key = f"{CALL}{call.method}:{call.path}"
+        key = call_want(call)
         if call.line >= 1 and (key not in lines or call.line < lines[key]):
             lines[key] = call.line
     return lines
@@ -487,11 +601,11 @@ def import_line(facts: Facts, key: str, protos: Mapping[str, int] | None = None)
 
 
 def matching(rows: Sequence[Row], paths: Collection[str]) -> list[Row]:
-    """The rows a changed path touches: a module, proto or http row's own file, or a package row whose manifest's
-    folder holds it."""
+    """The rows a changed path touches: a module, proto, http, grpc or message row's own file, or a package row whose
+    manifest's folder holds it."""
     found = []
     for row in rows:
-        if row.grain in ("module", "proto", "http"):
+        if row.grain in ("module", "proto", "http", "grpc", "message"):
             hit = row.provider_path in paths
         else:
             folder = _folder(row.package_path)

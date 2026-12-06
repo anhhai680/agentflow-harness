@@ -1161,7 +1161,7 @@ def test_the_upgrade_reparses_the_seven_languages_only(tmp_path, cfg, monkeypatc
                             ("web/a.ts", "typescript"), ("web/b.tsx", "tsx"), ("web/c.js", "javascript")]
     assert upgraded.parsed == 7
     assert {row.lang: row.version.split("+")[0] for row in rows(repo).values() if row.lang in BEFORE_K3C} == {
-        "python": "4", "typescript": "4", "tsx": "4", "javascript": "4", "csharp": "3", "java": "2", "go": "2"}
+        "python": "4", "typescript": "5", "tsx": "5", "javascript": "5", "csharp": "4", "java": "2", "go": "2"}
     assert read(repo, graph_store.counts)["calls"] == 2  # the Python and the TypeScript call, read by the new extractors
     dumped = read(repo, graph_store.dump)
     assert upgraded.full is True  # the settings name the engine: an upgrade resolves every path again
@@ -1243,6 +1243,29 @@ def test_a_build_with_nothing_changed_resolves_no_convention_file_again(tmp_path
     assert build(repo, cfg).resolved == 0
     commit(repo, {"Caller.cs": MVC["Caller.cs"] + b"// a comment\n"})
     assert build(repo, cfg).resolved == 1  # the caller only: the controller's keys did not move
+
+
+NODE_RPC = {
+    "server.ts": (b'import { Controller } from "@nestjs/common";\nimport { GrpcMethod } from "@nestjs/microservices";\n\n'
+                  b'@Controller()\nexport class OrdersController {\n  @GrpcMethod("Orders", "Reserve")\n'
+                  b'  reserve(data: unknown) {\n    return data;\n  }\n}\n'),
+    "client.ts": (b'import { ClientGrpc } from "@nestjs/microservices";\n'
+                  b'export function run(client: ClientGrpc) {\n  const svc = client.getService<Orders>("Orders");\n'
+                  b'  svc.reserve(1);\n}\n'),
+}
+
+
+def test_a_node_grpc_server_with_no_proto_stores_and_offers_its_key(tmp_path, cfg, monkeypatch):
+    need_grammars()
+    repo = make_repo(tmp_path, NODE_RPC)
+    build(repo, cfg)
+    assert read(repo, graph_store.providers, "grpc:Orders/Reserve") == ["server.ts"]
+    assert "grpc:Orders/Reserve" in {r.key for r in read(repo, graph_store.offer, "r").grpc}
+    commit(repo, {"server.ts": NODE_RPC["server.ts"].replace(b'"Reserve"', b'"Place"')})
+    build(repo, cfg)
+    assert read(repo, graph_store.providers, "grpc:Orders/Reserve") == []
+    assert read(repo, graph_store.providers, "grpc:Orders/Place") == ["server.ts"]
+    assert graph_of(repo) == full_graph_of(repo, cfg, monkeypatch, tmp_path / "elsewhere")
 
 
 def test_a_body_only_edit_of_a_controller_keeps_the_calls_that_sort_before_it(tmp_path, cfg, monkeypatch):

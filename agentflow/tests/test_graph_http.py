@@ -12,6 +12,7 @@ from agentflow.graph_http import (
     key_text,
     literal_segments,
     match,
+    message_name,
     seg_keys,
     split_key,
     token_safe,
@@ -111,6 +112,29 @@ def test_key_text_is_rebuilt_from_the_key():
     assert key_text("grpc:pkg.Greeter/SayHello") == "pkg.Greeter/SayHello"
     assert key_text("grpc:pkg.Greeter/Say Hello") is None
     assert key_text("httpseg:users") is None
+
+
+def test_key_text_msg():
+    assert key_text("msg:orders.placed") == "msg:orders.placed"
+    assert key_text("msg:a b") is None
+
+
+@pytest.mark.parametrize(
+    "raw,name",
+    [
+        ("orders.placed", "orders.placed"),
+        ("amqp://user:pw@host:5672/vhost/orders", "orders"),
+        ("https://sqs.eu-west-1.amazonaws.com/123456789012/orders-queue", "orders-queue"),
+        ("arn:aws:sns:eu-west-1:123456789012:order-events", "order-events"),
+        ("type:OrderPlaced", "type:OrderPlaced"),
+        ("orders.*", None),
+        ("x" * 10_000, None),
+        ("aB3" * 6 + "x" * 22, None),
+        ("orders/aB3dE5fG7hI9jK1lM3", None),
+    ],
+)
+def test_message_name(raw, name):
+    assert message_name(raw) == name
 
 
 def test_split_key():
