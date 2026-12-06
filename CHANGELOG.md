@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.50] - 2026-12-06
+
+### Fixed
+
+- The `ci` step no longer stops with "GitHub reported no checks" on a pull request that conflicts with its target: GitHub runs no pull-request CI on such a branch, so the step now brings the target in through `finish`'s sync, pushes it (`ci_synced`) and watches the new head's checks, at most `ci.sync_rounds` times before a `blocked` stop. Before, each approval waited `ci.appear_min` again for checks that could never start.
+
 ## [3.49] - 2026-12-06
 
 ### Added
