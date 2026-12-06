@@ -7,6 +7,10 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+### Fixed
+
+- A CommonJS file's `const x = require("m")` is read as an import before its routers are, so Express and Koa routes of such a file are found; a TypeScript `abstract` method is now a method of its class.
+
 ## [3.45] - 2026-12-05
 
 ### Added

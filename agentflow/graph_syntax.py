@@ -97,6 +97,8 @@ _GRAMMARS = {
 _FUNCTION_VALUES = frozenset(("arrow_function", "function_expression", "function", "generator_function"))
 _FUNCTIONS = frozenset(("function_declaration", "generator_function_declaration"))
 _CLASSES = frozenset(("class_declaration", "abstract_class_declaration"))
+# a class member that is a method: one with a body, and an abstract one, which a call through its type lands on
+_METHODS = frozenset(("method_definition", "abstract_method_signature"))
 _TYPES = frozenset(("interface_declaration", "type_alias_declaration", "enum_declaration"))
 _ASSIGNMENTS = frozenset(("assignment_expression", "augmented_assignment_expression"))
 # the parameter forms that carry a default, and the field holding it: TypeScript's, then JavaScript's (and both's
@@ -184,6 +186,7 @@ class _Walk(Base):
         self.private: set[str] = set()  # methods that stay unexported with their class
         self.named: set[str] = set()  # local names an `export { }`, `export default x` or `module.exports` exports
         self.imports: list[Import] = []
+        self.required_at: set[int] = set()  # start byte of each `require(...)` the statements already made an import of
         self.roots: list[tuple[object, str]] = []  # (node, scope) where the reference walk starts
         self.drops["binds"] = 0
         self.binds: list[Bind] = []
@@ -328,7 +331,7 @@ class _Walk(Base):
         if body is None:
             return
         for member in body.named_children:
-            if scope and member.type == "method_definition":
+            if scope and member.type in _METHODS:
                 self.method(member, scope, exported)
             elif scope and member.type in _FIELDS:
                 self.class_field(member, scope, exported)
@@ -383,7 +386,10 @@ class _Walk(Base):
                 if value is not None and value.type in _FUNCTION_VALUES:
                     scope = self.add(name, "function", decl, start, exported, _field(value, "body"), doc=first)
                     self.param_binds(_field(value, "parameters"), scope)
-                elif const and not self.required(value):
+                elif self.required(value):
+                    self.require(value, name)  # read now, not in the reference walk, so it gates the routers read before it
+                    self.required_at.add(value.start_byte)
+                elif const:
                     self.add(name, "constant", decl, start, exported, None, doc=first)
             self.roots.append((decl, scope))
             first = False
@@ -734,7 +740,8 @@ class _Walk(Base):
                 value = _field(node, "value")
                 self.local_bind(node, value, scope)
                 if self.required(value):
-                    self.require(value, _field(node, "name"))
+                    if value.start_byte not in self.required_at:  # a top-level one was read with the statements
+                        self.require(value, _field(node, "name"))
                     skip = value
             elif kind == "call_expression":
                 fn = _field(node, "function")

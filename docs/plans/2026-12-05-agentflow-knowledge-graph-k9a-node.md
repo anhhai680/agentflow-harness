@@ -652,7 +652,7 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
 - Consumes: everything above, through the real build (`graph_build.build`, with grammars).
 - Produces: `PRECISION_MIN: float` and `RECALL_MIN: float` in the test module (Success criterion 2, "K9a-node's plan sets its own").
 
-- [ ] **Step 1: Write the fixture, the expected file and the tests:**
+- [x] **Step 1: Write the fixture, the expected file and the tests:**
   - `test_the_route_keys`: the built store's route nodes equal `routes`. No `screen:` key is ever matched by a call: no `references` edge from a call lands on a `screen` route node.
   - `test_inherits_binds_stores_renders_are_exact_sets`: for each of those four kinds, `(src, dst, confidence)` equals its section.
   - `test_handled_by_and_calls_precision_and_recall`: K9a-cs Task 12's measure. It prints precision, recall and the `heuristic` count, then the fallback edges' count separately, and asserts both floors.
@@ -666,11 +666,11 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
     - `screen:/orders/:` is `handled_by` the page's default export, which `renders` `OrderView`;
     - Angular's lazy screen has no `handled_by`.
   - `test_the_index_is_the_same_twice` (Success criterion 9, rows): two builds give identical `edges` rows of the six kinds.
-- [ ] **Step 2: Run the test file once with `PRECISION_MIN = RECALL_MIN = 0.0`** and read the printed shares. The rule is K9a-cs Task 12's:
+- [x] **Step 2: Run the test file once with `PRECISION_MIN = RECALL_MIN = 0.0`** and read the printed shares. The rule is K9a-cs Task 12's:
   - shares at or above 0.90 and 0.80: set the floors to the measured shares, rounded down to 0.05;
   - shares below them: record each miss in "Measurements", fix the misses that are bugs in the owning module (with a test there), then set the floors.
-- [ ] **Step 3: Run it to see it pass.** Expected: PASS.
-- [ ] **Step 4: Commit.** Message: "Add the K9a Node fixture with its hand-written edges and the precision and recall floors."
+- [x] **Step 3: Run it to see it pass.** Expected: PASS.
+- [x] **Step 4: Commit.** Message: "Add the K9a Node fixture with its hand-written edges and the precision and recall floors."
 
 ---
 
@@ -722,3 +722,21 @@ Then run the final whole-branch review with the `security-auditor` agent. Its fo
 - NestJS string or `Symbol` injection tokens (`@Inject("TOKEN")`): counted, never bound.
 - Commands and jobs (commander, yargs, `@Cron`, node-cron): K9f. Messages and NestJS microservices: K9d.
 - `graph flow`, `graph card` and how a `heuristic` fan-out is drawn: K9b.
+
+## Measurements
+
+### Task 8: the Node fixture (`agentflow/tests/fixtures/graph/k9-node/`, 24 source files)
+
+`test_handled_by_and_calls_precision_and_recall` on the real build, with the floors first at 0.0:
+
+- Precision of the `exact` `calls` and `handled_by` edges: 1.000.
+- Recall of the expected `calls` and `handled_by` edges (a `heuristic` edge counts as found): 1.000.
+- `heuristic` edges: 1, the name fallback (`CartsController.add` to `CartService.addItem`).
+- Floors set: `PRECISION_MIN = 1.0`, `RECALL_MIN = 1.0` (the measured shares, rounded down to 0.05).
+
+Misses found on the way, each fixed or recorded:
+
+- Fixed (bug in `graph_syntax.py`): a `require` read after the routers meant a CommonJS file had no routes. A top-level `const x = require("m")` is now an import when the statements are read (`test_routes_of_a_commonjs_file_are_read_with_its_require_imports`, `test_a_nested_require_is_an_import_once`).
+- Fixed (bug in `graph_syntax.py`): an `abstract` method signature was no method, so a call through an injected abstract class (`OrdersPort.find`) had no target. `_METHODS` now holds `abstract_method_signature` (`test_an_abstract_method_is_a_method_of_its_class`); overload signatures stay out.
+- Recorded, not changed: a default import (`const X = require("./x")`, `import X from`) binds no name in `ScriptScope`, as K1 already did (`test_references_are_unchanged`). The fixture's `legacy/` files import by name (`const { CartService } = require(...)`).
+- Recorded, not changed: a `new X()` or call made at the top level of a file is made in no definition, so it gives no `calls` edge (a top-level `render` does give a `renders` edge from the file).

@@ -292,6 +292,44 @@ def test_no_router_without_the_import(exact):
     assert f.routes == ()
 
 
+COMMONJS = b'''const express = require("express");
+const Router = require("@koa/router");
+const app = express();
+const router = express.Router();
+const koa = new Router({ prefix: "/v2" });
+router.post("/:id/items", add);
+koa.get("/total", (ctx) => { ctx.body = 0; });
+app.use("/api", router);
+app.get("/health", (req, res) => { res.json({}); });
+'''
+
+
+def test_routes_of_a_commonjs_file_are_read_with_its_require_imports(exact):
+    """`require` imports gate the routers like `import` does, and each one is an import once."""
+    f = exact.parse("legacy/server.js", "javascript", COMMONJS)
+    assert sorted(_routes(f)) == [("GET", "/health", "$handler_9", 9), ("GET", "/v2/total", "$handler_7", 7),
+                                  ("POST", "/api/:/items", "add", 6)]
+    assert [(i.module, i.name, i.alias) for i in f.imports] == [("express", "default", "express"), ("@koa/router", "default", "Router")]
+    assert {("$handler_9", "function", 9, 9), ("$handler_7", "function", 7, 7)} <= {(d.name, d.kind, d.line, d.end) for d in f.defs}
+
+
+def test_a_nested_require_is_an_import_once(exact):
+    src = b'function load() { const express = require("express"); return express; }\nconst fs = require("fs");\n'
+    f = exact.parse("legacy/load.js", "javascript", src)
+    assert sorted((i.module, i.alias) for i in f.imports) == [("express", "express"), ("fs", "fs")]
+
+
+def test_an_abstract_method_is_a_method_of_its_class(exact):
+    """An abstract method has no body, but a call through the abstract type lands on it, so it is a definition;
+    an overload signature written before the body is not one more."""
+    src = (b'export abstract class Port {\n  abstract find(id: string): Promise<number>;\n'
+           b'  get(a: string): number;\n  get(a: any): number { return 1; }\n}\n')
+    f = exact.parse("api/port.ts", "typescript", src)
+    assert [(d.name, d.kind, d.line, d.end, d.signature) for d in f.defs if d.kind == "method"] == [
+        ("Port.find", "method", 2, 2, "abstract find(id: string): Promise<number>"), ("Port.get", "method", 4, 4,
+                                                                                          "get(a: any): number")]
+
+
 def test_a_router_mounted_twice_has_a_route_under_each_prefix(exact):
     src = (b'import express, { Router } from "express";\nconst app = express(); const r = Router();\n'
            b'app.use("/v1", r); app.use("/v2", r); r.get("/ping", ping);\n')
