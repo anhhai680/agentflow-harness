@@ -771,14 +771,14 @@ def test_java_still_falls_back(): ...                      # the K9b java fixtur
   language. Then the release: `pyproject.toml` and `agentflow/pack.py` `ENGINE_VERSION` from `3.47` to `3.48` (or past
   `main`'s if it moved), `## [Unreleased]` renamed `## [3.48] - <today>` and a fresh empty `## [Unreleased]` above it.
 
-- [ ] **Step 1: Make the edits.**
-- [ ] **Step 2: Run the checks**
+- [x] **Step 1: Make the edits.**
+- [x] **Step 2: Run the checks**
   - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q` → PASS
   - `bin/agentflow validate` → `0 warnings`
   - `uvx ruff@0.17.4 check .` → `All checks passed!`
   - Observed, not gating, and only outside a run (`graph build` refuses inside one): `bin/agentflow graph build`, then
     `bin/agentflow graph status`, noting the share of routes with an `exact` handler and of `calls` from the fallback.
-- [ ] **Step 3: The runner commits.**
+- [x] **Step 3: The runner commits.**
 
 ## Not in K9c-py
 

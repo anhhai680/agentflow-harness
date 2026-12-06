@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.49] - 2026-12-06
+
+### Added
+
+- The index reads Python call facts, bindings and data access (FastAPI `Depends`, ABC and Protocol implementations, SQLAlchemy and Django ORM, Django `urls.py`), so `graph flow` follows a Python route from its handler through calls, bindings and stores.
+
+### Changed
+
+- `graph flow` no longer reports Python, TypeScript or JavaScript as a fallback language: their steps are `calls`, `binds` and `stores` edges. Run `agentflow graph build` once after upgrading.
+
 ## [3.47] - 2026-12-06
 
 ### Fixed

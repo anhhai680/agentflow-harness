@@ -1604,7 +1604,7 @@ agentflow graph card [--json]
 
 **In.** `--direction in` walks the same edges backwards from a symbol, a class (itself and its members), a route or a file, and each edge keeps its real direction (a child is a caller of its parent: `<- calls`, `<- handled_by`). The entry points reached are listed after the tree. A route is a stop: crossing to whoever calls the route in another repository is not part of K9b. Tests are always listed.
 
-**Languages with no call facts.** Only C# has `calls` edges so far. For a route with no `handled_by` edge, the handler is found at walk time: the innermost symbol around the route's line (a type that has members is skipped, so a Spring or NestJS annotation inside a class body finds the method below it), else the first symbol starting within 3 lines below. From a symbol in any other file the steps are its `references`. All of these are drawn `heuristic`, and the outline says so once with `note: no call facts for <languages> yet; steps from these files are references (heuristic)`. They are never written to the store, so a later extractor replaces them cleanly.
+**Languages with no call facts.** C#, TypeScript, JavaScript and Python have `calls` edges (`graph_walk.CALL_FACT_LANGS`); any other language does not. For a route with no `handled_by` edge, the handler is found at walk time: the innermost symbol around the route's line (a type that has members is skipped, so a Spring or NestJS annotation inside a class body finds the method below it), else the first symbol starting within 3 lines below. From a symbol in any other file the steps are its `references`. All of these are drawn `heuristic`, and the outline says so once with `note: no call facts for <languages> yet; steps from these files are references (heuristic)`. They are never written to the store, so a later extractor replaces them cleanly.
 
 **An HTTP call** in a method's body is a `call` node, reached by a `heuristic` edge. Each route of the same repository that the call's key matches (K3c's rule, at most 10) is a further step, and the flow goes on through that route's handler. A call that matches no route here ends `-> leaves repository`.
 
@@ -1644,6 +1644,22 @@ Slice K9a-node of `docs/agentflow-agentflow-knowledge-graph-k9-proposal.md` give
 - `.vue` and `.svelte` files: they are not indexed, so a Vue route table is read but the single-file component it names has no node.
 - Next.js route handlers (`app/**/route.ts`, `pages/api/**`) as HTTP routes.
 - A decorator's options, a path built from a variable or a call, and a default import's bound name (`import X from "./x"` binds no name for calls, as before).
+
+### What the index reads from Python (K9c)
+
+Slice K9c-py gives Python the same edge kinds as C# and TypeScript, with no config key and no new command. After upgrading, the next build parses every Python file again; run `agentflow graph build` once. Python is now in `CALL_FACT_LANGS`, so `graph flow` no longer reports it as a fallback language.
+
+**Calls.** A call is `exact` when the receiver's type is known: `self`, `cls`, `super()`, a name the file imports, a class attribute or parameter with an annotation, or a typed local, looked up in the class and its bases (4 levels). Routes tie to their handlers (`handled_by`): FastAPI and Flask decorators, and Django `urls.py`.
+
+**Bindings.** FastAPI `Depends(fn)` and `Depends(Class)` are `binds` edges from the route handler to the dependency. A class that names an `ABC`, a `Protocol` or an abstract base in its bases is a `heuristic` implementation of it, so a flow that reaches the abstract method goes on to each implementer (`binds`, at most 4 levels).
+
+**Data access.** SQLAlchemy models (a class, in a file importing `sqlalchemy`, whose body sets `__tablename__` or `__table__` or annotates a member `Mapped[...]`; the base class it names is not read, so a model with only `Column(...)` fields and no table name is not one), used through `Session.query`, `select(Model)` and the other session and query calls, and Django models (`models.Model` subclasses and their `objects` manager) give a `stores` edge, always `heuristic`, from the function that uses them. Each library is read only in a file that imports it.
+
+**Django URLs.** `path()`, `re_path()` and `include()` in a `urls.py` give routes. An `include` is followed only when it names a list in the same file; an `include("app.urls")` of another module is not followed.
+
+**The name fallback.** A call `x.m()` whose receiver gives nothing falls back to the name: 1 to 3 methods named `m` in at most 3 files each get a `heuristic` `calls` edge; more than that gives none, and so does a name on the stoplist of common ones.
+
+**Not read.** Dynamic dispatch (`getattr`, `__getattr__`, monkey-patching), decorators other than the route and `Depends` forms, Django class-based view dispatch beyond the named handler, Celery tasks, signals, `add_url_rule`, and an `include` of another module. The caps (`INHERIT_DEPTH`, `NAME_FALLBACK_MAX`, the same-name limits) bound a hostile repository.
 
 ### Diagrams
 
