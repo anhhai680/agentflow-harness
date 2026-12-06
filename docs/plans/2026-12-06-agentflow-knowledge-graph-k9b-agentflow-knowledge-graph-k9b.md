@@ -229,7 +229,7 @@ def flow(conn, root: Target, depth: int, max_nodes: int, links, here: str, *, di
 - **Fallback file:** a file whose `file_row` lang is not in `CALL_FACT_LANGS`, or whose version `is_coarse`. From a symbol in such a file, its `references` to symbols and routes are steps too, each `heuristic` (Decision 4). Its language joins `fallback` the first time such a step or a walk-time handler is used.
 - **Call nodes:** for each walked symbol, the `calls_of(conn, path)` entries whose line lies in its span. They hang only under the innermost symbol holding the line (Decision 3), by an `http` edge, `heuristic`. From a call node, its matched routes (Decision 8) are further steps, `heuristic`, and each route goes on through `handlers`. A call with no match is `leaves=True`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_python_route_falls_back` (`python` files): route `http:POST:/orders` above `create` gives a `heuristic` `handled_by` edge to `create`. `create`'s `references` to `place` is a step, `heuristic` even though it is stored `exact`. `sub.fallback == ("python",)`.
   - `test_a_csharp_route_with_an_edge_uses_it`: `fallback == ()`.
   - `test_a_coarse_csharp_file_falls_back`: its version is `COARSE_VERSION`.
@@ -240,10 +240,10 @@ def flow(conn, root: Target, depth: int, max_nodes: int, links, here: str, *, di
     - a call matching an own route continues into that route's handler;
     - an unmatched call is `leaves`.
   - Extend the rewritten `test_flow_from_a_route_starts_at_its_handler`: `symbol RunCapHold` is at layer 1 by a `heuristic` `references` edge, and `fallback == ("python",)`.
-- [ ] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_flow_k9b.py agentflow/tests/test_graph_walk.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Cache `file_row` per path for the walk.
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit.** "Fall back to references in languages without call facts, and add HTTP call nodes to the flow."
+- [x] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_flow_k9b.py agentflow/tests/test_graph_walk.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement.** Cache `file_row` per path for the walk.
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit.** "Fall back to references in languages without call facts, and add HTTP call nodes to the flow."
 
 **Depends on:** Task 2
 

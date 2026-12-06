@@ -1384,7 +1384,7 @@ def test_flow_link_node_only_through_the_gates(workspace, monkeypatch):
     mine = graph_store.open_read(store_of(workspace.app))
     lib = graph_store.open_read(store_of(workspace.lib))
     try:
-        assert all(graph_store.node(mine, n.key) is not None for n in sub.nodes if n.kind != "link")  # app's own nodes
+        assert all(graph_store.node(mine, n.key) is not None for n in sub.nodes if n.kind not in ("link", "call"))  # app's own nodes; a call node is the walk's, not a store row
         assert all(graph_store.node(lib, n.key) is None for n in sub.nodes)  # and none of lib's store
     finally:
         mine.close()

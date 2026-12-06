@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from agentflow import graph_store, graph_walk
-from agentflow.graph_model import Node
+from agentflow import graph_links, graph_store, graph_walk
+from agentflow.graph_link import Row
+from agentflow.graph_model import COARSE_VERSION, Call, Facts, Node
 from agentflow.graph_walk import Target
 
 
@@ -30,9 +31,13 @@ def store(tmp_path):
     return graph_store.path_for(tmp_path / "state")
 
 
-def build(store, nodes, edges=()):
-    """A published store holding `nodes` and the raw edge rows `edges`, opened for reading."""
+def build(store, nodes, edges=(), files=()):
+    """A published store holding `nodes`, the raw edge rows `edges` and a `files` row (with its facts) for each
+    `(path, lang, version, calls)`, opened for reading."""
     conn, temp = graph_store.begin(store)
+    for path, lang, version, calls in files:
+        graph_store.put_file(conn, graph_store.FileRow(path, f"blob-{path}", "100644", lang, "indexed", version, ""))
+        graph_store.put_facts(conn, f"blob-{path}", lang, version, Facts(lang=lang, calls=tuple(calls)))
     for path in sorted({n.path for n in nodes}):
         graph_store.replace_graph(conn, path, [n for n in nodes if n.path == path], [])
     conn.executemany("INSERT INTO edges (src, dst, kind, confidence, origin) VALUES (?, ?, ?, ?, ?)", list(edges))
@@ -335,5 +340,125 @@ def test_the_store_is_unchanged_by_a_walk(store):
         walk(conn, im, all_edges=True)
         walk(conn, route("a.cs", "http:GET:/zz", 3))
         assert graph_store.dump(conn) == before
+    finally:
+        conn.close()
+
+
+# --- fallback files (§3) and HTTP call nodes (§6) ---
+
+
+def test_python_route_falls_back(store):
+    rt, create, place = route("orders.py", "http:POST:/orders", 5), sym("orders.py", "create", 6, 9), sym("svc.py", "place")
+    conn = build(store, [rt, create, place], [link(create, place, "references", "exact")],
+                 [("orders.py", "python", "3", ()), ("svc.py", "python", "3", ())])
+    try:
+        sub = walk(conn, rt)
+        assert labels(sub) == ["route POST /orders", "symbol create", "symbol place"]
+        assert edge_set(sub) == {("route POST /orders", "symbol create", "handled_by", True),
+                                 ("symbol create", "symbol place", "references", True)}  # dashed whatever was stored
+        assert sub.fallback == ("python",)
+    finally:
+        conn.close()
+
+
+def test_a_csharp_route_with_an_edge_uses_it(store):
+    rt, h, x = route("ctl.cs", "http:GET:/a", 5), sym("ctl.cs", "C.get", 6, 9), sym("x.cs", "X")
+    conn = build(store, [rt, h, x], [link(rt, h, "handled_by"), link(h, x, "calls"), link(h, x, "references")],
+                 [("ctl.cs", "csharp", "3", ()), ("x.cs", "csharp", "3", ())])
+    try:
+        sub = walk(conn, rt)
+        assert edge_set(sub) == {("route GET /a", "symbol C.get", "handled_by", False),
+                                 ("symbol C.get", "symbol X", "calls", False)}
+        assert sub.fallback == ()
+    finally:
+        conn.close()
+
+
+def test_a_coarse_csharp_file_falls_back(store):
+    rt, h, y = route("ctl.cs", "http:GET:/a", 5), sym("ctl.cs", "C.get", 6, 9), sym("y.cs", "Y")
+    conn = build(store, [rt, h, y], [link(rt, h, "handled_by"), link(h, y, "references", "exact")],
+                 [("ctl.cs", "csharp", COARSE_VERSION, ()), ("y.cs", "csharp", "3", ())])
+    try:
+        sub = walk(conn, rt)
+        assert edge_set(sub) == {("route GET /a", "symbol C.get", "handled_by", False),
+                                 ("symbol C.get", "symbol Y", "references", True)}
+        assert sub.fallback == ("csharp",)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("lang, step", [("python", "references"), ("csharp", "calls")])
+def test_the_defect_is_fixed(store, lang, step):
+    """One file holds two routes and their handlers: the flow from route 1 never reaches route 2's callees."""
+    path = "api.py" if lang == "python" else "Api.cs"
+    r1, h1, r2, h2 = route(path, "http:GET:/a", 5), sym(path, "h1", 6, 8), route(path, "http:GET:/b", 10), sym(path, "h2", 11, 13)
+    c1, c2 = sym("c1.x", "c1"), sym("c2.x", "c2")
+    conn = build(store, [r1, h1, r2, h2, c1, c2], [link(h1, c1, step, "heuristic"), link(h2, c2, step, "heuristic")],
+                 [(path, lang, "3", ())])
+    try:
+        sub = walk(conn, r1)
+        assert labels(sub) == ["route GET /a", "symbol h1", "symbol c1"]
+        assert "symbol c2" not in labels(sub) and "symbol h2" not in labels(sub)
+    finally:
+        conn.close()
+
+
+def call_world(store):
+    cls, m, n = sym("svc.cs", "S", 1, 30), sym("svc.cs", "S.m", 5, 10), sym("svc.cs", "S.n", 12, 20)
+    rt, handler = route("ctl.cs", "http:GET:/users/:", 3), sym("ctl.cs", "Ctl.get", 4, 8)
+    contract = route("api.yaml", "http:GET:/users/:", 9)
+    calls = [Call("GET", "/users/:", 7, "client"), Call("POST", "/v1/payments", 14, "client"),
+             Call("GET", "/users/:", 40, "client")]
+    conn = build(store, [cls, m, n, rt, handler, contract], [link(rt, handler, "handled_by")],
+                 [("svc.cs", "csharp", "3", calls), ("ctl.cs", "csharp", "3", ()), ("api.yaml", "openapi", "1", ())])
+    return cls, m, n, conn
+
+
+def test_call_nodes(store):
+    cls, m, n, conn = call_world(store)
+    try:
+        sub = walk(conn, m)
+        assert labels(sub) == ["symbol S.m", "calls GET /users/_", "route GET /users/_", "symbol Ctl.get"]
+        assert edge_set(sub) == {("symbol S.m", "calls GET /users/_", "http", True),
+                                 ("calls GET /users/_", "route GET /users/_", "http", True),
+                                 ("route GET /users/_", "symbol Ctl.get", "handled_by", False)}  # not the contract's route
+        call = node_of(sub, "calls GET /users/_")
+        assert call.kind == "call" and call.key == "call:GET:/users/:@svc.cs:7" and not call.leaves
+        assert (call.path, call.line, call.layer) == ("svc.cs", 7, 1)
+        assert sub.fallback == ()
+        miss = walk(conn, n)  # no route of this repository matches
+        assert labels(miss) == ["symbol S.n", "calls POST /v1/payments"]
+        assert node_of(miss, "calls POST /v1/payments").leaves
+        assert labels(walk(conn, cls)) == ["symbol S"]  # the calls of S.m and S.n hang under them, not under S
+        assert not any(x.kind == "call" for x in walk(conn, file_node("svc.cs")).nodes)  # line 40 is under no symbol
+    finally:
+        conn.close()
+
+
+# --- link nodes from a route- or symbol-rooted flow (§1 Links) ---
+
+
+def link_set(consumer_path: str, grain_key: str = "http:POST:/v1/greetings") -> graph_links.LinkSet:
+    repos = {"app": graph_links.RepoRow("app", "app", "", "", ""), "lib": graph_links.RepoRow("lib", "lib", "", "", "")}
+    return graph_links.LinkSet(repos, {}, (Row("lib", "toylib/api.py", "toylib/api.py", grain_key, "http", "app",
+                                              consumer_path, 3, "heuristic"),))
+
+
+def test_a_link_hangs_under_a_walked_node_of_the_consumer_file(store):
+    rt, h, other = route("api.py", "http:GET:/a", 5), sym("api.py", "h", 6, 9), sym("misc.py", "m", 1, 3)
+    conn = build(store, [rt, h, other], [], [("api.py", "python", "3", ()), ("misc.py", "python", "3", ())])
+    try:
+        links = link_set("api.py")
+        for start in (rt, h):  # no file node is walked: the route's handler and a symbol stand for their file
+            sub = graph_walk.flow(conn, Target(start), 4, 60, links, "app")
+            [node] = [n for n in sub.nodes if n.kind == "link"]
+            assert node.key == "link:lib:toylib/api.py:http:POST:/v1/greetings"
+            [edge] = [e for e in sub.edges if e.dst == node.key]
+            walked = {n.key: n for n in sub.nodes if n.kind != "link"}
+            assert edge.src in walked and (edge.kind, edge.heuristic) == ("link", True)
+            assert walked[edge.src].path == "api.py" and node.layer == walked[edge.src].layer + 1
+            assert edge.src == min((k for k, n in walked.items() if n.path == "api.py"), key=lambda k: (walked[k].layer, k))
+        far = graph_walk.flow(conn, Target(other), 4, 60, links, "app")  # a walk that never reaches the file has no link
+        assert not any(n.kind == "link" for n in far.nodes)
     finally:
         conn.close()
