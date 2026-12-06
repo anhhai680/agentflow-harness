@@ -202,3 +202,22 @@ def test_the_index_is_the_same_twice(tmp_path, cfg, monkeypatch):
     assert first and first == second
     assert {k for k, *_ in first} == set(KINDS)
 
+
+
+def test_a_node_flow_has_no_fallback(tmp_path, cfg):
+    from agentflow import graph_walk
+    from agentflow.graph_walk import Target
+
+    repo, _ = built(tmp_path, cfg)
+
+    def run(conn):
+        found = graph_walk.resolve(conn, "flow", "http:POST:/orders")
+        assert isinstance(found, Target), found
+        return graph_walk.flow(conn, found, 8, 60, None, "")
+
+    sub = read(repo, run)
+    assert sub.fallback == ()
+    steps = {(e.kind, e.src.split("#")[-1], e.dst.split("#")[-1]): e.heuristic for e in sub.edges}
+    assert steps[("handled_by", "http:POST:/orders", "OrdersController.create")] is False
+    assert ("calls", "OrderService.place", "Order") in steps  # the entity, reached by the call chain
+    assert not any(kind == "references" for kind, _, _ in steps)

@@ -377,7 +377,7 @@ def test_coarse_version_and_language_sets():
     assert gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "2"
     assert gm.EXTRACTOR_VERSIONS["csharp"] == "4"  # 3: how a name is used, typed members, inline handlers; 4: messages, gRPC calls
     assert not set(gm.COARSE_ONLY) & set(gm.EXTRACTOR_VERSIONS)
-    assert gm.EXTRACTOR_VERSIONS["python"] == "3"
+    assert gm.EXTRACTOR_VERSIONS["python"] == "4"  # how a name is used, receiver calls, typed members, route handlers
     assert all(gm.EXTRACTOR_VERSIONS[lang] == "5" for lang in ("typescript", "tsx", "javascript"))  # 5: messages, gRPC calls
     assert gm.ECOSYSTEMS == ("", "pypi", "npm", "nuget", "maven", "go")
 
@@ -738,6 +738,19 @@ def test_wire_checks():
     assert _k9_check(_k9_with("wires", line=K9_LINES + 1)) is None
 
 
+def test_query_wire_checks():
+    assert _k9_check(_k9_with("wires", how="query", src="OrderRepo.list", dst="Order")) is not None
+    for over in ({"dst": "Ördér"}, {"src": "a b"}, {"dst": ""}):
+        good = {"how": "query", "src": "OrderRepo.list", "dst": "Order"}
+        assert _k9_check(_k9_with("wires", **{**good, **over})) is None, over
+
+
+def test_a_cached_row_without_wires_still_loads():  # a python row cached before K9c has no `wires` key
+    raw = gm.to_json(gm.Facts(lang="python"))
+    del raw["wires"]
+    assert gm.check_facts(raw, "python", 1, cached=True) is not None
+
+
 def test_convention_checks():
     assert _k9_check(_k9_with("conventions", template="{area:exists}/{controller}/{action}")) is not None
     for bad in ("a<b", "a b", "a" * 201, "a/../b", "../a"):
@@ -834,4 +847,4 @@ def test_edge_kinds_are_additive():
     assert gm.EDGE_KINDS[9:] == ("handled_by", "calls", "inherits", "binds", "stores", "renders")
     assert gm.REF_HOWS == ("", "call", "construct", "inherit", "type", "decorate", "render")
     assert gm.BIND_HOWS == ("field", "param", "local", "return")
-    assert gm.WIRE_HOWS == ("register", "handles", "entity", "view")
+    assert gm.WIRE_HOWS == ("register", "handles", "entity", "view", "query")

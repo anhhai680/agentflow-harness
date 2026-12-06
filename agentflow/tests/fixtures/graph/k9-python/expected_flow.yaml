@@ -1,0 +1,51 @@
+# Hand-written from docs/agentflow-issue-116-proposal.md (K9c-py: "Testing strategy", "Expected flows") and the sources next
+# to this file, never generated from the code's output. Every edge is `[src, dst, kind, confidence]` as the walk draws it
+# (K9b): a step through an interface is drawn from the member of the abstract type to the member of the implementation.
+#
+# `post` is the walk out from `POST /orders` to the default depth: the handler (`exact`), the provider chain of its `Depends`
+# parameter, the service method it calls on the abstract type, the declared implementation (`exact`, listed before the
+# undeclared one, which is `heuristic`), what each builds or calls, and the entity the repository stores. Python has call
+# facts, so the walk is no fallback walk and the outline carries no note.
+language: python
+post_target: "http:POST:/orders"
+entity: "symbol:shop/models.py#Order"
+post:
+  - ["route:shop/api.py#http:POST:/orders", "symbol:shop/api.py#create_order", handled_by, exact]
+  - ["symbol:shop/api.py#create_order", "symbol:shop/deps.py#get_order_service", calls, exact]
+  - ["symbol:shop/api.py#create_order", "symbol:shop/services.py#OrderService.place", calls, exact]
+  - ["symbol:shop/deps.py#get_order_service", "symbol:shop/deps.py#get_repo", calls, exact]
+  - ["symbol:shop/deps.py#get_order_service", "symbol:shop/services.py#SqlOrderService", calls, exact]
+  - ["symbol:shop/deps.py#get_repo", "symbol:shop/repo.py#OrderRepo", calls, exact]
+  - ["symbol:shop/services.py#OrderService.place", "symbol:shop/services.py#SqlOrderService.place", binds, exact]
+  - ["symbol:shop/services.py#OrderService.place", "symbol:shop/services.py#CachedOrderService.place", binds, heuristic]
+  - ["symbol:shop/services.py#SqlOrderService.place", "symbol:shop/repo.py#OrderRepo.add", calls, exact]
+  - ["symbol:shop/services.py#SqlOrderService.place", "symbol:shop/models.py#Order", calls, exact]
+  - ["symbol:shop/repo.py#OrderRepo.add", "symbol:shop/models.py#Order", stores, heuristic]
+  - ["symbol:shop/services.py#CachedOrderService.place", "symbol:shop/models.py#Order", calls, exact]
+# The exact implementation comes before the undeclared one in the walk's node order.
+post_order:
+  - "symbol:shop/services.py#SqlOrderService.place"
+  - "symbol:shop/services.py#CachedOrderService.place"
+# Nothing of the Protocol, the Django app or the repository's other method is on this route's path.
+never:
+  - "symbol:shop/notify.py#EmailNotifier"
+  - "symbol:shop/notify.py#SmsNotifier"
+  - "symbol:shop/repo.py#OrderRepo.list"
+  - "symbol:blog/views.py#article_detail"
+# The walk in from the entity: its callers, up through the abstract type's member to the route.
+in:
+  - "symbol:shop/repo.py#OrderRepo.add"
+  - "symbol:shop/services.py#SqlOrderService.place"
+  - "symbol:shop/services.py#OrderService.place"
+  - "symbol:shop/api.py#create_order"
+  - "route:shop/api.py#http:POST:/orders"
+# Both Django views reach the model (`ANY` is the route's method; `articles/` is the prefix of the same-file `include`).
+django:
+  "http:ANY:/articles/:":
+    - ["route:blog/urls.py#http:ANY:/articles/:", "symbol:blog/views.py#article_detail", handled_by, exact]
+    - ["symbol:blog/views.py#article_detail", "symbol:blog/models.py#Article", stores, heuristic]
+  "http:ANY:/articles":
+    - ["route:blog/urls.py#http:ANY:/articles", "symbol:blog/views.py#ArticleList.get", handled_by, exact]
+    - ["route:blog/urls.py#http:ANY:/articles", "symbol:blog/views.py#ArticleList.post", handled_by, exact]
+    - ["symbol:blog/views.py#ArticleList.get", "symbol:blog/models.py#Article", stores, heuristic]
+    - ["symbol:blog/views.py#ArticleList.post", "symbol:blog/models.py#Article", stores, heuristic]

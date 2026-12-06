@@ -12,6 +12,13 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Fixed
 
 - The `ci` step no longer stops with "GitHub reported no checks" on a pull request that conflicts with its target: GitHub runs no pull-request CI on such a branch, so the step now brings the target in through `finish`'s sync, pushes it (`ci_synced`) and watches the new head's checks, at most `ci.sync_rounds` times before a `blocked` stop. Before, each approval waited `ci.appear_min` again for checks that could never start.
+### Added
+
+- The index reads Python call facts, bindings and data access (FastAPI `Depends`, ABC and Protocol implementations, SQLAlchemy and Django ORM, Django `urls.py`), so `graph flow` follows a Python route from its handler through calls, bindings and stores.
+
+### Changed
+
+- `graph flow` no longer reports Python, TypeScript or JavaScript as a fallback language: their steps are `calls`, `binds` and `stores` edges. Run `agentflow graph build` once after upgrading.
 
 ## [3.49] - 2026-12-06
 
