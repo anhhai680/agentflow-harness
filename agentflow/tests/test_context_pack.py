@@ -632,3 +632,174 @@ def test_a_seeds_route_reaches_the_pack_after_its_symbols():
 def test_a_route_with_an_unsafe_key_gives_no_line_in_the_pack():
     route = Node("r:route:a.yaml#http:GET:/a", "route", "http:GET:/a b", "a.yaml", 1, 1, "code", "", "")
     assert select([Seed(route.id, 1.0)], graph([route]), C, 800).text == ""
+
+
+# --- the K9b-ctx blocks ---
+
+CMD = "/bin/agentflow graph"
+
+
+def make_block(part, n=3, *, width=70, roots=()):
+    lines = (f"{part} heading", *(f"- {part} line {i} " + "x" * width for i in range(n)))
+    return cp.Block(part, lines, tuple(f"{part}:id{i}" for i in range(n)), (), cp.estimate_tokens("\n".join(lines)), roots)
+
+
+def many_seeds(n):
+    nodes = [node("symbol", f"m{i:03d}.py", f"f{i}", line=1, end=5, sig=f"f{i}()") for i in range(n)]
+    return graph(nodes), [Seed(x.id, 1.0 - i / 1000) for i, x in enumerate(nodes)]
+
+
+@pytest.mark.parametrize("impact", [None, cp.ImpactBlock((("link:a:b:0", ROW),), 0, 1)])
+def test_select_without_blocks_is_k2_byte_for_byte(impact):
+    g, seeds = sample()
+    plain = select(seeds, g, C, 800, graph_cmd=CMD, impact=impact)
+    unplaced = cp.Block("card", (), (), ("x",), 0)
+    for blocks in ((), (unplaced,)):
+        got = select(seeds, g, C, 800, graph_cmd=CMD, impact=impact, blocks=blocks)
+        assert got == plain
+        assert (got.parts, got.entries) == ((), ())
+    assert plain.text.endswith(cp._ASK.format(cmd=CMD)) and "graph flow" not in plain.text
+
+
+def test_select_k2_keeps_room_at_800():
+    g, seeds = many_seeds(200)
+    card, reach = make_block("card", 10, width=80), make_block("reach", 10, width=80)
+    assert 240 <= card.tokens <= 260 and 240 <= reach.tokens <= 260
+    pack = select(seeds, g, C, 800, graph_cmd=CMD, blocks=(card, reach))
+    assert pack.tokens <= 800
+    assert pack.ids[:len(card.ids) + len(reach.ids)] == (*card.ids, *reach.ids)
+    assert len(pack.ids) > len(card.ids) + len(reach.ids)
+    assert pack.tokens - card.tokens - reach.tokens > 800 - 500 - 20
+    assert set(card.lines) | set(reach.lines) <= set(pack.text.splitlines())
+
+
+def test_select_places_blocks_in_parts_order():
+    g, seeds = sample()
+    impact = cp.ImpactBlock((("link:a:b:0", ROW),), 0, 1)
+    card, reach = make_block("card"), make_block("reach")
+    pack = select(seeds, g, C, 4000, graph_cmd=CMD, impact=impact, blocks=(reach, card))
+    k2 = select(seeds, g, C, 4000)
+    k2_lines = k2.text.split(cp.LEAD + "\n\n", 1)[1].split("\n\n")[0].split("\n")
+    expected = [cp.HEADING.format(commit=C[:12]), "", cp.LEAD, "", cp.IMPACT_HEADING, ROW, "", *card.lines, "", *reach.lines,
+                "", *k2_lines, "", cp._ASK_FLOW.format(cmd=CMD)]
+    assert pack.text.split("\n") == expected
+    assert pack.parts == (("card", card.tokens), ("reach", reach.tokens))
+    assert pack.ids == ("link:a:b:0", *card.ids, *reach.ids, *k2.ids)
+    assert pack.dropped == () and pack.tokens == cp.estimate_tokens(pack.text) and len(pack.digest) == 16
+
+
+def test_select_entries_roots():
+    entries = make_block("entries", roots=("route:a#k",))
+    pack = select([], graph([]), C, 800, blocks=(entries,))
+    assert pack.entries == ("route:a#k",) and pack.parts == (("entries", entries.tokens),)
+    assert select([], graph([]), C, 800, blocks=(make_block("card"),)).entries == ()
+
+
+def test_select_cuts_k2_before_a_block():
+    g, seeds = sample()
+    card = make_block("card")
+    full = select(seeds, g, C, 4000, blocks=(card,))
+    cap = select([], graph([]), C, 4000, blocks=(card,)).tokens
+    pack = select(seeds, g, C, cap, blocks=(card,))
+    k2 = tuple(i for i in full.ids if i not in card.ids)
+    assert len(k2) >= 2
+    assert pack.ids == card.ids and pack.parts == (("card", card.tokens),)
+    assert pack.dropped == k2 and pack.tokens <= cap
+    assert set(card.lines) <= set(pack.text.splitlines())
+
+
+def test_select_drops_blocks_last_first():
+    g, seeds = sample()
+    card, entries, reach = make_block("card"), make_block("entries"), make_block("reach")
+    allowed = (card, entries, reach)
+    cap = select([], graph([]), C, 4000, blocks=(card, entries)).tokens
+    pack = select(seeds, g, C, cap, blocks=allowed)
+    assert pack.parts == (("card", card.tokens), ("entries", entries.tokens))
+    assert pack.ids == (*card.ids, *entries.ids) and "reach heading" not in pack.text
+    assert pack.dropped[-len(reach.ids):] == reach.ids
+    cap = select([], graph([]), C, 4000, blocks=(card,)).tokens
+    pack = select(seeds, g, C, cap, blocks=allowed)
+    assert pack.parts == (("card", card.tokens),) and pack.ids == card.ids
+    assert pack.dropped[-6:] == (*reach.ids, *entries.ids)
+    assert pack.tokens <= cap
+
+
+def test_select_a_block_own_dropped_ids_are_kept_and_not_repeated():
+    card = dataclasses.replace(make_block("card"), dropped=("route:x", "card:id1"))
+    pack = select([], graph([]), C, 800, blocks=(card,))
+    assert pack.dropped == ("route:x",)  # "card:id1" is a line of the pack, so it is not "dropped"
+
+
+def test_select_a_block_id_that_a_k2_line_names_too_is_listed_once():
+    g, seeds = sample()
+    k2 = select(seeds, g, C, 4000).ids
+    assert len(k2) >= 2
+    shared = k2[1]  # the reach block names K2's second line's node too
+    reach = cp.Block("reach", ("reach heading", "- reach line " + "x" * 70), ("reach:id0", shared), (), 30)
+    pack = select(seeds, g, C, 4000, blocks=(reach,))
+    assert pack.ids == ("reach:id0", shared, k2[0], *k2[2:])  # once, at the block's place: it is rendered there first
+    assert pack.dropped == ()
+    cap = select([], graph([]), C, 4000, blocks=(reach,)).tokens
+    cut = select(seeds, g, C, cap, blocks=(reach,))
+    assert cut.ids == ("reach:id0", shared)
+    assert cut.dropped == (k2[0], *k2[2:])  # K2's line for `shared` is cut, but the block still names it
+    none = select(seeds, g, C, 1, blocks=(reach,))
+    assert none.ids == ()
+    assert none.dropped == (k2[0], shared, *k2[2:], "reach:id0")  # once, at K2's place; then the block's own
+
+
+def test_select_block_only_pack_is_not_empty():
+    pack = select([], graph([]), C, 800, blocks=(make_block("card"),))
+    assert pack.text and len(pack.digest) == 16 and pack.ids == ("card:id0", "card:id1", "card:id2")
+
+
+@pytest.mark.parametrize("cap", [1, 10, 60])
+def test_select_with_blocks_and_a_tiny_cap(cap):
+    g, seeds = sample()
+    card, reach = make_block("card", 1, width=2), make_block("reach")
+    pack = select(seeds, g, C, cap, graph_cmd=CMD, blocks=(card, reach))
+    assert pack.text == "" or pack.tokens <= cap
+    if not pack.text:
+        assert (pack.ids, pack.tokens, pack.digest) == ((), 0, "")
+        assert set(card.ids + reach.ids) <= set(pack.dropped)
+    for off in (0, -3):
+        assert select(seeds, g, C, off, blocks=(card,)) == Pack("", (), (), 0, "")
+
+
+def test_select_unsafe_cmd_with_blocks():
+    g, seeds = sample()
+    pack = select(seeds, g, C, 800, graph_cmd="a`b", blocks=(make_block("card"),))
+    assert "Ask the index" not in pack.text and pack.parts
+
+
+def _block_of(part, share):
+    """A block whose estimated cost is at most `share` tokens and within 16 of it."""
+    n, block = 1, make_block(part, 1, width=40)
+    while True:
+        bigger = make_block(part, n + 1, width=40)
+        if bigger.tokens > share:
+            return block
+        n, block = n + 1, bigger
+
+
+def test_shares_charge_the_flow_share_for_the_longer_ask_line():
+    assert cp.shares(800) == (250, 250 - cp._overhead(""))
+    card, flow = cp.shares(800, graph_cmd=CMD)
+    assert card == 250 and flow == 250 - cp._overhead(CMD) < 250
+    assert cp.shares(0, graph_cmd=CMD) == (0, 0) and cp.shares(-5, graph_cmd=CMD) == (0, 0)
+    long_cmd = "/Users/someone/.local/share/uv/tools/agentflow/bin/agentflow graph"
+    assert cp.shares(800, graph_cmd=long_cmd)[1] < cp.shares(800, graph_cmd=CMD)[1]
+
+
+@pytest.mark.parametrize("cmd", [CMD, "/Users/someone/.local/share/uv/tools/agentflow/bin/agentflow graph"])
+def test_k2_keeps_300_tokens_at_800_with_the_card_and_the_flow_full(cmd):
+    g, seeds = many_seeds(300)
+    card_share, flow_share = cp.shares(800, graph_cmd=cmd)
+    card, entries = _block_of("card", card_share), _block_of("entries", flow_share)
+    assert card.tokens >= card_share - 16 and entries.tokens >= flow_share - 16
+    both = select(seeds, g, C, 800, graph_cmd=cmd, blocks=(card, entries))
+    k2_only = select(seeds, g, C, 300, graph_cmd=cmd)
+    assert {"card", "entries"} <= {name for name, _ in both.parts}
+    assert both.tokens <= 800
+    k2_ids = [i for i in both.ids if not i.startswith(("card:", "entries:"))]
+    assert k2_ids[:len(k2_only.ids)] == list(k2_only.ids)

@@ -17,6 +17,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 - `graph flow` no longer reports Python, TypeScript or JavaScript as a fallback language: their steps are `calls`, `binds` and `stores` edges. Run `agentflow graph build` once after upgrading.
 
+## [3.48] - 2026-12-06
+
+### Added
+
+- A run's prompt can carry the repository card (define and plan steps and their doubt reviews), the one-level flow of the entry points a step touches (every step that takes the context pack) and "Reached from" (review steps outside define and plan), the card fitted to 5/16 of `memory.context_max_tokens` and the other two sharing another 5/16 less the cost of the longer ask line, with the fixed `graph_stale` reasons `context: the card could not be built`, `context: the entry points could not be built` and `context: the reach could not be built`; a prompt with no block is unchanged.
+
 ## [3.47] - 2026-12-06
 
 ### Fixed

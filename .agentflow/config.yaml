@@ -361,3 +361,4 @@ dashboard:
       bug: [issue, task, after]
 vuln: {min_severity: medium}
 graph: {enabled: true}
+usage: {governor: observe}
