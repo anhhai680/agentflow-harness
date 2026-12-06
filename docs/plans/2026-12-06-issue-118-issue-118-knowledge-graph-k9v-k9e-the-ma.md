@@ -467,7 +467,7 @@ Expected: PASS.
   - `card(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tuple[int, dict]`.
   - Routes `/api/graph/node` and `/api/graph/card`. Both forms come from the existing `REPOS_ROUTE` rewrite, parsed with `parse_qs(urlsplit(self.path).query, keep_blank_values=True)` as `/api/graph` is.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_node_route_refusals_in_order(graph_repo_with_runs):
@@ -505,12 +505,12 @@ def test_node_and_card_routes_over_http(served):
     # /api/graph/node?id=<encoded id> -> 200; /api/repos/<id>/graph/card -> 200; /api/repos/nope/graph/card -> 404
 ```
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_view.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
   - `node`: check in the spec §3 table's order. The id length limit is `TARGET_MAX` (512). After `_lookup`, build:
     - `label`: `graph_walk.node_label(n)`.
@@ -531,12 +531,12 @@ Expected: FAIL.
     `card_json(card(conn, ""))`. `UNREADABLE` exceptions give 404 `NO_INDEX`, as in `diagram`.
   - Dispatch: two `elif` branches beside `/api/graph`, each `self._json(*graph_view.<fn>(self._ctx.repo, self._ctx.cfg, query))`.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_view.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
 
 ---
 

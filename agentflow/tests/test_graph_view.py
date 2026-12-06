@@ -11,6 +11,7 @@ import os
 import re
 import sqlite3
 import threading
+import urllib.parse
 
 import pytest
 import test_graph_context
@@ -18,6 +19,7 @@ import test_graph_workspace
 
 from agentflow import (
     dashboard,
+    graph_card,
     graph_diagram,
     graph_links,
     graph_refresh,
@@ -32,6 +34,7 @@ from agentflow import (
 from agentflow.config import GraphPolicy, load_config
 from agentflow.dashboard import make_server, make_workspace_server
 from agentflow.graph_impact import indexed_on
+from agentflow.graph_model import Node
 from agentflow.state import Run
 from test_graph_context import RUN, make_run
 
@@ -589,3 +592,173 @@ def test_repos_default_cap_is_150(workspace, monkeypatch):
     assert ask(workspace.app, cfg, view="repos")[0] == 200
     assert ask(workspace.app, cfg, view="repos", max="9", cluster="links")[0] == 200
     assert seen == [(150, "dir"), (9, "links")]
+
+
+# --- /api/graph/node and /api/graph/card ---
+
+MARKER = "MARKER-never-sent"
+ROUTE_ID = "r:route:orders/api.py#http:POST:/orders"
+HANDLER_ID = "r:symbol:orders/api.py#create_order"
+
+
+def add_graph(repo, nodes, edges=()):
+    """Add hand-made `nodes` (by path) and raw `edges` rows (src, dst, kind, confidence, origin) to the repo's store."""
+    path = graph_store.path_for(pack.state_dir(repo.path))
+    conn, temp = graph_store.begin(path)
+    for at in sorted({n.path for n in nodes}):
+        graph_store.replace_graph(conn, at, [n for n in nodes if n.path == at], [])
+    conn.executemany("INSERT OR REPLACE INTO edges (src, dst, kind, confidence, origin) VALUES (?, ?, ?, ?, ?)", list(edges))
+    graph_store.publish(conn, temp, path)
+
+
+def node_query(repo, **query: str | list[str]) -> tuple[int, dict]:
+    return graph_view.node(repo.path, repo.cfg, {k: v if isinstance(v, list) else [v] for k, v in query.items()})
+
+
+def ordered_route(repo, *, text: str = "") -> dict:
+    """The route `POST /orders` handled by a symbol, with 3 incoming calls (one heuristic)."""
+    handler = Node(HANDLER_ID, "symbol", "create_order", "orders/api.py", 52, 60, "code", "def create_order(request)", text)
+    route = Node(ROUTE_ID, "route", "http:POST:/orders", "orders/api.py", 40, 40, "code", "", "")
+    callers = [Node(f"r:symbol:web/c.py#c{i}", "symbol", f"c{i}", "web/c.py", i + 1, i + 1, "code", "", "") for i in range(3)]
+    edges = [(ROUTE_ID, HANDLER_ID, "handled_by", "exact", "orders/api.py")]
+    edges += [(c.id, ROUTE_ID, "calls", "heuristic" if i == 2 else "exact", "web/c.py") for i, c in enumerate(callers)]
+    add_graph(repo, [route, handler, *callers], edges)
+    return {"route": route, "handler": handler}
+
+
+def test_node_route_refusals_in_order(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    section = r.read(lambda c: next(n.id for n in graph_store.nodes_at(c, "docs/specs/web.md") if n.kind == "section"))
+    assert node_query(r, x="1", id="a") == (400, {"error": "unknown parameter x"})
+    assert node_query(r) == (400, {"error": "send exactly one id"})
+    assert node_query(r, id=["a", "b"]) == (400, {"error": "send exactly one id"})
+    assert node_query(r, id="") == (400, {"error": "send exactly one id"})
+    assert node_query(r, id="x" * 513) == (400, {"error": "id must be 1 to 512 characters"})
+    assert graph_view.node(r.path, graph_off(r.cfg), {"id": ["a"]}) == (409, {"error": "graph.enabled is off"})
+    assert graph_view.node(r.path, None, {"id": ["a"]}) == (409, {"error": "graph.enabled is off"})
+    for target in ("repo:x", "link:p:x:k", section):
+        got = node_query(r, id=target)
+        assert got == (400, {"error": "unknown node"}) and target not in json.dumps(got)
+    for target in ("nope:file:x#", "../../etc/passwd"):
+        got = node_query(r, id=target)
+        assert got == (404, {"error": "no such node in the index"}) and target not in json.dumps(got)
+
+
+def test_node_route_without_an_index(graph_repo):
+    assert node_query(graph_repo, id="a") == (404, {"error": graph_report.NO_INDEX})
+
+
+def test_node_route_refuses_a_model_trust_node(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    answers = r.read(lambda c: [row[0] for row in c.execute("SELECT id FROM nodes WHERE kind = 'answer'")])
+    assert answers
+    for node_id in answers:
+        assert node_query(r, id=node_id) == (400, {"error": "unknown node"})
+
+
+def test_node_route_body_for_a_route_and_a_symbol(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    ordered_route(r)
+    status, body = node_query(r, id=ROUTE_ID)
+    assert status == 200
+    assert list(body) == ["id", "kind", "label", "path", "line", "key", "signature", "repo", "indexed", "degree",
+                          "confidence", "route"]
+    assert body["id"] == ROUTE_ID and body["kind"] == "route" and body["path"] == "orders/api.py" and body["line"] == 40
+    assert body["route"] == {"method": "POST", "template": "/orders"} and body["key"] == "http:POST:/orders"
+    assert body["degree"] == {"in": {"calls": 3}, "out": {"handled_by": 1}}
+    assert body["confidence"] == {"exact": 3, "heuristic": 1}
+    assert body["repo"] == "" and body["indexed"]["repo"] == "" and body["signature"] == ""
+    assert set(body["indexed"]) == {"repo", "commit", "indexed_on"}
+    status, sym = node_query(r, id=HANDLER_ID)
+    assert status == 200 and sym["kind"] == "symbol" and sym["route"] is None and sym["key"] == ""
+    assert sym["signature"] == "def create_order(request)" and sym["line"] == 52
+    assert sym["degree"] == {"in": {"handled_by": 1}, "out": {}} and sym["confidence"] == {"exact": 1, "heuristic": 0}
+
+
+def test_node_route_key_only_for_a_route_or_package_and_only_if_safe(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    odd = Node("r:route:o.py#http:GET:/a b", "route", "http:GET:/a b", "o.py", 1, 1, "code", "", "")
+    pkg = Node("r:package:p.toml#pkg:pypi/x", "package", "pkg:pypi/x", "p.toml", 1, 1, "code", "", "")
+    named = Node("r:symbol:o.py#thing", "symbol", "thing", "o.py", 0, 0, "code", "sig " + "x" * 200, "")
+    add_graph(r, [odd, pkg, named])
+    assert node_query(r, id=odd.id)[1]["key"] == "" and node_query(r, id=odd.id)[1]["route"] is None
+    assert node_query(r, id=pkg.id)[1]["key"] == "pkg:pypi/x" and node_query(r, id=pkg.id)[1]["route"] is None
+    body = node_query(r, id=named.id)[1]
+    assert body["key"] == "" and body["line"] == 0 and len(body["signature"]) <= 80
+
+
+def test_node_route_sends_no_text_and_opens_one_store(graph_repo_with_runs, monkeypatch):
+    r = graph_repo_with_runs
+    ordered_route(r, text=MARKER)
+    opened = []
+    real = graph_store.open_read
+    monkeypatch.setattr(graph_store, "open_read", lambda *a, **kw: opened.append(a[0]) or real(*a, **kw))
+    for node_id in (ROUTE_ID, HANDLER_ID):
+        status, body = node_query(r, id=node_id)
+        assert status == 200 and MARKER not in json.dumps(body)
+    assert len(opened) == 2 and set(opened) == {graph_store.path_for(pack.state_dir(r.path))}
+
+
+def test_node_degree_is_capped(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    target = Node("r:symbol:big.py#hub", "symbol", "hub", "big.py", 1, 1, "code", "", "")
+    cap = graph_view.DEGREE_COUNT_MAX
+    edges = [(f"x{i}", target.id, "references", "exact" if i % 2 else "heuristic", "big.py") for i in range(cap + 1)]
+    edges.append((target.id, "x0", "unknown_kind", "exact", "big.py"))
+    edges.append((target.id, "x1", "references", "guess", "big.py"))
+    add_graph(r, [target], edges)
+    body = node_query(r, id=target.id)[1]
+    assert body["degree"] == {"in": {"references": cap}, "out": {"references": 1}}
+    assert body["confidence"] == {"exact": cap // 2, "heuristic": cap // 2 + 1}  # the unknown kind and confidence add nothing
+
+
+def test_card_route(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    ordered_route(r)
+    status, body = graph_view.card(r.path, r.cfg, {})
+    expected = r.read(lambda c: graph_report.card_json(graph_card.card(c, "")))
+    assert status == 200 and body == expected and body["entry_points"]
+    assert graph_view.card(r.path, r.cfg, {"b": ["1"], "a": ["2"]}) == (400, {"error": "unknown parameter a"})
+    assert graph_view.card(r.path, graph_off(r.cfg), {}) == (409, {"error": "graph.enabled is off"})
+    assert graph_view.card(r.path, None, {}) == (409, {"error": "not set up here"})
+    assert graph_view.card(r.path, r.cfg, {"x": ["1"]}) == (400, {"error": "unknown parameter x"})
+
+
+def test_card_route_without_an_index(graph_repo):
+    assert graph_view.card(graph_repo.path, graph_repo.cfg, {}) == (404, {"error": graph_report.NO_INDEX})
+
+
+def test_card_route_with_an_unreadable_index(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    graph_store.path_for(pack.state_dir(r.path)).write_bytes(b"this is not a database")
+    assert graph_view.card(r.path, r.cfg, {}) == (404, {"error": graph_report.NO_INDEX})
+
+
+def test_node_and_card_routes_over_http(served, graph_repo_with_runs):
+    r = graph_repo_with_runs
+    ordered_route(r)
+    quoted = urllib.parse.quote(ROUTE_ID, safe="")
+    status, body = fetch(served, f"/api/graph/node?id={quoted}")
+    assert status == 200 and body["id"] == ROUTE_ID and body["route"]["method"] == "POST"
+    assert fetch(served, "/api/graph/node?id=")[1] == {"error": "send exactly one id"}  # a blank value still counts
+    assert fetch(served, "/api/graph/node?id=repo%3Ax") == (400, {"error": "unknown node"})
+    status, body = fetch(served, "/api/graph/card")
+    assert status == 200 and body["counts"] == graph_view.card(r.path, r.cfg, {})[1]["counts"]
+    assert fetch(served, "/api/graph/card?x=1") == (400, {"error": "unknown parameter x"})
+
+
+def test_node_and_card_routes_by_repository(graph_repo_with_runs, sparse_repo):
+    a = repo_context.single_context(graph_repo_with_runs.path.resolve(), graph_repo_with_runs.cfg)
+    b = repo_context.single_context(sparse_repo.resolve(), load_config(pack.pack_config(sparse_repo)))
+    a = dataclasses.replace(a, runs=repo_context.runs_dir(a))
+    b = dataclasses.replace(b, runs=repo_context.runs_dir(b))
+    server = make_workspace_server([a, b], repo_context.engine_user_settings(), "127.0.0.1", 0, TOKEN, prefer=a.id)
+    thread = serve(server)
+    try:
+        assert fetch(server, f"/api/repos/{a.id}/graph/card")[0] == 200
+        assert fetch(server, f"/api/repos/{b.id}/graph/card") == (409, {"error": "graph.enabled is off"})
+        assert fetch(server, "/api/repos/nope/graph/card")[0] == 404
+        assert fetch(server, f"/api/repos/{a.id}/graph/node?id=repo%3Ax") == (400, {"error": "unknown node"})
+    finally:
+        server.close()
+        thread.join(timeout=5)

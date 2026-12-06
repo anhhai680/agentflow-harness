@@ -7,8 +7,9 @@ Routes:
   the page keeps the token in `sessionStorage`, so a reload works. Every other route needs the token.
 - `GET /ui/<name>.js`, the page's scripts, from a fixed list; they hold no run data, so they need no token.
 - `GET /api/info` (the harness name, the engine version the page shows in its header and the `graph` flags),
-  `GET /api/graph` (a diagram of the knowledge graph: `?view=repos|module|flow|trace`, `&target=`, `&depth=`, `&max=`;
-  `graph_view.py`) and `GET /api/runs/<id>/trace` (the trace of the run's backlog item, no parameters),
+  `GET /api/graph` (a diagram of the knowledge graph: `?view=repos|module|flow|trace|neighbours`, `&target=`, `&depth=`,
+  `&max=`; `graph_view.py`), `GET /api/graph/node?id=` (the details panel's model of one store node),
+  `GET /api/graph/card` (the repository's card) and `GET /api/runs/<id>/trace` (the trace of the run's backlog item, no parameters),
   `GET /api/board` (every lane, or `?lane=<name>`), `GET /api/workflow`, `GET /api/agents`,
   `GET /api/runs/<id>` (the run's facts, steps, actions, stage rail, time and cost; `?raw=1` adds its whole `state.json`), `GET /api/scorecard` (the Metrics tab's scorecard), `GET /api/metrics` (time and cost over
   the runs started in `?from=YYYY-MM-DD&to=YYYY-MM-DD`, this month by default, or `?all=1`; `&lane=<name>`
@@ -1077,6 +1078,9 @@ class _Handler(BaseHTTPRequestHandler):
             status, body = graph_view.diagram(self._ctx.repo, self._ctx.cfg,
                                               parse_qs(urlsplit(self.path).query, keep_blank_values=True))
             self._json(status, body)
+        elif path in ("/api/graph/node", "/api/graph/card"):  # a blank value counts here too
+            answer = graph_view.node if path.endswith("node") else graph_view.card
+            self._json(*answer(self._ctx.repo, self._ctx.cfg, parse_qs(urlsplit(self.path).query, keep_blank_values=True)))
         elif path == "/api/workflow":
             self._json(200, workflow_view(self._ctx.cfg))
         elif path == "/api/agents":

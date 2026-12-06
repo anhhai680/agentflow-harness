@@ -1,7 +1,7 @@
 """The dashboard's graph routes (K6, docs/agentflow-agentflow-knowledge-graph-k6-proposal.md §7 and §8).
 
-`diagram` answers `GET /api/graph`, `run_trace` answers `GET /api/runs/<id>/trace` and `info` gives the `graph` flags of
-`GET /api/info`. Each takes one repository and its config and returns `(status, body)`; the server only sends it. A
+`diagram` answers `GET /api/graph`, `node` answers `GET /api/graph/node`, `card` answers `GET /api/graph/card`,
+`run_trace` answers `GET /api/runs/<id>/trace` and `info` gives the `graph` flags of `GET /api/info`. Each takes one repository and its config and returns `(status, body)`; the server only sends it. A
 parameter is checked before anything is read, a target is only ever a lookup in the index, and an answer carries no
 key of another repository and no path of this machine (`graph_diagram.as_json` blanks a link or repo node's key).
 """
@@ -10,12 +10,14 @@ from __future__ import annotations
 import sqlite3
 import time
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from agentflow import (
+    graph_card,
     graph_choices,
     graph_diagram,
+    graph_http,
     graph_impact,
     graph_links,
     graph_refresh,
@@ -28,10 +30,11 @@ from agentflow import (
     pack,
 )
 from agentflow.config import Config
+from agentflow.context_pack import SAFE_ID
 from agentflow.graph_choices import Aggregate
 from agentflow.graph_impact import indexed_on
 from agentflow.graph_link import Row
-from agentflow.graph_model import Node
+from agentflow.graph_model import EDGE_KINDS, Node
 from agentflow.graph_workspace import Member
 
 OFF = "graph.enabled is off"
@@ -44,6 +47,11 @@ VIEWS = graph_walk.VIEWS + ("neighbours",)  # `neighbours` is a route view, not 
 MAP_VIEWS = ("repos", "module", "neighbours")  # the views that default to `MAP_MAX_NODES` and take a `cluster`
 UNKNOWN_NODE = "unknown node"
 NO_NODE = "no such node in the index"
+NOT_SET_UP = "not set up here"
+NODE_NAMES = ("id",)
+KEY_KINDS = ("route", "package")  # the node kinds whose stored name is a key
+CONFIDENCES = ("exact", "heuristic")
+DEGREE_COUNT_MAX = 10_000  # a node's count of one edge kind (or one confidence) is cut here
 FRESH_ROWS = 20  # the most index rows `freshness` lists
 UNREADABLE = (graph_store.Unusable, sqlite3.Error, TypeError, ValueError, OverflowError)
 AGGREGATE_S = 2.0  # the whole of one request's reads of the repositories' counts
@@ -330,6 +338,88 @@ def diagram(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
     if view in ("flow", "trace"):
         cluster = graph_diagram.CLUSTERS[0]  # these two always cluster by directory
     return 200, graph_diagram.as_json(graph_diagram.build(sub, max_nodes, target=target, cluster=cluster), attrs)
+
+
+def _degrees(conn: sqlite3.Connection, node_id: str) -> tuple[dict[str, dict[str, int]], dict[str, int]]:
+    """`({"in": {kind: count}, "out": {kind: count}}, {"exact": n, "heuristic": n})` of the edges at `node_id`: only the
+    kinds of `EDGE_KINDS` and the two confidences are counted, each total at most `DEGREE_COUNT_MAX`, and a kind with
+    no edge is left out. Two grouped reads, so a hub's thousands of edges are never fetched."""
+    degree: dict[str, dict[str, int]] = {"in": {}, "out": {}}
+    confidence = dict.fromkeys(CONFIDENCES, 0)
+    for side, column in (("in", "dst"), ("out", "src")):
+        rows = conn.execute(f"SELECT kind, confidence, COUNT(*) FROM edges WHERE {column} = ? GROUP BY kind, confidence",
+                            (node_id,)).fetchall()
+        for kind, how, count in sorted(rows, key=lambda row: (str(row[0]), str(row[1]))):
+            if kind not in EDGE_KINDS or not isinstance(count, int):
+                continue
+            degree[side][kind] = min(degree[side].get(kind, 0) + count, DEGREE_COUNT_MAX)
+            if how in confidence:
+                confidence[how] = min(confidence[how] + count, DEGREE_COUNT_MAX)
+    return degree, confidence
+
+
+def _details(conn: sqlite3.Connection, found: Node) -> dict:
+    """The details panel's model of one store node (K9v §3): only cleaned or checked values, never the node's `text`, an
+    id, or a path of this machine."""
+    path = found.path if not found.path.startswith("/") and graph_diagram.clean(found.path, graph_card.PATH_MAX) == found.path else ""
+    line = found.line if type(found.line) is int and found.line > 0 else 0
+    key = found.name if found.kind in KEY_KINDS and SAFE_ID.fullmatch(found.name) else ""
+    split = graph_http.split_key(found.name, graph_http.HTTP) if found.kind == "route" else None
+    degree, confidence = _degrees(conn, found.id)
+    return {"id": found.id, "kind": found.kind, "label": graph_walk.node_label(found), "path": path, "line": line,
+            "key": key, "signature": graph_diagram.clean(found.signature, 80) if found.kind == "symbol" else "",
+            "repo": "", "indexed": asdict(graph_walk._indexed(conn, "")), "degree": degree,
+            "confidence": confidence, "route": None if split is None else {"method": split[0], "template": split[1]}}
+
+
+def node(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tuple[int, dict]:
+    """The answer to `GET /api/graph/node?id=`: `(200, the node's details)` or `(status, {"error": message})`. The checks
+    run in K9v §3's order and nothing a browser sent is echoed; only this repository's own store is opened, and only an
+    id of a kind a click may draw (`_lookup`) is answered."""
+    for name in sorted(query):
+        if name not in NODE_NAMES:
+            return 400, {"error": f"unknown parameter {name}"}
+    text = _one(query, "id")
+    if text is None:
+        return 400, {"error": "send exactly one id"}
+    if len(text) > TARGET_MAX:
+        return 400, {"error": f"id must be 1 to {TARGET_MAX} characters"}
+    if cfg is None or not cfg.graph.enabled:
+        return 409, {"error": OFF}
+    try:
+        conn = graph_store.open_read(graph_store.path_for(pack.state_dir(repo)), checkout=pack.checkout_root(repo))
+        try:
+            if not graph_store.meta(conn).get("commit"):
+                return 404, {"error": graph_report.NO_INDEX}
+            found = _lookup(conn, text)
+            if isinstance(found, tuple):
+                return found[0], {"error": found[1]}
+            return 200, _details(conn, found)
+        finally:
+            conn.close()
+    except UNREADABLE:
+        return 404, {"error": graph_report.NO_INDEX}
+
+
+def card(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tuple[int, dict]:
+    """The answer to `GET /api/graph/card`: `(200, graph_report.card_json of this repository's card)` or
+    `(status, {"error": message})`. It takes no parameter; a repository with no pack is 409 `not set up here`."""
+    for name in sorted(query):
+        return 400, {"error": f"unknown parameter {name}"}
+    if cfg is None:
+        return 409, {"error": NOT_SET_UP}
+    if not cfg.graph.enabled:
+        return 409, {"error": OFF}
+    try:
+        conn = graph_store.open_read(graph_store.path_for(pack.state_dir(repo)), checkout=pack.checkout_root(repo))
+        try:
+            if not graph_store.meta(conn).get("commit"):
+                return 404, {"error": graph_report.NO_INDEX}
+            return 200, graph_report.card_json(graph_card.card(conn, ""))
+        finally:
+            conn.close()
+    except UNREADABLE:
+        return 404, {"error": graph_report.NO_INDEX}
 
 
 def run_trace(run, repo: Path, cfg: Config | None) -> tuple[int, dict]:
