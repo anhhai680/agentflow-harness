@@ -338,7 +338,7 @@ def read(walk, root, path: str, imports: Sequence[Import]) -> Found   # screen r
   - **Handlers:** an element `<X/>` or an identifier `X` is the handler. A lazy form gives `handler=""` (the plan's Decision 8). A screen with `method != ""` is never made.
   - At most `SCREENS_PER_FILE`; more are cut with a note.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_page_template` (pure, table-driven; each pair is a path and what it gives):
     - `web/app/orders/[id]/page.tsx` → `("app", "/orders/:")`;
     - `app/(shop)/cart/page.jsx` → `("app", "/cart")`;
@@ -364,10 +364,10 @@ def read(walk, root, path: str, imports: Sequence[Import]) -> Found   # screen r
     - children nested 1,000 deep stop at `SCREEN_DEPTH` and are counted;
     - 10,000 routes keep `SCREENS_PER_FILE`, with the cut note;
     - a `path` built with `+` or a `${}` substitution is counted, not read.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.** `Walk.facts` appends the screens to `http.routes` before `Found.notes()` cuts them. Bound every array, object and child list with `graph_http_script.SCAN`, as `graph_http_script` does.
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read Next.js, React Router, Angular and Vue screens with their components."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.** `Walk.facts` appends the screens to `http.routes` before `Found.notes()` cuts them. Bound every array, object and child list with `graph_http_script.SCAN`, as `graph_http_script` does.
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read Next.js, React Router, Angular and Vue screens with their components."
 
 ---
 

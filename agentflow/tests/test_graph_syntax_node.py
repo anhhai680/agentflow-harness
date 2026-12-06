@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from agentflow import graph_model as gm
-from agentflow import graph_http_script, graph_parse, graph_syntax
+from agentflow import graph_http_script, graph_parse, graph_screens, graph_syntax
 from agentflow.graph_parse import Parser
 
 
@@ -339,3 +339,123 @@ def test_router_hostile_input(exact):
     f = exact.parse("api/chain.ts", "typescript", b'import express from "express";\nconst app = express();\napp.get("/m", ' + chain + b"h);\n")
     assert time.monotonic() - t0 < 3.0
     assert [(r.path, r.handler) for r in f.routes] == [("/m", "")]
+
+
+# --- screens ---
+
+
+def _screens(f: gm.Facts) -> list[tuple[str, str]]:
+    return [(r.path, r.handler) for r in f.routes if r.kind == "screen"]
+
+
+def test_next_pages_need_a_gate(exact):
+    plain = b"export default function About() { return <div/>; }\n"
+    assert _screens(exact.parse("pages/about.tsx", "tsx", plain)) == []
+    with_data = plain + b"export async function getStaticProps() { return { props: {} }; }\n"
+    f = exact.parse("pages/about.tsx", "tsx", with_data)
+    assert _screens(f) == [("/about", "About")]
+    assert [(r.kind, r.method, r.line) for r in f.routes] == [("screen", "", 1)]
+    gated = b'import Link from "next/link";\n' + plain
+    assert _screens(exact.parse("pages/about.tsx", "tsx", gated)) == [("/about", "About")]
+
+
+def test_next_app_pages_need_no_gate_and_other_files_give_none(exact):
+    src = b"export default function Page() { return <div/>; }\n"
+    assert _screens(exact.parse("app/orders/[id]/page.tsx", "tsx", src)) == [("/orders/:", "Page")]
+    assert _screens(exact.parse("app/orders/layout.tsx", "tsx", src)) == []
+    assert _screens(exact.parse("src/components/page.tsx", "tsx", src)) == []
+    anon = b"export default () => <div/>;\n"
+    assert _screens(exact.parse("app/page.tsx", "tsx", anon)) == [("/", "default")]
+
+
+REACT_ROUTES = b'''import { Routes, Route } from "react-router-dom";
+export const App = () => (
+  <Routes><Route path="/orders" element={<Orders/>}><Route path=":id" element={<Order/>}/></Route></Routes>
+);
+'''
+
+REACT_OBJECTS = b'''import { createBrowserRouter } from "react-router-dom";
+const router = createBrowserRouter([{ path: "/", Component: Home, children: [{ path: "cart", element: <Cart/> }] }]);
+'''
+
+
+def test_react_router_elements_and_objects(exact):
+    f = exact.parse("src/App.tsx", "tsx", REACT_ROUTES)
+    assert _screens(f) == [("/orders", "Orders"), ("/orders/:", "Order")]
+    assert [r.line for r in f.routes] == [3, 3]
+    f = exact.parse("src/router.tsx", "tsx", REACT_OBJECTS)
+    assert _screens(f) == [("/", "Home"), ("/cart", "Cart")]
+
+
+def test_react_router_layouts_index_and_lazy_routes(exact):
+    src = (b'import { Route, Routes as R } from "react-router";\n'
+           b'const x = <R><Route element={<Layout/>}><Route index element={<Home/>}/>'
+           b'<Route path="about" lazy={() => import("./about")}/>'
+           b'<Route path="u" Component={Profile}/></Route></R>;\n')
+    assert _screens(exact.parse("src/x.tsx", "tsx", src)) == [("/", "Home"), ("/about", ""), ("/u", "Profile")]
+
+
+def test_angular_and_vue_tables(exact):
+    ng = (b'import { Routes } from "@angular/router";\n'
+          b'const routes: Routes = [{ path: "orders/:id", component: OrderComponent },'
+          b' { path: "", redirectTo: "orders", pathMatch: "full" },'
+          b' { path: "lazy", loadComponent: () => import("./l").then(m => m.L) }];\n')
+    assert _screens(exact.parse("src/app.routes.ts", "typescript", ng)) == [("/orders/:", "OrderComponent"), ("/lazy", "")]
+    forroot = (b'import { RouterModule } from "@angular/router";\n'
+               b'@NgModule({ imports: [RouterModule.forRoot([{ path: "a", component: A, children: [{ path: "b", component: B }] }])] })\n'
+               b'export class M {}\n')
+    assert _screens(exact.parse("src/m.ts", "typescript", forroot)) == [("/a", "A"), ("/a/b", "B")]
+    vue = (b'import { createRouter } from "vue-router";\n'
+           b'const r = createRouter({ history, routes: [{ path: "/a", component: A }] });\n')
+    assert _screens(exact.parse("src/router.ts", "typescript", vue)) == [("/a", "A")]
+    bound = b'import { createRouter } from "vue-router";\nconst routes = [{ path: "/b", component: () => import("./B.vue") }];\n'
+    assert _screens(exact.parse("src/router.js", "javascript", bound)) == [("/b", "")]
+
+
+def test_a_screen_is_never_an_http_route(exact):
+    for path, lang, src in (("src/App.tsx", "tsx", REACT_ROUTES), ("src/router.tsx", "tsx", REACT_OBJECTS),
+                            ("pages/about.tsx", "tsx", b'import x from "next/link";\nexport default function A() {}\n')):
+        f = exact.parse(path, lang, src)
+        assert f.routes
+        assert all(r.kind == "screen" and r.method == "" for r in f.routes)
+
+
+def test_screens_need_their_import(exact):
+    src = REACT_ROUTES.split(b"\n", 1)[1]
+    assert _screens(exact.parse("src/App.tsx", "tsx", src)) == []
+    assert _screens(exact.parse("src/router.tsx", "tsx", REACT_OBJECTS.split(b"\n", 1)[1])) == []
+    assert _screens(exact.parse("src/a.ts", "typescript", b"const routes: Routes = [{ path: 'a', component: A }];\n")) == []
+
+
+def test_a_screen_beside_express_routes_keeps_both(exact):
+    f = exact.parse("pages/about.tsx", "tsx", b'import express from "express";\nimport L from "next/link";\n'
+                    b'export default function A() {}\nconst app = express();\napp.get("/health", h);\n')
+    assert [(r.kind, r.path) for r in f.routes] == [("http", "/health"), ("screen", "/about")]
+
+
+def test_screen_hostile_input(exact):
+    head = b'import { Routes, Route } from "react-router-dom";\n'
+    deep = b'<Route path="a" element={<A/>}>' * 1000 + b"</Route>" * 1000
+    t0 = time.monotonic()
+    f = exact.parse("src/deep.tsx", "tsx", head + b"const x = <Routes>" + deep + b"</Routes>;\n")
+    assert time.monotonic() - t0 < 3.0
+    assert len(_screens(f)) == graph_screens.SCREEN_DEPTH
+    assert any(n.startswith("routes_skipped: ") for n in f.notes)
+    table = b'import { createBrowserRouter } from "react-router-dom";\n'
+    nested = b"createBrowserRouter([" + b'{ path: "a", element: <A/>, children: [' * 1000 + b"]}" * 1000 + b"]);\n"
+    t0 = time.monotonic()
+    f = exact.parse("src/deeper.tsx", "tsx", table + nested)
+    assert time.monotonic() - t0 < 3.0
+    assert len(_screens(f)) == graph_screens.SCREEN_DEPTH
+    assert any(n.startswith("routes_skipped: ") for n in f.notes)
+    many = b"".join(b'<Route path="/x%d" element={<A/>}/>' % i for i in range(10_000))
+    t0 = time.monotonic()
+    f = exact.parse("src/many.tsx", "tsx", head + b"const x = <Routes>" + many + b"</Routes>;\n")
+    assert time.monotonic() - t0 < 3.0
+    assert len(_screens(f)) == graph_screens.SCREENS_PER_FILE
+    assert any(n.startswith("screens_cut: ") for n in f.notes)
+    odd = (b'const p = "a";\nconst x = <Routes><Route path={"/a" + p} element={<A/>}/><Route path={`/b/${p}`} element={<B/>}/>'
+           b'<Route path={p} element={<C/>}/><Route path="/ok" element={<D/>}/></Routes>;\n')
+    f = exact.parse("src/odd.tsx", "tsx", head + odd)
+    assert _screens(f) == [("/ok", "D")]
+    assert "routes_skipped: 3" in f.notes

@@ -44,6 +44,8 @@ to its cap with a note, so the facts are always accepted.
 It also reads NestJS, Express, Fastify and Koa routes and `fetch`, axios, ky, Angular and supertest calls
 (`graph_http_script`, over the same tree). A function a route call registers inline (`app.post("/", (req, res) => {})`) is
 a definition `<scope>.$handler_<line>` (`graph_http.inline_handler`), and its references and binds are scoped to it.
+It reads screens too (`graph_screens`): Next.js pages from the file's path, and React Router, Angular and Vue route
+tables, each a `screen` route whose handler is the component's name.
 
 The worker process imports this module, so it uses the standard library and `graph_model` only.
 """
@@ -73,6 +75,7 @@ from agentflow import graph_syntax_csharp, graph_syntax_go, graph_syntax_java
 from agentflow.graph_http import inline_handler
 from agentflow.graph_http_script import RouterMap, handler_argument, routers
 from agentflow.graph_http_script import read as read_http
+from agentflow.graph_screens import read as read_screens
 from agentflow.graph_syntax_base import Base, cut_rows
 from agentflow.graph_syntax_base import field as _field
 
@@ -223,7 +226,14 @@ class _Walk(Base):
         refs = cut_rows(refs, MAX_REFS, "references", notes)
         binds = cut_rows(binds, MAX_BINDS, "binds", notes)
         http = read_http(self, root, imports, self.routers)
+        screens = read_screens(self, root, path, imports)
+        http.routes.extend(screens.routes)
+        for kind, count in screens.skipped.items():
+            http.skipped[kind] = http.skipped.get(kind, 0) + count
+        cut = http.skipped.pop("screens_cut", 0)  # a count `Found.notes` does not print
         notes.extend(http.notes())
+        if cut:
+            notes.append(f"screens_cut: {cut}")
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), notes=tuple(notes),
                      routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds))
 
