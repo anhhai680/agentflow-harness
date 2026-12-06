@@ -70,12 +70,35 @@ criteria of issue #118 that belong to K9v (see "Success criteria").
 ### 1. The diagram gains degree, clusters, cycles and seeds (`graph_diagram.py`)
 
 `build(sub, max_nodes=MAX_NODES, *, target="", cluster="dir")` keeps its cut and its ids as K6 defines them. The
-`Diagram` gains four fields, each with an empty default so that K6's callers and the Mermaid text do not change:
+interface, as C1 fixes it (API review, 2026-12-06):
+
+```python
+# graph_diagram.py
+MAP_MAX_NODES = 150                 # graph_view's default for repos, module and neighbours (Amendment 4)
+CLUSTERS = ("dir", "links")         # "dir" is the default (Open Question 16 of the K9 proposal)
+CLUSTER_DEPTH = 2
+PROPAGATION_ROUNDS = 10
+CLUSTERS_MAX = 24
+CYCLE_KINDS = ("imports", "calls")
+
+# Diagram gains five fields, each with an empty default, so K6's callers and the Mermaid text do not change:
+    degree: Mapping[str, int] = {}                         # DNode.key -> sum of `count` over the kept edges touching it
+    cluster: Mapping[str, str] = {}                        # DNode.key -> "c0", "c1", ...; a node in no listed cluster is absent
+    clusters: tuple[tuple[str, str, int], ...] = ()        # (id "c0", cleaned label, more); `more` is 0 in K9v
+    cycles: frozenset[tuple[str, str]] = frozenset()       # (src key, dst key) of each kept CYCLE_KINDS edge inside a cycle
+    seed: Mapping[str, tuple[int, int]] = {}               # DNode.key -> (x, y), integers, centred on (0, 0)
+
+def build(sub: Subgraph, max_nodes: int = MAX_NODES, *, target: str = "", cluster: str = "dir") -> Diagram
+    # a `cluster` not in CLUSTERS raises ValueError; graph_view refuses it first, so a request never reaches it
+```
+
+The fields are filled on every view, so `flow` and `trace` answers carry them too; only `repos`, `module` and
+`neighbours` let the request choose `cluster`, and `flow` and `trace` always use `dir`. The rules:
 
 - **`degree`**: the sum of `count` over the kept edges that touch the node (C1). It needs no further query.
 - **`cluster` and `clusters`.** With `cluster="dir"` (the default, Open Question 16), a node's cluster is the
   directory part of its repository-relative path, cut to its first `CLUSTER_DEPTH = 2` segments. A node with no path
-  (repo, link, more, item, run) has no cluster. With `cluster="links"`, clusters come from a deterministic label
+  (repo, link, more, item, run) has no cluster (a `repo` node's cluster on the `repos` view is Open Question 7). With `cluster="links"`, clusters come from a deterministic label
   propagation over the kept edges: each node starts with its own index as its label, there are `PROPAGATION_ROUNDS =
   10` rounds in kept-node order, and each node takes the label most of its neighbours hold, ties going to the
   smallest. Only a cluster of 2 or more nodes is listed. Clusters are numbered `c0`, `c1`, … by size, then by label,
@@ -84,8 +107,12 @@ criteria of issue #118 that belong to K9v (see "Success criteria").
   the per-cluster cut.
 - **`cycles`**: the kept edges of kind `imports` or `calls` whose two ends lie in the same strongly connected
   component, of size 2 or more, of the kept `imports`/`calls` graph. The component search is iterative (no
-  recursion limit on a hostile graph).
-- **`seed`**: an integer `(x, y)` start position for each kept node. It is a pure function of the node's
+  recursion limit on a hostile graph). `cycles` holds the `(src, dst)` keys of those edges; `as_json` marks an edge
+  `cycle: true` when its kind is in `CYCLE_KINDS` and its pair is in `cycles`, so a `references` edge between two
+  nodes of a cycle is not marked.
+- **`seed`**: an integer `(x, y)` start position for each kept node, in the map's own units with the centre at
+  `(0, 0)` (the browser treats one unit as one SVG user unit; the plan sets the circle's and the offset's scale
+  constants). It is a pure function of the node's
   `DNode.key`, its cluster and the number of kept nodes. Cluster centres sit evenly on a circle, in cluster order,
   and nodes with no cluster sit at the centre. A node's offset from its centre is an angle and a radius read from the
   SHA-256 of its key, and the radius scales with the square root of the node count. The same answer gives the same
@@ -116,24 +143,71 @@ changes are:
   the target and its direct neighbours, one hop each way over every edge kind (`graph_store.neighbours(conn, id,
   1)`). A neighbour whose trust is `model` (an `answer`) is left out, and so is a `pr` node, as the context pack
   leaves them out. Labels follow the walks' rules: `_flow_label` for routes and symbols, `_label` for files and the
-  rest. The target is `current`. The walk is `graph_walk.neighbours(conn, root, max_nodes) -> Subgraph` with
-  `view="neighbours"`, stopped at `HARD_STOP * max_nodes`.
+  rest. The target is `current`. The walk is `graph_walk.neighbours(conn, root: Node, max_nodes: int) -> Subgraph`
+  with `view="neighbours"`, stopped at `HARD_STOP * max_nodes`; `graph_view` passes it the `Node` that
+  `graph_store.node` returned.
 - **`cluster`** (`dir` | `links`) is taken by `repos`, `module` and `neighbours`. Its default is `dir`.
 - **`max`** defaults to `MAP_MAX_NODES` for `repos`, `module` and `neighbours`, and to `MAX_NODES` for `flow` and
   `trace` (C3). The limit stays `MAX_NODES_LIMIT` (300).
-- **`as_json`** gains, all additive (C3): per node `degree`, `cluster`, `seed` and `attrs`; per edge `kind`,
-  `count`, `cycle` and `proposed` (`dashed` stays, true when `heuristic` or `proposed`); and at the top `clusters`.
-  `attrs` is `{}` except on a `repo` or `link` node:
-  - A `repo` node's `attrs` hold `files`, `routes`, `language` (its main one, or `""`), `has_pack`, `commit` (8
-    hex) and `indexed_on`, and its links by grain (`{"package": 3, "http": 1}`).
-  - A `link` node's `attrs` hold the eight checked values of its row that K6 already lets through.
-  - Every value is a whole number, a boolean, or a `clean`ed string under 80 characters.
 
-  The repository counts come from each linked member's store (Open Question 4).
-- **Refusal text.** A K9v parameter sent to a view that does not take it is refused as `the <view> view takes no
-  <name>` (C3). The texts K6 and K9b already ship (`unknown parameter depth`, `unknown parameter direction`, `the
-  repos view takes no target`) do not change, so today's tests and callers keep their answers (C6). No value from the
-  browser appears in any message.
+**The parameters after K9v** (`graph_view.NAMES` gains `cluster`; each is sent at most once):
+
+| Name | `repos` | `module` | `flow` | `trace` | `neighbours` |
+|---|---|---|---|---|---|
+| `target` | refused | required, free text (`resolve`) | required, free text | required, free text | required, a store node id |
+| `depth` | refused | 1 to 3, default 1 | 1 to 8, default 4 | refused | refused |
+| `direction` | refused | refused | `out` (default) or `in` | refused | refused |
+| `cluster` | `dir` (default) or `links` | `dir` or `links` | refused | refused | `dir` or `links` |
+| `max` | 1 to 300, default 150 | 1 to 300, default 150 | 1 to 300, default 60 | 1 to 300, default 60 | 1 to 300, default 150 |
+
+**The refusals**, checked in this order, each a 400 with `{"error": "<text>"}` and no browser value in the text:
+
+1. A name not in `NAMES`: `unknown parameter <name>` (K6's text and order, unchanged: the first such name, sorted).
+2. `view` missing, blank or repeated: `send exactly one view`. A value not listed: `view must be one of repos,
+   module, flow, trace, neighbours`. This text gains `neighbours`; it is the one shipped refusal text K9v changes,
+   and the changelog's `Changed` line says so.
+3. `depth` on a view without a depth: `unknown parameter depth` (K6's text). `direction` on a view other than
+   `flow`: `unknown parameter direction` (K9b's text). `target` on `repos`: `the repos view takes no target` (K6's
+   text). `cluster` on `flow` or `trace`: `the flow view takes no cluster`, `the trace view takes no cluster` (C3's
+   generalised form; `cluster` is K9v's only new parameter, so it is the only one that uses it).
+4. `target` missing, blank or repeated: `send exactly one target`; too long: `target must be 1 to 512 characters`.
+5. `depth`, `max` and `direction` keep their range texts. `cluster` blank, repeated or not listed: `cluster must be
+   one of dir, links`.
+
+After the parameters pass: 409 `{"error": OFF}` when `graph.enabled` is off; 409 with K6's links text for `repos`
+without links; 404 `graph_report.NO_INDEX` for no index or an unreadable store; for `neighbours`, 400 `unknown node`
+or 404 `no such node in the index` as above; for the other views, `resolve`'s 404, 400 or `{"candidates": [...]}`
+as today.
+
+**The answer.** `as_json` gains, all additive (C3); every key below is present in every answer, including `flow`'s,
+`trace`'s and the run page's trace:
+
+```json
+{"clusters": [{"id": "c0", "label": "<cleaned>", "more": 0}],
+ "nodes": [{"id": "n0", "key": "...", "...": "K6's and K9b's keys as today",
+            "degree": 3, "cluster": "c0", "seed": [-120, 48], "attrs": {}}],
+ "edges": [{"src": "n0", "dst": "n1", "label": "imports", "dashed": false,
+            "kind": "imports", "count": 1, "cycle": false, "proposed": false}]}
+```
+
+- `degree` is the integer `Diagram.degree` value (0 for a node no kept edge touches); `cluster` is a `clusters` id or
+  `""`; `seed` is `[x, y]`, two integers.
+- `kind` is the `DEdge.kind` (an `EDGE_KINDS` value, or `link`); `count` is an integer of 1 or more; `dashed` is
+  `heuristic or proposed`.
+- `clusters` is `[]` when the answer has none, in cluster-id order.
+- `attrs` is `{}` except on a `repo` or `link` node. It is flat (C3): every value is an integer, a boolean or a
+  `clean`ed string of at most 80 characters, and its key set is fixed per kind, every key present:
+  - **`repo`**: `id` (the member id, `pack.repo_id`, which every store node id the browser holds already starts
+    with, and which `/api/repos/<id>/` and the `repos` choices rows use; never the `repo:` key), `files`, `routes`,
+    `language` (its main one, or `""`), `has_pack`, `commit` (8 hex, or `""`), `indexed_on` (`YYYY-MM-DD` or
+    `date unknown`), and one integer per grain of `graph_links.GRAINS`: `links_package`, `links_module`,
+    `links_proto`, `links_http` (the rows it consumes or provides, in the gated links). The counts come from Open
+    Question 4.
+  - **`link`**: the eight checked values of the first of its rows in `graph_impact`'s row order (`consumer_path`,
+    `line`, `key`, `provider_path`, `grain`): `provider` (the provider's `graph_impact.label`, never its id),
+    `provider_path`, `package_path`, `key`, `grain`, `consumer_path`, `line` and `confidence`; plus `rows`, how many
+    rows the node stands for. The walks already take only rows that pass `graph_impact.safe_row`, so no other row
+    reaches `attrs`.
 
 `run_trace` is unchanged apart from the additive keys, and still caps at `MAX_NODES`.
 
@@ -141,15 +215,50 @@ changes are:
 
 This route serves the details panel, with C3's contract and body. `id` is the only parameter. It must be a store
 node id of a `CLICKABLE` kind that the live store of the repository serving the request holds. A sibling's store is
-never opened for it (Decision 45). The body is:
+never opened for it (Decision 45).
 
-- `id`, `kind`, `label` (`clean`ed), `path`, `line` and `key` (a checked key or `""`).
-- `signature`: `clean(…, 80)`, for a symbol only.
-- `repo`: `""`.
-- `indexed`: `{repo, commit (8 hex), indexed_on}`.
-- `degree`: `{"in": {kind: n}, "out": {kind: n}}`, counted over the store's edges by kind. Each count is capped at
-  `DEGREE_COUNT_MAX = 10_000`, and a capped count is sent as the cap.
-- `confidence`: `{"exact": n, "heuristic": n}` over the same edges.
+```python
+# graph_view.py (dashboard.py writes the pair with its own _json, as K6's diagram() does)
+NODE_NAMES = ("id",)
+DEGREE_COUNT_MAX = 10_000
+def node(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tuple[int, dict]
+```
+
+The answers, checked in this order (no browser value in any text):
+
+| Status | Body | When |
+|---|---|---|
+| 400 | `unknown parameter <name>` | a name other than `id` (the first, sorted) |
+| 400 | `send exactly one id` | `id` missing, blank or repeated |
+| 400 | `id must be 1 to 512 characters` | too long |
+| 409 | `OFF` (K6's text) | `graph.enabled` off |
+| 404 | `graph_report.NO_INDEX` | no index, or a store that cannot be read |
+| 400 | `unknown node` | the store holds the id, but its kind is not in `CLICKABLE`; or the id starts `repo:` or `link:` |
+| 404 | `no such node in the index` | the store does not hold the id |
+| 200 | the body below | otherwise |
+
+The 200 body is C3's, every key present:
+
+```json
+{"id": "<store node id>", "kind": "route", "label": "<cleaned>", "path": "orders/api.py", "line": 40,
+ "key": "http:POST:/orders", "signature": "", "repo": "",
+ "indexed": {"repo": "", "commit": "1a2b3c4d", "indexed_on": "2026-12-05"},
+ "degree": {"in": {"calls": 3}, "out": {"handled_by": 1}}, "confidence": {"exact": 3, "heuristic": 1},
+ "route": {"method": "POST", "template": "/orders"}}
+```
+
+- `id` is the id asked for (it passed the store lookup, so it is the store's own value). `label` follows
+  `neighbours`' rule (`_flow_label` for routes and symbols, `_label` for the rest), `clean`ed. `path` is the
+  repository-relative path (a checked path, else `""`), `line` is 0 when the node has none.
+- `key`: the node's stored key when it passes `SAFE_ID` (a route's `http:`, `screen:` or `grpc:` key, for one),
+  else `""`.
+- `signature`: `clean(…, 80)` for a symbol, `""` for every other kind.
+- `repo`: `""` (this repository; K9d fills a sibling's).
+- `indexed`: the store's `{repo: "", commit (8 hex, or ""), indexed_on}`, as `as_json`'s `indexed` rows.
+- `degree`: `{"in": {kind: n}, "out": {kind: n}}`, counted over the store's edges by kind; a kind with no edge is
+  absent. Each count is capped at `DEGREE_COUNT_MAX`, and a capped count is sent as the cap.
+- `confidence`: `{"exact": n, "heuristic": n}` over the same edges, in and out together, both keys present, each
+  capped the same way.
 - `route`: `{"method", "template"}`, rebuilt from the checked `http:` key (`graph_http`'s rules), for an HTTP route.
   It is `null` for every other node, a `screen:` or `grpc:` route included.
 
@@ -223,27 +332,84 @@ neighbours" adds the repositories one link away, drawn at reduced opacity.
 **The route.** `GET /api/graph/choices?list=NAME[&repo=ID]` has C3's parameters, body, `ROWS_MAX = 200` and `more`.
 `graph_choices.choices(name, stores, links, members) -> dict` is pure: it reads no file and no clock, and the caller
 passes the open stores and the gated links. `graph_view.choices(repo, cfg, query)` checks the parameters, opens the
-stores and calls it. The lists for K9v (`entities` is K9e's and answers 400 `list must be one of …` until then) are:
+stores and calls it.
+
+```python
+# graph_choices.py (pure; reads no file and no clock)
+LISTS = ("repos", "dirs", "entries", "targets")   # K9e appends "entities"
+ROWS_MAX = 200
+ROOTS_MAX = 50
+LOOKED_FOR: Mapping[str, str]                      # language -> the readers' fixed text
+def choices(name: str, stores: Mapping[str, sqlite3.Connection], links: LinkSet | None,
+            members: Sequence[Member]) -> dict
+# graph_view.py
+CHOICE_NAMES = ("list", "repo")
+def choices(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tuple[int, dict]
+```
+
+The answers, checked in this order (no browser value in any text):
+
+| Status | Body | When |
+|---|---|---|
+| 400 | `unknown parameter <name>` | a name other than `list` and `repo` (the first, sorted) |
+| 400 | `send exactly one list` | `list` missing, blank or repeated |
+| 400 | `list must be one of repos, dirs, entries, targets` | another value (`entities` included, until K9e appends it) |
+| 400 | `the repos list takes no repo` | `repo` with `list=repos` |
+| 400 | `send exactly one repo` | `repo` missing, blank or repeated for `dirs`, `entries` or `targets` |
+| 409 | `OFF` (K6's text) | `graph.enabled` off |
+| 404 | `no such repository in the workspace` | `repo` is not a row id of the `repos` list (Open Question 6 for a row the route does not serve) |
+| 404 | `graph_report.NO_INDEX` | no index, or a store that cannot be read |
+| 200 | the body below | otherwise; a list with no rows is `{"groups": [], ...}`, never an error |
+
+The 200 body is C3's, every key present in every row:
+
+```json
+{"list": "entries", "groups": [{"label": "<engine text or a cleaned owner label>",
+   "rows": [{"id": "<store node id; a dir path ending in /; or a repo id in the repos list>",
+             "key": "<checked key or \"\">", "label": "<cleaned>", "kind": "route", "inferred": false,
+             "counts": {"files": 0, "routes": 0, "tests": 2}, "indexed_on": ""}]}],
+ "more": 0, "looked_for": ""}
+```
+
+- `kind` is the row's node kind (`file`, `symbol`, `route`), or `repo` in the `repos` list and `dir` for a directory
+  row in the `dirs` list. An entry point's family (`http`, `screen`, …) is its `key`'s prefix, which the page's
+  kind filter reads; there is no separate field.
+- `counts` always holds `files`, `routes` and `tests`, 0 where a list does not count it. `indexed_on` is `""`
+  outside the `repos` list. `inferred` is `false` outside the Roots group.
+- A `repos` row adds `language` (a string, `""` when unknown), `has_pack` (a boolean) and `cluster` (a string,
+  Open Question 7). No other list's row carries them.
+- Groups come in the order the lists below give, rows in each group's order; a group with no rows is left out.
+  `ROWS_MAX` counts the rows of all groups together, in that order, and `more` counts the rows past it.
+  `looked_for` is `""` except as `entries` says.
+
+The lists for K9v are:
 
 - **`repos`.** One row per linked member when the user's `workspace.graph` is on (`graph_workspace.linked_ids()`, the
   gated links). Otherwise one row for this repository. A row holds its id (`pack.repo_id`, the same as
   `graph_workspace.member_id`), its `clean`ed label, `language` (the most common `files.lang` of its store, ignoring
-  docs and manifests), `has_pack`, `cluster` (`dir` mode: the parent folder's name, `clean`ed; `""` when only one),
-  `counts.files`, `counts.routes` and `indexed_on`. The grouping is by "pack" and "git only". Rows are capped and
-  sorted by label.
-- **`dirs`.** The repository's directories from `graph_store.files`, as a flat list in path order (the page builds
-  the tree from the `/`s). Each row has `counts.files` and `counts.routes`, and indented under each directory are its
-  files. A directory's `id` is its path with a trailing `/`, which `resolve` already takes as a module target. A
-  file's `id` is its store node id.
-- **`entries`.** Groups:
-  - **The entry points**, grouped by owner as `graph_card.card` groups them (each controller, the minimal APIs,
-    convention-routed pages, Razor Pages, screens). Each row is a `route` node with its checked key, `kind` (the key
-    family), `inferred: false` and `counts.tests`: the tests that reach the route's handler file, by
+  docs and manifests), `has_pack`, `cluster` (Open Question 7), `counts.files`, `counts.routes` and `indexed_on`,
+  with `kind: "repo"` and `key: ""`. Two groups, labelled `pack` and `git only`, in that order, each sorted by
+  label, then by id.
+- **`dirs`.** One group, labelled `Directories`: the repository's directories and files from `graph_store.files`,
+  as one flat list in path order, a directory's row before the rows under it (the page builds the tree from the
+  `/`s). A directory row has `kind: "dir"`, `key: ""`, its path with a trailing `/` as `id` (which `resolve` already
+  takes as a module target), its last segment as `label`, and as `counts.files` and `counts.routes` the files and
+  `route` nodes under it at any depth (what a module view of that prefix walks). A file row has `kind: "file"`, its
+  store node id as `id`, `key: ""`, its file name as `label`, `counts.files: 1` and its `route` nodes as
+  `counts.routes`. The repository's root is not a row (Open Question 2).
+- **`entries`.** Groups, in this order:
+  - **The entry points**, one group per owner, labelled and ordered as `graph_card.card` groups them (each
+    controller, the minimal APIs, convention-routed pages, Razor Pages, screens). Each row is a `route` node: its
+    store node id as `id`, its checked route key (`http:…`, `screen:…`) as `key`, `kind: "route"`, `label` by
+    `_flow_label`, `inferred: false` and `counts.tests`: the tests that reach the route's handler file, by
     `graph_walk._tests`'s rule, counted up to `TESTS_MAX`.
   - **Roots (inferred).** The files that are neither a source of a `tests` edge nor a target of an `imports`,
     `references` or `tests` edge, plus the symbols in non-test files that are not a target of a `calls` or
-    `references` edge. They are computed per request and capped at `ROOTS_MAX = 50`, each with `inferred: true`.
-  - **Start from code.** The files of the repository in path order, up to the rows left under `ROWS_MAX`. A file
+    `references` edge. They are computed per request and capped at `ROOTS_MAX = 50` (files first, in path order, then
+    symbols, by path and line), each with `inferred: true`, `kind` `file` or `symbol`, its store node id as `id` and
+    `key: ""`. The group is labelled `Roots (inferred)`.
+  - **Start from code.** Labelled `Start from code`: the files of the repository in path order, as `dirs`' file
+    rows, up to the rows left under `ROWS_MAX`. A file
     starts a flow (`graph_walk.TAKES["flow"]` holds `file`). A symbol is reached from the file's details panel or the
     search row.
   - **`looked_for`.** When a repository has no entry point, `looked_for` is the fixed text "No entry points found in
@@ -258,12 +424,16 @@ stores and calls it. The lists for K9v (`entities` is K9e's and answers 400 `lis
     `handled_by` target.
   - **Methods**: the remaining symbols that are a target of `calls`.
 
-  Each group is sorted by in-degree, then by label. K9d's messages add their group when they exist.
+  The groups are labelled `Entities`, `Interfaces` and `Methods`, in that order, and a symbol is listed in the first
+  group it qualifies for only. Each row is `kind: "symbol"`, its store node id as `id`, `key: ""`, its label by
+  `_flow_label`. Each group is sorted by in-degree (descending), then by label, then by id. K9d's messages add their
+  group when they exist.
 
 Every row's label goes through `graph_diagram.clean`. Every `key` is a checked key (`SAFE_ID`), or `""`. No path or
 label from the browser is opened or echoed. `repo` is refused for `repos`. It is required once for `dirs`, `entries`
 and `targets`, and must be a row id of the `repos` list, or the answer is 404 `no such repository in the workspace`.
-A `repos` row that the dashboard does not serve with `graph.enabled` on is handled as Open Question 3 decides.
+Which store a `repo` other than the serving repository's own id reads is Open Question 6. A `repos` row that the
+dashboard does not serve with `graph.enabled` on is handled as Open Question 3 decides.
 
 ### 6. The details panel (`graph.js`)
 
@@ -276,7 +446,8 @@ Clicking a node opens the panel:
 The panel sets every value as text. Its actions route by kind as `graphClick` does today: a file, doc or package
 opens its module, a symbol or route opens its flow (out, and for a symbol also in), and an item opens its trace.
 "Copy key" copies the key. A `repo` node also has "Open", which switches the dashboard to that repository's Graph
-tab, and "Card", "Module map" and "Flows", which set the shared repository. Every action reaches the view it names.
+tab, and "Card", "Module map" and "Flows", which set the shared repository; each uses `attrs.id`, and only when the
+`repos` choices list holds that id. Every action reaches the view it names.
 
 ### 7. Docs, changelog and backlog
 
@@ -286,7 +457,8 @@ tab, and "Card", "Module map" and "Flows", which set the shared repository. Ever
 - `ARCHITECTURES.md` and `CLAUDE.md` gain `graph_choices.py`, `graph_map.js` and the three routes in the module map
   and the K6 paragraph.
 - `CHANGELOG.md` gets one `Added` line for the map, the pickers and the panel, and one `Changed` line saying that the
-  dashboard's `repos` and `module` default cap is now 150. The version is bumped as `CLAUDE.md` requires.
+  dashboard's `repos` and `module` default cap is now 150 and that `/api/graph`'s `view must be one of …` refusal
+  now lists `neighbours`. The version is bumped as `CLAUDE.md` requires.
 - `backlog.yml` gains two items:
   - `agentflow-knowledge-graph-k9e`: K9e's collapsible `module`, `domain`, `graph_schema.py` and client state, with
     `depends_on: [issue-118]` and a note that its plan uses `security-and-hardening` for the worker.
@@ -428,7 +600,8 @@ The K9v items of issue #118's acceptance criteria, with Amendment 4 applied:
    checked values.
 8. `as_json` gives `degree`, `clusters`, `cycle` and `seed` on small graphs as C1 and C3 say. The CLI's and MCP's
    `graph diagram` outputs are byte-identical, and `/api/graph`'s existing keys keep their values for every query
-   that names no new parameter, except that the default cap of `repos` and `module` is 150 (Amendment 4).
+   that names no new parameter, except that the default cap of `repos` and `module` is 150 (Amendment 4) and the
+   `view must be one of …` refusal lists `neighbours` (§2).
 9. "Download SVG" builds its blob in the browser and calls no server route. The scan for `innerHTML` and its
    relatives passes.
 10. `test_portability.py`, `validate`, the golden `explain` files and `uvx ruff@0.17.4 check .` pass.
@@ -470,7 +643,8 @@ To the K9 proposal (Decision 49) and to issue #118. Each was settled in this run
 ## Decisions
 
 1. **Refusal texts.** K6's and K9b's shipped refusal texts stay. Only K9v's new parameters use C3's generalised `the
-   <view> view takes no <name>` (C6: callers keep their answers).
+   <view> view takes no <name>` (C6: callers keep their answers). The one exception is the list inside `view must be
+   one of …`, which gains `neighbours` because the list is the set of views (API review, §2).
 2. **Seeds are keyed by the store key, not the answer id.** `n0`, `n1`, … change with the cut. The key does not, so
    a node keeps its place across a `neighbours` merge and a reload.
 3. **`neighbours` leaves out `answer` and `pr` nodes**, as the context pack does. The map draws no model-written
@@ -512,6 +686,45 @@ To the K9 proposal (Decision 49) and to issue #118. Each was settled in this run
    - **A (recommended):** no Trace picker in K9v. A trace is reached from an item node's panel, from the run page's
      Trace tab and from the search row.
    - **B:** add an `items` list to `/api/graph/choices`, which amends C3.
+6. **Which store `choices` reads for `dirs`, `entries` and `targets` (API review, 2026-12-06).** C3 lets `repo` be any
+   row id of the `repos` list, but `graph_view.choices(repo, cfg, query)` holds one repository's checkout and config,
+   §3 and Decision 45 read only "the live store of the repository serving the request", and Boundaries puts opening a
+   sibling's store for anything but Open Question 4's counts under "Ask first".
+   - **A (recommended):** `repo` must be the serving repository's own id (the default repository's on the legacy
+     route, `<id>` on `/api/repos/<id>/graph/choices`). The page asks every list, `/api/graph` and
+     `/api/graph/node` of a chosen repository through that repository's scoped form. A `repos` row id other than the
+     serving one answers 400 `repo must be the repository this route serves`; an id the list does not hold stays 404
+     `no such repository in the workspace`. `graph_choices.choices` is passed one store for these lists. No sibling
+     store is opened.
+   - **B:** `graph_view.choices` reaches the named member's dashboard context and reads its live store, so one route
+     serves every repository's lists. This needs the dashboard's `RepoContext` map inside `graph_view` and amends
+     §3's "serving repository" rule for the pickers.
+7. **A repository's `cluster` (API review, 2026-12-06).** §5's `repos` row gives `cluster` as "the parent folder's
+   name", which no approved doc names and which is part of a local path, while §1 gives a `repo` node no cluster, so
+   the `repos` view's `cluster=dir` (its default) would draw no hull and "Colour by cluster" would not match the
+   picker's filter. `graph_walk.repos(links)` has no checkout path to read a folder from.
+   - **A (recommended):** a repository has no `dir` cluster. The `repos` row's `cluster` is `""` in K9v; the `repos`
+     view's clusters come only from `cluster=links` (label propagation over the repository links), and the
+     Repositories picker's cluster filter reads the drawn answer's `cluster` ids. No folder name reaches the browser.
+   - **B:** a repository's `dir` cluster is the `clean`ed last segment of its main checkout's parent folder, the same
+     text in the `repos` row and on the `repo` node; `graph_walk.repos` gains a `folders: Mapping[str, str]`
+     argument (member id → that name) that `graph_view` fills from `graph_workspace`'s members.
+8. **The flow view's `why`, `tests` and `tests_total` on the dashboard (API review, 2026-12-06).** C3 (headed "K9v,
+   K9e") lists a `why` parameter for `flow` and `domain`, and `as_json` keys `tests` and `tests_total` for `flow`.
+   K9b did not add them to `/api/graph` (`graph_view.NAMES` has no `why`; `as_json` has no `tests`), and this spec does
+   not mention them. `as_json` has no field for a node's `why` pointers either.
+   - **A (recommended):** K9v adds `tests` (the `path:line` list, at most `TESTS_MAX`) and `tests_total` to `as_json`,
+     present on every answer (`[]` and 0 outside `flow`), from the `Subgraph` fields K9b already fills, and the panel
+     of a flow lists them as text. `why` stays refused (`unknown parameter why`) and moves to K9e with `domain`,
+     together with a per-node `why` field that C3 would then define.
+   - **B:** K9v adds all three as C3 lists them, `why=1` filling a new per-node `why` list of `{kind, ref}` pointers.
+   - **C:** neither; both move to K9e.
+
+API-review note on the decision records: the `repo` node's `attrs.id` (§2) sends the member id, which every store node
+id the browser already holds starts with and which `/api/repos/<id>/` and the `repos` rows use. It is not the `repo:`
+key, so Decision 45 of the K9 proposal ("no `repo:` or `link:` key reaches the browser") still holds as written; the
+grilling step can confirm the reading. The `attrs` key sets (§2) and the node body's per-key rules (§3) only make
+C3's shapes exact and change no decision.
 
 ## Next step
 
