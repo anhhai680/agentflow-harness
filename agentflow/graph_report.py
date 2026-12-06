@@ -19,11 +19,11 @@ from typing import TYPE_CHECKING
 from agentflow import graph_impact, graph_refresh
 from agentflow.doctor import printable
 from agentflow.graph_diagram import clean
-from agentflow.graph_http import CALL, HTTP, key_text, split_key
+from agentflow.graph_http import CALL, HTTP, key_text
 from agentflow.graph_model import COARSE_ONLY, is_coarse
 from agentflow.graph_links import RepoRow
 from agentflow.graph_store import HAS_NODES, WHY_GROUPS
-from agentflow.graph_walk import MISSING_CUT
+from agentflow.graph_walk import MISSING_CUT, want_ok
 
 if TYPE_CHECKING:
     from agentflow.graph_build import Result
@@ -618,8 +618,8 @@ _FLOW_KEEPS_DIRECTION = ("contains", "link")  # edges the walk in keeps pointing
 
 def _flow_key(node: DNode) -> str:
     """The checked entry-point key of a flow node: a route's name (the part of its store id after `<path>#`) when
-    `key_text` accepts it, a call node's `call:` key (its id without `@<path>:<line>`), else `""`. Nothing a repository
-    wrote is carried unless it passes its grammar."""
+    `key_text` accepts it, a call node's want key (`call:`, `grpcsvc:` or `msgcall:`; its id without `@<path>:<line>`)
+    when `want_ok` accepts it, else `""`. Nothing a repository wrote is carried unless it passes its grammar."""
     if node.kind == "route":
         marker = f":route:{node.path}#"
         at = node.key.find(marker)
@@ -628,7 +628,7 @@ def _flow_key(node: DNode) -> str:
     if node.kind == "call":
         tail = f"@{node.path}:{node.line}"
         key = node.key[: -len(tail)] if node.key.endswith(tail) else ""
-        return key if split_key(key, CALL) is not None else ""
+        return key if want_ok(key) else ""
     return ""
 
 

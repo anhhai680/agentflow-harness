@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from agentflow import graph_http, graph_impact, graph_links, graph_store
 from agentflow.doctor import printable
 from agentflow.graph_resolve import HANDLER_WINDOW, INHERIT_DEPTH
-from agentflow.graph_model import Node, is_coarse
+from agentflow.graph_model import GRPC_WANT, MSG_NAME, MSG_WANT, Node, is_coarse, rpc_path_ok
 
 VIEWS = ("repos", "module", "flow", "trace")
 DEPTHS = {"module": (1, 3), "flow": (4, 8)}  # view -> (default, max); repos and trace take no depth
@@ -116,7 +116,7 @@ def _found(conn: sqlite3.Connection, view: str, text: str) -> list[Node] | Targe
         node = graph_store.node(conn, text)
         if node is not None:
             return [node]
-    if text.startswith(("http:", "grpc:")):
+    if text.startswith((graph_http.HTTP, graph_http.GRPC, graph_http.MSG)):
         hits = graph_store.search(conn, text, kind="route", limit=graph_store.SEARCH_MAX)
         routes = {h.node.id: h.node for h in hits if h.node.name == text and h.node.trust != "model"}
         if routes:
@@ -290,10 +290,40 @@ def _flow_label(node: Node) -> str:
         return clean(f"route {text}" if text else "route")
     if node.kind == "symbol":
         return clean(f"symbol {node.name}")
-    if node.kind == "call":  # `name` is the checked call key
+    if node.kind == "call":  # `name` is the checked want key
+        kind = _call_kind(node.name)
+        if kind == "grpc":
+            return clean(f"calls {node.name[len(GRPC_WANT):]}")
+        if kind == "msg":
+            text = graph_http.key_text(graph_http.MSG + node.name[len(MSG_WANT):])
+            return clean(f"publishes {text}" if text else "publishes")
         text = graph_http.key_text(graph_http.HTTP + node.name[len(graph_http.CALL):])
         return clean(f"calls {text}" if text else "calls")
     return _label(node)
+
+
+def _call_kind(want: str) -> str:
+    """The kind of a call's want key: `grpc` for `grpcsvc:`, `msg` for `msgcall:`, else `http`."""
+    if want.startswith(GRPC_WANT):
+        return "grpc"
+    return "msg" if want.startswith(MSG_WANT) else "http"
+
+
+def want_ok(want: str) -> bool:
+    """Whether `want` is a call's want key that fits its grammar (the store checks it too): nothing else becomes a node."""
+    if want.startswith(graph_http.CALL):
+        return graph_http.split_key(want, graph_http.CALL) is not None
+    if want.startswith(GRPC_WANT):
+        return rpc_path_ok(want[len(GRPC_WANT):])
+    return want.startswith(MSG_WANT) and MSG_NAME.fullmatch(want[len(MSG_WANT):]) is not None
+
+
+def _rpc_parts(path: str) -> tuple[str, str, str]:
+    """`(package, service, method)` of a checked `[<package>.]<Service>/<Method>`, the method with its first letter
+    lower-cased (the generated Node client does that, the C# one does not)."""
+    owner, _, method = path.partition("/")
+    package, _, service = owner.rpartition(".")
+    return package, service, method[:1].lower() + method[1:]
 
 
 def _calls_out(conn: sqlite3.Connection, here: Node) -> list[tuple[DEdge, Node]]:
@@ -450,6 +480,7 @@ class _Out:
         self.calls: dict[str, list[tuple[str, int]]] = {}
         self.matched: dict[str, list[Node]] = {}
         self.routes: list[tuple[Node, str, str]] | None = None
+        self.rpcs: list[tuple[Node, str, str, str]] | None = None
         self.fallback: set[str] = set()
         self.route_cache: dict[str, list[Node]] = {}  # the walk in's: a path -> the route nodes of its file
 
@@ -559,20 +590,60 @@ class _Out:
                     self.routes.append((found, *pair))
         return self.routes
 
+    def rpc_table(self) -> list[tuple[Node, str, str, str]]:
+        """The `grpc:` routes of this repository (a proto file's and the code's) as `(node, package, service, folded
+        method)`, a key that fails its grammar left out."""
+        if self.rpcs is None:
+            self.rpcs = []
+            try:
+                found_routes = graph_store.nodes_of(self.conn, "route", cap=ROUTES_MAX)
+            except sqlite3.Error:
+                found_routes = []
+            for found in found_routes:
+                if found.name.startswith(graph_http.GRPC) and rpc_path_ok(found.name[len(graph_http.GRPC):]):
+                    self.rpcs.append((found, *_rpc_parts(found.name[len(graph_http.GRPC):])))
+        return self.rpcs
+
+    def _grpc_matches(self, path: str) -> list[Node]:
+        """The `grpc:` routes a `grpcsvc:<path>` call reaches: the same service and method (the first letter of a method
+        compared as a lower case), and the same package when the call names one. The route of the call's own path
+        first, then a package match, then the rest; each by id; at most `ROUTES_PER_CALL`."""
+        package, service, method = _rpc_parts(path)
+        scored = []
+        for found, there, name, called in self.rpc_table():
+            if name != service or called != method or (package and there != package):
+                continue
+            scored.append((0 if found.name == graph_http.GRPC + path else 1 if package else 2, found.id, found))
+        return [r for _, _, r in sorted(scored, key=lambda t: t[:2])[: graph_http.ROUTES_PER_CALL]]
+
     def matches(self, call: Node) -> list[Node]:
-        """The routes a call node reaches (K3c's rule): at most `ROUTES_PER_CALL`, the most segments compared first."""
+        """The routes a call node reaches, at most `ROUTES_PER_CALL`. An HTTP call is K3c's rule (the most segments
+        compared first); a gRPC call is `_grpc_matches`; a message call reaches the routes named `msg:<name>`."""
         if call.id not in self.matched:
-            pair = graph_http.split_key(call.name, graph_http.CALL)
-            scored = []
-            for found, method, template in self.route_table() if pair is not None else ():
-                compared = graph_http.match(pair[0], pair[1], method, template)
-                if compared:
-                    scored.append((-compared, found.id, found))
-            self.matched[call.id] = [r for _, _, r in sorted(scored, key=lambda t: t[:2])[: graph_http.ROUTES_PER_CALL]]
+            found: list[Node] = []
+            kind = _call_kind(call.name)
+            if kind == "grpc":
+                found = self._grpc_matches(call.name[len(GRPC_WANT):])
+            elif kind == "msg":
+                try:
+                    found = graph_store.nodes_of(self.conn, "route", name=graph_http.MSG + call.name[len(MSG_WANT):],
+                                                 cap=graph_http.ROUTES_PER_CALL)
+                except sqlite3.Error:
+                    found = []
+            else:
+                pair = graph_http.split_key(call.name, graph_http.CALL)
+                scored = []
+                for route_node, method, template in self.route_table() if pair is not None else ():
+                    compared = graph_http.match(pair[0], pair[1], method, template)
+                    if compared:
+                        scored.append((-compared, route_node.id, route_node))
+                found = [r for _, _, r in sorted(scored, key=lambda t: t[:2])[: graph_http.ROUTES_PER_CALL]]
+            self.matched[call.id] = found
         return self.matched[call.id]
 
     def call_nodes(self, node: Node, symbols: list[Node]) -> list[Node]:
-        """The HTTP calls stored for `node`'s file whose line `node` is the innermost symbol holding (§6)."""
+        """The calls stored for `node`'s file (HTTP, gRPC and message) whose line `node` is the innermost symbol holding
+        (§6). A call node's id is `<want key>@<path>:<line>`."""
         if node.path not in self.calls:
             try:
                 self.calls[node.path] = graph_store.calls_of(self.conn, node.path)
@@ -580,19 +651,19 @@ class _Out:
                 self.calls[node.path] = []
         out = []
         for key, line in self.calls[node.path]:
-            pair = graph_http.split_key(key, graph_http.CALL)
-            if pair is None or not node.line <= line <= node.end:
+            if not want_ok(key) or not node.line <= line <= node.end:
                 continue
             holding = [s for s in symbols if s.line <= line <= s.end]
             if not holding or min(holding, key=lambda s: (s.end - s.line, s.id)).id != node.id:
                 continue
-            out.append(Node(f"call:{pair[0]}:{pair[1]}@{node.path}:{line}", "call", key, node.path, line, line, "code", "", ""))
+            out.append(Node(f"{key}@{node.path}:{line}", "call", key, node.path, line, line, "code", "", ""))
         return out
 
     def steps(self, node: Node) -> list[_Step]:
         """What `node` reaches in one step, each target once (§1)."""
         if node.kind == "call":
-            return [_Step(DEdge(node.id, r.id, "http", "http", True), r) for r in self.matches(node)]
+            kind = _call_kind(node.name)
+            return [_Step(DEdge(node.id, r.id, kind, kind, True), r) for r in self.matches(node)]
         if node.kind == "route":  # reached by a step: the flow goes on through its handlers
             if self.layers.get(node.id) == 0:
                 return []
@@ -613,14 +684,16 @@ class _Out:
 
         if not _is_type(symbols, node):
             calls = self._reach(node, "calls")
-            for far, heuristic in sorted(calls, key=lambda t: _is_type(_symbols_at(self.conn, t[0].path, self.cache), t[0])):
+            # a `calls` edge to a route is a message or gRPC call: it is shown through its call node (below), not twice
+            for far, heuristic in sorted((c for c in calls if c[0].kind != "route"),
+                                         key=lambda t: _is_type(_symbols_at(self.conn, t[0].path, self.cache), t[0])):
                 put(far, "calls", heuristic)
             for far, heuristic in self._reach(node, "stores"):
                 put(far, "stores", heuristic, leaf=True)
             for far, heuristic in self._reach(node, "renders"):
                 put(far, "renders", heuristic, leaf=far.kind in FILE_KINDS)
         for call in self.call_nodes(node, symbols):
-            put(call, "http", True)
+            put(call, _call_kind(call.name), True)
         fan: dict[str, tuple[Node, bool]] = {}
 
         def branch(far: Node, heuristic: bool) -> None:
@@ -733,7 +806,11 @@ class _In(_Out):
             for far, heuristic in self._sources(node, "renders"):
                 put(far, "renders", heuristic)
             return list(out.values())
-        if node.kind != "symbol":  # a route is a stop
+        if node.kind == "route" and node.name.startswith((graph_http.MSG, graph_http.GRPC)):
+            for far, heuristic in self._sources(node, "calls", ("symbol",)):  # the methods that publish it or call it
+                put(far, "calls", heuristic)
+            return list(out.values())
+        if node.kind != "symbol":  # an HTTP route is a stop
             return []
         symbols = _symbols_at(self.conn, node.path, self.cache)
         for kind in ("calls", "stores", "renders", "binds"):  # `binds` here is a mediator's request, or a type's binder

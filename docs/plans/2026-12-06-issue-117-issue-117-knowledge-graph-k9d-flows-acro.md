@@ -463,17 +463,17 @@ GRPC_DECORATORS = _js({"GrpcMethod": "@nestjs/microservices"})
 - `matches(call)` by the want's prefix: `call:` as today. `grpcsvc:` matches the store's non-model `route` nodes with a `grpc:` key, by Task 3's suffix and package rule, highest exactness first and then by id, at most `ROUTES_PER_CALL`. `msgcall:<name>` gives `nodes_of(conn, "route", name="msg:" + name, cap=ROUTES_PER_CALL)`.
 - `steps` of a non-type symbol skips a `calls` edge whose far node is a `route` (Decision 4). `_In.steps` of a `msg:` or `grpc:` route takes the `symbol` sources of its `calls` edges.
 
-- [ ] **Step 1: Write the failing tests** (`test_graph_flow_k9d.py`)
+- [x] **Step 1: Write the failing tests** (`test_graph_flow_k9d.py`)
   - `test_a_publish_is_a_call_node_that_reaches_its_consumer`: the store holds `A.Place` (a C# file whose facts have a `msg` call at line 5), a route `msg:orders.placed` `handled_by` `B.Handle`, and the stored edge `A.Place -calls-> route`. `edge_set` of a walk out from `A.Place` is exactly `{("symbol A.Place", "publishes msg:orders.placed", "msg", True), ("publishes msg:orders.placed", "route msg:orders.placed", "msg", True), ("route msg:orders.placed", "symbol B.Handle", "handled_by", False)}`.
   - `test_a_publish_with_no_consumer_leaves`: the call node has `leaves=True`.
   - `test_grpc_call_node_and_label`: the label is `calls Orders/Reserve`, and the step reaches `route Orders/Reserve`'s handler.
   - `test_flow_starts_at_a_consumer`: `graph_walk.resolve(conn, "flow", "msg:orders.placed")` is a `Target`, and the walk's layer 0 is the route and its handler.
   - `test_in_from_a_consumer_reaches_its_publishers`: a walk `in` from `B.Handle` reaches `route msg:orders.placed`, then `A.Place`.
   - `test_http_call_nodes_unchanged`: an HTTP call node's id is still `call:GET:/a@<path>:<line>`, and K9b's tests pass unchanged.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_flow_k9d.py`. Expected: FAIL.
-- [ ] **Step 3: Implement** the changes above, and `_flow_key` for the three want grammars.
-- [ ] **Step 4: Run** `PYTEST agentflow/tests/test_graph_flow_k9d.py agentflow/tests/test_graph_flow_k9b.py agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_card.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Show gRPC calls and message publishes as call nodes in a flow."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_flow_k9d.py`. Expected: FAIL.
+- [x] **Step 3: Implement** the changes above, and `_flow_key` for the three want grammars.
+- [x] **Step 4: Run** `PYTEST agentflow/tests/test_graph_flow_k9d.py agentflow/tests/test_graph_flow_k9b.py agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_card.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Show gRPC calls and message publishes as call nodes in a flow."
 
 **Depends on:** Task 2
 
