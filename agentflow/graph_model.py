@@ -27,7 +27,8 @@ COARSE_ONLY = ("kotlin", "rust", "ruby", "php", "swift", "scala", "c", "cpp")  #
 LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", "proto", "openapi", "razor", *COARSE_ONLY)
 COARSE_VERSION = "c1"  # the version a worker reports for a language it reads only coarsely
 EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so cached facts are extracted again
-    "python": "3",  # 2: no default's or class keyword's value in a signature; 3: code routes and HTTP client calls
+    "python": "4",  # 2: no default's or class keyword's value in a signature; 3: code routes and HTTP client calls;
+    # 4: how a name is used, receiver calls, typed members, route handlers, a class's `metaclass=` name
     "typescript": "5",  # 2: no parameter initialiser in a signature; 3: code routes and HTTP client calls;
     # 4: how a name is used, receiver calls, typed members, JSX; 5: message routes and calls, gRPC calls
     "tsx": "5",
@@ -49,7 +50,8 @@ CALL_KINDS = ("http", "grpc", "msg")  # what a call reaches: an HTTP route, a gR
 GRPC_WANT, MSG_WANT = "grpcsvc:", "msgcall:"  # the wants of a gRPC call and of a message call
 REF_HOWS = ("", "call", "construct", "inherit", "type", "decorate", "render")  # why a name is referenced; "" is unsaid
 BIND_HOWS = ("field", "param", "local", "return")  # where a name's type was declared
-WIRE_HOWS = ("register", "handles", "entity", "view")  # how a language's wiring ties one name to another
+WIRE_HOWS = ("register", "handles", "entity", "view", "query")  # how a language's wiring ties one name to another
+# ("query": a call in `src` is typed over entity `dst`, K9c)
 HTTP_METHODS = ("GET", "PUT", "POST", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE")
 ROUTE_METHODS = (*HTTP_METHODS, "ANY")  # a route read from code may answer any method; a document's never does
 CALL_HOWS = ("client", "declared")  # a call made by an HTTP client, or one declared (a typed client's interface)

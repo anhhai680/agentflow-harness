@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
 from agentflow import graph_bind, graph_http
+from agentflow.graph_model import Import
 
 
 def test_merge_how_keeps_the_strongest():
@@ -91,6 +94,42 @@ def test_gated():
     assert not graph_bind.gated("typescript", "Unknown", [_imp("typeorm", "Unknown")])
     assert graph_bind.gated("csharp", "DbSet", ())
     assert not graph_bind.gated("go", "DbSet", ())
+    assert not graph_bind.gated("typescript", "models.Model", [_imp("django.db", "models")])  # a Python shape, in TS
+
+
+@pytest.mark.parametrize("written, imports, want", [
+    ("Depends", [Import("fastapi", "Depends", "Depends", 0, 1)], True),
+    ("fastapi.Depends", [Import("fastapi", "", "fastapi", 0, 1)], True),
+    ("models.Model", [Import("django.db", "models", "models", 0, 1)], True),
+    ("Model", [Import("django.db.models", "Model", "Model", 0, 1)], True),
+    ("sqlalchemy.orm.Session", [Import("sqlalchemy.orm", "", "sqlalchemy", 0, 1)], True),
+    ("Depends", [Import("fastapi.params", "Depends", "Depends", 0, 1)], True),  # a submodule of a listed module
+    ("Model", [Import("models", "Model", "Model", 1, 1)], False),  # relative: the project's own
+    ("Model", [Import("django.db.models", "*", "", 0, 1)], False),  # a star import binds nothing
+    ("Model", [], False),
+    ("select", [Import("myapp.sql", "select", "select", 0, 1)], False),
+    ("Thing", [Import("fastapi", "Thing", "Thing", 0, 1)], False),  # not a row
+])
+def test_gated_python_shapes(written, imports, want):
+    assert graph_bind.gated("python", written, imports) is want
+
+
+@pytest.mark.parametrize("signature, bases, imports, want", [
+    ("class S(ABC)", ["ABC"], [Import("abc", "ABC", "ABC", 0, 1)], True),
+    ("class S(abc.ABC)", ["abc.ABC"], [Import("abc", "", "abc", 0, 1)], True),
+    ("class P(Protocol)", ["Protocol"], [Import("typing_extensions", "Protocol", "Protocol", 0, 1)], True),
+    ("class S(metaclass=ABCMeta)", [], [Import("abc", "ABCMeta", "ABCMeta", 0, 1)], True),
+    ("class S(metaclass=abc.ABCMeta)", [], [Import("abc", "", "abc", 0, 1)], True),
+    ("class S(ABC)", ["ABC"], [], False),  # a project's own ABC
+    ("class S(Base)", ["Base"], [Import("abc", "ABC", "ABC", 0, 1)], False),
+    ("class S(metaclass=ABCMeta)", [], [], False),
+])
+def test_python_abstract(signature, bases, imports, want):
+    assert graph_bind.python_abstract(signature, bases, imports) is want
+
+
+def test_is_abstract_type_still_says_no_for_python():
+    assert graph_bind.is_abstract_type("python", "class S(ABC)") is False
 
 
 def test_inline_handler():
