@@ -9,7 +9,8 @@ Routes:
 - `GET /api/info` (the harness name, the engine version the page shows in its header and the `graph` flags),
   `GET /api/graph` (a diagram of the knowledge graph: `?view=repos|module|flow|trace|neighbours`, `&target=`, `&depth=`,
   `&max=`; `graph_view.py`), `GET /api/graph/node?id=` (the details panel's model of one store node),
-  `GET /api/graph/card` (the repository's card) and `GET /api/runs/<id>/trace` (the trace of the run's backlog item, no parameters),
+  `GET /api/graph/card` (the repository's card), `GET /api/graph/choices?list=repos|dirs|entries|targets[&repo=]` (what the
+  Graph tab's pickers offer) and `GET /api/runs/<id>/trace` (the trace of the run's backlog item, no parameters),
   `GET /api/board` (every lane, or `?lane=<name>`), `GET /api/workflow`, `GET /api/agents`,
   `GET /api/runs/<id>` (the run's facts, steps, actions, stage rail, time and cost; `?raw=1` adds its whole `state.json`), `GET /api/scorecard` (the Metrics tab's scorecard), `GET /api/metrics` (time and cost over
   the runs started in `?from=YYYY-MM-DD&to=YYYY-MM-DD`, this month by default, or `?all=1`; `&lane=<name>`
@@ -209,7 +210,9 @@ ACTION_ROUTE = re.compile(r"^/api/runs/([^/]+)/([a-z]+)$")
 REPOS_ROUTE = re.compile(r"^/api/repos/([^/]*)/(.+)$")  # one repository's copy of a legacy route: `/api/<rest>`
 REPO_ID_MAX = 512  # a decoded repository id: a 255-byte folder name, `-` and 8 hex digits, with room to spare
 TEXT_MAX = backlog.TEXT_MAX
-BACKLOG_ROUTES = ("/api/backlog", "/api/backlog/start", "/api/backlog/remove", "/api/backlog/file")
+GRAPH_ROUTES = {"/api/graph/node": graph_view.node, "/api/graph/card": graph_view.card,
+                "/api/graph/choices": graph_view.choices}  # each answers `(repo, cfg, query) -> (status, body)`
+BACKLOG_ROUTES = ("/api/backlog","/api/backlog/start", "/api/backlog/remove", "/api/backlog/file")
 FILE_OPS = {"add": ("item",), "edit": ("id", "fields"), "move": ("id", "direction"), "add_issue": ("number",)}  # each op's keys, with sha256
 CONFIG_ROUTES = ("/api/config/preview", "/api/config/save")
 CONFIG_MAX_BODY = config_edit.MAX_TEXT + 64 * 1024  # the YAML tab sends the whole file
@@ -1078,9 +1081,9 @@ class _Handler(BaseHTTPRequestHandler):
             status, body = graph_view.diagram(self._ctx.repo, self._ctx.cfg,
                                               parse_qs(urlsplit(self.path).query, keep_blank_values=True))
             self._json(status, body)
-        elif path in ("/api/graph/node", "/api/graph/card"):  # a blank value counts here too
-            answer = graph_view.node if path.endswith("node") else graph_view.card
-            self._json(*answer(self._ctx.repo, self._ctx.cfg, parse_qs(urlsplit(self.path).query, keep_blank_values=True)))
+        elif path in GRAPH_ROUTES:  # a blank value counts here too
+            self._json(*GRAPH_ROUTES[path](self._ctx.repo, self._ctx.cfg,
+                                           parse_qs(urlsplit(self.path).query, keep_blank_values=True)))
         elif path == "/api/workflow":
             self._json(200, workflow_view(self._ctx.cfg))
         elif path == "/api/agents":

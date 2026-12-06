@@ -563,7 +563,7 @@ Expected: PASS.
   - `graph_view.CHOICE_NAMES = ("list", "repo")`, `NO_REPO = "no such repository in the workspace"`, `NOT_SERVING = "repo must be the repository this route serves"`, and `choices(repo: Path, cfg: Config | None, query) -> tuple[int, dict]`.
   - Route `/api/graph/choices` (both forms).
 
-- [ ] **Step 1: Write the failing tests** in `test_graph_choices.py` (pure, over hand-made stores):
+- [x] **Step 1: Write the failing tests** in `test_graph_choices.py` (pure, over hand-made stores):
 
 ```python
 def test_rows_have_every_key():
@@ -627,12 +627,12 @@ def test_choices_over_http_scoped(served):
     # /api/repos/<id>/graph/choices?list=dirs&repo=<id> -> 200 with list "dirs"; graph off -> 409 OFF
 ```
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_choices.py agentflow/tests/test_graph_view.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
   - `graph_view.choices`: check in the spec §5 table's order. The repos list's ids are the ids of `_aggregates`'
     members, but that call opens stores. So for the `repo` checks, compute the ids without opening anything:
@@ -653,12 +653,12 @@ Expected: FAIL.
   - `ROWS_MAX` applies across groups in order, and a group left with no rows is dropped. `Start from code` fills
     whatever room is left.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_choices.py agentflow/tests/test_graph_view.py agentflow/tests/test_graph_store.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
 
 ---
 

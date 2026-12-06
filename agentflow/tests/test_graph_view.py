@@ -28,6 +28,7 @@ from agentflow import (
     graph_select,
     graph_store,
     graph_view,
+    graph_workspace,
     pack,
     repo_context,
 )
@@ -759,6 +760,150 @@ def test_node_and_card_routes_by_repository(graph_repo_with_runs, sparse_repo):
         assert fetch(server, f"/api/repos/{b.id}/graph/card") == (409, {"error": "graph.enabled is off"})
         assert fetch(server, "/api/repos/nope/graph/card")[0] == 404
         assert fetch(server, f"/api/repos/{a.id}/graph/node?id=repo%3Ax") == (400, {"error": "unknown node"})
+    finally:
+        server.close()
+        thread.join(timeout=5)
+
+
+# --- /api/graph/choices ---
+
+
+def own_id(path) -> str:
+    return graph_workspace.member_id(pack.checkout_root(getattr(path, "path", path)))
+
+
+def choices_of(fixture, **query: str | list[str]) -> tuple[int, dict]:
+    return graph_view.choices(fixture.path, fixture.cfg, {k: v if isinstance(v, list) else [v] for k, v in query.items()})
+
+
+@pytest.mark.parametrize("query, status, message", [
+    ({"list": ["dirs"], "x": ["1"]}, 400, "unknown parameter x"),
+    ({}, 400, "send exactly one list"),
+    ({"list": ["dirs", "dirs"]}, 400, "send exactly one list"),
+    ({"list": [""]}, 400, "send exactly one list"),
+    ({"list": ["entities"]}, 400, "list must be one of repos, dirs, entries, targets"),
+    ({"list": ["repos"], "repo": ["a"]}, 400, "the repos list takes no repo"),
+    ({"list": ["dirs"]}, 400, "send exactly one repo"),
+    ({"list": ["dirs"], "repo": ["a", "b"]}, 400, "send exactly one repo"),
+    ({"list": ["dirs"], "repo": [""]}, 400, "send exactly one repo"),
+    ({"list": ["dirs"], "repo": ["nope"]}, 404, "no such repository in the workspace"),
+])
+def test_choices_refusals(graph_repo_with_runs, query, status, message):
+    r = graph_repo_with_runs
+    got = graph_view.choices(r.path, r.cfg, query)
+    assert got == (status, {"error": message})
+    assert "nope" not in json.dumps(got)  # no browser value is echoed
+
+
+def test_choices_statuses_before_the_store(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    mine = own_id(r)
+    assert graph_view.choices(r.path, graph_off(r.cfg), {"list": ["dirs"], "repo": [mine]}) == (409, {"error": "graph.enabled is off"})
+    assert graph_view.choices(r.path, None, {"list": ["dirs"], "repo": [mine]}) == (409, {"error": "not set up here"})
+    assert graph_view.choices(r.path, graph_off(r.cfg), {"list": ["dirs"]}) == (400, {"error": "send exactly one repo"})
+
+
+def test_choices_without_an_index(graph_repo):
+    assert choices_of(graph_repo, list="dirs", repo=own_id(graph_repo)) == (404, {"error": graph_report.NO_INDEX})
+    status, body = choices_of(graph_repo, list="repos")  # this repository is a row with zero counts
+    assert status == 200 and [r["counts"]["files"] for g in body["groups"] for r in g["rows"]] == [0]
+
+
+def test_choices_lists_of_the_serving_repository(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    mine = own_id(r)
+    status, dirs = choices_of(r, list="dirs", repo=mine)
+    assert status == 200 and dirs["list"] == "dirs" and dirs["groups"][0]["label"] == "Directories"
+    ids = [row["id"] for row in dirs["groups"][0]["rows"]]
+    assert "pkg/" in ids and any(row["kind"] == "file" and row["label"] == "a.py" for row in dirs["groups"][0]["rows"])
+    status, entries = choices_of(r, list="entries", repo=mine)
+    assert status == 200 and entries["list"] == "entries" and entries["groups"][-1]["label"] == "Start from code"
+    status, targets = choices_of(r, list="targets", repo=mine)
+    assert status == 200 and targets["list"] == "targets"
+    for body in (dirs, entries, targets):
+        assert str(r.path) not in json.dumps(body)
+
+
+def test_choices_refuses_a_sibling_repo_and_opens_nothing(workspace, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    test_graph_workspace.relink()
+    cfg = dataclasses.replace(load_config(pack.pack_config(workspace.app)), graph=GraphPolicy(enabled=True))
+    opened: list[object] = []
+    real = graph_store.open_read
+
+    def spy(path, **kwargs):
+        opened.append(path)
+        return real(path, **kwargs)
+
+    monkeypatch.setattr(graph_store, "open_read", spy)
+    for name in ("dirs", "entries", "targets"):
+        got = graph_view.choices(workspace.app, cfg, {"list": [name], "repo": [workspace.lib_id]})
+        assert got == (400, {"error": "repo must be the repository this route serves"})
+    assert graph_view.choices(workspace.app, cfg, {"list": ["dirs"], "repo": ["nope"]})[0] == 404
+    assert opened == []
+
+
+def repos_list(workspace, monkeypatch, *, graph: bool = True) -> dict:
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    test_graph_workspace.write_user([workspace.lib, workspace.app, workspace.stray], graph=graph)
+    cfg = dataclasses.replace(load_config(pack.pack_config(workspace.app)), graph=GraphPolicy(enabled=True))
+    status, body = graph_view.choices(workspace.app, cfg, {"list": ["repos"]})
+    assert status == 200
+    return {row["id"]: row for row in (r for g in body["groups"] for r in g["rows"])}
+
+
+def test_choices_repos_list_reads_each_linked_store(workspace, monkeypatch):
+    test_graph_workspace.relink()
+    rows = repos_list(workspace, monkeypatch)
+    assert set(rows) >= {workspace.lib_id, workspace.app_id}
+    files, routes, language = raw_counts(workspace.lib)
+    lib = rows[workspace.lib_id]
+    assert (lib["counts"]["files"], lib["counts"]["routes"], lib["language"]) == (files, routes, language)
+    assert re.fullmatch(r"\d{4}-\d\d-\d\d", lib["indexed_on"]) and lib["kind"] == "repo" and lib["has_pack"] is True
+    assert all(row["key"] == "" and row["cluster"] == "" for row in rows.values())
+    assert str(workspace.lib) not in json.dumps(rows)
+
+
+def test_choices_repos_list_always_has_the_serving_repository(workspace, monkeypatch):
+    test_graph_workspace.relink()
+    rows = repos_list(workspace, monkeypatch, graph=False)  # `workspace.graph` off: no sibling is linked
+    assert set(rows) == {workspace.app_id}
+    assert rows[workspace.app_id]["counts"]["files"] == raw_counts(workspace.app)[0]
+
+
+def test_choices_repos_list_leaves_out_a_share_none_sibling_and_zeroes_a_broken_one(workspace, monkeypatch):
+    (workspace.stray / ".agentflow").mkdir()
+    (workspace.stray / ".agentflow" / "config.yaml").write_text(
+        test_graph_workspace.pack_text({"share": "none"}), encoding="utf-8")
+    test_graph_workspace.relink()
+    test_graph_workspace.store_of(workspace.lib).write_bytes(b"not sqlite" * 100)
+    rows = repos_list(workspace, monkeypatch)
+    assert workspace.stray_id not in rows
+    lib = rows[workspace.lib_id]
+    assert (lib["counts"], lib["language"], lib["indexed_on"]) == ({"files": 0, "routes": 0, "tests": 0}, "", "")
+
+
+def test_choices_over_http_scoped(served, graph_repo_with_runs, sparse_repo):
+    mine = own_id(graph_repo_with_runs)
+    status, body = fetch(served, f"/api/graph/choices?list=dirs&repo={mine}")
+    assert status == 200 and body["list"] == "dirs"
+    assert fetch(served, "/api/graph/choices?list=dirs") == (400, {"error": "send exactly one repo"})
+    assert fetch(served, f"/api/graph/choices?list=repos&repo={mine}") == (400, {"error": "the repos list takes no repo"})
+    assert fetch(served, "/api/graph/choices?list=")[1] == {"error": "send exactly one list"}  # a blank value still counts
+    a = repo_context.single_context(graph_repo_with_runs.path.resolve(), graph_repo_with_runs.cfg)
+    b = repo_context.single_context(sparse_repo.resolve(), load_config(pack.pack_config(sparse_repo)))
+    a = dataclasses.replace(a, runs=repo_context.runs_dir(a))
+    b = dataclasses.replace(b, runs=repo_context.runs_dir(b))
+    server = make_workspace_server([a, b], repo_context.engine_user_settings(), "127.0.0.1", 0, TOKEN, prefer=a.id)
+    thread = serve(server)
+    try:
+        status, body = fetch(server, f"/api/repos/{a.id}/graph/choices?list=dirs&repo={a.id}")
+        assert status == 200 and body["list"] == "dirs"
+        assert fetch(server, f"/api/repos/{b.id}/graph/choices?list=dirs&repo={b.id}") == (409, {"error": "graph.enabled is off"})
+        assert fetch(server, f"/api/repos/{a.id}/graph/choices?list=dirs&repo={b.id}")[0] == 404  # not a row of a's repos list
+        assert fetch(server, "/api/repos/nope/graph/choices?list=repos")[0] == 404
     finally:
         server.close()
         thread.join(timeout=5)

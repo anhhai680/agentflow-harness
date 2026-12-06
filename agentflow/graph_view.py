@@ -1,15 +1,17 @@
 """The dashboard's graph routes (K6, docs/agentflow-agentflow-knowledge-graph-k6-proposal.md §7 and §8).
 
 `diagram` answers `GET /api/graph`, `node` answers `GET /api/graph/node`, `card` answers `GET /api/graph/card`,
-`run_trace` answers `GET /api/runs/<id>/trace` and `info` gives the `graph` flags of `GET /api/info`. Each takes one repository and its config and returns `(status, body)`; the server only sends it. A
-parameter is checked before anything is read, a target is only ever a lookup in the index, and an answer carries no
+`choices` answers `GET /api/graph/choices`, `run_trace` answers `GET /api/runs/<id>/trace` and `info` gives the `graph`
+flags of `GET /api/info`. Each takes one repository and its config and returns `(status, body)`; the server only sends
+it. A parameter is checked before anything is read, a target is only ever a lookup in the index, and an answer carries no
 key of another repository and no path of this machine (`graph_diagram.as_json` blanks a link or repo node's key).
 """
 from __future__ import annotations
 
 import sqlite3
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -49,6 +51,9 @@ UNKNOWN_NODE = "unknown node"
 NO_NODE = "no such node in the index"
 NOT_SET_UP = "not set up here"
 NODE_NAMES = ("id",)
+CHOICE_NAMES = ("list", "repo")
+NO_REPO = "no such repository in the workspace"
+NOT_SERVING = "repo must be the repository this route serves"
 KEY_KINDS = ("route", "package")  # the node kinds whose stored name is a key
 CONFIDENCES = ("exact", "heuristic")
 DEGREE_COUNT_MAX = 10_000  # a node's count of one edge kind (or one confidence) is cut here
@@ -198,47 +203,58 @@ def _links(repo: Path) -> tuple[graph_links.LinkSet | None, str]:
     return graph_links.http_gated(links, graph_workspace.allowed_calls()), ""
 
 
-def _read_aggregate(conn: sqlite3.Connection, deadline: float) -> Aggregate:
-    """`graph_choices.aggregate` of `conn`, stopped once `STORE_READ_S` has passed or the request's `deadline` has (the
-    progress handler interrupts the statement and the read gives `EMPTY`)."""
-    limit = min(deadline, time.monotonic() + STORE_READ_S)
+def _bound(conn: sqlite3.Connection, deadline: float) -> None:
+    """Interrupt a statement of `conn` once `STORE_READ_S` has passed since its first step, or the request's `deadline`
+    has (a read that is interrupted raises `sqlite3.OperationalError`, which `graph_choices.aggregate` turns into
+    `EMPTY`). The share is counted from the first step, so a store read late in the request still gets its own."""
+    started: list[float] = []
 
     def stop() -> int:
-        return 1 if time.monotonic() > limit else 0
+        now = time.monotonic()
+        if not started:
+            started.append(now)
+        return 1 if now > min(deadline, started[0] + STORE_READ_S) else 0
 
     conn.set_progress_handler(stop, 1000)
-    return graph_choices.aggregate(conn)
 
 
-def _aggregates(repo: Path, cfg: Config) -> tuple[list[Member], dict[str, Aggregate]]:
-    """The repos list's members and their aggregates: this repository first, read from its own live store, then the
-    linked siblings (`graph_workspace.open_linked`, which refuses and checks every store as hostile input). The whole
-    request is bounded by `AGGREGATE_S` and each store by `STORE_READ_S`; a store that is refused, unreadable or too slow
-    gives `EMPTY`. Every connection is closed, and nothing is read from a store but `graph_choices.aggregate`'s three
-    queries."""
+@contextmanager
+def _open_stores(repo: Path, cfg: Config) -> Iterator[tuple[list[Member], dict[str, sqlite3.Connection]]]:
+    """The repos list's members and their open stores: this repository first, from its own live store, then the linked
+    siblings (`graph_workspace.open_linked`, which refuses and checks every store as hostile input). A member whose store
+    is refused, unreadable or past the clock has no entry. The whole request is bounded by `AGGREGATE_S` and each store
+    by `STORE_READ_S` (`_bound`), and every connection is closed when the block ends."""
     deadline = time.monotonic() + AGGREGATE_S
     checkout = pack.checkout_root(repo)
     own = graph_workspace.member_of(checkout)
-    members, aggs = [own], {own.id: graph_choices.EMPTY}
-    try:
-        conn = graph_store.open_read(graph_store.path_for(pack.state_dir(repo)), checkout=checkout)
-    except UNREADABLE:
-        conn = None
-    if conn is not None:
+    members, stores = [own], {}
+    with ExitStack() as stack:
         try:
-            aggs[own.id] = _read_aggregate(conn, deadline)
-        finally:
-            conn.close()
-    siblings = graph_workspace.open_linked(own.id, deadline)
-    try:
-        for member, conn in siblings:
-            members.append(member)
-            aggs[member.id] = graph_choices.EMPTY if conn is None else _read_aggregate(conn, deadline)
-    finally:
+            conn = graph_store.open_read(graph_store.path_for(pack.state_dir(repo)), checkout=checkout)
+        except UNREADABLE:
+            conn = None
+        if conn is not None:
+            stack.callback(conn.close)
+            _bound(conn, deadline)
+            stores[own.id] = conn
+        siblings = graph_workspace.open_linked(own.id, deadline)
         for _, conn in siblings:
             if conn is not None:
-                conn.close()
-    return members, aggs
+                stack.callback(conn.close)
+        for member, conn in siblings:
+            members.append(member)
+            if conn is not None:
+                _bound(conn, deadline)
+                stores[member.id] = conn
+        yield members, stores
+
+
+def _aggregates(repo: Path, cfg: Config) -> tuple[list[Member], dict[str, Aggregate]]:
+    """The members of the repos view and their `graph_choices.aggregate`, `EMPTY` for a member with no readable store.
+    Nothing is read from a store but `aggregate`'s three queries."""
+    with _open_stores(repo, cfg) as (members, stores):
+        return members, {m.id: graph_choices.aggregate(stores[m.id]) if m.id in stores else graph_choices.EMPTY
+                         for m in members}
 
 
 def _repo_attrs(links: graph_links.LinkSet, members: Iterable[Member], aggs: dict[str, Aggregate]) -> dict[str, dict]:
@@ -416,6 +432,55 @@ def card(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tuple[i
             if not graph_store.meta(conn).get("commit"):
                 return 404, {"error": graph_report.NO_INDEX}
             return 200, graph_report.card_json(graph_card.card(conn, ""))
+        finally:
+            conn.close()
+    except UNREADABLE:
+        return 404, {"error": graph_report.NO_INDEX}
+
+
+def choices(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tuple[int, dict]:
+    """The answer to `GET /api/graph/choices?list=NAME[&repo=ID]`: `(200, the list)` or `(status, {"error": message})`.
+    The checks run in K9v §5's order and nothing a browser sent is echoed. `repos` reads this repository's store and each
+    linked sibling's (`_open_stores`, for the counts only); `dirs`, `entries` and `targets` read only this repository's
+    own live store, so a `repo` that names a sibling is refused before any store is opened. This repository is always a
+    row of `repos`, whatever its `graph.share` says."""
+    for name in sorted(query):
+        if name not in CHOICE_NAMES:
+            return 400, {"error": f"unknown parameter {name}"}
+    listed = _one(query, "list")
+    if listed is None:
+        return 400, {"error": "send exactly one list"}
+    if listed not in graph_choices.LISTS:
+        return 400, {"error": f"list must be one of {', '.join(graph_choices.LISTS)}"}
+    wanted = ""
+    if listed == "repos":
+        if "repo" in query:
+            return 400, {"error": "the repos list takes no repo"}
+    else:
+        found = _one(query, "repo")
+        if found is None:
+            return 400, {"error": "send exactly one repo"}
+        wanted = found
+    if cfg is None:
+        return 409, {"error": NOT_SET_UP}
+    if not cfg.graph.enabled:
+        return 409, {"error": OFF}
+    checkout = pack.checkout_root(repo)
+    if listed == "repos":
+        with _open_stores(repo, cfg) as (members, stores):
+            return 200, graph_choices.choices(listed, stores, None, members)
+    own = graph_workspace.member_id(checkout)
+    if wanted not in {own} | graph_workspace.linked_ids():  # only the ids of the repos list, computed with no store open
+        return 404, {"error": NO_REPO}
+    if wanted != own:
+        return 400, {"error": NOT_SERVING}
+    try:
+        conn = graph_store.open_read(graph_store.path_for(pack.state_dir(repo)), checkout=checkout)
+        try:
+            if not graph_store.meta(conn).get("commit"):
+                return 404, {"error": graph_report.NO_INDEX}
+            return 200, graph_choices.choices(listed, {own: conn}, None, [graph_workspace.member_of(checkout)],
+                                              serving=own)
         finally:
             conn.close()
     except UNREADABLE:
