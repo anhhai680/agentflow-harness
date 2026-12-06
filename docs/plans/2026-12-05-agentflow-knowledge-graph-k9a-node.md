@@ -476,7 +476,7 @@ def script_call_targets(scope: ScriptScope, ref: Ref, facts: Facts, own: Mapping
 - **The references pass:** a `render` ref is skipped (the plan's Decision 2). Every other ref goes through `_reference_target` as today. An unknown head, `this` and `super` already find nothing there and spend no lookup.
 - Update the module docstring with a "Code edges in TypeScript and JavaScript (K9a)" paragraph, including the barrel gap.
 
-- [ ] **Step 1: Write the failing tests**, table-driven, with `test_graph_resolve.py`'s `Idx` and hand-built `Facts`:
+- [x] **Step 1: Write the failing tests**, table-driven, with `test_graph_resolve.py`'s `Idx` and hand-built `Facts`:
   - `test_calls_through_this_and_super`:
     - `OrderService.place` calling `this.audit` gives `("calls", "svc.ts#OrderService.place", "svc.ts#OrderService.audit", "exact")`;
     - `super.log` and `this.log`, where only `base.ts`'s `Base` (imported, `extends Base`) defines `log`, give an edge to `base.ts#Base.log`;
@@ -508,10 +508,10 @@ def script_call_targets(scope: ScriptScope, ref: Ref, facts: Facts, own: Mapping
     - a screen with `handler=""` gives none.
   - `test_references_are_unchanged`: for every TypeScript and JavaScript case in `test_graph_resolve.py`, the `references`, `imports` and `tests` edges equal what that module asserts.
   - `test_every_key_resolve_asks_is_wanted`: every key `Index.providers` is asked while resolving these files is in `wanted(path, facts)`, except the keys asked through `own_file=False` scopes (the supertype and barrel gap). The test names that exemption.
-- [ ] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_node.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement it.** First the `ScriptScope` refactor: run `test_graph_resolve.py` and see it pass before writing any new edge. Then add the edges.
-- [ ] **Step 4: Run the tests to see them pass**, plus `test_graph_resolve*.py` and `test_graph_build.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Resolve TypeScript and JavaScript calls, supertypes, handlers and JSX into calls, inherits, handled_by and renders edges."
+- [x] **Step 2: Run them to see them fail.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_node.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement it.** First the `ScriptScope` refactor: run `test_graph_resolve.py` and see it pass before writing any new edge. Then add the edges.
+- [x] **Step 4: Run the tests to see them pass**, plus `test_graph_resolve*.py` and `test_graph_build.py`. Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Resolve TypeScript and JavaScript calls, supertypes, handlers and JSX into calls, inherits, handled_by and renders edges."
 
 ---
 
