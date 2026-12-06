@@ -329,7 +329,7 @@ def flow_json(sub: Subgraph, target: str, commit: str) -> dict
     - `note: no call facts for <a, b> yet; steps from these files are references (heuristic)` when `sub.fallback`.
 - **The JSON:** C2's object with the spec's exact values, plus `"fallback": list(sub.fallback)` after `tests_total`. `target` is `clean(target, MISSING_CUT)`, `commit` is the caller's 12 hex, `more` is `sub.more` and `more_plus` is `sub.stopped`. `key` is a route's name when `graph_http.key_text` accepts it, a call node's `call:` key, else `""`. `grain` is the `DEdge.label` of a `link` edge, else `""`. A node carries the `why` key only when its `DNode.why` is non-empty. The walk fills `why` only with `why=True`, so without `--why` no node has the key.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_outline_matches_the_spec_example`: build §7's example `Subgraph` by hand. The lines equal the spec's block up to column padding, compared with each line's runs of spaces collapsed.
   - `test_outline_repeat_says_see_above`.
   - `test_outline_in_head_and_entry_points`.
@@ -338,10 +338,10 @@ def flow_json(sub: Subgraph, target: str, commit: str) -> dict
   - `test_outline_is_ascii_for_a_non_ascii_path` (Review Focus 3): a path `src/über café.py` gives all-ASCII lines, and `flow_json` keeps the raw path.
   - `test_flow_json_shape`: the keys and values of C2 plus `fallback`. A call node has `kind == "call"` and `key` starting `call:`. A `link` edge has `grain`. `json.dumps(..., allow_nan=False)` succeeds.
   - `test_flow_json_has_no_why_without_why`.
-- [ ] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_flow_k9b.py -k "outline or flow_json" --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit.** "Render a flow as an ASCII outline and as JSON."
+- [x] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_flow_k9b.py -k "outline or flow_json" --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit.** "Render a flow as an ASCII outline and as JSON."
 
 **Depends on:** Task 2
 

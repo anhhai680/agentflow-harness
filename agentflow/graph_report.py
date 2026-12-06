@@ -18,10 +18,12 @@ from typing import TYPE_CHECKING
 
 from agentflow import graph_impact, graph_refresh
 from agentflow.doctor import printable
-from agentflow.graph_http import CALL, HTTP, key_text
+from agentflow.graph_diagram import clean
+from agentflow.graph_http import CALL, HTTP, key_text, split_key
 from agentflow.graph_model import COARSE_ONLY, is_coarse
 from agentflow.graph_links import RepoRow
 from agentflow.graph_store import HAS_NODES, WHY_GROUPS
+from agentflow.graph_walk import MISSING_CUT
 
 if TYPE_CHECKING:
     from agentflow.graph_build import Result
@@ -31,6 +33,7 @@ if TYPE_CHECKING:
     from agentflow.graph_model import Edge, Node
     from agentflow.graph_refresh import Status
     from agentflow.graph_store import FileRow, Hit
+    from agentflow.graph_walk import DEdge, DNode, Subgraph
     from agentflow.graph_workspace import CallLine, RelinkResult
 
 NO_INDEX = "graph: no index yet: run `agentflow graph build`"
@@ -603,3 +606,149 @@ def why_json(target: str, groups: Mapping[str, tuple[Sequence[Node], int]], comm
             "groups": {group: {"total": _int(groups.get(group, ((), 0))[1]),
                                "rows": [_why_row_json(node) for node in groups.get(group, ((), 0))[0]]}
                        for group in WHY_GROUPS}}
+
+
+# --- the flow (K9b §7, C2) ---
+
+FLOW_PATH_MAX = 200  # the longest path an outline cell shows
+_FLOW_CELL_GAP = "  "
+_FLOW_KEEPS_DIRECTION = ("contains", "link")  # edges the walk in keeps pointing from the parent to the child
+
+
+def _flow_key(node: DNode) -> str:
+    """The checked entry-point key of a flow node: a route's name (the part of its store id after `<path>#`) when
+    `key_text` accepts it, a call node's `call:` key (its id without `@<path>:<line>`), else `""`. Nothing a repository
+    wrote is carried unless it passes its grammar."""
+    if node.kind == "route":
+        marker = f":route:{node.path}#"
+        at = node.key.find(marker)
+        name = node.key[at + len(marker):] if at >= 0 else ""
+        return name if name and key_text(name) is not None else ""
+    if node.kind == "call":
+        tail = f"@{node.path}:{node.line}"
+        key = node.key[: -len(tail)] if node.key.endswith(tail) else ""
+        return key if split_key(key, CALL) is not None else ""
+    return ""
+
+
+def _flow_place(node: DNode) -> str:
+    """`path:line` with the path cleaned to ASCII, or "" for a node with no path."""
+    return f"{clean(node.path, FLOW_PATH_MAX)}:{node.line}" if node.path else ""
+
+
+def _flow_why(node: DNode) -> str:
+    from agentflow.context_pack import SAFE_ID
+
+    shown = [f"{clean(w.kind, 20)} {w.ref if SAFE_ID.fullmatch(w.ref) else clean(w.ref, FLOW_PATH_MAX)}" for w in node.why]
+    return "why: " + ", ".join(shown) if shown else ""
+
+
+def _flow_test_pointers(tests: Sequence[str]) -> str:
+    """The test pointers, a run of one path naming it once: `a.cs:10, :31, b.cs:2`."""
+    out: list[str] = []
+    last = None
+    for pointer in tests:
+        path, sep, line = str(pointer).rpartition(":")
+        if not sep:
+            out.append(clean(pointer, FLOW_PATH_MAX))
+            last = None
+            continue
+        out.append(f":{clean(line, 12)}" if path == last else f"{clean(path, FLOW_PATH_MAX)}:{clean(line, 12)}")
+        last = path
+    return ", ".join(out)
+
+
+def flow_lines(sub: Subgraph, target: str, commit: str) -> list[str]:
+    """The ASCII outline of a flow (§7): the head, one line per kept node in tree order (a node reached again says
+    `(see above)`), then the tests, entry points, `more` and fallback lines. `commit` is the store's; the head names the
+    index the walk read, `sub.indexed[0]`."""
+    by_key = {n.key: n for n in sub.nodes}
+    order = {n.key: i for i, n in enumerate(sub.nodes)}
+    children: dict[str, list[tuple[DEdge, str, bool]]] = {}
+    has_parent: set[str] = set()
+    for edge in sub.edges:
+        if edge.src not in by_key or edge.dst not in by_key:
+            continue
+        back = sub.direction == "in" and edge.kind not in _FLOW_KEEPS_DIRECTION
+        parent, child = (edge.dst, edge.src) if back else (edge.src, edge.dst)
+        children.setdefault(parent, []).append((edge, child, back))
+        has_parent.add(child)
+    for parent, found in children.items():
+        found.sort(key=lambda t: (order[t[1]], t[0].kind))
+        children[parent] = [t for i, t in enumerate(found) if t[1] not in {u[1] for u in found[:i]}]  # one line per child
+    root = next((n for n in sub.nodes if n.layer == 0 and n.key not in has_parent), sub.nodes[0] if sub.nodes else None)
+    verb = "in to" if sub.direction == "in" else "out from"
+    first = sub.indexed[0] if sub.indexed else None
+    index = f"(index {clean(first.commit, 12) or 'unknown'}, {clean(first.indexed_on, 20)})" if first else "(index unknown)"
+    lines = [f"flow {verb} {clean(root.label) if root else clean(target, MISSING_CUT)}   {index}"]
+    rows: list[tuple[str, str, str, str] | str] = []  # four cells, or a repeat's one line
+    seen: set[str] = set()
+    stack: list[tuple[str, DEdge | None, bool, str, bool]] = [(root.key, None, False, "", True)] if root else []
+    while stack:
+        key, edge, back, cont, last = stack.pop()
+        node = by_key[key]
+        relation = "" if edge is None else ("<- " if back else "") + edge.kind
+        label = clean(node.label)
+        if edge is not None and label.startswith("symbol "):
+            label = label[len("symbol "):]
+        prefix = "" if edge is None else cont + ("`- " if last else "|- ")
+        head = f"{prefix}{relation} {label}" if edge is not None else label
+        if key in seen:
+            rows.append(f"{head} (see above)")
+            continue
+        seen.add(key)
+        kids = children.get(key, [])
+        markers = []
+        if node.branches >= 2:
+            markers.append(f"({node.branches} bindings; showing {sum(1 for e, _, _ in kids if e.kind == 'binds')})")
+        if node.leaves:
+            markers.append("-> leaves repository")
+        if node.cut:
+            markers.append(f"cut: {node.cut}")
+        if node.why:
+            markers.append(_flow_why(node))
+        confidence = "" if edge is None else ("(heuristic)" if edge.heuristic else "(exact)")
+        rows.append((head, _flow_place(node), confidence, _FLOW_CELL_GAP.join(markers)))
+        below = cont + ("" if edge is None else ("   " if last else "|  "))
+        for i in range(len(kids) - 1, -1, -1):
+            child_edge, child, child_back = kids[i]
+            stack.append((child, child_edge, child_back, below, i == len(kids) - 1))
+    widths = [max((len(r[i]) for r in rows if not isinstance(r, str)), default=0) for i in range(3)]
+    for row in rows:
+        if isinstance(row, str):
+            lines.append(row)
+        else:
+            cells = [row[i].ljust(widths[i]) for i in range(3)] + [row[3]]
+            lines.append(_FLOW_CELL_GAP.join(cells).rstrip())
+    if sub.direction == "in" or sub.tests:
+        total = max(sub.tests_total, len(sub.tests))
+        lines.append(f"tests reaching this flow: {total}" + (f" ({_flow_test_pointers(sub.tests)})" if sub.tests else ""))
+    if sub.direction == "in":
+        entries = [n for n in sub.nodes if n.kind == "route"]
+        shown = ", ".join(f"{_flow_key(n) or clean(n.label)} {_flow_place(n)}".rstrip() for n in entries)
+        lines.append(f"entry points: {len(entries)}" + (f" ({shown})" if entries else ""))
+    if sub.more:
+        lines.append(f"more: {sub.more}{'+' if sub.stopped else ''} nodes past --max-nodes")
+    if sub.fallback:
+        langs = ", ".join(clean(lang, 20) for lang in sub.fallback)
+        lines.append(f"note: no call facts for {langs} yet; steps from these files are references (heuristic)")
+    return lines
+
+
+def flow_json(sub: Subgraph, target: str, commit: str) -> dict:
+    """The flow's JSON (C2): nodes named by store node id with their checked `key`, edges with `confidence` and a link's
+    `grain`, the tests, the fallback languages and the cap's `more`. A node carries `why` only when it has pointers."""
+    nodes = []
+    for node in sub.nodes:
+        row: dict = {"id": node.key, "repo": node.repo, "kind": node.kind, "label": clean(node.label), "path": node.path,
+                     "line": node.line, "key": _flow_key(node), "layer": node.layer, "leaves": node.leaves,
+                     "branches": node.branches, "cut": node.cut}
+        if node.why:
+            row["why"] = [{"kind": w.kind, "ref": w.ref} for w in node.why]
+        nodes.append(row)
+    edges = [{"src": e.src, "dst": e.dst, "dst_repo": "", "kind": e.kind, "confidence": "heuristic" if e.heuristic else "exact",
+              "proposed": e.proposed, "grain": e.label if e.kind == "link" else ""} for e in sub.edges]
+    return {"commit": sha12(commit), "target": clean(target, MISSING_CUT), "direction": sub.direction,
+            "indexed": [{"repo": i.repo, "commit": i.commit, "indexed_on": i.indexed_on} for i in sub.indexed],
+            "nodes": nodes, "edges": edges, "tests": list(sub.tests), "tests_total": sub.tests_total,
+            "fallback": list(sub.fallback), "more": sub.more, "more_plus": sub.stopped}

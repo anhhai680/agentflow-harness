@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
+import re
+
 import pytest
 
-from agentflow import graph_links, graph_store, graph_walk
+from agentflow import graph_links, graph_report, graph_store, graph_walk
 from agentflow.graph_link import Row
 from agentflow.graph_model import COARSE_VERSION, Call, Facts, Node
-from agentflow.graph_walk import Target
+from agentflow.graph_walk import DEdge, DNode, Indexed, Subgraph, Target, Why
 
 
 def sym(path: str, name: str, line: int = 1, end: int | None = None) -> Node:
@@ -713,3 +717,154 @@ def test_a_route_gets_its_contract_first(store, monkeypatch):
         assert node_of(sub, "symbol C.get").why == ()
     finally:
         conn.close()
+
+
+# --- the outline and the flow JSON (§7, C2): hand-built Subgraphs, no store ---
+
+INDEXED = (Indexed("", "1a2b3c4d", "2026-12-05"),)
+COMMIT = "0123456789abcdef0123"
+
+
+def dn(key: str, label: str, layer: int, path: str = "", line: int = 0, **kwargs) -> DNode:
+    return DNode(key, kwargs.pop("kind", "symbol"), label, layer, path=path, line=line, **kwargs)
+
+
+def de(src: str, dst: str, kind: str, heuristic: bool = False, label: str | None = None) -> DEdge:
+    return DEdge(src, dst, kind, kind if label is None else label, heuristic)
+
+
+def collapse(lines) -> list[str]:
+    return [re.sub(r" +", " ", line) for line in lines]
+
+
+SPEC_EXAMPLE = """\
+flow out from route POST /api/orders   (index 1a2b3c4d, 2026-12-05)
+route POST /api/orders                    Api/Orders.cs:12        why: specifies docs/orders.md:12
+`- handled_by OrdersController.Create     Api/Orders.cs:14        (exact)
+   |- calls   IOrderService.Place         Core/IOrderService.cs:5 (exact)  (2 bindings; showing 2)
+   |  |- binds OrderService.Place         Core/OrderService.cs:18 (exact)  why: item ORD-14
+   |  |  |- stores Order                  Core/Order.cs:7         (heuristic)
+   |  |  `- http  calls POST /payments    Core/OrderService.cs:30 (heuristic)  -> leaves repository
+   |  `- binds FakeOrderService.Place     Tests/Fakes.cs:9        (heuristic)
+   `- calls   PlaceOrder                  Core/PlaceOrder.cs:3    (exact)  cut: 1
+tests reaching this flow: 4 (Tests/OrdersTests.cs:10, :31, :58, Tests/ServiceTests.cs:22)
+"""
+
+
+def spec_example() -> Subgraph:
+    nodes = (
+        dn("rt", "route POST /api/orders", 0, "Api/Orders.cs", 12, kind="route", why=(Why("specifies", "docs/orders.md:12"),)),
+        dn("ctl", "symbol OrdersController.Create", 1, "Api/Orders.cs", 14),
+        dn("ios", "symbol IOrderService.Place", 2, "Core/IOrderService.cs", 5, branches=2),
+        dn("pco", "symbol PlaceOrder", 2, "Core/PlaceOrder.cs", 3, cut=1),
+        dn("os", "symbol OrderService.Place", 3, "Core/OrderService.cs", 18, why=(Why("item", "ORD-14"),)),
+        dn("fake", "symbol FakeOrderService.Place", 3, "Tests/Fakes.cs", 9),
+        dn("order", "symbol Order", 4, "Core/Order.cs", 7),
+        dn("pay", "calls POST /payments", 4, "Core/OrderService.cs", 30, kind="call", leaves=True))
+    edges = (de("rt", "ctl", "handled_by"), de("ctl", "ios", "calls"), de("ctl", "pco", "calls"), de("ios", "os", "binds"),
+             de("ios", "fake", "binds", True), de("os", "order", "stores", True), de("os", "pay", "http", True))
+    return Subgraph("flow", nodes, edges, INDEXED, False, "out",
+                    tests=("Tests/OrdersTests.cs:10", "Tests/OrdersTests.cs:31", "Tests/OrdersTests.cs:58",
+                           "Tests/ServiceTests.cs:22"), tests_total=4)
+
+
+def test_outline_matches_the_spec_example():
+    lines = graph_report.flow_lines(spec_example(), "http:POST:/api/orders", COMMIT)
+    assert collapse(lines) == collapse(SPEC_EXAMPLE.splitlines())
+    assert all(line == line.rstrip() for line in lines)  # no trailing spaces
+    cols = {line.index("Api/Orders.cs") for line in lines[1:3]}
+    assert len(cols) == 1 and lines[2].startswith("`- handled_by")  # the path column is aligned to the widest cell
+
+
+def test_outline_repeat_says_see_above():
+    nodes = (dn("a", "symbol A", 0, "a.cs", 1), dn("b", "symbol B", 1, "b.cs", 2), dn("c", "symbol C", 1, "c.cs", 3))
+    edges = (de("a", "b", "calls"), de("a", "c", "calls"), de("c", "b", "calls"), de("b", "a", "calls"))
+    lines = graph_report.flow_lines(Subgraph("flow", nodes, edges, INDEXED, False), "A", COMMIT)
+    assert collapse(lines) == ["flow out from symbol A (index 1a2b3c4d, 2026-12-05)", "symbol A a.cs:1",
+                               "|- calls B b.cs:2 (exact)", "| `- calls A (see above)",
+                               "`- calls C c.cs:3 (exact)", " `- calls B (see above)"]
+    assert "(see above)" not in lines[1] and all("b.cs" not in line for line in lines[4:])
+
+
+def test_outline_in_head_and_entry_points():
+    nodes = (dn("log", "symbol Log.write", 0, "log.cs", 3),
+             dn("svc", "symbol Svc.run", 1, "svc.cs", 8),
+             dn("r:route:ctl.cs#http:GET:/a", "route GET /a", 2, "ctl.cs", 1, kind="route"),
+             dn("h", "symbol Ctl.get", 2, "ctl.cs", 4))
+    edges = (de("svc", "log", "calls"), de("h", "svc", "calls"), de("r:route:ctl.cs#http:GET:/a", "h", "handled_by", True))
+    sub = Subgraph("flow", nodes, edges, INDEXED, False, "in")
+    lines = graph_report.flow_lines(sub, "Log.write", COMMIT)
+    assert collapse(lines) == ["flow in to symbol Log.write (index 1a2b3c4d, 2026-12-05)", "symbol Log.write log.cs:3",
+                               "`- <- calls Svc.run svc.cs:8 (exact)", " `- <- calls Ctl.get ctl.cs:4 (exact)",
+                               " `- <- handled_by route GET /a ctl.cs:1 (heuristic)",
+                               "tests reaching this flow: 0", "entry points: 1 (http:GET:/a ctl.cs:1)"]
+    out = graph_report.flow_lines(Subgraph("flow", nodes[:2], edges[:1], INDEXED, False, "out"), "Log.write", COMMIT)
+    assert out[0].startswith("flow out from ") and not any(line.startswith("tests reaching") for line in out)
+
+
+def test_outline_fallback_note_once():
+    nodes = (dn("a", "symbol A", 0, "a.py", 1), dn("b", "symbol B", 1, "b.py", 2))
+    sub = Subgraph("flow", nodes, (de("a", "b", "references", True),), INDEXED, False, fallback=("csharp", "python"))
+    notes = [line for line in graph_report.flow_lines(sub, "A", COMMIT) if line.startswith("note:")]
+    assert notes == ["note: no call facts for csharp, python yet; steps from these files are references (heuristic)"]
+    quiet = Subgraph("flow", nodes, (de("a", "b", "calls"),), INDEXED, False)
+    assert not any("note:" in line for line in graph_report.flow_lines(quiet, "A", COMMIT))
+
+
+def test_outline_more_line():
+    nodes = (dn("a", "symbol A", 0, "a.cs", 1),)
+    for stopped, text in ((False, "more: 5 nodes past --max-nodes"), (True, "more: 5+ nodes past --max-nodes")):
+        lines = graph_report.flow_lines(Subgraph("flow", nodes, (), INDEXED, stopped, more=5), "A", COMMIT)
+        assert lines[-1] == text
+    assert not any(line.startswith("more:") for line in graph_report.flow_lines(Subgraph("flow", nodes, (), INDEXED, True), "A", COMMIT))
+
+
+def test_outline_is_ascii_for_a_non_ascii_path():
+    path = "src/über café.py"
+    nodes = (dn("a", "symbol Ä", 0, path, 4), dn("b", "symbol B", 1, "b.py", 2))
+    sub = Subgraph("flow", nodes, (de("a", "b", "calls"),), INDEXED, False, tests=("tests/tést.py:3",), tests_total=1)
+    lines = graph_report.flow_lines(sub, "über", COMMIT)
+    assert all(line.isascii() for line in lines)
+    assert any("src/_ber caf_.py:4" in line for line in lines)
+    assert graph_report.flow_json(sub, "über", COMMIT)["nodes"][0]["path"] == path  # the JSON keeps the raw path
+
+
+def json_world() -> Subgraph:
+    nodes = (
+        DNode("r:route:ctl.cs#http:GET:/a", "route", "route GET /a", 0, path="ctl.cs", line=1),
+        DNode("r:symbol:ctl.cs#C.get", "symbol", "symbol C.get", 1, path="ctl.cs", line=2, branches=2, cut=3),
+        DNode("call:GET:/users/:@ctl.cs:5", "call", "calls GET /users/:", 2, path="ctl.cs", line=5, leaves=True),
+        DNode("link:lib:api.py:http:POST:/x", "link", "lib: api.py http:POST:/x", 2))
+    edges = (DEdge("r:route:ctl.cs#http:GET:/a", "r:symbol:ctl.cs#C.get", "handled_by", "", False),
+             DEdge("r:symbol:ctl.cs#C.get", "call:GET:/users/:@ctl.cs:5", "http", "http", True),
+             DEdge("r:symbol:ctl.cs#C.get", "link:lib:api.py:http:POST:/x", "link", "http", True))
+    return Subgraph("flow", nodes, edges, INDEXED, True, "out", tests=("t/a.py:3",), tests_total=4, fallback=("python",), more=2)
+
+
+def test_flow_json_shape():
+    got = graph_report.flow_json(json_world(), "GET /a" + "x" * 100, COMMIT)
+    assert json.loads(json.dumps(got, allow_nan=False)) == got
+    assert list(got) == ["commit", "target", "direction", "indexed", "nodes", "edges", "tests", "tests_total", "fallback",
+                         "more", "more_plus"]
+    assert got["commit"] == "0123456789ab" and len(got["target"]) == 80 and got["direction"] == "out"
+    assert got["indexed"] == [{"repo": "", "commit": "1a2b3c4d", "indexed_on": "2026-12-05"}]
+    assert (got["tests"], got["tests_total"], got["fallback"], got["more"], got["more_plus"]) == (["t/a.py:3"], 4, ["python"], 2, True)
+    route_, handler, call, linked = got["nodes"]
+    assert route_ == {"id": "r:route:ctl.cs#http:GET:/a", "repo": "", "kind": "route", "label": "route GET /a", "path": "ctl.cs",
+                      "line": 1, "key": "http:GET:/a", "layer": 0, "leaves": False, "branches": 0, "cut": 0}
+    assert (handler["key"], handler["branches"], handler["cut"]) == ("", 2, 3)
+    assert (call["kind"], call["key"], call["leaves"]) == ("call", "call:GET:/users/:", True)
+    assert (linked["kind"], linked["key"], linked["path"], linked["line"]) == ("link", "", "", 0)
+    assert got["edges"][0] == {"src": "r:route:ctl.cs#http:GET:/a", "dst": "r:symbol:ctl.cs#C.get", "dst_repo": "",
+                               "kind": "handled_by", "confidence": "exact", "proposed": False, "grain": ""}
+    assert [(e["kind"], e["confidence"], e["grain"]) for e in got["edges"][1:]] == [("http", "heuristic", ""),
+                                                                                       ("link", "heuristic", "http")]
+
+
+def test_flow_json_has_no_why_without_why():
+    sub = json_world()
+    assert not any("why" in node for node in graph_report.flow_json(sub, "x", COMMIT)["nodes"])
+    nodes = (dataclasses.replace(sub.nodes[0], why=(Why("contract", "api.yaml:9"),)), *sub.nodes[1:])
+    got = graph_report.flow_json(Subgraph("flow", nodes, sub.edges, INDEXED, False), "x", COMMIT)
+    assert got["nodes"][0]["why"] == [{"kind": "contract", "ref": "api.yaml:9"}]
+    assert not any("why" in node for node in got["nodes"][1:])
