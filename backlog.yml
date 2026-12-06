@@ -257,3 +257,9 @@ items:
     title: "GitHub issue #118"
     status: done
     issue: 118
+  - id: issue-116
+    plan: docs/plans/2026-12-06-issue-116-issue-116-knowledge-graph-k9c-bindings-a.md
+    spec: docs/agentflow-issue-116-proposal.md
+    title: "GitHub issue #116"
+    status: done
+    issue: 116

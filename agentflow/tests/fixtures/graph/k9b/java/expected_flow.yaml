@@ -1,0 +1,19 @@
+# Hand-written from the sources next to this file, never generated from the code's output.
+#
+# Java has no call facts yet (K9b §3; K9c-py gave them to Python), so the flow of a route is read by the fallback rules: the
+# route's handler is the method its annotation sits above (stored on the route, `exact`), and each step out of a method is a
+# mention of the symbol (`references`, `heuristic`). Every edge below is `[src, dst, kind, confidence]` as in the C# file's `out`.
+#
+# `post` is the flow from `POST /orders`, `get` the flow from `GET /orders/{id}`; `get` must not hold `place`.
+language: java
+post_target: "http:POST:/orders"
+get_target: "http:GET:/orders/:"
+post:
+  - ["route:shop/OrderController.java#http:POST:/orders", "symbol:shop/OrderController.java#OrderController.create", handled_by, exact]
+  - ["symbol:shop/OrderController.java#OrderController.create", "symbol:shop/OrderService.java#OrderService.place", references, heuristic]
+get:
+  - ["route:shop/OrderController.java#http:GET:/orders/:", "symbol:shop/OrderController.java#OrderController.get", handled_by, exact]
+  - ["symbol:shop/OrderController.java#OrderController.get", "symbol:shop/OrderService.java#OrderService.fetch", references, heuristic]
+never_in_get:
+  - "symbol:shop/OrderService.java#OrderService.place"
+  - "symbol:shop/OrderController.java#OrderController.create"

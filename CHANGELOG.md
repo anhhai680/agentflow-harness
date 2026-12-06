@@ -16,6 +16,8 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Changed
 
 - The dashboard's `repos` and `module` views now draw up to 150 nodes by default (the CLI's 60 is unchanged), and `/api/graph`'s `view must be one of …` refusal now lists `neighbours`.
+- The index reads Python call facts, bindings and data access (FastAPI `Depends`, ABC and Protocol implementations, SQLAlchemy and Django ORM, Django `urls.py`), so `graph flow` follows a Python route from its handler through calls, bindings and stores.
+- `graph flow` no longer reports Python, TypeScript or JavaScript as a fallback language: their steps are `calls`, `binds` and `stores` edges. Run `agentflow graph build` once after upgrading.
 
 ## [3.49] - 2026-12-06
 
