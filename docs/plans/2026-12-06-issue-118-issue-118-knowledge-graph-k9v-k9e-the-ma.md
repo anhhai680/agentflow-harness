@@ -785,7 +785,7 @@ Expected: PASS.
   - `graphServed(reposBody, infos) -> [{id, name}]`: the live rows of `/api/repos` whose `/api/repos/<id>/info` says `graph.enabled`.
   - The state is `graphUi = {view, repo, repos: [], target, cluster: "", layout: "map", lists: {}, served: [], answer: null, request: 0, …}`. Every request names `graphUi.repo` through `api(path, undefined, graphUi.repo)`.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js.py`:
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js.py`:
 
 ```python
 def test_graph_route_round_trips():
@@ -821,12 +821,12 @@ def test_graph_source_scan():
 
   Load order in each `js(...)` call: `["graph_map.js", "graph.js"]`, and `run.js` first for the route tests.
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k graph --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
   - The bar is a view switch plus the pickers of spec §5's table. Each picker is a filter box over a list with
     ArrowUp/ArrowDown/Enter/Escape. A change draws at once and writes the URL with `history.replaceState`. Each
@@ -845,12 +845,12 @@ Expected: FAIL.
   - `card` draws `/api/graph/card`'s body as text (Task 9 fills the panel; the Card view's text is here).
   - `traceNode` draws `data` through `drawMap` with the layered layout.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py agentflow/tests/test_graph_map_js.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` → `All checks passed!`
 
 ---
 

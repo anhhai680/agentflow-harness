@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
-from conftest import NODE, js, js_async, walk
+from conftest import ENGINE, NODE, js, js_async, walk
 
 from agentflow import config_edit
 
@@ -2322,13 +2323,19 @@ def test_removing_every_row_of_a_user_models_map_deletes_your_key():
 GRAPH_DOM = r"""
 globalThis.Node = Object;
 var made = (tag, ns) => {
-  const n = {tag, ns, attrs: {}, c: [], on: {}, textContent: "", p: {}, setAttribute(k, v) { n.attrs[k] = String(v); },
-             append(...k) { n.c.push(...k.flat()); }, replaceChildren(...k) { n.c = k.flat(); }, addEventListener(t, f) { n.on[t] = f; }};
+  const n = {tag, ns, attrs: {}, c: [], on: {}, textContent: "", p: {}, value: "", classes: new Set(), setAttribute(k, v) { n.attrs[k] = String(v); },
+             getAttribute(k) { return n.attrs[k]; }, focus() { n.focused = true; }, remove() {},
+             append(...k) { n.c.push(...k.flat()); }, replaceChildren(...k) { n.c = k.flat(); }, addEventListener(t, f) { n.on[t] = f; },
+             getBoundingClientRect: () => ({left: 0, top: 0, width: 1000, height: 640}),
+             classList: {toggle(c, on) { if (on === undefined) on = !n.classes.has(c); if (on) n.classes.add(c); else n.classes.delete(c); },
+                         add(c) { n.classes.add(c); }, remove(c) { n.classes.delete(c); }}};
   Object.defineProperty(n, "innerHTML", {set() { throw new Error("innerHTML written"); }, enumerable: false});
   return n;
 };
 document = {createElementNS: (ns, tag) => made(tag, ns), createElement: (tag) => made(tag, null), createTextNode: (t) => t};
-el = (tag, p, ...c) => { const n = made(tag, null); n.p = p || {}; n.c = c.flat().filter((x) => x); if (n.p.onclick) n.on.click = n.p.onclick; return n; };
+el = (tag, p, ...c) => { const n = made(tag, null); n.p = p || {}; n.value = n.p.value || ""; n.c = c.flat().filter((x) => x);
+  if (n.p.onclick) n.on.click = n.p.onclick; return n; };
+toast = () => {}; copyText = () => {};
 var walkAll = (n) => (typeof n === "object" && n ? [n, ...(n.c || []).flatMap(walkAll)] : []);
 var texts = (n) => walkAll(n).flatMap((x) => [x.p && x.p.text, x.textContent]).concat(
   walkAll(n).flatMap((x) => (x.c || []).filter((k) => typeof k === "string"))).filter((t) => t);
@@ -2343,40 +2350,151 @@ def test_graph_tab_hidden_when_disabled():
     assert shown == [False, True, False, False, False]
 
 
-def test_graph_picker_without_repos():
-    assert js(["graph.js"], "graphViewNames(false)", None) == ["module", "flow", "trace"]
-    assert js(["graph.js"], "graphViewNames(true)", None) == ["module", "flow", "trace", "repos"]
-    assert js(["graph.js"], "args.map(graphShows)", ["repos", "module", "flow", "trace"]) == [
-        {"target": False, "depth": False, "direction": False}, {"target": True, "depth": True, "direction": False},
-        {"target": True, "depth": True, "direction": True}, {"target": True, "depth": False, "direction": False}]
-    # each parameter once, a target the repos view does not take, a depth only where the server takes one, no target no request
-    assert js(["graph.js"], "graphQuery('repos', 'x', '3')", None) == "view=repos"
-    assert js(["graph.js"], "graphQuery('module', 'a b&c', '2')", None) == "view=module&target=a+b%26c&depth=2"
-    assert js(["graph.js"], "graphQuery('trace', 'item:web', '2')", None) == "view=trace&target=item%3Aweb"
-    assert js(["graph.js"], "graphQuery('flow', 'x', '')", None) == "view=flow&target=x"
-    assert js(["graph.js"], "[graphQuery('module', '', ''), graphQuery('flow', '   ', '2')]", None) == [None, None]
-    # a direction only for a flow, and only `in` (out is the server's default)
-    assert js(["graph.js"], "graphQuery('flow', 'x', '', 'in')", None) == "view=flow&target=x&direction=in"
-    assert js(["graph.js"], "graphQuery('flow', 'x', '', 'out')", None) == "view=flow&target=x"
-    assert js(["graph.js"], "graphQuery('module', 'x', '2', 'in')", None) == "view=module&target=x&depth=2"
-    assert js(["graph.js"], "graphQuery('trace', 'x', '', 'in')", None) == "view=trace&target=x"
-    assert js(["graph.js"], "graphUi.direction", None) == "out"
+GM = ["graph_map.js", "graph.js"]
+GR = [VIEWS_STUB, "graph_map.js", "graph.js", "run.js"]  # the route tests: run.js reads graph.js's GRAPH_VIEWS and graphUi
+
+
+def test_graph_views_and_the_lists_they_read():
+    assert js(GM, "[GRAPH_VIEWS, GRAPH_LISTS]", None) == [
+        ["repos", "module", "flow-out", "flow-in", "card", "trace"],
+        {"module": "dirs", "flow-out": "entries", "flow-in": "targets"}]
+    assert js(GM, "[graphViewNames(false), graphViewNames(true)]", None) == [
+        ["module", "flow-out", "flow-in", "card", "trace"], ["repos", "module", "flow-out", "flow-in", "card", "trace"]]
+
+
+def test_graph_route_round_trips():
+    hash_ = "#/graph/flow-in?repo=r1&target=r1%3Asymbol%3Aa.py%23S"
+    got = js(GR, "[parseRoute(args), viewHash(parseRoute(args))]", hash_)
+    assert got[0] == {"view": "graph", "run": None, "tab": None, "sub": None, "repo": None,
+                      "graph": {"view": "flow-in", "repos": [], "repo": "r1", "target": "r1:symbol:a.py#S", "cluster": ""}}
+    assert got[1] == hash_
+    # the workspace map repeats `repo`; the cluster is only ever `links`; the page's own repository prefix is the route's repo
+    wide = "#/repo/p1/graph/repos?repo=a&repo=b&cluster=links"
+    got = js(GR, "[parseRoute(args), viewHash(parseRoute(args))]", wide)
+    assert got[0]["repo"] == "p1" and got[0]["graph"] == {"view": "repos", "repos": ["a", "b"], "repo": "", "target": "", "cluster": "links"}
+    assert got[1] == "#/graph/repos?repo=a&repo=b&cluster=links"  # viewHash leaves the prefix to routeHash
+    assert js(GR, "parseRoute(args).graph.cluster", "#/graph/module?cluster=dir") == ""
+    assert js(GR, "viewHash({view: 'graph'})", None) == "#/graph"
+
+
+def test_graph_route_unknown_view_becomes_module_or_repos_when_offered():
+    assert js(GR, "parseRoute(args).graph.view", "#/graph/bogus") == "module"
+    assert js(GR, "parseRoute(args).graph.view", "#/graph") == "module"
+    assert js(GR, "graphUi.workspace = true; [parseRoute('#/graph/bogus').graph.view, parseRoute('#/graph').graph.view, parseRoute('#/graph/card').graph.view]",
+              None) == ["repos", "repos", "card"]
+
+
+def test_graph_queries_encode_hash_ids():
+    assert js(GM, "graphApiQuery({view: 'module', target: 'r:file:a b.py#', cluster: 'links'})", None) == \
+        "view=module&target=r%3Afile%3Aa+b.py%23&cluster=links"
+    assert js(GM, "graphApiQuery({view: 'module', target: 'pkg/', cluster: ''})", None) == "view=module&target=pkg%2F"
+    assert js(GM, "graphApiQuery({view: 'flow-out', target: 'r:route:a.py#h', cluster: 'links'})", None) == "view=flow&target=r%3Aroute%3Aa.py%23h"
+    assert js(GM, "graphApiQuery({view: 'flow-in', target: 'r:symbol:a.py#S'})", None) == "view=flow&target=r%3Asymbol%3Aa.py%23S&direction=in"
+    assert js(GM, "graphApiQuery({view: 'trace', target: 'item:web'})", None) == "view=trace&target=item%3Aweb"
+    # the workspace map takes no target; `dir` is the server's default, so only `links` is sent
+    assert js(GM, "graphApiQuery({view: 'repos', target: 'x', cluster: 'links'})", None) == "view=repos&cluster=links"
+    assert js(GM, "graphApiQuery({view: 'repos', target: 'x', cluster: 'dir'})", None) == "view=repos"
+    # the card is its own route, and a blank target asks nothing
+    assert js(GM, "[graphApiQuery({view: 'card', target: 'x'}), graphApiQuery({view: 'module', target: ''}), graphApiQuery({view: 'flow-out', target: '  '}), graphApiQuery({view: 'module'})]",
+              None) == [None, None, None, None]
+
+
+LISTS = {"repos": {"groups": [{"label": "pack", "rows": [{"id": "r1", "label": "web"}]}]},
+         "dirs": {"groups": [{"label": "Directories", "rows": [{"id": "pkg/", "label": "pkg"}, {"id": "r1:file:pkg/a.py#", "label": "a.py"}]}]},
+         "entries": {"groups": [{"label": "A", "rows": [{"id": "r1:route:a.py#h", "label": "h"}]}]},
+         "targets": {"groups": [{"label": "T", "rows": [{"id": "r1:symbol:a.py#S", "label": "S"}]}]}}
+SERVED = [{"id": "r1", "name": "web"}]
+
+
+def test_graph_url_values_the_lists_lack_are_dropped():
+    got = js(GM, """const kept = (c) => graphKeep(c, args.lists, args.served);
+      [kept({view: 'module', repo: 'r1', repos: [], target: 'evil/', cluster: ''}),
+       kept({view: 'module', repo: 'r1', repos: [], target: 'pkg/', cluster: ''}),
+       kept({view: 'repos', repo: '', repos: ['r1', 'gone'], target: 'x', cluster: 'x'}),
+       kept({view: 'module', repo: 'gone', repos: [], target: 'pkg/', cluster: 'links'}),
+       kept({view: 'trace', repo: 'r1', repos: [], target: 'item:web', cluster: ''}),
+       kept({view: 'flow-out', repo: 'r1', repos: [], target: 'r1:symbol:a.py#S', cluster: ''}),
+       kept({view: 'flow-in', repo: 'r1', repos: [], target: 'r1:symbol:a.py#S', cluster: ''}),
+       kept({view: 'flow-out', repo: 'r1', repos: [], target: 'pkg/', cluster: ''})]""", {"lists": LISTS, "served": SERVED})
+
+    def want(**k):
+        return {"view": "module", "repo": "r1", "repos": [], "target": "", "cluster": "", **k}
+    assert got[0] == want()                                                        # a directory the list lacks
+    assert got[1] == want(target="pkg/")
+    assert got[2] == want(view="repos", repo="", repos=["r1"])                     # a repository the list lacks, a cluster that is not links
+    assert got[3] == want(repo="", target="pkg/", cluster="links")                  # a repository the page does not serve
+    assert got[4] == want(view="trace")                                            # no list holds a trace target
+    assert got[5] == want(view="flow-out")                                         # an id of the other list
+    assert got[6] == want(view="flow-in", target="r1:symbol:a.py#S")
+    assert got[7] == want(view="flow-out")
+    # the dropped values appear nowhere in what is sent
+    sent = js(GM, "graphApiQuery(graphKeep({view: 'module', repo: 'r1', repos: [], target: 'evil/', cluster: 'x'}, args.lists, args.served))",
+              {"lists": LISTS, "served": SERVED})
+    assert sent is None
+
+
+def test_graph_picker_filters_and_facets():
+    entries = [{"label": "Orders", "rows": [
+        {"id": "e1", "key": "http:GET:/o", "label": "list orders", "kind": "route", "counts": {"tests": 2}},
+        {"id": "e2", "key": "http:POST:/o", "label": "Create order", "kind": "route", "counts": {"tests": 0}},
+        {"id": "e3", "key": "screen:/o", "label": "orders page", "kind": "route", "counts": {"tests": 0}}]},
+        {"label": "Roots (inferred)", "rows": [{"id": "e4", "key": "", "label": "Program.cs", "kind": "file", "inferred": True, "counts": {"tests": 0}}]}]
+
+    def ids(groups):
+        return [[r["id"] for r in g["rows"]] for g in groups]
+
+    def run(text, facets):
+        return ids(js(GM, "filterRows(args.groups, args.text, args.facets)", {"groups": entries, "text": text, "facets": facets}))
+    assert run("", {}) == [["e1", "e2", "e3"], ["e4"]]
+    assert run("", {"family": "screen"}) == [["e3"]]                   # the key's prefix before the first ":"; an empty group is dropped
+    assert run("", {"family": "http", "untested": True}) == [["e2"]]    # a tested route is dropped
+    assert run("", {"untested": True}) == [["e2", "e3"], ["e4"]]        # a row that is no route is not an entry point to test
+    assert run("ORDER", {}) == [["e1", "e2", "e3"]]                    # case-insensitive, on the label
+    assert run("zzz", {}) == []
+    repos = [{"label": "pack", "rows": [{"id": "a", "label": "Shop.Api", "language": "go", "has_pack": True, "cluster": ""},
+                                        {"id": "b", "label": "Shop.Web", "language": "typescript", "has_pack": True, "cluster": ""}]},
+             {"label": "git only", "rows": [{"id": "c", "label": "shop-go", "language": "go", "has_pack": False, "cluster": ""}]}]
+
+    def runr(text, facets):
+        return ids(js(GM, "filterRows(args.groups, args.text, args.facets)", {"groups": repos, "text": text, "facets": facets}))
+    assert runr("", {"language": "go"}) == [["a"], ["c"]]
+    assert runr("", {"language": "go", "pack": "git"}) == [["c"]]
+    assert runr("", {"pack": "pack"}) == [["a", "b"]]
+    assert runr("shop.", {"pack": ""}) == [["a", "b"]]
+    got = js(GM, "[pickerFacets('repos', args.repos), pickerFacets('entries', args.entries)]", {"repos": repos, "entries": entries})
+    assert got == [{"languages": ["go", "typescript"], "families": []}, {"languages": [], "families": ["http", "screen"]}]
+
+
+def test_graph_picker_keys_move_pick_search_and_close():
+    groups = [{"label": "G", "rows": [{"id": "a", "label": "alpha"}, {"id": "b", "label": "beta"}]}]
+    got = js(GM, GRAPH_DOM + """var picked = [], searched = [];
+      const box = pickerNode({label: 'Directory', groups: args, selected: '', onPick: (r) => picked.push(r.id), onSearch: (t) => searched.push(t)});
+      const input = walkAll(box).find((n) => n.tag === 'input'); const key = (k) => input.on.keydown({key: k, preventDefault() {}});
+      const opts = () => walkAll(box).filter((n) => n.p && n.p.role === 'option').map((n) => n.p.text);
+      const open0 = opts(); input.value = 'a'; input.on.input(); const filtered = opts();
+      key('ArrowDown'); key('ArrowDown'); key('ArrowDown'); key('ArrowDown'); key('Enter');   // alpha, beta, the search row, and no further
+      input.value = 'be'; input.on.input(); key('ArrowDown'); key('ArrowDown'); key('ArrowUp'); key('Enter');
+      input.value = 'x'; input.on.input(); key('Escape');
+      [open0, filtered, picked, searched, input.value, opts()]""", groups)
+    assert got[0] == ["alpha", "beta"] and got[1] == ["alpha", "beta", "Search the whole index for “a”"]
+    assert got[3] == ["a"]                       # the last row of the list sends the typed text
+    assert got[2] == ["b"]                       # a pick of a row sends the row
+    assert got[4] == "" and got[5] == ["alpha", "beta"]  # Escape empties the box and the list is whole again
 
 
 def test_graph_js_labels_are_text():
-    label = "<img onerror=a()>"  # short: a longer label is cut for the box, and this one must arrive whole
+    label = "<img onerror=a()>"  # short: a longer label is wrapped and cut in the drawing, and this one must arrive whole
     answer = {"view": "module", "indexed": [{"repo": "web", "commit": "abc1234", "indexed_on": "2026-12-01"}],
-              "nodes": [{"id": "n0", "key": "a.py", "kind": "file", "label": label, "layer": 0, "order": 0, "group": "", "current": True}],
-              "groups": [], "edges": [], "more": 0, "more_plus": False, "mermaid": "flowchart LR\n"}
-    got = js(["graph.js"], GRAPH_DOM + "const into = made('div'); drawGraph(args, into); walkAll(into).map(dump)", answer)
-    rects = [n for n in got if n["tag"] == "rect"]
-    words = [n for n in got if n["tag"] == "text"]
-    assert len(rects) == 1 and words[0]["text"] == label  # the label is a text node's content, set as text
+              "nodes": [{"id": "n0", "key": "a.py", "kind": "file", "label": label, "layer": 0, "order": 0, "group": "", "current": True,
+                         "degree": 0, "cluster": "", "seed": [0, 0], "attrs": {}}],
+              "groups": [], "edges": [], "more": 0, "more_plus": False, "mermaid": "flowchart LR\n", "clusters": []}
+    got = js(GM, GRAPH_DOM + "const into = made('div'); drawGraph(args, into); walkAll(into).map(dump)", answer)
+    circles = [n for n in got if n["tag"] == "circle"]
+    words = [n["text"] for n in got if n["tag"] == "text" and ("<img" in n["text"] or "onerror" in n["text"])]
+    assert circles and " ".join(words) == label  # the label is text nodes' content (wrapped to two lines), set as text
     for n in got:  # and is no attribute, id or class
         assert all("<" not in value for value in n["attrs"].values()), n
         assert all("<" not in str(value) for key, value in n["p"].items() if key != "text"), n
-    assert {name for n in got for name in n["attrs"]} <= {
-        "viewBox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "class", "stroke-dasharray", "text-anchor", "data-kind"}
 
 
 FRESH = {"running": True, "current": 15, "total": 17, "dropped": 12, "repos": [
@@ -2415,34 +2533,202 @@ def test_graph_info_keeps_the_freshness():
     assert got == [15, None]
 
 
-def test_graph_svg_up_to_60_mermaid_above():
-    def draw(count, extra=""):
-        answer = {"view": "module", "indexed": [], "nodes": [], "groups": [], "edges": [], "more": 0, "more_plus": False,
-                  "mermaid": "flowchart LR\n  n0[\"f0\"]\n"}
-        return js(["graph.js"], GRAPH_DOM + f"""const a = {{...args, nodes: boxes({count})}}; {extra}
-          const into = made('div'); drawGraph(a, into); const all = walkAll(into);
-          [all.filter((n) => n.tag === 'svg').length, all.filter((n) => n.tag === 'pre').map((n) => n.textContent || n.p.text),
-           all.filter((n) => n.tag === 'button').map((n) => n.p.text), all.filter((n) => n.tag === 'rect').map((n) => [n.attrs.x, n.attrs.y]),
-           all.filter((n) => n.tag === 'line').map((n) => [n.attrs.x1, n.attrs.y1, n.attrs.x2, n.attrs.y2, n.attrs['stroke-dasharray'] || null])]""", answer)
-    svg, pre, buttons, rects, lines = draw(60, "a.edges = [{src: 'n0', dst: 'n1', label: 'imports', dashed: false}, {src: 'n1', dst: 'n4', label: '', dashed: true}, {src: 'n0', dst: 'gone', label: '', dashed: false}];")
-    assert svg == 1 and len(rects) == 60
-    assert rects[:5] == [["0", "0"], ["200", "0"], ["400", "0"], ["0", "60"], ["200", "60"]]  # layer * 200, order * 60
-    assert pre == ["flowchart LR\n  n0[\"f0\"]\n"] and "Copy" in buttons  # Mermaid and Copy sit under the drawing too
-    assert lines == [["160", "18", "200", "18", None], ["360", "18", "200", "78", "4 3"]]  # the edge to no node is not drawn
-    svg, pre, buttons, rects, lines = draw(61)
-    assert svg == 0 and rects == [] and lines == []  # too many to draw: the text and its Copy button
-    assert pre == ["flowchart LR\n  n0[\"f0\"]\n"] and "Copy" in buttons
-    assert draw(0)[0] == 0  # nothing to draw: no svg
+def test_graph_served_needs_live_and_graph_on():
+    body = {"repos": [{"id": "a", "name": "Shop", "state": "live"}, {"id": "b", "name": "Off", "state": "live"},
+                      {"id": "c", "name": "Broken", "state": "error"}, {"id": "d", "name": "Gone", "state": "missing"},
+                      {"id": "e", "name": "New", "state": "not_set_up"}, {"id": "f", "state": "live"}]}
+    infos = {"a": {"graph": {"enabled": True}}, "b": {"graph": {"enabled": False}}, "c": {"graph": {"enabled": True}},
+             "d": {"graph": {"enabled": True}}, "e": {"graph": {"enabled": True}}, "f": {"graph": {"enabled": True}}}
+    assert js(GM, "graphServed(args.body, args.infos)", {"body": body, "infos": infos}) == [{"id": "a", "name": "Shop"}, {"id": "f", "name": "f"}]
+    # a row with no info (a failed read) is not served; a body with no rows serves none
+    assert js(GM, "graphServed(args.body, {a: null})", {"body": body}) == []
+    assert js(GM, "[graphServed(null, {}), graphServed({}, {}), graphServed({repos: 'x'}, {})]", None) == [[], [], []]
 
 
-def test_graph_trace_runs_top_down():
-    answer = {"view": "trace", "indexed": [], "nodes": [], "groups": [], "edges": [], "more": 0, "more_plus": False, "mermaid": ""}
-    got = js(["graph.js"], GRAPH_DOM + """const into = made('div'); drawGraph({...args, nodes: [
-      {id: 'a', key: '', kind: 'item', label: 'i', layer: 1, order: 0, group: '', current: false},
-      {id: 'b', key: '', kind: 'run', label: 'r', layer: 2, order: 1, group: '', current: false}], edges: [{src: 'a', dst: 'b', label: '', dashed: false}]}, into);
-      walkAll(into).filter((n) => n.tag === 'rect' || n.tag === 'line').map((n) => [n.tag, n.attrs.x, n.attrs.y, n.attrs.x1, n.attrs.y1, n.attrs.x2, n.attrs.y2])""", answer)
-    assert got == [["line", None, None, "80", "96", "280", "120"],  # the lines first, under the boxes
-                   ["rect", "0", "60", None, None, None, None], ["rect", "200", "120", None, None, None, None]]  # layer * 60 down, order * 200 across
+def test_graph_load_asks_the_chosen_repository_and_sends_no_stale_target():
+    setup = """var calls = [], out = made('div'), drawn = [], LISTS = args; $ = () => out; history = {replaceState() {}};
+      drawGraph = (a) => drawn.push(a.tag);
+      api = async (path, body, repo) => { calls.push([path, repo]);
+        if (!path.startsWith('/api/graph/choices')) return {tag: 'drawn', nodes: [], edges: []};
+        const q = new URLSearchParams(path.split('?')[1]); const name = q.get('list');   // graph_view.choices: repos takes no repo, the rest exactly one
+        if (name === 'repos' ? q.has('repo') : q.getAll('repo').length !== 1) throw new Error(name === 'repos' ? 'the repos list takes no repo' : 'send exactly one repo');
+        return LISTS[name]; };
+      graphUi.served = [{id: 'r1', name: 'web'}]; graphUi.repo = 'r1'; graphUi.view = 'module';"""
+    got = js_async(GR, GRAPH_DOM + setup + """
+      graphUi.target = 'pkg/'; await_ = loadGraph(); await_.then(() => { const good = calls.slice(); calls.length = 0;
+        graphUi.target = 'evil/'; return loadGraph().then(() => [good, calls.slice(), graphUi.target, texts(out), drawn]); })""", LISTS)
+    good, stale, target, shown, drawn = got
+    assert good == [["/api/graph/choices?list=dirs&repo=r1", "r1"], ["/api/graph?view=module&target=pkg%2F", "r1"]]
+    assert stale == [["/api/graph/choices?list=dirs&repo=r1", "r1"]] and target == ""  # the list is read, the stale value dropped and never sent
+    assert drawn == ["drawn"] and any("Choose" in t for t in shown)
+    # the workspace map reads the repos list; a card reads the card route; neither carries a target
+    got = js_async(GR, GRAPH_DOM + setup + """
+      graphUi.workspace = true; graphUi.view = 'repos'; graphUi.cluster = 'links'; loadGraph().then(() => { const a = calls.slice(); calls.length = 0;
+        graphUi.view = 'card'; graphUi.target = 'zzz'; return loadGraph().then(() => [a, calls.slice()]); })""", LISTS)
+    assert got[0] == [["/api/graph/choices?list=repos", "r1"], ["/api/graph?view=repos&cluster=links", "r1"]]
+    assert got[1] == [["/api/graph/card", "r1"]]
+    # entries and targets name the repository too, and a server-side id is the member id of the one /api/repos gives
+    for view, name in (("flow-out", "entries"), ("flow-in", "targets")):
+        got = js_async(GR, GRAPH_DOM + setup + f"graphUi.view = '{view}'; loadGraph().then(() => calls)", LISTS)
+        assert got[0] == [f"/api/graph/choices?list={name}&repo=r1", "r1"]
+
+
+def test_graph_choices_ask_nothing_without_a_served_repository():
+    got = js_async(GR, GRAPH_DOM + """var calls = [], out = made('div'); $ = () => out; history = {replaceState() {}};
+      api = async (path) => { calls.push(path); return {}; }; graphUi.served = []; graphUi.repo = null; graphUi.view = 'module';
+      loadGraph().then(() => [calls, texts(out)])""", None)
+    assert got[0] == [] and any("Choose" in t for t in got[1])
+
+
+def test_graph_member_id_matches_the_servers():
+    ids = ["agentflow-harness-6b0d0320", "my repo-6b0d0320", "a/b-0123abcd", "ok_name.v2-ffffffff", "bad name-xyz"]
+    assert js(GM, "args.map(graphMemberId)", ids) == ["agentflow-harness-6b0d0320", "repo-6b0d0320", "repo-0123abcd", "ok_name.v2-ffffffff", ""]
+    assert js(GM, "graphChoicesPath('repos', 'x y')", None) == "/api/graph/choices?list=repos"
+    assert js(GM, "graphChoicesPath('dirs', 'my repo-6b0d0320')", None) == "/api/graph/choices?list=dirs&repo=repo-6b0d0320"
+
+
+def test_graph_cluster_facet_is_filled_once_the_repos_answer_arrives():
+    node = {"id": "n0", "key": "", "kind": "repo", "label": "web", "layer": 0, "order": 0, "group": "", "current": False,
+            "degree": 1, "cluster": "c1", "seed": [0, 0], "attrs": {"id": "r1"}}
+    answer = {"view": "repos", "nodes": [node], "edges": [], "more": 0, "more_plus": False, "clusters": [], "mermaid": "", "indexed": [], "groups": []}
+    repos = {"list": "repos", "groups": [{"label": "Repositories", "rows": [{"id": "r1", "key": "", "label": "web", "kind": "repo"}]}], "more": 0}
+    got = js_async(GR, GRAPH_DOM + """var out = made('div'), bar = made('div'), seen = []; $ = (id) => (id === 'graph-bar' ? bar : out); history = {replaceState() {}};
+      drawGraph = () => {};
+      api = async (path) => (path.startsWith('/api/graph/choices') ? args.repos : args.answer);
+      graphUi.served = [{id: 'r1', name: 'web'}]; graphUi.repo = 'r1'; graphUi.view = 'repos'; graphUi.workspace = true; graphUi.lists = {};
+      loadGraph().then(() => walkAll(bar).filter((n) => n.tag === 'select' && n.p['aria-label'] === 'Cluster').flatMap((n) => walkAll(n).filter((o) => o.tag === 'option').map((o) => o.p.value)))""",
+                   {"repos": repos, "answer": answer})
+    assert "c1" in got
+
+
+def test_graph_search_row_sends_the_typed_text_once():
+    got = js_async(GR, GRAPH_DOM + """var calls = [], out = made('div'); $ = () => out; history = {replaceState() {}};
+      drawGraph = () => {}; api = async (path, body, repo) => { calls.push([path, repo]); return {nodes: [], edges: []}; };
+      graphUi.served = [{id: 'r1', name: 'web'}]; graphUi.repo = 'r1'; graphUi.view = 'flow-in'; graphUi.lists = {};
+      graphSearch('Order Service&x').then(() => [calls, graphUi.target, graphUi.search])""", None)
+    assert got[0] == [["/api/graph?view=flow&target=Order+Service%26x&direction=in", "r1"]]  # today's route, the text as one parameter
+    assert got[1] == "" and got[2] == "Order Service&x"  # the text is not a list value: it is not kept for the URL
+
+
+def test_graph_late_answer_is_dropped():
+    got = js_async(GR, GRAPH_DOM + """var out = made('div'), drawn = [], n = 0, release; $ = () => out; history = {replaceState() {}};
+      const gate = new Promise((r) => { release = r; });
+      drawGraph = (a) => drawn.push(a.tag);
+      api = async (path) => { if (path.startsWith('/api/graph/choices')) return args;
+        n++; if (n === 1) { await gate; return {tag: 'first', nodes: [], edges: []}; } return {tag: 'second', nodes: [], edges: []}; };
+      graphUi.served = [{id: 'r1', name: 'web'}]; graphUi.repo = 'r1'; graphUi.view = 'module'; graphUi.search = 'pkg';
+      (async () => { const a = loadGraph(); const b = loadGraph(); await b; release(); await a; return drawn; })()""", LISTS["dirs"])
+    assert got == ["second"]
+
+
+def test_graph_empty_answer_says_nothing_to_draw():
+    base = {"view": "module", "indexed": [], "nodes": [], "groups": [], "edges": [], "more": 0, "more_plus": False, "mermaid": "", "clusters": []}
+    got = js(GM, GRAPH_DOM + "const into = made('div'); drawGraph(args, into); [texts(into), walkAll(into).filter((n) => n.tag === 'svg').length]", base)
+    assert "Nothing to draw." in got[0] and got[1] == 0
+    got = js(GM, GRAPH_DOM + "const into = made('div'); drawGraph(args, into); texts(into)", {**base, "more": 12, "more_plus": True})
+    assert "12+ more not drawn" in got and "Nothing to draw." in got  # the cap line is capLine's, the answer's own count
+    # with nodes the map itself shows the cap line, once
+    node = {"id": "n0", "key": "a.py", "kind": "file", "label": "a", "layer": 0, "order": 0, "group": "", "current": False,
+            "degree": 0, "cluster": "", "seed": [0, 0], "attrs": {}}
+    got = js(GM, GRAPH_DOM + "const into = made('div'); drawGraph(args, into); texts(into).filter((t) => t.includes('more not drawn'))",
+             {**base, "nodes": [node], "more": 3})
+    assert got == ["3 more not drawn"]
+
+
+def test_graph_draws_through_the_map_in_the_layout_the_view_wants():
+    nodes = [{"id": "a", "key": "k:a", "kind": "file", "label": "a", "layer": 0, "order": 0, "group": "", "current": True, "degree": 1, "cluster": "", "seed": [5, 6], "attrs": {}},
+             {"id": "b", "key": "k:b", "kind": "file", "label": "b", "layer": 2, "order": 1, "group": "", "current": False, "degree": 1, "cluster": "", "seed": [9, 9], "attrs": {}}]
+    edge = {"src": "a", "dst": "b", "label": "calls", "kind": "calls", "count": 1, "dashed": False, "cycle": False}
+    base = {"indexed": [], "nodes": nodes, "groups": [], "edges": [edge], "more": 0, "more_plus": False, "mermaid": "flowchart LR\n", "clusters": []}
+    code = GRAPH_DOM + """const into = made('div'); drawGraph(args, into);
+      const at = (n) => n.attrs.transform; const gs = walkAll(into).filter((n) => n.tag === 'g' && (n.attrs['class'] || '').split(' ').includes('graph-node'));
+      const lay = layeredPositions(args); const tr = (id) => 'translate(' + lay[id][0] + ' ' + lay[id][1] + ')';
+      [gs.map(at), gs.map(at).every((t, i) => t === tr(args.nodes[i].id)),
+       walkAll(into).filter((n) => n.tag === 'svg').length, walkAll(into).filter((n) => n.tag === 'pre').map((n) => n.p.text),
+       walkAll(into).filter((n) => n.tag === 'button').map((n) => n.p.text), walkAll(into).filter((n) => n.tag === 'details').length]"""
+    flow = js(GM, code, {**base, "view": "flow"})
+    assert flow[1] is True and flow[2] == 1 and flow[3] == ["flowchart LR\n"] and flow[5] == 1  # layered, one svg, Mermaid in a details
+    assert {"Copy SVG", "Copy Mermaid", "Download SVG", "Copy"} <= set(flow[4])
+    module = js(GM, code, {**base, "view": "module"})
+    assert module[1] is False  # the map layout moves nodes off the layered grid
+    # "Layout: layers" on a module answer swaps in the browser, with no request
+    got = js(GM, GRAPH_DOM + """api = () => { throw new Error('asked'); }; graphUi.layout = 'layers';
+      const into = made('div'); drawGraph(args, into); const lay = layeredPositions(args);
+      walkAll(into).filter((n) => n.tag === 'g' && (n.attrs['class'] || '').split(' ').includes('graph-node')).map((n) => n.attrs.transform) .every((t, i) => t === 'translate(' + lay[args.nodes[i].id][0] + ' ' + lay[args.nodes[i].id][1] + ')')""",
+             {**base, "view": "module"})
+    assert got is True
+
+
+def test_graph_colour_by_directory_and_cluster_ask_again_kind_and_repository_do_not():
+    got = js_async(GR, GRAPH_DOM + """var calls = 0, shown = [], out = made('div'); $ = () => out; history = {replaceState() {}};
+      graphUi.served = [{id: 'r1', name: 'web'}]; graphUi.repo = 'r1'; graphUi.view = 'module'; graphUi.target = 'pkg/';
+      graphUi.lists = {dirs: args}; graphUi.answer = {nodes: [], edges: []};
+      loadGraph = async () => { calls++; };
+      const seen = []; const pick = (mode) => { chooseColour(mode); seen.push([graphUi.colour, graphUi.cluster, calls]); };
+      pick('cluster'); pick('directory'); pick('kind'); pick('repository'); pick('bogus'); seen""", LISTS["dirs"])
+    assert got == [["cluster", "links", 1], ["directory", "", 2], ["kind", "", 2], ["repository", "", 2], ["repository", "", 2]]
+
+
+def test_graph_workspace_slice_filters_the_repos_answer_and_adds_neighbours():
+    def repo(i):
+        return {"id": f"n{i}", "key": "", "kind": "repo", "label": f"r{i}", "layer": 0, "order": i, "group": "", "current": False,
+                "degree": 1, "cluster": "", "seed": [0, 0], "attrs": {"id": f"r{i}"}}
+    answer = {"view": "repos", "nodes": [repo(i) for i in range(4)], "more": 0, "more_plus": False, "clusters": [],
+              "edges": [{"src": "n0", "dst": "n1", "label": "package", "kind": "link", "count": 1, "dashed": False, "cycle": False},
+                        {"src": "n1", "dst": "n2", "label": "package", "kind": "link", "count": 1, "dashed": False, "cycle": False}]}
+    def ids(chosen, near):
+        out = js(GM, "const s = workspaceSlice(args.a, args.chosen, args.near); [s.answer.nodes.map((n) => n.id), s.answer.edges.map((e) => e.src + e.dst), s.faint]",
+                 {"a": answer, "chosen": chosen, "near": near})
+        return out
+    assert ids([], False) == [["n0", "n1", "n2", "n3"], ["n0n1", "n1n2"], []]  # nothing chosen: all are drawn
+    assert ids(["r1"], False) == [["n1"], [], []]  # the chosen repositories only, and only the edges between them
+    assert ids(["r0", "r1"], False) == [["n0", "n1"], ["n0n1"], []]
+    assert ids(["r1"], True) == [["n0", "n1", "n2"], ["n0n1", "n1n2"], ["n0", "n2"]]  # one edge away, drawn faint; n3 is two away from nothing
+    assert ids(["gone"], False) == [[], [], []]
+
+
+def test_graph_workspace_neighbours_are_drawn_faint():
+    def repo(i):
+        return {"id": f"n{i}", "key": "", "kind": "repo", "label": f"r{i}", "layer": 0, "order": i, "group": "", "current": False,
+                "degree": 1, "cluster": "", "seed": [i * 40, 0], "attrs": {"id": f"r{i}"}}
+    answer = {"view": "repos", "indexed": [], "nodes": [repo(i) for i in range(3)], "groups": [], "more": 0, "more_plus": False, "mermaid": "",
+              "clusters": [], "edges": [{"src": "n0", "dst": "n1", "label": "package", "kind": "link", "count": 1, "dashed": False, "cycle": False},
+                                        {"src": "n1", "dst": "n2", "label": "package", "kind": "link", "count": 1, "dashed": False, "cycle": False}]}
+    got = js(GM, GRAPH_DOM + """graphUi.repos = ['r0']; graphUi.neighbours = true;
+      const into = made('div'); drawGraph(args, into);
+      walkAll(into).filter((n) => n.tag === 'g' && (n.attrs['class'] || '').split(' ').includes('graph-node')).map((g) => [...g.classes].includes('faint'))""", answer)
+    assert got == [False, True]  # r0 is chosen, r1 is one edge away, r2 is not drawn
+
+
+def test_graph_click_and_candidate_ask_as_a_search_in_the_flow_out_view():
+    got = js_async(GR, GRAPH_DOM + """var asked = 0; $ = () => null; loadGraph = async () => { asked++; };
+      graphUi.view = 'module'; graphUi.target = 'pkg/';
+      graphGo({view: 'flow', target: 'http:GET:/x'});
+      [graphUi.view, graphUi.search, graphUi.target, graphUi.layout, asked]""", None)
+    assert got == ["flow-out", "http:GET:/x", "", "auto", 1]
+
+
+def test_graph_trace_tab_draws_through_the_map():
+    nodes = [{"id": "a", "key": "", "kind": "item", "label": "<i>", "layer": 1, "order": 0, "group": "", "current": False, "degree": 1, "cluster": "", "seed": [0, 0], "attrs": {}},
+             {"id": "b", "key": "", "kind": "run", "label": "r", "layer": 2, "order": 1, "group": "", "current": False, "degree": 1, "cluster": "", "seed": [0, 0], "attrs": {}}]
+    data = {"view": "trace", "indexed": [], "nodes": nodes, "groups": [], "more": 0, "more_plus": False, "mermaid": "", "clusters": [],
+            "edges": [{"src": "a", "dst": "b", "label": "", "kind": "references", "count": 1, "dashed": False, "cycle": False}]}
+    got = js(GM, GRAPH_DOM + """const n = traceNode(args); const all = walkAll(n);
+      const lay = layeredPositions(args);
+      const gs = all.filter((x) => x.tag === 'g' && (x.attrs['class'] || '').split(' ').includes('graph-node'));
+      [all.filter((x) => x.tag === 'svg').length, gs.map((g) => g.attrs.transform), ['a', 'b'].map((id) => 'translate(' + lay[id][0] + ' ' + lay[id][1] + ')'),
+       all.filter((x) => x.tag === 'text').map((x) => x.textContent), all.some((x) => x.tag === 'rect' && x.attrs.width === '160')]""", data)
+    assert got[0] == 1 and got[1] == got[2]  # the layered positions, not the map's
+    assert "<i>" in got[3] and got[4] is False  # a label is text; no old boxes
+
+
+def test_graph_source_scan():
+    for name in ("graph.js", "graph_map.js"):
+        text = (ENGINE / "dashboard_ui" / name).read_text()
+        for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
+            assert banned not in text, (name, banned)
+        for call in re.findall(r"setAttribute\(([^,)]*)", text):
+            assert re.fullmatch(r'"[A-Za-z0-9:-]+"', call.strip()), (name, call)  # an attribute name is a literal, never built from data
 
 
 def test_graph_click_routes():
@@ -2455,7 +2741,7 @@ def test_graph_click_routes():
 
 def test_graph_candidates_are_buttons():
     answer = {"candidates": ["web:file:a.py", "web:file:b.py"]}
-    got = js(["graph.js"], GRAPH_DOM + """var sent = []; graphGo = (query) => sent.push(query); graphUi.view = 'flow';
+    got = js(GM, GRAPH_DOM + """var sent = []; graphGo = (query) => sent.push(query); graphUi.view = 'flow';
       const into = made('div'); drawGraph(args, into);
       const buttons = walkAll(into).filter((n) => n.tag === 'button'); buttons[1].on.click();
       [buttons.map((n) => n.p.text), sent, walkAll(into).filter((n) => n.tag === 'svg').length]""", answer)
@@ -2465,18 +2751,20 @@ def test_graph_candidates_are_buttons():
 def test_run_trace_tab_shows_note_and_indexed():
     assert js([VIEWS_STUB, "run.js"], "[RUN_TABS.includes('trace'), RUN_TAB_LABEL.trace]", None) == [True, "Trace"]
     empty = {"view": "trace", "indexed": [{"repo": "web", "commit": "abc1234", "indexed_on": "2026-12-01"}], "nodes": [], "groups": [],
-             "edges": [], "more": 0, "more_plus": False, "mermaid": "", "note": "This run's item is not in the index."}
-    got = js(["graph.js"], GRAPH_DOM + "const n = traceNode(args); [texts(n), walkAll(n).filter((x) => x.tag === 'svg').length]", empty)
+             "edges": [], "more": 0, "more_plus": False, "mermaid": "", "clusters": [], "note": "This run's item is not in the index."}
+    got = js(GM, GRAPH_DOM + "const n = traceNode(args); [texts(n), walkAll(n).filter((x) => x.tag === 'svg').length]", empty)
     assert any("This run's item is not in the index." in t for t in got[0])
     assert any("abc1234" in t and "2026-12-01" in t for t in got[0]) and got[1] == 0  # no nodes: no drawing
-    full = {**empty, "nodes": [{"id": "n0", "key": "", "kind": "item", "label": "web", "layer": 1, "order": 0, "group": "", "current": True}]}
-    assert js(["graph.js"], GRAPH_DOM + "walkAll(traceNode(args)).filter((x) => x.tag === 'svg').length", full) == 1
+    full = {**empty, "nodes": [{"id": "n0", "key": "", "kind": "item", "label": "web", "layer": 1, "order": 0, "group": "", "current": True, "degree": 0, "cluster": "", "seed": [0, 0], "attrs": {}}]}
+    assert js(GM, GRAPH_DOM + "walkAll(traceNode(args)).filter((x) => x.tag === 'svg').length", full) == 1
     # the tab asks for the run's trace once, keeps it, and redraws only while it is the open tab
-    seen = js_async(["graph.js"], GRAPH_DOM + """var paths = [], drawn = 0; runPath = (id) => '/api/runs/' + id;
+    seen = js_async(GM, GRAPH_DOM + """var paths = [], drawn = 0; runPath = (id) => '/api/runs/' + id;
       api = async (path) => { paths.push(path); return args; }; renderRun = () => { drawn++; };
       ui = {run: {id: 'r1', tab: 'trace', detail: {run_id: 'r1'}}};
       loadRunTrace('r1').then(() => [paths, ui.trace.runId, ui.trace.data.note, drawn])""", empty)
     assert seen == [["/api/runs/r1/trace"], "r1", "This run's item is not in the index.", 1]
+
+
 def test_the_inbox_card_draws_each_precedent_line_as_text():
     item = {"precedents": [{"question": "q1", "lines": ["Precedent: option B, <b>run</b>", "> x", "Model's reason: y"]}]}
     node = js(["inbox.js"], FAKE_EL + "inboxPrecedents(args)", item)
@@ -2667,3 +2955,17 @@ def test_a_conflict_on_save_closes_the_review_and_opens_the_conflict_dialog():
       await reviewSettings(); const review = dialogs[dialogs.length - 1]; const kept = await review.onOk();
       return [review.title, kept, closes, dialogs.length, dialogs[dialogs.length - 1].title, toasts]; })()""", _repo_data())
     assert got == ["Save config.yaml?", False, 1, 2, "The file changed on disk", []]
+
+
+def test_graph_entry_facets_are_the_flow_pickers_own():
+    entries = {"list": "entries", "groups": [{"label": "Web", "rows": [
+        {"id": "e1", "key": "http:GET:/a", "label": "GET /a", "kind": "route", "counts": {"tests": 0}},
+        {"id": "e2", "key": "http:POST:/b", "label": "POST /b", "kind": "route", "counts": {"tests": 1}}]}], "more": 0}
+    code = GRAPH_DOM + """var out = made('div'), bar = made('div'); $ = (id) => (id === 'graph-bar' ? bar : out); history = {replaceState() {}};
+      drawGraph = () => {}; api = async (path) => (path.startsWith('/api/graph/choices') ? args : {nodes: [], edges: []});
+      graphUi.served = [{id: 'r1', name: 'web'}]; graphUi.repo = 'r1'; graphUi.view = 'flow-out'; graphUi.lists = {};
+      graphUi.repoFacets.language = 'python'; graphUi.repoFacets.cluster = 'c1'; graphUi.repoFacets.pack = 'pack'; graphUi.entryFacets.family = 'gone';
+      loadGraph().then(() => [graphUi.entryFacets.family, walkAll(bar).filter((n) => n.p && n.p.role === 'option').map((n) => n.p.text)])"""
+    family, options = js_async(GR, code, entries)
+    assert family == ""  # a kind the new list lacks is reset
+    assert any("/a" in o for o in options) and any("/b" in o for o in options)  # the Workspace's facets hide no entry point

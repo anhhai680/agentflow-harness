@@ -40,6 +40,7 @@ function parseRoute(hash) {
     return { view: "run", run: parts[1], tab: known ? parts[2] : "overview", sub: known && parts[3] ? parts[3] : null, repo: repo };
   }
   if (parts[0] === "settings" && VIEWS.includes("settings")) return settingsRoute(parts, search, repo);
+  if (parts[0] === "graph" && parts.length <= 2) return graphRoute(parts, search, repo);
   if (parts.length === 1 && VIEWS.includes(parts[0])) {
     const route = { view: parts[0], run: null, tab: null, sub: null, repo: repo };
     if (parts[0] === "board") route.query = boardQuery(search);
@@ -63,6 +64,25 @@ function settingsRoute(parts, search, repo) {
   const show = params.get("show");
   route.show = show === "set" || show === "changed" ? show : null;
   return route;
+}
+
+// `#/graph[/<view>][?repo=<id>&target=<id>&cluster=links]`: `view` is one of graph.js's GRAPH_VIEWS (any other word, or none,
+// is the Module view, or the Workspace map when the page offers it). The Workspace map repeats `repo` for the repositories
+// it shows; every other view takes one `repo`, the repository it shares. The values are text the page checks against the
+// server's lists before it uses them (`graphKeep`), and `cluster` is only ever `links`. The route's own `repo` is the page's
+// repository prefix, as for every route.
+function graphRoute(parts, search, repo) {
+  const params = new URLSearchParams(search || "");
+  const offered = typeof graphUi === "object" && graphUi !== null && graphUi.workspace === true;
+  const view = GRAPH_VIEWS.includes(parts[1]) ? parts[1] : offered ? "repos" : "module";
+  const wide = view === "repos";
+  return {
+    view: "graph", run: null, tab: null, sub: null, repo: repo,
+    graph: {
+      view: view, repos: wide ? params.getAll("repo") : [], repo: wide ? "" : params.get("repo") || "",
+      target: wide ? "" : params.get("target") || "", cluster: params.get("cluster") === "links" ? "links" : "",
+    },
+  };
 }
 
 // The page's selected repository; none in a node test that loads this file without core.js.
@@ -97,6 +117,16 @@ function viewHash(route) {
     if (route.scope && route.show) params.set("show", route.show);
     const text = params.toString();
     return hash + (text ? "?" + text : "");
+  }
+  if (route.view === "graph") {
+    const graph = route.graph;
+    if (!graph) return "#/graph";
+    const params = new URLSearchParams();
+    for (const id of graph.view === "repos" ? graph.repos || [] : [graph.repo]) if (id) params.append("repo", id);
+    if (graph.view !== "repos" && graph.target) params.set("target", graph.target);
+    if (graph.cluster === "links") params.set("cluster", "links");
+    const text = params.toString();
+    return "#/graph" + (graph.view ? "/" + encodeURIComponent(graph.view) : "") + (text ? "?" + text : "");
   }
   if (route.view !== "run") return "#/" + encodeURIComponent(route.view);
   const parts = [route.run, route.tab || "overview"];
