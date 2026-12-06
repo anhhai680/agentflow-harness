@@ -249,5 +249,5 @@ items:
     plan: docs/plans/2026-12-06-issue-117-issue-117-knowledge-graph-k9d-flows-acro.md
     spec: docs/agentflow-issue-117-proposal.md
     title: "GitHub issue #117"
-    status: ready
+    status: done
     issue: 117
