@@ -412,3 +412,127 @@ def test_indexed_line_of_an_odd_store():
     empty = sqlite3.connect(":memory:")
     empty.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
     assert graph_walk._indexed(empty, "") == Indexed("", "", "date unknown")
+
+
+# --- K9v: neighbours, paths and counts ---
+
+
+def raw_node(node_id, kind="file", path="", trust="exact", name=""):
+    from agentflow.graph_model import Node
+
+    return Node(node_id, kind, name, path, 1, 1, trust, "", "")
+
+
+def raw_edge(src, dst, kind="references", confidence="exact", origin="o.py"):
+    from agentflow.graph_model import Edge
+
+    return Edge(src, dst, kind, confidence, origin)
+
+
+def test_neighbours_is_one_hop_each_way(conn):
+    root = graph_store.node(conn, file_id(conn, "pkg/cap.py"))
+    sub = graph_walk.neighbours(conn, root, 150)
+    assert sub.view == "neighbours" and not sub.stopped
+    by_key = {n.key: n for n in sub.nodes}
+    assert by_key[root.id].current and by_key[root.id].layer == 0 and by_key[root.id].label == "file pkg/cap.py"
+    assert all(n.layer == 1 and not n.current for k, n in by_key.items() if k != root.id)
+    assert all(n.path and n.path == graph_store.node(conn, n.key).path for n in sub.nodes)
+    pairs = {(graph_store.node(conn, e.src).path, graph_store.node(conn, e.dst).path, e.kind) for e in sub.edges}
+    assert ("pkg/cap.py", "pkg/slots.py", "imports") in pairs  # out
+    assert ("api/routes.py", "pkg/cap.py", "imports") in pairs  # in
+    assert all(root.id in (e.src, e.dst) for e in sub.edges)  # one hop: nothing between two neighbours
+    assert all(e.src in by_key and e.dst in by_key for e in sub.edges)
+    assert [i.repo for i in sub.indexed] == [""]
+    assert "neighbours" not in graph_walk.VIEWS
+
+
+def test_neighbours_leaves_out_answers_and_prs_and_blanks_a_run_path(graph_repo_with_runs):
+    def walk(conn):
+        root = graph_store.node(conn, f"run:{RUN_ID}")
+        raw = {far.kind for _, far in graph_store.neighbours(conn, root.id, 1)}
+        return raw, graph_walk.neighbours(conn, root, 150)
+
+    raw, sub = graph_repo_with_runs.read(walk)
+    assert "pr" in raw  # the run contains PR 7, so the filter has something to drop
+    assert {n.kind for n in sub.nodes}.isdisjoint({"answer", "pr"})
+    assert {n.kind for n in sub.nodes} >= {"run", "file"}
+    root = next(n for n in sub.nodes if n.current)
+    assert root.key == f"run:{RUN_ID}" and root.path == ""  # "/runs/<id>" never reaches a node's path
+    assert all(not n.path.startswith("/") for n in sub.nodes)
+
+
+def test_neighbours_never_shows_a_model_trust_node(monkeypatch, conn):
+    far = [raw_node("a", "file", "a.py"), raw_node("b", "file", "b.py", trust="model"), raw_node("c", "answer", "x"),
+           raw_node("d", "pr", "y")]
+    rows = [(raw_edge("r", n.id, "references"), n) for n in far]
+    monkeypatch.setattr(graph_walk.graph_store, "neighbours", lambda c, i, d=1: rows)
+    sub = graph_walk.neighbours(conn, raw_node("r", "file", "r.py"), 150)
+    assert {n.key for n in sub.nodes} == {"r", "a"}
+    assert {(e.src, e.dst) for e in sub.edges} == {("r", "a")}
+
+
+def test_neighbours_counts_origins_into_one_edge(monkeypatch, conn):
+    f, s = raw_node("f", "file", "f.py"), raw_node("s", "symbol", "f.py", name="S")
+    rows = [(raw_edge("f", "s", "references", "heuristic", "x.py"), s), (raw_edge("f", "s", "references", "heuristic", "y.py"), s),
+            (raw_edge("f", "s", "references", "exact", "z.py"), s), (raw_edge("s", "f", "references", "heuristic", "x.py"), f)]
+    monkeypatch.setattr(graph_walk.graph_store, "neighbours", lambda c, i, d=1: rows[:3] if i == "f" else rows)
+    sub = graph_walk.neighbours(conn, f, 150)
+    assert sorted((e.src, e.dst, e.heuristic, e.count) for e in sub.edges) == [
+        ("f", "s", False, 1), ("f", "s", True, 2)]  # a self-loop (s->f when f is the far end of itself) is not here
+    assert all(e.label == "references" and e.kind == "references" for e in sub.edges)
+
+
+def test_neighbours_stops_at_the_hard_stop(monkeypatch, conn):
+    hub = raw_node("hub", "file", "hub.py")
+    far = [raw_node(f"n{i:02d}", "file", f"n{i:02d}.py") for i in range(30)]
+    monkeypatch.setattr(graph_walk.graph_store, "neighbours", lambda c, i, d=1: [(raw_edge("hub", n.id, "imports"), n) for n in far])
+    sub = graph_walk.neighbours(conn, hub, 2)
+    assert sub.stopped and len(sub.nodes) == graph_walk.HARD_STOP * 2
+    assert len(sub.edges) == len(sub.nodes) - 1  # an edge to a node left out is not kept
+    fits = graph_walk.neighbours(conn, hub, 150)
+    assert not fits.stopped and len(fits.nodes) == 31
+
+
+def test_neighbours_labels_follow_node_label(monkeypatch, conn):
+    route = raw_node("rt", "route", "api.py", name="http:GET:/a")
+    sym = raw_node("sy", "symbol", "api.py", name="S")
+    sym_odd = raw_node("so", "symbol", "api.py", name='S"]<b>')
+    pkg = raw_node("pk", "file", "pkg/a.py")
+    rows = [(raw_edge("hub", n.id, "contains"), n) for n in (route, sym, sym_odd, pkg)]
+    monkeypatch.setattr(graph_walk.graph_store, "neighbours", lambda c, i, d=1: rows)
+    sub = graph_walk.neighbours(conn, raw_node("hub", "file", "hub.py"), 150)
+    labels = {n.key: n.label for n in sub.nodes}
+    assert labels["rt"] == "route GET /a" and labels["sy"] == "symbol S" and labels["pk"] == "file pkg/a.py"
+    assert labels["so"] == "symbol S_b_" and labels["hub"] == "file hub.py"
+    assert graph_walk.node_label(route) == "route GET /a" and graph_walk.node_label(pkg) == "file pkg/a.py"
+
+
+def test_module_and_trace_fill_path(conn, graph_repo_with_runs):
+    sub = graph_walk.module(conn, target(conn, "module", "pkg/cap.py"), 2, 60)
+    assert all(n.path == graph_store.node(conn, n.key).path and n.path for n in sub.nodes)
+
+    def walk(c):
+        return graph_walk.trace(c, target(c, "trace", "web"), 60)
+
+    nodes = {n.key: n for n in graph_repo_with_runs.read(walk).nodes}
+    assert nodes[f"run:{RUN_ID}"].path == "" and nodes["pr:7"].path == ""
+    assert nodes[f"{graph_repo_with_runs.repo_id}:file:pkg/a.py#"].path == "pkg/a.py"
+    assert nodes[f"{graph_repo_with_runs.repo_id}:doc:{SPEC_DOC}#"].path == SPEC_DOC
+    assert not any(n.path.startswith("/") for n in nodes.values())
+
+
+def test_repos_edges_carry_the_group_count():
+    from agentflow import graph_links
+    from agentflow.graph_link import Row
+
+    def repo(rid):
+        return graph_links.RepoRow(rid, rid, "a" * 40, "2026-12-05T00:00:00Z", "d")
+
+    def row(path, grain, key, confidence="exact"):
+        return Row("lib", "lib/" + path, "lib/pyproject.toml", key, grain, "app", f"app/{path}", 3, confidence)
+
+    rows = tuple(row(f"m{i}.py", "module", f"py:toylib.m{i}") for i in range(3)) + (
+        row("h.py", "module", "py:toylib.h", "heuristic"),)
+    sub = graph_walk.repos(graph_links.LinkSet({"lib": repo("lib"), "app": repo("app")}, {}, rows))
+    got = {(e.src, e.dst, e.label, e.heuristic, e.count) for e in sub.edges}
+    assert got == {("repo:app", "repo:lib", "module x3", False, 3), ("repo:app", "repo:lib", "module x1", True, 1)}

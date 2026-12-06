@@ -642,6 +642,46 @@ def distinct_ends(conn: sqlite3.Connection, kind: str, end: str, cap: int) -> tu
     return ids[:cap], len(ids)
 
 
+def file_ids(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
+    """The `(node id, kind)` of each path's `file` or `doc` node whose trust is not `model`; a path with several keeps
+    the first by id. A row of another type is skipped."""
+    out: dict[str, tuple[str, str]] = {}
+    for row in conn.execute("SELECT path, id, kind FROM nodes WHERE kind IN ('file', 'doc') AND trust != 'model' ORDER BY id"):
+        if _typed(row, (str, str, str)) and row[0] not in out:
+            out[row[0]] = (row[1], row[2])
+    return out
+
+
+def route_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """The number of `route` nodes (trust not `model`) at each path. A row of another type is skipped."""
+    return {row[0]: row[1] for row in conn.execute(
+        "SELECT path, COUNT(*) FROM nodes WHERE kind = 'route' AND trust != 'model' GROUP BY path") if _typed(row, (str, int))}
+
+
+def roots(conn: sqlite3.Connection, cap: int) -> list[Node]:
+    """The inferred roots of the index, at most `cap`, trust never `model` (K9v §5 "Roots (inferred)"): first the `file`
+    nodes that are not the source of a `tests` edge and not the target of an `imports`, `references` or `tests` edge, by
+    path; then the symbols that are not in a test file (a `file` node that is the source of a `tests` edge) and not the
+    target of a `calls` or `references` edge, by path, then line. A row of another type is skipped."""
+    out: list[Node] = []
+    files = (f"SELECT {_NODE} FROM nodes n WHERE n.kind = 'file' AND n.trust != 'model'"
+             " AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.src = n.id AND e.kind = 'tests')"
+             " AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.dst = n.id AND e.kind IN ('imports', 'references', 'tests'))"
+             " ORDER BY n.path, n.id")
+    symbols = (f"SELECT {_NODE} FROM nodes n WHERE n.kind = 'symbol' AND n.trust != 'model'"
+               " AND n.path NOT IN (SELECT t.path FROM nodes t WHERE t.kind = 'file'"
+               " AND EXISTS (SELECT 1 FROM edges e WHERE e.src = t.id AND e.kind = 'tests'))"
+               " AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.dst = n.id AND e.kind IN ('calls', 'references'))"
+               " ORDER BY n.path, n.line, n.id")
+    for sql in (files, symbols):
+        for row in conn.execute(sql):
+            if len(out) >= cap:
+                return out
+            if _typed(row, _NODE_TYPES):
+                out.append(Node(*row))
+    return out
+
+
 def drop_file(conn: sqlite3.Connection, path: str) -> None:
     """Forget `path`: its row, its nodes and search rows, the edges it originated and its keys. Cached facts stay."""
     _drop_nodes(conn, path)

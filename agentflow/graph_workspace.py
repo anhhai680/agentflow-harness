@@ -293,6 +293,48 @@ def linked_ids() -> frozenset[str]:
         return frozenset()
 
 
+def member_of(root: Path) -> Member:
+    """This checkout as a `Member`: it has a pack, is indexed (the caller serves its own store), and is `linked` as
+    `linked_ids` says; `graph_enabled` and `share` come from its own pack config. Never raises."""
+    ident = member_id(root)
+    state, data = _pack_data(root)
+    return Member(ident, _label(Path(root), ident), Path(root), True, _graph_enabled(state, data), _share(state, data),
+                  True, ident in linked_ids())
+
+
+def open_linked(skip: str, deadline: float) -> list[tuple[Member, sqlite3.Connection | None]]:
+    """Each linked member but `skip`, in member order, with its published store opened read-only by `_open` (the
+    sibling's pack and store are hostile input, so every check of the relink runs), or None when `_refusals` names it,
+    `_open` finds the store unusable, or the clock (`time.monotonic`) is past `deadline`: once it is, that member and
+    every later one get None. Reads the user file and each sibling's pack once. The caller closes each connection.
+    Never raises."""
+    opened: list[tuple[Member, sqlite3.Connection | None]] = []
+    try:
+        key, found, _, _ = _members()
+        if not key:
+            return []
+        refused = _refusals(found)
+        late = False
+        for entry in found:
+            member = entry.member
+            if not member.linked or member.id == skip:
+                continue
+            late = late or time.monotonic() > deadline
+            store = None
+            if not late and member.id not in refused:
+                try:
+                    store = _open(entry, [], deadline)
+                except graph_build.BuildError:  # `_open` raises only this, when the deadline passed during its checks
+                    late = True
+            opened.append((member, store.conn if store is not None else None))
+        return opened
+    except Exception:
+        for _, conn in opened:
+            if conn is not None:
+                conn.close()
+        return []
+
+
 # --- workspace.calls: which repository a line names ---
 
 CALL_VERDICTS = ("linked", "no such repository", "two repositories have this name", "not linked")
