@@ -505,7 +505,7 @@ def flow(conn, root, depth, max_nodes, links, here, *, direction="out", all_edge
 - A sibling's `DNode` has `key = f"{member}|{id}"`, `repo = graph_impact.label(links.repos[member])`, its own path and line, a `_flow_label` label, `why=()`, `leaves` as computed, and `cut` as computed. `Subgraph.indexed` gains `_indexed(sibling_conn, label)` for each sibling the walk read. `_tests` and `_why` read only the nodes with no `|` in their key.
 - Security: every sibling read goes through `graph_store`'s checked reads on the connection the opener gave. A row that fails `safe_row` is never followed. No node text, signature or summary of a sibling enters a `DNode`.
 
-- [ ] **Step 1: Write the failing tests** (two hand-built stores, a hand-built `LinkSet` with `RepoRow`s for `web` and `backend`, and a dict-backed opener that records its calls)
+- [x] **Step 1: Write the failing tests** (two hand-built stores, a hand-built `LinkSet` with `RepoRow`s for `web` and `backend`, and a dict-backed opener that records its calls)
   - `test_a_call_crosses_into_the_providers_route_and_handler`: the edge set by labels and repos equals a hand-written set: `web` `A.Place` → `publishes msg:orders.placed` → (`link`, `message`, evidence `declared`) → `[backend] route msg:orders.placed` → `handled_by` → `[backend] symbol B.Handle`. Repeat for `http` and `grpc` rows.
   - `test_without_an_opener_k9b_link_nodes_are_unchanged`: `siblings=None` gives K9b's `link:` nodes on the file, byte for byte (compare with a walk on the K9b code path).
   - `test_an_opener_returning_none_keeps_a_terminal_link_at_the_call`.
@@ -516,10 +516,10 @@ def flow(conn, root, depth, max_nodes, links, here, *, direction="out", all_edge
   - `test_a_sibling_node_carries_no_text_or_why`: with `why=True` and `include_tests=True`, every node with a `repo` has `why == ()`, and no test pointer has a sibling path.
   - `test_a_sibling_route_with_an_unsafe_path_is_not_landed_on`, `test_a_model_trust_sibling_route_is_not_landed_on`, `test_a_chain_back_into_this_repository_reuses_its_store_and_ends` (Review Focus 1, 5, 2).
   - `test_subgraph_here_set_only_on_a_crossing`.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_flow_k9d.py`. Expected: FAIL.
-- [ ] **Step 3: Implement** the `_Budget`/`_Out` split, the crossing, `SIBLINGS_MAX`, `DEdge.evidence`, `Subgraph.here` and Decision 10's `_link_nodes` rule.
-- [ ] **Step 4: Run** `PYTEST agentflow/tests/test_graph_flow_k9d.py agentflow/tests/test_graph_flow_k9b.py agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_diagram.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Continue a flow across a declared pair into the provider's route, under one budget."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_flow_k9d.py`. Expected: FAIL.
+- [x] **Step 3: Implement** the `_Budget`/`_Out` split, the crossing, `SIBLINGS_MAX`, `DEdge.evidence`, `Subgraph.here` and Decision 10's `_link_nodes` rule.
+- [x] **Step 4: Run** `PYTEST agentflow/tests/test_graph_flow_k9d.py agentflow/tests/test_graph_flow_k9b.py agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_diagram.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Continue a flow across a declared pair into the provider's route, under one budget."
 
 **Depends on:** Task 9, Task 3
 
