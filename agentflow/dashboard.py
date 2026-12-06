@@ -7,8 +7,10 @@ Routes:
   the page keeps the token in `sessionStorage`, so a reload works. Every other route needs the token.
 - `GET /ui/<name>.js`, the page's scripts, from a fixed list; they hold no run data, so they need no token.
 - `GET /api/info` (the harness name, the engine version the page shows in its header and the `graph` flags),
-  `GET /api/graph` (a diagram of the knowledge graph: `?view=repos|module|flow|trace`, `&target=`, `&depth=`, `&max=`;
-  `graph_view.py`) and `GET /api/runs/<id>/trace` (the trace of the run's backlog item, no parameters),
+  `GET /api/graph` (a diagram of the knowledge graph: `?view=repos|module|flow|trace|neighbours`, `&target=`, `&depth=`,
+  `&max=`; `graph_view.py`), `GET /api/graph/node?id=` (the details panel's model of one store node),
+  `GET /api/graph/card` (the repository's card), `GET /api/graph/choices?list=repos|dirs|entries|targets[&repo=]` (what the
+  Graph tab's pickers offer) and `GET /api/runs/<id>/trace` (the trace of the run's backlog item, no parameters),
   `GET /api/board` (every lane, or `?lane=<name>`), `GET /api/workflow`, `GET /api/agents`,
   `GET /api/runs/<id>` (the run's facts, steps, actions, stage rail, time and cost; `?raw=1` adds its whole `state.json`), `GET /api/scorecard` (the Metrics tab's scorecard), `GET /api/metrics` (time and cost over
   the runs started in `?from=YYYY-MM-DD&to=YYYY-MM-DD`, this month by default, or `?all=1`; `&lane=<name>`
@@ -188,7 +190,7 @@ PAGE = Path(__file__).resolve().with_name("dashboard.html")
 UI_DIR = Path(__file__).resolve().with_name("dashboard_ui")
 # in load order: core.js first (the token, `$`, `el`, `api`), main.js last (the boot)
 UI_SCRIPTS = ("core.js", "repos.js", "dialogs.js", "markdown.js", "board.js", "drawer.js", "run.js", "artifact.js", "plan.js", "files.js",
-              "sessions.js", "inbox.js", "activity.js", "workflow.js", "agents.js", "tokens.js", "metrics.js", "lessons.js", "graph.js", "folder_picker.js", "settings.js",
+              "sessions.js", "inbox.js", "activity.js", "workflow.js", "agents.js", "tokens.js", "metrics.js", "lessons.js", "graph_map.js", "graph.js", "folder_picker.js", "settings.js",
               "user_settings.js", "settings_page.js", "main.js")
 UI_ROUTE = re.compile(r"^/ui/([a-z_]+\.js)$")
 MAX_BODY = 64 * 1024
@@ -208,7 +210,9 @@ ACTION_ROUTE = re.compile(r"^/api/runs/([^/]+)/([a-z]+)$")
 REPOS_ROUTE = re.compile(r"^/api/repos/([^/]*)/(.+)$")  # one repository's copy of a legacy route: `/api/<rest>`
 REPO_ID_MAX = 512  # a decoded repository id: a 255-byte folder name, `-` and 8 hex digits, with room to spare
 TEXT_MAX = backlog.TEXT_MAX
-BACKLOG_ROUTES = ("/api/backlog", "/api/backlog/start", "/api/backlog/remove", "/api/backlog/file")
+GRAPH_ROUTES = {"/api/graph/node": graph_view.node, "/api/graph/card": graph_view.card,
+                "/api/graph/choices": graph_view.choices}  # each answers `(repo, cfg, query) -> (status, body)`
+BACKLOG_ROUTES = ("/api/backlog","/api/backlog/start", "/api/backlog/remove", "/api/backlog/file")
 FILE_OPS = {"add": ("item",), "edit": ("id", "fields"), "move": ("id", "direction"), "add_issue": ("number",)}  # each op's keys, with sha256
 CONFIG_ROUTES = ("/api/config/preview", "/api/config/save")
 CONFIG_MAX_BODY = config_edit.MAX_TEXT + 64 * 1024  # the YAML tab sends the whole file
@@ -1077,6 +1081,9 @@ class _Handler(BaseHTTPRequestHandler):
             status, body = graph_view.diagram(self._ctx.repo, self._ctx.cfg,
                                               parse_qs(urlsplit(self.path).query, keep_blank_values=True))
             self._json(status, body)
+        elif path in GRAPH_ROUTES:  # a blank value counts here too
+            self._json(*GRAPH_ROUTES[path](self._ctx.repo, self._ctx.cfg,
+                                           parse_qs(urlsplit(self.path).query, keep_blank_values=True)))
         elif path == "/api/workflow":
             self._json(200, workflow_view(self._ctx.cfg))
         elif path == "/api/agents":

@@ -1364,6 +1364,41 @@ def test_distinct_ends(conn):
         gs.distinct_ends(conn, "tests", "origin", 10)
 
 
+def _put_node(conn, ident, kind, path, line=1, trust="code"):
+    conn.execute("INSERT INTO nodes (id, kind, name, path, line, end_line, trust, signature, text, blob)"
+                 " VALUES (?, ?, ?, ?, ?, ?, ?, '', '', '')", (ident, kind, ident, path, line, line, trust))
+
+
+def test_file_ids_keep_the_first_by_id_and_never_a_model_node(conn):
+    _put_node(conn, "r:file:a.py#", "file", "a.py")
+    _put_node(conn, "r:doc:a.py#", "doc", "a.py")
+    _put_node(conn, "r:doc:c.md#", "doc", "c.md")
+    _put_node(conn, "r:file:b.py#", "file", "b.py", trust="model")
+    _put_node(conn, "r:symbol:a.py#f", "symbol", "a.py")
+    assert gs.file_ids(conn) == {"a.py": ("r:doc:a.py#", "doc"), "c.md": ("r:doc:c.md#", "doc")}
+
+
+def test_route_counts_per_path_without_model_routes(conn):
+    for ident, path, trust in [("r1", "p1", "code"), ("r2", "p1", "human"), ("r3", "p2", "model"), ("r4", "p3", "code")]:
+        _put_node(conn, ident, "route", path, trust=trust)
+    _put_node(conn, "f1", "file", "p1")
+    assert gs.route_counts(conn) == {"p1": 2, "p3": 1}
+
+
+def test_roots_are_unreferenced_files_then_symbols_outside_test_files(conn):
+    for ident, kind, path, line in [("fa", "file", "a.py", 1), ("ft", "file", "t/test_a.py", 1), ("fb", "file", "b.py", 1),
+                                    ("fc", "file", "c.py", 1), ("sh", "symbol", "b.py", 9), ("sg", "symbol", "b.py", 2),
+                                    ("sx", "symbol", "t/test_a.py", 1), ("sr", "symbol", "b.py", 5),
+                                    ("sm", "symbol", "d.py", 1)]:
+        _put_node(conn, ident, kind, path, line, trust="model" if ident == "sm" else "code")
+    _edge_rows(conn, ("ft", "fa", "tests", "exact", "o"), ("fb", "fc", "imports", "exact", "o"),
+               ("sh", "sr", "calls", "exact", "o"))
+    # a.py is a test target, t/test_a.py is a test, c.py is imported; sx is in a test file, sr is called, sm is model
+    assert [n.id for n in gs.roots(conn, 10)] == ["fb", "sg", "sh"]
+    assert [n.id for n in gs.roots(conn, 2)] == ["fb", "sg"]
+    assert gs.roots(conn, 0) == []
+
+
 def test_file_row_reads_one_path_or_none(conn):
     gs.put_file(conn, row("a.py"))
     conn.execute("INSERT INTO files (path, blob, mode, lang, state, version, note)"
