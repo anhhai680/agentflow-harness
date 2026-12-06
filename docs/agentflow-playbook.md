@@ -1645,9 +1645,9 @@ Slice K9a-node of `docs/agentflow-agentflow-knowledge-graph-k9-proposal.md` give
 - Next.js route handlers (`app/**/route.ts`, `pages/api/**`) as HTTP routes.
 - A decorator's options, a path built from a variable or a call, and a default import's bound name (`import X from "./x"` binds no name for calls, as before).
 
-### Diagrams
+### The map
 
-Slice K6 draws what the graph holds around one thing as a Mermaid flowchart. It reads the index and never changes it, and its text goes to your terminal or your browser: **a diagram is never written to a file**.
+Slice K6 draws what the graph holds around one thing as a Mermaid flowchart, and slice K9v draws the same answer in the dashboard as an interactive map. Both read the index and never change it, and their text goes to your terminal or your browser: **a diagram is never written to a file**.
 
 ```bash
 agentflow graph diagram repos [--max-nodes N] [--json]
@@ -1673,7 +1673,28 @@ agentflow graph diagram trace TARGET [--max-nodes N] [--json]
 
 **Where it runs.** The command reads the live index, so a run's agent may not call it: it refuses inside a run (`AGENTFLOW_RUN` set) with `error: …` and exit 1. Other refusals exit 1 too (``graph: no index yet: run `agentflow graph build` `` and the `repos` messages), always as one text line, even with `--json`. Like `graph show`, it reads the index when `graph.enabled` is off. It takes no `--all`: `repos` is the workspace view.
 
-**The Graph tab.** With `graph.enabled: true`, the dashboard has a Graph tab after Lessons (hidden otherwise). Pick a view, type a target, and press Draw. `repos` is offered when `workspace.graph` is on, and the target box is hidden for it. Up to 60 nodes are drawn as SVG; more than 60 show only the Mermaid text with a Copy button, which sits under every drawing too. The index's commit and date are written over the drawing. Click a file, doc or package to see its module, a symbol or route to see its flow, an item to see its trace; other nodes do nothing. A name with several matches shows its candidates as buttons. The tab has no edit and no build button, and the server reads the index per request.
+**The Graph tab.** With `graph.enabled: true`, the dashboard has a Graph tab after Lessons (hidden otherwise). It is one map for every view, with the Mermaid text and its Copy button under it. The index's commit and date are written over the drawing. The tab has no edit and no build button, and the server reads the index per request. `repos` is offered when `workspace.graph` is on.
+
+**The pickers.** The bar is a row of pickers read left to right, each with a filter box (arrow keys, Enter, Escape); a change in any of them draws at once. There is no target box and no Draw button.
+
+| View | Pickers |
+|---|---|
+| Workspace (`repos`) | Repositories: a multi-select filtered by language, cluster and "pack or git only", with "Choose shown", "Clear shown" and "+ their direct neighbours" (drawn at reduced opacity) |
+| Module (`module`) | Repository, then Directory (the tree, with file and route counts) |
+| Flow out (`flow-out`) | Repository, then Entry point (grouped by owner, filtered by kind and "no test reaches it"), then Roots (inferred) and Start from code |
+| Flow in (`flow-in`) | Repository, then Target (entities, interfaces and methods) |
+| Card (`card`) | Repository; the card is drawn as text from `GET /api/graph/card` |
+| Trace (`trace`) | none: reach a trace from an item node's panel, from a run page's Trace tab, or from the search row |
+
+The repository is shared by Module, Flow and Card, and the picker lists only the repositories this dashboard serves live with `graph.enabled` on. The last row of each picker is "Search the whole index for …", the only place free text reaches the server (it runs `GET /api/graph?view=…&target=<text>`; one match draws, several are listed as candidates). Each list comes from `GET /api/graph/choices?list=repos|dirs|entries|targets`, capped at 200 rows with a `more` count. Its `repo` must be the repository the route serves, and a repository's own sibling stores are read only for the `repos` list's counts (files, routes, language and the commit), as hostile input and only when `graph.share` is not `none`.
+
+**The map.** Circles are coloured by kind (a legend toggles each kind), sized in three steps by degree, with a ring on the current node and labels under them cut at 32 characters (the full label is the hover title). Edges carry an arrowhead and a chip with the edge kind, or the grain and count between repositories; edges between the same two nodes are bundled into one line. Pan, zoom, "Fit", drag a node to pin it (double-click unpins), hover to light a node's edges, a search box, and "Colour by" kind, repository, directory or cluster. Switches mark hubs, cycles and orphans. "Layout: map | layers" swaps the force layout for the layered one (the browser only; `flow` and `trace` start in layers). "Expand" on a node that has a key asks `view=neighbours` and merges the answer into the drawing without moving what is already there; past the node limit it refuses with a fixed line. The default cap on the dashboard's `repos` and `module` views is 150 nodes (the CLI's 60 is unchanged); what is cut shows as "N more not drawn".
+
+**The details panel.** Clicking a node opens its panel. A node with a key reads `GET /api/graph/node?id=<key>`; a repository or link node shows its checked attributes; a "more" or call node shows its label alone. Every value is set as text. Its actions route by kind: a file, doc or package opens its module, a symbol or route opens its flow (and a symbol also its flow in), an item opens its trace, and "Copy key" copies the key. A flow's panel lists the tests that reach it and their total. A repository node also has "Open", "Card", "Module map" and "Flows", which switch to that repository's views; for a repository this dashboard does not serve, or one with `graph.enabled` off, they are disabled with the reason `not set up here` or `graph.enabled is off`.
+
+**Saving a picture.** "Download SVG" serialises the drawn SVG in your browser and saves it; "Copy SVG" and "Copy Mermaid" use the clipboard. No server route is called and nothing is written to the repository.
+
+**The URL.** A view is `#/graph/<view>?repo=<id>&target=<id>[&cluster=links]`, where `<view>` is `repos`, `module`, `flow-out`, `flow-in`, `card` or `trace`, and the Repositories multi-select repeats `repo`. `cluster=links` groups the workspace map by link. A value is used only if the matching list holds it; one the list does not hold is dropped, never echoed and never sent to the server. A link can be bookmarked or shared with someone on the same dashboard.
 
 **The Trace tab.** Each run's page has a Trace tab: the trace of the run's backlog item, read from the live index, with this run's own run and PR nodes marked. A run that is still live, or that the index hasn't seen yet, shows its item's spec and plan with the note "This run joins the index after it ends and the next `agentflow graph build`." (the pinned snapshot never holds the run itself). A run with no backlog item shows the run, its PRs and the files it touched. A run whose item is not in the index shows a note with the index's date and no drawing. With `graph.enabled` off the page answers `graph.enabled is off`.
 

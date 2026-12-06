@@ -919,11 +919,11 @@ Expected: PASS.
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Write the docs.** Playbook "The map" covers the pickers, the panel, the layout switch, saving a picture, the URL form `#/graph/<view>?repo=<id>&target=<id>[&cluster=links]`, the 150 default, and the Decision 8 disabled actions. §14 does not change.
-- [ ] **Step 2: Changelog.** Under `## [Unreleased]`, add one `Added` line (the map, pickers, details panel, `view=neighbours`, `/api/graph/node`, `/api/graph/card`, `/api/graph/choices`). Add one `Changed` line saying the dashboard's `repos` and `module` default cap is now 150 and that `/api/graph`'s `view must be one of …` refusal now lists `neighbours`.
-- [ ] **Step 3: Backlog (human follow-up, no agent edit).** No step of this run writes `backlog.yml`. Spec §7's two items, `agentflow-knowledge-graph-k9e` (K9e's collapsible `module`, `domain`, `graph_schema.py` and client state; `depends_on: [issue-118]`; a note that its plan uses `security-and-hardening` for the worker) and `agentflow-knowledge-graph-build-rev` (`graph build --rev`), are added by a human in the main checkout with `agentflow backlog add` after this PR merges. Run `bin/agentflow validate`; it must print `0 warnings`.
-- [ ] **Step 4: Version.** Raise `pyproject.toml` `[project] version` and `pack.ENGINE_VERSION` to the next minor past `main`'s (3.47 → 3.48, or later if `main` moved). Rename `## [Unreleased]` to `## [3.48] - <today>` and add a fresh empty `## [Unreleased]`.
-- [ ] **Step 5: Verify**
+- [x] **Step 1: Write the docs.** Playbook "The map" covers the pickers, the panel, the layout switch, saving a picture, the URL form `#/graph/<view>?repo=<id>&target=<id>[&cluster=links]`, the 150 default, and the Decision 8 disabled actions. §14 does not change.
+- [x] **Step 2: Changelog.** Under `## [Unreleased]`, add one `Added` line (the map, pickers, details panel, `view=neighbours`, `/api/graph/node`, `/api/graph/card`, `/api/graph/choices`). Add one `Changed` line saying the dashboard's `repos` and `module` default cap is now 150 and that `/api/graph`'s `view must be one of …` refusal now lists `neighbours`.
+- [x] **Step 3: Backlog (human follow-up, no agent edit).** No step of this run writes `backlog.yml`. Spec §7's two items, `agentflow-knowledge-graph-k9e` (K9e's collapsible `module`, `domain`, `graph_schema.py` and client state; `depends_on: [issue-118]`; a note that its plan uses `security-and-hardening` for the worker) and `agentflow-knowledge-graph-build-rev` (`graph build --rev`), are added by a human in the main checkout with `agentflow backlog add` after this PR merges. Run `bin/agentflow validate`; it must print `0 warnings`.
+- [x] **Step 4: Version.** Raise `pyproject.toml` `[project] version` and `pack.ENGINE_VERSION` to the next minor past `main`'s (3.47 → 3.48, or later if `main` moved). Rename `## [Unreleased]` to `## [3.48] - <today>` and add a fresh empty `## [Unreleased]`.
+- [x] **Step 5: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .` → `All checks passed!`, and `bin/agentflow validate` → `0 warnings`.

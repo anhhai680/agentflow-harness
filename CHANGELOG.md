@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.49] - 2026-12-06
+
+### Added
+
+- The dashboard's Graph tab is now a map (knowledge graph slice K9v): a force-laid-out drawing with pan, zoom, drag-to-pin, search, "Colour by", hubs/cycles/orphans switches, "Expand" and a "Layout: map | layers" switch, pickers for the repository, directory, entry point and target (`GET /api/graph/choices`), a details panel for the clicked node (`GET /api/graph/node`), the Card view (`GET /api/graph/card`), `view=neighbours` on `/api/graph`, and "Download SVG" and "Copy SVG" built in the browser. The URL form is `#/graph/<view>?repo=<id>&target=<id>[&cluster=links]`.
+
+### Changed
+
+- The dashboard's `repos` and `module` views now draw up to 150 nodes by default (the CLI's 60 is unchanged), and `/api/graph`'s `view must be one of …` refusal now lists `neighbours`.
+
 ## [3.47] - 2026-12-06
 
 ### Fixed
