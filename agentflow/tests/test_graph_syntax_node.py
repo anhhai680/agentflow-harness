@@ -459,3 +459,90 @@ def test_screen_hostile_input(exact):
     f = exact.parse("src/odd.tsx", "tsx", head + odd)
     assert _screens(f) == [("/ok", "D")]
     assert "routes_skipped: 3" in f.notes
+
+
+# --- wires: NestJS providers, CQRS handlers and ORM entities ---
+
+
+def _wires(f: gm.Facts) -> list[tuple[str, str, str]]:
+    return [(w.how, w.src, w.dst) for w in f.wires]
+
+
+NEST = b'''import { Module } from "@nestjs/common";
+@Module({ providers: [OrderService, { provide: OrdersPort, useClass: OrderService }, { provide: "TOKEN", useClass: X }] })
+export class OrdersModule {}
+'''
+
+CQRS = b'''import { CommandHandler, EventsHandler, ICommandHandler } from "@nestjs/cqrs";
+@CommandHandler(PlaceOrder)
+export class PlaceOrderHandler implements ICommandHandler<PlaceOrder> { async execute(c: PlaceOrder) {} }
+@EventsHandler(Placed, Paid) class H { handle(e) {} }
+'''
+
+
+def test_nest_register_wires(exact):
+    f = exact.parse("orders/orders.module.ts", "typescript", NEST)
+    assert _wires(f) == [("register", "OrdersPort", "OrderService")]
+    assert "wires_skipped: 1" in f.notes
+    alias = NEST.replace(b"{ Module }", b"{ Module as M }").replace(b"@Module(", b"@M(")
+    assert _wires(exact.parse("orders/orders.module.ts", "typescript", alias)) == [("register", "OrdersPort", "OrderService")]
+    existing = b'import { Module } from "@nestjs/common";\n@Module({ providers: [{ provide: A, useExisting: B }, { provide: C, useValue: D }] })\nclass M {}\n'
+    assert _wires(exact.parse("m.ts", "typescript", existing)) == [("register", "A", "B")]
+    bare = b'import { Module } from "@nestjs/common";\n@Module({ providers: [OrderService], controllers: [{ provide: A, useClass: B }] })\nclass M {}\n'
+    assert _wires(exact.parse("m.ts", "typescript", bare)) == []
+
+
+def test_cqrs_handles_wires(exact):
+    f = exact.parse("orders/place.handler.ts", "typescript", CQRS)
+    assert _wires(f) == [("handles", "PlaceOrder", "PlaceOrderHandler.execute"), ("handles", "Placed", "H.handle"),
+                         ("handles", "Paid", "H.handle")]
+    assert [w.line for w in f.wires] == [3, 4, 4]
+    only_base = b'import { IQueryHandler } from "@nestjs/cqrs";\nclass G implements IQueryHandler<Find> { run() {} }\n'
+    assert _wires(exact.parse("g.ts", "typescript", only_base)) == [("handles", "Find", "G")]
+    two = (b'import { IEventHandler, EventsHandler } from "@nestjs/cqrs";\n@EventsHandler(Placed)\n'
+           b'class E implements IEventHandler<Placed> { handle(e) {} }\n')
+    assert _wires(exact.parse("e.ts", "typescript", two)) == [("handles", "Placed", "E.handle")]
+
+
+def test_entity_wires(exact):
+    seq = b'import { Model } from "sequelize"; class Order extends Model {}\n'
+    assert _wires(exact.parse("order.ts", "typescript", seq)) == [("entity", "Order", "Order")]
+    typed = b'import { Model } from "sequelize-typescript";\nexport class Order extends Model<OrderAttrs> {}\n'
+    assert _wires(exact.parse("order.ts", "typescript", typed)) == [("entity", "Order", "Order")]
+    active = b'import { BaseEntity } from "typeorm";\n@Entity() export class Order extends BaseEntity {}\n'
+    assert _wires(exact.parse("order.ts", "typescript", active)) == [("entity", "Order", "Order")]
+    mongoose = b'import { model } from "mongoose"; export const OrderModel = model<OrderDoc>("Order", s);\n'
+    assert _wires(exact.parse("order.ts", "typescript", mongoose)) == [("entity", "OrderModel", "OrderDoc")]
+    untyped = b'import mongoose from "mongoose";\nconst Order = mongoose.model("Order", s);\n'
+    assert _wires(exact.parse("order.ts", "typescript", untyped)) == [("entity", "Order", "Order")]
+    plain_js = b'const mongoose = require("mongoose");\nconst Order = mongoose.model("Order", s);\nmodule.exports = Order;\n'
+    assert _wires(exact.parse("order.js", "javascript", plain_js)) == [("entity", "Order", "Order")]
+    local = b'import { Model } from "./base"; class Order extends Model {}\n'
+    assert _wires(exact.parse("order.ts", "typescript", local)) == []
+    assert _wires(exact.parse("order.ts", "typescript", b"class Order extends Model {}\n")) == []
+    elsewhere = b'import { model } from "./mine"; const O = model<D>("O", s);\n'
+    assert _wires(exact.parse("order.ts", "typescript", elsewhere)) == []
+
+
+def test_wires_need_their_import(exact):
+    bare = CQRS.split(b"\n", 1)[1]
+    assert _wires(exact.parse("place.handler.ts", "typescript", bare)) == []
+    other = CQRS.replace(b"@nestjs/cqrs", b"./my-cqrs")
+    assert _wires(exact.parse("place.handler.ts", "typescript", other)) == []
+    module = NEST.replace(b"@nestjs/common", b"./common")
+    assert _wires(exact.parse("orders.module.ts", "typescript", module)) == []
+
+
+def test_hostile_wiring_file_is_bounded(exact):
+    head = b'import { Module } from "@nestjs/common";\n'
+    many = b"".join(b"@Module({ providers: [{ provide: A%d, useClass: B%d }] }) class M%d {}\n" % (i, i, i) for i in range(10_000))
+    t0 = time.monotonic()
+    f = exact.parse("api/many.module.ts", "typescript", head + many)
+    assert time.monotonic() - t0 < 3.0
+    assert len(f.wires) == gm.MAX_WIRES
+    assert any(n.startswith("cut wires from ") for n in f.notes)
+    one = b"@Module({ providers: [" + b"".join(b"{ provide: A%d, useClass: B%d }, " % (i, i) for i in range(10_000)) + b"] }) class M {}\n"
+    t0 = time.monotonic()
+    f = exact.parse("api/one.module.ts", "typescript", head + one)
+    assert time.monotonic() - t0 < 3.0
+    assert 0 < len(f.wires) <= graph_http_script.SCAN

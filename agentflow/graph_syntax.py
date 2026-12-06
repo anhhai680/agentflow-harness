@@ -46,6 +46,8 @@ It also reads NestJS, Express, Fastify and Koa routes and `fetch`, axios, ky, An
 a definition `<scope>.$handler_<line>` (`graph_http.inline_handler`), and its references and binds are scoped to it.
 It reads screens too (`graph_screens`): Next.js pages from the file's path, and React Router, Angular and Vue route
 tables, each a `screen` route whose handler is the component's name.
+It reads NestJS providers, `@nestjs/cqrs` handlers and TypeORM, Mongoose and Sequelize entities as `Wire`s
+(`graph_bind_script`, gated by the file's imports, and cut to `MAX_WIRES` with a note).
 
 The worker process imports this module, so it uses the standard library and `graph_model` only.
 """
@@ -62,6 +64,7 @@ from agentflow.graph_model import (
     MAX_DEFS,
     MAX_IMPORTS,
     MAX_REFS,
+    MAX_WIRES,
     Bind,
     Def,
     Facts,
@@ -72,6 +75,7 @@ from agentflow.graph_model import (
     specifier,
 )
 from agentflow import graph_syntax_csharp, graph_syntax_go, graph_syntax_java
+from agentflow.graph_bind_script import read as read_wires
 from agentflow.graph_http import inline_handler
 from agentflow.graph_http_script import RouterMap, handler_argument, routers
 from agentflow.graph_http_script import read as read_http
@@ -234,8 +238,11 @@ class _Walk(Base):
         notes.extend(http.notes())
         if cut:
             notes.append(f"screens_cut: {cut}")
+        bound, dropped = read_wires(self, root, imports)
+        notes.extend(f"{name}: {n}" for name, n in dropped.items())
+        wires = cut_rows(bound, MAX_WIRES, "wires", notes)
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), notes=tuple(notes),
-                     routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds))
+                     routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds), wires=tuple(wires))
 
     def kept(self, name: str, scope: str, how: str, known: set[str]) -> bool:
         """Whether a noted reference is a fact: its first part is an import or a definition of this file; or it is built,

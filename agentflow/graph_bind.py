@@ -12,9 +12,25 @@ The tables below are the library names a language's wiring is read by. A wire's 
 shape of a call: `services.AddScoped<I, T>()` is dependency injection because `AddScoped` is ASP.NET Core's, and a method
 a project names the same is read the same way, with the same cost of being wrong (one `heuristic` edge). Each table is
 keyed by language, so a language with no row reads no wire.
+
+JavaScript and TypeScript names are common (`Model`, `Repository`, `model`), so each of them is also gated by an import
+(`IMPORT_GATES`, `gated`): a wire is read only when the name is bound by an import from one of the library's modules, or
+reached as `<default or namespace import>.<name>`. A project's own `Model` or `Repository` imported from `./base` gives no
+wire. C# has no gate of this kind: `AddScoped` and `DbSet` are names a `using` brings in, and the first reader's
+tables (K9a-cs, Decision 4) already stand for them.
 """
 
 from __future__ import annotations
+
+from collections.abc import Sequence
+
+from agentflow.graph_model import JS_LANGS, Import
+
+
+def _js(value):
+    """`value` as the row of every JavaScript language (TypeScript, TSX and JavaScript read the same libraries)."""
+    return {lang: value for lang in JS_LANGS}
+
 
 # the methods that register one type for another in a language's container (`Wire("register", interface, type)`)
 REGISTER = {"csharp": frozenset({
@@ -25,13 +41,45 @@ REGISTER = {"csharp": frozenset({
 HANDLER_BASES = {"csharp": {
     "IRequestHandler": "Handle",  # MediatR
     "INotificationHandler": "Handle",  # MediatR
-    "IStreamRequestHandler": "Handle"}}  # MediatR
+    "IStreamRequestHandler": "Handle"},  # MediatR
+    **_js({
+        "ICommandHandler": "execute",  # @nestjs/cqrs
+        "IQueryHandler": "execute",  # @nestjs/cqrs
+        "IEventHandler": "handle"})}  # @nestjs/cqrs
 # the base classes whose set members are database entities (`Wire("entity", "<Class>.<Member>", entity)`)
 ENTITY_CONTAINERS = {"csharp": frozenset({
     "DbContext",  # Entity Framework Core
     "IdentityDbContext"})}  # ASP.NET Core Identity, over Entity Framework Core
 # the generic types that hold entities of one kind: also the store receiver, since a call on a `DbSet<T>` stores a `T`
-ENTITY_SETS = {"csharp": frozenset({"DbSet"})}  # Entity Framework Core
+ENTITY_SETS = {"csharp": frozenset({"DbSet"}),  # Entity Framework Core
+               **_js(frozenset({
+                   "Repository",  # TypeORM
+                   "Model"}))}  # Mongoose's `Model<T>`
+
+# JavaScript and TypeScript only (the same K9a-node wiring, read by `graph_bind_script`):
+# the decorators whose options object lists providers
+REGISTER_DECORATORS = _js(frozenset({"Module"}))  # @nestjs/common
+# the keys of a provider object that name the class standing for its `provide` token
+REGISTER_FIELDS = _js(frozenset({"useClass", "useExisting"}))  # a NestJS custom provider
+# the decorators whose arguments are the messages a class handles, and the method that does it
+HANDLER_DECORATORS = _js({
+    "CommandHandler": "execute",  # @nestjs/cqrs
+    "QueryHandler": "execute",  # @nestjs/cqrs
+    "EventsHandler": "handle"})  # @nestjs/cqrs
+# the base classes that make a class an entity itself
+ENTITY_BASES = _js(frozenset({
+    "Model",  # Sequelize, also sequelize-typescript's
+    "BaseEntity"}))  # TypeORM's active record
+# the functions whose call makes an entity model (`const X = model<T>("X", schema)`)
+ENTITY_FACTORIES = _js(frozenset({"model"}))  # Mongoose
+# name -> the modules it may be imported from; every name is a key of some table above
+IMPORT_GATES = _js({
+    "Module": ("@nestjs/common",),
+    "CommandHandler": ("@nestjs/cqrs",), "QueryHandler": ("@nestjs/cqrs",), "EventsHandler": ("@nestjs/cqrs",),
+    "ICommandHandler": ("@nestjs/cqrs",), "IQueryHandler": ("@nestjs/cqrs",), "IEventHandler": ("@nestjs/cqrs",),
+    "Repository": ("typeorm",), "BaseEntity": ("typeorm",),
+    "Model": ("mongoose", "sequelize", "sequelize-typescript"),
+    "model": ("mongoose",)})
 
 HOW_RANK = {"inherit": 6, "construct": 5, "call": 4, "render": 3, "decorate": 2, "type": 1, "": 0}  # one per REF_HOWS
 
@@ -39,6 +87,18 @@ HOW_RANK = {"inherit": 6, "construct": 5, "call": 4, "render": 3, "decorate": 2,
 def merge_how(a: str, b: str) -> str:
     """The higher-ranked of two `how` labels (`a` when they rank alike); an unknown label ranks as unsaid."""
     return b if HOW_RANK.get(b, 0) > HOW_RANK.get(a, 0) else a
+
+
+def gated(lang: str, name: str, imports: Sequence[Import]) -> bool:
+    """Whether the library name `name` may be read as a wiring name in a `lang` file with these `imports`.
+
+    C# always may (its gate is the name, `graph_bind_csharp`'s module docstring). For JavaScript, an import must bind `name`
+    from a module `IMPORT_GATES[lang][name]` lists (under any alias), or bind a default or namespace import of one, which
+    reaches it as `<alias>.<name>`; a name `IMPORT_GATES` does not list, and any other language, is never gated in."""
+    if lang == "csharp":
+        return True
+    modules = IMPORT_GATES.get(lang, {}).get(name, ())
+    return any(i.module in modules and (i.name == name or i.name in ("default", "*") and i.alias != "") for i in imports)
 
 
 def is_abstract_type(lang: str, signature: str) -> bool:

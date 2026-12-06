@@ -412,7 +412,7 @@ def read(walk, root, imports: Sequence[Import]) -> tuple[list[Wire], dict[str, i
     A JavaScript entity wire's `src` never holds a dot. K9a-cs's C# `"<Class>.<Member>"` form stays C#'s only.
   - Every name is checked with `ident`, and `MAX_WIRES` is applied with a note, as in K9a-cs Task 6. Reads are bounded by `graph_http_script.SCAN`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_tables_are_language_keyed`: K9a-cs's test passes with the new tables. Also, every key of every `IMPORT_GATES[lang]` appears in some table row of that language.
   - `test_gated`:
     - `Repository` imported from `typeorm` is gated;
@@ -429,10 +429,10 @@ def read(walk, root, imports: Sequence[Import]) -> tuple[list[Wire], dict[str, i
     - `class Order extends Model {}` with `Model` imported from `./base` gives none.
   - `test_wires_need_their_import`: the CQRS source with no `@nestjs/cqrs` import gives none.
   - `test_hostile_wiring_file_is_bounded` (Hostile input): 10,000 provider objects keep `MAX_WIRES` with the cut note, in under 3 s.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.** `Walk.facts` passes `wires` to `Facts`. Each table row has a one-line comment naming its library. The module docstring says why the gate is the import (the plan's Decision 4).
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Read NestJS providers, CQRS handlers and TypeORM, Mongoose and Sequelize entities as wires."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.** `Walk.facts` passes `wires` to `Facts`. Each table row has a one-line comment naming its library. The module docstring says why the gate is the import (the plan's Decision 4).
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Read NestJS providers, CQRS handlers and TypeORM, Mongoose and Sequelize entities as wires."
 
 ---
 
