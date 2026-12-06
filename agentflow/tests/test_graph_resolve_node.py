@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from agentflow import graph_resolve
-from agentflow.graph_model import Bind, Def, Facts, Import, Ref, Route
+from agentflow.graph_model import Bind, Def, Facts, Import, Ref, Route, Wire
 from agentflow.graph_resolve import (MAX_SAME_NAME, NAME_FALLBACK_MAX, ScriptScope, _Lookups, fallback_name, provided, resolve,
                                      wanted)
 from agentflow.tests.test_graph_resolve import Idx, _edges
@@ -401,3 +401,129 @@ def test_fallback_is_bounded(monkeypatch):  # hostile input: a file of thousands
     _, edges = resolve("r", "app.js", app, index)
     assert len([k for k in asked if k.startswith("method:js:")]) == 50
     assert len([e for e in edges if e.kind == "calls"]) == 50
+
+
+# --- binds and stores (NestJS, CQRS, implementations, ORM entities) ---
+
+
+def _iface(name: str, signature: str = "") -> Def:
+    return Def(name, "class", 1, 3, signature or f"interface {name}", "", True)
+
+
+def _implementer(iface: str, origin: str, cls: str = "Impl", lang: str = "typescript") -> Facts:
+    return _f(lang, imports=[Import(origin, iface, iface, 0, 1)], defs=[_class(cls, 2, 5)], refs=[Ref(iface, 2, cls, "inherit")])
+
+
+def _binds(path: str, facts: Facts, files: dict[str, Facts]) -> set[tuple[str, str, str, str]]:
+    return _kinds(_edges(path, facts, Idx({path: facts, **files})), "binds")
+
+
+def test_nest_registration_binds():
+    port = _f(defs=[_iface("OrdersPort")])
+    service = _f(defs=[_class("OrderService", 1, 5)])
+    module = _f(imports=[Import("./orders.port", "OrdersPort", "OrdersPort", 0, 1), Import("./order.service", "OrderService", "OrderService", 0, 2)],
+                wires=[Wire("register", "OrdersPort", "OrderService", 4)])
+    got = _binds("app.module.ts", module, {"orders.port.ts": port, "order.service.ts": service})
+    assert got == {("binds", "orders.port.ts#OrdersPort", "order.service.ts#OrderService", "exact")}
+
+
+def test_cqrs_binds():
+    message = _f(defs=[_class("PlaceOrder", 1, 3)])
+    handler = _f(imports=[Import("./place-order", "PlaceOrder", "PlaceOrder", 0, 1)],
+                 defs=[_class("PlaceOrderHandler", 2, 8), _method("PlaceOrderHandler.execute", 3, 5)],
+                 wires=[Wire("handles", "PlaceOrder", "PlaceOrderHandler.execute", 3)])
+    got = _binds("handler.ts", handler, {"place-order.ts": message})
+    assert got == {("binds", "place-order.ts#PlaceOrder", "handler.ts#PlaceOrderHandler.execute", "exact")}
+
+
+def test_hostile_registrations_are_bounded():
+    both = _f(imports=[Import("./a", "A", "A", 0, 1), Import("./b", "B", "B", 0, 2)],
+              wires=[Wire("register", "A", "B", 3), Wire("register", "B", "A", 4), Wire("register", "A", "A", 5)])
+    files = {"a.ts": _f(defs=[_class("A", 1, 2)]), "b.ts": _f(defs=[_class("B", 1, 2)])}
+    assert _binds("m.ts", both, files) == {("binds", "a.ts#A", "b.ts#B", "exact"), ("binds", "b.ts#B", "a.ts#A", "exact")}
+
+
+def test_implementations_bind_heuristically():  # Success criterion 4
+    clock = _f(defs=[_iface("IClock")])
+    one = {"sys.ts": _implementer("IClock", "./clock", "SystemClock")}
+    assert _binds("clock.ts", clock, one) == {("binds", "clock.ts#IClock", "sys.ts#SystemClock", "heuristic")}
+    two = {**one, "fake.ts": _implementer("IClock", "./clock", "FakeClock")}
+    assert len(_binds("clock.ts", clock, two)) == 2
+    crowd = {f"i{n}.ts": _implementer("IClock", "./clock", f"C{n}") for n in range(MAX_SAME_NAME)}
+    assert len(_binds("clock.ts", clock, crowd)) == MAX_SAME_NAME
+    crowd[f"i{MAX_SAME_NAME}.ts"] = _implementer("IClock", "./clock", "Extra")
+    assert not _binds("clock.ts", clock, crowd)
+    other = {"other.ts": _f(defs=[_iface("IClock")]), "mine.ts": _implementer("IClock", "./other", "Mine")}
+    assert not _binds("clock.ts", clock, other)  # a same-named IClock of another file
+    base = {"b.js": _implementer("IClock", "./clock", "Base", "javascript")}
+    js_clock = _f("javascript", defs=[Def("IClock", "class", 1, 3, "class IClock", "", True)])
+    assert not _binds("clock.js", js_clock, base)  # a JavaScript base class is never abstract
+    same = _f(imports=[], defs=[_iface("IClock"), _class("Local", 4, 6)], refs=[Ref("IClock", 4, "Local", "inherit")])
+    assert _binds("clock.ts", same, {}) == {("binds", "clock.ts#IClock", "clock.ts#Local", "heuristic")}
+
+
+def test_a_namespace_imported_interface_is_implemented_too():
+    clock = _f(defs=[_iface("IClock")])
+    impl = _f(imports=[Import("./clock", "*", "clk", 0, 1)], defs=[_class("SystemClock", 2, 5)], refs=[Ref("clk.IClock", 2, "SystemClock", "inherit")])
+    assert _binds("clock.ts", clock, {"sys.ts": impl}) == {("binds", "clock.ts#IClock", "sys.ts#SystemClock", "heuristic")}
+
+
+def test_five_hundred_implementers_make_no_edge_within_the_budget():
+    clock = _f(defs=[_iface("IClock")])
+    files = {f"i{n}.ts": _implementer("IClock", "./clock", f"C{n}") for n in range(500)}
+    asked: list[str] = []
+
+    class Spy(Idx):
+        def providers(self, key: str) -> list[str]:
+            asked.append(key)
+            return super().providers(key)
+
+    index = Spy({"clock.ts": clock, **files})
+    asked.clear()
+    _, edges = resolve("r", "clock.ts", clock, index)
+    assert not [e for e in edges if e.kind == "binds"]
+    assert len(set(asked)) <= graph_resolve.MAX_LOOKUPS
+
+
+def _store_service(origin: str, how: str = "field", ref: str = "this.repo.save") -> Facts:
+    owner = "OrderService" if how == "field" else "OrderService.place"
+    return _f(imports=[Import(origin, "Repository", "Repository", 0, 1), Import("./order.entity", "Order", "Order", 0, 2)],
+              defs=[_class("OrderService", 2, 9), _method("OrderService.place", 3, 8)], refs=[Ref(ref, 5, "OrderService.place", "call")],
+              binds=[Bind(owner, "repo", "Repository", ("Order",), how, 3)])
+
+
+def _stores(path: str, facts: Facts, files: dict[str, Facts]) -> set[tuple[str, str, str, str]]:
+    return _kinds(_edges(path, facts, Idx({path: facts, **files})), "stores")
+
+
+def test_stores():
+    entity = {"order.entity.ts": _f(defs=[_class("Order", 1, 4)])}
+    want = {("stores", "svc.ts#OrderService.place", "order.entity.ts#Order", "heuristic")}
+    assert _stores("svc.ts", _store_service("typeorm"), entity) == want
+    assert _stores("svc.ts", _store_service("typeorm", "param", "repo.find"), entity) == want
+    assert not _stores("svc.ts", _store_service("./repo"), entity)  # a project's own `Repository`
+    model = {"order.model.ts": _f(defs=[_d("OrderModel", "constant", 1, 1), _class("OrderDoc", 2, 4)],
+                                  wires=[Wire("entity", "OrderModel", "OrderDoc", 5)])}
+    caller = _f(imports=[Import("./order.model", "OrderModel", "OrderModel", 0, 1)], defs=[_d("run", "function", 2, 6)],
+                refs=[Ref("OrderModel.find", 3, "run", "call")])
+    assert _stores("app.ts", caller, model) == {("stores", "app.ts#run", "order.model.ts#OrderDoc", "heuristic")}
+    sequelize = {"order.ts": _f(defs=[_class("Order", 1, 4)], wires=[Wire("entity", "Order", "Order", 1)])}
+    caller = _f(imports=[Import("./order", "Order", "Order", 0, 1)], defs=[_d("run", "function", 2, 6)],
+                refs=[Ref("Order.findAll", 3, "run", "call")])
+    assert _stores("app.ts", caller, sequelize) == {("stores", "app.ts#run", "order.ts#Order", "heuristic")}
+    plain = {"order.ts": _f(defs=[_class("Order", 1, 4)])}  # no entity wire: not an entity
+    assert not _stores("app.ts", caller, plain)
+
+
+def test_impl_keys_are_wanted_and_provided():
+    clock = _f(defs=[_iface("IClock"), _class("Plain", 4, 6)])
+    impl = _implementer("IClock", "./clock", "SystemClock")
+    assert provided("sys.ts", impl) >= {"impl:js:IClock"}
+    assert "impl:js:IClock" in wanted("clock.ts", clock)
+    assert "impl:js:Plain" not in wanted("clock.ts", clock)
+    assert not [k for k in wanted("clock.js", _f("javascript", defs=[Def("IClock", "class", 1, 3, "class IClock", "", True)]))
+                if k.startswith("impl:")]
+    qualified = _f(imports=[Import("./clock", "*", "clk", 0, 1)], refs=[Ref("clk.IClock", 2, "X", "inherit")])
+    assert "impl:js:IClock" in provided("q.ts", qualified)
+    changed = _implementer("IOther", "./clock", "SystemClock")
+    assert "impl:js:IClock" not in provided("sys.ts", changed)  # the interface's file wants the key, so it is re-resolved

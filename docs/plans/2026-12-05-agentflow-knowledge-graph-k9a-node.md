@@ -590,7 +590,7 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
     - `this.x.m` or `x.m` where `x`'s bind type head is in `ENTITY_SETS[lang]` and `gated` in this file gives a `stores` edge from the scope to `symbols(args[0])`;
     - `X.m` where `symbols(X)` gives `(file, X)` and that file's facts hold `Wire("entity", X, dst)` gives a `stores` edge to `dst`, which is `X` itself when `dst == X`, else `dst` resolved in that file's `ScriptScope(own_file=False)`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_nest_registration_binds`: `app.module.ts` with `Wire("register", "OrdersPort", "OrderService", 4)`, importing both, gives `("binds", "orders.port.ts#OrdersPort", "order.service.ts#OrderService", "exact")`.
   - `test_cqrs_binds`: `Wire("handles", "PlaceOrder", "PlaceOrderHandler.execute", 3)` gives `binds` from `place-order.ts#PlaceOrder` to `PlaceOrderHandler.execute`, `exact`.
   - `test_implementations_bind_heuristically` (Success criterion 4):
@@ -606,10 +606,10 @@ def fallback_name(ref: Ref) -> str | None   # the method name a javascript call 
     - a Sequelize `Order.findAll` gives one to `Order`.
   - `test_hostile_wiring` (Hostile input): a registration cycle, a self-registration and 500 implementers of one interface each give a bounded edge set and no exception, within `MAX_LOOKUPS`.
   - `test_impl_keys_are_wanted_and_provided`: the key sets above, and a change to an implementer's `implements` list re-resolves the interface's file.
-- [ ] **Step 2: Run them to see them fail.** Expected: FAIL.
-- [ ] **Step 3: Implement it.**
-- [ ] **Step 4: Run the tests to see them pass.** Expected: PASS.
-- [ ] **Step 5: Commit.** Message: "Resolve NestJS registrations, CQRS handlers, implementations and ORM entities into binds and stores edges."
+- [x] **Step 2: Run them to see them fail.** Expected: FAIL.
+- [x] **Step 3: Implement it.**
+- [x] **Step 4: Run the tests to see them pass.** Expected: PASS.
+- [x] **Step 5: Commit.** Message: "Resolve NestJS registrations, CQRS handlers, implementations and ORM entities into binds and stores edges."
 
 ---
 
