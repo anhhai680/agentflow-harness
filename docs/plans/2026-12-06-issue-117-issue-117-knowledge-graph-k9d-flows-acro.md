@@ -638,7 +638,7 @@ def siblings(here: str) -> Iterator[Callable[[str], sqlite3.Connection | None]]
 **Interfaces:**
 - Consumes: everything above; `test_graph_workspace.git_repo`, `write_user`, `build_all` and `links`; `test_graph_build.need_grammars`.
 
-- [ ] **Step 1: Write the fixtures and the tests** (each repository copied into `tmp_path` and committed with `git_repo`, the user file written with `workspace.graph: true`, then `build_all()` and `relink()`)
+- [x] **Step 1: Write the fixtures and the tests** (each repository copied into `tmp_path` and committed with `git_repo`, the user file written with `workspace.graph: true`, then `build_all()` and `relink()`)
   - `test_flow_crosses_over_http_grpc_and_message` (criterion 1): with `calls=["web -> backend"]`, the `--json` reply of `flow.main(["graph", "flow", "http:POST:/checkout", "--json"])` run in `web` has exactly `expected_flow.yaml`'s edges as a set of `(src_repo, src label, dst_repo, dst label, kind, grain, evidence)`.
   - `test_without_the_line_the_flow_stops_at_the_edge` (criterion 2): the three call nodes each have `leaves` true, and no node has a `repo`. `graph impact` and the context pack built for `web` name no `backend` row of a gated grain.
   - `test_share_none_stops_the_flow`: `backend`'s pack set to `graph.share: none`.
@@ -649,9 +649,9 @@ def siblings(here: str) -> Iterator[Callable[[str], sqlite3.Connection | None]]
   - `test_card_lists_msg_and_grpc_entry_points`: `graph card` in `backend` lists the `msg` and `grpc` families.
   - `test_no_machine_detail_in_the_k9d_store_links_or_answers` (criterion 7): every `nodes`, `edges` and `provides`/`wants` value, every links row, and every flow `--json` reply matches none of these patterns: an absolute path (`^/` or `[A-Za-z]:\\`), an IPv4 address, `localhost`, a `:\d{2,5}\b` port, `://` or a 12-digit account id.
   - `test_frozen_outputs`: `test_graph_k9_csharp`'s and `test_graph_k9_node`'s expected edges, and `git diff --exit-code agentflow/tests/fixtures/explain/`, are unchanged (checked with `subprocess`).
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_graph_k9d.py`. Expected: PASS. Fix any task's code a failure points to, and add a unit test there for it first.
-- [ ] **Step 3: Run** `PYTEST agentflow/tests/test_graph_k9d.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_portability.py`. Expected: PASS.
-- [ ] **Step 4: Commit.** "Add the K9d fixture workspace and its end-to-end flow tests."
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_graph_k9d.py`. Expected: PASS. Fix any task's code a failure points to, and add a unit test there for it first.
+- [x] **Step 3: Run** `PYTEST agentflow/tests/test_graph_k9d.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_portability.py`. Expected: PASS.
+- [x] **Step 4: Commit.** "Add the K9d fixture workspace and its end-to-end flow tests."
 
 **Depends on:** Task 4, Task 5, Task 6, Task 7, Task 8, Task 13
 

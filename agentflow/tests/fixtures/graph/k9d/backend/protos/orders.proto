@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package shop;
+
+service Orders {
+  rpc Reserve (ReserveRequest) returns (ReserveReply);
+}
+
+message ReserveRequest {
+  string id = 1;
+}
+
+message ReserveReply {
+  bool ok = 1;
+}
