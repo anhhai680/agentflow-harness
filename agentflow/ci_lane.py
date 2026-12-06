@@ -6,7 +6,10 @@ step, plus the step's `forbid`. Each round is:
 
 1. Poll `gh pr checks` every `ci.poll_s` seconds (the first wait comes before the first poll, so a check that
    has not restarted yet is not read as this round's). A pause or a cancel ends the wait. GitHub reporting no
-   checks for `ci.appear_min` minutes, or any still pending after `ci.timeout_min`, is a `ci_failed` stop. With
+   checks for `ci.appear_min` minutes, or any still pending after `ci.timeout_min`, is a `ci_failed` stop, unless
+   GitHub calls the pull request `CONFLICTING`: it runs no pull-request CI on a branch that cannot merge, so the
+   target is brought in through the pipeline's `finish` sync and pushed (`ci_synced`, at most `ci.sync_rounds` since a
+   human's approval, then a `blocked` stop) and the round is watched again (`_conflict_sync`). With
    `ci.watch_max_h` above 0, checks still pending at `ci.timeout_min` are watched instead: the run is held
    (`run_held`, reason `ci_pending`, which frees its queue slot) for up to that many hours of wall-clock time, and
    a human is told once that nothing is needed. During the watch a `gh` error or no checks is no verdict; past its
@@ -49,7 +52,7 @@ from typing import TYPE_CHECKING, Literal
 from agentflow import auto_merge, claim_sync, overlays
 from agentflow.autonomy import AUTO_BY
 from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, effective_ci_paths, judge
-from agentflow.config import Config, Phase, Step
+from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
 from agentflow.gate_report import failed_paths
@@ -87,7 +90,7 @@ if TYPE_CHECKING:
 
 Outcome = Literal["done", "skipped", "stopped"]
 MergeOutcome = Literal["done", "stopped", "wait"]
-Verdict = Literal["pass", "fail", "stopped"]
+Verdict = Literal["pass", "fail", "stopped", "conflict"]
 GOOD = ("pass", "skipping")
 PENDING = ("pending",)
 JOB_LINK = re.compile(r"/actions/runs/(\d+)/job/(\d+)")
@@ -171,6 +174,10 @@ class CILane:
             verdict, detail, checks = self._wait(key, url)
             if verdict == "stopped":
                 return "stopped"
+            if verdict == "conflict":  # no CI can start until the target is merged in: sync, push, watch again
+                if self._conflict_sync(phase, key, url) != "wait":
+                    return "stopped"
+                continue
             if verdict == "pass":
                 if self._needs_evidence(self._pushed_sha()):  # CI's named checks stand in for the verify gates
                     verdict, detail, checks = self._evidence(key)
@@ -217,9 +224,10 @@ class CILane:
 
     def _stale_head(self, url: str) -> str:
         """Why the checks cannot be read yet ("" when they can): for an early draft, and for a pull request the
-        auto-merge synced (`auto_merge_synced`). GitHub's head for it must be the sha the runner pushed last, or its
-        checks may still be an older push's, and a pass for that head never counts."""
-        if not self._early and not any(e["type"] == "auto_merge_synced" for e in self.run.events.read()):
+        auto-merge synced (`auto_merge_synced`) or the watch synced because it conflicted (`ci_synced`). GitHub's head
+        for it must be the sha the runner pushed last, or its checks may still be an older push's, and a pass for that
+        head never counts."""
+        if not self._early and not any(e["type"] in ("auto_merge_synced", "ci_synced") for e in self.run.events.read()):
             return ""
         want = self._pushed_sha()
         if not want:  # `_finish_took` guarantees one for a real early PR: none is never read as a match
@@ -280,6 +288,8 @@ class CILane:
                     checks, error = [], str(exc)
                 if not checks and not error and deadline is None:  # none yet: GitHub has not seen the push, or no CI
                     if waited >= float(settings["appear_min"]):
+                        if not stale and self._syncs_conflicts() and self._mergeable(url) == "CONFLICTING":
+                            return "conflict", "", []
                         what = stale or f"GitHub reported no checks for {url}"
                         self._ci_stop(key, f"{what} after {waited:.0f} minutes.")
                         return "stopped", "", []
@@ -610,12 +620,34 @@ class CILane:
 
     def _merge_syncs(self, key: str) -> int:
         """The syncs the auto-merge made since a human last approved a stop on this step."""
+        return self._syncs_since_approval(key, "auto_merge_synced")
+
+    def _syncs_since_approval(self, key: str, event: str) -> int:
+        """The `event` syncs this step made since a human last approved a stop on it."""
         events = self.run.events.read()
         for index in range(len(events) - 1, -1, -1):
             if events[index]["type"] == "hitl_approved" and events[index].get("key") == key:
                 events = events[index + 1 :]
                 break
-        return sum(1 for e in events if e["type"] == "auto_merge_synced" and e.get("key") == key)
+        return sum(1 for e in events if e["type"] == event and e.get("key") == key)
+
+    def _syncs_conflicts(self) -> bool:
+        """Whether the watch syncs a conflicting pull request itself: a run's `ci` step does; a `pr_sync` record
+        keeps its own sync loop and counts (`pr_sync_run`), so its watch stops as before."""
+        return self.run.state.get("pipeline") != PR_SYNC_PIPELINE
+
+    def _conflict_sync(self, phase: Phase, key: str, url: str) -> Literal["wait", "stopped"]:
+        """GitHub runs no pull-request CI on a pull request that conflicts with its target, so no check would ever
+        appear: bring the target in through the pipeline's `finish` sync and push it (`ci_synced`), then watch again
+        ("wait"). At most `ci.sync_rounds` syncs since a human last approved a stop on this step, then a `blocked`
+        stop ("stopped")."""
+        used, limit = self._syncs_since_approval(key, "ci_synced"), int(self.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS))
+        if used >= limit:
+            self._ci_raise("blocked", key, f"{url} still conflicts with origin/{self.cfg.project.fork_from} after "
+                                           f"{used} sync(s), and GitHub runs no CI on a conflicting pull request.")
+            return "stopped"
+        status = self._sync_for("ci_synced", phase, key, "conflicts", used, url=url)
+        return "wait" if status == "wait" else "stopped"
 
     def _merge_sync(self, phase: Phase, key: str, url: str, reason: str) -> MergeOutcome:
         """Bring the target in and push it, because the pull request conflicts with it (`conflicts`) or the target
