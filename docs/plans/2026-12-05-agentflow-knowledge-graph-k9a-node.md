@@ -749,3 +749,13 @@ Not measured. These are observed values, not gates, and two facts of this run st
 - `agentflow graph build` and `graph status` refuse inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` is set, `error: AGENTFLOW_GRAPH_SNAPSHOT is not a run's graph snapshot`), so a build of another repository cannot be started from this step.
 
 To fill the four shares in (routes with a `handled_by` edge, symbols with a `calls` edge, the fallback edges' share of all `calls` edges, the store size before and after), run `agentflow graph build` outside a run on a repository with a Node backend, after upgrading to 3.46. The shares on the 24-file k9-node fixture are above.
+
+## Security
+
+The Task 9 whole-branch audit (security-auditor) reported four Medium availability findings. Each is a hostile repository costing time, never a wrong edge. A file that exceeds the worker's `PARSE_TIMEOUT_S` is lost and the worker restarts (`MAX_RESTARTS`).
+
+- Fixed: `graph_syntax.py` `_Walk` looked up each child's mark with a scan of the whole `marks` tuple, so a 20,000-name `implements` list cost about 2e8 comparisons. The marks are now one dict per node, keyed by the child's byte span (`test_a_long_implements_list_is_linear`).
+- Open: `graph_http.code_template` and `signature` (`graph_http.py:101`, `graph_screens.py`, `graph_http_script.py`) run regexes over the whole written route path before `ROUTE_PATH_MAX` is checked. Cost: O(path length x children) in the worker for a very long literal prefix over many routes. Not fixed in this change: the file is lost at the 10 s timeout, nothing is stored wrong. Follow-up: a `RAW_PATH_MAX` check before the template.
+- Open: `ScriptScope._through` (`graph_resolve.py`) loops over every import of a barrel for each unresolved ref, and the steps are not charged to `MAX_LOOKUPS`. Cost: refs x barrel imports in the engine process. Follow-up: charge each visited import and memoise `symbols` per name.
+- Open: `_methods_named` (`graph_resolve.py`) sorts before the `NAME_FALLBACK_MAX` check and rescans up to 3 files' defs for each ref. Cost: refs x methods. Follow-up: check the count first and memoise per name.
+- Accepted (nit): `_climb`, `_script_stores`' wire scan, `script_implementations` and `_route_base` are bounded by `MAX_SAME_NAME`, `MAX_WIRES`, `MAX_IMPL_FILES` and the 64-step scan.

@@ -781,9 +781,10 @@ class _Walk(Base):
                 if tag is not None and (tag.type == "member_expression" or self.text(tag)[:1].isupper()
                                         and tag.type == "identifier"):
                     marks = ((tag, "render"),)
+            labels = {(n.start_byte, n.end_byte): h for n, h in marks}  # one pass: a clause may name thousands of types
             for child in reversed(node.named_children):
                 if child != skip:
-                    stack.append((child, scope, next((h for n, h in marks if n == child), "")))
+                    stack.append((child, scope, labels.get((child.start_byte, child.end_byte), "")))
 
 
 # language -> the walker that reads its tree; a language with a grammar and no walker yet is not offered

@@ -190,6 +190,15 @@ def test_hostile_jsx_and_chains_are_bounded(exact):
     assert _refs(f, how="call") == {("this.ok", "K.m", "call")}
 
 
+def test_a_long_implements_list_is_linear(exact):
+    src = b"interface I {}\nclass C implements " + b", ".join(b"A%d" % i for i in range(20_000)) + b" { m() {} }\n"
+    t0 = time.monotonic()
+    f = exact.parse("api/many.ts", "typescript", src)
+    assert time.monotonic() - t0 < 2.0
+    assert not any(n.startswith("parser_") for n in f.notes)
+    assert {"C", "C.m"} <= {d.name for d in f.defs}
+
+
 # --- Express, Fastify and Koa routers (Task 2) ---
 
 # `place` is imported on line 2, so the references inside the arrow function are facts and the lines stay put
