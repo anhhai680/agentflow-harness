@@ -81,7 +81,7 @@ IMPORT_GATES = _js({
     "Model": ("mongoose", "sequelize", "sequelize-typescript"),
     "model": ("mongoose",)})
 
-# Messaging (K9d; C# only so far, read by `graph_msg_csharp`). A library's rows are read only in a file that has a `using` of
+# Messaging in C# (K9d; read by `graph_msg_csharp`; JavaScript and TypeScript are below). A library's rows are read only in a file that has a `using` of
 # one of its namespaces (`graph_http.imports_any`), so a method a project names `Publish` or `Subscribe` is not a message
 # library's unless its file says so.
 MSG_GATES = {"csharp": {  # library -> the `using` namespaces that turn its rows on
@@ -99,6 +99,20 @@ MSG_REGISTER = {"csharp": {"CreateProcessor": "servicebus", "BasicConsume": "rab
 MSG_PUBLISH_NAMED = {"csharp": {"CreateSender": "servicebus", "BasicPublish": "rabbitmq", "ProduceAsync": "kafka",
                                 "Produce": "kafka", "SendMessageAsync": "aws", "PublishAsync": "aws"}}
 
+# Messaging in JavaScript and TypeScript (K9d; read by `graph_msg_script`). A library's rows are read only in a file that imports
+# one of its modules (`gated`, with the library's key as the name); a decorator or a command class is also read only under the
+# name the library's module exports. IMPORT_GATES is not extended: every one of its names is read by a wiring table.
+MSG_MODULES = _js({"servicebus": ("@azure/service-bus",), "rabbitmq": ("amqplib", "amqplib/callback_api"),
+                   "kafka": ("kafkajs",), "aws": ("@aws-sdk/client-sqs", "@aws-sdk/client-sns"),
+                   "nest": ("@nestjs/microservices",)})
+MSG_DECORATORS = _js({"EventPattern": "nest", "MessagePattern": "nest"})  # a consumer on the method it decorates
+MSG_CONSUME_CALLS = _js({"createReceiver": "servicebus", "consume": "rabbitmq", "subscribe": "kafka",
+                         "ReceiveMessageCommand": "aws"})
+MSG_PUBLISH_CALLS = _js({"createSender": "servicebus", "publish": "rabbitmq", "sendToQueue": "rabbitmq",
+                         "send": "kafka", "SendMessageCommand": "aws", "PublishCommand": "aws",
+                         "emit": "nest"})  # nest's `.send("p")` is read only on a ClientProxy-typed receiver
+MSG_PROXY_TYPES = _js(frozenset({"ClientProxy"}))  # the type that makes `emit` and `send` a publish in a nest file
+
 HOW_RANK = {"inherit": 6, "construct": 5, "call": 4, "render": 3, "decorate": 2, "type": 1, "": 0}  # one per REF_HOWS
 
 
@@ -112,7 +126,12 @@ def gated(lang: str, name: str, imports: Sequence[Import]) -> bool:
 
     C# always may (its gate is the name, `graph_bind_csharp`'s module docstring). For JavaScript, an import must bind `name`
     from a module `IMPORT_GATES[lang][name]` lists (under any alias), or bind a default or namespace import of one, which
-    reaches it as `<alias>.<name>`; a name `IMPORT_GATES` does not list, and any other language, is never gated in."""
+    reaches it as `<alias>.<name>`; a name `IMPORT_GATES` does not list, and any other language, is never gated in.
+
+    A key of `MSG_MODULES` (a messaging library) is gated in by any import of one of its modules."""
+    libraries = MSG_MODULES.get(lang, {})
+    if name in libraries:
+        return any(i.module in libraries[name] for i in imports)
     if lang == "csharp":
         return True
     modules = IMPORT_GATES.get(lang, {}).get(name, ())

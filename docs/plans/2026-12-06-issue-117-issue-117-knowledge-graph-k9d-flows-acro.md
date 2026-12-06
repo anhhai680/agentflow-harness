@@ -395,16 +395,16 @@ MSG_PUBLISH_CALLS = _js({"createSender": "servicebus", "publish": "rabbitmq", "s
 - A row is read only when its module is imported (`graph_bind.gated`, extended to `MSG_MODULES`) or its decorator is imported from `@nestjs/microservices`. The handler, the lambda and the notes follow Task 6's rules.
 - Security: as in Task 6.
 
-- [ ] **Step 1: Write the failing tests** (`test_graph_msg_script.py`, through `graph_syntax.extract(path, data, "typescript")`, plus one `javascript` case)
+- [x] **Step 1: Write the failing tests** (`test_graph_msg_script.py`, through `graph_syntax.extract(path, data, "typescript")`, plus one `javascript` case)
   - `test_nest_event_and_message_patterns`: `@EventPattern("orders.placed") handle(...)` in class `OrdersController` gives `Route("msg", "", "orders.placed", ..., handler="OrdersController.handle")`. `this.client.emit("orders.placed", x)` on a `ClientProxy` field gives a `msg` call.
   - `test_amqplib_consume_and_publish`, `test_kafkajs_subscribe_and_send`, `test_service_bus_receiver_and_sender`, `test_aws_commands_last_segment_only`: one route and one call each, with the names fixed in each test.
   - `test_a_project_publish_without_the_import_is_no_fact`: `publish("x", "y")` with no `amqplib` import gives nothing.
   - `test_hostile_names_node`: the same four hostile inputs as Task 6, with the same results.
   - `test_javascript_reads_the_same`: the amqplib case in a `.js` file.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_msg_script.py`. Expected: FAIL.
-- [ ] **Step 3: Implement** the tables, the reader and the merge.
-- [ ] **Step 4: Run** `PYTEST agentflow/tests/test_graph_msg_script.py agentflow/tests/test_graph_syntax_node.py agentflow/tests/test_graph_bind.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_portability.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Read Node message consumers and publishes, gated by the libraries' imports."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_msg_script.py`. Expected: FAIL.
+- [x] **Step 3: Implement** the tables, the reader and the merge.
+- [x] **Step 4: Run** `PYTEST agentflow/tests/test_graph_msg_script.py agentflow/tests/test_graph_syntax_node.py agentflow/tests/test_graph_bind.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_portability.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Read Node message consumers and publishes, gated by the libraries' imports."
 
 **Depends on:** Task 1
 
