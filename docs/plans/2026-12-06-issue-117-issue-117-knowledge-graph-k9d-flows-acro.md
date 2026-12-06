@@ -264,15 +264,15 @@ def http_gated(links: LinkSet, calls) -> LinkSet   # drops every GATED_GRAINS ro
 - First pass: every fresh pair runs `link(offer, ask)` with `declared=False`. Second pass: each fresh declared pair runs `link(offer, ask, declared=True, shared_types=...)`, and its rows replace the first pass's rows for that pair. `shared_types` is the union of `type_names(Q)` over every third member Q (neither end) such that both ends reach Q. An end reaches Q through a `module` row with provider Q, or an npm or Go `package` row with provider Q (`graph_link.FILE_ECOSYSTEMS`), among the first pass's rows and the kept pairs' rows. Each Q's `type_names` is read once a relink, through `_read`'s deadline check and memo (a new `what` of `"types"`). A Q whose read fails adds no names, and the pair is still joined.
 - Security: Q's store is already open as hostile input (`_open`). `type_names` checks every name, and its `sqlite3.Error` is caught as `_READ_ERRORS`.
 
-- [ ] **Step 1: Write the failing tests.** Use the K9d fixture pieces that Task 14 adds, but in `tmp_path`: three repositories built here with `git_repo`. `contracts` is a C# package (a `.csproj` with `PackageId`, and `OrderPlaced` in namespace `Orders.Contracts`). `web` and `backend` each reference it and write `using Orders.Contracts;`. Hand-written facts are fine: no grammar is needed when the facts are put straight into the store, as `test_graph_flow_k9b.build` does.
+- [x] **Step 1: Write the failing tests.** Use the K9d fixture pieces that Task 14 adds, but in `tmp_path`: three repositories built here with `git_repo`. `contracts` is a C# package (a `.csproj` with `PackageId`, and `OrderPlaced` in namespace `Orders.Contracts`). `web` and `backend` each reference it and write `using Orders.Contracts;`. Hand-written facts are fine: no grammar is needed when the facts are put straight into the store, as `test_graph_flow_k9b.build` does.
   - `test_a_type_name_row_needs_a_shared_package`: with `web -> backend` declared, a `msgcall:type:OrderPlaced` want in `web` and a `msg:type:OrderPlaced` route in `backend` give one `message` row.
   - `test_a_copied_type_gives_no_row_even_when_declared`: the same, but each repository defines `OrderPlaced` itself and neither references `contracts`. No `message` row is made (Decision 50).
   - `test_every_declared_pair_is_joined_again_at_every_relink`: after `relink()`, `relink(focus=<contracts id>)` has `joined >= 1` for `(backend, web)`, and drops the `msg:type:` row once `contracts` no longer defines the type and is rebuilt.
   - `test_relink_counts_with_a_declared_line`: two `relink()` calls in a row, with nothing changed and one line declared, give `joined == 1` the second time.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_workspace.py`. Expected: FAIL.
-- [ ] **Step 3: Implement** the two passes, `shared_types` and the rejoin rule. Then update the existing counts Decision 9 names, and only those.
-- [ ] **Step 4: Run** `PYTEST agentflow/tests/test_graph_workspace.py agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_refresh_run.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Join declared pairs again at every relink, with the type names of the packages they share."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_workspace.py`. Expected: FAIL.
+- [x] **Step 3: Implement** the two passes, `shared_types` and the rejoin rule. Then update the existing counts Decision 9 names, and only those.
+- [x] **Step 4: Run** `PYTEST agentflow/tests/test_graph_workspace.py agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_refresh_run.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Join declared pairs again at every relink, with the type names of the packages they share."
 
 **Depends on:** Task 3
 

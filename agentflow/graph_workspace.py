@@ -514,13 +514,44 @@ def _builds_of(conn: sqlite3.Connection, checkout: Path) -> bool:
 
 
 def _read(store: _Store, what: str, deadline: float | None) -> object:
-    """The store's offer or ask, read once, with the deadline checked before it and every
-    `graph_store.CHECK_EVERY` rows of it; raises what the read raises (the caller drops the store)."""
+    """The store's offer, ask or type names (`what` is `"offer"`, `"ask"` or `"types"`), read once, with the deadline
+    checked before it and, for an offer or an ask, every `graph_store.CHECK_EVERY` rows of it; raises what the read
+    raises (the caller drops the store)."""
     if what not in store.reads:
         _check(deadline)
-        reader: Callable = graph_store.offer if what == "offer" else graph_store.ask
-        store.reads[what] = reader(store.conn, store.member.id, check=functools.partial(_check, deadline))
+        if what == "types":
+            store.reads[what] = graph_store.type_names(store.conn)
+        else:
+            reader: Callable = graph_store.offer if what == "offer" else graph_store.ask
+            store.reads[what] = reader(store.conn, store.member.id, check=functools.partial(_check, deadline))
     return store.reads[what]
+
+
+def _reaches(rows: Sequence[graph_link.Row]) -> dict[str, set[str]]:
+    """For each consumer, the providers it takes code from: a `module` row, or a `package` row of an ecosystem where
+    the package is the module (`graph_link.FILE_ECOSYSTEMS`: npm, Go)."""
+    reach: dict[str, set[str]] = {}
+    for row in rows:
+        if row.grain == "module" or (row.grain == "package" and any(
+                row.key.startswith(f"pkg:{eco}/") for eco in graph_link.FILE_ECOSYSTEMS)):
+            reach.setdefault(row.consumer, set()).add(row.provider)
+    return reach
+
+
+def _shared_types(ends: tuple[str, str], reach: dict[str, set[str]], stores: dict[str, _Store],
+                  failed: set[str], deadline: float | None) -> frozenset[str]:
+    """The type names of every third member both ends of the pair reach (`_reaches`), each read once a relink. A
+    member whose read fails adds no names: the pair is still joined (and `BuildError(TIMED_OUT)` still propagates)."""
+    provider, consumer = ends
+    names: set[str] = set()
+    for third in sorted((reach.get(provider, set()) & reach.get(consumer, set())) - set(ends) - failed):
+        try:
+            names |= _read(stores[third], "types", deadline)  # type: ignore[arg-type]
+        except graph_build.BuildError:
+            raise
+        except _READ_ERRORS:
+            stores[third].reads["types"] = frozenset()  # not read again this relink
+    return frozenset(names)
 
 
 def relink(focus: str | None = None, *, deadline: float | None = None) -> RelinkResult:
@@ -571,7 +602,10 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
     """The new links from the open `stores`, the counts of pairs joined and kept, and the ids whose read failed.
 
     `calls` holds the `(consumer id, provider id)` pairs a `workspace.calls` line declares (`call_pairs`): only those
-    are joined with HTTP rows, and a pair whose recorded `calls` differs from it is joined again."""
+    are joined with HTTP, gRPC and message rows, and each is joined again at every relink, whatever its digests are and
+    whether or not `focus` is on it (its message rows depend on the type names of third members). Two passes: every
+    fresh pair is joined without the declared rows, then each declared one again with them and with the type names
+    of the third members both its ends reach, its rows replacing the first pass's."""
     ids = sorted(stores)
     old_rows: dict[tuple[str, str], list[graph_link.Row]] = {}
     for row in old.rows:
@@ -588,7 +622,9 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
             same = (before is not None and before.provider_digest == stores[provider].repo.digest
                     and before.consumer_digest == stores[consumer].repo.digest
                     and before.calls == ((consumer, provider) in calls))
-            if focus is not None and focus not in ends:
+            if (consumer, provider) in calls:
+                fresh.append(ends)
+            elif focus is not None and focus not in ends:
                 if before is not None:
                     kept.append(ends)  # joined at another repository's relink: left as it was
             elif same:
@@ -620,13 +656,22 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
         if not failed.isdisjoint(ends):
             continue
         provider, consumer = ends
-        declared = (consumer, provider) in calls
-        rows, note = graph_link.link(stores[provider].reads["offer"], stores[consumer].reads["ask"],  # type: ignore[arg-type]
-                                     declared=declared)
+        rows, note = graph_link.link(stores[provider].reads["offer"], stores[consumer].reads["ask"])  # type: ignore[arg-type]
         pairs[ends] = graph_links.Pair(provider, consumer, stores[provider].repo.digest,
-                                       stores[consumer].repo.digest, note, declared)
+                                       stores[consumer].repo.digest, note, False)
         rows_of[ends] = rows
         joined += 1
+    reach = _reaches([row for ends in sorted(rows_of) for row in rows_of[ends]])
+    for ends in fresh:
+        provider, consumer = ends
+        if (consumer, provider) not in calls or ends not in pairs:
+            continue
+        shared = _shared_types(ends, reach, stores, failed, deadline)
+        rows, note = graph_link.link(stores[provider].reads["offer"], stores[consumer].reads["ask"],  # type: ignore[arg-type]
+                                     declared=True, shared_types=shared)
+        pairs[ends] = graph_links.Pair(provider, consumer, stores[provider].repo.digest,
+                                       stores[consumer].repo.digest, note, True)
+        rows_of[ends] = rows
     out: list[graph_link.Row] = []
     cut = 0
     for ends in sorted(pairs):
