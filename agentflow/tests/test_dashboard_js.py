@@ -2347,14 +2347,20 @@ def test_graph_picker_without_repos():
     assert js(["graph.js"], "graphViewNames(false)", None) == ["module", "flow", "trace"]
     assert js(["graph.js"], "graphViewNames(true)", None) == ["module", "flow", "trace", "repos"]
     assert js(["graph.js"], "args.map(graphShows)", ["repos", "module", "flow", "trace"]) == [
-        {"target": False, "depth": False}, {"target": True, "depth": True}, {"target": True, "depth": True},
-        {"target": True, "depth": False}]
+        {"target": False, "depth": False, "direction": False}, {"target": True, "depth": True, "direction": False},
+        {"target": True, "depth": True, "direction": True}, {"target": True, "depth": False, "direction": False}]
     # each parameter once, a target the repos view does not take, a depth only where the server takes one, no target no request
     assert js(["graph.js"], "graphQuery('repos', 'x', '3')", None) == "view=repos"
     assert js(["graph.js"], "graphQuery('module', 'a b&c', '2')", None) == "view=module&target=a+b%26c&depth=2"
     assert js(["graph.js"], "graphQuery('trace', 'item:web', '2')", None) == "view=trace&target=item%3Aweb"
     assert js(["graph.js"], "graphQuery('flow', 'x', '')", None) == "view=flow&target=x"
     assert js(["graph.js"], "[graphQuery('module', '', ''), graphQuery('flow', '   ', '2')]", None) == [None, None]
+    # a direction only for a flow, and only `in` (out is the server's default)
+    assert js(["graph.js"], "graphQuery('flow', 'x', '', 'in')", None) == "view=flow&target=x&direction=in"
+    assert js(["graph.js"], "graphQuery('flow', 'x', '', 'out')", None) == "view=flow&target=x"
+    assert js(["graph.js"], "graphQuery('module', 'x', '2', 'in')", None) == "view=module&target=x&depth=2"
+    assert js(["graph.js"], "graphQuery('trace', 'x', '', 'in')", None) == "view=trace&target=x"
+    assert js(["graph.js"], "graphUi.direction", None) == "out"
 
 
 def test_graph_js_labels_are_text():

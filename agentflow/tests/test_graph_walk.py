@@ -260,15 +260,16 @@ def label_edges(sub) -> set[tuple[str, str, str, bool]]:
     return {(name[e.src], name[e.dst], e.kind, e.heuristic) for e in sub.edges}
 
 
-def test_flow_from_a_route_steps_to_its_file(conn):
+def test_flow_from_a_route_starts_at_its_handler(conn):
     sub = graph_walk.flow(conn, target(conn, "flow", ROUTE), 4, 60, None, "")
     nodes, edges = by_label(sub), label_edges(sub)
-    assert nodes["route GET /users/_"].layer == 0 and nodes["file api/routes.py"].layer == 0
-    assert ("file api/routes.py", "route GET /users/_", "contains", False) in edges
-    assert ("symbol get_user", "symbol RunCapHold", "references", True) in edges  # dashed: a heuristic edge
-    assert nodes["symbol RunCapHold"].layer == 1
-    assert ("file api/routes.py", "file pkg/slots.py", "imports", False) in edges
-    assert not sub.stopped
+    assert nodes["route GET /users/_"].layer == 0 and nodes["symbol get_user"].layer == 0
+    assert "file api/routes.py" not in nodes  # no walk starts at a whole file for a route any more
+    assert ("route GET /users/_", "symbol get_user", "handled_by", True) in edges  # the walk-time handler: dashed
+    assert nodes["symbol RunCapHold"].layer == 1  # Python is a fallback language: a reference is a step
+    assert ("symbol get_user", "symbol RunCapHold", "references", True) in edges
+    assert sub.fallback == ("python",)
+    assert not sub.stopped and sub.more == 0
     shallow = graph_walk.flow(conn, target(conn, "flow", ROUTE), 0, 60, None, "")  # the walk stops at depth
     assert {n.layer for n in shallow.nodes} == {0} and "symbol RunCapHold" not in by_label(shallow)
     keys = {n.key for n in shallow.nodes}
@@ -280,8 +281,8 @@ def test_flow_from_a_symbol_and_a_file(conn):
     from_file = graph_walk.flow(conn, target(conn, "flow", "api/routes.py"), 4, 60, None, "")
     assert by_label(from_symbol)["symbol get_user"].layer == 0
     assert by_label(from_file)["file api/routes.py"].layer == 0
-    for sub in (from_symbol, from_file):
-        assert ("file api/routes.py", "file pkg/slots.py", "imports", False) in label_edges(sub)  # an exact edge
+    assert by_label(from_file)["symbol get_user"].layer == 0  # a file starts with its top-level symbols
+    assert ("file api/routes.py", "symbol get_user", "contains", False) in label_edges(from_file)
     assert "file misc/dup.py" not in by_label(from_symbol)  # the other `get_user` is not this one's file
 
 

@@ -80,7 +80,7 @@ _SCHEMA = (
     "CREATE INDEX nodes_path ON nodes (path)",
     "CREATE TABLE edges (src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT NOT NULL, confidence TEXT NOT NULL,"
     " origin TEXT NOT NULL, PRIMARY KEY (src, dst, kind, origin))",
-    "CREATE INDEX edges_dst ON edges (dst)",
+    "CREATE INDEX edges_dst_kind ON edges (dst, kind)",  # K9b: the walk reads a node's edges in by kind
     "CREATE INDEX edges_origin ON edges (origin)",
     "CREATE TABLE ignore_files (directory TEXT PRIMARY KEY, text TEXT NOT NULL)",
     "CREATE VIRTUAL TABLE search USING fts5(node_id UNINDEXED, name, words, path, text, tokenize='unicode61')",
@@ -338,6 +338,8 @@ def begin(path: Path, fresh: bool = False, *, checkout: Path | None = None) -> t
             conn.execute("INSERT INTO meta (key, value) VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
         conn.execute("PRAGMA synchronous = OFF")  # `publish` syncs the file once, at the end
         conn.execute("BEGIN")
+        conn.execute("CREATE INDEX IF NOT EXISTS edges_dst_kind ON edges (dst, kind)")  # a store of before K9b has `edges_dst`
+        conn.execute("DROP INDEX IF EXISTS edges_dst")
     except BaseException:
         if conn is not None:
             conn.close()
@@ -560,6 +562,84 @@ def incoming(conn: sqlite3.Connection, node_id: str, kinds: Sequence[str], *, or
                         " AND (? = '' OR substr(origin, 1, length(?)) != ?) ORDER BY src",
                         (node_id, *kinds, origin_not_under, origin_not_under, origin_not_under))
     return [row[0] for row in rows]
+
+
+_EDGE_COLUMNS = "src, dst, kind, confidence, origin"
+
+
+def _edges_at(conn: sqlite3.Connection, near: str, far: str, node_id: str, kinds: Sequence[str],
+              cap: int) -> tuple[list[Edge], int]:
+    """The edges that touch `node_id` at the `near` column, one per (`far` end, kind) with `exact` kept over any other
+    confidence, sorted by kind and far end; the first `cap` of them and how many there were. A row of another type is
+    skipped, never raised."""
+    if not kinds:
+        return [], 0
+    marks = ", ".join("?" for _ in kinds)
+    rows = conn.execute(f"SELECT {_EDGE_COLUMNS} FROM edges WHERE {near} = ? AND kind IN ({marks})"
+                        f" ORDER BY kind, {far}, (confidence = 'exact') DESC, origin", (node_id, *kinds))
+    out: list[Edge] = []
+    total = 0
+    last: tuple[str, str] | None = None
+    for row in rows:
+        if not _typed(row, _EDGE_TYPES):
+            continue
+        edge = Edge(*row)
+        key = (edge.kind, edge.dst if far == "dst" else edge.src)
+        if key == last:
+            continue
+        last = key
+        total += 1
+        if len(out) < cap:
+            out.append(edge)
+    return out, total
+
+
+def edges_from(conn: sqlite3.Connection, node_id: str, kinds: Sequence[str],
+               cap: int = NEIGHBOURS_MAX) -> tuple[list[Edge], int]:
+    """The edges starting at `node_id` of one of `kinds`, sorted (kind, dst, origin), one per (dst, kind) keeping
+    `exact` over `heuristic`: at most `cap`, and the number there were. A row of another type is skipped."""
+    return _edges_at(conn, "src", "dst", node_id, kinds, cap)
+
+
+def edges_to(conn: sqlite3.Connection, node_id: str, kinds: Sequence[str],
+             cap: int = NEIGHBOURS_MAX) -> tuple[list[Edge], int]:
+    """`edges_from` for the edges ending at `node_id`, sorted (kind, src, origin) (`edges_dst_kind` serves it)."""
+    return _edges_at(conn, "dst", "src", node_id, kinds, cap)
+
+
+def file_row(conn: sqlite3.Connection, path: str) -> FileRow | None:
+    """The `files` row of `path`; `None` when there is none, or when it holds a value of another type."""
+    row = conn.execute("SELECT path, blob, mode, lang, state, version, note FROM files WHERE path = ?", (path,)).fetchone()
+    if row is None or not _typed(row, (str,) * 7):
+        return None
+    return FileRow(*row)
+
+
+def nodes_of(conn: sqlite3.Connection, kind: str, *, name: str | None = None, cap: int) -> list[Node]:
+    """The nodes of `kind` (and `name`, when given) whose trust is not `model`, sorted by id, at most `cap`. A row of
+    another type is skipped."""
+    sql = f"SELECT {_NODE} FROM nodes WHERE kind = ? AND trust != 'model'"
+    params: list[object] = [kind]
+    if name is not None:
+        sql += " AND name = ?"
+        params.append(name)
+    out: list[Node] = []
+    for row in conn.execute(sql + " ORDER BY id", params):
+        if len(out) >= cap:
+            break
+        if _typed(row, _NODE_TYPES):
+            out.append(Node(*row))
+    return out
+
+
+def distinct_ends(conn: sqlite3.Connection, kind: str, end: str, cap: int) -> tuple[list[str], int]:
+    """The distinct ids at the `end` (`"src"` or `"dst"`) of the edges of `kind`, sorted, at most `cap`, and how many
+    there were. A value that is not text is skipped."""
+    if end not in ("src", "dst"):
+        raise ValueError("end is src or dst")
+    ids = [row[0] for row in conn.execute(f"SELECT DISTINCT {end} FROM edges WHERE kind = ? ORDER BY {end}", (kind,))
+           if type(row[0]) is str]
+    return ids[:cap], len(ids)
 
 
 def drop_file(conn: sqlite3.Connection, path: str) -> None:

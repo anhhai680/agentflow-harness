@@ -232,8 +232,9 @@ items:
     depends_on: [agentflow-knowledge-graph-k9a-cs]
     notes: "Spec §1, §2, §4 for TypeScript and JavaScript; Decisions 23 and 33 to 42. Security overlay (worker readers)."
   - id: agentflow-knowledge-graph-k9b
+    plan: docs/plans/2026-12-06-agentflow-knowledge-graph-k9b-agentflow-knowledge-graph-k9b.md
     title: "Spec: knowledge graph slice K9b — the flow and the card"
-    status: backlog
+    status: done
     spec: docs/specs/agentflow-knowledge-graph-k9b.md
     depends_on: [agentflow-knowledge-graph-k9a-cs]
     notes: "K9 proposal §3, §7 (MCP part), C1, C2, C4. The prompt part of §7 is K9b-ctx. Security overlay (agents.py, sibling stores through repo)."

@@ -15,6 +15,7 @@ import pytest
 from agentflow.agents import (
     BASH_OUTPUT_ENV,
     EDIT_TOOLS,
+    GRAPH_BARE,
     GRAPH_READ,
     GRAPH_SNAPSHOT_ENV,
     READ_ONLY_ALLOW,
@@ -1737,13 +1738,16 @@ def graph_fields(tmp_path: Path, cmd: str = GRAPH_CMD) -> dict:
     return {"graph_snapshot": tmp_path / "runs/r/graph.sqlite", "graph_cmd": cmd, "graph_dir": tmp_path / "graph"}
 
 
-def test_read_only_role_gets_seven_graph_rules():
-    assert GRAPH_READ == ("status", "query", "show", "why", "impact")
+def test_graph_allow_lists_flow_and_card():
+    assert GRAPH_READ == ("status", "query", "show", "why", "impact", "flow", "card")
+    assert GRAPH_BARE == ("status", "impact", "card")
     cmd = GRAPH_CMD
     assert graph_allow(cmd) == [f"Bash({cmd} graph status)", f"Bash({cmd} graph status *)", f"Bash({cmd} graph query *)",
                                 f"Bash({cmd} graph show *)", f"Bash({cmd} graph why *)", f"Bash({cmd} graph impact)",
-                                f"Bash({cmd} graph impact *)"]
-    assert not any("build" in rule for rule in graph_allow(cmd))
+                                f"Bash({cmd} graph impact *)", f"Bash({cmd} graph flow *)", f"Bash({cmd} graph card)",
+                                f"Bash({cmd} graph card *)"]
+    for word in ("build", "diagram", "mcp"):
+        assert not any(word in rule for rule in graph_allow(cmd))
 
 
 def test_a_read_only_role_call_allows_graph_impact(claude, call, tmp_path):

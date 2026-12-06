@@ -12,10 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import PYTHON_CONFIG, run_git
+import test_graph_cli as base
 import test_graph_workspace as wks
 from test_graph_context import BACKLOG, LESSONS, GraphRepo, git_commit
 
-from agentflow import (agents, graph_build, graph_links, graph_parse, graph_pin, graph_store, graph_workspace, pack, pipeline,
+from agentflow import (agents, flow, graph_build, graph_links, graph_parse, graph_pin, graph_store, graph_workspace, pack, pipeline,
                        run_control, state)
 from agentflow.config import GraphPolicy, WorkSource, load_config
 from agentflow.pipeline import RunOptions, start
@@ -904,3 +905,29 @@ def test_release_removes_both_ask_copies(workspace):
     assert links.is_file() and graph_pin.snapshot_path(run) is not None and run.state["graph"]["links"]["rows"] > 0
     graph_pin.release(run)
     assert not links.exists() and not (run.dir / graph_pin.SNAPSHOT).exists()
+
+
+def test_read_only_role_runs_flow_on_the_snapshot(tmp_path, monkeypatch, capsys):
+    """`graph flow` and `graph card` read the run's pinned snapshot (a file added after the pin is not in it); `graph build` is refused."""
+    root = base.make_repo(tmp_path / "repo")
+    monkeypatch.chdir(root)
+    cfg = load_config(root / ".agentflow" / "config.yaml")
+    graph_build.build(root, cfg, download=False)
+    snapshot = base.pinned(root)
+    base.commit_file(root, "later.py", b"def later():\n    return 1\n")
+    graph_build.build(root, cfg, download=False)
+    monkeypatch.setenv(graph_pin.ENV, str(snapshot))
+    monkeypatch.setenv("AGENTFLOW_RUN", base.RUN_ID)
+
+    def cli(*argv: str) -> tuple[int, str]:
+        code = flow.main(list(argv))
+        return code, capsys.readouterr().out
+
+    code, out = cli("graph", "flow", "pkg/cap.py")
+    assert code == 0 and out.startswith("flow out from ")
+    code, out = cli("graph", "flow", "later.py")  # only the live store has it
+    assert code == 1 and out.startswith("error:")
+    code, out = cli("graph", "card")
+    assert code == 0 and out.startswith("card ")
+    code, out = cli("graph", "build")
+    assert code == 1 and "cannot run inside an agentflow run" in out

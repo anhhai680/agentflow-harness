@@ -11,6 +11,15 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ### Added
 
+- `agentflow graph flow TARGET` prints what a route's handler calls, stores, renders and binds (or, with `--direction in`, what reaches a symbol) as an ASCII outline, with `--depth`, `--max-nodes`, `--all-edges`, `--why` (pointers to the docs, items and runs that explain each node), `--include-tests` and `--json`. A route in a language with no call facts yet falls back to a walk-time handler and `references` steps, all marked `heuristic`.
+- `agentflow graph card` prints the repository on one page: its entry points by owner, entities, packages and tests count.
+- The MCP server has `graph_flow` and `graph_card` tools; every tool takes `format` (`outline` or `json`) and `repo` (an indexed repository of your workspace whose `graph.share` is not `none`), and `graph_diagram` takes `direction`.
+- Read-only roles in a run may run `graph flow` and `graph card` on the run's snapshot.
+
+### Changed
+
+- `graph diagram flow` and the Graph tab now start at a route's handler instead of its whole file, and take `direction` (`out` or `in`); a branching node's label shows `(N bindings)` and a leaving one `(leaves)`.
+- The store's `edges_dst` index is replaced by `edges_dst_kind` on the next write-open (no schema bump); run `agentflow graph build` once.
 - The knowledge graph ties Express, Fastify, Koa and NestJS routes to their handlers and Next.js, React Router, Angular and Vue screens to their components, and records `calls`, `inherits`, `binds` (NestJS providers, CQRS handlers, implementations), `stores` (TypeORM, Mongoose, Sequelize) and `renders` edges for TypeScript and JavaScript.
 - An untyped JavaScript call whose method name at most 3 methods share is a `heuristic` `calls` edge to each.
 

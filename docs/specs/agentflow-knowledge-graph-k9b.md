@@ -129,7 +129,10 @@ K9 Success criterion 3 holds by construction: every step out has its reverse ste
 language is not in it, or that was read coarsely, is a **fallback file**:
 
 - **The walk-time handler.** A route with no `handled_by` edge is handled by the innermost symbol of its file whose
-  span holds the route's line, else the first symbol that starts within `graph_resolve.HANDLER_WINDOW` lines below it
+  span holds the route's line (a **type** is never that symbol: one with members named `<name>.<x>` in its file is
+  skipped, so a route line inside a class body, as with Spring or NestJS annotations, falls through to the window rule
+  and finds the method below it, as `graph_resolve`'s methods-only `handled_by` rule does; Decision 11), else the first
+  symbol that starts within `graph_resolve.HANDLER_WINDOW` lines below it
   (a decorator sits above its function), as a `heuristic` `handled_by` edge in the answer only. The store is not
   written. This applies to a route in any language, so a C# route K9a-cs could not tie (a top-level local function)
   gets the same treatment.
@@ -158,7 +161,10 @@ more for a route.
 
 `--depth` defaults to 4 (1 to 8, `DEPTHS["flow"]`), `--max-nodes` to 60 (1 to 300), and `HARD_STOP` holds. A node
 whose children the depth or the cap left out carries `cut`: how many distinct step targets were not added under it.
-The answer's `more` counts nodes the cap dropped in all, and `stopped` stays K6's `HARD_STOP` flag.
+The answer's `more` counts nodes the cap dropped in all, and `stopped` stays K6's `HARD_STOP` flag. The walk applies
+the cap itself: it keeps `max_nodes` nodes in breadth-first order, computes each node's `cut` against that cap, and
+sets `Subgraph.more` to the distinct nodes it found past the cap (up to the hard stop). `flow_lines` and `flow_json`
+keep their signatures and read `sub.more`; `graph_diagram.build` adds `sub.more` to its own "and N more" count.
 
 ### 6. HTTP calls in the walk
 
@@ -241,9 +247,10 @@ As C4, for this slice:
   lines and then one `cut: N more lines` line; `json` is the CLI's `--json` stdout, byte for byte, never cut. The
   default is `outline` for `graph_flow` and `graph_card` and `json` for K8's six, so their replies are unchanged.
 - **Every tool gains `repo`**: a workspace member's id, else a label exactly one member has. The server resolves it to
-  one indexed member whose store exists (`graph_workspace.members`), and runs the same subcommand with that member's
-  main checkout as its repository and `graph_workspace.settings_for(member)` as its graph settings, never the
-  sibling's pack. The sibling's store is opened as hostile input, as `graph_workspace` opens it. A `repo` naming the
+  one indexed member whose store exists and whose `Member.share` is not `none` (`graph_workspace.members`; `share` is
+  read fail-closed, Decision 9), and runs the same subcommand with that member's main checkout as its repository and
+  no pack: `settings_for` is not called, and `status` prints no `behind` (Decision 8). The sibling's store is opened
+  as hostile input, as `graph_workspace` opens it. A `repo` naming the
   served repository is the same as none. The two refusals and their fixed texts are C4's, and neither echoes the
   value: `no such indexed repository in the workspace` (also with `workspace.graph` off) and, inside a run for any
   other repository, `cannot read another repository inside an agentflow run`.
@@ -252,8 +259,8 @@ As C4, for this slice:
 
 ### 11. In a run
 
-`agents.GRAPH_READ` gains `flow` and `card`, so a read-only role may run `graph flow` and `graph card` on the pinned
-snapshot, through `graph_allow` and only for a command `graph_cmd_ok` passes. They read the snapshot and pinned links
+`agents.GRAPH_READ` gains `flow` and `card`, and `GRAPH_BARE` gains `card` (it takes no argument), so a read-only role
+may run `graph flow` and `graph card` on the pinned snapshot, through `graph_allow` and only for a command `graph_cmd_ok` passes. They read the snapshot and pinned links
 only. No prompt text changes in K9b: the context pack, its `_ASK` line and `{context}` are K9b-ctx's.
 
 ### 12. The store
@@ -286,10 +293,15 @@ git diff --exit-code agentflow/tests/fixtures/explain/
 
 ## Contracts
 
-Deltas to the K9 proposal's C1, C2 and C4; everything else there holds.
+Deltas to the K9 proposal's C1, C2, C4 and C6; everything else there holds. The API review (2026-12-06) made the
+shapes below exact; what it could not settle (the base branch and `graph.share` of a `repo`) is Decisions 8 and 9. Two audiences stay apart, as the proposal's
+Contracts say: the CLI's and the MCP tools' answers name nodes by store node id and carry `path:line`, `why` and tests;
+the dashboard's `as_json` names nodes by diagram id and gains only the three drawing fields of §9. Neither carries a
+node's text, a summary, a doc's prose or a model-written answer.
+
+### The walk (`graph_walk.py`)
 
 ```python
-# graph_walk.py
 DIRECTIONS = ("out", "in")
 CALL_FACT_LANGS = ("csharp",)     # K9a-node and K9c extend it
 TESTS_MAX = 20
@@ -297,27 +309,195 @@ WHY_PER_NODE = 3
 # Why, DNode's new fields, DEdge.count and Subgraph.direction/tests/tests_total: as C1. DEdge.proposed stays False (K9d).
 # DNode.kind gains "call" (§6). DEdge.kind gains "http" (§6) beside K6's "link"; neither is a store edge kind.
 # Subgraph gains: fallback: tuple[str, ...] = ()   # the languages §3's rules were used for, sorted
+# Subgraph gains: more: int = 0   # flow only (§5): distinct nodes found past max_nodes, up to the hard stop
+# TAKES["flow"] stays ("route", "symbol", "file"); resolve() is unchanged.
 def flow(conn, root: Target, depth: int, max_nodes: int, links: LinkSet | None, here: str, *,
          direction: str = "out", all_edges: bool = False, why: bool = False,
          include_tests: bool = False) -> Subgraph
-
-# graph_report.py (pure over a Subgraph and the card's rows)
-def flow_lines(sub: Subgraph, target: str, commit: str) -> list[str]     # §7
-def flow_json(sub: Subgraph, target: str, commit: str) -> dict          # C2, plus "fallback": [...]
-def card_lines(card: Card) -> list[str]                                 # §8
-def card_json(card: Card) -> dict                                       # C2's card object
-
-# graph_card.py (reads the store; no clock)
-CARD_OWNERS, CARD_ROWS, CARD_ENTITIES, CARD_PACKAGES = 40, 25, 50, 50
-def card(conn, label: str) -> Card
-
-# graph_mcp.py
-REPLY_MAX_LINES = 200
+    # ValueError for a direction not in DIRECTIONS (a caller's bug; the CLI, MCP and /api/graph check it first).
+    # A store row that cannot be read is skipped, never raised (the store is untrusted).
+def handlers(conn, route: Node) -> tuple[tuple[Node, bool], ...]
+    # (handler, heuristic) for a route node: its `handled_by` targets by node id, each with its stored confidence;
+    # else §3's walk-time handler as one heuristic entry; else (). The one rule flow, graph_card and K9b-ctx share.
+def owner(conn, symbol: Node) -> Node | None
+    # the type declaring `symbol`: the symbol named by its name's part before the last dot, in its file (§1's
+    # interface-hop rule); None for a top-level function. The card's owner rule (§8).
 ```
 
-C2's flow JSON gains `"fallback": ["python"]` (`[]` when none). A `call` node's `id` is its walk id (§6), `key` its
-`call:` key, and `kind` `"call"`. C2's card object holds as written, with `"repo"` the served repository's label
-(`graph_impact.label`, or `""` with no workspace).
+A walk's edges keep their real direction in both directions (caller → callee, §2). A `DEdge` is `heuristic` when its
+stored confidence is, and always for a walk-time inference (the walk-time handler, a fallback step, an `http` edge, a
+call's route match).
+
+### The card (`graph_card.py`, reads the store; no clock)
+
+```python
+CARD_OWNERS, CARD_ROWS, CARD_ENTITIES, CARD_PACKAGES = 40, 25, 50, 50
+CARD_DOCS = 3                     # docs pointers per entity
+FAMILIES = ("http", "grpc", "screen", "msg", "cmd", "job")  # §8's key families, in the card's order; a route key's
+                                  # text before its first ":". A route of no family here is not an entry point.
+
+@dataclass(frozen=True)
+class Handler:
+    id: str                       # store node id
+    label: str                    # graph_diagram.clean
+    path: str
+    line: int
+    heuristic: bool               # a heuristic `handled_by` edge or the walk-time handler (§3)
+
+@dataclass(frozen=True)
+class Row:                        # one entry point: a route node
+    id: str
+    key: str                      # the checked route key
+    path: str
+    line: int
+    tests: int                    # distinct `tests` sources whose target is the handler's file (the route's own
+                                  # file when it has no handler)
+    handler: Handler | None       # the first of graph_walk.handlers(); None when there is none
+
+@dataclass(frozen=True)
+class Owner:
+    kind: str                     # a FAMILIES value
+    owner: str                    # cleaned label of graph_walk.owner(handler), else the route's file path
+    path: str                     # the owner's file (the route's file for a file owner)
+    rows: tuple[Row, ...]         # by key, then id; at most CARD_ROWS
+    more: int                     # rows past CARD_ROWS
+
+@dataclass(frozen=True)
+class Entity:
+    id: str
+    label: str                    # graph_diagram.clean
+    path: str
+    line: int
+    docs: tuple[str, ...]         # "path:line" of `specs`, then `docs`, from graph_store.why; SAFE_ID; at most CARD_DOCS
+
+@dataclass(frozen=True)
+class Card:
+    repo: str                     # the label passed in
+    commit: str                   # the store's commit, 12 hex, else ""
+    indexed_on: str               # graph_impact.indexed_on(meta built_at)
+    counts: Mapping[str, int]     # route nodes per FAMILIES value that has any, all of them (never cut)
+    entry_points: tuple[Owner, ...]  # by FAMILIES order, then owner, then path; at most CARD_OWNERS
+    owners_more: int
+    entities: tuple[Entity, ...]  # distinct `stores` targets, by id; at most CARD_ENTITIES
+    entities_more: int
+    packages: tuple[str, ...]     # distinct `depends_on` target names passing SAFE_ID, sorted; at most CARD_PACKAGES
+    packages_more: int
+    tests: int                    # distinct `tests` sources
+
+def card(conn, label: str) -> Card   # never raises for what the store holds; an unreadable row is skipped
+```
+
+### The report (`graph_report.py`, pure over a Subgraph and a Card)
+
+```python
+def flow_lines(sub: Subgraph, target: str, commit: str) -> list[str]     # §7; the head's commit and date are sub.indexed's
+def flow_json(sub: Subgraph, target: str, commit: str) -> dict          # C2, plus "fallback"
+def card_lines(card: Card) -> list[str]                                 # §8
+def card_json(card: Card) -> dict                                       # C2's card object, plus the keys below
+```
+
+`target` is the text as typed, cleaned by `graph_diagram.clean` at `graph_walk.MISSING_CUT` (80) characters; `commit`
+is the store's commit, 12 hex.
+
+**Flow JSON** is C2's object with these exact values: `direction` is `sub.direction`; `indexed` is `sub.indexed` (8
+hex, as K6); each node's `layer` is its walk layer, and `why` is present only with `--why`; each edge's `confidence` is
+`"heuristic"` when `DEdge.heuristic`, else `"exact"`, `kind` a store edge kind, `"http"` or `"link"`, `dst_repo` `""`
+and `proposed` `false` in K9b, and `grain` set on a `link` edge only; `more`/`more_plus` are the cap's (§5); and
+`"fallback": ["python"]` (`[]` when none) follows `tests_total`. A `call` node's `id` is its walk id (§6), `key` its
+`call:` key, `kind` `"call"`, `label` its call text, and `path`/`line` the stored call's. A node reached twice is one
+node with two edges (the outline's `(see above)` is text only). In `in`, the entry points are the `route` nodes; the
+JSON has no separate list.
+
+**Card JSON** is C2's card object, `"repo"` being the served repository's label as `graph_impact.label` prints it (`""`
+with no workspace), with these additions (C6: keys are only added):
+
+```json
+{"counts": {"http": 12, "screen": 3}, "owners_more": 0, "entities_more": 0, "packages_more": 0,
+ "entry_points": [{"kind": "http", "owner": "OrdersController", "path": "Api/Orders.cs", "more": 0,
+                   "rows": [{"id": "<node id>", "key": "http:POST:/api/orders", "path": "Api/Orders.cs", "line": 12,
+                             "tests": 2,
+                             "handler": {"id": "<node id>", "label": "OrdersController.Create",
+                                         "path": "Api/Orders.cs", "line": 14, "confidence": "exact"}}]}]}
+```
+
+`handler` is `null` for a route with none. `calls` and `called_by` are `[]` (K9d). K9b-ctx's card block reads
+`counts`, each row's `handler` and the card's order (§5 of its spec) from the `Card` above.
+
+### The CLI (`flow.py`)
+
+- `graph flow TARGET`: `--direction` (choices `out`, `in`; default `out`), `--depth` (`_graph_number(1, 8)`, default 4),
+  `--max-nodes` (`_graph_number(1, 300)`, default 60), `--all-edges`, `--why`, `--include-tests` (flags) and `--json`
+  (`_graph_arg`). `graph card` takes `--json` only. `graph diagram flow` gains `--direction`; the other diagram views
+  have no such flag, so argparse refuses it (exit 2), as `--depth` on `repos` today.
+- `flow` and `card` read as `status`, `query`, `show` and `why` do (`_graph_read`): the run's snapshot inside a run,
+  else the live store, even with `graph.enabled` since turned off; neither is refused inside a run (`diagram` still
+  is). `flow`'s links are, inside a run, only the pinned `links.sqlite` beside the snapshot (none when it has none, as
+  `_impact_links`), and outside one `_diagram_links`' gated live links.
+- Exits: 0 with an answer (a walk that found nothing past layer 0 too); 1 with `graph_report.NO_INDEX` when there is no
+  readable index; 1 with C2's `error:` lines (on standard output, also with `--json`) for a `Missing` or `Ambiguous`
+  target. Every printed line goes through `printable`.
+
+```python
+# flow.py: the seam the MCP server's `repo` needs (§10)
+@dataclass(frozen=True)
+class GraphAt:                    # what a graph read uses instead of _find_repo() and the pack; built only by graph_mcp
+    repo: Path                    # the member's main checkout
+    store: Path                   # its store as graph_workspace.placements() names it, opened read-only as named
+    member: str                   # its graph_workspace.member_id: flow's `here` and impact's provider id
+    label: str                    # graph_impact.label of the member: the card's "repo"
+    base_branch: str              # "" for every sibling: `status` prints no `behind`; no sibling pack is loaded (Decision 8)
+def cmd_graph(args: argparse.Namespace, at: GraphAt | None = None) -> int
+    # at=None: today's path, unchanged. With `at`: no pack is loaded and _find_repo() is not called; only the read
+    # subcommands run (status, query, show, why, impact, flow, card, diagram), and `build` returns 1 unrun.
+```
+
+### The MCP tools (`graph_mcp.py`)
+
+```python
+REPLY_MAX_LINES = 200
+FORMATS = ("outline", "json")
+```
+
+- **Schemas.** `graph_flow`: `target` (`text` schema, required), `direction` (`enum` of `DIRECTIONS`, default `out`),
+  `depth` (integer 1 to 8, default 4), `max_nodes` (integer 1 to 300, default 60), `all_edges`, `why`, `include_tests`
+  (`{"type": "boolean", "default": false}`). `graph_card`: no property of its own. `graph_diagram` gains `direction`
+  (as `graph_flow`'s). Every tool gains `format` (`enum` of `FORMATS`, `default` the tool's: `outline` for `graph_flow`
+  and `graph_card`, `json` for K8's six) and `repo` (`text` schema). `additionalProperties` stays `false`. Each new
+  tool carries `READ_ONLY` annotations.
+- **Argument errors** are `isError` results, one line, never echoing the value, in K8's style: `direction must be one
+  of: out, in`, `format must be one of: outline, json`, `<name> must be true or false` (a value that is not a JSON
+  boolean), `view <view> takes no direction` (`graph_diagram` on a view other than `flow`), and K8's own messages for
+  `target`, `repo` (`_string`), `depth` and `max_nodes`.
+- **Replies.** `json` runs the subcommand with `--json` and returns its stdout byte for byte, never cut, so K8's six
+  tools without `format` and `repo` answer exactly as before. `outline` runs it without `--json` (for `graph_diagram`
+  the Mermaid text, for `graph_impact`, `status`, `query`, `show` and `why` their text) and keeps the first
+  `REPLY_MAX_LINES` lines, then one `cut: N more lines` line. `isError` is the exit code's, as K8.
+- **`repo`** resolves as §10 to a `GraphAt` (`graph_workspace.members()`: an id, else a label exactly one member has,
+  `Member.indexed`, `Member.share` not `none`, and a store at `placements()`' path that exists); a `repo` whose member
+  id is the served repository's is the same as none. Every failure
+  (`workspace.graph` off, no member, two members with the label, not indexed, `share` `none`, no store) is the one fixed `isError` text `no such indexed repository in the workspace`. Inside a run
+  (`AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` set, even empty), any other repository is `cannot read another
+  repository inside an agentflow run`, checked before the workspace is read.
+
+### The dashboard (`graph_diagram.py`, `graph_view.py`)
+
+- `Diagram` gains `direction: str = ""` (`build` copies `sub.direction` for the flow view only). `as_json` gains a
+  top-level `"direction"` (`"out"` or `"in"` for flow, `""` for the other views) and, per node, `"leaves"` (bool),
+  `"branches"` and `"cut"` (integers, 0 by default). Nothing else is added: no `path`, `line`, `why`, `repo` or tests.
+- `graph_view.NAMES` gains `direction`. `GET /api/graph` refuses with 400 and K6's body `{"error": <message>}`:
+  `unknown parameter direction` on a view other than `flow` (as `depth`), and `direction must be one of out, in` for
+  any other value or a repeated parameter. Absent, it is `out`.
+
+### In a run (`agents.py`)
+
+`GRAPH_READ = ("status", "query", "show", "why", "impact", "flow", "card")` and `GRAPH_BARE = ("status", "impact",
+"card")`, since `graph card` takes no argument. `graph_allow` and `graph_cmd_ok` are unchanged.
+
+### The store (`graph_store.py`)
+
+The index is `CREATE INDEX IF NOT EXISTS edges_dst_kind ON edges (dst, kind)` and `DROP INDEX IF EXISTS edges_dst`,
+in one transaction, on every write-open (§12). `SCHEMA_VERSION` stays 2; a read-only open never creates or drops an
+index.
 
 ## Project structure
 
@@ -371,8 +551,10 @@ CLAUDE.md, ARCHITECTURES.md    the module lines for graph_card.py and the K9b pa
   pass `SAFE_ID`; a library prints `none found (looked for: ...)`; two runs give byte-identical output.
 - **MCP.** `graph_flow` and `graph_card` answer the outline by default; `format: json` is the CLI's stdout byte for
   byte; an outline over 200 lines ends with the cut line; K8's six tools with no new argument answer exactly as
-  before; `repo` reaches an indexed sibling with `settings_for` and never reads its pack; an unknown, ambiguous or
-  unindexed `repo`, and `workspace.graph` off, give the fixed text without the value; inside a run another `repo` is
+  before; `repo` reaches an indexed sibling with `GraphAt.base_branch` `""`, never calls `settings_for` and never loads its
+  pack (a test patches `settings_for` and `load_config` to fail); `status` on a sibling prints no `behind`; an
+  unknown, ambiguous or unindexed `repo`, a sibling whose `graph.share` is `none` (or unreadable), and
+  `workspace.graph` off, give the fixed text without the value; inside a run another `repo` is
   refused.
 - **In a run.** `graph_allow` lists `flow` and `card`; a read-only role's `graph flow` reads the snapshot; `build`
   stays refused.
@@ -387,7 +569,7 @@ CLAUDE.md, ARCHITECTURES.md    the module lines for graph_card.py and the K9b pa
 
 The K9 proposal's Boundaries hold. For this slice:
 
-- **Always:** read the store and facts only; mark every walk-time inference (the walk-time handler, fallback steps,
+- **Always:** read the store and facts only; refuse a `repo` whose `graph.share` is `none`; mark every walk-time inference (the walk-time handler, fallback steps,
   call matches) `heuristic`; build every label with `graph_diagram.clean` and every pointer through `SAFE_ID`; say
   what was cut and which languages fell back.
 - **Ask first:** writing a walk-time inference into the store; any prompt change (it is K9b-ctx's); a `repo` flag in
@@ -447,6 +629,10 @@ To `docs/agentflow-agentflow-knowledge-graph-k9-proposal.md`, recorded here (Dec
 6. **C2's text-card cut** ("only the text card and the prompt's card are cut to their token share"): in K9b the text
    card is cut at each list's cap; the token cut is the prompt card's, in K9b-ctx.
 7. **`edges_dst_kind` replaces `edges_dst`** rather than sitting beside it, so the store does not grow by an index.
+8. **C4's `repo` settings.** "`graph_workspace.settings_for(member)` as its graph settings" becomes "no sibling pack
+   is loaded; `GraphAt.base_branch` is `""`" (Decision 8). Decision 47's "never the sibling's pack" now holds.
+9. **C4's `repo` reach.** A `repo` also refuses a member whose `graph.share` is `none`, with the same fixed text
+   (Decision 9).
 
 ## Decisions
 
@@ -465,12 +651,55 @@ Settled in the spec session on 2026-12-05.
 6. **The ASCII outline** (Amendment 5).
 7. **The index replaces `edges_dst`** on write-open, with no schema bump (Amendment 7).
 
+Settled in the review on 2026-12-06 (each as recommended):
+
+8. **A `repo` sibling gets no pack and no `behind`.** `GraphAt.base_branch` is `""` for every sibling, `settings_for`
+   is never called by a read, and playbook §17 ("only `graph build --all` loads a sibling's pack") stays true. The
+   smallest hostile-input surface; `behind` is a build-side nicety (Amendment 8).
+9. **A `repo` refuses a sibling whose `graph.share` is `none`.** The fixed text `no such indexed repository in the
+   workspace`, with `share` read fail-closed as `Member.share` does: `none` "tells them nothing" (playbook §14, §17),
+   and a whole index (flows, card, docs pointers) is more than `interface` ever shares. Running
+   `agentflow -C <path> graph ...` in that checkout stays the person's own act (Amendment 9).
+10. **Binds branches are not ordered by test path.** §1's order stays `exact` first, then `heuristic`, each by node
+    id, with no `graph_select.is_test` rule: fakes arrive as `heuristic` binds already (§7's outline example), and no
+    branch is dropped below `max_nodes`, so order is cosmetic.
+
+Settled in the plan phase on 2026-12-06 (as recommended):
+
+11. **The innermost rule skips a type.** A symbol with members named `<name>.<x>` in its file is never the walk-time
+    handler, so a route line inside a class body falls through to the `HANDLER_WINDOW` rule. A class takes no step
+    out, so the literal rule would leave Java and TypeScript flows empty (§3).
+12. **`Subgraph` gains `more`.** The walk applies `max_nodes` in breadth-first order, computes each node's `cut`
+    against that cap and sets `Subgraph.more` to the distinct nodes it found past the cap (up to the hard stop);
+    `graph_diagram.build` adds `sub.more` to its own count, and `flow_lines`/`flow_json` keep their signatures (§5).
+    Both Decisions 11 and 12 were settled in the plan on 2026-12-06 (each as recommended).
+
 ## Open Questions
 
-None blocking. For review:
+None open.
 
-1. Should `binds` implementation branches that live under a test directory (a fake) be listed after the others? This
-   spec keeps `exact` first, then by node id, and adds no test-path rule (a path rule would be a naming convention).
+**Resolved (2026-12-06, review, as recommended)**
+
+- **Q1 — Order of `binds` branches in test directories.** Not ordered by test path (Decision 10; §1 unchanged).
+
+**Resolved (2026-12-06, API review, each as recommended)**
+
+- **Q2 — What `repo` reads of a sibling besides its store.** Nothing: no sibling pack, `GraphAt.base_branch` `""`,
+  `status` prints no `behind` (Decision 8; §10, Contracts `GraphAt`, Testing "MCP", Amendment 8).
+- **Q3 — May `repo` reach a sibling whose `graph.share` is `none`?** No: refused with the fixed text, `share` read
+  fail-closed (Decision 9; §10, the MCP `repo` bullet, Testing "MCP", Boundaries, Amendment 9). The proposal's C4 and
+  Decision 47 are not edited; Amendments 8 and 9 record the change.
+
+**Resolved (2026-12-06, plan phase, as recommended)**
+
+- **Q4 — How the innermost rule treats an enclosing type.** It skips a type, so a route line inside a class body falls
+  through to the window rule and finds the method below (Decision 11; §3).
+
+**Resolved (2026-12-06, build phase, human answer A)**
+
+- **Q5 — Where `cut` and `more` are computed.** In the walk: `Subgraph` gains `more: int = 0`, the walk keeps `max_nodes`
+  nodes in BFS order and computes `cut` against that cap, and `graph_diagram.build` adds `sub.more` to its own count;
+  `flow_lines`/`flow_json` take no `max_nodes` (§5, Contracts "The walk").
 
 ## Next step
 

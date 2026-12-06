@@ -261,16 +261,29 @@ def test_a_tool_result_travels_through_serve(indexed, capsys):
     assert json.loads(text)
 
 
-def test_tools_list_names_exactly_six_read_only_tools(tmp_path):
+def test_tools_list_names_exactly_eight_read_only_tools(tmp_path):
     replies, _ = converse(tmp_path, INIT, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     tools = replies[1]["result"]["tools"]
     assert [t["name"] for t in tools] == ["graph_status", "graph_query", "graph_show", "graph_why", "graph_impact",
-                                          "graph_diagram"]
+                                          "graph_diagram", "graph_flow", "graph_card"]
     for tool in tools:
         assert tool["annotations"] == graph_mcp.READ_ONLY
         assert tool["inputSchema"]["additionalProperties"] is False and tool["inputSchema"]["type"] == "object"
         assert not {"all", "config", "json"} & set(tool["inputSchema"]["properties"])
+        properties = tool["inputSchema"]["properties"]
+        assert properties["format"]["enum"] == ["outline", "json"]
+        assert properties["format"]["default"] == ("outline" if tool["name"] in ("graph_flow", "graph_card") else "json")
+        assert properties["repo"]["type"] == "string" and properties["repo"]["maxLength"] == graph_mcp.ARG_MAX
     assert tools[1]["inputSchema"]["properties"]["kind"]["enum"] == list(NODE_KINDS)
+    flow_schema, card_schema = tools[6]["inputSchema"], tools[7]["inputSchema"]
+    assert flow_schema["required"] == ["target"]
+    assert flow_schema["properties"]["direction"] == {"type": "string", "enum": ["out", "in"], "default": "out"}
+    assert flow_schema["properties"]["depth"]["maximum"] == 8 and flow_schema["properties"]["depth"]["default"] == 4
+    assert flow_schema["properties"]["max_nodes"]["maximum"] == 300
+    for key in ("all_edges", "why", "include_tests"):
+        assert flow_schema["properties"][key] == {"type": "boolean", "default": False}
+    assert set(card_schema["properties"]) == {"format", "repo"}
+    assert tools[5]["inputSchema"]["properties"]["direction"]["enum"] == ["out", "in"]
 
 
 @pytest.mark.parametrize("arguments, message", [
@@ -302,7 +315,7 @@ def test_missing_and_unknown_arguments():
     assert graph_mcp.check_arguments("graph_show", {}) == "missing required argument: target"
     message = graph_mcp.check_arguments("graph_show", {"target": "a", "evil\nkey": 1})
     assert "evil" not in message and "target, depth" in message
-    assert "no arguments" in graph_mcp.check_arguments("graph_status", {"all": True})
+    assert "takes: format, repo" in graph_mcp.check_arguments("graph_status", {"all": True})
 
 
 @pytest.mark.parametrize("arguments", [{"text": "x" * (graph_mcp.ARG_MAX + 1)}, {"text": "a\x00b"}, {"text": 5}, {"text": None}])
@@ -422,7 +435,7 @@ def test_inside_a_run_the_pinned_snapshot_is_read(repo, monkeypatch, capsys):
     diagram = graph_mcp.call_tool(repo, None, "graph_diagram", {"view": "repos"})
     assert diagram["isError"] is True and "cannot run inside an agentflow run" in diagram["content"][0]["text"]
     replies, _ = converse(repo, INIT, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-    assert len(replies[1]["result"]["tools"]) == 6
+    assert len(replies[1]["result"]["tools"]) == 8
 
 
 class Feed:
@@ -499,7 +512,7 @@ def test_a_pipe_conversation(built):
     replies = [json.loads(item) for item in done.stdout.splitlines()]
     assert done.returncode == 0 and done.stderr == b""
     assert [r["id"] for r in replies] == [0, 1, 2, 99] and all(r["jsonrpc"] == "2.0" for r in replies)
-    assert len(replies[1]["result"]["tools"]) == 6
+    assert len(replies[1]["result"]["tools"]) == 8
     assert json.loads(replies[2]["result"]["content"][0]["text"])["commit"]
 
 
@@ -552,3 +565,310 @@ def test_inside_a_run_the_server_starts(built):
     replies = [json.loads(item) for item in done.stdout.splitlines()]
     assert done.returncode == 0 and "result" in replies[0]
     assert replies[1]["result"]["isError"] is True
+
+
+# --- K9b: graph_flow, graph_card, `format` and `repo` ---
+
+SENTINEL = "SENTINEL-VALUE-42"
+
+
+def text_of(result: dict) -> str:
+    assert len(result["content"]) == 1 and result["content"][0]["type"] == "text"
+    return result["content"][0]["text"]
+
+
+def refusal(text: str) -> dict:
+    return {"content": [{"type": "text", "text": text}], "isError": True}
+
+
+def test_flow_and_card_answer_the_outline_by_default(indexed):
+    flow_result = graph_mcp.call_tool(indexed, None, "graph_flow", {"target": "pkg/cap.py"})
+    card_result = graph_mcp.call_tool(indexed, None, "graph_card", {})
+    assert flow_result["isError"] is False and text_of(flow_result).startswith("flow out from ")
+    assert card_result["isError"] is False and text_of(card_result).startswith("card ")
+    assert text_of(flow_result).count("\n") >= 1 and not text_of(flow_result).lstrip().startswith("{")
+
+
+@pytest.mark.parametrize("name, arguments, argv", [
+    ("graph_flow", {"target": "pkg/cap.py", "format": "json"}, ["graph", "flow", "pkg/cap.py"]),
+    ("graph_flow", {"target": "pkg/cap.py", "format": "json", "direction": "in", "depth": 2, "max_nodes": 5,
+                    "all_edges": True, "why": True, "include_tests": True},
+     ["graph", "flow", "pkg/cap.py", "--direction", "in", "--depth", "2", "--max-nodes", "5", "--all-edges", "--why",
+      "--include-tests"]),
+    ("graph_card", {"format": "json"}, ["graph", "card"]),
+    ("graph_status", {"format": "json"}, ["graph", "status"]),
+])
+def test_format_json_is_the_cli_stdout_byte_for_byte(indexed, capsys, name, arguments, argv):
+    result = graph_mcp.call_tool(indexed, None, name, arguments)
+    text, failed = cli(capsys, *argv)
+    assert result == {"content": [{"type": "text", "text": text}], "isError": failed}
+    assert json.loads(text)
+
+
+@pytest.mark.parametrize("name, arguments, argv", [
+    ("graph_flow", {"target": "pkg/cap.py"}, ["graph", "flow", "pkg/cap.py"]),
+    ("graph_card", {}, ["graph", "card"]),
+    ("graph_status", {"format": "outline"}, ["graph", "status"]),
+    ("graph_diagram", {"view": "flow", "target": "pkg/cap.py", "format": "outline"},
+     ["graph", "diagram", "flow", "pkg/cap.py"]),
+])
+def test_format_outline_is_the_cli_text(indexed, capsys, name, arguments, argv):
+    result = graph_mcp.call_tool(indexed, None, name, arguments)
+    code = flow.main(argv)
+    out = capsys.readouterr().out
+    assert result == {"content": [{"type": "text", "text": out[:-1] if out.endswith("\n") else out}],
+                      "isError": code != 0}
+
+
+@pytest.mark.parametrize("name, arguments", [(n, a) for n, a, _ in CASES])
+def test_k8_tools_without_new_arguments_are_unchanged(indexed, capsys, name, arguments):
+    argv = next(v for n, a, v in CASES if n == name and a == arguments)
+    assert vars(graph_mcp.check_arguments(name, arguments))["json"] is True
+    result = graph_mcp.call_tool(indexed, None, name, arguments)
+    text, failed = cli(capsys, *argv)
+    assert result == {"content": [{"type": "text", "text": text}], "isError": failed}
+    assert not {"format", "repo"} & set(vars(graph_mcp.check_arguments(name, arguments)))
+
+
+def test_the_namespace_never_holds_format_or_repo():
+    space = vars(graph_mcp.check_arguments("graph_flow", {"target": "x", "format": "outline", "repo": "lib"}))
+    assert space["json"] is False and not {"format", "repo"} & set(space)
+    space = vars(graph_mcp.check_arguments("graph_card", {"format": "json"}))
+    assert space["json"] is True and space["graph_command"] == "card"
+    expected = vars(flow.build_parser().parse_args(
+        ["graph", "flow", "x", "--direction", "in", "--depth", "3", "--max-nodes", "7", "--all-edges", "--why",
+         "--include-tests"]))
+    for key in ("func", "config", "chdir", "command"):
+        expected.pop(key)
+    got = vars(graph_mcp.check_arguments("graph_flow", {"target": "x", "direction": "in", "depth": 3, "max_nodes": 7,
+                                                        "all_edges": True, "why": True, "include_tests": True,
+                                                        "format": "outline"}))
+    assert got == expected
+
+
+def test_outline_over_200_lines_is_cut(indexed, monkeypatch):
+    def chatty(args, at=None):
+        print("\n".join(f"line {i}" for i in range(250)))
+        return 0
+
+    monkeypatch.setattr(flow, "cmd_graph", chatty)
+    text = text_of(graph_mcp.call_tool(indexed, None, "graph_flow", {"target": "x"}))
+    lines = text.split("\n")
+    assert len(lines) == 201 and lines[0] == "line 0" and lines[199] == "line 199" and lines[-1] == "cut: 50 more lines"
+    exact = text_of(graph_mcp.call_tool(indexed, None, "graph_flow", {"target": "x", "format": "json"}))
+    assert len(exact.split("\n")) == 250
+
+
+def test_outline_of_exactly_200_lines_is_not_cut(indexed, monkeypatch):
+    monkeypatch.setattr(flow, "cmd_graph", lambda args, at=None: print("\n".join(["x"] * 200)) or 0)
+    text = text_of(graph_mcp.call_tool(indexed, None, "graph_card", {}))
+    assert len(text.split("\n")) == 200 and "cut:" not in text
+
+
+@pytest.mark.parametrize("name, arguments, message", [
+    ("graph_flow", {"target": "x", "direction": SENTINEL}, "direction must be one of: out, in"),
+    ("graph_flow", {"target": "x", "direction": 5}, "direction must be one of: out, in"),
+    ("graph_card", {"format": SENTINEL}, "format must be one of: outline, json"),
+    ("graph_status", {"format": ["json"]}, "format must be one of: outline, json"),
+    ("graph_flow", {"target": "x", "why": SENTINEL}, "why must be true or false"),
+    ("graph_flow", {"target": "x", "all_edges": 1}, "all_edges must be true or false"),
+    ("graph_flow", {"target": "x", "include_tests": None}, "include_tests must be true or false"),
+    ("graph_diagram", {"view": "module", "target": "x", "direction": SENTINEL}, "view module takes no direction"),
+    ("graph_diagram", {"view": "repos", "direction": "in"}, "view repos takes no direction"),
+    ("graph_diagram", {"view": "trace", "target": "x", "direction": "out"}, "view trace takes no direction"),
+    ("graph_diagram", {"view": "flow", "target": "x", "direction": SENTINEL}, "direction must be one of: out, in"),
+    ("graph_flow", {}, "missing required argument: target"),
+    ("graph_flow", {"target": "x", "repo": 5}, f"repo must be a string of at most {graph_mcp.ARG_MAX} characters with no NUL"),
+    ("graph_card", {"repo": "a\x00b"}, f"repo must be a string of at most {graph_mcp.ARG_MAX} characters with no NUL"),
+])
+def test_new_argument_errors(name, arguments, message):
+    got = graph_mcp.check_arguments(name, arguments)
+    assert got == message and "\n" not in got and SENTINEL not in got
+
+
+def test_flow_integer_ranges_equal_the_cli():
+    for key, high in (("depth", 8), ("max_nodes", 300)):
+        for bad in (0, high + 1):
+            with pytest.raises(argparse.ArgumentTypeError) as exc:
+                flow._graph_number(1, high)(str(bad))
+            assert graph_mcp.check_arguments("graph_flow", {"target": "x", key: bad}) == str(exc.value)
+    assert vars(graph_mcp.check_arguments("graph_flow", {"target": "x"}))["depth"] == 4
+    assert vars(graph_mcp.check_arguments("graph_flow", {"target": "x"}))["max_nodes"] == 60
+
+
+def test_diagram_flow_direction_reaches_the_namespace():
+    space = vars(graph_mcp.check_arguments("graph_diagram", {"view": "flow", "target": "x", "direction": "in"}))
+    assert space["direction"] == "in"
+    assert vars(graph_mcp.check_arguments("graph_diagram", {"view": "flow", "target": "x"}))["direction"] == "out"
+
+
+# --- `repo` ---
+
+
+@pytest.fixture
+def ws(tmp_path, monkeypatch):
+    """lib (served), app and stray, all indexed, with the user's `workspace.graph` on; cwd is lib."""
+    workspace = wks.make_workspace(tmp_path / "ws")
+    monkeypatch.chdir(workspace.lib)
+    return workspace
+
+
+def served_text(ws, name: str, arguments: dict | None = None) -> dict:
+    return graph_mcp.call_tool(ws.lib, None, name, arguments or {})
+
+
+def test_repo_reaches_an_indexed_sibling(ws, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("a sibling's pack was read")
+
+    own = json.loads(text_of(served_text(ws, "graph_status")))  # the served repository reads its own pack
+    assert text_of(served_text(ws, "graph_card")).startswith("card lib ")
+    monkeypatch.setattr(wks.graph_workspace, "settings_for", boom)
+    monkeypatch.setattr("agentflow.config.load_config", boom)
+    for value in (ws.app_id, "app"):
+        sibling = served_text(ws, "graph_status", {"repo": value})
+        assert sibling["isError"] is False
+        data = json.loads(text_of(sibling))
+        assert data["behind"] is None and data["commit"] != own["commit"]
+        assert data["commit"] == wks.run_git(ws.app, "rev-parse", "HEAD").strip()
+    card = text_of(served_text(ws, "graph_card", {"repo": "app"}))
+    assert card.startswith("card app ")
+    assert served_text(ws, "graph_query", {"text": "a", "repo": ws.stray_id})["isError"] is False
+
+
+def break_unindexed(ws, monkeypatch):
+    import dataclasses
+
+    real = wks.graph_workspace.members
+
+    def members():
+        found, notes = real()
+        return [dataclasses.replace(m, indexed=False) if m.id == ws.app_id else m for m in found], notes
+
+    monkeypatch.setattr(wks.graph_workspace, "members", members)
+
+
+def break_share_none(ws, monkeypatch):
+    wks.set_pack(ws.app, wks.pack_text({"enabled": False, "share": "none"}))
+
+
+def break_unreadable_share(ws, monkeypatch):
+    wks.set_pack(ws.app, "graph: [unclosed\n  : : :\n")
+
+
+def break_missing_store(ws, monkeypatch):
+    wks.store_of(ws.app).unlink()
+
+
+def break_symlinked_store(ws, monkeypatch):
+    store = wks.store_of(ws.app)
+    real = store.with_name("elsewhere.sqlite")
+    store.rename(real)
+    store.symlink_to(real)
+
+
+def break_key_off(ws, monkeypatch):
+    wks.write_user([ws.lib, ws.app, ws.stray], graph=False)
+
+
+def break_ambiguous(ws, monkeypatch):
+    twin = wks.git_repo(wks.WORKSPACE / "app", ws.lib.parent.parent / "other" / "app", wks.pack_text({"enabled": False}))
+    wks.write_user([ws.lib, ws.app, twin, ws.stray], graph=True)
+
+
+def break_store_in_checkout(ws, monkeypatch):
+    old = wks.store_of(ws.app)
+    wks.set_pack(ws.app, wks.pack_text({"enabled": False}, {"state_dir": str(ws.app / ".state")}))
+    inside = wks.store_of(ws.app)
+    assert str(inside).startswith(str(ws.app))
+    inside.parent.mkdir(parents=True)
+    inside.write_bytes(old.read_bytes())
+
+
+@pytest.mark.parametrize("breaker, value", [
+    (None, SENTINEL),
+    (break_ambiguous, "app"),
+    (break_unindexed, "app"),
+    (break_share_none, "app"),
+    (break_unreadable_share, "app"),
+    (break_missing_store, "app"),
+    (break_symlinked_store, "app"),
+    (break_key_off, "app"),
+    (break_store_in_checkout, "app"),
+])
+def test_repo_refusals(ws, monkeypatch, breaker, value):
+    if breaker is not None:
+        breaker(ws, monkeypatch)
+    if breaker is break_ambiguous:
+        assert graph_workspace_label_count("app") == 2
+    for name, arguments in (("graph_status", {}), ("graph_card", {}), ("graph_flow", {"target": "x"})):
+        result = served_text(ws, name, {**arguments, "repo": value})
+        assert result == refusal(graph_mcp.NO_REPO)
+    assert graph_mcp.NO_REPO == "no such indexed repository in the workspace"
+
+
+def graph_workspace_label_count(label: str) -> int:
+    found, _ = wks.graph_workspace.members()
+    return sum(1 for m in found if m.label == label)
+
+
+def test_repo_inside_a_run(ws, monkeypatch):
+    own = text_of(served_text(ws, "graph_status"))
+    monkeypatch.setenv("AGENTFLOW_RUN", "")
+
+    def boom(*a, **k):
+        raise AssertionError("the workspace was read inside a run")
+
+    for name in ("members", "placements", "enabled", "refusal_at"):
+        monkeypatch.setattr(wks.graph_workspace, name, boom)
+    for value in ("app", ws.app_id, SENTINEL):
+        assert served_text(ws, "graph_status", {"repo": value}) == refusal(graph_mcp.RUN_REPO)
+    assert graph_mcp.RUN_REPO == "cannot read another repository inside an agentflow run"
+    for value in (ws.lib_id, "lib"):
+        same = served_text(ws, "graph_status", {"repo": value})
+        assert same["isError"] is False and text_of(same) == own
+
+
+def test_repo_inside_a_run_with_the_snapshot_variable(ws, monkeypatch):
+    monkeypatch.setenv(graph_pin.ENV, str(ws.lib / "nowhere.sqlite"))
+    assert served_text(ws, "graph_card", {"repo": "app"}) == refusal(graph_mcp.RUN_REPO)
+
+
+def test_repo_label_shared_with_the_served_repo(ws, monkeypatch):
+    twin = wks.git_repo(wks.WORKSPACE / "app", ws.lib.parent.parent / "other" / "lib", wks.pack_text({"enabled": True}))
+    wks.write_user([ws.lib, ws.app, twin, ws.stray], graph=True)
+    wks.build_all()
+    assert graph_workspace_label_count("lib") == 2
+    # outside a run the label names two members: ambiguous, the fixed refusal
+    assert served_text(ws, "graph_status", {"repo": "lib"}) == refusal(graph_mcp.NO_REPO)
+    # the served id is unambiguous
+    assert served_text(ws, "graph_status", {"repo": ws.lib_id})["isError"] is False
+    # inside a run the served label counts as the same, and the twin's id does not
+    monkeypatch.setenv("AGENTFLOW_RUN", "")
+    assert served_text(ws, "graph_status", {"repo": "lib"})["isError"] is False
+    twin_id = wks.member_id(twin)
+    assert served_text(ws, "graph_status", {"repo": twin_id}) == refusal(graph_mcp.RUN_REPO)
+
+
+def test_repo_naming_the_served_repo_is_the_same_as_none(ws):
+    plain = served_text(ws, "graph_status")
+    for value in (ws.lib_id, "lib"):
+        assert served_text(ws, "graph_status", {"repo": value}) == plain
+    assert graph_mcp.resolve_repo(ws.lib, ws.lib_id) is None
+    assert graph_mcp.resolve_repo(ws.lib, None) is None
+    at = graph_mcp.resolve_repo(ws.lib, "app")
+    assert isinstance(at, flow.GraphAt) and at.member == ws.app_id and at.repo == ws.app
+    assert at.store == wks.store_of(ws.app) and at.base_branch == "" and at.label == "app"
+
+
+def test_repo_off_the_served_repository_in_a_linked_worktree_is_still_served(ws, tmp_path):
+    tree = tmp_path / "tree"
+    wks.run_git(ws.lib, "worktree", "add", "-q", "-b", "side", str(tree))
+    assert graph_mcp.resolve_repo(tree, ws.lib_id) is None
+    assert isinstance(graph_mcp.resolve_repo(tree, "app"), flow.GraphAt)
+
+
+def test_repo_share_is_read_fail_closed_at_each_call(ws):
+    assert isinstance(graph_mcp.resolve_repo(ws.lib, "app"), flow.GraphAt)
+    break_share_none(ws, None)
+    assert graph_mcp.resolve_repo(ws.lib, "app") == graph_mcp.NO_REPO

@@ -587,11 +587,13 @@ agentflow graph status --all                        # each indexed repository's 
                                                     #   indexed commit and date, the oldest, each pair's rows
 agentflow graph diagram repos [--max-nodes N] [--json]       # the workspace's repositories and the links between them, as Mermaid
 agentflow graph diagram module TARGET [--depth N] [--max-nodes N] [--json]   # a file, folder or package: what it imports and what imports it
-agentflow graph diagram flow TARGET [--depth N] [--max-nodes N] [--json]     # from a route, symbol or file: what it references and imports
+agentflow graph diagram flow TARGET [--direction out|in] [--depth N] [--max-nodes N] [--json]   # from a route, symbol or file: what its handler calls (in: what reaches it)
+agentflow graph flow TARGET [--direction out|in] [--depth N] [--max-nodes N] [--all-edges] [--why] [--include-tests] [--json]   # the same walk as an ASCII outline (section 18 "Following a flow")
+agentflow graph card [--json]                       # the repository on one page: entry points, entities, packages, tests
 agentflow graph diagram trace TARGET [--max-nodes N] [--json]                # a backlog item, its spec and plan, runs, PRs and touched files
 agentflow ask "QUESTION" [--json]                   # one read-only Claude session over a pinned copy of the index; prints only the claims
                                                     #   whose citations resolve, and its cost. Refused (2) inside a run (section 18)
-agentflow graph mcp [--config F]                    # serve the index's six read-only tools over MCP on stdio (section 18 "The MCP server")
+agentflow graph mcp [--config F]                    # serve the index's eight read-only tools over MCP on stdio (section 18 "The MCP server")
 ```
 
 **A `merge_failed` stop** (`ci.auto_merge` lists the run's lane): GitHub refused the runner's merge for a reason other than a moved head, and no session retries it. `agentflow approve <run> <step-key>` waits for CI once more and tries the merge once; `agentflow reject <run> <step-key>` ends the run with the PR ready for you to merge. The reasons a run only marks the PR ready instead of merging are in §8, "Auto-merge".
@@ -1360,10 +1362,10 @@ With `graph.enabled` on:
 
   The runner picks the pointers, never a model. It starts from seeds (the task's `Files:` paths, the item, its spec and plan, the paths the run has changed, and a search for the task's title), follows two links over the snapshot, and ranks what it finds. The block never holds `model`-trust text, an answer or a question. A task's `Files:` path, or a path the run has changed, gets a line only when a fact adds one, such as a test of it or a file that imports it, so the runner's own backlog commit never adds a bare `- backlog.yml` line. Only the first 300 changed paths, in path order, are seeds. The block is cut by whole lines to `memory.context_max_tokens` (800 by default, and `0` turns it off), and a cut records `memory_truncated` with `tier: context`. A prompt that carries a block records `context_injected`.
 - **`{graph_cmd}`.** It is the absolute path of this engine's `agentflow`, followed by `graph`. A pack's own prompt can name it, and the block's last line uses it: "Ask the index: ...". Every session of a run that has a snapshot gets `AGENTFLOW_GRAPH_SNAPSHOT`, which has two effects:
-  - `graph status|query|show|why` read the snapshot. They refuse a value that is not a run's `graph.sqlite` under this repository's runs root;
+  - `graph status|query|show|why|flow|card` read the snapshot (K9b added `flow` and `card`; `impact` reads it with the pinned links). They refuse a value that is not a run's `graph.sqlite` under this repository's runs root;
   - `graph build` refuses to run. It also refuses whenever `AGENTFLOW_RUN` is set, which every agent session of a run has, snapshot or not, and either variable counts even when empty.
 
-  A read-only role (`agents.claude.read_only_roles`) gets seven allow rules: `<path> graph status`, `status *`, `query *`, `show *`, `why *`, `impact` and `impact *` (the last two since 3.22, "Across repositories"). Every Claude call of the run denies edits under `<state dir>/graph/` and, since 3.22, under `<state root>/graph/`, where the workspace's links live. The command is named only when its path is plain: absolute, normalized, and made only of `[A-Za-z0-9._/-]`. An install path with a space or a non-ASCII character gets no `{graph_cmd}`, no "Ask the index" line and no allow rules, and the rest of the run is unchanged.
+  A read-only role (`agents.claude.read_only_roles`) gets ten allow rules: `<path> graph status`, `status *`, `query *`, `show *`, `why *`, `impact`, `impact *`, `flow *`, `card` and `card *` (`impact` since 3.22, "Across repositories"; `flow` and `card` since 3.46, K9b, "Following a flow"). Every Claude call of the run denies edits under `<state dir>/graph/` and, since 3.22, under `<state root>/graph/`, where the workspace's links live. The command is named only when its path is plain: absolute, normalized, and made only of `[A-Za-z0-9._/-]`. An install path with a space or a non-ASCII character gets no `{graph_cmd}`, no "Ask the index" line and no allow rules, and the rest of the run is unchanged.
 - **Fail open.** Nothing the graph does stops a run.
   - A build that fails or runs past its deadline gives `graph_stale` and leaves the published store as it was. The run is pinned to that store when it is usable, at the older commit `graph_pinned` names, and else to nothing, so its `{context}` is empty. No store, or a store that won't open, is the same: `graph_stale`, and an empty `{context}`.
   - When the snapshot is gone at a later prompt, the run records one `graph_stale` (`snapshot missing`) and gets no more blocks.
@@ -1587,6 +1589,40 @@ Slice K9a-cs of `docs/agentflow-agentflow-knowledge-graph-k9-proposal.md` ties a
 - A generic `@model` (`@model Page<Order>`): the outer type is read, not its argument. Markup is never parsed: no tag, `<partial>` or component's name is an edge, only the `@` directives and the three `asp-` attributes above.
 - A registration through reflection or assembly scanning (`Scan`, `AddMediatR(cfg => …)`) and a message type the call does not write literally.
 
+### Following a flow (K9b)
+
+Slice K9b (`docs/specs/agentflow-knowledge-graph-k9b.md`) answers "what happens when this route is hit, and who reaches this method?" from the index, with no config key and no model call. After upgrading, the next build rewrites one index in the store (`edges_dst_kind` replaces `edges_dst`, with no schema bump); run `agentflow graph build` once.
+
+```bash
+agentflow graph flow TARGET [--direction out|in] [--depth N] [--max-nodes N] [--all-edges] [--why] [--include-tests] [--json]
+agentflow graph card [--json]
+```
+
+`TARGET` is a route key (`http:POST:/api/orders`), a symbol, a file or a name `graph query` finds exactly once; it is looked up, never opened, and a name with several matches prints `error: more than one match` and its candidates, as for `graph diagram`. `--depth` is 1 to 8 (default 4) and `--max-nodes` 1 to 300 (default 60). Both commands read the index and nothing else, whether `graph.enabled` is on or off, and both take `--json`.
+
+**Out.** `--direction out` (the default) starts at the route's handler and follows, from each method, its `calls` (to a method, or to a class it constructs), its `stores` (an entity), its `renders` (a view file or component) and each HTTP call written in its body; from a class, its `binds` targets. A step that reaches a member of an interface goes on to the member of each implementing class (`binds`, at most 4 levels up `inherits`), and each implementer is its own branch: `exact` ones first, then `heuristic` ones, with `(N bindings; showing N)` on the node. A node is expanded once, so a cycle ends where it closes. `inherits` and a bare `references` are not steps unless `--all-edges` is given.
+
+**In.** `--direction in` walks the same edges backwards from a symbol, a class (itself and its members), a route or a file, and each edge keeps its real direction (a child is a caller of its parent: `<- calls`, `<- handled_by`). The entry points reached are listed after the tree. A route is a stop: crossing to whoever calls the route in another repository is not part of K9b. Tests are always listed.
+
+**Languages with no call facts.** Only C# has `calls` edges so far. For a route with no `handled_by` edge, the handler is found at walk time: the innermost symbol around the route's line (a type that has members is skipped, so a Spring or NestJS annotation inside a class body finds the method below it), else the first symbol starting within 3 lines below. From a symbol in any other file the steps are its `references`. All of these are drawn `heuristic`, and the outline says so once with `note: no call facts for <languages> yet; steps from these files are references (heuristic)`. They are never written to the store, so a later extractor replaces them cleanly.
+
+**An HTTP call** in a method's body is a `call` node, reached by a `heuristic` edge. Each route of the same repository that the call's key matches (K3c's rule, at most 10) is a further step, and the flow goes on through that route's handler. A call that matches no route here ends `-> leaves repository`.
+
+**The outline** is ASCII only, one line per kept node in walk order, with the relation (the edge kind the node was reached by), the label, `path:line`, the confidence and these marks: `(N bindings; showing N)`, `-> leaves repository`, `cut: N` (step targets the depth or the cap left out) and `why: <kind> <ref>`. A node reached a second time prints `(see above)`. After the tree come the tests line, `more: N nodes past --max-nodes` and the fallback note. `--json` prints the same walk as one object with `direction`, `fallback`, `more`, `tests`, `tests_total` and, per node, `branches`, `cut`, `leaves` and `why`.
+
+**`--why`** adds at most 3 pointers per kept node, from `graph why` on the node and, for a symbol, its file: the docs and specs that specify it, the decisions, backlog items and runs that explain it, and, for a route, the contract document's operation with the same key. Only a `path:line`, a node id or a checked key is carried, never a node's title, summary or text.
+
+**Tests** are pointers, never nodes: the `path:line` of each test that reaches a walked node or its file, sorted, at most 20 (`tests reaching this flow: N`). `--direction in` always lists them; `out` lists them with `--include-tests`.
+
+**`graph card`** is the repository on one page, deterministic and with no clock but the index's own date: its entry points (route nodes by key family `http`, `grpc` and `screen`, grouped by the type that holds the handler, with the count of tests that reach it; at most 40 owners and 25 rows each), its entities (the targets of `stores` edges, at most 50, each with up to 3 doc pointers), its packages (at most 50), the number of tests and the index's commit and date. Each list is cut with `... and N more`. A repository with no entry point prints `entry points: none found (looked for: http, grpc, screen)`. Another checkout is `agentflow -C <path> graph card`.
+
+**The diagram and the Graph tab.** `graph diagram flow TARGET [--direction out|in]` draws the same walk (a branching node's label gains `(N bindings)`, a leaving one `(leaves)`; heuristic edges stay dashed; `--why` and tests are not drawn), and `/api/graph?view=flow` takes `direction=out|in` (any other value, or `direction` on another view, is a 400). The Graph tab has one more select, shown for the flow view only. A flow now starts at a route's handler, not at the route's whole file.
+
+**Over MCP.** `graph_flow` and `graph_card` are tools, and every tool gains `format` (`outline`, the CLI's text cut at 200 lines with one `cut: N more lines` line, or `json`, the CLI's `--json` byte for byte; `outline` is the default for the two new tools and `json` for the first six, so their replies do not change) and `repo` (see "The MCP server"). `graph_diagram` gains `direction`.
+
+**In a run.** A read-only role (a review, the sizer, `ask`) may run `agentflow graph flow` and `agentflow graph card` on the run's pinned snapshot, through the same allow list as `graph why`. No prompt text changes: pointing agents at them is a later slice (K9b-ctx).
+
+**Limits.** A walk stops at ten times `--max-nodes` nodes (the hard stop of K6). A `call` node and a walk-time handler are heuristic and exist in the answer only. Not read: a call through reflection, an event bus or a dependency-injection container the index has no adapter for, and a language outside the table above beyond `references`.
 ### What the index reads from TypeScript and JavaScript (K9a)
 
 Slice K9a-node of `docs/agentflow-agentflow-knowledge-graph-k9-proposal.md` gives TypeScript, TSX and JavaScript the same six edge kinds as C# (the table above), with no config key and no new command. After upgrading, the next build parses every TypeScript, TSX and JavaScript file again; run `agentflow graph build` once.
@@ -1616,7 +1652,7 @@ Slice K6 draws what the graph holds around one thing as a Mermaid flowchart. It 
 ```bash
 agentflow graph diagram repos [--max-nodes N] [--json]
 agentflow graph diagram module TARGET [--depth N] [--max-nodes N] [--json]   # --depth 1 to 3, default 1
-agentflow graph diagram flow TARGET [--depth N] [--max-nodes N] [--json]     # --depth 1 to 8, default 4
+agentflow graph diagram flow TARGET [--direction out|in] [--depth N] [--max-nodes N] [--json]   # --depth 1 to 8, default 4
 agentflow graph diagram trace TARGET [--max-nodes N] [--json]
 ```
 
@@ -1624,7 +1660,7 @@ agentflow graph diagram trace TARGET [--max-nodes N] [--json]
 |---|---|---|
 | `repos` | none | the repositories of your workspace and the rows the linker found between them: one edge per consumer, provider, grain and confidence, labelled `package x3` or `http x1`. It needs `workspace.graph` in your user file (section 17) and a links file (`agentflow graph build --all`); it reads no store of this repository, so it works where this one has no index. Only the two repositories, the grain and the confidence of a row reach it, and a repository whose `graph.share` is `none` is left out |
 | `module` | a file, a folder, or a `package` node | the module's files in one box, what they import, and what imports or tests them, as many links out as `--depth` says. A symbol's `references` shows as one edge between two files |
-| `flow` | a route key (`http:GET:/users/:id`), a symbol, or a file | outgoing `references` and `imports` from the entry point, breadth first. With `workspace.graph` on, a file whose rows reach a sibling repository ends in one node there; the sibling's own store is never opened. A command of this CLI is named by its handler symbol |
+| `flow` | a route key (`http:GET:/users/:id`), a symbol, or a file | what the entry point's handler calls, stores and renders, breadth first (`--direction in`: what reaches it); see "Following a flow (K9b)". With `workspace.graph` on, a file whose rows reach a sibling repository ends in one node there; the sibling's own store is never opened. A command of this CLI is named by its handler symbol |
 | `trace` | a backlog item id, or its spec's path | the item, its spec and the spec's sections and requirements, its plan, the runs that implemented them, each run's PRs and the files they touched. The index has no task level, so there is no plan-task layer |
 
 **The target is looked up, never opened.** `TARGET` is matched against the index (a node id, a path, a key, or a name that `graph query` finds exactly once) and nothing is read from your working tree. A name that matches more than one node prints `error: more than one match` and one candidate per line; run the command again with one of them. A name that matches nothing, or matches a kind the view cannot start from, prints `error: <why>`.
@@ -1658,7 +1694,7 @@ K4 (`docs/agentflow-agentflow-knowledge-graph-k4-proposal.md`) lets a run cite w
 
 ### Asking the index
 
-`agentflow ask "<question>"` (K7, `docs/agentflow-agentflow-knowledge-graph-k7-proposal.md`) answers one question from the index of the base branch. It starts one read-only Claude session (`role: review`) in a throwaway worktree at the indexed commit, whose only extra tool is `agentflow graph status|query|show|why|impact`, over a pinned copy of the store (`<runs root>/<ask id>/graph.sqlite`, and `links.sqlite` when `workspace.graph` is on), so a `graph build` that runs meanwhile changes nothing. Both copies and the worktree are removed when the ask ends.
+`agentflow ask "<question>"` (K7, `docs/agentflow-agentflow-knowledge-graph-k7-proposal.md`) answers one question from the index of the base branch. It starts one read-only Claude session (`role: review`) in a throwaway worktree at the indexed commit, whose only extra tool is `agentflow graph status|query|show|why|impact|flow|card`, over a pinned copy of the store (`<runs root>/<ask id>/graph.sqlite`, and `links.sqlite` when `workspace.graph` is on), so a `graph build` that runs meanwhile changes nothing. Both copies and the worktree are removed when the ask ends.
 
 **Refusals (exit 2, one line on stderr, nothing created).** In this order: `ask is refused inside an agentflow run` (`AGENTFLOW_RUN` or `AGENTFLOW_GRAPH_SNAPSHOT` set); `the knowledge graph is off (graph.enabled)`; `no index yet: run agentflow graph build`; `the question is empty, too long or holds control characters` (a newline is allowed; the limit is 2,000 characters); `ask needs the Claude agent: <reason>` (`agents.claude` missing or disabled, its CLI not on `PATH` or not logged in, or `review` not in its `read_only_roles`, whatever the pack's default agent is); `usage governor: <reason>` (only with `usage.governor: on`; `observe` and `off` never refuse). A second ask while one runs prints `another ask is running`, also exit 2.
 
@@ -1679,11 +1715,13 @@ K4 (`docs/agentflow-agentflow-knowledge-graph-k4-proposal.md`) lets a run cite w
 
 ### The MCP server
 
-`agentflow graph mcp [--config F]` (K8, `docs/agentflow-agentflow-knowledge-graph-k8-proposal.md`) serves the index to an MCP client over stdio: newline-delimited JSON-RPC 2.0, one repository, read only. It has six tools, `graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact` and `graph_diagram`, each one the matching `graph` command run with `--json`: a tool's text is the CLI's `--json` output, and a failure the CLI would report is an `isError` result with the CLI's own message. A bad argument is an `isError` result too, and a protocol fault is a JSON-RPC error; no value a client sent is echoed back, and the server keeps serving after any bad message. It reads the store fresh on each call, so a `graph build` that runs meanwhile shows up at once.
+`agentflow graph mcp [--config F]` (K8, `docs/agentflow-agentflow-knowledge-graph-k8-proposal.md`) serves the index to an MCP client over stdio: newline-delimited JSON-RPC 2.0, one repository, read only. It has eight tools, `graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact`, `graph_diagram` and, from K9b, `graph_flow` and `graph_card`, each one the matching `graph` command: by default a tool's text is the CLI's `--json` output (for `graph_flow` and `graph_card`, the outline text, see `format` below), and a failure the CLI would report is an `isError` result with the CLI's own message. A bad argument is an `isError` result too, and a protocol fault is a JSON-RPC error; no value a client sent is echoed back, and the server keeps serving after any bad message. It reads the store fresh on each call, so a `graph build` that runs meanwhile shows up at once.
 
 **Revision.** The server speaks MCP revision `2025-11-25` and answers `initialize` with it whatever the client offers. A client that speaks only `2026-07-28` (stateless, no `initialize`) cannot connect; support is deferred to a later slice.
 
 **Registering it.** In Claude Code: `claude mcp add agentflow-graph -- agentflow graph mcp`, or `-- agentflow -C /path/to/repo graph mcp` to name the repository. In Codex, add a `[mcp_servers.agentflow-graph]` table to `config.toml` with `command = "agentflow"` and `args = ["graph", "mcp"]`. agentflow writes no MCP configuration. A pack that wants runs to use the server adds `--mcp-config <file>` to its own `agents.claude.base_args`; read-only roles still drop that flag.
+
+**`format` and `repo` (K9b).** Every tool takes `format`: `outline` (the CLI's text without `--json`, cut at 200 lines with one `cut: N more lines` line) or `json` (the CLI's `--json` output, never cut). The default is `outline` for `graph_flow` and `graph_card` and `json` for the other six, so their replies are unchanged. Every tool also takes `repo`, the id (or a label exactly one member has) of an indexed repository of your workspace, to read that repository's store instead of the served one. It needs `workspace.graph`, a built store and a sibling whose `graph.share` is not `none`, and it reads the store only: no sibling pack is loaded and `status` prints no `behind`. The sibling's store is opened as hostile input. Any other value, and any sibling that is not readable, gives the one fixed text `no such indexed repository in the workspace` (it never echoes the value); inside a run, any repository but the served one gives `cannot read another repository inside an agentflow run`.
 
 **Across repositories.** `graph_impact` and `graph_diagram repos|flow` read the workspace links under the same gates as the CLI (`workspace.graph`, each side's `graph.share`). Only the eight checked values of a row cross, but a client that can call the server can read them, so register it only for a client you trust with the workspace.
 
@@ -1728,7 +1766,7 @@ Three audiences use the index, and each one needs only the first four steps: **y
 
 ### Using the MCP server, and testing it
 
-`agentflow graph mcp` lets any MCP client call the index as tools: `graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact` and `graph_diagram`. It is read only, writes no file and has no config key. It serves the index you built in steps 2 to 4 above, so build one first, or every tool answers with an error telling you to.
+`agentflow graph mcp` lets any MCP client call the index as tools: `graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact`, `graph_diagram`, `graph_flow` and `graph_card`. It is read only, writes no file and has no config key. It serves the index you built in steps 2 to 4 above, so build one first, or every tool answers with an error telling you to.
 
 **Test it in four layers, cheapest first.** Do them in order: when a layer fails, the ones after it will too.
 
@@ -1746,7 +1784,7 @@ Three audiences use the index, and each one needs only the first four steps: **y
 
    A healthy server prints exactly four lines, one per request with an `id`, because the `notifications/initialized` line gets no reply:
    - `id` 1: `"protocolVersion":"2025-11-25"` and `"serverInfo":{"name":"agentflow-graph",…}`;
-   - `id` 2: the six tools, each marked `readOnlyHint: true`;
+   - `id` 2: the eight tools, each marked `readOnlyHint: true`;
    - `id` 3: `"content":[{"type":"text","text":"{\"commit\": …, \"hits\": […]}"}]`, the same JSON `agentflow graph query "retry a step" --limit 2 --json` prints;
    - `id` 4: `"isError":true` and `missing required argument: text`. That is the expected result of a bad call: the server reports it and keeps serving.
 
@@ -1761,7 +1799,11 @@ Three audiences use the index, and each one needs only the first four steps: **y
    | `graph_show` | **`target`** (a node id or a file path), `depth` (1 to 3) |
    | `graph_why` | **`target`** |
    | `graph_impact` | `base` (a commit), `path` (a list of repository-relative paths) |
-   | `graph_diagram` | **`view`** (`repos`, `module`, `flow`, `trace`), `target`, `depth`, `max_nodes` |
+   | `graph_diagram` | **`view`** (`repos`, `module`, `flow`, `trace`), `target`, `depth`, `max_nodes`, `direction` (`flow` only) |
+   | `graph_flow` | **`target`**, `direction` (`out`, `in`), `depth` (1 to 8), `max_nodes`, `all_edges`, `why`, `include_tests` |
+   | `graph_card` | none |
+
+   Every tool also takes `format` (`outline` or `json`) and `repo`; see "The MCP server".
 
 2. **Register it in a real client.** agentflow writes no MCP configuration, so you add the server yourself.
    - **Claude Code:** `claude mcp add agentflow-graph -- agentflow graph mcp`. The server runs in the repository Claude Code was started in. To name one explicitly, use `-- agentflow -C /absolute/path/to/repo graph mcp`. The default scope is private to you and this project. Do not add `-s project` unless you want a `.mcp.json` in the repository for your team to approve and commit, since agentflow never creates one.

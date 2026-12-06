@@ -1260,3 +1260,114 @@ def test_the_digest_moves_with_a_route_or_a_call_and_not_a_bad_key_or_a_segment(
                         wants=[("call:get:/a/b", "a.py"), ("httpseg:b", "a.py")], files=files)
     assert len({none, route, call}) == 3
     assert junk == none  # a key off the grammar, or an `httpseg:` key, is never read, so it moves nothing
+
+
+# --- the typed reads of the flow walk (K9b) ---
+
+
+def _index_names(path) -> set[str]:
+    raw = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        return {r[1] for r in raw.execute("PRAGMA index_list(edges)")}
+    finally:
+        raw.close()
+
+
+def test_a_fresh_store_has_edges_dst_kind_only(store):
+    build(store, fresh=True)
+    names = _index_names(store)
+    assert "edges_dst_kind" in names and "edges_dst" not in names
+
+
+def test_an_old_store_gains_the_index_at_its_next_write_open(store):
+    build(store)
+    raw = sqlite3.connect(store)
+    raw.execute("DROP INDEX edges_dst_kind")
+    raw.execute("CREATE INDEX edges_dst ON edges (dst)")
+    raw.commit()
+    raw.close()
+    reader = gs.open_read(store)
+    reader.close()
+    assert "edges_dst" in _index_names(store) and "edges_dst_kind" not in _index_names(store)  # a read changes nothing
+    build(store)
+    names = _index_names(store)
+    assert "edges_dst_kind" in names and "edges_dst" not in names
+    reader = gs.open_read(store)
+    try:
+        assert gs.meta(reader)["schema"] == "2"
+    finally:
+        reader.close()
+
+
+def _edge_rows(c, *rows):
+    c.executemany("INSERT INTO edges (src, dst, kind, confidence, origin) VALUES (?, ?, ?, ?, ?)", rows)
+
+
+def test_edges_from_and_to_keep_exact_over_heuristic(conn):
+    _edge_rows(conn, ("a", "b", "binds", "heuristic", "x"), ("a", "b", "binds", "exact", "y"))
+    out, total = gs.edges_from(conn, "a", ["binds"])
+    assert [(e.src, e.dst, e.kind, e.confidence, e.origin) for e in out] == [("a", "b", "binds", "exact", "y")]
+    assert total == 1
+    back, total = gs.edges_to(conn, "b", ["binds"])
+    assert [(e.confidence, e.origin) for e in back] == [("exact", "y")] and total == 1
+
+
+def test_edges_from_and_to_sort_by_kind_then_the_far_end(conn):
+    _edge_rows(conn, ("a", "z", "calls", "exact", "o"), ("a", "m", "calls", "exact", "o"), ("a", "q", "binds", "exact", "o"),
+               ("p", "t", "calls", "exact", "o"), ("n", "t", "binds", "exact", "o"))
+    out, _ = gs.edges_from(conn, "a", ["calls", "binds"])
+    assert [(e.kind, e.dst) for e in out] == [("binds", "q"), ("calls", "m"), ("calls", "z")]
+    back, _ = gs.edges_to(conn, "t", ["calls", "binds"])
+    assert [(e.kind, e.src) for e in back] == [("binds", "n"), ("calls", "p")]
+
+
+def test_edges_reads_cap_and_count(conn):
+    _edge_rows(conn, *[(f"s{i:03}", "t", "calls", "exact", "o") for i in range(250)])
+    out, total = gs.edges_to(conn, "t", ["calls"], 200)
+    assert len(out) == 200 and total == 250
+    assert out[0].src == "s000" and out[-1].src == "s199"
+    small, total = gs.edges_to(conn, "t", ["calls"], 3)
+    assert [e.src for e in small] == ["s000", "s001", "s002"] and total == 250
+
+
+def test_reads_skip_a_mistyped_row(conn):
+    _edge_rows(conn, ("a", "b", "calls", "exact", "o"), ("a", "c", sqlite3.Binary(b"A"), "exact", "o"))
+    conn.execute("INSERT INTO nodes (id, kind, name, path, line, end_line, trust, signature, text, blob)"
+                 " VALUES ('n1', 'route', 'r', 'p', 'abc', 1, 'code', '', '', '')")
+    conn.execute("INSERT INTO nodes (id, kind, name, path, line, end_line, trust, signature, text, blob)"
+                 " VALUES ('n2', 'route', 'r', 'p', 2, 2, 'code', '', '', '')")
+    out, _ = gs.edges_from(conn, "a", ["calls", sqlite3.Binary(b"A")])
+    assert [e.dst for e in out] == ["b"]
+    assert [e.src for e in gs.edges_to(conn, "b", ["calls"])[0]] == ["a"]
+    assert [n.id for n in gs.nodes_of(conn, "route", cap=10)] == ["n2"]
+
+
+def test_nodes_of_by_name_and_trust(conn):
+    for i, (name, trust) in enumerate([("http:GET:/a", "code"), ("http:GET:/a", "model"), ("http:GET:/b", "code"),
+                                       ("http:GET:/a", "human")]):
+        conn.execute("INSERT INTO nodes (id, kind, name, path, line, end_line, trust, signature, text, blob)"
+                     " VALUES (?, 'route', ?, 'p', 1, 1, ?, '', '', '')", (f"n{i}", name, trust))
+    conn.execute("INSERT INTO nodes (id, kind, name, path, line, end_line, trust, signature, text, blob)"
+                 " VALUES ('f', 'file', 'http:GET:/a', 'p', 1, 1, 'code', '', '', '')")
+    assert [n.id for n in gs.nodes_of(conn, "route", name="http:GET:/a", cap=10)] == ["n0", "n3"]
+    assert [n.id for n in gs.nodes_of(conn, "route", cap=10)] == ["n0", "n2", "n3"]
+    assert [n.id for n in gs.nodes_of(conn, "route", cap=2)] == ["n0", "n2"]
+
+
+def test_distinct_ends(conn):
+    _edge_rows(conn, ("s1", "t1", "tests", "exact", "o"), ("s1", "t2", "tests", "exact", "o"),
+               ("s2", "t1", "tests", "exact", "o"), ("s9", "t1", "calls", "exact", "o"))
+    assert gs.distinct_ends(conn, "tests", "src", 10) == (["s1", "s2"], 2)
+    assert gs.distinct_ends(conn, "tests", "dst", 10) == (["t1", "t2"], 2)
+    assert gs.distinct_ends(conn, "tests", "src", 1) == (["s1"], 2)
+    with pytest.raises(ValueError):
+        gs.distinct_ends(conn, "tests", "origin", 10)
+
+
+def test_file_row_reads_one_path_or_none(conn):
+    gs.put_file(conn, row("a.py"))
+    conn.execute("INSERT INTO files (path, blob, mode, lang, state, version, note)"
+                 " VALUES ('bad.py', x'41', '100644', 'python', 'parsed', '1', '')")
+    assert gs.file_row(conn, "a.py") == row("a.py")
+    assert gs.file_row(conn, "nope.py") is None
+    assert gs.file_row(conn, "bad.py") is None

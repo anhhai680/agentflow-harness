@@ -1,12 +1,15 @@
-"""`agentflow graph mcp`: the knowledge graph's six read-only tools as an MCP server on stdio (K8).
+"""`agentflow graph mcp`: the knowledge graph's eight read-only tools as an MCP server on stdio (K8, K9b).
 
 Two layers. `serve` is newline-delimited JSON-RPC 2.0 over a binary stdin and stdout, pinned to one MCP revision.
 `call_tool` checks a tool's arguments with the CLI's own validators, builds the Namespace the CLI parser would build
-and runs `flow.cmd_graph` with stdout captured, so a tool and `agentflow graph ... --json` share one code path: the same
-gates, the same pinned snapshot inside a run and the same freshness.
+and runs `flow.cmd_graph` with stdout captured, so a tool and `agentflow graph ...` share one code path: the same
+gates, the same pinned snapshot inside a run and the same freshness. Every tool takes `format` (`outline`: the CLI's
+text, cut at `REPLY_MAX_LINES`; `json`: its `--json` stdout, byte for byte) and `repo` (another indexed member of
+the user's workspace, read with no pack of its own: `resolve_repo`).
 
-Everything from stdin is untrusted. No client value (a method, a tool name, an argument key) is ever echoed in an
-error message, a fault never stops the server, and stdout carries only protocol messages: diagnostics go to stderr.
+Everything from stdin is untrusted. No client value (a method, a tool name, an argument key or value) is ever echoed
+in an error message, a fault never stops the server, and stdout carries only protocol messages: diagnostics go to
+stderr.
 """
 
 from __future__ import annotations
@@ -15,15 +18,25 @@ import argparse
 import contextlib
 import io
 import json
+import os
+import stat
 import sys
 import traceback
 from pathlib import Path
-from typing import BinaryIO, TextIO
+from typing import TYPE_CHECKING, BinaryIO, TextIO
+
+if TYPE_CHECKING:
+    from agentflow import flow
 
 PROTOCOL_VERSION = "2025-11-25"  # the MCP revision checked on 2026-12-04; 2026-07-28 (stateless) is not implemented
 SERVER_NAME = "agentflow-graph"
 MESSAGE_MAX = 1_048_576  # bytes in one line, without its newline
 ARG_MAX = 1_000  # characters in one string argument
+REPLY_MAX_LINES = 200  # lines of an `outline` reply kept; the rest is one `cut: N more lines` line
+FORMATS = ("outline", "json")
+NO_REPO = "no such indexed repository in the workspace"  # every `repo` failure outside a run: one text, no value
+RUN_REPO = "cannot read another repository inside an agentflow run"
+_OUTLINE_TOOLS = ("graph_flow", "graph_card")  # the tools whose `format` defaults to `outline`; K8's six keep `json`
 
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 
@@ -55,8 +68,21 @@ def _paths_max() -> int:
     return PATHS_MAX
 
 
+def _directions() -> tuple[str, ...]:
+    from agentflow.graph_walk import DIRECTIONS
+
+    return tuple(DIRECTIONS)
+
+
 def _tool(name: str, description: str, properties: dict, required: tuple[str, ...] = ()) -> dict:
-    schema: dict = {"type": "object", "properties": properties, "additionalProperties": False}
+    """A tool: its own properties, then the two every tool takes, `format` and `repo`."""
+    shared = {
+        "format": {"type": "string", "enum": list(FORMATS), "default": "outline" if name in _OUTLINE_TOOLS else "json",
+                   "description": "outline: the CLI's text (cut after 200 lines); json: its --json output"},
+        "repo": {"type": "string", "maxLength": ARG_MAX,
+                 "description": "another indexed repository of the workspace: its id, or a label only it has"},
+    }
+    schema: dict = {"type": "object", "properties": {**properties, **shared}, "additionalProperties": False}
     if required:
         schema["required"] = list(required)
     return {"name": name, "description": description, "inputSchema": schema, "annotations": dict(READ_ONLY)}
@@ -86,7 +112,19 @@ def _build_tools() -> tuple[dict, ...]:
               {"view": {"type": "string", "enum": list(_VIEWS)},
                "target": {**text, "description": "required for module, flow and trace"},
                "depth": {"type": "integer", "minimum": 1, "maximum": 8, "description": "module 1-3 (default 1), flow 1-8 (default 4)"},
-               "max_nodes": {"type": "integer", "minimum": 1, "maximum": 300, "default": 60}}, ("view",)),
+               "max_nodes": {"type": "integer", "minimum": 1, "maximum": 300, "default": 60},
+               "direction": {"type": "string", "enum": list(_directions()), "default": "out"}}, ("view",)),
+        _tool("graph_flow", "What a route, symbol or file calls, stores and renders, or with direction in what "
+                            "reaches it, as an outline (agentflow graph flow).",
+              {"target": {**text, "description": "a node id, a path, a name or an item id"},
+               "direction": {"type": "string", "enum": list(_directions()), "default": "out"},
+               "depth": {"type": "integer", "minimum": 1, "maximum": 8, "default": 4},
+               "max_nodes": {"type": "integer", "minimum": 1, "maximum": 300, "default": 60},
+               "all_edges": {"type": "boolean", "default": False},
+               "why": {"type": "boolean", "default": False},
+               "include_tests": {"type": "boolean", "default": False}}, ("target",)),
+        _tool("graph_card", "The repository on one page: its entry points, entities, packages and tests "
+                            "(agentflow graph card).", {}),
     )
 
 
@@ -119,8 +157,23 @@ def _string(arguments: dict, key: str) -> str | None | tuple[str]:
     return value
 
 
+def _boolean(arguments: dict, key: str) -> bool | str:
+    """The flag (False when absent), or the message for a value that is not a JSON boolean."""
+    value = arguments.get(key, False)
+    return value if type(value) is bool else f"{key} must be true or false"
+
+
+def _direction(arguments: dict) -> str:
+    """The `direction` ("out" when absent), or the message for any other value (never echoed)."""
+    value = arguments.get("direction", "out")
+    if isinstance(value, str) and value in _directions():
+        return value
+    return "direction must be one of: " + ", ".join(_directions())
+
+
 def check_arguments(name: str, arguments: dict) -> argparse.Namespace | str:
-    """The Namespace the CLI parser would build for this tool, or the one-line message of the first bad argument."""
+    """The Namespace the CLI parser would build for this tool, or the one-line message of the first bad argument.
+    `format` becomes the Namespace's `json`; `format` and `repo` are never in it (`call_tool` reads `repo` itself)."""
     from agentflow import flow
 
     tool = _BY_NAME[name]
@@ -131,14 +184,17 @@ def check_arguments(name: str, arguments: dict) -> argparse.Namespace | str:
         if key not in arguments:
             return f"missing required argument: {key}"
     strings: dict[str, str | None] = {}
-    for key in ("text", "target", "base"):
+    for key in ("text", "target", "base", "repo"):
         if key in allowed:
             got = _string(arguments, key)
             if isinstance(got, tuple):
                 return got[0]
             strings[key] = got
+    fmt = arguments.get("format", "outline" if name in _OUTLINE_TOOLS else "json")
+    if not isinstance(fmt, str) or fmt not in FORMATS:
+        return "format must be one of: " + ", ".join(FORMATS)
     command = name.removeprefix("graph_")
-    space: dict = {"graph_command": command, "json": True}
+    space: dict = {"graph_command": command, "json": fmt == "json"}
     if name == "graph_status":
         space["graph_all"] = False
     elif name == "graph_query":
@@ -171,6 +227,23 @@ def check_arguments(name: str, arguments: dict) -> argparse.Namespace | str:
             except argparse.ArgumentTypeError as exc:
                 return str(exc)
         space.update(base=strings["base"], path=clean or None)
+    elif name == "graph_flow":
+        direction = _direction(arguments)
+        if direction not in _directions():
+            return direction
+        depth = _integer(arguments, "depth", 1, 8, 4)
+        if isinstance(depth, str):
+            return depth
+        max_nodes = _integer(arguments, "max_nodes", 1, 300, 60)
+        if isinstance(max_nodes, str):
+            return max_nodes
+        flags = {key: _boolean(arguments, key) for key in ("all_edges", "why", "include_tests")}
+        for flag in flags.values():
+            if isinstance(flag, str):
+                return flag
+        space.update(target=strings["target"], direction=direction, depth=depth, max_nodes=max_nodes, **flags)
+    elif name == "graph_card":
+        pass  # no argument of its own
     else:  # graph_diagram
         view = arguments["view"]
         if not isinstance(view, str) or view not in _VIEWS:
@@ -181,6 +254,8 @@ def check_arguments(name: str, arguments: dict) -> argparse.Namespace | str:
             return f"view {view} needs a target"
         if "depth" in arguments and view in ("repos", "trace"):
             return f"view {view} takes no depth"
+        if "direction" in arguments and view != "flow":
+            return f"view {view} takes no direction"
         max_nodes = _integer(arguments, "max_nodes", 1, 300, 60)
         if isinstance(max_nodes, str):
             return max_nodes
@@ -192,6 +267,11 @@ def check_arguments(name: str, arguments: dict) -> argparse.Namespace | str:
             if isinstance(depth, str):
                 return depth
             space["depth"] = depth
+        if view == "flow":
+            direction = _direction(arguments)
+            if direction not in _directions():
+                return direction
+            space["direction"] = direction
     return argparse.Namespace(**space)
 
 
@@ -199,26 +279,81 @@ def _text(text: str, error: bool) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": error}
 
 
+def resolve_repo(served: Path, value: str | None) -> flow.GraphAt | None | str:
+    """What a tool's `repo` names: None for the served repository (no `repo`, or its own id or label), a `GraphAt` for
+    another indexed member of the user's workspace, or the one fixed refusal text (`RUN_REPO` or `NO_REPO`), which
+    never holds the value. Inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` present, even empty) the check
+    comes first and nothing of the workspace is read. A sibling is read with no pack of its own: its store is the
+    path `graph_workspace.placements()` names, which must be a regular file (not a symlink) that `refusal_at` allows."""
+    from agentflow import flow, graph_impact, graph_links, graph_pin, graph_workspace, pack
+
+    if value is None:
+        return None
+    try:
+        checkout = pack.checkout_root(served)
+        served_id = graph_workspace.member_id(checkout)
+        served_names = (served_id, graph_workspace._label(checkout, served_id))
+    except Exception:
+        served_id, served_names = None, ()
+    if graph_pin.ENV in os.environ or "AGENTFLOW_RUN" in os.environ:
+        return None if value in served_names else RUN_REPO
+    try:
+        if not graph_workspace.enabled():
+            return NO_REPO
+        found, _ = graph_workspace.members()
+        member = next((m for m in found if m.id == value), None)
+        if member is None:
+            named = [m for m in found if m.label == value]
+            if len(named) != 1:
+                return NO_REPO
+            member = named[0]
+        if member.id == served_id:
+            return None
+        if not member.indexed or member.share == "none":
+            return NO_REPO
+        placed, _ = graph_workspace.placements()
+        store = next((p.store for p in placed if p.member.id == member.id), None)
+        if store is None or not stat.S_ISREG(os.lstat(store).st_mode):
+            return NO_REPO
+        if graph_workspace.refusal_at(member, store) is not None:
+            return NO_REPO
+        label = graph_impact.label(graph_links.RepoRow(member.id, member.label, "", "", ""))
+        return flow.GraphAt(member.path, store, member.id, label, "")
+    except Exception:  # fails closed: nothing about the workspace is told to the client
+        return NO_REPO
+
+
 def call_tool(repo: Path, config: str | None, name: str, arguments: object) -> dict:
-    """{"content": [{"type": "text", "text": ...}], "isError": bool}: the CLI's --json output for this tool.
-    `repo` was resolved at start; `cmd_graph` finds the same checkout from the working directory."""
+    """{"content": [{"type": "text", "text": ...}], "isError": bool}: the CLI's output for this tool, `--json` for
+    `format` json (byte for byte), else its text cut at `REPLY_MAX_LINES` lines. `repo` was resolved at start;
+    `cmd_graph` finds the same checkout from the working directory, or reads the member `arguments["repo"]` names."""
     from agentflow import flow
 
     if name not in _BY_NAME:
         raise UnknownTool
-    checked = check_arguments(name, arguments if isinstance(arguments, dict) else {})
+    given = arguments if isinstance(arguments, dict) else {}
+    checked = check_arguments(name, given)
     if isinstance(checked, str):
         return _text(checked, True)
+    at = resolve_repo(repo, given.get("repo"))
+    if isinstance(at, str):
+        return _text(at, True)
     checked.config = config
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
-            code = flow.cmd_graph(checked)
+            code = flow.cmd_graph(checked) if at is None else flow.cmd_graph(checked, at)
     except (Exception, SystemExit):
         traceback.print_exc(file=sys.stderr)
         return _text(f"error: internal error in {name}", True)
     out = buf.getvalue()
-    return _text(out[:-1] if out.endswith("\n") else out, code != 0)
+    text = out[:-1] if out.endswith("\n") else out
+    if not checked.json:
+        lines = text.split("\n")
+        if len(lines) > REPLY_MAX_LINES:
+            lines = [*lines[:REPLY_MAX_LINES], f"cut: {len(lines) - REPLY_MAX_LINES} more lines"]
+            text = "\n".join(lines)
+    return _text(text, code != 0)
 
 
 def _send(stdout: BinaryIO, message: dict) -> None:

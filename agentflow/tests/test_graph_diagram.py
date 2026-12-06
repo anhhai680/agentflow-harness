@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import random
 import re
+from dataclasses import replace
 
 from agentflow.graph_diagram import MAX_NODES, MAX_NODES_LIMIT, Diagram, as_json, build, clean, mermaid
 from agentflow.graph_model import NODE_KINDS
@@ -231,6 +232,53 @@ def test_mermaid_of_hostile_labels_is_inert():
     assert "\n" not in lines[0]
 
 
+K6_NODE_KEYS = {"id", "key", "kind", "label", "layer", "order", "group", "current"}
+
+
+def test_as_json_direction_and_node_keys():
+    nodes = [node("file:a.py", layer=0), node("symbol:a.f", "symbol", 1)]
+    edges = [edge("file:a.py", "symbol:a.f")]
+    for direction in ("out", "in"):
+        out = as_json(build(replace(sub(nodes, edges, view="flow"), direction=direction)))
+        assert out["direction"] == direction
+        assert all(set(n) == K6_NODE_KEYS | {"leaves", "branches", "cut"} for n in out["nodes"])
+        assert all(n["leaves"] is False and n["branches"] == 0 and n["cut"] == 0 for n in out["nodes"])
+    for view in ("module", "trace", "repos"):
+        out = as_json(build(sub(nodes, edges, view=view)))
+        assert out["direction"] == ""
+    assert K6_NODE_KEYS <= set(as_json(build(sub(nodes, edges, view="module")))["nodes"][0])
+    out = as_json(build(replace(sub([replace(node("call:x", "call"), leaves=True, branches=3, cut=2)], view="flow"))))
+    n = out["nodes"][0]
+    assert (n["leaves"], n["branches"], n["cut"]) == (True, 3, 2)
+
+
+def test_branch_and_leave_labels():
+    nodes = [replace(node("symbol:a.f", "symbol", 0, label="f"), branches=3),
+             replace(node("call:g", "call", 1, label="GET /x"), leaves=True),
+             replace(node("symbol:b.h", "symbol", 1, label="h"), branches=1),
+             replace(node("symbol:c.k", "symbol", 1, label="k"), branches=2, leaves=True)]
+    edges = [edge("symbol:a.f", "call:g", heuristic=True), edge("symbol:a.f", "symbol:b.h"),
+             edge("symbol:a.f", "symbol:c.k", heuristic=True)]
+    d = build(sub(nodes, edges, view="flow"))
+    text = mermaid(d)
+    assert '["f (3 bindings)"]' in text
+    assert '["GET /x (leaves)"]' in text
+    assert '["h"]' in text  # one binding adds nothing
+    assert '["k (2 bindings) (leaves)"]' in text
+    assert text.count("-.->") == 2 and text.count(" --> ") == 1
+    assert {n["label"] for n in as_json(d)["nodes"]} == {
+        "f (3 bindings)", "GET /x (leaves)", "h", "k (2 bindings) (leaves)"}
+
+
+def test_build_counts_sub_more():
+    nodes = [node(f"file:{i}.py", layer=0) for i in range(3)]
+    assert build(replace(sub(nodes, view="flow"), more=4), 10).more == 4
+    assert build(replace(sub(nodes, view="flow"), more=4), 1).more == 4  # roots past the cap are kept, so no node is cut
+    many = [node(f"file:{i}.py", layer=1) for i in range(5)] + [node("file:r.py", layer=0)]
+    assert build(replace(sub(many, view="flow"), more=4), 2).more == 4 + 4
+    assert build(sub(many, view="flow"), 2).more == 4
+
+
 def test_as_json_shape():
     long_key = "file:" + "x" * 600
     nodes = [node("file:a.py", layer=0, group="module pkg", current=True), node("symbol:a.f", "symbol", 1),
@@ -241,14 +289,14 @@ def test_as_json_shape():
              edge("zz", "file:a.py")]
     d = build(sub(nodes, edges, view="module", indexed=[Indexed("", "1a2b3c4d", "2026-12-02")]), 10)
     out = as_json(d)
-    assert list(out) == ["view", "indexed", "nodes", "groups", "edges", "more", "more_plus", "mermaid"]
+    assert list(out) == ["view", "direction", "indexed", "nodes", "groups", "edges", "more", "more_plus", "mermaid"]
     assert out["view"] == "module"
     assert out["indexed"] == [{"repo": "", "commit": "1a2b3c4d", "indexed_on": "2026-12-02"}]
     assert out["more"] == 1 and out["more_plus"] is False
     assert out["mermaid"] == mermaid(d)
     assert out["groups"] == [{"id": "s0", "label": "module pkg"}]
     assert len(out["nodes"]) == 10
-    assert all(set(n) == {"id", "key", "kind", "label", "layer", "order", "group", "current"} for n in out["nodes"])
+    assert all(set(n) == K6_NODE_KEYS | {"leaves", "branches", "cut"} for n in out["nodes"])
     assert [n["id"] for n in out["nodes"]] == [f"n{i}" for i in range(10)]
     by_label = {n["label"]: n for n in out["nodes"]}
     assert by_label["file file:a.py"]["key"] == "file:a.py"
