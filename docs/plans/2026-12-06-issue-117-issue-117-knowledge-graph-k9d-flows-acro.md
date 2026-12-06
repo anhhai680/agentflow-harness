@@ -665,10 +665,10 @@ def siblings(here: str) -> Iterator[Callable[[str], sqlite3.Connection | None]]
 - Modify: `CLAUDE.md` (a K9d-flow paragraph after K9w, in the K9b paragraph's style)
 - Modify: `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` (`ENGINE_VERSION`)
 
-- [ ] **Step 1:** Write the docs. Then add `Added` lines under `## [Unreleased]`: continuation, messages, gRPC and the two grains. Add one `Changed` line for Decision 53, the `declared` keyword and the C2 `src_repo`/`evidence` keys.
-- [ ] **Step 2:** Bump the version from `3.47` to `3.48`, or past `main`'s version if it has moved (`git fetch origin main` then `git show origin/main:pyproject.toml`), in both `pyproject.toml` and `pack.ENGINE_VERSION`. Rename `[Unreleased]` to `## [3.48] - <today>` and open a fresh, empty `## [Unreleased]` above it.
-- [ ] **Step 3: Run** `PYTEST agentflow/tests/test_packaging.py agentflow/tests/test_portability.py`, then `bin/agentflow validate` (expected: `0 warnings`), then `uvx ruff@0.17.4 check .` (expected: `All checks passed!`), then `git diff --exit-code agentflow/tests/fixtures/explain/`.
-- [ ] **Step 4: Commit.** "Document K9d-flow and release it as 3.48."
+- [x] **Step 1:** Write the docs. Then add `Added` lines under `## [Unreleased]`: continuation, messages, gRPC and the two grains. Add one `Changed` line for Decision 53, the `declared` keyword and the C2 `src_repo`/`evidence` keys.
+- [x] **Step 2:** Bump the version from `3.47` to `3.48`, or past `main`'s version if it has moved (`git fetch origin main` then `git show origin/main:pyproject.toml`), in both `pyproject.toml` and `pack.ENGINE_VERSION`. Rename `[Unreleased]` to `## [3.48] - <today>` and open a fresh, empty `## [Unreleased]` above it.
+- [x] **Step 3: Run** `PYTEST agentflow/tests/test_packaging.py agentflow/tests/test_portability.py`, then `bin/agentflow validate` (expected: `0 warnings`), then `uvx ruff@0.17.4 check .` (expected: `All checks passed!`), then `git diff --exit-code agentflow/tests/fixtures/explain/`.
+- [x] **Step 4: Commit.** "Document K9d-flow and release it as 3.48."
 
 **Depends on:** Task 14
 
