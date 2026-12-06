@@ -127,7 +127,7 @@ def distinct_ends(conn, kind: str, end: str, cap: int) -> tuple[list[str], int]
 
 - `_SCHEMA` creates `edges_dst_kind ON edges (dst, kind)` instead of `edges_dst`. `begin` runs `CREATE INDEX IF NOT EXISTS edges_dst_kind ON edges (dst, kind)` and `DROP INDEX IF EXISTS edges_dst` inside the transaction it opens, after `BEGIN`, on both the copied and the fresh path. `open_read` never creates or drops an index.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_a_fresh_store_has_edges_dst_kind_only`: `PRAGMA index_list(edges)` names `edges_dst_kind` and not `edges_dst`.
   - `test_an_old_store_gains_the_index_at_its_next_write_open`: hand-make a published store with `edges_dst` and no `edges_dst_kind`. `open_read` leaves the index list unchanged. After `begin` → `publish`, the published file has `edges_dst_kind` and no `edges_dst`, and `meta['schema'] == "2"`.
   - `test_edges_from_and_to_keep_exact_over_heuristic`: two rows `(a, b, binds)` with origins `x` (`heuristic`) and `y` (`exact`) give one edge, `exact`. The count is 1.
@@ -135,10 +135,10 @@ def distinct_ends(conn, kind: str, end: str, cap: int) -> tuple[list[str], int]
   - `test_reads_skip_a_mistyped_row`: an edge row whose `kind` is a blob and a node row whose `line` is text are skipped by `edges_from`, `edges_to` and `nodes_of`, with no exception.
   - `test_nodes_of_by_name_and_trust`: `nodes_of(conn, "route", name="http:GET:/a", cap=10)` returns the non-model rows only.
   - `test_distinct_ends`: three `tests` edges from two sources give `(["s1", "s2"], 2)`.
-- [ ] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_store.py --import-mode=prepend -q`. Expected: FAIL (no such functions or index).
-- [ ] **Step 3: Implement** the schema line, the two index statements in `begin`, and the five reads (`_typed` filters rows: skip, don't raise).
-- [ ] **Step 4: Run** `test_graph_store.py`, `test_graph_build.py` and `test_graph_pin.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Index edges by destination and kind, and add the typed reads the flow walk uses."
+- [x] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_store.py --import-mode=prepend -q`. Expected: FAIL (no such functions or index).
+- [x] **Step 3: Implement** the schema line, the two index statements in `begin`, and the five reads (`_typed` filters rows: skip, don't raise).
+- [x] **Step 4: Run** `test_graph_store.py`, `test_graph_build.py` and `test_graph_pin.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Index edges by destination and kind, and add the typed reads the flow walk uses."
 
 **Depends on:** none
 
