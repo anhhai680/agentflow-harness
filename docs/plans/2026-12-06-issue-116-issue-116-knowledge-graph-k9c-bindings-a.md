@@ -510,7 +510,7 @@ string is never compiled. Update the module docstring.
     `calls` through `python_call_targets`, only for refs whose scope is an own definition). A receiver ref makes no
     `references` edge and spends no lookup (it already reaches no target in the final loop; a test pins it).
 
-- [ ] **Step 1: Write the failing tests** (`resolved(files: dict[str, str]) -> set[(kind, src, dst, confidence)]`, a
+- [x] **Step 1: Write the failing tests** (`resolved(files: dict[str, str]) -> set[(kind, src, dst, confidence)]`, a
   helper over `graph_python.extract` and an in-memory `Index`, as `test_graph_resolve_node.py` builds one)
 
 ```python
@@ -528,14 +528,14 @@ def test_module_level_call_makes_no_calls_edge(): ...
 def test_csharp_and_node_resolution_unchanged(): ...        # resolve the k9-csharp and k9-node fixtures: edges equal their expected_edges.yaml as today
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_k9c.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 2: Run the tests to verify they fail** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_k9c.py --import-mode=prepend -q`. Expected: FAIL.
 
-- [ ] **Step 3: Implement** as in Interfaces. `symbols` passes depth `BARREL_DEPTH if self.facts.lang in JS_LANGS else 0`.
+- [x] **Step 3: Implement** as in Interfaces. `symbols` passes depth `BARREL_DEPTH if self.facts.lang in JS_LANGS else 0`.
 Every lookup past the file's own imports is charged (`_Lookups`), as for TypeScript.
 
-- [ ] **Step 4: Run the tests to verify they pass** — the Step 2 command plus `agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_node.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_graph_k9_csharp.py`. Expected: PASS.
+- [x] **Step 4: Run the tests to verify they pass** — the Step 2 command plus `agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_node.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_graph_k9_csharp.py`. Expected: PASS.
 
-- [ ] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
+- [x] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
 
 ---
 
