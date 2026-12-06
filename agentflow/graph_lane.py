@@ -33,15 +33,37 @@
   the pack) and `takes_reach` (a `review`-role step outside `CARD_PHASES`) are pure and call `takes_context` with
   `"first"`, as `takes_impact` does. A block that fails to build records one `graph_stale` with `CARD_FAILED`,
   `ENTRIES_FAILED` or `REACH_FAILED`, never an error's text.
+- `_pick` builds the card block (`graph_card.card` of the snapshot, kept per snapshot commit) and the entry-point block
+  (`_entry_points`: the routes the plan under review, the task's text, its `Files:` and the run's changed paths name,
+  in that order, at most `ENTRIES_MAX`; `_flows`: each one's `graph_walk.flow`) each in its own `try` (`_block`),
+  fits them to `context_pack.shares` and passes them to `context_pack.select`. A block whose heading and first line
+  do not fit has its ids added to the pack's `dropped`. The plan is read only from the runner head's commit
+  (`gitops.read_blob`), and the task's text and the plan are lookup keys, never written into a prompt.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING
 
-from agentflow import agents, context_pack, doubt, graph_impact, graph_links, graph_pin, graph_store, graph_workspace, pack
+from agentflow import (
+    agents,
+    commit_checks,
+    context_pack,
+    doubt,
+    gitops,
+    graph_card,
+    graph_http,
+    graph_impact,
+    graph_links,
+    graph_pin,
+    graph_store,
+    graph_walk,
+    graph_workspace,
+    pack,
+)
 from agentflow.autonomy import RESOLVE_MARK
 from agentflow.context_pack import CANDIDATES, FANOUT, HOPS, SEARCH_DECAY, SEARCH_SEEDS, SEARCH_WEIGHT, Seed, Subgraph
 from agentflow.flow_control import writes_questions
@@ -51,6 +73,7 @@ from agentflow.graph_backlog import item_id
 
 if TYPE_CHECKING:
     from agentflow.config import Config, Step
+    from agentflow.context_pack import Block
     from agentflow.graph_model import Edge, Node
     from agentflow.state import Run
 
@@ -78,6 +101,7 @@ CARD_FAILED = "context: the card could not be built"  # `graph_stale` reasons of
 ENTRIES_FAILED = "context: the entry points could not be built"
 REACH_FAILED = "context: the reach could not be built"
 _COMMIT_DROP = re.compile(r"[^0-9a-f]")
+HANDLER_SYMBOLS = 200  # the symbols of one path looked at for a `handled_by` edge from a route (entry points, source 2 and 3)
 
 
 def takes_context(cfg: Config, step: Step, key: str, mode: str) -> bool:
@@ -304,8 +328,114 @@ class GraphLane:
         impact = None
         if takes_impact(cfg, sr.step, sr.key):
             impact = self._impact(sr, seeds, graph, changed, commit)
-        return context_pack.select(seeds, graph, commit, cfg.memory.context_max_tokens, graph_cmd=graph_cmd(run),
-                                   skip_paths=skip, impact=impact)
+        cmd = graph_cmd(run)
+        card_share, flow_share = context_pack.shares(cfg.memory.context_max_tokens)
+        card = entries = None
+        if takes_card(cfg, sr.step, sr.key):
+            card = self._block(CARD_FAILED, lambda: context_pack.card_block(self._card(conn, commit), card_share, cmd))
+        if takes_flow(cfg, sr.step, sr.key):
+            entries = self._block(ENTRIES_FAILED, lambda: self._entry_block(sr, conn, item, changed, doubter, flow_share, cmd))
+        built = [block for block in (card, entries) if block is not None]
+        picked = context_pack.select(seeds, graph, commit, cfg.memory.context_max_tokens, graph_cmd=cmd, skip_paths=skip,
+                                     impact=impact, blocks=built)
+        for block in built:
+            if not block.lines:  # its heading and first line did not fit: the ids it would have named are dropped
+                more = [i for i in block.dropped if i not in picked.ids and i not in picked.dropped]
+                picked = dataclasses.replace(picked, dropped=(*picked.dropped, *more))
+        return picked
+
+    def _block(self, reason: str, build: Callable[[], Block | None]) -> Block | None:
+        """`build()`, or None after one `graph_stale` with the fixed `reason`: a block that fails (any exception, whose
+        text may quote repository bytes) is left out and the rest of the pack is built as before."""
+        try:
+            return build()
+        except Exception:
+            self._graph_stale(reason)
+            return None
+
+    def _card(self, conn, commit: str) -> graph_card.Card:
+        """The snapshot's card, kept for the snapshot's commit (the next step of the run reads it again)."""
+        kept = getattr(self, "_graph_card", None)
+        if kept is not None and kept[0] == commit:
+            return kept[1]
+        found = graph_card.card(conn, "")
+        self._graph_card = (commit, found)
+        return found
+
+    def _entry_block(self, sr, conn, item: Node | None, changed: list[str], doubter: bool, share: int,
+                     cmd: str) -> Block | None:
+        found = self._entry_points(sr, conn, item, changed, doubter)
+        return context_pack.entry_block(self._flows(conn, found), share, cmd) if found else None
+
+    def _entry_points(self, sr, conn, item: Node | None, changed: list[str], doubter: bool) -> list[Node]:
+        """At most `ENTRIES_MAX` route nodes of the snapshot, each once, from (in order) the plan under review, the
+        task's text, the task's `Files:` and the run's changed paths (spec §2). Only a `route` node that is not
+        `model` trust is ever one; the texts are lookup keys, never read into a line."""
+        run, ctx, worktree = getattr(self, "run"), getattr(self, "ctx"), getattr(self, "worktree")
+        found: dict[str, Node] = {}
+        cap = context_pack.ENTRIES_MAX
+
+        def add(nodes: Iterable[Node]) -> None:
+            for node in nodes:
+                if len(found) < cap and node.kind == "route" and node.trust != "model":
+                    found.setdefault(node.id, node)
+
+        texts: list[str] = []
+        if doubter and sr.key.split("/")[0] == "plan":
+            head, target = commit_checks.runner_head(run), ctx.values.get("plan_target")
+            blob = gitops.read_blob(worktree, head, str(target), context_pack.PLAN_BYTES) if head and target else None
+            try:
+                plan = blob.decode("utf-8") if blob else ""
+            except UnicodeDecodeError:
+                plan = ""
+            if plan:
+                texts.append(plan)
+        extra = sr.extra
+        task = "\n".join(part for part in (str(extra.get("task_title") or ""), str(extra.get("task_text") or "")) if part)
+        if task:
+            texts.append(task)
+        elif item is not None and len(sr.key.split("/")) == 2 and item.text:
+            texts.append(item.text)
+        table: list[Node] | None = None
+        for key in context_pack.phrases(texts):
+            if len(found) >= cap:
+                break
+            matches = graph_store.nodes_of(conn, "route", name=key, cap=cap + 1)
+            if not matches and key.startswith(graph_http.HTTP) and (want := graph_http.split_key(key, graph_http.HTTP)):
+                if table is None:
+                    table = graph_store.nodes_of(conn, "route", cap=graph_walk.ROUTES_MAX)
+                matches = [r for r in table if (have := graph_http.split_key(r.name, graph_http.HTTP)) is not None
+                           and graph_http.match(want[0], want[1], have[0], have[1]) > 0]
+            if len(matches) <= cap:
+                add(sorted(matches, key=lambda n: (n.path, n.line, n.id)))
+        add(self._routes_at(conn, _lines(extra.get("task_files"))))
+        add(self._routes_at(conn, changed[:CANDIDATES]))
+        return list(found.values())
+
+    def _routes_at(self, conn, paths: Iterable[str]) -> list[Node]:
+        """The routes in each path, then the routes whose `handled_by` edge ends at a symbol in it, path by path (each
+        path's routes by line, then id). A walk-time handler is always in its route's own file, so this covers it."""
+        out: list[Node] = []
+        for path in dict.fromkeys(paths):
+            nodes = graph_store.nodes_at(conn, path)
+            here = {n.id: n for n in nodes if n.kind == "route"}
+            for node in [n for n in nodes if n.kind == "symbol"][:HANDLER_SYMBOLS]:
+                for edge in graph_store.edges_to(conn, node.id, ["handled_by"])[0]:
+                    route = graph_store.node(conn, edge.src)
+                    if route is not None and route.kind == "route":
+                        here.setdefault(route.id, route)
+            out += sorted(here.values(), key=lambda n: (n.path, n.line, n.id))
+        return out
+
+    def _flows(self, conn, entries: list[Node]) -> list[context_pack.Flow]:
+        """Each entry point's out walk (`ENTRY_DEPTH`, `ENTRY_NODES`) with the snapshot node of each walked node."""
+        flows = []
+        for entry in entries:
+            sub = graph_walk.flow(conn, graph_walk.Target(entry), context_pack.ENTRY_DEPTH, context_pack.ENTRY_NODES, None, "",
+                                  direction="out", include_tests=True)
+            nodes = {d.key: n for d in sub.nodes if d.kind != "call" and (n := graph_store.node(conn, d.key)) is not None}
+            flows.append(context_pack.Flow(entry, sub, nodes))
+        return flows
 
     def _impact(self, sr, seeds: list[Seed], graph: Subgraph, changed: list[str],
                 commit: str) -> context_pack.ImpactBlock | None:
@@ -390,8 +520,13 @@ class GraphLane:
             run.emit("memory_truncated", key=sr.key, tier="context", dropped=list(picked.dropped))
         if picked.text and placed:
             pinned = run.state.get("graph") or {}
+            blocks: dict[str, object] = {}
+            if picked.parts:
+                blocks["parts"] = dict(picked.parts)
+            if picked.entries:
+                blocks["entries"] = list(picked.entries)
             run.emit("context_injected", key=sr.key, ids=list(picked.ids), commit=pinned.get("commit"),
-                     digest=picked.digest, tokens=picked.tokens)
+                     digest=picked.digest, tokens=picked.tokens, **blocks)
 
     def _has_slot(self) -> bool:
         """Whether the step head (the pack's own copy, else the engine's) has the `{context}` slot."""

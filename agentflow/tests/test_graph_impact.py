@@ -934,6 +934,8 @@ def test_the_routes_group_is_in_no_prompt(workspace, fake, capsys, monkeypatch):
     for key, role in (("plan/plan", "plan"), ("review/branch_review", "review")):
         assert lib.step(key, role) == "done"
         prompt = lib.prompt(key)
-        assert "Routes in the changed paths" not in prompt and ROUTES_TAIL not in prompt and "(toylib/api.py:8)" not in prompt
+        # the pack's entry-point block may name the route's file (K9b-ctx), but never as this group's line
+        assert "Routes in the changed paths" not in prompt and ROUTES_TAIL not in prompt
+        assert "- GET /v1/greetings/{} (toylib/api.py:8)" not in prompt
     body = render_pr_body(lib.run)
     assert "Routes in the changed paths" not in body and ROUTES_TAIL not in body and "(toylib/api.py:8)" not in body

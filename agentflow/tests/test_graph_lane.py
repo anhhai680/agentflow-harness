@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 from pathlib import Path
 
@@ -11,7 +12,18 @@ from conftest import run_git, with_doubt
 from test_feature_lane import BIG, IMPL, REVIEW, TITLES, plan_text
 from test_graph_workspace import HTTP_CASES
 
-from agentflow import context_pack, graph_build, graph_impact, graph_lane, graph_links, graph_pin, lanes, sources
+from agentflow import (
+    context_pack,
+    graph_build,
+    graph_card,
+    graph_impact,
+    graph_lane,
+    graph_links,
+    graph_pin,
+    graph_walk,
+    lanes,
+    sources,
+)
 from agentflow.config import Phase, Step, load_config
 from agentflow.conditions import make_ctx
 from agentflow.hitl import approve
@@ -866,7 +878,9 @@ def test_a_plan_with_no_path_users_gets_the_none_line(workspace, fake):
     assert _group_lines(lib.prompt("plan/plan")) == [
         "- none in the 2 other repositories of the workspace (as last indexed)"]  # app and stray, as last indexed
     [injected] = events(lib.run, "context_injected")
-    assert injected["ids"] == [] and injected["tokens"] > 0
+    # K2's part has no line (no item, no seed): the ids left are the card block's, the routes and symbols it names
+    assert list(injected["parts"]) == ["card"] and injected["tokens"] > 0
+    assert all(":route:" in i or ":symbol:" in i for i in injected["ids"])
 
 
 def test_build_and_verify_prompts_get_no_group(workspace_run, monkeypatch):
@@ -1002,3 +1016,86 @@ def test_a_missing_or_unusable_links_file_is_one_stale_and_no_group(workspace_ru
     reasons = [e["reason"] for e in events(lib.run, "graph_stale")]
     assert reasons == ["links: the run's links file is missing", "links: the run's links file cannot be read"]
     assert GROUP not in lib.prompt("build/build/task-1/review")
+
+
+# --------------------------------------------------------------------------- K9b-ctx: the card and entry-point blocks
+
+API = "from fastapi import FastAPI\n\napp = FastAPI()\n\n\n@app.post(\"/widgets\")\ndef make_widget():\n    return 1\n"
+CARD_HEADING = "Repository card (from the index"
+ENTRY_HEADING = "Entry points this step touches"
+WIDGET_TASK = {"task_title": "Task 1: widgets", "task_text": "Change POST /widgets.", "task_files": ""}
+
+
+def run_in(flow_repo, run, phase_name: str, step_id: str, role: str = "plan", key: str | None = None, extra=None) -> str:
+    """A synthetic step `step_id` of the pack's phase `phase_name`, run as `key` (default `<phase>/<step>`)."""
+    step = verify_step(id=step_id, role=role)
+    phase = Phase(name=phase_name, agent=None, model="sonnet", skip_if=None, steps=[step])
+    return flow_repo.executor(run).run_agent_step(phase, step, key or f"{phase_name}/{step_id}", extra)
+
+
+@pytest.fixture
+def widgets(gflow):
+    """`gflow` with a route in `src/api.py`."""
+    _commit(gflow.root, {"src/api.py": API}, "a route")
+    return gflow
+
+
+def test_card_failure_is_one_fixed_stale(widgets, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("SECRET-TEXT")
+
+    monkeypatch.setattr(graph_card, "card", boom)
+    run = pinned(widgets)
+    assert run_in(widgets, run, "define", "draft") == "done"
+    assert run_in(widgets, run, "plan", "plan") == "done"
+    assert [e["reason"] for e in events(run, "graph_stale")] == [graph_lane.CARD_FAILED]
+    assert "SECRET-TEXT" not in json.dumps(run.events.read())
+    assert len(events(run, "context_injected")) == 2  # K2's pack is still injected
+    for key in ("define/draft", "plan/plan"):
+        [prompt] = prompts(widgets, key)
+        assert HEADING in prompt and CARD_HEADING not in prompt
+
+
+def test_entries_failure_is_one_fixed_stale(widgets, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("SECRET-TEXT")
+
+    monkeypatch.setattr(graph_walk, "flow", boom)
+    run = pinned(widgets)
+    for n in (1, 2):
+        assert run_in(widgets, run, "build", "build", role="build", key=f"build/build/task-{n}", extra=WIDGET_TASK) == "done"
+    assert run_in(widgets, run, "plan", "plan") == "done"
+    assert [e["reason"] for e in events(run, "graph_stale")] == [graph_lane.ENTRIES_FAILED]
+    assert "SECRET-TEXT" not in json.dumps(run.events.read())
+    for key in ("build/build/task-1", "build/build/task-2", "plan/plan"):
+        [prompt] = prompts(widgets, key)
+        assert HEADING in prompt and ENTRY_HEADING not in prompt  # only the entries are lost
+    assert CARD_HEADING in prompts(widgets, "plan/plan")[0]
+
+
+def test_context_injected_parts_and_entries(widgets):
+    run = pinned(widgets)
+    assert run_in(widgets, run, "plan", "plan") == "done"
+    [plan] = events(run, "context_injected")
+    assert list(plan["parts"]) == ["card"] and 0 < plan["parts"]["card"] <= 250 and "entries" not in plan
+    entry = run_in(widgets, run, "build", "build", role="build", key="build/build/task-1",
+                   extra=WIDGET_TASK)
+    assert entry == "done"
+    [build] = [e for e in events(run, "context_injected") if e["key"] == "build/build/task-1"]
+    assert list(build["parts"]) == ["entries"] and len(build["entries"]) == 1
+    assert build["entries"][0].endswith(":route:src/api.py#http:POST:/widgets")
+    assert build["entries"][0] in build["ids"]
+    plain = run_in(widgets, run, "build", "build", role="build", key="build/build/task-2",
+                   extra={"task_title": "Task 2: nothing", "task_text": "Rename a variable.", "task_files": ""})
+    assert plain == "done"
+    [other] = [e for e in events(run, "context_injected") if e["key"] == "build/build/task-2"]
+    assert "parts" not in other and "entries" not in other
+
+
+def test_tiny_cap_gives_no_block(widgets):
+    widgets.cfg.memory.context_max_tokens = 40
+    run = pinned(widgets)
+    assert run_in(widgets, run, "plan", "plan") == "done"
+    for e in events(run, "context_injected"):
+        assert "parts" not in e and "entries" not in e
+    assert events(run, "graph_stale") == []

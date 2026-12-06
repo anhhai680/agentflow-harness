@@ -339,7 +339,7 @@ Security checks for this task (untrusted model text and repository bytes):
 - a block's exception never puts its text in an event (fixed reasons only);
 - the snapshot is opened read-only (already so in `context_for`).
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   In `test_context_flow.py`, add a helper `lane_for(repo, cfg, run, *, module="", plan_target="")`: a `GraphLane` subclass instance with `run`, `cfg`, `ctx` (an object with `repo` and `values = {"module": ..., "lane": "feature", "plan_target": ...}`) and `worktree = repo`. Add a helper `step_run(cfg, key, extra)` that returns an object with `key`, `step` (from `cfg.phases`) and `extra`. Build the indexed C# and Python repositories the way `test_graph_flow_k9b.py:897-920` does (import its `tree`, `indexed_repo`, `K9B`, `K9_CSHARP`, `ROUTE` and `need_grammars`), and pin a run as `test_graph_lane._pinned_lib_run` does (`Run.create`, `run_updated` with `base_sha`, `graph_pin.pin`).
   - `test_plan_step_gets_the_card_within_250` (success criterion 1): the `plan/plan` pack on the C# fixture holds `Repository card`, `- http POST /api/Orders -> OrdersController.Create (`, and `entity Order`. `pack.parts` includes `("card", n)` with `0 < n <= 250`.
   - `test_build_task_naming_the_route_gets_its_flow` (success criterion 1): a build task with `task_text="Add a check to POST /api/orders."` gets an entry block whose head line names `OrdersController.Create`, with `calls IOrderService.Place (...); bound to OrderService.Place (...)`, `calls PlaceOrder (...); handled by PlaceOrderHandler.Handle (...)`, and a `tests:` line. `pack.entries == (<the route's node id>,)`. Compare with a hand-written expected block text built from `expected_flow.yaml`'s ids.
@@ -361,10 +361,10 @@ Security checks for this task (untrusted model text and repository bytes):
   - `test_context_injected_parts_and_entries`: a plan step's event has `parts == {"card": n}` and no `entries` key. A build step with no entry point has neither key.
   - `test_tiny_cap_gives_no_block` (Review Focus 3): `memory.context_max_tokens = 40` on a plan step gives no `parts` key and nothing raises.
   - Existing cases: the `define`/`plan` steps of `gflow` now get a card (a repository with no routes shows `- entry points: none found`). For every existing assertion on such a step's exact pack text, assert the text with the card block's lines and their trailing blank line removed instead. K2's part, its ids order without the card ids, and every non-define/plan case must be unchanged. Don't loosen any other assertion.
-- [ ] **Step 2: Run, expect FAIL**: `T(test_context_flow.py)` and `T(test_graph_lane.py)`.
-- [ ] **Step 3: Implement** `_card`, `_entry_points`, `_flows` and `_block`, the new `_pick` steps, and the two keys in `_record_context`. Update the module docstring with one bullet on the blocks.
-- [ ] **Step 4: Run, expect PASS** (both files), and `T(test_graph_flow_k9b.py)` too (K9b's CLI and MCP outputs unchanged).
-- [ ] **Step 5: Run lint.** The runner commits.
+- [x] **Step 2: Run, expect FAIL**: `T(test_context_flow.py)` and `T(test_graph_lane.py)`.
+- [x] **Step 3: Implement** `_card`, `_entry_points`, `_flows` and `_block`, the new `_pick` steps, and the two keys in `_record_context`. Update the module docstring with one bullet on the blocks.
+- [x] **Step 4: Run, expect PASS** (both files), and `T(test_graph_flow_k9b.py)` too (K9b's CLI and MCP outputs unchanged).
+- [x] **Step 5: Run lint.** The runner commits.
 
 ---
 

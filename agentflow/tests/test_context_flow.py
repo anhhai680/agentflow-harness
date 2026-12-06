@@ -2,13 +2,23 @@
 from __future__ import annotations
 
 import dataclasses
+import re
+import sqlite3
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from conftest import run_git
+from test_graph_build import commit, need_grammars
+from test_graph_flow_k9b import K9_CSHARP, K9B, PROSE, indexed_repo, node_id, tree
 
 from agentflow import context_pack as cp
-from agentflow import graph_card
+from agentflow import graph_card, graph_pin
 from agentflow import graph_walk as gw
+from agentflow.config import load_config
+from agentflow.graph_lane import GraphLane
 from agentflow.graph_model import Node
+from agentflow.state import Run
 
 
 def node(kind, path, name="", *, line=1, end=1, trust="code", sig="", text=""):
@@ -490,3 +500,296 @@ def test_reach_block_share():
         empty = cp.reach_block(cp.Reach(seeds, (), 0), tight)
         assert (empty.lines, empty.ids, empty.tokens) == ((), (), 0)
         assert empty.dropped == tuple(s.seed.id for s in seeds)
+
+
+# --- the lane: `GraphLane._pick` builds the card and the entry block from a run's pinned snapshot ---
+
+CARD_HEAD = "Repository card (from the index; `{cmd} card` for the whole card):"
+APP_PY = """from fastapi import FastAPI
+
+app = FastAPI()
+
+
+@app.post("/orders")
+def create_order(item: str):
+    return item
+"""
+
+
+def route_py(path: str, name: str, verb: str = "get") -> bytes:
+    return f'from fastapi import FastAPI\n\napp = FastAPI()\n\n\n@app.{verb}("{path}")\ndef {name}():\n    return 1\n'.encode()
+
+
+def csharp_files() -> dict[str, bytes]:
+    return {**tree(K9_CSHARP), **tree(K9B / "csharp")}
+
+
+@pytest.fixture(autouse=True)
+def outside_a_run(monkeypatch):
+    """The suite may itself run inside an agentflow session: the CLI would then read that run's snapshot."""
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv(graph_pin.ENV, raising=False)
+
+
+@pytest.fixture(scope="module")
+def csharp(tmp_path_factory) -> Path:
+    need_grammars()
+    return indexed_repo(tmp_path_factory.mktemp("ctx-cs"), csharp_files())
+
+
+@pytest.fixture(scope="module")
+def python_repo(tmp_path_factory) -> Path:
+    return indexed_repo(tmp_path_factory.mktemp("ctx-py"), tree(K9B / "python"))
+
+
+def pinned_run(repo: Path, **memory):
+    """A feature run whose fork commit is the repository's HEAD, its graph pinned as `pipeline.start` does."""
+    cfg = load_config(repo / ".agentflow" / "config.yaml")
+    for name, value in memory.items():
+        setattr(cfg.memory, name, value)
+    run = Run.create(cfg, repo, "feature", {"module": "orders"})
+    run.emit("run_updated", base_sha=run_git(repo, "rev-parse", "HEAD").strip())
+    graph_pin.pin(cfg, repo, run)
+    run.refresh()
+    assert run.state["graph"]["path"]
+    return cfg, run
+
+
+class Lane(GraphLane):
+    pass
+
+
+def lane_for(repo: Path, cfg, run, *, module: str = "", plan_target: str = "") -> Lane:
+    lane = Lane()
+    lane.run, lane.cfg, lane.worktree = run, cfg, repo
+    lane.ctx = SimpleNamespace(repo=repo, values={"module": module, "lane": "feature", "plan_target": plan_target})
+    return lane
+
+
+def step_run(cfg, key: str, extra: dict | None = None):
+    phase, top_id, *rest = key.split("/")
+    top = next(s for s in cfg.phases[phase].steps if s.id == top_id)
+    step = top.review if rest and rest[-1] == "review" else top
+    return SimpleNamespace(key=key, step=step, extra=extra or {})
+
+
+def pick(repo: Path, key: str, extra: dict | None = None, *, plan_target: str = "", before=None, **memory):
+    """The pack for `key`; `before(run)` may change the repository or the run after the pin."""
+    cfg, run = pinned_run(repo, **memory)
+    if before is not None:
+        before(run)
+        run.refresh()
+    lane = lane_for(repo, cfg, run, plan_target=plan_target)
+    return lane.context_for(step_run(cfg, key, extra)), run
+
+
+def task(text: str, title: str = "Task 1: a task", files: str = "") -> dict:
+    return {"task_title": title, "task_text": text, "task_files": files}
+
+
+def section(pack_text: str, heading: str) -> list[str]:
+    """The lines of the block that starts with `heading`, up to its blank line."""
+    chunk = next(c for c in pack_text.split("\n\n") if c.startswith(heading))
+    return chunk.splitlines()
+
+
+def entry_lines(pack: cp.Pack) -> list[str]:
+    return section(pack.text, "Entry points this step touches")
+
+
+def has_block(pack: cp.Pack, heading: str) -> bool:
+    return pack is not None and any(c.startswith(heading) for c in pack.text.split("\n\n"))
+
+
+def stales(run: Run) -> list[dict]:
+    return [e for e in run.events.read() if e["type"] == "graph_stale"]
+
+
+ORDERS_ROUTE = "Shop.Api/Controllers/OrdersController.cs"
+
+
+def test_plan_step_gets_the_card_within_250(csharp):
+    pack, _ = pick(csharp, "plan/plan")
+    card = section(pack.text, "Repository card")
+    assert card[1] == "- entry points: 10 http, 1 screen"
+    rows = [line for line in card if line.startswith("- http ")]
+    assert rows and all(re.fullmatch(r"- http [A-Z]+ \S+ -> [A-Za-z.]+ \([A-Za-z0-9_./]+:\d+\)( \(heuristic\))?(, \d+ tests?)?", r)
+                        for r in rows), rows
+    assert "- packages: pkg:nuget/MediatR, pkg:nuget/Microsoft.EntityFrameworkCore" in card
+    assert "- tests: 1 file" in card
+    parts = dict(pack.parts)
+    assert 0 < parts["card"] <= 250
+    assert parts["card"] == cp.estimate_tokens("\n".join(card))
+
+
+def test_build_task_gets_no_card(csharp):
+    pack, _ = pick(csharp, "build/build/task-1", task("Change nothing."))
+    assert pack is None or not has_block(pack, "Repository card")
+
+
+def test_build_task_naming_the_route_gets_its_flow(csharp):
+    pack, _ = pick(csharp, "build/build/task-1", task("Add a check to POST /api/Orders."))
+    lines = entry_lines(pack)
+    cmd = re.escape(lines[0].split("`")[1].removesuffix(" flow <key>"))
+    assert re.fullmatch(rf"Entry points this step touches \(one level; `{cmd} flow <key>` for the whole flow\):", lines[0])
+    place = r"Shop\.Core/Orders/"
+    want = [
+        rf"- route POST /api/Orders \({ORDERS_ROUTE}:\d+\) -> OrdersController\.Create \({ORDERS_ROUTE}:\d+\)",
+        rf"  - calls IOrderService\.Place \({place}IOrderService\.cs:5\); bound to OrderService\.Place \({place}OrderService\.cs:14\)",
+        rf"  - calls PlaceOrder \({place}PlaceOrder\.cs:5\); handled by PlaceOrderHandler\.Handle \({place}PlaceOrderHandler\.cs:14\)",
+    ]
+    for pattern, line in zip(want, lines[1:4], strict=True):
+        assert re.fullmatch(pattern, line), line
+    assert lines[4].startswith("  - tests: ") and "Shop.Tests" in lines[4]
+    route_id = node_id(csharp, f"route:{ORDERS_ROUTE}#http:POST:/api/Orders")
+    assert pack.entries == (route_id,)
+    assert route_id in pack.ids
+    assert ("entries", cp.estimate_tokens("\n".join(lines))) in pack.parts
+
+
+def test_entry_found_by_key_equality(csharp):
+    pack, _ = pick(csharp, "build/build/task-1", task("see http:POST:/api/Orders"))
+    assert pack.entries == (node_id(csharp, f"route:{ORDERS_ROUTE}#http:POST:/api/Orders"),)
+
+
+def test_files_naming_a_handlers_file_give_the_route_of_that_handler(csharp):
+    pack, _ = pick(csharp, "build/build/task-1", task("Change nothing.", files="Shop.Api/Endpoints/OrderEndpoints.cs"))
+    assert pack.entries == (node_id(csharp, "route:Shop.Api/Program.cs#http:POST:/api/orders"),)
+
+
+def test_a_task_with_no_route_has_no_entry_block(csharp):
+    pack, _ = pick(csharp, "build/build/task-1", task("Rename a variable. GET /nothing/here"))
+    assert pack is None or (not has_block(pack, "Entry points") and pack.entries == () and "entries" not in dict(pack.parts))
+
+
+def test_ambiguous_phrase_gives_none(tmp_path):
+    files = {"a.py": route_py("/a/x/{p}", "fa"), "b.py": route_py("/b/x/{q}", "fb"), "c.py": route_py("/c/x/{r}", "fc")}
+    repo = indexed_repo(tmp_path, files)
+    pack, _ = pick(repo, "build/build/task-1", task("GET /x/{id}"))
+    assert pack is None or not has_block(pack, "Entry points")
+    (tmp_path / "two").mkdir()
+    two = indexed_repo(tmp_path / "two", {"a.py": files["a.py"], "b.py": files["b.py"]})
+    pack, _ = pick(two, "build/build/task-1", task("GET /x/{id}"))
+    assert len(pack.entries) == 2  # two matches is the cap, not past it
+
+
+def test_ninth_phrase_and_long_phrase_not_read(tmp_path):
+    repo = indexed_repo(tmp_path, {"app.py": APP_PY.encode()})
+    misses = " ".join(f"GET /miss{n}/page" for n in range(8))
+    pack, _ = pick(repo, "build/build/task-1", task(f"{misses} POST /orders"))
+    assert not has_block(pack, "Entry points") if pack else True
+    pack, _ = pick(repo, "build/build/task-1", task(f"{misses[: misses.rindex(' GET')]} POST /orders"))
+    assert len(pack.entries) == 1  # the same text with seven misses reads it as the eighth
+    pack, _ = pick(repo, "build/build/task-1", task("POST /orders/" + "a" * 300))
+    assert not has_block(pack, "Entry points") if pack else True
+
+
+def test_files_then_changed_paths_order_and_cap(tmp_path):
+    files = {"a.py": route_py("/a", "fa"), "b.py": route_py("/b", "fb"), "c.py": route_py("/c", "fc")}
+    repo = indexed_repo(tmp_path, files)
+
+    def change(run):
+        (repo / "c.py").write_text("# c\n" + files["c.py"].decode(), encoding="utf-8")
+        (repo / "a.py").write_text("# a\n" + files["a.py"].decode(), encoding="utf-8")
+
+    pack, _ = pick(repo, "build/build/task-1", task("Nothing named.", files="b.py"), before=change)
+    assert pack.entries == tuple(node_id(repo, f"route:{p}.py#http:GET:/{p}") for p in ("b", "a"))
+
+
+PLAN_TARGET = "docs/plans/2026-12-06-orders.md"
+PLAN = "# Plan\n\n### Task 1: place orders\n\nThe client calls POST /orders and MARKER-PLAN is written here.\n"
+
+
+def commit_plan(repo: Path, run: Run, data: bytes, path: str = PLAN_TARGET) -> str:
+    """The runner's commit of the plan: `step_committed` records the sha `runner_head` reads."""
+    sha = commit(repo, {path: data}, "Plan orders")
+    run.emit("step_committed", sha=sha)
+    return sha
+
+
+def plan_review_pack(repo: Path, data: bytes | None, *, key: str = "plan/plan_review", edit: bytes | None = None):
+    """The pack of `key` for a run whose plan (when `data` is not None) the runner committed after the pin."""
+    def before(run):
+        if data is not None:
+            commit_plan(repo, run, data)
+        if edit is not None:
+            (repo / PLAN_TARGET).write_bytes(edit)
+
+    return pick(repo, key, plan_target=PLAN_TARGET, before=before)
+
+
+def test_plan_review_reads_the_committed_plan(tmp_path):
+    repo = indexed_repo(tmp_path, {"app.py": APP_PY.encode()})
+    pack, _ = plan_review_pack(repo, PLAN.encode())
+    assert pack.entries == (node_id(repo, "route:app.py#http:POST:/orders"),)
+    assert "MARKER-PLAN" not in pack.text
+    (tmp_path / "w").mkdir()
+    other = indexed_repo(tmp_path / "w", {"app.py": APP_PY.encode()})
+    author, _ = plan_review_pack(other, PLAN.encode(), key="plan/plan")
+    assert author.entries == () and not has_block(author, "Entry points")
+
+
+def test_plan_review_ignores_an_uncommitted_plan_edit(tmp_path):
+    repo = indexed_repo(tmp_path, {"app.py": APP_PY.encode()})
+    pack, _ = plan_review_pack(repo, b"# Plan\n\nNothing about routes here.\n", edit=PLAN.encode())
+    assert pack.entries == () and not has_block(pack, "Entry points")
+    assert has_block(pack, "Repository card")
+
+
+@pytest.mark.parametrize("data", [
+    None,  # no plan committed at the path
+    PLAN.encode() + b"x" * cp.PLAN_BYTES,  # over the cap: not cut, refused
+    b"POST /orders \xff\xfe not utf-8",
+], ids=["missing", "large", "not-utf8"])
+def test_plan_review_plan_missing_large_or_not_utf8(tmp_path, data):
+    repo = indexed_repo(tmp_path, {"app.py": APP_PY.encode()})
+    pack, run = plan_review_pack(repo, data)
+    assert pack.entries == () and not has_block(pack, "Entry points")
+    assert has_block(pack, "Repository card")
+    assert stales(run) == []
+
+
+def test_spec_review_reads_no_spec_and_no_plan(tmp_path):
+    repo = indexed_repo(tmp_path, {"app.py": APP_PY.encode()})
+    pack, _ = plan_review_pack(repo, PLAN.encode(), key="define/spec_review")
+    assert pack.entries == () and not has_block(pack, "Entry points")
+
+
+def test_never_echoed(csharp):
+    text = "Handle POST /api/Orders. MARKER-TASK `rm -rf` ‮"
+    pack, _ = pick(csharp, "plan/plan_review", task(text))
+    assert pack.entries
+    assert "MARKER-TASK" not in pack.text and PROSE not in pack.text and "rm -rf" not in pack.text
+    for heading in ("Repository card", "Entry points this step touches"):
+        lines = section(pack.text, heading)
+        assert "`" in lines[0]
+        for line in lines:
+            assert re.fullmatch(r"[ -~]{1,600}", line), line
+        assert not any("`" in line for line in lines[1:])
+
+
+def test_python_fallback_blocks(python_repo):
+    pack, _ = pick(python_repo, "build/build/task-1", task("Change POST /orders."))
+    lines = entry_lines(pack)
+    assert re.fullmatch(r"- route POST /orders \(app\.py:\d+\) -> create_order \(app\.py:\d+\) \(heuristic\)", lines[1]), lines
+    refs = [line for line in lines if line.startswith("  - references ")]
+    assert refs and all(line.endswith("(heuristic)") for line in refs)
+    assert lines[-1] == "  - note: steps in python are references (heuristic)"
+
+
+def test_snapshot_without_k9b_edges_still_gives_card_and_flow(tmp_path):
+    repo = indexed_repo(tmp_path, {"app.py": APP_PY.encode()})
+
+    def strip_edges(run):
+        path = graph_pin.snapshot_path(run)
+        conn = sqlite3.connect(str(path))
+        try:
+            conn.execute("DELETE FROM edges WHERE kind IN ('handled_by', 'calls')")
+            conn.commit()
+        finally:
+            conn.close()
+
+    pack, _ = pick(repo, "plan/plan", task("Change POST /orders."), before=strip_edges)
+    assert has_block(pack, "Repository card")
+    lines = entry_lines(pack)
+    assert re.fullmatch(r"- route POST /orders \(app\.py:\d+\) -> create_order \(app\.py:\d+\) \(heuristic\)", lines[1]), lines
