@@ -241,9 +241,10 @@ As C4, for this slice:
   lines and then one `cut: N more lines` line; `json` is the CLI's `--json` stdout, byte for byte, never cut. The
   default is `outline` for `graph_flow` and `graph_card` and `json` for K8's six, so their replies are unchanged.
 - **Every tool gains `repo`**: a workspace member's id, else a label exactly one member has. The server resolves it to
-  one indexed member whose store exists (`graph_workspace.members`), and runs the same subcommand with that member's
-  main checkout as its repository and `graph_workspace.settings_for(member)` as its graph settings, never the
-  sibling's pack. The sibling's store is opened as hostile input, as `graph_workspace` opens it. A `repo` naming the
+  one indexed member whose store exists and whose `Member.share` is not `none` (`graph_workspace.members`; `share` is
+  read fail-closed, Decision 9), and runs the same subcommand with that member's main checkout as its repository and
+  no pack: `settings_for` is not called, and `status` prints no `behind` (Decision 8). The sibling's store is opened
+  as hostile input, as `graph_workspace` opens it. A `repo` naming the
   served repository is the same as none. The two refusals and their fixed texts are C4's, and neither echoes the
   value: `no such indexed repository in the workspace` (also with `workspace.graph` off) and, inside a run for any
   other repository, `cannot read another repository inside an agentflow run`.
@@ -287,7 +288,7 @@ git diff --exit-code agentflow/tests/fixtures/explain/
 ## Contracts
 
 Deltas to the K9 proposal's C1, C2, C4 and C6; everything else there holds. The API review (2026-12-06) made the
-shapes below exact; what it could not settle is Open Questions 2 and 3. Two audiences stay apart, as the proposal's
+shapes below exact; what it could not settle (the base branch and `graph.share` of a `repo`) is Decisions 8 and 9. Two audiences stay apart, as the proposal's
 Contracts say: the CLI's and the MCP tools' answers name nodes by store node id and carry `path:line`, `why` and tests;
 the dashboard's `as_json` names nodes by diagram id and gains only the three drawing fields of §9. Neither carries a
 node's text, a summary, a doc's prose or a model-written answer.
@@ -437,7 +438,7 @@ class GraphAt:                    # what a graph read uses instead of _find_repo
     store: Path                   # its store as graph_workspace.placements() names it, opened read-only as named
     member: str                   # its graph_workspace.member_id: flow's `here` and impact's provider id
     label: str                    # graph_impact.label of the member: the card's "repo"
-    base_branch: str              # "" = `status` prints no `behind` (Open Question 2)
+    base_branch: str              # "" for every sibling: `status` prints no `behind`; no sibling pack is loaded (Decision 8)
 def cmd_graph(args: argparse.Namespace, at: GraphAt | None = None) -> int
     # at=None: today's path, unchanged. With `at`: no pack is loaded and _find_repo() is not called; only the read
     # subcommands run (status, query, show, why, impact, flow, card, diagram), and `build` returns 1 unrun.
@@ -465,9 +466,9 @@ FORMATS = ("outline", "json")
   the Mermaid text, for `graph_impact`, `status`, `query`, `show` and `why` their text) and keeps the first
   `REPLY_MAX_LINES` lines, then one `cut: N more lines` line. `isError` is the exit code's, as K8.
 - **`repo`** resolves as §10 to a `GraphAt` (`graph_workspace.members()`: an id, else a label exactly one member has,
-  `Member.indexed`, and a store at `placements()`' path that exists; whether `Member.share` `none` refuses is Open
-  Question 3); a `repo` whose member id is the served repository's is the same as none. Every failure
-  (`workspace.graph` off, no member, two members with the label, not indexed, no store) is the one fixed `isError` text `no such indexed repository in the workspace`. Inside a run
+  `Member.indexed`, `Member.share` not `none`, and a store at `placements()`' path that exists); a `repo` whose member
+  id is the served repository's is the same as none. Every failure
+  (`workspace.graph` off, no member, two members with the label, not indexed, `share` `none`, no store) is the one fixed `isError` text `no such indexed repository in the workspace`. Inside a run
   (`AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` set, even empty), any other repository is `cannot read another
   repository inside an agentflow run`, checked before the workspace is read.
 
@@ -543,8 +544,10 @@ CLAUDE.md, ARCHITECTURES.md    the module lines for graph_card.py and the K9b pa
   pass `SAFE_ID`; a library prints `none found (looked for: ...)`; two runs give byte-identical output.
 - **MCP.** `graph_flow` and `graph_card` answer the outline by default; `format: json` is the CLI's stdout byte for
   byte; an outline over 200 lines ends with the cut line; K8's six tools with no new argument answer exactly as
-  before; `repo` reaches an indexed sibling with `settings_for` and never reads its pack; an unknown, ambiguous or
-  unindexed `repo`, and `workspace.graph` off, give the fixed text without the value; inside a run another `repo` is
+  before; `repo` reaches an indexed sibling with `GraphAt.base_branch` `""`, never calls `settings_for` and never loads its
+  pack (a test patches `settings_for` and `load_config` to fail); `status` on a sibling prints no `behind`; an
+  unknown, ambiguous or unindexed `repo`, a sibling whose `graph.share` is `none` (or unreadable), and
+  `workspace.graph` off, give the fixed text without the value; inside a run another `repo` is
   refused.
 - **In a run.** `graph_allow` lists `flow` and `card`; a read-only role's `graph flow` reads the snapshot; `build`
   stays refused.
@@ -559,7 +562,7 @@ CLAUDE.md, ARCHITECTURES.md    the module lines for graph_card.py and the K9b pa
 
 The K9 proposal's Boundaries hold. For this slice:
 
-- **Always:** read the store and facts only; mark every walk-time inference (the walk-time handler, fallback steps,
+- **Always:** read the store and facts only; refuse a `repo` whose `graph.share` is `none`; mark every walk-time inference (the walk-time handler, fallback steps,
   call matches) `heuristic`; build every label with `graph_diagram.clean` and every pointer through `SAFE_ID`; say
   what was cut and which languages fell back.
 - **Ask first:** writing a walk-time inference into the store; any prompt change (it is K9b-ctx's); a `repo` flag in
@@ -619,6 +622,10 @@ To `docs/agentflow-agentflow-knowledge-graph-k9-proposal.md`, recorded here (Dec
 6. **C2's text-card cut** ("only the text card and the prompt's card are cut to their token share"): in K9b the text
    card is cut at each list's cap; the token cut is the prompt card's, in K9b-ctx.
 7. **`edges_dst_kind` replaces `edges_dst`** rather than sitting beside it, so the store does not grow by an index.
+8. **C4's `repo` settings.** "`graph_workspace.settings_for(member)` as its graph settings" becomes "no sibling pack
+   is loaded; `GraphAt.base_branch` is `""`" (Decision 8). Decision 47's "never the sibling's pack" now holds.
+9. **C4's `repo` reach.** A `repo` also refuses a member whose `graph.share` is `none`, with the same fixed text
+   (Decision 9).
 
 ## Decisions
 
@@ -637,29 +644,34 @@ Settled in the spec session on 2026-12-05.
 6. **The ASCII outline** (Amendment 5).
 7. **The index replaces `edges_dst`** on write-open, with no schema bump (Amendment 7).
 
+Settled in the review on 2026-12-06 (each as recommended):
+
+8. **A `repo` sibling gets no pack and no `behind`.** `GraphAt.base_branch` is `""` for every sibling, `settings_for`
+   is never called by a read, and playbook §17 ("only `graph build --all` loads a sibling's pack") stays true. The
+   smallest hostile-input surface; `behind` is a build-side nicety (Amendment 8).
+9. **A `repo` refuses a sibling whose `graph.share` is `none`.** The fixed text `no such indexed repository in the
+   workspace`, with `share` read fail-closed as `Member.share` does: `none` "tells them nothing" (playbook §14, §17),
+   and a whole index (flows, card, docs pointers) is more than `interface` ever shares. Running
+   `agentflow -C <path> graph ...` in that checkout stays the person's own act (Amendment 9).
+10. **Binds branches are not ordered by test path.** §1's order stays `exact` first, then `heuristic`, each by node
+    id, with no `graph_select.is_test` rule: fakes arrive as `heuristic` binds already (§7's outline example), and no
+    branch is dropped below `max_nodes`, so order is cosmetic.
+
 ## Open Questions
 
-Questions 2 and 3 need an answer before the plan; question 1 is for review.
+None open.
 
-1. Should `binds` implementation branches that live under a test directory (a fake) be listed after the others? This
-   spec keeps `exact` first, then by node id, and adds no test-path rule (a path rule would be a naming convention).
+**Resolved (2026-12-06, review, as recommended)**
 
-From the API review (2026-12-06). Both touch §10 and the proposal's C4 and Decision 47, so the answer is filed here
-and those records are not edited:
+- **Q1 — Order of `binds` branches in test directories.** Not ordered by test path (Decision 10; §1 unchanged).
 
-2. **What `repo` reads of a sibling besides its store.** §10, C4 and Decision 47 say the server uses
-   `graph_workspace.settings_for(member)` "never the sibling's pack", but `settings_for` loads the sibling's pack
-   (`load_config(pack.pack_config_path(member.path))`), and playbook §17 says the runner "never loads that pack" for
-   a sibling: only `graph build --all` does. A read needs no build setting except the base branch, for `status`'s
-   `behind`. Options: (A, recommended) `GraphAt.base_branch` is `""` for a sibling: `status` prints no `behind`, as
-   for a run's snapshot, and no sibling pack is loaded; (B) `settings_for(member).base_branch`, as C4 is written, which
-   loads the sibling's pack on every call; (C) `detect.default_branch(member.path)`, read from git, no pack.
-3. **May `repo` reach a sibling whose `graph.share` is `none`?** §10 asks only for an indexed member with a store.
-   Playbook §14 and §17 say `none` "tells them nothing" and keeps the repository out of every link both ways, while
-   `repo` would hand an agent the sibling's whole index (flows, card, docs pointers), more than `interface` ever
-   shares. Options: (A, recommended) refuse it with the same fixed text, `no such indexed repository in the
-   workspace`, reading `share` fail-closed as `Member.share` already does; (B) allow it, since the person could run
-   `agentflow -C <path> graph ...` there anyway.
+**Resolved (2026-12-06, API review, each as recommended)**
+
+- **Q2 — What `repo` reads of a sibling besides its store.** Nothing: no sibling pack, `GraphAt.base_branch` `""`,
+  `status` prints no `behind` (Decision 8; §10, Contracts `GraphAt`, Testing "MCP", Amendment 8).
+- **Q3 — May `repo` reach a sibling whose `graph.share` is `none`?** No: refused with the fixed text, `share` read
+  fail-closed (Decision 9; §10, the MCP `repo` bullet, Testing "MCP", Boundaries, Amendment 9). The proposal's C4 and
+  Decision 47 are not edited; Amendments 8 and 9 record the change.
 
 ## Next step
 
