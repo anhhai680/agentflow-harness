@@ -305,11 +305,25 @@ def _route(node: Node) -> str | None:
     return f"- {node.path}:{node.line} {kind} {text} — defined here"
 
 
-def shares(max_tokens: int) -> tuple[int, int]:
-    """(card share, flow share) of a pack's `max_tokens`: 5/16 each, so 250 each at 800; (0, 0) for none."""
+SLACK_CHARS = 15  # three blank lines between sections, and `len // 4` rounding of three blocks and K2's part
+
+
+def _overhead(graph_cmd: str) -> int:
+    """The tokens the entry-point and reach blocks cost beyond their lines: the longer ask line (`_ASK_FLOW` over
+    `_ASK`, and a second and third copy of the command) and `SLACK_CHARS`. Only a command that passes `_CMD` is shown."""
+    extra = 0
+    if _CMD.fullmatch(graph_cmd or ""):
+        extra = len(_ASK_FLOW.format(cmd=graph_cmd)) - len(_ASK.format(cmd=graph_cmd))
+    return -(-(extra + SLACK_CHARS) // 4)
+
+
+def shares(max_tokens: int, graph_cmd: str = "") -> tuple[int, int]:
+    """(card share, flow share) of a pack's `max_tokens`: 5/16 each, so 250 each at 800; (0, 0) for none. The flow
+    share is less what the flow blocks cost beyond their lines (`_overhead`), so K2's lines keep `max_tokens` less
+    both shares: at 800, 300."""
     if max_tokens <= 0:
         return 0, 0
-    return max_tokens * 5 // 16, max_tokens * 5 // 16
+    return max_tokens * 5 // 16, max(0, max_tokens * 5 // 16 - _overhead(graph_cmd))
 
 
 def route_text(key: str) -> tuple[str, str] | None:

@@ -770,3 +770,36 @@ def test_select_unsafe_cmd_with_blocks():
     g, seeds = sample()
     pack = select(seeds, g, C, 800, graph_cmd="a`b", blocks=(make_block("card"),))
     assert "Ask the index" not in pack.text and pack.parts
+
+
+def _block_of(part, share):
+    """A block whose estimated cost is at most `share` tokens and within 16 of it."""
+    n, block = 1, make_block(part, 1, width=40)
+    while True:
+        bigger = make_block(part, n + 1, width=40)
+        if bigger.tokens > share:
+            return block
+        n, block = n + 1, bigger
+
+
+def test_shares_charge_the_flow_share_for_the_longer_ask_line():
+    assert cp.shares(800) == (250, 250 - cp._overhead(""))
+    card, flow = cp.shares(800, graph_cmd=CMD)
+    assert card == 250 and flow == 250 - cp._overhead(CMD) < 250
+    assert cp.shares(0, graph_cmd=CMD) == (0, 0) and cp.shares(-5, graph_cmd=CMD) == (0, 0)
+    long_cmd = "/Users/someone/.local/share/uv/tools/agentflow/bin/agentflow graph"
+    assert cp.shares(800, graph_cmd=long_cmd)[1] < cp.shares(800, graph_cmd=CMD)[1]
+
+
+@pytest.mark.parametrize("cmd", [CMD, "/Users/someone/.local/share/uv/tools/agentflow/bin/agentflow graph"])
+def test_k2_keeps_300_tokens_at_800_with_the_card_and_the_flow_full(cmd):
+    g, seeds = many_seeds(300)
+    card_share, flow_share = cp.shares(800, graph_cmd=cmd)
+    card, entries = _block_of("card", card_share), _block_of("entries", flow_share)
+    assert card.tokens >= card_share - 16 and entries.tokens >= flow_share - 16
+    both = select(seeds, g, C, 800, graph_cmd=cmd, blocks=(card, entries))
+    k2_only = select(seeds, g, C, 300, graph_cmd=cmd)
+    assert {"card", "entries"} <= {name for name, _ in both.parts}
+    assert both.tokens <= 800
+    k2_ids = [i for i in both.ids if not i.startswith(("card:", "entries:"))]
+    assert k2_ids[:len(k2_only.ids)] == list(k2_only.ids)

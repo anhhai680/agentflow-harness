@@ -1490,7 +1490,7 @@ _SPAN_HUNK = re.compile(r"@@ -(\d{1,9})(?:,(\d{1,9}))? ")
 def changed_spans(worktree: Path, sha: str) -> dict[str, list[tuple[int, int]]]:
     """The base-side line ranges that differ from commit `sha`, per path: committed since, staged and unstaged.
 
-    It reads `git diff --unified=0 --no-color --no-ext-diff --no-textconv --no-renames sha` (a plain-prefix diff of
+    It reads (with `HARDENED`: no replace object, no hook, no fsmonitor) `git diff --unified=0 --no-color --no-ext-diff --no-textconv --no-renames sha` (a plain-prefix diff of
     the tracked files), so a range is in the lines of the file as `sha` holds it: a replaced or deleted range is its
     old lines, a pure insertion is the line it follows (line 1 for one at the top). A renamed file is its old path
     whole and its new path an add. Untracked, added, binary and quoted (non-ASCII) paths are left out, and a path's
@@ -1498,7 +1498,7 @@ def changed_spans(worktree: Path, sha: str) -> dict[str, list[tuple[int, int]]]:
     a ref name: `ValueError` otherwise, and `GitError` for a git failure."""
     if not isinstance(sha, str) or _READ_SHA.fullmatch(sha) is None:
         raise ValueError("sha must be a hex commit id")
-    argv = ["git", "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+    argv = ["git", *HARDENED, "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
             "--src-prefix=a/", "--dst-prefix=b/", sha]
     try:
         proc = subprocess.run(argv, cwd=Path(worktree), capture_output=True, check=True)

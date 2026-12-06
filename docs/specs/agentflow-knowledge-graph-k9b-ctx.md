@@ -280,7 +280,7 @@ REACH_HEADING = ("Reached from (endpoints and tests that reach what this run cha
 _ASK_FLOW = ('Ask the index: `{cmd} why <path>`, `{cmd} query "<text>"`, `{cmd} show <node id>`, '
              '`{cmd} flow <entry point>`, `{cmd} card`.')
 
-def shares(max_tokens: int) -> tuple[int, int]
+def shares(max_tokens: int, graph_cmd: str = "") -> tuple[int, int]  # the flow share is 5/16 less the longer ask line and the blank lines
     # (card share, flow share): (max_tokens * 5 // 16, max_tokens * 5 // 16); (0, 0) for max_tokens <= 0.
 
 def route_text(key: str) -> tuple[str, str] | None

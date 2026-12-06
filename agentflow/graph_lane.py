@@ -329,7 +329,7 @@ class GraphLane:
         if takes_impact(cfg, sr.step, sr.key):
             impact = self._impact(sr, seeds, graph, changed, commit)
         cmd = graph_cmd(run)
-        card_share, flow_share = context_pack.shares(cfg.memory.context_max_tokens)
+        card_share, flow_share = context_pack.shares(cfg.memory.context_max_tokens, graph_cmd=cmd)
         card = entries = None
         if takes_card(cfg, sr.step, sr.key):
             card = self._block(CARD_FAILED, lambda: context_pack.card_block(self._card(conn, commit), card_share, cmd))

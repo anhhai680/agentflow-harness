@@ -26,8 +26,8 @@ def node(kind, path, name="", *, line=1, end=1, trust="code", sig="", text=""):
 
 
 def test_shares():
-    assert cp.shares(800) == (250, 250)
-    assert cp.shares(400) == (125, 125)
+    assert cp.shares(800) == (250, 250 - cp._overhead(""))
+    assert cp.shares(400) == (125, 125 - cp._overhead(""))
     assert cp.shares(0) == (0, 0)
     assert cp.shares(-5) == (0, 0)
 
@@ -628,7 +628,7 @@ def test_build_task_gets_no_card(csharp):
 
 
 def test_build_task_naming_the_route_gets_its_flow(csharp):
-    pack, _ = pick(csharp, "build/build/task-1", task("Add a check to POST /api/Orders."))
+    pack, _ = pick(csharp, "build/build/task-1", task("Add a check to POST /api/Orders."), context_max_tokens=900)
     lines = entry_lines(pack)
     cmd = re.escape(lines[0].split("`")[1].removesuffix(" flow <key>"))
     assert re.fullmatch(rf"Entry points this step touches \(one level; `{cmd} flow <key>` for the whole flow\):", lines[0])

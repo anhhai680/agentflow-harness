@@ -1984,3 +1984,31 @@ def test_changed_spans_non_utf8_content_keeps_the_other_paths(tmp_path):
     _write(repo, "latin.txt", b"caf\xe9 two\nkeep\n")
     _write(repo, "b.txt", "one\nTWO\n")
     assert gitops.changed_spans(repo, base) == {"latin.txt": [(1, 1)], "b.txt": [(2, 2)]}
+
+
+def test_changed_spans_ignores_replace_refs(tmp_path):
+    repo, base = _ten_lines_repo(tmp_path)
+    _numbered(repo, "a.txt", lambda ls: ls[:2] + ["x", "y"] + ls[4:])
+    _commit(repo, "forged")
+    forged = run_git(repo, "rev-parse", "HEAD").strip()
+    run_git(repo, "reset", "--hard", base)
+    run_git(repo, "replace", base, forged)
+    assert gitops.changed_spans(repo, base) == {}
+
+
+def test_changed_spans_argv_is_hardened(tmp_path, monkeypatch):
+    repo, base = _ten_lines_repo(tmp_path)
+    seen: list[list[str]] = []
+    real = subprocess.run
+
+    def spy(argv, *args, **kwargs):
+        seen.append(list(argv))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(gitops.subprocess, "run", spy)
+    gitops.changed_spans(repo, base)
+    (argv,) = seen
+    head = argv[: argv.index("diff")]
+    assert "--no-replace-objects" in head
+    assert "core.hooksPath=/dev/null" in head
+    assert "core.fsmonitor=false" in head
