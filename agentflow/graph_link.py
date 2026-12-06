@@ -47,7 +47,7 @@ from agentflow.graph_http import (
     match,
     split_key,
 )
-from agentflow.graph_model import Facts, Import, proto_candidates
+from agentflow.graph_model import Facts, Import, call_want, proto_candidates
 
 ROWS_PER_PAIR = 5000
 PROTO_PREFIXES = ("proto:", "protofile:")
@@ -100,12 +100,21 @@ class HttpRoute:
 
 
 @dataclass(frozen=True)
+class KeyedRoute:
+    key: str  # grpc:<package>.<Service>/<Method> or msg:<name>
+    path: str  # the file that provides it
+    coarse: bool
+
+
+@dataclass(frozen=True)
 class Offer:
     repo: str
     packages: tuple[Package, ...]
     modules: tuple[Module, ...]
     protos: tuple[Proto, ...] = ()
     http: tuple[HttpRoute, ...] = ()
+    grpc: tuple[KeyedRoute, ...] = ()
+    messages: tuple[KeyedRoute, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -392,10 +401,11 @@ class _HttpJoins:
 
 
 def call_lines(facts: Facts) -> dict[str, int]:
-    """Each `call:` key of `facts`' calls, with the lowest line of a call that has it (a line of 1 or more)."""
+    """Each want key of `facts`' calls (`call_want`: `call:`, `grpcsvc:` or `msgcall:`), with the lowest line of a call
+    that has it (a line of 1 or more)."""
     lines: dict[str, int] = {}
     for call in facts.calls:
-        key = f"{CALL}{call.method}:{call.path}"
+        key = call_want(call)
         if call.line >= 1 and (key not in lines or call.line < lines[key]):
             lines[key] = call.line
     return lines

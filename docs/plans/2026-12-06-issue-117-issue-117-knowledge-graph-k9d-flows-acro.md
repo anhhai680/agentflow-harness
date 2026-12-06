@@ -188,7 +188,7 @@ def type_names(conn, cap=TYPE_NAMES_MAX) -> frozenset[str]   # Decision 12; sqli
 - The key checks: `_grpc_key` is `"grpc:"` + `rpc_path_ok`. `_msg_key` is `"msg:"` + `MSG_NAME`. `_grpcsvc_key` is `GRPC_WANT` + `rpc_path_ok`. `_msgcall_key` is `MSG_WANT` + `MSG_NAME`. `_call_key` accepts `call:`, `grpcsvc:` and `msgcall:` keys, and `_wanted_key` accepts all three. `_line` gives a `grpcsvc:` or `msgcall:` want its lowest call line, as it does for `call:` today. `link_digest` counts `grpc:` and `msg:` provides and `grpcsvc:` and `msgcall:` wants. It never counts `grpcm:` keys or a `msg:` want (Decision 2).
 - Security: each value read from another repository's store is checked with its grammar and `safe_path` before it is kept, as for `http:`. Every new query keeps the inner `LIMIT cap * SCAN_FACTOR` and calls `tick()` on each row.
 
-- [ ] **Step 1: Write the failing tests** (`test_graph_store.py`; stores built with `graph_store.begin`, `put_file`, `put_facts`, `set_keys` and `publish`, as the existing offer and ask tests do)
+- [x] **Step 1: Write the failing tests** (`test_graph_store.py`; stores built with `graph_store.begin`, `put_file`, `put_facts`, `set_keys` and `publish`, as the existing offer and ask tests do)
   - `test_link_key_fits_grpc_and_message`: `("grpc:shop.Orders/Reserve", "grpc")` and `("grpc:Orders/Reserve", "grpc")` fit, and so does `("msg:orders.placed", "message")`. `("grpc:Orders", "grpc")`, `("msg:a*", "message")`, `("msg:orders", "grpc")` and `("http:GET:/a", "message")` do not.
   - `test_calls_of_lists_every_kind`: a file whose facts hold one HTTP, one gRPC and one msg call gives their three want keys, by line.
   - `test_offer_reads_grpc_and_msg_routes_after_http`: provides `grpc:shop.Orders/Reserve`, `msg:orders.placed`, `grpcm:Orders/reserve` and `msg:` with a bad name. The offer has one `grpc` and one `messages` `KeyedRoute`, and no `grpcm:` key.
@@ -197,10 +197,10 @@ def type_names(conn, cap=TYPE_NAMES_MAX) -> frozenset[str]   # Decision 12; sqli
   - `test_link_digest_moves_with_a_msgcall_want_not_with_grpcm`: adding a `msgcall:` want moves the digest, and adding a `grpcm:` provide does not.
   - `test_type_names`: a symbol with the signature `public record OrderPlaced(Guid Id)`, a symbol `Orders.Place` (dotted, left out), a provided `type:Contracts.Messages.OrderShipped`, and a symbol named `9bad` give `{"OrderPlaced", "OrderShipped"}`. With `cap=1`, one name.
   - `test_offer_and_ask_drop_unsafe_rows`: a `grpc:` provide at the path `/etc/x.cs` and a `msgcall:` want at `../x.ts` are dropped.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_store.py`. Expected: FAIL.
-- [ ] **Step 3: Implement** the key checks, `KeyedRoute`, the `Offer` fields, `call_lines`, `calls_of`, the `offer`, `ask`, `_line` and `link_digest` changes, and `type_names`.
-- [ ] **Step 4: Run** `PYTEST agentflow/tests/test_graph_store.py agentflow/tests/test_graph_link.py agentflow/tests/test_graph_build.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** "Read gRPC and message keys in the store's offer and ask, and list a store's type names."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_store.py`. Expected: FAIL.
+- [x] **Step 3: Implement** the key checks, `KeyedRoute`, the `Offer` fields, `call_lines`, `calls_of`, the `offer`, `ask`, `_line` and `link_digest` changes, and `type_names`.
+- [x] **Step 4: Run** `PYTEST agentflow/tests/test_graph_store.py agentflow/tests/test_graph_link.py agentflow/tests/test_graph_build.py`. Expected: PASS.
+- [x] **Step 5: Commit.** "Read gRPC and message keys in the store's offer and ask, and list a store's type names."
 
 **Depends on:** Task 1
 
