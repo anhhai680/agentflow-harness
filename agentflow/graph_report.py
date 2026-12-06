@@ -27,6 +27,7 @@ from agentflow.graph_walk import MISSING_CUT
 
 if TYPE_CHECKING:
     from agentflow.graph_build import Result
+    from agentflow.graph_card import Card, Handler
     from agentflow.graph_impact import Impact, RouteAt
     from agentflow.graph_link import Row
     from agentflow.graph_links import LinkSet
@@ -752,3 +753,65 @@ def flow_json(sub: Subgraph, target: str, commit: str) -> dict:
             "indexed": [{"repo": i.repo, "commit": i.commit, "indexed_on": i.indexed_on} for i in sub.indexed],
             "nodes": nodes, "edges": edges, "tests": list(sub.tests), "tests_total": sub.tests_total,
             "fallback": list(sub.fallback), "more": sub.more, "more_plus": sub.stopped}
+
+
+# --- the card (K9b §8) ---
+
+
+def _handler_text(handler: Handler | None) -> str:
+    if handler is None:
+        return "handler none"
+    return f"handler {clean(handler.label)} ({'heuristic' if handler.heuristic else 'exact'})"
+
+
+def card_lines(card: Card) -> list[str]:
+    """The text card (§8): the head, the entry points by owner, the entities, the packages and the tests count, each
+    list cut at its cap with `... and N more`. ASCII only."""
+    from agentflow.graph_card import FAMILIES
+
+    lines = [f"card {clean(card.repo) or 'this repository'}   (index {clean(card.commit, 12) or 'unknown'}, "
+             f"{clean(card.indexed_on, 20)})"]
+    if not card.entry_points:
+        lines.append(f"entry points: none found (looked for: {', '.join(FAMILIES)})")
+    else:
+        lines.append(f"entry points: {sum(card.counts.values())} ({', '.join(f'{k} {n}' for k, n in card.counts.items())})")
+    for owner in card.entry_points:
+        lines.append(f"  {clean(owner.kind, 20)}  {clean(owner.owner, FLOW_PATH_MAX)}  {clean(owner.path, FLOW_PATH_MAX)}")
+        for row in owner.rows:
+            lines.append(f"    {clean(key_text(row.key) or row.key, FLOW_PATH_MAX)}  {clean(row.path, FLOW_PATH_MAX)}:{row.line}  "
+                         f"{_handler_text(row.handler)}  tests: {row.tests}")
+        if owner.more:
+            lines.append(f"    ... and {owner.more} more")
+    if card.owners_more:
+        lines.append(f"  ... and {card.owners_more} more owners")
+    lines.append(f"entities: {len(card.entities) + card.entities_more}")
+    for entity in card.entities:
+        docs = ", ".join(entity.docs) if entity.docs else "none"
+        lines.append(f"  {clean(entity.label)}  {clean(entity.path, FLOW_PATH_MAX)}:{entity.line}  docs: {docs}")
+    if card.entities_more:
+        lines.append(f"  ... and {card.entities_more} more")
+    packages = ", ".join(clean(p, FLOW_PATH_MAX) for p in card.packages) if card.packages else "none"
+    lines.append(f"packages: {packages}" + (f" ... and {card.packages_more} more" if card.packages_more else ""))
+    lines.append(f"tests: {card.tests}")
+    return lines
+
+
+def card_json(card: Card) -> dict:
+    """The card's JSON (C2's card object plus K9b's additions): every row up to each list's cap with its `more`;
+    `handler` is null for a route with none; `calls` and `called_by` are K9d's and stay empty."""
+
+    def handler(found: Handler | None) -> dict | None:
+        if found is None:
+            return None
+        return {"id": found.id, "label": clean(found.label), "path": found.path, "line": found.line,
+                "confidence": "heuristic" if found.heuristic else "exact"}
+
+    return {"repo": card.repo, "commit": card.commit, "indexed_on": card.indexed_on, "counts": dict(card.counts),
+            "entry_points": [{"kind": o.kind, "owner": o.owner, "path": o.path, "more": o.more,
+                              "rows": [{"id": r.id, "key": r.key, "path": r.path, "line": r.line, "tests": r.tests,
+                                        "handler": handler(r.handler)} for r in o.rows]} for o in card.entry_points],
+            "owners_more": card.owners_more,
+            "entities": [{"id": e.id, "label": e.label, "path": e.path, "line": e.line, "docs": list(e.docs)}
+                         for e in card.entities],
+            "entities_more": card.entities_more, "packages": list(card.packages), "packages_more": card.packages_more,
+            "tests": card.tests, "calls": [], "called_by": []}

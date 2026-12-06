@@ -385,7 +385,7 @@ packages: <a>, <b> ... and <packages_more> more                                 
 tests: <n>
 ```
 
-- [ ] **Step 1: Write the failing tests** over the Task 2 helper store (import it from `test_graph_flow_k9b`):
+- [x] **Step 1: Write the failing tests** over the Task 2 helper store (import it from `test_graph_flow_k9b`):
   - `test_owners_group_by_the_handlers_type_else_the_file`: two routes handled by `Ctl.a` and `Ctl.b` give one owner `Ctl`. A Python route handled by a top-level function gives the owner `<file path>`.
   - `test_caps_and_more`: 26 rows under one owner give 25 rows and `more == 1`. 41 owners give 40 owners and `owners_more == 1`.
   - `test_entities_from_stores_with_docs`.
@@ -396,10 +396,10 @@ tests: <n>
   - `test_card_is_deterministic`: `card_lines` and `json.dumps(card_json(...))` are byte-identical across two runs.
   - `test_card_json_shape`: the spec's keys, including `handler` as `null` or an object with `confidence`.
   - `test_no_text_reaches_the_card`: a marker string in a route's and an entity's `text` and `signature` appears in no output.
-- [ ] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_card.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement.** No clock is read; the only date is `built_at`.
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit.** "Add the repository card: entry points by owner, entities, packages, tests and the index."
+- [x] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_card.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement.** No clock is read; the only date is `built_at`.
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit.** "Add the repository card: entry points by owner, entities, packages, tests and the index."
 
 **Depends on:** Task 2
 
