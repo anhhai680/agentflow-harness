@@ -360,7 +360,7 @@ its handler).
   - The merged facts: refs merged into the walker's `(name, scope)` table with `merge_how` before the `MAX_REFS` cut;
     binds and wires cut to `MAX_BINDS`/`MAX_WIRES` with a note; `dropped` counted in one note.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 FASTAPI = ("from fastapi import Depends, APIRouter\nfrom typing import Annotated\nfrom .svc import OrderService, get_svc\n"
@@ -397,18 +397,18 @@ def test_an_unknown_library_changes_only_the_wires():
 def test_hostile_depends(): ...   # 10 000 `Depends(p<n>)` parameters: refs/binds/wires within caps, one note each, no exception
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_python_k9c.py --import-mode=prepend -q`
 Expected: FAIL (`read` not defined; no wires).
 
-- [ ] **Step 3: Implement** `Wiring` and `read` in `graph_bind_python.py` with one explicit-stack pass over top-level
+- [x] **Step 3: Implement** `Wiring` and `read` in `graph_bind_python.py` with one explicit-stack pass over top-level
 defs and top-level classes' methods; `graph_python._facts` calls it after `_binds` and merges as above. Every name is
 `ident`-checked before it becomes a record; a name that fails is counted in `dropped`.
 
-- [ ] **Step 4: Run the tests to verify they pass** — the Step 2 command, plus `agentflow/tests/test_graph_python.py`. Expected: PASS.
+- [x] **Step 4: Run the tests to verify they pass** — the Step 2 command, plus `agentflow/tests/test_graph_python.py`. Expected: PASS.
 
-- [ ] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
+- [x] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
 
 ---
 

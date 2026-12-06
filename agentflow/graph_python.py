@@ -22,6 +22,7 @@ import warnings
 
 from agentflow.graph_bind import merge_how
 from agentflow.graph_bind_python import annotated_name, dotted
+from agentflow.graph_bind_python import read as read_wiring
 from agentflow.graph_http_python import read as read_http
 from agentflow.graph_model import (
     DOC_MAX,
@@ -29,6 +30,7 @@ from agentflow.graph_model import (
     MAX_DEFS,
     MAX_IMPORTS,
     MAX_REFS,
+    MAX_WIRES,
     SIGNATURE_MAX,
     Bind,
     Def,
@@ -68,7 +70,7 @@ class _Drops:
 
     def __init__(self, lines: int) -> None:
         self.lines = lines
-        self.counts = {"definitions": 0, "imports": 0, "references": 0, "binds": 0}
+        self.counts = {"definitions": 0, "imports": 0, "references": 0, "binds": 0, "wiring records": 0}
         self.clamped = 0
 
     def line(self, value: int | None) -> int:
@@ -92,13 +94,17 @@ def _facts(tree: ast.Module, lines: int) -> Facts:
     imports, aliases = _imports(tree, drops)
     known = aliases | {d.name.split(".", 1)[0] for d in defs}
     binds = _binds(tree, drops)
-    refs = _references(tree, known, _receivers(binds), drops)
+    wiring = read_wiring(tree, imports, binds, drops.line)
+    drops.counts["wiring records"] += wiring.dropped
+    binds = list(dict.fromkeys([*binds, *wiring.binds]))
+    refs = _merge_refs(_references(tree, known, _receivers(binds), drops), wiring.refs)
     http = read_http(tree, imports, lines)
     notes = drops.notes()
     defs = _cut(defs, MAX_DEFS, "definitions", notes)
     imports = _cut(imports, MAX_IMPORTS, "imports", notes)
     refs = _cut(refs, MAX_REFS, "references", notes)
     binds = _cut(binds, MAX_BINDS, "binds", notes)
+    wires = _cut(list(wiring.wires), MAX_WIRES, "wires", notes)
     notes.extend(http.notes())
     return Facts(
         lang="python",
@@ -110,7 +116,19 @@ def _facts(tree: ast.Module, lines: int) -> Facts:
         routes=tuple(http.routes),
         calls=tuple(http.calls),
         binds=tuple(binds),
+        wires=tuple(wires),
     )
+
+
+def _merge_refs(refs: list[Ref], extra: list[Ref]) -> list[Ref]:
+    """`refs` with the wiring's refs merged in per `(name, scope)`: the earlier line and the stronger `how` win."""
+    if not extra:
+        return refs
+    table = {(r.name, r.scope): r for r in refs}
+    for r in extra:
+        seen = table.get((r.name, r.scope))
+        table[(r.name, r.scope)] = r if seen is None else Ref(r.name, min(r.line, seen.line), r.scope, merge_how(seen.how, r.how))
+    return sorted(table.values(), key=lambda r: r.line)
 
 
 def _cut(rows: list, cap: int, kind: str, notes: list[str]) -> list:

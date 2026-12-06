@@ -221,6 +221,7 @@ def test_the_module_imports_only_the_standard_library_and_graph_model():
     assert engine == [
         "from agentflow.graph_bind import merge_how",
         "from agentflow.graph_bind_python import annotated_name, dotted",
+        "from agentflow.graph_bind_python import read as read_wiring",
         "from agentflow.graph_http_python import read as read_http",
         "from agentflow.graph_model import (",
     ]
@@ -230,7 +231,8 @@ def test_the_module_imports_only_the_standard_library_and_graph_model():
         bind_lines = fh.read().splitlines()
     assert not any("yaml" in line for line in bind_lines)
     assert [line for line in bind_lines if line.startswith(("from agentflow", "import agentflow"))] == [
-        "from agentflow.graph_model import ident"]
+        "from agentflow.graph_bind import (",
+        "from agentflow.graph_model import Bind, Import, Ref, Wire, ident"]
     import agentflow.graph_http_python as hp
 
     with open(hp.__file__, encoding="utf-8") as fh:
