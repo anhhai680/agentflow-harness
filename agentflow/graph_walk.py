@@ -197,6 +197,11 @@ def _label(node: Node) -> str:
     return clean(f"{node.kind} {node.path}")
 
 
+def _path(node: Node) -> str:
+    """The store path a diagram node carries: a run's own `/runs/<id>` pseudo-path is not a repository path."""
+    return "" if node.path.startswith(graph_store.RUN_SOURCE) else node.path
+
+
 def _lifted(conn: sqlite3.Connection, node: Node) -> Node | None:
     """The file that holds `node` (a symbol or a route): its `contains` parent when that is a file, else None."""
     if node.kind in FILE_KINDS:
@@ -260,7 +265,7 @@ def module(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int) -
     limit = HARD_STOP * max_nodes
     files, name, stopped = _roots(conn, root, limit)
     group = _group(name)
-    nodes: dict[str, DNode] = {n.id: DNode(n.id, n.kind, _label(n), 0, group) for n in files}
+    nodes: dict[str, DNode] = {n.id: DNode(n.id, n.kind, _label(n), 0, group, path=_path(n)) for n in files}
     frontier = list(files)
     edges: dict[tuple[str, str, str], DEdge] = {}
     refs: set[tuple[str, str]] = set()
@@ -278,7 +283,7 @@ def module(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int) -
             if len(nodes) >= limit:
                 stopped = True
                 break
-            nodes[far.id] = DNode(far.id, far.kind, _label(far), layer)
+            nodes[far.id] = DNode(far.id, far.kind, _label(far), layer, path=_path(far))
             frontier.append(far)
     for src, dst in sorted(refs):
         edges.setdefault((src, dst, "references"), DEdge(src, dst, "references", "references", True))
@@ -306,6 +311,12 @@ def _flow_label(node: Node) -> str:
         text = graph_http.key_text(graph_http.HTTP + node.name[len(graph_http.CALL):])
         return clean(f"calls {text}" if text else "calls")
     return _label(node)
+
+
+def node_label(node: Node) -> str:
+    """The label rule of the neighbours walk, `/api/graph/node` and the choices rows: `_flow_label` for a route or a
+    symbol, else `_label`."""
+    return _flow_label(node) if node.kind in ("route", "symbol") else _label(node)
 
 
 def _call_kind(want: str) -> str:
@@ -1137,7 +1148,7 @@ class _Trace:
         if len(self.nodes) >= self.limit and not force:
             self.stopped = True
             return False
-        self.nodes[node.id] = DNode(node.id, node.kind, self.label(node), layer)
+        self.nodes[node.id] = DNode(node.id, node.kind, self.label(node), layer, path=_path(node))
         return True
 
     def link(self, src: str, dst: str, kind: str, label: str = "") -> None:
@@ -1204,6 +1215,33 @@ def trace(conn: sqlite3.Connection, root: Target, max_nodes: int, *, run_id: str
     return Subgraph("trace", nodes, kept, (_indexed(conn, ""),), walk.stopped)
 
 
+def neighbours(conn: sqlite3.Connection, root: Node, max_nodes: int) -> Subgraph:
+    """The neighbours view (K9v): `root` (layer 0, `current`) and its direct neighbours one hop each way over every
+    edge kind (layer 1). A neighbour of `model` trust, an `answer` and a `pr` are left out, as the context pack leaves
+    them out. One edge for each `(src, dst, kind, heuristic)`, its `count` the store rows it stands for. Stops adding
+    nodes at `HARD_STOP * max_nodes`."""
+    limit = HARD_STOP * max_nodes
+    nodes: dict[str, DNode] = {root.id: DNode(root.id, root.kind, node_label(root), 0, current=True, path=_path(root),
+                                              line=root.line)}
+    rows: list[tuple[str, str, str, bool]] = []
+    stopped = False
+    for edge, far in graph_store.neighbours(conn, root.id, 1):
+        if far.trust == "model" or far.kind in ("answer", "pr") or far.id == root.id:
+            continue
+        if far.id not in nodes:
+            if len(nodes) >= limit:
+                stopped = True
+                continue
+            nodes[far.id] = DNode(far.id, far.kind, node_label(far), 1, path=_path(far), line=far.line)
+        rows.append((edge.src, edge.dst, edge.kind, edge.confidence == "heuristic"))
+    counts: dict[tuple[str, str, str, bool], int] = {}
+    for key in rows:
+        counts[key] = counts.get(key, 0) + 1
+    edges = tuple(DEdge(src, dst, kind, kind, heuristic, count=n)
+                  for (src, dst, kind, heuristic), n in counts.items() if src in nodes and dst in nodes)
+    return Subgraph("neighbours", tuple(nodes.values()), edges, (_indexed(conn, ""),), stopped)
+
+
 def repos(links: graph_links.LinkSet) -> Subgraph:
     """The repos view (§2): a `repo` node for each repository of `links` (already gated by the caller: linked members
     only, undeclared HTTP rows dropped), and one edge for each `(consumer, provider, grain, confidence)` group of the
@@ -1219,7 +1257,8 @@ def repos(links: graph_links.LinkSet) -> Subgraph:
                 and row.consumer != row.provider):
             key = (row.consumer, row.provider, row.grain, row.confidence)
             groups[key] = groups.get(key, 0) + 1
-    edges = tuple(DEdge(f"repo:{consumer}", f"repo:{provider}", "link", f"{grain} x{count}", confidence == "heuristic")
+    edges = tuple(DEdge(f"repo:{consumer}", f"repo:{provider}", "link", f"{grain} x{count}", confidence == "heuristic",
+                        count=count)
                   for (consumer, provider, grain, confidence), count in sorted(groups.items()))
     indexed = []
     for repo in links.repos.values():

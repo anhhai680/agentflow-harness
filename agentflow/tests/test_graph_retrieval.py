@@ -18,8 +18,19 @@ RETRIEVAL = Path(__file__).parent / "fixtures" / "graph" / "retrieval.yaml"
 def test_retrieval_on_this_repository(repo_root, tmp_cfg):
     if not (repo_root / ".git").exists():
         pytest.skip("not a git checkout")
-    # The architecture notes are left out so a question can't match the very text it paraphrases.
-    cfg = load_config(tmp_cfg({"graph": {"enabled": True, "exclude": ["ARCHITECTURES.md", "CLAUDE.md"]}}))
+    # The architecture notes are left out so a question can't match the very text it paraphrases. So are the working
+    # specs a run writes for an issue (`docs/agentflow-issue-<n>-proposal.md`): the 30 questions were not written
+    # against them, and each one's text shifts the bm25 weights enough to move a file that sits at the cut-off rank.
+    cfg = load_config(
+        tmp_cfg(
+            {
+                "graph": {
+                    "enabled": True,
+                    "exclude": ["ARCHITECTURES.md", "CLAUDE.md", "docs/agentflow-issue-*-proposal.md"],
+                }
+            }
+        )
+    )
     head = run_git(repo_root, "rev-parse", "HEAD").strip()
     build(repo_root, cfg, download=False, commit=head)
     conn = graph_store.open_read(graph_store.path_for(pack.state_dir(repo_root)))
