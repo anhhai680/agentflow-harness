@@ -611,15 +611,15 @@ def siblings(here: str) -> Iterator[Callable[[str], sqlite3.Connection | None]]
 - Consumes: Task 11's `graph_workspace.siblings(here)`, and Task 10's `flow(..., siblings=)`.
 - Produces: outside a run (`snapshot is None` and no `AGENTFLOW_RUN`), each of the three callers wraps its one `flow()` call in `with graph_workspace.siblings(here) as opener:` and passes `siblings=opener`. Inside a run it passes `None`. MCP's `graph_flow` and `graph_diagram` follow through `flow.cmd_graph`, with no change of their own.
 
-- [ ] **Step 1: Write the failing tests** (monkeypatch `graph_workspace.siblings` with a recording fake)
+- [x] **Step 1: Write the failing tests** (monkeypatch `graph_workspace.siblings` with a recording fake)
   - `test_graph_flow_passes_the_opener_outside_a_run_only` (`test_graph_cli.py`): outside a run the fake is entered once and passed to the walk. With `AGENTFLOW_RUN` set, it is never entered.
   - `test_diagram_flow_passes_the_opener` (`test_graph_cli.py`).
   - `test_view_flow_passes_the_opener` (`test_graph_view.py`).
   - `test_mcp_graph_flow_json_continues_outside_a_run_not_inside` (`test_graph_mcp.py`): with the fake opener over a hand-built sibling store, the `format: json` reply has an edge with `evidence "declared"` outside a run and none inside one.
-- [ ] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_view.py agentflow/tests/test_graph_mcp.py`. Expected: FAIL.
-- [ ] **Step 3: Implement** the three call sites.
-- [ ] **Step 4: Run** the same files. Expected: PASS.
-- [ ] **Step 5: Commit.** "Let graph flow, the flow diagram and the dashboard follow a flow into a declared sibling."
+- [x] **Step 2: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_view.py agentflow/tests/test_graph_mcp.py`. Expected: FAIL.
+- [x] **Step 3: Implement** the three call sites.
+- [x] **Step 4: Run** the same files. Expected: PASS.
+- [x] **Step 5: Commit.** "Let graph flow, the flow diagram and the dashboard follow a flow into a declared sibling."
 
 **Depends on:** Task 11, Task 12
 

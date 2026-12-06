@@ -1915,6 +1915,17 @@ def _diagram_links(repo: Path):
     return graph_links.http_gated(links, graph_workspace.allowed_calls()), ""
 
 
+def _siblings_unless(in_run: bool, here: str):
+    """The context a flow walk runs in (K9d): `graph_workspace.siblings(here)`, whose value is the opener that lets the
+    walk follow a declared call into a sibling's store, or, inside a run, a context whose value is None (a run reads
+    only its own pinned index)."""
+    import contextlib
+
+    from agentflow import graph_workspace
+
+    return contextlib.nullcontext(None) if in_run else graph_workspace.siblings(here)
+
+
 def _graph_flow(conn, repo: Path, args: argparse.Namespace, commit: str, snapshot: Path | None,
                 at: GraphAt | None) -> tuple[list[str], int]:
     """What `graph flow` prints: the outline (or `--json`) of the walk from the target, or, for a target that is no node
@@ -1926,13 +1937,16 @@ def _graph_flow(conn, repo: Path, args: argparse.Namespace, commit: str, snapsho
     refused = _target_error_lines(found)
     if refused:
         return refused, 1
-    if snapshot is not None or "AGENTFLOW_RUN" in os.environ:
+    in_run = snapshot is not None or "AGENTFLOW_RUN" in os.environ
+    if in_run:
         links = _impact_links(repo, snapshot)[0]
     else:
         links = _diagram_links(repo)[0]  # off or unusable: the flow has no link nodes
     here = at.member if at is not None else graph_workspace.member_id(pack.checkout_root(repo))
-    sub = graph_walk.flow(conn, found, args.depth, args.max_nodes, links, here, direction=args.direction,
-                          all_edges=args.all_edges, why=args.why, include_tests=args.include_tests)
+    with _siblings_unless(in_run, here) as opener:  # K9d: a walk follows a declared call into a sibling's store
+        sub = graph_walk.flow(conn, found, args.depth, args.max_nodes, links, here, direction=args.direction,
+                              all_edges=args.all_edges, why=args.why, include_tests=args.include_tests,
+                              siblings=opener)
     if args.json:
         return [_graph_json(graph_report.flow_json(sub, args.target, commit))], 0
     return graph_report.flow_lines(sub, args.target, commit), 0
@@ -1981,8 +1995,10 @@ def _graph_diagram(repo: Path, args: argparse.Namespace, at: GraphAt | None = No
                 return emit(graph_walk.trace(conn, found, args.max_nodes))
             links, _ = _diagram_links(repo)  # off or unusable: the flow has no link nodes
             here = at.member if at is not None else graph_workspace.member_id(pack.checkout_root(repo))
-            return emit(graph_walk.flow(conn, found, args.depth, args.max_nodes, links, here,
-                                        direction=getattr(args, "direction", "out")))
+            with _siblings_unless("AGENTFLOW_RUN" in os.environ, here) as opener:
+                sub = graph_walk.flow(conn, found, args.depth, args.max_nodes, links, here,
+                                      direction=getattr(args, "direction", "out"), siblings=opener)
+            return emit(sub)
         finally:
             conn.close()
     except (graph_store.Unusable, sqlite3.Error, TypeError, ValueError, OverflowError):
