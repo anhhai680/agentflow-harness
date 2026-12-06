@@ -345,7 +345,9 @@ def diagram(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
                 else:
                     links, _ = _links(repo)  # off or unusable: the flow has no link nodes
                     here = graph_workspace.member_id(pack.checkout_root(repo))
-                    sub = graph_walk.flow(conn, found, depth, max_nodes, links, here, direction=direction)
+                    with graph_workspace.siblings(here) as opener:  # K9d: it gives None itself inside a run
+                        sub = graph_walk.flow(conn, found, depth, max_nodes, links, here, direction=direction,
+                                              siblings=opener)
                     attrs = _link_attrs(links, here, (n.key for n in sub.nodes if n.kind == "link"))
         finally:
             conn.close()

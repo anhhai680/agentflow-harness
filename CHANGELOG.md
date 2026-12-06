@@ -17,6 +17,26 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 - The dashboard's `repos` and `module` views now draw up to 150 nodes by default (the CLI's 60 is unchanged), and `/api/graph`'s `view must be one of …` refusal now lists `neighbours`.
 
+## [3.49] - 2026-12-06
+
+### Added
+
+- `agentflow graph flow`, `graph diagram flow`, the Graph tab's flow view and MCP `graph_flow` follow a flow out of its repository, outside a run, into the provider's store when a `workspace.calls` line declares the pair: the outline marks the crossing (`link <grain>`, the provider's `[label]` on each node it holds, `declared <consumer> -> <provider>` as the evidence), a walk shares one depth and node budget, opens at most 8 sibling stores within 5 seconds, and may cross again from a sibling's call. Inside a run a flow still stops at the link.
+- The index reads message facts for C# and for JavaScript and TypeScript: a consumer is a `msg:<name>` entry point (`graph flow "msg:orders.placed"`, listed on `graph card`) and a publish is a call, for MassTransit, NServiceBus, Azure Service Bus, RabbitMQ, Kafka, AWS SQS and SNS, and NestJS microservices. A name is a literal topic or queue, else `type:<Name>`.
+- The index reads gRPC facts for C# and for JavaScript and TypeScript: a call through a generated client (or a NestJS `ClientGrpc` service, or an `@grpc/grpc-js` client) and a server class or `@GrpcMethod` method that handles an RPC, matched to a `grpc:` route inside a repository.
+- Two new link grains, `grpc` and `message`, cross between the repositories of a declared pair like `http` rows. A `msg:type:<Name>` row needs both repositories to take the type from one shared package; a literal name does not.
+
+### Changed
+
+- Every pair `workspace.calls` declares is joined again at every `graph build --all`, in two passes (the second adds the message rows that depend on a third repository), so the joined and unchanged counts of a workspace with a declared line can differ from before; the gate `graph_links.http_gated` now covers the `http`, `grpc` and `message` grains, and `graph_link.link`'s keyword `http` is renamed `declared`.
+- `graph flow --json` edges gain `src_repo`, `evidence` and a `dst_repo` on every edge (`""` in this repository), and `graph diagram flow --json` nodes gain `repo`, with an empty `key` for a node another repository holds. The C# and the JavaScript and TypeScript extractors changed, so run `agentflow graph build` once to read those files again.
+
+## [3.48] - 2026-12-06
+
+### Added
+
+- A run's prompt can carry the repository card (define and plan steps and their doubt reviews), the one-level flow of the entry points a step touches (every step that takes the context pack) and "Reached from" (review steps outside define and plan), the card fitted to 5/16 of `memory.context_max_tokens` and the other two sharing another 5/16 less the cost of the longer ask line, with the fixed `graph_stale` reasons `context: the card could not be built`, `context: the entry points could not be built` and `context: the reach could not be built`; a prompt with no block is unchanged.
+
 ## [3.47] - 2026-12-06
 
 ### Fixed

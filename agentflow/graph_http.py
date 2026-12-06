@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from agentflow.graph_model import (
     MAX_CALLS,
     MAX_ROUTES,
+    MSG_NAME,
     ROUTE_METHODS,
     SIGNATURE_MAX,
     Call,
@@ -39,7 +40,7 @@ OPERANDS_MAX = 16  # operands of a concatenation a reader follows
 PATHS_PER_DECL = 8  # paths one declaration gives routes for
 ROUTES_PER_HANDLER = 16  # routes one handler gives
 HTTP, CALL, HTTP_SEG = "http:", "call:", "httpseg:"
-GRPC = "grpc:"
+GRPC, MSG = "grpc:", "msg:"
 
 _BRACES = re.compile(r"\{[^{}/]*\}")  # `{id}`, `{id:int}`, `{id?}`, `{*rest}`, `{id:[0-9]+}`
 _ANGLES = re.compile(r"<[^<>/]*>")  # `<id>`, `<int:id>`
@@ -214,7 +215,27 @@ def key_text(key: str) -> str | None:
     if key.startswith(GRPC):
         path = key[len(GRPC) :]
         return path if rpc_path_ok(path) else None
+    if key.startswith(MSG):
+        return key if MSG_NAME.fullmatch(key[len(MSG) :]) else None
     return None
+
+
+def message_name(raw: str) -> str | None:
+    """A message name from what a repository wrote, else None.
+
+    A URL (`scheme://...`) keeps its last non-empty path segment (a queue's name, never the host, user or password); an
+    ARN (`arn:...`) keeps what follows its last `:` or `/`. The name must then fit `MSG_NAME`, and none of its `/`- or
+    `:`-separated segments may be `token_shaped` (`type:<Name>` passes as written). A wildcard, a space or a name longer
+    than 200 characters is None."""
+    name = raw
+    if _SCHEME.match(raw):
+        path = raw.split("://", 1)[1].split("?")[0].split("#")[0].partition("/")[2]  # the authority is dropped
+        name = next((seg for seg in reversed(path.split("/")) if seg), "")
+    elif raw.startswith("arn:"):
+        name = re.split(r"[:/]", raw)[-1]
+    if not MSG_NAME.fullmatch(name) or any(token_shaped(part) for part in name.split("/")):
+        return None
+    return name
 
 
 def _segments(path: str) -> list[str]:

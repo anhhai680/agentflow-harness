@@ -62,6 +62,7 @@ from __future__ import annotations
 from agentflow.graph_bind_csharp import read as read_bind
 from agentflow.graph_http import inline_handler
 from agentflow.graph_http_csharp import read as read_http
+from agentflow.graph_msg_csharp import read as read_messages
 from agentflow.graph_pages_csharp import conventional
 from agentflow.graph_pages_csharp import read as read_pages
 from agentflow.graph_model import (
@@ -196,6 +197,11 @@ class Walk(Base):
         refs = cut_rows(refs, MAX_REFS, "references", notes)
         binds = cut_rows(binds, MAX_BINDS, "binds", notes)
         http = read_http(self, root, imports, conventional)
+        messages = read_messages(self, root, imports)  # merged before `notes`, which cuts the routes and calls once
+        http.routes.extend(messages.routes)
+        http.calls.extend(messages.calls)
+        for name, count in messages.skipped.items():
+            http.skipped[name] = http.skipped.get(name, 0) + count
         notes.extend(http.notes())
         mvc = read_pages(self, root)
         notes.extend(mvc.notes())

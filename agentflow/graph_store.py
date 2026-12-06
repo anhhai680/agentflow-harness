@@ -37,11 +37,11 @@ from pathlib import Path
 from urllib.parse import quote
 
 from agentflow import safeio
-from agentflow.graph_http import CALL, HTTP, split_key
-from agentflow.graph_link import (MODULE_ECOSYSTEMS, PROTO_PREFIXES, Ask, HttpRoute, Module, Offer, Package, Proto, Want,
-                                  call_lines, import_line, nearest_package, package_index, proto_lines, safe_path)
-from agentflow.graph_model import (ECOSYSTEMS, SCHEMA_VERSION, Edge, Facts, Node, check_facts, ident, is_coarse, module,
-                                   package_name, specifier, to_json)
+from agentflow.graph_http import CALL, GRPC, HTTP, MSG, split_key
+from agentflow.graph_link import (MODULE_ECOSYSTEMS, PROTO_PREFIXES, Ask, HttpRoute, KeyedRoute, Module, Offer, Package, Proto,
+                                  Want, call_lines, import_line, nearest_package, package_index, proto_lines, safe_path)
+from agentflow.graph_model import (ECOSYSTEMS, GRPC_WANT, MSG_NAME, MSG_WANT, SCHEMA_VERSION, Edge, Facts, Node, check_facts,
+                                   ident, is_coarse, module, package_name, rpc_path_ok, specifier, to_json)
 
 HAS_NODES = ("indexed", "unparsed")  # the `files` states whose paths have nodes; every other state is left out
 RUN_SOURCE = "/runs/"  # a run's nodes have this and its id as their `path`; no git tree path starts with `/`
@@ -994,9 +994,10 @@ def routes_at(conn: sqlite3.Connection, paths: Sequence[str], cap: int) -> list[
 
 
 def calls_of(conn: sqlite3.Connection, path: str, cap: int = CALLS_MAX) -> list[tuple[str, int]]:
-    """`(call key, line)` of each call in the stored facts of the file at `path`: one a key, with its lowest line, sorted
-    by line and key and cut to `cap`. A file with no facts row, facts past `LINK_FACTS_MAX` or facts that fail `check_facts`
-    gives none, and so does a call key that fails its grammar (`graph_http.split_key`).
+    """`(want key, line)` of each call in the stored facts of the file at `path`, of every kind (`call:`, `grpcsvc:`,
+    `msgcall:`): one a key, with its lowest line, sorted by line and key and cut to `cap`. A file with no facts row, facts
+    past `LINK_FACTS_MAX` or facts that fail `check_facts` gives none, and so does a key that fails its grammar
+    (`_call_key`).
 
     `sqlite3.Error` propagates: the caller catches it."""
     row = conn.execute("SELECT blob, lang, version FROM files WHERE path = ?", (path,)).fetchone()
@@ -1063,13 +1064,37 @@ def _http_key(value: object) -> str | None:
     return value if isinstance(value, str) and split_key(value, HTTP) is not None else None
 
 
+def _grpc_key(value: object) -> str | None:
+    """`value` when it is a gRPC method key `grpc:<package>.<Service>/<Method>` (`rpc_path_ok`), else None."""
+    return value if isinstance(value, str) and value.startswith(GRPC) and rpc_path_ok(value[len(GRPC):]) else None
+
+
+def _msg_key(value: object) -> str | None:
+    """`value` when it is a message key `msg:<name>` with a name that fits `MSG_NAME`, else None."""
+    return value if isinstance(value, str) and value.startswith(MSG) and MSG_NAME.fullmatch(value[len(MSG):]) else None
+
+
+def _grpcsvc_key(value: object) -> str | None:
+    """`value` when it is a gRPC call's want `grpcsvc:<package>.<Service>/<Method>`, checked as `_grpc_key`, else None."""
+    return value if isinstance(value, str) and value.startswith(GRPC_WANT) and rpc_path_ok(value[len(GRPC_WANT):]) else None
+
+
+def _msgcall_key(value: object) -> str | None:
+    """`value` when it is a message call's want `msgcall:<name>`, checked as `_msg_key`, else None."""
+    return value if isinstance(value, str) and value.startswith(MSG_WANT) and MSG_NAME.fullmatch(value[len(MSG_WANT):]) else None
+
+
 def _call_key(value: object) -> str | None:
-    """`value` when it is a call key `call:<METHOD>:<template>`, checked as `_http_key` checks a route key, else None."""
-    return value if isinstance(value, str) and split_key(value, CALL) is not None else None
+    """`value` when it is a call's want: `call:<METHOD>:<template>` (checked as `_http_key` checks a route key),
+    `grpcsvc:` or `msgcall:`, else None."""
+    if isinstance(value, str) and split_key(value, CALL) is not None:
+        return value
+    return _grpcsvc_key(value) or _msgcall_key(value)
 
 
 def _wanted_key(value: object) -> str | None:
-    """A want's key that may link: a module key, a proto key, a call key, or a `pkg:npm/` or `pkg:go/` package key."""
+    """A want's key that may link: a module key, a proto key, a call's want (`call:`, `grpcsvc:`, `msgcall:`), or a
+    `pkg:npm/` or `pkg:go/` package key."""
     key = _module_key(value)
     if key is not None:
         return key
@@ -1086,7 +1111,8 @@ def _wanted_key(value: object) -> str | None:
 def link_key_fits(key: object, grain: object) -> bool:
     """Whether a link row's `key` is of the store's grammar for its `grain`: a package key (`_package_key`) for
     `package`, a module key (`_module_key`) for `module`, a proto key (`_proto_key`) for `proto`, a route key
-    (`_http_key`) for `http`. A links file is read again with this, since anything that can write the user's state dir
+    (`_http_key`) for `http`, a gRPC method key (`_grpc_key`) for `grpc`, a message key (`_msg_key`) for `message`.
+    A links file is read again with this, since anything that can write the user's state dir
     can rewrite it."""
     if grain == "package":
         return _package_key(key) is not None
@@ -1096,6 +1122,10 @@ def link_key_fits(key: object, grain: object) -> bool:
         return _proto_key(key) is not None
     if grain == "http":
         return _http_key(key) is not None
+    if grain == "grpc":
+        return _grpc_key(key) is not None
+    if grain == "message":
+        return _msg_key(key) is not None
     return False
 
 
@@ -1138,8 +1168,8 @@ def _manifest_rows(conn: sqlite3.Connection, kind: str, cap: int,
 def offer(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | None = None) -> Offer:
     """What the store's repository offers: the packages its manifests declare, and each module key a file provides
     under the nearest package of the key's ecosystem (a module with no package is left out), each proto key a file
-    provides (`_proto_key`), and each HTTP route key a file provides (`_http_key`: an OpenAPI document's or code's);
-    at most `OFFER_MAX` in all.
+    provides (`_proto_key`), each HTTP route key a file provides (`_http_key`: an OpenAPI document's or code's), then each
+    gRPC method key (`_grpc_key`) and message key (`_msg_key`); at most `OFFER_MAX` in all. A `grpcm:` key is never offered.
     Packages are indexed by their manifest's folder, so a module costs its path's depth. `check` is called every
     `CHECK_EVERY` rows read, and what it raises stops the read (a caller's deadline).
 
@@ -1178,27 +1208,32 @@ def offer(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] |
             protos.append(Proto(key, path))
             if len(packages) + len(modules) + len(protos) >= cap:
                 break
-    routes: list[HttpRoute] = []
-    if len(packages) + len(modules) + len(protos) < cap:
+    found: dict[str, list] = {HTTP: [], GRPC: [], MSG: []}
+    checks = ((HTTP, _http_key, HttpRoute), (GRPC, _grpc_key, KeyedRoute), (MSG, _msg_key, KeyedRoute))
+    for prefix, fits, make in checks:  # HTTP routes, then gRPC methods, then messages: each inside what the others leave
+        taken = len(packages) + len(modules) + len(protos) + sum(len(rows) for rows in found.values())
+        if taken >= cap:
+            break
         query = ("SELECT p.key, p.path, f.version FROM (SELECT key, path FROM provides WHERE substr(key, 1, ?) = ? LIMIT ?) p"
                  " LEFT JOIN files f ON f.path = p.path ORDER BY p.path, p.key")
-        for key, path, version in conn.execute(query, [len(HTTP), HTTP, cap * SCAN_FACTOR]):
+        for key, path, version in conn.execute(query, [len(prefix), prefix, cap * SCAN_FACTOR]):
             tick()
-            if _http_key(key) is None or not safe_path(path) or (key, path) in seen:
+            if fits(key) is None or not safe_path(path) or (key, path) in seen:
                 continue
             seen.add((key, path))
-            routes.append(HttpRoute(key, path, is_coarse(version)))
-            if len(packages) + len(modules) + len(protos) + len(routes) >= cap:
+            found[prefix].append(make(key, path, is_coarse(version)))
+            taken += 1
+            if taken >= cap:
                 break
-    return Offer(repo_id, packages, tuple(modules), tuple(protos), tuple(routes))
+    return Offer(repo_id, packages, tuple(modules), tuple(protos), tuple(found[HTTP]), tuple(found[GRPC]), tuple(found[MSG]))
 
 
 def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts | None],
           protos: dict[str, dict[str, int]], calls: dict[str, dict[str, int]] | None = None) -> int | None:
     """The line of the want `key` in the file `row` (`path, blob, lang, version`): the import that names it (for a
-    `call:` key, the lowest line of a call with that key), else 1 (also when the file's facts are past
+    `call:`, `grpcsvc:` or `msgcall:` key, the lowest line of a call with that key), else 1 (also when the file's facts are past
     `LINK_FACTS_MAX`); None when the line read is not an int in `1..LINE_MAX`. `protos` holds the last file's
-    `proto_lines` and `calls` its `call_lines`, so its `proto:` and `call:` wants cost one lookup each."""
+    `proto_lines` and `calls` its `call_lines`, so its `proto:` and call wants cost one lookup each."""
     path, blob, lang, version = row
     if path not in cache:
         cache[path] = None
@@ -1208,7 +1243,7 @@ def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts
             except (TypeError, ValueError, RecursionError):
                 cache[path] = None
     found = cache[path]
-    if found is not None and key.startswith(CALL):
+    if found is not None and key.startswith((CALL, GRPC_WANT, MSG_WANT)):
         if calls is None:
             calls = {}
         if path not in calls:
@@ -1228,10 +1263,11 @@ def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts
 
 def ask(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | None = None) -> Ask:
     """What the store's repository asks of others: each dependency its manifests declare (at line 1), and each key
-    a file wants that may link and that no file of this store provides (at the import's line; a `call:` key, which no
-    file provides, at its lowest call's line); at most `ASK_MAX`. The `call:` keys are read last, in a query of their
-    own, for what the needs and the other wants leave of `ASK_MAX` (as `offer` reads routes last), so a repository's
-    many calls never crowd out its package, module and proto wants.
+    a file wants that may link and that no file of this store provides (at the import's line; a `call:`, `grpcsvc:` or
+    `msgcall:` key, which no file provides, at its lowest call's line, even when the store provides the route itself);
+    at most `ASK_MAX`. The call keys are read last, in a query of their own, for what the needs and the other wants leave
+    of `ASK_MAX` (as `offer` reads routes last), so a repository's many calls never crowd out its package, module and
+    proto wants. A `grpcm:` key or a `msg:` want is never asked.
     `check` is called every `CHECK_EVERY` rows read, and what it raises stops the read (a caller's deadline).
 
     The needs are not filtered against the store's own provides: a manifest that needs a package the repository
@@ -1245,7 +1281,7 @@ def ask(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | N
     cache: dict[str, Facts | None] = {}
     protos: dict[str, dict[str, int]] = {}
     calls: dict[str, dict[str, int]] = {}
-    for prefixes in ([*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, *WANTED_PACKAGES], [CALL]):
+    for prefixes in ([*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, *WANTED_PACKAGES], [CALL, GRPC_WANT, MSG_WANT]):
         if len(needs) + len(wants) >= cap:
             break
         where, params = _prefixed("v.key", prefixes)
@@ -1266,14 +1302,48 @@ def ask(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | N
     return Ask(repo_id, needs, tuple(wants))
 
 
+TYPE_NAMES_MAX = OFFER_MAX  # most names one `type_names` returns
+_TYPE_WORDS = ("class", "interface", "record", "struct")
+_TYPE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,199}")
+
+
+def type_names(conn: sqlite3.Connection, cap: int = TYPE_NAMES_MAX) -> frozenset[str]:
+    """The names of the types the store declares, at most `cap` (the first by name): a symbol with no `.` in its name
+    whose signature, before its first `(`, has the word `class`, `interface`, `record` or `struct`, and the last segment
+    of each `type:` key a file provides. Each name fully matches `[A-Za-z_][A-Za-z0-9_]{0,199}`: a value that does not is
+    left out. Each query takes at most `SCAN_FACTOR` times `cap` rows.
+
+    `sqlite3.Error` propagates: the caller catches it."""
+    cap = max(cap, 0)
+    names: set[str] = set()
+    if cap == 0:
+        return frozenset()
+    words = " OR ".join(f"instr(signature, '{word}') > 0" for word in _TYPE_WORDS)
+    query = ("SELECT name, signature FROM (SELECT name, signature FROM nodes WHERE kind = 'symbol' AND instr(name, '.') = 0"
+             f" AND ({words}) LIMIT ?)")
+    for name, signature in conn.execute(query, (cap * SCAN_FACTOR,)):
+        if not _typed((name, signature), (str, str)) or "." in name or _TYPE_NAME.fullmatch(name) is None:
+            continue
+        if any(word in _TYPE_WORDS for word in re.findall(r"[A-Za-z_]+", signature.split("(", 1)[0])):
+            names.add(name)
+    for (key,) in conn.execute("SELECT key FROM (SELECT key FROM provides WHERE substr(key, 1, 5) = 'type:' LIMIT ?)",
+                               (cap * SCAN_FACTOR,)):
+        if isinstance(key, str):
+            last = re.split(r"[.:]", key[len("type:"):])[-1]
+            if _TYPE_NAME.fullmatch(last) is not None:
+                names.add(last)
+    return frozenset(sorted(names)[:cap])
+
+
 def link_digest(conn: sqlite3.Connection) -> str:
     """16 hex of the sha256 over the sorted `(key, path, blob, version)` rows the offer and the ask are read from, in
     one query, each with its file's blob id and extractor version: it moves when a package, a module, a need or a
     linkable want comes or goes, and on any edit to a file that holds one (a moved import line, a coarse or exact
     read of it), since those set a want's line and a row's confidence. An edit to a file with none leaves it. HTTP
-    route keys (provided) and call keys (wanted) count; `httpseg:` keys never do."""
-    modules, module_params = _prefixed("x.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, HTTP])
-    wanted, wanted_params = _prefixed("x.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, *WANTED_PACKAGES, CALL])
+    route keys (`http:`, `grpc:`, `msg:`; provided) and call keys (`call:`, `grpcsvc:`, `msgcall:`; wanted) count;
+    `httpseg:` and `grpcm:` keys never do."""
+    modules, module_params = _prefixed("x.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, HTTP, GRPC, MSG])
+    wanted, wanted_params = _prefixed("x.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, *WANTED_PACKAGES, CALL, GRPC_WANT, MSG_WANT])
     file = "LEFT JOIN files f ON f.path = x.path"
     query = (
         f"SELECT 'p', x.name, x.path, f.blob, f.version FROM nodes x {file} WHERE x.kind = 'provides'"
@@ -1289,7 +1359,9 @@ def link_digest(conn: sqlite3.Connection) -> str:
         if row[0] in ("m", "w") and key.startswith(PROTO_PREFIXES) and _proto_key(row[1]) is None:
             continue  # a proto key under the floor or off the grammar is never read, so it moves nothing
         if (row[0] == "m" and key.startswith(HTTP) and _http_key(row[1]) is None) or (
-                row[0] == "w" and key.startswith(CALL) and _call_key(row[1]) is None):
+                row[0] == "m" and key.startswith(GRPC) and _grpc_key(row[1]) is None) or (
+                row[0] == "m" and key.startswith(MSG) and _msg_key(row[1]) is None) or (
+                row[0] == "w" and key.startswith((CALL, GRPC_WANT, MSG_WANT)) and _call_key(row[1]) is None):
             continue  # nor does a route or call key off the grammar
         digest.update(json.dumps([str(value) for value in row]).encode("utf-8") + b"\n")
     return digest.hexdigest()[:16]

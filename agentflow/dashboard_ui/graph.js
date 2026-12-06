@@ -157,7 +157,7 @@ function workspaceSlice(answer, chosen, near) {
 
 // A click on a drawn node asks again with that node as the target; a node that names nothing asks nothing.
 function graphClick(node) {
-  if (!node || !node.key) return null;
+  if (!node || !node.key || node.repo) return null;
   if (node.kind === "file" || node.kind === "doc" || node.kind === "package") return { view: "module", target: node.key };
   if (node.kind === "symbol" || node.kind === "route") return { view: "flow", target: node.key };
   if (node.kind === "item") return { view: "trace", target: node.key };
@@ -258,7 +258,7 @@ function fadeNodes(svg, nodes, faint) {
 // ---- the details panel and Expand
 
 const NOT_SERVED = { not_set_up: "not set up here", graph_off: "graph.enabled is off" };
-const REPO_ATTRS = ["id", "files", "routes", "language", "has_pack", "commit", "indexed_on", "links_package", "links_module", "links_proto", "links_http"];
+const REPO_ATTRS = ["id", "files", "routes", "language", "has_pack", "commit", "indexed_on", "links_package", "links_module", "links_proto", "links_http", "links_grpc", "links_message"];
 const LINK_ATTRS = ["provider", "provider_path", "package_path", "key", "grain", "consumer_path", "line", "confidence", "rows"];
 const PANEL_ATTRS = { repo: REPO_ATTRS, link: LINK_ATTRS };
 
@@ -306,7 +306,7 @@ function panelActions(node, served, live) {
     return [make("Open", { open: id }), make("Card", { view: "card", repo: id }), make("Module map", { view: "module", repo: id }),
       make("Flows", { view: "flow-out", repo: id })];
   }
-  if (!node.key) return [];
+  if (!node.key || node.repo) return [];  // a sibling repository's node (K9d): its key means nothing here
   const k = node.key;
   const out = [];
   if (node.kind === "file" || node.kind === "doc" || node.kind === "package") out.push({ label: "Module map", go: { view: "module", target: k } });
@@ -363,7 +363,7 @@ async function showPanel(node, host) {
     panelTable(rows), ...(note ? [el("p", { class: "muted", text: note })] : []),
     ...(buttons.length ? [el("div", { class: "graph-panel-actions" }, buttons)] : []));
   paint(attrRows(node).length ? attrRows(node) : [["Kind", panelText(node.kind)]]);
-  if (!node.key) return;
+  if (!node.key || node.repo) return;
   try {
     const body = await api("/api/graph/node?" + new URLSearchParams({ id: node.key }).toString(), undefined, graphUi.repo);
     if (mine === panelRequest) paint(panelRows(body));

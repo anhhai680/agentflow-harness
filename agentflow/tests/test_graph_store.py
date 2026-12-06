@@ -1406,3 +1406,134 @@ def test_file_row_reads_one_path_or_none(conn):
     assert gs.file_row(conn, "a.py") == row("a.py")
     assert gs.file_row(conn, "nope.py") is None
     assert gs.file_row(conn, "bad.py") is None
+
+
+# --- gRPC and message keys (K9d) ---
+
+
+def test_link_key_fits_grpc_and_message():
+    for key, grain in (("grpc:shop.Orders/Reserve", "grpc"), ("grpc:Orders/Reserve", "grpc"),
+                       ("msg:orders.placed", "message")):
+        assert gs.link_key_fits(key, grain), key
+    for key, grain in (("grpc:Orders", "grpc"), ("msg:a*", "message"), ("msg:orders", "grpc"), ("http:GET:/a", "message"),
+                       ("grpc:Orders/Reserve", "message"), ("grpc:a b.C/D", "grpc"), ("msg:", "message"), (None, "grpc")):
+        assert not gs.link_key_fits(key, grain), key
+    assert gs._call_key("grpcsvc:shop.Orders/Reserve") == "grpcsvc:shop.Orders/Reserve"
+    assert gs._call_key("msgcall:orders.placed") == "msgcall:orders.placed"
+    assert gs._call_key("grpcsvc:Orders") is None and gs._call_key("msgcall:a*") is None
+    assert gs._wanted_key("msgcall:orders.placed") == "msgcall:orders.placed" and gs._wanted_key("msg:orders.placed") is None
+
+
+def test_calls_of_lists_every_kind(store):
+    facts = Facts(lang="csharp", calls=(Call("GET", "/users/:", 30, "client"),
+                                        Call("Reserve", "shop.Orders/Reserve", 20, "client", "grpc"),
+                                        Call("", "orders.placed", 10, "client", "msg")))
+
+    def fill(c):
+        c.execute("INSERT INTO files (path, blob, mode, lang, state, version, note)"
+                  " VALUES ('A.cs', 'blob-a', '100644', 'csharp', 'indexed', '4', '')")
+        gs.put_facts(c, "blob-a", "csharp", "4", facts)
+
+    build(store, fill)
+    reader = gs.open_read(store)
+    try:
+        assert gs.calls_of(reader, "A.cs") == [("msgcall:orders.placed", 10), ("grpcsvc:shop.Orders/Reserve", 20),
+                                               ("call:GET:/users/:", 30)]
+    finally:
+        reader.close()
+
+
+def test_offer_reads_grpc_and_msg_routes_after_http(store):
+    off, _, _ = _planted(
+        store,
+        provides=[("grpc:shop.Orders/Reserve", "Orders.cs"), ("msg:orders.placed", "Bus.cs"), ("grpcm:Orders/reserve", "Orders.cs"),
+                  ("msg:bad name*", "Bus.cs"), ("grpc:Orders", "Orders.cs"), ("http:GET:/v1/x", "Api.cs")],
+        files=[("Bus.cs", "c1")],
+    )
+    assert [(r.key, r.path, r.coarse) for r in off.grpc] == [("grpc:shop.Orders/Reserve", "Orders.cs", False)]
+    assert [(r.key, r.path, r.coarse) for r in off.messages] == [("msg:orders.placed", "Bus.cs", True)]
+    assert [h.key for h in off.http] == ["http:GET:/v1/x"]
+
+
+def test_grpc_and_msg_routes_stop_at_the_offer_cap_after_http(store, monkeypatch):
+    monkeypatch.setattr(gs, "OFFER_MAX", 2)
+    off, _, _ = _planted(store, provides=[("http:GET:/a/b", "a.cs"), ("grpc:S/M", "a.cs"), ("msg:m", "a.cs")])
+    assert [h.key for h in off.http] == ["http:GET:/a/b"] and [g.key for g in off.grpc] == ["grpc:S/M"]
+    assert off.messages == ()
+
+
+def _call_file(path: str, lang: str, *calls: Call):
+    def fill(c):
+        c.execute("INSERT INTO files (path, blob, mode, lang, state, version, note)"
+                  f" VALUES (?, 'blob-{path}', '100644', '{lang}', 'indexed', '4', '')", (path,))
+        gs.put_facts(c, f"blob-{path}", lang, "4", Facts(lang=lang, calls=calls))
+    return fill
+
+
+def test_ask_keeps_grpcsvc_and_msgcall_wants_even_when_provided_locally(store):
+    def fill(c):
+        _call_file("a.ts", "typescript", Call("", "orders.placed", 9, "client", "msg"),
+                   Call("", "orders.placed", 4, "client", "msg"),
+                   Call("Reserve", "Orders/Reserve", 6, "client", "grpc"))(c)
+        _link_rows(c, provides=[("msg:orders.placed", "b.ts")],
+                   wants=[("msgcall:orders.placed", "a.ts"), ("grpcsvc:Orders/Reserve", "a.ts"), ("msg:orders.placed", "a.ts"),
+                          ("grpcm:Orders/reserve", "a.ts"), ("msgcall:bad*", "a.ts")])
+
+    build(store, fill)
+    reader = gs.open_read(store)
+    try:
+        ask = gs.ask(reader, "r")
+    finally:
+        reader.close()
+    assert {(w.key, w.path, w.line) for w in ask.wants} == {("msgcall:orders.placed", "a.ts", 4),
+                                                            ("grpcsvc:Orders/Reserve", "a.ts", 6)}
+
+
+def test_ask_reads_call_kinds_last_within_the_cap(store, monkeypatch):
+    monkeypatch.setattr(gs, "ASK_MAX", 3)
+    _, ask, _ = _planted(store, wants=[("msgcall:orders.placed", "a.ts"), ("grpcsvc:Orders/Reserve", "a.ts"),
+                                       ("py:e1", "z.py"), ("py:e2", "z.py")])
+    assert [w.key for w in ask.wants] == ["py:e1", "py:e2", "grpcsvc:Orders/Reserve"]
+
+
+def test_link_digest_moves_with_a_msgcall_want_not_with_grpcm(store, tmp_path):
+    files = [("a.py", "1")]
+    *_, none = _planted(store, files=files)
+    *_, want = _planted(gs.path_for(tmp_path / "w"), wants=[("msgcall:orders.placed", "a.py")], files=files)
+    *_, svc = _planted(gs.path_for(tmp_path / "s"), wants=[("grpcsvc:Orders/Reserve", "a.py")], files=files)
+    *_, grpc = _planted(gs.path_for(tmp_path / "g"), provides=[("grpc:Orders/Reserve", "a.py")], files=files)
+    *_, msg = _planted(gs.path_for(tmp_path / "m"), provides=[("msg:orders.placed", "a.py")], files=files)
+    *_, grpcm = _planted(gs.path_for(tmp_path / "gm"), provides=[("grpcm:Orders/reserve", "a.py")], files=files)
+    *_, junk = _planted(gs.path_for(tmp_path / "j"), provides=[("grpc:Orders", "a.py"), ("msg:a*", "a.py")],
+                        wants=[("msgcall:a*", "a.py"), ("msg:orders.placed", "a.py")], files=files)
+    assert len({none, want, svc, grpc, msg}) == 5
+    assert grpcm == none and junk == none
+
+
+def test_type_names(store):
+    def fill(c):
+        for i, (name, signature) in enumerate([("OrderPlaced", "public record OrderPlaced(Guid Id)"),
+                                               ("Orders.Place", "public class Orders.Place()"),
+                                               ("9bad", "public class 9bad"), ("helper", "def helper()"),
+                                               ("Shape", "interface Shape")]):
+            c.execute("INSERT INTO nodes (id, kind, name, path, line, end_line, trust, signature, text, blob)"
+                      " VALUES (?, 'symbol', ?, 'a.cs', 1, 1, 'code', ?, '', '')", (f"s{i}", name, signature))
+        _link_rows(c, provides=[("type:Contracts.Messages.OrderShipped", "b.cs"), ("type:csharp:X.Bad name", "b.cs")])
+
+    build(store, fill)
+    reader = gs.open_read(store)
+    try:
+        assert gs.type_names(reader) == {"OrderPlaced", "OrderShipped", "Shape"}
+        assert len(gs.type_names(reader, cap=1)) == 1
+    finally:
+        reader.close()
+
+
+def test_offer_and_ask_drop_unsafe_rows(store):
+    off, ask, _ = _planted(
+        store,
+        provides=[("grpc:shop.Orders/Reserve", "/etc/x.cs"), ("msg:orders.placed", "../x.cs"), ("grpc:Orders/Reserve", "ok.cs")],
+        wants=[("msgcall:orders.placed", "../x.ts"), ("grpcsvc:Orders/Reserve", "/abs.ts"), ("msgcall:orders.ok", "ok.ts")],
+    )
+    assert [g.key for g in off.grpc] == ["grpc:Orders/Reserve"] and off.messages == ()
+    assert [w.key for w in ask.wants] == ["msgcall:orders.ok"]

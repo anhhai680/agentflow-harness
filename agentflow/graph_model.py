@@ -28,13 +28,14 @@ LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest"
 COARSE_VERSION = "c1"  # the version a worker reports for a language it reads only coarsely
 EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so cached facts are extracted again
     "python": "3",  # 2: no default's or class keyword's value in a signature; 3: code routes and HTTP client calls
-    "typescript": "4",  # 2: no parameter initialiser in a signature; 3: code routes and HTTP client calls;
-    # 4: how a name is used, receiver calls, typed members, JSX
-    "tsx": "4",
-    "javascript": "4",
+    "typescript": "5",  # 2: no parameter initialiser in a signature; 3: code routes and HTTP client calls;
+    # 4: how a name is used, receiver calls, typed members, JSX; 5: message routes and calls, gRPC calls
+    "tsx": "5",
+    "javascript": "5",
     "markdown": "1",
     "manifest": "1",
-    "csharp": "3",  # 2: code routes; 3: how a name is used, receiver calls, typed members, inline handlers
+    "csharp": "4",  # 2: code routes; 3: how a name is used, receiver calls, typed members, inline handlers;
+    # 4: message routes and calls, gRPC calls
     "java": "2",
     "go": "2",
     "proto": "1",
@@ -42,7 +43,10 @@ EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so ca
     "razor": "1",
 }  # COARSE_ONLY languages have none: their facts carry COARSE_VERSION
 
-ROUTE_KINDS = ("http", "rpc", "screen")  # a screen is a page the user opens: no method, a key template for a path
+ROUTE_KINDS = ("http", "rpc", "screen", "msg")  # a screen is a page the user opens: no method, a key template for a path;
+# a msg is a message a handler consumes: no method, a name for a path
+CALL_KINDS = ("http", "grpc", "msg")  # what a call reaches: an HTTP route, a gRPC method or a message name
+GRPC_WANT, MSG_WANT = "grpcsvc:", "msgcall:"  # the wants of a gRPC call and of a message call
 REF_HOWS = ("", "call", "construct", "inherit", "type", "decorate", "render")  # why a name is referenced; "" is unsaid
 BIND_HOWS = ("field", "param", "local", "return")  # where a name's type was declared
 WIRE_HOWS = ("register", "handles", "entity", "view")  # how a language's wiring ties one name to another
@@ -69,6 +73,7 @@ _PACKAGE = re.compile(r"[A-Za-z0-9_@./:-]{1,200}")
 _ROUTE_RAW = re.compile(r"(?:[A-Za-z0-9._@+/-]|\{[^{}/]+\})*")  # a written template: a parameter is `{name}`
 _ROUTE_PARAM = re.compile(r"\{[^{}/]+\}")
 _ROUTE_KEY = re.compile(r"[A-Za-z0-9._@+:/-]*")  # a key template: a parameter is `:`
+MSG_NAME = re.compile(r"[A-Za-z0-9._/:#-]{1,200}")  # a message name: a topic, queue, event type or the like
 _CONVENTION = re.compile(r"[A-Za-z0-9._@+/{}=?:*~-]{0,200}")  # a conventional route template as written, never a key
 _BREAKS = "  "
 
@@ -126,9 +131,9 @@ class Dep:
 
 @dataclass(frozen=True)
 class Route:
-    kind: str  # http | rpc | screen
-    method: str  # an HTTP method, an RPC's method name, or "" for a screen
-    path: str  # a key template (`/users/:`), or `[<package>.]<Service>/<Method>`
+    kind: str  # http | rpc | screen | msg
+    method: str  # an HTTP method, an RPC's method name, or "" for a screen or a message
+    path: str  # a key template (`/users/:`), `[<package>.]<Service>/<Method>`, or a message name
     name: str  # an operationId, or ""
     line: int
     signature: str
@@ -138,10 +143,11 @@ class Route:
 
 @dataclass(frozen=True)
 class Call:
-    method: str  # an HTTP method, or ANY
-    path: str  # a key template (`/users/:`)
+    method: str  # an HTTP method or ANY; a gRPC method's name; "" for a message
+    path: str  # a key template (`/users/:`), `[<package>.]<Service>/<Method>`, or a message name
     line: int
     how: str  # client | declared
+    kind: str = "http"  # one of CALL_KINDS
 
 
 @dataclass(frozen=True)
@@ -324,6 +330,15 @@ def rpc_path_ok(path: object) -> bool:
     return ident(owner) is not None and all(owner.split(".")) and ident(method) is not None and "." not in method
 
 
+def call_want(call: Call) -> str:
+    """The key a call wants: `call:<METHOD>:<path>` for HTTP, `grpcsvc:<path>` for gRPC, `msgcall:<name>` for a message."""
+    if call.kind == "grpc":
+        return GRPC_WANT + call.path
+    if call.kind == "msg":
+        return MSG_WANT + call.path
+    return f"call:{call.method}:{call.path}"
+
+
 def proto_candidates(type_name: str, package: str, cap: int = PROTO_CANDIDATES_MAX) -> tuple[str, ...]:
     """The packages a proto type name may live in, as `proto:` keys, most specific first, at most `cap`.
 
@@ -409,7 +424,8 @@ _SECTION_KEYS = frozenset(("title", "level", "line", "end", "kind", "text"))
 _LINK_KEYS = frozenset(("target", "line"))
 _DEP_KEYS = frozenset(("name", "spec", "group"))
 _ROUTE_KEYS = frozenset(("kind", "method", "path", "name", "line", "signature", "doc", "handler"))
-_CALL_KEYS = frozenset(("method", "path", "line", "how"))
+_CALL_KEYS_CACHED = frozenset(("method", "path", "line", "how"))  # a row cached before `kind`
+_CALL_KEYS = _CALL_KEYS_CACHED | {"kind"}
 _BIND_KEYS = frozenset(("owner", "name", "type", "args", "how", "line"))
 _WIRE_KEYS = frozenset(("how", "src", "dst", "line"))
 _CONVENTION_KEYS = frozenset(("template", "area", "line"))
@@ -500,6 +516,9 @@ def _route(raw: object, lang: str, lines: int) -> Route | None:
     elif r["kind"] == "screen":
         if r["method"] != "" or not route_path_ok(r["path"]):
             return None
+    elif r["kind"] == "msg":
+        if r["method"] != "" or not isinstance(r["path"], str) or not MSG_NAME.fullmatch(r["path"]):
+            return None
     elif ident(r["method"]) is None or "." in r["method"] or not rpc_path_ok(r["path"]):
         return None
     return Route(r["kind"], r["method"], r["path"], r["name"], r["line"], text(r["signature"], SIGNATURE_MAX), text(r["doc"], DOC_MAX),
@@ -556,12 +575,22 @@ def _action(raw: object, lines: int) -> Action | None:
 
 
 def _call(raw: object, lines: int) -> Call | None:
-    r = _record(raw, _CALL_KEYS)
-    if r is None or r["method"] not in ROUTE_METHODS or r["how"] not in CALL_HOWS or not route_path_ok(r["path"]):
+    r = _record(raw, _CALL_KEYS) or _record(raw, _CALL_KEYS_CACHED)  # a cached row has no kind: it is an HTTP call
+    if r is None:
         return None
-    if not _span(r["line"], r["line"], lines):
+    kind = r.get("kind", "http")
+    if not isinstance(kind, str) or kind not in CALL_KINDS or r["how"] not in CALL_HOWS or not _span(r["line"], r["line"], lines):
         return None
-    return Call(r["method"], r["path"], r["line"], r["how"])
+    path = r["path"]
+    if kind == "http":
+        if r["method"] not in ROUTE_METHODS or not route_path_ok(path):
+            return None
+    elif kind == "grpc":
+        if r["how"] != "client" or not rpc_path_ok(path) or r["method"] != path.split("/")[1]:
+            return None
+    elif r["how"] != "client" or r["method"] != "" or not isinstance(path, str) or not MSG_NAME.fullmatch(path):
+        return None
+    return Call(r["method"], path, r["line"], r["how"], kind)
 
 
 def _section(raw: object, lines: int) -> Section | None:

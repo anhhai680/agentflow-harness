@@ -2894,6 +2894,22 @@ def test_expand_on_the_map_pins_the_old_nodes_and_starts_the_new_one_beside_the_
     assert 0 < got[2] < 200  # the new one settled near n1, not at the origin or the map's edge
 
 
+def test_graph_js_sibling_node_is_not_clickable():
+    answer = {"view": "flow", "indexed": [], "groups": [], "edges": [], "more": 0, "more_plus": False, "mermaid": "",
+              "nodes": [{"id": "n0", "key": "r:route:a.cs#msg:x", "kind": "route", "label": "route msg:x", "layer": 0, "order": 0,
+                         "group": "", "current": False, "repo": ""},
+                        {"id": "n1", "key": "r:route:b.cs#msg:x", "kind": "route", "label": "[backend] route msg:x", "layer": 1,
+                         "order": 0, "group": "", "current": False, "repo": "backend"}]}
+    assert js(GM, "args.map(graphClick)", answer["nodes"]) == [{"view": "flow", "target": "r:route:a.cs#msg:x"}, None]
+    got = js(GM, GRAPH_DOM + "const into = made('div'); drawGraph(args, into); "
+             "walkAll(into).filter((n) => n.tag === 'g' && /^graph-node( |$)/.test(String(n.attrs.class || ''))).map((n) => n.attrs.class)", answer)
+    assert got == ["graph-node clickable", "graph-node"]  # a sibling repository's node routes no click
+    # coloured as a link node is (K9d), and by its own repository; no panel action for a key that means nothing here
+    assert js(GM, "[colourKey(args[1], 'kind'), colourKey(args[1], 'repository'), colourKey(args[0], 'kind')]", answer["nodes"]) == [
+        "link", "backend", "route"]
+    assert js(GM, "panelActions(args, [], [])", answer["nodes"][1]) == []
+
+
 def test_graph_candidates_are_buttons():
     answer = {"candidates": ["web:file:a.py", "web:file:b.py"]}
     got = js(GM, GRAPH_DOM + """var sent = []; graphGo = (query) => sent.push(query); graphUi.view = 'flow';

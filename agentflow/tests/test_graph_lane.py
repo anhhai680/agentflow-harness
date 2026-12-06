@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 from pathlib import Path
 
@@ -11,7 +12,18 @@ from conftest import run_git, with_doubt
 from test_feature_lane import BIG, IMPL, REVIEW, TITLES, plan_text
 from test_graph_workspace import HTTP_CASES
 
-from agentflow import context_pack, graph_build, graph_impact, graph_lane, graph_links, graph_pin, lanes, sources
+from agentflow import (
+    context_pack,
+    graph_build,
+    graph_card,
+    graph_impact,
+    graph_lane,
+    graph_links,
+    graph_pin,
+    graph_walk,
+    lanes,
+    sources,
+)
 from agentflow.config import Phase, Step, load_config
 from agentflow.conditions import make_ctx
 from agentflow.hitl import approve
@@ -183,6 +195,53 @@ def test_takes_context_is_off_with_the_graph_or_the_cap_off(python_cfg_with_grap
     zero = dataclasses.replace(cfg, memory=dataclasses.replace(cfg.memory, context_max_tokens=0))
     assert graph_lane.takes_context(off, draft, "define/draft", "first") is False
     assert graph_lane.takes_context(zero, draft, "define/draft", "first") is False
+
+
+@pytest.mark.parametrize("key, card, flow, reach", [
+    ("define/draft", True, True, False), ("define/spec_review", True, True, False),
+    ("plan/plan", True, True, False), ("plan/plan_review", True, True, False),
+    ("define/debug", True, True, False),
+    ("build/build/task-1", False, True, False), ("build/build/task-1/implement", False, True, False),
+    ("build/build/task-1/review", False, True, True), ("review/branch_review", False, True, True),
+    ("plan/plan/resolve-1", False, False, False), ("define/spec_reconcile", False, False, False),
+])
+def test_takes_blocks(python_cfg_with_graph, key, card, flow, reach):
+    cfg = python_cfg_with_graph
+    step = _step_for(cfg, key)
+    assert (graph_lane.takes_card(cfg, step, key), graph_lane.takes_flow(cfg, step, key),
+            graph_lane.takes_reach(cfg, step, key)) == (card, flow, reach)
+
+
+def test_takes_blocks_a_questions_step_and_a_mechanical_step_get_none(python_cfg_with_graph):
+    cfg = python_cfg_with_graph
+    draft = _step_for(cfg, "define/draft")
+    for step in (dataclasses.replace(draft, output="runs/{run}/questions.md"), dataclasses.replace(draft, role="mechanical")):
+        assert (graph_lane.takes_card(cfg, step, "define/draft"), graph_lane.takes_flow(cfg, step, "define/draft"),
+                graph_lane.takes_reach(cfg, step, "define/draft")) == (False, False, False)
+
+
+def test_takes_blocks_triage_of_the_vuln_lane(python_cfg_with_graph):
+    cfg = python_cfg_with_graph
+    triage = next((s for s in cfg.phases["define"].steps if s.id == "triage"), None)
+    if triage is None:  # the fixture pack has no vuln lane
+        pytest.skip("no triage step in this pack")
+    assert (graph_lane.takes_card(cfg, triage, "define/triage"), graph_lane.takes_flow(cfg, triage, "define/triage"),
+            graph_lane.takes_reach(cfg, triage, "define/triage")) == (True, True, False)
+
+
+def test_takes_blocks_off_with_the_graph_off(python_cfg_with_graph):
+    cfg = python_cfg_with_graph
+    off = dataclasses.replace(cfg, graph=dataclasses.replace(cfg.graph, enabled=False))
+    for key in ("define/draft", "plan/plan", "build/build/task-1", "build/build/task-1/review", "review/branch_review"):
+        step = _step_for(off, key)
+        assert (graph_lane.takes_card(off, step, key), graph_lane.takes_flow(off, step, key),
+                graph_lane.takes_reach(off, step, key)) == (False, False, False)
+
+
+def test_block_failure_reasons_are_the_specs_fixed_text():
+    assert graph_lane.CARD_FAILED == "context: the card could not be built"
+    assert graph_lane.ENTRIES_FAILED == "context: the entry points could not be built"
+    assert graph_lane.REACH_FAILED == "context: the reach could not be built"
 
 
 def test_context_segment_is_the_plan_names():
@@ -819,7 +878,9 @@ def test_a_plan_with_no_path_users_gets_the_none_line(workspace, fake):
     assert _group_lines(lib.prompt("plan/plan")) == [
         "- none in the 2 other repositories of the workspace (as last indexed)"]  # app and stray, as last indexed
     [injected] = events(lib.run, "context_injected")
-    assert injected["ids"] == [] and injected["tokens"] > 0
+    # K2's part has no line (no item, no seed): the ids left are the card block's, the routes and symbols it names
+    assert list(injected["parts"]) == ["card"] and injected["tokens"] > 0
+    assert all(":route:" in i or ":symbol:" in i for i in injected["ids"])
 
 
 def test_build_and_verify_prompts_get_no_group(workspace_run, monkeypatch):
@@ -935,7 +996,14 @@ def test_truncated_impact_lines_are_in_memory_truncated(workspace, fake):
     none_fits = _lib_run(workspace, fake, context_max_tokens=1)
     assert none_fits.step("review/branch_review", "review") == "done"
     [cut] = [e for e in events(none_fits.run, "memory_truncated") if e["tier"] == "context"]
-    assert cut["dropped"] == k2 + links  # then the group's lines, from the bottom, each id in order
+    # The full pack names each id once: the reach block's seed `hello` comes first among the non-link ids (the
+    # block sits before K2's lines), and K2's own line for it adds no second copy
+    hello = k2[0]
+    assert hello.endswith("symbol:toylib/greet.py#hello") and "reach" in whole["parts"]
+    assert len(whole["ids"]) == len(set(whole["ids"]))
+    k2_lines = k2[1:]  # K2's other lines, in order; K2's line for `hello` sits between the first and the second
+    # K2's lines, then the group's lines, from the bottom, each id in order and once
+    assert cut["dropped"] == [k2_lines[0], hello, *k2_lines[1:], *links]
     assert events(none_fits.run, "context_injected") == []
 
 
@@ -955,3 +1023,122 @@ def test_a_missing_or_unusable_links_file_is_one_stale_and_no_group(workspace_ru
     reasons = [e["reason"] for e in events(lib.run, "graph_stale")]
     assert reasons == ["links: the run's links file is missing", "links: the run's links file cannot be read"]
     assert GROUP not in lib.prompt("build/build/task-1/review")
+
+
+# --------------------------------------------------------------------------- K9b-ctx: the card and entry-point blocks
+
+API = "from fastapi import FastAPI\n\napp = FastAPI()\n\n\n@app.post(\"/widgets\")\ndef make_widget():\n    return 1\n"
+CARD_HEADING = "Repository card (from the index"
+ENTRY_HEADING = "Entry points this step touches"
+WIDGET_TASK = {"task_title": "Task 1: widgets", "task_text": "Change POST /widgets.", "task_files": ""}
+
+
+def run_in(flow_repo, run, phase_name: str, step_id: str, role: str = "plan", key: str | None = None, extra=None) -> str:
+    """A synthetic step `step_id` of the pack's phase `phase_name`, run as `key` (default `<phase>/<step>`)."""
+    step = verify_step(id=step_id, role=role)
+    phase = Phase(name=phase_name, agent=None, model="sonnet", skip_if=None, steps=[step])
+    return flow_repo.executor(run).run_agent_step(phase, step, key or f"{phase_name}/{step_id}", extra)
+
+
+@pytest.fixture
+def widgets(gflow):
+    """`gflow` with a route in `src/api.py`."""
+    _commit(gflow.root, {"src/api.py": API}, "a route")
+    return gflow
+
+
+def test_card_failure_is_one_fixed_stale(widgets, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("SECRET-TEXT")
+
+    monkeypatch.setattr(graph_card, "card", boom)
+    run = pinned(widgets)
+    assert run_in(widgets, run, "define", "draft") == "done"
+    assert run_in(widgets, run, "plan", "plan") == "done"
+    assert [e["reason"] for e in events(run, "graph_stale")] == [graph_lane.CARD_FAILED]
+    assert "SECRET-TEXT" not in json.dumps(run.events.read())
+    assert len(events(run, "context_injected")) == 2  # K2's pack is still injected
+    for key in ("define/draft", "plan/plan"):
+        [prompt] = prompts(widgets, key)
+        assert HEADING in prompt and CARD_HEADING not in prompt
+
+
+def test_entries_failure_is_one_fixed_stale(widgets, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("SECRET-TEXT")
+
+    monkeypatch.setattr(graph_walk, "flow", boom)
+    run = pinned(widgets)
+    for n in (1, 2):
+        assert run_in(widgets, run, "build", "build", role="build", key=f"build/build/task-{n}", extra=WIDGET_TASK) == "done"
+    assert run_in(widgets, run, "plan", "plan") == "done"
+    assert [e["reason"] for e in events(run, "graph_stale")] == [graph_lane.ENTRIES_FAILED]
+    assert "SECRET-TEXT" not in json.dumps(run.events.read())
+    for key in ("build/build/task-1", "build/build/task-2", "plan/plan"):
+        [prompt] = prompts(widgets, key)
+        assert HEADING in prompt and ENTRY_HEADING not in prompt  # only the entries are lost
+    assert CARD_HEADING in prompts(widgets, "plan/plan")[0]
+
+
+def test_reach_failure_is_one_fixed_stale(widgets, monkeypatch):
+    def boom(*args, **kwargs):
+        raise graph_lane.gitops.GitError("SECRET")
+
+    (widgets.root / "src" / "api.py").write_text(API.replace("return 1", "return 2"), encoding="utf-8")
+    monkeypatch.setattr(graph_lane.gitops, "changed_spans", boom)
+    run = pinned(widgets)
+    assert run_in(widgets, run, "review", "branch_review", role="review") == "done"
+    assert [e["reason"] for e in events(run, "graph_stale")] == [graph_lane.REACH_FAILED]
+    assert "SECRET" not in json.dumps(run.events.read())
+    [prompt] = prompts(widgets, "review/branch_review")
+    assert HEADING in prompt and "Reached from" not in prompt  # only the reach is lost
+
+
+def test_context_injected_parts_and_entries(widgets):
+    run = pinned(widgets)
+    assert run_in(widgets, run, "plan", "plan") == "done"
+    [plan] = events(run, "context_injected")
+    assert list(plan["parts"]) == ["card"] and 0 < plan["parts"]["card"] <= 250 and "entries" not in plan
+    entry = run_in(widgets, run, "build", "build", role="build", key="build/build/task-1",
+                   extra=WIDGET_TASK)
+    assert entry == "done"
+    [build] = [e for e in events(run, "context_injected") if e["key"] == "build/build/task-1"]
+    assert list(build["parts"]) == ["entries"] and len(build["entries"]) == 1
+    assert build["entries"][0].endswith(":route:src/api.py#http:POST:/widgets")
+    assert build["entries"][0] in build["ids"]
+    plain = run_in(widgets, run, "build", "build", role="build", key="build/build/task-2",
+                   extra={"task_title": "Task 2: nothing", "task_text": "Rename a variable.", "task_files": ""})
+    assert plain == "done"
+    [other] = [e for e in events(run, "context_injected") if e["key"] == "build/build/task-2"]
+    assert "parts" not in other and "entries" not in other
+
+
+def test_tiny_cap_gives_no_block(widgets):
+    widgets.cfg.memory.context_max_tokens = 40
+    run = pinned(widgets)
+    assert run_in(widgets, run, "plan", "plan") == "done"
+    for e in events(run, "context_injected"):
+        assert "parts" not in e and "entries" not in e
+    assert events(run, "graph_stale") == []
+
+
+HELPERS = "".join(f"def f{n:02d}():\n    return {n}\n\n\n" for n in range(25))
+
+
+def test_a_reach_block_too_big_for_its_share_is_in_memory_truncated(gflow, monkeypatch):
+    """K2's lines name the first twenty functions of the file, so the five changed after them are named by the reach
+    block alone: with its heading too big for its share the event lists exactly those five, in order."""
+    _commit(gflow.root, {"src/helpers.py": HELPERS}, "helpers")
+    changed = HELPERS
+    for n in range(20, 25):
+        changed = changed.replace(f"return {n}\n", f"return 1 + {n}\n")
+    (gflow.root / "src" / "helpers.py").write_text(changed, encoding="utf-8")
+    monkeypatch.setattr(context_pack, "REACH_HEADING", "Reached from " + "x" * 2000)
+    run = pinned(gflow)
+    assert run_in(gflow, run, "review", "branch_review", role="review") == "done"
+    [cut] = [e for e in events(run, "memory_truncated") if e["tier"] == "context"]
+    assert [i.split(":", 1)[1] for i in cut["dropped"]] == [f"symbol:src/helpers.py#f{n}" for n in range(20, 25)]
+    [injected] = events(run, "context_injected")
+    assert "parts" not in injected or "reach" not in injected["parts"]
+    assert not any(i.endswith(tuple(f"#f{n}" for n in range(20, 25))) for i in injected["ids"])
+    assert "Reached from" not in prompts(gflow, "review/branch_review")[0]

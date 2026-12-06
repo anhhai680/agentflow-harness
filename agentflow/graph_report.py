@@ -19,11 +19,11 @@ from typing import TYPE_CHECKING
 from agentflow import graph_impact, graph_refresh
 from agentflow.doctor import printable
 from agentflow.graph_diagram import clean
-from agentflow.graph_http import CALL, HTTP, key_text, split_key
+from agentflow.graph_http import CALL, HTTP, key_text
 from agentflow.graph_model import COARSE_ONLY, is_coarse
 from agentflow.graph_links import RepoRow
 from agentflow.graph_store import HAS_NODES, WHY_GROUPS
-from agentflow.graph_walk import MISSING_CUT
+from agentflow.graph_walk import MISSING_CUT, want_ok
 
 if TYPE_CHECKING:
     from agentflow.graph_build import Result
@@ -618,8 +618,8 @@ _FLOW_KEEPS_DIRECTION = ("contains", "link")  # edges the walk in keeps pointing
 
 def _flow_key(node: DNode) -> str:
     """The checked entry-point key of a flow node: a route's name (the part of its store id after `<path>#`) when
-    `key_text` accepts it, a call node's `call:` key (its id without `@<path>:<line>`), else `""`. Nothing a repository
-    wrote is carried unless it passes its grammar."""
+    `key_text` accepts it, a call node's want key (`call:`, `grpcsvc:` or `msgcall:`; its id without `@<path>:<line>`)
+    when `want_ok` accepts it, else `""`. Nothing a repository wrote is carried unless it passes its grammar."""
     if node.kind == "route":
         marker = f":route:{node.path}#"
         at = node.key.find(marker)
@@ -628,7 +628,7 @@ def _flow_key(node: DNode) -> str:
     if node.kind == "call":
         tail = f"@{node.path}:{node.line}"
         key = node.key[: -len(tail)] if node.key.endswith(tail) else ""
-        return key if split_key(key, CALL) is not None else ""
+        return key if want_ok(key) else ""
     return ""
 
 
@@ -688,10 +688,13 @@ def flow_lines(sub: Subgraph, target: str, commit: str) -> list[str]:
     while stack:
         key, edge, back, cont, last = stack.pop()
         node = by_key[key]
-        relation = "" if edge is None else ("<- " if back else "") + edge.kind
+        crossing = edge is not None and bool(edge.evidence)
+        relation = "" if edge is None else ("<- " if back else "") + (f"link {clean(edge.label, 20)}" if crossing else edge.kind)
         label = clean(node.label)
         if edge is not None and label.startswith("symbol "):
             label = label[len("symbol "):]
+        if node.repo:
+            label = f"[{clean(node.repo, FLOW_PATH_MAX)}] {label}"
         prefix = "" if edge is None else cont + ("`- " if last else "|- ")
         head = f"{prefix}{relation} {label}" if edge is not None else label
         if key in seen:
@@ -709,6 +712,10 @@ def flow_lines(sub: Subgraph, target: str, commit: str) -> list[str]:
         if node.why:
             markers.append(_flow_why(node))
         confidence = "" if edge is None else ("(heuristic)" if edge.heuristic else "(exact)")
+        if edge is not None and crossing:
+            consumer, provider = by_key[edge.src].repo or sub.here, by_key[edge.dst].repo or sub.here
+            confidence = f"({'heuristic' if edge.heuristic else 'exact'}, {edge.evidence} " \
+                         f"{clean(consumer, FLOW_PATH_MAX)} -> {clean(provider, FLOW_PATH_MAX)})"
         rows.append((head, _flow_place(node), confidence, _FLOW_CELL_GAP.join(markers)))
         below = cont + ("" if edge is None else ("   " if last else "|  "))
         for i in range(len(kids) - 1, -1, -1):
@@ -736,19 +743,30 @@ def flow_lines(sub: Subgraph, target: str, commit: str) -> list[str]:
     return lines
 
 
+def _bare_id(node: DNode) -> str:
+    """The store node id of a flow node: a sibling's key (`<member id>|<node id>`) with the member prefix cut, so the
+    id is the one that sibling's own index knows; `repo` says whose it is."""
+    return node.key.partition("|")[2] if node.repo and "|" in node.key else node.key
+
+
 def flow_json(sub: Subgraph, target: str, commit: str) -> dict:
     """The flow's JSON (C2): nodes named by store node id with their checked `key`, edges with `confidence` and a link's
-    `grain`, the tests, the fallback languages and the cap's `more`. A node carries `why` only when it has pointers."""
+    `grain`, the tests, the fallback languages and the cap's `more`. A node carries `why` only when it has pointers.
+    K9d: a sibling's node has its `repo` and its bare store id, an edge names each end's repository (`src_repo`,
+    `dst_repo`, "" here) and an edge that crosses into a sibling carries `evidence` "declared"."""
     nodes = []
     for node in sub.nodes:
-        row: dict = {"id": node.key, "repo": node.repo, "kind": node.kind, "label": clean(node.label), "path": node.path,
+        row: dict = {"id": _bare_id(node), "repo": node.repo, "kind": node.kind, "label": clean(node.label), "path": node.path,
                      "line": node.line, "key": _flow_key(node), "layer": node.layer, "leaves": node.leaves,
                      "branches": node.branches, "cut": node.cut}
         if node.why:
             row["why"] = [{"kind": w.kind, "ref": w.ref} for w in node.why]
         nodes.append(row)
-    edges = [{"src": e.src, "dst": e.dst, "dst_repo": "", "kind": e.kind, "confidence": "heuristic" if e.heuristic else "exact",
-              "proposed": e.proposed, "grain": e.label if e.kind == "link" else ""} for e in sub.edges]
+    by_key = {n.key: n for n in sub.nodes}
+    edges = [{"src": _bare_id(by_key[e.src]) if e.src in by_key else e.src, "src_repo": by_key[e.src].repo if e.src in by_key else "",
+              "dst": _bare_id(by_key[e.dst]) if e.dst in by_key else e.dst, "dst_repo": by_key[e.dst].repo if e.dst in by_key else "",
+              "kind": e.kind, "confidence": "heuristic" if e.heuristic else "exact", "proposed": e.proposed,
+              "grain": e.label if e.kind == "link" else "", "evidence": e.evidence} for e in sub.edges]
     return {"commit": sha12(commit), "target": clean(target, MISSING_CUT), "direction": sub.direction,
             "indexed": [{"repo": i.repo, "commit": i.commit, "indexed_on": i.indexed_on} for i in sub.indexed],
             "nodes": nodes, "edges": edges, "tests": list(sub.tests), "tests_total": sub.tests_total,

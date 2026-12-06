@@ -21,6 +21,9 @@ no router. `<router>.use("/p", <name>)`, `register(fn, { prefix })` and Koa's `n
 router its prefixes (at most `ROUTER_PREFIX_DEPTH` levels, so a cycle stops); `<router>.<verb>(path, ...handlers)`,
 Express's `<router>.route(path).<verb>(...)` chains and Fastify's `<router>.route({ method, url, handler })` give its
 routes, each with the `handler` (a name as written, or the inline function's definition `graph_http.inline_handler`).
+
+In a file that imports `@grpc/grpc-js` or `@nestjs/microservices`, `@GrpcMethod("S", "M")` gives an `rpc` route and a call
+on a NestJS `getService("S")` or `@grpc/grpc-js` `new <loaded>.pkg.S(...)` client gives a `grpc` call (`_grpc`).
 """
 
 from __future__ import annotations
@@ -29,6 +32,13 @@ from collections.abc import Mapping, Sequence
 from itertools import islice
 from typing import NamedTuple
 
+from agentflow.graph_bind import (
+    GRPC_CLIENT_NOISE,
+    GRPC_DECORATORS,
+    GRPC_GATES,
+    GRPC_GETTERS,
+    GRPC_LOADERS,
+)
 from agentflow.graph_http import (
     OPERANDS_MAX,
     PATHS_PER_DECL,
@@ -40,7 +50,14 @@ from agentflow.graph_http import (
     join,
     signature,
 )
-from agentflow.graph_model import ROUTE_METHODS, Call, Import, Route, ident
+from agentflow.graph_model import ROUTE_METHODS, SIGNATURE_MAX, Call, Import, Route, ident, rpc_path_ok, text
+
+GRPC_RECEIVERS = 256  # client names kept for one file; one more is one skip
+GRPC_MEMBERS = 8192  # members of a class body read for a `@GrpcMethod`
+GRPC_CHAIN = 16  # links of a `a.b.c` read
+_WRAPPERS = frozenset(("await_expression", "as_expression", "non_null_expression", "parenthesized_expression",
+                       "satisfies_expression"))
+_WRAP_DEPTH = 8
 
 NEST_MODULE = "@nestjs/common"
 NEST_METHODS = {"Get": "GET", "Post": "POST", "Put": "PUT", "Delete": "DELETE", "Patch": "PATCH", "Head": "HEAD",
@@ -102,6 +119,7 @@ def read(walk, root, imports: Sequence[Import], receivers: Mapping[str, tuple[st
             stack.extend((c, (decorators, default) if c.type in _CLASSES else None) for c in reversed(children))
         else:
             stack.extend((c, None) for c in reversed(children))
+    _grpc(walk, root, imports, found)
     return found
 
 
@@ -781,3 +799,199 @@ def _operand(walk, node) -> list[str | None] | None:
     if node.type == "template_string":
         return _template(walk, node)
     return [None]
+
+
+# --- gRPC ---
+
+
+def _core(node):
+    """`node` with the wrappers that do not change what it is (`await`, `as T`, `!`, parentheses) removed."""
+    for _ in range(_WRAP_DEPTH):
+        if node is None or node.type not in _WRAPPERS:
+            break
+        node = node.named_child(0) if node.named_child_count else None
+    return node
+
+
+def _kept_name(walk, node) -> str:
+    """The name of a variable, a field or `this.field`; "" for any other shape (a destructuring, another object's field)."""
+    if node is not None and node.type == "member_expression":
+        obj, prop = node.child_by_field_name("object"), node.child_by_field_name("property")
+        node = prop if obj is not None and obj.type == "this" else None
+    return walk.text(node) if node is not None and node.type in ("identifier", "property_identifier") else ""
+
+
+def _chain(walk, node) -> list[str]:
+    """The names of `a.b.c` (at most `GRPC_CHAIN` of them); [] for any other shape."""
+    names: list[str] = []
+    while node is not None and node.type == "member_expression" and len(names) < GRPC_CHAIN:
+        prop = node.child_by_field_name("property")
+        if prop is None or prop.type != "property_identifier":
+            return []
+        names.append(walk.text(prop))
+        node = node.child_by_field_name("object")
+    if node is None or node.type != "identifier":
+        return []
+    names.append(walk.text(node))
+    names.reverse()
+    return names
+
+
+def _grpc(walk, root, imports: Sequence[Import], found: Found) -> None:
+    """The gRPC facts of a file that imports `@grpc/grpc-js` or `@nestjs/microservices`.
+
+    A server is a method with `@GrpcMethod("S", "M")` (the decorator bound by an import from the library): the route `S/M`
+    handled by `<Class>.<method>`, at the decorator's line. A client is a name `getService("S")` is kept in (NestJS), or
+    one that `new <p>.<pkg>.S(...)` is kept in, where `<p>` is a name `loadPackageDefinition(...)` is kept in (`@grpc/grpc-js`,
+    called by its name or through the module's namespace); `<it>.m(...)` is the call `[pkg.]S/m`. The package is the
+    chain's own, never a guess, and no argument of the constructor is read. A receiver is matched by its name in the
+    whole file. A name or a path `ident` or `rpc_path_ok` refuses is counted."""
+    lang = walk.lang
+    if not imports_any(imports, GRPC_GATES.get(lang, ())):
+        return
+    deco_module = GRPC_DECORATORS.get(lang, {})
+    decorators = {i.alias for i in imports if i.alias and deco_module.get(i.name) == i.module}
+    getter_module = GRPC_GETTERS.get(lang, {})
+    getters = {n for n, module in getter_module.items() if any(i.module == module for i in imports)}
+    loader_module = GRPC_LOADERS.get(lang, {})
+    loader_names = {i.alias for i in imports if i.alias and loader_module.get(i.name) == i.module}
+    loader_spaces = {i.alias for i in imports if i.alias and i.name in ("default", "*") and i.module in loader_module.values()}
+    kept: list[tuple[str, object]] = []  # (the name a call or `new` is kept in, its expression), in document order
+    stack: list[tuple[object, str]] = [(root, "")]
+    while stack:
+        node, outer = stack.pop()
+        kind = node.type
+        if kind in _CLASSES:
+            name_node = node.child_by_field_name("name")
+            outer = walk.text(name_node) if name_node is not None else ""
+            if decorators:
+                _grpc_server(walk, node, outer, decorators, found)
+        elif kind == "variable_declarator":
+            kept.append((_kept_name(walk, node.child_by_field_name("name")), _core(node.child_by_field_name("value"))))
+        elif kind == "assignment_expression":
+            kept.append((_kept_name(walk, node.child_by_field_name("left")), _core(node.child_by_field_name("right"))))
+        stack.extend((child, outer) for child in reversed(node.named_children))
+    loaders = {name for name, value in kept if name and _is_loader(walk, value, loader_names, loader_spaces)}
+    receivers: dict[str, str] = {}
+    for name, value in kept:
+        if not name or value is None or value.type not in ("call_expression", "new_expression"):
+            continue
+        path = _service_path(walk, value, getters, loaders, found)
+        if path is None:
+            continue
+        if name not in receivers and len(receivers) >= GRPC_RECEIVERS:
+            found.skip("calls")
+            break
+        receivers[name] = path
+    if not receivers:
+        return
+    stack = [(root, "")]
+    while stack:
+        node = stack.pop()[0]
+        if node.type == "call_expression":
+            _grpc_call(walk, node, receivers, found)
+        stack.extend((child, "") for child in reversed(node.named_children))
+
+
+def _is_loader(walk, value, names: set[str], spaces: set[str]) -> bool:
+    """Whether `value` is a call of `loadPackageDefinition` (bound by name, or through the module's namespace)."""
+    if value is None or value.type != "call_expression" or not (names or spaces):
+        return False
+    func = value.child_by_field_name("function")
+    if func is None:
+        return False
+    if func.type == "identifier":
+        return walk.text(func) in names
+    chain = _chain(walk, func)
+    return len(chain) == 2 and chain[0] in spaces and chain[1] in GRPC_LOADERS[walk.lang]
+
+
+def _service_path(walk, value, getters: set[str], loaders: set[str], found: Found) -> str | None:
+    """`[pkg.]S` of the service a call of `getService("S")` or a `new <loaded>.pkg.S(...)` makes a client of, else None."""
+    if value.type == "call_expression":
+        func = value.child_by_field_name("function")
+        prop = func.child_by_field_name("property") if func is not None and func.type == "member_expression" else None
+        if prop is None or walk.text(prop) not in getters:
+            return None
+        args = value.child_by_field_name("arguments")
+        items = _items(args, 1)[0] if args is not None and args.type == "arguments" else []
+        written = _literal(walk, items[0]) if items else None
+        if written is None:
+            return None
+        if ident(written) is None or not rpc_path_ok(f"{written}/m"):
+            found.skip("calls")
+            return None
+        return written
+    chain = _chain(walk, value.child_by_field_name("constructor"))
+    if len(chain) < 2 or chain[0] not in loaders:
+        return None
+    path = ".".join(chain[1:])
+    if not rpc_path_ok(f"{path}/m"):
+        found.skip("calls")
+        return None
+    return path
+
+
+def _grpc_server(walk, node, cname: str, aliases: set[str], found: Found) -> None:
+    """A route for each `@GrpcMethod("S", "M")` on a method of the class `node`."""
+    body = node.child_by_field_name("body")
+    if body is None:
+        return
+    pending: list = []
+    for member in body.named_children[:GRPC_MEMBERS]:
+        # TypeScript's grammar puts a method's decorators before it in the body; JavaScript's puts them inside it
+        if member.type == "decorator":
+            pending.append(member)
+            continue
+        if member.type in _COMMENTS:
+            continue
+        if member.type == "method_definition":
+            own = [c for c in member.children[:SCAN] if c.type == "decorator"]
+            _grpc_method(walk, member, (pending + own)[:SCAN], cname, aliases, found)
+        pending = []
+
+
+def _grpc_method(walk, member, decorators: list, cname: str, aliases: set[str], found: Found) -> None:
+    name_node = member.child_by_field_name("name")
+    mname = walk.text(name_node) if name_node is not None and name_node.type == "property_identifier" else ""
+    handler = ident(f"{cname}.{mname}" if cname else mname) or ""
+    seen: set[str] = set()
+    for deco in decorators:
+        call = deco.named_child(0) if deco.named_child_count else None
+        func = call.child_by_field_name("function") if call is not None and call.type == "call_expression" else None
+        if func is None or func.type != "identifier" or walk.text(func) not in aliases:
+            continue
+        args = call.child_by_field_name("arguments")
+        items = _items(args, 2)[0] if args is not None and args.type == "arguments" else []
+        if len(items) < 2:  # one argument names the service only: its method is the decorated one's own, read from no rule here
+            continue
+        service, method = _literal(walk, items[0]), _literal(walk, items[1])
+        if service is None or method is None:
+            continue
+        path = f"{service}/{method}"
+        if not handler or ident(service) is None or ident(method) is None or "." in method or not rpc_path_ok(path):
+            found.skip("routes")
+            continue
+        if path in seen:
+            continue
+        seen.add(path)
+        found.routes.append(Route("rpc", method, path, "", walk.line(deco.start_point[0]), text(f"rpc {path}", SIGNATURE_MAX),
+                                  "", handler))
+
+
+def _grpc_call(walk, node, receivers: dict[str, str], found: Found) -> None:
+    func = node.child_by_field_name("function")
+    if func is None or func.type != "member_expression":
+        return
+    prop = func.child_by_field_name("property")
+    service = receivers.get(_kept_name(walk, func.child_by_field_name("object")))
+    if service is None or prop is None or prop.type != "property_identifier":
+        return
+    method = walk.text(prop)
+    if method in GRPC_CLIENT_NOISE[walk.lang]:
+        return
+    path = f"{service}/{method}"
+    if not rpc_path_ok(path):
+        found.skip("calls")
+        return
+    found.calls.append(Call(method, path, walk.line(node.start_point[0]), "client", "grpc"))

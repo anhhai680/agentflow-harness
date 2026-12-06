@@ -30,12 +30,12 @@ SEED_BUCKETS = (17, 60, 150, 300)
 SEED_SPREAD = 12
 SEED_RING = 3
 REPO_ATTRS = ("id", "files", "routes", "language", "has_pack", "commit", "indexed_on",
-              "links_package", "links_module", "links_proto", "links_http")
+              "links_package", "links_module", "links_proto", "links_http", "links_grpc", "links_message")
 LINK_ATTRS = ("provider", "provider_path", "package_path", "key", "grain", "consumer_path", "line", "confidence",
               "rows")
 _ATTRS = {"repo": REPO_ATTRS, "link": LINK_ATTRS}
-_INT_ATTRS = frozenset({"files", "routes", "links_package", "links_module", "links_proto", "links_http", "line",
-                        "rows"})
+_INT_ATTRS = frozenset({"files", "routes", "links_package", "links_module", "links_proto", "links_http",
+                        "links_grpc", "links_message", "line", "rows"})
 _BOOL_ATTRS = frozenset({"has_pack"})
 _SYNTAX = re.compile(r"[^A-Za-z0-9 _.,:/()@+=*-]+")
 _RUNS = re.compile(r"_+")
@@ -316,7 +316,8 @@ def _attrs(n: DNode, given: Mapping[str, Mapping[str, object]]) -> dict:
 
 
 def as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None) -> dict:
-    """The diagram's JSON shape (§7): edges name nodes by id, and only a clickable node carries its store key.
+    """The diagram's JSON shape (§7): edges name nodes by id, and only a clickable node carries its store key. A sibling
+    repository's node (`repo` not empty) carries no key whatever its kind: its id means nothing in this index.
     `attrs` is keyed by `DNode.key` and read only for `repo` and `link` nodes."""
     given = attrs or {}
     group_id = {label: gid for gid, label in d.groups}
@@ -325,7 +326,8 @@ def as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None)
         layer, order = d.layout.get(n.key, (n.layer, 0))
         nodes.append({
             "id": d.ids[n.key],
-            "key": n.key if n.kind in CLICKABLE and len(n.key) <= KEY_MAX else "",
+            "key": n.key if n.kind in CLICKABLE and len(n.key) <= KEY_MAX and not n.repo else "",
+            "repo": n.repo,
             "kind": n.kind,
             "label": clean(n.label),
             "layer": layer,

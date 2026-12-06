@@ -103,6 +103,12 @@ gate_sets:
   build:  [portability]
   verify: [engine_tests]
 
+verify:
+  # the full suite runs in CI only: a run's local verify runs the affected tier (the tests its changes touch),
+  # and CI's `test` job on the pushed commit is the evidence (the PR stays a draft until it passes)
+  evidence: ci
+  ci_checks: [test]
+
 guardrails:
   forbidden_paths:              # any diff here fails the step (an agent may not touch them in a run)
     - .claude/**
@@ -361,3 +367,4 @@ dashboard:
       bug: [issue, task, after]
 vuln: {min_severity: medium}
 graph: {enabled: true}
+usage: {governor: observe}

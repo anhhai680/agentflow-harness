@@ -282,12 +282,16 @@ function cycleIds(answer) {
 const orphanIds = (answer) => (answer.nodes || []).filter((nd) => !nd.degree).map((nd) => nd.id);
 
 // What "Colour by" groups a node under: its kind, its repository (a repo node's id, a link node's provider), or its
-// cluster. An empty string means the node has none.
+// cluster. An empty string means the node has none. A node of a sibling repository (a non-empty `repo`, K9d) is
+// coloured as a link node is, and by that repository.
 function colourKey(node, mode) {
   const attrs = node.attrs || {};
-  if (mode === "repository") return node.kind === "repo" ? String(attrs.id || "") : node.kind === "link" ? String(attrs.provider || "") : "";
+  if (mode === "repository") {
+    if (node.repo) return String(node.repo);
+    return node.kind === "repo" ? String(attrs.id || "") : node.kind === "link" ? String(attrs.provider || "") : "";
+  }
   if (mode === "directory" || mode === "cluster") return node.cluster || "";
-  return node.kind;
+  return node.repo ? "link" : node.kind;
 }
 
 function visibleIds(answer, hiddenKinds) {
@@ -672,12 +676,12 @@ function drawMap(answer, into, opts) {
       st.dragged = false;
       return;
     }
-    if (e && e.altKey && nd.key && o.onExpand) o.onExpand(nd);
+    if (e && e.altKey && nd.key && !nd.repo && o.onExpand) o.onExpand(nd);
     else if (o.onPick) o.onPick(nd);
   };
 
   const nodeGroup = (nd, keys) => {
-    const g = svgGroup(nd.key ? "graph-node clickable" : "graph-node");
+    const g = svgGroup(nd.key && !nd.repo ? "graph-node clickable" : "graph-node");
     g.setAttribute("tabindex", "0");
     g.setAttribute("role", "button");
     const r = radiusFor(nd.degree);

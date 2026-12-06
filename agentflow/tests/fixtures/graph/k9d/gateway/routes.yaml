@@ -1,0 +1,3 @@
+routes:
+  - match: /checkout
+    forward: web

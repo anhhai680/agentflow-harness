@@ -245,7 +245,7 @@ def test_mermaid_of_hostile_labels_is_inert():
 
 
 K6_NODE_KEYS = {"id", "key", "kind", "label", "layer", "order", "group", "current"}
-K9_NODE_KEYS = {"leaves", "branches", "cut", "degree", "cluster", "seed", "attrs"}
+K9_NODE_KEYS = {"leaves", "branches", "cut", "repo", "degree", "cluster", "seed", "attrs"}
 
 
 def test_as_json_direction_and_node_keys():
@@ -255,6 +255,7 @@ def test_as_json_direction_and_node_keys():
         out = as_json(build(replace(sub(nodes, edges, view="flow"), direction=direction)))
         assert out["direction"] == direction
         assert all(set(n) == K6_NODE_KEYS | K9_NODE_KEYS for n in out["nodes"])
+        assert all(n["repo"] == "" for n in out["nodes"])
         assert all(n["leaves"] is False and n["branches"] == 0 and n["cut"] == 0 for n in out["nodes"])
     for view in ("module", "trace", "repos"):
         out = as_json(build(sub(nodes, edges, view=view)))
@@ -263,6 +264,17 @@ def test_as_json_direction_and_node_keys():
     out = as_json(build(replace(sub([replace(node("call:x", "call"), leaves=True, branches=3, cut=2)], view="flow"))))
     n = out["nodes"][0]
     assert (n["leaves"], n["branches"], n["cut"]) == (True, 3, 2)
+
+
+def test_as_json_sibling_node_has_repo_and_no_key():
+    here = node("r:route:a.cs#msg:x", "route", 0, label="here route")
+    theirs = [replace(node(f"backend|r:{kind}:b.cs#x", kind, 1, label=f"their {kind}"), repo="backend")
+              for kind in ("route", "symbol", "file")]
+    out = as_json(build(sub([here, *theirs], [edge(here.key, theirs[0].key)])))
+    by_label = {n["label"]: n for n in out["nodes"]}
+    assert by_label[here.label]["key"] == here.key and by_label[here.label]["repo"] == ""
+    for n in theirs:  # a clickable kind too: its store key means nothing in this repository's index
+        assert (by_label[n.label]["key"], by_label[n.label]["repo"]) == ("", "backend")
 
 
 def test_branch_and_leave_labels():

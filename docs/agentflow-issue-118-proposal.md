@@ -214,7 +214,7 @@ as today.
     with, and which `/api/repos/<id>/` and the `repos` choices rows use; never the `repo:` key), `files`, `routes`,
     `language` (its main one, or `""`), `has_pack`, `commit` (8 hex, or `""`), `indexed_on` (`YYYY-MM-DD` or
     `date unknown`), and one integer per grain of `graph_links.GRAINS`: `links_package`, `links_module`,
-    `links_proto`, `links_http` (the rows it consumes or provides, in the gated links). `id` is the member id on
+    `links_proto`, `links_http`, `links_grpc`, `links_message` (the rows it consumes or provides, in the gated links). `id` is the member id on
     purpose (Decision 14). `files`, `routes`, `language`, `commit` and `indexed_on` come from the aggregate read of
     each linked member's store (Decision 9).
   - **`link`**: the eight checked values of the first of its rows in `graph_impact`'s row order (`consumer_path`,

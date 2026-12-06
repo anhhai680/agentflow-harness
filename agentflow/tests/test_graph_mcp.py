@@ -581,6 +581,62 @@ def refusal(text: str) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": True}
 
 
+def test_mcp_graph_flow_json_continues_outside_a_run_not_inside(repo, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from test_graph_flow_k9b import route, sym
+    from test_graph_flow_k9d import KINDS, declared, repo_rows
+
+    from agentflow import graph_links, graph_store, graph_workspace
+    from agentflow.graph_model import Facts
+
+    spec = KINDS["msg"]
+    place, handle = sym("a.cs", "A.Place", 3, 9), sym("b.cs", "B.Handle", 2, 6)
+    rt = route("b.cs", spec["key"], 2)
+    conn, temp = graph_store.begin(base.store_of(repo))  # the served repository's own store: a publisher
+    graph_store.put_file(conn, graph_store.FileRow("a.cs", "blob-a", "100644", "csharp", "indexed", "3", ""))
+    graph_store.put_facts(conn, "blob-a", "csharp", "3", Facts(lang="csharp", calls=(spec["call"],)))
+    graph_store.replace_graph(conn, "a.cs", [place], [])
+    graph_store.set_meta(conn, commit="a" * 40)
+    graph_store.publish(conn, temp, base.store_of(repo))
+    sibling_store = graph_store.path_for(tmp_path / "backend")  # its consumer, in a sibling's store
+    other, other_temp = graph_store.begin(sibling_store)
+    graph_store.put_file(other, graph_store.FileRow("b.cs", "blob-b", "100644", "csharp", "indexed", "3", ""))
+    graph_store.put_facts(other, "blob-b", "csharp", "3", Facts(lang="csharp"))
+    graph_store.replace_graph(other, "b.cs", [handle, rt], [])
+    other.execute("INSERT INTO edges (src, dst, kind, confidence, origin) VALUES (?, ?, 'handled_by', 'exact', ?)",
+                  (rt.id, handle.id, "b.cs"))
+    graph_store.set_meta(other, commit="b" * 40)
+    graph_store.publish(other, other_temp, sibling_store)
+    here = graph_workspace.member_id(pack.checkout_root(repo))
+    links = graph_links.LinkSet(repo_rows(here, "backend"), {},
+                                (declared("backend", "b.cs", spec["key"], spec["grain"], here, "a.cs"),))
+    monkeypatch.setattr(flow, "_diagram_links", lambda root: (links, ""))
+    monkeypatch.setattr(flow, "_impact_links", lambda root, snapshot, at=None: (links, here, ""))
+    sibling = graph_store.open_read(sibling_store)
+    entered: list[str] = []
+
+    @contextmanager
+    def fake_siblings(member):
+        entered.append(member)
+        yield {"backend": sibling}.get
+
+    monkeypatch.setattr(graph_workspace, "siblings", fake_siblings)
+
+    def evidence() -> list[str]:
+        result = graph_mcp.call_tool(repo, None, "graph_flow", {"target": "A.Place", "format": "json", "depth": 8})
+        assert result["isError"] is False
+        return [e["evidence"] for e in json.loads(text_of(result))["edges"] if e.get("evidence")]
+
+    try:
+        assert evidence() == ["declared"] and entered == [here]  # outside a run: the walk went into the sibling
+        monkeypatch.setenv("AGENTFLOW_RUN", "20261204-0900-x")
+        entered.clear()
+        assert evidence() == [] and entered == []  # inside one it stops at the call's own repository
+    finally:
+        sibling.close()
+
+
 def test_flow_and_card_answer_the_outline_by_default(indexed):
     flow_result = graph_mcp.call_tool(indexed, None, "graph_flow", {"target": "pkg/cap.py"})
     card_result = graph_mcp.call_tool(indexed, None, "graph_card", {})
