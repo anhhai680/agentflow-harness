@@ -142,18 +142,18 @@ def key_text(key: str) -> str | None    # + "msg:<name>" -> "msg:<name>" when MS
 
 - `check_facts`: a `msg` route has `method == ""`, `path` that passes `MSG_NAME`, and a `handler` of `""` or an `ident`. An `rpc` route keeps today's check. `_call` accepts a record with keys `{method, path, line, how}` (a cached row, which reads as `kind="http"`) or `{method, path, line, how, kind}`. `http` keeps today's checks. A `grpc` call needs `rpc_path_ok(path)`, `method` equal to the path's method, and `how == "client"`. A `msg` call needs `method == ""`, `MSG_NAME.fullmatch(path)` and `how == "client"`. `to_json` writes `kind`.
 
-- [ ] **Step 1: Write the failing tests** (`test_graph_model.py`)
+- [x] **Step 1: Write the failing tests** (`test_graph_model.py`)
   - `test_a_cached_call_without_kind_reads_as_http`: `check_facts` of a facts JSON whose call is `{"method": "GET", "path": "/a", "line": 1, "how": "client"}` gives `Call("GET", "/a", 1, "client", "http")`.
   - `test_msg_route_and_calls_check`: parametrized. Rejected: a `msg` route with `method="GET"`; a `msg` call with path `"a*"`, with path `"x" * 201`, with `how="declared"`; a `grpc` call with path `"Orders"`, and one whose `method` is not the path's method; a call with `kind="sms"`; `kind=1`. Accepted: `Route("msg", "", "orders.placed", "", 3, "", "", "Consumer.Consume")` and `Call("Reserve", "shop.Orders/Reserve", 4, "client", "grpc")`.
   - `test_call_want_per_kind`: the three keys above, exactly.
   - `test_extractor_versions_bumped`: `EXTRACTOR_VERSIONS["csharp"] == "4"` and each JS language `== "5"`.
-- [ ] **Step 2: Write the failing tests** (`test_graph_http.py`)
+- [x] **Step 2: Write the failing tests** (`test_graph_http.py`)
   - `test_message_name`: `"orders.placed"` → itself; `"amqp://user:pw@host:5672/vhost/orders"` → `"orders"`; `"https://sqs.eu-west-1.amazonaws.com/123456789012/orders-queue"` → `"orders-queue"`; `"arn:aws:sns:eu-west-1:123456789012:order-events"` → `"order-events"`; `"orders.*"` → None; `"x" * 10_000` → None; a 40-character mixed-case token-shaped segment (`token_shaped` true) → None; `"type:OrderPlaced"` → itself.
   - `test_key_text_msg`: `key_text("msg:orders.placed") == "msg:orders.placed"`, and `key_text("msg:a b")` is None.
-- [ ] **Step 3: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_model.py agentflow/tests/test_graph_http.py`. Expected: FAIL (`CALL_KINDS`, `call_want` and `message_name` are not defined).
-- [ ] **Step 4: Implement** the constants, `Call.kind`, `call_want`, the `check_facts` cases, the version bumps, `message_name` and the `key_text` branch.
-- [ ] **Step 5: Run** `PYTEST agentflow/tests/test_graph_model.py agentflow/tests/test_graph_http.py agentflow/tests/test_graph_store.py`. Expected: PASS.
-- [ ] **Step 6: Commit.** "Add message routes, call kinds and the message name rule to the graph model."
+- [x] **Step 3: Run them to see them fail.** `PYTEST agentflow/tests/test_graph_model.py agentflow/tests/test_graph_http.py`. Expected: FAIL (`CALL_KINDS`, `call_want` and `message_name` are not defined).
+- [x] **Step 4: Implement** the constants, `Call.kind`, `call_want`, the `check_facts` cases, the version bumps, `message_name` and the `key_text` branch.
+- [x] **Step 5: Run** `PYTEST agentflow/tests/test_graph_model.py agentflow/tests/test_graph_http.py agentflow/tests/test_graph_store.py`. Expected: PASS.
+- [x] **Step 6: Commit.** "Add message routes, call kinds and the message name rule to the graph model."
 
 **Depends on:** none
 

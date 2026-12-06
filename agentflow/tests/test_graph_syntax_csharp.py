@@ -61,7 +61,7 @@ def test_csharp(exact):
         ("System", "*", "", 0), ("Acme.Money", "*", "", 0), ("Acme.Core", "SystemClock", "Clock", 0), ("Acme.Core.Guard", "*", "", 1)]
     assert {(r.name, r.scope) for r in f.refs} >= {
         ("Money.Of", "Biller.Bill"), ("Clock.Now", "Biller.Bill"), ("Ledger", "Biller"), ("BaseBiller", "Biller")}
-    assert exact.languages["csharp"] == "3+0.24.0"
+    assert exact.languages["csharp"] == "4+0.24.0"
 
 
 def test_lines_signature_and_notes(exact):
