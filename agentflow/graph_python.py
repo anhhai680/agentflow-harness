@@ -8,8 +8,10 @@ a note and not a crash.
 A record that `graph_model.check_facts` would refuse (a name outside ASCII, a path too long, an odd shape) is dropped
 and counted in one note per kind, and each list is cut to its cap with a note, so the facts are always accepted.
 
-It also reads HTTP routes and calls (`graph_http_python`). The worker process imports this module, so it uses the
-standard library and `graph_model` (and `graph_http`) only.
+It also reads HTTP routes and calls (`graph_http_python`), and (K9c) how each name is used (`Ref.how`: `call`, `inherit`,
+`decorate`, `type`), the receiver refs (`self.x.m`, `cls.m`, `super.m`, `param.m`) and the typed names (`Bind`s of a
+parameter, a field, a local and a return type, the annotation read by `graph_bind_python`). The worker process imports
+this module, so it uses the standard library and `graph_model` (and `graph_http`, `graph_bind`) only.
 """
 
 from __future__ import annotations
@@ -18,13 +20,17 @@ import ast
 import re
 import warnings
 
+from agentflow.graph_bind import merge_how
+from agentflow.graph_bind_python import annotated_name, dotted
 from agentflow.graph_http_python import read as read_http
 from agentflow.graph_model import (
     DOC_MAX,
+    MAX_BINDS,
     MAX_DEFS,
     MAX_IMPORTS,
     MAX_REFS,
     SIGNATURE_MAX,
+    Bind,
     Def,
     Facts,
     Import,
@@ -62,7 +68,7 @@ class _Drops:
 
     def __init__(self, lines: int) -> None:
         self.lines = lines
-        self.counts = {"definitions": 0, "imports": 0, "references": 0}
+        self.counts = {"definitions": 0, "imports": 0, "references": 0, "binds": 0}
         self.clamped = 0
 
     def line(self, value: int | None) -> int:
@@ -85,12 +91,14 @@ def _facts(tree: ast.Module, lines: int) -> Facts:
     defs = _definitions(tree, drops)
     imports, aliases = _imports(tree, drops)
     known = aliases | {d.name.split(".", 1)[0] for d in defs}
-    refs = _references(tree, known, drops)
+    binds = _binds(tree, drops)
+    refs = _references(tree, known, _receivers(binds), drops)
     http = read_http(tree, imports, lines)
     notes = drops.notes()
     defs = _cut(defs, MAX_DEFS, "definitions", notes)
     imports = _cut(imports, MAX_IMPORTS, "imports", notes)
     refs = _cut(refs, MAX_REFS, "references", notes)
+    binds = _cut(binds, MAX_BINDS, "binds", notes)
     notes.extend(http.notes())
     return Facts(
         lang="python",
@@ -101,6 +109,7 @@ def _facts(tree: ast.Module, lines: int) -> Facts:
         notes=tuple(notes),
         routes=tuple(http.routes),
         calls=tuple(http.calls),
+        binds=tuple(binds),
     )
 
 
@@ -185,11 +194,18 @@ def _without_defaults(args: ast.arguments) -> ast.arguments:
     )
 
 
+def _keyword(kw: ast.keyword) -> str:
+    """A class keyword as its signature writes it: a value can hold a secret, so it is `...`, except a `metaclass`
+    that is a dotted name (`graph_bind.python_abstract` reads `ABCMeta` there)."""
+    if kw.arg is None:
+        return f"**{_unparse(kw.value)}" if isinstance(kw.value, (ast.Name, ast.Attribute)) else "**..."
+    name = dotted(kw.value) if kw.arg == "metaclass" else None
+    return f"{kw.arg}={name}" if name is not None and ident(name) is not None else f"{kw.arg}=..."
+
+
 def _signature(node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     if isinstance(node, ast.ClassDef):
-        keywords = [f"{kw.arg}=..." if kw.arg is not None  # a keyword's value can hold a secret too
-                    else f"**{_unparse(kw.value)}" if isinstance(kw.value, (ast.Name, ast.Attribute)) else "**..."
-                    for kw in node.keywords]
+        keywords = [_keyword(kw) for kw in node.keywords]
         parts = [_unparse(base) or "..." for base in node.bases] + keywords
         return f"class {node.name}({', '.join(parts)})" if parts else f"class {node.name}"
     head = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
@@ -262,24 +278,33 @@ def _preorder(tree: ast.AST):
 # --- references ---
 
 
-def _references(tree: ast.Module, known: set[str], drops: _Drops) -> list[Ref]:
-    """One `Ref` per `(name, scope)` for the outermost dotted chain in load context that starts at a known name."""
-    first: dict[tuple[str, str], int] = {}
-    stack: list[tuple[ast.AST, str, bool]] = [(stmt, *_scope_of(stmt)) for stmt in reversed(tree.body)]
+_RECEIVER_HEADS = frozenset({"self", "cls", "super"})  # `super().m` is written `super.m`
+_Item = tuple[ast.AST, str, bool, str]  # a node, its scope, whether it is a top-level class, and how its name is used
+
+
+def _references(tree: ast.Module, known: set[str], receivers: dict[str, set[str]], drops: _Drops) -> list[Ref]:
+    """One `Ref` per `(name, scope)` for the outermost dotted chain in load context that starts at a known name, or at a
+    receiver (`self`, `cls`, `super()`, or a name `receivers` binds in the scope). `how` is the strongest use of it."""
+    first: dict[tuple[str, str], tuple[int, str]] = {}
+    stack: list[_Item] = []
+    for stmt in reversed(tree.body):
+        inner, in_class = _scope_of(stmt)
+        stack.extend(reversed(_enter(stmt, inner, in_class, "")))
     while stack:
-        node, scope, in_class = stack.pop()
+        node, scope, in_class, how = stack.pop()
         chain = _chain(node)
         if chain is not None:
-            _note_ref(first, chain, node, scope, known, drops)
+            _note_ref(first, chain, node, scope, how, known, receivers, drops)
             continue
         if isinstance(node, ast.Attribute):  # a store, or a chain on a call: only what it hangs from can be a reference
-            stack.append((_chain_base(node), scope, False))
+            parts = _super_chain(node)
+            if parts is not None:
+                _note_ref(first, parts, node, scope, how, known, receivers, drops)
+            else:
+                stack.append((_chain_base(node), scope, False, ""))
             continue
-        if in_class and isinstance(node, ast.ClassDef):
-            stack.extend(_class_children(node, scope))
-        else:
-            stack.extend((child, scope, False) for child in reversed(list(ast.iter_child_nodes(node))))
-    rows = [Ref(name, line, scope) for (name, scope), line in first.items()]
+        stack.extend(reversed(_expand(node, scope, in_class, how)))
+    rows = [Ref(name, line, scope, how) for (name, scope), (line, how) in first.items()]
     rows.sort(key=lambda r: r.line)
     return rows
 
@@ -293,16 +318,43 @@ def _scope_of(stmt: ast.stmt) -> tuple[str, bool]:
     return "", False
 
 
-def _class_children(node: ast.ClassDef, scope: str) -> list[tuple[ast.AST, str, bool]]:
-    """A top-level class's children, reversed for the stack; a method's code is scoped to `Class.method`."""
-    out: list[tuple[ast.AST, str, bool]] = []
+def _enter(node: ast.AST, scope: str, in_class: bool, outer: str, how: str = "") -> list[_Item]:
+    """`node` as stack items: a definition's decorators (`decorate`, in the scope that holds the definition) come first."""
+    items: list[_Item] = [(d, outer, False, "decorate") for d in getattr(node, "decorator_list", ())]
+    items.append((node, scope, in_class, how))
+    return items
+
+
+def _expand(node: ast.AST, scope: str, in_class: bool, how: str) -> list[_Item]:
+    """The children of `node` in source order, each with the `how` of the names it holds. A definition's decorators are
+    left out (`_enter` made them); a top-level class's method is scoped to `Class.method`."""
+    out: list[_Item] = []
+    if isinstance(node, ast.ClassDef):
+        out.extend((base, scope, False, "inherit") for base in node.bases)
+        out.extend((kw.value, scope, False, "") for kw in node.keywords)
+        for child in node.body:
+            inner = scope
+            if in_class and isinstance(child, _FUNCTIONS):
+                qualified = f"{scope}.{child.name}" if scope else ""
+                inner = qualified if ident(qualified) else ""
+            out.extend(_enter(child, inner, False, scope))
+        return out
+    skip = {id(d) for d in getattr(node, "decorator_list", ())}
+    down = how if how == "type" else ""  # inside an annotation every name is a type
     for child in ast.iter_child_nodes(node):
-        child_scope = scope
-        if isinstance(child, _FUNCTIONS) and scope:
-            qualified = f"{scope}.{child.name}"
-            child_scope = qualified if ident(qualified) else ""
-        out.append((child, child_scope, False))
-    out.reverse()
+        if id(child) in skip:
+            continue
+        if isinstance(node, ast.Call):
+            child_how = ("decorate" if how == "decorate" else "call") if child is node.func else ""
+        elif isinstance(node, ast.Subscript) and how == "inherit":
+            child_how = "inherit" if child is node.value else ""
+        elif isinstance(node, _FUNCTIONS):
+            child_how = "type" if child is node.returns else ""
+        elif isinstance(node, (ast.arg, ast.AnnAssign)):
+            child_how = "type" if child is node.annotation else ""
+        else:
+            child_how = down
+        out.extend(_enter(child, scope, False, scope, child_how))
     return out
 
 
@@ -330,8 +382,34 @@ def _chain(node: ast.AST) -> list[str] | None:
     return parts
 
 
-def _note_ref(first: dict[tuple[str, str], int], parts: list[str], node: ast.AST, scope: str, known: set[str], drops: _Drops) -> None:
-    if parts[0] not in known:
+def _super_chain(node: ast.Attribute) -> list[str] | None:
+    """`["super", "a", "b"]` for the load-context `super().a.b`, else None."""
+    if not isinstance(node.ctx, ast.Load):
+        return None
+    parts: list[str] = []
+    cur: ast.AST = node
+    while isinstance(cur, ast.Attribute):
+        parts.append(cur.attr)
+        cur = cur.value
+    if not (isinstance(cur, ast.Call) and isinstance(cur.func, ast.Name) and cur.func.id == "super"):
+        return None
+    parts.append("super")
+    parts.reverse()
+    return parts
+
+
+def _is_receiver(head: str, scope: str, receivers: dict[str, set[str]]) -> bool:
+    """Whether `head.x` is a receiver ref in `scope`: `self`, `cls`, `super`, or a parameter or local the scope (or the
+    class holding the method) binds."""
+    if head in _RECEIVER_HEADS or head in receivers.get(scope, ()):
+        return True
+    outer = scope.rpartition(".")[0]
+    return outer != "" and head in receivers.get(outer, ())
+
+
+def _note_ref(first: dict[tuple[str, str], tuple[int, str]], parts: list[str], node: ast.AST, scope: str, how: str,
+              known: set[str], receivers: dict[str, set[str]], drops: _Drops) -> None:
+    if parts[0] not in known and not (len(parts) > 1 and _is_receiver(parts[0], scope, receivers)):
         return
     name = ".".join(parts)
     if ident(name) is None:
@@ -339,5 +417,103 @@ def _note_ref(first: dict[tuple[str, str], int], parts: list[str], node: ast.AST
         return
     key = (name, scope)
     line = drops.line(getattr(node, "lineno", 1))
-    if key not in first or line < first[key]:
-        first[key] = line
+    if key in first:
+        seen_line, seen_how = first[key]
+        first[key] = (min(line, seen_line), merge_how(seen_how, how))
+    else:
+        first[key] = (line, how)
+
+
+# --- binds ---
+
+
+def _receivers(binds: list[Bind]) -> dict[str, set[str]]:
+    """`scope -> the parameter and local names` the binds give, for the receiver refs."""
+    out: dict[str, set[str]] = {}
+    for b in binds:
+        if b.how in ("param", "local"):
+            out.setdefault(b.owner, set()).add(b.name)
+    return out
+
+
+class _Binds:
+    """The binds of one file, each kept once; a name or type that `ident` refuses is dropped and counted."""
+
+    def __init__(self, drops: _Drops) -> None:
+        self.drops = drops
+        self.rows: dict[tuple[str, str, str, str], Bind] = {}
+
+    def put(self, owner: str, name: str, written: str | None, how: str, line: int) -> None:
+        """Add `Bind(owner, name, <written>, (), how, line)` when `written` is a type name (None gives nothing)."""
+        if written is None:
+            return
+        if (owner != "" and ident(owner) is None) or ident(name) is None or "." in name or ident(written) is None:
+            self.drops.counts["binds"] += 1
+            return
+        self.rows.setdefault((owner, name, written, how), Bind(owner, name, written, (), how, self.drops.line(line)))
+
+
+def _binds(tree: ast.Module, drops: _Drops) -> list[Bind]:
+    """The binds of the top-level functions and of the top-level classes (their annotated names and their methods)."""
+    binds = _Binds(drops)
+    for stmt in tree.body:
+        if isinstance(stmt, _FUNCTIONS):
+            _function_binds(stmt, stmt.name, "", binds)
+        elif isinstance(stmt, ast.ClassDef):
+            for member in stmt.body:
+                if isinstance(member, ast.AnnAssign) and isinstance(member.target, ast.Name):
+                    binds.put(stmt.name, member.target.id, annotated_name(member.annotation), "field", member.lineno)
+                elif isinstance(member, _FUNCTIONS):
+                    _function_binds(member, f"{stmt.name}.{member.name}", stmt.name, binds)
+    return list(binds.rows.values())
+
+
+def _function_binds(fn: ast.FunctionDef | ast.AsyncFunctionDef, owner: str, cls: str, binds: _Binds) -> None:
+    """`fn`'s parameter, return, local and (when it is a method of `cls`) field binds. A nested function or class is not
+    entered: its names belong to no definition the index knows."""
+    params = [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]
+    typed: dict[str, str | None] = {}
+    for arg in params:
+        written = annotated_name(arg.annotation)
+        typed[arg.arg] = written
+        binds.put(owner, arg.arg, written, "param", arg.lineno)
+    binds.put(owner, "return", annotated_name(fn.returns), "return", fn.lineno)
+    me = params[0].arg if cls and params else None  # `self`, whatever it is called
+    in_init = fn.name == "__init__"
+    stack: list[ast.AST] = list(reversed(fn.body))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (*_FUNCTIONS, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.AnnAssign):
+            _annotated_assign(node, owner, cls, me, binds)
+        elif isinstance(node, ast.Assign):
+            _assign(node, owner, cls, me, in_init, typed, binds)
+        stack.extend(reversed(list(ast.iter_child_nodes(node))))
+
+
+def _is_member(target: ast.AST, me: str | None) -> bool:
+    """Whether `target` is `<self>.x`."""
+    return me is not None and isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == me
+
+
+def _annotated_assign(node: ast.AnnAssign, owner: str, cls: str, me: str | None, binds: _Binds) -> None:
+    written = annotated_name(node.annotation)
+    if isinstance(node.target, ast.Name):
+        binds.put(owner, node.target.id, written, "local", node.lineno)
+    elif cls and isinstance(node.target, ast.Attribute) and _is_member(node.target, me):
+        binds.put(cls, node.target.attr, written, "field", node.lineno)
+
+
+def _assign(node: ast.Assign, owner: str, cls: str, me: str | None, in_init: bool, typed: dict[str, str | None],
+            binds: _Binds) -> None:
+    value = node.value
+    built = dotted(value.func) if isinstance(value, ast.Call) else None
+    for target in node.targets:
+        if isinstance(target, ast.Name):
+            binds.put(owner, target.id, built, "local", node.lineno)
+        elif cls and isinstance(target, ast.Attribute) and _is_member(target, me):
+            if built is not None:
+                binds.put(cls, target.attr, built, "field", node.lineno)
+            elif in_init and isinstance(value, ast.Name):
+                binds.put(cls, target.attr, typed.get(value.id), "field", node.lineno)

@@ -27,7 +27,8 @@ COARSE_ONLY = ("kotlin", "rust", "ruby", "php", "swift", "scala", "c", "cpp")  #
 LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", "proto", "openapi", "razor", *COARSE_ONLY)
 COARSE_VERSION = "c1"  # the version a worker reports for a language it reads only coarsely
 EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so cached facts are extracted again
-    "python": "3",  # 2: no default's or class keyword's value in a signature; 3: code routes and HTTP client calls
+    "python": "4",  # 2: no default's or class keyword's value in a signature; 3: code routes and HTTP client calls;
+    # 4: how a name is used, receiver calls, typed members, route handlers, a class's `metaclass=` name
     "typescript": "4",  # 2: no parameter initialiser in a signature; 3: code routes and HTTP client calls;
     # 4: how a name is used, receiver calls, typed members, JSX
     "tsx": "4",

@@ -71,7 +71,7 @@ class Inline(**{{"token": "{CANARY}"}}): ...
     defs = {d.name: d.signature for d in _roundtrip(src).defs}
     assert CANARY not in repr(defs)
     assert defs == {
-        "Conf": "class Conf(Base, metaclass=..., token=..., **extra)",
+        "Conf": "class Conf(Base, metaclass=Meta, token=..., **extra)",  # a `metaclass` name is kept, its value is not
         "Conf.connect": "def connect(self, url=..., /, port=..., *args, key=..., retries, **kw) -> None",
         "call": "def call(fn=..., data=...)",
         "later": "async def later(*, wait: float=...)",
@@ -218,7 +218,19 @@ def test_the_module_imports_only_the_standard_library_and_graph_model():
         lines = fh.read().splitlines()
     assert not any("yaml" in line for line in lines)
     engine = [line for line in lines if line.startswith(("from agentflow", "import agentflow"))]
-    assert engine == ["from agentflow.graph_http_python import read as read_http", "from agentflow.graph_model import ("]
+    assert engine == [
+        "from agentflow.graph_bind import merge_how",
+        "from agentflow.graph_bind_python import annotated_name, dotted",
+        "from agentflow.graph_http_python import read as read_http",
+        "from agentflow.graph_model import (",
+    ]
+    import agentflow.graph_bind_python as bp
+
+    with open(bp.__file__, encoding="utf-8") as fh:
+        bind_lines = fh.read().splitlines()
+    assert not any("yaml" in line for line in bind_lines)
+    assert [line for line in bind_lines if line.startswith(("from agentflow", "import agentflow"))] == [
+        "from agentflow.graph_model import ident"]
     import agentflow.graph_http_python as hp
 
     with open(hp.__file__, encoding="utf-8") as fh:

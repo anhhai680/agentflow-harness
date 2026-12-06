@@ -265,7 +265,7 @@ def test_flow_from_a_route_starts_at_its_handler(conn):
     nodes, edges = by_label(sub), label_edges(sub)
     assert nodes["route GET /users/_"].layer == 0 and nodes["symbol get_user"].layer == 0
     assert "file api/routes.py" not in nodes  # no walk starts at a whole file for a route any more
-    assert ("route GET /users/_", "symbol get_user", "handled_by", True) in edges  # the walk-time handler: dashed
+    assert ("route GET /users/_", "symbol get_user", "handled_by", False) in edges  # K9c: the decorator's function, stored, exact
     assert nodes["symbol RunCapHold"].layer == 1  # Python is a fallback language: a reference is a step
     assert ("symbol get_user", "symbol RunCapHold", "references", True) in edges
     assert sub.fallback == ("python",)

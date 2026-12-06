@@ -247,7 +247,7 @@ Run: the Step 2 command. Expected: PASS.
     of a top-level class (`OrderView.get`); "" for any other function.
   - A class signature keeps `metaclass=<dotted name>` (Decision 1).
 
-- [ ] **Step 1: Write the failing tests** (table-driven, each source a few lines, through `graph_python.extract("m.py", src)`)
+- [x] **Step 1: Write the failing tests** (table-driven, each source a few lines, through `graph_python.extract("m.py", src)`)
 
 ```python
 @pytest.mark.parametrize("src, want", [
@@ -303,12 +303,12 @@ def test_hostile_binds_and_refs():
     ...
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_python_k9c.py --import-mode=prepend -q`
 Expected: FAIL (refs carry `how=""`, no binds, no handler, version "3").
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `graph_python._facts`: build binds first (`_binds(tree, drops) -> list[Bind]`, one explicit-stack pass over top-level
 functions and top-level classes' methods), derive `receivers: dict[str, set[str]]` (scope → bound names: the scope's
@@ -319,13 +319,13 @@ slot). `super().m` is written `super.m`. Cut `binds` with `_cut(..., MAX_BINDS, 
 `Facts(binds=...)`. In `graph_http_python.read`, build `id(fn) -> dotted name` from `tree.body` before walking, and give
 `_routes` the handler. Bump `EXTRACTOR_VERSIONS["python"]`. Update both module docstrings.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_python_k9c.py agentflow/tests/test_graph_python.py agentflow/tests/test_graph_http.py --import-mode=prepend -q`
 Expected: PASS (existing tests updated only where a ref now carries a `how`, a receiver ref is new, or a route carries
 its handler).
 
-- [ ] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
+- [x] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits.
 
 ---
 

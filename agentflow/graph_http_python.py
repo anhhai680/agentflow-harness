@@ -9,6 +9,9 @@ A file's routes are read only when it imports `fastapi` or `flask`, and its call
 client libraries or a test client. A prefix is the string literal of a module-level `APIRouter(prefix=...)` or
 `Blueprint(..., url_prefix=...)`, applied to the decorators whose receiver is that name, and never followed into
 another file.
+
+A decorator route's `Route.handler` is the decorated function's dotted name when that is a top-level function or a method
+of a top-level class (the same definitions `graph_python` makes), and "" for any other function (K9c).
 """
 
 from __future__ import annotations
@@ -46,9 +49,10 @@ def read(tree: ast.Module, imports: Sequence[Import], lines: int) -> Found:
     if not routes_on and not calls_on:
         return found
     prefixes = _prefixes(tree) if routes_on else {}
+    handlers = _handlers(tree) if routes_on else {}
     for node in _walk(tree):
         if routes_on and isinstance(node, _FUNCTIONS) and node.decorator_list:
-            _routes(node, prefixes, lines, found)
+            _routes(node, prefixes, handlers.get(id(node), ""), lines, found)
         elif calls_on and isinstance(node, ast.Call):
             _call(node, lines, found)
     return found
@@ -119,7 +123,21 @@ def _prefixes(tree: ast.Module) -> dict[str, str]:
     return out
 
 
-def _routes(fn: ast.FunctionDef | ast.AsyncFunctionDef, prefixes: dict[str, str], lines: int, found: Found) -> None:
+def _handlers(tree: ast.Module) -> dict[int, str]:
+    """`id(function) -> its dotted name` for each top-level function (`create_order`) and each method of a top-level class
+    (`OrderView.get`), the definitions a route decorator's function can be. Any other function has no entry: its name is
+    no definition of the file, so its route has no handler to name."""
+    out: dict[int, str] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, _FUNCTIONS):
+            out[id(stmt)] = stmt.name
+        elif isinstance(stmt, ast.ClassDef):
+            out.update({id(m): f"{stmt.name}.{m.name}" for m in stmt.body if isinstance(m, _FUNCTIONS)})
+    return {key: name for key, name in out.items() if ident(name) is not None}
+
+
+def _routes(fn: ast.FunctionDef | ast.AsyncFunctionDef, prefixes: dict[str, str], handler: str, lines: int,
+            found: Found) -> None:
     made = 0
     line = _line(fn.decorator_list[0].lineno, lines)
     name = ident(fn.name) or ""
@@ -144,7 +162,7 @@ def _routes(fn: ast.FunctionDef | ast.AsyncFunctionDef, prefixes: dict[str, str]
                 found.skip("routes")
                 continue
             made += 1
-            found.routes.append(Route("http", method, template, name, line, signature(method, joined), doc))
+            found.routes.append(Route("http", method, template, name, line, signature(method, joined), doc, handler))
 
 
 def _route_path(deco: ast.Call) -> str | None:

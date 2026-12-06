@@ -377,7 +377,7 @@ def test_coarse_version_and_language_sets():
     assert gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "2"
     assert gm.EXTRACTOR_VERSIONS["csharp"] == "3"  # how a name is used, typed members, inline handlers
     assert not set(gm.COARSE_ONLY) & set(gm.EXTRACTOR_VERSIONS)
-    assert gm.EXTRACTOR_VERSIONS["python"] == "3"
+    assert gm.EXTRACTOR_VERSIONS["python"] == "4"  # how a name is used, receiver calls, typed members, route handlers
     assert all(gm.EXTRACTOR_VERSIONS[lang] == "4" for lang in ("typescript", "tsx", "javascript"))  # how, receivers, binds
     assert gm.ECOSYSTEMS == ("", "pypi", "npm", "nuget", "maven", "go")
 

@@ -1030,12 +1030,12 @@ def test_why_names_the_spec_and_in_lists_tests(csharp, capsys):
 
 
 def test_python_flow_falls_back(python_repo, capsys):
-    """Criterion 4: the flow starts at the decorated function (`heuristic`), every step is `heuristic`, and the outline
-    says so once; the flow from the other route holds no `place`."""
+    """Criterion 4: the flow starts at the decorated function (K9c: `exact`, stored on the route), every step is
+    `heuristic`, and the outline says so once; the flow from the other route holds no `place`."""
     spec = expected("python")
     posted = walked(python_repo, spec["post_target"])
     assert want_edges(spec["post"]) <= edges_of_sub(python_repo, posted)
-    assert {c for *_, c in edges_of_sub(python_repo, posted)} == {"heuristic"}
+    assert {c for _, _, kind, c in edges_of_sub(python_repo, posted) if kind != "handled_by"} == {"heuristic"}
     assert posted.fallback == ("python",)
     got = walked(python_repo, spec["get_target"])
     assert want_edges(spec["get"]) <= edges_of_sub(python_repo, got)
