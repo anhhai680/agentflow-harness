@@ -20,6 +20,13 @@ fixed `_IMPACT_TEXT` set for its text): one that fails is counted in the "and N 
 `IMPACT_LINES` lines are shown. The group counts toward the cap: K2's lines are cut from the bottom first, then the
 group's lines from the bottom, and every cut id goes into `dropped` in that order. With no block, the pack is K2's,
 byte for byte.
+
+K9b-ctx adds up to three more `Block`s (`card_block`, `entry_block`, `reach_block`, each fitted to its own share by
+its builder). `select` places those with lines in `PARTS` order after the impact group and before K2's lines, and
+the ask line then names `flow` and `card` too (`_ASK_FLOW`). A block is never cut inside: K2's lines and the impact
+rows are cut first, and only a text that still does not fit leaves blocks out, last first (`reach`, `entries`,
+`card`), their ids going to `dropped`. `Pack.parts` and `Pack.entries` say what was placed. With no block placed
+(none given, or only ones whose `lines` is `()`), the pack is K2's, byte for byte.
 """
 
 from __future__ import annotations
@@ -121,6 +128,8 @@ class Pack:
     dropped: tuple[str, ...]
     tokens: int
     digest: str
+    parts: tuple[tuple[str, int], ...] = ()  # `(part, tokens)` of each placed block, in PARTS order
+    entries: tuple[str, ...] = ()  # the placed entry block's `roots`
 
 
 @dataclass(frozen=True)
@@ -773,13 +782,20 @@ def _line(node: Node, index: _Index, quiet: Collection[str]) -> str | None:
 # --- the pack ---
 
 
-def _text(commit: str, lines: Sequence[str], graph_cmd: str, group: Sequence[str] = ()) -> str:
+def _text(commit: str, lines: Sequence[str], graph_cmd: str, group: Sequence[str] = (),
+          blocks: Sequence[Sequence[str]] = ()) -> str:
+    """The header, then the non-empty sections (the impact `group`, each of `blocks`, K2's `lines`) with one blank
+    line between them, then the ask line: `_ASK_FLOW` when a block is given, else `_ASK`."""
     out = [HEADING.format(commit=_COMMIT_DROP.sub("", commit)[:12]), "", LEAD, ""]
-    if group:
-        out += [*group, ""] if lines else list(group)
-    out += lines
+    first = True
+    for section in (group, *blocks, lines):
+        if section:
+            if not first:
+                out.append("")
+            out += section
+            first = False
     if graph_cmd and _CMD.fullmatch(graph_cmd):
-        out += ["", _ASK.format(cmd=graph_cmd)]
+        out += ["", (_ASK_FLOW if blocks else _ASK).format(cmd=graph_cmd)]
     return "\n".join(out)
 
 
@@ -808,13 +824,15 @@ def _group(block: ImpactBlock, texts: Sequence[str], more: int, graph_cmd: str) 
 
 
 def select(seeds: Sequence[Seed], graph: Subgraph, commit: str, max_tokens: int, *, graph_cmd: str = "",
-           skip_paths: Collection[str] = (), impact: ImpactBlock | None = None) -> Pack:
+           skip_paths: Collection[str] = (), impact: ImpactBlock | None = None, blocks: Sequence[Block] = ()) -> Pack:
     """The pointer block for `seeds`, whole lines only and at most `max_tokens` by `lessons.estimate_tokens`.
 
     `skip_paths` are paths whose nodes never get a line. A `quiet` seed's file node gets a line only for a fact (a
     test of it or an importer) unless another seed is not quiet. `impact`, when given, is rendered first (see the
     module's docstring), and its ids come first in `ids`. An empty `Pack` comes back when `max_tokens` is not above 0
-    or nothing fits.
+    or nothing fits. `blocks` (K9b-ctx) are the card, entry-point and "Reached from" blocks: those with lines are
+    placed in `PARTS` order after the impact group and before K2's lines, never cut inside, and left out last first
+    only when they cannot fit even with no K2 line and no impact row. With none placed the pack is K2's, byte for byte.
     """
     if max_tokens <= 0:
         return Pack("", (), (), 0, "")  # the pack is off, so nothing is "dropped" (a cap too small for any line drops them all)
@@ -833,26 +851,45 @@ def select(seeds: Sequence[Seed], graph: Subgraph, commit: str, max_tokens: int,
             ids.append(node_id)
             lines.append(line)
     rows, more = _impact_rows(impact) if impact is not None else ([], 0)
-    shown, grouped = len(rows), impact is not None
+    placed = sorted((b for b in blocks if b.lines and b.part in PARTS), key=lambda b: PARTS.index(b.part))
 
-    def group() -> list[str]:
-        return _group(impact, [text for _, text in rows[:shown]], more + len(rows) - shown, graph_cmd) if grouped else []
+    def render(keep: int, shown: int, grouped: bool, texts: Sequence[Sequence[str]]) -> str:
+        found = _group(impact, [text for _, text in rows[:shown]], more + len(rows) - shown, graph_cmd) if grouped else []
+        return _text(commit, lines[:keep], graph_cmd, found, texts)
 
-    def over() -> bool:
-        return estimate_tokens(_text(commit, lines[:keep], graph_cmd, group())) > max_tokens
+    def fit(texts: Sequence[Sequence[str]]) -> tuple[int, int, bool, bool]:
+        """K2's cut for these blocks: `(keep, shown, grouped, still over)`."""
+        keep, shown, grouped = len(lines), len(rows), impact is not None
 
-    keep = len(lines)
-    while keep and over():
-        keep -= 1
-    while shown and over():
-        shown -= 1
-    if grouped and over():  # not even the group's heading and its last line fit: K2's lines are cut as if it had none
-        grouped, keep = False, len(lines)
+        def over() -> bool:
+            return estimate_tokens(render(keep, shown, grouped, texts)) > max_tokens
+
         while keep and over():
             keep -= 1
-    dropped = (*ids[keep:], *(ident for ident, _ in rows[shown:]))
-    if not keep and not grouped:
-        return Pack("", (), dropped, 0, "")
-    text = _text(commit, lines[:keep], graph_cmd, group())
-    return Pack(text, (*(ident for ident, _ in rows[:shown]), *ids[:keep]), tuple(dropped), estimate_tokens(text),
-                hashlib.sha256(text.encode()).hexdigest()[:16])
+        while shown and over():
+            shown -= 1
+        if grouped and over():  # not even the group's heading and its last line fit: K2's lines are cut as if it had none
+            grouped, keep = False, len(lines)
+            while keep and over():
+                keep -= 1
+        return keep, shown, grouped, over()
+
+    count = len(placed)  # the blocks placed: the last ones are left out, one at a time, while the text cannot fit
+    while True:
+        texts = [b.lines for b in placed[:count]]
+        keep, shown, grouped, over = fit(texts)
+        if count == 0 or not over:
+            break
+        count -= 1
+    dropped = [*ids[keep:], *(ident for ident, _ in rows[shown:])]
+    kept = [i for b in placed[:count] for i in b.ids]
+    if placed:
+        own = [i for b in placed for i in b.dropped]
+        out = [i for b in reversed(placed[count:]) for i in b.ids]
+        dropped += _uniq([*own, *out], skip=(*kept, *ids[:keep]))
+    if not keep and not grouped and not count:
+        return Pack("", (), tuple(dropped), 0, "")
+    text = render(keep, shown, grouped, texts)
+    entries = next((b.roots for b in placed[:count] if b.part == "entries"), ())
+    return Pack(text, (*(ident for ident, _ in rows[:shown]), *kept, *ids[:keep]), tuple(dropped), estimate_tokens(text),
+                hashlib.sha256(text.encode()).hexdigest()[:16], tuple((b.part, b.tokens) for b in placed[:count]), entries)

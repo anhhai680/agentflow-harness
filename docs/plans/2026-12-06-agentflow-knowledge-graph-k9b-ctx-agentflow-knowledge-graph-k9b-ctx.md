@@ -261,7 +261,7 @@ Rules (spec, Contracts "select"):
 - `ids` = the impact ids, then each placed block's `ids` in `PARTS` order, then K2's ids. `dropped` = K2's cut ids, the impact rows' cut ids, every block's own `dropped`, then the ids of the blocks `select` left out.
 - A pack with a placed block is never empty. `parts` holds `(part, tokens)` of the placed blocks, and `entries` holds the placed entry block's `roots`.
 
-- [ ] **Step 1: Write the failing tests** in `test_context_pack.py` (reuse `sample()`, `node`, `graph`):
+- [x] **Step 1: Write the failing tests** in `test_context_pack.py` (reuse `sample()`, `node`, `graph`):
   - `test_select_without_blocks_is_k2_byte_for_byte`: for `sample()` with and without an impact block, `select(..., blocks=())` and `select(..., blocks=(Block("card", (), (), ("x",), 0),))` equal the K2 call without `blocks` in every field (`text`, `ids`, `dropped`, `tokens`, `digest`, `parts == ()`, `entries == ()`). An unplaced block's ids reach `memory_truncated` through `graph_lane` (Task 8), never through `select`.
   - `test_select_k2_keeps_room_at_800`: two hand-made blocks of about 250 tokens each (card, reach) and 200 K2 candidate lines at `max_tokens=800` give `pack.tokens <= 800`, both blocks whole, at least one K2 line, and `pack.tokens - card.tokens - reach.tokens > 800 - 500 - 20` (K2's part, with the header and ask line, fills the remaining 300 up to one line; success criterion 5).
   - `test_select_places_blocks_in_parts_order`: given blocks in the order (reach, card), the text has the card heading before the reach heading, after the impact group and before K2's first line, with one blank line between sections. The ask line is `_ASK_FLOW` formatted, `parts == (("card", c.tokens), ("reach", r.tokens))`, and `ids` follow the order impact, card, reach, K2.
@@ -271,10 +271,10 @@ Rules (spec, Contracts "select"):
   - `test_select_block_only_pack_is_not_empty`: no seeds and one card block give non-empty `text` and a 16-hex `digest`.
   - `test_select_with_blocks_and_a_tiny_cap` (Review Focus 3): for `max_tokens` in `(1, 10, 60)`, no exception, `tokens <= max_tokens` whenever `text` is non-empty, and `max_tokens <= 0` returns K2's off pack.
   - `test_select_unsafe_cmd_with_blocks`: `graph_cmd="a`b"` gives no ask line at all.
-- [ ] **Step 2: Run, expect FAIL**: `T(test_context_pack.py)`.
-- [ ] **Step 3: Implement.** Extend `_text` with a keyword `blocks: Sequence[Sequence[str]] = ()` that keeps today's output when it is empty, extend `select`, and add the two `Pack` fields. Update the module docstring with one paragraph on the blocks.
-- [ ] **Step 4: Run, expect PASS.** Both `T(test_context_pack.py)` and `T(test_context_flow.py)` must pass, with every existing case unchanged.
-- [ ] **Step 5: Run lint.** The runner commits.
+- [x] **Step 2: Run, expect FAIL**: `T(test_context_pack.py)`.
+- [x] **Step 3: Implement.** Extend `_text` with a keyword `blocks: Sequence[Sequence[str]] = ()` that keeps today's output when it is empty, extend `select`, and add the two `Pack` fields. Update the module docstring with one paragraph on the blocks.
+- [x] **Step 4: Run, expect PASS.** Both `T(test_context_pack.py)` and `T(test_context_flow.py)` must pass, with every existing case unchanged.
+- [x] **Step 5: Run lint.** The runner commits.
 
 ---
 
