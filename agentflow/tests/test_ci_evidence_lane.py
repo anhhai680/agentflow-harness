@@ -215,6 +215,19 @@ def test_new_push_needs_new_evidence(flow_repo, gh, api):
     assert last < seqs[0]  # ready came after the pushed commit's own evidence, not the stale one
 
 
+def test_finish_skips_the_full_verify_set_when_ci_stands_in(flow_repo, gh, api):
+    gh.play(PASS)
+    api.runs(check())
+    gate = {"gates": {"ok": {"affected": {"run": "true {paths}", "paths": ["src/**"]}}}}
+    verify = {"write": {"src/v.py": "v = 1\n"}, "result": {"status": "done", "summary": "verified"}}
+    run = to_ship(flow_repo, {**CI, **gate}, acts={"verify/verify": [verify]})
+    assert go(flow_repo, run) == "done"
+    results = [e for e in flow_repo.events(run, "gate_result") if e["gate"] == "ok"]
+    assert [(e["key"], e.get("tier", "full")) for e in results if e["key"] == "verify/verify"] == [("verify/verify", "affected")]
+    assert [e for e in results if e["key"] == "ship/finish" and e.get("tier", "full") == "full"] == []
+    assert flow_repo.events(run, "ci_evidence") and gh.did("pr", "ready", URL)
+
+
 def test_local_mode_ci_step_unchanged(flow_repo, gh, api):
     gh.play(PASS)
     api.runs(check(conclusion="failure"))  # never read: the evidence is local

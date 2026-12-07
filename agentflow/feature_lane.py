@@ -107,7 +107,7 @@ from agentflow.autonomy import (
 from agentflow.commit_checks import foreign_commits, runner_head
 from agentflow.conditions import Ctx, fmt, forbidden_plan_files, skill_text
 from agentflow.config import Config, Phase, Step, brief_files, carry_limits, for_lane
-from agentflow.conformance import audit, clean_tree, render_section
+from agentflow.conformance import audit, ci_stands_in, clean_tree, render_section
 from agentflow.doubt import RECONCILE
 from agentflow.flow_control import current_refine, halted, refine_note_block, refine_subject
 from agentflow.gates import deferred_full, failure_report, gates_ok, record_results, run_gates_reusing
@@ -1402,7 +1402,9 @@ class FeatureLane:
                 subprocess.CalledProcessError) as exc:
             raise_hitl(self.cfg, self.run, "blocked", key, f"Could not mark the item done in the backlog: {exc}")
             return "stopped"
-        if deferred_full(self.run.events.read()):  # a fix step ran the affected tier: the full set is still owed
+        lane = str(self.ctx.values.get("lane") or self.run.state.get("pipeline") or "")
+        if (deferred_full(self.run.events.read())  # a fix step ran the affected tier: the full set is still owed,
+                and not ci_stands_in(self.cfg, self.run, self.worktree, self, lane)):  # unless CI runs it on the push
             if self.final_check(phase, step, key) != "done" or not self.runner_commits_only(key):
                 return "stopped"
         try:

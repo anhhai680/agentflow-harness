@@ -17,6 +17,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ### Fixed
 
+- With `verify.evidence: ci`, `finish` no longer runs the full verify set locally before the audit, and the post-PR sync keeps its own gate tier, when CI stands in for the verify set (the audit leaves it `waiting_ci`); every fallback (`ci_paths`, `no_ci_step`, `base_unknown`), `evidence: local` and `pr_sync` records still run it at the full tier.
 - The `ci` step no longer stops with "GitHub reported no checks" on a pull request that conflicts with its target: GitHub runs no pull-request CI on such a branch, so the step now brings the target in through `finish`'s sync, pushes it (`ci_synced`) and watches the new head's checks, at most `ci.sync_rounds` times before a `blocked` stop. Before, each approval waited `ci.appear_min` again for checks that could never start.
 ### Added
 
