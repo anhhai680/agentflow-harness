@@ -52,7 +52,7 @@ from typing import TYPE_CHECKING, Literal
 from agentflow import auto_merge, claim_sync, overlays
 from agentflow.autonomy import AUTO_BY
 from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, effective_ci_paths, judge, left_to_ci
-from agentflow.config import Config, Phase, Step
+from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
 from agentflow.gate_report import failed_paths
