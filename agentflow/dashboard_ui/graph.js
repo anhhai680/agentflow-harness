@@ -271,7 +271,7 @@ const LINK_ATTRS = [["provider", "Provider"], ["provider_path", "Provider path"]
 const panelText = (v) => (v === null || v === undefined ? "" : String(v));
 
 // "calls 3 · imports 1": the non-zero counts of `counts`, in key order; "" when none is.
-const countsText = (counts, order) => (order || Object.keys(counts || {}).sort())
+const graphCountsText = (counts, order) => (order || Object.keys(counts || {}).sort())
   .filter((k) => Number((counts || {})[k]) > 0).map((k) => k + " " + panelText(counts[k])).join(" · ");
 
 // The rows of one `GET /api/graph/node` answer, each `[label, value]` with both as strings.
@@ -284,7 +284,7 @@ function panelRows(body) {
   const at = b.indexed || {};
   if (at.commit) rows.push(["Indexed", panelText(at.commit) + (at.indexed_on ? " on " + panelText(at.indexed_on) : "")]);
   for (const side of ["in", "out"]) {
-    const text = countsText((b.degree || {})[side]);
+    const text = graphCountsText((b.degree || {})[side]);
     if (text) rows.push(["Edges " + side, text]);
   }
   const how = b.confidence || {};
@@ -309,7 +309,7 @@ function attrRows(node) {
     if (has("commit")) rows.push(["Indexed", panelText(a.commit) + (has("indexed_on") ? " on " + panelText(a.indexed_on) : "")]);
     const grains = {};
     for (const g of LINK_GRAINS) if (has("links_" + g)) grains[g] = a["links_" + g];
-    if (Object.keys(grains).length) rows.push(["Links", countsText(grains, LINK_GRAINS) || "none"]);
+    if (Object.keys(grains).length) rows.push(["Links", graphCountsText(grains, LINK_GRAINS) || "none"]);
     return rows;
   }
   if (kind === "link") {
