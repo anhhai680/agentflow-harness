@@ -2482,6 +2482,71 @@ def test_graph_picker_keys_move_pick_search_and_close():
     assert got[4] == "" and got[5] == ["alpha", "beta"]  # Escape empties the box and the list is whole again
 
 
+def test_graph_picker_is_a_button_that_opens_a_popover():
+    groups = [{"label": "G", "rows": [{"id": "a", "label": "alpha"}, {"id": "b", "label": "beta"}]}]
+    got = js(GM, GRAPH_DOM + """var picked = [];
+      const box = pickerNode({label: 'Directory', groups: args, selected: 'pkg/', onPick: (r) => picked.push(r.id), onSearch: () => {}});
+      const btn = walkAll(box).find((n) => n.tag === 'button'); const pop = walkAll(box).find((n) => n.p && n.p.role === 'dialog');
+      const input = walkAll(box).find((n) => n.tag === 'input');
+      const shut = [pop.hidden, btn.attrs['aria-expanded']]; btn.on.click();
+      const open = [pop.hidden, btn.attrs['aria-expanded'], input.focused === true, graphUi.pop];
+      input.on.keydown({key: 'ArrowDown', preventDefault() {}}); input.on.keydown({key: 'Enter', preventDefault() {}});
+      [shut, open, [pop.hidden, graphUi.pop], picked, walkAll(btn).map((n) => n.p && n.p.text).filter((t) => t)]""", groups)
+    assert got[0] == [True, "false"]                         # closed until its button is pressed
+    assert got[1] == [False, "true", True, "Directory"]      # open, with the filter box focused
+    assert got[2] == [True, ""] and got[3] == ["a"]          # choosing a row closes it
+    assert got[4] == ["Directory", "pkg/", "\u25be"]        # the button says what it picks and what is chosen
+
+
+def test_graph_popover_stays_open_across_a_redraw_of_the_bar():
+    repos = {"groups": [{"label": "Repositories", "rows": [{"id": "r1", "label": "web", "language": "go"},
+                                                            {"id": "r2", "label": "api", "language": "csharp"}]}]}
+    got = js(GM, GRAPH_DOM + """var bar = made('div'); $ = (id) => (id === 'graph-bar' ? bar : null); history = {replaceState() {}};
+      routeHash = () => '#'; graphUi.workspace = true; graphUi.view = 'repos'; graphUi.lists = {repos: args};
+      renderGraphBar(); const btn = () => walkAll(bar).find((n) => n.tag === 'button' && (n.p['class'] || '') === 'graph-pick-btn');
+      const pop = () => walkAll(bar).find((n) => n.p && n.p.role === 'dialog');
+      const before = [btn().c.map((k) => k.p.text), pop().hidden]; btn().on.click();
+      walkAll(bar).find((n) => n.tag === 'select' && n.p['aria-label'] === 'Language').on.change();   // a facet redraws the bar
+      const after = pop().hidden; graphUi.repos = ['r1']; renderGraphBar();
+      [before, after, btn().c.map((k) => k.p.text)[1], walkAll(bar).filter((n) => n.tag === 'button' && n.p.text === 'Workspace').length]""", repos)
+    assert got[0] == [["Repositories", "All 2", "\u25be"], True]
+    assert got[1] is False                 # still open after the redraw
+    assert got[2] == "1 of 2" and got[3] == 1
+
+
+def test_graph_indexed_line_is_one_line_for_many_repositories():
+    one = js(GM, GRAPH_DOM + "const n = indexedLine(args); [n.tag, n.p.text]", {"indexed": [{"repo": "web", "commit": "abc", "indexed_on": "2026-12-01"}]})
+    assert one == ["p", "Indexed: web @ abc on 2026-12-01"]
+    many = {"indexed": [{"repo": "web", "commit": "abc", "indexed_on": "2026-12-01"}, {"repo": "api", "commit": "def", "indexed_on": "2026-12-06"}]}
+    got = js(GM, GRAPH_DOM + "const n = indexedLine(args); [n.tag, n.c[0].p.text, n.c[1].p.text]", many)
+    assert got == ["details", "Indexed: 2 repositories, newest on 2026-12-06", "web @ abc on 2026-12-01; api @ def on 2026-12-06"]
+    assert js(GM, GRAPH_DOM + "indexedLine({indexed: []}).p.text", None) == "No index of this repository yet."
+
+
+def test_graph_map_and_panel_are_two_columns_and_the_tools_sit_on_the_map():
+    nodes = [{"id": "a", "key": "k:a", "kind": "file", "label": "file a", "layer": 0, "order": 0, "group": "", "current": False, "degree": 1,
+              "cluster": "", "seed": [0, 0], "attrs": {}},
+             {"id": "b", "key": "k:b", "kind": "file", "label": "file b", "layer": 1, "order": 0, "group": "", "current": False, "degree": 1,
+              "cluster": "", "seed": [50, 0], "attrs": {}}]
+    answer = {"view": "module", "indexed": [], "nodes": nodes, "groups": [], "more": 0, "more_plus": False, "mermaid": "flowchart LR\n", "clusters": [],
+              "edges": [{"src": "a", "dst": "b", "label": "imports", "kind": "imports", "count": 1, "dashed": False, "cycle": False}]}
+    got = js(GM, GRAPH_DOM + """api = async () => ({}); const into = made('div'); drawGraph(args, into);
+      const cls = (n) => n.p['class'] || n.attrs['class'] || '';
+      const two = walkAll(into).find((n) => cls(n) === 'graph-two');
+      const bar = walkAll(into).find((n) => cls(n) === 'graph-map-bar');
+      const a = walkAll(into).find((n) => n.tag === 'g' && cls(n).split(' ').includes('graph-node'));
+      const hint = texts(two.c[1]);
+      a.on.click({altKey: false}); const panel = texts(two.c[1]);
+      [two.c.map(cls), walkAll(two.c[0]).some((n) => n.tag === 'svg'), hint, walkAll(bar).filter((n) => n.tag === 'select').map((n) => n.p['aria-label']),
+       [...a.classes].includes('sel'), panel.includes('a'), panel.includes('Relationships out'), panel.includes('b')]""", answer)
+    assert got[0] == ["graph-main", "graph-side"] and got[1] is True
+    assert got[2] == ["Click a node to see its details. Alt-click expands it."]
+    assert got[3] == ["Layout", "Colour by"]                 # the Graph tab's tools are in the map's toolbar
+    assert got[4:] == [True, True, True, True]               # a click marks the node and fills the panel, with its relationships
+    trace = js(GM, GRAPH_DOM + """const n = traceNode(args); walkAll(n).filter((x) => x.tag === 'select').length""", {**answer, "view": "trace"})
+    assert trace == 0                                        # the run page's Trace tab has no Graph tab tools
+
+
 def test_graph_js_labels_are_text():
     label = "<img onerror=a()>"  # short: a longer label is wrapped and cut in the drawing, and this one must arrive whole
     answer = {"view": "module", "indexed": [{"repo": "web", "commit": "abc1234", "indexed_on": "2026-12-01"}],
@@ -2757,8 +2822,11 @@ def test_panel_rows_are_text():
     body = {**NODE_BODY, "label": "<img onerror=x>", "path": "<b>a.py</b>"}
     rows = js(GM, GRAPH_DOM + "const rows = panelRows(args); [rows, rows.every((r) => typeof r[0] === 'string' && typeof r[1] === 'string')]", body)
     assert rows_to_dict(rows[0]) == {"Kind": "route", "Location": "<b>a.py</b>:12", "Repository": "this repository", "Indexed": "abc1234 on 2026-12-01",
-                                     "Edges": "in calls 3", "Confidence": "exact 3, heuristic 1", "Method": "GET", "Template": "/x"}
-    assert ["Edges", "in calls 3"] in rows[0] and ["Edges", "out handled_by 1"] in rows[0]
+                                     "Edges in": "calls 3", "Edges out": "handled_by 1", "Confidence": "exact 3, heuristic 1",
+                                     "Method": "GET", "Template": "/x"}
+    many = {**NODE_BODY, "degree": {"in": {"imports": 2, "calls": 3, "tests": 0}, "out": {}}}
+    assert rows_to_dict(js(GM, "panelRows(args)", many))["Edges in"] == "calls 3 \u00b7 imports 2"  # one row a side, a zero count left out
+    assert "Edges out" not in rows_to_dict(js(GM, "panelRows(args)", many))
     assert rows[1] is True
     # no innerHTML write over the DOM stub (it throws), and a path with no line is only the path
     got = js(GM, GRAPH_DOM + "const host = made('div'); showPanel(args.node, host, null); texts(host)", {"node": {"id": "n", "kind": "more", "key": "", "label": "<i>3 more</i>"}})
@@ -2802,12 +2870,31 @@ def test_repo_actions_are_disabled_with_the_reason():
     assert js(GM, "NOT_SERVED", None) == {"not_set_up": "not set up here", "graph_off": "graph.enabled is off"}
 
 
-def test_attr_rows_follow_the_attrs_order():
-    repo = {"kind": "repo", "attrs": {"routes": 2, "id": "web", "has_pack": True, "files": 9, "links_http": 1, "extra": "x"}}
-    assert js(GM, "attrRows(args)", repo) == [["id", "web"], ["files", "9"], ["routes", "2"], ["has_pack", "true"], ["links_http", "1"]]
-    link = {"kind": "link", "attrs": {"rows": 4, "provider": "api", "grain": "http"}}
-    assert js(GM, "attrRows(args)", link) == [["provider", "api"], ["grain", "http"], ["rows", "4"]]
+def test_attr_rows_are_readable():
+    repo = {"kind": "repo", "attrs": {"routes": 2, "id": "web", "has_pack": True, "files": 9, "links_http": 1, "links_module": 174,
+                                      "links_proto": 0, "commit": "ba534477", "indexed_on": "2026-12-06", "language": "csharp", "extra": "x"}}
+    assert js(GM, "attrRows(args)", repo) == [["Language", "csharp"], ["Files", "9"], ["Routes", "2"], ["Pack", "yes"],
+                                              ["Indexed", "ba534477 on 2026-12-06"], ["Links", "module 174 \u00b7 http 1"]]
+    bare = {"kind": "repo", "attrs": {"id": "web", "has_pack": False, "links_package": 0}}
+    assert js(GM, "attrRows(args)", bare) == [["Pack", "no, read from git"], ["Links", "none"]]  # the id is the key line, not a row
+    link = {"kind": "link", "attrs": {"rows": 4, "provider": "api", "grain": "http", "consumer_path": "a.py", "line": 7, "package_path": ""}}
+    assert js(GM, "attrRows(args)", link) == [["Provider", "api"], ["Grain", "http"], ["Consumer path", "a.py:7"], ["Rows", "4"]]
     assert js(GM, "attrRows(args)", {"kind": "file", "attrs": {"id": "x"}}) == []
+
+
+def test_node_labels_drop_the_kind_they_start_with():
+    got = js(GM, "args.map(mapLabel)", [{"kind": "repo", "label": "repo Tiva.Core"}, {"kind": "file", "label": "file a b.py"},
+                                        {"kind": "symbol", "label": "repo x"}, {"kind": "repo", "label": "repo"}, {"label": None}])
+    assert got == ["Tiva.Core", "a b.py", "repo x", "repo", ""]
+
+
+def test_node_relations_list_the_drawn_edges_out_then_in():
+    answer = {"nodes": [{"id": "a", "kind": "repo", "label": "repo A"}, {"id": "b", "kind": "repo", "label": "repo B"},
+                        {"id": "c", "kind": "repo", "label": "repo C"}],
+              "edges": [{"src": "c", "dst": "a", "label": "module x3", "kind": "link"}, {"src": "a", "dst": "b", "label": "", "kind": "link"},
+                        {"src": "a", "dst": "gone", "label": "x", "kind": "link"}]}
+    got = js(GM, "nodeRelations(args, {id: 'a'}).map((r) => [r.dir, r.label, r.other.id])", answer)
+    assert got == [["out", "link", "b"], ["in", "module x3", "c"]]  # an edge to a node not drawn is no relation
 
 
 def test_panel_reads_the_node_route_for_a_keyed_node():
@@ -2817,7 +2904,7 @@ def test_panel_reads_the_node_route_for_a_keyed_node():
       await showPanel({id: 'repo:web', key: '', kind: 'repo', label: 'web', attrs: {id: 'web', files: 3}}, host);
       return [paths, texts(host)]; })()""", NODE_BODY)
     assert got[0] == ["/api/graph/node?id=r1%3Asymbol%3Aa+b.py%23S"]  # once, for the keyed node; the repo node asks nothing
-    assert "files" in " ".join(got[1]) and any("3" == t for t in got[1])
+    assert "Files" in got[1] and any("3" == t for t in got[1])
 
 
 def test_flow_panel_lists_tests():

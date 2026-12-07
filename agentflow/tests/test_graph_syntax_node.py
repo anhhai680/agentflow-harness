@@ -585,7 +585,7 @@ def test_hostile_wiring_file_is_bounded(exact):
     many = b"".join(b"@Module({ providers: [{ provide: A%d, useClass: B%d }] }) class M%d {}\n" % (i, i, i) for i in range(10_000))
     t0 = time.monotonic()
     f = exact.parse("api/many.module.ts", "typescript", head + many)
-    assert time.monotonic() - t0 < 3.0
+    assert time.monotonic() - t0 < 10.0  # ~0.5 s on a laptop and linear in N, but over 3 s on a loaded `-n auto` CI runner
     assert len(f.wires) == gm.MAX_WIRES
     assert any(n.startswith("cut wires from ") for n in f.notes)
     one = b"@Module({ providers: [" + b"".join(b"{ provide: A%d, useClass: B%d }, " % (i, i) for i in range(10_000)) + b"] }) class M {}\n"

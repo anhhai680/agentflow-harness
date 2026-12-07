@@ -17,7 +17,7 @@ const TRACE_TAB = "trace";
 const graphUi = {
   view: "module", repo: null, repos: [], target: "", cluster: "", layout: "auto", colour: "kind", lists: {}, served: [], answer: null,
   request: 0, search: "", neighbours: false, repoText: "", repoFacets: { language: "", cluster: "", pack: "" }, entryFacets: { family: "", untested: false },
-  workspace: false, freshness: null, live: [],
+  workspace: false, freshness: null, live: [], pop: "",
 };
 
 // ---- pure rules (no DOM)
@@ -225,9 +225,15 @@ async function copyText(text) {
 const mermaidBlock = (text) => [el("pre", { class: "graph-mermaid", text: text }),
   el("button", { type: "button", text: "Copy", onclick: () => copyText(text) })];
 
+// One repository's index is one line; several are one summary line whose full list opens under a `<details>`.
 function indexedLine(answer) {
-  const rows = (answer.indexed || []).map((r) => r.repo + " @ " + r.commit + " on " + r.indexed_on);
-  return el("p", { class: "muted graph-indexed", text: rows.length ? "Indexed: " + rows.join("; ") : "No index of this repository yet." });
+  const indexed = answer.indexed || [];
+  const rows = indexed.map((r) => r.repo + " @ " + r.commit + " on " + r.indexed_on);
+  if (rows.length < 2) return el("p", { class: "muted graph-indexed", text: rows.length ? "Indexed: " + rows[0] : "No index of this repository yet." });
+  const newest = indexed.map((r) => panelText(r.indexed_on)).sort().pop();
+  return el("details", { class: "muted graph-indexed" },
+    el("summary", { text: "Indexed: " + rows.length + " repositories" + (newest ? ", newest on " + newest : "") }),
+    el("p", { text: rows.join("; ") }));
 }
 
 // The last refresh pass, from /api/info's graph.freshness: how many indexes are current, each one that is not, whether a
@@ -258,11 +264,15 @@ function fadeNodes(svg, nodes, faint) {
 // ---- the details panel and Expand
 
 const NOT_SERVED = { not_set_up: "not set up here", graph_off: "graph.enabled is off" };
-const REPO_ATTRS = ["id", "files", "routes", "language", "has_pack", "commit", "indexed_on", "links_package", "links_module", "links_proto", "links_http", "links_grpc", "links_message"];
-const LINK_ATTRS = ["provider", "provider_path", "package_path", "key", "grain", "consumer_path", "line", "confidence", "rows"];
-const PANEL_ATTRS = { repo: REPO_ATTRS, link: LINK_ATTRS };
+const LINK_GRAINS = ["module", "package", "proto", "http", "grpc", "message"];
+const LINK_ATTRS = [["provider", "Provider"], ["provider_path", "Provider path"], ["package_path", "Package path"], ["key", "Key"],
+  ["grain", "Grain"], ["consumer_path", "Consumer path"], ["confidence", "Confidence"], ["rows", "Rows"]];
 
 const panelText = (v) => (v === null || v === undefined ? "" : String(v));
+
+// "calls 3 · imports 1": the non-zero counts of `counts`, in key order; "" when none is.
+const graphCountsText = (counts, order) => (order || Object.keys(counts || {}).sort())
+  .filter((k) => Number((counts || {})[k]) > 0).map((k) => k + " " + panelText(counts[k])).join(" · ");
 
 // The rows of one `GET /api/graph/node` answer, each `[label, value]` with both as strings.
 function panelRows(body) {
@@ -274,8 +284,8 @@ function panelRows(body) {
   const at = b.indexed || {};
   if (at.commit) rows.push(["Indexed", panelText(at.commit) + (at.indexed_on ? " on " + panelText(at.indexed_on) : "")]);
   for (const side of ["in", "out"]) {
-    const kinds = (b.degree || {})[side] || {};
-    for (const kind of Object.keys(kinds).sort()) rows.push(["Edges", side + " " + kind + " " + panelText(kinds[kind])]);
+    const text = graphCountsText((b.degree || {})[side]);
+    if (text) rows.push(["Edges " + side, text]);
   }
   const how = b.confidence || {};
   const sure = ["exact", "heuristic"].filter((k) => how[k] > 0).map((k) => k + " " + how[k]);
@@ -284,11 +294,45 @@ function panelRows(body) {
   return rows;
 }
 
-// A `repo` or `link` node's `attrs` as `[name, value]` rows, in the server's order; any other kind has none.
+// A `repo` or `link` node's `attrs` as readable `[label, value]` rows; any other kind has none. A repository's links are
+// one row of the grains it has, and an empty value is no row.
 function attrRows(node) {
-  const names = PANEL_ATTRS[(node || {}).kind];
-  const attrs = (node && node.attrs) || {};
-  return names ? names.filter((n) => n in attrs).map((n) => [n, panelText(attrs[n])]) : [];
+  const kind = (node || {}).kind;
+  const a = (node && node.attrs) || {};
+  const has = (name) => name in a && panelText(a[name]) !== "";
+  if (kind === "repo") {
+    const rows = [];
+    if (has("language")) rows.push(["Language", panelText(a.language)]);
+    if (has("files")) rows.push(["Files", panelText(a.files)]);
+    if (has("routes")) rows.push(["Routes", panelText(a.routes)]);
+    if ("has_pack" in a) rows.push(["Pack", a.has_pack ? "yes" : "no, read from git"]);
+    if (has("commit")) rows.push(["Indexed", panelText(a.commit) + (has("indexed_on") ? " on " + panelText(a.indexed_on) : "")]);
+    const grains = {};
+    for (const g of LINK_GRAINS) if (has("links_" + g)) grains[g] = a["links_" + g];
+    if (Object.keys(grains).length) rows.push(["Links", graphCountsText(grains, LINK_GRAINS) || "none"]);
+    return rows;
+  }
+  if (kind === "link") {
+    return LINK_ATTRS.filter(([name]) => has(name)).map(([name, label]) =>
+      [label, panelText(a[name]) + (name === "consumer_path" && Number(a.line) > 0 ? ":" + a.line : "")]);
+  }
+  return [];
+}
+
+// The key line under a panel's title: a node's key, or a repository's id.
+const panelKey = (node) => panelText(node.key || (node.kind === "repo" ? (node.attrs || {}).id : ""));
+
+// The drawn edges at `node`, each `{dir, label, other}` (`dir` "out" or "in"), out first, from the answer on the map.
+function nodeRelations(answer, node) {
+  const byId = new Map(((answer || {}).nodes || []).map((nd) => [nd.id, nd]));
+  const out = [];
+  for (const dir of ["out", "in"]) {
+    for (const e of (answer || {}).edges || []) {
+      const other = dir === "out" ? (e.src === node.id ? e.dst : null) : (e.dst === node.id ? e.src : null);
+      if (other !== null && byId.has(other)) out.push({ dir: dir, label: panelText(e.label || e.kind), other: byId.get(other) });
+    }
+  }
+  return out;
 }
 
 const servedIds = (list) => new Set((list || []).map((s) => graphMemberId(typeof s === "string" ? s : s && s.id)));
@@ -343,12 +387,41 @@ function graphAct(go, node) {
   return graphGo(go);
 }
 
-// The panel under the map. `live` holds the drawing the buttons act on.
+// The panel beside the map. `live` holds the drawing the buttons act on.
 let graphLive = null;
 let panelRequest = 0;
 
+const PANEL_HINT = "Click a node to see its details. Alt-click expands it.";
+const RELATIONS_MAX = 30;
+
 const panelTable = (rows) => el("div", { class: "graph-panel-rows" }, rows.map(([label, value]) =>
   el("div", { class: "graph-panel-row" }, el("span", { class: "muted", text: label }), el("span", { text: value }))));
+
+// The panel with nothing chosen, and the map with no node marked.
+function clearPanel(host) {
+  panelRequest++;
+  host.replaceChildren(el("p", { class: "muted graph-panel-hint", text: PANEL_HINT }));
+  if (graphLive && graphLive.panel === host && graphLive.view.select) graphLive.view.select(null);
+}
+
+// "Relationships out" and "in": the drawn edges at the node, each with a button that selects the node at its other end.
+function relationNodes(node) {
+  const rels = graphLive && graphLive.panel ? nodeRelations(graphLive.answer, node) : [];
+  const parts = [];
+  for (const dir of ["out", "in"]) {
+    const mine = rels.filter((r) => r.dir === dir);
+    if (!mine.length) continue;
+    parts.push(el("h4", { class: "graph-panel-sub", text: dir === "out" ? "Relationships out" : "Relationships in" }));
+    for (const r of mine.slice(0, RELATIONS_MAX)) {
+      parts.push(el("div", { class: "graph-rel" }, el("span", { class: "muted graph-rel-dir", text: dir === "out" ? "→" : "←" }),
+        el("span", { class: "muted", text: r.label }),
+        el("button", { type: "button", class: "graph-rel-node", text: mapLabel(r.other), title: panelText(r.other.label),
+          onclick: () => graphPick(r.other) })));
+    }
+    if (mine.length > RELATIONS_MAX) parts.push(el("p", { class: "muted", text: "and " + (mine.length - RELATIONS_MAX) + " more" }));
+  }
+  return parts;
+}
 
 // Fill `host` with what is known of `node` at once, then, for a node that has a key, what the node route says. Every value
 // is text. A later click wins: an answer for an earlier one is dropped.
@@ -357,10 +430,15 @@ async function showPanel(node, host) {
   const actions = panelActions(node, graphUi.served, graphUi.live);
   const buttons = actions.map((a) => el("button", { type: "button", text: a.label, disabled: a.disabled ? "disabled" : null, title: a.disabled || null,
     onclick: a.disabled ? null : () => graphAct(a.go, node) }));
+  const key = panelKey(node);
+  const relations = relationNodes(node);
   const paint = (rows, note) => host.replaceChildren(
-    el("div", { class: "graph-panel-head" }, el("strong", { text: panelText(node.label) }),
-      el("button", { type: "button", text: "Close", "aria-label": "Close details", onclick: () => host.replaceChildren() })),
+    el("div", { class: "graph-panel-head" }, el("span", { class: "chip", text: panelText(node.kind) }),
+      el("button", { type: "button", text: "Close", "aria-label": "Close details", onclick: () => clearPanel(host) })),
+    el("h3", { class: "graph-panel-title", text: mapLabel(node) }),
+    ...(key ? [el("div", { class: "muted graph-panel-key", text: key })] : []),
     panelTable(rows), ...(note ? [el("p", { class: "muted", text: note })] : []),
+    ...relations,
     ...(buttons.length ? [el("div", { class: "graph-panel-actions" }, buttons)] : []));
   paint(attrRows(node).length ? attrRows(node) : [["Kind", panelText(node.kind)]]);
   if (!node.key || node.repo) return;
@@ -373,7 +451,9 @@ async function showPanel(node, host) {
 }
 
 function graphPick(node) {
-  if (graphLive && node) showPanel(node, graphLive.panel);
+  if (!graphLive || !node) return;
+  if (graphLive.view.select) graphLive.view.select(node.id);
+  showPanel(node, graphLive.panel);
 }
 
 // What a flow's tests say: how many reach it and up to the first few `path:line`; nothing for any other view.
@@ -384,7 +464,14 @@ function flowTestLines(answer) {
   return [total + (total === 1 ? " test reaches this flow" : " tests reach this flow"), ...(answer.tests || []).map(panelText)];
 }
 
-const liveOpts = (layout) => ({ layout: layout, colour: graphUi.colour, onPick: graphPick, onExpand: (nd) => graphExpand(nd), onSearch: (text) => graphSearch(text) });
+// The Graph tab's own controls in the map's toolbar: the layout and what the circles are coloured by. The run page's
+// Trace tab has none (its layout is always layers, and these act on the Graph tab's answer).
+const graphTools = (answer) => [
+  choiceSelect("Layout", GRAPH_LAYOUTS, graphLayoutFor(answer), { map: "Map", layers: "Layers" }, (v) => { graphUi.layout = v; redrawAnswer(); }),
+  choiceSelect("Colour by", GRAPH_COLOURS, graphUi.colour, null, (v) => chooseColour(v))];
+
+const liveOpts = (layout, tools) => ({ layout: layout, colour: graphUi.colour, onPick: graphPick, onExpand: (nd) => graphExpand(nd),
+  onSearch: (text) => graphSearch(text), tools: tools || [] });
 
 // The layers layout reads each node's own `layer` and `order`, which for a node an expansion brought are relative to the
 // neighbours answer. Put each new node (one `old` does not hold) in the layer after the expanded node's, below every
@@ -422,7 +509,7 @@ async function graphExpand(node) {
     return;
   }
   if (live.layout === "layers") merged.answer = relayerNew(merged.answer, live.answer, node.id);
-  const next = drawMap(merged.answer, live.host, liveOpts(live.layout));
+  const next = drawMap(merged.answer, live.host, liveOpts(live.layout, live.tools ? graphTools(merged.answer) : []));
   if (live.layout === "map") {
     Object.assign(next.positions, mapLayout(merged.answer, SETTLE_STEPS, { ...before, ...merged.start }, merged.pinned));
     next.redraw();
@@ -433,24 +520,27 @@ async function graphExpand(node) {
   live.view = next;
 }
 
-// The map, its Mermaid text under a `<details>`; `layout` is the one the caller wants (the Trace tab's is always layers).
-function mapParts(answer, layout) {
+// Two columns, as the K9 prototype has them: the map with its tests and Mermaid text on the left, the details panel on
+// the right (under the map on a narrow window). `layout` is the one the caller wants (the Trace tab's is always layers);
+// `tools` puts the Graph tab's Layout and Colour by in the map's toolbar.
+function mapParts(answer, layout, tools) {
   const slice = answer.view === "repos" ? workspaceSlice(answer, graphUi.repos, graphUi.neighbours) : { answer: answer, faint: [] };
   const host = el("div", { class: "graph-map-host" });
-  const panel = el("div", { class: "graph-panel", role: "region", "aria-label": "Node details" });
-  const view = drawMap(slice.answer, host, liveOpts(layout));
-  graphLive = { answer: slice.answer, view: view, host: host, panel: panel, layout: layout };
+  const panel = el("div", { class: "graph-panel", role: "region", "aria-label": "Node details" },
+    el("p", { class: "muted graph-panel-hint", text: PANEL_HINT }));
+  const view = drawMap(slice.answer, host, liveOpts(layout, tools ? graphTools(answer) : []));
+  graphLive = { answer: slice.answer, view: view, host: host, panel: panel, layout: layout, tools: !!tools };
   fadeNodes(view.svg, slice.answer.nodes || [], slice.faint);
-  const parts = [host, panel];
+  const main = [host];
   const tests = flowTestLines(answer);
-  if (tests.length) parts.push(el("div", { class: "graph-tests" }, tests.map((t) => el("p", { class: "muted", text: t }))));
+  if (tests.length) main.push(el("div", { class: "graph-tests" }, tests.map((t) => el("p", { class: "muted", text: t }))));
   if (typeof answer.mermaid === "string" && answer.mermaid) {
-    parts.push(el("details", { class: "graph-text" }, el("summary", { text: "Mermaid" }), ...mermaidBlock(answer.mermaid)));
+    main.push(el("details", { class: "graph-text" }, el("summary", { text: "Mermaid" }), ...mermaidBlock(answer.mermaid)));
   }
-  return parts;
+  return [el("div", { class: "graph-two" }, el("div", { class: "graph-main" }, main), el("div", { class: "graph-side" }, panel))];
 }
 
-function graphBody(answer, layout) {
+function graphBody(answer, layout, tools) {
   if (Array.isArray(answer.candidates)) {
     return [el("p", { class: "muted", text: "More than one match. Pick one:" }),
       el("div", { class: "graph-candidates" }, answer.candidates.map((c) =>
@@ -464,12 +554,17 @@ function graphBody(answer, layout) {
   if (nodes.length > MAP_NODE_LIMIT) {
     return [el("p", { class: "muted", text: "Too many to draw (" + nodes.length + "). The Mermaid text:" }), ...mermaidBlock(answer.mermaid || "")];
   }
-  return mapParts(answer, layout || graphLayoutFor(answer));
+  return mapParts(answer, layout || graphLayoutFor(answer), tools);
+}
+
+// The head line (what is indexed, how fresh), then the map and its panel.
+function graphHead(answer) {
+  const fresh = freshnessLine(graphUi.freshness);
+  return el("div", { class: "graph-head" }, indexedLine(answer), ...(fresh ? [fresh] : []));
 }
 
 function drawGraph(answer, into) {
-  const fresh = freshnessLine(graphUi.freshness);
-  into.replaceChildren(indexedLine(answer), ...(fresh ? [fresh] : []), ...graphBody(answer));
+  into.replaceChildren(graphHead(answer), ...graphBody(answer, undefined, true));
 }
 
 function drawCard(card, into) {
@@ -479,19 +574,76 @@ function drawCard(card, into) {
 
 // ---- the pickers
 
-// A filter box over a list (the WAI-ARIA combobox with a listbox): ArrowUp and ArrowDown move, Enter chooses the
-// highlighted row, Escape empties the box. With text typed, the last row is "Search the whole index for …", the only place
-// free text reaches the server. spec: {label, groups, selected (the chosen row's label), facets, onPick(row), onSearch(text)}.
+// A picker is a button ("Directory  pkg/  ▾") that opens its list in a popover under it, as the K9 prototype's pickers do.
+// One popover is open at a time. It stays open across a redraw of the bar (`graphUi.pop` names it), so a facet change keeps
+// it in view; choosing a row, Escape, or a click outside it closes it.
+let graphPopItem = null;
+let graphPopWatching = false;
+
+function graphPopShow(item, on) {
+  item.pop.hidden = !on;
+  item.btn.setAttribute("aria-expanded", String(on));
+}
+
+function graphPopClose() {
+  graphUi.pop = "";
+  if (graphPopItem) graphPopShow(graphPopItem, false);
+  graphPopItem = null;
+}
+
+function graphPopOpen(item, focus) {
+  if (graphPopItem && graphPopItem !== item) graphPopShow(graphPopItem, false);
+  graphPopItem = item;
+  graphUi.pop = item.name;
+  graphPopShow(item, true);
+  graphPopWatch();
+  if (focus && item.focus) item.focus.focus();
+}
+
+// The page-wide listeners, added once, on the first open (the files load with no document).
+function graphPopWatch() {
+  if (graphPopWatching || typeof document === "undefined" || !document.addEventListener) return;
+  graphPopWatching = true;
+  document.addEventListener("pointerdown", (e) => {
+    if (graphPopItem && graphPopItem.wrap.contains && !graphPopItem.wrap.contains(e.target)) graphPopClose();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !graphPopItem) return;
+    const btn = graphPopItem.btn;
+    graphPopClose();
+    btn.focus();
+  });
+}
+
+// spec: {name, value, body (nodes), wide, focus (the node to focus on open)}. The value is a span the caller may rewrite.
+function graphPop(spec) {
+  const value = el("span", { class: "graph-pick-value", text: spec.value });
+  const btn = el("button", { type: "button", class: "graph-pick-btn", "aria-haspopup": "dialog", "aria-expanded": "false" },
+    el("span", { class: "graph-pick-label", text: spec.name }), value, el("span", { class: "graph-pick-caret", "aria-hidden": "true", text: "▾" }));
+  const pop = el("div", { class: spec.wide ? "graph-pop wide" : "graph-pop", role: "dialog", "aria-label": spec.name }, spec.body);
+  const wrap = el("div", { class: "graph-pickw" }, btn, pop);
+  const item = { name: spec.name, btn: btn, pop: pop, wrap: wrap, focus: spec.focus };
+  graphPopShow(item, false);
+  btn.addEventListener("click", () => (graphPopItem === item ? graphPopClose() : graphPopOpen(item, true)));
+  if (graphUi.pop === spec.name) graphPopOpen(item, false);
+  return { node: wrap, value: value };
+}
+
+// A filter box over a list (the WAI-ARIA combobox with a listbox), in a popover: ArrowUp and ArrowDown move, Enter chooses
+// the highlighted row, Escape empties the box (and closes the popover). With text typed, the last row is "Search the whole
+// index for …", the only place free text reaches the server. spec: {label, groups, selected (the chosen row's label),
+// facets, extra (facet controls above the list), onPick(row), onSearch(text)}.
 function pickerNode(spec) {
   const st = { text: "", at: -1 };
   let options = [];
   let optionEls = [];
   const input = el("input", { type: "text", role: "combobox", "aria-label": spec.label, "aria-autocomplete": "list", "aria-expanded": "true",
-    placeholder: spec.selected || "Filter…", autocomplete: "off" });
+    placeholder: "Filter…", autocomplete: "off" });
   const list = el("ul", { class: "graph-pick-list", role: "listbox", "aria-label": spec.label + " choices" });
   const choose = (o) => {
     st.text = "";
     input.value = "";
+    graphPopClose();
     if (o.search !== undefined) spec.onSearch(o.search);
     else spec.onPick(o.row);
   };
@@ -511,7 +663,8 @@ function pickerNode(spec) {
         const o = { row: row };
         const hint = rowHint(row);
         const item = el("li", { class: "graph-pick-option", role: "option", "aria-selected": "false", "data-depth": String(Math.min(8, rowDepth(row))),
-          text: row.label, title: hint ? row.label + " · " + hint : row.label, onclick: () => choose(o) });
+          text: row.label, title: hint ? row.label + " · " + hint : row.label, onclick: () => choose(o) },
+        hint ? el("span", { class: "graph-pick-hint", text: hint }) : null);
         options.push(o);
         optionEls.push(item);
         items.push(item);
@@ -524,6 +677,7 @@ function pickerNode(spec) {
       items.push(el("li", { class: "graph-pick-option graph-pick-search", role: "option", "aria-selected": "false",
         text: "Search the whole index for “" + typed + "”", onclick: () => choose(o) }));
     }
+    if (!items.length) items.push(el("li", { class: "graph-pick-none muted", role: "presentation", text: "Nothing here. Type to search the whole index." }));
     list.replaceChildren(...items);
     st.at = Math.min(st.at, options.length - 1);
     mark();
@@ -545,7 +699,8 @@ function pickerNode(spec) {
     }
   });
   fill();
-  return el("div", { class: "graph-pick" }, el("span", { class: "graph-pick-label", text: spec.label }), input, list);
+  const extra = spec.extra && spec.extra.length ? [el("div", { class: "graph-facets" }, spec.extra)] : [];
+  return graphPop({ name: spec.label, value: spec.selected || "(choose)", body: [input, ...extra, list], wide: true, focus: input }).node;
 }
 
 const choiceSelect = (label, values, current, names, onchange) => {
@@ -555,30 +710,45 @@ const choiceSelect = (label, values, current, names, onchange) => {
   return el("label", { class: "graph-field" }, el("span", { class: "graph-pick-label", text: label }), select);
 };
 
+// The Repositories button's value: "All 17", or "3 of 17", and "+ neighbours" when they are drawn too.
+function reposValue(total) {
+  const n = graphUi.repos.length;
+  return (n && n < total ? n + " of " + total : "All " + total) + (graphUi.neighbours && n ? " + neighbours" : "");
+}
+
 // The Workspace's Repositories multi-select: a filter box, three facets, one checkbox per shown repository, "Choose shown",
-// "Clear shown" and "+ their direct neighbours". A change redraws the answer already held; it asks the server nothing.
+// "Clear shown" and "+ their direct neighbours", in a popover. A change redraws the answer already held; it asks the server
+// nothing.
 function repoPickerNode() {
   const body = graphUi.lists.repos || { groups: [] };
   const clusters = new Map(((graphUi.answer && graphUi.answer.nodes) || []).filter((nd) => nd.attrs && nd.attrs.id).map((nd) => [nd.attrs.id, nd.cluster || ""]));
   const groups = (body.groups || []).map((g) => ({ ...g, rows: (g.rows || []).map((r) => ({ ...r, cluster: clusters.get(r.id) || r.cluster || "" })) }));
+  const total = groups.reduce((n, g) => n + g.rows.length, 0);
   const facets = graphUi.repoFacets;
   const shown = () => filterRows(groups, graphUi.repoText, facets).flatMap((g) => g.rows);
   const found = pickerFacets("repos", groups);
   const cluster = [...new Set([...clusters.values()].filter((c) => c))].sort();
   const names = { "": "Any", pack: "Has a pack", git: "Git only" };
   const list = el("div", { class: "graph-repo-list", role: "group", "aria-label": "Repositories" });
+  const count = el("span", { class: "muted graph-repo-count", text: "" });
+  let pop = null;
+  const said = () => {
+    count.textContent = graphUi.repos.length + " of " + total + " chosen";
+    if (pop) pop.value.textContent = reposValue(total);
+  };
   const fillRows = () => list.replaceChildren(...shown().map((r) => {
     const box = el("input", { type: "checkbox", "aria-label": r.label, checked: graphUi.repos.includes(r.id) });
     box.addEventListener("change", () => {
       graphUi.repos = box.checked ? [...graphUi.repos, r.id] : graphUi.repos.filter((id) => id !== r.id);
+      said();
       redrawWorkspace();
     });
-    return el("label", { class: "graph-repo-row" }, box, el("span", { text: r.label }));
+    return el("label", { class: "graph-repo-row" }, box, el("span", { text: r.label }), r.language ? el("span", { class: "muted graph-pick-hint", text: r.language }) : null);
   }));
-  const text = el("input", { type: "text", "aria-label": "Filter repositories", placeholder: "Filter\u2026", value: graphUi.repoText });
+  const text = el("input", { type: "text", "aria-label": "Filter repositories", placeholder: "Filter by name…", value: graphUi.repoText });
   text.addEventListener("input", () => { graphUi.repoText = text.value; fillRows(); });
   const near = el("input", { type: "checkbox", "aria-label": "+ their direct neighbours", checked: graphUi.neighbours });
-  near.addEventListener("change", () => { graphUi.neighbours = near.checked; redrawWorkspace(); });
+  near.addEventListener("change", () => { graphUi.neighbours = near.checked; said(); redrawWorkspace(); });
   const change = () => { renderGraphBar(); redrawWorkspace(); };
   const choose = (on) => {
     const ids = new Set(shown().map((r) => r.id));
@@ -586,16 +756,18 @@ function repoPickerNode() {
     change();
   };
   fillRows();
-  return el("div", { class: "graph-pick graph-repos" }, el("span", { class: "graph-pick-label", text: "Repositories" }), text,
+  pop = graphPop({ name: "Repositories", value: reposValue(total), wide: true, focus: text, body: [text,
     el("div", { class: "graph-facets" },
       choiceSelect("Language", ["", ...found.languages], facets.language, { "": "Any" }, (v) => { facets.language = v; change(); }),
       choiceSelect("Cluster", ["", ...cluster], facets.cluster, { "": "Any" }, (v) => { facets.cluster = v; change(); }),
       choiceSelect("Pack", ["", "pack", "git"], facets.pack, names, (v) => { facets.pack = v; change(); })),
     list,
-    el("div", { class: "graph-facets" },
+    el("div", { class: "graph-facets graph-pop-foot" }, count,
       el("button", { type: "button", text: "Choose shown", onclick: () => choose(true) }),
       el("button", { type: "button", text: "Clear shown", onclick: () => choose(false) }),
-      el("label", { class: "graph-field" }, near, el("span", { text: "+ their direct neighbours" }))));
+      el("label", { class: "graph-field" }, near, el("span", { text: "+ their direct neighbours" })))] });
+  said();
+  return pop.node;
 }
 
 function redrawWorkspace() {
@@ -614,42 +786,47 @@ function targetPicker() {
   const body = graphListBody();
   const rows = (body.groups || []).flatMap((g) => g.rows || []);
   const chosen = rows.find((r) => r.id === graphUi.target);
-  const parts = [pickerNode({ label: GRAPH_PICKER_LABEL[view], groups: body.groups || [], selected: chosen ? chosen.label : "",
-    facets: view === "flow-out" ? graphUi.entryFacets : {}, onPick: (row) => graphSetTarget(row.id), onSearch: (text) => graphSearch(text) })];
+  const extra = [];
   if (view === "flow-out") {
     const f = pickerFacets("entries", body.groups || []);
     const box = el("input", { type: "checkbox", "aria-label": "No test reaches it", checked: graphUi.entryFacets.untested });
     box.addEventListener("change", () => { graphUi.entryFacets.untested = box.checked; renderGraphBar(); });
-    parts.push(choiceSelect("Kind", ["", ...f.families], graphUi.entryFacets.family, { "": "Any" }, (v) => { graphUi.entryFacets.family = v; renderGraphBar(); }),
+    extra.push(choiceSelect("Kind", ["", ...f.families], graphUi.entryFacets.family, { "": "Any" }, (v) => { graphUi.entryFacets.family = v; renderGraphBar(); }),
       el("label", { class: "graph-field" }, box, el("span", { text: "No test reaches it" })));
   }
-  return parts;
+  return [pickerNode({ label: GRAPH_PICKER_LABEL[view], groups: body.groups || [], selected: chosen ? chosen.label : "",
+    facets: view === "flow-out" ? graphUi.entryFacets : {}, extra: extra, onPick: (row) => graphSetTarget(row.id), onSearch: (text) => graphSearch(text) })];
 }
 
+// The bar: the view tabs, then the scope row of pickers, read left to right as a path (Repository › Directory). The map's
+// own toolbar (Layout, Colour by, the switches, search, zoom and saving) sits on the map.
 function renderGraphBar() {
   const bar = $("graph-bar");
   if (!bar) return;
   if (!graphUi.workspace && graphUi.view === "repos") graphUi.view = "module";
+  graphPopItem = null;
   const view = graphUi.view;
   const views = el("div", { class: "graph-views", role: "group", "aria-label": "View" }, graphViewNames(graphUi.workspace).map((v) =>
-    el("button", { type: "button", text: GRAPH_VIEW_LABEL[v], "aria-pressed": String(v === view), onclick: () => graphSwitch(v) })));
-  const parts = [views];
+    el("button", { type: "button", text: GRAPH_VIEW_LABEL[v], "aria-pressed": String(v === view), onclick: () => { graphPopClose(); graphSwitch(v); } })));
+  const scope = [];
+  const crumb = () => el("span", { class: "graph-crumb", "aria-hidden": "true", text: "›" });
   if (view === "repos") {
-    parts.push(repoPickerNode());
+    scope.push(repoPickerNode());
   } else {
     if (graphUi.served.length > 1) {
-      parts.push(pickerNode({ label: "Repository", groups: [{ label: "Repositories", rows: graphUi.served.map((s) => ({ id: s.id, label: s.name })) }],
+      scope.push(pickerNode({ label: "Repository", groups: [{ label: "Repositories", rows: graphUi.served.map((s) => ({ id: s.id, label: s.name })) }],
         selected: (graphUi.served.find((s) => s.id === graphUi.repo) || {}).name || "", onPick: (row) => graphSetRepo(row.id), onSearch: () => {} }));
     }
-    if (GRAPH_LISTS[view]) parts.push(...targetPicker());
-    if (view === "trace") parts.push(pickerNode({ label: "Trace", groups: [], selected: "", onPick: () => {}, onSearch: (text) => graphSearch(text) }));
+    if (GRAPH_LISTS[view]) {
+      if (scope.length) scope.push(crumb());
+      scope.push(...targetPicker());
+    }
+    if (view === "trace") {
+      if (scope.length) scope.push(crumb());
+      scope.push(pickerNode({ label: "Trace", groups: [], selected: graphUi.search, onPick: () => {}, onSearch: (text) => graphSearch(text) }));
+    }
   }
-  if (view !== "card") {
-    parts.push(choiceSelect("Layout", GRAPH_LAYOUTS, GRAPH_LAYOUTS.includes(graphUi.layout) ? graphUi.layout : view === "flow-out" || view === "flow-in" || view === "trace" ? "layers" : "map",
-      { map: "Map", layers: "Layers" }, (v) => { graphUi.layout = v; redrawAnswer(); }),
-      choiceSelect("Colour by", GRAPH_COLOURS, graphUi.colour, null, (v) => chooseColour(v)));
-  }
-  bar.replaceChildren(...parts);
+  bar.replaceChildren(views, ...(scope.length ? [el("div", { class: "graph-scope" }, scope)] : []));
 }
 
 function redrawAnswer() {
