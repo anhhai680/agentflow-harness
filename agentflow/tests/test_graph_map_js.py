@@ -405,6 +405,33 @@ def test_switches_light_hubs_cycles_and_orphans():
     assert got[0] == 0 and got[1] == 1 and got[2] == [1, 2]
 
 
+def test_fit_never_zooms_a_small_map_past_its_cap():
+    got = js(MAP, draw() + "[view.fit(), walkAll(into).find((x) => (x.attrs['class'] || '') === 'graph-viewport').attrs.transform]",
+             small([node(0, seed=(0, 0)), node(1, seed=(20, 0))], [edge("n0", "n1")]))
+    assert got[1].endswith("scale(1.25)")
+
+
+def test_labels_drop_the_kind_and_the_title_keeps_it():
+    got = js(MAP, draw() + """const g = groups(into, "graph-node")[0];
+      [walkAll(g).filter((x) => x.tag === "text").map((x) => x.textContent), walkAll(g).find((x) => x.tag === "title").textContent]""",
+             small([node(0, kind="repo", label="repo Tiva.Core"), node(1)], [edge("n0", "n1")]))
+    assert got == [["Tiva.Core"], "repo Tiva.Core"]
+
+
+def test_chips_go_quiet_on_a_busy_map_except_at_the_hovered_or_chosen_node():
+    nodes = [node(i) for i in range(15)]
+    busy = [edge("n0", f"n{i}") for i in range(1, 14)]
+    got = js(MAP, draw() + """const chips = groups(into, "graph-chip"); const quiet = chips.every((c) => c.classes.has("quiet"));
+      const a = groups(into, "graph-node")[1]; a.on.mouseenter(ev({}));
+      const near = chips.filter((c) => c.classes.has("near")).length; a.on.mouseleave(ev({}));
+      view.select("n2"); const chosen = chips.filter((c) => c.classes.has("near")).length;
+      view.select(null); [quiet, near, chosen, chips.filter((c) => c.classes.has("near")).length,
+       groups(into, "graph-node").filter((g) => g.classes.has("sel")).length]""", small(nodes, busy))
+    assert got == [True, 1, 1, 0, 0]
+    calm = js(MAP, draw() + 'groups(into, "graph-chip").some((c) => c.classes.has("quiet"))', small([node(0), node(1)], [edge("n0", "n1")]))
+    assert calm is False
+
+
 def test_colour_classes_come_from_a_fixed_list():
     nodes = [node(0, kind="file", cluster="c0"), node(1, kind="made-up-kind<script>", cluster="c1"), node(2, kind="symbol")]
     got = js(MAP, draw('{colour: "cluster"}') + """

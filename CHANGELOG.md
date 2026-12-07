@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.51] - 2026-12-07
+
+### Fixed
+
+- The Graph tab follows the K9 prototype's layout (#127): each picker is a button that opens a popover, the map and its toolbar sit beside a sticky details panel, the "Indexed" line is one summary line, and the panel shows readable rows and the node's drawn relationships. Labels drop the kind prefix, "Fit" no longer blows small maps up, and a busy map shows a line's chips only at the hovered or chosen node.
+
 ## [3.50] - 2026-12-06
 
 ### Fixed

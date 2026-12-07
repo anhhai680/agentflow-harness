@@ -39,6 +39,8 @@ const ZOOM_MIN = 0.1;
 const ZOOM_MAX = 8;
 const ZOOM_STEP = 1.2;
 const FIT_PAD = 60;
+const FIT_ZOOM_MAX = 1.25;   // Fit never zooms a small map in past this, so its labels stay the size of the page's text
+const CHIPS_QUIET = 12;      // past this many drawn lines, a line's chips show only while one of its ends is hovered or chosen
 const HULL_PAD = 26;
 const CHIP_H = 14;
 const CHIP_CHAR = 6.2;
@@ -67,6 +69,13 @@ function wrapLabel(text) {
     if (s[i] === " " && (best < 0 || Math.abs(i - middle) < Math.abs(best - middle))) best = i;
   }
   return best < 0 ? [s] : [s.slice(0, best), s.slice(best + 1)];
+}
+
+// The text a node is drawn with: the server's label without the kind it starts with ("repo web" is drawn "web").
+function mapLabel(node) {
+  const label = node && node.label !== null && node.label !== undefined ? String(node.label) : "";
+  const kind = node && node.kind ? String(node.kind) : "";
+  return kind && label.startsWith(kind + " ") ? label.slice(kind.length + 1) : label;
 }
 
 const mapNum = (v, fallback) => (Number.isFinite(v) ? v : fallback);
@@ -549,6 +558,8 @@ function drawMap(answer, into, opts) {
     flags: { hubs: false, cycles: false, orphans: false },
     hits: [],
     hitAt: -1,
+    sel: null,
+    quiet: false,
     positions: {},
     pinned: new Set(),
     view: { x: 0, y: 0, k: 1 },
@@ -617,7 +628,7 @@ function drawMap(answer, into, opts) {
       x1 = Math.max(x1, p[0] + r);
       y1 = Math.max(y1, p[1] + r);
     }
-    const k = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.min((MAP_W - 2 * FIT_PAD) / Math.max(1, x1 - x0), (MAP_H - 2 * FIT_PAD) / Math.max(1, y1 - y0))));
+    const k = Math.min(FIT_ZOOM_MAX, Math.max(ZOOM_MIN, Math.min((MAP_W - 2 * FIT_PAD) / Math.max(1, x1 - x0), (MAP_H - 2 * FIT_PAD) / Math.max(1, y1 - y0))));
     st.view = { x: MAP_W / 2 - (k * (x0 + x1)) / 2, y: MAP_H / 2 - (k * (y0 + y1)) / 2, k: k };
     applyView();
   };
@@ -663,10 +674,14 @@ function drawMap(answer, into, opts) {
       item.g.classList.toggle("hit", hitSet.has(id));
       item.g.classList.toggle("flag", flags.has(id));
       item.g.classList.toggle("lit", st.lit.has(id));
+      item.g.classList.toggle("sel", st.sel === id);
     }
+    const ends = new Set([hover, st.sel].filter((id) => id));
     for (const item of lineEls) {
       item.line.classList.toggle("dim", !!around && !(item.bundle.a === hover || item.bundle.b === hover));
       item.chip.classList.toggle("dim", !!around && !(item.bundle.a === hover || item.bundle.b === hover));
+      item.chip.classList.toggle("quiet", st.quiet);
+      item.chip.classList.toggle("near", ends.has(item.bundle.a) || ends.has(item.bundle.b));
       item.line.classList.toggle("flag", st.flags.cycles && cyclePairs.has(item.bundle.a + "\u0000" + item.bundle.b));
     }
   };
@@ -677,7 +692,11 @@ function drawMap(answer, into, opts) {
       return;
     }
     if (e && e.altKey && nd.key && !nd.repo && o.onExpand) o.onExpand(nd);
-    else if (o.onPick) o.onPick(nd);
+    else {
+      st.sel = nd.id;
+      marks(null);
+      if (o.onPick) o.onPick(nd);
+    }
   };
 
   const nodeGroup = (nd, keys) => {
@@ -693,7 +712,7 @@ function drawMap(answer, into, opts) {
       ring.setAttribute("class", "graph-ring");
       g.append(ring);
     }
-    wrapLabel(nd.label).forEach((line, i) => g.append(svgText(0, r + 13 + i * 12, line)));
+    wrapLabel(mapLabel(nd)).forEach((line, i) => g.append(svgText(0, r + 13 + i * 12, line)));
     g.addEventListener("mousedown", (e) => {
       if (e.button) return;
       e.stopPropagation();
@@ -707,6 +726,8 @@ function drawMap(answer, into, opts) {
     g.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
+        st.sel = nd.id;
+        marks(null);
         if (o.onPick) o.onPick(nd);
       }
     });
@@ -797,6 +818,7 @@ function drawMap(answer, into, opts) {
       nodeLayer.append(g);
       nodeEls.set(nd.id, { g: g });
     }
+    st.quiet = lineEls.length > CHIPS_QUIET;
     drawLegend(keys);
     place();
     marks(null);
@@ -871,15 +893,20 @@ function drawMap(answer, into, opts) {
   };
   const button = (text, onclick) => el("button", { type: "button", text: text, onclick: onclick });
   const centre = () => [MAP_W / 2, MAP_H / 2];
-  const bar = el("div", { class: "graph-map-bar" }, search, count,
+  // One toolbar above the map (the caller's tools first: the Graph tab's Layout and Colour by), and the zoom buttons over
+  // the map's corner, as the K9 prototype has them.
+  const bar = el("div", { class: "graph-map-bar" }, ...(o.tools || []), search, count,
     switchFor("hubs", "Hubs"), switchFor("cycles", "Cycles"), switchFor("orphans", "Orphans"),
-    button("+", () => zoomBy(ZOOM_STEP, ...centre())), button("−", () => zoomBy(1 / ZOOM_STEP, ...centre())),
-    button("Fit", () => fit()),
-    button("Copy SVG", () => copyText(svgMarkup(svg))),
-    typeof answer.mermaid === "string" && answer.mermaid ? button("Copy Mermaid", () => copyText(answer.mermaid)) : null,
-    button("Download SVG", () => downloadSvg(svg, "graph.svg")));
+    el("span", { class: "graph-map-save" },
+      button("Copy SVG", () => copyText(svgMarkup(svg))),
+      typeof answer.mermaid === "string" && answer.mermaid ? button("Copy Mermaid", () => copyText(answer.mermaid)) : null,
+      button("Download SVG", () => downloadSvg(svg, "graph.svg"))));
+  const zoom = el("div", { class: "graph-map-zoom" },
+    el("button", { type: "button", text: "−", "aria-label": "Zoom out", onclick: () => zoomBy(1 / ZOOM_STEP, ...centre()) }),
+    el("button", { type: "button", text: "+", "aria-label": "Zoom in", onclick: () => zoomBy(ZOOM_STEP, ...centre()) }),
+    button("Fit", () => fit()));
   const cap = capLine(answer);
-  into.replaceChildren(bar, ...(cap ? [el("p", { class: "muted graph-map-cap", text: cap })] : []), el("div", { class: "graph-map-wrap" }, svg));
+  into.replaceChildren(bar, ...(cap ? [el("p", { class: "muted graph-map-cap", text: cap })] : []), el("div", { class: "graph-map-wrap" }, svg, zoom));
 
   draw();
   fit();
@@ -889,6 +916,11 @@ function drawMap(answer, into, opts) {
     get pinned() { return [...st.pinned]; },
     redraw: () => draw(),
     fit: fit,
+    // Mark one node as chosen (null: none), as a click does, without calling onPick.
+    select: (id) => {
+      st.sel = id && byId.has(id) ? id : null;
+      marks(null);
+    },
     expand: (id) => {
       const nd = byId.get(id);
       if (nd && nd.key && o.onExpand) o.onExpand(nd);
