@@ -264,6 +264,7 @@ items:
     status: done
     issue: 116
   - id: issue-133
+    spec: docs/agentflow-issue-133-proposal.md
     title: "GitHub issue #133"
     status: ready
     issue: 133
