@@ -146,7 +146,7 @@ Run: `bin/agentflow validate` → `0 warnings`. Run: `uvx ruff@0.17.4 check .` �
 
 `due`: True when the events hold no `worktree_kept`, or the last one's `ts` (`events.parse_iso`) is at least `CHECK_EVERY_S` before `now`; an unreadable `ts` counts as due. `known_merge`: the last `pr_merged` event with a 40-hex `sha` gives `("MERGED", sha)`; else the last `worktree_kept` whose `pr_state == "MERGED"` and whose `head` is 40-hex; else `None`.
 
-- [ ] **Step 1: Write the failing tests** in `test_worktree_cleanup.py`
+- [x] **Step 1: Write the failing tests** in `test_worktree_cleanup.py`
 
 ```python
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
@@ -207,17 +207,17 @@ def test_reducers_keep_the_worktree_path():
 
 (Imports: `from agentflow import worktree_cleanup as wc`, `from agentflow.state import replay, initial_state`.)
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `PYT agentflow/tests/test_worktree_cleanup.py` → FAIL (`ModuleNotFoundError: agentflow.worktree_cleanup`).
 
-- [ ] **Step 3: Implement** `worktree_cleanup.py` (module docstring: pure, reads no file/clock/`gh`; the check order) and the two reducers plus the two `initial_state` fields.
+- [x] **Step 3: Implement** `worktree_cleanup.py` (module docstring: pure, reads no file/clock/`gh`; the check order) and the two reducers plus the two `initial_state` fields.
 
-- [ ] **Step 4: Run the tests** — same command → PASS. Ruff → `All checks passed!`
+- [x] **Step 4: Run the tests** — same command → PASS. Ruff → `All checks passed!`
 
-- [ ] **Step 5: Measure the reduce cost** (the spec's q3 risk). Add `test_reduce_of_many_kept_events`: `replay` of 1 `run_updated` plus 3,000 `worktree_kept` events ends with the last one in `state["worktree_kept"]`, and `due(events, NOW)` over them answers from the last one (no timing assertion). Time it once by hand: `uv run --no-project --with pyyaml python -c "import time; from agentflow.state import replay; ev=[{'type':'worktree_kept','ts':'2026-12-08T00:00:00Z','reason':'pr_open','trigger':'sweep'}]*3000; t=time.perf_counter(); replay(ev); print(round(time.perf_counter()-t,3))"` and record the seconds in the progress file and the task's summary (expected well under 1 s).
+- [x] **Step 5: Measure the reduce cost** (the spec's q3 risk). Add `test_reduce_of_many_kept_events`: `replay` of 1 `run_updated` plus 3,000 `worktree_kept` events ends with the last one in `state["worktree_kept"]`, and `due(events, NOW)` over them answers from the last one (no timing assertion). Time it once by hand: `uv run --no-project --with pyyaml python -c "import time; from agentflow.state import replay; ev=[{'type':'worktree_kept','ts':'2026-12-08T00:00:00Z','reason':'pr_open','trigger':'sweep'}]*3000; t=time.perf_counter(); replay(ev); print(round(time.perf_counter()-t,3))"` and record the seconds in the progress file and the task's summary (expected well under 1 s).
 
-- [ ] **Step 6: Commit** (runner: "Add the worktree cleanup rules and their events")
+- [x] **Step 6: Commit** (runner: "Add the worktree cleanup rules and their events")
 
 ---
 
