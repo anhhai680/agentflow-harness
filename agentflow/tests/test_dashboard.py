@@ -537,6 +537,7 @@ def test_the_header_css_cuts_only_the_counts_and_follows_the_header_height():
     assert "flex: 1 1 260px" not in css and not re.search(r"[{;\s]order:", note) and "flex: 1 1 100%" in note
     assert "top: 64px" not in css and "top: 112px" not in css
     assert css.count("var(--header-h, 96px)") >= 4  # both tops and both max-heights
+    assert css.count("scroll-margin-top: calc(var(--header-h, 96px) + 12px)") == 2  # .sec and .frow
     badge = css[css.index(".hbadge {"):css.index("}", css.index(".hbadge {"))]
     assert ".vh {" in css and "background: var(--wait)" in badge and "border-radius: 999px" in badge
     main = (UI_DIR / "main.js").read_text(encoding="utf-8")

@@ -217,12 +217,12 @@ dialog .row > * { flex: 1; }
 #settings-view .snav .pend { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
 #settings-view .snav .bad-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bad); flex: none; }
 #settings-view .snav hr { border: 0; border-top: 1px solid var(--line); margin: 10px 4px; }
-#settings-view .sec { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; padding: 0; overflow: hidden; scroll-margin-top: 70px; }
+#settings-view .sec { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; padding: 0; overflow: hidden; scroll-margin-top: calc(var(--header-h, 96px) + 12px); }
 #settings-view .sec > .sh { display: flex; gap: 8px; align-items: baseline; padding: 10px 14px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 #settings-view .sec > .sh h3 { margin: 0; font-size: 15px; }
 #settings-view .sec > .sh .crumb { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 #settings-view .sec > .sh p { margin: 0; flex-basis: 100%; font-size: 12px; color: var(--muted); }
-#settings-view .frow { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 170px; gap: 4px 14px; padding: 9px 14px; border-top: 1px solid var(--line); align-items: start; scroll-margin-top: 80px; }
+#settings-view .frow { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 170px; gap: 4px 14px; padding: 9px 14px; border-top: 1px solid var(--line); align-items: start; scroll-margin-top: calc(var(--header-h, 96px) + 12px); }
 #settings-view .sec > .sh + .frow { border-top: 0; }
 #settings-view .frow:hover { background: color-mix(in srgb, var(--soft) 60%, var(--panel)); }
 #settings-view .frow.changed { box-shadow: inset 3px 0 0 var(--warn); background: color-mix(in srgb, var(--hl) 45%, var(--panel)); }
