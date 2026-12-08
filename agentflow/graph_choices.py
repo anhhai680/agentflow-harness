@@ -137,7 +137,8 @@ def _file_row(path: str, ident: str, kind: str, routes: int) -> dict:
 
 
 def _dirs(conn: sqlite3.Connection) -> Build:
-    """The `dirs` group: each directory (a row before the rows under it) and each file, in path order."""
+    """The `dirs` group: each directory (a row before the rows under it) and each file, in path order. When the room is
+    short, the directories are kept first (in path order) and the files fill what is left, so no folder is hidden."""
     ids, routes = graph_store.file_ids(conn), graph_store.route_counts(conn)
     paths = _paths(conn, ids)
 
@@ -150,8 +151,7 @@ def _dirs(conn: sqlite3.Connection) -> Build:
                 above = "/".join(parts[:depth]) + "/"
                 files_in[above] = files_in.get(above, 0) + 1
                 routes_in[above] = routes_in.get(above, 0) + routes.get(path, 0)
-        rows: list[dict] = []
-        total = 0
+        entries: list[tuple[str, str, str]] = []  # (kind, path or directory, label), in path order
         seen: set[str] = set()
         for path in paths:
             parts = path.split("/")
@@ -159,13 +159,22 @@ def _dirs(conn: sqlite3.Connection) -> Build:
                 above = "/".join(parts[:depth]) + "/"
                 if above not in seen:
                     seen.add(above)
-                    total += 1
-                    if len(rows) < room:
-                        rows.append(_row(above, parts[depth - 1], "dir", files=files_in[above], routes=routes_in[above]))
-            total += 1
-            if len(rows) < room:
-                rows.append(_file_row(path, ids[path][0], ids[path][1], routes.get(path, 0)))
-        return rows, total
+                    entries.append(("dir", above, parts[depth - 1]))
+            entries.append(("file", path, ""))
+        # Past the room, every directory keeps its place before any file does (a big folder's files must never hide a
+        # later folder), and the files fill what is left, in path order.
+        dirs_left = min(len(seen), max(0, room))
+        files_left = max(0, room) - dirs_left
+        rows: list[dict] = []
+        for kind, name, label in entries:
+            if kind == "dir":
+                if dirs_left > 0:
+                    dirs_left -= 1
+                    rows.append(_row(name, label, "dir", files=files_in[name], routes=routes_in[name]))
+            elif files_left > 0:
+                files_left -= 1
+                rows.append(_file_row(name, ids[name][0], ids[name][1], routes.get(name, 0)))
+        return rows, len(entries)
 
     return build
 
