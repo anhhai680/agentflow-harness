@@ -279,5 +279,5 @@ items:
     plan: docs/plans/2026-12-08-issue-109-issue-109-worktrees-remove-a-run-s-git-w.md
     spec: docs/agentflow-issue-109-proposal.md
     title: "GitHub issue #109"
-    status: ready
+    status: done
     issue: 109
