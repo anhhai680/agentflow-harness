@@ -7,6 +7,18 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.54] - 2026-12-08
+
+### Added
+
+- Knowledge graph slice K9e (#131): the `domain` map (entities, tables and client state joined by `has` edges, with the code and entry points that use an entity, and "Why" docs), a `module` map that collapses directories into one node with "Expand" and a per-cluster count of what the cap cut, the `graph_schema.py` reader for SQL migrations, `*.prisma`, Laravel migrations and EF Core model snapshots, and client state (Redux Toolkit, Zustand, Pinia, NgRx) as `state` nodes. It is on the dashboard's Domain tab, `agentflow graph diagram domain` and the MCP `graph_diagram` tool; run `agentflow graph build` once after upgrading.
+
+### Changed
+
+- `view` must be one of `repos, module, flow, trace, domain, neighbours` (the Graph route's refusal text gained `domain`).
+- `list` must be one of `repos, dirs, entries, targets, entities` (the choices route's refusal text gained `entities`).
+- `view=module`, `agentflow graph diagram module` and the MCP `graph_diagram` call with `view` `module` and no target now draw the whole repository, collapsed, instead of refusing.
+
 ## [3.52] - 2026-12-08
 
 ### Fixed

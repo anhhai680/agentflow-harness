@@ -958,11 +958,11 @@ Expected: PASS.
 - Modify: `docs/agentflow-playbook.md` (§18 "The map" and its "What the index reads" text), `ARCHITECTURES.md`, `CLAUDE.md` (`graph_schema.py`, the new kinds, the `domain` view), `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`
 - Test: `agentflow/tests/test_portability.py`, `agentflow/tests/test_packaging.py`
 
-- [ ] **Step 1: Write the docs.** Playbook §18 gains the domain view, the module collapse and Expand, the schema reader and client state. It also gains the five known limits of spec §11: migrations are read as a union; the convention join's rule; Prisma calls are read only with `@prisma/client`; `database/migrations/*.php` is read as `schema`; an unqueried, unrelated entity class is not drawn. `ARCHITECTURES.md` and `CLAUDE.md` gain one K9e paragraph each, in the K9 paragraphs' style.
+- [x] **Step 1: Write the docs.** Playbook §18 gains the domain view, the module collapse and Expand, the schema reader and client state. It also gains the five known limits of spec §11: migrations are read as a union; the convention join's rule; Prisma calls are read only with `@prisma/client`; `database/migrations/*.php` is read as `schema`; an unqueried, unrelated entity class is not drawn. `ARCHITECTURES.md` and `CLAUDE.md` gain one K9e paragraph each, in the K9 paragraphs' style.
 
-- [ ] **Step 2: Changelog and version.** Add one `Added` line (K9e: the domain map, module collapse and Expand, `graph_schema.py`, client state). Add three `Changed` lines: the view list text `view must be one of repos, module, flow, trace, domain, neighbours`; the choices text `list must be one of repos, dirs, entries, targets, entities`; and `view=module`, `graph diagram module` and the MCP `module` call with no target now draw the whole repository instead of refusing. Bump `pyproject.toml` and `pack.ENGINE_VERSION` from `3.52` to `3.53`, or to the next minor past `main`'s version if `main` moved on. Rename `## [Unreleased]` to `## [3.53] - <today>` and open a fresh `## [Unreleased]` above it. Don't touch `backlog.yml` or the pack's `version:`.
+- [x] **Step 2: Changelog and version.** Add one `Added` line (K9e: the domain map, module collapse and Expand, `graph_schema.py`, client state). Add three `Changed` lines: the view list text `view must be one of repos, module, flow, trace, domain, neighbours`; the choices text `list must be one of repos, dirs, entries, targets, entities`; and `view=module`, `graph diagram module` and the MCP `module` call with no target now draw the whole repository instead of refusing. Bump `pyproject.toml` and `pack.ENGINE_VERSION` from `3.52` to `3.53`, or to the next minor past `main`'s version if `main` moved on. Rename `## [Unreleased]` to `## [3.53] - <today>` and open a fresh `## [Unreleased]` above it. Don't touch `backlog.yml` or the pack's `version:`.
 
-- [ ] **Step 3: Run the checks**
+- [x] **Step 3: Run the checks**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_packaging.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`
 Expected: PASS.
@@ -970,7 +970,7 @@ Expected: PASS.
 Run: `bin/agentflow validate`
 Expected: `0 warnings`.
 
-- [ ] **Step 4: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 4: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
   The PR body names the human follow-up of Amendment 1: `agentflow backlog add` for `agentflow-knowledge-graph-build-rev`.
 
