@@ -102,7 +102,7 @@ helpers, as `test_graph_k9_node.py` does.
   - `Facts` gains trailing fields `tables: tuple[Table, ...] = ()`, `fks: tuple[ForeignKey, ...] = ()`, `states: tuple[State, ...] = ()`. `LATE_FIELDS` gains `"tables", "fks", "states"`.
   - `TABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")`, `TABLES_MAX = 1000`, `FKS_MAX = 4000`, `STATES_MAX = 200`, `STATE_TYPES_MAX = 20`.
 
-- [ ] **Step 1: Write the failing tests** in `test_graph_model.py` (reuse its raw-facts builder; call it `raw(**fields)` below):
+- [x] **Step 1: Write the failing tests** in `test_graph_model.py` (reuse its raw-facts builder; call it `raw(**fields)` below):
 
 ```python
 def test_k9e_kinds_and_versions():
@@ -134,19 +134,19 @@ def test_a_table_wire_is_accepted():
     assert f.wires[0].how == "table"
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_model.py --import-mode=prepend -q`
 Expected: FAIL (`ImportError: cannot import name 'Table'`).
 
-- [ ] **Step 3: Implement the model changes.** Each check follows the existing pattern: a wrong type, a line outside `1..lines`, or a count over the cap refuses the reply (`None`). A table or model name and FK ends must `TABLE_NAME.fullmatch`. `Table.model` may be `""`. `State.name` and each type must `_IDENT.fullmatch`. A state with duplicate types is refused, because the reader deduplicates them.
+- [x] **Step 3: Implement the model changes.** Each check follows the existing pattern: a wrong type, a line outside `1..lines`, or a count over the cap refuses the reply (`None`). A table or model name and FK ends must `TABLE_NAME.fullmatch`. `Table.model` may be `""`. `State.name` and each type must `_IDENT.fullmatch`. A state with duplicate types is refused, because the reader deduplicates them.
 
-- [ ] **Step 4: Run them and see them pass**, plus the cached-facts tests of the build:
+- [x] **Step 4: Run them and see them pass**, plus the cached-facts tests of the build:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_model.py agentflow/tests/test_graph_store.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
 ---
 

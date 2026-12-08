@@ -166,7 +166,7 @@ def test_metaclass_name_is_kept_and_other_keywords_elided():
 
 
 def test_extractor_version():
-    assert EXTRACTOR_VERSIONS["python"] == "4"
+    assert EXTRACTOR_VERSIONS["python"] == "5"
 
 
 def test_non_ascii_names_are_dropped_and_counted_once():

@@ -19,29 +19,31 @@ from dataclasses import dataclass, field
 
 SCHEMA_VERSION = 2  # 2: the context layer's kinds (item, lesson, run, answer, pr; specifies, implements, touches)
 NODE_KINDS = ("file", "symbol", "doc", "section", "decision", "question", "requirement", "package", "provides", "needs",
-              "item", "lesson", "run", "answer", "pr", "route")
+              "item", "lesson", "run", "answer", "pr", "route", "table", "state")
 EDGE_KINDS = ("contains", "imports", "references", "tests", "depends_on", "mentions", "specifies", "implements", "touches",
-              "handled_by", "calls", "inherits", "binds", "stores", "renders")  # the last six are K9's flow edges
+              "handled_by", "calls", "inherits", "binds", "stores", "renders", "has", "maps")  # the six before the last two are K9's flow edges; K9e adds has, maps
 SYNTAX_LANGS = ("typescript", "tsx", "javascript", "csharp", "java", "go")  # the languages tree-sitter parses exactly
 COARSE_ONLY = ("kotlin", "rust", "ruby", "php", "swift", "scala", "c", "cpp")  # read only by the coarse extractor
-LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", "proto", "openapi", "razor", *COARSE_ONLY)
+LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", "proto", "openapi", "razor", "schema", *COARSE_ONLY)
 COARSE_VERSION = "c1"  # the version a worker reports for a language it reads only coarsely
 EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so cached facts are extracted again
-    "python": "4",  # 2: no default's or class keyword's value in a signature; 3: code routes and HTTP client calls;
-    # 4: how a name is used, receiver calls, typed members, route handlers, a class's `metaclass=` name
-    "typescript": "5",  # 2: no parameter initialiser in a signature; 3: code routes and HTTP client calls;
-    # 4: how a name is used, receiver calls, typed members, JSX; 5: message routes and calls, gRPC calls
-    "tsx": "5",
-    "javascript": "5",
+    "python": "5",  # 2: no default's or class keyword's value in a signature; 3: code routes and HTTP client calls;
+    # 4: how a name is used, receiver calls, typed members, route handlers, a class's `metaclass=` name; 5: tables, foreign keys
+    "typescript": "6",  # 2: no parameter initialiser in a signature; 3: code routes and HTTP client calls;
+    # 4: how a name is used, receiver calls, typed members, JSX; 5: message routes and calls, gRPC calls;
+    # 6: tables, foreign keys, states
+    "tsx": "6",
+    "javascript": "6",
     "markdown": "1",
     "manifest": "1",
-    "csharp": "4",  # 2: code routes; 3: how a name is used, receiver calls, typed members, inline handlers;
-    # 4: message routes and calls, gRPC calls
+    "csharp": "5",  # 2: code routes; 3: how a name is used, receiver calls, typed members, inline handlers;
+    # 4: message routes and calls, gRPC calls; 5: tables, foreign keys
     "java": "2",
     "go": "2",
     "proto": "1",
     "openapi": "1",
     "razor": "1",
+    "schema": "1",
 }  # COARSE_ONLY languages have none: their facts carry COARSE_VERSION
 
 ROUTE_KINDS = ("http", "rpc", "screen", "msg")  # a screen is a page the user opens: no method, a key template for a path;
@@ -50,7 +52,7 @@ CALL_KINDS = ("http", "grpc", "msg")  # what a call reaches: an HTTP route, a gR
 GRPC_WANT, MSG_WANT = "grpcsvc:", "msgcall:"  # the wants of a gRPC call and of a message call
 REF_HOWS = ("", "call", "construct", "inherit", "type", "decorate", "render")  # why a name is referenced; "" is unsaid
 BIND_HOWS = ("field", "param", "local", "return")  # where a name's type was declared
-WIRE_HOWS = ("register", "handles", "entity", "view", "query")  # how a language's wiring ties one name to another
+WIRE_HOWS = ("register", "handles", "entity", "view", "query", "table")  # how a language's wiring ties one name to another
 # ("query": a call in `src` is typed over entity `dst`, K9c)
 HTTP_METHODS = ("GET", "PUT", "POST", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE")
 ROUTE_METHODS = (*HTTP_METHODS, "ANY")  # a route read from code may answer any method; a document's never does
@@ -65,7 +67,10 @@ MAX_DEFS, MAX_IMPORTS, MAX_REFS, MAX_SECTIONS, MAX_LINKS, MAX_DEPS, MAX_NOTES = 
 NOTE_MAX = SIGNATURE_MAX
 MAX_CALLS = 5000
 MAX_BINDS, MAX_WIRES, MAX_ACTIONS, CONVENTIONS_MAX, BIND_ARGS_MAX = 5000, 2000, 5000, 16, 4
-LATE_FIELDS = ("routes", "calls", "binds", "wires", "conventions", "actions")  # a cached row may lack these
+MAX_TABLES, MAX_FKS, MAX_STATES, STATE_TYPES_MAX = 1000, 4000, 200, 20  # K9e
+TABLES_MAX, FKS_MAX, STATES_MAX = MAX_TABLES, MAX_FKS, MAX_STATES
+TABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")  # a table's, a model's or a foreign key end's name
+LATE_FIELDS = ("routes", "calls", "binds", "wires", "conventions", "actions", "tables", "fks", "states")  # a cached row may lack these
 MAX_ROUTES, ROUTE_SEGMENTS_MAX, ROUTE_PATH_MAX, PROTO_CANDIDATES_MAX = 5000, 32, 200, 16
 SECTION_LEVEL_MAX = 6  # a Markdown heading is 1 to 6; 0 is for text that comes before the first heading
 
@@ -187,6 +192,27 @@ class Action:
 
 
 @dataclass(frozen=True)
+class Table:
+    name: str  # the table's name, `TABLE_NAME`
+    line: int
+    model: str  # the model class that maps to it, or ""
+
+
+@dataclass(frozen=True)
+class ForeignKey:
+    src: str  # the table that holds the key
+    dst: str  # the table it points to
+    line: int
+
+
+@dataclass(frozen=True)
+class State:
+    name: str  # a client store's name
+    line: int
+    types: tuple[str, ...]  # the type names its state is made of, no duplicates, at most STATE_TYPES_MAX
+
+
+@dataclass(frozen=True)
 class Facts:
     lang: str
     doc: str = ""
@@ -206,6 +232,9 @@ class Facts:
     wires: tuple[Wire, ...] = ()
     conventions: tuple[Convention, ...] = ()
     actions: tuple[Action, ...] = ()
+    tables: tuple[Table, ...] = ()
+    fks: tuple[ForeignKey, ...] = ()
+    states: tuple[State, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -415,6 +444,9 @@ def to_json(facts: Facts) -> dict:
         "wires": [vars(w).copy() for w in facts.wires],
         "conventions": [vars(c).copy() for c in facts.conventions],
         "actions": [vars(a).copy() for a in facts.actions],
+        "tables": [vars(t).copy() for t in facts.tables],
+        "fks": [vars(k).copy() for k in facts.fks],
+        "states": [{**vars(st), "types": list(st.types)} for st in facts.states],
     }
 
 
@@ -432,6 +464,9 @@ _BIND_KEYS = frozenset(("owner", "name", "type", "args", "how", "line"))
 _WIRE_KEYS = frozenset(("how", "src", "dst", "line"))
 _CONVENTION_KEYS = frozenset(("template", "area", "line"))
 _ACTION_KEYS = frozenset(("controller", "action", "method", "area", "line"))
+_TABLE_KEYS = frozenset(("name", "line", "model"))
+_FK_KEYS = frozenset(("src", "dst", "line"))
+_STATE_KEYS = frozenset(("name", "line", "types"))
 JS_LANGS = ("typescript", "tsx", "javascript")
 
 
@@ -576,6 +611,38 @@ def _action(raw: object, lines: int) -> Action | None:
     return Action(r["controller"], r["action"], r["method"], r["area"], r["line"])
 
 
+def _table_name(value: object) -> bool:
+    return isinstance(value, str) and TABLE_NAME.fullmatch(value) is not None
+
+
+def _table(raw: object, lines: int) -> Table | None:
+    r = _record(raw, _TABLE_KEYS)
+    if r is None or not _table_name(r["name"]) or not _span(r["line"], r["line"], lines):
+        return None
+    if r["model"] != "" and not _table_name(r["model"]):
+        return None
+    return Table(r["name"], r["line"], r["model"])
+
+
+def _fk(raw: object, lines: int) -> ForeignKey | None:
+    r = _record(raw, _FK_KEYS)
+    if r is None or not _table_name(r["src"]) or not _table_name(r["dst"]) or not _span(r["line"], r["line"], lines):
+        return None
+    return ForeignKey(r["src"], r["dst"], r["line"])
+
+
+def _state(raw: object, lines: int) -> State | None:
+    r = _record(raw, _STATE_KEYS)
+    if r is None or ident(r["name"]) is None or not _span(r["line"], r["line"], lines):
+        return None
+    types = r["types"]
+    if not isinstance(types, (list, tuple)) or len(types) > STATE_TYPES_MAX or any(ident(t) is None for t in types):
+        return None
+    if len(set(types)) != len(types):
+        return None
+    return State(r["name"], r["line"], tuple(types))
+
+
 def _call(raw: object, lines: int) -> Call | None:
     r = _record(raw, _CALL_KEYS) or _record(raw, _CALL_KEYS_CACHED)  # a cached row has no kind: it is an HTTP call
     if r is None:
@@ -644,7 +711,7 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
     `Link.target` valid for the language, and every line an int inside `1..lines`, with `line <= end`.
     Free text is cleaned with `text()` and cut to its limit, never refused. One bad record refuses the lot:
     an extractor that wants to survive an odd record drops it first, with a note. A reply must carry every field of
-    `LATE_FIELDS` (`routes`, `calls`, `binds`, `wires`, `conventions`, `actions`), a `how` on each ref and a `handler` on
+    `LATE_FIELDS` (`routes`, `calls`, `binds`, `wires`, `conventions`, `actions`, `tables`, `fks`, `states`), a `how` on each ref and a `handler` on
     each route; only a `cached` row, written before they existed, may lack any of them and then has none (an absent
     table is empty, an absent `how` or `handler` is "").
     """
@@ -660,7 +727,7 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
         return None
     caps = (("defs", MAX_DEFS), ("imports", MAX_IMPORTS), ("refs", MAX_REFS), ("sections", MAX_SECTIONS), ("links", MAX_LINKS), ("deps", MAX_DEPS),
             ("routes", MAX_ROUTES), ("calls", MAX_CALLS), ("binds", MAX_BINDS), ("wires", MAX_WIRES), ("conventions", CONVENTIONS_MAX),
-            ("actions", MAX_ACTIONS))
+            ("actions", MAX_ACTIONS), ("tables", TABLES_MAX), ("fks", FKS_MAX), ("states", STATES_MAX))
     rows = {name: _rows(raw[name], cap) for name, cap in caps}
     if any(v is None for v in rows.values()) or not isinstance(raw["notes"], (list, tuple)):
         return None
@@ -676,7 +743,11 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
     wires = _each(rows["wires"], lambda r: _wire(r, lines))
     conventions = _each(rows["conventions"], lambda r: _convention(r, lines))
     actions = _each(rows["actions"], lambda r: _action(r, lines))
-    if any(v is None for v in (defs, imports, refs, sections, links, deps, routes, calls, binds, wires, conventions, actions)):
+    tables = _each(rows["tables"], lambda r: _table(r, lines))
+    fks = _each(rows["fks"], lambda r: _fk(r, lines))
+    states = _each(rows["states"], lambda r: _state(r, lines))
+    if any(v is None for v in (defs, imports, refs, sections, links, deps, routes, calls, binds, wires, conventions, actions,
+                               tables, fks, states)):
         return None
     return Facts(
         lang=lang,
@@ -697,4 +768,7 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
         wires=wires,
         conventions=conventions,
         actions=actions,
+        tables=tables,
+        fks=fks,
+        states=states,
     )

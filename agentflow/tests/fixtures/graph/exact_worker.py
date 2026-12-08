@@ -9,7 +9,7 @@ import os
 import sys
 
 FACT_KEYS = ("doc", "defs", "imports", "refs", "sections", "links", "deps", "package", "ecosystem", "status", "notes", "routes", "calls", "binds", "wires",
-             "conventions", "actions")
+             "conventions", "actions", "tables", "fks", "states")
 
 
 def main() -> int:
