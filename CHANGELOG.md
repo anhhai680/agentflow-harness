@@ -7,6 +7,10 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+### Fixed
+
+- The C# index reads a verbatim identifier (`@event`) as the name `event` in a parameter or declarator bind and in a call or member chain, instead of dropping it and counting a dropped bind or reference.
+
 ## [3.55] - 2026-12-08
 
 ### Changed

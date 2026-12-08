@@ -554,6 +554,11 @@ class Walk(Base):
         parts.reverse()
         return ".".join(parts), args
 
+    def name_text(self, node) -> str:
+        """A name's text without the `@` of a verbatim identifier: `@event` is the name `event`."""
+        name = self.text(node)
+        return name[1:] if name.startswith("@") else name
+
     def add_bind(self, owner: str, name_node, type_node, how: str) -> None:
         """Record that `name_node` is declared with the type written at `type_node`, when that type gives a `Bind`."""
         if name_node is None or type_node is None:
@@ -561,7 +566,7 @@ class Walk(Base):
         got = self.type_of(type_node)
         if got is None:
             return
-        name = self.text(name_node)
+        name = self.name_text(name_node)
         if ident(got[0]) is None or ident(name) is None or "." in name:
             self.drops["binds"] += 1
             return
@@ -665,12 +670,12 @@ class Walk(Base):
             if name is not None and name.type == "generic_name":
                 name = self.type_head(name, stack, scope)
             if parts is not None and name is not None and name.type == "identifier":
-                parts.append(self.text(name))
+                parts.append(self.name_text(name))
             else:
                 parts = None
             cur = nxt
         if parts is not None and cur is not None and cur.type in _HEADS:
-            parts.append(self.text(cur))
+            parts.append(self.name_text(cur))
             parts.reverse()
             if call or _upper(parts[0]):
                 self.note(parts, node, scope, "call" if call else "")
