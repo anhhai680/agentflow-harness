@@ -333,7 +333,7 @@ Expected: PASS (the K9 C# and Python expected-edge sets are unchanged).
   - `graph_bind_script.states(walk, root, imports: Sequence[Import]) -> tuple[list[State], dict[str, int]]`; `graph_syntax` puts the list in `Facts.states` (cut at `STATES_MAX`, with a note).
   - `read` adds `Wire("query", "<enclosing def>", "prisma:<model>")` for `<x>.<model>.<op>(...)` with `op` in `PRISMA_OPS`, in a file importing `PRISMA_MODULE`, and `Wire("table", "<Class>", "<t>")` for `@Entity("t")` / `@Entity({ name: "t" })` in a TypeORM file.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```python
 def test_each_state_library_gives_a_state_with_its_types():
@@ -363,19 +363,19 @@ def test_typeorm_entity_name_is_a_table_wire():
 
   Write the line numbers to match your fixture files.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_node.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** spec §3's table. The types are the type arguments of the factory call, plus the annotation or `as T` of the `initialState` it names (a same-file `const` included), plus Pinia's `state` function's return annotation and NgRx's `createReducer` initial state. Then add one level of field types from a same-file `interface` or type alias of those names. Drop primitives and builtins with a fixed `_BUILTIN_TYPES` set (`string`, `number`, `boolean`, `Date`, `Array`, `Record`, `Map`, `Set`, `Promise`, `unknown`, `any`, `null`, `undefined`, `void`, `never`, `object`, `bigint`, `symbol`). Unwrap `T[]` and `Array<T>` to `T`. Deduplicate in first-seen order and cut at `STATE_TYPES_MAX`. Names must match `_IDENT`.
+- [x] **Step 3: Implement** spec §3's table. The types are the type arguments of the factory call, plus the annotation or `as T` of the `initialState` it names (a same-file `const` included), plus Pinia's `state` function's return annotation and NgRx's `createReducer` initial state. Then add one level of field types from a same-file `interface` or type alias of those names. Drop primitives and builtins with a fixed `_BUILTIN_TYPES` set (`string`, `number`, `boolean`, `Date`, `Array`, `Record`, `Map`, `Set`, `Promise`, `unknown`, `any`, `null`, `undefined`, `void`, `never`, `object`, `bigint`, `symbol`). Unwrap `T[]` and `Array<T>` to `T`. Deduplicate in first-seen order and cut at `STATE_TYPES_MAX`. Names must match `_IDENT`.
 
-- [ ] **Step 4: Run them and see them pass**, plus the K9 Node set:
+- [x] **Step 4: Run them and see them pass**, plus the K9 Node set:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_node.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_graph_msg_script.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
 ---
 

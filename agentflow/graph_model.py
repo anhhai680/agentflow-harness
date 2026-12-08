@@ -53,7 +53,8 @@ GRPC_WANT, MSG_WANT = "grpcsvc:", "msgcall:"  # the wants of a gRPC call and of 
 REF_HOWS = ("", "call", "construct", "inherit", "type", "decorate", "render")  # why a name is referenced; "" is unsaid
 BIND_HOWS = ("field", "param", "local", "return")  # where a name's type was declared
 WIRE_HOWS = ("register", "handles", "entity", "view", "query", "table")  # how a language's wiring ties one name to another
-# ("query": a call in `src` is typed over entity `dst`, K9c)
+# ("query": a call in `src` is typed over entity `dst`, K9c; or, with a `PRISMA_PREFIX` `dst`, over a Prisma model, K9e)
+PRISMA_PREFIX = "prisma:"  # a `query` wire's `dst` of the form `prisma:<TABLE_NAME>`: a Prisma client call on that model
 HTTP_METHODS = ("GET", "PUT", "POST", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE")
 ROUTE_METHODS = (*HTTP_METHODS, "ANY")  # a route read from code may answer any method; a document's never does
 CALL_HOWS = ("client", "declared")  # a call made by an HTTP client, or one declared (a typed client's interface)
@@ -587,6 +588,9 @@ def _wire(raw: object, lines: int) -> Wire | None:
         return None
     if r["dst"] == "":
         if r["how"] != "view":
+            return None
+    elif r["how"] == "query" and isinstance(r["dst"], str) and r["dst"].startswith(PRISMA_PREFIX):
+        if not _table_name(r["dst"][len(PRISMA_PREFIX):]):
             return None
     elif ident(r["dst"]) is None:
         return None

@@ -124,6 +124,14 @@ QUERY_FUNCTIONS = {"python": frozenset({"select", "insert", "update", "delete", 
 MANAGERS = {"python": frozenset({"objects"})}  # Django's default manager: `X.objects.m()` stores X
 VIEW_VERBS = {"python": ("get", "post", "put", "patch", "delete", "head", "options")}  # a class-based view's methods
 AS_VIEW = "as_view"  # `X.as_view(...)`: the route's handler is the view class
+# Client state, Prisma calls and TypeORM table names in JavaScript and TypeScript (K9e; read by `graph_bind_script`). Each row
+# is read only in a file that imports its module, so a project's own `create` or `Entity` gives nothing.
+STATE_FACTORIES = _js({"createSlice": "@reduxjs/toolkit", "create": "zustand", "defineStore": "pinia",
+                       "createFeature": "@ngrx/store"})  # the call that makes a client store -> its library's module
+PRISMA_MODULE = "@prisma/client"  # a file importing it may call `<x>.<model>.<op>(...)` on a model
+PRISMA_OPS = frozenset({"findMany", "findUnique", "findFirst", "findUniqueOrThrow", "findFirstOrThrow", "create", "createMany",
+                        "update", "updateMany", "upsert", "delete", "deleteMany", "count", "aggregate", "groupBy"})
+TABLE_DECORATORS = _js({"Entity": "typeorm"})  # a class decorator whose literal argument (or `name:` option) is its table
 _METACLASS = re.compile(r"metaclass=([A-Za-z_][A-Za-z0-9_.]*)")
 
 # Messaging in C# (K9d; read by `graph_msg_csharp`; JavaScript and TypeScript are below). A library's rows are read only in a file that has a `using` of

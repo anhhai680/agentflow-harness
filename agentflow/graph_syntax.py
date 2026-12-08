@@ -65,6 +65,7 @@ from agentflow.graph_model import (
     MAX_IMPORTS,
     MAX_REFS,
     MAX_WIRES,
+    STATES_MAX,
     Bind,
     Def,
     Facts,
@@ -76,6 +77,7 @@ from agentflow.graph_model import (
 )
 from agentflow import graph_syntax_csharp, graph_syntax_go, graph_syntax_java
 from agentflow.graph_bind_script import read as read_wires
+from agentflow.graph_bind_script import states as read_states
 from agentflow.graph_http import inline_handler
 from agentflow.graph_http_script import RouterMap, handler_argument, routers
 from agentflow.graph_http_script import read as read_http
@@ -250,8 +252,12 @@ class _Walk(Base):
         bound, dropped = read_wires(self, root, imports)
         notes.extend(f"{name}: {n}" for name, n in dropped.items())
         wires = cut_rows(bound, MAX_WIRES, "wires", notes)
+        found, dropped = read_states(self, root, imports)
+        notes.extend(f"{name}: {n}" for name, n in dropped.items())
+        client_states = cut_rows(found, STATES_MAX, "states", notes)
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), notes=tuple(notes),
-                     routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds), wires=tuple(wires))
+                     routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds), wires=tuple(wires),
+                     states=tuple(client_states))
 
     def kept(self, name: str, scope: str, how: str, known: set[str]) -> bool:
         """Whether a noted reference is a fact: its first part is an import or a definition of this file; or it is built,

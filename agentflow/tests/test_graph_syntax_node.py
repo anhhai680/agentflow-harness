@@ -593,3 +593,122 @@ def test_hostile_wiring_file_is_bounded(exact):
     f = exact.parse("api/one.module.ts", "typescript", head + one)
     assert time.monotonic() - t0 < 3.0
     assert 0 < len(f.wires) <= graph_http_script.SCAN
+
+
+# --- client state, Prisma query wires and TypeORM table names (K9e) ---
+
+GRAPH_FIXTURES = Path(__file__).parent / "fixtures" / "graph"
+
+
+def _fixture_facts(exact, rel: str) -> gm.Facts:
+    lang = "javascript" if rel.endswith(".js") else "typescript"
+    return exact.parse(rel.split("/", 1)[1], lang, (GRAPH_FIXTURES / rel).read_bytes())
+
+
+def _ts(exact, path: str, text: str) -> gm.Facts:
+    return exact.parse(path, "typescript", text.encode())
+
+
+def test_each_state_library_gives_a_state_with_its_types(exact):
+    assert _fixture_facts(exact, "k9e-front/src/cartSlice.ts").states == (gm.State("cartSlice", 5, ("CartState", "CartLine")),)
+    assert _fixture_facts(exact, "k9e-front/src/useCart.ts").states == (gm.State("useCart", 4, ("CartState", "CartLine")),)
+    user = _fixture_facts(exact, "k9e-front/src/stores/user.ts").states
+    assert [(s.name, s.types) for s in user] == [("useUserStore", ("UserState",))]
+    feature = _fixture_facts(exact, "k9e-front/src/orders.feature.ts").states
+    assert [(s.name, s.types) for s in feature] == [("ordersFeature", ("OrdersState",))]
+
+
+def test_plain_js_state_is_a_node_with_no_types(exact):
+    assert _fixture_facts(exact, "k9e-front/src/legacy/store.js").states == (gm.State("useLegacy", 2, ()),)
+
+
+def test_no_import_no_state(exact):
+    assert _ts(exact, "a.ts", "const s = createSlice({ name: 'x', initialState: {} as S });").states == ()
+    other = 'import { create } from "./mine";\nconst useX = create<S>()(() => ({}));'
+    assert _ts(exact, "a.ts", other).states == ()
+    wrong = 'import { create } from "pinia";\nconst useX = create<S>()(() => ({}));'  # a name of another library's module
+    assert _ts(exact, "a.ts", wrong).states == ()
+
+
+def test_builtin_types_are_dropped(exact):
+    s = _ts(exact, "a.ts", "import { create } from 'zustand';\nconst useX = create<{ n: number; d: Date }>()(() => ({}));")
+    assert s.states[0].types == ()
+
+
+def test_state_types_forms(exact):
+    head = "import { createSlice } from '@reduxjs/toolkit';\ninterface A { b: B; c: string[]; d: Map<string, C> }\n"
+    cast = _ts(exact, "a.ts", head + "export const s = createSlice({ name: 'a', initialState: {} as A, reducers: {} });")
+    assert cast.states[0].types == ("A", "B", "C")  # `as T`, then one level of fields; builtins dropped
+    deep = _ts(exact, "a.ts", head + "interface B { e: E }\nexport const s = createSlice({ name: 'a', initialState: {} as A, reducers: {} });")
+    assert deep.states[0].types == ("A", "B", "C")  # only one level: B's own field E is not read
+    alias = _ts(exact, "a.ts", "import { create } from 'zustand';\ntype S = { items: Array<Item>; at: Date };\nconst useS = create<S>()(() => ({}));")
+    assert alias.states[0].types == ("S", "Item")
+    self_ref = _ts(exact, "a.ts", "import { createSlice } from '@reduxjs/toolkit';\nconst initialState = initialState2;\nconst initialState2 = initialState;\n"
+                   "export const s = createSlice({ name: 'a', initialState, reducers: {} });")
+    assert self_ref.states[0].types == ()  # a cycle of untyped constants ends
+
+
+def test_state_types_are_deduplicated_and_cut(exact):
+    names = [f"T{i}" for i in range(gm.STATE_TYPES_MAX + 5)]
+    src = "import { create } from 'zustand';\nconst useX = create<" + " | ".join(names) + ">()(() => ({}));"
+    f = _ts(exact, "a.ts", src)
+    assert f.states[0].types == tuple(names[: gm.STATE_TYPES_MAX])
+    twice = _ts(exact, "a.ts", "import { create } from 'zustand';\nconst useX = create<A | A | B>()(() => ({}));")
+    assert twice.states[0].types == ("A", "B")
+
+
+def test_prisma_call_is_a_query_wire_only_with_the_import(exact):
+    f = _fixture_facts(exact, "k9e-prisma/src/orders.service.ts")
+    assert [w for w in f.wires if w.how == "query"] == [gm.Wire("query", "OrdersService.list", "prisma:order", 4)]
+    assert not [w for w in _ts(exact, "b.ts", "class S { m() { db.order.findMany(); } }").wires if w.dst.startswith("prisma:")]
+    other = 'import { PrismaClient } from "./mine";\nclass S { m() { db.order.findMany(); } }'
+    assert not [w for w in _ts(exact, "b.ts", other).wires if w.dst.startswith("prisma:")]
+
+
+def test_prisma_ops_and_receivers(exact):
+    head = 'import { PrismaClient } from "@prisma/client";\n'
+    src = head + ("class S { async m() { await this.prisma.order.count(); this.prisma.order.update({}); this.prisma.line.groupBy({});\n"
+                  "  this.prisma.order.findMany(); this.prisma.$transaction([]); this.prisma.order.notAnOp(); } }\n"
+                  "export function top() { return prisma.user.create({}); }\n"
+                  "prisma.user.delete({});\n")
+    got = [(w.src, w.dst) for w in _ts(exact, "b.ts", src).wires if w.how == "query"]
+    assert got == [("S.m", "prisma:order"), ("S.m", "prisma:line"), ("top", "prisma:user")]  # each (src, model) once; none at top level
+
+
+def test_typeorm_entity_name_is_a_table_wire(exact):
+    f = _fixture_facts(exact, "k9e-front/src/order.entity.ts")
+    assert [w for w in f.wires if w.how == "table"] == [gm.Wire("table", "Order", "orders", 2)]
+    head = 'import { Entity } from "typeorm";\n'
+    plain = _ts(exact, "a.ts", head + '@Entity("orders")\nexport class Order {}\n')
+    assert [(w.src, w.dst) for w in plain.wires] == [("Order", "orders")]
+    unnamed = _ts(exact, "a.ts", head + "@Entity()\nclass Order {}\n")
+    assert unnamed.wires == ()
+    ns = _ts(exact, "a.ts", 'import * as orm from "typeorm";\n@orm.Entity("orders")\nclass Order {}\n')
+    assert [(w.src, w.dst) for w in ns.wires] == [("Order", "orders")]
+    mine = _ts(exact, "a.ts", 'import { Entity } from "./mine";\n@Entity("orders")\nclass Order {}\n')
+    assert mine.wires == ()
+    odd = _ts(exact, "a.ts", head + '@Entity("my-orders")\nclass A {}\n@Entity(name)\nclass B {}\n')
+    assert odd.wires == () and "wires_skipped: 1" in odd.notes  # a name the model refuses is counted; a non-literal is not a name
+
+
+def test_k9e_facts_pass_the_checks_the_worker_applies(exact):
+    for rel in ("k9e-prisma/src/orders.service.ts", "k9e-front/src/cartSlice.ts", "k9e-front/src/order.entity.ts"):
+        f = _fixture_facts(exact, rel)
+        lines = len((GRAPH_FIXTURES / rel).read_text().splitlines())
+        again = gm.check_facts(gm.to_json(f), f.lang, lines)
+        assert again is not None and again.wires == f.wires and again.states == f.states
+
+
+def test_hostile_state_file_is_bounded(exact):
+    head = "import { create } from 'zustand';\n"
+    many = "".join(f"export const useS{i} = create<T{i}>()(() => ({{}}));\n" for i in range(gm.STATES_MAX * 5))
+    t0 = time.monotonic()
+    f = _ts(exact, "many.ts", head + many)
+    assert time.monotonic() - t0 < 10.0
+    assert len(f.states) == gm.STATES_MAX
+    assert any(n.startswith("cut states from ") for n in f.notes)
+    types = "".join(f"interface I{i} {{ a: I{i + 1} }}\n" for i in range(5000))
+    t0 = time.monotonic()
+    f = _ts(exact, "types.ts", head + types + "export const useBig = create<" + " & ".join(f"I{i}" for i in range(5000)) + ">()(() => ({}));\n")
+    assert time.monotonic() - t0 < 10.0
+    assert len(f.states) == 1 and len(f.states[0].types) <= gm.STATE_TYPES_MAX  # a type expression this deep is read only so far
