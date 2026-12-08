@@ -10,6 +10,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Fixed
 
 - The C# index reads a verbatim identifier (`@event`) as the name `event` in a parameter or declarator bind and in a call or member chain, instead of dropping it and counting a dropped bind or reference.
+- A client call whose path is only unresolved names and `/` (such as `this.get(Cfg.Urls.X + '/' + id)`) is counted as `calls_unresolved`, so `calls_skipped` keeps meaning a malformed or over-long call.
 
 ## [3.55] - 2026-12-08
 

@@ -133,6 +133,11 @@ def call_template(parts: Sequence[str | None]) -> str | None:
     return key
 
 
+def unresolved(parts: Sequence[str | None]) -> bool:
+    """Whether `parts` has a hole and no text but `/`: such a path has no literal segment to key on."""
+    return any(p is None for p in parts) and all(p is None or not p.strip("/") for p in parts)
+
+
 def _drop_base(items: list[str | None]) -> list[str | None]:
     """`items` without a leading `scheme://authority`, or, when it starts with a hole, without that hole and the text up
     to the first `/` of literal text. An expression with no path left gives an empty list."""
@@ -289,11 +294,20 @@ class Found:
         name = kind if kind.endswith("_skipped") else f"{kind}_skipped"
         self.skipped[name] = self.skipped.get(name, 0) + 1
 
+    def skip_call(self, parts: Sequence[str | None], template: str | None) -> None:
+        """Count a dropped call: `calls_unresolved` when no template came out and `parts` is only holes and `/` (a path
+        built from names the reader cannot see), else `calls_skipped` (malformed, too long, or an unusable method)."""
+        if template is None and unresolved(parts):
+            self.skipped["calls_unresolved"] = self.skipped.get("calls_unresolved", 0) + 1
+        else:
+            self.skip("calls")
+
     def notes(self) -> list[str]:
         """The `<name>: <n>` notes of the counts. It cuts the routes at `MAX_ROUTES` and the calls at `MAX_CALLS`
         (`routes_cut`, `calls_cut`), and counts the calls with more than `SEGMENT_LOOKUPS` literal segments
         (`calls_long`), which the delta may miss a match for."""
-        notes = [f"{name}: {n}" for name in ("routes_skipped", "calls_skipped") if (n := self.skipped.get(name, 0))]
+        notes = [f"{name}: {n}" for name in ("routes_skipped", "calls_skipped", "calls_unresolved")
+                 if (n := self.skipped.get(name, 0))]
         if len(self.routes) > MAX_ROUTES:
             notes.append(f"routes_cut: {len(self.routes) - MAX_ROUTES}")
             del self.routes[MAX_ROUTES:]

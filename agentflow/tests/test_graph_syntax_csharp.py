@@ -303,6 +303,20 @@ def test_a_declarator_list_binds_each_name_and_an_invalid_name_is_dropped_and_co
     assert f.notes == ("dropped 1 binds with names outside [A-Za-z0-9_$.]",)
 
 
+def test_an_at_that_is_not_the_single_leading_one_is_still_dropped_and_counted(exact):  # issue 141
+    from types import SimpleNamespace
+
+    from agentflow.graph_model import ident
+    from agentflow.graph_syntax_csharp import Walk
+
+    def name(text: str) -> str:
+        return Walk.name_text(SimpleNamespace(text=lambda _node: text), None)
+
+    assert name("@event") == "event" and ident(name("@event")) == "event"
+    for written in ("@@x", "a@b", "x@"):
+        assert ident(name(written)) is None  # only one leading `@` is stripped, so these still fail `ident`
+
+
 def test_minimal_api_lambda_is_a_definition(exact):
     src = b'using System;\n\napp.MapGet("/x", (IOrderService s) => s.Find(1));\n'  # the lambda is on line 3
     f = exact.parse("Program.cs", "csharp", src)
