@@ -7,6 +7,10 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+### Fixed
+
+- The background graph refresh rebuilds an index that another engine version built even when the base commit has not moved, so an upgrade's readers (and the Domain map's edges) reach it without a new commit (#139).
+
 ## [3.55] - 2026-12-08
 
 ### Changed

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import itertools
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -93,6 +94,24 @@ def test_nothing_moved_builds_nothing(repos, monkeypatch):
     status = refresh.read_status()
     assert status is not None and status.running is False
     assert {row.state for row in rows().values()} == {"current"}
+
+
+def test_a_store_from_an_older_engine_is_rebuilt_at_an_unmoved_commit(repos):
+    """Issue 139: a store its engine's readers no longer trust was never rebuilt while the base stayed put."""
+    refresh.run_pass()
+    store = graph_store.path_for(pack.state_dir(repos.lib))
+    with sqlite3.connect(store) as conn:
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('engine', '0.0.1')")
+    conn.close()
+
+    result = refresh.run_pass()
+
+    assert result is not None
+    assert result.built == tuple(repos.ids(repos.lib))
+    assert rows()[member_id(repos.lib)].state == "built"
+    with sqlite3.connect(store) as conn:
+        assert dict(conn.execute("SELECT key, value FROM meta"))["engine"] == pack.ENGINE_VERSION
+    conn.close()
 
 
 def test_moved_base_builds_and_relinks(repos):

@@ -169,13 +169,15 @@ class PassResult:
     notes: tuple[str, ...]
 
 
-def _facts(path: Path, store: Path) -> tuple[str, float | None, int]:
+def _facts(path: Path, store: Path) -> tuple[str, float | None, int, bool]:
     """What the store at `store` says: the commit it indexes ("" when it has none, or is missing or unusable), its
-    `built_at` and how many files the extractors cut or dropped. The store is untrusted input; never raises."""
+    `built_at`, how many files the extractors cut or dropped, and whether another engine version built it (its
+    cached facts are then not trusted, so it is rebuilt at the same commit). The store is untrusted input; never
+    raises."""
     try:
         conn = graph_store.open_read(store, checkout=pack.checkout_root(path))
     except Exception:
-        return "", None, 0
+        return "", None, 0, False
     try:
         meta = graph_store.meta(conn)
         commit = meta.get("commit", "")
@@ -183,17 +185,18 @@ def _facts(path: Path, store: Path) -> tuple[str, float | None, int]:
             commit if _SHA.fullmatch(commit) else "",
             _float(meta.get("built_at")),
             sum(graph_store.dropped(conn).values()),
+            meta.get("engine") != pack.ENGINE_VERSION,
         )
     except Exception:
-        return "", None, 0
+        return "", None, 0, False
     finally:
         conn.close()
 
 
 def _entry(ident: str, label: str, path: Path, store: Path, base_branch: str, build: Callable[[], object]) -> _Entry:
     base = graph_git.base_commit(path, base_branch)
-    commit, built_at, dropped = _facts(path, store)
-    cand = graph_refresh.Candidate(ident, label, built_at, commit or None, base)
+    commit, built_at, dropped, stale = _facts(path, store)
+    cand = graph_refresh.Candidate(ident, label, built_at, commit or None, base, stale=stale)
     return _Entry(cand, path, store, build, commit=commit, built_at=built_at, dropped=dropped)
 
 
@@ -336,7 +339,7 @@ def _pass(repos: Sequence[Path], clock: Callable[[], float], now: Callable[[], f
     rows: list[graph_refresh.RepoStatus] = []
     for entry in entries:
         if entry.cand.id in built:
-            entry.commit, entry.built_at, entry.dropped = _facts(entry.path, entry.store)
+            entry.commit, entry.built_at, entry.dropped, _ = _facts(entry.path, entry.store)
         rows.append(_row(entry, entry.cand.id in built, errors.get(entry.cand.id), _behind(entry)))
     _write(graph_refresh.Status(False, started_at, now(), tuple(rows)), notes)
     failed = tuple(r.id for r in rows if r.state == "failed")
