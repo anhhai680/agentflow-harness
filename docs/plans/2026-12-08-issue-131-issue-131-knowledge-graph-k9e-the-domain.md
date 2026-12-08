@@ -690,7 +690,7 @@ Expected: PASS.
   - The refusal order and texts of spec §7, steps 1 to 5. Then the store-side checks: 409 `OFF`, 404 `NO_INDEX`, the target, then `expand needs a directory target` (400), then `expand must name a directory the index holds` (400), and for `domain` 404 `no such entity in the index` or `{"candidates": [...]}`.
   - `view=flow&why=1` passes `why=True` to `graph_walk.flow`, so the nodes' `why` lists are filled. Every other answer's `why` lists are `[]`.
 
-- [ ] **Step 1: Write the failing tests** (reuse `test_graph_view.py`'s `ask(query)` helper on a built fixture store):
+- [x] **Step 1: Write the failing tests** (reuse `test_graph_view.py`'s `ask(query)` helper on a built fixture store):
 
 ```python
 @pytest.mark.parametrize("query,text", [
@@ -738,21 +738,21 @@ def test_old_queries_unchanged_but_for_source_and_why():
     ...
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_view.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** the checks in spec §7's order. `expand` is the only name that may repeat. Each value is checked with `normal_expand` with no store open, and against `expand_held` after the target resolves. A lone surrogate is caught as `UnicodeEncodeError` and refused with the same text.
+- [x] **Step 3: Implement** the checks in spec §7's order. `expand` is the only name that may repeat. Each value is checked with `normal_expand` with no store open, and against `expand_held` after the target resolves. A lone surrogate is caught as `UnicodeEncodeError` and refused with the same text.
 
-- [ ] **Step 4: Run them and see them pass**
+- [x] **Step 4: Run them and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_view.py agentflow/tests/test_dashboard.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Security review.** Ask the `security-auditor` agent to review the new parameter checks for an echoed value, a path opened from browser text, or a store opened before a 400. Fix what it confirms.
+- [x] **Step 5: Security review.** Ask the `security-auditor` agent to review the new parameter checks for an echoed value, a path opened from browser text, or a store opened before a 400. Fix what it confirms.
 
-- [ ] **Step 6: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 6: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
 ---
 
