@@ -304,7 +304,8 @@ phases:                         # the main workflow, in order; --from/--to on th
       - &fix_findings                                                 # then carry that plan out; the runner commits
         {id: fix_findings, lanes: [feature, bug], skill: receiving-code-review, role: build,
          prompt: fix_findings.md, brief: .claude/skills/receiving-code-review/SKILL.md,
-         when: refine_round, gates: verify, fix_loop: true, commit: true, message: "Fix findings"}
+         when: refine_round, gates: verify, gate_tier: affected,   # the tests the fix changed; CI runs the full suite
+         fix_loop: true, commit: true, message: "Fix findings"}
                                              # (the reviews are read-only: their findings are fixed above, then re-checked)
       - {id: branch_review, lanes: [feature, bug], skill: requesting-code-review, role: review,
          prompt: branch_review.md, brief: .claude/skills/requesting-code-review/code-reviewer.md,
@@ -320,12 +321,14 @@ phases:                         # the main workflow, in order; --from/--to on th
         gates: setup                         # the environment, before the merged tree is checked
         sync: {id: sync, skill: systematic-debugging, role: plan, prompt: sync_conflicts.md,
                brief: .claude/skills/systematic-debugging/SKILL.md, gates: verify, fix_loop: true,
+               gate_tier: affected,           # the merged tree runs only the tests it changed; CI's `test` runs the full suite
                human_paths: ["**/uv.lock"]}   # conflicts here (and in security paths) are a human's
       - id: ci                               # every lane: wait for CI, fix what fails, gh pr ready. Never merges
         type: ci
         gates: setup                         # the environment, before a fix session runs the verify gates
         fix: {id: fix, skill: systematic-debugging, role: plan, prompt: ci_fix.md,
               brief: .claude/skills/systematic-debugging/SKILL.md, gates: verify, fix_loop: true,
+              gate_tier: affected,            # the tests the fix changed; CI reruns the full suite on the pushed fix
               forbid: [".github/workflows/**"], commit: true, message: "Fix CI failures"}
     resolve: true
     model: haiku
