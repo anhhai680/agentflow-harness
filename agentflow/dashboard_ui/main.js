@@ -8,7 +8,7 @@ const dirty = { board: true, agents: true, inbox: false, runs: new Set() };
 let boardRefreshMs = 2000;  // `/api/info`'s board_refresh_s, once it answers
 
 async function refreshBoardNow() {
-  if (nothingToShow(ui.repos, ui.multi, ui.repo)) { $("summary").textContent = NO_REPO_TEXT; return; }  // the flags stay for when one comes
+  if (nothingToShow(ui.repos, ui.multi, ui.repo)) { setSummary(NO_REPO_TEXT, false); return; }  // the flags stay for when one comes
   const repo = ui.repo;  // a switch while the fetches run makes what they bring another repository's
   const which = viewRepo();  // the Inbox and Agents: every repository (null) or the selected one, as of this round
   const wantBoard = dirty.board;
@@ -36,7 +36,7 @@ const roundDraw = {
     const text = "Could not load: " + err.message;
     if (name === "inbox") inboxFailed(text);
     else if (name === "agents") $("agents-summary").textContent = text;
-    else $("summary").textContent = text;
+    else setSummary(text, false);
   },
 };
 
@@ -142,6 +142,7 @@ function show(view, where) {
     $("tab-" + name).setAttribute("aria-pressed", String(view === name));
   }
   $("run-view").hidden = view !== "run";
+  $("board-filters").hidden = view !== "board";  // the Board's filters live in the header, so only the Board shows them
   if (view === "run") return;
   try { localStorage.setItem("agentflow-view", view); } catch (err) { console.warn("agentflow: local storage unavailable", err); }
   if (view === "settings" && TOKEN) {  // read again on entering (or with nothing loaded), never on a click inside; unsaved edits stay
@@ -194,6 +195,15 @@ function route() {
 function shownRoute() {
   if (ui.view === "run" && ui.run) return { view: "run", run: ui.run.id, tab: ui.run.tab, sub: ui.run.sub };
   return { view: ui.view, query: ui.boardQuery };
+}
+
+// The header's height (its second row wraps on a narrow window; the usage note can add a line) is the offset the sticky
+// panels below it (the Settings nav, the Graph panel) sit at. Without a ResizeObserver the CSS default stands.
+if (typeof ResizeObserver === "function") {
+  const header = document.querySelector("header");
+  if (header) new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--header-h", Math.ceil(header.getBoundingClientRect().height) + "px");
+  }).observe(header);
 }
 
 restoreMetricsChoice();
@@ -253,6 +263,6 @@ if (TOKEN) {
     repoRefresh();
   }, 30000);
 } else {
-  $("summary").textContent = "No token: open the URL printed by `agentflow dashboard` (it ends in #token=...).";
+  setSummary("No token: open the URL printed by `agentflow dashboard` (it ends in #token=...).", false);
   $("live").textContent = "offline";
 }

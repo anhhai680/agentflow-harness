@@ -1258,6 +1258,17 @@ def test_the_header_inbox_count_is_only_set_from_a_view_on_a_page_of_one():
     assert js(["inbox.js"], "[inboxBadgeCount({items: [1, 2]}, false), inboxBadgeCount({items: [1, 2]}, true)]", None) == [2, None]
 
 
+def test_the_inbox_badge_is_the_bare_number_and_the_tab_says_it():
+    got = js(["inbox.js"], """var made = {"inbox-count": {textContent: "", hidden: true}, "tab-inbox": {title: "Inbox"}};
+      $ = (id) => made[id] || null;
+      const seen = () => [made["inbox-count"].textContent, made["inbox-count"].hidden, made["tab-inbox"].title];
+      setInboxBadge(3); const three = seen(); setInboxBadge(0); const zero = seen(); setInboxBadge(1234);
+      [three, zero, seen()]""", None)
+    assert got == [["3", False, "Inbox: 3 waiting on you"], ["", True, "Inbox: nothing waiting on you"],
+                   ["1234", False, "Inbox: 1234 waiting on you"]]
+    assert js(["inbox.js"], "$ = () => null; setInboxBadge(2); 'ok'", None) == "ok"  # no header: no throw
+
+
 def test_a_repositorys_failed_read_is_a_line_of_text_naming_it():
     errors = [{"repo": "a", "error": "events.jsonl: bad line 3"}, {"repo": "gone", "error": "<b>x</b>"}]
     got = js([PAGE_STUB, "core.js", "repos.js"], """(() => {
@@ -1316,9 +1327,50 @@ def test_a_part_that_throws_while_drawing_is_that_parts_failure_only():
 
 APPLY_STUBS = """var settings = {request: 0, data: null, edits: new Map(), yamlDirty: false}, lastActivity = new Map(), dirty = {runs: new Set()};
   var closed = [], els = {dlg: {open: true, close() { this.open = false; closed.push("dlg"); }}, columns: {replaceChildren() {}},
-    needs: {replaceChildren() {}}, summary: {}};
+    needs: {replaceChildren() {}}, summary: {classList: {toggle() {}}}};
   document.getElementById = (id) => els[id] || null;
   closePeek = () => {}; disarmBacklog = () => {}; renderRepos = () => {}; loadInfo = () => {}; boardRefresh = () => {};"""
+
+SUMMARY_NODE = """var made = {summary: {textContent: "", title: "", cls: new Set(),
+    classList: {toggle(c, on) { on ? made.summary.cls.add(c) : made.summary.cls.delete(c); }}}};
+  document.getElementById = (id) => made[id] || null;
+  const seen = () => [made.summary.textContent, made.summary.title, [...made.summary.cls]];"""
+
+
+def test_set_summary_cuts_only_the_counts_line():
+    got = js([PAGE_STUB, "core.js"], SUMMARY_NODE + """
+      setSummary("done 27 · running 2", true); const counts = seen();
+      setSummary("Could not load: HTTP 500", false); [counts, seen()]""", None)
+    assert got == [["done 27 · running 2", "done 27 · running 2", ["cut"]], ["Could not load: HTTP 500", "", []]]
+
+
+def test_a_repository_switch_leaves_no_summary_tooltip():
+    got = js([PAGE_STUB, "core.js", "repos.js"], APPLY_STUBS + """
+      els.summary = {textContent: "", title: "", c: new Set(), classList: {toggle(k, on) { on ? els.summary.c.add(k) : els.summary.c.delete(k); }}};
+      ui.repo = "a"; setSummary("done 3 · running 1", true); applyRepo("b");
+      [els.summary.textContent.startsWith("loading"), els.summary.title, [...els.summary.c]]""", None)
+    assert got == [True, "", []]
+
+
+def test_no_ui_script_writes_the_summary_but_set_summary():
+    for name in ("core.js", "board.js", "repos.js", "main.js"):
+        source = (ENGINE / "dashboard_ui" / name).read_text(encoding="utf-8")
+        assert '$("summary").textContent' not in source, name
+    assert "setSummary(" in (ENGINE / "dashboard_ui" / "board.js").read_text(encoding="utf-8")
+
+
+def test_the_board_filters_show_on_the_board_only():
+    src = (ENGINE / "dashboard_ui" / "main.js").read_text(encoding="utf-8")
+    part = src[src.index("const VIEWS"):src.index("\n}\n", src.index("function show(")) + 2]
+    got = js([PAGE_STUB, "core.js"], """var nodes = {};
+      document.getElementById = (id) => (nodes[id] = nodes[id] || {hidden: false, a: {}, setAttribute(k, v) { this.a[k] = v; }});
+      var setInboxKeys = () => {};
+      """ + part + """
+      ["board", "inbox", "settings", "graph", "run"].map((v) => { show(v);
+        return [v, nodes["board-filters"].hidden, nodes["tab-inbox"].a["aria-pressed"], nodes["tab-settings"].a["aria-pressed"]]; })""", None)
+    assert got == [["board", False, "false", "false"], ["inbox", True, "true", "false"],
+                   ["settings", True, "false", "true"], ["graph", True, "false", "false"],
+                   ["run", True, "false", "false"]]
 
 
 def test_a_repository_switch_closes_an_open_dialog():

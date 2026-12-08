@@ -28,6 +28,15 @@ const ui = { view: "board", peek: null, run: null, board: null, agents: null, wo
   // the Inbox and Agents show every repository
   repo: null, repos: null, multi: false, allRepos: true };
 const $ = (id) => document.getElementById(id);
+// The one writer of the header's `#summary`. The Board's counts line (`cut` true) is cut to one line, so it keeps the full
+// text as its tooltip; a notice ("loading…", "Could not load: …", no token) is never cut and has no tooltip.
+function setSummary(text, cut) {
+  const node = $("summary");
+  if (!node) return;
+  node.textContent = text;
+  node.title = cut ? text : "";
+  node.classList.toggle("cut", !!cut);
+}
 const workLabel = (lane) => (ui.board && ui.board.lane_labels[lane]) || lane;  // a lane with no label, or an old run's, shows its name
 
 // ------------------------------------------------------------------ live updates that keep the reader's place
