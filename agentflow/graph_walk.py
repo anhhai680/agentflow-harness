@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import dataclasses
 import sqlite3
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, field
 
 from agentflow import graph_http, graph_impact, graph_link, graph_links, graph_store
 from agentflow.doctor import printable
@@ -63,6 +64,7 @@ class DNode:
     branches: int = 0  # flow: the distinct `binds` targets when there are two or more, else 0
     cut: int = 0  # flow: the distinct step targets of this node that the depth or the cap left out
     why: tuple[Why, ...] = ()  # flow, `--why` only
+    source: str = ""  # K9e: the checked key of the route or other node a domain entity was reached from, else ""
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,8 @@ class Subgraph:
     fallback: tuple[str, ...] = ()  # flow: the languages whose files used the no-call-facts rules, sorted
     more: int = 0  # flow: distinct nodes found past `max_nodes`, up to the hard stop
     here: str = ""  # flow: this repository's `graph_impact.label`, set only when the walk crossed into a repository
+    attrs: Mapping[str, Mapping[str, object]] = field(default_factory=dict)  # K9e: DNode.key -> a dir node's attrs (the collapsed module)
+    dropped: tuple[tuple[str, int], ...] = ()  # K9e: (dir cluster label, nodes the cut dropped there), sorted by label
 
 
 @dataclass(frozen=True)
@@ -259,7 +263,7 @@ def _roots(conn: sqlite3.Connection, root: Target, limit: int) -> tuple[list[Nod
     return nodes, prefix.rstrip("/") or ".", False
 
 
-def module(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int) -> Subgraph:
+def _module_files(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int) -> Subgraph:
     """The module view (§2): the module's files, then by layer the files they import and the files that import or
     test them, up to `depth`, with symbol references collapsed to file level. Stops at `HARD_STOP * max_nodes`."""
     limit = HARD_STOP * max_nodes
@@ -289,6 +293,195 @@ def module(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int) -
         edges.setdefault((src, dst, "references"), DEdge(src, dst, "references", "references", True))
     kept = tuple(e for k, e in sorted(edges.items()) if e.src in nodes and e.dst in nodes and e.src != e.dst)
     return Subgraph("module", tuple(nodes.values()), kept, (_indexed(conn, ""),), stopped)
+
+
+# --- the shared cut and the collapsed module (K9e §6) ---
+
+EXPAND_MAX = 8  # the most `expand` directories one module walk takes
+EXPAND_TEXT_MAX = 512  # the longest `expand` value
+COLLAPSE_FILES_MAX = 5000  # the files a collapsed walk reads the links of; a repository with more says it stopped
+DIR = "dir:"  # a `dir` node's key prefix: the node is drawn only, never stored
+EXPAND_DIR_TEXT = "expand needs a directory target"
+EXPAND_HELD_TEXT = "expand must name a directory the index holds"
+
+
+def normal_expand(value: str) -> str | None:
+    """An `expand` value as `<dir>/`, or None when it cannot be a repository-relative directory: blank, longer than
+    `EXPAND_TEXT_MAX`, starting with `/`, or with an empty, `.` or `..` segment. Text only: nothing is opened."""
+    if not isinstance(value, str) or not value or len(value) > EXPAND_TEXT_MAX or value.startswith("/"):
+        return None
+    text = value[:-1] if value.endswith("/") else value
+    if any(part in ("", ".", "..") for part in text.split("/")):
+        return None
+    return text + "/"
+
+
+def _held(paths: Collection[str], prefix: str) -> bool:
+    return any(path.startswith(prefix) for path in paths)
+
+
+def expand_held(conn: sqlite3.Connection, value: str) -> bool:
+    """Whether `value` names a directory the index holds: a path in `graph_store.files` starts with it as `<dir>/`."""
+    prefix = normal_expand(value)
+    return prefix is not None and _held(graph_store.files(conn), prefix)
+
+
+def cut(nodes: list[DNode], edges: list[DEdge], max_nodes: int, first: Collection[str] = ()
+        ) -> tuple[list[DNode], list[DEdge], int, tuple[tuple[str, int], ...]]:
+    """The cut both module and domain use: the nodes in `first`, then the highest degree (the sum of `count` over all of
+    `edges`, before the cut; ties to the key), at most `max_nodes` of them, in `nodes` order. Every edge between kept
+    nodes stays. Returns `(kept, kept edges, nodes cut, (dir cluster label, nodes cut there) sorted by label)`; a cut
+    node with a `path` is counted under graph_diagram's cluster label of it."""
+    from agentflow.graph_diagram import clean, directory
+
+    degree = {n.key: 0 for n in nodes}
+    for e in edges:
+        if e.src in degree:
+            degree[e.src] += e.count
+        if e.dst in degree:
+            degree[e.dst] += e.count
+    ahead = set(first)
+    ranked = sorted(nodes, key=lambda n: (n.key not in ahead, -degree[n.key], n.key))
+    keep = {n.key for n in ranked[: max(max_nodes, 0)]}
+    kept = [n for n in nodes if n.key in keep]
+    gone = Counter(clean(directory(n.path)) for n in nodes if n.key not in keep and n.path)
+    return (kept, [e for e in edges if e.src in keep and e.dst in keep], len(nodes) - len(kept),
+            tuple(sorted(gone.items())))
+
+
+def _expanded(conn: sqlite3.Connection, root: Target | None, expand: tuple[str, ...]) -> frozenset[str]:
+    """The `<dir>/` values of `expand`, after the checks; ValueError (the fixed texts) when one fails."""
+    if root is not None and root.node is not None:
+        raise ValueError(EXPAND_DIR_TEXT)
+    values = {normal_expand(value) for value in expand}
+    if None in values or len(values) > EXPAND_MAX:
+        raise ValueError(EXPAND_HELD_TEXT)
+    held = graph_store.files(conn)
+    if not all(_held(held, value) for value in values if value is not None):
+        raise ValueError(EXPAND_HELD_TEXT)
+    return frozenset(value for value in values if value is not None)
+
+
+def _inside_key(path: str, prefix: str, expanded: frozenset[str]) -> str:
+    """The key a file under `prefix` is drawn as: "" for itself, else the `dir:` key of the first directory on its
+    way down that `expanded` leaves closed."""
+    here = prefix
+    for part in path[len(prefix):].split("/")[:-1]:
+        here = here + part + "/"
+        if here not in expanded:
+            return DIR + here[:-1]
+    return ""
+
+
+def _dir_attrs(paths: list[str], dirs: set[str]) -> dict[str, dict[str, object]]:
+    """`{"path", "files", "dirs"}` of each `dir:` key of `dirs`: the indexed files under it at any depth and its direct
+    subdirectories, counted over `paths`."""
+    files: Counter[str] = Counter()
+    below: dict[str, set[str]] = {d: set() for d in dirs}
+    for path in paths:
+        parts = path.split("/")
+        here = ""
+        for i, part in enumerate(parts[:-1]):
+            here += part + "/"
+            if here in below:
+                files[here] += 1
+                if i + 2 < len(parts):  # the next part is a directory, not the file's name
+                    below[here].add(here + parts[i + 1] + "/")
+    return {DIR + d[:-1]: {"path": d, "files": files[d], "dirs": len(below[d])} for d in dirs}
+
+
+def _collapsed(conn: sqlite3.Connection, root: Target | None, depth: int, max_nodes: int,
+               expand: tuple[str, ...]) -> Subgraph:
+    """The collapsed module (§6): the root's files as themselves and its subdirectories as `dir` nodes, a directory in
+    `expand` replaced by its own children; the files outside the root that its files reach within `depth` hops are
+    drawn as their top-level directory (or themselves, at the root). An edge is the sum of the file edges between the
+    drawn nodes, per kind. The cut keeps the root's own children first."""
+    from agentflow.graph_diagram import clean
+
+    expanded = _expanded(conn, root, expand)
+    prefix = "" if root is None else root.prefix
+    limit = HARD_STOP * max_nodes
+    paths = sorted(p for p, row in graph_store.files(conn).items() if row.state == "indexed")
+    under = [p for p in paths if p.startswith(prefix)]
+    stopped = len(under) > COLLAPSE_FILES_MAX
+    nodes: dict[str, DNode] = {}
+    file_key: dict[str, str] = {}
+
+    def draw(file: Node, layer: int) -> str:
+        """The key `file` is drawn as, its node made when it is the first one there."""
+        if file.path.startswith(prefix):
+            key = _inside_key(file.path, prefix, expanded)
+        else:
+            key = DIR + file.path.split("/")[0] if "/" in file.path else ""
+        shown = key[len(DIR):] if key else file.path
+        if key and key not in nodes:
+            nodes[key] = DNode(key, "dir", clean(shown.rpartition("/")[2]), layer, path=shown)
+        elif not key and file.id not in nodes:
+            nodes[file.id] = DNode(file.id, file.kind, _label(file), layer, path=_path(file))
+        file_key[file.id] = key or file.id
+        return file_key[file.id]
+
+    frontier: list[Node] = []
+    for path in under[:COLLAPSE_FILES_MAX]:
+        found = [n for n in graph_store.nodes_at(conn, path) if n.kind in FILE_KINDS]
+        if found:
+            draw(found[0], 0)
+            frontier.append(found[0])
+    seen = {n.id for n in frontier}
+    file_edges: dict[tuple[str, str, str], bool] = {}
+    refs: set[tuple[str, str]] = set()
+    for layer in range(1, depth + 1):
+        found_far: dict[str, Node] = {}
+        for here in frontier:
+            linked, lifted = _links_of(conn, here)
+            for far, edge in linked:
+                file_edges.setdefault((edge.src, edge.dst, edge.kind), edge.heuristic)
+                if far.id not in seen:
+                    found_far[far.id] = far
+            refs.update((a.id, b.id) for a, b in lifted)
+        frontier = []
+        for far_id in sorted(found_far):
+            if len(frontier) >= limit:
+                stopped = True
+                break
+            seen.add(far_id)
+            draw(found_far[far_id], layer)
+            frontier.append(found_far[far_id])
+    sums: dict[tuple[str, str, str], list] = {}
+    for (src, dst, kind), heuristic in file_edges.items():
+        _tally(sums, file_key, src, dst, kind, heuristic)
+    for src, dst in refs:
+        _tally(sums, file_key, src, dst, "references", True)
+    edges = [DEdge(src, dst, kind, kind if n == 1 else f"{kind} x{n}", heuristic, count=n)
+             for (src, dst, kind), (n, heuristic) in sorted(sums.items())]
+    ordered = sorted(nodes.values(), key=lambda n: n.key)
+    kept, kept_edges, more, dropped = cut(ordered, edges, max_nodes, [n.key for n in ordered if n.layer == 0])
+    dirs = {n.path + "/" for n in kept if n.kind == "dir"}
+    attrs = _dir_attrs(paths, dirs)
+    return Subgraph("module", tuple(kept), tuple(kept_edges), (_indexed(conn, ""),), stopped, more=more,
+                    attrs=attrs, dropped=dropped)
+
+
+def _tally(sums: dict[tuple[str, str, str], list], file_key: Mapping[str, str], src: str, dst: str, kind: str,
+           heuristic: bool) -> None:
+    """Add one file edge to the drawn edge between the nodes its ends are drawn as (none when an end is not drawn or both
+    are one node)."""
+    a, b = file_key.get(src), file_key.get(dst)
+    if a is None or b is None or a == b:
+        return
+    row = sums.setdefault((a, b, kind), [0, True])
+    row[0] += 1
+    row[1] = row[1] and heuristic
+
+
+def module(conn: sqlite3.Connection, root: Target | None, depth: int, max_nodes: int, *,
+           expand: tuple[str, ...] = ()) -> Subgraph:
+    """The module view (§2, K9e §6). With a `root` and no `expand`, the files walk (`_module_files`); with no `root`
+    (the whole repository) or with `expand`, the collapsed one. A node `root` with `expand`, or an `expand` that is more
+    than `EXPAND_MAX` values or a directory the index does not hold, raises ValueError (the callers refuse first)."""
+    if root is not None and not expand:
+        return _module_files(conn, root, depth, max_nodes)
+    return _collapsed(conn, root, depth, max_nodes, expand)
 
 
 def _flow_label(node: Node) -> str:

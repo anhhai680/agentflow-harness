@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import builtins
+import dataclasses
 import os
 import re
 import sqlite3
 
 import pytest
+import test_graph_build as tgb
 import test_graph_cli as cli
 import test_graph_context as ctx
-from conftest import run_git
+from conftest import PYTHON_CONFIG, run_git
 
 from agentflow import graph_build, graph_impact, graph_store, graph_walk
-from agentflow.config import load_config
-from agentflow.graph_walk import Ambiguous, Indexed, Missing, Target
+from agentflow.config import GraphPolicy, load_config
+from agentflow.graph_walk import Ambiguous, DEdge, DNode, Indexed, Missing, Target
 
 graph_repo = ctx.graph_repo  # the trace tests build on the context layer's repositories (backlog, specs, runs)
 graph_repo_with_runs = ctx.graph_repo_with_runs
@@ -537,3 +539,131 @@ def test_repos_edges_carry_the_group_count():
     sub = graph_walk.repos(graph_links.LinkSet({"lib": repo("lib"), "app": repo("app")}, {}, rows))
     got = {(e.src, e.dst, e.label, e.heuristic, e.count) for e in sub.edges}
     assert got == {("repo:app", "repo:lib", "module x3", False, 3), ("repo:app", "repo:lib", "module x1", True, 1)}
+
+
+# --- the collapsed module and the shared cut (K9e §6) ---
+
+SMALL = {
+    "src/a/x.py": b"from src.b.y import f\n",
+    "src/b/y.py": b"def f():\n    return 1\n",
+    "src/b/z/w.py": b"def w():\n    return 2\n",
+    "docs/r.md": b"# R\n",
+    "top.py": b"from src.a.x import f\n",
+}
+
+
+@pytest.fixture(scope="module")
+def small(tmp_path_factory):
+    root = tgb.make_repo(tmp_path_factory.mktemp("small"), SMALL)
+    cfg = dataclasses.replace(load_config(PYTHON_CONFIG), graph=GraphPolicy(enabled=True))
+    graph_build.build(root, cfg, download=False)
+    handle = graph_store.open_read(cli.store_of(root))
+    yield handle
+    handle.close()
+
+
+def drawn(sub) -> dict[str, DNode]:
+    return {n.key: n for n in sub.nodes}
+
+
+def test_a_directory_target_without_expand_is_the_old_walk(small):
+    sub = graph_walk.module(small, target(small, "module", "src"), 1, 60)
+    assert sub.attrs == {} and sub.dropped == () and sub.more == 0
+    assert {n.kind for n in sub.nodes} == {"file"}  # files only: no dir node
+    assert {n.path for n in sub.nodes if n.group} == {"src/a/x.py", "src/b/y.py", "src/b/z/w.py"}
+    assert {n.path for n in sub.nodes} == {"src/a/x.py", "src/b/y.py", "src/b/z/w.py", "top.py"}
+    assert all(n.group == "module src" for n in sub.nodes if n.layer == 0)
+
+
+def test_the_whole_repository_draws_top_level_dirs_and_root_files(small):
+    sub = graph_walk.module(small, None, 1, 60)
+    assert {(n.kind, n.label) for n in sub.nodes} == {("dir", "src"), ("dir", "docs"), ("file", "file top.py")}
+    assert sub.attrs["dir:src"] == {"path": "src/", "files": 3, "dirs": 2}
+    assert sub.attrs["dir:docs"] == {"path": "docs/", "files": 1, "dirs": 0}
+    src = drawn(sub)["dir:src"]
+    assert (src.kind, src.path, src.layer) == ("dir", "src", 0)
+    top = next(n for n in sub.nodes if n.kind == "file")
+    assert [(e.src, e.dst, e.kind, e.count) for e in sub.edges] == [(top.key, "dir:src", "imports", 1)]
+    assert sub.view == "module" and not sub.stopped and sub.more == 0 and sub.dropped == ()
+
+
+def test_expand_opens_in_place_nested(small):
+    sub = graph_walk.module(small, None, 1, 60, expand=("src/", "src/b"))
+    assert {n.key for n in sub.nodes if n.kind == "dir"} == {"dir:docs", "dir:src/a", "dir:src/b/z"}
+    assert {n.path for n in sub.nodes if n.kind == "file"} == {"top.py", "src/b/y.py"}
+    assert sub.attrs["dir:src/b/z"] == {"path": "src/b/z/", "files": 1, "dirs": 0}
+    out = [x for x in sub.edges if x.src == "dir:src/a"]
+    assert [(x.kind, x.count) for x in out] == [("imports", 1)]
+    assert [n.label for n in sub.nodes if n.key == "dir:src/a"] == ["a"]
+
+
+def test_expand_that_names_no_drawn_dir_changes_nothing(small):
+    plain = graph_walk.module(small, None, 1, 60)
+    assert graph_walk.module(small, None, 1, 60, expand=("src/b/",)) == plain  # src is not open
+    assert graph_walk.module(small, None, 1, 60, expand=("src/", "src/")) == graph_walk.module(
+        small, None, 1, 60, expand=("src/",))
+
+
+def test_a_directory_root_draws_its_children_and_the_outside_as_top_level_nodes(small):
+    sub = graph_walk.module(small, target(small, "module", "src/b"), 1, 60, expand=("src/b/",))
+    assert {n.key for n in sub.nodes if n.kind == "dir"} == {"dir:src/b/z", "dir:src"}  # src: x.py reaches y.py
+    inside = {n.path for n in sub.nodes if n.layer == 0}
+    assert inside == {"src/b/y.py", "src/b/z"}
+    assert [n.layer for n in sub.nodes if n.key == "dir:src"] == [1]
+    assert {(e.src, e.dst, e.kind) for e in sub.edges if e.dst != e.src} == {
+        ("dir:src", next(n.key for n in sub.nodes if n.path == "src/b/y.py"), "imports")}
+
+
+def test_an_outside_file_at_the_repository_root_is_drawn_as_itself(small):
+    sub = graph_walk.module(small, target(small, "module", "src/a"), 1, 60, expand=("src/a/",))
+    assert {n.path for n in sub.nodes} == {"src/a/x.py", "top.py", "src"}
+    assert [n.key for n in sub.nodes if n.path == "src"] == ["dir:src"]
+
+
+def test_expand_on_a_file_target_or_unknown_dir_raises(small):
+    with pytest.raises(ValueError, match="expand needs a directory target"):
+        graph_walk.module(small, target(small, "module", "top.py"), 1, 60, expand=("src/",))
+    for bad in (("nope/",), ("../x",), ("",), ("src/a/x.py",), tuple(f"src/{i}/" for i in range(9))):
+        with pytest.raises(ValueError, match="expand must name a directory the index holds"):
+            graph_walk.module(small, None, 1, 60, expand=bad)
+    graph_walk.module(small, None, 1, 60, expand=("src/", "src", "docs/") * 3)  # duplicates count once
+
+
+def test_expand_held_and_normal_expand(small):
+    assert graph_walk.expand_held(small, "src") and graph_walk.expand_held(small, "src/b/")
+    assert not graph_walk.expand_held(small, "sr") and not graph_walk.expand_held(small, "src/a/x.py")
+    assert not graph_walk.expand_held(small, "../src")
+
+
+def test_normal_expand():
+    assert graph_walk.normal_expand("a") == graph_walk.normal_expand("a/") == "a/"
+    assert graph_walk.normal_expand("a/b") == "a/b/"
+    assert [graph_walk.normal_expand(v) for v in ("", "/a", "a//b", "./a", "a/../b", "x" * 513, "/", "a//")] == [None] * 8
+    assert graph_walk.normal_expand("x" * 512) == "x" * 512 + "/"
+
+
+def test_the_collapsed_walk_cuts_by_degree_and_keeps_the_targets_children(small, monkeypatch):
+    sub = graph_walk.module(small, None, 1, 2)
+    assert len(sub.nodes) == 2 and sub.more == 1
+    assert {n.key for n in sub.nodes} == {"dir:src", next(n.key for n in sub.nodes if n.kind == "file")}  # degree 1: docs cut
+    assert sub.dropped == ((".", 1),)  # a top-level dir clusters under "." like a file at the root
+    assert all(e.src in drawn(sub) and e.dst in drawn(sub) for e in sub.edges)
+
+
+def test_the_cut_keeps_every_edge_between_kept_nodes_and_counts_per_cluster():
+    nodes = [DNode(f"n{i}", "file", f"n{i}", path=f"p{i % 3}/q/f{i}.py") for i in range(10)]
+    edges = [DEdge("n0", f"n{i}", "imports", "", False) for i in range(1, 10)] + [DEdge("n1", "n2", "imports", "", False)]
+    kept, kept_edges, cut_count, dropped = graph_walk.cut(nodes, edges, 3)
+    assert [n.key for n in kept] == ["n0", "n1", "n2"] and len(kept_edges) == 3 and cut_count == 7
+    assert dropped == (("p0/q", 3), ("p1/q", 2), ("p2/q", 2))  # n3 n6 n9 / n4 n7 / n5 n8
+
+
+def test_the_cut_counts_edge_weights_and_puts_first_ahead():
+    nodes = [DNode(k, "file", k, path=f"{k}/f.py") for k in ("a", "b", "c", "d")]
+    edges = [DEdge("a", "b", "imports", "", False, count=5), DEdge("c", "d", "imports", "", False, count=1)]
+    kept, _, more, _ = graph_walk.cut(nodes, edges, 2)
+    assert [n.key for n in kept] == ["a", "b"] and more == 2  # weight, not edge count
+    kept, _, _, _ = graph_walk.cut(nodes, edges, 2, first=("c", "d"))
+    assert [n.key for n in kept] == ["c", "d"]
+    kept, _, more, dropped = graph_walk.cut(nodes, edges, 9)
+    assert len(kept) == 4 and more == 0 and dropped == ()

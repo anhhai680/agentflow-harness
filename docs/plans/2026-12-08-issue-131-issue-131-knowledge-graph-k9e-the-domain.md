@@ -524,7 +524,7 @@ Expected: PASS.
   - `graph_diagram.DIR_ATTRS = ("path", "files", "dirs")`, `_ATTRS["dir"] = DIR_ATTRS`, with `files` and `dirs` in `_INT_ATTRS`. `Diagram.attrs` is copied from the Subgraph. `as_json` reads its `attrs` argument first, then `Diagram.attrs`. A `dir` node's `path` attr is cleaned with `graph_card.PATH_MAX`, not 80.
   - `as_json` adds `"source": n.source` and `"why": [{"kind", "ref"}]` (from `DNode.why`) to every node. With `Subgraph.dropped` set, each `dir` cluster's `more` is its dropped count, and a label whose nodes were all cut is listed after the clusters with kept nodes (ordered by count descending, then label), bounded by `CLUSTERS_MAX`. With `cluster=links`, every `more` is 0. `build`'s cut needs no change: the collapsed walk hands it at most `max_nodes` nodes, so it cuts nothing and its `more` is `sub.more`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```python
 # test_graph_walk.py, on a small store: src/a/x.py imports src/b/y.py; src/b/z/w.py; docs/r.md; top.py
@@ -581,19 +581,19 @@ def test_k9v_answers_unchanged_but_for_source_and_why():
 
   (`sub(...)` in `test_graph_diagram.py` gains `attrs`, `more` and `dropped` keywords.)
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_diagram.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** spec §6. The collapsed form reuses `_links_of` for each file under the root and lifts each end to the drawn node (file, `dir`, or the top-level `dir` of a file outside the root, or a root-level file itself). Each `(src, dst, kind)` is summed into `count`, and an edge inside one node is dropped. The cut runs in the walk with `first` set to the target's own children. The root is never a node.
+- [x] **Step 3: Implement** spec §6. The collapsed form reuses `_links_of` for each file under the root and lifts each end to the drawn node (file, `dir`, or the top-level `dir` of a file outside the root, or a root-level file itself). Each `(src, dst, kind)` is summed into `count`, and an edge inside one node is dropped. The cut runs in the walk with `first` set to the target's own children. The root is never a node.
 
-- [ ] **Step 4: Run them and see them pass**, plus the callers' suites:
+- [x] **Step 4: Run them and see them pass**, plus the callers' suites:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_diagram.py agentflow/tests/test_graph_view.py agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_mcp.py agentflow/tests/test_graph_flow_k9b.py --import-mode=prepend -q`
 Expected: PASS. Update only the snapshots that gained `source` and `why`, and change nothing else in them.
 
-- [ ] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
 ---
 
