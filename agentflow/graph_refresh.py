@@ -43,11 +43,13 @@ class Candidate:
     indexed: str | None  # the store's meta `commit`
     base: str | None  # graph_git.base_commit; None: no commit to index
     note: str | None = None  # a placement refusal: never built
+    stale: bool = False  # the store was built by another engine version: its readers' facts are not trusted
 
 
 def moved(c: Candidate) -> bool:
-    """The base branch is past what the store indexed, and the repository may be built."""
-    return c.base is not None and c.base != c.indexed and c.note is None
+    """The base branch is past what the store indexed, or the store's engine is not this one, and the repository may be
+    built."""
+    return c.base is not None and (c.base != c.indexed or c.stale) and c.note is None
 
 
 def due(cands: Sequence[Candidate]) -> list[Candidate]:

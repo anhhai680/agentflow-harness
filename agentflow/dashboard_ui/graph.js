@@ -7,7 +7,7 @@ const GRAPH_VIEWS = ["repos", "module", "flow-out", "flow-in", "domain", "card",
 const GRAPH_LISTS = { module: "dirs", "flow-out": "entries", "flow-in": "targets", domain: "entities" };  // the /api/graph/choices list each view picks from
 const GRAPH_VIEW_LABEL = { repos: "Workspace", module: "Module", "flow-out": "Flow out", "flow-in": "Flow in", domain: "Domain", card: "Card", trace: "Trace" };
 const GRAPH_PICKER_LABEL = { module: "Directory", "flow-out": "Entry point", "flow-in": "Target", domain: "Entity" };
-const GRAPH_COLOURS = ["kind", "repository", "directory", "cluster", "source"];
+const GRAPH_COLOURS = ["kind", "repository", "directory", "cluster", "source", "language", "pack", "indexed"];
 const EXPAND_MAX = 8;  // the directories one module answer may hold open (the server's own limit)
 const EXPAND_FULL = "At most 8 directories can be open.";
 const WHOLE_REPOSITORY = "(whole repository)";
@@ -700,7 +700,8 @@ function graphBody(answer, layout, tools) {
 // The head line (what is indexed, how fresh), then the map and its panel.
 function graphHead(answer) {
   const fresh = freshnessLine(graphUi.freshness);
-  return el("div", { class: "graph-head" }, indexedLine(answer), ...(fresh ? [fresh] : []));
+  const note = typeof answer.note === "string" && answer.note ? [el("p", { class: "muted graph-note", text: answer.note })] : [];
+  return el("div", { class: "graph-head" }, indexedLine(answer), ...(fresh ? [fresh] : []), ...note);
 }
 
 function drawGraph(answer, into) {

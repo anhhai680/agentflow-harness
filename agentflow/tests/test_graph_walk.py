@@ -538,7 +538,22 @@ def test_repos_edges_carry_the_group_count():
         row("h.py", "module", "py:toylib.h", "heuristic"),)
     sub = graph_walk.repos(graph_links.LinkSet({"lib": repo("lib"), "app": repo("app")}, {}, rows))
     got = {(e.src, e.dst, e.label, e.heuristic, e.count) for e in sub.edges}
-    assert got == {("repo:app", "repo:lib", "module x3", False, 3), ("repo:app", "repo:lib", "module x1", True, 1)}
+    assert got == {("repo:app", "repo:lib", "module", False, 4)}
+    assert sub.note == graph_walk.NO_SERVICE_LINKS
+
+
+def test_repos_edge_is_one_per_pair_and_a_declared_row_clears_the_note():
+    from agentflow import graph_links
+    from agentflow.graph_link import Row
+
+    def repo(rid):
+        return graph_links.RepoRow(rid, rid, "a" * 40, "2026-12-05T00:00:00Z", "d")
+
+    rows = (Row("lib", "lib/a", "lib/pyproject.toml", "py:toylib.a", "module", "app", "app/a.py", 3, "exact"),
+            Row("lib", "lib/r", "lib/openapi.yaml", "http:GET:/x/y", "http", "app", "app/b.py", 4, "heuristic"))
+    sub = graph_walk.repos(graph_links.LinkSet({"lib": repo("lib"), "app": repo("app")}, {}, rows))
+    assert [(e.label, e.heuristic, e.count) for e in sub.edges] == [("http, module", False, 2)]
+    assert sub.note == ""
 
 
 # --- the collapsed module and the shared cut (K9e §6) ---
@@ -595,6 +610,25 @@ def test_expand_opens_in_place_nested(small):
     out = [x for x in sub.edges if x.src == "dir:src/a"]
     assert [(x.kind, x.count) for x in out] == [("imports", 1)]
     assert [n.label for n in sub.nodes if n.key == "dir:src/a"] == ["a"]
+
+
+def test_a_lifted_reference_is_dropped_beside_an_import_between_the_same_nodes_and_kept_alone(small, monkeypatch):
+    node = lambda path: target(small, "module", path).node  # noqa: E731 - a throwaway lookup in a test
+    x, y, top = node("src/a/x.py"), node("src/b/y.py"), node("top.py")
+    real = graph_walk._links_of
+
+    def with_refs(conn, here):
+        linked, refs = real(conn, here)
+        # x -> y repeats the imports pair (src/a, src/b); top -> y is a pair with no import (top, src/b)
+        return linked, refs + ([(x, y)] if here.id == x.id else []) + ([(top, y)] if here.id == top.id else [])
+
+    monkeypatch.setattr(graph_walk, "_links_of", with_refs)
+    sub = graph_walk.module(small, None, 1, 60, expand=("src/",))
+    kinds = {(e.src, e.dst, e.kind) for e in sub.edges}
+    assert ("dir:src/a", "dir:src/b", "imports") in kinds
+    assert ("dir:src/a", "dir:src/b", "references") not in kinds
+    top_key = next(n.key for n in sub.nodes if n.path == "top.py")
+    assert (top_key, "dir:src/b", "references") in kinds
 
 
 def test_expand_that_names_no_drawn_dir_changes_nothing(small):
