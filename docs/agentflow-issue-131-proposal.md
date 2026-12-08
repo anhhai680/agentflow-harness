@@ -32,8 +32,8 @@ records are named here, not edited there"). In short:
 
 This spec also settles what the K9 proposal leaves to the slice: how tables, client state and `has` are stored, what
 the `domain` walk draws and cuts, when `module` collapses, `EXPAND_MAX`, the readers' limits, the new parameters'
-refusal texts and the `entities` list. Six points it cannot settle on its own are under "Open Questions" (the sixth
-from the API review).
+refusal texts and the `entities` list. Six points it could not settle on its own were put to a human and are recorded
+under "Open Questions" as resolved (Decisions 7 to 12).
 
 ## Objective
 
@@ -46,7 +46,7 @@ Today the index has no domain picture.
 - `graph_view.NAMES` (`graph_view.py:47`) has no `expand` or `why`, so `why=1` is refused as `unknown parameter why`.
 - `graph_choices.LISTS` (`graph_choices.py:29`) has no `entities`.
 - `dashboard_ui/graph.js:6`: the tabs are `repos, module, flow-out, flow-in, card, trace`.
-- `graph_model.NODE_KINDS` has no `table` or `state`, and `EDGE_KINDS` has no `has`.
+- `graph_model.NODE_KINDS` has no `table` or `state`, and `EDGE_KINDS` has no `has` or `maps`.
 - No reader turns a migration, a `schema.prisma` or an EF Core model snapshot into facts. So a repository whose ORM has
   no adapter, or a front end whose model is its client state, has an empty domain (the K9 proposal's Assumption 14).
 
@@ -87,10 +87,11 @@ of issue #131, with the backlog criterion reworded by Amendment 1 (see "Success 
 
 All of this is additive:
 
-- **`NODE_KINDS` gains `table` and `state`**, and **`EDGE_KINDS` gains `has`**. The K9 proposal names `has` (§4, §6)
-  and the `table` key family (Amendments), and it lists "entity, table, client state" among the map's kinds. So these
-  don't fall under its "Ask first: any new edge kind beyond the six" boundary. The table↔entity join is a different
-  case (Open Question 1).
+- **`NODE_KINDS` gains `table` and `state`**, and **`EDGE_KINDS` gains `has` and `maps`**. The K9 proposal names `has`
+  (§4, §6) and the `table` key family (Amendments), and it lists "entity, table, client state" among the map's kinds. So
+  these don't fall under its "Ask first: any new edge kind beyond the six" boundary. `maps` is the table↔entity join,
+  an eighth stored kind that the K9 proposal doesn't name. A human approved it (Decision 7, Resolved Q1). Only the
+  domain walk reads it, so `stores` keeps meaning "code reads or writes", and K2, K3 and K9b are unchanged.
 - **`Facts` gains three fields.** `LATE_FIELDS` gains all three, so a cached row without them still loads:
 
   ```python
@@ -131,7 +132,8 @@ All of this is additive:
 
 - a `.sql` file with a path segment named `migrations` or `migration` (case-insensitive);
 - any `*.prisma` file;
-- a `.php` file under `database/migrations/` (Open Question 5: such a file is no longer read as coarse `php`).
+- a `.php` file under `database/migrations/` (Decision 11: such a file is no longer read as coarse `php`, so
+  `COARSE_VERSION` stays as it is).
 
 `graph_worker.py` sends a `schema` file to `graph_schema.extract(path, text) -> Facts`. The C# walker calls
 `graph_schema.snapshot(...)` for a file named `*ModelSnapshot.cs` whose class derives from `ModelSnapshot`. That rule
@@ -201,8 +203,8 @@ a node.
   `Wire("query", <enclosing def>, "prisma:<model>")`. It resolves to `stores` from the enclosing symbol to each table
   whose `model`, with its first letter lowered, equals `<model>`. One match is `exact`, several are `heuristic`, and
   none gives no edge.
-- **The join of a table and an entity** is written or by convention, and is drawn as one node (§5). How it is stored is
-  Open Question 1. The design below assumes the recommended answer, a `maps` edge from the entity symbol to the table:
+- **The join of a table and an entity** is written or by convention, and is drawn as one node (§5). It is stored as a
+  `maps` edge from the entity symbol to the table (Decision 7):
   - **Written.** A `table` wire on a class, or a table whose `model` names exactly one entity class, gives `exact`.
   - **Convention** (Amendment 8). An entity class with no written mapping joins a table only when exactly one table
     equals its name in snake_case, compared case-insensitively, either bare or with a plain `s` or `es` appended. The
@@ -275,15 +277,15 @@ DIR_ATTRS = ("path", "files", "dirs")  # graph_diagram._ATTRS gains "dir": DIR_A
 
 - **When it collapses.** The collapsed form is used when the target is absent ("(whole repository)", Amendment 6) or
   when `expand` is sent. A file, doc or package target, or a directory target with no `expand`, keeps today's walk and
-  its answer byte for byte. So does every CLI call with no `--expand` (issue #131 "Rules"; Open Question 2 asks whether
-  to make collapse the default for a directory target). The dashboard's Directory picker sends `target=<dir>` together
+  its answer byte for byte. So does every CLI call with no `--expand` (issue #131 "Rules"; Decision 8 keeps collapse off
+  by default for a directory target). The dashboard's Directory picker sends `target=<dir>` together
   with `expand=<dir>`, so the dashboard always draws the collapsed form.
 - **The collapsed form.** The root is the target directory, or the repository's root. Its children are drawn: each
   file as itself, and each subdirectory as one `dir` node. A directory in `expand` is replaced by its own children, and
   this repeats for nested `expand` values. A `dir` node is not a store node. Its kind is `dir`, its answer `key` is
   `""`, its DNode `path` is its repository-relative path (for the `dir` cluster), and its label is its last segment.
   Its `attrs` are `{"path": "<dir>/", "files": N, "dirs": M}`: `path` is the same value the `dirs` choices row of that
-  directory carries as its `id` (Open Question 6), `files` the indexed files under it at any depth, and `dirs` its
+  directory carries as its `id` (Decision 12), `files` the indexed files under it at any depth, and `dirs` its
   direct subdirectories. `CLICKABLE` doesn't gain `dir`, so `/api/graph/node` refuses it as today. The map's "Expand"
   on a `dir` node asks again with one more `expand=<attrs.path>`, never `view=neighbours`. The root itself is never a
   node: an `expand` equal to the root changes nothing.
@@ -413,7 +415,7 @@ and `[]` there.
   that is blank or repeated is `send exactly one repo`, and one that is not the serving repository's own id is 404
   `no such repository in the workspace` or 400 `repo must be the repository this route serves`, as for the other
   lists. The page asks each chosen repository's scoped route (`/api/repos/<id>/graph/choices?list=entities`) and
-  merges the rows itself. This replaces C3's repeated `repo` (Open Question 3), so no route opens a sibling's store
+  merges the rows itself. This replaces C3's repeated `repo` (Decision 9), so no route opens a sibling's store
   for rows.
 
 ### 9. The CLI and MCP
@@ -591,7 +593,7 @@ docs/agentflow-playbook.md, ARCHITECTURES.md, CLAUDE.md, CHANGELOG.md, pyproject
   - set every label as text;
   - keep each answer with no new parameter unchanged.
 - **Ask first:**
-  - any stored edge kind beyond `has` (Open Question 1);
+  - any stored edge kind beyond `has` and `maps` (a human approved `maps`, Decision 7);
   - a config key;
   - reading a file family beyond the four sources above;
   - letting `table` or `state` nodes into a prompt.
@@ -671,7 +673,7 @@ That is what the K9 Commands line `graph diagram module [TARGET]` and Amendment 
 ## Decisions
 
 1. **Collapse only where it is asked for.** A query that names no new parameter is unchanged, which issue #131's
-   "Rules" require. The dashboard always asks for the collapsed form (Open Question 2).
+   "Rules" require. The dashboard always asks for the collapsed form (Decision 8).
 2. **`EXPAND_MAX = 8`.** C3 leaves the value to K9e. Eight nested opens are enough for a deep tree, and the answer stays
    under the cap.
 3. **The cut keeps by degree, and every edge between kept nodes.** It follows the K9 proposal's success criterion 8,
@@ -682,51 +684,45 @@ That is what the K9 Commands line `graph diagram module [TARGET]` and Amendment 
    only way to mark a store without changing the symbol rows that K2, K3 and K9b read.
 6. **Names only.** The schema reader keeps table and model names and foreign-key ends, and nothing else. That is the
    least it needs to draw the domain.
+7. **A `maps` edge joins a table to its entity** (Resolved Q1; a human confirmed this boundary decision). `EDGE_KINDS`
+   gets an eighth stored kind, from the entity symbol to its table: `exact` when written (`[Table]`, `__tablename__`,
+   `@Entity`, `@@map`, `ToTable`, `$table`), `heuristic` by convention. `stores` keeps meaning "code reads or writes",
+   so a never-queried entity is still merged with its table. Only the domain walk reads `maps`. Rejected: reusing
+   `stores` (draws a never-queried entity as a reader), and storing no join (throws away the written mappings).
+8. **A directory target collapses only where asked for** (Resolved Q2). `module` uses the collapsed form with no target
+   or with `expand`. The CLI's `graph diagram module DIR` and every existing test stay byte for byte, and the
+   dashboard always sends `expand`. Rejected: collapsing every directory target, which would change the CLI's output.
+9. **`list=entities` takes one `repo`** (Resolved Q3). It is the serving repository. The page calls each chosen
+   repository's scoped `/api/repos/<id>/graph/choices` route and merges the rows. This replaces C3's repeated `repo`
+   and adds no sibling-store read.
+10. **`has` joins entities only** (Resolved Q4). A typed field makes `has` only when its declared type, or a
+    collection's single type argument, resolves to another entity class. Value objects and DTOs stay out of the domain
+    map.
+11. **A Laravel migration is `schema` only** (Resolved Q5). A `.php` file under `database/migrations/` loses its coarse
+    PHP definitions, which carry no graph value, and `COARSE_VERSION` isn't bumped.
+12. **A `dir` node's `attrs` carry `path`** (Resolved Q6). It is the repository-relative `<dir>/`, the value of that
+    directory's `dirs` choices row `id`. The browser sends it back only as `expand`, which the server checks against
+    `graph_store.files`. This amends K9v §1's sentence "the cluster label is the only path text in a diagram answer"
+    for `dir` nodes, and that sentence isn't edited there. `dir` doesn't join `CLICKABLE`.
 
 ## Open Questions
 
-1. **(boundary) How is a table↔entity join stored?** The K9 proposal says the two "are one entity in the domain view",
-   but it names no edge for the join, and its "Ask first" boundary covers any new edge kind beyond the six (plus `has`,
-   which it names).
-   - **A (recommended):** add an eighth stored kind, `maps`, from the entity symbol to its table: `exact` when written,
-     `heuristic` by convention. Only the domain walk reads it.
-   - **B:** reuse `stores` from the entity class to the table. The walk tells a join from a query by checking whether
-     the source is itself an entity, so an entity class that is never queried is drawn as a reader instead of being
-     merged.
-   - **C:** store no join. The walk joins by name at view time from the table's written `model` and the convention
-     only, and the ORM-side written mappings (`[Table]`, `__tablename__`, `@Entity("x")`) are not used.
-2. **(conflict) Does a directory target collapse by default?** K9 §6 says `module` collapses, and issue #131's "Rules"
-   say an answer with no new parameter is unchanged.
-   - **A (recommended):** the collapsed form only with no target or with `expand`, as in §6. The dashboard always
-     sends `expand`, and the CLI keeps today's output unless `--expand` is given.
-   - **B:** a directory target always collapses, with a `Changed` line, and the CLI's `graph diagram module DIR` output
-     changes.
-3. **(conflict) `list=entities` and several repositories.** C3 lets `repo` repeat. K9v Decision 9 opens a sibling's
-   store for aggregate counts only, and K9v requires `repo` to be the serving repository.
-   - **A (recommended):** one `repo` (the serving one). The page calls each chosen repository's scoped route and merges
-     the rows, so no route reads a sibling's rows.
-   - **B:** C3 as written. The serving route opens each chosen sibling's store, read-only and as hostile input, for its
-     entity rows.
-4. **(spec_gap) Which `has` edges does an entity's typed field make?**
-   - **A (recommended):** a field whose declared type, or a collection's single type argument, resolves to another
-     entity class, as in §4.
-   - **B:** also a field typed with any class of the repository, so value objects show as well.
-5. **(spec_gap) Is a Laravel migration still read as PHP?** A file has one language.
-   - **A (recommended):** a `.php` file under `database/migrations/` is `schema` only. It loses its coarse PHP
-     definitions, which in a migration are an anonymous class with `up` and `down`.
-   - **B:** read it as both, which bumps `COARSE_VERSION` for every coarse language and re-reads them.
-6. **(spec_gap) How does the map name the directory a `dir` node's "Expand" opens?** (API review.) A `dir` node's
-   answer `key` is `""` (it is not `CLICKABLE`), and `as_json` sends no `path` (K9b's rule; K9v §1 says the cluster
-   label is the only path text in a diagram answer). Its label is only the last segment, so the page cannot build the
-   next `expand` value from the answer as specified. §6 and §7 assume A.
-   - **A (recommended):** a `dir` node's `attrs` carry `path`, the repository-relative `<dir>/`, the same value the
-     `dirs` choices row of that directory already sends as its `id`. No path text reaches the browser that the `dirs`
-     list doesn't already send, and the browser sends it back only as `expand`, which the server checks against
-     `graph_store.files`. This amends K9v §1's sentence for `dir` nodes, which is named here, not edited there.
-   - **B:** no path in the answer: the page keeps the `dirs` list it already read and maps a `dir` node to a row by its
-     cluster and label. Two directories with one name under one cluster label cannot be told apart.
-   - **C:** give a `dir` node a synthetic `dir:<path>` key and add `dir` to `CLICKABLE`, so `/api/graph/node` and
-     `neighbours` must learn to refuse a kind they would now be offered.
+None.
+
+**Resolved (2026-12-08, each as recommended)**
+
+- **Q1 — How is a table↔entity join stored?** A: an eighth stored edge kind `maps`, entity symbol to table, `exact` when
+  written and `heuristic` by convention, read only by the domain walk (Decision 7; §1, §4, Boundaries "Ask first").
+- **Q2 — Does a directory target collapse by default?** A: no. The collapsed form only with no target or with `expand`;
+  the CLI keeps today's output unless `--expand` is given (Decision 8; §6, Decision 1).
+- **Q3 — `list=entities` and several repositories.** A: one `repo`, the serving one; the page merges each repository's
+  scoped route (Decision 9; §8).
+- **Q4 — Which `has` edges does a typed field make?** A: only to another entity class, a collection's single type
+  argument included (Decision 10; §4).
+- **Q5 — Is a Laravel migration still read as PHP?** A: no, it is `schema` only and `COARSE_VERSION` is unchanged
+  (Decision 11; §2).
+- **Q6 — How does the map name the directory a `dir` node's "Expand" opens?** A: `attrs.path`, the repository-relative
+  `<dir>/`, the `dirs` row's `id`; no `CLICKABLE` change (Decision 12; §6, §7).
 
 ## Next step
 
