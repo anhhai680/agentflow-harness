@@ -168,9 +168,9 @@ Expected: PASS.
   - `SCHEMA_STATEMENT_MAX = 65_536`, `SCHEMA_DEPTH_MAX = 16`.
   - `graph_select.language`: `"schema"` for a `.sql` path with a segment equal to `migrations` or `migration` (case-insensitive), any `*.prisma`, and a `.php` path under `database/migrations/`. Every other path keeps its answer.
 
-- [ ] **Step 1: Write the fixtures** (invented names). `001_init.sql`: `CREATE TABLE customers`, then `CREATE TABLE IF NOT EXISTS "orders" (... customer_id INT REFERENCES customers(id) ...)`. `002_items.sql`: `CREATE TABLE [dbo].[order_items] (..., FOREIGN KEY (order_id) REFERENCES orders(id))`, then `ALTER TABLE order_items ADD CONSTRAINT fk_p FOREIGN KEY (product_id) REFERENCES products (id);` and `CREATE TABLE products`. `003_drop.sql`: `DROP TABLE customers;`. The Laravel files use `Schema::create('carts', ...)` with `$table->foreignId('customer_id')->constrained('customers')`, and `Schema::table('carts', ...)` with `$table->foreign('owner_id')->references('id')->on('owners')` and a bare `$table->foreignId('store_id')->constrained()`. `schema.prisma`: `model Order { ... customer Customer @relation(fields: [customerId], references: [id]) @@map("orders") }`, `model Customer { orders Order[] }`. The `k9e-hostile` files hold: a 70 000-byte `CREATE TABLE` statement; `CREATE TABLE "tâble"`; a 65-character name; `CREATE TABLE "x; DROP TABLE y"`; 20 nested parentheses inside a `CREATE TABLE`; an unterminated `'` before a later `CREATE TABLE late`.
+- [x] **Step 1: Write the fixtures** (invented names). `001_init.sql`: `CREATE TABLE customers`, then `CREATE TABLE IF NOT EXISTS "orders" (... customer_id INT REFERENCES customers(id) ...)`. `002_items.sql`: `CREATE TABLE [dbo].[order_items] (..., FOREIGN KEY (order_id) REFERENCES orders(id))`, then `ALTER TABLE order_items ADD CONSTRAINT fk_p FOREIGN KEY (product_id) REFERENCES products (id);` and `CREATE TABLE products`. `003_drop.sql`: `DROP TABLE customers;`. The Laravel files use `Schema::create('carts', ...)` with `$table->foreignId('customer_id')->constrained('customers')`, and `Schema::table('carts', ...)` with `$table->foreign('owner_id')->references('id')->on('owners')` and a bare `$table->foreignId('store_id')->constrained()`. `schema.prisma`: `model Order { ... customer Customer @relation(fields: [customerId], references: [id]) @@map("orders") }`, `model Customer { orders Order[] }`. The `k9e-hostile` files hold: a 70 000-byte `CREATE TABLE` statement; `CREATE TABLE "tâble"`; a 65-character name; `CREATE TABLE "x; DROP TABLE y"`; 20 nested parentheses inside a `CREATE TABLE`; an unterminated `'` before a later `CREATE TABLE late`.
 
-- [ ] **Step 2: Write the failing tests** in `test_graph_schema.py`:
+- [x] **Step 2: Write the failing tests** in `test_graph_schema.py`:
 
 ```python
 def facts_of(rel):  # read one fixture file and run extract on it
@@ -240,22 +240,22 @@ def test_schema_language(path, lang):
     assert language(path) == lang
 ```
 
-- [ ] **Step 3: Run them and see them fail**
+- [x] **Step 3: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_schema.py agentflow/tests/test_graph_select.py --import-mode=prepend -q`
 Expected: FAIL (`ModuleNotFoundError: agentflow.graph_schema`).
 
-- [ ] **Step 4: Implement `graph_schema.py`.** One linear scanner, `_statements(text, enders) -> Iterator[tuple[int, str]]`, yields `(line, statement)`. It tracks `'…'`, `"…"`, `` `…` ``, `[…]`, `$tag$…$tag$`, `--`, `#` (PHP), `//` and `/* */`, and splits on `;` (SQL) or on a top-level `}` (Prisma model blocks). It counts the bracket depth. An unterminated quote or comment ends the scan, with the note `schema: unterminated quote or comment`. A statement over `SCHEMA_STATEMENT_MAX` bytes or deeper than `SCHEMA_DEPTH_MAX` is skipped and counted. Each source has its own anchored patterns, applied only to a statement's start, with bounded repeats (`{0,64}`) and no nested quantifiers. `_name(raw) -> str | None` strips one quote pair, keeps the last `.`-separated segment and returns it only if it matches `TABLE_NAME`. Otherwise it counts a drop. Each skip reason gives one fixed note with its count, cut to `NOTE_MAX`, at most `MAX_NOTES`. The exact texts are `schema: N statements over 65536 bytes skipped`, `schema: N statements nested past 16 skipped`, `schema: N names outside the name rule dropped`, `schema: N entities with no table skipped` (snapshot) and `schema: unterminated quote or comment`. The tables are cut at `TABLES_MAX` and the FKs at `FKS_MAX`, with a note. Duplicate FKs `(src, dst)` keep the first line. `snapshot(text)` reads `modelBuilder.Entity("Ns.X", b => { ... })` blocks with the same scanner, giving `ToTable("T")` → `Table("T", line, "X")`. An entity with no `ToTable` is counted. Inside entity X, `HasOne("Ns.Y"…)…HasForeignKey(` gives `ForeignKey("X", "Y")`. A principal's `HasMany("Ns.Y"…).WithOne(…).HasForeignKey(` gives `ForeignKey("Y", "X")`, deduplicated.
+- [x] **Step 4: Implement `graph_schema.py`.** One linear scanner, `_statements(text, enders) -> Iterator[tuple[int, str]]`, yields `(line, statement)`. It tracks `'…'`, `"…"`, `` `…` ``, `[…]`, `$tag$…$tag$`, `--`, `#` (PHP), `//` and `/* */`, and splits on `;` (SQL) or on a top-level `}` (Prisma model blocks). It counts the bracket depth. An unterminated quote or comment ends the scan, with the note `schema: unterminated quote or comment`. A statement over `SCHEMA_STATEMENT_MAX` bytes or deeper than `SCHEMA_DEPTH_MAX` is skipped and counted. Each source has its own anchored patterns, applied only to a statement's start, with bounded repeats (`{0,64}`) and no nested quantifiers. `_name(raw) -> str | None` strips one quote pair, keeps the last `.`-separated segment and returns it only if it matches `TABLE_NAME`. Otherwise it counts a drop. Each skip reason gives one fixed note with its count, cut to `NOTE_MAX`, at most `MAX_NOTES`. The exact texts are `schema: N statements over 65536 bytes skipped`, `schema: N statements nested past 16 skipped`, `schema: N names outside the name rule dropped`, `schema: N entities with no table skipped` (snapshot) and `schema: unterminated quote or comment`. The tables are cut at `TABLES_MAX` and the FKs at `FKS_MAX`, with a note. Duplicate FKs `(src, dst)` keep the first line. `snapshot(text)` reads `modelBuilder.Entity("Ns.X", b => { ... })` blocks with the same scanner, giving `ToTable("T")` → `Table("T", line, "X")`. An entity with no `ToTable` is counted. Inside entity X, `HasOne("Ns.Y"…)…HasForeignKey(` gives `ForeignKey("X", "Y")`. A principal's `HasMany("Ns.Y"…).WithOne(…).HasForeignKey(` gives `ForeignKey("Y", "X")`, deduplicated.
   - In `graph_worker.py`, add `graph_schema` to the imported modules and `"schema": graph_schema.extract` to the table. Update the docstring's allow list.
 
-- [ ] **Step 5: Run them and see them pass**, plus the worker tests:
+- [x] **Step 5: Run them and see them pass**, plus the worker tests:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_schema.py agentflow/tests/test_graph_select.py agentflow/tests/test_graph_parse.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 6: Security review.** Ask the `security-auditor` agent to review `graph_schema.py` for a pattern that could backtrack without limit, unbounded memory, and any byte that could reach the facts other than a name matching `TABLE_NAME`. Fix what it confirms.
+- [x] **Step 6: Security review.** Ask the `security-auditor` agent to review `graph_schema.py` for a pattern that could backtrack without limit, unbounded memory, and any byte that could reach the facts other than a name matching `TABLE_NAME`. Fix what it confirms.
 
-- [ ] **Step 7: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 7: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
 ---
 

@@ -1,0 +1,24 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// an order of the shop
+model Order {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  note       String?  @db.VarChar(80)
+
+  @@map("orders")
+}
+
+model Customer {
+  id     Int     @id
+  orders Order[]
+}
+
+enum Status {
+  OPEN
+  CLOSED
+}
