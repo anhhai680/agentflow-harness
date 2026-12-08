@@ -1316,9 +1316,36 @@ def test_a_part_that_throws_while_drawing_is_that_parts_failure_only():
 
 APPLY_STUBS = """var settings = {request: 0, data: null, edits: new Map(), yamlDirty: false}, lastActivity = new Map(), dirty = {runs: new Set()};
   var closed = [], els = {dlg: {open: true, close() { this.open = false; closed.push("dlg"); }}, columns: {replaceChildren() {}},
-    needs: {replaceChildren() {}}, summary: {}};
+    needs: {replaceChildren() {}}, summary: {classList: {toggle() {}}}};
   document.getElementById = (id) => els[id] || null;
   closePeek = () => {}; disarmBacklog = () => {}; renderRepos = () => {}; loadInfo = () => {}; boardRefresh = () => {};"""
+
+SUMMARY_NODE = """var made = {summary: {textContent: "", title: "", cls: new Set(),
+    classList: {toggle(c, on) { on ? made.summary.cls.add(c) : made.summary.cls.delete(c); }}}};
+  document.getElementById = (id) => made[id] || null;
+  const seen = () => [made.summary.textContent, made.summary.title, [...made.summary.cls]];"""
+
+
+def test_set_summary_cuts_only_the_counts_line():
+    got = js([PAGE_STUB, "core.js"], SUMMARY_NODE + """
+      setSummary("done 27 · running 2", true); const counts = seen();
+      setSummary("Could not load: HTTP 500", false); [counts, seen()]""", None)
+    assert got == [["done 27 · running 2", "done 27 · running 2", ["cut"]], ["Could not load: HTTP 500", "", []]]
+
+
+def test_a_repository_switch_leaves_no_summary_tooltip():
+    got = js([PAGE_STUB, "core.js", "repos.js"], APPLY_STUBS + """
+      els.summary = {textContent: "", title: "", c: new Set(), classList: {toggle(k, on) { on ? els.summary.c.add(k) : els.summary.c.delete(k); }}};
+      ui.repo = "a"; setSummary("done 3 · running 1", true); applyRepo("b");
+      [els.summary.textContent.startsWith("loading"), els.summary.title, [...els.summary.c]]""", None)
+    assert got == [True, "", []]
+
+
+def test_no_ui_script_writes_the_summary_but_set_summary():
+    for name in ("core.js", "board.js", "repos.js", "main.js"):
+        source = (ENGINE / "dashboard_ui" / name).read_text(encoding="utf-8")
+        assert '$("summary").textContent' not in source, name
+    assert "setSummary(" in (ENGINE / "dashboard_ui" / "board.js").read_text(encoding="utf-8")
 
 
 def test_a_repository_switch_closes_an_open_dialog():

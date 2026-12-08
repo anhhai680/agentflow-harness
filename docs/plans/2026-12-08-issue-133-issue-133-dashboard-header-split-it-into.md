@@ -69,7 +69,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dash
 - Produces: `setSummary(text: string, cut: boolean): void` in `core.js`. Sets `#summary`'s `textContent = text`, `title = cut ? text : ""`, and `classList.toggle("cut", !!cut)`. Returns quietly when `$("summary")` is null.
 - The CSS for `#summary.cut` is Task 3's.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js.py`:
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js.py`:
 
 ```python
 SUMMARY_NODE = """var made = {summary: {textContent: "", title: "", cls: new Set(),
@@ -102,19 +102,19 @@ def test_no_ui_script_writes_the_summary_but_set_summary():
 
   Also change `APPLY_STUBS`'s `summary: {}` to `summary: {classList: {toggle() {}}}` so `test_a_repository_switch_closes_an_open_dialog` keeps passing once `applyRepo` calls `setSummary`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py --import-mode=prepend -q -k "summary"`
   Expected: FAIL — `setSummary is not defined` and the direct-writer assertion.
 
-- [ ] **Step 3: Implement** `setSummary` in `core.js`, then replace the five writes: `board.js:714` → `setSummary(<the same string>, true)`; `repos.js:383`, `main.js:11` (`NO_REPO_TEXT`), `main.js:39` (`text`), `main.js:256` (the no-token text) → `setSummary(…, false)`. The strings themselves do not change.
+- [x] **Step 3: Implement** `setSummary` in `core.js`, then replace the five writes: `board.js:714` → `setSummary(<the same string>, true)`; `repos.js:383`, `main.js:11` (`NO_REPO_TEXT`), `main.js:39` (`text`), `main.js:256` (the no-token text) → `setSummary(…, false)`. The strings themselves do not change.
 
-- [ ] **Step 4: Run the file**
+- [x] **Step 4: Run the file**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`
   Expected: PASS (all, including `test_a_repository_switch_closes_an_open_dialog`).
 
-- [ ] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .` prints `All checks passed!`; the runner commits ("Route every dashboard summary write through setSummary").
+- [x] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .` prints `All checks passed!`; the runner commits ("Route every dashboard summary write through setSummary").
 
 ---
 

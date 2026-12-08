@@ -380,7 +380,7 @@ function applyRepo(id) {
   settings.yamlDirty = false;
   $("columns").replaceChildren();
   $("needs").replaceChildren();
-  $("summary").textContent = id === null ? "loading…" : "loading " + repoName(id) + "…";
+  setSummary(id === null ? "loading…" : "loading " + repoName(id) + "…", false);
   dirty.board = true;
   dirty.agents = true;
   dirty.inbox = true;
