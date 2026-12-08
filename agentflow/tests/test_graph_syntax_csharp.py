@@ -256,6 +256,19 @@ def test_binds(exact):
     assert [b.line for b in f.binds] == [3, 3, 3, 4, 4, 5, 5]
 
 
+def test_a_verbatim_identifier_used_as_a_parameter_and_a_receiver_is_read_without_its_at_sign(exact):
+    src = (b"namespace Acme.Bus;\n"
+           b"public class Bus\n{\n"
+           b"    public void Publish(IntegrationEvent @event, string queueName)\n"
+           b"    {\n        var t = @event.GetType();\n    }\n}\n"
+           b"public static class Ext\n{\n"
+           b"    public static string Name(this object @object) => @object.GetType().Name;\n}\n")
+    f = exact.parse("Bus.cs", "csharp", src)
+    assert [(b.owner, b.name, b.type, b.how) for b in f.binds] == [
+        ("Bus.Publish", "event", "IntegrationEvent", "param")]  # `object` is predefined, so `@object` binds nothing
+    assert f.notes == ()  # no "dropped N references" or "dropped N binds" for a name the language allows
+
+
 def test_a_primary_constructor_parameter_binds_to_its_type(exact):
     f = exact.parse("p.cs", "csharp", b"class D(IClock clock, int n) : Base(clock) { }\n")
     assert [(b.owner, b.name, b.type, b.how) for b in f.binds] == [("D", "clock", "IClock", "param")]
@@ -285,9 +298,23 @@ def test_bind_args_are_cut_to_the_cap_and_only_plain_or_qualified_names(exact):
 
 
 def test_a_declarator_list_binds_each_name_and_an_invalid_name_is_dropped_and_counted(exact):
-    f = exact.parse("d.cs", "csharp", b"class C { Foo a, b; Bar @class; }\n")
-    assert [(b.name, b.type) for b in f.binds] == [("a", "Foo"), ("b", "Foo")]
+    f = exact.parse("d.cs", "csharp", "class C { Foo a, b; Bar café; Baz @class; }\n".encode())
+    assert [(b.name, b.type) for b in f.binds] == [("a", "Foo"), ("b", "Foo"), ("class", "Baz")]
     assert f.notes == ("dropped 1 binds with names outside [A-Za-z0-9_$.]",)
+
+
+def test_an_at_that_is_not_the_single_leading_one_is_still_dropped_and_counted(exact):  # issue 141
+    from types import SimpleNamespace
+
+    from agentflow.graph_model import ident
+    from agentflow.graph_syntax_csharp import Walk
+
+    def name(text: str) -> str:
+        return Walk.name_text(SimpleNamespace(text=lambda _node: text), None)
+
+    assert name("@event") == "event" and ident(name("@event")) == "event"
+    for written in ("@@x", "a@b", "x@"):
+        assert ident(name(written)) is None  # only one leading `@` is stripped, so these still fail `ident`
 
 
 def test_minimal_api_lambda_is_a_definition(exact):

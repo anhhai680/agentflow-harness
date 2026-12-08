@@ -721,7 +721,7 @@ def _call(walk, node, calls_on: bool, receivers: Mapping[str, tuple[str, ...]], 
         method = _fetch_method(walk, items[1] if len(items) > 1 else None)
     template = call_template(parts)
     if template is None or method not in ROUTE_METHODS:
-        found.skip("calls")
+        found.skip_call(parts, template)
         return
     found.calls.append(Call(method, template, walk.line(node.start_point[0]), "client"))
 

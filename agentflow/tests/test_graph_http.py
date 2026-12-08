@@ -160,6 +160,30 @@ def test_found_notes_count_and_cap():
     assert "routes_cut: 3" in notes and "calls_cut: 2" in notes
 
 
+@pytest.mark.parametrize("parts", [[None, "/", None], [None], ["/", None, "/"]])
+def test_a_call_of_only_holes_is_unresolved_not_skipped(parts):  # issue 141
+    found = Found([], [], {})
+    template = graph_http.call_template(parts)
+    assert template is None
+    found.skip_call(parts, template)
+    assert found.notes() == ["calls_unresolved: 1"]
+
+
+def test_a_too_long_call_is_still_skipped_not_unresolved():  # issue 141
+    parts = ["/" + "a" * 5000 + "/b"]
+    found = Found([], [], {})
+    template = graph_http.call_template(parts)
+    assert template is None
+    found.skip_call(parts, template)
+    assert found.notes() == ["calls_skipped: 1"]
+
+
+def test_a_call_with_literal_text_is_skipped_not_unresolved():
+    found = Found([], [], {})
+    found.skip_call(["/x/", None], None)
+    assert found.notes() == ["calls_skipped: 1"]
+
+
 def test_found_counts_the_long_calls():
     long_path = "/" + "/".join(f"s{i}" for i in range(graph_http.SEGMENT_LOOKUPS + 1))
     found = Found([], [Call("GET", long_path, 1, "client"), Call("GET", "/a/b", 2, "client")], {})

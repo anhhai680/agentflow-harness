@@ -276,6 +276,6 @@ def _call(walk, node, names: dict[str, str], found: Found) -> None:
         return
     template = call_template(parts)
     if template is None:
-        found.skip("calls")
+        found.skip_call(parts, template)
         return
     found.calls.append(Call(method, template, walk.line(member_node.start_point[0]), "client"))
