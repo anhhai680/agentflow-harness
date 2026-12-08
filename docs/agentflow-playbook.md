@@ -1748,7 +1748,7 @@ agentflow graph diagram trace TARGET [--max-nodes N] [--json]
 | Module (`module`) | Repository, then Directory (the tree, with file and route counts) |
 | Flow out (`flow-out`) | Repository, then Entry point (grouped by owner, filtered by kind and "no test reaches it"), then Roots (inferred) and Start from code |
 | Flow in (`flow-in`) | Repository, then Target (entities, interfaces and methods) |
-| Card (`card`) | Repository; the card is drawn as text from `GET /api/graph/card` |
+| Card (`card`) | Repository; the card is drawn from `GET /api/graph/card` as a header of chips over a grid of panels (entry points, entities, packages, tests) |
 | Trace (`trace`) | none: reach a trace from an item node's panel, from a run page's Trace tab, or from the search row |
 
 The repository is shared by Module, Flow and Card, and the picker lists only the repositories this dashboard serves live with `graph.enabled` on. The last row of each picker is "Search the whole index for …", the only place free text reaches the server (it runs `GET /api/graph?view=…&target=<text>`; one match draws, several are listed as candidates). Each list comes from `GET /api/graph/choices?list=repos|dirs|entries|targets`, capped at 200 rows with a `more` count. Its `repo` must be the repository the route serves, and a repository's own sibling stores are read only for the `repos` list's counts (files, routes, language and the commit), as hostile input and only when `graph.share` is not `none`.

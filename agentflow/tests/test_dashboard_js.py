@@ -2708,6 +2708,26 @@ def test_graph_empty_answer_says_nothing_to_draw():
     assert got == ["3 more not drawn"]
 
 
+def test_graph_card_is_drawn_as_a_grid_of_panels_not_one_text_block():
+    rows = [{"key": f"http:GET:/r{i}", "path": "Api/Orders.cs", "line": 10 + i, "tests": 1} for i in range(30)]
+    card = {"repo": "web", "commit": "abc1234", "indexed_on": "2026-12-01", "counts": {"files": 12, "routes": 30},
+            "entry_points": [{"kind": "controller", "owner": "OrdersController", "path": "Api/Orders.cs", "rows": rows, "more": 0}],
+            "owners_more": 0,
+            "entities": [{"label": "Order", "path": "Data/Order.cs", "line": 5, "docs": ["docs/orders.md:12", "docs/api.md:3"]},
+                         {"label": "Line", "path": "Data/Line.cs", "line": 9, "docs": []}], "entities_more": 0,
+            "packages": ["Serilog", "Dapper"], "packages_more": 0, "tests": 7}
+    got = js(GM, GRAPH_DOM + "graphUi.freshness = null; const into = made('div'); drawCard(args, into); "
+                             "const all = walkAll(into); [all.map((n) => n.tag), all.map((n) => (n.p && n.p.class) || ''), "
+                             "all.filter((n) => n.tag === 'h4').map((n) => n.p.text), texts(into)]", card)
+    tags, classes, titles, shown = got
+    assert "pre" not in tags                                              # not one monospace text block
+    assert any("cardgrid" in c.split() for c in classes)                  # a grid of panels
+    assert titles == ["Entry points", "Entities", "Packages", "Tests"]    # one titled panel each
+    assert "docs: docs/orders.md:12, docs/api.md:3" in shown              # an entity's doc pointers are shown, separated
+    assert len([t for t in shown if t.startswith("docs:")]) == 1          # an entity with no docs draws no docs line
+    assert "http:GET:/r0" in shown and "http:GET:/r29" not in shown       # a controller shows its first routes, not every row
+
+
 def test_graph_draws_through_the_map_in_the_layout_the_view_wants():
     nodes = [{"id": "a", "key": "k:a", "kind": "file", "label": "a", "layer": 0, "order": 0, "group": "", "current": True, "degree": 1, "cluster": "", "seed": [5, 6], "attrs": {}},
              {"id": "b", "key": "k:b", "kind": "file", "label": "b", "layer": 2, "order": 1, "group": "", "current": False, "degree": 1, "cluster": "", "seed": [9, 9], "attrs": {}}]
