@@ -631,3 +631,56 @@ def test_queue_tick_sweeps_and_says_what_it_removed(flow_repo, monkeypatch):
     assert module_queue.run_queue(flow_repo.cfg, flow_repo.root, 1, lambda module: "", once=True, log=said.append) == 0
     assert calls == [flow_repo.root]
     assert "20261208-0001-feature-x: worktree removed after its pull request merged" in said
+
+
+# -- after removal: attach, status, the board card and the run page's facts
+
+
+def removed_run(flow_repo, monkeypatch, freed=27 * 1048576):
+    run = done_run(flow_repo, monkeypatch)
+    run.emit("agent_session", key="build", session_id="sess-1")
+    run.emit("worktree_removed", path=run.state["worktree"], reason="merged", trigger="merge", freed_bytes=freed)
+    return run
+
+
+def test_attach_refuses_a_removed_tree(flow_repo, monkeypatch):
+    run = removed_run(flow_repo, monkeypatch)
+    assert run.state["steps"]["build"]["session_id"] == "sess-1"
+    with pytest.raises(run_control.ControlError, match="worktree was removed after its pull request merged") as info:
+        run_control.attach(run, flow_repo.cfg)
+    assert run.state["branch"] in str(info.value)
+    assert f"{run.id}'s worktree was removed" in str(info.value)
+
+
+def test_status_shows_worktree_removed(flow_repo, monkeypatch, capsys):
+    from agentflow import flow
+
+    run = removed_run(flow_repo, monkeypatch)
+    flow._print_run_detail(run)
+    out = capsys.readouterr().out
+    assert "worktree removed" in out
+    assert "27.0 MB freed" in out
+    assert str(tree_of(run)) in out
+    other = removed_run(flow_repo, monkeypatch, freed=None)
+    flow._print_run_detail(other)
+    out = capsys.readouterr().out
+    assert "worktree removed" in out
+    assert "MB freed" not in out
+
+
+def test_views_mark_a_removed_tree(flow_repo, monkeypatch):
+    from agentflow import views
+
+    run = removed_run(flow_repo, monkeypatch)
+    cards = {card["run_id"]: card for card in views.board(flow_repo.root, flow_repo.cfg)["cards"]}
+    assert cards[run.id]["worktree_removed"] is True
+    facts = views.run_detail(run, flow_repo.cfg)["facts"]
+    assert facts["worktree_removed"]["freed_bytes"] == 27 * 1048576
+    assert facts["worktree_kept"] is None
+    kept_run = done_run(flow_repo, monkeypatch)
+    kept_run.emit("worktree_kept", reason="dirty", trigger="sweep")
+    cards = {card["run_id"]: card for card in views.board(flow_repo.root, flow_repo.cfg)["cards"]}
+    assert cards[kept_run.id]["worktree_removed"] is False
+    facts = views.run_detail(kept_run, flow_repo.cfg)["facts"]
+    assert facts["worktree_kept"]["reason"] == "dirty"
+    assert facts["worktree_removed"] is None

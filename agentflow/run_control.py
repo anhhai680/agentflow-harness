@@ -457,9 +457,13 @@ def _retryable(run: Run) -> bool:
 
 def attach(run: Run, cfg: Config) -> int:
     """Run `claude --resume <session> --effort <level>` interactively in the run's worktree; its exit code."""
+    state = run.state
+    removed = state.get("worktree_removed")
+    if removed:  # nothing to open a session in: the cleanup took the tree and kept the branch
+        raise ControlError(f"{run.id}'s worktree was removed after its pull request merged ({removed.get('at')}); "
+                           f"its branch {state.get('branch')} is kept")
     if lock_state(run.dir) == "live":
         raise ControlError(f"a runner is working on {run.id}; `agentflow pause {run.id}` and wait for it to stop first")
-    state = run.state
     waiting = state["waiting"] or {}
     key = waiting.get("key") if waiting.get("key") in state["steps"] else state["step"]
     row = state["steps"].get(key) or {}

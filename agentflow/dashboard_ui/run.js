@@ -232,10 +232,20 @@ function stageRailNode(rail, runId) {
     stage.note ? el("span", { class: "d", text: stage.note }) : null)));
 }
 
+// What became of the run's worktree after its pull request merged: removed (with the space freed), kept (and why), or nothing to say.
+function worktreeNote(removed, kept) {
+  if (removed) {
+    const freed = removed.freed_bytes;
+    return "worktree removed" + (typeof freed === "number" && freed > 0 ? " (" + (freed / 1048576).toFixed(1) + " MB freed)" : "");
+  }
+  return kept ? "worktree kept: " + kept.reason : "";
+}
+
 function runHeadNodes(detail) {
   const f = detail.facts;
   const spend = money(f.spend_usd) + limits(f.soft_budget_usd, f.budget_usd).replace(" / ", " of ");
-  const facts = [spend, detail.metrics ? dur(detail.metrics.wall_s) + " wall" : "", f.branch ? "branch " + f.branch : ""].filter(Boolean).join(" · ");
+  const facts = [spend, detail.metrics ? dur(detail.metrics.wall_s) + " wall" : "", f.branch ? "branch " + f.branch : "",
+    worktreeNote(f.worktree_removed, f.worktree_kept)].filter(Boolean).join(" · ");
   return [
     el("div", { class: "run-title" },
       el("a", { href: routeHash({ view: "board" }), text: "← Board" }),

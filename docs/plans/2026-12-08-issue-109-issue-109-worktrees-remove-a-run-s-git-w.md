@@ -376,7 +376,7 @@ Exact copy:
 - `status` detail: the `worktree:` line becomes `worktree: <path> (worktree removed <at>, <N.N> MB freed)`, without the size part when `freed_bytes` is `None`.
 - `worktreeNote`: removed → `"worktree removed"` plus `" (" + (bytes / 1048576).toFixed(1) + " MB freed)"` when `freed_bytes` is a number > 0; else kept → `"worktree kept: " + reason`; else `""`. The card shows `"worktree removed"` as a `sub` line; the run page appends `worktreeNote(...)` to its facts line. Text only, set with `el(..., { text })` (no `innerHTML`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_attach_refuses_a_removed_tree`: emit `worktree_removed` on a `done` run with a session row → `pytest.raises(ControlError, match="worktree was removed after its pull request merged")`, and the message names the branch.
   - `test_status_shows_worktree_removed` (capsys on `flow._print_run_detail(run)`): contains `"worktree removed"` and `"MB freed"` for `freed_bytes=27 * 1048576`, and no `"MB freed"` for `None`.
   - `test_views_mark_a_removed_tree`: `views.board(...)`'s card for the run has `worktree_removed is True`; `views.run_detail(run, cfg)["facts"]["worktree_kept"]["reason"] == "dirty"` after a kept event.
@@ -388,10 +388,10 @@ Exact copy:
         assert js([VIEWS_STUB, "run.js"], "worktreeNote(null, args.k)", {"k": {"reason": "dirty"}}) == "worktree kept: dirty"
         assert js([VIEWS_STUB, "run.js"], "worktreeNote(null, null)", None) == ""
     ```
-- [ ] **Step 2: Run** `PYT agentflow/tests/test_worktree_cleanup.py -k "attach or status or views" agentflow/tests/test_dashboard_js.py -k worktree` → FAIL.
-- [ ] **Step 3: Implement** the refusal, the status line, the two view keys, `worktreeNote` and its two uses.
-- [ ] **Step 4: Run** the same command, plus `PYT agentflow/tests/test_views.py agentflow/tests/test_dashboard_js.py` → PASS; ruff → `All checks passed!`
-- [ ] **Step 5: Commit** (runner: "Show a removed worktree and refuse to attach to it")
+- [x] **Step 2: Run** `PYT agentflow/tests/test_worktree_cleanup.py -k "attach or status or views" agentflow/tests/test_dashboard_js.py -k worktree` → FAIL.
+- [x] **Step 3: Implement** the refusal, the status line, the two view keys, `worktreeNote` and its two uses.
+- [x] **Step 4: Run** the same command, plus `PYT agentflow/tests/test_views.py agentflow/tests/test_dashboard_js.py` → PASS; ruff → `All checks passed!`
+- [x] **Step 5: Commit** (runner: "Show a removed worktree and refuse to attach to it")
 
 ---
 

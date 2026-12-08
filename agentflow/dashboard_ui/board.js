@@ -190,6 +190,7 @@ function cardNode(card) {
     parked.length ? el("div", { class: "sub" }, parked.map((p) => el("span", { class: "badge", text: p.text, title: p.title }))) : null,
     typeof card.slot === "number" ? el("span", { class: "badge lock", text: "slot " + card.slot }) : null,
     card.backlog_note ? el("div", { class: "sub", text: card.backlog_note }) : null,
+    card.worktree_removed ? el("div", { class: "sub", text: "worktree removed" }) : null,
     el("div", { class: "sub", text: "in phase " + ago(card.time_in_phase_s) + " · total " + dur(card.wall_s) }),
     card.pr_link ? prNode(card) : null,
     card.ready ? movesNode(card) : null);
