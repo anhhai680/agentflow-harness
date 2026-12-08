@@ -162,8 +162,8 @@ def available() -> dict[str, str]:
 def extract(path: str, data: bytes, lang: str) -> Facts:
     """The definitions, imports and references in the `lang` source `data`. Pure; never raises.
 
-    `path` is the file's name: the parser never sees it, and only the TypeScript and JavaScript walker reads it (a page's
-    route follows from where its file is).
+    `path` is the file's name: the parser never sees it, and only the TypeScript and JavaScript walker (a page's route follows
+    from where its file is) and the C# walker (an EF Core model snapshot is found by its name) read it.
     """
     try:
         parser = _load().get(lang) if lang in _GRAMMARS else None
@@ -173,7 +173,7 @@ def extract(path: str, data: bytes, lang: str) -> Facts:
         body = data[len(codecs.BOM_UTF8):] if data.startswith(codecs.BOM_UTF8) else data
         root = parser.parse(body).root_node
         walker = _WALKERS[lang](body, lang, data.count(b"\n") + 1)
-        return walker.facts(root, path) if isinstance(walker, _Walk) else walker.facts(root)
+        return walker.facts(root, path) if isinstance(walker, (_Walk, graph_syntax_csharp.Walk)) else walker.facts(root)
     except Exception as exc:  # the contract is "never raises": whatever a parser bug throws is one note
         return empty(lang, type(exc).__name__)
 

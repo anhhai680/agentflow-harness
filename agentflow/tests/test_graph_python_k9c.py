@@ -467,3 +467,27 @@ def test_hostile_urlpatterns():
     f = _routes(f"from django.urls import path\nurlpatterns = [{entries}]\n")
     assert len(f.routes) == gm.MAX_ROUTES
     assert [n for n in f.notes if n.startswith("routes_cut")] == ["routes_cut: 1"]
+
+
+def test_python_tablename_wire():
+    f = _facts("from sqlalchemy.orm import DeclarativeBase\nclass Base(DeclarativeBase): pass\n"
+               "class Order(Base):\n    __tablename__ = 'orders'\n")
+    assert Wire("table", "Order", "orders", 4) in f.wires
+    assert not [w for w in _facts("class X:\n    __tablename__ = name\n").wires if w.how == "table"]
+
+
+def test_a_tablename_wire_is_a_string_literal_in_an_entity_class_only():
+    head = "from sqlalchemy.orm import Mapped\n"
+    assert not [w for w in _facts(head + "class A(Base):\n    __tablename__ = 'a' + 'b'\n").wires if w.how == "table"]
+    assert not [w for w in _facts(head + "class A(Base):\n    __tablename__ = f'a{x}'\n").wires if w.how == "table"]
+    assert not [w for w in _facts(head + "class A(Base):\n    __tablename__ = 'bad name'\n").wires if w.how == "table"]
+    assert not [w for w in _facts(head + "class A(Base):\n    __tablename__ = 'bad-name'\n").wires if w.how == "table"]
+    assert not [w for w in _facts(head + "class A(Base):\n    __table_name__ = 'a'\n").wires if w.how == "table"]
+    # `__table__` is a Table object, never a name; a plain class with a tablename and no SQLAlchemy import is no entity
+    assert not [w for w in _facts(head + "class A(Base):\n    __table__ = 'a'\n").wires if w.how == "table"]
+    assert not [w for w in _facts("class A(Base):\n    __tablename__ = 'a'\n").wires if w.how == "table"]
+
+
+def test_a_tablename_wire_by_annotated_assignment_and_in_a_mapped_class():
+    f = _facts("from sqlalchemy.orm import Mapped\nclass A(Base):\n    __tablename__: str = 'a'\n    id: Mapped[int]\n")
+    assert {(w.how, w.src, w.dst) for w in f.wires} == {("entity", "A", "A"), ("table", "A", "a")}

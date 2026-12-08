@@ -105,6 +105,15 @@ ABSTRACT_BASES = {"python": frozenset({"ABC", "Protocol"})}  # abc, typing: a cl
 ABSTRACT_METAS = {"python": frozenset({"ABCMeta"})}  # abc: `metaclass=ABCMeta`
 ENTITY_TABLES = {"python": frozenset({"__tablename__", "__table__"})}  # SQLAlchemy declarative: a class setting one
 ENTITY_COLUMNS = {"python": frozenset({"Mapped"})}  # SQLAlchemy 2.0: an annotation `Mapped[...]` makes the class an entity
+
+# Tables (K9e). A C# class carrying one of these attributes names its table, read only in a file with a `using` of one of the
+# gate's namespaces; a file named `*SNAPSHOT_SUFFIX` whose class has a `SNAPSHOT_BASE` base is an EF Core model snapshot, which
+# `graph_schema.snapshot` reads. No other C# file is read for tables. Python's `__tablename__` is `ENTITY_TABLES`.
+TABLE_ATTRIBUTES = {"csharp": frozenset({"Table"})}
+TABLE_GATES = {"csharp": ("System.ComponentModel.DataAnnotations.Schema",)}
+SNAPSHOT_BASE = {"csharp": "ModelSnapshot"}
+SNAPSHOT_SUFFIX = "ModelSnapshot.cs"
+TABLENAME = {"python": "__tablename__"}  # SQLAlchemy: in an entity class, a string literal names its table
 SESSIONS = {"python": frozenset({"Session", "AsyncSession", "scoped_session"})}  # SQLAlchemy: the store receivers
 # the session methods that store, and what their first argument is: an entity class (`type`) or an instance of one
 # (written as keywords: `test_nothing_in_agentflow_can_merge` bans a quoted git verb outside the modules that may use it)

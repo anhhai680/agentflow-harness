@@ -26,15 +26,17 @@ from agentflow.graph_bind import (
     QUERY_FUNCTIONS,
     SESSION_METHODS,
     SESSIONS,
+    TABLENAME,
     gated,
     merge_how,
 )
-from agentflow.graph_model import Bind, Import, Ref, Wire, ident
+from agentflow.graph_model import TABLE_NAME, Bind, Import, Ref, Wire, ident
 
 UNWRAP_MAX = 4  # `Optional`, `Annotated` and `| None` layers read through before giving up
 _DOTTED = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 _OPTIONAL = "Optional"
 _ANNOTATED = "Annotated"
+_TABLENAME = TABLENAME["python"]
 
 
 def dotted(node: ast.AST | None) -> str | None:
@@ -231,6 +233,24 @@ class _Reader:
         if any(n is not None and n.rsplit(".", 1)[-1] in models and self.gated(n) for n in map(dotted, node.bases)) \
                 or (self.sqlalchemy and self.declarative(node)):
             self.wire("entity", node.name, node.name, node.lineno)
+            self.table(node)
+
+    def table(self, node: ast.ClassDef) -> None:
+        """`__tablename__ = "orders"` in the body of an entity class: its table, only from a string literal that is a name."""
+        for member in node.body:
+            if isinstance(member, ast.Assign) and any(isinstance(t, ast.Name) and t.id == _TABLENAME for t in member.targets):
+                value = member.value
+            elif isinstance(member, ast.AnnAssign) and isinstance(member.target, ast.Name) and member.target.id == _TABLENAME:
+                value = member.value
+            else:
+                continue
+            if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
+                return
+            if TABLE_NAME.fullmatch(value.value) is None:
+                self.dropped += 1
+                return
+            self.wire("table", node.name, value.value, member.lineno)
+            return
 
     def declarative(self, node: ast.ClassDef) -> bool:
         """Whether the class body sets a table name or annotates a member `Mapped[...]` (gated from `sqlalchemy.orm`)."""

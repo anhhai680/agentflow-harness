@@ -276,7 +276,7 @@ Expected: PASS.
   - `[Table("invoices")] class Invoice` gives `Wire("table", "<Ns>.Invoice", "invoices")` (`src` written as the class's qualified name, as `entity` wires are). A name failing `TABLE_NAME` gives no wire.
   - Python: in a class that `graph_bind.ENTITY_TABLES` already marks as an entity, `__tablename__ = "orders"` (a string literal only) gives `Wire("table", "<Class>", "orders")`.
 
-- [ ] **Step 1: Write the failing tests** (use the existing helpers of each file: the C# walker runner and `need_grammars`):
+- [x] **Step 1: Write the failing tests** (use the existing helpers of each file: the C# walker runner and `need_grammars`):
 
 ```python
 def test_model_snapshot_gives_tables_and_fks():
@@ -299,19 +299,19 @@ def test_python_tablename_wire():   # test_graph_python_k9c.py
     assert not [w for w in py_facts("class X:\n    __tablename__ = name\n").wires if w.how == "table"]
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py agentflow/tests/test_graph_python_k9c.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.** The C# walker decides the gate from its tree (the file name, plus a class whose base list names `SNAPSHOT_BASE`) and passes the file's text to `graph_schema.snapshot`. It merges the result into `Facts` and appends its notes, keeping `MAX_NOTES`. `[Table]` is read in `_class` from the attribute list's first string-literal argument. Python reads a class-body `Assign` whose target is `__tablename__` and whose value is an `ast.Constant` string.
+- [x] **Step 3: Implement.** The C# walker decides the gate from its tree (the file name, plus a class whose base list names `SNAPSHOT_BASE`) and passes the file's text to `graph_schema.snapshot`. It merges the result into `Facts` and appends its notes, keeping `MAX_NOTES`. `[Table]` is read in `_class` from the attribute list's first string-literal argument. Python reads a class-body `Assign` whose target is `__tablename__` and whose value is an `ast.Constant` string.
 
-- [ ] **Step 4: Run them and see them pass**, plus the C# and Python suites the change touches:
+- [x] **Step 4: Run them and see them pass**, plus the C# and Python suites the change touches:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py agentflow/tests/test_graph_python_k9c.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_graph_python.py --import-mode=prepend -q`
 Expected: PASS (the K9 C# and Python expected-edge sets are unchanged).
 
-- [ ] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
 ---
 
