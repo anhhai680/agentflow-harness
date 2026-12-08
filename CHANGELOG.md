@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.54] - 2026-12-08
+
+### Added
+
+- Once a done run's pull request has merged, the runner removes the run's git worktree (#109) when it is clean and everything in it is pushed, from the run's own merge, from a sweep that the dashboard refresh and each queue tick run at most every 10 minutes, and from `archive`; a tree it keeps records why (`worktree_kept`). The run's branch, state and events stay, `attach` says the tree was removed, and `status` and the board card show it. `project.cleanup_worktree_on_merge: false` turns it off.
+
 ## [3.53] - 2026-12-08
 
 ### Changed

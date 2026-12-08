@@ -406,7 +406,7 @@ Exact copy:
 - Modify: `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` (`ENGINE_VERSION`)
 - Test: `agentflow/tests/test_packaging.py`, `agentflow/tests/test_portability.py`
 
-- [ ] **Step 1:** Write the doc changes above. In `CHANGELOG.md` add under `## [Unreleased]` → `### Added`: one line for the cleanup and the `project.cleanup_worktree_on_merge` key.
-- [ ] **Step 2:** Bump: `git fetch origin main` and read `origin/main`'s `ENGINE_VERSION`; set both `pyproject.toml` `version` and `pack.ENGINE_VERSION` to the next minor past the larger of it and 3.53 (3.54 if `main` is still at 3.53). Rename `## [Unreleased]` to `## [<version>] - 2026-12-08` and add a fresh empty `## [Unreleased]` above it.
-- [ ] **Step 3: Run** `PYT agentflow/tests/test_packaging.py agentflow/tests/test_portability.py` → PASS; `bin/agentflow validate` → `0 warnings`; `uvx ruff@0.17.4 check .` → `All checks passed!`; `git diff --exit-code agentflow/tests/fixtures/explain/` → no output.
-- [ ] **Step 4: Commit** (runner: "Document the worktree cleanup and release it")
+- [x] **Step 1:** Write the doc changes above. In `CHANGELOG.md` add under `## [Unreleased]` → `### Added`: one line for the cleanup and the `project.cleanup_worktree_on_merge` key.
+- [x] **Step 2:** Bump: `git fetch origin main` and read `origin/main`'s `ENGINE_VERSION`; set both `pyproject.toml` `version` and `pack.ENGINE_VERSION` to the next minor past the larger of it and 3.53 (3.54 if `main` is still at 3.53). Rename `## [Unreleased]` to `## [<version>] - 2026-12-08` and add a fresh empty `## [Unreleased]` above it.
+- [x] **Step 3: Run** `PYT agentflow/tests/test_packaging.py agentflow/tests/test_portability.py` → PASS; `bin/agentflow validate` → `0 warnings`; `uvx ruff@0.17.4 check .` → `All checks passed!`; `git diff --exit-code agentflow/tests/fixtures/explain/` → no output.
+- [x] **Step 4: Commit** (runner: "Document the worktree cleanup and release it")
