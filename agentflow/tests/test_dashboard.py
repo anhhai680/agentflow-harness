@@ -504,21 +504,27 @@ def test_the_page_loads_repos_js_after_core_js(dash):
     assert status == 200 and b"function pickRepo" in body
     shell = dash.get("/", token=None)[2].decode("utf-8")
     assert 'id="repos"' in shell and '<nav id="repos" hidden aria-label="Repositories">' in shell
-    assert shell.index("<h1>agentflow</h1>") < shell.index('id="repos"') < shell.index('id="version"')
+    assert shell.index("<h1>agentflow</h1>") < shell.index('id="version"') < shell.index('id="repos"')
 
 
-def test_the_header_is_two_rows_with_icon_buttons():  # spec issue-133 § Testing strategy
+def test_the_header_is_three_rows_with_the_version_in_the_brand():  # spec agentflow-dashboard-header-proposal § Design
     page = (AGENTFLOW / "dashboard.html").read_text(encoding="utf-8")
     head = page[page.index("<header>"):page.index("</header>")]
     nav, ctx = head.index('class="hrow hrow-nav"'), head.index('class="hrow hrow-ctx"')
+    tools = head.index('class="hrow hrow-tools board-filters"')
     tabs = head.index('class="htabs"')
-    assert nav < tabs < ctx < head.index('id="usage-note"')
+    brand = head[head.index('<div class="brand">'):head.index("</div>", head.index('<div class="brand">'))]
+    assert "<h1>agentflow</h1>" in brand and '<span id="version" class="ver" hidden></span>' in brand
+    assert nav < head.index('<div class="brand">') < tabs < ctx < tools < head.index('id="usage-note"')
     order = [head.index(f'id="tab-{n}"') for n in ("board", "workflow", "agents", "metrics", "lessons", "graph")]
     assert tabs < order[0] and order == sorted(order)
     right = [head.index(f'id="{i}"') for i in ("new-task", "tab-inbox", "tab-settings", "live")]
     assert order[-1] < right[0] and right == sorted(right) and right[-1] < ctx
-    assert ctx < head.index('id="repos"') < head.index('id="board-filters"') < head.index('id="version"') \
-        < head.index('id="usage"') < head.index('id="summary"')
+    assert ctx < head.index('id="repos"') < head.index('class="hstats"') < head.index('id="summary"') \
+        < head.index('id="usage"') < head.index('<div id="board-filters" class="hrow hrow-tools board-filters" role="search">') < tools
+    assert 'class="hstatus"' not in head
+    new_task = head[head.index('id="new-task"'):head.index("</button>", head.index('id="new-task"'))]
+    assert 'aria-label="New task"' in new_task and '<span class="newtask-label"> New task</span>' in new_task
     board = page[page.index('<section id="board-view">'):page.index('<section id="workflow-view"')]
     assert 'id="board-filters"' not in board and page.count('id="board-filters"') == 1
     for tab, name in (("tab-inbox", "Inbox"), ("tab-settings", "Settings")):
@@ -528,11 +534,18 @@ def test_the_header_is_two_rows_with_icon_buttons():  # spec issue-133 § Testin
     assert '<span id="inbox-count" class="hbadge" hidden></span>' in head
 
 
-def test_the_header_css_cuts_only_the_counts_and_follows_the_header_height():
+def test_the_header_css_cuts_nothing_and_follows_the_header_height():
     page = (AGENTFLOW / "dashboard.html").read_text(encoding="utf-8")
     css = page[:page.index("</style>")]
-    cut = css[css.index("#summary.cut"):css.index("}", css.index("#summary.cut"))]
-    assert "text-overflow: ellipsis" in cut and "white-space: nowrap" in cut
+
+    def rule(sel):
+        return css[css.index(sel + " {"):css.index("}", css.index(sel + " {"))]
+
+    assert "#summary.cut" not in css and ".hstatus" not in css
+    assert "white-space: nowrap" in rule(".hseg") and "flex-wrap: wrap" in rule(".hstats")
+    assert "display: contents" in rule("#summary")
+    for sel in (".hseg", ".hstats", "#summary", ".brand", ".ver", ".hrow-ctx"):
+        assert "text-overflow" not in rule(sel) and "overflow: hidden" not in rule(sel), sel
     note = css[css.index("#usage-note {"):css.index("}", css.index("#usage-note {"))]
     assert "flex: 1 1 260px" not in css and not re.search(r"[{;\s]order:", note) and "flex: 1 1 100%" in note
     assert "top: 64px" not in css and "top: 112px" not in css
@@ -1906,7 +1919,7 @@ def test_every_lane_label_is_shown_in_the_real_config():
 
 def test_the_page_wires_the_backlog_actions():
     source = page_source()
-    for needle in ('"/api/backlog"', '"/api/backlog/start"', '"/api/backlog/remove"', "+ New task", "Stop after",
+    for needle in ('"/api/backlog"', '"/api/backlog/start"', '"/api/backlog/remove"', "> New task</span>", "Stop after",
                    "Can run in parallel", "Runs after:", "Parallel with:", "Start", "Remove", "after_choices",
                    "new_task", "lane_phases", "sync_note", "first_phase", "issues_note", "Taken elsewhere",
                    "linkNode", "alerts_note", "alerts-note", "severityClass"):

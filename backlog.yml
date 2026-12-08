@@ -275,3 +275,9 @@ items:
     title: "GitHub issue #131"
     status: done
     issue: 131
+  - id: dashboard-header
+    title: "Dashboard header, take two: the version beside the brand, the run counts in full"
+    status: done
+    spec: docs/specs/agentflow-dashboard-header-proposal.md
+    plan: docs/plans/2026-12-08-agentflow-dashboard-header.md
+    depends_on: [issue-133]

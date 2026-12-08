@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.55] - 2026-12-08
+
+### Changed
+
+- The dashboard header has three rows. The version (`v3.55`) sits beside the agentflow brand. Row 2 holds the repository and a status strip: the run counts by status (coloured and in a fixed order), the agents running (short model names), today's spend with the per-run budget, and the usage window. Each fact keeps its whole text, and the strip wraps between facts instead of cutting the line with an ellipsis. The Board's filters have their own row, on one line. The usage pill reads `5h 34% · 7d 30% · observe` (it was `(observe)`), and a hard usage note is red.
+
 ## [3.54] - 2026-12-08
 
 ### Added

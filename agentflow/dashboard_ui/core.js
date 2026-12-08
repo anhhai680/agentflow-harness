@@ -28,14 +28,20 @@ const ui = { view: "board", peek: null, run: null, board: null, agents: null, wo
   // the Inbox and Agents show every repository
   repo: null, repos: null, multi: false, allRepos: true };
 const $ = (id) => document.getElementById(id);
-// The one writer of the header's `#summary`. The Board's counts line (`cut` true) is cut to one line, so it keeps the full
-// text as its tooltip; a notice ("loading…", "Could not load: …", no token) is never cut and has no tooltip.
-function setSummary(text, cut) {
+// The one writer of the header's `#summary`, the status strip's run facts. A string is a notice ("loading…", "Could not
+// load: …", no token), shown as text that wraps in full. An array is the Board's segments (`statsParts` in board.js):
+// each one a `.hseg` capsule that keeps its whole text, patched by key so a refresh keeps an open tooltip. Nothing is cut.
+function setSummary(content) {
   const node = $("summary");
   if (!node) return;
-  node.textContent = text;
-  node.title = cut ? text : "";
-  node.classList.toggle("cut", !!cut);
+  const notice = typeof content === "string";
+  node.classList.toggle("notice", notice);
+  if (notice) { node.textContent = content; return; }
+  patchChildren(node, content, (seg) => seg.key, (seg) => el("span", { class: "pill hseg" + (seg.level ? " " + seg.level : ""), title: seg.title || null },
+    seg.items.map((item) => el("span", { class: "hk" + (item.cls ? " " + item.cls : "") },
+      item.cls ? el("span", { class: "hdot", "aria-hidden": "true" }) : null,
+      item.value ? el("b", { text: item.value }) : null,
+      el("span", { text: item.label })))));
 }
 const workLabel = (lane) => (ui.board && ui.board.lane_labels[lane]) || lane;  // a lane with no label, or an old run's, shows its name
 

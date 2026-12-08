@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentflow dashboard · header redesign prototype</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #12151b; --panel: #1b2029; --ink: #e6e9ef; --muted: #9aa5b4; --line: #2c3340;
+  --accent: #6ea0ff; --ok: #4cc584; --bad: #ff7676; --warn: #f0b44c; --wait: #b294ff;
+  --chip: #262d39; --hl: #3d3519; --soft: #1f2633; --tag: #f0883e;
+}
+:root.light {
+  color-scheme: light;
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1d2330; --muted: #5f6b7a; --line: #dde2e8;
+  --accent: #2f6fd6; --ok: #1f8a4c; --bad: #c23b3b; --warn: #b7791f; --wait: #7a4fd0;
+  --chip: #eef1f5; --hl: #fff4c2; --soft: #f0f4fb; --tag: #c2570c;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+button, select, input { font: inherit; color: inherit; }
+button, select { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+input[type=search] { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.muted { color: var(--muted); }
+.icon { width: 16px; height: 16px; display: block; }
+.pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+.pill.live { color: var(--ok); }
+.pill.live::before { content: "● "; }
+
+/* prototype bar (not part of the design) */
+#proto { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 8px 16px; font-size: 12px;
+  background: repeating-linear-gradient(45deg, var(--hl), var(--hl) 10px, var(--panel) 10px, var(--panel) 20px); border-bottom: 1px solid var(--line); }
+#proto strong { color: var(--warn); }
+#proto label { display: inline-flex; gap: 4px; align-items: center; }
+#proto select, #proto button { padding: 2px 6px; font-size: 12px; }
+.page { padding: 18px 16px 40px; }
+.page h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 22px 0 8px; }
+.page h2:first-child { margin-top: 0; }
+.page p.note { max-width: 860px; color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+.frame { border: 1px dashed var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); container-type: inline-size; container-name: hdr; max-width: 100%; }
+.frame .wlabel { font: 11px ui-monospace, Menlo, monospace; color: var(--muted); padding: 2px 8px; border-bottom: 1px dashed var(--line); }
+
+/* proposal tags: which section of the proposal a piece comes from */
+.tag { font: 600 10px ui-monospace, Menlo, monospace; color: var(--tag); border: 1px solid var(--tag); border-radius: 4px; padding: 0 3px; margin-left: 4px; white-space: nowrap; vertical-align: middle; }
+body.notags .tag { display: none; }
+
+/* ================= the NEW header ================= */
+.hdr { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.hrow { display: flex; align-items: center; gap: 12px; min-width: 0; }
+/* row 1 — brand, views, actions */
+.brand { display: flex; align-items: baseline; gap: 6px; flex: none; margin-right: 6px; }
+.brand h1 { font-size: 16px; margin: 0; }
+.brand .ver { font: 11px/1.5 ui-monospace, Menlo, monospace; color: var(--muted); padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; }
+.htabs { display: flex; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.htabs button[aria-pressed=true] { background: var(--accent); color: #fff; border-color: var(--accent); }
+.hactions { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+.hicon { position: relative; display: inline-flex; align-items: center; padding: 4px 6px; }
+.hbadge { position: absolute; top: -6px; right: -6px; min-width: 16px; padding: 0 5px; border-radius: 999px; font-size: 11px; line-height: 16px; text-align: center; background: var(--wait); color: var(--bg); }
+/* row 2 — the repository and its status strip */
+.hrow-ctx { flex-wrap: wrap; row-gap: 6px; }
+.repo { display: flex; gap: 4px; flex: none; }
+.repo .rb { display: flex; gap: 6px; align-items: center; font-weight: 600; max-width: 320px; }
+.repo .rb .caret { color: var(--muted); font-size: 10px; }
+.stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--muted); }
+.seg { display: inline-flex; align-items: center; gap: 10px; padding: 2px 10px; border-radius: 999px; background: var(--chip); white-space: nowrap; }
+.seg b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.seg .k { display: inline-flex; align-items: center; gap: 5px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.st-running { color: var(--accent); } .st-waiting { color: var(--wait); } .st-held, .st-stalled { color: var(--warn); }
+.st-failed, .st-stopped { color: var(--bad); } .st-done { color: var(--ok); } .st-cancelled { color: var(--muted); }
+.seg.soft { color: var(--warn); } .seg.soft b { color: var(--warn); }
+.seg.hard { color: var(--bad); } .seg.hard b { color: var(--bad); }
+.notice { color: var(--muted); font-size: 13px; white-space: normal; }
+.notice.bad { color: var(--bad); }
+/* row 3 — the Board's filters */
+.hrow-tools { flex-wrap: wrap; gap: 8px; }
+.hrow-tools input[type=search] { flex: 1 1 260px; max-width: 420px; }
+.bf-needs { display: flex; gap: 4px; align-items: center; color: var(--muted); }
+.unote { font-size: 12px; padding: 3px 10px; border-radius: 6px; background: var(--chip); color: var(--warn); }
+.unote.hard { color: var(--bad); }
+/* narrow (the real page uses @media (max-width: 900px); the prototype's frames use a container query) */
+@container hdr (max-width: 900px) {
+  .htabs { overflow-x: auto; }
+  .repo { flex: 1 1 100%; }
+  .hrow-tools input[type=search] { flex-basis: 100%; max-width: none; }
+}
+@container hdr (max-width: 600px) {
+  .newtask-label { display: none; }
+}
+
+/* ================= the CURRENT header (for comparison) ================= */
+.old { display: flex; flex-direction: column; gap: 6px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.old h1 { font-size: 16px; margin: 0 8px 0 0; }
+.old .hrow-ctx { flex-wrap: nowrap; }
+.old .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.old .filters input[type=search] { flex: 1 1 200px; max-width: 320px; }
+.old .hstatus { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+.old .sum { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.old .pill { white-space: normal; }
+
+/* faux board under the header, for scale */
+.cols { display: flex; gap: 10px; padding: 12px 16px; overflow: hidden; }
+.col { flex: 1 0 140px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 600 12px system-ui; letter-spacing: .05em; color: var(--muted); display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<div id="proto">
+  <strong>PROTOTYPE</strong>
+  <span>Header redesign · mock data from the screenshot of 2026-12-08 · nothing is sent anywhere</span>
+  <label>Width <select id="p-width"><option value="1440">1440</option><option value="1280" selected>1280 (laptop)</option><option value="1024">1024</option><option value="760">760 (narrow)</option><option value="420">420 (phone)</option></select></label>
+  <label>View <select id="p-view"><option value="board">Board</option><option value="agents">Agents</option></select></label>
+  <label>Repositories <select id="p-repos"><option value="many">several</option><option value="one">one</option></select></label>
+  <label>Agents <select id="p-agents"><option value="0">0 running</option><option value="3">3 running</option></select></label>
+  <label>State <select id="p-state">
+    <option value="normal">normal</option>
+    <option value="busy">busy (many statuses)</option>
+    <option value="soft">usage soft + note</option>
+    <option value="hard">usage hard + note</option>
+    <option value="loading">loading notice</option>
+    <option value="error">could-not-load notice</option>
+  </select></label>
+  <label><input type="checkbox" id="p-tags" checked> Proposal tags</label>
+  <button type="button" id="p-theme">◐ Theme</button>
+</div>
+
+<div class="page">
+  <h2>Proposed</h2>
+  <div class="frame" id="f-new">
+    <div class="wlabel" id="w-new"></div>
+    <header class="hdr">
+      <div class="hrow hrow-nav">
+        <div class="brand"><h1>agentflow</h1><span class="ver" title="agentflow 3.54">v3.54</span><span class="tag">§1</span></div>
+        <nav class="htabs" aria-label="Views" id="tabs-new"></nav>
+        <div class="hactions">
+          <button type="button" class="primary">+<span class="newtask-label"> New task</span></button>
+          <button type="button" class="hicon" title="Inbox"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/></svg><span class="hbadge">2</span></button>
+          <button type="button" class="hicon" title="Settings"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+          <span class="pill live">live</span>
+        </div>
+      </div>
+      <div class="hrow hrow-ctx" id="ctx-new">
+        <div class="repo" id="repo-new"><button type="button" class="rb">agentflow-harness <span class="caret">▼</span></button><button type="button" title="Make this the default repository">☆</button></div>
+        <div class="stats" id="stats-new" role="status"></div>
+      </div>
+      <div class="hrow hrow-tools" id="tools-new" role="search">
+        <select aria-label="Lane"><option>Any lane</option></select>
+        <select aria-label="Status"><option>Any status</option></select>
+        <label class="bf-needs"><input type="checkbox"> needs me</label>
+        <input type="search" placeholder="Search module, issue, branch" aria-label="Search the Board">
+        <span class="tag">§3</span>
+      </div>
+      <div class="unote" id="unote-new" hidden></div>
+    </header>
+    <div class="cols" id="cols-new"></div>
+  </div>
+  <p class="note">Row 1: the brand carries its version. Row 2: the selected repository and its status strip; every segment keeps its whole text and the strip wraps segment by segment, never with an ellipsis. Row 3: the Board's filters, on one line, shown only on the Board. Change the width, view and state above to see each case.</p>
+
+  <h2>Today (for comparison)</h2>
+  <div class="frame" id="f-old">
+    <div class="wlabel" id="w-old"></div>
+    <header class="old">
+      <div class="hrow hrow-nav">
+        <h1>agentflow</h1>
+        <nav class="htabs" id="tabs-old"></nav>
+        <div class="hactions">
+          <button type="button" class="primary">+ New task</button>
+          <button type="button" class="hicon" title="Inbox">⌂</button>
+          <button type="button" class="hicon" title="Settings">⚙</button>
+          <span class="pill live">live</span>
+        </div>
+      </div>
+      <div class="hrow hrow-ctx">
+        <div class="repo"><button type="button" class="rb">agentflow-harness <span class="caret">▼</span></button><button type="button">☆</button></div>
+        <div class="filters" style="max-width:545px">
+          <select><option>Any lane</option></select>
+          <select><option>Any status</option></select>
+          <label class="bf-needs"><input type="checkbox"> needs me</label>
+          <input type="search" placeholder="Search module, issue, branch">
+        </div>
+        <div class="hstatus">
+          <span class="pill">v3.54</span>
+          <span class="pill" id="usage-old">5h 34% · 7d 30% (observe)</span>
+          <div class="sum" id="sum-old"></div>
+        </div>
+      </div>
+    </header>
+    <div class="cols" id="cols-old"></div>
+  </div>
+  <p class="note">The version floats among the status pills, the usage pill wraps onto two lines, the filters wrap the search box under the selects, and the counts line is cut with an ellipsis (its full text only on hover).</p>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const el = (tag, props, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) { if (k === "text") n.textContent = v; else if (k === "class") n.className = v; else n.setAttribute(k, v); }
+  for (const k of kids.flat()) if (k !== null && k !== undefined) n.append(k);
+  return n;
+};
+const money = (v) => (typeof v === "number" ? "$" + v.toFixed(2) : "-");
+const TABS = ["Board", "Workflow", "Agents", "Metrics", "Lessons", "Graph"];
+const COLS = [["BACKLOG", 0], ["DEFINE", 0], ["PLAN", 0], ["BUILD", 0], ["VERIFY", 1], ["REVIEW", 0], ["SHIP", 0], ["DONE", 31]];
+
+// The status order the strip uses (§2.2): live states first, then the ones that need a person, then the finished ones;
+// a status not in the list follows, in the order the Board gave it.
+const ORDER = ["running", "refining", "held", "stalled", "waiting", "paused", "failed", "stopped", "done", "cancelled"];
+
+function boardData() {
+  const s = $("p-state").value, agents = Number($("p-agents").value);
+  const counts = s === "busy"
+    ? { done: 30, cancelled: 1, running: 2, waiting: 3, held: 1, stalled: 1, failed: 1 }
+    : { done: 30, cancelled: 1, running: 1 };
+  return {
+    counts,
+    agents_running: agents ? { total: 3, by_model: { "claude-opus-5-5": 2, "claude-sonnet-5-5": 1 } } : { total: 0, by_model: {} },
+    spend_today: 60.84, run_budget_usd: 8, run_budget_hard_usd: 12,
+    usage: s === "soft" ? { text: "5h 81% · 7d 44% · observe", level: "soft", note: "5h window at 81%: new runs wait for it to reset at 14:00 (interactive use counts too)." }
+      : s === "hard" ? { text: "5h 97% · 7d 62% · auto", level: "hard", note: "5h window at 97%: runs are held until 14:00." }
+      : { text: "5h 34% · 7d 30% · observe", level: "", note: "" },
+  };
+}
+
+// The pure part (§2.2, `statsParts` in board.js): the strip's segments, each a list of [label, value, class].
+function statsParts(d) {
+  const keys = Object.keys(d.counts);
+  const ordered = ORDER.filter((k) => keys.includes(k)).concat(keys.filter((k) => !ORDER.includes(k)));
+  const runs = ordered.map((k) => ({ dot: "st-" + k, value: String(d.counts[k]), label: k.replace("_", " ") }));
+  const models = Object.entries(d.agents_running.by_model).map(([m, n]) => m.replace(/^claude-/, "") + " " + n).join(" · ");
+  const agents = [{ value: String(d.agents_running.total), label: d.agents_running.total === 1 ? "agent running" : "agents running" }];
+  if (models) agents.push({ value: "", label: "(" + models + ")" });
+  const spend = [{ value: money(d.spend_today), label: "today" },
+    { value: "", label: "per run: soft " + money(d.run_budget_usd) + " · hard " + money(d.run_budget_hard_usd) }];
+  const segs = [{ key: "runs", items: runs.length ? runs : [{ value: "", label: "no runs" }] },
+    { key: "agents", items: agents }, { key: "spend", items: spend }];
+  if (d.usage.text) segs.push({ key: "usage", level: d.usage.level, items: [{ value: "", label: d.usage.text }],
+    title: "resets 14:00" });
+  return segs;
+}
+
+function renderStats(node, d) {
+  node.replaceChildren(...statsParts(d).map((seg) => el("span", { class: "seg" + (seg.level ? " " + seg.level : ""), "data-key": seg.key, title: seg.title || "" },
+    seg.items.map((it) => el("span", { class: "k" + (it.dot ? " " + it.dot : "") },
+      it.dot ? el("span", { class: "dot" }) : null,
+      it.value ? el("b", { text: it.value }) : null,
+      el("span", { text: it.label }))))),
+    el("span", { class: "tag", text: "§2" }));
+}
+
+function renderNew() {
+  const view = $("p-view").value, s = $("p-state").value, d = boardData();
+  $("tabs-new").replaceChildren(...TABS.map((t) => el("button", { type: "button", "aria-pressed": String(t.toLowerCase() === view) }, t)));
+  $("repo-new").hidden = $("p-repos").value === "one";
+  $("tools-new").hidden = view !== "board";
+  const stats = $("stats-new");
+  if (s === "loading") stats.replaceChildren(el("span", { class: "notice", text: "loading agentflow-harness…" }), el("span", { class: "tag", text: "§4" }));
+  else if (s === "error") stats.replaceChildren(el("span", { class: "notice bad", text: "Could not load: the dashboard server stopped answering (connection refused). It retries every 5 s; the Board shows the last data it had." }), el("span", { class: "tag", text: "§4" }));
+  else renderStats(stats, d);
+  const note = (s === "soft" || s === "hard") ? d.usage.note : "";
+  $("unote-new").hidden = !note;
+  $("unote-new").textContent = note;
+  $("unote-new").className = "unote" + (s === "hard" ? " hard" : "");
+}
+
+function renderOld() {
+  $("tabs-old").replaceChildren(...TABS.map((t) => el("button", { type: "button", "aria-pressed": String(t.toLowerCase() === $("p-view").value) }, t)));
+  const d = boardData();
+  const counts = Object.entries(d.counts).map(([k, v]) => k + " " + v).join(" · ");
+  const models = Object.entries(d.agents_running.by_model).map(([k, v]) => k + " " + v).join(" · ");
+  const text = counts + " | agents running " + d.agents_running.total + (models ? " (" + models + ")" : "") +
+    " | today " + money(d.spend_today) + " (budget per run: soft " + money(d.run_budget_usd) + " · hard " + money(d.run_budget_hard_usd) + ")";
+  $("sum-old").textContent = text;
+  $("sum-old").title = text;
+  $("usage-old").textContent = d.usage.text.replace(" · observe", " (observe)").replace(" · auto", "");
+}
+
+function renderCols(id) { $(id).replaceChildren(...COLS.map(([n, c]) => el("div", { class: "col" }, el("span", { text: n }), el("span", { text: String(c) })))); }
+
+function size() {
+  const w = Number($("p-width").value);
+  for (const f of ["f-new", "f-old"]) $(f).style.width = Math.min(w, document.body.clientWidth - 32) + "px";
+  $("w-new").textContent = "width " + w + "px" + (w > document.body.clientWidth - 32 ? " (your window is narrower: shown at " + (document.body.clientWidth - 32) + "px)" : "");
+  $("w-old").textContent = $("w-new").textContent;
+}
+
+function render() { renderNew(); renderOld(); renderCols("cols-new"); renderCols("cols-old"); size(); }
+for (const id of ["p-width", "p-view", "p-repos", "p-agents", "p-state"]) $(id).addEventListener("change", render);
+$("p-tags").addEventListener("change", () => document.body.classList.toggle("notags", !$("p-tags").checked));
+$("p-theme").addEventListener("click", () => document.documentElement.classList.toggle("light"));
+window.addEventListener("resize", size);
+render();
+</script>
+</body>
+</html>

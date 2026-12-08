@@ -24,15 +24,28 @@
 [hidden] { display: none !important; }  /* `hidden` wins over a class's display: flex or grid */
 body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
 header { display: flex; flex-direction: column; gap: 6px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
-header h1 { font-size: 16px; margin: 0 8px 0 0; }
-/* Two rows: the tabs with the actions (row 1), then the repository, the Board's filters and the status (row 2) */
+/* Three rows: the brand with its version, the tabs and the actions (row 1); the repository and its status strip (row 2);
+   the Board's filters (row 3, on the Board only) */
 .hrow { display: flex; align-items: center; gap: 12px; }
 .hrow-nav { flex-wrap: nowrap; }
+.brand { display: flex; align-items: baseline; gap: 6px; flex: none; margin-right: 6px; }
+header h1 { font-size: 16px; margin: 0; }
+.ver { font: 11px/1.5 ui-monospace, Menlo, monospace; color: var(--muted); padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; }
 .htabs { display: flex; flex: 1 1 auto; min-width: 0; gap: 6px; }
 .hactions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; margin-left: auto; }
-.hrow-ctx { flex-wrap: nowrap; }
-.hstatus { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+.hrow-ctx { flex-wrap: wrap; row-gap: 6px; }
+/* The status strip: each segment keeps its whole text (nowrap) and the strip wraps between segments, never cutting one.
+   `#summary` is `display: contents`, so its segments, or a notice's text, are items of the strip beside `#usage` */
+.hstats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; color: var(--muted); }
+#summary { display: contents; }
+.hseg { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
+.hseg .hk { display: inline-flex; align-items: center; gap: 4px; }
+.hseg b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.hdot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.hseg.soft b { color: var(--warn); } .hseg.hard b { color: var(--bad); }
+.hrow-tools { flex-wrap: wrap; gap: 8px; }
 header .board-filters { margin-bottom: 0; }
+header .board-filters input[type=search] { flex: 1 1 240px; max-width: 420px; }
 .vh { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .hicon { position: relative; display: inline-flex; align-items: center; justify-content: center; padding: 4px 6px; }
 .icon { width: 18px; height: 18px; }
@@ -60,11 +73,11 @@ header .board-filters { margin-bottom: 0; }
 .repo-tag { font-size: 11px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--warn); color: var(--warn); white-space: nowrap; }
 .repo-none { margin: 8px 4px 2px; color: var(--muted); }
 .repo-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--warn); color: var(--bg); font-weight: 600; }
-#summary { min-width: 0; color: var(--muted); white-space: normal; }  /* a notice wraps in full */
-#summary.cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }  /* the Board's counts line is cut, its full text is the tooltip */
-/* A usage note is a sentence: it is the header's last child, a full-width line under the two rows */
+/* A usage note is a sentence: it is the header's last child, a full-width line under the rows */
 #usage-note { flex: 1 1 100%; border-radius: 6px; }
-@media (max-width: 900px) { .htabs { overflow-x: auto; flex-wrap: nowrap; } .hrow-ctx { flex-wrap: wrap; } #summary.cut { white-space: normal; } }  /* narrow: only the tabs scroll, row 2 wraps, the counts wrap instead of being cut */
+/* narrow: only the tabs scroll, the switcher takes its own line above the strip, the search a full line under the selects */
+@media (max-width: 900px) { .htabs { overflow-x: auto; flex-wrap: nowrap; } #repos { flex: 1 1 100%; } header .board-filters input[type=search] { flex-basis: 100%; max-width: none; } }
+@media (max-width: 600px) { .newtask-label { display: none; } }
 button, select { font: inherit; color: inherit; background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
 button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -72,7 +85,7 @@ button.danger { color: var(--bad); }
 .pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); }
 .pill.live { color: var(--ok); }
 .pill.soft, .pill.usage-note { color: var(--warn); }
-.pill.hard { color: var(--bad); }
+.pill.hard, .pill.usage-note.hard { color: var(--bad); }
 .pill.sev-critical, .pill.sev-high { color: var(--bad); }
 .pill.sev-medium { color: var(--warn); }
 .pill.sev-low { color: var(--muted); }
@@ -195,6 +208,7 @@ dialog .row > * { flex: 1; }
 .wf-phase { margin-bottom: 8px; }
 .wf-run { list-style: none; margin: 2px 0 0; padding-left: 14px; }
 .st-ok { color: var(--ok); } .st-bad { color: var(--bad); } .st-wait { color: var(--wait); } .st-run { color: var(--accent); }
+.st-warn { color: var(--warn); } .st-muted { color: var(--muted); }
 #settings-view .sethead { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 6px; }
 #settings-view .sethead h2 { font-size: 18px; margin: 0 8px 0 0; }
 #settings-view .scopeline { font-size: 12px; color: var(--muted); margin: 0 0 12px; }
@@ -533,7 +547,7 @@ marker path { fill: var(--muted); }
 <body>
 <header>
   <div class="hrow hrow-nav">
-    <h1>agentflow</h1>
+    <div class="brand"><h1>agentflow</h1><span id="version" class="ver" hidden></span></div>
     <nav class="htabs" aria-label="Views">
       <button id="tab-board" type="button" aria-pressed="true">Board</button>
       <button id="tab-workflow" type="button" aria-pressed="false">Workflow</button>
@@ -543,7 +557,7 @@ marker path { fill: var(--muted); }
       <button id="tab-graph" type="button" aria-pressed="false" hidden>Graph</button>
     </nav>
     <div class="hactions">
-      <button id="new-task" type="button" class="primary" hidden>+ New task</button>
+      <button id="new-task" type="button" class="primary" aria-label="New task" hidden>+<span class="newtask-label"> New task</span></button>
       <button id="tab-inbox" type="button" class="hicon" aria-pressed="false" title="Inbox">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/></svg>
         <span class="vh">Inbox</span><span id="inbox-count" class="hbadge" hidden></span>
@@ -565,17 +579,16 @@ marker path { fill: var(--muted); }
         <p id="repo-none" class="repo-none" hidden>No repository matches.</p>
       </div>
     </nav>
-    <div id="board-filters" class="board-filters" role="search">
-      <select id="bf-lane" aria-label="Lane"></select>
-      <select id="bf-status" aria-label="Status"></select>
-      <label class="bf-needs"><input id="bf-needs" type="checkbox"> needs me</label>
-      <input id="bf-q" type="search" placeholder="Search module, issue, branch" aria-label="Search the Board" maxlength="120" spellcheck="false">
+    <div class="hstats">
+      <div id="summary" class="notice">loading…</div>
+      <span id="usage" class="pill hseg" hidden></span>
     </div>
-    <div class="hstatus">
-      <span id="version" class="pill" hidden></span>
-      <span id="usage" class="pill" hidden></span>
-      <div id="summary">loading…</div>
-    </div>
+  </div>
+  <div id="board-filters" class="hrow hrow-tools board-filters" role="search">
+    <select id="bf-lane" aria-label="Lane"></select>
+    <select id="bf-status" aria-label="Status"></select>
+    <label class="bf-needs"><input id="bf-needs" type="checkbox"> needs me</label>
+    <input id="bf-q" type="search" placeholder="Search module, issue, branch" aria-label="Search the Board" maxlength="120" spellcheck="false">
   </div>
   <span id="usage-note" class="pill usage-note" hidden></span>
 </header>
