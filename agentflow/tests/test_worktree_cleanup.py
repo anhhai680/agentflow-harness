@@ -1,21 +1,23 @@
 """The pure rules of the worktree cleanup (`worktree_cleanup.py`) and the two events' reducers."""
 
+import fcntl
 import json
 import os
 import shutil
 import subprocess
-from datetime import UTC, datetime
+import types
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from conftest import run_git
 
-from agentflow import gitops
+from agentflow import backlog, dashboard, gitops, module_queue, run_control
 from agentflow import worktree_cleanup as wc
 from agentflow import worktree_cleanup_run as wcr
 from agentflow.config import PR_SYNC_PIPELINE, worktrees_root
 from agentflow.events import LOCK_NAME
-from agentflow.state import Run, initial_state, replay
+from agentflow.state import Run, initial_state, replay, runs_root
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 SHA, OTHER = "a" * 40, "b" * 40
@@ -451,3 +453,181 @@ def test_clean_keeps_when_remove_does_not_take(flow_repo, gh, monkeypatch):
     event = events_of(run, "worktree_kept")[-1]
     assert event["reason"] == "remove_failed" and event["pr_state"] == "MERGED"
     assert not events_of(run, "worktree_removed") and tree_of(run).exists()
+
+
+# -- the triggers: the run's merge (`after_turn`), the sweep, an archive
+
+def soon(minutes: float) -> datetime:
+    return datetime.now(UTC) + timedelta(minutes=minutes)
+
+
+def merged_event(run) -> None:
+    run.emit("pr_merged", key="ship/ci", url=URL, sha=gitops.head(tree_of(run)), method="squash")
+
+
+def worktree_events(run) -> list[dict]:
+    return [e for e in run.events.read() if e["type"].startswith("worktree_")]
+
+
+def test_after_turn_removes_the_tree_of_a_run_that_merged_its_pr(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, state="OPEN")
+    merged_event(run)
+    wcr.after_turn(flow_repo.cfg, run)
+    assert not tree_of(run).exists()
+    [removed] = events_of(run, "worktree_removed")
+    assert (removed["trigger"], removed["reason"]) == ("merge", "merged")
+    assert gh_views(gh) == 0
+
+
+def test_after_turn_leaves_a_run_that_did_not_merge_here(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, state="MERGED")  # merged by hand: the sweep's, not this trigger's
+    wcr.after_turn(flow_repo.cfg, run)
+    assert tree_of(run).exists() and not worktree_events(run) and gh_views(gh) == 0
+
+
+def test_after_turn_leaves_a_run_that_is_not_done(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, finish="run_failed")
+    merged_event(run)
+    wcr.after_turn(flow_repo.cfg, run)
+    assert tree_of(run).exists() and not worktree_events(run)
+
+
+def test_sweep_removes_a_hand_merged_run_and_throttles(flow_repo, gh, monkeypatch):
+    merged = done_run(flow_repo, monkeypatch, state="MERGED")
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root) == [merged.id]
+    assert not tree_of(merged).exists()
+    assert events_of(merged, "worktree_removed")[-1]["trigger"] == "sweep"
+
+    opened = done_run(flow_repo, monkeypatch, state="OPEN")
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root) == []
+    assert events_of(opened, "worktree_kept")[-1]["reason"] == "pr_open"
+    views = gh_views(gh)
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root, now=soon(9)) == []
+    assert gh_views(gh) == views  # kept 9 minutes ago: not looked at again yet
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root, now=soon(10)) == []
+    assert gh_views(gh) == views + 1
+
+
+def test_sweep_reads_a_closed_pr_again(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, state="CLOSED")
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root) == []
+    assert events_of(run, "worktree_kept")[-1]["reason"] == "pr_closed"
+    monkeypatch.setenv("FAKE_GH_STATE", "MERGED")
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root, now=soon(10)) == [run.id]
+    assert not tree_of(run).exists()
+
+
+def test_sweep_decides_a_known_merge_without_gh(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, state="OPEN")
+    merged_event(run)
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root) == [run.id]
+    assert gh_views(gh) == 0
+
+
+def test_sweep_caps_gh_reads(flow_repo, gh, monkeypatch):
+    runs = [done_run(flow_repo, monkeypatch, state="OPEN") for _ in range(7)]
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root) == []
+    assert gh_views(gh) == wcr.SWEEP_GH_MAX == 5
+    unread = [r for r in runs if not events_of(r, "worktree_kept")]
+    assert len(unread) == 2
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root, now=soon(10)) == []
+    assert gh_views(gh) == 10  # five more, the two never-checked runs among them, first
+    assert all(events_of(r, "worktree_kept") for r in unread)
+
+
+def test_sweep_returns_at_once_when_another_pass_holds_the_lock(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, state="MERGED")
+    with open(runs_root(flow_repo.root) / wcr.LOCK_NAME, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert wcr.sweep(flow_repo.cfg, flow_repo.root) == []
+    assert gh_views(gh) == 0 and not worktree_events(run) and tree_of(run).exists()
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root) == [run.id]  # the lock is free again
+
+
+def test_sweep_skips_what_it_may_not_look_at(flow_repo, gh, monkeypatch):
+    failed = done_run(flow_repo, monkeypatch, finish="run_failed")
+    no_pr = done_run(flow_repo, monkeypatch, pr_url=None)
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root) == []
+    assert gh_views(gh) == 0
+    assert tree_of(failed).exists() and tree_of(no_pr).exists()
+    assert not worktree_events(failed) and not worktree_events(no_pr)
+
+
+def test_archive_removes_a_merged_done_run(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, state="MERGED")
+    run_control.archive(run, by="me", cfg=flow_repo.cfg)
+    assert not tree_of(run).exists()
+    assert events_of(run, "worktree_removed")[-1]["trigger"] == "archived"
+
+
+def test_archive_leaves_a_failed_runs_tree(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, state="MERGED", finish="run_failed")
+    run_control.archive(run, by="me", cfg=flow_repo.cfg)
+    assert tree_of(run).exists() and not worktree_events(run)
+
+
+def test_key_off_stops_all_three_triggers(flow_repo, gh, monkeypatch):
+    flow_repo.configure(patch={"project": {"cleanup_worktree_on_merge": False}})
+    merged = done_run(flow_repo, monkeypatch, state="OPEN")
+    merged_event(merged)
+    wcr.after_turn(flow_repo.cfg, merged)
+    swept = done_run(flow_repo, monkeypatch, state="MERGED")
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root) == []
+    archived = done_run(flow_repo, monkeypatch, state="MERGED")
+    run_control.archive(archived, by="me", cfg=flow_repo.cfg)
+    for run in (merged, swept, archived):
+        assert tree_of(run).exists() and not worktree_events(run)
+    assert gh_views(gh) == 0
+
+
+def test_triggers_never_raise(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, state="OPEN")
+    merged_event(run)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(wcr, "clean", boom)
+    wcr.after_turn(flow_repo.cfg, run)
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root) == []
+
+    monkeypatch.setattr(wcr, "sweep", boom)
+    snap = types.SimpleNamespace(repos={})
+    ctx = types.SimpleNamespace(cfg=flow_repo.cfg, repo=flow_repo.root, name="r")
+    dashboard._refresh(snap, ctx)
+    module_queue.run_queue(flow_repo.cfg, flow_repo.root, 1, lambda module: "", once=True, log=lambda line: None)
+
+
+@pytest.mark.parametrize("with_backlog", [True, False])
+def test_dashboard_refresh_sweeps_in_both_branches(flow_repo, monkeypatch, with_backlog):
+    seen = []
+    monkeypatch.setattr(wcr, "sweep", lambda cfg, repo, now=None: seen.append(repo) or [])
+    monkeypatch.setattr(module_queue, "backlog_settings", lambda cfg: {"x": 1} if with_backlog else {})
+    monkeypatch.setattr(backlog, "refresh", lambda cfg, repo: None)
+    snap = types.SimpleNamespace(repos={})
+    ctx = types.SimpleNamespace(cfg=flow_repo.cfg, repo=flow_repo.root, name="r")
+    dashboard._refresh(snap, ctx)
+    assert seen == [flow_repo.root]
+
+
+def test_dashboard_refresh_sweeps_after_a_failed_backlog_round(flow_repo, monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(wcr, "sweep", lambda cfg, repo, now=None: seen.append(repo) or [])
+    monkeypatch.setattr(module_queue, "backlog_settings", lambda cfg: {"x": 1})
+
+    def broken(cfg, repo):
+        raise RuntimeError("no network")
+
+    monkeypatch.setattr(backlog, "refresh", broken)
+    dashboard._refresh(types.SimpleNamespace(repos={}), types.SimpleNamespace(cfg=flow_repo.cfg, repo=flow_repo.root, name="r"))
+    assert seen == [flow_repo.root]
+    assert "backlog refresh failed" in capsys.readouterr().err
+
+
+def test_queue_tick_sweeps_and_says_what_it_removed(flow_repo, monkeypatch):
+    calls = []
+    monkeypatch.setattr(wcr, "sweep", lambda cfg, repo, now=None: calls.append(repo) or ["20261208-0001-feature-x"])
+    said = []
+    assert module_queue.run_queue(flow_repo.cfg, flow_repo.root, 1, lambda module: "", once=True, log=said.append) == 0
+    assert calls == [flow_repo.root]
+    assert "20261208-0001-feature-x: worktree removed after its pull request merged" in said

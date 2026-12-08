@@ -159,6 +159,7 @@ from agentflow import (
     preflight,
     repo_context,
     repo_set,
+    worktree_cleanup_run,
 )
 from agentflow.artifacts import (
     SHA,
@@ -759,6 +760,10 @@ def _refresh(snap: Snapshot, ctx: RepoContext) -> None:
                 backlog.sync_alerts(ctx.cfg, ctx.repo)
     except Exception as exc:  # a failed round must not end the loop or stop another repository; the next one tries again
         _say(snap, ctx, f"backlog refresh failed: {doctor.printable(exc)}")
+    try:  # its own try: a failed backlog round must not skip it, and it must not stop the loop
+        worktree_cleanup_run.sweep(ctx.cfg, ctx.repo)
+    except Exception as exc:
+        _say(snap, ctx, f"worktree cleanup failed: {doctor.printable(exc)}")
 
 
 def refresh_once(server: DashboardServer, ctx: RepoContext | None = None) -> None:

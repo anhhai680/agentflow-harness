@@ -166,10 +166,23 @@ def archive(run: Run, by: str, cfg: Config | None = None) -> None:
     # outside the lock, so a gh call never holds it: the second try for a link or a release that failed earlier
     link(run)
     release(run)
+    _clean_merged_tree(run, cfg)
+
+
+def _clean_merged_tree(run: Run, cfg: Config | None) -> None:
+    """A `done` lane run whose pull request merged loses its tree when it is archived (`worktree_cleanup_run`, which
+    reads the PR's state). A config that cannot load skips it. Never raises."""
+    try:
+        from agentflow import worktree_cleanup_run  # here: it imports the state and git modules this one's callers load
+
+        worktree_cleanup_run.clean(cfg or run_config(run), Path(run.repo), run, "archived", read_gh=True)
+    except Exception:  # the sweep is the second try
+        pass
 
 
 def _drop_record_tree(run: Run, cfg: Config | None) -> None:
-    """A `pr_sync` record's work tree goes with the record's end; a lane run's tree is left to `gc`. Never raises."""
+    """A `pr_sync` record's work tree goes with the record's end; a lane run's tree is removed once its pull request
+    merged (`worktree_cleanup_run`). Never raises."""
     if run.state.get("pipeline") != PR_SYNC_PIPELINE:
         return
     from agentflow import pr_sync_run  # it imports lanes, which import this module

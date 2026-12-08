@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import types
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 import test_ci
@@ -12,7 +13,7 @@ import test_vuln_lane
 from conftest import run_git
 from test_ci import PASS, PIPE, go, position, to_ship
 
-from agentflow import auto_merge, ci_lane, overlays, run_control
+from agentflow import auto_merge, ci_lane, overlays, run_control, worktree_cleanup_run
 from agentflow.gitops import GitError, MergeState, PushRejected
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance
@@ -187,6 +188,38 @@ def _assert_merged_despite(flow_repo, run, failure: str) -> None:
     assert position(run, "pr_merged") < position(run, failure)
     assert position(run, failure) < position(run, "step_finished", key="ship/ci", summary=f"merged: {test_ci.URL}")
     assert run.state["status"] == "done"
+
+
+def test_a_merged_run_loses_its_worktree(flow_repo, gh, notified):
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    tree = Path(run.state["worktree"])
+    assert not tree.exists()
+    assert str(tree) not in run_git(flow_repo.root, "worktree", "list", "--porcelain")
+    [removed] = flow_repo.events(run, "worktree_removed")
+    assert (removed["trigger"], removed["reason"]) == ("merge", "merged")
+    assert run.state["worktree"] == str(tree)  # the path stays in the record
+    assert run_git(flow_repo.root, "branch", "--list", run.state["branch"]).strip() != ""  # the local branch stays
+
+
+def test_a_failing_cleanup_never_stops_the_run(flow_repo, gh, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(worktree_cleanup_run, "clean", boom)
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    assert Path(run.state["worktree"]).exists()
+
+
+def test_no_cleanup_with_the_key_off(flow_repo, gh):
+    gh.play(PASS)
+    run = to_ship(flow_repo, {**merging("bug"), "project": {"cleanup_worktree_on_merge": False}})
+    assert go(flow_repo, run) == "done"
+    assert Path(run.state["worktree"]).exists()
+    assert not [e for e in run.events.read() if e["type"].startswith("worktree_")]
 
 
 def test_failed_pr_comment_is_an_event_not_a_stop(flow_repo, gh, monkeypatch):

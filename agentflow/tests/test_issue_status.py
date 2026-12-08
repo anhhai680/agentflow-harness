@@ -437,11 +437,12 @@ PR_URL = "https://github.com/example/repo/pull/1"
 CLOSING_QUERY = "id,closingIssuesReferences"
 
 
-def begin_ship(flow_repo, monkeypatch, issues=None, issue=None):
+def begin_ship(flow_repo, monkeypatch, issues=None, issue=None, project=None):
     """A feature run from issue 7 that starts at `ship`, so `advance` opens its PR (test_feature_lane's setup).
 
     With no `issue` reply, the fake's default one answers, and it carries the issue's node id `I_fake7`."""
-    flow_repo.configure({**SMALL, **({"issues": issues} if issues is not None else {})})
+    flow_repo.configure({**SMALL, **({"issues": issues} if issues is not None else {}),
+                         **({"project": project} if project is not None else {})})
     if issue is None:
         monkeypatch.delenv("FAKE_GH_ISSUE", raising=False)
     else:
@@ -608,7 +609,7 @@ def test_a_failed_link_is_retried_at_archive(flow_repo, gh, monkeypatch):
 
 
 def test_archiving_a_linked_run_makes_no_gh_call(flow_repo, gh, monkeypatch):
-    run = begin_ship(flow_repo, monkeypatch)
+    run = begin_ship(flow_repo, monkeypatch, project={"cleanup_worktree_on_merge": False})
     assert pipeline.advance(run, flow_repo.cfg, RunOptions()) == "done"
     seen = len(calls(gh))
     run_control.archive(run, by="me")

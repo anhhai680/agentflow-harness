@@ -10,9 +10,12 @@ merged, pushed and clean is kept, and each look records one event the board and 
 
 from __future__ import annotations
 
+import fcntl
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
+from agentflow import auto_merge
 from agentflow import worktree_cleanup as wc
 from agentflow.claims import one_line
 from agentflow.config import Config, worktrees_root
@@ -27,9 +30,12 @@ from agentflow.gitops import (
     tree_bytes,
     worktree_paths,
 )
-from agentflow.state import ENGINE_PIPELINES, Run
+from agentflow.events import parse_iso
+from agentflow.state import ENGINE_PIPELINES, Run, list_runs, runs_root
 
 SIZE_MAX_ENTRIES = 200_000  # `tree_bytes` gives up past this many entries: the size is then not recorded
+SWEEP_GH_MAX = 5  # the `gh pr view` reads one sweep pass makes; the rest wait for a later pass
+LOCK_NAME = "worktree_cleanup.lock"  # under the runs root: held by a sweep pass
 
 
 def clean(cfg: Config, repo: Path, run: Run, trigger: str, read_gh: bool) -> str:
@@ -180,3 +186,74 @@ def _act(
         return _keep(run, wc.REMOVE_FAILED, trigger, **known)
     run.emit("worktree_removed", path=recorded, reason=verdict.reason, trigger=trigger, freed_bytes=freed)
     return verdict.reason
+
+
+# --------------------------------------------------------------------------- the triggers
+
+
+def after_turn(cfg: Config, run: Run) -> None:
+    """The run's own merge: when the turn that just ended left the run `done` and it merged its pull request itself,
+    remove its tree, deciding from its own log (no `gh`). Never throttled, never raises."""
+    try:
+        if run.refresh()["status"] == "done" and auto_merge.merged_here(run.events.read()):
+            clean(cfg, Path(run.repo), run, "merge", read_gh=False)
+    except Exception:  # the cleanup is advice: the sweep is the second try
+        pass
+
+
+def _kept_at(events: list[dict]) -> datetime | None:
+    last = None
+    for ev in events:
+        if isinstance(ev, dict) and ev.get("type") == "worktree_kept":
+            last = ev
+    return parse_iso(last.get("ts")) if last else None
+
+
+def sweep(cfg: Config, repo: Path, now: datetime | None = None) -> list[str]:
+    """One pass over the finished lane runs of `repo` whose tree is still there: look at each one that is due (a
+    run never looked at, or one kept `wc.CHECK_EVERY_S` ago), never-checked runs first, then the longest kept.
+    A run whose log knows its merge is decided from the log; the others read `gh`, at most `SWEEP_GH_MAX` per
+    pass. One pass at a time per repository (`runs/worktree_cleanup.lock`; another pass holding it ends this one
+    at once). Returns the ids of the runs whose tree it removed. Never raises."""
+    if not cfg.project.cleanup_worktree_on_merge:
+        return []
+    try:
+        path = runs_root(Path(repo)) / LOCK_NAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return []
+            try:
+                return _sweep(cfg, Path(repo), now or datetime.now(UTC))
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+    except Exception:  # a sweep that cannot run is tried again at the next tick
+        return []
+
+
+def _sweep(cfg: Config, repo: Path, now: datetime) -> list[str]:
+    never = datetime.min.replace(tzinfo=UTC)
+    due: list[tuple[tuple[int, datetime, str], Run, list[dict]]] = []
+    for run in list_runs(repo):
+        if not _candidate(cfg, run.state):
+            continue
+        events = run.events.read()
+        if not wc.due(events, now):
+            continue
+        kept = _kept_at(events)
+        due.append(((0, never, run.id) if kept is None else (1, kept, run.id), run, events))
+    due.sort(key=lambda row: row[0])
+
+    removed: list[str] = []
+    reads = 0
+    for _, run, events in due:
+        known = wc.known_merge(events) is not None
+        if not known:
+            if reads >= SWEEP_GH_MAX:
+                continue
+            reads += 1
+        if clean(cfg, repo, run, "sweep", read_gh=not known) in wc.REMOVED_REASONS:
+            removed.append(run.id)
+    return removed
