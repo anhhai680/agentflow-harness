@@ -215,7 +215,7 @@ function cardPanels(card) {
   return [
     cardPanel("Entry points", ...(owners.length ? owners.map(cardOwner) : [el("div", { class: "muted", text: "none" })]), ...more(card.owners_more, "owners")),
     cardPanel("Entities", ...(entities.length ? entities.map((e) => el("div", { class: "cardrow" }, el("strong", { text: String(e.label || "") }),
-      el("span", { class: "muted", text: "  " + e.path + ":" + e.line }), ...(e.docs ? [el("div", { text: String(e.docs) })] : []))) : [el("div", { class: "muted", text: "none" })]), ...more(card.entities_more)),
+      el("span", { class: "muted", text: "  " + e.path + ":" + e.line }), ...(Array.isArray(e.docs) && e.docs.length ? [el("div", { class: "muted", text: "docs: " + e.docs.map(String).join(", ") })] : []))) : [el("div", { class: "muted", text: "none" })]), ...more(card.entities_more)),
     cardPanel("Packages", ...(packages.length ? [el("div", { text: packages.join(", ") })] : [el("div", { class: "muted", text: "none" })]), ...more(card.packages_more)),
     cardPanel("Tests", el("div", { text: String(card.tests || 0) })),
   ];

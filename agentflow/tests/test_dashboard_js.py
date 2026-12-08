@@ -2713,7 +2713,8 @@ def test_graph_card_is_drawn_as_a_grid_of_panels_not_one_text_block():
     card = {"repo": "web", "commit": "abc1234", "indexed_on": "2026-12-01", "counts": {"files": 12, "routes": 30},
             "entry_points": [{"kind": "controller", "owner": "OrdersController", "path": "Api/Orders.cs", "rows": rows, "more": 0}],
             "owners_more": 0,
-            "entities": [{"label": "Order", "path": "Data/Order.cs", "line": 5, "docs": "A customer order."}], "entities_more": 0,
+            "entities": [{"label": "Order", "path": "Data/Order.cs", "line": 5, "docs": ["docs/orders.md:12", "docs/api.md:3"]},
+                         {"label": "Line", "path": "Data/Line.cs", "line": 9, "docs": []}], "entities_more": 0,
             "packages": ["Serilog", "Dapper"], "packages_more": 0, "tests": 7}
     got = js(GM, GRAPH_DOM + "graphUi.freshness = null; const into = made('div'); drawCard(args, into); "
                              "const all = walkAll(into); [all.map((n) => n.tag), all.map((n) => (n.p && n.p.class) || ''), "
@@ -2722,7 +2723,8 @@ def test_graph_card_is_drawn_as_a_grid_of_panels_not_one_text_block():
     assert "pre" not in tags                                              # not one monospace text block
     assert any("cardgrid" in c.split() for c in classes)                  # a grid of panels
     assert titles == ["Entry points", "Entities", "Packages", "Tests"]    # one titled panel each
-    assert "A customer order." in shown                                   # an entity's docs are shown
+    assert "docs: docs/orders.md:12, docs/api.md:3" in shown              # an entity's doc pointers are shown, separated
+    assert len([t for t in shown if t.startswith("docs:")]) == 1          # an entity with no docs draws no docs line
     assert "http:GET:/r0" in shown and "http:GET:/r29" not in shown       # a controller shows its first routes, not every row
 
 
