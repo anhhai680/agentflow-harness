@@ -339,6 +339,19 @@ def test_rows_are_capped_at_200_with_more(store):
     assert len(rows_of(body)) == graph_choices.ROWS_MAX == 200 and body["more"] == 60
 
 
+def test_dirs_cap_never_hides_a_directory_behind_a_big_sibling(store):
+    big = [f"Tests/t{i:03d}.cs" for i in range(250)]
+    small = [f"Zeta.Api/a{i}.cs" for i in range(3)]
+    names = ["README.md", *big, *small]
+    conn = make(store, [file_node(name) for name in names], [(n, "csharp", "indexed") for n in names])
+    try:
+        body = choose("dirs", conn)
+    finally:
+        conn.close()
+    dirs = [row["label"] for row in rows_of(body) if row["kind"] == "dir"]
+    assert "Tests" in dirs and "Zeta.Api" in dirs
+
+
 def test_start_from_code_fills_the_room_left(store):
     names = [f"f{i:03d}.py" for i in range(250)]
     conn = make(store, [file_node(name) for name in names], py(*names))

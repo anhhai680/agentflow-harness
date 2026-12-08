@@ -431,7 +431,9 @@ The lists for K9v are:
   with `kind: "repo"` and `key: ""`. Two groups, labelled `pack` and `git only`, in that order, each sorted by
   label, then by id.
 - **`dirs`.** One group, labelled `Directories`: the repository's directories and files from `graph_store.files`,
-  as one flat list in path order, a directory's row before the rows under it (the page builds the tree from the
+  as one flat list in path order, a directory's row before the rows under it (when the list is cut at `ROWS_MAX`, the
+  directories are kept first and the files fill the rows left, so a folder with many files never hides a later
+  folder; the page builds the tree from the
   `/`s). A directory row has `kind: "dir"`, `key: ""`, its path with a trailing `/` as `id` (which `resolve` already
   takes as a module target), its last segment as `label`, and as `counts.files` and `counts.routes` the files and
   `route` nodes under it at any depth (what a module view of that prefix walks). A file row has `kind: "file"`, its

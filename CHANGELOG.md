@@ -7,6 +7,10 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+### Fixed
+
+- The Graph tab's module picker no longer hides a top-level folder behind a big sibling folder: when the `dirs` list is cut at 200 rows, every directory is kept first and the files fill the rows left.
+
 ## [3.52] - 2026-12-08
 
 ### Fixed
