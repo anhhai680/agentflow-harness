@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.53] - 2026-12-08
+
+### Changed
+
+- The dashboard header is two rows (#133): the tabs with `+ New task`, the Inbox and Settings icons and `live`, then the repository switcher, the Board's filters (shown on the Board only), the version, usage and summary. The Inbox count is a bare number on the icon with a tooltip, and the Board's counts line is cut to one line with its full text on hover.
+
 ### Fixed
 
 - The Graph tab's module picker no longer hides a top-level folder behind a big sibling folder: when the `dirs` list is cut at 200 rows, every directory is kept first and the files fill the rows left.

@@ -23,9 +23,20 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }  /* `hidden` wins over a class's display: flex or grid */
 body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
-header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+header { display: flex; flex-direction: column; gap: 6px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
 header h1 { font-size: 16px; margin: 0 8px 0 0; }
-/* The repository switcher on a page of several: a button naming the selected repository opens a list with a filter;
+/* Two rows: the tabs with the actions (row 1), then the repository, the Board's filters and the status (row 2) */
+.hrow { display: flex; align-items: center; gap: 12px; }
+.hrow-nav { flex-wrap: nowrap; }
+.htabs { display: flex; flex: 1 1 auto; min-width: 0; gap: 6px; }
+.hactions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; margin-left: auto; }
+.hrow-ctx { flex-wrap: nowrap; }
+.hstatus { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+header .board-filters { margin-bottom: 0; }
+.vh { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.hicon { position: relative; display: inline-flex; align-items: center; justify-content: center; padding: 4px 6px; }
+.icon { width: 18px; height: 18px; }
+.hbadge { position: absolute; top: -6px; right: -6px; min-width: 16px; padding: 0 5px; border-radius: 999px; font-size: 11px; line-height: 16px; text-align: center; box-sizing: border-box; background: var(--wait); color: var(--bg); }/* The repository switcher on a page of several: a button naming the selected repository opens a list with a filter;
    the ones not set up are greyed and last, and the star saves the selected one as the workspace's default */
 #repos { position: relative; display: flex; gap: 4px; align-items: center; }
 #repo-button { display: flex; gap: 6px; align-items: center; max-width: 320px; font-weight: 600; }
@@ -49,9 +60,11 @@ header h1 { font-size: 16px; margin: 0 8px 0 0; }
 .repo-tag { font-size: 11px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--warn); color: var(--warn); white-space: nowrap; }
 .repo-none { margin: 8px 4px 2px; color: var(--muted); }
 .repo-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--warn); color: var(--bg); font-weight: 600; }
-#summary { flex: 1 1 260px; min-width: 0; color: var(--muted); }
-/* A usage note is a sentence: give it its own full-width line under the header's controls, not a share of the first row */
-#usage-note { order: 1; flex: 1 1 100%; border-radius: 6px; }
+#summary { min-width: 0; color: var(--muted); white-space: normal; }  /* a notice wraps in full */
+#summary.cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }  /* the Board's counts line is cut, its full text is the tooltip */
+/* A usage note is a sentence: it is the header's last child, a full-width line under the two rows */
+#usage-note { flex: 1 1 100%; border-radius: 6px; }
+@media (max-width: 900px) { .htabs { overflow-x: auto; flex-wrap: nowrap; } .hrow-ctx { flex-wrap: wrap; } #summary.cut { white-space: normal; } }  /* narrow: only the tabs scroll, row 2 wraps, the counts wrap instead of being cut */
 button, select { font: inherit; color: inherit; background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
 button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -187,7 +200,7 @@ dialog .row > * { flex: 1; }
 #settings-view .scopeline { font-size: 12px; color: var(--muted); margin: 0 0 12px; }
 #settings-view .scopeline code { font-size: 11px; }
 #settings-view .set-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; align-items: start; }
-#settings-view .snav { position: sticky; top: 64px; max-height: calc(100vh - 150px); overflow: auto; padding-right: 4px; }
+#settings-view .snav { position: sticky; top: calc(var(--header-h, 96px) + 12px); max-height: calc(100vh - var(--header-h, 96px) - 98px); overflow: auto; padding-right: 4px; }
 #settings-view .snav .gh { display: flex; gap: 6px; align-items: center; width: 100%; margin: 2px 0; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); text-align: left; }
 #settings-view .snav .gh:hover { background: var(--chip); color: var(--ink); }
 #settings-view .snav .gh:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -204,12 +217,12 @@ dialog .row > * { flex: 1; }
 #settings-view .snav .pend { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
 #settings-view .snav .bad-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bad); flex: none; }
 #settings-view .snav hr { border: 0; border-top: 1px solid var(--line); margin: 10px 4px; }
-#settings-view .sec { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; padding: 0; overflow: hidden; scroll-margin-top: 70px; }
+#settings-view .sec { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; padding: 0; overflow: hidden; scroll-margin-top: calc(var(--header-h, 96px) + 12px); }
 #settings-view .sec > .sh { display: flex; gap: 8px; align-items: baseline; padding: 10px 14px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 #settings-view .sec > .sh h3 { margin: 0; font-size: 15px; }
 #settings-view .sec > .sh .crumb { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 #settings-view .sec > .sh p { margin: 0; flex-basis: 100%; font-size: 12px; color: var(--muted); }
-#settings-view .frow { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 170px; gap: 4px 14px; padding: 9px 14px; border-top: 1px solid var(--line); align-items: start; scroll-margin-top: 80px; }
+#settings-view .frow { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 170px; gap: 4px 14px; padding: 9px 14px; border-top: 1px solid var(--line); align-items: start; scroll-margin-top: calc(var(--header-h, 96px) + 12px); }
 #settings-view .sec > .sh + .frow { border-top: 0; }
 #settings-view .frow:hover { background: color-mix(in srgb, var(--soft) 60%, var(--panel)); }
 #settings-view .frow.changed { box-shadow: inset 3px 0 0 var(--warn); background: color-mix(in srgb, var(--hl) 45%, var(--panel)); }
@@ -462,7 +475,7 @@ button.src { font-size: 11px; padding: 1px 6px; margin: 2px 4px 2px 0; }
 .graph-head { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; font-size: 12px; margin-bottom: 8px; } .graph-head p, .graph-head details { margin: 0; }
 .graph-indexed summary { cursor: pointer; } .graph-indexed[open] p { margin-top: 4px; overflow-wrap: anywhere; }
 .graph-two { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
-.graph-side { position: sticky; top: 112px; max-height: calc(100vh - 124px); overflow: auto; }
+.graph-side { position: sticky; top: calc(var(--header-h, 96px) + 60px); max-height: calc(100vh - var(--header-h, 96px) - 72px); overflow: auto; }
 @media (max-width: 1100px) { .graph-two { grid-template-columns: minmax(0, 1fr); } .graph-side { position: static; max-height: none; } }
 .graph-map-bar { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 6px; }
 .graph-map-bar .graph-field { flex-direction: row; align-items: center; gap: 4px; }
@@ -519,29 +532,52 @@ marker path { fill: var(--muted); }
 </head>
 <body>
 <header>
-  <h1>agentflow</h1>
-  <nav id="repos" hidden aria-label="Repositories">
-    <button id="repo-button" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="repo-pop"><span class="repo-current"></span><span class="repo-count"></span><span class="repo-caret" aria-hidden="true">▼</span></button>
-    <button id="repo-default" type="button" aria-pressed="false">☆</button>
-    <div id="repo-pop" class="repo-pop" hidden>
-      <input id="repo-filter" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="repo-list" aria-label="Filter repositories" placeholder="Filter repositories" autocomplete="off" spellcheck="false">
-      <ul id="repo-list" class="repo-list" role="listbox" aria-label="Repositories"></ul>
-      <p id="repo-none" class="repo-none" hidden>No repository matches.</p>
+  <div class="hrow hrow-nav">
+    <h1>agentflow</h1>
+    <nav class="htabs" aria-label="Views">
+      <button id="tab-board" type="button" aria-pressed="true">Board</button>
+      <button id="tab-workflow" type="button" aria-pressed="false">Workflow</button>
+      <button id="tab-agents" type="button" aria-pressed="false">Agents</button>
+      <button id="tab-metrics" type="button" aria-pressed="false">Metrics</button>
+      <button id="tab-lessons" type="button" aria-pressed="false">Lessons</button>
+      <button id="tab-graph" type="button" aria-pressed="false" hidden>Graph</button>
+    </nav>
+    <div class="hactions">
+      <button id="new-task" type="button" class="primary" hidden>+ New task</button>
+      <button id="tab-inbox" type="button" class="hicon" aria-pressed="false" title="Inbox">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/></svg>
+        <span class="vh">Inbox</span><span id="inbox-count" class="hbadge" hidden></span>
+      </button>
+      <button id="tab-settings" type="button" class="hicon" aria-pressed="false" title="Settings">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        <span class="vh">Settings</span>
+      </button>
+      <span id="live" class="pill">connecting…</span>
     </div>
-  </nav>
-  <span id="version" class="pill" hidden></span>
-  <span id="usage" class="pill" hidden></span><span id="usage-note" class="pill usage-note" hidden></span>
-  <div id="summary">loading…</div>
-  <button id="new-task" type="button" class="primary" hidden>+ New task</button>
-  <button id="tab-inbox" type="button" aria-pressed="false">Inbox <span id="inbox-count"></span></button>
-  <button id="tab-board" type="button" aria-pressed="true">Board</button>
-  <button id="tab-workflow" type="button" aria-pressed="false">Workflow</button>
-  <button id="tab-agents" type="button" aria-pressed="false">Agents</button>
-  <button id="tab-metrics" type="button" aria-pressed="false">Metrics</button>
-  <button id="tab-lessons" type="button" aria-pressed="false">Lessons</button>
-  <button id="tab-graph" type="button" aria-pressed="false" hidden>Graph</button>
-  <button id="tab-settings" type="button" aria-pressed="false">Settings</button>
-  <span id="live" class="pill">connecting…</span>
+  </div>
+  <div class="hrow hrow-ctx">
+    <nav id="repos" hidden aria-label="Repositories">
+      <button id="repo-button" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="repo-pop"><span class="repo-current"></span><span class="repo-count"></span><span class="repo-caret" aria-hidden="true">▼</span></button>
+      <button id="repo-default" type="button" aria-pressed="false">☆</button>
+      <div id="repo-pop" class="repo-pop" hidden>
+        <input id="repo-filter" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="repo-list" aria-label="Filter repositories" placeholder="Filter repositories" autocomplete="off" spellcheck="false">
+        <ul id="repo-list" class="repo-list" role="listbox" aria-label="Repositories"></ul>
+        <p id="repo-none" class="repo-none" hidden>No repository matches.</p>
+      </div>
+    </nav>
+    <div id="board-filters" class="board-filters" role="search">
+      <select id="bf-lane" aria-label="Lane"></select>
+      <select id="bf-status" aria-label="Status"></select>
+      <label class="bf-needs"><input id="bf-needs" type="checkbox"> needs me</label>
+      <input id="bf-q" type="search" placeholder="Search module, issue, branch" aria-label="Search the Board" maxlength="120" spellcheck="false">
+    </div>
+    <div class="hstatus">
+      <span id="version" class="pill" hidden></span>
+      <span id="usage" class="pill" hidden></span>
+      <div id="summary">loading…</div>
+    </div>
+  </div>
+  <span id="usage-note" class="pill usage-note" hidden></span>
 </header>
 <main>
   <section id="inbox-view" hidden>
@@ -561,12 +597,6 @@ marker path { fill: var(--muted); }
     <div id="issues-note" class="muted" role="status" hidden></div>
     <div id="alerts-note" class="muted" role="status" hidden></div>
     <div id="retro-due" class="muted" role="status" hidden></div>
-    <div id="board-filters" class="board-filters" role="search">
-      <select id="bf-lane" aria-label="Lane"></select>
-      <select id="bf-status" aria-label="Status"></select>
-      <label class="bf-needs"><input id="bf-needs" type="checkbox"> needs me</label>
-      <input id="bf-q" type="search" placeholder="Search module, issue, branch" aria-label="Search the Board" maxlength="120" spellcheck="false">
-    </div>
     <div id="board-empty" hidden></div>
     <div id="columns" class="columns"></div>
     <h2 class="lane" id="needs-title" hidden>Needs human</h2>

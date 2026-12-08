@@ -711,8 +711,8 @@ function renderBoard(data) {
   ui.board = data;
   const counts = Object.entries(data.counts).map(([k, v]) => k.replace("_", " ") + " " + v).join(" · ") || "no runs";
   const byModel = Object.entries(data.agents_running.by_model).map(([k, v]) => k + " " + v).join(" · ");
-  $("summary").textContent = counts + " | agents running " + data.agents_running.total + (byModel ? " (" + byModel + ")" : "") +
-    " | today " + money(data.spend_today) + " (budget per run: soft " + money(data.run_budget_usd) + " · hard " + money(data.run_budget_hard_usd) + ")";
+  setSummary(counts + " | agents running " + data.agents_running.total + (byModel ? " (" + byModel + ")" : "") +
+    " | today " + money(data.spend_today) + " (budget per run: soft " + money(data.run_budget_usd) + " · hard " + money(data.run_budget_hard_usd) + ")", true);
   const label = usageLabel(data.usage || { windows: {} });
   $("usage").hidden = !label.text;
   $("usage").textContent = label.text;

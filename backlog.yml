@@ -263,3 +263,9 @@ items:
     title: "GitHub issue #116"
     status: done
     issue: 116
+  - id: issue-133
+    plan: docs/plans/2026-12-08-issue-133-issue-133-dashboard-header-split-it-into.md
+    spec: docs/agentflow-issue-133-proposal.md
+    title: "GitHub issue #133"
+    status: done
+    issue: 133
