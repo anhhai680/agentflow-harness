@@ -469,8 +469,8 @@ def test_the_usage_pill_leaves_out_stale_windows_and_names_the_mode():
     usage = {"mode": "observe", "level": "clear", "waiting": 1, "note": None, "error": None,
              "windows": {"five_hour": stale, "seven_day": fresh}}
     label = js(["board.js"], "usageLabel(args)", usage)
-    assert label["text"] == "7d 30% (observe)" and label["title"].endswith(" · 1 run waits")
-    assert js(["board.js"], "usageLabel(args).text", {**usage, "mode": "off"}) == "7d 30% (off)"
+    assert label["text"] == "7d 30% · observe" and label["title"].endswith(" · 1 run waits")
+    assert js(["board.js"], "usageLabel(args).text", {**usage, "mode": "off"}) == "7d 30% · off"
     assert js(["board.js"], "usageLabel(args).title", {**usage, "waiting": 0}).count("·") == 0
 
 
@@ -1337,19 +1337,62 @@ SUMMARY_NODE = """var made = {summary: {textContent: "", title: "", cls: new Set
   const seen = () => [made.summary.textContent, made.summary.title, [...made.summary.cls]];"""
 
 
-def test_set_summary_cuts_only_the_counts_line():
+def test_set_summary_shows_a_notice_as_text_and_never_cuts_it():
     got = js([PAGE_STUB, "core.js"], SUMMARY_NODE + """
-      setSummary("done 27 · running 2", true); const counts = seen();
-      setSummary("Could not load: HTTP 500", false); [counts, seen()]""", None)
-    assert got == [["done 27 · running 2", "done 27 · running 2", ["cut"]], ["Could not load: HTTP 500", "", []]]
+      setSummary("Could not load: HTTP 500"); seen()""", None)
+    assert got == ["Could not load: HTTP 500", "", ["notice"]]
+
+
+def test_set_summary_renders_the_segments_by_key():
+    got = js([PAGE_STUB, "core.js"], SUMMARY_NODE + FAKE_EL + """
+      var drawn; patchChildren = (parent, items, keyOf, render) => { drawn = items.map((i) => [keyOf(i), render(i)]); };
+      setSummary(args); [[...made.summary.cls], drawn.map(([k, n]) => [k, n.p.class, n.p.title || null,
+        n.c.map((item) => [item.p.class, item.c.map((x) => x.tag === "b" ? "b:" + x.p.text : x.p.class === "hdot" ? "dot" : x.p.text)])])]""",
+             [{"key": "runs", "items": [{"cls": "st-run", "value": "1", "label": "running"}]},
+              {"key": "spend", "level": "soft", "title": "t", "items": [{"label": "per run"}]}])
+    assert got == [[], [["runs", "pill hseg", None, [["hk st-run", ["dot", "b:1", "running"]]]],
+                        ["spend", "pill hseg soft", "t", [["hk", ["per run"]]]]]]
+
+
+BOARD_STATS = {"counts": {"done": 30, "cancelled": 1, "running": 1, "waiting_human": 2, "odd_state": 4, "held": 1},
+               "agents_running": {"total": 3, "by_agent": {}, "by_model": {"claude-opus-5-5": 2, "claude-sonnet-5-5": 1}},
+               "spend_today": 60.84, "run_budget_usd": 8, "run_budget_hard_usd": 12}
+
+
+def test_stats_parts_orders_the_statuses_and_keeps_every_fact():
+    runs, agents, spend = js([PAGE_STUB, "core.js", "board.js"], "statsParts(args)", BOARD_STATS)
+    assert runs["key"] == "runs" and [(i["label"], i["value"], i["cls"]) for i in runs["items"]] == [
+        ("running", "1", "st-run"), ("held", "1", "st-warn"), ("waiting human", "2", "st-wait"),
+        ("done", "30", "st-ok"), ("cancelled", "1", "st-muted"), ("odd state", "4", "st-muted")]  # an unknown status comes last
+    assert agents == {"key": "agents", "title": "claude-opus-5-5 2 · claude-sonnet-5-5 1",
+                      "items": [{"value": "3", "label": "agents running"}, {"label": "(opus-5-5 2 · sonnet-5-5 1)"}]}
+    assert spend == {"key": "spend", "items": [{"value": "$60.84", "label": "today"},
+                                               {"label": "per run: soft $8.00 · hard $12.00"}]}
+
+
+def test_stats_parts_says_no_runs_one_agent_and_an_unset_budget():
+    data = {"counts": {}, "agents_running": {"total": 1, "by_agent": {}, "by_model": {}},
+            "spend_today": 0, "run_budget_usd": None, "run_budget_hard_usd": None}
+    runs, agents, spend = js([PAGE_STUB, "core.js", "board.js"], "statsParts(args)", data)
+    assert runs["items"] == [{"label": "no runs"}]
+    assert agents == {"key": "agents", "title": "", "items": [{"value": "1", "label": "agent running"}]}
+    assert spend["items"] == [{"value": "$0.00", "label": "today"}, {"label": "per run: soft - · hard -"}]
+
+
+def test_the_board_hands_the_strip_to_set_summary_and_cuts_nothing():
+    source = (ENGINE / "dashboard_ui" / "board.js").read_text(encoding="utf-8")
+    assert "setSummary(statsParts(data));" in source and "…" not in source[source.index("function statsParts"):source.index("function renderBoard")]
+    core = (ENGINE / "dashboard_ui" / "core.js").read_text(encoding="utf-8")
+    setter = core[core.index("function setSummary"):core.index("\n}\n", core.index("function setSummary"))]
+    assert "title = " not in setter and '"cut"' not in setter
 
 
 def test_a_repository_switch_leaves_no_summary_tooltip():
     got = js([PAGE_STUB, "core.js", "repos.js"], APPLY_STUBS + """
       els.summary = {textContent: "", title: "", c: new Set(), classList: {toggle(k, on) { on ? els.summary.c.add(k) : els.summary.c.delete(k); }}};
-      ui.repo = "a"; setSummary("done 3 · running 1", true); applyRepo("b");
+      ui.repo = "a"; setSummary("done 3 · running 1"); applyRepo("b");
       [els.summary.textContent.startsWith("loading"), els.summary.title, [...els.summary.c]]""", None)
-    assert got == [True, "", []]
+    assert got == [True, "", ["notice"]]
 
 
 def test_no_ui_script_writes_the_summary_but_set_summary():

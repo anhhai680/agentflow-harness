@@ -8,7 +8,7 @@ const dirty = { board: true, agents: true, inbox: false, runs: new Set() };
 let boardRefreshMs = 2000;  // `/api/info`'s board_refresh_s, once it answers
 
 async function refreshBoardNow() {
-  if (nothingToShow(ui.repos, ui.multi, ui.repo)) { setSummary(NO_REPO_TEXT, false); return; }  // the flags stay for when one comes
+  if (nothingToShow(ui.repos, ui.multi, ui.repo)) { setSummary(NO_REPO_TEXT); return; }  // the flags stay for when one comes
   const repo = ui.repo;  // a switch while the fetches run makes what they bring another repository's
   const which = viewRepo();  // the Inbox and Agents: every repository (null) or the selected one, as of this round
   const wantBoard = dirty.board;
@@ -36,7 +36,7 @@ const roundDraw = {
     const text = "Could not load: " + err.message;
     if (name === "inbox") inboxFailed(text);
     else if (name === "agents") $("agents-summary").textContent = text;
-    else setSummary(text, false);
+    else setSummary(text);
   },
 };
 
@@ -263,6 +263,6 @@ if (TOKEN) {
     repoRefresh();
   }, 30000);
 } else {
-  setSummary("No token: open the URL printed by `agentflow dashboard` (it ends in #token=...).", false);
+  setSummary("No token: open the URL printed by `agentflow dashboard` (it ends in #token=...).");
   $("live").textContent = "offline";
 }

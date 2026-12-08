@@ -700,7 +700,7 @@ const clockText = (epoch) => { const d = new Date(epoch * 1000); return two(d.ge
 function usageLabel(usage) {
   const names = { five_hour: "5h", seven_day: "7d" };
   const shown = Object.entries(names).filter(([key]) => usage.windows && usage.windows[key] && !usage.windows[key].stale);
-  const mode = usage.mode === "observe" || usage.mode === "off" ? " (" + usage.mode + ")" : "";
+  const mode = usage.mode === "observe" || usage.mode === "off" ? " · " + usage.mode : "";
   const text = shown.length ? shown.map(([key, name]) => name + " " + Math.round(usage.windows[key].utilization * 100) + "%").join(" · ") + mode : "";
   let title = shown.length ? "resets " + clockText(usage.windows[shown[0][0]].resets_at) : "";
   if (usage.waiting) title += " · " + usage.waiting + (usage.waiting === 1 ? " run waits" : " runs wait");
@@ -708,20 +708,45 @@ function usageLabel(usage) {
   return { text, level: usage.level, title, note };
 }
 
+// The header strip's run facts, in the order a reader scans them: live runs first, then the ones that wait on a person,
+// then the stopped and the finished; a status this list does not know follows in the Board's order, muted.
+const STRIP_STATUSES = [["running", "st-run"], ["refining", "st-run"], ["held", "st-warn"], ["stalled", "st-bad"],
+  ["waiting_human", "st-wait"], ["awaiting_approval", "st-wait"], ["ready", "st-ok"], ["paused", "st-muted"],
+  ["error", "st-bad"], ["failed", "st-bad"], ["done", "st-ok"], ["cancelled", "st-muted"]];
+
+// The status strip as data, a pure function of `board()`: the run counts by status, the agents running (short model names,
+// the full ids as the tooltip) and today's spend with the per-run budget. `setSummary` renders it; the usage pill follows it.
+function statsParts(data) {
+  const counts = data.counts || {};
+  const known = new Map(STRIP_STATUSES);
+  const order = STRIP_STATUSES.map(([name]) => name).filter((name) => name in counts)
+    .concat(Object.keys(counts).filter((name) => !known.has(name)));
+  const runs = order.map((name) => ({ cls: known.get(name) || "st-muted", value: String(counts[name]), label: name.replace(/_/g, " ") }));
+  const agents = data.agents_running || { total: 0, by_model: {} };
+  const models = Object.entries(agents.by_model || {});
+  const agentItems = [{ value: String(agents.total), label: agents.total === 1 ? "agent running" : "agents running" }];
+  if (models.length) agentItems.push({ label: "(" + models.map(([m, n]) => m.replace(/^claude-/, "") + " " + n).join(" · ") + ")" });
+  return [
+    { key: "runs", items: runs.length ? runs : [{ label: "no runs" }] },
+    { key: "agents", items: agentItems, title: models.length ? models.map(([m, n]) => m + " " + n).join(" · ") : "" },
+    { key: "spend", items: [{ value: money(data.spend_today), label: "today" },
+      { label: "per run: soft " + money(data.run_budget_usd) + " · hard " + money(data.run_budget_hard_usd) }] },
+  ];
+}
+
 function renderBoard(data) {
   ui.board = data;
-  const counts = Object.entries(data.counts).map(([k, v]) => k.replace("_", " ") + " " + v).join(" · ") || "no runs";
-  const byModel = Object.entries(data.agents_running.by_model).map(([k, v]) => k + " " + v).join(" · ");
-  setSummary(counts + " | agents running " + data.agents_running.total + (byModel ? " (" + byModel + ")" : "") +
-    " | today " + money(data.spend_today) + " (budget per run: soft " + money(data.run_budget_usd) + " · hard " + money(data.run_budget_hard_usd) + ")", true);
+  setSummary(statsParts(data));
   const label = usageLabel(data.usage || { windows: {} });
+  const level = label.level === "soft" || label.level === "hard" ? label.level : "";
   $("usage").hidden = !label.text;
   $("usage").textContent = label.text;
   $("usage").title = label.title;
-  $("usage").className = "pill" + (label.level === "soft" || label.level === "hard" ? " " + label.level : "");
+  $("usage").className = "pill hseg" + (level ? " " + level : "");
   $("usage-note").hidden = !label.note;
   $("usage-note").textContent = label.note;
   $("usage-note").title = label.note;
+  $("usage-note").classList.toggle("hard", level === "hard");
   syncBoardFilters(data);
   const shown = filterCards(data.cards, ui.boardQuery, boardLanes(data), boardStatuses(data));
   const noMatch = data.cards.length > 0 && shown.length === 0;

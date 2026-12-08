@@ -9,6 +9,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [3.55] - 2026-12-08
 
+### Changed
+
+- The dashboard header has three rows. The version (`v3.55`) sits beside the agentflow brand. Row 2 holds the repository and a status strip: the run counts by status (coloured and in a fixed order), the agents running (short model names), today's spend with the per-run budget, and the usage window. Each fact keeps its whole text, and the strip wraps between facts instead of cutting the line with an ellipsis. The Board's filters have their own row, on one line. The usage pill reads `5h 34% · 7d 30% · observe` (it was `(observe)`), and a hard usage note is red.
 ### Added
 
 - Once a done run's pull request has merged, the runner removes the run's git worktree (#109) when it is clean and everything in it is pushed, from the run's own merge, from a sweep that the dashboard refresh and each queue tick run at most every 10 minutes, and from `archive`; a tree it keeps records why (`worktree_kept`). The run's branch, state and events stay, `attach` says the tree was removed, and `status` and the board card show it. `project.cleanup_worktree_on_merge: false` turns it off.
