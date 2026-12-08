@@ -642,6 +642,27 @@ def distinct_ends(conn: sqlite3.Connection, kind: str, end: str, cap: int) -> tu
     return ids[:cap], len(ids)
 
 
+def edges_of(conn: sqlite3.Connection, kind: str, cap: int) -> tuple[list[Edge], int]:
+    """The edges of one `kind`, sorted (src, dst, origin), one per (src, dst) keeping `exact` over `heuristic`: at most
+    `cap`, and the number there were. A row of another type is skipped."""
+    rows = conn.execute(f"SELECT {_EDGE_COLUMNS} FROM edges WHERE kind = ? ORDER BY src, dst, (confidence = 'exact') DESC, origin",
+                        (kind,))
+    out: list[Edge] = []
+    total = 0
+    last: tuple[str, str] | None = None
+    for row in rows:
+        if not _typed(row, _EDGE_TYPES):
+            continue
+        edge = Edge(*row)
+        if (edge.src, edge.dst) == last:
+            continue
+        last = (edge.src, edge.dst)
+        total += 1
+        if len(out) < cap:
+            out.append(edge)
+    return out, total
+
+
 def file_ids(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
     """The `(node id, kind)` of each path's `file` or `doc` node whose trust is not `model`; a path with several keeps
     the first by id. A row of another type is skipped."""

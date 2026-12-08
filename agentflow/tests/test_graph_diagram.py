@@ -37,7 +37,7 @@ def sub(nodes, edges=(), view="flow", indexed=(), stopped=False, attrs=None, mor
 
 
 def test_constants_are_the_spec_ones():
-    assert VIEWS == ("repos", "module", "flow", "trace")
+    assert VIEWS == ("repos", "module", "flow", "trace", "domain")
     assert DEPTHS == {"module": (1, 3), "flow": (4, 8)}
     assert HARD_STOP == 10
     assert (MAX_NODES, MAX_NODES_LIMIT) == (60, 300)
@@ -593,3 +593,11 @@ def test_k9v_answers_are_unchanged_but_for_source_and_why():
             for n in body["nodes"]] == body["nodes"]
     assert body["clusters"] == [{"id": "c0", "label": "pkg", "more": 0}]
     assert body["more"] == 0
+
+
+def test_a_table_and_a_state_node_carry_their_store_key_and_a_count_node_none():
+    nodes = [DNode("t:1", "table", "orders", source="schema"), DNode("s:1", "state", "cart", source="state"),
+             DNode("more:t:1", "more", "2 code")]
+    body = as_json(build(sub(nodes, [DEdge("more:t:1", "t:1", "stores", "", False, count=2)], view="domain")))
+    assert {n["kind"]: (n["key"], n["source"]) for n in body["nodes"]} == {
+        "table": ("t:1", "schema"), "state": ("s:1", "state"), "more": ("", "")}

@@ -99,7 +99,7 @@ def test_graph_route_serves_each_view(graph_repo_with_runs):
 
 
 @pytest.mark.parametrize("query, message", [
-    ({"view": "x"}, "view must be one of repos, module, flow, trace, neighbours"),
+    ({"view": "x"}, "view must be one of repos, module, flow, trace, domain, neighbours"),
     ({"view": ["module", "flow"]}, "send exactly one view"),
     ({"view": ""}, "send exactly one view"),
     ({}, "send exactly one view"),

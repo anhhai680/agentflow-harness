@@ -18,7 +18,7 @@ MAX_NODES = 60
 MAX_NODES_LIMIT = 300
 
 KIND_ORDER = NODE_KINDS + ("repo", "link")  # the kept order's kind rank (§4)
-CLICKABLE = ("file", "doc", "package", "symbol", "route", "item")  # a node whose store key reaches the browser (§7)
+CLICKABLE = ("file", "doc", "package", "symbol", "route", "item", "table", "state")  # a node whose store key reaches the browser (§7)
 KEY_MAX = 512
 MAP_MAX_NODES = 150  # graph_view's default for repos, module and neighbours
 CLUSTERS = ("dir", "links")

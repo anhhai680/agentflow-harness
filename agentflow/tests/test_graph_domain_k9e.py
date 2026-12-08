@@ -15,7 +15,9 @@ from test_graph_languages import edges_of
 
 from agentflow import graph_store
 from agentflow.config import GraphPolicy, load_config
+from agentflow.graph_model import Edge, Node
 from agentflow.graph_resolve import entity_key, model_key, snake, table_key
+from agentflow.graph_walk import NO_ENTITY, Missing, Target, domain, entities, resolve
 
 FIXTURES = Path(__file__).parent / "fixtures" / "graph"
 OWNERS_AND_STORES = "CREATE TABLE owners (id int);\nCREATE TABLE stores (id int);\n"
@@ -281,3 +283,146 @@ def test_snake():
 
 def test_the_keys_are_lowercased():
     assert (table_key("Orders"), model_key("OrderItem"), entity_key("Order")) == ("tbl:orders", "tblmodel:orderitem", "entname:order")
+
+
+# --- the domain walk (§5) ---
+
+SPEC_DOC_NAMING_BOTH = {"docs/orders.md": "# Orders\n\nThe tables are in [the schema](../prisma/schema.prisma).\n"}
+
+
+def opened(tmp_path: Path, cfg, name: str, extra: dict[str, str] | None = None):
+    """The built fixture's store, opened read-only (the test closes it with the process)."""
+    return graph_store.open_read(store_of(built_repo(tmp_path, cfg, name, extra)))
+
+
+def table_ids(conn) -> dict[str, str]:
+    return {n.name.removeprefix("table:"): n.id for n in graph_store.nodes_of(conn, "table", cap=100)}
+
+
+def test_a_target_draws_its_code_entry_points_and_count_nodes(tmp_path, cfg):
+    conn = opened(tmp_path, cfg, "k9e-prisma")
+    sub = domain(conn, resolve(conn, "domain", "table:orders"), 150)
+    kinds = {(n.kind, n.label) for n in sub.nodes}
+    assert ("table", "orders") in kinds and ("symbol", "OrdersService.list") in kinds
+    assert any(e.kind == "reaches" and e.count == 1 for e in sub.edges)  # the route reaches `list`
+    reaching = [e for e in sub.edges if e.kind == "reaches"]
+    assert [n.kind for n in sub.nodes if n.key == reaching[0].src] == ["route"]
+    assert [n.label for n in sub.nodes if n.kind == "more"] == []  # Customer has no code
+    assert {n.source for n in sub.nodes if n.kind == "table"} == {"schema"}
+    assert [n.source for n in sub.nodes if n.kind in ("symbol", "route")] == ["", ""]
+
+
+def test_all_entities_collapse_every_entitys_code(tmp_path, cfg):
+    conn = opened(tmp_path, cfg, "k9e-prisma")
+    sub = domain(conn, None, 150)
+    assert not [e for e in sub.edges if e.kind == "reaches"]
+    assert not [n for n in sub.nodes if n.kind in ("symbol", "route")]
+    ids = table_ids(conn)
+    assert [(n.label, e.count, e.dst) for n in sub.nodes if n.kind == "more" for e in sub.edges if e.src == n.key] == [
+        ("1 code", 1, ids["orders"])]
+    assert sorted(e.kind for e in sub.edges if e.kind != "stores") == ["has"]
+
+
+def test_a_joined_entity_and_table_are_one_node(tmp_path, cfg):
+    sub = domain(opened(tmp_path, cfg, "k9e-efcore"), None, 150)
+    labels = {n.label for n in sub.nodes}
+    assert "Invoice (Invoices)" in labels and "Invoices" not in labels  # the table's name is the first definition's
+    assert {n.source for n in sub.nodes if n.label.startswith("Invoice")} == {"orm"}
+    assert [n.kind for n in sub.nodes if n.label.startswith("Invoice")] == ["symbol"]
+
+
+def test_why_draws_the_specifying_doc_once(tmp_path, cfg):
+    conn = opened(tmp_path, cfg, "k9e-prisma", SPEC_DOC_NAMING_BOTH)
+    ids = table_ids(conn)
+    sub = domain(conn, None, 150, why=True)
+    docs = [n for n in sub.nodes if n.kind in ("doc", "section")]
+    assert len(docs) == 1 and {e.dst for e in sub.edges if e.kind == "specifies"} >= {ids["orders"], ids["Customer"]}
+    assert {e.src for e in sub.edges if e.kind == "specifies"} == {docs[0].key}
+    assert all(n.why == () for n in sub.nodes)
+    plain = domain(conn, None, 150)
+    assert not [n for n in plain.nodes if n.kind in ("doc", "section")]
+
+
+def test_non_entity_targets_are_the_fixed_missing(tmp_path, cfg):
+    conn = opened(tmp_path, cfg, "k9e-prisma")
+    for text in ("OrdersService", "OrdersService.list", "src/orders.service.ts", "http:GET:/orders", "nope", "x" * 600, ""):
+        assert resolve(conn, "domain", text) == Missing(NO_ENTITY)
+
+
+def test_a_table_key_and_a_store_id_name_one_target(tmp_path, cfg):
+    conn = opened(tmp_path, cfg, "k9e-prisma")
+    ids = table_ids(conn)
+    by_key = resolve(conn, "domain", "table:orders")
+    assert isinstance(by_key, Target) and by_key.node.id == ids["orders"]
+    assert resolve(conn, "domain", ids["orders"]) == by_key
+
+
+def test_a_joined_table_resolves_as_its_entity(tmp_path, cfg):
+    conn = opened(tmp_path, cfg, "k9e-efcore")
+    found = resolve(conn, "domain", "table:Invoices")
+    assert isinstance(found, Target) and (found.node.kind, found.node.name) == ("symbol", "Invoice")
+    sub = domain(conn, found, 150)
+    assert [n.label for n in sub.nodes if n.layer == 0] == ["Invoice (Invoices)"]
+
+
+def test_the_cut_keeps_the_target_and_its_neighbours_first(tmp_path, cfg):
+    conn = opened(tmp_path, cfg, "k9e-sql")
+    sub = domain(conn, resolve(conn, "domain", "table:orders"), 2)
+    assert {n.label for n in sub.nodes} == {"orders", "customers"} and sub.more == 1  # `order_items` is the third
+
+
+def test_the_cut_keeps_the_targets_code_before_a_better_connected_entry_point(tmp_path, cfg):
+    conn = opened(tmp_path, cfg, "k9e-prisma")
+    whole = domain(conn, resolve(conn, "domain", "table:orders"), 150)
+    assert {n.kind for n in whole.nodes} == {"table", "symbol", "route"}
+    sub = domain(conn, resolve(conn, "domain", "table:orders"), 3)
+    assert {n.label for n in sub.nodes} == {"orders", "Customer", "OrdersService.list"} and sub.more == 1
+    assert not [e for e in sub.edges if e.kind == "reaches"]
+
+
+def test_entities_reads_the_tables_symbols_states_and_the_join(tmp_path, cfg):
+    conn = opened(tmp_path, cfg, "k9e-efcore")
+    found = entities(conn)
+    assert {n.name for n in found.tables.values()} == {"table:Invoices", "table:Payments"}
+    assert {n.name for n in found.symbols.values()} >= {"Invoice", "Payment"}
+    assert {found.tables[t].name: found.symbols[s].name for t, s in found.joined.items()} == {
+        "table:Invoices": "Invoice", "table:Payments": "Payment"}
+
+
+def test_entities_reads_the_client_states(tmp_path, cfg):
+    found = entities(opened(tmp_path, cfg, "k9e-front"))
+    assert {n.name for n in found.states.values()} == {"cartSlice", "useCart", "useUserStore", "ordersFeature", "useLegacy"}
+    assert {n.name for n in found.symbols.values()} >= {"CartState", "CartLine"}
+
+
+def test_a_client_store_is_a_target_with_its_state_types(tmp_path, cfg):
+    conn = opened(tmp_path, cfg, "k9e-front")
+    found = resolve(conn, "domain", "cartSlice")
+    assert isinstance(found, Target) and found.node.kind == "state"
+    sub = domain(conn, found, 150)
+    assert {(n.label, n.source) for n in sub.nodes} == {("cartSlice", "state"), ("CartState", "orm"), ("CartLine", "orm")}
+    assert {(e.kind, e.heuristic) for e in sub.edges} == {("has", False)}
+
+
+def hand_store(tmp_path: Path, hop: str):
+    """table `t` <- stores <- `Svc.save` <- (`hop`) <- `Mid.go` <- handled_by <- `GET /t`."""
+    path = graph_store.path_for(tmp_path / "state")
+    conn, temp = graph_store.begin(path, fresh=True)
+
+    def node(ident: str, kind: str, name: str, at: str) -> Node:
+        return Node(ident, kind, name, at, 1, 1, "code", "", "")
+
+    graph_store.replace_graph(conn, "s.sql", [node("t1", "table", "table:t", "s.sql")], [])
+    graph_store.replace_graph(conn, "svc.ts", [node("save", "symbol", "Svc.save", "svc.ts"), node("mid", "symbol", "Mid.go", "svc.ts")], [
+        Edge("save", "t1", "stores", "exact", "svc.ts"), Edge("mid", "save", "calls", hop, "svc.ts")])
+    graph_store.replace_graph(conn, "r.ts", [node("r1", "route", "http:GET:/t", "r.ts")], [Edge("r1", "mid", "handled_by", "exact", "r.ts")])
+    graph_store.publish(conn, temp, path)
+    return graph_store.open_read(path)
+
+
+@pytest.mark.parametrize(("hop", "dashed"), [("exact", False), ("heuristic", True)])
+def test_the_entry_point_is_dashed_only_when_a_hop_of_its_path_is_heuristic(tmp_path, hop, dashed):
+    conn = hand_store(tmp_path, hop)
+    sub = domain(conn, resolve(conn, "domain", "table:t"), 150)
+    assert [(e.src, e.dst, e.heuristic) for e in sub.edges if e.kind == "reaches"] == [("r1", "save", dashed)]
+    assert {n.key for n in sub.nodes} == {"t1", "save", "r1"}

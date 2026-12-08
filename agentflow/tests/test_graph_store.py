@@ -1364,6 +1364,17 @@ def test_distinct_ends(conn):
         gs.distinct_ends(conn, "tests", "origin", 10)
 
 
+def test_edges_of_one_kind_one_per_pair_exact_first_sorted_and_capped(conn):
+    _edge_rows(conn, ("b", "c", "has", "heuristic", "o2"), ("b", "c", "has", "exact", "o1"), ("a", "z", "has", "heuristic", "o"),
+               ("a", "c", "calls", "exact", "o"), ("a", "m", sqlite3.Binary(b"A"), "exact", "o"))
+    out, total = gs.edges_of(conn, "has", 10)
+    assert [(e.src, e.dst, e.confidence, e.origin) for e in out] == [("a", "z", "heuristic", "o"), ("b", "c", "exact", "o1")]
+    assert total == 2
+    small, total = gs.edges_of(conn, "has", 1)
+    assert [(e.src, e.dst) for e in small] == [("a", "z")] and total == 2
+    assert gs.edges_of(conn, "stores", 10) == ([], 0)
+
+
 def _put_node(conn, ident, kind, path, line=1, trust="code"):
     conn.execute("INSERT INTO nodes (id, kind, name, path, line, end_line, trust, signature, text, blob)"
                  " VALUES (?, ?, ?, ?, ?, ?, ?, '', '', '')", (ident, kind, ident, path, line, line, trust))

@@ -615,7 +615,7 @@ Expected: PASS. Update only the snapshots that gained `source` and `why`, and ch
   - `domain(conn, root: Target | None, max_nodes: int, *, why: bool = False) -> Subgraph`, per spec §5. `reaches` edges are `DEdge(entry, code, "reaches", "", heuristic)`. A count node is `DNode("more:" + entity_key, "more", f"{n} code")` with `path=""`, and its edge is `DEdge(count_key, entity_key, "stores", "", False, count=n)`. `source` is `orm`, `schema` or `state`, and `""` elsewhere. With `why`, the doc nodes join with `specifies` edges, each doc drawn once.
   - `graph_diagram.CLICKABLE` + `("table", "state")`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```python
 def test_a_target_draws_its_code_entry_points_and_count_nodes(tmp_path, cfg):
@@ -658,19 +658,19 @@ def test_edges_of(store):   # test_graph_store.py
     assert edges_of(conn, "has", 10) == ([...], 2)
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_domain_k9e.py agentflow/tests/test_graph_store.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** spec §5. The in-walk runs only for the target. Entry points are the `route` nodes of the in-walk, grouped by `DOMAIN_GROUPS`. A `reaches` edge is `heuristic` when any hop of its path was `heuristic`. The cut's `first` is the target, its `has` neighbours and its code.
+- [x] **Step 3: Implement** spec §5. The in-walk runs only for the target. Entry points are the `route` nodes of the in-walk, grouped by `DOMAIN_GROUPS`. A `reaches` edge is `heuristic` when any hop of its path was `heuristic`. The cut's `first` is the target, its `has` neighbours and its code.
 
-- [ ] **Step 4: Run them and see them pass**, plus the walk suites:
+- [x] **Step 4: Run them and see them pass**, plus the walk suites:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_domain_k9e.py agentflow/tests/test_graph_store.py agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_diagram.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
 ---
 
