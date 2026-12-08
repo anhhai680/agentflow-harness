@@ -538,7 +538,22 @@ def test_repos_edges_carry_the_group_count():
         row("h.py", "module", "py:toylib.h", "heuristic"),)
     sub = graph_walk.repos(graph_links.LinkSet({"lib": repo("lib"), "app": repo("app")}, {}, rows))
     got = {(e.src, e.dst, e.label, e.heuristic, e.count) for e in sub.edges}
-    assert got == {("repo:app", "repo:lib", "module x3", False, 3), ("repo:app", "repo:lib", "module x1", True, 1)}
+    assert got == {("repo:app", "repo:lib", "module", False, 4)}
+    assert sub.note == graph_walk.NO_SERVICE_LINKS
+
+
+def test_repos_edge_is_one_per_pair_and_a_declared_row_clears_the_note():
+    from agentflow import graph_links
+    from agentflow.graph_link import Row
+
+    def repo(rid):
+        return graph_links.RepoRow(rid, rid, "a" * 40, "2026-12-05T00:00:00Z", "d")
+
+    rows = (Row("lib", "lib/a", "lib/pyproject.toml", "py:toylib.a", "module", "app", "app/a.py", 3, "exact"),
+            Row("lib", "lib/r", "lib/openapi.yaml", "http:GET:/x/y", "http", "app", "app/b.py", 4, "heuristic"))
+    sub = graph_walk.repos(graph_links.LinkSet({"lib": repo("lib"), "app": repo("app")}, {}, rows))
+    assert [(e.label, e.heuristic, e.count) for e in sub.edges] == [("http, module", False, 2)]
+    assert sub.note == ""
 
 
 # --- the collapsed module and the shared cut (K9e §6) ---

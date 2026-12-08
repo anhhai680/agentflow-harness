@@ -63,6 +63,7 @@ class Diagram:
     tests: tuple[str, ...] = ()  # the walk's `path:line` tests, for the JSON only
     tests_total: int = 0
     attrs: Mapping[str, Mapping[str, object]] = field(default_factory=dict)  # DNode.key -> a dir node's attrs (K9e)
+    note: str = ""  # the repos view's fixed hint; "" for every other view
 
 
 def clean(text: str, limit: int = 80) -> str:
@@ -272,7 +273,7 @@ def build(sub: Subgraph, max_nodes: int = MAX_NODES, *, target: str = "", cluste
     return Diagram(sub.view, tuple(kept), ids, groups, tuple(edges), _layout(kept, edges),
                    len(ranked) - len(kept) + sub.more, sub.stopped, tuple(sub.indexed), target,
                    sub.direction if sub.view == "flow" else "", degree, member, clusters, _cycles(kept, edges),
-                   seed, tuple(sub.tests), sub.tests_total, dict(sub.attrs))
+                   seed, tuple(sub.tests), sub.tests_total, dict(sub.attrs), clean(sub.note))
 
 
 def _indexed_line(indexed: tuple[Indexed, ...]) -> str:
@@ -288,7 +289,10 @@ def mermaid(d: Diagram) -> str:
     head = "%% agentflow graph diagram " + clean(d.view)
     if d.target:
         head += " " + clean(d.target)
-    lines = [head, _indexed_line(d.indexed), "flowchart TD" if d.view == "trace" else "flowchart LR"]
+    lines = [head, _indexed_line(d.indexed)]
+    if d.note:
+        lines.append("%% " + clean(d.note))
+    lines.append("flowchart TD" if d.view == "trace" else "flowchart LR")
     group_id = {label: gid for gid, label in d.groups}
 
     def line(n: DNode) -> str:
@@ -386,4 +390,5 @@ def as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None)
         "clusters": [{"id": cid, "label": label, "more": more} for cid, label, more in d.clusters],
         "tests": list(d.tests),
         "tests_total": d.tests_total,
+        "note": clean(d.note),
     }

@@ -317,7 +317,8 @@ def test_as_json_shape():
     d = build(sub(nodes, edges, view="module", indexed=[Indexed("", "1a2b3c4d", "2026-12-02")]), 10)
     out = as_json(d)
     assert list(out) == ["view", "direction", "indexed", "nodes", "groups", "edges", "more", "more_plus", "mermaid",
-                         "clusters", "tests", "tests_total"]
+                         "clusters", "tests", "tests_total", "note"]
+    assert out["note"] == ""
     assert out["view"] == "module"
     assert out["indexed"] == [{"repo": "", "commit": "1a2b3c4d", "indexed_on": "2026-12-02"}]
     assert out["more"] == 1 and out["more_plus"] is False

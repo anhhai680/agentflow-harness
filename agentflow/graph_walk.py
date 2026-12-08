@@ -95,6 +95,10 @@ class Subgraph:
     here: str = ""  # flow: this repository's `graph_impact.label`, set only when the walk crossed into a repository
     attrs: Mapping[str, Mapping[str, object]] = field(default_factory=dict)  # K9e: DNode.key -> a dir node's attrs (the collapsed module)
     dropped: tuple[tuple[str, int], ...] = ()  # K9e: (dir cluster label, nodes the cut dropped there), sorted by label
+    note: str = ""  # repos: a fixed hint (`NO_SERVICE_LINKS`) when no declared-call row survives, else ""
+
+
+NO_SERVICE_LINKS = "no service links: declare workspace.calls"
 
 
 @dataclass(frozen=True)
@@ -554,7 +558,8 @@ def _collapsed(conn: sqlite3.Connection, root: Target | None, depth: int, max_no
     for src, dst in refs:
         _tally(sums, file_key, src, dst, "references", True)
     edges = [DEdge(src, dst, kind, kind if n == 1 else f"{kind} x{n}", heuristic, count=n)
-             for (src, dst, kind), (n, heuristic) in sorted(sums.items())]
+             for (src, dst, kind), (n, heuristic) in sorted(sums.items())
+             if not (kind == "references" and (src, dst, "imports") in sums)]
     ordered = sorted(nodes.values(), key=lambda n: n.key)
     kept, kept_edges, more, dropped = cut(ordered, edges, max_nodes, [n.key for n in ordered if n.layer == 0])
     dirs = {n.path + "/" for n in kept if n.kind == "dir"}
@@ -1774,28 +1779,34 @@ def clean_label(node: Node) -> str:
 
 def repos(links: graph_links.LinkSet) -> Subgraph:
     """The repos view (§2): a `repo` node for each repository of `links` (already gated by the caller: linked members
-    only, undeclared HTTP rows dropped), and one edge for each `(consumer, provider, grain, confidence)` group of the
-    rows that pass `graph_impact.safe_row`, labelled `<grain> x<count>` and dashed when heuristic. Of a row, only its
-    two repositories, grain and confidence reach the view."""
+    only, undeclared HTTP rows dropped), and one edge for each `(consumer, provider)` pair of the rows that pass
+    `graph_impact.safe_row`, labelled with the pair's distinct grains (no counts) and dashed only when every row is
+    heuristic. `note` is `NO_SERVICE_LINKS` when no surviving row has a gated grain. Of a row, only its two
+    repositories, grain and confidence reach the view."""
     from agentflow.graph_diagram import clean
 
     nodes = {f"repo:{rid}": DNode(f"repo:{rid}", "repo", clean(f"repo {graph_impact.label(repo)}"), 0)
              for rid, repo in links.repos.items()}
-    groups: dict[tuple[str, str, str, str], int] = {}
+    groups: dict[tuple[str, str], list] = {}
+    gated = False
     for row in links.rows:
         if (row.provider in links.repos and graph_impact.safe_row(row, links.repos)
                 and row.consumer != row.provider):
-            key = (row.consumer, row.provider, row.grain, row.confidence)
-            groups[key] = groups.get(key, 0) + 1
-    edges = tuple(DEdge(f"repo:{consumer}", f"repo:{provider}", "link", f"{grain} x{count}", confidence == "heuristic",
+            entry = groups.setdefault((row.consumer, row.provider), [set(), 0, True])
+            entry[0].add(row.grain)
+            entry[1] += 1
+            entry[2] = entry[2] and row.confidence == "heuristic"
+            gated = gated or row.grain in graph_links.GATED_GRAINS
+    edges = tuple(DEdge(f"repo:{consumer}", f"repo:{provider}", "link", clean(", ".join(sorted(grains))), heuristic,
                         count=count)
-                  for (consumer, provider, grain, confidence), count in sorted(groups.items()))
+                  for (consumer, provider), (grains, count, heuristic) in sorted(groups.items()))
     indexed = []
     for repo in links.repos.values():
         commit = repo.commit if isinstance(repo.commit, str) else ""
         indexed.append(Indexed(graph_impact.label(repo), commit[:8] if graph_links.COMMIT.fullmatch(commit) else "",
                                graph_impact.indexed_on(repo.built_at)))
-    return Subgraph("repos", tuple(nodes.values()), edges, tuple(sorted(indexed, key=lambda i: i.repo)), False)
+    return Subgraph("repos", tuple(nodes.values()), edges, tuple(sorted(indexed, key=lambda i: i.repo)), False,
+                    note="" if gated else NO_SERVICE_LINKS)
 
 
 def _group(name: str) -> str:

@@ -10,6 +10,10 @@ const MAP_NODE_LIMIT = 300;
 const LAYOUT_STEPS = 200;
 const SEPARATE_PASSES = 100;
 const RADII = [8, 12, 16];
+const REPO_R_MIN = 10;       // a repo node's radius runs from REPO_R_MIN to REPO_R_MAX with its file count
+const REPO_R_MAX = 22;
+const LABEL_LINE = 12;       // one label line's height
+const CHIP_TRIES = 8;        // how many chip heights a chip column may move off the line's middle to clear a circle
 const LABEL_CUT = 32;
 const HUB_MIN = 5;
 const MERGE_REFUSED = "Expanding this node would draw more than 300 nodes. Open its own view instead.";
@@ -19,7 +23,7 @@ const REPULSION = 1800;      // two nodes push apart by REPULSION / distance^2
 const REPULSION_FLOOR = 25;  // the smallest squared distance a push is computed for
 const REPULSION_RANGE2 = 500 * 500;  // two nodes farther apart than 500 do not push
 const SPRING = 0.015;        // an edge pulls its ends toward SPRING_LENGTH
-const SPRING_LENGTH = 110;
+const SPRING_LENGTH = 150;
 const COLLISION = 0.6;       // the share of an overlap that a step pushes out
 const CENTRE_PULL = 0.003;   // toward (0, 0)
 const CLUSTER_PULL = 0.012;  // toward the mean seed of the node's cluster
@@ -29,8 +33,8 @@ const SEPARATE_GAP = 2;      // the margin the final passes leave between two ci
 const GOLDEN_ANGLE = 2.399963;  // gives two nodes on one point a direction to part in, with no random source
 const SETTLE_STEPS = 60;     // the steps the rest take to settle around a node that was dragged
 
-const LAYER_X = 200;         // a layer's step across (down, for a trace)
-const LAYER_Y = 60;          // an order's step down (across, for a trace)
+const LAYER_X = 260;         // a layer's step across (down, for a trace)
+const LAYER_Y = 70;          // an order's step down (across, for a trace)
 
 // The drawing: a fixed viewport, and the zoom limits.
 const MAP_W = 1000;
@@ -59,7 +63,15 @@ function radiusFor(degree) {
   return d >= 7 ? RADII[2] : d >= 3 ? RADII[1] : RADII[0];
 }
 
-// The label cut to LABEL_CUT characters, then split at most once, at the space nearest the middle.
+// A node's drawn radius: a repo node by how many files it holds (log scale, 10 to 22), any other node by its degree.
+function nodeRadius(node) {
+  const files = node && node.kind === "repo" && node.attrs ? Number(node.attrs.files) || 0 : 0;
+  if (files > 0) return Math.min(REPO_R_MAX, REPO_R_MIN + Math.round(Math.log10(files + 1) * 3));
+  return radiusFor(node ? node.degree : 0);
+}
+
+// The label cut to LABEL_CUT characters, then split at most once, at the space nearest the middle; a label with no space
+// is split after the "." or "/" (or "_") nearest the middle.
 function wrapLabel(text) {
   let s = String(text);
   if (s.length > LABEL_CUT) s = s.slice(0, LABEL_CUT - 1) + "…";
@@ -68,7 +80,60 @@ function wrapLabel(text) {
   for (let i = 0; i < s.length; i++) {
     if (s[i] === " " && (best < 0 || Math.abs(i - middle) < Math.abs(best - middle))) best = i;
   }
-  return best < 0 ? [s] : [s.slice(0, best), s.slice(best + 1)];
+  if (best >= 0) return [s.slice(0, best), s.slice(best + 1)];
+  for (let i = 0; i < s.length - 1; i++) {
+    if (".:/_-".includes(s[i]) && (best < 0 || Math.abs(i - middle) < Math.abs(best - middle))) best = i;
+  }
+  return best < 0 ? [s] : [s.slice(0, best + 1), s.slice(best + 1)];
+}
+
+// The box a node occupies, relative to its centre: the circle and the label under it. {x, y, w, h}.
+function labelBox(node) {
+  const lines = wrapLabel(mapLabel(node));
+  const r = nodeRadius(node);
+  const text = lines.reduce((m, l) => Math.max(m, l.length), 0) * CHIP_CHAR;
+  const w = Math.max(2 * r, text);
+  return { x: -w / 2, y: -r, w: w, h: 2 * r + 2 + lines.length * LABEL_LINE };
+}
+
+const rectsMeet = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+function rectMeetsCircle(rect, cx, cy, r) {
+  const nx = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+  const ny = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+  return (nx - cx) * (nx - cx) + (ny - cy) * (ny - cy) < r * r;
+}
+
+// Where a line's chips go. `labels` are the chip texts, stacked as one column of CHIP_H rows around the anchor; the
+// anchor starts at the middle of the free stretch between the two circles and moves along the line, then across it, until
+// no chip meets either circle or an `obstacles` rect (absolute). Returns {x, y, rects} with the rects absolute; no
+// random source, so one input gives one answer.
+function chipPlacement(labels, pa, pb, ra, rb, obstacles = []) {
+  const dx = pb[0] - pa[0];
+  const dy = pb[1] - pa[1];
+  const d = Math.sqrt(dx * dx + dy * dy) || 1;
+  const ux = dx / d;
+  const uy = dy / d;
+  const mid = (ra + (d - rb)) / 2;
+  const widths = labels.map((t) => String(t).length * CHIP_CHAR + 8);
+  const rectsAt = (ax, ay) => labels.map((t, i) => ({ x: ax - widths[i] / 2, y: ay + (i - labels.length / 2) * CHIP_H, w: widths[i], h: CHIP_H }));
+  const clear = (rects) => rects.every((r) => !rectMeetsCircle(r, pa[0], pa[1], ra) && !rectMeetsCircle(r, pb[0], pb[1], rb)
+    && !obstacles.some((o) => rectsMeet(r, o)));
+  let first = null;
+  for (let k = 0; k <= CHIP_TRIES; k++) {
+    for (const side of k === 0 ? [0] : [1, -1]) {
+      for (const along of [0, 1, -1]) {
+        const off = k * CHIP_H * side;
+        const t = mid + along * k * CHIP_H;
+        const ax = pa[0] + ux * t - uy * off;
+        const ay = pa[1] + uy * t + ux * off;
+        const rects = rectsAt(ax, ay);
+        if (first === null) first = { x: ax, y: ay, rects: rects };
+        if (clear(rects)) return { x: ax, y: ay, rects: rects };
+      }
+    }
+  }
+  return first;
 }
 
 // The text a node is drawn with: the server's label without the kind it starts with ("repo web" is drawn "web").
@@ -95,7 +160,8 @@ function mapLayout(answer, steps, start = {}, pinned = []) {
   const n = nodes.length;
   const at = new Map(nodes.map((nd, i) => [nd.id, i]));
   const fixed = nodes.map((nd) => pinned.includes(nd.id));
-  const radius = Float64Array.from(nodes, (nd) => radiusFor(nd.degree));
+  const radius = Float64Array.from(nodes, (nd) => nodeRadius(nd));
+  const boxes = nodes.map((nd) => labelBox(nd));
   const x = new Float64Array(n);
   const y = new Float64Array(n);
   const vx = new Float64Array(n);
@@ -215,6 +281,34 @@ function mapLayout(answer, steps, start = {}, pinned = []) {
     }
     if (!moved) break;
   }
+  // Then the label boxes: two nodes whose circle-and-label boxes meet part along the axis they overlap least on.
+  for (let pass = 0; pass < SEPARATE_PASSES; pass++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        if (fixed[i] && fixed[j]) continue;
+        const bi = boxes[i];
+        const bj = boxes[j];
+        const ox = (bi.w + bj.w) / 2 + SEPARATE_GAP - Math.abs(x[i] - x[j] + (bi.x + bi.w / 2) - (bj.x + bj.w / 2));
+        const top = Math.max(y[i] + bi.y, y[j] + bj.y);
+        const bottom = Math.min(y[i] + bi.y + bi.h, y[j] + bj.y + bj.h);
+        const oy = bottom - top + SEPARATE_GAP;
+        if (ox <= 0 || oy <= 0) continue;
+        const share = fixed[i] || fixed[j] ? 1 : 0.5;
+        if (ox < oy) {
+          const dir = x[i] === x[j] ? (i % 2 ? 1 : -1) : x[i] > x[j] ? 1 : -1;
+          if (!fixed[i]) x[i] += dir * ox * share;
+          if (!fixed[j]) x[j] -= dir * ox * share;
+        } else {
+          const dir = y[i] === y[j] ? (i % 2 ? 1 : -1) : y[i] > y[j] ? 1 : -1;
+          if (!fixed[i]) y[i] += dir * oy * share;
+          if (!fixed[j]) y[j] -= dir * oy * share;
+        }
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
   const out = {};
   nodes.forEach((nd, i) => { out[nd.id] = [x[i], y[i]]; });
   return out;
@@ -301,6 +395,9 @@ function colourKey(node, mode) {
   }
   if (mode === "directory" || mode === "cluster") return node.cluster || "";
   if (mode === "source") return node.source === null || node.source === undefined ? "" : String(node.source);  // orm, schema or state
+  if (mode === "language") return node.kind === "repo" ? String(attrs.language || "") : "";
+  if (mode === "pack") return node.kind === "repo" ? (attrs.has_pack ? "pack" : "no pack") : "";
+  if (mode === "indexed") return node.kind === "repo" ? String(attrs.indexed_on || "") : "";
   return node.repo ? "link" : node.kind;
 }
 
@@ -637,7 +734,7 @@ function drawMap(answer, into, opts) {
     let y1 = -Infinity;
     for (const id of ids) {
       const p = st.positions[id];
-      const r = radiusFor(byId.get(id).degree) + 24;
+      const r = nodeRadius(byId.get(id)) + 24;
       x0 = Math.min(x0, p[0] - r);
       y0 = Math.min(y0, p[1] - r);
       x1 = Math.max(x1, p[0] + r);
@@ -666,15 +763,19 @@ function drawMap(answer, into, opts) {
       const dx = pb[0] - pa[0];
       const dy = pb[1] - pa[1];
       const d = Math.sqrt(dx * dx + dy * dy) || 1;
-      const ra = radiusFor(byId.get(item.bundle.a).degree);
-      const rb = radiusFor(byId.get(item.bundle.b).degree);
+      const na = byId.get(item.bundle.a);
+      const nb = byId.get(item.bundle.b);
+      const ra = nodeRadius(na);
+      const rb = nodeRadius(nb);
       const from = item.reversed ? [pb, rb, pa, ra] : [pa, ra, pb, rb];
       const sign = item.reversed ? -1 : 1;
       item.line.setAttribute("x1", from[0][0] + (sign * dx * from[1]) / d);
       item.line.setAttribute("y1", from[0][1] + (sign * dy * from[1]) / d);
       item.line.setAttribute("x2", from[2][0] - (sign * dx * from[3]) / d);
       item.line.setAttribute("y2", from[2][1] - (sign * dy * from[3]) / d);
-      item.chip.setAttribute("transform", "translate(" + (pa[0] + pb[0]) / 2 + " " + (pa[1] + pb[1]) / 2 + ")");
+      const boxOf = (nd, p) => { const b = labelBox(nd); return { x: p[0] + b.x, y: p[1] + b.y, w: b.w, h: b.h }; };
+      const spot = chipPlacement(item.labels, pa, pb, ra, rb, [boxOf(na, pa), boxOf(nb, pb)]);
+      item.chip.setAttribute("transform", "translate(" + spot.x + " " + spot.y + ")");
     }
     for (const item of hullEls) item.path.setAttribute("d", "M " + mapHull(item.ids.map((id) => st.positions[id])).map((p) => p[0] + " " + p[1]).join(" L ") + " z");
   };
@@ -718,7 +819,7 @@ function drawMap(answer, into, opts) {
     const g = svgGroup(nd.key && !nd.repo ? "graph-node clickable" : "graph-node");
     g.setAttribute("tabindex", "0");
     g.setAttribute("role", "button");
-    const r = radiusFor(nd.degree);
+    const r = nodeRadius(nd);
     const dot = svgCircle(0, 0, r);
     dot.setAttribute("class", "graph-dot " + mapClassFor(st.colour, colourKey(nd, st.colour), keys));
     g.append(svgTitle(nd.label), dot);
@@ -753,9 +854,10 @@ function drawMap(answer, into, opts) {
     return g;
   };
 
+  const chipLabels = (bundle) => bundle.chips.map((c) => (c.dashed && !bundle.dashed ? "~ " : "") + c.label);
   const chipGroup = (bundle) => {
     const g = svgGroup("graph-chip");
-    const labels = bundle.chips.map((c) => (c.dashed && !bundle.dashed ? "~ " : "") + c.label);
+    const labels = chipLabels(bundle);
     labels.forEach((text, i) => {
       const w = text.length * CHIP_CHAR + 8;
       const top = (i - labels.length / 2) * CHIP_H;
@@ -825,7 +927,7 @@ function drawMap(answer, into, opts) {
       const chip = chipGroup(b);
       edgeLayer.append(line);
       chipLayer.append(chip);
-      lineEls.push({ bundle: b, line: line, chip: chip, reversed: reversed });
+      lineEls.push({ bundle: b, line: line, chip: chip, reversed: reversed, labels: chipLabels(b) });
     }
     for (const nd of nodes) {
       if (!show.has(nd.id)) continue;

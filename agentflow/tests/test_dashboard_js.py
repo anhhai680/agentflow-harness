@@ -2915,7 +2915,7 @@ def test_the_cap_line_names_the_clusters_that_dropped_nodes_in_the_page():
 def test_the_colour_choices_gain_source_and_the_domain_view_reads_the_entities_list():
     assert js(GM, "[GRAPH_VIEWS, GRAPH_LISTS.domain, GRAPH_COLOURS, GRAPH_VIEW_LABEL.domain, GRAPH_PICKER_LABEL.domain]", None) == [
         ["repos", "module", "flow-out", "flow-in", "domain", "card", "trace"], "entities",
-        ["kind", "repository", "directory", "cluster", "source"], "Domain", "Entity"]
+        ["kind", "repository", "directory", "cluster", "source", "language", "pack", "indexed"], "Domain", "Entity"]
 
 
 def test_graph_cluster_facet_is_filled_once_the_repos_answer_arrives():
@@ -3008,6 +3008,46 @@ def test_graph_draws_through_the_map_in_the_layout_the_view_wants():
       walkAll(into).filter((n) => n.tag === 'g' && (n.attrs['class'] || '').split(' ').includes('graph-node')).map((n) => n.attrs.transform) .every((t, i) => t === 'translate(' + lay[args.nodes[i].id][0] + ' ' + lay[args.nodes[i].id][1] + ')')""",
              {**base, "view": "module"})
     assert got is True
+    noted = js(GM, GRAPH_DOM + """const into = made('div'); drawGraph(args, into);
+      walkAll(into).filter((n) => n.p && (n.p.class || '').split(' ').includes('graph-note')).map((n) => n.p.text)""",
+               {**base, "view": "repos", "note": "no service links: declare workspace.calls"})
+    assert noted == ["no service links: declare workspace.calls"]
+
+
+def _map_node(i, label, **kw):
+    return {"id": f"n{i}", "key": f"k:{i}", "kind": "file", "label": label, "layer": 0, "order": i, "group": "", "current": False,
+            "degree": 1, "cluster": "", "seed": [0, 0], "attrs": {}, **kw}
+
+
+def test_map_labels_wrap_at_a_dot_and_repo_circles_grow_with_their_files():
+    got = js(GM, "[wrapLabel(args[0]), wrapLabel('nospaceshere'), nodeRadius(args[1]), nodeRadius(args[2]), nodeRadius(args[3])]",
+             ["agentflow.graph.walk", _map_node(1, "repo a", kind="repo", attrs={"files": 3}),
+              _map_node(2, "repo b", kind="repo", attrs={"files": 3000}), _map_node(3, "f", degree=9)])
+    assert got[0] == ["agentflow.", "graph.walk"] and got[1] == ["nospaceshere"]
+    assert 10 <= got[2] < got[3] <= 22 and got[4] == 16
+
+
+def test_map_layout_leaves_no_two_label_boxes_overlapping_and_is_deterministic():
+    nodes = [_map_node(i, "repo " + "agentflow.service_name_%d_xxxxxxxx" % i, kind="repo", seed=[i % 2, 0],
+                       attrs={"files": 10 ** (i % 4)}) for i in range(8)]
+    edges = [{"src": f"n{i}", "dst": f"n{i + 1}", "label": "http", "kind": "link", "count": 1, "dashed": False, "cycle": False}
+             for i in range(7)]
+    got = js(GM, """const a = mapLayout(args, 200), b = mapLayout(args, 200); const ids = args.nodes.map((n) => n.id);
+      const box = (nd) => { const q = labelBox(nd), p = a[nd.id]; return {x: p[0] + q.x, y: p[1] + q.y, w: q.w, h: q.h}; };
+      let hits = 0; for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++)
+        if (rectsMeet(box(args.nodes[i]), box(args.nodes[j]))) hits++;
+      [JSON.stringify(a) === JSON.stringify(b), hits]""", {"nodes": nodes, "edges": edges})
+    assert got == [True, 0]
+
+
+def test_chip_placement_clears_both_circles_and_the_chips_do_not_overlap():
+    got = js(GM, """const pa = [0, 0], pb = [args[0], 0];
+      const s = chipPlacement(['http', 'grpc, message', '~ module'], pa, pb, 22, 16, []);
+      const bad = s.rects.some((r) => rectMeetsCircle(r, 0, 0, 22) || rectMeetsCircle(r, pb[0], 0, 16));
+      let overlap = 0; for (let i = 0; i < s.rects.length; i++) for (let j = i + 1; j < s.rects.length; j++) if (rectsMeet(s.rects[i], s.rects[j])) overlap++;
+      [bad, overlap, JSON.stringify(s) === JSON.stringify(chipPlacement(['http', 'grpc, message', '~ module'], pa, pb, 22, 16, []))]""",
+             [90])
+    assert got == [False, 0, True]
 
 
 def test_graph_colour_by_directory_and_cluster_ask_again_kind_and_repository_do_not():

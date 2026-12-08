@@ -293,7 +293,8 @@ DIR_ATTRS = ("path", "files", "dirs")  # graph_diagram._ATTRS gains "dir": DIR_A
   on a `dir` node asks again with one more `expand=<attrs.path>`, never `view=neighbours`. The root itself is never a
   node: an `expand` equal to the root changes nothing.
 - **Edges.** An edge between two drawn nodes is the sum of the file-level `imports`, `tests` and lifted `references`
-  edges between the files under each, per kind, carried in `count`. An edge inside one node is dropped. A file outside
+  edges between the files under each, per kind, carried in `count`; a lifted `references` edge is dropped where an
+  `imports` edge joins the same two nodes (#139). An edge inside one node is dropped. A file outside
   the root that a root file reaches within `depth` hops is drawn as its top-level directory's `dir` node, or as itself
   when it sits at the repository's root.
 - **The cut** (also used by `domain`). It runs in the walk, so `build` receives at most `max_nodes` nodes and makes no

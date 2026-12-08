@@ -191,10 +191,11 @@ index. **The gated links**, which `repos` and `flow` both read, are, in this ord
 3. `graph_links.http_gated(links, graph_workspace.allowed_calls())`.
 
 Each remaining `RepoRow` is a node keyed `repo:<id>` and labelled `repo <graph_impact.label(repo)>`. The edges are the
-remaining rows that pass `graph_impact.safe_row(row, links.repos)` grouped by `(consumer, provider, grain, confidence)`:
-one edge per group, from the consumer to the provider, labelled `<grain> x<count>` (`package x3`, `http x1`), dashed
-when the group's confidence is `heuristic`. A pair with exact and heuristic rows has two edges. A repository with no
-rows is still a node. Nothing of a row but its two repositories, grain and confidence reaches this view.
+remaining rows that pass `graph_impact.safe_row(row, links.repos)` grouped by `(consumer, provider)`:
+one edge per pair, from the consumer to the provider, labelled with the pair's distinct grains (`module, package`; no
+counts), dashed only when every row of the pair is `heuristic`. When no surviving row has a declared-call grain
+(`graph_links.GATED_GRAINS`), the answer's `note` says `no service links: declare workspace.calls` and the tab shows it.
+A repository with no rows is still a node. Nothing of a row but its two repositories, grain and confidence reaches this view.
 
 **`module`.** The target is a file path in the `files` table, a directory prefix that some indexed file starts with
 (`<dir>/`), or a `package` node (its manifest's directory is the prefix). The module's files are the files under the
@@ -618,7 +619,7 @@ Asked before this spec (the run's `idea_questions` step), each answered with its
 1. **Trace's plan level:** what the index holds; no `task` kind (A).
 2. **The run page's trace:** the live store only, with a note for a run not yet indexed (A).
 3. **`flow` across repositories:** stop at the boundary with one terminal node per link row (A).
-4. **`repos` detail:** one edge per (consumer, provider, grain, confidence), labelled `<grain> x<n>` (A).
+4. **`repos` detail:** one edge per (consumer, provider), labelled with its grains, plus a no-service-links note (A; revised by #139).
 5. **Cap and depth:** engine constants and CLI flags, no config key (A).
 6. **When the tab shows:** only with `graph.enabled`; `repos` only with `workspace.graph` (A).
 7. **Agents and PRs:** neither in K6 (A).
