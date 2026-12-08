@@ -627,6 +627,13 @@ def test_search_uses_at_most_query_tokens_words(conn):
     assert len(gs.search(conn, "zzz " + many)) == 1
 
 
+def test_search_drops_stop_words_from_the_query_but_never_leaves_it_empty(conn):
+    gs.replace_graph(conn, "a.py", [node("a.py", text="pack")], [])
+    gs.replace_graph(conn, "b.py", [node("b.py", text="the the the the")], [])
+    assert [h.node.path for h in gs.search(conn, "the pack")] == ["a.py"]  # "the" no longer pulls b.py in
+    assert [h.node.path for h in gs.search(conn, "the")] == ["b.py"]  # only stop words: searched as written
+
+
 HOSTILE = ["", '"', "* OR NEAR(", "a" * 5000, "'; DROP TABLE nodes; --", "\x00", 'run" OR "x', "AND OR NOT", "col:run", "run*", "^run", "(", "run -cap"]
 
 

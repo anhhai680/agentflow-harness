@@ -47,6 +47,12 @@ HAS_NODES = ("indexed", "unparsed")  # the `files` states whose paths have nodes
 RUN_SOURCE = "/runs/"  # a run's nodes have this and its id as their `path`; no git tree path starts with `/`
 FACTS_KEEP = 2000  # cached facts kept for blobs no longer in the tree (a revert is then not parsed again)
 QUERY_TOKENS = 16
+# Common English words a question carries that name nothing: `search` drops them from a query (never from the index),
+# unless that would leave it with no word at all. A word that is also a code word (`check`, `file`) is not on it.
+QUERY_STOPWORDS = frozenset(
+    "a an and are as at be by does do for from how in into is it of on or that the then this to what when where which "
+    "who why with".split()
+)
 TOKEN_MAX = 64  # a query token is cut to this many characters
 SEARCH_MAX = 200  # most hits one search returns
 NEIGHBOURS_MAX = 200  # most rows one `neighbours` returns
@@ -807,10 +813,11 @@ def nodes_at(conn: sqlite3.Connection, path: str) -> list[Node]:
 def search(conn: sqlite3.Connection, query: str, kind: str | None = None, limit: int = 10) -> list[Hit]:
     """Nodes matching any word of `query`, best first (bm25, then node id). `kind` keeps one node kind.
 
-    The query becomes at most `QUERY_TOKENS` distinct `[a-z0-9]` words (camel case split), each double-quoted and
+    The query becomes at most `QUERY_TOKENS` distinct `[a-z0-9]` words (camel case split, `QUERY_STOPWORDS` dropped), each double-quoted and
     joined with OR, as one bound `MATCH` parameter; a query with no word finds nothing. It never raises on odd text.
     """
-    tokens = list(dict.fromkeys(token[:TOKEN_MAX] for token in _tokens(query)))[:QUERY_TOKENS]
+    words = list(dict.fromkeys(token[:TOKEN_MAX] for token in _tokens(query)))
+    tokens = ([w for w in words if w not in QUERY_STOPWORDS] or words)[:QUERY_TOKENS]
     limit = min(int(limit), SEARCH_MAX)
     if not tokens or limit <= 0:
         return []
