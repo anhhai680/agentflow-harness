@@ -292,7 +292,7 @@ Steps of `clean`, in order (the spec's "One check"):
 
 Test helpers (in the test file): a `gh` fixture like `test_pr_sync.py`'s (`PATH` with `tests/bin`, `FAKE_GH_LOG`), and `done_run(flow_repo, *, state="MERGED", head=None) -> Run`: `flow_repo.new_run()`, `gitops.add_worktree(root, worktrees_root(cfg, root) / run.id, flow_repo.head())`, `run.emit("run_updated", branch=..., worktree=str(path.resolve()), pr_url=URL)`, `run.emit("run_finished")`, and `monkeypatch.setenv("FAKE_GH_STATE", state)`, `monkeypatch.setenv("FAKE_GH_HEAD", head or the tree's HEAD)` (set `FAKE_GH_HEAD` always: the fake's default is the main checkout's branch). `gh_views(log)` counts the logged `["pr", "view", …]` calls.
 
-- [ ] **Step 1: Write the failing tests** — each asserts the returned reason, the last event's `reason`, and that the directory still exists (kept) or is gone and absent from `git worktree list` (removed):
+- [x] **Step 1: Write the failing tests** — each asserts the returned reason, the last event's `reason`, and that the directory still exists (kept) or is gone and absent from `git worktree list` (removed):
   - `test_clean_removes_a_merged_clean_tree`: returns `"merged"`; `worktree_removed` has `path == recorded`, `trigger == "sweep"`, `freed_bytes > 0`; `run.state["worktree"]` unchanged; the run's branch and `refs/agentflow/shelf/<id>/` refs (create one with `git update-ref` before) still exist; status still `done`.
   - `test_clean_removes_a_tree_whose_only_extras_are_ignored`: `.gitignore` with `node_modules/` committed in the tree, `node_modules/x.js` written → `"merged"`.
   - kept, one test each: a modified tracked file → `dirty` (event `count == 1`, no path names in the event); an untracked file → `dirty`; a local commit past the PR head (`FAKE_GH_HEAD` = the old head) → `unpushed`; `FAKE_GH_HEAD="c"*40` (unknown locally) → `head_unknown`; `FAKE_GH_STATE=OPEN` → `pr_open`; `CLOSED` → `pr_closed`; `FAKE_GH_FAIL=1` → `gh_failed` with a `detail`; `run.dir / events.LOCK_NAME` holding the PID of a live `subprocess.Popen(["sleep", "30"])` (killed in a `finally`) → `runner_live`, and a second `clean` adds no second `runner_live` event.
@@ -305,10 +305,10 @@ Test helpers (in the test file): a `gh` fixture like `test_pr_sync.py`'s (`PATH`
   - `test_clean_skips_non_candidates`: key off (`project.cleanup_worktree_on_merge: false`), status `failed`, no `pr_url`, a `pr_sync` record, a run already `worktree_removed` → each `""`, no event, no `gh` call, tree still there.
   - `test_clean_never_raises`: monkeypatch `worktree_cleanup_run.remove_worktree` to raise `RuntimeError` → returns `"error"`, a `worktree_kept(reason="error")` event, status still `done`.
   - `test_clean_keeps_when_remove_does_not_take`: monkeypatch `remove_worktree` to do nothing → `"remove_failed"`.
-- [ ] **Step 2: Run** `PYT agentflow/tests/test_worktree_cleanup.py` → the new tests FAIL (`ModuleNotFoundError`).
-- [ ] **Step 3: Implement** `worktree_cleanup_run.clean` (module docstring: what it never does — fetch, delete a branch, use a path other than the recorded one, raise).
-- [ ] **Step 4: Run** the same command → PASS; ruff → `All checks passed!`
-- [ ] **Step 5: Commit** (runner: "Add the worktree cleanup check")
+- [x] **Step 2: Run** `PYT agentflow/tests/test_worktree_cleanup.py` → the new tests FAIL (`ModuleNotFoundError`).
+- [x] **Step 3: Implement** `worktree_cleanup_run.clean` (module docstring: what it never does — fetch, delete a branch, use a path other than the recorded one, raise).
+- [x] **Step 4: Run** the same command → PASS; ruff → `All checks passed!`
+- [x] **Step 5: Commit** (runner: "Add the worktree cleanup check")
 
 ---
 

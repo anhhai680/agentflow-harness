@@ -1,11 +1,21 @@
 """The pure rules of the worktree cleanup (`worktree_cleanup.py`) and the two events' reducers."""
 
+import json
+import os
+import shutil
+import subprocess
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
+from conftest import run_git
 
+from agentflow import gitops
 from agentflow import worktree_cleanup as wc
-from agentflow.state import initial_state, replay
+from agentflow import worktree_cleanup_run as wcr
+from agentflow.config import PR_SYNC_PIPELINE, worktrees_root
+from agentflow.events import LOCK_NAME
+from agentflow.state import Run, initial_state, replay
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 SHA, OTHER = "a" * 40, "b" * 40
@@ -154,3 +164,290 @@ def test_reduce_of_many_kept_events():
     state = replay(events)
     assert state["worktree_kept"] == {"at": "2026-12-08T11:58:00Z", "reason": "pr_open", "trigger": "sweep"}
     assert not wc.due(events, NOW)  # answered from the last one: 2 minutes old
+
+
+# -- clean: the one check, on real git worktrees and the fake `gh`
+
+BIN = Path(__file__).parent / "bin"
+URL = "https://github.com/o/r/pull/42"
+
+
+@pytest.fixture
+def gh(monkeypatch, tmp_path):
+    """The fake `gh` first on PATH; the returned file logs every call."""
+    log = tmp_path / "gh.jsonl"
+    log.touch()
+    monkeypatch.setenv("PATH", f"{BIN}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_GH_LOG", str(log))
+    return log
+
+
+def gh_views(log) -> int:
+    calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line]
+    return sum(1 for argv in calls if argv[:2] == ["pr", "view"])
+
+
+def done_run(flow_repo, monkeypatch, *, state="MERGED", head=None, finish="run_finished", pr_url=URL) -> Run:
+    """A finished run with a real linked worktree and the fake GitHub saying `state` and `head` (the tree's HEAD)."""
+    root = flow_repo.root
+    run = flow_repo.new_run()
+    path = worktrees_root(flow_repo.cfg, root) / run.id
+    branch = f"flow/{run.id}"
+    gitops.add_worktree(root, path, branch, flow_repo.head())
+    fields = {"branch": branch, "worktree": str(path.resolve())}
+    if pr_url:
+        fields["pr_url"] = pr_url
+    run.emit("run_updated", **fields)
+    if finish == "run_failed":
+        run.emit("run_failed", reason="boom")
+    else:
+        run.emit(finish)
+    monkeypatch.setenv("FAKE_GH_STATE", state)
+    monkeypatch.setenv("FAKE_GH_HEAD", head or gitops.head(path))
+    return run
+
+
+def tree_of(run) -> Path:
+    return Path(run.state["worktree"])
+
+
+def clean(flow_repo, run, trigger="sweep", read_gh=True) -> str:
+    return wcr.clean(flow_repo.cfg, flow_repo.root, run, trigger, read_gh)
+
+
+def events_of(run, etype):
+    return [e for e in run.events.read() if e["type"] == etype]
+
+
+def assert_kept(flow_repo, run, reason):
+    """`clean` said `reason`, the last kept event says it, and the tree is still there and still listed."""
+    got = clean(flow_repo, run)
+    assert got == reason
+    assert events_of(run, "worktree_kept")[-1]["reason"] == reason
+    assert not events_of(run, "worktree_removed")
+    assert tree_of(run).exists()
+    assert str(tree_of(run)) in gitops.worktree_paths(flow_repo.root)
+    assert run.state["status"] == "done"
+    return events_of(run, "worktree_kept")[-1]
+
+
+def test_clean_removes_a_merged_clean_tree(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    root, tree = flow_repo.root, tree_of(run)
+    run_git(root, "update-ref", f"refs/agentflow/shelf/{run.id}/1", gitops.head(tree))
+    assert clean(flow_repo, run) == "merged"
+    removed = events_of(run, "worktree_removed")[-1]
+    assert removed["path"] == str(tree) and removed["trigger"] == "sweep" and removed["reason"] == "merged"
+    assert removed["freed_bytes"] > 0
+    assert not tree.exists() and str(tree) not in gitops.worktree_paths(root)
+    assert run.state["worktree"] == str(tree)
+    assert run.state["worktree_removed"]["reason"] == "merged"
+    assert run.state["status"] == "done"
+    assert gitops.branch_exists(root, run.state["branch"])
+    assert run_git(root, "for-each-ref", f"refs/agentflow/shelf/{run.id}/").strip()
+
+
+def test_clean_removes_a_tree_whose_only_extras_are_ignored(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    tree = tree_of(run)
+    (tree / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
+    run_git(tree, "add", ".gitignore")
+    run_git(tree, "commit", "-q", "-m", "ignore")
+    monkeypatch.setenv("FAKE_GH_HEAD", gitops.head(tree))
+    (tree / "node_modules").mkdir()
+    (tree / "node_modules" / "x.js").write_text("x\n", encoding="utf-8")
+    assert clean(flow_repo, run) == "merged"
+    assert not tree.exists()
+
+
+def test_clean_keeps_a_tree_with_a_modified_tracked_file(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    (tree_of(run) / "README.md").write_text("changed\n", encoding="utf-8")
+    event = assert_kept(flow_repo, run, "dirty")
+    assert event["count"] == 1 and "README.md" not in json.dumps(event)
+    assert (tree_of(run) / "README.md").read_text(encoding="utf-8") == "changed\n"
+
+
+def test_clean_keeps_a_tree_with_an_untracked_file(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    (tree_of(run) / "scratch.txt").write_text("x\n", encoding="utf-8")
+    event = assert_kept(flow_repo, run, "dirty")
+    assert event["count"] == 1 and "scratch.txt" not in json.dumps(event)
+
+
+def test_clean_keeps_a_tree_with_a_commit_past_the_pr_head(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    old = gitops.head(tree_of(run))
+    run_git(tree_of(run), "commit", "-q", "--allow-empty", "-m", "local only")
+    event = assert_kept(flow_repo, run, "unpushed")
+    assert event["pr_state"] == "MERGED" and event["head"] == old
+
+
+def test_clean_keeps_a_tree_when_the_pr_head_is_unknown_locally(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, head="c" * 40)
+    assert assert_kept(flow_repo, run, "head_unknown")["head"] == "c" * 40
+
+
+def test_clean_keeps_the_tree_of_an_open_pr(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, state="OPEN")
+    assert assert_kept(flow_repo, run, "pr_open")["pr_state"] == "OPEN"
+
+
+def test_clean_keeps_the_tree_of_a_closed_pr(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, state="CLOSED")
+    assert assert_kept(flow_repo, run, "pr_closed")["pr_state"] == "CLOSED"
+
+
+def test_clean_keeps_the_tree_when_gh_fails(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    monkeypatch.setenv("FAKE_GH_FAIL", "1")
+    event = assert_kept(flow_repo, run, "gh_failed")
+    assert "failing as asked" in event["detail"]
+
+
+def test_clean_keeps_the_tree_of_a_live_runner(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    live = subprocess.Popen(["sleep", "30"])
+    try:
+        (run.dir / LOCK_NAME).write_text(str(live.pid), encoding="utf-8")
+        assert_kept(flow_repo, run, "runner_live")
+        assert clean(flow_repo, run) == "runner_live"
+        assert len(events_of(run, "worktree_kept")) == 1  # a second look adds no second event
+        assert gh_views(gh) == 0
+    finally:
+        live.kill()
+        live.wait()
+
+
+def test_clean_releases_the_lock_it_took(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, state="OPEN")
+    assert clean(flow_repo, run) == "pr_open"
+    assert not (run.dir / LOCK_NAME).exists()
+
+
+def test_clean_refuses_a_recorded_path_that_differs(flow_repo, gh, monkeypatch, tmp_path):
+    run = done_run(flow_repo, monkeypatch)
+    own = tree_of(run)
+    other = tmp_path / "other"
+    gitops.add_worktree(flow_repo.root, other, "other-branch", flow_repo.head())
+    run.emit("run_updated", worktree=str(other.resolve()))
+    assert clean(flow_repo, run) == "path_mismatch"
+    assert events_of(run, "worktree_kept")[-1]["reason"] == "path_mismatch"
+    assert own.exists() and other.exists()
+
+
+def test_clean_refuses_a_symlinked_tree(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    tree, root = tree_of(run), flow_repo.root
+    before = sorted(os.listdir(root))
+    shutil.rmtree(tree)
+    tree.symlink_to(root, target_is_directory=True)
+    assert clean(flow_repo, run) == "path_mismatch"
+    assert sorted(os.listdir(root)) == before
+    assert (root / "README.md").exists() and tree.is_symlink()
+
+
+def test_clean_refuses_after_worktrees_dir_changed(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    flow_repo.configure(patch={"project": {"worktrees_dir": "wt"}})
+    assert clean(flow_repo, run) == "path_mismatch"
+    assert tree_of(run).exists()
+
+
+def test_clean_records_a_tree_removed_by_hand(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    tree = tree_of(run)
+    shutil.rmtree(tree)
+    assert clean(flow_repo, run) == "missing"
+    removed = events_of(run, "worktree_removed")[-1]
+    assert removed["reason"] == "missing" and removed["freed_bytes"] == 0
+    assert str(tree) not in gitops.worktree_paths(flow_repo.root)
+    assert gh_views(gh) == 0
+
+
+def test_clean_uses_the_runs_own_merge_without_gh(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, state="OPEN")
+    run.emit("pr_merged", key="ship/ci", url=URL, sha=gitops.head(tree_of(run)), method="squash")
+    assert clean(flow_repo, run, trigger="merge", read_gh=False) == "merged"
+    assert events_of(run, "worktree_removed")[-1]["trigger"] == "merge"
+    assert not tree_of(run).exists()
+    assert gh_views(gh) == 0
+
+
+def test_clean_reuses_a_merge_seen_by_an_earlier_look(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    (tree_of(run) / "scratch.txt").write_text("x\n", encoding="utf-8")
+    assert clean(flow_repo, run) == "dirty"
+    assert gh_views(gh) == 1
+    (tree_of(run) / "scratch.txt").unlink()
+    assert clean(flow_repo, run, read_gh=False) == "merged"  # the kept record knew the PR merged
+    assert gh_views(gh) == 1
+
+
+def test_clean_without_gh_and_no_known_merge_records_nothing(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    assert clean(flow_repo, run, trigger="merge", read_gh=False) == ""
+    assert not events_of(run, "worktree_kept") and not events_of(run, "worktree_removed")
+    assert tree_of(run).exists() and gh_views(gh) == 0
+
+
+def test_clean_skips_key_off(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    flow_repo.configure(patch={"project": {"cleanup_worktree_on_merge": False}})
+    assert clean(flow_repo, run) == ""
+    assert not events_of(run, "worktree_kept") and tree_of(run).exists() and gh_views(gh) == 0
+
+
+def test_clean_skips_a_run_that_is_not_done(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, finish="run_failed")
+    assert clean(flow_repo, run) == ""
+    assert not events_of(run, "worktree_kept") and tree_of(run).exists() and gh_views(gh) == 0
+
+
+def test_clean_skips_a_run_with_no_pr(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch, pr_url=None)
+    assert clean(flow_repo, run) == ""
+    assert not events_of(run, "worktree_kept") and tree_of(run).exists() and gh_views(gh) == 0
+
+
+def test_clean_skips_an_engine_record(flow_repo, gh, monkeypatch):
+    record = Run.create(flow_repo.cfg, flow_repo.root, PR_SYNC_PIPELINE, {"source_run": "r1", "url": URL},
+                        engine_pipeline=True)
+    path = worktrees_root(flow_repo.cfg, flow_repo.root) / record.id
+    gitops.add_detached_worktree(flow_repo.root, path, flow_repo.head())
+    record.emit("run_updated", worktree=str(path.resolve()), pr_url=URL)
+    record.emit("run_finished")
+    monkeypatch.setenv("FAKE_GH_STATE", "MERGED")
+    assert clean(flow_repo, record) == ""
+    assert not events_of(record, "worktree_kept") and path.exists() and gh_views(gh) == 0
+
+
+def test_clean_skips_a_run_already_removed(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    assert clean(flow_repo, run) == "merged"
+    views = gh_views(gh)
+    assert clean(flow_repo, run) == ""
+    assert len(events_of(run, "worktree_removed")) == 1 and gh_views(gh) == views
+
+
+def test_clean_never_raises(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+
+    def boom(repo, path):
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(wcr, "remove_worktree", boom)
+    assert clean(flow_repo, run) == "error"
+    event = events_of(run, "worktree_kept")[-1]
+    assert event["reason"] == "error" and "RuntimeError: disk on fire" in event["detail"]
+    assert run.state["status"] == "done" and tree_of(run).exists()
+    assert not (run.dir / LOCK_NAME).exists()
+
+
+def test_clean_keeps_when_remove_does_not_take(flow_repo, gh, monkeypatch):
+    run = done_run(flow_repo, monkeypatch)
+    monkeypatch.setattr(wcr, "remove_worktree", lambda repo, path: None)
+    assert clean(flow_repo, run) == "remove_failed"
+    event = events_of(run, "worktree_kept")[-1]
+    assert event["reason"] == "remove_failed" and event["pr_state"] == "MERGED"
+    assert not events_of(run, "worktree_removed") and tree_of(run).exists()
