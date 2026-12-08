@@ -575,6 +575,6 @@ def _add_call(walk, name_node, expr, method: str, found: Found) -> None:
         return
     template = call_template(parts)
     if template is None or method not in ROUTE_METHODS or method == "ANY":
-        found.skip("calls")
+        found.skip_call(parts, template)
         return
     found.calls.append(Call(method, template, walk.line(name_node.start_point[0]), "client"))

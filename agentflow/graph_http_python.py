@@ -377,7 +377,7 @@ def _call(node: ast.Call, lines: int, found: Found) -> None:
         return
     template = call_template(parts)
     if template is None or method not in ROUTE_METHODS:
-        found.skip("calls")
+        found.skip_call(parts, template)
         return
     found.calls.append(Call(method, template, _line(node.lineno, lines), "client"))
 
