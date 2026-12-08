@@ -1359,6 +1359,20 @@ def test_no_ui_script_writes_the_summary_but_set_summary():
     assert "setSummary(" in (ENGINE / "dashboard_ui" / "board.js").read_text(encoding="utf-8")
 
 
+def test_the_board_filters_show_on_the_board_only():
+    src = (ENGINE / "dashboard_ui" / "main.js").read_text(encoding="utf-8")
+    part = src[src.index("const VIEWS"):src.index("\n}\n", src.index("function show(")) + 2]
+    got = js([PAGE_STUB, "core.js"], """var nodes = {};
+      document.getElementById = (id) => (nodes[id] = nodes[id] || {hidden: false, a: {}, setAttribute(k, v) { this.a[k] = v; }});
+      var setInboxKeys = () => {};
+      """ + part + """
+      ["board", "inbox", "settings", "graph", "run"].map((v) => { show(v);
+        return [v, nodes["board-filters"].hidden, nodes["tab-inbox"].a["aria-pressed"], nodes["tab-settings"].a["aria-pressed"]]; })""", None)
+    assert got == [["board", False, "false", "false"], ["inbox", True, "true", "false"],
+                   ["settings", True, "false", "true"], ["graph", True, "false", "false"],
+                   ["run", True, "false", "false"]]
+
+
 def test_a_repository_switch_closes_an_open_dialog():
     got = js([PAGE_STUB, "core.js", "repos.js"], APPLY_STUBS + """
       (() => {

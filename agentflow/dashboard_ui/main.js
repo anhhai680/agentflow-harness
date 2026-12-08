@@ -142,6 +142,7 @@ function show(view, where) {
     $("tab-" + name).setAttribute("aria-pressed", String(view === name));
   }
   $("run-view").hidden = view !== "run";
+  $("board-filters").hidden = view !== "board";  // the Board's filters live in the header, so only the Board shows them
   if (view === "run") return;
   try { localStorage.setItem("agentflow-view", view); } catch (err) { console.warn("agentflow: local storage unavailable", err); }
   if (view === "settings" && TOKEN) {  // read again on entering (or with nothing loaded), never on a click inside; unsaved edits stay
@@ -194,6 +195,15 @@ function route() {
 function shownRoute() {
   if (ui.view === "run" && ui.run) return { view: "run", run: ui.run.id, tab: ui.run.tab, sub: ui.run.sub };
   return { view: ui.view, query: ui.boardQuery };
+}
+
+// The header's height (its second row wraps on a narrow window; the usage note can add a line) is the offset the sticky
+// panels below it (the Settings nav, the Graph panel) sit at. Without a ResizeObserver the CSS default stands.
+if (typeof ResizeObserver === "function") {
+  const header = document.querySelector("header");
+  if (header) new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--header-h", Math.ceil(header.getBoundingClientRect().height) + "px");
+  }).observe(header);
 }
 
 restoreMetricsChoice();

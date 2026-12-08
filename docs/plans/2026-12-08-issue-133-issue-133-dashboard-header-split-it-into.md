@@ -170,7 +170,7 @@ def test_the_inbox_badge_is_the_bare_number_and_the_tab_says_it():
 - Consumes: the class `cut` that Task 1's `setSummary` toggles; `#inbox-count`'s `hidden` that Task 2 sets (so the markup's `hbadge` span starts `hidden`).
 - Produces: the markup of spec § Design 1 exactly (three header children: `.hrow.hrow-nav`, `.hrow.hrow-ctx`, `#usage-note`); `--header-h` on `document.documentElement`.
 
-- [ ] **Step 1: Write the failing static test** in `test_dashboard.py`:
+- [x] **Step 1: Write the failing static test** in `test_dashboard.py`:
 
 ```python
 def test_the_header_is_two_rows_with_icon_buttons():  # spec issue-133 § Testing strategy
@@ -211,7 +211,7 @@ def test_the_header_css_cuts_only_the_counts_and_follows_the_header_height():
 
   The existing `test_page_is_served_with_a_nonce_and_no_unsafe_dom_sinks` and `test_the_page_loads_repos_js_after_core_js` must keep passing unchanged.
 
-- [ ] **Step 2: Write the failing `show` test** in `test_dashboard_js.py` (`main.js` runs its start-up at load, so the test runs only `VIEWS` and `show`, sliced from the source):
+- [x] **Step 2: Write the failing `show` test** in `test_dashboard_js.py` (`main.js` runs its start-up at load, so the test runs only `VIEWS` and `show`, sliced from the source):
 
 ```python
 def test_the_board_filters_show_on_the_board_only():
@@ -230,14 +230,14 @@ def test_the_board_filters_show_on_the_board_only():
 
   (`TOKEN` is `""` under `PAGE_STUB`, so `show` loads nothing.)
 
-- [ ] **Step 3: Run both and see them fail**
+- [x] **Step 3: Run both and see them fail**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py agentflow/tests/test_dashboard_js.py --import-mode=prepend -q -k "two_rows or header_css or board_filters_show"`
   Expected: FAIL (no `hrow-nav`; `board-filters` never hidden).
 
-- [ ] **Step 4: Markup.** Rewrite `<header>` as spec § Design 1: tab buttons keep their ids, attributes and `hidden` on `tab-graph`; `#tab-inbox`/`#tab-settings` get `class="hicon"`, `title`, an inline `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">` drawn with `fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"` attributes (a tray for Inbox, a gear for Settings; simple `<path>`/`<circle>` elements, no `xmlns`, no `style`), then the `.vh` label; `#inbox-count` becomes `<span id="inbox-count" class="hbadge" hidden></span>`. Move the `#board-filters` block unchanged (its children and attributes byte for byte) from `#board-view` into `.hrow-ctx` after `#repos`.
+- [x] **Step 4: Markup.** Rewrite `<header>` as spec § Design 1: tab buttons keep their ids, attributes and `hidden` on `tab-graph`; `#tab-inbox`/`#tab-settings` get `class="hicon"`, `title`, an inline `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">` drawn with `fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"` attributes (a tray for Inbox, a gear for Settings; simple `<path>`/`<circle>` elements, no `xmlns`, no `style`), then the `.vh` label; `#inbox-count` becomes `<span id="inbox-count" class="hbadge" hidden></span>`. Move the `#board-filters` block unchanged (its children and attributes byte for byte) from `#board-view` into `.hrow-ctx` after `#repos`.
 
-- [ ] **Step 5: CSS** — the values of spec § Design 2, in place of the old rules:
+- [x] **Step 5: CSS** — the values of spec § Design 2, in place of the old rules:
   - line 26: `header` → `display: flex; flex-direction: column; gap: 6px;` (keep padding, background, border, `position: sticky; top: 0; z-index: 2`).
   - new: `.hrow`, `.hrow-nav`, `.htabs`, `.hactions`, `.hrow-ctx`, `.hstatus` (`display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; justify-content: flex-end`), `header .board-filters { margin-bottom: 0 }`.
   - line 52: `#summary { min-width: 0; color: var(--muted); white-space: normal; }` and `#summary.cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }`.
@@ -246,17 +246,17 @@ def test_the_board_filters_show_on_the_board_only():
   - `@media (max-width: 900px)`: `.htabs { overflow-x: auto; flex-wrap: nowrap; } .hrow-ctx { flex-wrap: wrap; } #summary.cut { white-space: normal; }`.
   - line 190: `#settings-view .snav { … top: calc(var(--header-h, 96px) + 12px); max-height: calc(100vh - var(--header-h, 96px) - 98px); … }`; line 465: `.graph-side { … top: calc(var(--header-h, 96px) + 60px); max-height: calc(100vh - var(--header-h, 96px) - 72px); … }` (today's gaps below a 52px header).
 
-- [ ] **Step 6: JS in `main.js`.** In `show`, before `if (view === "run") return;`: `$("board-filters").hidden = view !== "board";`. At top level before `restoreMetricsChoice();`: if `typeof ResizeObserver === "function"`, observe `document.querySelector("header")` and on each callback set `document.documentElement.style.setProperty("--header-h", Math.ceil(<header>.getBoundingClientRect().height) + "px")`.
+- [x] **Step 6: JS in `main.js`.** In `show`, before `if (view === "run") return;`: `$("board-filters").hidden = view !== "board";`. At top level before `restoreMetricsChoice();`: if `typeof ResizeObserver === "function"`, observe `document.querySelector("header")` and on each callback set `document.documentElement.style.setProperty("--header-h", Math.ceil(<header>.getBoundingClientRect().height) + "px")`.
 
-- [ ] **Step 7: Run the dashboard tests**
+- [x] **Step 7: Run the dashboard tests**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`
   Expected: PASS (all; the unsafe-sinks and `<h1>` < `#repos` < `#version` tests unchanged).
 
-- [ ] **Step 8: Docs and release.**
+- [x] **Step 8: Docs and release.**
   - `docs/agentflow-playbook.md:404`: "The dashboard's Inbox tab, with a count in the header on every view," → "The dashboard's Inbox (the tray icon in the header's first row, with its count, on every view)".
   - `CHANGELOG.md` under `## [Unreleased]` → `### Changed`: one line: the dashboard header is two rows (tabs with `+ New task`, Inbox and Settings icons and `live`; then the repository switcher, the Board filters, version, usage and summary), the Inbox count is a bare number with a tooltip, and the Board's counts line is cut to one line with its full text on hover.
   - Bump `pyproject.toml` `[project] version` and `agentflow/pack.py` `ENGINE_VERSION` to `3.53` (past `main` if it moved); rename `## [Unreleased]` to `## [3.53] - 2026-12-08` and add a fresh empty `## [Unreleased]` above it.
   - Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q` — Expected: PASS.
 
-- [ ] **Step 9: Lint and the manual check.** `uvx ruff@0.17.4 check .` prints `All checks passed!`; `bin/agentflow validate` prints `0 warnings`. Manual (recorded by verify, not here): 1280px row 1 on one line; 800px the tabs scroll and row 2 wraps; light and dark; a page of several repositories (the popup opens below the switcher); the Settings nav and the Graph panel stay below the sticky header when scrolled. The runner commits ("Split the dashboard header into two rows with Inbox and Settings icons").
+- [x] **Step 9: Lint and the manual check.** `uvx ruff@0.17.4 check .` prints `All checks passed!`; `bin/agentflow validate` prints `0 warnings`. Manual (recorded by verify, not here): 1280px row 1 on one line; 800px the tabs scroll and row 2 wraps; light and dark; a page of several repositories (the popup opens below the switcher); the Settings nav and the Graph panel stay below the sticky header when scrolled. The runner commits ("Split the dashboard header into two rows with Inbox and Settings icons").

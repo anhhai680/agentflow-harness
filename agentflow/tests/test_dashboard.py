@@ -507,6 +507,42 @@ def test_the_page_loads_repos_js_after_core_js(dash):
     assert shell.index("<h1>agentflow</h1>") < shell.index('id="repos"') < shell.index('id="version"')
 
 
+def test_the_header_is_two_rows_with_icon_buttons():  # spec issue-133 § Testing strategy
+    page = (AGENTFLOW / "dashboard.html").read_text(encoding="utf-8")
+    head = page[page.index("<header>"):page.index("</header>")]
+    nav, ctx = head.index('class="hrow hrow-nav"'), head.index('class="hrow hrow-ctx"')
+    tabs = head.index('class="htabs"')
+    assert nav < tabs < ctx < head.index('id="usage-note"')
+    order = [head.index(f'id="tab-{n}"') for n in ("board", "workflow", "agents", "metrics", "lessons", "graph")]
+    assert tabs < order[0] and order == sorted(order)
+    right = [head.index(f'id="{i}"') for i in ("new-task", "tab-inbox", "tab-settings", "live")]
+    assert order[-1] < right[0] and right == sorted(right) and right[-1] < ctx
+    assert ctx < head.index('id="repos"') < head.index('id="board-filters"') < head.index('id="version"') \
+        < head.index('id="usage"') < head.index('id="summary"')
+    board = page[page.index('<section id="board-view">'):page.index('<section id="workflow-view"')]
+    assert 'id="board-filters"' not in board and page.count('id="board-filters"') == 1
+    for tab, name in (("tab-inbox", "Inbox"), ("tab-settings", "Settings")):
+        button = head[head.index(f'id="{tab}"'):head.index("</button>", head.index(f'id="{tab}"'))]
+        assert f'title="{name}"' in button and button.count("<svg") == 1 and 'aria-hidden="true"' in button
+        assert f'<span class="vh">{name}</span>' in button and "xmlns" not in button
+    assert '<span id="inbox-count" class="hbadge" hidden></span>' in head
+
+
+def test_the_header_css_cuts_only_the_counts_and_follows_the_header_height():
+    page = (AGENTFLOW / "dashboard.html").read_text(encoding="utf-8")
+    css = page[:page.index("</style>")]
+    cut = css[css.index("#summary.cut"):css.index("}", css.index("#summary.cut"))]
+    assert "text-overflow: ellipsis" in cut and "white-space: nowrap" in cut
+    note = css[css.index("#usage-note {"):css.index("}", css.index("#usage-note {"))]
+    assert "flex: 1 1 260px" not in css and not re.search(r"[{;\s]order:", note) and "flex: 1 1 100%" in note
+    assert "top: 64px" not in css and "top: 112px" not in css
+    assert css.count("var(--header-h, 96px)") >= 4  # both tops and both max-heights
+    badge = css[css.index(".hbadge {"):css.index("}", css.index(".hbadge {"))]
+    assert ".vh {" in css and "background: var(--wait)" in badge and "border-radius: 999px" in badge
+    main = (UI_DIR / "main.js").read_text(encoding="utf-8")
+    assert "typeof ResizeObserver" in main and '"--header-h"' in main
+
+
 def test_the_inbox_and_agents_views_have_an_all_repositories_chip(dash):
     shell = dash.get("/", token=None)[2].decode("utf-8")
     assert '<button id="inbox-all" type="button" aria-pressed="true" hidden>All repositories</button>' in shell
