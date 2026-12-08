@@ -291,7 +291,9 @@ The answers, in this order, with no browser value in any text: 400 `unknown para
 sorted); 409 `OFF` when `graph.enabled` is off; 409 `not set up here` for a context the dashboard does not serve with a
 pack (Decision 8); 404 `graph_report.NO_INDEX` for no index or an unreadable store; 200
 `graph_report.card_json(graph_card.card(conn, ""))` of the serving repository's live store, which is the CLI's
-`graph card --json` (read-only roles may already run it). The panel draws the body as text. It opens no sibling's store
+`graph card --json` (read-only roles may already run it). The panel draws the body as a header (the repository with its commit, index date and counts as chips) over a grid of
+titled panels (Entry points, with each owner's route count and first routes; Entities, with their docs; Packages; Tests),
+every value set as text (issue #129; it was one monospace text block). It opens no sibling's store
 and no path.
 
 ### 4. The map component (`dashboard_ui/graph_map.js`)
@@ -342,7 +344,7 @@ change in any of them draws at once:
 | Module (`module`) | **Repository** › **Directory** (the tree, with file and route counts; no "(whole repository)" row, Decision 7) |
 | Flow out (`flow-out`) | **Repository** › **Entry point**: grouped by owner and filtered by kind and by "no test reaches it", closed by **Roots (inferred)** and **Start from code** |
 | Flow in (`flow-in`) | **Repository** › **Target**: grouped as entities, interfaces and methods |
-| Card (`card`) | **Repository**, drawn from `GET /api/graph/card` as text (Decision 6) |
+| Card (`card`) | **Repository**, drawn from `GET /api/graph/card` as a grid of panels (Decision 6) |
 | Trace (`trace`) | none (Decision 10): a trace is reached from an item node's panel, the run page's Trace tab and the search row |
 
 Each picker's last row is "Search the whole index for …". It is the only place free text reaches the server: it runs

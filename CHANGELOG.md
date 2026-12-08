@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.52] - 2026-12-08
+
+### Fixed
+
+- The Graph tab's Card view is a grid of panels (#129): a header with the repository, commit, index date and counts as chips, then Entry points (each controller with its route count and first routes), Entities (with their docs), Packages and Tests, instead of one monospace scroll box.
+
 ## [3.51] - 2026-12-07
 
 ### Fixed

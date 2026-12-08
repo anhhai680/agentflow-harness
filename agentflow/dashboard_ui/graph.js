@@ -186,29 +186,49 @@ function rowDepth(row) {
 // The picker's highlighted row after a key: ArrowDown moves down and stops at the last, ArrowUp up and stops at the first.
 const pickerStep = (at, key, count) => (key === "ArrowDown" ? Math.min(count - 1, at + 1) : Math.max(0, at - 1));
 
-// The lines of the Card view: what the repository serves, stores, depends on and tests, from `GET /api/graph/card`.
-function cardLines(card) {
-  const lines = [String(card.repo || "") + " @ " + String(card.commit || "") + (card.indexed_on ? " (indexed " + card.indexed_on + ")" : "")];
-  const counts = Object.entries(card.counts || {}).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => k + ": " + v);
-  if (counts.length) lines.push(counts.join(" · "));
+// The Card view as panels (what the repository serves, stores, depends on and tests, from `GET /api/graph/card`).
+// A controller lists only its first CARD_ROWS_SHOWN routes; the rest are counted, not drawn.
+const CARD_ROWS_SHOWN = 4;
+
+function cardPanel(title, ...children) {
+  return el("section", { class: "cardpanel" }, el("h4", { text: title }), ...children);
+}
+
+function cardOwner(o) {
+  const rows = o.rows || [];
+  const total = rows.length + (o.more || 0);
+  const shown = rows.slice(0, CARD_ROWS_SHOWN);
+  const left = total - shown.length;
+  return el("div", { class: "cardowner" },
+    el("div", { class: "cardowner-head" }, el("strong", { text: String(o.owner || "") }), el("span", { class: "muted", text: " " + (o.kind || "") + " · " + total + (total === 1 ? " route" : " routes") })),
+    el("div", { class: "muted", text: String(o.path || "") }),
+    ...shown.map((r) => el("div", { class: "cardrow" }, el("span", { text: String(r.key) }),
+      el("span", { class: "muted", text: "  " + r.path + ":" + r.line + (r.tests ? "  " + r.tests + (r.tests === 1 ? " test" : " tests") : "  no test") }))),
+    ...(left > 0 ? [el("div", { class: "muted", text: "and " + left + " more" })] : []));
+}
+
+function cardPanels(card) {
   const owners = card.entry_points || [];
-  lines.push("", "Entry points" + (owners.length ? "" : ": none"));
-  for (const o of owners) {
-    lines.push("  " + o.kind + " " + o.owner + " (" + o.path + ")");
-    for (const r of o.rows || []) lines.push("    " + r.key + "  " + r.path + ":" + r.line + (r.tests ? "  " + r.tests + (r.tests === 1 ? " test" : " tests") : "  no test"));
-    if (o.more) lines.push("    and " + o.more + " more");
-  }
-  if (card.owners_more) lines.push("  and " + card.owners_more + " more owners");
-  if ((card.entities || []).length) {
-    lines.push("", "Entities");
-    for (const e of card.entities) lines.push("  " + e.label + "  " + e.path + ":" + e.line);
-    if (card.entities_more) lines.push("  and " + card.entities_more + " more");
-  }
-  if ((card.packages || []).length) {
-    lines.push("", "Packages", "  " + card.packages.join(", ") + (card.packages_more ? " and " + card.packages_more + " more" : ""));
-  }
-  lines.push("", "Tests: " + (card.tests || 0));
-  return lines;
+  const entities = card.entities || [];
+  const packages = card.packages || [];
+  const more = (n, what) => (n ? [el("div", { class: "muted", text: "and " + n + " more" + (what ? " " + what : "") })] : []);
+  return [
+    cardPanel("Entry points", ...(owners.length ? owners.map(cardOwner) : [el("div", { class: "muted", text: "none" })]), ...more(card.owners_more, "owners")),
+    cardPanel("Entities", ...(entities.length ? entities.map((e) => el("div", { class: "cardrow" }, el("strong", { text: String(e.label || "") }),
+      el("span", { class: "muted", text: "  " + e.path + ":" + e.line }), ...(e.docs ? [el("div", { text: String(e.docs) })] : []))) : [el("div", { class: "muted", text: "none" })]), ...more(card.entities_more)),
+    cardPanel("Packages", ...(packages.length ? [el("div", { text: packages.join(", ") })] : [el("div", { class: "muted", text: "none" })]), ...more(card.packages_more)),
+    cardPanel("Tests", el("div", { text: String(card.tests || 0) })),
+  ];
+}
+
+function cardHead(card) {
+  const counts = Object.entries(card.counts || {}).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  return el("div", { class: "cardhead" },
+    el("h2", { text: String(card.repo || "") }),
+    el("div", { class: "chips" },
+      ...(card.commit ? [el("span", { class: "chip", text: String(card.commit) })] : []),
+      ...(card.indexed_on ? [el("span", { class: "chip", text: "indexed " + card.indexed_on })] : []),
+      ...counts.map(([k, v]) => el("span", { class: "chip", text: k + ": " + v }))));
 }
 
 // ---- drawing
@@ -569,7 +589,7 @@ function drawGraph(answer, into) {
 
 function drawCard(card, into) {
   const fresh = freshnessLine(graphUi.freshness);
-  into.replaceChildren(...(fresh ? [fresh] : []), el("pre", { class: "graph-card", text: cardLines(card).join("\n") }));
+  into.replaceChildren(...(fresh ? [fresh] : []), cardHead(card), el("div", { class: "cardgrid" }, ...cardPanels(card)));
 }
 
 // ---- the pickers

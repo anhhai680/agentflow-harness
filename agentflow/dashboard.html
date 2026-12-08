@@ -495,8 +495,13 @@ marker path { fill: var(--muted); }
   .graph-c4 { fill: #f07f80; color: #f07f80; } .graph-c5 { fill: #8fcbc6; color: #8fcbc6; } .graph-c6 { fill: #f0d462; color: #f0d462; } .graph-c7 { fill: #b99580; color: #b99580; }
   .graph-c8 { fill: #ffb3bb; color: #ffb3bb; } .graph-c9 { fill: #a3d1cb; color: #a3d1cb; } .graph-c10 { fill: #e48fb2; color: #e48fb2; } .graph-c11 { fill: #9d9794; color: #9d9794; }
 }
-.graph-mermaid, .graph-card { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; max-height: 50vh; overflow: auto; }
-.graph-card { font: 12px ui-monospace, Menlo, monospace; }
+.graph-mermaid { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; max-height: 50vh; overflow: auto; }
+.cardhead h2 { margin: 6px 0 4px; font-size: 18px; overflow-wrap: anywhere; }
+.cardgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; margin-top: 8px; align-items: start; }
+.cardpanel { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow-wrap: anywhere; font-size: 13px; }
+.cardpanel h4 { margin: 0 0 6px; font-size: 13px; }
+.cardowner { margin-bottom: 8px; }
+.cardrow { font: 12px ui-monospace, Menlo, monospace; }
 .graph-candidates { display: flex; flex-wrap: wrap; gap: 6px; }
 .graph-panel { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow-wrap: anywhere; font-size: 13px; }
 .graph-panel-hint { margin: 0; }
