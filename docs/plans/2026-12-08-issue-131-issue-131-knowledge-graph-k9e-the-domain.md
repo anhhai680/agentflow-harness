@@ -900,7 +900,7 @@ Expected: PASS.
   - Module bar: the Directory list's first row is "(whole repository)", which sends no target. A directory row sends `target=<id>&expand=<id>`. Expand on a `dir` node re-asks with one more `expand=<attrs.path>` and replaces the map. It is disabled past `EXPAND_MAX` with `EXPAND_FULL`. Expand on any other keyed node stays `view=neighbours`.
   - The panel of a `table`, `state` or entity node lists `relations` out and in by kind, as text. The cap line reads each cluster's `more`.
 
-- [ ] **Step 1: Write the failing tests** (the `conftest.js` node harness both files use):
+- [x] **Step 1: Write the failing tests** (the `conftest.js` node harness both files use):
 
 ```python
 def test_domain_url_round_trips_and_drops_unknown_values(js):
@@ -934,19 +934,19 @@ def test_no_inner_html():   # the existing scan covers both files; keep it green
 
   Use the helper names you add to `graph.js` and `graph_map.js`. Each test calls a pure function, as K9v's tests do.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py agentflow/tests/test_graph_map_js.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** spec §10. Build every query with `URLSearchParams`. Set every label with `textContent`.
+- [x] **Step 3: Implement** spec §10. Build every query with `URLSearchParams`. Set every label with `textContent`.
 
-- [ ] **Step 4: Run them and see them pass**
+- [x] **Step 4: Run them and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py agentflow/tests/test_graph_map_js.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
 ---
 

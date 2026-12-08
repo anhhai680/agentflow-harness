@@ -66,7 +66,7 @@ function settingsRoute(parts, search, repo) {
   return route;
 }
 
-// `#/graph[/<view>][?repo=<id>&target=<id>&cluster=links]`: `view` is one of graph.js's GRAPH_VIEWS (any other word, or none,
+// `#/graph[/<view>][?repo=<id>&target=<id>&cluster=links&why=1]`: `view` is one of graph.js's GRAPH_VIEWS (any other word, or none,
 // is the Module view, or the Workspace map when the page offers it). The Workspace map repeats `repo` for the repositories
 // it shows; every other view takes one `repo`, the repository it shares. The values are text the page checks against the
 // server's lists before it uses them (`graphKeep`), and `cluster` is only ever `links`. The route's own `repo` is the page's
@@ -81,6 +81,7 @@ function graphRoute(parts, search, repo) {
     graph: {
       view: view, repos: wide ? params.getAll("repo") : [], repo: wide ? "" : params.get("repo") || "",
       target: wide ? "" : params.get("target") || "", cluster: params.get("cluster") === "links" ? "links" : "",
+      why: view === "domain" && params.get("why") === "1",  // only the domain view reads it, and only ever `1`
     },
   };
 }
@@ -125,6 +126,7 @@ function viewHash(route) {
     for (const id of graph.view === "repos" ? graph.repos || [] : [graph.repo]) if (id) params.append("repo", id);
     if (graph.view !== "repos" && graph.target) params.set("target", graph.target);
     if (graph.cluster === "links") params.set("cluster", "links");
+    if (graph.view === "domain" && graph.why === true) params.set("why", "1");
     const text = params.toString();
     return "#/graph" + (graph.view ? "/" + encodeURIComponent(graph.view) : "") + (text ? "?" + text : "");
   }
