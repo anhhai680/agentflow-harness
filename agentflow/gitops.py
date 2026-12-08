@@ -993,6 +993,57 @@ def remove_worktree(repo: Path, path: Path) -> None:
             pass
 
 
+_SHA40 = re.compile(r"[0-9a-f]{40}")
+
+
+def is_ancestor(repo: Path, a: str, b: str) -> bool | None:
+    """Whether commit `a` is an ancestor of (or is) commit `b`: True or False, and None when git cannot say (an
+    unknown object, a failed run) or an argument is not a full sha (so no argument can be read as an option).
+    Never raises."""
+    if not all(isinstance(x, str) and _SHA40.fullmatch(x) for x in (a, b)):
+        return None
+    try:
+        proc = subprocess.run(["git", "merge-base", "--is-ancestor", a, b], cwd=repo, capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {0: True, 1: False}.get(proc.returncode)
+
+
+def worktree_paths(repo: Path) -> set[str]:
+    """Every worktree git lists for `repo`, the main checkout included, as a resolved path. Raises `GitError`."""
+    try:
+        out = _git_or_raise(Path(repo), "worktree", "list", "--porcelain")
+    except OSError as exc:  # git or the directory is not there
+        raise GitError(f"git worktree list failed: {exc}") from exc
+    return {str(Path(line[len("worktree "):]).resolve()) for line in out.splitlines() if line.startswith("worktree ")}
+
+
+def tree_bytes(path: Path, max_entries: int) -> int | None:
+    """The total size of the regular files under `path`, walking without following a symlink. An entry that
+    cannot be read is skipped; None once the walk has seen more than `max_entries` entries. Never raises."""
+    total = 0
+    seen = 0
+    pending = [str(path)]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    seen += 1
+                    if seen > max_entries:
+                        return None
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
 def sync_branch(repo: Path, branch: str, timeout: int = 60) -> str:
     """Bring local `branch` up to origin's, fast-forward only. Returns "" when it did (or had nothing to do),
     else one line saying why not. It never raises and never rewrites history: git itself refuses a branch that

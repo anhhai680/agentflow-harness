@@ -235,7 +235,7 @@ Run: `PYT agentflow/tests/test_worktree_cleanup.py` → FAIL (`ModuleNotFoundErr
   - `worktree_paths(repo: Path) -> set[str]` — each `worktree <path>` line of `git worktree list --porcelain`, as `str(Path(p).resolve())`, the main checkout included. Raises `GitError` when git fails.
   - `tree_bytes(path: Path, max_entries: int) -> int | None` — total `st_size` of regular files under `path`, by an `os.scandir` walk that never follows a symlink (`is_dir(follow_symlinks=False)`, `stat(follow_symlinks=False)`); an entry that raises `OSError` is skipped; `None` once more than `max_entries` entries were seen. Never raises.
 
-- [ ] **Step 1: Write the failing tests** (using the `tmp_git` fixture)
+- [x] **Step 1: Write the failing tests** (using the `tmp_git` fixture)
 
 ```python
 def test_is_ancestor(tmp_git):
@@ -260,10 +260,10 @@ def test_tree_bytes_sums_files_and_never_follows_links(tmp_path):
 
 (`commit_file` is a local helper: write, `git add`, `git commit -qm`; `head` is `gitops.head`.)
 
-- [ ] **Step 2: Run** `PYT agentflow/tests/test_gitops.py -k "is_ancestor or worktree_paths or tree_bytes"` → FAIL (`AttributeError`).
-- [ ] **Step 3: Implement** the three functions in `gitops.py`.
-- [ ] **Step 4: Run** the same command → PASS; ruff → `All checks passed!`
-- [ ] **Step 5: Commit** (runner: "Add the git reads the worktree cleanup checks use")
+- [x] **Step 2: Run** `PYT agentflow/tests/test_gitops.py -k "is_ancestor or worktree_paths or tree_bytes"` → FAIL (`AttributeError`).
+- [x] **Step 3: Implement** the three functions in `gitops.py`.
+- [x] **Step 4: Run** the same command → PASS; ruff → `All checks passed!`
+- [x] **Step 5: Commit** (runner: "Add the git reads the worktree cleanup checks use")
 
 ---
 
