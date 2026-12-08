@@ -158,7 +158,7 @@ The plan confirms the existing test file names (`test_auto_merge.py`, `test_run_
 
 | Key | Default | Settings | `validate` | Notes |
 |---|---|---|---|---|
-| `project.cleanup_worktree_on_merge` | `true` | Protected through the existing `project` entry in `_PROTECTED_KEYS`, as every `project.*` key is (see Open Questions, o1). Never a `USER_KEYS` entry. | A value that is not a bool is an error. | `false`: no path removes a tree, calls `gh` for this feature, or records a cleanup event. |
+| `project.cleanup_worktree_on_merge` | `true` | Protected through the existing `project` entry in `_PROTECTED_KEYS`, as every `project.*` key is, so Settings shows it read-only and a person turns it off by editing `config.yaml` outside a run (Resolved, o1). Never a `USER_KEYS` entry. | A value that is not a bool is an error. | `false`: no path removes a tree, calls `gh` for this feature, or records a cleanup event. |
 
 The fixture packs and this repository's pack need no edit: the key defaults on, and `explain` doesn't print it, so
 the golden files don't change. The plan confirms the second point.
@@ -217,6 +217,10 @@ recorded as `worktree_kept(reason="error")` when the log can be written, and dro
 Each `gh` read writes one `worktree_kept` event (or ends in `worktree_removed`), and that event is the throttle's
 record (q3). A PR that waits weeks for review therefore adds about 144 small events a day to its run's log. That is
 accepted as decided. The plan measures the reduce cost on a run with a few thousand such events.
+
+A `pr_closed` result is no exception (o3): the sweep keeps reading a closed PR at the same interval and under the same
+`SWEEP_GH_MAX` cap, so a PR that is reopened and merged later is still cleaned up. The tree is never removed while the
+PR stays closed.
 
 ### Reasons
 
@@ -310,15 +314,19 @@ only live runs and trees that were kept for a recorded reason.
 
 ## Open Questions
 
-- **o1 — Settings:** issue #109's acceptance list asks for the key to be off-switchable "in Settings". Every
-  `project.*` key is protected through the `project` entry in `_PROTECTED_KEYS`, so Settings shows the key
-  read-only, and a person turns it off by editing `config.yaml` outside a run. Options: **(A, recommended)** keep it
-  protected through `project`, which satisfies the "form field or `_PROTECTED_KEYS` entry" obligation and needs no
-  `config_edit.py` code; (B) carve an exception so `project.cleanup_worktree_on_merge` is an editable Settings
-  field.
-- **o2 — Archived runs:** the issue's checks say "terminal (`done`, or archived)", but its Out of scope excludes
-  cancelled and failed runs. Options: **(A, recommended)** only a run whose status is `done` qualifies, archived or
-  not; (B) an archived run of any terminal status qualifies once its PR is merged.
-- **o3 — Closed PRs:** a `CLOSED` PR may be reopened and merged later. Options: **(A, recommended)** keep reading it
-  at the same 10-minute interval, so a later merge is still cleaned up; (B) stop reading after the first `pr_closed`
-  and leave the tree to a person.
+None.
+
+## Resolved
+
+**Resolved (2026-12-08, each as recommended)**
+
+- **o1 — Settings.** (A) `project.cleanup_worktree_on_merge` stays protected through the existing `project` entry in
+  `_PROTECTED_KEYS`: Settings shows it read-only, and a person turns it off by editing `config.yaml` outside a run.
+  That meets the "form field or `_PROTECTED_KEYS` entry" obligation, adds no `config_edit.py` code, and keeps the rule
+  that `project.*` is never edited from a browser (Config table, Project Structure).
+- **o2 — Archived runs.** (A) Only a run whose status is `done` qualifies, archived or not. Cancelled and failed
+  trees stay for rework, because `archive` already deletes the run's shelf refs and the tree may be the last copy of
+  a failed run's work (check step 1, Boundaries, Out of Scope).
+- **o3 — Closed PRs.** (A) After `worktree_kept(reason="pr_closed")` the sweep keeps reading the PR at the same
+  10-minute interval and under the same `SWEEP_GH_MAX` cap, so a reopen-and-merge is still cleaned up. The tree is
+  never removed while the PR stays closed (The triggers).
