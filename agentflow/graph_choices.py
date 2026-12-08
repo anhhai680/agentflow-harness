@@ -26,9 +26,10 @@ from agentflow.graph_model import Node
 from agentflow.graph_select import LANGUAGES
 from agentflow.graph_workspace import Member
 
-LISTS = ("repos", "dirs", "entries", "targets")  # K9e appends "entities"
+LISTS = ("repos", "dirs", "entries", "targets", "entities")
 ROWS_MAX = 200  # the rows of all groups together
 ROOTS_MAX = 50
+ENTITY_GROUPS = ("Entities", "Tables", "Client state")
 TARGETS_READ_MAX = 5000  # the candidates of one `targets` group read before the sort
 LOOKED_FOR: Mapping[str, str] = MappingProxyType({
     "csharp": "controllers, minimal APIs, MVC pages, Razor Pages",
@@ -251,6 +252,28 @@ def _targets(conn: sqlite3.Connection) -> list[tuple[str, Build]]:
     return groups
 
 
+def _entities(conn: sqlite3.Connection) -> list[tuple[str, Build]]:
+    """`Entities`, `Tables` and `Client state` (K9e §8): the entity symbols (named `<Class> (<table>)` when a table joins
+    them, the domain view's label), the tables no entity joins and the client stores, each by label then id."""
+    ents = graph_walk.entities(conn)
+    tables_of: dict[str, list[str]] = {}
+    for table_id, symbol_id in ents.joined.items():
+        tables_of.setdefault(symbol_id, []).append(ents.tables[table_id].name.removeprefix("table:"))
+    made: list[list[tuple[str, str, dict]]] = [[], [], []]
+    for ident, symbol in ents.symbols.items():
+        names = sorted(tables_of.get(ident, ()))
+        label = f"{symbol.name} ({', '.join(names)})" if names else graph_walk.node_label(symbol)
+        made[0].append((clean(label), ident, _row(ident, label, "symbol")))
+    for ident, found in ents.tables.items():
+        if ident not in ents.joined:
+            made[1].append((clean(found.name.removeprefix("table:")), ident,
+                            _row(ident, found.name.removeprefix("table:"), "table", key=found.name)))
+    for ident, found in ents.states.items():
+        made[2].append((clean(found.name), ident, _row(ident, found.name, "state")))
+    return [_group(label, [row for *_, row in sorted(rows, key=lambda item: item[:2])])
+            for label, rows in zip(ENTITY_GROUPS, made, strict=True)]
+
+
 def _repos(stores: Mapping[str, sqlite3.Connection], members: Sequence[Member]) -> list[tuple[str, Build]]:
     """`pack` then `git only`, each by label then id; a member with no store has zero counts and no date."""
     made: dict[bool, list[tuple[str, str, dict]]] = {True: [], False: []}
@@ -286,6 +309,8 @@ def choices(name: str, stores: Mapping[str, sqlite3.Connection], links: graph_li
         groups = [(DIRECTORIES, _dirs(conn))]
     elif name == "targets":
         groups = _targets(conn)
+    elif name == "entities":
+        groups = _entities(conn)
     else:
         card = graph_card.card(conn, "")
         groups = [(clean(owner.owner), _owner(conn, owner)) for owner in card.entry_points]

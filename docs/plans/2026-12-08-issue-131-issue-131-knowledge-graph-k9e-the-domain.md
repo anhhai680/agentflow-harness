@@ -772,7 +772,7 @@ Expected: PASS.
   - `graph_choices.LISTS = ("repos", "dirs", "entries", "targets", "entities")`. `choices("entities", {own: conn}, None, members, serving=own)` returns the `Entities`, `Tables` and `Client state` groups of spec §8.
   - `graph_view.choices`: for `entities`, `repo` may be absent. A sent `repo` keeps today's checks, and the list refusal text gains `entities`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```python
 def test_relations_are_capped_and_hold_no_text():
@@ -801,19 +801,19 @@ def test_entities_without_repo_and_a_non_serving_repo():
     assert view_choices({"list": ["nope"]}) == (400, {"error": "list must be one of repos, dirs, entries, targets, entities"})
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_view.py agentflow/tests/test_graph_choices.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** spec §8. For each `EDGE_KINDS` kind and each side, read `edges_from`/`edges_to(conn, id, [kind], cap=NEIGHBOURS_MAX)`, which returns the rows and how many there were. Drop `model`-trust and `pr` far ends, sort the rest by `(label, id)` and keep `RELATIONS_MAX`. `more` is the remaining kept rows, plus the rows the read cap left unread. A row's `id` is the far node's id only when its kind is `CLICKABLE`.
+- [x] **Step 3: Implement** spec §8. For each `EDGE_KINDS` kind and each side, read `edges_from`/`edges_to(conn, id, [kind], cap=NEIGHBOURS_MAX)`, which returns the rows and how many there were. Drop `model`-trust and `pr` far ends, sort the rest by `(label, id)` and keep `RELATIONS_MAX`. `more` is the remaining kept rows, plus the rows the read cap left unread. A row's `id` is the far node's id only when its kind is `CLICKABLE`.
 
-- [ ] **Step 4: Run them and see them pass**
+- [x] **Step 4: Run them and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_view.py agentflow/tests/test_graph_choices.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
 ---
 

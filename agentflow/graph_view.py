@@ -57,7 +57,8 @@ NODE_NAMES = ("id",)
 CHOICE_NAMES = ("list", "repo")
 NO_REPO = "no such repository in the workspace"
 NOT_SERVING = "repo must be the repository this route serves"
-KEY_KINDS = ("route", "package")  # the node kinds whose stored name is a key
+KEY_KINDS = ("route", "package", "table")  # the node kinds whose stored name is a key
+RELATIONS_MAX = 20  # the far ends of one edge kind and side that a node's `relations` hold
 CONFIDENCES = ("exact", "heuristic")
 DEGREE_COUNT_MAX = 10_000  # a node's count of one edge kind (or one confidence) is cut here
 FRESH_ROWS = 20  # the most index rows `freshness` lists
@@ -418,6 +419,32 @@ def _degrees(conn: sqlite3.Connection, node_id: str) -> tuple[dict[str, dict[str
     return degree, confidence
 
 
+def _relations(conn: sqlite3.Connection, found: Node, ents: graph_walk.Entities | None) -> dict | None:
+    """A node's relations (K9e §8): for a `table`, a `state` and an entity symbol (one of `ents`), its stored edges of each
+    kind and side as at most `RELATIONS_MAX` far ends (kind, cleaned label, and the id only of a kind a click may draw);
+    `None` for any other node. `model`-trust and `pr` far ends are dropped before the count, and `more` counts the kept
+    far ends past the cap and the rows the read cap left unread."""
+    if found.kind not in ("table", "state") and not (ents is not None and found.id in ents.symbols):
+        return None
+    sides: dict[str, dict] = {}
+    for side, read in (("out", graph_store.edges_from), ("in", graph_store.edges_to)):
+        kinds: dict[str, dict] = {}
+        for kind in EDGE_KINDS:
+            edges, total = read(conn, found.id, [kind], cap=graph_store.NEIGHBOURS_MAX)
+            kept: list[tuple[str, str, Node]] = []
+            for edge in edges:
+                far = graph_store.node(conn, edge.dst if side == "out" else edge.src)
+                if far is not None and far.trust != "model" and far.kind != "pr":
+                    kept.append((graph_diagram.clean(graph_walk.node_label(far)), far.id, far))
+            if kept:
+                kept.sort(key=lambda item: item[:2])
+                rows = [{"id": far.id if far.kind in graph_diagram.CLICKABLE else "", "kind": far.kind, "label": label}
+                        for label, _, far in kept[:RELATIONS_MAX]]
+                kinds[kind] = {"rows": rows, "more": len(kept) - len(rows) + total - len(edges)}
+        sides[side] = kinds
+    return sides
+
+
 def _details(conn: sqlite3.Connection, found: Node) -> dict:
     """The details panel's model of one store node (K9v §3): only cleaned or checked values, never the node's `text`, an
     id, or a path of this machine."""
@@ -429,7 +456,8 @@ def _details(conn: sqlite3.Connection, found: Node) -> dict:
     return {"id": found.id, "kind": found.kind, "label": graph_walk.node_label(found), "path": path, "line": line,
             "key": key, "signature": graph_diagram.clean(found.signature, 80) if found.kind == "symbol" else "",
             "repo": "", "indexed": asdict(graph_walk._indexed(conn, "")), "degree": degree,
-            "confidence": confidence, "route": None if split is None else {"method": split[0], "template": split[1]}}
+            "confidence": confidence, "route": None if split is None else {"method": split[0], "template": split[1]},
+            "relations": _relations(conn, found, graph_walk.entities(conn) if found.kind == "symbol" else None)}
 
 
 def node(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tuple[int, dict]:
@@ -502,9 +530,9 @@ def choices(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
             return 400, {"error": "the repos list takes no repo"}
     else:
         found = _one(query, "repo")
-        if found is None:
+        if found is None and (listed != "entities" or "repo" in query):  # `entities` alone may leave `repo` out
             return 400, {"error": "send exactly one repo"}
-        wanted = found
+        wanted = found or ""
     if cfg is None:
         return 409, {"error": NOT_SET_UP}
     if not cfg.graph.enabled:
@@ -514,6 +542,8 @@ def choices(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
         with _open_stores(repo, cfg) as (members, stores):
             return 200, graph_choices.choices(listed, stores, None, members)
     own = graph_workspace.member_id(checkout)
+    if listed == "entities" and "repo" not in query:
+        wanted = own
     if wanted not in {own} | graph_workspace.linked_ids():  # only the ids of the repos list, computed with no store open
         return 404, {"error": NO_REPO}
     if wanted != own:

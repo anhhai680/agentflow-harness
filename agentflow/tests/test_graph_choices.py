@@ -389,3 +389,84 @@ def test_choices_empty_store_is_no_error(store):
 def test_choices_without_a_serving_store_is_empty(store):
     assert graph_choices.choices("dirs", {}, None, [member("app")], serving="app") == {
         "list": "dirs", "groups": [], "more": 0, "looked_for": ""}
+
+
+# --- the entities list (K9e §8) ---
+
+
+def table(path, name):
+    return Node(f"r:table:{path}#table:{name}", "table", f"table:{name}", path, 1, 1, "code", "", "")
+
+
+def state(path, name):
+    return Node(f"r:state:{path}#{name}", "state", name, path, 1, 1, "code", "", "")
+
+
+def entity_world():
+    """`Order` (stored by a handler, joined to `orders`), a table `audit` no entity joins, a client store `cart`."""
+    order, handler = sym("m/order.py", "Order", 3, 9), sym("h.py", "make", 1, 2)
+    orders, audit, cart = table("db/a.sql", "orders"), table("db/a.sql", "audit"), state("web/cart.ts", "cart")
+    nodes = [order, handler, orders, audit, cart]
+    edges = [link(handler, order, "stores"), link(order, orders, "maps")]
+    return nodes, edges
+
+
+def test_entities_list_is_grouped_sorted_and_capped(store):
+    nodes, edges = entity_world()
+    conn = make(store, nodes, [], edges=edges)
+    try:
+        body = choose("entities", conn)
+    finally:
+        conn.close()
+    assert body["list"] == "entities" and body["more"] == 0 and body["looked_for"] == ""
+    assert [g["label"] for g in body["groups"]] == ["Entities", "Tables", "Client state"]
+    entities, tables, states = (g["rows"] for g in body["groups"])
+    assert entities == [{"id": "r:symbol:m/order.py#Order", "key": "", "label": "Order (orders)", "kind": "symbol",
+                         "inferred": False, "counts": {"files": 0, "routes": 0, "tests": 0}, "indexed_on": ""}]
+    assert tables == [{"id": "r:table:db/a.sql#table:audit", "key": "table:audit", "label": "audit", "kind": "table",
+                       "inferred": False, "counts": {"files": 0, "routes": 0, "tests": 0}, "indexed_on": ""}]
+    assert states[0]["kind"] == "state" and states[0]["key"] == "" and states[0]["label"] == "cart"
+    assert all(set(row) == KEYS for row in rows_of(body))
+
+
+def test_entities_are_sorted_by_label_then_id_and_cut_with_more(store):
+    nodes = [table(f"db/{i % 2}.sql", f"t{i:03d}") for i in range(260)]
+    conn = make(store, nodes, [])
+    try:
+        body = choose("entities", conn)
+    finally:
+        conn.close()
+    labels = [row["label"] for row in rows_of(body)]
+    assert labels == [f"t{i:03d}" for i in range(200)] and body["more"] == 60
+
+
+def test_an_unjoined_entity_symbol_is_labelled_like_a_flow_node(store):
+    order, handler = sym("m/order.py", "Order", 3, 9), sym("h.py", "make", 1, 2)
+    conn = make(store, [order, handler], [], edges=[link(handler, order, "stores")])
+    try:
+        body = choose("entities", conn)
+    finally:
+        conn.close()
+    assert [(g["label"], [r["label"] for r in g["rows"]]) for g in body["groups"]] == [("Entities", ["symbol Order"])]
+
+
+def test_entities_labels_are_cleaned_and_a_model_node_is_left_out(store):
+    evil = table("db/a.sql", "<img src=x>")
+    cart = state("web/cart.ts", "\x00cart")
+    ghost = Node("r:table:db/g.sql#table:ghost", "table", "table:ghost", "db/g.sql", 1, 1, "model", "", "")
+    conn = make(store, [evil, cart, ghost], [])
+    try:
+        body = choose("entities", conn)
+    finally:
+        conn.close()
+    assert [r["label"] for r in rows_of(body)] == ["_img src=x_", "_cart"]
+    assert [r["key"] for r in rows_of(body)] == ["", ""]  # a name that fails SAFE_ID gives no key
+
+
+def test_entities_without_a_store_or_with_an_empty_one_is_empty(store):
+    assert graph_choices.choices("entities", {}, None, [member("app")], serving="app")["groups"] == []
+    conn = make(store, [], [])
+    try:
+        assert choose("entities", conn) == {"list": "entities", "groups": [], "more": 0, "looked_for": ""}
+    finally:
+        conn.close()

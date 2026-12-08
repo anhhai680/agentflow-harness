@@ -893,7 +893,8 @@ def test_node_route_body_for_a_route_and_a_symbol(graph_repo_with_runs):
     status, body = node_query(r, id=ROUTE_ID)
     assert status == 200
     assert list(body) == ["id", "kind", "label", "path", "line", "key", "signature", "repo", "indexed", "degree",
-                          "confidence", "route"]
+                          "confidence", "route", "relations"]
+    assert body["relations"] is None
     assert body["id"] == ROUTE_ID and body["kind"] == "route" and body["path"] == "orders/api.py" and body["line"] == 40
     assert body["route"] == {"method": "POST", "template": "/orders"} and body["key"] == "http:POST:/orders"
     assert body["degree"] == {"in": {"calls": 3}, "out": {"handled_by": 1}}
@@ -941,6 +942,91 @@ def test_node_degree_is_capped(graph_repo_with_runs):
     body = node_query(r, id=target.id)[1]
     assert body["degree"] == {"in": {"references": cap}, "out": {"references": 1}}
     assert body["confidence"] == {"exact": cap // 2, "heuristic": cap // 2 + 1}  # the unknown kind and confidence add nothing
+
+
+TABLE_PATH = "db/schema.sql"
+TABLE_ID = "r:table:db/schema.sql#table:orders"
+
+
+def table_node(path: str = TABLE_PATH, name: str = "orders") -> Node:
+    return Node(f"r:table:{path}#table:{name}", "table", f"table:{name}", path, 1, 1, "code", "", MARKER)
+
+
+def has_targets(count: int, *, prefix: str = "s") -> list[Node]:
+    return [Node(f"r:symbol:m/e.py#{prefix}{i:02d}", "symbol", f"{prefix}{i:02d}", "m/e.py", i + 1, i + 1, "code", "", "")
+            for i in range(count)]
+
+
+def test_relations_are_capped_and_hold_no_text(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    table, targets = table_node(), has_targets(25)
+    add_graph(r, [table, *targets], [(table.id, t.id, "has", "exact", TABLE_PATH) for t in targets])
+    status, body = node_query(r, id=table.id)
+    assert status == 200 and MARKER not in json.dumps(body)
+    rel = body["relations"]
+    assert rel["in"] == {} and list(rel["out"]) == ["has"]
+    assert [row["label"] for row in rel["out"]["has"]["rows"]] == [f"symbol s{i:02d}" for i in range(20)]
+    assert rel["out"]["has"]["more"] == 5
+    assert rel["out"]["has"]["rows"][0] == {"id": targets[0].id, "kind": "symbol", "label": "symbol s00"}
+    assert body["key"] == "table:orders" and body["signature"] == "" and body["kind"] == "table"
+
+
+def test_relations_count_the_rows_the_read_cap_left_unread(graph_repo_with_runs, monkeypatch):
+    r = graph_repo_with_runs
+    table, targets = table_node(), has_targets(5)
+    add_graph(r, [table, *targets], [(table.id, t.id, "has", "exact", TABLE_PATH) for t in targets])
+    monkeypatch.setattr(graph_store, "NEIGHBOURS_MAX", 3)
+    rel = node_query(r, id=table.id)[1]["relations"]
+    assert len(rel["out"]["has"]["rows"]) == 3 and rel["out"]["has"]["more"] == 2
+
+
+def test_relations_hold_both_sides_by_kind_and_a_far_end_that_is_not_clickable(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    table = table_node()
+    other = table_node("db/o.sql", "owners")
+    user = Node("r:symbol:m/u.py#User", "symbol", "User", "m/u.py", 1, 1, "code", "", "")
+    section = Node("r:section:docs/a.md#intro", "section", "Intro", "docs/a.md", 1, 1, "code", "", "")
+    edges = [(table.id, other.id, "has", "heuristic", TABLE_PATH), (user.id, table.id, "stores", "exact", "m/u.py"),
+             (table.id, section.id, "mentions", "exact", TABLE_PATH)]
+    add_graph(r, [table, other, user, section], edges)
+    rel = node_query(r, id=table.id)[1]["relations"]
+    assert rel["out"]["has"] == {"rows": [{"id": other.id, "kind": "table", "label": "table db/o.sql"}], "more": 0}
+    assert rel["in"] == {"stores": {"rows": [{"id": user.id, "kind": "symbol", "label": "symbol User"}], "more": 0}}
+    assert [(row["kind"], row["id"]) for row in rel["out"]["mentions"]["rows"]] == [("section", "")]
+
+
+def test_relations_drop_model_trust_and_pr_far_ends(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    table = table_node()
+    kept = Node("r:symbol:m/e.py#kept", "symbol", "kept", "m/e.py", 1, 1, "code", "", "")
+    model = Node("r:symbol:m/e.py#guess", "symbol", "guess", "m/e.py", 2, 2, "model", "", "")
+    pr = Node("r:pr:/runs/x#7", "pr", "7", "/runs/x", 1, 1, "code", "", "")
+    add_graph(r, [table, kept, model, pr], [(table.id, n.id, "has", "exact", TABLE_PATH) for n in (kept, model, pr)])
+    rel = node_query(r, id=table.id)[1]["relations"]
+    assert rel["out"]["has"] == {"rows": [{"id": kept.id, "kind": "symbol", "label": "symbol kept"}], "more": 0}
+
+
+def test_relations_null_for_a_plain_file_and_state_key_empty(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    file_id = r.read(lambda c: next(row[0] for row in c.execute("SELECT id FROM nodes WHERE kind = 'file' LIMIT 1")))
+    assert node_query(r, id=file_id)[1]["relations"] is None
+    cart = Node("r:state:web/cart.ts#cart", "state", "cart", "web/cart.ts", 1, 1, "code", "", "")
+    twin = Node("r:symbol:web/cart.ts#cart", "symbol", "cart", "web/cart.ts", 1, 3, "code", "", "")
+    add_graph(r, [cart, twin], [(cart.id, twin.id, "has", "exact", "web/cart.ts")])
+    body = node_query(r, id=cart.id)[1]
+    assert body["key"] == "" and body["signature"] == "" and isinstance(body["relations"], dict)
+    assert body["relations"]["out"]["has"]["rows"][0]["id"] == twin.id
+
+
+def test_relations_for_a_symbol_only_when_it_is_an_entity(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    ordered_route(r)
+    assert node_query(r, id=HANDLER_ID)[1]["relations"] is None  # a handler is no entity
+    entity = Node("r:symbol:m/o.py#Order", "symbol", "Order", "m/o.py", 1, 1, "code", "", "")
+    add_graph(r, [entity], [(HANDLER_ID, entity.id, "stores", "exact", "orders/api.py")])
+    rel = node_query(r, id=entity.id)[1]["relations"]
+    assert rel == {"out": {}, "in": {"stores": {"rows": [{"id": HANDLER_ID, "kind": "symbol",
+                                                        "label": "symbol create_order"}], "more": 0}}}
 
 
 def test_card_route(graph_repo_with_runs):
@@ -1011,7 +1097,7 @@ def choices_of(fixture, **query: str | list[str]) -> tuple[int, dict]:
     ({}, 400, "send exactly one list"),
     ({"list": ["dirs", "dirs"]}, 400, "send exactly one list"),
     ({"list": [""]}, 400, "send exactly one list"),
-    ({"list": ["entities"]}, 400, "list must be one of repos, dirs, entries, targets"),
+    ({"list": ["nope"]}, 400, "list must be one of repos, dirs, entries, targets, entities"),
     ({"list": ["repos"], "repo": ["a"]}, 400, "the repos list takes no repo"),
     ({"list": ["dirs"]}, 400, "send exactly one repo"),
     ({"list": ["dirs"], "repo": ["a", "b"]}, 400, "send exactly one repo"),
@@ -1137,3 +1223,34 @@ def test_choices_over_http_scoped(served, graph_repo_with_runs, sparse_repo):
     finally:
         server.close()
         thread.join(timeout=5)
+
+
+def test_choices_entities_without_repo_and_with_a_wrong_one(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    table = table_node()
+    add_graph(r, [table, *has_targets(1)], [])
+    status, body = choices_of(r, list="entities")
+    assert status == 200 and body["list"] == "entities"
+    assert [g["label"] for g in body["groups"]] == ["Tables"] and body["groups"][0]["rows"][0]["id"] == table.id
+    assert choices_of(r, list="entities", repo=own_id(r)) == (status, body)
+    assert choices_of(r, list="entities", repo=[""]) == (400, {"error": "send exactly one repo"})
+    assert choices_of(r, list="entities", repo=["a", "b"]) == (400, {"error": "send exactly one repo"})
+    assert choices_of(r, list="entities", repo="nope") == (404, {"error": "no such repository in the workspace"})
+    assert choices_of(r, list="nope") == (400, {"error": "list must be one of repos, dirs, entries, targets, entities"})
+    assert graph_view.choices(r.path, graph_off(r.cfg), {"list": ["entities"]}) == (409, {"error": "graph.enabled is off"})
+
+
+def test_choices_entities_without_an_index(graph_repo):
+    assert choices_of(graph_repo, list="entities") == (404, {"error": graph_report.NO_INDEX})
+
+
+def test_choices_entities_refuses_a_sibling_repo_and_opens_nothing(workspace, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    test_graph_workspace.relink()
+    cfg = dataclasses.replace(load_config(pack.pack_config(workspace.app)), graph=GraphPolicy(enabled=True))
+    opened: list[object] = []
+    real = graph_store.open_read
+    monkeypatch.setattr(graph_store, "open_read", lambda path, **kw: opened.append(path) or real(path, **kw))
+    got = graph_view.choices(workspace.app, cfg, {"list": ["entities"], "repo": [workspace.lib_id]})
+    assert got == (400, {"error": "repo must be the repository this route serves"}) and opened == []
