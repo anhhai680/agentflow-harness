@@ -33,7 +33,7 @@ records are named here, not edited there"). In short:
 This spec also settles what the K9 proposal leaves to the slice: how tables, client state and `has` are stored, what
 the `domain` walk draws and cuts, when `module` collapses, `EXPAND_MAX`, the readers' limits, the new parameters'
 refusal texts and the `entities` list. Six points it could not settle on its own were put to a human and are recorded
-under "Open Questions" as resolved (Decisions 7 to 12).
+under "Open Questions" as resolved (Decisions 7 to 13).
 
 ## Objective
 
@@ -124,7 +124,7 @@ All of this is additive:
 - **Versions.** `LANGUAGES` gains `schema`, and `EXTRACTOR_VERSIONS` gains `"schema": "1"`. These bump:
   - `csharp` to `5`: the model snapshot and `[Table]`.
   - `typescript`, `tsx` and `javascript` to `6`: client state, Prisma calls and `@Entity("name")`.
-  - `python` to `5`: `__tablename__`.
+  - `python` to `6`: `__tablename__` (`5`) and a field's collection annotation as a `Bind` (`6`, Decision 13).
 
 ### 2. `graph_schema.py` (worker, stdlib)
 
@@ -192,7 +192,10 @@ a node.
 - **`has` between entities.** A class is an entity when its own file's facts hold an `entity` wire for it (as
   `_python_stores` reads them) or a `table` wire. An entity class with a field `Bind` whose type resolves to another
   entity class, a collection's single type argument included, gives `has` to it. The edge is `exact` for one target
-  and `heuristic` for several, and the targets are capped by `MAX_SAME_NAME`.
+  and `heuristic` for several, and the targets are capped by `MAX_SAME_NAME`. For Python, the extractor
+  (`graph_python.py`, `graph_bind_python.py`) gives a field annotated with a collection, such as
+  `lines: list[OrderLine]`, a `Bind` with `type=<collection>` and `args=(T,)`, as it does for a plain, `Optional` or
+  quoted annotation (Decision 13); the resolver then reads it like any other field `Bind`.
 - **`has` from client state.** For each `State`, the resolver makes a `state` node, `node_id(repo_id, "state", path,
   name)`, at the definition's line. The file `contains` it. Each type name in `State.types` that resolves through
   `ScriptScope` gives `has` to that symbol, `exact` for one and `heuristic` for several. The definition's `symbol` node
@@ -705,6 +708,11 @@ That is what the K9 Commands line `graph diagram module [TARGET]` and Amendment 
     `graph_store.files`. This amends K9v §1's sentence "the cluster label is the only path text in a diagram answer"
     for `dir` nodes, and that sentence isn't edited there. `dir` doesn't join `CLICKABLE`.
 
+13. **Python's collection field gives a `Bind`** (Resolved Q7). The Python extractor, not the resolver alone, turns
+    `lines: list[OrderLine]` into `Bind(type=<collection>, args=(T,))`, and `EXTRACTOR_VERSIONS["python"]` is bumped to
+    `6` so cached facts are read again. This reaches `graph_python.py`, `graph_bind_python.py` and `graph_model.py`
+    beyond Task 6's file list, and the literals that pin the version are updated.
+
 ## Open Questions
 
 None.
@@ -723,6 +731,9 @@ None.
   (Decision 11; §2).
 - **Q6 — How does the map name the directory a `dir` node's "Expand" opens?** A: `attrs.path`, the repository-relative
   `<dir>/`, the `dirs` row's `id`; no `CLICKABLE` change (Decision 12; §6, §7).
+- **Q7 — Python's `lines: list[OrderLine]` produces no field Bind.** A: extend the Python extractor so a collection
+  annotation gives `Bind(type=<collection>, args=(T,))` and bump the `python` extractor version to `6`, rather than
+  accepting plain, `Optional` and quoted annotations only (Decision 13; §1, §4). Decided during Task 6 of the build.
 
 ## Next step
 
