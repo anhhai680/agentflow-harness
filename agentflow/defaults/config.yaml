@@ -11,6 +11,7 @@ project:
   skills_dir: .claude/skills   # a repository's own skills; the engine's bundled skills are the fallback
   commit_trailer: ""
   agent_rules: [CLAUDE.md]     # files (relative to the repository root, read from the run's fork commit) a run brief carries as the agent's rules
+  cleanup_worktree_on_merge: true   # remove a done run's worktree once its PR merged, if clean and pushed (playbook §8)
   docs:
     specs: docs
     plans: docs/plans

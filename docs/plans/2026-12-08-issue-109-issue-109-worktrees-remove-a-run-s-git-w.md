@@ -68,7 +68,7 @@ The spec names `test_run_control.py`; that file does not exist. The `archive` an
 **Interfaces:**
 - Produces: `cfg.project.cleanup_worktree_on_merge: bool` (default `True`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_config.py`, using the `tmp_cfg` fixture's patch style:
 
@@ -96,21 +96,21 @@ def test_cleanup_worktree_on_merge_is_refused_by_the_page(shipped):
         config_edit.propose(shipped, sha, text=text, repo=REPO)
 ```
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `PYT agentflow/tests/test_config.py -k cleanup_worktree agentflow/tests/test_config_edit.py -k cleanup_worktree`
 Expected: FAIL (`AttributeError: 'Project' object has no attribute 'cleanup_worktree_on_merge'`; the config_edit cases may already pass, since `project` is protected whole — that is the intended proof).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Add `cleanup_worktree_on_merge: bool = True` to `Project` (after `agent_rules`), built with `_optional(project, "cleanup_worktree_on_merge", "project", bool, True)` (`_require` refuses a non-bool, so `validate` reports it as an error). In `defaults/config.yaml`, under `project:`: `cleanup_worktree_on_merge: true   # remove a done run's worktree once its PR merged, if clean and pushed (playbook §8)`. Playbook §14: one line for the key in the `project` group: what it does, the default, that `false` turns off every trigger, and that Settings shows it read-only.
 
-- [ ] **Step 4: Run the tests and the checks**
+- [x] **Step 4: Run the tests and the checks**
 
 Run: `PYT agentflow/tests/test_config.py agentflow/tests/test_config_edit.py` → PASS.
 Run: `bin/agentflow validate` → `0 warnings`. Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit** (the runner commits: "Add the project.cleanup_worktree_on_merge key")
+- [x] **Step 5: Commit** (the runner commits: "Add the project.cleanup_worktree_on_merge key")
 
 ---
 

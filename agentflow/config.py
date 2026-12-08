@@ -315,6 +315,7 @@ class Project:
     spec_file: str = DEFAULT_SPEC_FILE
     done_status: str = DEFAULT_DONE_STATUS
     agent_rules: tuple[str, ...] = DEFAULT_AGENT_RULES  # files, relative to the repository root, the run brief carries as the agent's rules
+    cleanup_worktree_on_merge: bool = True  # remove a done run's worktree once its PR merged, if clean and pushed
 
 
 @dataclass
@@ -1798,6 +1799,7 @@ def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, .
             spec_file=_optional(docs, "spec_file", "project.docs", str, DEFAULT_SPEC_FILE),
             done_status=_optional(docs, "done_status", "project.docs", str, DEFAULT_DONE_STATUS),
             agent_rules=_agent_rules(project.get("agent_rules")),
+            cleanup_worktree_on_merge=_optional(project, "cleanup_worktree_on_merge", "project", bool, True),
         ),
         agents={name: _build_agent(name, spec, f"agents.{name}") for name, spec in agents.items()},
         defaults=Defaults(
