@@ -92,6 +92,21 @@ def annotated_name(node: ast.expr | None) -> str | None:
     return None
 
 
+_COLLECTIONS = frozenset({"list", "List", "set", "Set", "frozenset", "FrozenSet", "Sequence", "MutableSequence", "Collection",
+                          "Iterable"})
+
+
+def collection_of(node: ast.expr | None) -> tuple[str, str] | None:
+    """`(collection, element)` of an annotation `list[T]` (or another name of `_COLLECTIONS`, or `typing.List[T]`) whose one
+    element is a name `annotated_name` reads; None for any other shape. Both are returned as written, unchecked."""
+    if not isinstance(node, ast.Subscript):
+        return None
+    head = dotted(node.value)
+    last = head.rsplit(".", 1)[-1] if head else ""
+    element = annotated_name(node.slice)
+    return (last, element) if last in _COLLECTIONS and element is not None else None
+
+
 def annotated_type(node: ast.expr | None) -> str | None:
     """The dotted name `T` that the annotation `node` means, or None (see the module docstring)."""
     return ident(annotated_name(node))

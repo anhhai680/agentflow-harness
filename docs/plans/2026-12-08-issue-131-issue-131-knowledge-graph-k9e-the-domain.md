@@ -474,7 +474,7 @@ Expected: PASS.
   - `has` (entity symbol → entity symbol). A class is an entity when its own file's facts hold an `entity` or `table` wire for it. A `field` `Bind` of the class whose type (or a collection's single type argument) resolves to another entity class gives the edge: `exact` for one target, `heuristic` for several, at most `MAX_SAME_NAME` targets. A field typed as a non-entity gives nothing (Decision 10).
   - `state` node: `Node(id=node_id(repo_id, "state", path, s.name), kind="state", name=s.name, path=path, line=s.line, signature="")`, with `contains` from its file. Each type that `ScriptScope` resolves gives `has` from the state to that symbol, `exact` for one and `heuristic` for several. The store definition's `symbol` node is unchanged.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```python
 def test_the_front_end_draws_state_nodes_with_has(tmp_path, cfg):
@@ -489,19 +489,19 @@ def test_entity_has_entity_and_not_a_value_object(tmp_path, cfg):
     assert has_rows(edges) == {("Order", "OrderLine", "exact")}
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_domain_k9e.py --import-mode=prepend -q`
 Expected: FAIL on the two new tests.
 
-- [ ] **Step 3: Implement** spec §4's "has between entities" and "has from client state". Entity checks on another file use `scope.lookups.facts(file)`, the way `_python_stores` does.
+- [x] **Step 3: Implement** spec §4's "has between entities" and "has from client state". Entity checks on another file use `scope.lookups.facts(file)`, the way `_python_stores` does.
 
-- [ ] **Step 4: Run them and see them pass**, plus the K9 resolver sets:
+- [x] **Step 4: Run them and see them pass**, plus the K9 resolver sets:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_domain_k9e.py agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve_k9c.py agentflow/tests/test_graph_resolve_node.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_graph_k9_csharp.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
 ---
 

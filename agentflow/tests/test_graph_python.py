@@ -220,7 +220,7 @@ def test_the_module_imports_only_the_standard_library_and_graph_model():
     engine = [line for line in lines if line.startswith(("from agentflow", "import agentflow"))]
     assert engine == [
         "from agentflow.graph_bind import merge_how",
-        "from agentflow.graph_bind_python import annotated_name, dotted",
+        "from agentflow.graph_bind_python import annotated_name, collection_of, dotted",
         "from agentflow.graph_bind_python import read as read_wiring",
         "from agentflow.graph_http_python import read as read_http",
         "from agentflow.graph_model import (",

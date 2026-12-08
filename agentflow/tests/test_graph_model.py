@@ -377,7 +377,7 @@ def test_coarse_version_and_language_sets():
     assert gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "2"
     assert gm.EXTRACTOR_VERSIONS["csharp"] == "5"  # 3: how a name is used, typed members, inline handlers; 4: messages, gRPC calls; 5: tables
     assert not set(gm.COARSE_ONLY) & set(gm.EXTRACTOR_VERSIONS)
-    assert gm.EXTRACTOR_VERSIONS["python"] == "5"  # how a name is used, receiver calls, typed members, route handlers
+    assert gm.EXTRACTOR_VERSIONS["python"] == "6"  # how a name is used, receiver calls, typed members, route handlers
     assert all(gm.EXTRACTOR_VERSIONS[lang] == "6" for lang in ("typescript", "tsx", "javascript"))  # 5: messages, gRPC calls; 6: tables
     assert gm.ECOSYSTEMS == ("", "pypi", "npm", "nuget", "maven", "go")
 
@@ -863,7 +863,7 @@ def test_k9e_kinds_and_versions():
     assert {"table", "state"} <= set(gm.NODE_KINDS) and {"has", "maps"} <= set(gm.EDGE_KINDS)
     assert "table" in gm.WIRE_HOWS and "schema" in gm.LANGUAGES and gm.SCHEMA_VERSION == 2
     assert gm.EXTRACTOR_VERSIONS["schema"] == "1" and gm.EXTRACTOR_VERSIONS["csharp"] == "5"
-    assert gm.EXTRACTOR_VERSIONS["python"] == "5"
+    assert gm.EXTRACTOR_VERSIONS["python"] == "6"
     assert all(gm.EXTRACTOR_VERSIONS[k] == "6" for k in ("typescript", "tsx", "javascript"))
 
 

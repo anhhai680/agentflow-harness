@@ -89,6 +89,22 @@ def test_bind_shapes(src, bind):
     assert bind in _facts(src).binds
 
 
+@pytest.mark.parametrize("annotation, bind", [
+    ("list[T]", Bind("C", "x", "list", ("T",), "field", 3)),
+    ("typing.List[m.T]", Bind("C", "x", "List", ("m.T",), "field", 3)),
+    ("'Sequence[T]'", None),  # a quoted collection is a string, not a subscript: no bind
+    ("set[T]", Bind("C", "x", "set", ("T",), "field", 3)),
+])
+def test_a_class_level_collection_field_carries_its_element_type(annotation, bind):
+    fields = [b for b in _facts(f"from m import T\nclass C:\n    x: {annotation}\n").binds if b.how == "field"]
+    assert fields == ([bind] if bind else [])
+
+
+@pytest.mark.parametrize("annotation", ["dict[str, T]", "list[T | int]", "list[list[T]]", "tuple[T, T]", "Foo[T]"])
+def test_a_class_level_field_of_another_generic_shape_gives_no_bind(annotation):
+    assert not [b for b in _facts(f"from m import T\nclass C:\n    x: {annotation}\n").binds if b.how == "field"]
+
+
 def test_a_field_copied_from_an_unannotated_parameter_gives_no_bind():
     src = "class C:\n    def __init__(self, t):\n        self.x = t\n"
     assert _facts(src).binds == ()
@@ -166,7 +182,7 @@ def test_metaclass_name_is_kept_and_other_keywords_elided():
 
 
 def test_extractor_version():
-    assert EXTRACTOR_VERSIONS["python"] == "5"
+    assert EXTRACTOR_VERSIONS["python"] == "6"
 
 
 def test_non_ascii_names_are_dropped_and_counted_once():

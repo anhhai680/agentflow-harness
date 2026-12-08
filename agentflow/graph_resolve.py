@@ -1199,7 +1199,8 @@ class _Tables:
 
     def end(self, name: str) -> tuple[str, bool] | None:
         """The table a foreign key's end names, with whether it is exact: by table name, else by one model name, else (a
-        bare Laravel stem) by the name rule, which is a guess. None when it means no table or several."""
+        bare Laravel stem, so only in a `.php` migration) by the name rule, which is a guess. None when it means no table
+        or several: a SQL or Prisma end that names nothing is a miss, never a guess."""
         node = self.named(name)
         if node is not None:
             return node, True
@@ -1208,7 +1209,7 @@ class _Tables:
             return None
         if models:
             return models[0], True
-        node = self.by_convention(name)
+        node = self.by_convention(name) if self.path.endswith(".php") else None
         return (node, False) if node is not None else None
 
 
@@ -2459,6 +2460,43 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
     if not coarse:
         domain()
 
+    def state_id(name: str) -> str:
+        return node_id(repo_id, "state", path, name)
+
+    for state in facts.states if not coarse else ():  # a client store is a node of its own beside its `symbol`
+        nodes.setdefault(state_id(state.name), Node(state_id(state.name), "state", state.name, path, state.line, state.line, "code", "", ""))
+        add(me, state_id(state.name), "contains", "exact")
+
+    def entity_has(types: Callable[[str], list[tuple[str, str]]], reads: _Lookups) -> None:
+        """`has` from each entity class of the file to the entity classes its fields are typed with (or, for a collection,
+        its single type argument): `exact` for one class, `heuristic` among several. A field of another type, a value
+        object, gives nothing."""
+        tabled, plain = _entity_wires(facts)
+        mine = {*tabled, *plain}
+        if not mine:
+            return
+        classes: dict[str, set[str]] = {path: mine}  # the entity classes of each file looked at
+
+        def entity(file: str, name: str) -> bool:
+            if file not in classes:
+                other = reads.facts(file)
+                classes[file] = {*_entity_wires(other)[0], *_entity_wires(other)[1]} if other is not None else set()
+            return name in classes[file]
+
+        def entities(type_name: str, owner: str) -> list[tuple[str, str]]:
+            return [t for t in types(type_name) if t != (path, owner) and entity(*t)]
+
+        for bind in facts.binds:
+            if bind.how == "field" and bind.owner in mine:
+                found = entities(bind.type, bind.owner) or (entities(bind.args[0], bind.owner) if len(bind.args) == 1 else [])
+                link(symbol(path, bind.owner), "has", found)
+
+    def script_states() -> None:
+        """`has` from each client store to the classes its state is made of (one edge per type name that resolves)."""
+        for state in facts.states:
+            for type_name in state.types:
+                link(state_id(state.name), "has", names.classes(type_name))
+
     def code(flow: _Flow, reached: Sequence[tuple[Ref, str, str]]) -> None:
         """`inherits` and, in C#, `calls`, from the refs that say how a name is used (a ref with no `how` makes neither)."""
         statics: dict[Ref, list[tuple[str, str]]] = {}
@@ -2586,7 +2624,8 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
         flow = _Flow(TypeScope(path, facts, index, _Lookups(index)))
         imported, reached = _namespace_reach(flow.scope, flow.skip)
         for step in (lambda: code(flow, reached), lambda: handled(lambda route: _handlers(route, path, own, flow)),
-                     lambda: wiring(flow), lambda: implementations(flow), lambda: views(flow)):
+                     lambda: wiring(flow), lambda: implementations(flow), lambda: views(flow),
+                     lambda: entity_has(flow.scope.types, flow.lookups) if facts.lang in ENTITY_LANGS else None):
             try:
                 step()
             except _Spent:
@@ -2739,7 +2778,8 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
 
     if facts.lang == "python":
         lookups.charged = True  # what is looked up from here on, in another file's scope, is charged
-        for step in (py_handled, py_code, py_wiring, lambda: script_implementations("py"), py_stores):
+        for step in (py_handled, py_code, py_wiring, lambda: script_implementations("py"), py_stores,
+                     lambda: entity_has(names.types, lookups)):
             try:
                 step()
             except _Spent:
@@ -2748,7 +2788,7 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
     if facts.lang in JS_LANGS:
         lookups.charged = True  # what is looked up from here on, in another file's scope, is charged
         for step in (lambda: handled(lambda route: _script_handlers(route, path, own, names)), script_code, script_stores,
-                     script_wiring, script_implementations):
+                     script_wiring, script_implementations, script_states, lambda: entity_has(names.types, lookups)):
             try:
                 step()
             except _Spent:

@@ -95,6 +95,20 @@ def tables_of(nodes) -> list[tuple[str, str]]:
     return [(n.name, n.path) for n in nodes if n.kind == "table"]
 
 
+def built_nodes(repo: Path):
+    return nodes_of(repo)
+
+
+def has_rows(edges) -> set[tuple[str, str, str]]:
+    return {(bare(src), bare(dst), c) for kind, src, dst, c, _ in edges if kind == "has"}
+
+
+PY_ORDER_WITH_LINES_AND_MONEY = DJANGO_HEAD + (
+    "class OrderLine(models.Model):\n    pass\n\n\n"
+    "class Money:\n    pass\n\n\n"
+    "class Order(models.Model):\n    lines: list[OrderLine]\n    total: Money\n")
+
+
 # --- tables and foreign keys ---
 
 
@@ -121,6 +135,14 @@ def test_a_foreign_key_that_matches_no_table_gives_no_edge_and_one_note(tmp_path
     result = build(repo, cfg, download=False)
     assert not [e for e in edges_of(repo) if e[0] == "has"]
     assert [n for n in result.notes if "foreign keys matched no table" in n] == ["db/migrations/1.sql: schema: 2 foreign keys matched no table"]
+
+
+def test_a_sql_foreign_key_to_a_near_name_is_no_edge_and_one_note(tmp_path, cfg):
+    need_grammars()
+    repo = make_repo(tmp_path, {"db/migrations/1.sql": b"CREATE TABLE users (id int);\nCREATE TABLE a (u int REFERENCES user(id));"})
+    result = build(repo, cfg, download=False)
+    assert not [e for e in edges_of(repo) if e[0] == "has"]  # the name rule is for a bare Laravel stem only
+    assert [n for n in result.notes if "foreign keys matched no table" in n] == ["db/migrations/1.sql: schema: 1 foreign keys matched no table"]
 
 
 # --- the Prisma schema and its client calls ---
@@ -219,6 +241,35 @@ def test_table_keys_never_reach_the_offer_or_the_ask(tmp_path, cfg):
     assert any(k.startswith("tbl:") for k in provided) and any(k.startswith("tbl:") for k in wanted)  # the keys exist
     for prefix in ("tbl:", "tblmodel:", "entname:"):
         assert prefix not in offered and prefix not in asked
+
+
+# --- entities and client state ---
+
+
+def test_the_front_end_draws_state_nodes_with_has(tmp_path, cfg):
+    repo = built_repo(tmp_path, cfg, "k9e-front")
+    edges = edges_of(repo)
+    nodes = built_nodes(repo)
+    assert {n.name for n in nodes if n.kind == "state"} == {"cartSlice", "useCart", "useUserStore", "ordersFeature", "useLegacy"}
+    rows = has_rows(edges)
+    assert {("cartSlice", "CartState", "exact"), ("cartSlice", "CartLine", "exact")} <= rows
+    assert not [r for r in rows if r[0] == "useLegacy"]
+    assert {"cartSlice", "useCart"} <= {n.name for n in nodes if n.kind == "symbol"}  # the store's symbol twin stays
+    contained = {name_of(dst) for kind, src, dst, _, _ in edges if kind == "contains" and dst.startswith("state:")}
+    assert contained == {"cartSlice", "useCart", "useUserStore", "ordersFeature", "useLegacy"}
+
+
+def test_entity_has_entity_and_not_a_value_object(tmp_path, cfg):
+    edges = built_files(tmp_path, cfg, {"app/models.py": PY_ORDER_WITH_LINES_AND_MONEY})
+    assert has_rows(edges) == {("Order", "OrderLine", "exact")}  # `Money` is no entity: a value object gives nothing
+
+
+def test_a_collection_of_entities_gives_has_in_csharp(tmp_path, cfg):
+    edges = built_files(tmp_path, cfg, {
+        "Models/OrderLine.cs": 'using System.ComponentModel.DataAnnotations.Schema;\n[Table("order_lines")]\npublic class OrderLine { }\n',
+        "Models/Order.cs": ('using System.Collections.Generic;\nusing System.ComponentModel.DataAnnotations.Schema;\n'
+                            '[Table("orders")]\npublic class Order { public List<OrderLine> Lines { get; set; } }\n')})
+    assert has_rows(edges) >= {("Order", "OrderLine", "exact")}
 
 
 # --- the pure helpers ---
