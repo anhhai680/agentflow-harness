@@ -537,8 +537,11 @@ function inboxEntries(view, shown) {
 }
 
 function setInboxBadge(count) {
-  const badge = $("inbox-count");
-  if (badge) badge.textContent = count > 0 ? "(" + count + ")" : "";
+  const badge = $("inbox-count"), tab = $("tab-inbox");
+  if (!badge || !tab) return;
+  badge.textContent = count > 0 ? String(count) : "";
+  badge.hidden = !(count > 0);
+  tab.title = count > 0 ? "Inbox: " + count + " waiting on you" : "Inbox: nothing waiting on you";
 }
 
 // The field the reader is in, so a rebuilt card gives it back: `[card key, field name, selection]`.

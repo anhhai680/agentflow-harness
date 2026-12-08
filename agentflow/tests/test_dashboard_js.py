@@ -1258,6 +1258,17 @@ def test_the_header_inbox_count_is_only_set_from_a_view_on_a_page_of_one():
     assert js(["inbox.js"], "[inboxBadgeCount({items: [1, 2]}, false), inboxBadgeCount({items: [1, 2]}, true)]", None) == [2, None]
 
 
+def test_the_inbox_badge_is_the_bare_number_and_the_tab_says_it():
+    got = js(["inbox.js"], """var made = {"inbox-count": {textContent: "", hidden: true}, "tab-inbox": {title: "Inbox"}};
+      $ = (id) => made[id] || null;
+      const seen = () => [made["inbox-count"].textContent, made["inbox-count"].hidden, made["tab-inbox"].title];
+      setInboxBadge(3); const three = seen(); setInboxBadge(0); const zero = seen(); setInboxBadge(1234);
+      [three, zero, seen()]""", None)
+    assert got == [["3", False, "Inbox: 3 waiting on you"], ["", True, "Inbox: nothing waiting on you"],
+                   ["1234", False, "Inbox: 1234 waiting on you"]]
+    assert js(["inbox.js"], "$ = () => null; setInboxBadge(2); 'ok'", None) == "ok"  # no header: no throw
+
+
 def test_a_repositorys_failed_read_is_a_line_of_text_naming_it():
     errors = [{"repo": "a", "error": "events.jsonl: bad line 3"}, {"repo": "gone", "error": "<b>x</b>"}]
     got = js([PAGE_STUB, "core.js", "repos.js"], """(() => {

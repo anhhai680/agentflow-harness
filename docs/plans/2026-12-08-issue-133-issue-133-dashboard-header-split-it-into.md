@@ -129,7 +129,7 @@ def test_no_ui_script_writes_the_summary_but_set_summary():
 **Interfaces:**
 - Produces: `setInboxBadge(count: number): void` (same name and callers). For `count >= 1`: `#inbox-count` `textContent = String(count)`, `hidden = false`, `#tab-inbox` `title = "Inbox: " + count + " waiting on you"`. For `count <= 0`: `textContent = ""`, `hidden = true`, `title = "Inbox: nothing waiting on you"`. Returns quietly if either node is missing. No cap. Spec § Code style has the body.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_the_inbox_badge_is_the_bare_number_and_the_tab_says_it():
@@ -143,16 +143,16 @@ def test_the_inbox_badge_is_the_bare_number_and_the_tab_says_it():
     assert js(["inbox.js"], "$ = () => null; setInboxBadge(2); 'ok'", None) == "ok"  # no header: no throw
 ```
 
-- [ ] **Step 2: Run it and see it fail**
+- [x] **Step 2: Run it and see it fail**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py --import-mode=prepend -q -k inbox_badge`
   Expected: FAIL — the text is `"(3)"` and the title is unchanged.
 
-- [ ] **Step 3: Implement** `setInboxBadge` as in the Interfaces line.
+- [x] **Step 3: Implement** `setInboxBadge` as in the Interfaces line.
 
-- [ ] **Step 4: Run the file** (command from Task 1 Step 4). Expected: PASS.
+- [x] **Step 4: Run the file** (command from Task 1 Step 4). Expected: PASS.
 
-- [ ] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits ("Show the Inbox count as a bare number with a tooltip").
+- [x] **Step 5: Lint and commit** — `uvx ruff@0.17.4 check .`; the runner commits ("Show the Inbox count as a bare number with a tooltip").
 
 ---
 
