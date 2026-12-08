@@ -829,7 +829,7 @@ Expected: PASS.
 - Consumes: `graph_walk.domain`, `module(..., expand=)`, `normal_expand`, `expand_held`, `NO_ENTITY`, `EXPAND_MAX`.
 - Produces: spec §9 exactly. `domain` subparser with `TARGET` (`nargs="?"`, default `""`), `--why`, `--max-nodes`, `--json`. `module`'s `TARGET` is optional, plus `--expand DIR` (`action="append"`, default `[]`, `type=_graph_path`). The texts are `error: expand may be sent at most 8 times` (exit 2, before any store), `error: expand needs a directory target`, `error: expand must name a directory the index holds` and `error: no such entity in the index` (exit 1). MCP gains `domain` in `view`, `expand` (array, `maxItems` 8, `module` only), `why` (boolean, `domain` only), the texts `expand must be a list of strings`, `expand takes at most 8 items`, `each expand must be a string of at most <ARG_MAX> characters`, `view <view> takes no expand`, `view <view> takes no why`, and `view domain takes no depth`. No `needs a target` for `module` or `domain`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```python
 def test_cli_domain_json_equals_view_domain(tmp_path, cfg):     # test_graph_cli.py
@@ -867,19 +867,19 @@ def test_mcp_domain_and_old_calls():
     assert check_arguments("graph_diagram", {"view": "flow", "target": "x"}) == OLD_FLOW_NAMESPACE
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_mcp.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** spec §9. `_graph_diagram` refuses inside a run, as it does today, before any check.
+- [x] **Step 3: Implement** spec §9. `_graph_diagram` refuses inside a run, as it does today, before any check.
 
-- [ ] **Step 4: Run them and see them pass**
+- [x] **Step 4: Run them and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_mcp.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
 ---
 

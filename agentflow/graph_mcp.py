@@ -41,7 +41,7 @@ _OUTLINE_TOOLS = ("graph_flow", "graph_card")  # the tools whose `format` defaul
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
-_VIEWS = ("repos", "module", "flow", "trace")
+_VIEWS = ("repos", "module", "domain", "flow", "trace")
 
 
 class UnknownTool(Exception):
@@ -66,6 +66,12 @@ def _paths_max() -> int:
     from agentflow.graph_impact import PATHS_MAX
 
     return PATHS_MAX
+
+
+def _expand_max() -> int:
+    from agentflow.graph_walk import EXPAND_MAX
+
+    return EXPAND_MAX
 
 
 def _directions() -> tuple[str, ...]:
@@ -107,13 +113,17 @@ def _build_tools() -> tuple[dict, ...]:
               {"base": {**text, "description": "the full id of the commit to diff against"},
                "path": {"type": "array", "items": text, "maxItems": _paths_max(),
                         "description": "changed paths, repository-relative"}}),
-        _tool("graph_diagram", "A diagram of the index as JSON: repos, module, flow or trace "
+        _tool("graph_diagram", "A diagram of the index as JSON: repos, module, domain, flow or trace "
                                "(agentflow graph diagram VIEW --json).",
               {"view": {"type": "string", "enum": list(_VIEWS)},
-               "target": {**text, "description": "required for module, flow and trace"},
+               "target": {**text, "description": "required for flow and trace; optional for module and domain"},
                "depth": {"type": "integer", "minimum": 1, "maximum": 8, "description": "module 1-3 (default 1), flow 1-8 (default 4)"},
                "max_nodes": {"type": "integer", "minimum": 1, "maximum": 300, "default": 60},
-               "direction": {"type": "string", "enum": list(_directions()), "default": "out"}}, ("view",)),
+               "direction": {"type": "string", "enum": list(_directions()), "default": "out"},
+               "expand": {"type": "array", "items": text, "maxItems": _expand_max(),
+                          "description": "module only: directories of the index to open into their children"},
+               "why": {"type": "boolean", "default": False, "description": "domain only: add the pointers that explain each node"}},
+              ("view",)),
         _tool("graph_flow", "What a route, symbol or file calls, stores and renders, or with direction in what "
                             "reaches it, as an outline (agentflow graph flow).",
               {"target": {**text, "description": "a node id, a path, a name or an item id"},
@@ -250,18 +260,42 @@ def check_arguments(name: str, arguments: dict) -> argparse.Namespace | str:
             return "view must be one of: " + ", ".join(_VIEWS)
         if view == "repos" and "target" in arguments:
             return "view repos takes no target"
-        if view != "repos" and strings["target"] is None:
+        if view in ("flow", "trace") and strings["target"] is None:
             return f"view {view} needs a target"
-        if "depth" in arguments and view in ("repos", "trace"):
+        if "depth" in arguments and view in ("repos", "trace", "domain"):
             return f"view {view} takes no depth"
         if "direction" in arguments and view != "flow":
             return f"view {view} takes no direction"
+        if "expand" in arguments and view != "module":
+            return f"view {view} takes no expand"
+        if "why" in arguments and view != "domain":
+            return f"view {view} takes no why"
         max_nodes = _integer(arguments, "max_nodes", 1, 300, 60)
         if isinstance(max_nodes, str):
             return max_nodes
         space.update(graph_command="diagram", diagram_view=view, max_nodes=max_nodes)
         if view != "repos":
-            space["target"] = strings["target"]
+            space["target"] = strings["target"] or ""
+        if view == "module":
+            expand = arguments.get("expand", [])
+            if not isinstance(expand, list):
+                return "expand must be a list of strings"
+            if len(expand) > _expand_max():
+                return f"expand takes at most {_expand_max()} items"
+            clean = []
+            for item in expand:
+                if not isinstance(item, str) or len(item) > ARG_MAX:
+                    return f"each expand must be a string of at most {ARG_MAX} characters"
+                try:
+                    clean.append(flow._graph_path(item))
+                except argparse.ArgumentTypeError as exc:
+                    return str(exc)
+            space["expand"] = clean
+        if view == "domain":
+            why = _boolean(arguments, "why")
+            if isinstance(why, str):
+                return why
+            space["why"] = why
         if view in ("module", "flow"):
             depth = _integer(arguments, "depth", 1, 3 if view == "module" else 8, 1 if view == "module" else 4)
             if isinstance(depth, str):
