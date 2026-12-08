@@ -479,6 +479,7 @@ def _card(run: Run, status: str, cfg: Config, now: datetime, digest: dict, metri
         "wall_s": metrics["wall_s"],
         "phase_wall_s": {p["phase"]: p["wall_s"] for p in metrics["phases"]},
         "backlog_note": _backlog_note(digest),
+        "worktree_removed": bool(state.get("worktree_removed")),
     }
 
 
@@ -893,6 +894,8 @@ def run_detail(run: Run, cfg: Config, raw: bool = False) -> dict:
             "step": state.get("step"),
             "branch": state.get("branch"),
             "worktree": state.get("worktree"),
+            "worktree_removed": state.get("worktree_removed"),
+            "worktree_kept": state.get("worktree_kept"),
             "pr_url": state.get("pr_url"),
             "pr_link": _pr_link(state),
             "spend_usd": state.get("spend_usd"),

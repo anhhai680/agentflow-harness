@@ -71,6 +71,8 @@ def initial_state() -> dict:
         "ready": None,
         "marked_done": None,
         "archived": None,
+        "worktree_removed": None,  # the worktree cleanup's last removal: {at, reason, trigger, freed_bytes}
+        "worktree_kept": None,  # its latest keep: {at, reason, trigger}
         "spend_usd": 0.0,
         "session_costs": {},
         "hold": None,
@@ -823,6 +825,21 @@ def _on_run_archived(state: dict, ev: dict) -> None:
     state["archived"] = {"by": ev.get("by"), "at": ev.get("ts")}
 
 
+def _on_worktree_removed(state: dict, ev: dict) -> None:
+    """The worktree cleanup removed the run's worktree. `state["worktree"]` keeps the path, so the board still shows where it was."""
+    state["worktree_removed"] = {
+        "at": ev.get("ts"),
+        "reason": ev.get("reason"),
+        "trigger": ev.get("trigger"),
+        "freed_bytes": ev.get("freed_bytes"),
+    }
+
+
+def _on_worktree_kept(state: dict, ev: dict) -> None:
+    """The latest check that kept the run's worktree, and why."""
+    state["worktree_kept"] = {"at": ev.get("ts"), "reason": ev.get("reason"), "trigger": ev.get("trigger")}
+
+
 def _in_scope(key: str, scope: str | None, keys: list[str] | None = None) -> bool:
     """Whether a rejection scoped to one plan task (`<phase>/<step>/task-<n>`) sends `key` back: the task's
     own steps, and the steps that hold it (the `foreach` step), or the phase would never reach the task.
@@ -1016,6 +1033,8 @@ HANDLERS: dict[str, Callable[[dict, dict], None]] = {
     "run_resumed": _on_run_resumed,
     "run_marked_done": _on_run_marked_done,
     "run_archived": _on_run_archived,
+    "worktree_removed": _on_worktree_removed,
+    "worktree_kept": _on_worktree_kept,
     "run_finished": _on_run_finished,
     "run_failed": _on_run_failed,
     "run_cancelled": _on_run_cancelled,

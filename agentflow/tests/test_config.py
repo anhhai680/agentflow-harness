@@ -189,6 +189,20 @@ def test_unknown_step_key_is_a_config_error(tmp_cfg):
     assert e.value.path == "phases.define.steps[3].colour"
 
 
+def test_cleanup_worktree_on_merge_defaults_on(tmp_cfg):
+    assert load_config(tmp_cfg()).project.cleanup_worktree_on_merge is True
+
+
+@pytest.mark.parametrize("value", ["yes", 1, [True]])
+def test_cleanup_worktree_on_merge_must_be_a_bool(tmp_cfg, value):
+    def patch(data):
+        data["project"]["cleanup_worktree_on_merge"] = value
+
+    with pytest.raises(ConfigError) as e:
+        load_config(tmp_cfg(patch))
+    assert e.value.path == "project.cleanup_worktree_on_merge"
+
+
 def test_step_without_a_type_is_a_config_error(tmp_cfg):
     def patch(data):
         data["phases"]["ship"]["steps"] = [{"id": "mystery"}]
