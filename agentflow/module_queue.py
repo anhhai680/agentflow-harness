@@ -1141,6 +1141,18 @@ def _graph_refresh_if_due(cfg: Config, repo: Path, say: Callable[[str], None]) -
         say(f"graph: could not start a refresh pass: {type(exc).__name__}: {_first_line(str(exc))}")
 
 
+def _sweep_worktrees(cfg: Config, repo: Path, say: Callable[[str], None]) -> None:
+    """One sweep of the finished runs' worktrees (`worktree_cleanup_run.sweep`): says each run whose tree it
+    removed. Never raises: a sweep that fails must not stop the modules."""
+    from agentflow import worktree_cleanup_run
+
+    try:
+        for run_id in worktree_cleanup_run.sweep(cfg, repo):
+            say(f"{run_id}: worktree removed after its pull request merged")
+    except Exception as exc:  # noqa: BLE001 - the queue goes on with its modules
+        say(f"worktrees: the sweep failed: {type(exc).__name__}: {_first_line(str(exc))}")
+
+
 def usage_hold(cfg: Config) -> str | None:
     """Why no new run may start now: the usage window's reason (`governor.start_gate`), or None. It reads the `usage`
     keys afresh, so `usage.governor: off` frees the queue and the Backlog with no restart. It fails open: a governor
@@ -1180,6 +1192,7 @@ def run_queue(
                     retro_gave_up = _retro_if_due(cfg, repo, say, say_first)
                 _pr_sync_if_due(cfg, repo, say)
                 _graph_refresh_if_due(cfg, repo, say)
+                _sweep_worktrees(cfg, repo, say)
                 for module in queue_tick(cfg, repo, max_parallel, start, log=say, hold=hold):
                     say(f"started {module}")
                 hitl.remind_due(cfg, repo, datetime.now(UTC))  # waits past `hitl.remind_after_h` are notified again

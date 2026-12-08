@@ -2012,3 +2012,56 @@ def test_changed_spans_argv_is_hardened(tmp_path, monkeypatch):
     assert "--no-replace-objects" in head
     assert "core.hooksPath=/dev/null" in head
     assert "core.fsmonitor=false" in head
+
+
+def test_is_ancestor(tmp_git):
+    first = _head(tmp_git)
+    _write(tmp_git, "b.txt", "b\n")
+    _commit(tmp_git)
+    second = _head(tmp_git)
+    assert gitops.is_ancestor(tmp_git, first, second) is True
+    assert gitops.is_ancestor(tmp_git, second, first) is False
+    assert gitops.is_ancestor(tmp_git, second, second) is True
+    assert gitops.is_ancestor(tmp_git, "c" * 40, second) is None  # an unknown object
+    assert gitops.is_ancestor(tmp_git, "--help", second) is None  # never an option for git
+    assert gitops.is_ancestor(tmp_git, first, "HEAD") is None  # only a full sha is taken
+
+
+def test_is_ancestor_is_none_outside_a_repository(tmp_path):
+    assert gitops.is_ancestor(tmp_path / "missing", "a" * 40, "b" * 40) is None
+
+
+def test_worktree_paths_lists_linked_trees(tmp_git, tmp_path):
+    wt = tmp_path / "wt"
+    gitops.add_worktree(tmp_git, wt, "side", _head(tmp_git))
+    paths = gitops.worktree_paths(tmp_git)
+    assert str(wt.resolve()) in paths and str(tmp_git.resolve()) in paths
+    gitops.remove_worktree(tmp_git, wt)
+    assert gitops.worktree_paths(tmp_git) == {str(tmp_git.resolve())}
+
+
+def test_worktree_paths_raises_when_git_fails(tmp_path):
+    with pytest.raises(gitops.GitError):
+        gitops.worktree_paths(tmp_path / "missing")  # no such directory
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    with pytest.raises(gitops.GitError):
+        gitops.worktree_paths(plain)  # not a repository
+
+
+def test_tree_bytes_sums_files_and_never_follows_links(tmp_path):
+    root = tmp_path / "tree"
+    (root / "d").mkdir(parents=True)
+    (root / "d" / "f").write_bytes(b"x" * 10)
+    (root / "g").write_bytes(b"y" * 5)
+    big = tmp_path / "outside"
+    big.mkdir()
+    (big / "huge").write_bytes(b"z" * 1000)
+    (root / "link").symlink_to(big, target_is_directory=True)
+    (root / "flink").symlink_to(big / "huge")
+    assert gitops.tree_bytes(root, 100) == 15
+    assert gitops.tree_bytes(root, 1) is None
+
+
+def test_tree_bytes_of_a_missing_path_is_zero_and_never_raises(tmp_path):
+    assert gitops.tree_bytes(tmp_path / "gone", 10) == 0

@@ -64,7 +64,7 @@ from agentflow.autonomy import (
 )
 from agentflow import (
     auto_merge, backlog_writes, claim_sync, constraint, doubt, finding_issues, governor, graph_pin, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
-    work_source,
+    work_source, worktree_cleanup_run,
 )
 from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
@@ -360,6 +360,7 @@ def advance(run: Run, cfg: Config, opts: RunOptions | None = None) -> str:
             _release_snapshot(run)  # a run that ended before the loop raised keeps none either; it never raises
             lock.release()
             release(run)  # after the lock, and it never raises, so it cannot hide the exception on its way out
+            worktree_cleanup_run.after_turn(cfg, run)  # last: the claim and the issue release still had the tree; never raises
 
 
 def _release_after_merge(cfg: Config, run: Run) -> None:

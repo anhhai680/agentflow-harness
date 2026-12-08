@@ -294,7 +294,9 @@ flowchart TB
 | **State** | `events.py` | Append-only `events.jsonl` (`seq`, `ts`, `type`, `by`) with a file lock, plus `RunLock`. |
 | | `state.py` | `Run`: the only writer, which reduces events into `state.json`. |
 | | `hitl.py` | `result.json` schema, inbox items, notifications, `answer` / `approve` / `reject`. |
-| | `run_control.py` | `pause`, `resume`, `cancel`, `retry`, `archive`, `attach`. |
+| | `run_control.py` | `pause`, `resume`, `cancel`, `retry`, `archive`, `attach`. `archive` of a `done` run runs the worktree cleanup check last; `attach` refuses a run whose worktree was removed. |
+| | `worktree_cleanup.py` | Pure rules of the worktree cleanup: `verdict` (the first keeping check wins), `due` (a kept tree is looked at again after 10 minutes), `known_merge` and the reason names. Reads no file, clock or `gh`. |
+| | `worktree_cleanup_run.py` | The actor: `clean` is the one check (lock, recorded path, merge state, clean tree, everything pushed), then `gitops.remove_worktree`; one `worktree_removed` or `worktree_kept` event each time, never an exception. Its three triggers are `after_turn` (the run's own merge), `sweep` (dashboard refresh and each queue tick, under `runs/worktree_cleanup.lock`, at most `SWEEP_GH_MAX` `gh` reads a pass) and `archive`. |
 | | `issue_status.py` | Marks the source GitHub issue and links the PR. A GitHub error never fails a run. |
 | **Config** | `pack.py`, `layers.py`, `config.py`, `config_trust.py` | Find the pack, merge the layers, type and validate it, and decide which config a resumed run may use. |
 | | `conditions.py`, `sources.py` | Named condition checks, prompt placeholders, `explain`, and reading plans and specs. |
@@ -524,6 +526,8 @@ flowchart LR
 
 The runner merges **only** for a lane that `ci.auto_merge` lists (default none), inside the `ci` step, after CI passed on the current base and the conformance audit passed (`auto_merge.py` holds the pure rules). Everything else is a skip with a reason (`auto_merge_skipped`): the PR stays ready for a human. The merge is pinned to the pushed sha, never uses `--admin`, `--auto` or `--delete-branch`, and a refusal stops the run as `merge_failed` (a human decides). Without the setting, merging is always a human decision.
 
+**After a merge: the worktree cleanup.** With `project.cleanup_worktree_on_merge` on (the default), a run that merged its own PR has its worktree removed at the end of the same turn: `pipeline.advance` calls `worktree_cleanup_run.after_turn` last, after the claim sync, the release after a merge and the run lock, and the check removes the tree only when it is clean and its `HEAD` is on the PR head (`gh` is not read, since the run's `pr_merged` already knows the merge). A tree it keeps is looked at again by the sweep (every 10 minutes, from the dashboard refresh and each `queue` tick), as is a PR a person merged by hand. The branch, `state.json` and the events stay.
+
 **After the run ends: `pr_sync`.** For a lane that `ci.keep_mergeable` lists, `agentflow sync-prs` (and one background pass per `agentflow queue` tick) keeps a finished run's ready PR mergeable. A pass takes the repository's pass lock and reads each candidate's GitHub state once; `pr_sync.verdict` skips with a reason (`closed`, `draft`, `branch`, `head_moved`, `declined`, `unknown`, `mergeable`, `waiting`) or says sync. A sync creates one `pr_sync` engine pipeline record: it waits for a slot, fetches the PR branch, checks that `origin/<branch>` is the sha the runner pushed last, adds a detached worktree there, then runs the same sync-and-CI helpers the `ci` step uses (`sync_and_push`, `watch_ci`, fix rounds, a push by sha, never forced). It ends `done` once GitHub reports the PR mergeable, or stops (`blocked`, `ci_failed`, a sync session's stop) for a person: `approve` earns fresh rounds, `retry` continues, `reject` ends the record `cancelled` and later passes skip the PR as `declined`. The worktree is removed whenever the record ends. The record is never a lane and never calls `pipeline.advance`; `pr_sync_run.py` continues it.
 
 ---
@@ -594,12 +598,13 @@ Runs live outside the repository, in `paths.state_dir`, which defaults to `~/.lo
 │   │   ├── links.sqlite          # the run's pinned cross-repository rows (workspace.graph), deleted with the snapshot
 │   │   ├── handoff.md · issue.md · …
 │   ├── queue.json · done_marks.json
+│   ├── worktree_cleanup.lock     # held by a sweep pass of the worktree cleanup (flock, never blocks)
 ├── graph/graph.sqlite · build.lock   # the live knowledge graph store (agentflow graph build); edits denied in runs
 ├── workspaces/<run-id>/          # the agent's ONLY writable dir besides its worktree
 │   ├── out/<step>.json           # result written by the agent (AGENTFLOW_RESULT)
 │   ├── progress.md               # agent notes
 │   └── task.md · handoff.md · results/*.json   # read-only input copies, refreshed each call
-└── worktrees/<run-id>/           # the run's git worktree on flow/<lane>/<slug>
+└── worktrees/<run-id>/           # the run's git worktree on flow/<lane>/<slug>; removed once its PR has merged
 ```
 
 The machine-wide usage-window file used by the governor lives at `${XDG_STATE_HOME:-~/.local/state}/agentflow/usage_window.json`. It is a scheduling aid, not a security boundary.

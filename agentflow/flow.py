@@ -299,7 +299,13 @@ def _print_run_detail(run) -> None:
         print(f"slot:     {st['slot']}")
     for label, value in (("branch", st["branch"]), ("worktree", st["worktree"]), ("pr", st["pr_url"])):
         if value:
-            print(f"{label}:".ljust(10) + str(value))
+            note = ""
+            removed = st.get("worktree_removed")
+            if label == "worktree" and removed:
+                freed = removed.get("freed_bytes")
+                size = f", {freed / 1048576:.1f} MB freed" if isinstance(freed, int) and not isinstance(freed, bool) else ""
+                note = f" (worktree removed {removed.get('at')}{size})"
+            print(f"{label}:".ljust(10) + str(value) + note)
     if st.get("hold"):
         hold = st["hold"]
         until = "" if hold["reason"] in OPEN_HOLDS else f" until {hold['until']}"

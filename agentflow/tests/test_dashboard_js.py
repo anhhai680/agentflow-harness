@@ -3505,3 +3505,11 @@ def test_graph_entry_facets_are_the_flow_pickers_own():
     family, options = js_async(GR, code, entries)
     assert family == ""  # a kind the new list lacks is reset
     assert any("/a" in o for o in options) and any("/b" in o for o in options)  # the Workspace's facets hide no entry point
+
+
+def test_the_worktree_note():
+    assert js([VIEWS_STUB, "run.js"], "worktreeNote(args.r, null)", {"r": {"freed_bytes": 28311552}}) == "worktree removed (27.0 MB freed)"
+    assert js([VIEWS_STUB, "run.js"], "worktreeNote(args.r, null)", {"r": {"freed_bytes": None}}) == "worktree removed"
+    assert js([VIEWS_STUB, "run.js"], "worktreeNote(args.r, null)", {"r": {"freed_bytes": 0}}) == "worktree removed"
+    assert js([VIEWS_STUB, "run.js"], "worktreeNote(null, args.k)", {"k": {"reason": "dirty"}}) == "worktree kept: dirty"
+    assert js([VIEWS_STUB, "run.js"], "worktreeNote(null, null)", None) == ""

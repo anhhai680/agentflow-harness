@@ -504,10 +504,19 @@ def test_worktrees_dir_is_still_refused_by_the_page(shipped):
     (["paths", "state_dir"], "../elsewhere"),
     (["work_source", "path"], "docs/other.md"),
     (["skills", "map", "ship"], "executing-plans"),
+    (["project", "cleanup_worktree_on_merge"], False),
 ])
 def test_the_form_refuses_the_paths_the_runner_reads(shipped, key, value):
     with pytest.raises(Refused):
         form(shipped, (key, value))
+
+
+def test_cleanup_worktree_on_merge_is_refused_by_the_page(shipped):
+    _, sha = config_edit.read(shipped)
+    text = SHIPPED.replace("  branch:", "  cleanup_worktree_on_merge: false\n  branch:", 1)
+    assert "cleanup_worktree_on_merge: false" in text
+    with pytest.raises(Refused, match="protected"):
+        config_edit.propose(shipped, sha, text=text, repo=REPO)
 
 
 @pytest.mark.parametrize("key", ["review", "debug", "review_feedback", "patch"])
