@@ -634,7 +634,9 @@ class _Build:
         """Make `path`'s nodes and edges from its facts; False when its cached facts are gone and its graph is left as it was."""
         facts = index.facts(path)
         if facts is not None:
-            nodes, edges = resolve(self.repo_id, path, facts, index, coarse=index.coarse(path))
+            notes: list[str] = []
+            nodes, edges = resolve(self.repo_id, path, facts, index, coarse=index.coarse(path), notes=notes)
+            self.file_notes.extend(line for line in (f"{path}: {note}" for note in notes) if line not in self.file_notes)
         elif path in self.fresh:
             nodes, edges = [file_node(self.repo_id, path, None)], []
         else:  # an affected row whose cached facts are gone: its graph is left as it was

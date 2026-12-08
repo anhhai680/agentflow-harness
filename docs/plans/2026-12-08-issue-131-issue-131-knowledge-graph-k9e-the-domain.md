@@ -397,7 +397,7 @@ Expected: PASS.
   - `stores` (enclosing symbol → table) from `Wire("query", src, "prisma:<m>")`: the tables of `model_key(m)` whose `model` with its first letter lowered equals `m`. One table gives `exact`, several give `heuristic`.
   - `snake(name: str) -> str`: `OrderItem` → `order_item`, `HTTPLog` → `http_log`.
 
-- [ ] **Step 1: Write the failing tests** (build each fixture with `test_graph_build.build`, then read edges with `test_graph_languages.edges_of`):
+- [x] **Step 1: Write the failing tests** (build each fixture with `test_graph_build.build`, then read edges with `test_graph_languages.edges_of`):
 
 ```python
 def test_migrations_only_draw_one_has_per_foreign_key(tmp_path, cfg):
@@ -444,19 +444,19 @@ def test_snake():
   Write `built`, `has_pairs`, `confidence`, `stores_rows`, `maps_rows`, `built_files` and `built_files_nodes` as small
   helpers at the top of the file. Each pair is read by the table's or symbol's name.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_domain_k9e.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** spec §4's "Tables", "has from foreign keys", "Prisma client calls" and "The join". A FK end resolves to its table node as follows: take the first provider in path order of its `table_key` (else of its `model_key`), read that file's facts with `_Lookups.facts`, and use the spelling written there, comparing case-insensitively. A file's own lookups count toward `MAX_LOOKUPS` as other resolution does.
+- [x] **Step 3: Implement** spec §4's "Tables", "has from foreign keys", "Prisma client calls" and "The join". A FK end resolves to its table node as follows: take the first provider in path order of its `table_key` (else of its `model_key`), read that file's facts with `_Lookups.facts`, and use the spelling written there, comparing case-insensitively. A file's own lookups count toward `MAX_LOOKUPS` as other resolution does.
 
-- [ ] **Step 4: Run them and see them pass**, plus the resolver and build suites:
+- [x] **Step 4: Run them and see them pass**, plus the resolver and build suites:
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_domain_k9e.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve_k9c.py agentflow/tests/test_graph_build.py agentflow/tests/test_graph_links.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
+- [x] **Step 5: Lint.** Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`
 
 ---
 
