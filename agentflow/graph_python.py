@@ -21,7 +21,7 @@ import re
 import warnings
 
 from agentflow.graph_bind import merge_how
-from agentflow.graph_bind_python import annotated_name, dotted
+from agentflow.graph_bind_python import annotated_name, collection_of, dotted
 from agentflow.graph_bind_python import read as read_wiring
 from agentflow.graph_http_python import read as read_http
 from agentflow.graph_model import (
@@ -461,14 +461,15 @@ class _Binds:
         self.drops = drops
         self.rows: dict[tuple[str, str, str, str], Bind] = {}
 
-    def put(self, owner: str, name: str, written: str | None, how: str, line: int) -> None:
-        """Add `Bind(owner, name, <written>, (), how, line)` when `written` is a type name (None gives nothing)."""
+    def put(self, owner: str, name: str, written: str | None, how: str, line: int, args: tuple[str, ...] = ()) -> None:
+        """Add `Bind(owner, name, <written>, args, how, line)` when `written` is a type name (None gives nothing)."""
         if written is None:
             return
-        if (owner != "" and ident(owner) is None) or ident(name) is None or "." in name or ident(written) is None:
+        if ((owner != "" and ident(owner) is None) or ident(name) is None or "." in name or ident(written) is None
+                or any(ident(a) is None for a in args)):
             self.drops.counts["binds"] += 1
             return
-        self.rows.setdefault((owner, name, written, how), Bind(owner, name, written, (), how, self.drops.line(line)))
+        self.rows.setdefault((owner, name, written, how), Bind(owner, name, written, args, how, self.drops.line(line)))
 
 
 def _binds(tree: ast.Module, drops: _Drops) -> list[Bind]:
@@ -480,7 +481,11 @@ def _binds(tree: ast.Module, drops: _Drops) -> list[Bind]:
         elif isinstance(stmt, ast.ClassDef):
             for member in stmt.body:
                 if isinstance(member, ast.AnnAssign) and isinstance(member.target, ast.Name):
-                    binds.put(stmt.name, member.target.id, annotated_name(member.annotation), "field", member.lineno)
+                    held = collection_of(member.annotation)  # `list[T]`: the collection, with `T` as its one argument
+                    if held is not None:
+                        binds.put(stmt.name, member.target.id, held[0], "field", member.lineno, (held[1],))
+                    else:
+                        binds.put(stmt.name, member.target.id, annotated_name(member.annotation), "field", member.lineno)
                 elif isinstance(member, _FUNCTIONS):
                     _function_binds(member, f"{stmt.name}.{member.name}", stmt.name, binds)
     return list(binds.rows.values())

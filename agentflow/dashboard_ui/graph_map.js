@@ -290,8 +290,8 @@ function cycleIds(answer) {
 
 const orphanIds = (answer) => (answer.nodes || []).filter((nd) => !nd.degree).map((nd) => nd.id);
 
-// What "Colour by" groups a node under: its kind, its repository (a repo node's id, a link node's provider), or its
-// cluster. An empty string means the node has none. A node of a sibling repository (a non-empty `repo`, K9d) is
+// What "Colour by" groups a node under: its kind, its repository (a repo node's id, a link node's provider), its
+// cluster, or its source (what the domain view read it from). An empty string means the node has none. A node of a sibling repository (a non-empty `repo`, K9d) is
 // coloured as a link node is, and by that repository.
 function colourKey(node, mode) {
   const attrs = node.attrs || {};
@@ -300,7 +300,19 @@ function colourKey(node, mode) {
     return node.kind === "repo" ? String(attrs.id || "") : node.kind === "link" ? String(attrs.provider || "") : "";
   }
   if (mode === "directory" || mode === "cluster") return node.cluster || "";
+  if (mode === "source") return node.source === null || node.source === undefined ? "" : String(node.source);  // orm, schema or state
   return node.repo ? "link" : node.kind;
+}
+
+// The node ids of each "Colour by" group, in node order; the key "" holds the nodes the mode gives no colour.
+function colourSets(nodes, mode) {
+  const sets = {};
+  for (const nd of nodes || []) {
+    const k = colourKey(nd, mode);
+    if (!Object.prototype.hasOwnProperty.call(sets, k)) sets[k] = [];
+    sets[k].push(nd.id);
+  }
+  return sets;
 }
 
 function visibleIds(answer, hiddenKinds) {
@@ -390,8 +402,11 @@ function mergeAnswer(old, extra, positions, expandedId) {
   };
 }
 
+// "7 more not drawn (p0/q: 3, r: 4)": the cut's total, then the clusters that lost nodes in it (a cluster's `more`).
 function capLine(answer) {
-  return answer.more ? answer.more + (answer.more_plus ? "+" : "") + " more not drawn" : null;
+  if (!answer.more) return null;
+  const per = (answer.clusters || []).filter((c) => c && c.label && c.more > 0).map((c) => c.label + ": " + c.more);
+  return answer.more + (answer.more_plus ? "+" : "") + " more not drawn" + (per.length ? " (" + per.join(", ") + ")" : "");
 }
 
 // The class of a node's circle: from KIND_ORDER for a kind, else the nth key seen (mod 12), else no colour.

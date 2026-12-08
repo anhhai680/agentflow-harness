@@ -1641,15 +1641,26 @@ def build_parser() -> argparse.ArgumentParser:
     _graph_arg(gph_flow)
     gph_card = gph_sub.add_parser("card", help="the repository on one page: its entry points, entities, packages and tests")
     _graph_arg(gph_card)
-    gph_diagram = gph_sub.add_parser("diagram", help="a Mermaid diagram of the index: repos, module, flow or trace")
+    gph_diagram = gph_sub.add_parser("diagram", help="a Mermaid diagram of the index: repos, module, domain, flow or trace")
     diagram_sub = gph_diagram.add_subparsers(dest="diagram_view", required=True)
     for view, summary in (("repos", "the workspace's repositories and the links between them"),
-                          ("module", "a file or directory, and what imports, tests and is imported by it"),
+                          ("module", "a file or directory (or the whole repository), and what imports, tests and is imported by it"),
+                          ("domain", "the entities and tables of the repository, or one entity and what reaches it"),
                           ("flow", "a route, symbol or file, and what it calls and imports, outward"),
                           ("trace", "a backlog item, spec or run, down to the files its PRs touched")):
         view_parser = diagram_sub.add_parser(view, help=summary)
-        if view != "repos":
+        if view in ("module", "domain"):
+            view_parser.add_argument("target", metavar="TARGET", nargs="?", default="",
+                                     help="a node id, a path, a name or an item id (default: the whole repository)"
+                                     if view == "module" else "an entity, table or node id (default: every entity)")
+        elif view != "repos":
             view_parser.add_argument("target", metavar="TARGET", help="a node id, a path, a name or an item id")
+        if view == "module":
+            view_parser.add_argument("--expand", action="append", default=[], type=_graph_path, metavar="DIR",
+                                     help="open this directory into its own children (a directory target; at most 8 times)")
+        if view == "domain":
+            view_parser.add_argument("--why", action="store_true",
+                                     help="add each node's pointers to the docs, items and runs that explain it")
         if view in ("module", "flow"):
             view_parser.add_argument("--depth", type=_graph_number(1, 3 if view == "module" else 8),
                                      default=1 if view == "module" else 4, metavar="N",
@@ -1969,6 +1980,9 @@ def _graph_diagram(repo: Path, args: argparse.Namespace, at: GraphAt | None = No
         return 0
 
     view = args.diagram_view
+    if len(getattr(args, "expand", ())) > graph_walk.EXPAND_MAX:  # a usage error, before any store is opened
+        print(f"error: expand may be sent at most {graph_walk.EXPAND_MAX} times", file=sys.stderr)
+        return 2
     try:
         if view == "repos":
             links, why = _diagram_links(repo)
@@ -1984,13 +1998,32 @@ def _graph_diagram(repo: Path, args: argparse.Namespace, at: GraphAt | None = No
             if not graph_store.meta(conn).get("commit"):
                 print(graph_report.NO_INDEX)
                 return 1
-            found = graph_walk.resolve(conn, view, args.target)
+            if view == "domain":
+                try:
+                    args.target.encode("utf-8")  # no entity has a lone surrogate in its name
+                except UnicodeEncodeError:
+                    print(f"error: {graph_walk.NO_ENTITY}")
+                    return 1
+            found = graph_walk.resolve(conn, view, args.target) if args.target or view not in ("module", "domain") else None
+            if view == "domain" and isinstance(found, graph_walk.Missing):  # the fixed text, never the typed one
+                print(f"error: {graph_walk.NO_ENTITY}")
+                return 1
             refused = _target_error_lines(found)
             if refused:
                 print("\n".join(refused))
                 return 1
             if view == "module":
-                return emit(graph_walk.module(conn, found, args.depth, args.max_nodes))
+                expand = tuple(getattr(args, "expand", ()))
+                if expand:
+                    if found is not None and found.node is not None:
+                        print(f"error: {graph_walk.EXPAND_DIR_TEXT}")
+                        return 1
+                    if not all(graph_walk.expand_held(conn, value) for value in expand):
+                        print(f"error: {graph_walk.EXPAND_HELD_TEXT}")
+                        return 1
+                return emit(graph_walk.module(conn, found, args.depth, args.max_nodes, expand=expand))
+            if view == "domain":
+                return emit(graph_walk.domain(conn, found, args.max_nodes, why=getattr(args, "why", False)))
             if view == "trace":
                 return emit(graph_walk.trace(conn, found, args.max_nodes))
             links, _ = _diagram_links(repo)  # off or unusable: the flow has no link nodes

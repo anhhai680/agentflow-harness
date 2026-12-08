@@ -243,8 +243,8 @@ from typing import Protocol
 from agentflow.graph_bind import AS_VIEW, ENTITY_SETS, MANAGERS, VIEW_VERBS, gated, is_abstract_type, python_abstract
 from agentflow.graph_http import (CALL, HTTP, MSG, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, code_template, match, seg_keys,
                                   signature, split_key)
-from agentflow.graph_model import (JS_LANGS, MSG_NAME, SIGNATURE_MAX, Bind, Call, Def, Edge, Facts, Import, Node, Ref, Route,
-                                   Wire, call_want, module, node_id, proto_candidates, rpc_path_ok, text)
+from agentflow.graph_model import (JS_LANGS, MSG_NAME, PRISMA_PREFIX, SIGNATURE_MAX, Bind, Call, Def, Edge, Facts, Import, Node,
+                                   Ref, Route, Wire, call_want, module, node_id, proto_candidates, rpc_path_ok, text)
 from agentflow.graph_pages_csharp import controller_paths, expand_convention, view_paths
 from agentflow.graph_select import is_test, language
 
@@ -634,6 +634,7 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
         keys.update(_godir_key(directories[k:]) for k in range(len(directories) or 1))  # a root file: `godir:`
         here = "/".join(directories)
         keys.update(_go_def_key(here, d.name) for d in facts.defs if d.name and "." not in d.name)
+    keys |= _domain_provided(facts)
     return frozenset(keys)
 
 
@@ -721,6 +722,103 @@ def _impl_key(lang: str, short: str) -> str:
     """The key of a type name written in a base list: a file provides it for each base it names, and a file that declares
     an abstract type of that short name wants it, to find the types that implement it."""
     return f"impl:{lang}:{short}"
+
+
+# --- tables and entities (K9e) ---
+
+
+TABLE_KEY, MODEL_KEY, ENTITY_KEY = "tbl:", "tblmodel:", "entname:"  # internal index keys: never offered, asked or linked
+ENTITY_LANGS = ("csharp", "python", *JS_LANGS)  # the languages whose files provide `entname:` for each class they define
+_SNAKE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
+
+def table_key(name: str) -> str:
+    """The key a file provides for a table it defines and wants for a table it names; table names are case-insensitive."""
+    return TABLE_KEY + name.lower()
+
+
+def model_key(name: str) -> str:
+    """The key a file provides for the model name one of its tables writes (Prisma `model X`, an EF Core entity type)."""
+    return MODEL_KEY + name.lower()
+
+
+def entity_key(name: str) -> str:
+    """The key a file provides for each class it defines (a short name); a table's file wants its model's."""
+    return ENTITY_KEY + name.lower()
+
+
+def snake(name: str) -> str:
+    """`OrderItem` as `order_item`, `HTTPLog` as `http_log`."""
+    return _SNAKE.sub("_", name).lower()
+
+
+def _convention_tables(name: str) -> list[str]:
+    """The table names a class or a bare foreign key stem may mean: its snake_case form, bare or with `s` or `es` added."""
+    stem = snake(name)
+    return [stem, stem + "s", stem + "es"]
+
+
+def _own_class(names: Collection[str], src: str) -> str | None:
+    """The definition a wire's `src` names: itself, or a namespace-qualified spelling of one (`Ns.Class`)."""
+    parts = src.split(".")
+    for start in range(len(parts)):
+        name = ".".join(parts[start:])
+        if name in names:
+            return name
+    return None
+
+
+def _entity_wires(facts: Facts) -> tuple[dict[str, str], list[str]]:
+    """`(tabled, plain)`: the own definitions with a `table` wire (as `{definition: table}`) and the other entity
+    classes the file's `entity` wires name (a member's wire, as C#'s `Context.Orders`, names none)."""
+    names = {d.name for d in facts.defs}
+    tabled: dict[str, str] = {}
+    for wire in facts.wires:
+        if wire.how == "table":
+            cls = _own_class(names, wire.src)
+            if cls is not None:
+                tabled.setdefault(cls, wire.dst)
+    plain = [src for src in dict.fromkeys(w.src for w in facts.wires if w.how == "entity" and "." not in w.src)
+             if src in names and src not in tabled]
+    return tabled, plain
+
+
+def _own_tables(facts: Facts) -> list[tuple[str, int, str]]:
+    """The file's tables as `(name, line, model)`, in line order, one per name whatever its case."""
+    seen: set[str] = set()
+    found = []
+    for table in sorted(facts.tables, key=lambda t: t.line):
+        if table.name.lower() not in seen:
+            seen.add(table.name.lower())
+            found.append((table.name, table.line, table.model))
+    return found
+
+
+def _domain_provided(facts: Facts) -> set[str]:
+    keys = {table_key(t.name) for t in facts.tables}
+    keys.update(model_key(t.model) for t in facts.tables if t.model)
+    if facts.lang in ENTITY_LANGS:  # the languages whose entities the index reads: any class of one may be a table's model
+        keys.update(entity_key(_short(d.name)) for d in facts.defs if d.kind == "class")
+    keys.update(entity_key(w.src) for w in facts.wires if w.how == "entity" and "." not in w.src)
+    return keys
+
+
+def _domain_wanted(facts: Facts) -> set[str]:
+    """The keys a file's tables, foreign keys, mappings and Prisma calls look up."""
+    keys: set[str] = set()
+    for table in facts.tables:
+        keys.add(table_key(table.name))  # the first file to define a table owns its node: a change of owner moves it here
+        if table.model:
+            keys.add(entity_key(table.model))
+    for fk in facts.fks:
+        for end in (fk.src, fk.dst):
+            keys.update((table_key(end), model_key(end), *(table_key(c) for c in _convention_tables(end))))
+    tabled, plain = _entity_wires(facts)
+    keys.update(table_key(table) for table in tabled.values())
+    for cls in plain:
+        keys.update((model_key(_short(cls)), *(table_key(c) for c in _convention_tables(_short(cls)))))
+    keys.update(model_key(w.dst[len(PRISMA_PREFIX):]) for w in facts.wires if w.how == "query" and w.dst.startswith(PRISMA_PREFIX))
+    return keys
 
 
 def _abstract_types(facts: Facts) -> list[Def]:
@@ -969,6 +1067,7 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
         keys.add(call_want(call))
         keys.add(f"{MSG}{call.path}" if call.kind == "msg" else _grpcm(call.path))
     keys.update(_grpcm(route.path) for route in _code_rpc(facts))
+    keys |= _domain_wanted(facts)
     return frozenset(keys)
 
 
@@ -1045,6 +1144,73 @@ class _Lookups:
     def others(self, key: str, path: str) -> bool:
         """Whether a file other than `path` provides `key`."""
         return any(p != path for p in self.providers(key))
+
+
+class _Tables:
+    """The table nodes one file's resolution may point at. A table has one node, owned by the first file, in path order,
+    whose facts define it (any case); the node is named by the spelling that file wrote. Every read goes through
+    `lookups`, so it counts toward `MAX_LOOKUPS` like other resolution."""
+
+    def __init__(self, repo_id: str, path: str, facts: Facts, lookups: _Lookups) -> None:
+        self.repo_id = repo_id
+        self.path = path
+        self.facts = facts
+        self.lookups = lookups
+        self.nodes: dict[str, str | None] = {}
+        self.spellings: dict[str, dict[str, str]] = {}
+
+    def owner(self, name: str) -> str | None:
+        """The file that owns the node of table `name` (None when no file's keys say so)."""
+        found = self.lookups.providers(table_key(name))
+        return found[0] if found else None
+
+    def _written(self, file: str) -> list[tuple[str, int, str]]:
+        other = self.facts if file == self.path else self.lookups.facts(file)
+        return _own_tables(other) if other is not None else []
+
+    def named(self, name: str) -> str | None:
+        """The node id of table `name`, or None when no file defines it."""
+        key = name.lower()
+        if key not in self.nodes:
+            file = self.owner(name)
+            if file not in self.spellings and file is not None:
+                self.spellings[file] = {t[0].lower(): t[0] for t in self._written(file)}
+            spelled = self.spellings.get(file or "", {}).get(key)
+            self.nodes[key] = node_id(self.repo_id, "table", file, spelled) if file is not None and spelled else None
+        return self.nodes[key]
+
+    def of_model(self, model: str, accept: Callable[[str], bool]) -> list[str] | None:
+        """The node ids of the tables whose written model `accept`s, found through the files that write `model`; None when
+        more than `MAX_SAME_NAME` files do."""
+        files = self.lookups.providers(model_key(model))
+        if len(files) > MAX_SAME_NAME:
+            return None
+        names: dict[str, str] = {}
+        for file in files:
+            for name, _, written in self._written(file):
+                if written and accept(written):
+                    names.setdefault(name.lower(), name)
+        return list(dict.fromkeys(n for n in map(self.named, names.values()) if n is not None))
+
+    def by_convention(self, name: str) -> str | None:
+        """The one table `name`'s snake_case form (bare, with `s` or `es`) means; None for none or several."""
+        found = list(dict.fromkeys(n for n in map(self.named, _convention_tables(name)) if n is not None))
+        return found[0] if len(found) == 1 else None
+
+    def end(self, name: str) -> tuple[str, bool] | None:
+        """The table a foreign key's end names, with whether it is exact: by table name, else by one model name, else (a
+        bare Laravel stem, so only in a `.php` migration) by the name rule, which is a guess. None when it means no table
+        or several: a SQL or Prisma end that names nothing is a miss, never a guess."""
+        node = self.named(name)
+        if node is not None:
+            return node, True
+        models = self.of_model(name, lambda written: written.lower() == name.lower())
+        if models is None or len(models) > 1:
+            return None
+        if models:
+            return models[0], True
+        node = self.by_convention(name) if self.path.endswith(".php") else None
+        return (node, False) if node is not None else None
 
 
 # --- nodes ---
@@ -2124,11 +2290,12 @@ def _call_targets(path: str, facts: Facts, index: Index) -> list[tuple[str, str]
 
 
 def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
-            coarse: bool = False) -> tuple[list[Node], list[Edge]]:
+            coarse: bool = False, notes: list[str] | None = None) -> tuple[list[Node], list[Edge]]:
     """The nodes and edges `facts` (the facts of `path`) make, looking other files up in `index`; both sorted.
 
     Every edge has `origin == path`. A node id appears once and an edge is kept once per `(src, dst, kind)`. With
-    `coarse` (the facts came from the coarse extractor, by line pattern) every edge is `heuristic`.
+    `coarse` (the facts came from the coarse extractor, by line pattern) every edge is `heuristic`. A note the
+    resolution has for the file (the foreign keys that matched no table) is appended to `notes` when it is given.
     """
     own = _defs_by_name(facts.defs)
     routes = _Routes(path, index)
@@ -2233,6 +2400,102 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
 
     if not coarse:
         keyed_calls()
+
+    def domain() -> None:
+        """`table` nodes (the file's own, when it is the first to define the name), `has` between tables from foreign keys,
+        `maps` from entity classes to tables, and `stores` from Prisma client calls to the tables of the model they name."""
+        tabled, plain = _entity_wires(facts)
+        if not (facts.tables or facts.fks or tabled or plain or any(w.how == "query" for w in facts.wires)):
+            return
+        reads = _Lookups(index)
+        reads.charged = True
+        tables = _Tables(repo_id, path, facts, reads)
+        unmatched = 0
+        try:
+            written = _own_tables(facts)
+            for name, line, model in written:
+                if tables.owner(name) in (None, path):
+                    table_id = node_id(repo_id, "table", path, name)
+                    nodes.setdefault(table_id, Node(table_id, "table", f"table:{name}", path, line, line, "code",
+                                                    f"model {model}" if model else "", ""))
+                    add(me, table_id, "contains", "exact")
+            for fk in facts.fks:
+                src, dst = tables.end(fk.src), tables.end(fk.dst)
+                if src is None or dst is None:
+                    unmatched += 1
+                else:
+                    add(src[0], dst[0], "has", "exact" if src[1] and dst[1] else "heuristic")
+            for cls, table in tabled.items():  # a written mapping: the class's `table` wire
+                table_id = tables.named(table)
+                if table_id is not None:
+                    add(symbol(path, cls), table_id, "maps", "exact")
+            for name, _, model in written:  # a written mapping: the model name a table writes, when one class has it
+                table_id = tables.named(name) if model else None
+                files = reads.providers(entity_key(model)) if table_id is not None else ()
+                other = (facts if files[0] == path else reads.facts(files[0])) if len(files) == 1 else None
+                if table_id is None or other is None:
+                    continue
+                other_tabled, other_plain = _entity_wires(other)
+                wired = {*other_tabled, *other_plain}
+                classes = list(dict.fromkeys(d.name for d in other.defs
+                                             if _short(d.name) == model and (d.kind == "class" or d.name in wired)))
+                if len(classes) == 1 and classes[0] not in other_tabled:
+                    add(symbol(files[0], classes[0]), table_id, "maps", "exact")
+            for cls in plain:  # the convention, for an entity class nothing writes a mapping for
+                if not reads.providers(model_key(_short(cls))):
+                    table_id = tables.by_convention(_short(cls))
+                    if table_id is not None:
+                        add(symbol(path, cls), table_id, "maps", "heuristic")
+            for wire in facts.wires:
+                if wire.how == "query" and wire.dst.startswith(PRISMA_PREFIX) and wire.src in own:
+                    client = wire.dst[len(PRISMA_PREFIX):]
+                    hits = tables.of_model(client, lambda model, client=client: model[:1].lower() + model[1:] == client) or []
+                    for table_id in hits if len(hits) <= MAX_SAME_NAME else ():
+                        add(symbol(path, wire.src), table_id, "stores", "exact" if len(hits) == 1 else "heuristic")
+        except _Spent:
+            pass  # the edges so far stay; the rest of this file's tables are not resolved
+        if unmatched and notes is not None:
+            notes.append(f"schema: {unmatched} foreign keys matched no table")
+
+    if not coarse:
+        domain()
+
+    def state_id(name: str) -> str:
+        return node_id(repo_id, "state", path, name)
+
+    for state in facts.states if not coarse else ():  # a client store is a node of its own beside its `symbol`
+        nodes.setdefault(state_id(state.name), Node(state_id(state.name), "state", state.name, path, state.line, state.line, "code", "", ""))
+        add(me, state_id(state.name), "contains", "exact")
+
+    def entity_has(types: Callable[[str], list[tuple[str, str]]], reads: _Lookups) -> None:
+        """`has` from each entity class of the file to the entity classes its fields are typed with (or, for a collection,
+        its single type argument): `exact` for one class, `heuristic` among several. A field of another type, a value
+        object, gives nothing."""
+        tabled, plain = _entity_wires(facts)
+        mine = {*tabled, *plain}
+        if not mine:
+            return
+        classes: dict[str, set[str]] = {path: mine}  # the entity classes of each file looked at
+
+        def entity(file: str, name: str) -> bool:
+            if file not in classes:
+                other = reads.facts(file)
+                classes[file] = {*_entity_wires(other)[0], *_entity_wires(other)[1]} if other is not None else set()
+            return name in classes[file]
+
+        def entities(type_name: str, owner: str) -> list[tuple[str, str]]:
+            return [t for t in types(type_name) if t != (path, owner) and entity(*t)]
+
+        for bind in facts.binds:
+            if bind.how == "field" and bind.owner in mine:
+                found = entities(bind.type, bind.owner) or (entities(bind.args[0], bind.owner) if len(bind.args) == 1 else [])
+                link(symbol(path, bind.owner), "has", found)
+
+    def script_states() -> None:
+        """`has` from each client store to the classes its state is made of (one edge per type name that resolves)."""
+        for state in facts.states:
+            for type_name in state.types:
+                link(state_id(state.name), "has", names.classes(type_name))
 
     def code(flow: _Flow, reached: Sequence[tuple[Ref, str, str]]) -> None:
         """`inherits` and, in C#, `calls`, from the refs that say how a name is used (a ref with no `how` makes neither)."""
@@ -2361,7 +2624,8 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
         flow = _Flow(TypeScope(path, facts, index, _Lookups(index)))
         imported, reached = _namespace_reach(flow.scope, flow.skip)
         for step in (lambda: code(flow, reached), lambda: handled(lambda route: _handlers(route, path, own, flow)),
-                     lambda: wiring(flow), lambda: implementations(flow), lambda: views(flow)):
+                     lambda: wiring(flow), lambda: implementations(flow), lambda: views(flow),
+                     lambda: entity_has(flow.scope.types, flow.lookups) if facts.lang in ENTITY_LANGS else None):
             try:
                 step()
             except _Spent:
@@ -2514,7 +2778,8 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
 
     if facts.lang == "python":
         lookups.charged = True  # what is looked up from here on, in another file's scope, is charged
-        for step in (py_handled, py_code, py_wiring, lambda: script_implementations("py"), py_stores):
+        for step in (py_handled, py_code, py_wiring, lambda: script_implementations("py"), py_stores,
+                     lambda: entity_has(names.types, lookups)):
             try:
                 step()
             except _Spent:
@@ -2523,7 +2788,7 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
     if facts.lang in JS_LANGS:
         lookups.charged = True  # what is looked up from here on, in another file's scope, is charged
         for step in (lambda: handled(lambda route: _script_handlers(route, path, own, names)), script_code, script_stores,
-                     script_wiring, script_implementations):
+                     script_wiring, script_implementations, script_states, lambda: entity_has(names.types, lookups)):
             try:
                 step()
             except _Spent:

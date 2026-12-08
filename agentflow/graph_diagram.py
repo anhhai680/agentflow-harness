@@ -18,7 +18,7 @@ MAX_NODES = 60
 MAX_NODES_LIMIT = 300
 
 KIND_ORDER = NODE_KINDS + ("repo", "link")  # the kept order's kind rank (§4)
-CLICKABLE = ("file", "doc", "package", "symbol", "route", "item")  # a node whose store key reaches the browser (§7)
+CLICKABLE = ("file", "doc", "package", "symbol", "route", "item", "table", "state")  # a node whose store key reaches the browser (§7)
 KEY_MAX = 512
 MAP_MAX_NODES = 150  # graph_view's default for repos, module and neighbours
 CLUSTERS = ("dir", "links")
@@ -33,8 +33,9 @@ REPO_ATTRS = ("id", "files", "routes", "language", "has_pack", "commit", "indexe
               "links_package", "links_module", "links_proto", "links_http", "links_grpc", "links_message")
 LINK_ATTRS = ("provider", "provider_path", "package_path", "key", "grain", "consumer_path", "line", "confidence",
               "rows")
-_ATTRS = {"repo": REPO_ATTRS, "link": LINK_ATTRS}
-_INT_ATTRS = frozenset({"files", "routes", "links_package", "links_module", "links_proto", "links_http",
+DIR_ATTRS = ("path", "files", "dirs")
+_ATTRS = {"repo": REPO_ATTRS, "link": LINK_ATTRS, "dir": DIR_ATTRS}
+_INT_ATTRS = frozenset({"files", "dirs", "routes", "links_package", "links_module", "links_proto", "links_http",
                         "links_grpc", "links_message", "line", "rows"})
 _BOOL_ATTRS = frozenset({"has_pack"})
 _SYNTAX = re.compile(r"[^A-Za-z0-9 _.,:/()@+=*-]+")
@@ -61,6 +62,7 @@ class Diagram:
     seed: Mapping[str, tuple[int, int]] = field(default_factory=dict)  # DNode.key -> (x, y), centred on (0, 0)
     tests: tuple[str, ...] = ()  # the walk's `path:line` tests, for the JSON only
     tests_total: int = 0
+    attrs: Mapping[str, Mapping[str, object]] = field(default_factory=dict)  # DNode.key -> a dir node's attrs (K9e)
 
 
 def clean(text: str, limit: int = 80) -> str:
@@ -109,7 +111,7 @@ def _flow_label(n: DNode) -> str:
     return clean(n.label, 80 - len(marks)) + marks
 
 
-def _directory(path: str) -> str:
+def directory(path: str) -> str:
     """A path's directory cut to its first `CLUSTER_DEPTH` segments; "." for a file at the root."""
     head = "/".join(path.rpartition("/")[0].split("/")[:CLUSTER_DEPTH])
     return head or "."
@@ -142,7 +144,7 @@ def _clusters(kept: list[DNode], edges: list[DEdge], degree: Mapping[str, int], 
     if mode == "dir":
         for n in kept:
             if n.path:
-                groups.setdefault(_directory(n.path), []).append(n)
+                groups.setdefault(directory(n.path), []).append(n)
     else:
         label = _propagate(kept, edges)
         for n in kept:
@@ -155,6 +157,20 @@ def _clusters(kept: list[DNode], edges: list[DEdge], degree: Mapping[str, int], 
         for n in nodes:
             member[n.key] = f"c{i}"
     return tuple(clusters), member
+
+
+def _with_dropped(clusters: tuple[tuple[str, str, int], ...], dropped: tuple[tuple[str, int], ...]):
+    """`clusters` with each listed one's `more` set to the nodes the walk's cut dropped under its label, then the
+    labels that have no listed cluster (every node of them cut), most dropped first then by label, up to
+    `CLUSTERS_MAX` clusters in all."""
+    count: dict[str, int] = {}
+    for label, n in dropped:
+        count[clean(label)] = count.get(clean(label), 0) + n
+    listed = tuple((cid, label, count.get(label, 0)) for cid, label, _more in clusters)
+    named = {label for _cid, label, _more in clusters}
+    extra = sorted(((label, n) for label, n in count.items() if label not in named), key=lambda p: (-p[1], p[0]))
+    room = max(CLUSTERS_MAX - len(listed), 0)
+    return listed + tuple((f"c{len(listed) + i}", label, n) for i, (label, n) in enumerate(extra[:room]))
 
 
 def _cycles(kept: list[DNode], edges: list[DEdge]) -> frozenset[tuple[str, str]]:
@@ -250,10 +266,13 @@ def build(sub: Subgraph, max_nodes: int = MAX_NODES, *, target: str = "", cluste
         degree[e.src] += e.count
         degree[e.dst] += e.count
     clusters, member = _clusters(kept, edges, degree, cluster)
+    seed = _seeds(kept, clusters, member)  # from the listed clusters only: a label with nothing drawn moves nothing
+    if cluster == "dir" and sub.dropped:
+        clusters = _with_dropped(clusters, sub.dropped)
     return Diagram(sub.view, tuple(kept), ids, groups, tuple(edges), _layout(kept, edges),
                    len(ranked) - len(kept) + sub.more, sub.stopped, tuple(sub.indexed), target,
                    sub.direction if sub.view == "flow" else "", degree, member, clusters, _cycles(kept, edges),
-                   _seeds(kept, clusters, member), tuple(sub.tests), sub.tests_total)
+                   seed, tuple(sub.tests), sub.tests_total, dict(sub.attrs))
 
 
 def _indexed_line(indexed: tuple[Indexed, ...]) -> str:
@@ -298,7 +317,8 @@ def mermaid(d: Diagram) -> str:
 
 
 def _attrs(n: DNode, given: Mapping[str, Mapping[str, object]]) -> dict:
-    """A repo or link node's flat attrs: exactly the fixed keys, each value kept only if it has the key's type."""
+    """A repo, link or dir node's flat attrs: exactly the fixed keys, each value kept only if it has the key's type. A
+    dir's `path` may be as long as a card's path."""
     keys = _ATTRS.get(n.kind)
     if keys is None:
         return {}
@@ -311,14 +331,20 @@ def _attrs(n: DNode, given: Mapping[str, Mapping[str, object]]) -> dict:
         elif key in _BOOL_ATTRS:
             out[key] = value if type(value) is bool else False
         else:
-            out[key] = clean(value, 80) if isinstance(value, str) else ""
+            out[key] = clean(value, _path_max() if n.kind == "dir" and key == "path" else 80) if isinstance(value, str) else ""
     return out
+
+
+def _path_max() -> int:
+    from agentflow.graph_card import PATH_MAX  # graph_card imports this module
+
+    return PATH_MAX
 
 
 def as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None) -> dict:
     """The diagram's JSON shape (§7): edges name nodes by id, and only a clickable node carries its store key. A sibling
     repository's node (`repo` not empty) carries no key whatever its kind: its id means nothing in this index.
-    `attrs` is keyed by `DNode.key` and read only for `repo` and `link` nodes."""
+    `attrs` is keyed by `DNode.key` and read only for `repo`, `link` and `dir` nodes, before the diagram's own."""
     given = attrs or {}
     group_id = {label: gid for gid, label in d.groups}
     nodes = []
@@ -340,7 +366,9 @@ def as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None)
             "degree": d.degree.get(n.key, 0),
             "cluster": d.cluster.get(n.key, ""),
             "seed": list(d.seed.get(n.key, (0, 0))),
-            "attrs": _attrs(n, given),
+            "attrs": _attrs(n, given if given.get(n.key) else d.attrs),
+            "source": n.source,
+            "why": [{"kind": w.kind, "ref": w.ref} for w in n.why],
         })
     return {
         "view": d.view,

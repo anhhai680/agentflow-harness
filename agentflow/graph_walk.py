@@ -7,21 +7,23 @@ from __future__ import annotations
 
 import dataclasses
 import sqlite3
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, field
 
 from agentflow import graph_http, graph_impact, graph_link, graph_links, graph_store
 from agentflow.doctor import printable
 from agentflow.graph_resolve import HANDLER_WINDOW, INHERIT_DEPTH
 from agentflow.graph_model import GRPC_WANT, MSG_NAME, MSG_WANT, Node, is_coarse, rpc_path_ok
 
-VIEWS = ("repos", "module", "flow", "trace")
+VIEWS = ("repos", "module", "flow", "trace", "domain")
 DEPTHS = {"module": (1, 3), "flow": (4, 8)}  # view -> (default, max); repos and trace take no depth
 HARD_STOP = 10  # a walk stops at HARD_STOP * max_nodes nodes (§4)
 TEXT_MAX = 512  # the longest target text a lookup takes (§5)
 CANDIDATES_MAX = 20  # the most node ids an `Ambiguous` names
 MISSING_CUT = 80  # the characters of a target a `Missing` message quotes
-TAKES = {"module": ("file", "doc", "package"), "flow": ("route", "symbol", "file"), "trace": ("item", "doc")}  # §5
+TAKES = {"module": ("file", "doc", "package"), "flow": ("route", "symbol", "file"), "trace": ("item", "doc"),
+         "domain": ("symbol", "table", "state")}  # §5
 FILE_KINDS = ("file", "doc")
 DIRECTIONS = ("out", "in")
 CALL_FACT_LANGS = ("csharp", "python", "typescript", "tsx", "javascript")  # K9a-node and K9c
@@ -63,6 +65,7 @@ class DNode:
     branches: int = 0  # flow: the distinct `binds` targets when there are two or more, else 0
     cut: int = 0  # flow: the distinct step targets of this node that the depth or the cap left out
     why: tuple[Why, ...] = ()  # flow, `--why` only
+    source: str = ""  # K9e, domain only: where an entity comes from (`orm`, `schema` or `state`), else ""
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,8 @@ class Subgraph:
     fallback: tuple[str, ...] = ()  # flow: the languages whose files used the no-call-facts rules, sorted
     more: int = 0  # flow: distinct nodes found past `max_nodes`, up to the hard stop
     here: str = ""  # flow: this repository's `graph_impact.label`, set only when the walk crossed into a repository
+    attrs: Mapping[str, Mapping[str, object]] = field(default_factory=dict)  # K9e: DNode.key -> a dir node's attrs (the collapsed module)
+    dropped: tuple[tuple[str, int], ...] = ()  # K9e: (dir cluster label, nodes the cut dropped there), sorted by label
 
 
 @dataclass(frozen=True)
@@ -156,6 +161,8 @@ def _refused(kind: str, view: str) -> Missing:
 def resolve(conn: sqlite3.Connection, view: str, text: str) -> Target | Missing | Ambiguous:
     """What `text` names in the index, for `view` (§5): a node id, a route key, a path or directory, a symbol name or an
     item id, in that order, the first step that finds something winning. Never raises on odd text."""
+    if view == "domain":
+        return _resolve_domain(conn, text)
     if not text or len(text) > TEXT_MAX:
         return _missing(text)
     found = _found(conn, view, text)
@@ -180,6 +187,104 @@ def resolve(conn: sqlite3.Connection, view: str, text: str) -> Target | Missing 
 
 
 # --- the walks ---
+
+
+DOMAIN_GROUPS = (("routes", ("http", "rpc")), ("screens", ("screen",)), ("messages", ("msg",)), ("code", ()))  # K9e §5
+DOMAIN_DEPTH = 4  # the in-walk that finds a domain target's entry points
+NO_ENTITY = "no such entity in the index"  # the one `Missing` text of a domain target, never the typed text
+ENTITIES_MAX = 5000  # the most nodes, ends and rows one entity read takes; past it `Entities.stopped` is set
+DOMAIN_CODE_MAX = 50  # the code nodes of a domain target whose entry points are looked for
+DOMAIN_WALK_NODES = 100  # the node cap of each of those walks
+ROUTE_KINDS_BY_PREFIX = (("http:", "http"), ("grpc:", "rpc"), ("screen:", "screen"), ("msg:", "msg"))
+
+
+@dataclass(frozen=True)
+class Entities:
+    """The nodes a domain walk draws, read from the store (§5). `joined` maps a table's id to the id of the entity symbol
+    that `maps` to it."""
+    symbols: dict[str, Node]
+    tables: dict[str, Node]
+    states: dict[str, Node]
+    joined: dict[str, str]
+    stopped: bool = False  # a read was cut at `ENTITIES_MAX`
+
+
+def _capped(nodes: list[Node]) -> tuple[dict[str, Node], bool]:
+    return {n.id: n for n in nodes[:ENTITIES_MAX]}, len(nodes) > ENTITIES_MAX
+
+
+def entities(conn: sqlite3.Connection) -> Entities:
+    """The entities of the index: every `table` and `state` node, and every `symbol` that a `stores` edge ends at, that
+    has a `has` edge in or out, or that a `maps` edge joins to a table. Reads nothing but the store."""
+    tables, cut_tables = _capped(graph_store.nodes_of(conn, "table", cap=ENTITIES_MAX + 1))
+    states, cut_states = _capped(graph_store.nodes_of(conn, "state", cap=ENTITIES_MAX + 1))
+    stopped = cut_tables or cut_states
+    ids: dict[str, None] = {}
+    for kind, end in (("stores", "dst"), ("has", "src"), ("has", "dst")):
+        found, total = graph_store.distinct_ends(conn, kind, end, ENTITIES_MAX)
+        stopped = stopped or total > ENTITIES_MAX
+        ids.update(dict.fromkeys(found))
+    maps, total = graph_store.edges_of(conn, "maps", ENTITIES_MAX)
+    stopped = stopped or total > ENTITIES_MAX
+    best: dict[str, tuple[bool, str]] = {}
+    for edge in maps:
+        if edge.dst in tables:
+            rank = (edge.confidence != "exact", edge.src)
+            if edge.dst not in best or rank < best[edge.dst]:
+                best[edge.dst] = rank
+    ids.update(dict.fromkeys(src for _, src in best.values()))
+    symbols: dict[str, Node] = {}
+    for node_id in sorted(ids):
+        found_node = graph_store.node(conn, node_id)
+        if found_node is not None and found_node.kind == "symbol" and found_node.trust != "model":
+            symbols[node_id] = found_node
+    joined = {table: src for table, (_, src) in sorted(best.items()) if src in symbols}
+    return Entities(symbols, tables, states, joined, stopped)
+
+
+def _domain_found(conn: sqlite3.Connection, text: str) -> list[Node]:
+    """The nodes the first step that finds something gives for a domain target: a store node id, a `table:<name>` key,
+    an exact name among symbols, tables and states. A path is never a domain target and `text` is never opened."""
+    if ":" in text:
+        node = graph_store.node(conn, text)
+        if node is not None:
+            return [node]
+        keyed = graph_store.nodes_of(conn, "table", name=text, cap=CANDIDATES_MAX + 1)
+        if keyed:
+            return keyed
+    found: dict[str, Node] = {}
+    for kind in TAKES["domain"]:
+        for hit in graph_store.search(conn, text, kind=kind, limit=graph_store.SEARCH_MAX):
+            if hit.node.name == text and hit.node.trust != "model":
+                found[hit.node.id] = hit.node
+    return list(found.values())
+
+
+def _resolve_domain(conn: sqlite3.Connection, text: str) -> Target | Missing | Ambiguous:
+    """`resolve` for the domain view (§5): only an entity is a target, and a table joined to an entity is that entity. One
+    left is the `Target`, several are `Ambiguous`, and none (also a path, a route or text too long) is
+    `Missing(NO_ENTITY)`."""
+    if not text or len(text) > TEXT_MAX:
+        return Missing(NO_ENTITY)
+    ents = entities(conn)
+    kept: dict[str, Node] = {}
+    for node in _domain_found(conn, text):
+        if node.trust == "model":
+            continue
+        entity = None
+        if node.kind == "symbol" and node.id in ents.symbols:
+            entity = node
+        elif node.kind == "table" and node.id in ents.tables:
+            entity = ents.symbols.get(ents.joined.get(node.id, ""), node)
+        elif node.kind == "state" and node.id in ents.states:
+            entity = node
+        if entity is not None:
+            kept[entity.id] = entity
+    if not kept:
+        return Missing(NO_ENTITY)
+    if len(kept) > 1:
+        return _ambiguous(list(kept))
+    return Target(next(iter(kept.values())))
 
 
 def _indexed(conn: sqlite3.Connection, label: str) -> Indexed:
@@ -259,7 +364,7 @@ def _roots(conn: sqlite3.Connection, root: Target, limit: int) -> tuple[list[Nod
     return nodes, prefix.rstrip("/") or ".", False
 
 
-def module(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int) -> Subgraph:
+def _module_files(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int) -> Subgraph:
     """The module view (§2): the module's files, then by layer the files they import and the files that import or
     test them, up to `depth`, with symbol references collapsed to file level. Stops at `HARD_STOP * max_nodes`."""
     limit = HARD_STOP * max_nodes
@@ -289,6 +394,195 @@ def module(conn: sqlite3.Connection, root: Target, depth: int, max_nodes: int) -
         edges.setdefault((src, dst, "references"), DEdge(src, dst, "references", "references", True))
     kept = tuple(e for k, e in sorted(edges.items()) if e.src in nodes and e.dst in nodes and e.src != e.dst)
     return Subgraph("module", tuple(nodes.values()), kept, (_indexed(conn, ""),), stopped)
+
+
+# --- the shared cut and the collapsed module (K9e §6) ---
+
+EXPAND_MAX = 8  # the most `expand` directories one module walk takes
+EXPAND_TEXT_MAX = 512  # the longest `expand` value
+COLLAPSE_FILES_MAX = 5000  # the files a collapsed walk reads the links of; a repository with more says it stopped
+DIR = "dir:"  # a `dir` node's key prefix: the node is drawn only, never stored
+EXPAND_DIR_TEXT = "expand needs a directory target"
+EXPAND_HELD_TEXT = "expand must name a directory the index holds"
+
+
+def normal_expand(value: str) -> str | None:
+    """An `expand` value as `<dir>/`, or None when it cannot be a repository-relative directory: blank, longer than
+    `EXPAND_TEXT_MAX`, starting with `/`, or with an empty, `.` or `..` segment. Text only: nothing is opened."""
+    if not isinstance(value, str) or not value or len(value) > EXPAND_TEXT_MAX or value.startswith("/"):
+        return None
+    text = value[:-1] if value.endswith("/") else value
+    if any(part in ("", ".", "..") for part in text.split("/")):
+        return None
+    return text + "/"
+
+
+def _held(paths: Collection[str], prefix: str) -> bool:
+    return any(path.startswith(prefix) for path in paths)
+
+
+def expand_held(conn: sqlite3.Connection, value: str) -> bool:
+    """Whether `value` names a directory the index holds: a path in `graph_store.files` starts with it as `<dir>/`."""
+    prefix = normal_expand(value)
+    return prefix is not None and _held(graph_store.files(conn), prefix)
+
+
+def cut(nodes: list[DNode], edges: list[DEdge], max_nodes: int, first: Collection[str] = ()
+        ) -> tuple[list[DNode], list[DEdge], int, tuple[tuple[str, int], ...]]:
+    """The cut both module and domain use: the nodes in `first`, then the highest degree (the sum of `count` over all of
+    `edges`, before the cut; ties to the key), at most `max_nodes` of them, in `nodes` order. Every edge between kept
+    nodes stays. Returns `(kept, kept edges, nodes cut, (dir cluster label, nodes cut there) sorted by label)`; a cut
+    node with a `path` is counted under graph_diagram's cluster label of it."""
+    from agentflow.graph_diagram import clean, directory
+
+    degree = {n.key: 0 for n in nodes}
+    for e in edges:
+        if e.src in degree:
+            degree[e.src] += e.count
+        if e.dst in degree:
+            degree[e.dst] += e.count
+    ahead = set(first)
+    ranked = sorted(nodes, key=lambda n: (n.key not in ahead, -degree[n.key], n.key))
+    keep = {n.key for n in ranked[: max(max_nodes, 0)]}
+    kept = [n for n in nodes if n.key in keep]
+    gone = Counter(clean(directory(n.path)) for n in nodes if n.key not in keep and n.path)
+    return (kept, [e for e in edges if e.src in keep and e.dst in keep], len(nodes) - len(kept),
+            tuple(sorted(gone.items())))
+
+
+def _expanded(conn: sqlite3.Connection, root: Target | None, expand: tuple[str, ...]) -> frozenset[str]:
+    """The `<dir>/` values of `expand`, after the checks; ValueError (the fixed texts) when one fails."""
+    if root is not None and root.node is not None:
+        raise ValueError(EXPAND_DIR_TEXT)
+    values = {normal_expand(value) for value in expand}
+    if None in values or len(values) > EXPAND_MAX:
+        raise ValueError(EXPAND_HELD_TEXT)
+    held = graph_store.files(conn)
+    if not all(_held(held, value) for value in values if value is not None):
+        raise ValueError(EXPAND_HELD_TEXT)
+    return frozenset(value for value in values if value is not None)
+
+
+def _inside_key(path: str, prefix: str, expanded: frozenset[str]) -> str:
+    """The key a file under `prefix` is drawn as: "" for itself, else the `dir:` key of the first directory on its
+    way down that `expanded` leaves closed."""
+    here = prefix
+    for part in path[len(prefix):].split("/")[:-1]:
+        here = here + part + "/"
+        if here not in expanded:
+            return DIR + here[:-1]
+    return ""
+
+
+def _dir_attrs(paths: list[str], dirs: set[str]) -> dict[str, dict[str, object]]:
+    """`{"path", "files", "dirs"}` of each `dir:` key of `dirs`: the indexed files under it at any depth and its direct
+    subdirectories, counted over `paths`."""
+    files: Counter[str] = Counter()
+    below: dict[str, set[str]] = {d: set() for d in dirs}
+    for path in paths:
+        parts = path.split("/")
+        here = ""
+        for i, part in enumerate(parts[:-1]):
+            here += part + "/"
+            if here in below:
+                files[here] += 1
+                if i + 2 < len(parts):  # the next part is a directory, not the file's name
+                    below[here].add(here + parts[i + 1] + "/")
+    return {DIR + d[:-1]: {"path": d, "files": files[d], "dirs": len(below[d])} for d in dirs}
+
+
+def _collapsed(conn: sqlite3.Connection, root: Target | None, depth: int, max_nodes: int,
+               expand: tuple[str, ...]) -> Subgraph:
+    """The collapsed module (§6): the root's files as themselves and its subdirectories as `dir` nodes, a directory in
+    `expand` replaced by its own children; the files outside the root that its files reach within `depth` hops are
+    drawn as their top-level directory (or themselves, at the root). An edge is the sum of the file edges between the
+    drawn nodes, per kind. The cut keeps the root's own children first."""
+    from agentflow.graph_diagram import clean
+
+    expanded = _expanded(conn, root, expand)
+    prefix = "" if root is None else root.prefix
+    limit = HARD_STOP * max_nodes
+    paths = sorted(p for p, row in graph_store.files(conn).items() if row.state == "indexed")
+    under = [p for p in paths if p.startswith(prefix)]
+    stopped = len(under) > COLLAPSE_FILES_MAX
+    nodes: dict[str, DNode] = {}
+    file_key: dict[str, str] = {}
+
+    def draw(file: Node, layer: int) -> str:
+        """The key `file` is drawn as, its node made when it is the first one there."""
+        if file.path.startswith(prefix):
+            key = _inside_key(file.path, prefix, expanded)
+        else:
+            key = DIR + file.path.split("/")[0] if "/" in file.path else ""
+        shown = key[len(DIR):] if key else file.path
+        if key and key not in nodes:
+            nodes[key] = DNode(key, "dir", clean(shown.rpartition("/")[2]), layer, path=shown)
+        elif not key and file.id not in nodes:
+            nodes[file.id] = DNode(file.id, file.kind, _label(file), layer, path=_path(file))
+        file_key[file.id] = key or file.id
+        return file_key[file.id]
+
+    frontier: list[Node] = []
+    for path in under[:COLLAPSE_FILES_MAX]:
+        found = [n for n in graph_store.nodes_at(conn, path) if n.kind in FILE_KINDS]
+        if found:
+            draw(found[0], 0)
+            frontier.append(found[0])
+    seen = {n.id for n in frontier}
+    file_edges: dict[tuple[str, str, str], bool] = {}
+    refs: set[tuple[str, str]] = set()
+    for layer in range(1, depth + 1):
+        found_far: dict[str, Node] = {}
+        for here in frontier:
+            linked, lifted = _links_of(conn, here)
+            for far, edge in linked:
+                file_edges.setdefault((edge.src, edge.dst, edge.kind), edge.heuristic)
+                if far.id not in seen:
+                    found_far[far.id] = far
+            refs.update((a.id, b.id) for a, b in lifted)
+        frontier = []
+        for far_id in sorted(found_far):
+            if len(frontier) >= limit:
+                stopped = True
+                break
+            seen.add(far_id)
+            draw(found_far[far_id], layer)
+            frontier.append(found_far[far_id])
+    sums: dict[tuple[str, str, str], list] = {}
+    for (src, dst, kind), heuristic in file_edges.items():
+        _tally(sums, file_key, src, dst, kind, heuristic)
+    for src, dst in refs:
+        _tally(sums, file_key, src, dst, "references", True)
+    edges = [DEdge(src, dst, kind, kind if n == 1 else f"{kind} x{n}", heuristic, count=n)
+             for (src, dst, kind), (n, heuristic) in sorted(sums.items())]
+    ordered = sorted(nodes.values(), key=lambda n: n.key)
+    kept, kept_edges, more, dropped = cut(ordered, edges, max_nodes, [n.key for n in ordered if n.layer == 0])
+    dirs = {n.path + "/" for n in kept if n.kind == "dir"}
+    attrs = _dir_attrs(paths, dirs)
+    return Subgraph("module", tuple(kept), tuple(kept_edges), (_indexed(conn, ""),), stopped, more=more,
+                    attrs=attrs, dropped=dropped)
+
+
+def _tally(sums: dict[tuple[str, str, str], list], file_key: Mapping[str, str], src: str, dst: str, kind: str,
+           heuristic: bool) -> None:
+    """Add one file edge to the drawn edge between the nodes its ends are drawn as (none when an end is not drawn or both
+    are one node)."""
+    a, b = file_key.get(src), file_key.get(dst)
+    if a is None or b is None or a == b:
+        return
+    row = sums.setdefault((a, b, kind), [0, True])
+    row[0] += 1
+    row[1] = row[1] and heuristic
+
+
+def module(conn: sqlite3.Connection, root: Target | None, depth: int, max_nodes: int, *,
+           expand: tuple[str, ...] = ()) -> Subgraph:
+    """The module view (§2, K9e §6). With a `root` and no `expand`, the files walk (`_module_files`); with no `root`
+    (the whole repository) or with `expand`, the collapsed one. A node `root` with `expand`, or an `expand` that is more
+    than `EXPAND_MAX` values or a directory the index does not hold, raises ValueError (the callers refuse first)."""
+    if root is not None and not expand:
+        return _module_files(conn, root, depth, max_nodes)
+    return _collapsed(conn, root, depth, max_nodes, expand)
 
 
 def _flow_label(node: Node) -> str:
@@ -1240,6 +1534,242 @@ def neighbours(conn: sqlite3.Connection, root: Node, max_nodes: int) -> Subgraph
     edges = tuple(DEdge(src, dst, kind, kind, heuristic, count=n)
                   for (src, dst, kind, heuristic), n in counts.items() if src in nodes and dst in nodes)
     return Subgraph("neighbours", tuple(nodes.values()), edges, (_indexed(conn, ""),), stopped)
+
+
+STORES_MAX = 50_000  # the `stores` and `has` rows a domain walk reads
+
+
+def _source(node: Node) -> str:
+    return "orm" if node.kind == "symbol" else "schema" if node.kind == "table" else "state"
+
+
+def _route_kind(name: str) -> str:
+    return next((kind for prefix, kind in ROUTE_KINDS_BY_PREFIX if name.startswith(prefix)), "")
+
+
+def _entry_label(node: Node) -> str:
+    """An entry point's label, rebuilt from its checked key (a screen's key is a path, cleaned)."""
+    from agentflow.graph_diagram import clean
+
+    if node.name.startswith("screen:"):
+        return clean(f"screen {node.name[len('screen:'):]}")
+    return _flow_label(node)
+
+
+class _Domain:
+    """One domain walk: the entities and what they stand for, read once (§5)."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        from agentflow.graph_diagram import clean
+
+        self.conn = conn
+        self.ents = entities(conn)
+        self.stopped = self.ents.stopped
+        self.rep: dict[str, Node] = {}  # drawn key -> its node: the entity symbol, else the table or state
+        self.key: dict[str, str] = {}  # store node id -> drawn key
+        self.members: dict[str, list[str]] = {}  # drawn key -> the store ids whose `stores` edges are its code
+        self.label: dict[str, str] = {}
+        tables_of: dict[str, list[str]] = {}
+        for table_id, symbol_id in self.ents.joined.items():
+            tables_of.setdefault(symbol_id, []).append(table_id)
+        for symbol_id, symbol in self.ents.symbols.items():
+            names = sorted(self.ents.tables[t].name.removeprefix("table:") for t in tables_of.get(symbol_id, ()))
+            self.rep[symbol_id] = symbol
+            self.key[symbol_id] = symbol_id
+            self.members[symbol_id] = [symbol_id, *sorted(tables_of.get(symbol_id, ()))]
+            self.label[symbol_id] = clean(f"{symbol.name} ({', '.join(names)})" if names else symbol.name)
+        for table_id, table in self.ents.tables.items():
+            if table_id not in self.ents.joined or self.ents.joined[table_id] not in self.ents.symbols:
+                self.rep[table_id] = table
+                self.key[table_id] = table_id
+                self.members[table_id] = [table_id]
+                self.label[table_id] = clean(table.name.removeprefix("table:"))
+            else:
+                self.key[table_id] = self.ents.joined[table_id]
+        for state_id, state in self.ents.states.items():
+            self.rep[state_id] = state
+            self.key[state_id] = state_id
+            self.members[state_id] = []
+            self.label[state_id] = clean(state.name)
+        self.stores: dict[str, dict[str, bool]] = {}  # store id -> {source id: heuristic}
+        rows, total = graph_store.edges_of(conn, "stores", STORES_MAX)
+        self.stopped = self.stopped or total > STORES_MAX
+        for edge in rows:
+            self.stores.setdefault(edge.dst, {})[edge.src] = edge.confidence == "heuristic"
+        self.has: dict[tuple[str, str], bool] = {}  # (drawn key, drawn key) -> heuristic
+        rows, total = graph_store.edges_of(conn, "has", STORES_MAX)
+        self.stopped = self.stopped or total > STORES_MAX
+        for edge in rows:
+            a, b = self.key.get(edge.src), self.key.get(edge.dst)
+            if a is not None and b is not None and a != b:
+                pair = (a, b)
+                self.has[pair] = self.has.get(pair, True) and edge.confidence == "heuristic"
+        self.files: dict[str, str] = {}
+
+    def twin(self, state: Node) -> Node | None:
+        """The symbol beside a client store's `state` node: the same name in the same file."""
+        try:
+            return next((n for n in graph_store.nodes_at(self.conn, state.path)
+                         if n.kind == "symbol" and n.name == state.name and n.trust != "model"), None)
+        except graph_store.Unusable:
+            return None
+
+    def code(self, key: str) -> list[tuple[str, str, bool]]:
+        """`(source id, edge kind, heuristic)` of the code of the entity `key`: the sources of `stores` edges that end at
+        it or its joined table, or, for a `state`, the callers and renderers of its twin. One row per source and kind
+        (`exact` wins), sorted by source."""
+        found: dict[tuple[str, str], bool] = {}
+        for member in self.members.get(key, ()):
+            for src, heuristic in self.stores.get(member, {}).items():
+                found[(src, "stores")] = found.get((src, "stores"), True) and heuristic
+        node = self.rep.get(key)
+        if node is not None and node.kind == "state":
+            twin = self.twin(node)
+            if twin is not None:
+                edges, _ = graph_store.edges_to(self.conn, twin.id, ["calls", "renders"], ENTITIES_MAX)
+                for edge in edges:
+                    if edge.src != twin.id:
+                        found[(edge.src, edge.kind)] = edge.confidence == "heuristic"
+        return [(src, kind, heuristic) for (src, kind), heuristic in sorted(found.items())]
+
+    def count(self, key: str) -> int:
+        return len({src for src, _, _ in self.code(key)})
+
+    def file_id(self, path: str) -> str:
+        return _file_id(self.conn, path, self.files)
+
+
+def _code_node(conn: sqlite3.Connection, src: str) -> Node | None:
+    found = graph_store.node(conn, src)
+    if found is None or found.trust == "model" or found.kind not in ("symbol", "file"):
+        return None
+    return found
+
+
+def _entry_points(walk: _Domain, code: list[Node], nodes: dict[str, DNode], edges: dict[tuple[str, str, str], DEdge]
+                  ) -> None:
+    """The entry points the walk in reaches from each code node (§5): a `reaches` edge from each route of a
+    `DOMAIN_GROUPS` kind to the code it reaches, dashed when no path of exact hops leads there. The routes are the
+    store's nodes, labelled from their checked keys."""
+    order = {kind: at for at, (_, kinds) in enumerate(DOMAIN_GROUPS) for kind in kinds}
+    if len(code) > DOMAIN_CODE_MAX:
+        walk.stopped = True
+    for node in code[:DOMAIN_CODE_MAX]:
+        sub = flow(walk.conn, Target(node), DOMAIN_DEPTH, DOMAIN_WALK_NODES, None, "", direction="in")
+        walk.stopped = walk.stopped or sub.stopped
+        exact = {node.id}
+        grew = True
+        while grew:  # the nodes a path of exact hops leads from: an edge runs from the caller to the node it was found from
+            grew = False
+            for e in sub.edges:
+                if e.dst in exact and e.src not in exact and not e.heuristic:
+                    exact.add(e.src)
+                    grew = True
+        for dn in sorted(sub.nodes, key=lambda n: n.key):
+            found = graph_store.node(walk.conn, dn.key) if dn.kind == "route" else None
+            kind = _route_kind(found.name) if found is not None else ""
+            if found is None or found.trust == "model" or kind not in order:
+                continue
+            nodes.setdefault(found.id, DNode(found.id, "route", _entry_label(found), 2, path=_path(found), line=found.line))
+            edges[(found.id, node.id, "reaches")] = DEdge(found.id, node.id, "reaches", "", found.id not in exact)
+
+
+def _docs(walk: _Domain, kept: list[DNode], room: int) -> tuple[list[DNode], list[DEdge], int]:
+    """For each kept entity at most `WHY_PER_NODE` docs or sections that explain it or its file (`graph_store.why`, in
+    the order of `WHY_ORDER`), each drawn once, with a `specifies` edge to the entity. At most `room` docs are drawn; the
+    rest are counted. No doc text is read."""
+    drawn: dict[str, DNode] = {}
+    edges: list[DEdge] = []
+    left = 0
+    for entity in kept:
+        if entity.key not in walk.rep:
+            continue
+        ids = list(walk.members.get(entity.key, [entity.key]))
+        paths = {walk.rep[m].path for m in ids if m in walk.rep} | {walk.rep[entity.key].path}
+        ids += [fid for fid in (walk.file_id(p) for p in sorted(paths)) if fid]
+        try:
+            groups = graph_store.why(walk.conn, list(dict.fromkeys(ids)))
+        except (sqlite3.Error, graph_store.Unusable):
+            continue
+        found: dict[str, Node] = {}
+        for group, _ in WHY_ORDER:
+            if group not in ("specs", "docs"):
+                continue
+            for row in groups.get(group, ([], 0))[0]:
+                if row.kind in ("doc", "section") and row.trust != "model":
+                    found.setdefault(row.id, row)
+        for row in list(found.values())[:WHY_PER_NODE]:
+            if row.id not in drawn:
+                if len(drawn) >= room:
+                    left += 1
+                    continue
+                drawn[row.id] = DNode(row.id, row.kind, _label(row), 2, path=_path(row), line=row.line)
+            edges.append(DEdge(row.id, entity.key, "specifies", "", False))
+    return list(drawn.values()), edges, left
+
+
+def domain(conn: sqlite3.Connection, root: Target | None, max_nodes: int, *, why: bool = False) -> Subgraph:
+    """The domain view (K9e §5): the entities (every table, client store and entity class) and the `has` edges between
+    them, each entity's code collapsed to one `N code` count node. With a `root`, only that entity and the entities one
+    `has` away, with the root's own code, and the entry points (routes, screens, messages) the walk in reaches from that
+    code, each joined to it by a `reaches` edge. `source` says where an entity comes from. With `why`, the docs that
+    specify each drawn entity are nodes too. The cut keeps the root, its `has` neighbours and its code first."""
+    walk = _Domain(conn)
+    target = walk.key.get(root.node.id, "") if root is not None and root.node is not None else ""
+    if root is not None and not target:
+        return Subgraph("domain", (), (), (_indexed(conn, ""),), walk.stopped)
+    if root is None:
+        keys = sorted(walk.rep)
+    else:
+        near = {b if a == target else a for a, b in walk.has if target in (a, b)}
+        keys = [target, *sorted(near)]
+    nodes: dict[str, DNode] = {}
+    for key in keys:
+        node = walk.rep[key]
+        nodes[key] = DNode(key, node.kind, walk.label[key], 0 if key == target or root is None else 1, path=_path(node),
+                           line=node.line, source=_source(node))
+    edges: dict[tuple[str, str, str], DEdge] = {}
+    for (a, b), heuristic in sorted(walk.has.items()):
+        if a in nodes and b in nodes:
+            edges[(a, b, "has")] = DEdge(a, b, "has", "", heuristic)
+    first: list[str] = []
+    if root is not None:
+        first = list(nodes)
+    code_nodes: list[Node] = []
+    for key in keys:
+        if key == target:
+            for src, kind, heuristic in walk.code(key):
+                found = _code_node(conn, src)
+                if found is None:
+                    continue
+                if found.id not in nodes:
+                    nodes[found.id] = DNode(found.id, found.kind, clean_label(found), 1, path=_path(found), line=found.line)
+                    code_nodes.append(found)
+                    first.append(found.id)
+                edges[(found.id, key, kind)] = DEdge(found.id, key, kind, "", heuristic)
+        else:
+            n = walk.count(key)
+            if n:
+                more_key = "more:" + key
+                nodes[more_key] = DNode(more_key, "more", f"{n} code", 1)
+                edges[(more_key, key, "stores")] = DEdge(more_key, key, "stores", "", False, count=n)
+    if root is not None:
+        _entry_points(walk, code_nodes, nodes, edges)
+    kept, kept_edges, more, dropped = cut(list(nodes.values()), list(edges.values()), max_nodes, first)
+    if why:
+        entity_nodes = [n for n in kept if n.key in walk.rep]
+        docs, doc_edges, left = _docs(walk, entity_nodes, max(max_nodes - len(kept), 0))
+        kept.extend(docs)
+        kept_edges.extend(doc_edges)
+        more += left
+    return Subgraph("domain", tuple(kept), tuple(kept_edges), (_indexed(conn, ""),), walk.stopped, more=more, dropped=dropped)
+
+
+def clean_label(node: Node) -> str:
+    """A code node's label: a symbol's name, a file's own label."""
+    from agentflow.graph_diagram import clean
+
+    return clean(node.name) if node.kind == "symbol" else _label(node)
 
 
 def repos(links: graph_links.LinkSet) -> Subgraph:

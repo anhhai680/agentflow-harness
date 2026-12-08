@@ -627,6 +627,13 @@ def test_search_uses_at_most_query_tokens_words(conn):
     assert len(gs.search(conn, "zzz " + many)) == 1
 
 
+def test_search_drops_stop_words_from_the_query_but_never_leaves_it_empty(conn):
+    gs.replace_graph(conn, "a.py", [node("a.py", text="pack")], [])
+    gs.replace_graph(conn, "b.py", [node("b.py", text="the the the the")], [])
+    assert [h.node.path for h in gs.search(conn, "the pack")] == ["a.py"]  # "the" no longer pulls b.py in
+    assert [h.node.path for h in gs.search(conn, "the")] == ["b.py"]  # only stop words: searched as written
+
+
 HOSTILE = ["", '"', "* OR NEAR(", "a" * 5000, "'; DROP TABLE nodes; --", "\x00", 'run" OR "x', "AND OR NOT", "col:run", "run*", "^run", "(", "run -cap"]
 
 
@@ -1362,6 +1369,17 @@ def test_distinct_ends(conn):
     assert gs.distinct_ends(conn, "tests", "src", 1) == (["s1"], 2)
     with pytest.raises(ValueError):
         gs.distinct_ends(conn, "tests", "origin", 10)
+
+
+def test_edges_of_one_kind_one_per_pair_exact_first_sorted_and_capped(conn):
+    _edge_rows(conn, ("b", "c", "has", "heuristic", "o2"), ("b", "c", "has", "exact", "o1"), ("a", "z", "has", "heuristic", "o"),
+               ("a", "c", "calls", "exact", "o"), ("a", "m", sqlite3.Binary(b"A"), "exact", "o"))
+    out, total = gs.edges_of(conn, "has", 10)
+    assert [(e.src, e.dst, e.confidence, e.origin) for e in out] == [("a", "z", "heuristic", "o"), ("b", "c", "exact", "o1")]
+    assert total == 2
+    small, total = gs.edges_of(conn, "has", 1)
+    assert [(e.src, e.dst) for e in small] == [("a", "z")] and total == 2
+    assert gs.edges_of(conn, "stores", 10) == ([], 0)
 
 
 def _put_node(conn, ident, kind, path, line=1, trust="code"):

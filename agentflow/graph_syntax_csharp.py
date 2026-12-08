@@ -59,6 +59,7 @@ The worker process imports this module, so it uses the standard library and `gra
 
 from __future__ import annotations
 
+from agentflow.graph_bind_csharp import is_snapshot
 from agentflow.graph_bind_csharp import read as read_bind
 from agentflow.graph_http import inline_handler
 from agentflow.graph_http_csharp import read as read_http
@@ -71,6 +72,7 @@ from agentflow.graph_model import (
     MAX_BINDS,
     MAX_DEFS,
     MAX_IMPORTS,
+    MAX_NOTES,
     MAX_REFS,
     MAX_WIRES,
     NAME_MAX,
@@ -83,6 +85,7 @@ from agentflow.graph_model import (
     module,
     text,
 )
+from agentflow.graph_schema import snapshot
 from agentflow.graph_syntax_base import Base, cut_rows, field
 
 TYPES = frozenset(("class_declaration", "struct_declaration", "interface_declaration", "record_declaration",
@@ -180,7 +183,7 @@ class Walk(Base):
 
     # --- the whole file ---
 
-    def facts(self, root) -> Facts:
+    def facts(self, root, path: str = "") -> Facts:
         self.scan(root)
         self.walk_types()
         self.walk_references()
@@ -208,9 +211,15 @@ class Walk(Base):
         bound, dropped = read_bind(self, root)
         notes.extend(f"{name}: {n}" for name, n in dropped.items())
         wires = cut_rows(mvc.wires + bound, MAX_WIRES, "wires", notes)  # the views first, then the bindings
+        tables: tuple = ()
+        fks: tuple = ()
+        if is_snapshot(self, root, path):  # only an EF Core model snapshot is read for tables, and by the schema reader
+            snap = snapshot(self.body.decode("utf-8", "replace"))
+            tables, fks = snap.tables, snap.fks
+            notes = (notes + list(snap.notes))[:MAX_NOTES]
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), package=package,
                      notes=tuple(notes), routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds),
-                     wires=tuple(wires), conventions=tuple(mvc.conventions), actions=tuple(mvc.actions))
+                     wires=tuple(wires), conventions=tuple(mvc.conventions), actions=tuple(mvc.actions), tables=tables, fks=fks)
 
     def unique_defs(self) -> list[Def]:
         """The definitions in document order, an overload's later ones left out."""

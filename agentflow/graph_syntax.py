@@ -65,6 +65,7 @@ from agentflow.graph_model import (
     MAX_IMPORTS,
     MAX_REFS,
     MAX_WIRES,
+    STATES_MAX,
     Bind,
     Def,
     Facts,
@@ -76,6 +77,7 @@ from agentflow.graph_model import (
 )
 from agentflow import graph_syntax_csharp, graph_syntax_go, graph_syntax_java
 from agentflow.graph_bind_script import read as read_wires
+from agentflow.graph_bind_script import states as read_states
 from agentflow.graph_http import inline_handler
 from agentflow.graph_http_script import RouterMap, handler_argument, routers
 from agentflow.graph_http_script import read as read_http
@@ -162,8 +164,8 @@ def available() -> dict[str, str]:
 def extract(path: str, data: bytes, lang: str) -> Facts:
     """The definitions, imports and references in the `lang` source `data`. Pure; never raises.
 
-    `path` is the file's name: the parser never sees it, and only the TypeScript and JavaScript walker reads it (a page's
-    route follows from where its file is).
+    `path` is the file's name: the parser never sees it, and only the TypeScript and JavaScript walker (a page's route follows
+    from where its file is) and the C# walker (an EF Core model snapshot is found by its name) read it.
     """
     try:
         parser = _load().get(lang) if lang in _GRAMMARS else None
@@ -173,7 +175,7 @@ def extract(path: str, data: bytes, lang: str) -> Facts:
         body = data[len(codecs.BOM_UTF8):] if data.startswith(codecs.BOM_UTF8) else data
         root = parser.parse(body).root_node
         walker = _WALKERS[lang](body, lang, data.count(b"\n") + 1)
-        return walker.facts(root, path) if isinstance(walker, _Walk) else walker.facts(root)
+        return walker.facts(root, path) if isinstance(walker, (_Walk, graph_syntax_csharp.Walk)) else walker.facts(root)
     except Exception as exc:  # the contract is "never raises": whatever a parser bug throws is one note
         return empty(lang, type(exc).__name__)
 
@@ -250,8 +252,12 @@ class _Walk(Base):
         bound, dropped = read_wires(self, root, imports)
         notes.extend(f"{name}: {n}" for name, n in dropped.items())
         wires = cut_rows(bound, MAX_WIRES, "wires", notes)
+        found, dropped = read_states(self, root, imports)
+        notes.extend(f"{name}: {n}" for name, n in dropped.items())
+        client_states = cut_rows(found, STATES_MAX, "states", notes)
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), notes=tuple(notes),
-                     routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds), wires=tuple(wires))
+                     routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds), wires=tuple(wires),
+                     states=tuple(client_states))
 
     def kept(self, name: str, scope: str, how: str, known: set[str]) -> bool:
         """Whether a noted reference is a fact: its first part is an import or a definition of this file; or it is built,

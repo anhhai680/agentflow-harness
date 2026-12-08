@@ -44,9 +44,12 @@ NO_LINKS_OFF = "cross-repository links are off (workspace.graph)"
 NO_LINKS = "no links yet: run `agentflow graph build --all`"
 LIVE_NOTE = "This run joins the index after it ends and the next `agentflow graph build`."
 TARGET_MAX = graph_walk.TEXT_MAX
-NAMES = ("view", "target", "max", "depth", "direction", "cluster")
+NAMES = ("view", "target", "max", "depth", "direction", "cluster", "expand", "why")
 VIEWS = graph_walk.VIEWS + ("neighbours",)  # `neighbours` is a route view, not a walk
-MAP_VIEWS = ("repos", "module", "neighbours")  # the views that default to `MAP_MAX_NODES` and take a `cluster`
+MAP_VIEWS = ("repos", "module", "neighbours", "domain")  # the views that default to `MAP_MAX_NODES` and take a `cluster`
+OPTIONAL_TARGET = ("module", "domain")  # the views whose `target` may be left out (K9e §7)
+WHY_VIEWS = ("flow", "domain")  # the views that take `why`
+EXPAND_COUNT = f"expand may be sent at most {graph_walk.EXPAND_MAX} times"
 UNKNOWN_NODE = "unknown node"
 NO_NODE = "no such node in the index"
 NOT_SET_UP = "not set up here"
@@ -54,7 +57,8 @@ NODE_NAMES = ("id",)
 CHOICE_NAMES = ("list", "repo")
 NO_REPO = "no such repository in the workspace"
 NOT_SERVING = "repo must be the repository this route serves"
-KEY_KINDS = ("route", "package")  # the node kinds whose stored name is a key
+KEY_KINDS = ("route", "package", "table")  # the node kinds whose stored name is a key
+RELATIONS_MAX = 20  # the far ends of one edge kind and side that a node's `relations` hold
 CONFIDENCES = ("exact", "heuristic")
 DEGREE_COUNT_MAX = 10_000  # a node's count of one edge kind (or one confidence) is cut here
 FRESH_ROWS = 20  # the most index rows `freshness` lists
@@ -79,6 +83,15 @@ def _whole(text: str, low: int, high: int) -> int | None:
     return number if low <= number <= high else None
 
 
+def _encodable(text: str) -> bool:
+    """Whether `text` is valid UTF-8 text: a lone surrogate (which no path of the index has) is not."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class Params:
     view: str
@@ -87,11 +100,14 @@ class Params:
     max_nodes: int
     direction: str
     cluster: str
+    expand: tuple[str, ...] = ()  # `<dir>/` values: normalised, deduplicated, in the order sent
+    why: bool = False
 
 
 def _params(query: dict[str, list[str]]) -> Params | str:
     """The checked parameters of a diagram request, or the one-line reason it is refused (400). The checks run in the
-    order the K9v spec §2 lists, and no browser value is echoed."""
+    order of the K9v spec §2 and the K9e spec §7, and no browser value is echoed. Nothing here opens a store: `expand`
+    is checked as text only (`graph_walk.normal_expand`), and a held directory is checked after the store opens."""
     for name in sorted(query):
         if name not in NAMES:
             return f"unknown parameter {name}"
@@ -108,8 +124,12 @@ def _params(query: dict[str, list[str]]) -> Params | str:
         return "the repos view takes no target"
     if "cluster" in query and view not in MAP_VIEWS:
         return f"the {view} view takes no cluster"
+    if "expand" in query and view != "module":
+        return f"the {view} view takes no expand"
+    if "why" in query and view not in WHY_VIEWS:
+        return f"the {view} view takes no why"
     target = ""
-    if view != "repos":
+    if view != "repos" and not (view in OPTIONAL_TARGET and "target" not in query):
         found = _one(query, "target")
         if found is None:
             return "send exactly one target"
@@ -142,7 +162,19 @@ def _params(query: dict[str, list[str]]) -> Params | str:
         cluster = _one(query, "cluster")
         if cluster not in graph_diagram.CLUSTERS:
             return f"cluster must be one of {', '.join(graph_diagram.CLUSTERS)}"
-    return Params(view, target, depth, max_nodes, direction, cluster)
+    if "why" in query and _one(query, "why") != "1":
+        return "why must be 1"
+    expand: list[str] = []
+    if "expand" in query:
+        if len(query["expand"]) > graph_walk.EXPAND_MAX:
+            return EXPAND_COUNT
+        for value in query["expand"]:
+            prefix = graph_walk.normal_expand(value)
+            if prefix is None or not _encodable(prefix):
+                return graph_walk.EXPAND_HELD_TEXT
+            if prefix not in expand:
+                expand.append(prefix)
+    return Params(view, target, depth, max_nodes, direction, cluster, tuple(expand), "why" in query)
 
 
 def _lookup(conn: sqlite3.Connection, text: str) -> Node | tuple[int, str]:
@@ -333,13 +365,24 @@ def diagram(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
                     return found[0], {"error": found[1]}
                 sub = graph_walk.neighbours(conn, found, max_nodes)
             else:
-                found = graph_walk.resolve(conn, view, target)
+                if view == "domain" and not _encodable(target):  # no entity has a lone surrogate in its name
+                    return 404, {"error": graph_walk.NO_ENTITY}
+                found = graph_walk.resolve(conn, view, target) if target or view not in OPTIONAL_TARGET else None
                 if isinstance(found, graph_walk.Missing):
+                    if view == "domain":  # the fixed text: the typed one is never echoed
+                        return 404, {"error": graph_walk.NO_ENTITY}
                     return (404 if found.message.startswith("no such target") else 400), {"error": found.message}
                 if isinstance(found, graph_walk.Ambiguous):
                     return 200, {"candidates": list(found.candidates)}
                 if view == "module":
-                    sub = graph_walk.module(conn, found, depth, max_nodes)
+                    if checked.expand:
+                        if found is not None and found.node is not None:
+                            return 400, {"error": graph_walk.EXPAND_DIR_TEXT}
+                        if not all(graph_walk.expand_held(conn, value) for value in checked.expand):
+                            return 400, {"error": graph_walk.EXPAND_HELD_TEXT}
+                    sub = graph_walk.module(conn, found, depth, max_nodes, expand=checked.expand)
+                elif view == "domain":
+                    sub = graph_walk.domain(conn, found, max_nodes, why=checked.why)
                 elif view == "trace":
                     sub = graph_walk.trace(conn, found, max_nodes)
                 else:
@@ -347,7 +390,7 @@ def diagram(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
                     here = graph_workspace.member_id(pack.checkout_root(repo))
                     with graph_workspace.siblings(here) as opener:  # K9d: it gives None itself inside a run
                         sub = graph_walk.flow(conn, found, depth, max_nodes, links, here, direction=direction,
-                                              siblings=opener)
+                                              why=checked.why, siblings=opener)
                     attrs = _link_attrs(links, here, (n.key for n in sub.nodes if n.kind == "link"))
         finally:
             conn.close()
@@ -376,6 +419,32 @@ def _degrees(conn: sqlite3.Connection, node_id: str) -> tuple[dict[str, dict[str
     return degree, confidence
 
 
+def _relations(conn: sqlite3.Connection, found: Node, ents: graph_walk.Entities | None) -> dict | None:
+    """A node's relations (K9e §8): for a `table`, a `state` and an entity symbol (one of `ents`), its stored edges of each
+    kind and side as at most `RELATIONS_MAX` far ends (kind, cleaned label, and the id only of a kind a click may draw);
+    `None` for any other node. `model`-trust and `pr` far ends are dropped before the count, and `more` counts the kept
+    far ends past the cap and the rows the read cap left unread."""
+    if found.kind not in ("table", "state") and not (ents is not None and found.id in ents.symbols):
+        return None
+    sides: dict[str, dict] = {}
+    for side, read in (("out", graph_store.edges_from), ("in", graph_store.edges_to)):
+        kinds: dict[str, dict] = {}
+        for kind in EDGE_KINDS:
+            edges, total = read(conn, found.id, [kind], cap=graph_store.NEIGHBOURS_MAX)
+            kept: list[tuple[str, str, Node]] = []
+            for edge in edges:
+                far = graph_store.node(conn, edge.dst if side == "out" else edge.src)
+                if far is not None and far.trust != "model" and far.kind != "pr":
+                    kept.append((graph_diagram.clean(graph_walk.node_label(far)), far.id, far))
+            if kept:
+                kept.sort(key=lambda item: item[:2])
+                rows = [{"id": far.id if far.kind in graph_diagram.CLICKABLE else "", "kind": far.kind, "label": label}
+                        for label, _, far in kept[:RELATIONS_MAX]]
+                kinds[kind] = {"rows": rows, "more": len(kept) - len(rows) + total - len(edges)}
+        sides[side] = kinds
+    return sides
+
+
 def _details(conn: sqlite3.Connection, found: Node) -> dict:
     """The details panel's model of one store node (K9v §3): only cleaned or checked values, never the node's `text`, an
     id, or a path of this machine."""
@@ -387,7 +456,8 @@ def _details(conn: sqlite3.Connection, found: Node) -> dict:
     return {"id": found.id, "kind": found.kind, "label": graph_walk.node_label(found), "path": path, "line": line,
             "key": key, "signature": graph_diagram.clean(found.signature, 80) if found.kind == "symbol" else "",
             "repo": "", "indexed": asdict(graph_walk._indexed(conn, "")), "degree": degree,
-            "confidence": confidence, "route": None if split is None else {"method": split[0], "template": split[1]}}
+            "confidence": confidence, "route": None if split is None else {"method": split[0], "template": split[1]},
+            "relations": _relations(conn, found, graph_walk.entities(conn) if found.kind == "symbol" else None)}
 
 
 def node(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tuple[int, dict]:
@@ -460,9 +530,9 @@ def choices(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
             return 400, {"error": "the repos list takes no repo"}
     else:
         found = _one(query, "repo")
-        if found is None:
+        if found is None and (listed != "entities" or "repo" in query):  # `entities` alone may leave `repo` out
             return 400, {"error": "send exactly one repo"}
-        wanted = found
+        wanted = found or ""
     if cfg is None:
         return 409, {"error": NOT_SET_UP}
     if not cfg.graph.enabled:
@@ -472,6 +542,8 @@ def choices(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
         with _open_stores(repo, cfg) as (members, stores):
             return 200, graph_choices.choices(listed, stores, None, members)
     own = graph_workspace.member_id(checkout)
+    if listed == "entities" and "repo" not in query:
+        wanted = own
     if wanted not in {own} | graph_workspace.linked_ids():  # only the ids of the repos list, computed with no store open
         return 404, {"error": NO_REPO}
     if wanted != own:

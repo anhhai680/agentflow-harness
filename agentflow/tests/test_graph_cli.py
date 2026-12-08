@@ -1345,7 +1345,8 @@ def test_diagram_no_index(repo, capsys):
 @pytest.mark.parametrize("tail", [
     ["module", "pkg/cap.py", "--max-nodes", "0"], ["module", "pkg/cap.py", "--max-nodes", "301"],
     ["repos", "--max-nodes", "0"], ["module", "pkg/cap.py", "--depth", "4"], ["flow", "lease", "--depth", "9"],
-    ["flow", "lease", "--depth", "0"], ["repos", "pkg"], ["module"], [],
+    ["flow", "lease", "--depth", "0"], ["repos", "pkg"], ["flow"], ["trace"], [], ["module", "pkg", "--why"],
+    ["domain", "--depth", "1"], ["module", "--expand", "../x"], ["domain", "--expand", "pkg"],
 ])
 def test_diagram_argparse_bounds(indexed, tail):
     with pytest.raises(SystemExit) as raised:
@@ -1373,6 +1374,87 @@ def test_diagram_missing_and_ambiguous(repo, capsys):
         lines = out.splitlines()
         assert code == 1 and lines[0] == "error: more than one node matches; name one of:"
         assert len(lines) == 3 and lines[1:] == sorted(lines[1:]) and all("#lease" in line for line in lines[1:])
+
+
+@pytest.fixture
+def prisma_repo(repo, capsys) -> Path:
+    """The `repo` fixture with the `k9e-prisma` fixture committed and indexed."""
+    need_grammars()
+    root = Path(__file__).parent / "fixtures" / "graph" / "k9e-prisma"
+    for src in sorted(root.rglob("*")):
+        if src.is_file() and src.name != ".DS_Store":
+            target = repo / src.relative_to(root)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(src.read_bytes())
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", "prisma")
+    assert graph(capsys, "graph", "build")[0] == 0
+    return repo
+
+
+@pytest.mark.parametrize("target", ["table:orders", ""])
+def test_cli_domain_json_equals_view_domain(prisma_repo, capsys, target):  # K9e §9: one walk behind both
+    from agentflow import graph_view
+
+    cfg = load_config(prisma_repo / ".agentflow" / "config.yaml")
+    code, out = graph(capsys, "graph", "diagram", "domain", *([target] if target else []), "--json", "--max-nodes", "40")
+    status, api = graph_view.diagram(prisma_repo, cfg, {"view": ["domain"], "max": ["40"],
+                                                        **({"target": [target]} if target else {})})
+    assert (code, status) == (0, 200)
+    got = json.loads(out)
+    assert got["view"] == "domain" and any(n["kind"] == "table" and n["label"] == "orders" for n in got["nodes"]) and got["edges"]
+    assert got == api
+
+
+def test_cli_domain_target_that_is_no_entity_is_a_fixed_text(indexed, capsys):
+    code, out = graph(capsys, "graph", "diagram", "domain", "NotAnEntity")
+    assert (code, out.strip()) == (1, "error: no such entity in the index") and "NotAnEntity" not in out
+
+
+def test_cli_expand_more_than_eight_is_a_usage_error_before_any_store(repo, capsys):
+    assert not store_of(repo).exists()
+    argv = ["graph", "diagram", "module", *sum((["--expand", f"d{i}"] for i in range(9)), [])]
+    assert flow.main(argv) == 2
+    seen = capsys.readouterr()
+    assert seen.err.strip().endswith("error: expand may be sent at most 8 times") and seen.out == ""
+    assert not store_of(repo).exists()
+
+
+def test_cli_expand_refusals(indexed, capsys):
+    code, out = graph(capsys, "graph", "diagram", "module", "pkg/cap.py", "--expand", "pkg")
+    assert (code, out.strip()) == (1, "error: expand needs a directory target")
+    code, out = graph(capsys, "graph", "diagram", "module", "pkg", "--expand", "nothere")
+    assert (code, out.strip()) == (1, "error: expand must name a directory the index holds")
+    code, out = graph(capsys, "graph", "diagram", "module", "--expand", "pkg", "--json")
+    assert code == 0 and json.loads(out)["view"] == "module"
+
+
+def test_cli_module_without_a_target_is_the_whole_repository(indexed, capsys):
+    code, out = graph(capsys, "graph", "diagram", "module")
+    assert code == 0 and out.splitlines()[0] == "%% agentflow graph diagram module"
+
+
+OLD_MODULE_MERMAID = """\
+%% agentflow graph diagram module pkg
+flowchart LR
+  subgraph s0["module pkg"]
+    n0["file pkg/cap.py"]
+    n1["file pkg/slots.py"]
+  end
+  n2["file tests/test_cap.py"]
+  n0 -->|"imports"| n1
+  n0 -.->|"references"| n1
+  n2 -->|"imports"| n0
+  n2 -.->|"references"| n0
+  n2 -.->|"tests"| n0
+"""  # pasted from the output before K9e; the `%% indexed:` line (commit and date) is left out
+
+
+def test_cli_module_without_expand_is_unchanged(indexed, capsys):
+    code, out = graph(capsys, "graph", "diagram", "module", "pkg")
+    lines = out.splitlines()
+    assert code == 0 and lines[1].startswith("%% indexed: ")
+    assert "\n".join(lines[:1] + lines[2:]) + "\n" == OLD_MODULE_MERMAID
 
 
 def test_diagram_dash_C(indexed, tmp_path, monkeypatch, capsys):
