@@ -32,7 +32,8 @@ records are named here, not edited there"). In short:
 
 This spec also settles what the K9 proposal leaves to the slice: how tables, client state and `has` are stored, what
 the `domain` walk draws and cuts, when `module` collapses, `EXPAND_MAX`, the readers' limits, the new parameters'
-refusal texts and the `entities` list. Five points it cannot settle on its own are under "Open Questions".
+refusal texts and the `entities` list. Six points it cannot settle on its own are under "Open Questions" (the sixth
+from the API review).
 
 ## Objective
 
@@ -221,21 +222,36 @@ def domain(conn, root: Target | None, max_nodes: int, *, why: bool = False) -> S
   has a `has` edge in or out. A joined entity and table are one node: it has the symbol's key, the label
   `<Class> (<table>)`, and the table's `has` edges moved onto it. An entity class with no query, no relation and no
   table is not drawn. That is a known limit, and the playbook says so.
-- **The target.** A `target` must resolve, through today's `resolve`, to an entity, a table or a state node. Anything
-  else is `Missing`, and it is answered 404 `no such entity in the index`. With a target, the walk draws:
+- **The target** (API review). `resolve(conn, "domain", text)` takes, in this order, the first step that finds
+  something winning: a store node id (any text with `:`, looked up with `graph_store.node`); a `table:<name>` key (the
+  `table` nodes whose stored name equals the text); an exact name that `graph_store.search` finds among `symbol`,
+  `table` and `state` nodes. A path is never a domain target, and the text is never opened. The found nodes are then
+  kept only when they are entities (the "Entities" bullet above; a `table` joined to an entity counts as that entity). One
+  left is the `Target`. Several are `Ambiguous`, answered `{"candidates": [...]}` as today. None, a kind outside
+  `TAKES["domain"]` or a symbol that is no entity, is `Missing` with the fixed text `no such entity in the index`
+  (never the typed text, unlike the other views' `no such target` text), which `graph_view` answers 404 and the CLI
+  prints as its `error:` line. With a target, the walk draws:
   - the target and the entities it reaches over `has` in both directions, one hop;
   - the target's code (the source of each `stores` edge into the target or its joined table, and the callers of a state
     node's code twin), each with its edge;
   - the entry points of `DOMAIN_GROUPS` that `graph_walk.flow(direction="in", depth=DOMAIN_DEPTH)` reaches from that
-    code, each joined to the code it reaches by a view-only `reaches` edge. Like `link`, it is never stored. It is
-    `dashed` when a hop of that path was `heuristic`.
+    code, each joined to the code it reaches by a view-only `reaches` edge, from the entry point to the code. Like
+    `link`, it is never stored. Its `DEdge.heuristic` is true, so the answer's `dashed` is true, when a hop of that
+    path was `heuristic`. One entry point and one code node give one `reaches` edge with `count` 1.
 - **Count nodes** (Amendment 3). Every other drawn entity's code is one keyless `more` node per entity, labelled
-  `N code`, with a `stores` edge whose `count` is N. For the target only, the walk runs the in-walk, so a whole-domain
-  drawing stays cheap.
+  `N code`, with one `stores` edge from the count node to the entity whose `count` is N (the distinct sources of
+  `stores` edges into the entity or its joined table, plus a state's twin's callers). An entity with no code gets no
+  count node. For the target only, the walk runs the in-walk, so a whole-domain drawing stays cheap. A count node's
+  DNode `path` is `""`, so it has no `dir` cluster.
+- **`DNode.source`** (a new field, default `""`; C1 is additive): `orm` for an entity symbol (joined to a table or
+  not), `schema` for a `table` node that no entity joins, `state` for a `state` node, and `""` for every other node
+  (code, entry points, docs, count nodes). Only `domain` sets it.
 - **No target ("(all entities)").** Every entity and every `has` edge, with each entity's code collapsed as above.
 - **`why`.** For each drawn entity, at most `WHY_PER_NODE` of the docs or sections that `specifies` it or its file,
-  from the `specs` and `docs` rows of `WHY_ORDER`, are drawn as their own nodes with a `specifies` edge. A doc several
-  entities share is drawn once. No doc text is read.
+  from the `specs` and `docs` rows of `WHY_ORDER`, are drawn as their own nodes (the store's node, of its stored kind,
+  with a `key` only when that kind is `CLICKABLE`) with a `specifies` edge from the doc to the entity, the stored
+  direction. A doc several entities share is drawn
+  once. No doc text is read. A domain answer carries no per-node `why` pointers (§7); its docs are nodes.
 - **The cut.** It works as in §6: the target, its `has` neighbours and its code come first, then by degree.
 
 ### 6. `module` collapse and expand (`graph_walk.module`)
@@ -243,6 +259,18 @@ def domain(conn, root: Target | None, max_nodes: int, *, why: bool = False) -> S
 ```python
 EXPAND_MAX = 8
 def module(conn, root: Target | None, depth: int, max_nodes: int, *, expand: tuple[str, ...] = ()) -> Subgraph
+    # root None or expand non-empty: the collapsed form. root must then be None or a directory Target
+    #   (Target.prefix set); a node Target with expand raises ValueError.
+    # expand: each value "<dir>/" (repository-relative, no leading "/", no empty, "." or ".." segment), a prefix of
+    #   a path graph_store.files holds; more than EXPAND_MAX values or one the store doesn't hold raises ValueError.
+    #   graph_view, the CLI and MCP refuse both first, so a request never reaches the raise (K9v's `cluster` pattern).
+    #   Duplicates count once; a value that names no drawn dir node changes nothing.
+DIR_ATTRS = ("path", "files", "dirs")  # graph_diagram._ATTRS gains "dir": DIR_ATTRS
+# Subgraph gains (default empty, so every other walk is unchanged):
+    attrs: Mapping[str, Mapping[str, object]] = {}    # DNode.key -> a dir node's attrs, filled only by the collapsed form
+    dropped: tuple[tuple[str, int], ...] = ()         # (dir cluster label, nodes the walk's cut dropped there), sorted
+# Diagram gains `attrs` (copied from the Subgraph). as_json reads the `attrs` argument first (repo and link nodes, as
+# K9v), then Diagram.attrs (dir nodes), so the CLI's --json, which passes no argument, still gets a dir node's attrs.
 ```
 
 - **When it collapses.** The collapsed form is used when the target is absent ("(whole repository)", Amendment 6) or
@@ -252,21 +280,33 @@ def module(conn, root: Target | None, depth: int, max_nodes: int, *, expand: tup
   with `expand=<dir>`, so the dashboard always draws the collapsed form.
 - **The collapsed form.** The root is the target directory, or the repository's root. Its children are drawn: each
   file as itself, and each subdirectory as one `dir` node. A directory in `expand` is replaced by its own children, and
-  this repeats for nested `expand` values. A `dir` node is not a store node. It has `key` `""`, its repository-relative
-  `path`, the label of its last segment, and `attrs` of `{"files": N, "dirs": M}`. `CLICKABLE` doesn't gain it, so
-  `/api/graph/node` refuses it as today. The map's "Expand" on a `dir` node asks again with one more `expand`, never
-  `view=neighbours`.
+  this repeats for nested `expand` values. A `dir` node is not a store node. Its kind is `dir`, its answer `key` is
+  `""`, its DNode `path` is its repository-relative path (for the `dir` cluster), and its label is its last segment.
+  Its `attrs` are `{"path": "<dir>/", "files": N, "dirs": M}`: `path` is the same value the `dirs` choices row of that
+  directory carries as its `id` (Open Question 6), `files` the indexed files under it at any depth, and `dirs` its
+  direct subdirectories. `CLICKABLE` doesn't gain `dir`, so `/api/graph/node` refuses it as today. The map's "Expand"
+  on a `dir` node asks again with one more `expand=<attrs.path>`, never `view=neighbours`. The root itself is never a
+  node: an `expand` equal to the root changes nothing.
 - **Edges.** An edge between two drawn nodes is the sum of the file-level `imports`, `tests` and lifted `references`
   edges between the files under each, per kind, carried in `count`. An edge inside one node is dropped. A file outside
   the root that a root file reaches within `depth` hops is drawn as its top-level directory's `dir` node, or as itself
   when it sits at the repository's root.
-- **The cut** (also used by `domain`). Past `max_nodes`, the walk keeps the nodes with the highest degree. Degree is
-  counted over all the walk's edges, before the cut, and ties go to the node id. It keeps every edge between kept
-  nodes. Clusters are assigned before the cut, and each cluster's `more` counts its cut nodes. A cluster whose nodes
-  were all cut is still listed, with its count. A cut node with no cluster is counted in the answer's top-level `more`.
-  The Mermaid text keeps K6's one `more` node, as K9v left it.
+- **The cut** (also used by `domain`). It runs in the walk, so `build` receives at most `max_nodes` nodes and makes no
+  cut of its own. Past `max_nodes`, the walk keeps the nodes with the highest degree. Degree is counted over all the
+  walk's edges, before the cut, and ties go to the node id. It keeps every edge between kept nodes. Each cut node with
+  a `path` is counted under its `dir` cluster label (`graph_diagram`'s rule: the first `CLUSTER_DEPTH` segments of its
+  directory) in `Subgraph.dropped`, and `Subgraph.more` counts every cut node. In the answer:
+  - `more` keeps K9v's meaning: every node not drawn (`Subgraph.more`, plus `build`'s cut, which is 0 here).
+  - With `cluster=dir`, each listed cluster's `more` is its `dropped` count. A label whose nodes were all cut is still
+    listed, with its count, after the clusters that have kept nodes, ordered by count, then by label; `CLUSTERS_MAX`
+    still bounds the list, and a dropped count past it stays only in the top-level `more`.
+  - With `cluster=links`, clusters come from the kept edges only (K9v's propagation), so every cluster's `more` is 0
+    and the cut is reported by the top-level `more` alone.
+  - So the sum of the clusters' `more` is at most the top-level `more`. The Mermaid text keeps K6's one `more` node,
+    as K9v left it.
 - **The limits.** At most `EXPAND_MAX` `expand` values. Each must be a directory the store holds: a prefix of an
-  indexed file's path, checked against `graph_store.files`, and never opened or parsed as a filesystem path.
+  indexed file's path, checked against `graph_store.files`, and never opened or parsed as a filesystem path. A value
+  is taken with or without its trailing `/` and normalised to `<dir>/` before the check.
 
 ### 7. `GET /api/graph` (`graph_view.py`)
 
@@ -283,55 +323,128 @@ most once, except `expand`.
 | `why` | refused | refused | `1` | refused | refused | `1` |
 | `max` | default 150 | default 150 | default 60 | default 60 | default 150 | default 150 |
 
-**Refusals**, in K9v's order, with no browser value in any text:
+**Refusals** (API review: K9v §2's numbered order, each step gaining K9e's checks; each a 400 with
+`{"error": "<text>"}` and no browser value in any text):
 
-- `view must be one of repos, module, flow, trace, domain, neighbours`. This text gains `domain`, and a `Changed` line
-  says so.
-- `the <view> view takes no expand` and `the <view> view takes no why` (C3's generalised form).
-- `expand may be sent at most 8 times`, and `expand must name a directory the index holds`.
-- `why must be 1`.
-- 404 `no such entity in the index` for a domain target that is not an entity.
+1. A name not in `NAMES`: `unknown parameter <name>` (unchanged; `expand` and `why` are now names).
+2. `send exactly one view`, or `view must be one of repos, module, flow, trace, domain, neighbours`. This text gains
+   `domain`, and a `Changed` line says so.
+3. A parameter the view does not take, checked in this order: `unknown parameter depth` (K6's text; `domain` takes no
+   depth), `unknown parameter direction` (K9b's), `the repos view takes no target` (K6's), `the <view> view takes no
+   cluster` (K9v's; `flow` and `trace`), then `the <view> view takes no expand` (every view but `module`) and `the
+   <view> view takes no why` (every view but `flow` and `domain`).
+4. `target`: required for `flow`, `trace` and `neighbours` as today. For `module` and `domain` it may be absent, but a
+   sent one that is blank or repeated is `send exactly one target`. Too long: `target must be 1 to 512 characters`.
+5. The values: `depth`, `max`, `direction` and `cluster` keep their texts; then `why` blank, repeated or not `1`: `why
+   must be 1`; then `expand` sent more than `EXPAND_MAX` times: `expand may be sent at most 8 times`; then an `expand`
+   value that is blank, over 512 characters, starts with `/`, or has an empty, `.` or `..` segment: `expand must name
+   a directory the index holds` (checked with no store open).
+
+After the parameters pass, in K9v's order: 409 `OFF`; 404 `graph_report.NO_INDEX`; then the target:
+
+- `module`: a sent target resolves as today (`resolve`'s 404, 400 or `{"candidates": [...]}`). With `expand`, a target
+  that resolves to a node (a file, doc or package) rather than a directory is 400 `expand needs a directory target`.
+  Then each `expand` value is checked against `graph_store.files`: one the store doesn't hold is 400 `expand must name
+  a directory the index holds`.
+- `domain`: a sent target resolves by §5's rule: `{"candidates": [...]}` when ambiguous, else 404 `no such entity in
+  the index`, the fixed text, for every `Missing`.
 
 `view=module` with no target was a 400 (`send exactly one target`). It now draws the whole repository, and a `Changed`
 line says so.
 
-**The answer**, all additive:
+**The answer**, all additive. Every key below is present on every node and edge of every answer (K9v §2's rule),
+including `flow`'s, `trace`'s and the run page's trace:
 
-- `source` on every node: `orm`, `schema` or `state` in a `domain` answer, `""` elsewhere.
-- `why` (`[{"kind": "specifies", "ref": "path:line"}]`) on every node of a `flow` answer only when `why=1` was sent.
-  This is the per-node field K9v's Decision 13 moved to K9e.
-- `attrs` on a `dir` node.
-- The edge `kind` value `reaches` (view-only, like `link`).
-- `clusters[].more` filled.
+- `source` (a string) on every node: `DNode.source` (§5), so `orm`, `schema` or `state` only in a `domain` answer, and
+  `""` elsewhere.
+- `why` (a list) on every node: `[{"kind": "specifies", "ref": "path:line"}]`, the `DNode.why` pointers (C1's `Why`:
+  `kind` one of `specifies`, `decision`, `item`, `run`, `contract`; `ref` `SAFE_ID`-gated, at most 512 characters, at
+  most `WHY_PER_NODE` per node). It is filled only on a `flow` answer to `why=1`; otherwise it is `[]`. This is the
+  per-node field K9v's Decision 13 moved to K9e. A `domain` answer's `why=1` draws doc nodes instead (§5), so its
+  nodes' `why` stays `[]`.
+- `attrs` on a `dir` node: `{"path", "files", "dirs"}` (§6), every key present; `{}` on every node but `repo`,
+  `link` and `dir`, as today.
+- The node `kind` value `dir`, and the edge `kind` value `reaches` (view-only, like `link`). `count` on a module edge
+  between two collapsed nodes is the number of file-level edges it sums; on a domain count node's `stores` edge, the
+  number of code nodes it stands for.
+- `clusters[].more` filled, as §6's cut says.
 
-An answer to a query that sends no new parameter is unchanged, apart from the `source` key, which is `""` outside
-`domain`.
+An answer to a query that sends no new parameter is unchanged, apart from the `source` and `why` keys, which are `""`
+and `[]` there.
 
 `graph_diagram.CLICKABLE` gains `table` and `state`. `repo:` and `link:` keys still never reach the browser.
 
 ### 8. `/api/graph/node` and `/api/graph/choices`
 
-- **`/api/graph/node`** accepts `table` and `state` ids. For a `table`, a `state` or an entity symbol, the body gains
-  `relations`: `{"out": {"<edge kind>": [{"id", "kind", "label"}]}, "in": {...}}`. Each list is capped at
-  `RELATIONS_MAX = 20` per kind and direction, labels come from `node_label`, an id appears only when its kind is
-  `CLICKABLE`, and `model`-trust and `pr` nodes are dropped. Every other node's body is unchanged.
-- **`list=entities`** (`graph_choices.LISTS` gains it) lists the serving repository's entities in three groups:
-  "Entities", "Tables" and "Client state". The rows are cleaned and capped at `ROWS_MAX` with `more`. `repo` is
-  optional, sent at most once, and must be the serving repository's id (`repo must be the repository this route
-  serves`), as for the other lists. The page asks each chosen repository's scoped route
-  (`/api/repos/<id>/graph/choices?list=entities`) and merges the rows itself. This replaces C3's repeated `repo` (Open
-  Question 3), so no route opens a sibling's store for rows.
+- **`/api/graph/node`** accepts `table` and `state` ids (they are `CLICKABLE`); its parameters, refusals and their
+  order are K9v §3's, unchanged. The 200 body gains one key, `relations`, present in every body as `route` is (K9v §3:
+  every key present):
+
+  ```json
+  {"relations": {"out": {"has": {"rows": [{"id": "<store node id or \"\">", "kind": "table", "label": "<cleaned>"}],
+                                 "more": 0}},
+                 "in": {"stores": {"rows": [...], "more": 3}}}}
+  ```
+
+  - It is an object only for a `table` node, a `state` node and an entity symbol (§5's "Entities" rule), and `null`
+    for every other node, so every other body only gains `"relations": null`.
+  - The edges are the node's stored edges of every `EDGE_KINDS` kind (`contains` included), read by kind and
+    direction; a kind with no kept row is absent, and a side with none is `{}`. `rows` are the far ends, sorted by
+    `label`, then by store id, at most `RELATIONS_MAX = 20` per kind and side; `more` counts the kept far ends past
+    the cap. `model`-trust and `pr` far ends are dropped before the count.
+  - A row's `kind` is the far node's kind, its `label` is `graph_walk.node_label`'s, `clean`ed, and its `id` is the
+    far node's store id when its kind is `CLICKABLE` (the id the panel may ask for next), else `""`. A row carries no
+    path, signature, text or confidence; `degree` and `confidence` still give the store's counts.
+  - `key` for a `table` node is its `table:<name>` key (`KEY_KINDS` gains `table`); for a `state` node it is `""`.
+    `signature` stays `""` for both (only a symbol has one).
+- **`list=entities`** (`graph_choices.LISTS` gains it) lists the serving repository's entities. The answer is K9v §5's
+  body, with these rows and groups, in this order (a group with no rows is left out):
+  - **`Entities`**: the entity symbols, `kind: "symbol"`, `key: ""`, `label` `_flow_label`'s, or `<Class> (<table>)`
+    for one joined to a table (the same label the domain view draws).
+  - **`Tables`**: the `table` nodes that no entity joins, `kind: "table"`, `key` the checked `table:<name>` key,
+    `label` the table's name.
+  - **`Client state`**: the `state` nodes, `kind: "state"`, `key: ""`, `label` the store definition's name.
+
+  Every row's `id` is its store node id (what `view=domain&target=` takes), `inferred` is `false`, `counts` is
+  `{"files": 0, "routes": 0, "tests": 0}` and `indexed_on` is `""`. Each group is sorted by label, then by id.
+  `ROWS_MAX` and `more` count all groups together, as K9v's lists do, and `looked_for` is `""`.
+- **The route's checks** are K9v §5's table, with two changes: the list refusal reads `list must be one of repos,
+  dirs, entries, targets, entities` (a `Changed` line says so), and for `entities` `repo` may be absent. A sent `repo`
+  that is blank or repeated is `send exactly one repo`, and one that is not the serving repository's own id is 404
+  `no such repository in the workspace` or 400 `repo must be the repository this route serves`, as for the other
+  lists. The page asks each chosen repository's scoped route (`/api/repos/<id>/graph/choices?list=entities`) and
+  merges the rows itself. This replaces C3's repeated `repo` (Open Question 3), so no route opens a sibling's store
+  for rows.
 
 ### 9. The CLI and MCP
 
 - `agentflow graph diagram domain [TARGET] [--why] [--max-nodes N] [--json]` and `agentflow graph diagram module
-  [TARGET] [--expand DIR ...] [--max-nodes N] [--json]`. Both are refused inside a run, as every `graph diagram` is. The
-  CLI's default cap stays 60. More than `EXPAND_MAX` `--expand` values exits 2 with the route's text.
-  `graph diagram domain --json` with `--max-nodes N` gives the same nodes and edges as `view=domain&max=N` for the same
-  target.
-- MCP `graph_diagram` (`graph_mcp.check_arguments`) gains `domain` in `view`, `why` (a boolean) and `expand` (an array
-  of at most `EXPAND_MAX` strings), and runs them through `cmd_graph`. A call with no new argument returns what it did
-  before.
+  [TARGET] [--depth N] [--expand DIR ...] [--max-nodes N] [--json]`. Both are refused inside a run, as every `graph
+  diagram` is. The CLI's default cap stays 60. The contract (API review):
+  - `diagram_sub` gains a `domain` subparser. Its `TARGET` is optional (`nargs="?"`, default `""`; absent means all
+    entities), and it takes `--why` (`store_true`) and `--max-nodes`; no `--depth`. `module`'s `TARGET` becomes
+    optional the same way and it gains `--expand DIR` (`action="append"`, default `[]`, each value through
+    `_graph_path`). Because each view has its own subparser, `--expand` on another view and `--why` on another view are
+    argparse's own refusals (exit 2), as `--direction` is today.
+  - Checked before any store is opened, exit 2 with one `error:` line: more than `EXPAND_MAX` `--expand` values, `error:
+    expand may be sent at most 8 times`.
+  - Checked against the store, exit 1 with one `error:` line, as C2's `Missing` is: `error: expand needs a directory
+    target`, `error: expand must name a directory the index holds`, and for `domain` `error: no such entity in the
+    index`. A domain target that is `Ambiguous` prints C2's candidate lines, exit 1.
+  - `--json` prints `graph_diagram.as_json` as today, so `graph diagram domain --json --max-nodes N` gives the same
+    nodes and edges as `view=domain&max=N` for the same target, and `graph diagram module --json` gives a `dir` node's
+    `attrs` (§6).
+- MCP `graph_diagram` (`graph_mcp.check_arguments`, C4) gains `domain` in `view`'s enum, and two arguments:
+  - `expand`: `{"type": "array", "items": <the text schema>, "maxItems": EXPAND_MAX}`, `module` only. Its texts follow
+    `graph_impact`'s `path`: `expand must be a list of strings`, `expand takes at most 8 items`, `each expand must be a
+    string of at most <ARG_MAX> characters`, then `_graph_path`'s own text.
+  - `why`: `{"type": "boolean", "default": false}`, `domain` only, read with `_boolean`.
+  - On another view, each is the tool error `view <view> takes no expand` or `view <view> takes no why` (the MCP's
+    existing `view <view> takes no depth` form). `view module needs a target` and `view domain needs a target` are
+    never returned: both targets are optional. A call with no new argument returns what it did before, except that a
+    `module` call with no `target` now draws the whole repository instead of that error (a `Changed` line).
+  - The tool's description text gains `domain`. The store-side refusals are `cmd_graph`'s exit-1 lines, so they reach
+    the client as `isError` text, as today.
 - `graph show` and `graph query` list `table` and `state` nodes like any other. `graph card`, the context pack, the
   impact groups and the prompts read no new kind in this slice.
 
@@ -344,8 +457,11 @@ An answer to a query that sends no new parameter is unchanged, apart from the `s
   `#/graph/domain?repo=<id>&target=<id>[&why=1]`. A value that the lists don't hold is dropped and never echoed, as
   K9v does.
 - **"Why"** is a toggle that sends `why=1`. **"Colour by"** gains **source**, read from the node's `source`.
-- The Module bar's Directory list gains a first row, "(whole repository)", which sends no target. "Expand" on a `dir`
-  node sends `expand`. Past `EXPAND_MAX`, the button is disabled with a fixed line.
+- The Module bar's Directory list gains a first row, "(whole repository)", which sends no target (and so draws the
+  collapsed form with no `expand`). A directory row sends `target=<row id>&expand=<row id>`. "Expand" on a `dir` node
+  asks the same query again with one more `expand=<attrs.path>`, and the page replaces the drawn map with the answer
+  (it is not a `neighbours` merge). Past `EXPAND_MAX`, the button is disabled with a fixed line. "Expand" on any other
+  keyed node stays K9v's `view=neighbours` merge.
 - The details panel of a `table`, `state` or entity node lists `relations` out and in by edge kind, as text.
 - The cap line reads each cluster's `more`. Every label is set as text, and the `innerHTML` scan still passes.
 
@@ -359,7 +475,9 @@ An answer to a query that sends no new parameter is unchanged, apart from the `s
   - `database/migrations/*.php` files are read as `schema`;
   - an unqueried, unrelated entity class is not drawn.
 - `ARCHITECTURES.md` and `CLAUDE.md` gain `graph_schema.py`, the new kinds and the `domain` view.
-- A changelog `Added` line and two `Changed` lines (the view list text, and `view=module` with no target), plus the
+- A changelog `Added` line and three `Changed` lines (the view list text; the choices route's list text; and
+  `view=module`, `graph diagram module` and the MCP `module` call with no target drawing the whole repository instead
+  of refusing), plus the
   minor version bump in `pyproject.toml` and `pack.ENGINE_VERSION`.
 - No config key is added, so playbook §14 and `config_edit.py` don't change.
 - The PR body names the human follow-up of Amendment 1.
@@ -597,6 +715,18 @@ That is what the K9 Commands line `graph diagram module [TARGET]` and Amendment 
    - **A (recommended):** a `.php` file under `database/migrations/` is `schema` only. It loses its coarse PHP
      definitions, which in a migration are an anonymous class with `up` and `down`.
    - **B:** read it as both, which bumps `COARSE_VERSION` for every coarse language and re-reads them.
+6. **(spec_gap) How does the map name the directory a `dir` node's "Expand" opens?** (API review.) A `dir` node's
+   answer `key` is `""` (it is not `CLICKABLE`), and `as_json` sends no `path` (K9b's rule; K9v §1 says the cluster
+   label is the only path text in a diagram answer). Its label is only the last segment, so the page cannot build the
+   next `expand` value from the answer as specified. §6 and §7 assume A.
+   - **A (recommended):** a `dir` node's `attrs` carry `path`, the repository-relative `<dir>/`, the same value the
+     `dirs` choices row of that directory already sends as its `id`. No path text reaches the browser that the `dirs`
+     list doesn't already send, and the browser sends it back only as `expand`, which the server checks against
+     `graph_store.files`. This amends K9v §1's sentence for `dir` nodes, which is named here, not edited there.
+   - **B:** no path in the answer: the page keeps the `dirs` list it already read and maps a `dir` node to a row by its
+     cluster and label. Two directories with one name under one cluster label cannot be told apart.
+   - **C:** give a `dir` node a synthetic `dir:<path>` key and add `dir` to `CLICKABLE`, so `/api/graph/node` and
+     `neighbours` must learn to refuse a kind they would now be offered.
 
 ## Next step
 
