@@ -139,7 +139,7 @@ def test_reducers_keep_the_worktree_path():
                 "ts": "t3",
                 "path": "/w/r1",
                 "reason": "merged",
-                "trigger": "merge",
+                "trigger": "after_merge",
                 "freed_bytes": 123,
             },
         ]
@@ -149,7 +149,7 @@ def test_reducers_keep_the_worktree_path():
     assert state["worktree_removed"] == {
         "at": "t3",
         "reason": "merged",
-        "trigger": "merge",
+        "trigger": "after_merge",
         "freed_bytes": 123,
     }
     assert initial_state()["worktree_removed"] is None
@@ -370,8 +370,8 @@ def test_clean_records_a_tree_removed_by_hand(flow_repo, gh, monkeypatch):
 def test_clean_uses_the_runs_own_merge_without_gh(flow_repo, gh, monkeypatch):
     run = done_run(flow_repo, monkeypatch, state="OPEN")
     run.emit("pr_merged", key="ship/ci", url=URL, sha=gitops.head(tree_of(run)), method="squash")
-    assert clean(flow_repo, run, trigger="merge", read_gh=False) == "merged"
-    assert events_of(run, "worktree_removed")[-1]["trigger"] == "merge"
+    assert clean(flow_repo, run, trigger="after_merge", read_gh=False) == "merged"
+    assert events_of(run, "worktree_removed")[-1]["trigger"] == "after_merge"
     assert not tree_of(run).exists()
     assert gh_views(gh) == 0
 
@@ -388,7 +388,7 @@ def test_clean_reuses_a_merge_seen_by_an_earlier_look(flow_repo, gh, monkeypatch
 
 def test_clean_without_gh_and_no_known_merge_records_nothing(flow_repo, gh, monkeypatch):
     run = done_run(flow_repo, monkeypatch)
-    assert clean(flow_repo, run, trigger="merge", read_gh=False) == ""
+    assert clean(flow_repo, run, trigger="after_merge", read_gh=False) == ""
     assert not events_of(run, "worktree_kept") and not events_of(run, "worktree_removed")
     assert tree_of(run).exists() and gh_views(gh) == 0
 
@@ -475,7 +475,7 @@ def test_after_turn_removes_the_tree_of_a_run_that_merged_its_pr(flow_repo, gh, 
     wcr.after_turn(flow_repo.cfg, run)
     assert not tree_of(run).exists()
     [removed] = events_of(run, "worktree_removed")
-    assert (removed["trigger"], removed["reason"]) == ("merge", "merged")
+    assert (removed["trigger"], removed["reason"]) == ("after_merge", "merged")
     assert gh_views(gh) == 0
 
 
@@ -639,7 +639,7 @@ def test_queue_tick_sweeps_and_says_what_it_removed(flow_repo, monkeypatch):
 def removed_run(flow_repo, monkeypatch, freed=27 * 1048576):
     run = done_run(flow_repo, monkeypatch)
     run.emit("agent_session", key="build", session_id="sess-1")
-    run.emit("worktree_removed", path=run.state["worktree"], reason="merged", trigger="merge", freed_bytes=freed)
+    run.emit("worktree_removed", path=run.state["worktree"], reason="merged", trigger="after_merge", freed_bytes=freed)
     return run
 
 

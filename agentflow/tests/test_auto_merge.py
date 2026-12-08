@@ -198,7 +198,7 @@ def test_a_merged_run_loses_its_worktree(flow_repo, gh, notified):
     assert not tree.exists()
     assert str(tree) not in run_git(flow_repo.root, "worktree", "list", "--porcelain")
     [removed] = flow_repo.events(run, "worktree_removed")
-    assert (removed["trigger"], removed["reason"]) == ("merge", "merged")
+    assert (removed["trigger"], removed["reason"]) == ("after_merge", "merged")
     assert run.state["worktree"] == str(tree)  # the path stays in the record
     assert run_git(flow_repo.root, "branch", "--list", run.state["branch"]).strip() != ""  # the local branch stays
 

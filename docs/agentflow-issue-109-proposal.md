@@ -202,7 +202,7 @@ recorded as `worktree_kept(reason="error")` when the log can be written, and dro
 ### The triggers
 
 - **The run's own merge (`after_turn`):** at the end of `pipeline.advance`, when the run is `done` and
-  `auto_merge.merged_here(events)` holds, call `clean(..., trigger="merge", read_gh=False)`. The `pr_merged` event's
+  `auto_merge.merged_here(events)` holds, call `clean(..., trigger="after_merge", read_gh=False)`. The `pr_merged` event's
   `sha` is the PR's final head, because the merge was pinned to it with `--match-head-commit`. This path is never
   throttled. When the tree is kept, the sweep tries again later.
 - **The sweep (`sweep`):** the dashboard's `_refresh` and each `queue` tick call it. It takes a repository-wide,

@@ -40,7 +40,7 @@ LOCK_NAME = "worktree_cleanup.lock"  # under the runs root: held by a sweep pass
 
 def clean(cfg: Config, repo: Path, run: Run, trigger: str, read_gh: bool) -> str:
     """Check `run`'s worktree and remove it when `worktree_cleanup.verdict` says so. Returns the reason of the event
-    recorded (`worktree_removed` or `worktree_kept`), or "" when it recorded none. `trigger` is "merge", "sweep" or
+    recorded (`worktree_removed` or `worktree_kept`), or "" when it recorded none. `trigger` is "after_merge", "sweep" or
     "archived". `read_gh=False` decides from the run's own log only. Never raises."""
     try:
         return _clean(cfg, Path(repo), run, trigger, read_gh)
@@ -196,7 +196,7 @@ def after_turn(cfg: Config, run: Run) -> None:
     remove its tree, deciding from its own log (no `gh`). Never throttled, never raises."""
     try:
         if run.refresh()["status"] == "done" and auto_merge.merged_here(run.events.read()):
-            clean(cfg, Path(run.repo), run, "merge", read_gh=False)
+            clean(cfg, Path(run.repo), run, "after_merge", read_gh=False)
     except Exception:  # the cleanup is advice: the sweep is the second try
         pass
 
