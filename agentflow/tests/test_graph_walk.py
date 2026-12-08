@@ -612,6 +612,25 @@ def test_expand_opens_in_place_nested(small):
     assert [n.label for n in sub.nodes if n.key == "dir:src/a"] == ["a"]
 
 
+def test_a_lifted_reference_is_dropped_beside_an_import_between_the_same_nodes_and_kept_alone(small, monkeypatch):
+    node = lambda path: target(small, "module", path).node  # noqa: E731 - a throwaway lookup in a test
+    x, y, top = node("src/a/x.py"), node("src/b/y.py"), node("top.py")
+    real = graph_walk._links_of
+
+    def with_refs(conn, here):
+        linked, refs = real(conn, here)
+        # x -> y repeats the imports pair (src/a, src/b); top -> y is a pair with no import (top, src/b)
+        return linked, refs + ([(x, y)] if here.id == x.id else []) + ([(top, y)] if here.id == top.id else [])
+
+    monkeypatch.setattr(graph_walk, "_links_of", with_refs)
+    sub = graph_walk.module(small, None, 1, 60, expand=("src/",))
+    kinds = {(e.src, e.dst, e.kind) for e in sub.edges}
+    assert ("dir:src/a", "dir:src/b", "imports") in kinds
+    assert ("dir:src/a", "dir:src/b", "references") not in kinds
+    top_key = next(n.key for n in sub.nodes if n.path == "top.py")
+    assert (top_key, "dir:src/b", "references") in kinds
+
+
 def test_expand_that_names_no_drawn_dir_changes_nothing(small):
     plain = graph_walk.module(small, None, 1, 60)
     assert graph_walk.module(small, None, 1, 60, expand=("src/b/",)) == plain  # src is not open
