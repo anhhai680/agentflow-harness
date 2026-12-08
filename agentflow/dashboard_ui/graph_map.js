@@ -281,18 +281,25 @@ function mapLayout(answer, steps, start = {}, pinned = []) {
     }
     if (!moved) break;
   }
-  // Then the label boxes: two nodes whose circle-and-label boxes meet part along the axis they overlap least on.
+  // Then the label boxes: two nodes whose circle-and-label boxes meet part along the axis they overlap least on. The boxes
+  // go into flat arrays (half width, x of the centre, top, bottom) and the comparisons are inline, for the same reason as above.
+  const halfW = Float64Array.from(boxes, (b) => b.w / 2);
+  const midX = Float64Array.from(boxes, (b) => b.x + b.w / 2);
+  const topY = Float64Array.from(boxes, (b) => b.y);
+  const bottomY = Float64Array.from(boxes, (b) => b.y + b.h);
   for (let pass = 0; pass < SEPARATE_PASSES; pass++) {
     let moved = false;
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
         if (fixed[i] && fixed[j]) continue;
-        const bi = boxes[i];
-        const bj = boxes[j];
-        const ox = (bi.w + bj.w) / 2 + SEPARATE_GAP - Math.abs(x[i] - x[j] + (bi.x + bi.w / 2) - (bj.x + bj.w / 2));
-        const top = Math.max(y[i] + bi.y, y[j] + bj.y);
-        const bottom = Math.min(y[i] + bi.y + bi.h, y[j] + bj.y + bj.h);
-        const oy = bottom - top + SEPARATE_GAP;
+        const across = x[i] - x[j] + midX[i] - midX[j];
+        const ox = halfW[i] + halfW[j] + SEPARATE_GAP - (across < 0 ? -across : across);
+        if (ox <= 0) continue;
+        const ti = y[i] + topY[i];
+        const tj = y[j] + topY[j];
+        const bi = y[i] + bottomY[i];
+        const bj = y[j] + bottomY[j];
+        const oy = (bi < bj ? bi : bj) - (ti > tj ? ti : tj) + SEPARATE_GAP;
         if (ox <= 0 || oy <= 0) continue;
         const share = fixed[i] || fixed[j] ? 1 : 0.5;
         if (ox < oy) {

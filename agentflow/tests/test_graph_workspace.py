@@ -1434,13 +1434,15 @@ def test_repos_edges_equal_the_grouped_rows(workspace):  # success criterion 7
     set_up_http(workspace, "declared")
     held = gated_links()
     sub = graph_walk.repos(held)
-    expected = Counter((r.consumer, r.provider, r.grain, r.confidence) for r in held.rows
-                       if graph_impact.safe_row(r, held.repos))
-    assert any(grain == "http" for _, _, grain, _ in expected) and len(expected) >= 2  # the control has http and more
-    got = {(e.src, e.dst, e.kind, e.label, e.heuristic) for e in sub.edges}
-    assert len(got) == len(sub.edges)
-    assert got == {(f"repo:{c}", f"repo:{p}", "link", f"{grain} x{count}", conf == "heuristic")
-                   for (c, p, grain, conf), count in expected.items()}
+    rows = [r for r in held.rows if graph_impact.safe_row(r, held.repos)]
+    assert any(r.grain == "http" for r in rows) and len({r.grain for r in rows}) >= 2  # the control has http and more
+    pairs = Counter((r.consumer, r.provider) for r in rows)
+    got = {(e.src, e.dst, e.kind, e.label, e.heuristic, e.count) for e in sub.edges}
+    assert len(got) == len(sub.edges)  # one edge per pair, labelled with its distinct grains, dashed only if all heuristic
+    assert got == {(f"repo:{c}", f"repo:{p}", "link",
+                    ", ".join(sorted({r.grain for r in rows if (r.consumer, r.provider) == (c, p)})),
+                    all(r.confidence == "heuristic" for r in rows if (r.consumer, r.provider) == (c, p)), count)
+                   for (c, p), count in pairs.items()}
     stray = next(n for n in sub.nodes if n.key == f"repo:{workspace.stray_id}")
     assert stray.label == "repo stray" and stray.kind == "repo" and stray.layer == 0
     assert not any(workspace.stray_id in (e.src, e.dst) for e in sub.edges)  # a repository with no row is still a node
@@ -1455,11 +1457,11 @@ def test_repos_drops_undeclared_http(workspace):
     write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["app -> lib"])
     relink()
     assert any(r.grain == "http" for r in links().rows)
-    assert any(e.label.startswith("http ") for e in graph_walk.repos(gated_links()).edges)
+    assert any("http" in e.label.split(", ") for e in graph_walk.repos(gated_links()).edges)
     write_user([workspace.lib, workspace.app, workspace.stray], graph=True)  # the line is gone; the links file is not
     assert any(r.grain == "http" for r in links().rows)
     sub = graph_walk.repos(gated_links())
-    assert not any(e.label.startswith("http ") for e in sub.edges) and sub.edges  # the other grains stay
+    assert not any("http" in e.label.split(", ") for e in sub.edges) and sub.edges  # the other grains stay
 
 
 def test_repos_drops_a_share_none_member_read_now(workspace):

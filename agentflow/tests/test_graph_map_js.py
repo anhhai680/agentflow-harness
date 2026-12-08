@@ -105,7 +105,7 @@ def test_layered_positions_swap_for_a_trace():
     nodes = [{**node(0), "layer": 2, "order": 3}]
     got = js(MAP, "[layeredPositions(args.a), layeredPositions(args.b)]",
              {"a": small(nodes, view="flow"), "b": small(nodes, view="trace")})
-    assert got == [{"n0": [400, 180]}, {"n0": [600, 120]}]
+    assert got == [{"n0": [520, 210]}, {"n0": [780, 140]}]  # LAYER_X 260, LAYER_Y 70
 
 
 def test_radius_steps():
@@ -359,7 +359,7 @@ def test_hidden_kinds_hide_nodes_and_the_legend_toggles_them():
 def test_layers_layout_uses_the_layered_positions():
     nodes = [{**node(0), "layer": 1, "order": 2}, {**node(1), "layer": 0, "order": 0}]
     got = js(MAP, draw('{layout: "layers"}') + "view.positions", small(nodes, [edge("n0", "n1")], view="flow"))
-    assert got == {"n0": [200, 120], "n1": [0, 0]}
+    assert got == {"n0": [260, 140], "n1": [0, 0]}
 
 
 def test_cap_line_is_drawn_and_edges_have_arrowheads_and_chips():
@@ -436,7 +436,7 @@ def test_labels_drop_the_kind_and_the_title_keeps_it():
     got = js(MAP, draw() + """const g = groups(into, "graph-node")[0];
       [walkAll(g).filter((x) => x.tag === "text").map((x) => x.textContent), walkAll(g).find((x) => x.tag === "title").textContent]""",
              small([node(0, kind="repo", label="repo Tiva.Core"), node(1)], [edge("n0", "n1")]))
-    assert got == [["Tiva.Core"], "repo Tiva.Core"]
+    assert got == [["Tiva.", "Core"], "repo Tiva.Core"]  # a label with no space wraps after its dot
 
 
 def test_chips_go_quiet_on_a_busy_map_except_at_the_hovered_or_chosen_node():
