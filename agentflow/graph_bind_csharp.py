@@ -4,7 +4,7 @@
 `graph_pages_csharp` read. It never evaluates, imports or resolves anything and keeps an explicit stack. It reads at
 most `SCAN` positions of every list it iterates, but for the members of a type's body (`MEMBER_SCAN`: a `DbContext`
 can hold hundreds of sets, and the body is one linear list), so a hostile file costs a count and not time or a crash.
-It uses the standard library, `graph_bind`, `graph_http_csharp` and `graph_model` only.
+It uses the standard library, `graph_bind`, `graph_http`, `graph_http_csharp` and `graph_model` only.
 
 The gate of every rule is the library's own names, the tables of `graph_bind` (`REGISTER`, `HANDLER_BASES`,
 `ENTITY_CONTAINERS`, `ENTITY_SETS`), never the shape of a call or a class: the same text in a method, or a class, that
@@ -19,6 +19,13 @@ the tables do not name gives no wire.
 - `entity`: in a class whose base list names a row of `ENTITY_CONTAINERS`, bare or generic, a property or field typed
   with a generic type of `ENTITY_SETS` and one argument (`DbSet<Order>`) gives `Wire("entity", "<Class>.<Member>",
   <argument>, line)`.
+- `table` (K9e): a class carrying `[Table("name")]` (`TABLE_ATTRIBUTES`, in a file with a `using` of `TABLE_GATES`) gives
+  `Wire("table", "<Namespace>.<Class>", "name", line)` for its first positional string-literal argument when the name
+  matches `graph_model.TABLE_NAME`; a name that fails it, or a qualified name the model would refuse, drops the wire and is
+  counted. Only that argument is read: `Schema = "..."` and every other value never leave the file.
+
+`is_snapshot` says whether a file is an EF Core model snapshot (its name ends `SNAPSHOT_SUFFIX` and a class has a
+`SNAPSHOT_BASE` base); `graph_syntax_csharp` then gives its text to `graph_schema.snapshot`, and no other file.
 
 A type name is its qualified name when it is written so (a generic type is its head: `typeof(IRepo<>)` is `IRepo`). A
 type the model would refuse (a predefined type, an alias-qualified or verbatim name, a name past the cap) drops the wire
@@ -27,9 +34,21 @@ and adds one to the `wires_skipped` count that `read` returns.
 
 from __future__ import annotations
 
-from agentflow.graph_bind import ENTITY_CONTAINERS, ENTITY_SETS, HANDLER_BASES, REGISTER
-from agentflow.graph_http_csharp import _TYPES, SCAN, _first_arguments, _method_name
-from agentflow.graph_model import NAME_MAX, Wire, ident
+from bisect import bisect_right
+
+from agentflow.graph_bind import (
+    ENTITY_CONTAINERS,
+    ENTITY_SETS,
+    HANDLER_BASES,
+    REGISTER,
+    SNAPSHOT_BASE,
+    SNAPSHOT_SUFFIX,
+    TABLE_ATTRIBUTES,
+    TABLE_GATES,
+)
+from agentflow.graph_http import imports_any
+from agentflow.graph_http_csharp import _TYPES, SCAN, _arguments, _attributes, _first_arguments, _literal, _method_name
+from agentflow.graph_model import NAME_MAX, TABLE_NAME, Wire, ident
 
 LANG = "csharp"
 MEMBER_SCAN = 8192  # members of a type's body examined for a `Handle` method or an entity set
@@ -176,9 +195,31 @@ def _entities(walk, node, qualified: str, wires: list[Wire]) -> int:
     return skipped
 
 
-def _class(walk, node, qualified: str, wires: list[Wire]) -> int:
+def _table(walk, node, qualified: str, spaces: list[tuple[int, str]], wires: list[Wire]) -> int:
+    """The `table` wire of the class `node`, named `qualified` inside its namespace; 1 when it names what the model refuses."""
+    found, _, _ = _attributes(walk, node, TABLE_ATTRIBUTES[LANG], 1)
+    if not found or not imports_any(walk.imports, TABLE_GATES[LANG]):
+        return 0
+    attr = found[0][1]
+    args, _ = _arguments(walk, attr)
+    if not args or args[0][0] is not None:  # the first argument is positional, or there is no name to read
+        return 0
+    table = _literal(walk, args[0][1])
+    if table is None:
+        return 0
+    at = bisect_right(spaces, (node.start_byte, "\uffff")) - 1
+    space = spaces[at][1] if at >= 0 else ""
+    src = f"{space}.{qualified}" if space else qualified
+    if TABLE_NAME.fullmatch(table) is None or ident(src) is None:
+        return 1
+    wires.append(Wire("table", src, table, walk.line(attr.start_point[0])))
+    return 0
+
+
+def _class(walk, node, qualified: str, spaces: list[tuple[int, str]], wires: list[Wire]) -> int:
     bases = [_generic(walk, base) for base in _base_nodes(walk, node)]
     skipped = _handles(walk, node, qualified, bases, wires)
+    skipped += _table(walk, node, qualified, spaces, wires)
     if any(name in ENTITY_CONTAINERS[LANG] for name, _ in bases):
         skipped += _entities(walk, node, qualified, wires)
     return skipped
@@ -192,6 +233,7 @@ def read(walk, root) -> tuple[list[Wire], dict[str, int]]:
     `MAX_WIRES`. Never raises on a tree."""
     wires: list[Wire] = []
     skipped = 0
+    spaces = sorted(walk.type_ns)  # (start byte, namespace) of each top-level type: a class is in the last one before it
     stack: list[tuple[object, str]] = [(root, "")]  # (node, the qualified prefix of the types around it)
     while stack:
         node, outer = stack.pop()
@@ -200,9 +242,24 @@ def read(walk, root) -> tuple[list[Wire], dict[str, int]]:
             name_node = node.child_by_field_name("name")
             outer = (outer + (walk.text(name_node) if name_node is not None else "") + ".")[: NAME_MAX + 1]
             if kind == "class_declaration":
-                skipped += _class(walk, node, outer[:-1], wires)
+                skipped += _class(walk, node, outer[:-1], spaces, wires)
         elif kind == "invocation_expression":
             skipped += _register(walk, node, wires)
         stack.extend((child, outer) for child in reversed(node.named_children))
     wires.sort(key=lambda w: w.line)  # stable: a class's wire comes before those inside it
     return wires, ({"wires_skipped": skipped} if skipped else {})
+
+
+def is_snapshot(walk, root, path: str) -> bool:
+    """Whether the file at `path` is an EF Core model snapshot: a name ending `SNAPSHOT_SUFFIX` and a class whose base
+    list names `SNAPSHOT_BASE`. Never raises on a tree."""
+    if not path.rsplit("/", 1)[-1].endswith(SNAPSHOT_SUFFIX):
+        return False
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.type == "class_declaration" and any(_generic(walk, base)[0] == SNAPSHOT_BASE[LANG]
+                                                      for base in _base_nodes(walk, node)):
+            return True
+        stack.extend(reversed(node.named_children))
+    return False

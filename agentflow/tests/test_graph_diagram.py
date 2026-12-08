@@ -12,6 +12,7 @@ from agentflow.graph_diagram import (
     MAX_NODES,
     MAX_NODES_LIMIT,
     REPO_ATTRS,
+    DIR_ATTRS,
     Diagram,
     as_json,
     build,
@@ -19,7 +20,7 @@ from agentflow.graph_diagram import (
     mermaid,
 )
 from agentflow.graph_model import NODE_KINDS
-from agentflow.graph_walk import DEPTHS, HARD_STOP, VIEWS, DEdge, DNode, Indexed, Subgraph
+from agentflow.graph_walk import DEPTHS, HARD_STOP, VIEWS, DEdge, DNode, Indexed, Subgraph, Why
 
 
 def node(key, kind="file", layer=0, group="", current=False, label="", path=""):
@@ -30,12 +31,13 @@ def edge(src, dst, label="", heuristic=False, kind="imports", count=1):
     return DEdge(src, dst, kind, label, heuristic, count=count)
 
 
-def sub(nodes, edges=(), view="flow", indexed=(), stopped=False):
-    return Subgraph(view, tuple(nodes), tuple(edges), tuple(indexed), stopped)
+def sub(nodes, edges=(), view="flow", indexed=(), stopped=False, attrs=None, more=0, dropped=()):
+    return Subgraph(view, tuple(nodes), tuple(edges), tuple(indexed), stopped, attrs=attrs or {}, more=more,
+                    dropped=tuple(dropped))
 
 
 def test_constants_are_the_spec_ones():
-    assert VIEWS == ("repos", "module", "flow", "trace")
+    assert VIEWS == ("repos", "module", "flow", "trace", "domain")
     assert DEPTHS == {"module": (1, 3), "flow": (4, 8)}
     assert HARD_STOP == 10
     assert (MAX_NODES, MAX_NODES_LIMIT) == (60, 300)
@@ -245,7 +247,7 @@ def test_mermaid_of_hostile_labels_is_inert():
 
 
 K6_NODE_KEYS = {"id", "key", "kind", "label", "layer", "order", "group", "current"}
-K9_NODE_KEYS = {"leaves", "branches", "cut", "repo", "degree", "cluster", "seed", "attrs"}
+K9_NODE_KEYS = {"leaves", "branches", "cut", "repo", "degree", "cluster", "seed", "attrs", "source", "why"}
 
 
 def test_as_json_direction_and_node_keys():
@@ -512,3 +514,90 @@ def test_k6_keys_and_mermaid_unchanged_by_the_new_fields():
     assert [{k: v for k, v in n.items() if k in old} for n in body["nodes"]] == want
     assert [(e["src"], e["dst"], e["label"], e["dashed"]) for e in body["edges"]] == [
         ("n0", "n1", "imports", False), ("n2", "n0", "references", True)]
+
+
+def test_source_and_why_on_every_node_and_dir_attrs():
+    body = as_json(build(sub([node("a"), DNode("dir:s", "dir", "s", path="s")], view="module",
+                             attrs={"dir:s": {"path": "s/", "files": 2, "dirs": 0}})))
+    assert all(n["source"] == "" and n["why"] == [] for n in body["nodes"])
+    assert {n["kind"]: n["attrs"] for n in body["nodes"]}["dir"] == {"path": "s/", "files": 2, "dirs": 0}
+    assert {n["kind"]: n["key"] for n in body["nodes"]}["dir"] == ""
+    assert DIR_ATTRS == ("path", "files", "dirs")
+
+
+def test_source_and_why_are_read_from_the_walk_node():
+    why = (Why("specifies", "docs/a.md:3"), Why("decision", "decision:x"))
+    walked = DNode("symbol:a.f", "symbol", "symbol a.f", source="http:GET:/a", why=why)
+    body = as_json(build(sub([walked], view="flow")))
+    assert body["nodes"][0]["source"] == "http:GET:/a"
+    assert body["nodes"][0]["why"] == [{"kind": "specifies", "ref": "docs/a.md:3"},
+                                       {"kind": "decision", "ref": "decision:x"}]
+
+
+def test_a_dir_attrs_path_is_cleaned_to_the_card_path_limit_not_80():
+    long = "d/" * 60 + "<x>"  # 123 characters: past 80, within the card's limit
+    body = as_json(build(sub([DNode("dir:d", "dir", "d", path="d")], view="module",
+                             attrs={"dir:d": {"path": long, "files": 1, "dirs": 0}})))
+    assert body["nodes"][0]["attrs"]["path"] == "d/" * 60 + "_x_"
+    over = as_json(build(sub([DNode("dir:d", "dir", "d", path="d")], view="module",
+                             attrs={"dir:d": {"path": "p" * 300, "files": 1, "dirs": 0}})))
+    assert over["nodes"][0]["attrs"]["path"] == "p" * 197 + "..."
+
+
+def test_the_attrs_argument_wins_over_the_diagrams_own():
+    d = build(sub([DNode("dir:s", "dir", "s", path="s")], view="module",
+                  attrs={"dir:s": {"path": "s/", "files": 2, "dirs": 0}}))
+    body = as_json(d, {"dir:s": {"path": "t/", "files": 9, "dirs": 1}})
+    assert body["nodes"][0]["attrs"] == {"path": "t/", "files": 9, "dirs": 1}
+
+
+KEPT = [node("a", path="p0/q/a.py"), node("b", path="p0/q/b.py"), node("c", path="p1/q/c.py"),
+        node("d", path="p1/q/d.py")]
+
+
+def test_cluster_more_sums_to_at_most_more():
+    d = build(sub(KEPT, view="module", more=7, dropped=(("p0/q", 3), ("p9/q", 4))), cluster="dir")
+    body = as_json(d)
+    assert sum(c["more"] for c in body["clusters"]) <= body["more"] == 7
+    by = {c["label"]: c["more"] for c in body["clusters"]}
+    assert by == {"p0/q": 3, "p1/q": 0, "p9/q": 4}
+    assert body["clusters"][-1] == {"id": body["clusters"][-1]["id"], "label": "p9/q", "more": 4}
+    assert [n["cluster"] for n in body["nodes"]] == ["c0", "c0", "c1", "c1"]  # an all-cut label has no member
+    links = as_json(build(sub(KEPT, view="module", more=7, dropped=(("p0/q", 3),)), cluster="links"))
+    assert all(c["more"] == 0 for c in links["clusters"]) and links["more"] == 7
+
+
+def test_all_cut_labels_are_ordered_by_count_then_label_and_bounded():
+    from agentflow.graph_diagram import CLUSTERS_MAX
+
+    gone = tuple((f"z{i:02d}/q", 1 + (i == 5)) for i in range(CLUSTERS_MAX + 6))
+    body = as_json(build(sub(KEPT, view="module", more=99, dropped=gone), cluster="dir"))
+    assert len(body["clusters"]) == CLUSTERS_MAX
+    extras = [c["label"] for c in body["clusters"][2:]]
+    assert extras == ["z05/q"] + [f"z{i:02d}/q" for i in range(CLUSTERS_MAX + 6) if i != 5][: CLUSTERS_MAX - 3]
+    assert body["clusters"][2]["more"] == 2
+
+
+def test_dropped_does_not_move_the_seeds():
+    plain = build(sub(KEPT, view="module"), cluster="dir")
+    with_cut = build(sub(KEPT, view="module", more=3, dropped=(("zz/q", 3),)), cluster="dir")
+    assert plain.seed == with_cut.seed
+
+
+def test_k9v_answers_are_unchanged_but_for_source_and_why():
+    nodes = [node("file:pkg/a.py", path="pkg/a.py", layer=0), node("file:pkg/b.py", path="pkg/b.py", layer=1),
+             node("symbol:a.f", "symbol", 1)]
+    edges = [edge("file:pkg/a.py", "file:pkg/b.py", "imports"), edge("symbol:a.f", "file:pkg/a.py", "references", True)]
+    body = as_json(build(sub(nodes, edges, view="module")))
+    assert [{k: v for k, v in n.items() if k not in ("source", "why")} | {"source": "", "why": []}
+            for n in body["nodes"]] == body["nodes"]
+    assert body["clusters"] == [{"id": "c0", "label": "pkg", "more": 0}]
+    assert body["more"] == 0
+
+
+def test_a_table_and_a_state_node_carry_their_store_key_and_a_count_node_none():
+    nodes = [DNode("t:1", "table", "orders", source="schema"), DNode("s:1", "state", "cart", source="state"),
+             DNode("more:t:1", "more", "2 code")]
+    body = as_json(build(sub(nodes, [DEdge("more:t:1", "t:1", "stores", "", False, count=2)], view="domain")))
+    assert {n["kind"]: (n["key"], n["source"]) for n in body["nodes"]} == {
+        "table": ("t:1", "schema"), "state": ("s:1", "state"), "more": ("", "")}

@@ -15,7 +15,9 @@ import urllib.parse
 from contextlib import nullcontext
 
 import pytest
+import test_graph_build
 import test_graph_context
+import test_graph_domain_k9e
 import test_graph_workspace
 
 from agentflow import (
@@ -29,6 +31,7 @@ from agentflow import (
     graph_select,
     graph_store,
     graph_view,
+    graph_walk,
     graph_workspace,
     pack,
     repo_context,
@@ -99,15 +102,15 @@ def test_graph_route_serves_each_view(graph_repo_with_runs):
 
 
 @pytest.mark.parametrize("query, message", [
-    ({"view": "x"}, "view must be one of repos, module, flow, trace, neighbours"),
+    ({"view": "x"}, "view must be one of repos, module, flow, trace, domain, neighbours"),
     ({"view": ["module", "flow"]}, "send exactly one view"),
     ({"view": ""}, "send exactly one view"),
     ({}, "send exactly one view"),
     ({"view": "module", "target": "pkg", "foo": "1"}, "unknown parameter foo"),
     ({"foo": "1"}, "unknown parameter foo"),
     ({"view": "repos", "target": "a"}, "the repos view takes no target"),
-    ({"view": "module"}, "send exactly one target"),
     ({"view": "module", "target": ["a", "b"]}, "send exactly one target"),
+    ({"view": "module", "target": ""}, "send exactly one target"),
     ({"view": "module", "target": "pkg", "depth": "0"}, "depth must be a whole number from 1 to 3"),
     ({"view": "module", "target": "pkg", "depth": "4"}, "depth must be a whole number from 1 to 3"),
     ({"view": "module", "target": "pkg", "depth": "+1"}, "depth must be a whole number from 1 to 3"),
@@ -136,7 +139,35 @@ def test_graph_route_serves_each_view(graph_repo_with_runs):
     ({"view": "module", "target": "a", "cluster": ["dir", "dir"]}, "cluster must be one of dir, links"),
     ({"view": "neighbours", "target": "a", "cluster": "x"}, "cluster must be one of dir, links"),
     ({"view": "repos", "cluster": "x"}, "cluster must be one of dir, links"),
-    ({"view": "flow", "target": "a", "why": "1"}, "unknown parameter why"),
+    # K9e: the new names, in the order of the spec's §7
+    ({"view": "repos", "expand": "a"}, "the repos view takes no expand"),
+    ({"view": "flow", "target": "x", "expand": "a"}, "the flow view takes no expand"),
+    ({"view": "trace", "target": "x", "expand": "a"}, "the trace view takes no expand"),
+    ({"view": "neighbours", "target": "x", "expand": "a"}, "the neighbours view takes no expand"),
+    ({"view": "domain", "expand": "a"}, "the domain view takes no expand"),
+    ({"view": "module", "why": "1"}, "the module view takes no why"),
+    ({"view": "repos", "why": "1"}, "the repos view takes no why"),
+    ({"view": "trace", "target": "x", "why": "1"}, "the trace view takes no why"),
+    ({"view": "neighbours", "target": "x", "why": "1"}, "the neighbours view takes no why"),
+    ({"view": "domain", "depth": "1"}, "unknown parameter depth"),
+    ({"view": "domain", "direction": "out"}, "unknown parameter direction"),
+    ({"view": "domain", "target": ""}, "send exactly one target"),
+    ({"view": "domain", "target": ["a", "b"]}, "send exactly one target"),
+    ({"view": "domain", "target": "x" * 513}, "target must be 1 to 512 characters"),
+    ({"view": "domain", "max": "0"}, "max must be a whole number from 1 to 300"),
+    ({"view": "domain", "cluster": "x"}, "cluster must be one of dir, links"),
+    ({"view": "domain", "why": "yes"}, "why must be 1"),
+    ({"view": "domain", "why": ["1", "1"]}, "why must be 1"),
+    ({"view": "domain", "why": ""}, "why must be 1"),
+    ({"view": "flow", "target": "a", "why": "0"}, "why must be 1"),
+    ({"view": "module", "expand": ["a/"] * 9}, "expand may be sent at most 8 times"),
+    ({"view": "module", "expand": ["../etc"]}, "expand must name a directory the index holds"),
+    ({"view": "module", "expand": ["a/", ""]}, "expand must name a directory the index holds"),
+    ({"view": "module", "expand": "/a"}, "expand must name a directory the index holds"),
+    ({"view": "module", "expand": "a//b"}, "expand must name a directory the index holds"),
+    ({"view": "module", "expand": "./a"}, "expand must name a directory the index holds"),
+    ({"view": "module", "expand": "x" * 513}, "expand must name a directory the index holds"),
+    ({"view": "module", "expand": "\ud800"}, "expand must name a directory the index holds"),
 ])
 def test_graph_route_param_checks(graph_repo_with_runs, query, message):
     repo = graph_repo_with_runs
@@ -245,6 +276,175 @@ def test_graph_route_a_kind_refusal_is_a_400(graph_repo_with_runs):
     repo = graph_repo_with_runs
     assert ask(repo, repo.cfg, view="trace", target="pkg/a.py") == (
         400, {"error": "a file node is not a target of the trace view"})
+
+
+# --- K9e: domain, expand, why and the optional module target ---
+
+EXPAND_TEXT = "expand must name a directory the index holds"
+ORDERS_DOC = "# Orders\n\nThe route is in [the routes](../src/orders.routes.ts).\n"
+
+
+@pytest.fixture
+def domain_repo(graph_repo):
+    """The repository of `graph_repo` with the `k9e-prisma` fixture and a doc linking to its route file, built."""
+    test_graph_build.need_grammars()
+    root = test_graph_domain_k9e.FIXTURES / "k9e-prisma"
+    files = {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+    files["docs/orders.md"] = ORDERS_DOC.encode()
+    graph_repo.build(commit=graph_repo.commit(files))
+    return graph_repo
+
+
+def keys_of(body: dict) -> list[str]:
+    return [n["key"] for n in body["nodes"]]
+
+
+def test_module_without_a_target_draws_the_whole_repository(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    status, body = ask(repo, repo.cfg, view="module")
+    assert status == 200 and body["view"] == "module"
+    assert any(n["kind"] == "dir" and n["attrs"]["path"] for n in body["nodes"])
+    assert ask(repo, graph_off(repo.cfg), view="module") == (409, {"error": "graph.enabled is off"})
+
+
+def test_module_without_a_target_opens_no_store_when_graph_is_off(graph_repo_with_runs, monkeypatch):
+    repo = graph_repo_with_runs
+    monkeypatch.setattr(graph_store, "open_read", lambda *a, **k: pytest.fail("a store was opened"))
+    assert ask(repo, graph_off(repo.cfg), view="module", expand="pkg") == (409, {"error": "graph.enabled is off"})
+    assert ask(repo, repo.cfg, view="module", expand="../x") == (400, {"error": EXPAND_TEXT})
+    assert ask(repo, repo.cfg, view="domain", why="yes") == (400, {"error": "why must be 1"})
+
+
+def test_expand_is_normalised_and_opens_the_directory(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    plain = ask(repo, repo.cfg, view="module")[1]
+    opened = ask(repo, repo.cfg, view="module", expand="pkg")
+    assert opened[0] == 200 and opened == ask(repo, repo.cfg, view="module", expand="pkg/")
+    assert opened == ask(repo, repo.cfg, view="module", expand=["pkg/", "pkg"])  # deduplicated
+    assert "file:pkg/a.py#" in " ".join(keys_of(opened[1])) and keys_of(opened[1]) != keys_of(plain)
+
+
+def test_expand_is_sent_in_any_order_and_up_to_eight_times(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    both = ask(repo, repo.cfg, view="module", expand=["pkg/", "docs/"])
+    assert both[0] == 200 and both == ask(repo, repo.cfg, view="module", expand=["docs/", "pkg/"])
+    assert ask(repo, repo.cfg, view="module", expand=["pkg/"] * 8)[0] == 200
+
+
+def test_expand_needs_a_directory_target_and_a_held_directory(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    assert ask(repo, repo.cfg, view="module", target="pkg/a.py", expand="pkg/") == (
+        400, {"error": "expand needs a directory target"})
+    assert ask(repo, repo.cfg, view="module", expand="nope/") == (400, {"error": EXPAND_TEXT})
+    assert ask(repo, repo.cfg, view="module", expand=["pkg/", "nope/"]) == (400, {"error": EXPAND_TEXT})
+    assert ask(repo, repo.cfg, view="module", target="pkg", expand="pkg/")[0] == 200
+    got = ask(repo, repo.cfg, view="module", expand="nope-dir")
+    assert "nope-dir" not in json.dumps(got)
+
+
+def test_module_missing_target_keeps_its_own_404_before_expand(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    status, body = ask(repo, repo.cfg, view="module", target="no/such", expand="pkg/")
+    assert status == 404 and body["error"].startswith("no such target")
+
+
+def test_domain_missing_target_is_the_fixed_404(domain_repo):
+    repo = domain_repo
+    for text in ("<script>", "nope", "src/orders.routes.ts", "x" * 512, "\ud800", "table:\ud800"):
+        got = ask(repo, repo.cfg, view="domain", target=text)
+        assert got == (404, {"error": "no such entity in the index"}), text
+
+
+def test_domain_with_a_target_has_sources_reaches_and_clusters(domain_repo):
+    repo = domain_repo
+    status, body = ask(repo, repo.cfg, view="domain", target="table:orders")
+    assert status == 200 and body["view"] == "domain" and body["direction"] == ""
+    assert {n["source"] for n in body["nodes"] if n["kind"] == "table"} == {"schema"}
+    assert "reaches" in {e["kind"] for e in body["edges"]}
+    assert isinstance(body["clusters"], list) and all(n["why"] == [] for n in body["nodes"])
+    assert "\nflowchart LR\n" in body["mermaid"]
+
+
+def test_domain_without_a_target_draws_every_entity(domain_repo):
+    repo = domain_repo
+    status, body = ask(repo, repo.cfg, view="domain")
+    assert status == 200 and {n["label"] for n in body["nodes"] if n["kind"] == "table"} >= {"orders", "Customer"}
+    assert ask(repo, repo.cfg, view="domain", cluster="links")[0] == 200
+
+
+def test_domain_why_draws_doc_nodes_but_never_fills_why(domain_repo):
+    repo = domain_repo
+    status, body = ask(repo, repo.cfg, view="domain", why="1")
+    assert status == 200 and all(n["why"] == [] for n in body["nodes"])
+    assert not [n for n in ask(repo, repo.cfg, view="domain")[1]["nodes"] if n["kind"] in ("doc", "section")]
+
+
+def test_domain_ambiguous_target_is_a_200_of_candidates(domain_repo, monkeypatch):
+    repo = domain_repo
+    monkeypatch.setattr(graph_walk, "resolve", lambda conn, view, text: graph_walk.Ambiguous(("x:1", "x:2")))
+    assert ask(repo, repo.cfg, view="domain", target="orders") == (200, {"candidates": ["x:1", "x:2"]})
+
+
+def test_domain_statuses_come_before_the_store(domain_repo, monkeypatch):
+    repo = domain_repo
+    assert ask(repo, graph_off(repo.cfg), view="domain", target="table:orders") == (409, {"error": "graph.enabled is off"})
+    monkeypatch.setattr(graph_store, "open_read", lambda *a, **k: pytest.fail("a store was opened"))
+    assert ask(repo, graph_off(repo.cfg), view="domain") == (409, {"error": "graph.enabled is off"})
+
+
+def test_domain_over_a_repository_with_no_index(graph_repo):
+    assert ask(graph_repo, graph_repo.cfg, view="domain") == (404, {"error": graph_report.NO_INDEX})
+    assert ask(graph_repo, graph_repo.cfg, view="module") == (404, {"error": graph_report.NO_INDEX})
+
+
+def test_default_caps_of_domain_and_module_without_a_target(domain_repo, monkeypatch):
+    repo = domain_repo
+    seen = []
+    real = graph_view.graph_diagram.build
+
+    def spy(sub, max_nodes=60, **kwargs):
+        seen.append((sub.view, max_nodes, kwargs.get("cluster")))
+        return real(sub, max_nodes, **kwargs)
+
+    monkeypatch.setattr(graph_view.graph_diagram, "build", spy)
+    for query in ({"view": "domain"}, {"view": "domain", "max": "7"}, {"view": "module"}, {"view": "domain", "cluster": "links"}):
+        assert ask(repo, repo.cfg, **query)[0] == 200
+    assert seen == [("domain", 150, "dir"), ("domain", 7, "dir"), ("module", 150, "dir"), ("domain", 150, "links")]
+
+
+def test_why_on_a_flow_fills_pointers_only_when_sent(domain_repo):
+    repo = domain_repo
+    plain = ask(repo, repo.cfg, view="flow", target="src/orders.routes.ts")[1]
+    sent = ask(repo, repo.cfg, view="flow", target="src/orders.routes.ts", why="1")[1]
+    assert plain["nodes"] and all(n["why"] == [] for n in plain["nodes"])
+    pointers = [w for n in sent["nodes"] for w in n["why"]]
+    assert {"kind": "specifies", "ref": "docs/orders.md:1"} in pointers
+    assert [n["key"] for n in sent["nodes"]] == [n["key"] for n in plain["nodes"]]
+
+
+def test_why_is_passed_to_the_flow_walk_only_for_a_flow(domain_repo, monkeypatch):
+    repo = domain_repo
+    seen = []
+    real = graph_walk.flow
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("why"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(graph_walk, "flow", spy)
+    ask(repo, repo.cfg, view="flow", target="src/orders.routes.ts")
+    ask(repo, repo.cfg, view="flow", target="src/orders.routes.ts", why="1")
+    assert seen == [False, True]
+
+
+def test_every_other_answer_keeps_empty_why_and_source(graph_repo_with_runs):
+    repo = graph_repo_with_runs
+    for view, target in (("module", "pkg/a.py"), ("module", ""), ("trace", "web"), ("neighbours", a_py_id(repo)),
+                         ("flow", "pkg/a.py")):
+        query = {"view": view, **({"target": target} if target else {})}
+        status, body = ask(repo, repo.cfg, **query)
+        assert status == 200 and body["nodes"], (view, target)
+        assert all(n["source"] == "" and n["why"] == [] for n in body["nodes"]), (view, target)
 
 
 def test_graph_route_no_index(graph_repo):
@@ -693,7 +893,8 @@ def test_node_route_body_for_a_route_and_a_symbol(graph_repo_with_runs):
     status, body = node_query(r, id=ROUTE_ID)
     assert status == 200
     assert list(body) == ["id", "kind", "label", "path", "line", "key", "signature", "repo", "indexed", "degree",
-                          "confidence", "route"]
+                          "confidence", "route", "relations"]
+    assert body["relations"] is None
     assert body["id"] == ROUTE_ID and body["kind"] == "route" and body["path"] == "orders/api.py" and body["line"] == 40
     assert body["route"] == {"method": "POST", "template": "/orders"} and body["key"] == "http:POST:/orders"
     assert body["degree"] == {"in": {"calls": 3}, "out": {"handled_by": 1}}
@@ -741,6 +942,91 @@ def test_node_degree_is_capped(graph_repo_with_runs):
     body = node_query(r, id=target.id)[1]
     assert body["degree"] == {"in": {"references": cap}, "out": {"references": 1}}
     assert body["confidence"] == {"exact": cap // 2, "heuristic": cap // 2 + 1}  # the unknown kind and confidence add nothing
+
+
+TABLE_PATH = "db/schema.sql"
+TABLE_ID = "r:table:db/schema.sql#table:orders"
+
+
+def table_node(path: str = TABLE_PATH, name: str = "orders") -> Node:
+    return Node(f"r:table:{path}#table:{name}", "table", f"table:{name}", path, 1, 1, "code", "", MARKER)
+
+
+def has_targets(count: int, *, prefix: str = "s") -> list[Node]:
+    return [Node(f"r:symbol:m/e.py#{prefix}{i:02d}", "symbol", f"{prefix}{i:02d}", "m/e.py", i + 1, i + 1, "code", "", "")
+            for i in range(count)]
+
+
+def test_relations_are_capped_and_hold_no_text(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    table, targets = table_node(), has_targets(25)
+    add_graph(r, [table, *targets], [(table.id, t.id, "has", "exact", TABLE_PATH) for t in targets])
+    status, body = node_query(r, id=table.id)
+    assert status == 200 and MARKER not in json.dumps(body)
+    rel = body["relations"]
+    assert rel["in"] == {} and list(rel["out"]) == ["has"]
+    assert [row["label"] for row in rel["out"]["has"]["rows"]] == [f"symbol s{i:02d}" for i in range(20)]
+    assert rel["out"]["has"]["more"] == 5
+    assert rel["out"]["has"]["rows"][0] == {"id": targets[0].id, "kind": "symbol", "label": "symbol s00"}
+    assert body["key"] == "table:orders" and body["signature"] == "" and body["kind"] == "table"
+
+
+def test_relations_count_the_rows_the_read_cap_left_unread(graph_repo_with_runs, monkeypatch):
+    r = graph_repo_with_runs
+    table, targets = table_node(), has_targets(5)
+    add_graph(r, [table, *targets], [(table.id, t.id, "has", "exact", TABLE_PATH) for t in targets])
+    monkeypatch.setattr(graph_store, "NEIGHBOURS_MAX", 3)
+    rel = node_query(r, id=table.id)[1]["relations"]
+    assert len(rel["out"]["has"]["rows"]) == 3 and rel["out"]["has"]["more"] == 2
+
+
+def test_relations_hold_both_sides_by_kind_and_a_far_end_that_is_not_clickable(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    table = table_node()
+    other = table_node("db/o.sql", "owners")
+    user = Node("r:symbol:m/u.py#User", "symbol", "User", "m/u.py", 1, 1, "code", "", "")
+    section = Node("r:section:docs/a.md#intro", "section", "Intro", "docs/a.md", 1, 1, "code", "", "")
+    edges = [(table.id, other.id, "has", "heuristic", TABLE_PATH), (user.id, table.id, "stores", "exact", "m/u.py"),
+             (table.id, section.id, "mentions", "exact", TABLE_PATH)]
+    add_graph(r, [table, other, user, section], edges)
+    rel = node_query(r, id=table.id)[1]["relations"]
+    assert rel["out"]["has"] == {"rows": [{"id": other.id, "kind": "table", "label": "table db/o.sql"}], "more": 0}
+    assert rel["in"] == {"stores": {"rows": [{"id": user.id, "kind": "symbol", "label": "symbol User"}], "more": 0}}
+    assert [(row["kind"], row["id"]) for row in rel["out"]["mentions"]["rows"]] == [("section", "")]
+
+
+def test_relations_drop_model_trust_and_pr_far_ends(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    table = table_node()
+    kept = Node("r:symbol:m/e.py#kept", "symbol", "kept", "m/e.py", 1, 1, "code", "", "")
+    model = Node("r:symbol:m/e.py#guess", "symbol", "guess", "m/e.py", 2, 2, "model", "", "")
+    pr = Node("r:pr:/runs/x#7", "pr", "7", "/runs/x", 1, 1, "code", "", "")
+    add_graph(r, [table, kept, model, pr], [(table.id, n.id, "has", "exact", TABLE_PATH) for n in (kept, model, pr)])
+    rel = node_query(r, id=table.id)[1]["relations"]
+    assert rel["out"]["has"] == {"rows": [{"id": kept.id, "kind": "symbol", "label": "symbol kept"}], "more": 0}
+
+
+def test_relations_null_for_a_plain_file_and_state_key_empty(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    file_id = r.read(lambda c: next(row[0] for row in c.execute("SELECT id FROM nodes WHERE kind = 'file' LIMIT 1")))
+    assert node_query(r, id=file_id)[1]["relations"] is None
+    cart = Node("r:state:web/cart.ts#cart", "state", "cart", "web/cart.ts", 1, 1, "code", "", "")
+    twin = Node("r:symbol:web/cart.ts#cart", "symbol", "cart", "web/cart.ts", 1, 3, "code", "", "")
+    add_graph(r, [cart, twin], [(cart.id, twin.id, "has", "exact", "web/cart.ts")])
+    body = node_query(r, id=cart.id)[1]
+    assert body["key"] == "" and body["signature"] == "" and isinstance(body["relations"], dict)
+    assert body["relations"]["out"]["has"]["rows"][0]["id"] == twin.id
+
+
+def test_relations_for_a_symbol_only_when_it_is_an_entity(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    ordered_route(r)
+    assert node_query(r, id=HANDLER_ID)[1]["relations"] is None  # a handler is no entity
+    entity = Node("r:symbol:m/o.py#Order", "symbol", "Order", "m/o.py", 1, 1, "code", "", "")
+    add_graph(r, [entity], [(HANDLER_ID, entity.id, "stores", "exact", "orders/api.py")])
+    rel = node_query(r, id=entity.id)[1]["relations"]
+    assert rel == {"out": {}, "in": {"stores": {"rows": [{"id": HANDLER_ID, "kind": "symbol",
+                                                        "label": "symbol create_order"}], "more": 0}}}
 
 
 def test_card_route(graph_repo_with_runs):
@@ -811,7 +1097,7 @@ def choices_of(fixture, **query: str | list[str]) -> tuple[int, dict]:
     ({}, 400, "send exactly one list"),
     ({"list": ["dirs", "dirs"]}, 400, "send exactly one list"),
     ({"list": [""]}, 400, "send exactly one list"),
-    ({"list": ["entities"]}, 400, "list must be one of repos, dirs, entries, targets"),
+    ({"list": ["nope"]}, 400, "list must be one of repos, dirs, entries, targets, entities"),
     ({"list": ["repos"], "repo": ["a"]}, 400, "the repos list takes no repo"),
     ({"list": ["dirs"]}, 400, "send exactly one repo"),
     ({"list": ["dirs"], "repo": ["a", "b"]}, 400, "send exactly one repo"),
@@ -937,3 +1223,34 @@ def test_choices_over_http_scoped(served, graph_repo_with_runs, sparse_repo):
     finally:
         server.close()
         thread.join(timeout=5)
+
+
+def test_choices_entities_without_repo_and_with_a_wrong_one(graph_repo_with_runs):
+    r = graph_repo_with_runs
+    table = table_node()
+    add_graph(r, [table, *has_targets(1)], [])
+    status, body = choices_of(r, list="entities")
+    assert status == 200 and body["list"] == "entities"
+    assert [g["label"] for g in body["groups"]] == ["Tables"] and body["groups"][0]["rows"][0]["id"] == table.id
+    assert choices_of(r, list="entities", repo=own_id(r)) == (status, body)
+    assert choices_of(r, list="entities", repo=[""]) == (400, {"error": "send exactly one repo"})
+    assert choices_of(r, list="entities", repo=["a", "b"]) == (400, {"error": "send exactly one repo"})
+    assert choices_of(r, list="entities", repo="nope") == (404, {"error": "no such repository in the workspace"})
+    assert choices_of(r, list="nope") == (400, {"error": "list must be one of repos, dirs, entries, targets, entities"})
+    assert graph_view.choices(r.path, graph_off(r.cfg), {"list": ["entities"]}) == (409, {"error": "graph.enabled is off"})
+
+
+def test_choices_entities_without_an_index(graph_repo):
+    assert choices_of(graph_repo, list="entities") == (404, {"error": graph_report.NO_INDEX})
+
+
+def test_choices_entities_refuses_a_sibling_repo_and_opens_nothing(workspace, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    test_graph_workspace.relink()
+    cfg = dataclasses.replace(load_config(pack.pack_config(workspace.app)), graph=GraphPolicy(enabled=True))
+    opened: list[object] = []
+    real = graph_store.open_read
+    monkeypatch.setattr(graph_store, "open_read", lambda path, **kw: opened.append(path) or real(path, **kw))
+    got = graph_view.choices(workspace.app, cfg, {"list": ["entities"], "repo": [workspace.lib_id]})
+    assert got == (400, {"error": "repo must be the repository this route serves"}) and opened == []

@@ -375,10 +375,10 @@ def test_coarse_version_and_language_sets():
     assert gm.is_coarse("c1") and not gm.is_coarse("1+0.23.5") and not gm.is_coarse("1")
     assert set(gm.SYNTAX_LANGS) | set(gm.COARSE_ONLY) <= set(gm.LANGUAGES)
     assert gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "2"
-    assert gm.EXTRACTOR_VERSIONS["csharp"] == "4"  # 3: how a name is used, typed members, inline handlers; 4: messages, gRPC calls
+    assert gm.EXTRACTOR_VERSIONS["csharp"] == "5"  # 3: how a name is used, typed members, inline handlers; 4: messages, gRPC calls; 5: tables
     assert not set(gm.COARSE_ONLY) & set(gm.EXTRACTOR_VERSIONS)
-    assert gm.EXTRACTOR_VERSIONS["python"] == "4"  # how a name is used, receiver calls, typed members, route handlers
-    assert all(gm.EXTRACTOR_VERSIONS[lang] == "5" for lang in ("typescript", "tsx", "javascript"))  # 5: messages, gRPC calls
+    assert gm.EXTRACTOR_VERSIONS["python"] == "6"  # how a name is used, receiver calls, typed members, route handlers
+    assert all(gm.EXTRACTOR_VERSIONS[lang] == "6" for lang in ("typescript", "tsx", "javascript"))  # 5: messages, gRPC calls; 6: tables
     assert gm.ECOSYSTEMS == ("", "pypi", "npm", "nuget", "maven", "go")
 
 
@@ -639,8 +639,8 @@ def test_call_want_per_kind():
 
 
 def test_extractor_versions_bumped():
-    assert gm.EXTRACTOR_VERSIONS["csharp"] == "4"
-    assert all(gm.EXTRACTOR_VERSIONS[lang] == "5" for lang in ("typescript", "tsx", "javascript"))
+    assert gm.EXTRACTOR_VERSIONS["csharp"] == "5"
+    assert all(gm.EXTRACTOR_VERSIONS[lang] == "6" for lang in ("typescript", "tsx", "javascript"))
 
 
 def test_any_is_a_code_route_method_only():
@@ -818,7 +818,7 @@ def test_a_cached_row_from_before_k9_loads():
         refs=(gm.Ref("A.b", 1, ""),),
         routes=(gm.Route("http", "GET", "/x", "", 2, "", ""),),
     ))
-    for key in gm.LATE_FIELDS[2:]:
+    for key in gm.LATE_FIELDS[2:9]:
         del raw[key]
     del raw["refs"][0]["how"]
     del raw["routes"][0]["handler"]
@@ -827,7 +827,7 @@ def test_a_cached_row_from_before_k9_loads():
     assert old is not None
     assert (old.binds, old.wires, old.conventions, old.actions) == ((), (), (), ())
     assert old.refs[0].how == "" and old.routes[0].handler == ""
-    assert gm.LATE_FIELDS == ("routes", "calls", "binds", "wires", "conventions", "actions")
+    assert gm.LATE_FIELDS[:6] == ("routes", "calls", "binds", "wires", "conventions", "actions")
     # a row that has the new tables but not the new record keys is not a row from before K9
     half = gm.to_json(_k9())
     del half["refs"][0]["how"]
@@ -844,7 +844,73 @@ def test_a_cached_row_may_not_lack_anything_else():
 def test_edge_kinds_are_additive():
     k8 = ("contains", "imports", "references", "tests", "depends_on", "mentions", "specifies", "implements", "touches")
     assert gm.EDGE_KINDS[:9] == k8
-    assert gm.EDGE_KINDS[9:] == ("handled_by", "calls", "inherits", "binds", "stores", "renders")
+    assert gm.EDGE_KINDS[9:] == ("handled_by", "calls", "inherits", "binds", "stores", "renders", "has", "maps")
     assert gm.REF_HOWS == ("", "call", "construct", "inherit", "type", "decorate", "render")
     assert gm.BIND_HOWS == ("field", "param", "local", "return")
-    assert gm.WIRE_HOWS == ("register", "handles", "entity", "view", "query")
+    assert gm.WIRE_HOWS == ("register", "handles", "entity", "view", "query", "table")
+
+
+# --- K9e: tables, foreign keys and states ---
+
+
+def _k9e(**over) -> dict:
+    raw = gm.to_json(gm.Facts(lang="schema"))
+    raw.update(over)
+    return raw
+
+
+def test_k9e_kinds_and_versions():
+    assert {"table", "state"} <= set(gm.NODE_KINDS) and {"has", "maps"} <= set(gm.EDGE_KINDS)
+    assert "table" in gm.WIRE_HOWS and "schema" in gm.LANGUAGES and gm.SCHEMA_VERSION == 2
+    assert gm.EXTRACTOR_VERSIONS["schema"] == "1" and gm.EXTRACTOR_VERSIONS["csharp"] == "5"
+    assert gm.EXTRACTOR_VERSIONS["python"] == "6"
+    assert all(gm.EXTRACTOR_VERSIONS[k] == "6" for k in ("typescript", "tsx", "javascript"))
+
+
+def test_tables_fks_states_round_trip():
+    raw = _k9e(tables=[{"name": "orders", "line": 3, "model": ""}],
+               fks=[{"src": "order_items", "dst": "orders", "line": 9}],
+               states=[{"name": "cartSlice", "line": 4, "types": ["CartState"]}])
+    f = gm.check_facts(raw, "schema", 20)
+    assert f.tables == (gm.Table("orders", 3, ""),) and f.fks == (gm.ForeignKey("order_items", "orders", 9),)
+    assert f.states == (gm.State("cartSlice", 4, ("CartState",)),)
+    assert gm.check_facts(json.loads(json.dumps(gm.to_json(f))), "schema", 20) == f
+
+
+def _t(name="t", line=1, model=""):
+    return {"name": name, "line": line, "model": model}
+
+
+@pytest.mark.parametrize("field,value", [
+    ("tables", [_t("x" * 65)]), ("tables", [_t("dbo.Orders")]), ("tables", [_t("órders")]),
+    ("tables", [_t(line="1")]), ("tables", [_t(line=99)]), ("tables", [_t(model="a b")]),
+    ("fks", [{"src": "a", "dst": "b; drop", "line": 1}]), ("fks", [{"src": "a", "dst": "b", "line": 0}]),
+    ("states", [{"name": "bad name", "line": 1, "types": []}]),
+    ("states", [{"name": "s", "line": 1, "types": ["bad type"]}]),
+    ("states", [{"name": "s", "line": 1, "types": ["T", "T"]}]),
+    ("states", [{"name": "s", "line": 1, "types": [f"T{i}" for i in range(21)]}]),
+    ("tables", [_t()] * 1001), ("fks", [{"src": "a", "dst": "b", "line": 1}] * 4001),
+    ("states", [{"name": "s", "line": 1, "types": []}] * 201)])
+def test_a_bad_new_field_refuses_the_reply(field, value):
+    assert gm.check_facts(_k9e(**{field: value}), "schema", 5000 if len(value) > 1 else 5) is None
+
+
+def test_a_table_may_have_a_model_name():
+    f = gm.check_facts(_k9e(tables=[_t("orders", 2, "Order")]), "schema", 5)
+    assert f.tables[0].model == "Order"
+
+
+def test_a_cached_row_without_the_new_fields_loads():
+    raw = _raw()
+    for key in ("tables", "fks", "states"):
+        del raw[key]
+    f = gm.check_facts(raw, "python", 10, cached=True)
+    assert f is not None and f.tables == () and f.fks == () and f.states == ()
+    assert gm.check_facts(raw, "python", 10) is None  # a fresh reply may not omit them
+
+
+def test_a_table_wire_is_accepted():
+    raw = _k9_json()
+    raw["wires"].append({"how": "table", "src": "Order", "dst": "orders", "line": 3})
+    f = _k9_check(raw)
+    assert f.wires[-1].how == "table"

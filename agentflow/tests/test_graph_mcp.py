@@ -336,13 +336,48 @@ def test_path_checks():
     ({"view": "trace", "target": "x", "depth": 1}, "no depth"),
     ({"view": "repos", "depth": 1}, "no depth"),
     ({"view": "module", "target": "x", "depth": 4}, "not from 1 to 3"),
-    ({"view": "module"}, "needs a target"),
+    ({"view": "flow"}, "needs a target"),
+    ({"view": "trace"}, "needs a target"),
     ({"view": "flow", "target": "x", "max_nodes": 301}, "not from 1 to 300"),
     ({"view": "nope"}, "view must be one of"),
     ({"view": 5}, "view must be one of"),
 ])
 def test_diagram_view_rules(arguments, fragment):
     assert fragment in graph_mcp.check_arguments("graph_diagram", arguments)
+
+
+@pytest.mark.parametrize("arguments, text", [
+    ({"view": "flow", "target": "x", "expand": ["a"]}, "view flow takes no expand"),
+    ({"view": "domain", "expand": ["a"]}, "view domain takes no expand"),
+    ({"view": "module", "why": True}, "view module takes no why"),
+    ({"view": "flow", "target": "x", "why": True}, "view flow takes no why"),
+    ({"view": "module", "expand": "a"}, "expand must be a list of strings"),
+    ({"view": "module", "expand": ["a"] * 9}, "expand takes at most 8 items"),
+    ({"view": "module", "expand": [5]}, f"each expand must be a string of at most {graph_mcp.ARG_MAX} characters"),
+    ({"view": "module", "expand": ["/etc"]}, "not a path inside the repository: '/etc'"),
+    ({"view": "domain", "depth": 2}, "view domain takes no depth"),
+    ({"view": "domain", "direction": "in"}, "view domain takes no direction"),
+    ({"view": "domain", "why": "yes"}, "why must be true or false"),
+])
+def test_mcp_new_argument_errors(arguments, text):
+    assert graph_mcp.check_arguments("graph_diagram", arguments) == text
+
+
+def test_mcp_domain_and_the_old_calls():
+    domain = graph_mcp.check_arguments("graph_diagram", {"view": "domain"})
+    assert (domain.diagram_view, domain.target, domain.why, domain.max_nodes) == ("domain", "", False, 60)
+    assert graph_mcp.check_arguments("graph_diagram", {"view": "domain", "target": "Order", "why": True}).why is True
+    module = graph_mcp.check_arguments("graph_diagram", {"view": "module", "expand": ["src", "lib/"]})
+    assert (module.target, module.expand, module.depth) == ("", ["src", "lib"], 1)
+    assert vars(graph_mcp.check_arguments("graph_diagram", {"view": "flow", "target": "x"})) == {
+        "graph_command": "diagram", "json": True, "diagram_view": "flow", "max_nodes": 60, "target": "x", "depth": 4,
+        "direction": "out"}
+    assert graph_mcp.check_arguments("graph_diagram", {"view": "module", "target": "x"}).expand == []
+
+
+def test_mcp_diagram_schema_lists_domain_expand_and_why():
+    props = graph_mcp._BY_NAME["graph_diagram"]["inputSchema"]["properties"]
+    assert "domain" in props["view"]["enum"] and props["expand"]["maxItems"] == 8 and props["why"]["type"] == "boolean"
 
 
 def test_flow_depth_8_is_accepted():

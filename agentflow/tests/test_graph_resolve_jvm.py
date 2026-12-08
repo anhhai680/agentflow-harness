@@ -66,7 +66,8 @@ def test_java_and_csharp_keys():
     assert wanted("Main.java", loose) == {"ns:java:"}
     cs = _cs("Acme.Billing.Api", imports=[Import("Acme.Money", "*", "", 0, 1), Import("Acme.Core", "Clock", "Clk", 0, 2),
                                           Import("Acme.Core.Guard", "*", "", 1, 3)], defs=[_cls("Endpoint")])
-    assert provided("Api/Endpoint.cs", cs) == {"path:Api/Endpoint.cs", "ns:csharp:Acme.Billing.Api", "type:csharp:Acme.Billing.Api.Endpoint"}
+    assert provided("Api/Endpoint.cs", cs) == {"path:Api/Endpoint.cs", "ns:csharp:Acme.Billing.Api", "type:csharp:Acme.Billing.Api.Endpoint",
+                                               "entname:endpoint"}  # K9e: a C# class may be a table's model
     assert wanted("Api/Endpoint.cs", cs) == {
         "ns:csharp:Acme.Money", "type:csharp:Acme.Core.Clock", "type:csharp:Acme.Core.Guard",
         "ns:csharp:Acme.Billing.Api", "ns:csharp:Acme.Billing", "ns:csharp:Acme"}

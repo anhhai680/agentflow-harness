@@ -105,6 +105,15 @@ ABSTRACT_BASES = {"python": frozenset({"ABC", "Protocol"})}  # abc, typing: a cl
 ABSTRACT_METAS = {"python": frozenset({"ABCMeta"})}  # abc: `metaclass=ABCMeta`
 ENTITY_TABLES = {"python": frozenset({"__tablename__", "__table__"})}  # SQLAlchemy declarative: a class setting one
 ENTITY_COLUMNS = {"python": frozenset({"Mapped"})}  # SQLAlchemy 2.0: an annotation `Mapped[...]` makes the class an entity
+
+# Tables (K9e). A C# class carrying one of these attributes names its table, read only in a file with a `using` of one of the
+# gate's namespaces; a file named `*SNAPSHOT_SUFFIX` whose class has a `SNAPSHOT_BASE` base is an EF Core model snapshot, which
+# `graph_schema.snapshot` reads. No other C# file is read for tables. Python's `__tablename__` is `ENTITY_TABLES`.
+TABLE_ATTRIBUTES = {"csharp": frozenset({"Table"})}
+TABLE_GATES = {"csharp": ("System.ComponentModel.DataAnnotations.Schema",)}
+SNAPSHOT_BASE = {"csharp": "ModelSnapshot"}
+SNAPSHOT_SUFFIX = "ModelSnapshot.cs"
+TABLENAME = {"python": "__tablename__"}  # SQLAlchemy: in an entity class, a string literal names its table
 SESSIONS = {"python": frozenset({"Session", "AsyncSession", "scoped_session"})}  # SQLAlchemy: the store receivers
 # the session methods that store, and what their first argument is: an entity class (`type`) or an instance of one
 # (written as keywords: `test_nothing_in_agentflow_can_merge` bans a quoted git verb outside the modules that may use it)
@@ -115,6 +124,14 @@ QUERY_FUNCTIONS = {"python": frozenset({"select", "insert", "update", "delete", 
 MANAGERS = {"python": frozenset({"objects"})}  # Django's default manager: `X.objects.m()` stores X
 VIEW_VERBS = {"python": ("get", "post", "put", "patch", "delete", "head", "options")}  # a class-based view's methods
 AS_VIEW = "as_view"  # `X.as_view(...)`: the route's handler is the view class
+# Client state, Prisma calls and TypeORM table names in JavaScript and TypeScript (K9e; read by `graph_bind_script`). Each row
+# is read only in a file that imports its module, so a project's own `create` or `Entity` gives nothing.
+STATE_FACTORIES = _js({"createSlice": "@reduxjs/toolkit", "create": "zustand", "defineStore": "pinia",
+                       "createFeature": "@ngrx/store"})  # the call that makes a client store -> its library's module
+PRISMA_MODULE = "@prisma/client"  # a file importing it may call `<x>.<model>.<op>(...)` on a model
+PRISMA_OPS = frozenset({"findMany", "findUnique", "findFirst", "findUniqueOrThrow", "findFirstOrThrow", "create", "createMany",
+                        "update", "updateMany", "upsert", "delete", "deleteMany", "count", "aggregate", "groupBy"})
+TABLE_DECORATORS = _js({"Entity": "typeorm"})  # a class decorator whose literal argument (or `name:` option) is its table
 _METACLASS = re.compile(r"metaclass=([A-Za-z_][A-Za-z0-9_.]*)")
 
 # Messaging in C# (K9d; read by `graph_msg_csharp`; JavaScript and TypeScript are below). A library's rows are read only in a file that has a `using` of

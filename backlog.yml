@@ -269,6 +269,12 @@ items:
     title: "GitHub issue #133"
     status: done
     issue: 133
+  - id: issue-131
+    plan: docs/plans/2026-12-08-issue-131-issue-131-knowledge-graph-k9e-the-domain.md
+    spec: docs/agentflow-issue-131-proposal.md
+    title: "GitHub issue #131"
+    status: done
+    issue: 131
   - id: issue-109
     plan: docs/plans/2026-12-08-issue-109-issue-109-worktrees-remove-a-run-s-git-w.md
     spec: docs/agentflow-issue-109-proposal.md

@@ -3,19 +3,26 @@
 // prop or an SVG element's textContent), never parsed as markup, and no id, class or attribute name is built from them.
 // The drawing is graph_map.js's `drawMap` (up to MAP_NODE_LIMIT nodes); this file chooses what to ask for and when.
 
-const GRAPH_VIEWS = ["repos", "module", "flow-out", "flow-in", "card", "trace"];
-const GRAPH_LISTS = { module: "dirs", "flow-out": "entries", "flow-in": "targets" };  // the /api/graph/choices list each view picks from
-const GRAPH_VIEW_LABEL = { repos: "Workspace", module: "Module", "flow-out": "Flow out", "flow-in": "Flow in", card: "Card", trace: "Trace" };
-const GRAPH_PICKER_LABEL = { module: "Directory", "flow-out": "Entry point", "flow-in": "Target" };
-const GRAPH_COLOURS = ["kind", "repository", "directory", "cluster"];
+const GRAPH_VIEWS = ["repos", "module", "flow-out", "flow-in", "domain", "card", "trace"];
+const GRAPH_LISTS = { module: "dirs", "flow-out": "entries", "flow-in": "targets", domain: "entities" };  // the /api/graph/choices list each view picks from
+const GRAPH_VIEW_LABEL = { repos: "Workspace", module: "Module", "flow-out": "Flow out", "flow-in": "Flow in", domain: "Domain", card: "Card", trace: "Trace" };
+const GRAPH_PICKER_LABEL = { module: "Directory", "flow-out": "Entry point", "flow-in": "Target", domain: "Entity" };
+const GRAPH_COLOURS = ["kind", "repository", "directory", "cluster", "source"];
+const EXPAND_MAX = 8;  // the directories one module answer may hold open (the server's own limit)
+const EXPAND_FULL = "At most 8 directories can be open.";
+const WHOLE_REPOSITORY = "(whole repository)";
+const ALL_ENTITIES = "(all entities)";
 const GRAPH_LAYOUTS = ["map", "layers"];
 const TRACE_TAB = "trace";
 
 // `layout` is "auto" (the view's own: the map for repos and module, layers for a flow and a trace), "map" or "layers".
 // `repos` is the Workspace's Repositories selection, `repo` the repository the other views share, `search` the text of
 // a "Search the whole index" row (never kept in the URL: it is not a value a list holds).
+// `domainRepos` is the Domain view's Repositories selection (empty: the current repository), `expand` the directories the
+// Module view holds open, `why` the Domain view's Why toggle.
 const graphUi = {
   view: "module", repo: null, repos: [], target: "", cluster: "", layout: "auto", colour: "kind", lists: {}, served: [], answer: null,
+  domainRepos: [], expand: [], why: false,
   request: 0, search: "", neighbours: false, repoText: "", repoFacets: { language: "", cluster: "", pack: "" }, entryFacets: { family: "", untested: false },
   workspace: false, freshness: null, live: [], pop: "",
 };
@@ -35,15 +42,91 @@ function graphMemberId(id) {
   return /^[0-9a-f]{8}$/.test(tail) ? "repo-" + tail : "";
 }
 
-// One /api/graph/choices path: `repos` takes no `repo`, every other list takes exactly one.
+// One /api/graph/choices path: `repos` takes no `repo`, `entities` is read through the repository's own scoped route (so it
+// takes none either), every other list takes exactly one.
 function graphChoicesPath(name, repo) {
   const q = new URLSearchParams({ list: name });
-  if (name !== "repos") q.set("repo", graphMemberId(repo));
+  if (name !== "repos" && name !== "entities") q.set("repo", graphMemberId(repo));
   return "/api/graph/choices?" + q.toString();
 }
 
+// The directories one Module answer holds open: the picked `dir` first when it is a directory (a directory row's id ends in
+// "/", a file row's never does), then `expand` in order, each once, at most EXPAND_MAX.
+function moduleOpen(dir, expand) {
+  const open = [];
+  const d = String(dir || "").trim();
+  if (d.endsWith("/")) open.push(d);
+  for (const p of expand || []) if (typeof p === "string" && p && !open.includes(p)) open.push(p);
+  return open.slice(0, EXPAND_MAX);
+}
+
+// The Module query. `dir` is a row the Directory list holds ("" is the whole repository, which sends no target; a directory
+// row is also opened); `target` is typed search text or a node's key, which is never opened. `expand` lists the directories
+// already open. Only `links` is sent as a cluster: `dir` is the server's default.
+function moduleQuery(choice) {
+  const c = choice || {};
+  const params = new URLSearchParams({ view: "module" });
+  const dir = String(c.dir || "").trim();
+  const target = dir || String(c.target || "").trim();
+  if (target) params.set("target", target);
+  if (c.cluster === "links") params.set("cluster", "links");
+  for (const p of moduleOpen(dir, c.expand)) params.append("expand", p);
+  return params.toString();
+}
+
+// "Expand" on a directory node: the open directories with this node's `attrs.path` added, or the fixed line once EXPAND_MAX
+// are open. A node with no path of its own (and any node that is no directory) opens nothing.
+function dirExpand(state, node) {
+  const open = ((state || {}).expand || []).slice();
+  const path = node && node.kind === "dir" && node.attrs && typeof node.attrs.path === "string" ? node.attrs.path : "";
+  if (!path || open.includes(path)) return { expand: open };
+  return open.length >= EXPAND_MAX ? { disabled: EXPAND_FULL } : { expand: [...open, path] };
+}
+
+const entityRowsOf = (groups) => (groups || []).flatMap((g) => g.rows || []);
+
+// The Domain query: the whole domain of the repository, or one entity's when `target` is a row the list holds (any other
+// target is dropped, never sent); `why` adds the documents that specify them.
+function domainQuery(choice, groups) {
+  const c = choice || {};
+  const params = new URLSearchParams({ view: "domain" });
+  if (c.target && entityRowsOf(groups).some((r) => r.id === c.target)) params.set("target", c.target);
+  if (c.why === true) params.set("why", "1");
+  return params.toString();
+}
+
+// Each chosen repository's `list=entities` answer (`{repo, body}`, body null when it could not be read) as one list: the
+// groups by label in first-seen order, each row tagged with the repository it came from, `more` summed.
+function entityMerge(answers) {
+  const groups = [];
+  let more = 0;
+  for (const a of answers || []) {
+    if (!a || !a.body) continue;
+    more += Number(a.body.more) || 0;
+    for (const g of a.body.groups || []) {
+      let mine = groups.find((x) => x.label === g.label);
+      if (!mine) groups.push((mine = { label: g.label, rows: [] }));
+      for (const r of g.rows || []) mine.rows.push({ ...r, repo: a.repo });
+    }
+  }
+  return { groups: groups, more: more };
+}
+
+// The Entity picker's groups: "(all entities)" leads only when exactly one repository is chosen.
+const entityOptions = (chosen, groups) => ((chosen || []).length === 1
+  ? [{ label: "All", rows: [{ id: "", label: ALL_ENTITIES, repo: chosen[0] }] }, ...(groups || [])] : groups || []);
+
+// The repositories the Domain view reads: the selection in served order, else the current repository, else the first
+// served, else none.
+function domainRepoIds(selected, served, current) {
+  const ids = (served || []).map((s) => s.id);
+  const kept = ids.filter((id) => (selected || []).includes(id));
+  if (kept.length) return kept;
+  return ids.includes(current) ? [current] : ids.slice(0, 1);
+}
+
 // The query string of one /api/graph request, each parameter once; null when there is nothing to ask (no target for a view
-// that takes one, or the card, which is its own route). Only `links` is sent as a cluster: `dir` is the server's default.
+// that takes one, or the card, which is its own route; the Domain view builds its own with `domainQuery`).
 function graphApiQuery(choice) {
   const c = choice || {};
   const params = new URLSearchParams();
@@ -52,13 +135,10 @@ function graphApiQuery(choice) {
     if (c.cluster === "links") params.set("cluster", "links");
     return params.toString();
   }
+  if (c.view === "module") return moduleQuery(c);
   const target = String(c.target || "").trim();
   if (!target) return null;
-  if (c.view === "module") {
-    params.set("view", "module");
-    params.set("target", target);
-    if (c.cluster === "links") params.set("cluster", "links");
-  } else if (c.view === "flow-out" || c.view === "flow-in") {
+  if (c.view === "flow-out" || c.view === "flow-in") {
     params.set("view", "flow");
     params.set("target", target);
     if (c.view === "flow-in") params.set("direction", "in");
@@ -311,7 +391,25 @@ function panelRows(body) {
   const sure = ["exact", "heuristic"].filter((k) => how[k] > 0).map((k) => k + " " + how[k]);
   if (sure.length) rows.push(["Confidence", sure.join(", ")]);
   if (b.route) rows.push(["Method", panelText(b.route.method)], ["Template", panelText(b.route.template)]);
+  rows.push(...relationRows(b.relations));
   return rows;
+}
+
+// A `table`, `state` or entity node's `relations` (`{out: {kind: {rows, more}}, in: {...}}`, `null` for any other node) as
+// `[label, text]` rows, out first, one per edge kind that has far ends: "Out · has" and "symbol Order; table orders; and 3 more".
+function relationRows(relations) {
+  const out = [];
+  for (const [side, name] of [["out", "Out"], ["in", "In"]]) {
+    const kinds = relations && typeof relations === "object" && relations[side] && typeof relations[side] === "object" ? relations[side] : {};
+    for (const kind of Object.keys(kinds)) {
+      const rows = Array.isArray(kinds[kind].rows) ? kinds[kind].rows : [];
+      const more = Number(kinds[kind].more) || 0;
+      const parts = rows.map((r) => panelText(r.kind) + " " + panelText(r.label));
+      if (more > 0) parts.push("and " + more + " more");
+      if (parts.length) out.push([name + " · " + kind, parts.join("; ")]);
+    }
+  }
+  return out;
 }
 
 // A `repo` or `link` node's `attrs` as readable `[label, value]` rows; any other kind has none. A repository's links are
@@ -359,9 +457,14 @@ const servedIds = (list) => new Set((list || []).map((s) => graphMemberId(typeof
 
 // The buttons of a node's panel. A view button's `go` is a choice `graphApiQuery` takes (with the node's key as target);
 // `copy` and `expand` act on the node; a repository's buttons name the repository and are disabled, with the reason, unless
-// this page serves its graph.
-function panelActions(node, served, live) {
+// this page serves its graph. A directory node (it has no key) offers "Expand" while fewer than EXPAND_MAX directories are
+// open (`expand`), else the button is disabled with EXPAND_FULL.
+function panelActions(node, served, live, expand) {
   if (!node) return [];
+  if (node.kind === "dir") {
+    const r = dirExpand({ expand: expand }, node);
+    return r.disabled ? [{ label: "Expand", disabled: r.disabled }] : r.expand.length === (expand || []).length ? [] : [{ label: "Expand", go: { expandDir: true } }];
+  }
   if (node.kind === "repo") {
     const id = panelText((node.attrs || {}).id);
     const on = id !== "" && servedIds(served).has(id);
@@ -386,6 +489,7 @@ const graphPageId = (member) => ((graphUi.served.find((s) => graphMemberId(s.id)
 
 function graphAct(go, node) {
   if (go.copy) return copyText(go.copy);
+  if (go.expandDir) return graphExpandDir(node);
   if (go.expand) return graphExpand(node);
   if (go.open !== undefined) {
     const id = graphPageId(go.open);
@@ -401,6 +505,8 @@ function graphAct(go, node) {
     graphUi.search = "";
     graphUi.lists = {};
     graphUi.layout = "auto";
+    graphUi.expand = [];
+    graphUi.domainRepos = [];
     renderGraphBar();
     return loadGraph();
   }
@@ -447,7 +553,7 @@ function relationNodes(node) {
 // is text. A later click wins: an answer for an earlier one is dropped.
 async function showPanel(node, host) {
   const mine = ++panelRequest;
-  const actions = panelActions(node, graphUi.served, graphUi.live);
+  const actions = panelActions(node, graphUi.served, graphUi.live, graphUi.expand);
   const buttons = actions.map((a) => el("button", { type: "button", text: a.label, disabled: a.disabled ? "disabled" : null, title: a.disabled || null,
     onclick: a.disabled ? null : () => graphAct(a.go, node) }));
   const key = panelKey(node);
@@ -504,9 +610,23 @@ function relayerNew(merged, old, expandedId) {
   return { ...merged, nodes: merged.nodes.map((nd) => (was.has(nd.id) ? nd : { ...nd, layer: layer, order: ++order })) };
 }
 
+// "Expand" on a directory node of the Module view: ask the same query again with one more directory open and replace the
+// drawn map with the answer (it is not a merge). Past EXPAND_MAX the panel says so and nothing is asked.
+function graphExpandDir(node) {
+  if (graphUi.view !== "module") return undefined;
+  const r = dirExpand({ expand: graphUi.expand }, node);
+  if (r.disabled) {
+    if (graphLive && graphLive.panel) graphLive.panel.append(el("p", { class: "muted", text: r.disabled }));
+    return undefined;
+  }
+  graphUi.expand = r.expand;
+  return loadGraph();
+}
+
 // Ask the neighbours of one node and merge them into the drawn map. Past the cap the map stays as it is and the panel says
-// so; otherwise the old nodes keep their places (pinned) and only the new ones settle.
+// so; otherwise the old nodes keep their places (pinned) and only the new ones settle. A directory node opens its directory.
 async function graphExpand(node) {
+  if (node && node.kind === "dir") return graphExpandDir(node);
   const live = graphLive;
   if (!live || !node || !node.key) return;
   const say = (text) => live.panel.append(el("p", { class: "muted", text: text }));
@@ -814,8 +934,55 @@ function targetPicker() {
     extra.push(choiceSelect("Kind", ["", ...f.families], graphUi.entryFacets.family, { "": "Any" }, (v) => { graphUi.entryFacets.family = v; renderGraphBar(); }),
       el("label", { class: "graph-field" }, box, el("span", { text: "No test reaches it" })));
   }
+  if (view === "module") {  // the first row draws the whole repository: it sends no target
+    return [pickerNode({ label: GRAPH_PICKER_LABEL[view], groups: [{ label: "Scope", rows: [{ id: "", label: WHOLE_REPOSITORY, kind: "dir" }] }, ...(body.groups || [])],
+      selected: chosen ? chosen.label : graphUi.search ? "" : WHOLE_REPOSITORY, facets: {}, extra: extra,
+      onPick: (row) => graphSetTarget(row.id), onSearch: (text) => graphSearch(text) })];
+  }
   return [pickerNode({ label: GRAPH_PICKER_LABEL[view], groups: body.groups || [], selected: chosen ? chosen.label : "",
     facets: view === "flow-out" ? graphUi.entryFacets : {}, extra: extra, onPick: (row) => graphSetTarget(row.id), onSearch: (text) => graphSearch(text) })];
+}
+
+// The Domain view's repositories (the selection, else the current one) and its Repositories multi-select: a popover of one
+// checkbox per served repository. A change asks the entity lists again.
+const domainChosen = () => domainRepoIds(graphUi.domainRepos, graphUi.served, graphUi.repo);
+
+function domainRepoPicker() {
+  const chosen = domainChosen();
+  const total = graphUi.served.length;
+  const value = chosen.length === total ? "All " + total : chosen.length + " of " + total;
+  const boxes = graphUi.served.map((s) => ({ id: s.id, box: el("input", { type: "checkbox", "aria-label": s.name, checked: chosen.includes(s.id) }), name: s.name }));
+  const change = () => {
+    graphUi.domainRepos = boxes.filter((b) => b.box.checked).map((b) => b.id);
+    const now = domainChosen();
+    graphUi.target = "";
+    if (now.length === 1) graphUi.repo = now[0];
+    renderGraphBar();
+    return loadGraph();
+  };
+  for (const b of boxes) b.box.addEventListener("change", change);
+  const list = el("div", { class: "graph-repo-list", role: "group", "aria-label": "Repositories" },
+    boxes.map((b) => el("label", { class: "graph-repo-row" }, b.box, el("span", { text: b.name }))));
+  return graphPop({ name: "Repositories", value: value, body: [list] }).node;
+}
+
+// The Entity picker: the merged entity rows of the chosen repositories, "(all entities)" first with one repository chosen.
+function entityPicker() {
+  const chosen = domainChosen();
+  const body = graphUi.lists.entities || { groups: [] };
+  const row = entityRowsOf(body.groups).find((r) => r.id && r.id === graphUi.target);
+  return pickerNode({ label: GRAPH_PICKER_LABEL.domain, groups: entityOptions(chosen, body.groups), facets: {}, extra: [],
+    selected: row ? row.label : !graphUi.target && chosen.length === 1 ? ALL_ENTITIES : "", onPick: (r) => graphSetEntity(r), onSearch: () => {} });
+}
+
+// The Why toggle: the Domain view asks again with `why=1` (the documents that specify the drawn entities).
+function whyToggle() {
+  const box = el("input", { type: "checkbox", "aria-label": "Why", checked: graphUi.why });
+  box.addEventListener("change", () => {
+    graphUi.why = !!box.checked;
+    return loadGraph();
+  });
+  return el("label", { class: "graph-field" }, box, el("span", { text: "Why" }));
 }
 
 // The bar: the view tabs, then the scope row of pickers, read left to right as a path (Repository › Directory). The map's
@@ -832,6 +999,9 @@ function renderGraphBar() {
   const crumb = () => el("span", { class: "graph-crumb", "aria-hidden": "true", text: "›" });
   if (view === "repos") {
     scope.push(repoPickerNode());
+  } else if (view === "domain") {
+    if (graphUi.served.length > 1) scope.push(domainRepoPicker(), crumb());
+    scope.push(entityPicker(), whyToggle());
   } else {
     if (graphUi.served.length > 1) {
       scope.push(pickerNode({ label: "Repository", groups: [{ label: "Repositories", rows: graphUi.served.map((s) => ({ id: s.id, label: s.name })) }],
@@ -871,12 +1041,24 @@ function graphSwitch(view) {
   graphUi.target = "";
   graphUi.search = "";
   graphUi.layout = "auto";
+  graphUi.expand = [];
   renderGraphBar();
   loadGraph();
 }
 
+// A Directory row: the directories held open start over, with the picked one (a directory row) the first.
 function graphSetTarget(id) {
   graphUi.target = id;
+  graphUi.search = "";
+  graphUi.expand = [];
+  renderGraphBar();
+  return loadGraph();
+}
+
+// An Entity row draws its own repository's domain, through that repository's scoped route.
+function graphSetEntity(row) {
+  graphUi.target = row.id;
+  if (row.repo) graphUi.repo = row.repo;
   graphUi.search = "";
   renderGraphBar();
   return loadGraph();
@@ -887,6 +1069,8 @@ function graphSetRepo(id) {
   graphUi.target = "";
   graphUi.search = "";
   graphUi.lists = {};
+  graphUi.expand = [];
+  graphUi.domainRepos = [];
   renderGraphBar();
   return loadGraph();
 }
@@ -896,6 +1080,7 @@ function graphSetRepo(id) {
 function graphSearch(text) {
   graphUi.search = String(text || "").trim();
   graphUi.target = "";
+  graphUi.expand = [];
   return loadGraph();
 }
 
@@ -912,13 +1097,14 @@ function graphGo(query) {
 }
 
 function writeGraphUrl() {
-  const graph = { view: graphUi.view, repos: graphUi.repos, repo: graphUi.repo || "", target: graphUi.target, cluster: graphUi.cluster };
+  const graph = { view: graphUi.view, repos: graphUi.repos, repo: graphUi.repo || "", target: graphUi.target, cluster: graphUi.cluster, why: graphUi.why };
   history.replaceState(null, "", routeHash({ view: "graph", graph: graph }));
 }
 
 // What each view says before it has something to draw.
 const GRAPH_PROMPT = {
   module: "Choose a directory to draw.", "flow-out": "Choose an entry point to follow.", "flow-in": "Choose a target to find what reaches it.",
+  domain: "Choose an entity to draw, or one repository for all of its entities.",
   trace: "A trace opens from an item node, the run page's Trace tab, or a search.", repos: "Nothing to draw.",
 };
 
@@ -929,6 +1115,19 @@ function emptyPrompt(view) {
   if (GRAPH_LISTS[view] && none && body.looked_for) notes.push(el("p", { class: "muted", text: body.looked_for }));
   if (body.more) notes.push(el("p", { class: "muted", text: body.more + " more rows are not listed: type to filter, or search the whole index." }));
   return notes;
+}
+
+// The Domain view's entity list: each chosen repository's `list=entities` answer through its own scoped route, merged. One
+// that cannot be read is left out.
+async function loadEntities() {
+  const answers = await Promise.all(domainChosen().map(async (id) => {
+    try {
+      return { repo: id, body: await api(graphChoicesPath("entities"), undefined, id) };
+    } catch (err) {
+      return { repo: id, body: null };
+    }
+  }));
+  return entityMerge(answers);
 }
 
 async function loadGraph() {
@@ -952,7 +1151,7 @@ async function loadGraph() {
     }
     let query;
     if (graphUi.search) {
-      query = graphApiQuery({ view: view, target: graphUi.search, cluster: graphUi.cluster });
+      query = graphApiQuery({ view: view, target: graphUi.search, cluster: graphUi.cluster, expand: graphUi.expand });
     } else {
       const name = view === "repos" ? "repos" : GRAPH_LISTS[view];
       if (name && name !== "repos" && !graphUi.repo) {  // a list of one repository, and none is served: ask nothing
@@ -963,7 +1162,7 @@ async function loadGraph() {
         return;
       }
       if (name) {
-        const body = await ask(graphChoicesPath(name, graphUi.repo));
+        const body = view === "domain" ? await loadEntities() : await ask(graphChoicesPath(name, graphUi.repo));
         if (!live()) return;
         graphUi.lists[name] = body;
         if (name === "entries" && !pickerFacets("entries", body.groups || []).families.includes(graphUi.entryFacets.family)) graphUi.entryFacets.family = "";
@@ -972,7 +1171,17 @@ async function loadGraph() {
       graphUi.repos = kept.repos;
       graphUi.target = kept.target;
       graphUi.cluster = kept.cluster;
-      query = graphApiQuery(kept);
+      if (view === "domain") {
+        const groups = (graphUi.lists.entities || {}).groups || [];
+        const owner = entityRowsOf(groups).find((r) => r.id === kept.target);
+        if (owner && owner.repo) graphUi.repo = owner.repo;  // an entity is drawn through its own repository
+        query = !kept.target && domainChosen().length !== 1 ? null : domainQuery({ target: kept.target, why: graphUi.why }, groups);
+      } else if (view === "module") {
+        graphUi.expand = moduleOpen(kept.target, graphUi.expand);
+        query = moduleQuery({ dir: kept.target, expand: graphUi.expand, cluster: kept.cluster });
+      } else {
+        query = graphApiQuery(kept);
+      }
     }
     writeGraphUrl();
     renderGraphBar();
@@ -998,6 +1207,9 @@ function applyGraphRoute(graph) {
   graphUi.repo = graph.repo || graphUi.repo;
   graphUi.target = graph.target;
   graphUi.cluster = graph.cluster;
+  graphUi.why = graph.why === true;
+  graphUi.domainRepos = [];
+  graphUi.expand = [];
   graphUi.search = "";
   graphUi.layout = "auto";
 }

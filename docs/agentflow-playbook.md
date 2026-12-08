@@ -1706,7 +1706,7 @@ Slice K9a-node of `docs/agentflow-agentflow-knowledge-graph-k9-proposal.md` give
 
 **Not read.**
 - Untyped Fastify plugins (a plugin function whose first parameter has no type and is not given to `fastify-plugin` or `register`), and any router whose factory is not in the file's imports.
-- Prisma models (they are not symbols; no `stores` edge for them), client state libraries (Redux, Zustand, Pinia, NgRx), commands and jobs, and microservice messages.
+- Prisma models (they are not symbols; K9e reads them as `table` nodes through the schema reader, and a Prisma client call gives a `stores` edge to them only in a file that imports `@prisma/client`), commands and jobs, and microservice messages. Client state libraries (Redux Toolkit, Zustand, Pinia, NgRx) are read by K9e as `state` nodes: see "The domain map and the schema reader (K9e)".
 - A lazy screen's component (`lazy: () => import("./x")`, `React.lazy`): the screen exists with no handler. An `import()` target is never followed.
 - `.vue` and `.svelte` files: they are not indexed, so a Vue route table is read but the single-file component it names has no node.
 - Next.js route handlers (`app/**/route.ts`, `pages/api/**`) as HTTP routes.
@@ -1735,7 +1735,8 @@ Slice K6 draws what the graph holds around one thing as a Mermaid flowchart, and
 
 ```bash
 agentflow graph diagram repos [--max-nodes N] [--json]
-agentflow graph diagram module TARGET [--depth N] [--max-nodes N] [--json]   # --depth 1 to 3, default 1
+agentflow graph diagram module [TARGET] [--depth N] [--expand DIR ...] [--max-nodes N] [--json]   # --depth 1 to 3, default 1; no TARGET: the whole repository
+agentflow graph diagram domain [TARGET] [--why] [--max-nodes N] [--json]   # no TARGET: every entity (K9e)
 agentflow graph diagram flow TARGET [--direction out|in] [--depth N] [--max-nodes N] [--json]   # --depth 1 to 8, default 4
 agentflow graph diagram trace TARGET [--max-nodes N] [--json]
 ```
@@ -1743,7 +1744,8 @@ agentflow graph diagram trace TARGET [--max-nodes N] [--json]
 | View | Target | What it draws |
 |---|---|---|
 | `repos` | none | the repositories of your workspace and the rows the linker found between them: one edge per consumer, provider, grain and confidence, labelled `package x3` or `http x1`. It needs `workspace.graph` in your user file (section 17) and a links file (`agentflow graph build --all`); it reads no store of this repository, so it works where this one has no index. Only the two repositories, the grain and the confidence of a row reach it, and a repository whose `graph.share` is `none` is left out |
-| `module` | a file, a folder, or a `package` node | the module's files in one box, what they import, and what imports or tests them, as many links out as `--depth` says. A symbol's `references` shows as one edge between two files |
+| `module` | a file, a folder, a `package` node, or nothing (the whole repository) | the module's files in one box, what they import, and what imports or tests them, as many links out as `--depth` says. A symbol's `references` shows as one edge between two files. With no target, or with `--expand`, directories collapse into one node each (K9e, "Module collapse and Expand") |
+| `domain` | an entity (a symbol, a `table:<name>` key, a name), or nothing (every entity) | the entities, their tables and client state, joined by `has` edges, with the code and entry points that use the target (K9e, "The domain map and the schema reader (K9e)") |
 | `flow` | a route key (`http:GET:/users/:id`), a symbol, or a file | what the entry point's handler calls, stores and renders, breadth first (`--direction in`: what reaches it); see "Following a flow (K9b)". With `workspace.graph` on, a file whose rows reach a sibling repository ends in one node there; the sibling's own store is never opened. A command of this CLI is named by its handler symbol |
 | `trace` | a backlog item id, or its spec's path | the item, its spec and the spec's sections and requirements, its plan, the runs that implemented them, each run's PRs and the files they touched. The index has no task level, so there is no plan-task layer |
 
@@ -1764,7 +1766,8 @@ agentflow graph diagram trace TARGET [--max-nodes N] [--json]
 | View | Pickers |
 |---|---|
 | Workspace (`repos`) | Repositories: a multi-select filtered by language, cluster and "pack or git only", with "Choose shown", "Clear shown" and "+ their direct neighbours" (drawn at reduced opacity) |
-| Module (`module`) | Repository, then Directory (the tree, with file and route counts) |
+| Module (`module`) | Repository, then Directory (the tree, with file and route counts; its first row, "(whole repository)", sends no target) |
+| Domain (`domain`) | Repositories (a multi-select), then Entity ("(all entities)" is offered only when exactly one repository is chosen) |
 | Flow out (`flow-out`) | Repository, then Entry point (grouped by owner, filtered by kind and "no test reaches it"), then Roots (inferred) and Start from code |
 | Flow in (`flow-in`) | Repository, then Target (entities, interfaces and methods) |
 | Card (`card`) | Repository; the card is drawn from `GET /api/graph/card` as a header of chips over a grid of panels (entry points, entities, packages, tests) |
@@ -1778,11 +1781,39 @@ The repository is shared by Module, Flow and Card, and the picker lists only the
 
 **Saving a picture.** "Download SVG" serialises the drawn SVG in your browser and saves it; "Copy SVG" and "Copy Mermaid" use the clipboard. No server route is called and nothing is written to the repository.
 
-**The URL.** A view is `#/graph/<view>?repo=<id>&target=<id>[&cluster=links]`, where `<view>` is `repos`, `module`, `flow-out`, `flow-in`, `card` or `trace`, and the Repositories multi-select repeats `repo`. `cluster=links` groups the workspace map by link. A value is used only if the matching list holds it; one the list does not hold is dropped, never echoed and never sent to the server. A link can be bookmarked or shared with someone on the same dashboard.
+**The URL.** A view is `#/graph/<view>?repo=<id>&target=<id>[&cluster=links]`, where `<view>` is `repos`, `module`, `flow-out`, `flow-in`, `domain`, `card` or `trace` (`domain` also takes `why=1`), and the Repositories multi-select repeats `repo`. `cluster=links` groups the workspace map by link. A value is used only if the matching list holds it; one the list does not hold is dropped, never echoed and never sent to the server. A link can be bookmarked or shared with someone on the same dashboard.
 
 **The Trace tab.** Each run's page has a Trace tab: the trace of the run's backlog item, read from the live index, with this run's own run and PR nodes marked. A run that is still live, or that the index hasn't seen yet, shows its item's spec and plan with the note "This run joins the index after it ends and the next `agentflow graph build`." (the pinned snapshot never holds the run itself). A run with no backlog item shows the run, its PRs and the files it touched. A run whose item is not in the index shows a note with the index's date and no drawing. With `graph.enabled` off the page answers `graph.enabled is off`.
 
 **Costs and limits.** A diagram adds no model call, no prompt text and no PR text. A walk stops at ten times the cap in nodes (then the count says `N+`), so a big module shows its nearest part. The knowledge graph's trust rules hold: a model-written answer or a sibling's text is never a label.
+
+### Module collapse and Expand (K9e)
+
+Slice K9e (`docs/agentflow-issue-131-proposal.md`, no config key) makes the `module` view collapse. With no target ("(whole repository)" in the dashboard's Directory picker, or `agentflow graph diagram module` with no `TARGET`) or with `expand`, a directory is drawn as one `dir` node: its label is its last segment, and its panel shows its path, the files under it at any depth and its direct subdirectories. An edge between two nodes is the sum of the file-level `imports`, `tests` and `references` edges between the files under each, with the sum as its count. "Expand" on a `dir` node asks the same query again with one more `expand=<dir>/` (at most 8, `EXPAND_MAX`) and the page replaces the drawing with the answer; "Expand" on any other node stays the `view=neighbours` merge. On the CLI, `--expand DIR` may be repeated up to 8 times, and a value must be a directory the index holds. A file, doc or package target, or a directory target with no `expand`, draws exactly what it drew before.
+
+**The cut.** Past the cap (the dashboard's 150, the CLI's 60), the walk keeps the nodes with the most edges and every edge between them, and counts what it dropped. With `cluster=dir`, each cluster's `more` is the number of its nodes that were cut, so the cap line reads "N more not drawn" per directory instead of one total.
+
+### The domain map and the schema reader (K9e)
+
+The `domain` view draws what the repository stores and shows: **entities** (a class that is queried, mapped to a table or related to another entity), **tables** and **client state**, joined by `has` edges (a foreign key, a field that holds another entity, a state that declares a type). An entity and the table it maps to are one node, labelled `<Class> (<table>)`. For the entity you pick, it also draws the code that reads or writes it (`stores` edges) and, from that code, the routes, screens and messages that reach it, each joined by a dashed `reaches` edge. Every other entity shows its code only as one `N code` node. "(all entities)" draws every entity and every `has` edge. **Why** (`why=1`, `--why`, the dashboard toggle) adds the docs and spec sections that `specifies` each entity, as their own nodes. **Colour by source** colours an entity `orm`, a table no entity joins `schema`, and client state `state`. A node's panel lists its relations in and out by edge kind. The entity list for the picker is `GET /api/graph/choices?list=entities`.
+
+```bash
+agentflow graph diagram domain [TARGET] [--why] [--max-nodes N] [--json]   # TARGET: a node id, a table:<name> key, or an exact name
+```
+
+A target that is no entity answers `no such entity in the index` (a name matching several nodes lists them). The domain view reads the live index, so it is refused inside a run like every diagram.
+
+**The schema reader.** `graph_schema.py` reads a repository's schema with no ORM adapter, in the worker with the standard library only, and never runs or follows anything in it. It reads SQL migrations (a `.sql` file under a `migrations` or `migration` folder), `*.prisma` files, Laravel migrations (a `.php` file under `database/migrations/`) and, through the C# reader, EF Core `*ModelSnapshot.cs` files. Each table gives a `table` node (key `table:<name>`, with its model name when the source writes one), and each foreign key gives one `has` edge from the table that holds the key to the table it references. Only names are kept: no column type, default or SQL text is stored. A statement over 65,536 bytes or nested past 16 levels is skipped and counted in the build's notes, and a name that is not a plain identifier is dropped. After upgrading, run `agentflow graph build` once: the C#, TypeScript and Python extractors changed and `schema` is a new language.
+
+**Client state.** In a file that imports the library, a Redux Toolkit `createSlice`, a Zustand `create<T>()`, a Pinia `defineStore` or an NgRx `createFeature` is a `state` node with a `has` edge to each type it declares (a same-file interface's field types too, one level deep). Plain JavaScript gives the node and no `has` edge. The store definition's function stays its own `symbol`, and calls reach that symbol.
+
+**Known limits of K9e.**
+- Migrations are read as a union: every `CREATE TABLE` and every foreign key counts, drops and renames are ignored, and files are not replayed in order. A table that a later migration dropped is still drawn.
+- A class with no written mapping joins a table by convention only when exactly one table equals its name in snake_case (compared without case, bare or with `s` or `es` added). With none or several, there is no join and the edge is `heuristic` when it is made.
+- Prisma client calls (`prisma.<model>.findMany(...)` and the other operations) are read only in a file that imports `@prisma/client`, and match a table by its model name with the first letter lowered.
+- A `.php` file under `database/migrations/` is read as `schema` only, so it no longer gives the coarse PHP symbols it used to.
+- An entity class that is never queried, has no table and no relation is not drawn.
+
 ### Precedents
 
 K4 (`docs/agentflow-agentflow-knowledge-graph-k4-proposal.md`) lets a run cite what a person decided before. With `autonomy.precedent: observe` and `graph.enabled: true`, the runner never answers for you, it shows the earlier decision beside the question. `auto` (K5) lets it answer; see below.

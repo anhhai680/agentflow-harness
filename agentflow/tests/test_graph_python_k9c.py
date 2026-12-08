@@ -89,6 +89,22 @@ def test_bind_shapes(src, bind):
     assert bind in _facts(src).binds
 
 
+@pytest.mark.parametrize("annotation, bind", [
+    ("list[T]", Bind("C", "x", "list", ("T",), "field", 3)),
+    ("typing.List[m.T]", Bind("C", "x", "List", ("m.T",), "field", 3)),
+    ("'Sequence[T]'", None),  # a quoted collection is a string, not a subscript: no bind
+    ("set[T]", Bind("C", "x", "set", ("T",), "field", 3)),
+])
+def test_a_class_level_collection_field_carries_its_element_type(annotation, bind):
+    fields = [b for b in _facts(f"from m import T\nclass C:\n    x: {annotation}\n").binds if b.how == "field"]
+    assert fields == ([bind] if bind else [])
+
+
+@pytest.mark.parametrize("annotation", ["dict[str, T]", "list[T | int]", "list[list[T]]", "tuple[T, T]", "Foo[T]"])
+def test_a_class_level_field_of_another_generic_shape_gives_no_bind(annotation):
+    assert not [b for b in _facts(f"from m import T\nclass C:\n    x: {annotation}\n").binds if b.how == "field"]
+
+
 def test_a_field_copied_from_an_unannotated_parameter_gives_no_bind():
     src = "class C:\n    def __init__(self, t):\n        self.x = t\n"
     assert _facts(src).binds == ()
@@ -166,7 +182,7 @@ def test_metaclass_name_is_kept_and_other_keywords_elided():
 
 
 def test_extractor_version():
-    assert EXTRACTOR_VERSIONS["python"] == "4"
+    assert EXTRACTOR_VERSIONS["python"] == "6"
 
 
 def test_non_ascii_names_are_dropped_and_counted_once():
@@ -467,3 +483,27 @@ def test_hostile_urlpatterns():
     f = _routes(f"from django.urls import path\nurlpatterns = [{entries}]\n")
     assert len(f.routes) == gm.MAX_ROUTES
     assert [n for n in f.notes if n.startswith("routes_cut")] == ["routes_cut: 1"]
+
+
+def test_python_tablename_wire():
+    f = _facts("from sqlalchemy.orm import DeclarativeBase\nclass Base(DeclarativeBase): pass\n"
+               "class Order(Base):\n    __tablename__ = 'orders'\n")
+    assert Wire("table", "Order", "orders", 4) in f.wires
+    assert not [w for w in _facts("class X:\n    __tablename__ = name\n").wires if w.how == "table"]
+
+
+def test_a_tablename_wire_is_a_string_literal_in_an_entity_class_only():
+    head = "from sqlalchemy.orm import Mapped\n"
+    assert not [w for w in _facts(head + "class A(Base):\n    __tablename__ = 'a' + 'b'\n").wires if w.how == "table"]
+    assert not [w for w in _facts(head + "class A(Base):\n    __tablename__ = f'a{x}'\n").wires if w.how == "table"]
+    assert not [w for w in _facts(head + "class A(Base):\n    __tablename__ = 'bad name'\n").wires if w.how == "table"]
+    assert not [w for w in _facts(head + "class A(Base):\n    __tablename__ = 'bad-name'\n").wires if w.how == "table"]
+    assert not [w for w in _facts(head + "class A(Base):\n    __table_name__ = 'a'\n").wires if w.how == "table"]
+    # `__table__` is a Table object, never a name; a plain class with a tablename and no SQLAlchemy import is no entity
+    assert not [w for w in _facts(head + "class A(Base):\n    __table__ = 'a'\n").wires if w.how == "table"]
+    assert not [w for w in _facts("class A(Base):\n    __tablename__ = 'a'\n").wires if w.how == "table"]
+
+
+def test_a_tablename_wire_by_annotated_assignment_and_in_a_mapped_class():
+    f = _facts("from sqlalchemy.orm import Mapped\nclass A(Base):\n    __tablename__: str = 'a'\n    id: Mapped[int]\n")
+    assert {(w.how, w.src, w.dst) for w in f.wires} == {("entity", "A", "A"), ("table", "A", "a")}

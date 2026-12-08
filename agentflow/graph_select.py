@@ -29,7 +29,7 @@ _LANGUAGES = {
     ".cs": "csharp", ".java": "java", ".go": "go", ".kt": "kotlin", ".kts": "kotlin", ".rs": "rust", ".rb": "ruby",
     ".php": "php", ".swift": "swift", ".scala": "scala", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp",
     ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp", ".proto": "proto",
-    ".cshtml": "razor", ".razor": "razor",
+    ".cshtml": "razor", ".razor": "razor", ".prisma": "schema",
 }
 # Every value a `files.lang` can hold: the languages of the extension table, and the two read by name.
 LANGUAGES = frozenset(_LANGUAGES.values()) | {"manifest", "openapi"}
@@ -50,8 +50,21 @@ def _extension(name: str) -> str:
     return name[dot:] if dot > 0 else ""
 
 
+def _schema_path(path: str) -> bool:
+    """Whether a path is a migration the schema reader reads: a `.sql` file in a `migrations` directory, or a Laravel
+    `.php` file under `database/migrations/` (a Prisma schema is chosen by its extension alone)."""
+    *directories, name = path.split("/")
+    if _extension(name) == ".sql":
+        return any(part.lower() in ("migrations", "migration") for part in directories)
+    if _extension(name) == ".php":
+        return ("database", "migrations") in zip(directories, directories[1:])
+    return False
+
+
 def language(path: str) -> str | None:
     """The language a path is parsed as, from its name, or None."""
+    if _schema_path(path):
+        return "schema"
     name = _basename(path)
     if name in _MANIFEST_NAMES or name.endswith(".csproj") or (name.startswith("requirements") and name.endswith(".txt")):
         return "manifest"

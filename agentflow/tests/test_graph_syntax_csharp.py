@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -61,7 +62,7 @@ def test_csharp(exact):
         ("System", "*", "", 0), ("Acme.Money", "*", "", 0), ("Acme.Core", "SystemClock", "Clock", 0), ("Acme.Core.Guard", "*", "", 1)]
     assert {(r.name, r.scope) for r in f.refs} >= {
         ("Money.Of", "Biller.Bill"), ("Clock.Now", "Biller.Bill"), ("Ledger", "Biller"), ("BaseBiller", "Biller")}
-    assert exact.languages["csharp"] == "4+0.24.0"
+    assert exact.languages["csharp"] == "5+0.24.0"
 
 
 def test_lines_signature_and_notes(exact):
@@ -1103,3 +1104,63 @@ def test_a_hostile_registration_file_is_bounded(exact):
     assert time.monotonic() - start < 3
     assert len(f.wires) == gm.MAX_WIRES and (f.wires[0].src, f.wires[-1].src) == ("I0", f"I{gm.MAX_WIRES - 1}")
     assert f"cut wires from 10000 to {gm.MAX_WIRES}" in f.notes
+
+
+# --- K9e: EF Core model snapshots and `[Table]` ---------------------------------------------------------------------------------
+
+EFCORE = Path(__file__).parent / "fixtures" / "graph" / "k9e-efcore"
+
+
+def _efcore(exact, rel: str, name: str | None = None) -> gm.Facts:
+    return _http(exact, (EFCORE / rel).read_bytes(), name or rel)
+
+
+def test_model_snapshot_gives_tables_and_fks(exact):
+    f = _efcore(exact, "Data/Migrations/ShopContextModelSnapshot.cs")
+    assert {(t.name, t.model) for t in f.tables} == {("Invoices", "Invoice"), ("Payments", "Payment")}
+    assert {(k.src, k.dst) for k in f.fks} == {("Payment", "Invoice")}
+
+
+def test_a_snapshot_shape_in_another_file_is_not_read(exact):
+    body = (EFCORE / "Data/Migrations/ShopContextModelSnapshot.cs").read_bytes()
+    f = _http(exact, body, "Data/Other.cs")  # the same body under a file name that is not `*ModelSnapshot.cs`
+    assert f.tables == () and f.fks == ()
+
+
+def test_a_snapshot_file_whose_class_has_no_model_snapshot_base_is_not_read(exact):
+    body = (EFCORE / "Data/Migrations/ShopContextModelSnapshot.cs").read_bytes().replace(b": ModelSnapshot", b": Plain")
+    f = _http(exact, body, "Data/Migrations/ShopContextModelSnapshot.cs")
+    assert f.tables == () and f.fks == ()
+
+
+def test_the_snapshot_readers_notes_reach_the_facts(exact):
+    body = (EFCORE / "Data/Migrations/ShopContextModelSnapshot.cs").read_bytes().replace(b'b.ToTable("Payments");', b"")
+    f = _http(exact, body, "Data/Migrations/ShopContextModelSnapshot.cs")
+    assert [t.name for t in f.tables] == ["Invoices"] and "schema: 1 entities with no table skipped" in f.notes
+
+
+def test_table_attribute_wire_needs_its_using(exact):
+    f = _efcore(exact, "Models/Invoice.cs")
+    assert [(w.how, w.src, w.dst) for w in f.wires if w.how == "table"] == [("table", "Shop.Models.Invoice", "invoices")]
+    bare = (EFCORE / "Models/Invoice.cs").read_bytes().replace(b"using System.ComponentModel.DataAnnotations.Schema;", b"")
+    assert not [w for w in _http(exact, bare, "M.cs").wires if w.how == "table"]
+
+
+def test_table_attribute_forms(exact):
+    src = ('using System.ComponentModel.DataAnnotations.Schema;\nnamespace N;\n'
+           '[Table("a")] class A { }\n'
+           '[TableAttribute("b", Schema = "s")] class B { }\n'
+           '[Table(Name)] class C { }\n'
+           '[Table("bad name")] class D { }\n'
+           '[Table("")] class E { }\n'
+           'class Outer { [Table("f")] class F { } }\n'
+           '[Other("g")] class G { }\n')
+    got = [(w.src, w.dst) for w in _http(exact, src).wires if w.how == "table"]
+    assert got == [("N.A", "a"), ("N.B", "b"), ("N.Outer.F", "f")]
+
+
+def test_a_table_name_outside_the_rule_is_dropped_and_never_stored(exact):
+    src = 'using System.ComponentModel.DataAnnotations.Schema;\n[Table("a-b")] class A { }\n'
+    f = _http(exact, src)
+    assert not [w for w in f.wires if w.how == "table"]
+    assert all("a-b" not in repr(x) for x in (f.wires, f.tables, f.notes))

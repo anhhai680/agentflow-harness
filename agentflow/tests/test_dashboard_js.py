@@ -2408,22 +2408,22 @@ GR = [VIEWS_STUB, "graph_map.js", "graph.js", "run.js"]  # the route tests: run.
 
 def test_graph_views_and_the_lists_they_read():
     assert js(GM, "[GRAPH_VIEWS, GRAPH_LISTS]", None) == [
-        ["repos", "module", "flow-out", "flow-in", "card", "trace"],
-        {"module": "dirs", "flow-out": "entries", "flow-in": "targets"}]
+        ["repos", "module", "flow-out", "flow-in", "domain", "card", "trace"],
+        {"module": "dirs", "flow-out": "entries", "flow-in": "targets", "domain": "entities"}]
     assert js(GM, "[graphViewNames(false), graphViewNames(true)]", None) == [
-        ["module", "flow-out", "flow-in", "card", "trace"], ["repos", "module", "flow-out", "flow-in", "card", "trace"]]
+        ["module", "flow-out", "flow-in", "domain", "card", "trace"], ["repos", "module", "flow-out", "flow-in", "domain", "card", "trace"]]
 
 
 def test_graph_route_round_trips():
     hash_ = "#/graph/flow-in?repo=r1&target=r1%3Asymbol%3Aa.py%23S"
     got = js(GR, "[parseRoute(args), viewHash(parseRoute(args))]", hash_)
     assert got[0] == {"view": "graph", "run": None, "tab": None, "sub": None, "repo": None,
-                      "graph": {"view": "flow-in", "repos": [], "repo": "r1", "target": "r1:symbol:a.py#S", "cluster": ""}}
+                      "graph": {"view": "flow-in", "repos": [], "repo": "r1", "target": "r1:symbol:a.py#S", "cluster": "", "why": False}}
     assert got[1] == hash_
     # the workspace map repeats `repo`; the cluster is only ever `links`; the page's own repository prefix is the route's repo
     wide = "#/repo/p1/graph/repos?repo=a&repo=b&cluster=links"
     got = js(GR, "[parseRoute(args), viewHash(parseRoute(args))]", wide)
-    assert got[0]["repo"] == "p1" and got[0]["graph"] == {"view": "repos", "repos": ["a", "b"], "repo": "", "target": "", "cluster": "links"}
+    assert got[0]["repo"] == "p1" and got[0]["graph"] == {"view": "repos", "repos": ["a", "b"], "repo": "", "target": "", "cluster": "links", "why": False}
     assert got[1] == "#/graph/repos?repo=a&repo=b&cluster=links"  # viewHash leaves the prefix to routeHash
     assert js(GR, "parseRoute(args).graph.cluster", "#/graph/module?cluster=dir") == ""
     assert js(GR, "viewHash({view: 'graph'})", None) == "#/graph"
@@ -2446,9 +2446,10 @@ def test_graph_queries_encode_hash_ids():
     # the workspace map takes no target; `dir` is the server's default, so only `links` is sent
     assert js(GM, "graphApiQuery({view: 'repos', target: 'x', cluster: 'links'})", None) == "view=repos&cluster=links"
     assert js(GM, "graphApiQuery({view: 'repos', target: 'x', cluster: 'dir'})", None) == "view=repos"
-    # the card is its own route, and a blank target asks nothing
-    assert js(GM, "[graphApiQuery({view: 'card', target: 'x'}), graphApiQuery({view: 'module', target: ''}), graphApiQuery({view: 'flow-out', target: '  '}), graphApiQuery({view: 'module'})]",
+    # the card is its own route, and a blank target asks nothing, except for the Module view: no target is the whole repository
+    assert js(GM, "[graphApiQuery({view: 'card', target: 'x'}), graphApiQuery({view: 'flow-out', target: '  '}), graphApiQuery({view: 'flow-in'}), graphApiQuery({view: 'domain', target: 'x'})]",
               None) == [None, None, None, None]
+    assert js(GM, "[graphApiQuery({view: 'module', target: ''}), graphApiQuery({view: 'module'})]", None) == ["view=module", "view=module"]
 
 
 LISTS = {"repos": {"groups": [{"label": "pack", "rows": [{"id": "r1", "label": "web"}]}]},
@@ -2482,7 +2483,7 @@ def test_graph_url_values_the_lists_lack_are_dropped():
     # the dropped values appear nowhere in what is sent
     sent = js(GM, "graphApiQuery(graphKeep({view: 'module', repo: 'r1', repos: [], target: 'evil/', cluster: 'x'}, args.lists, args.served))",
               {"lists": LISTS, "served": SERVED})
-    assert sent is None
+    assert sent == "view=module"  # a dropped directory leaves the whole repository, with no target to echo
 
 
 def test_graph_picker_filters_and_facets():
@@ -2673,11 +2674,12 @@ def test_graph_load_asks_the_chosen_repository_and_sends_no_stale_target():
       graphUi.served = [{id: 'r1', name: 'web'}]; graphUi.repo = 'r1'; graphUi.view = 'module';"""
     got = js_async(GR, GRAPH_DOM + setup + """
       graphUi.target = 'pkg/'; await_ = loadGraph(); await_.then(() => { const good = calls.slice(); calls.length = 0;
-        graphUi.target = 'evil/'; return loadGraph().then(() => [good, calls.slice(), graphUi.target, texts(out), drawn]); })""", LISTS)
+        graphUi.target = 'evil/'; graphUi.expand = []; return loadGraph().then(() => [good, calls.slice(), graphUi.target, texts(out), drawn]); })""", LISTS)
     good, stale, target, shown, drawn = got
-    assert good == [["/api/graph/choices?list=dirs&repo=r1", "r1"], ["/api/graph?view=module&target=pkg%2F", "r1"]]
-    assert stale == [["/api/graph/choices?list=dirs&repo=r1", "r1"]] and target == ""  # the list is read, the stale value dropped and never sent
-    assert drawn == ["drawn"] and any("Choose" in t for t in shown)
+    assert good == [["/api/graph/choices?list=dirs&repo=r1", "r1"], ["/api/graph?view=module&target=pkg%2F&expand=pkg%2F", "r1"]]
+    # the list is read and the stale value dropped and never sent: the Module view then draws the whole repository
+    assert stale == [["/api/graph/choices?list=dirs&repo=r1", "r1"], ["/api/graph?view=module", "r1"]] and target == ""
+    assert drawn == ["drawn", "drawn"] and not any("evil" in t for t in shown)
     # the workspace map reads the repos list; a card reads the card route; neither carries a target
     got = js_async(GR, GRAPH_DOM + setup + """
       graphUi.workspace = true; graphUi.view = 'repos'; graphUi.cluster = 'links'; loadGraph().then(() => { const a = calls.slice(); calls.length = 0;
@@ -2710,6 +2712,167 @@ def test_graph_member_id_matches_the_servers():
     assert js(GM, "args.map(graphMemberId)", ids) == ["agentflow-harness-6b0d0320", "repo-6b0d0320", "repo-0123abcd", "ok_name.v2-ffffffff", ""]
     assert js(GM, "graphChoicesPath('repos', 'x y')", None) == "/api/graph/choices?list=repos"
     assert js(GM, "graphChoicesPath('dirs', 'my repo-6b0d0320')", None) == "/api/graph/choices?list=dirs&repo=repo-6b0d0320"
+
+
+# ---- K9e: the Domain tab, collapse and Expand, Why, relations
+
+ENTITY_GROUPS = [{"label": "Entities", "rows": [{"id": "r1:symbol:m.py#Order", "label": "Order (orders)", "repo": "r1"}]},
+                 {"label": "Tables", "rows": [{"id": "r1:table:db/m.sql#orders", "label": "orders", "repo": "r1"}]}]
+ENTITY_ID = "r1:table:db/m.sql#orders"
+
+
+def test_domain_url_round_trips_and_drops_unknown_values():
+    hash_ = "#/graph/domain?repo=r1&target=r1%3Atable%3Adb%2Fm.sql%23orders&why=1"
+    got = js(GR, "[parseRoute(args), viewHash(parseRoute(args))]", hash_)
+    assert got[0]["graph"] == {"view": "domain", "repos": [], "repo": "r1", "target": ENTITY_ID, "cluster": "", "why": True}
+    assert got[1] == hash_
+    # why is only ever `1`, and only the domain view keeps it
+    assert js(GR, "[parseRoute('#/graph/domain?why=2').graph.why, parseRoute('#/graph/module?why=1').graph.why]", None) == [False, False]
+    assert js(GR, "viewHash({view: 'graph', graph: {view: 'module', repo: 'r1', target: '', cluster: '', why: true}})", None) == "#/graph/module?repo=r1"
+    # a target the entity list lacks is dropped, and never reaches the query
+    assert js(GM, "domainQuery({repo: 'r1', target: 'nope', why: true}, args)", ENTITY_GROUPS) == "view=domain&why=1"
+    assert js(GM, "domainQuery({repo: 'r1', target: args.id, why: true}, args.groups)", {"id": ENTITY_ID, "groups": ENTITY_GROUPS}) == \
+        "view=domain&target=r1%3Atable%3Adb%2Fm.sql%23orders&why=1"
+    assert js(GM, "domainQuery({repo: 'r1', target: '', why: false}, args)", ENTITY_GROUPS) == "view=domain"
+
+
+def test_all_entities_only_with_one_repository():
+    one = js(GM, "entityOptions(['r1'], args)", ENTITY_GROUPS)
+    assert one[0]["rows"] == [{"id": "", "label": "(all entities)", "repo": "r1"}] and one[1:] == ENTITY_GROUPS
+    for chosen in (["r1", "r2"], []):
+        assert js(GM, "entityOptions(args.chosen, args.groups)", {"chosen": chosen, "groups": ENTITY_GROUPS}) == ENTITY_GROUPS
+
+
+def test_the_entity_rows_merge_each_chosen_repositorys_answer():
+    answers = [{"repo": "r1", "body": {"groups": [{"label": "Entities", "rows": [{"id": "a", "label": "A"}]}], "more": 1}},
+               {"repo": "r2", "body": {"groups": [{"label": "Entities", "rows": [{"id": "b", "label": "B"}]},
+                                                  {"label": "Tables", "rows": [{"id": "t", "label": "t"}]}], "more": 2}},
+               {"repo": "r3", "body": None}]
+    got = js(GM, "entityMerge(args)", answers)
+    assert got == {"groups": [{"label": "Entities", "rows": [{"id": "a", "label": "A", "repo": "r1"}, {"id": "b", "label": "B", "repo": "r2"}]},
+                              {"label": "Tables", "rows": [{"id": "t", "label": "t", "repo": "r2"}]}], "more": 3}
+    served = [{"id": "r1", "name": "a"}, {"id": "r2", "name": "b"}, {"id": "r3", "name": "c"}]
+    got = js(GM, "[domainRepoIds(['r3', 'gone', 'r1'], args, 'r2'), domainRepoIds([], args, 'r2'), domainRepoIds(['gone'], args, 'zz'), domainRepoIds([], [], 'r2')]", served)
+    assert got == [["r1", "r3"], ["r2"], ["r1"], []]  # the selection in served order; else the current repository; else the first served
+    assert js(GM, "graphChoicesPath('entities', 'r1')", None) == "/api/graph/choices?list=entities"  # scoped to the repository: no `repo` parameter
+
+
+def test_whole_repository_sends_no_target_and_dir_rows_send_expand():
+    assert js(GM, "moduleQuery({dir: ''})", None) == "view=module"
+    assert js(GM, "moduleQuery({dir: 'src/'})", None) == "view=module&target=src%2F&expand=src%2F"
+    # a file row is a target and opens nothing; the directories already open follow the picked one, each once
+    assert js(GM, "moduleQuery({dir: 'r1:file:a.py#', expand: ['x/']})", None) == "view=module&target=r1%3Afile%3Aa.py%23&expand=x%2F"
+    assert js(GM, "moduleQuery({dir: 'src/', expand: ['x/', 'src/'], cluster: 'links'})", None) == "view=module&target=src%2F&cluster=links&expand=src%2F&expand=x%2F"
+    assert js(GM, "moduleQuery({dir: '', expand: ['x/', 'y/']})", None) == "view=module&expand=x%2F&expand=y%2F"
+    # typed search text is never opened as a directory
+    assert js(GM, "moduleQuery({target: 'pkg/'})", None) == "view=module&target=pkg%2F"
+    assert js(GM, "graphApiQuery({view: 'module', dir: 'src/'})", None) == "view=module&target=src%2F&expand=src%2F"
+    assert js(GM, "moduleQuery({dir: 'src/', expand: Array.from({length: 12}, (_, i) => 'd' + i + '/')}).split('&expand=').length - 1", None) == 8
+
+
+def test_expand_on_a_dir_adds_one_and_stops_at_eight():
+    assert js(GM, "dirExpand({expand: ['a/']}, {kind: 'dir', attrs: {path: 'b/'}})", None) == {"expand": ["a/", "b/"]}
+    assert js(GM, "dirExpand({expand: ['a/']}, {kind: 'dir', attrs: {path: 'a/'}})", None) == {"expand": ["a/"]}
+    full = [f"d{i}/" for i in range(8)]
+    assert js(GM, "dirExpand({expand: args}, {kind: 'dir', attrs: {path: 'z/'}})", full) == {"disabled": "At most 8 directories can be open."}
+    assert js(GM, "[EXPAND_MAX, EXPAND_FULL]", None) == [8, "At most 8 directories can be open."]
+    # a node with no path of its own opens nothing
+    assert js(GM, "dirExpand({expand: ['a/']}, {kind: 'dir', attrs: {}})", None) == {"expand": ["a/"]}
+    assert js(GM, "dirExpand({expand: ['a/']}, {kind: 'file', key: 'k', attrs: {path: 'b/'}})", None) == {"expand": ["a/"]}
+
+
+def test_a_dir_node_panel_offers_expand_and_any_other_keyed_node_keeps_neighbours():
+    dirn = {"kind": "dir", "key": "", "attrs": {"path": "b/"}}
+    assert js(GM, "panelActions(args, [], [], ['a/'])", dirn) == [{"label": "Expand", "go": {"expandDir": True}}]
+    full = [f"d{i}/" for i in range(8)]
+    assert js(GM, "panelActions(args.node, [], [], args.expand)", {"node": dirn, "expand": full}) == \
+        [{"label": "Expand", "disabled": "At most 8 directories can be open."}]
+    table = {"kind": "table", "key": ENTITY_ID, "attrs": {}}
+    assert js(GM, "panelActions(args, [], [], [])", table) == [{"label": "Copy key", "go": {"copy": ENTITY_ID}}, {"label": "Expand", "go": {"expand": ENTITY_ID}}]
+
+
+def test_expanding_a_dir_asks_again_with_one_more_expand_and_replaces_the_map():
+    got = js_async(GR, GRAPH_DOM + """var calls = [], out = made('div'); $ = () => out; history = {replaceState() {}};
+      drawGraph = () => {}; api = async (path, body, repo) => { calls.push([path, repo]); return path.startsWith('/api/graph/choices') ? args : {nodes: [], edges: []}; };
+      graphUi.served = [{id: 'r1', name: 'web'}]; graphUi.repo = 'r1'; graphUi.view = 'module'; graphUi.lists = {}; graphUi.target = '';
+      graphUi.expand = ['a/'];
+      graphLive = {panel: made('div')};
+      (async () => { await graphExpandDir({kind: 'dir', attrs: {path: 'b/'}}); return [calls.filter((c) => c[0].startsWith('/api/graph?')), graphUi.expand]; })()""",
+                   LISTS["dirs"])
+    assert got == [[["/api/graph?view=module&expand=a%2F&expand=b%2F", "r1"]], ["a/", "b/"]]
+
+
+def test_the_whole_repository_is_drawn_with_no_directory_chosen():
+    got = js_async(GR, GRAPH_DOM + """var calls = [], out = made('div'); $ = () => out; history = {replaceState() {}};
+      drawGraph = () => {}; api = async (path, body, repo) => { calls.push(path); return path.startsWith('/api/graph/choices') ? args : {nodes: [], edges: []}; };
+      graphUi.served = [{id: 'r1', name: 'web'}]; graphUi.repo = 'r1'; graphUi.view = 'module'; graphUi.lists = {}; graphUi.target = '';
+      loadGraph().then(() => calls)""", LISTS["dirs"])
+    assert got == ["/api/graph/choices?list=dirs&repo=r1", "/api/graph?view=module"]
+
+
+def test_the_module_bar_leads_with_the_whole_repository_and_the_domain_bar_is_repositories_then_entity_and_why():
+    got = js(GM, GRAPH_DOM + """var bar = made('div'); $ = (id) => (id === 'graph-bar' ? bar : null); history = {replaceState() {}};
+      graphUi.repo = 'r1'; graphUi.lists = {dirs: args.dirs, entities: args.entities};
+      const labels = () => walkAll(bar).filter((n) => n.p && n.p['class'] === 'graph-pick-label').map((n) => n.p.text);
+      const options = () => walkAll(bar).filter((n) => n.p && n.p.role === 'option').map((n) => n.p.text);
+      graphUi.served = [{id: 'r1', name: 'web'}]; graphUi.view = 'module'; renderGraphBar();
+      const module = [labels(), options()[0], walkAll(bar).some((n) => n.p && n.p['class'] === 'graph-pick-value' && n.p.text === '(whole repository)')];
+      graphUi.served = [{id: 'r1', name: 'web'}, {id: 'r2', name: 'api'}]; graphUi.view = 'domain'; renderGraphBar();
+      const why = walkAll(bar).some((n) => n.tag === 'input' && n.p['aria-label'] === 'Why');
+      [module, labels(), options()[0], why, walkAll(bar).some((n) => n.p && n.p['class'] === 'graph-pick-value' && n.p.text === '(all entities)')]""",
+              {"dirs": LISTS["dirs"], "entities": {"groups": ENTITY_GROUPS}})
+    assert got[0] == [["Directory"], "(whole repository)", True]
+    assert got[1] == ["Repositories", "Entity"] and got[2] == "(all entities)" and got[3] is True and got[4] is True
+
+
+def test_choosing_the_why_toggle_asks_the_domain_again_with_why():
+    got = js_async(GR, GRAPH_DOM + """var calls = [], out = made('div'), bar = made('div'); $ = (id) => (id === 'graph-bar' ? bar : out); history = {replaceState() {}};
+      drawGraph = () => {}; api = async (path, body, repo) => { calls.push([path, repo]); return path.startsWith('/api/graph/choices') ? {groups: args} : {nodes: [], edges: []}; };
+      graphUi.served = [{id: 'r1', name: 'web'}]; graphUi.repo = 'r1'; graphUi.view = 'domain'; graphUi.lists = {}; graphUi.target = args[1].rows[0].id;
+      (async () => { await loadGraph(); const why = walkAll(bar).find((n) => n.tag === 'input' && n.p['aria-label'] === 'Why'); why.checked = true;
+        await why.on.change(); return calls; })()""", ENTITY_GROUPS)
+    assert got == [["/api/graph/choices?list=entities", "r1"],
+                   ["/api/graph?view=domain&target=r1%3Atable%3Adb%2Fm.sql%23orders", "r1"],
+                   ["/api/graph/choices?list=entities", "r1"],
+                   ["/api/graph?view=domain&target=r1%3Atable%3Adb%2Fm.sql%23orders&why=1", "r1"]]
+
+
+def test_an_entity_row_draws_its_own_repositorys_domain():
+    rows = [{"label": "Entities", "rows": [{"id": "x", "label": "X", "repo": "r2"}]}]
+    got = js_async(GR, GRAPH_DOM + """var calls = [], out = made('div'), bar = made('div'); $ = (id) => (id === 'graph-bar' ? bar : out); history = {replaceState() {}};
+      drawGraph = () => {}; api = async (path, body, repo) => { calls.push([path, repo]); return path.startsWith('/api/graph/choices') ? {groups: repo === 'r2' ? args : []} : {nodes: [], edges: []}; };
+      graphUi.served = [{id: 'r1', name: 'web'}, {id: 'r2', name: 'api'}]; graphUi.repo = 'r1'; graphUi.view = 'domain'; graphUi.lists = {}; graphUi.domainRepos = ['r1', 'r2'];
+      (async () => { await loadGraph(); calls.length = 0; await graphSetEntity({id: 'x', label: 'X', repo: 'r2'}); return [calls, graphUi.repo]; })()""", rows)
+    assert got[1] == "r2" and got[0][-1] == ["/api/graph?view=domain&target=x", "r2"]
+
+
+def test_relations_are_text_lines_out_then_in_by_kind():
+    body = {"kind": "table", "relations": {
+        "out": {"has": {"rows": [{"id": "", "kind": "symbol", "label": "<img onerror=a()>"}, {"id": "k", "kind": "table", "label": "items"}], "more": 3}},
+        "in": {"stores": {"rows": [{"id": "", "kind": "symbol", "label": "Repo"}], "more": 0}, "maps": {"rows": [], "more": 0}}}}
+    got = js(GM, "panelRows(args).filter((r) => /^(Out|In) /.test(r[0]))", body)
+    assert got == [["Out · has", "symbol <img onerror=a()>; table items; and 3 more"], ["In · stores", "symbol Repo"]]
+    assert js(GM, "panelRows(args).filter((r) => /^(Out|In) /.test(r[0]))", {"kind": "file", "relations": None}) == []
+    assert js(GM, "panelRows(args).filter((r) => /^(Out|In) /.test(r[0]))", {"kind": "file"}) == []
+
+
+def test_the_relations_panel_sets_every_label_as_text():
+    body = {"kind": "state", "path": "", "line": 0, "repo": "", "indexed": {}, "degree": {}, "confidence": {},
+            "relations": {"out": {}, "in": {"stores": {"rows": [{"id": "", "kind": "symbol", "label": "<img onerror=a()>"}], "more": 0}}}}
+    got = js_async(GM, GRAPH_DOM + """api = async () => args; const host = made('div'); graphLive = null;
+      showPanel({id: 'n0', key: 'r1:state:s', kind: 'state', label: 's', attrs: {}}, host).then(() => texts(host).filter((t) => t.includes('onerror')))""", body)
+    assert got == ["symbol <img onerror=a()>"]
+
+
+def test_the_cap_line_names_the_clusters_that_dropped_nodes_in_the_page():
+    got = js(GM, "capLine(args)", {"more": 7, "more_plus": False, "clusters": [{"label": "p0/q", "more": 3}, {"label": "p1", "more": 0}, {"label": "r", "more": 4}]})
+    assert got == "7 more not drawn (p0/q: 3, r: 4)"
+
+
+def test_the_colour_choices_gain_source_and_the_domain_view_reads_the_entities_list():
+    assert js(GM, "[GRAPH_VIEWS, GRAPH_LISTS.domain, GRAPH_COLOURS, GRAPH_VIEW_LABEL.domain, GRAPH_PICKER_LABEL.domain]", None) == [
+        ["repos", "module", "flow-out", "flow-in", "domain", "card", "trace"], "entities",
+        ["kind", "repository", "directory", "cluster", "source"], "Domain", "Entity"]
 
 
 def test_graph_cluster_facet_is_filled_once_the_repos_answer_arrives():

@@ -231,6 +231,27 @@ def test_cap_line():
     assert got == ["7 more not drawn", "7+ more not drawn", None, None]
 
 
+def test_cap_line_reads_cluster_more():
+    got = js(MAP, "args.map(capLine)", [
+        {"more": 7, "clusters": [{"label": "p0/q", "more": 3}]},
+        {"more": 7, "more_plus": True, "clusters": [{"label": "p0/q", "more": 3}, {"label": "p1", "more": 0}, {"label": "", "more": 2}, {"label": "r", "more": 4}]},
+        {"more": 7, "clusters": [{"label": "p0", "more": 0}]},
+        {"more": 0, "clusters": [{"label": "p0", "more": 5}]}])
+    assert got == ["7 more not drawn (p0/q: 3)", "7+ more not drawn (p0/q: 3, r: 4)", "7 more not drawn", None]
+
+
+def test_colour_by_source_sets():
+    nodes = [{**node(0, kind="symbol"), "source": "orm"}, {**node(1, kind="table"), "source": "schema"},
+             {**node(2, kind="state"), "source": "state"}, node(3, kind="doc"), {**node(4, kind="symbol"), "source": "orm"}]
+    got = js(MAP, "colourSets(args, 'source')", nodes)
+    assert got == {"orm": ["n0", "n4"], "schema": ["n1"], "state": ["n2"], "": ["n3"]}
+    assert js(MAP, "colourSets(args, 'kind')", nodes) == {"symbol": ["n0", "n4"], "table": ["n1"], "state": ["n2"], "doc": ["n3"]}
+    # a source is text: a made-up one is a set of its own, and it never picks a class outside the fixed list
+    weird = [{**node(0), "source": "<b>x</b>"}]
+    assert js(MAP, "colourSets(args, 'source')", weird) == {"<b>x</b>": ["n0"]}
+    assert js(MAP, "colourKey(args, 'source')", {"kind": "symbol", "source": 7}) == "7"
+
+
 # ---- the page: drawing and saving
 
 MAP_DOM = r"""

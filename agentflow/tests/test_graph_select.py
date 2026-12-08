@@ -92,6 +92,16 @@ def test_is_test(path, expected):
     assert gs.is_test(path) is expected
 
 
+@pytest.mark.parametrize("path,lang", [
+    ("db/migrations/001.sql", "schema"), ("src/Migration/x.sql", "schema"), ("app/MIGRATIONS/a.sql", "schema"),
+    ("prisma/schema.prisma", "schema"), ("database/migrations/2026_x.php", "schema"),
+    ("pkg/database/migrations/tenant/2026_x.php", "schema"),
+    ("app/Models/User.php", "php"), ("database/seeders/x.php", "php"), ("scripts/seed.sql", None),
+    ("migrations/notes.txt", None), ("migrations.sql", None)])
+def test_schema_language(path, lang):
+    assert gs.language(path) == lang
+
+
 def test_parses_markdown_only_in_doc_roots_or_at_the_top():
     assert gs.parses("docs/a.md", ["docs"]) == "markdown"
     assert gs.parses("pkg/notes.md", ["docs"]) is None
