@@ -151,6 +151,18 @@ vuln:                          # the vuln lane (patching Dependabot alerts): whe
   forbid: []                   # globs a patch may not touch, added to the engine's fixed list (scanner configs, workflows), never in place of it
   dependency_review: false     # true: before CI marks the PR ready, GitHub's dependency review of the pushed head must name no new advisory at or above min_severity (needs the dependency graph; a 403 or an empty compare stops the run)
 
+github:                        # the GitHub switch (personal: the user file's value counts, a pack's is ignored)
+  enabled: true                # false: repositories that use GitHub are parked (no run, no sync) until it is turned on
+azure_devops:                  # the Azure DevOps switch and its connections (personal: set in the user file, never in a pack)
+  enabled: false               # true: repositories that use Azure Repos or Azure Boards are served, through a matching connection
+  connections: []              # `{url, token, git_auth}` per organization (and optionally project); never holds a PAT
+forge:
+  host: auto                   # auto (from `origin`) | github | azure_repos: the code host of this repository
+tracker:
+  kind: auto                   # auto (github for a GitHub forge, azure_boards for Azure Repos) | github | azure_boards
+azure_boards:
+  project: ""                  # for a GitHub repository with an azure_boards tracker: the project whose connection serves it
+
 policy:                        # what a finished run must show before it counts as conformant; a pack's own entries merge by id
   enforce: report              # report | block (`block` stops `finish` with `conformance_failed` when an obligation is missing)
   obligations:                 # `null` switches an entry off (the engine floor, `gates:verify`, cannot be switched off)

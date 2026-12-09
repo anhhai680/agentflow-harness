@@ -26,6 +26,7 @@ import yaml
 from agentflow import layers, pack
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.ci_evidence import CI_PATHS_FLOOR
+from agentflow.integrations import DEFAULT_SWITCHES, GITHUB_ONLY, Hosts, Switches
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
 
 KNOWN_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
@@ -814,6 +815,8 @@ class Config:
     backlog: BacklogPolicy = field(default_factory=BacklogPolicy)  # the backlog file's work source (`work_source: {kind: backlog}`)
     graph: GraphPolicy = field(default_factory=GraphPolicy)  # the knowledge graph of the repository's code and docs
     verify: VerifyConfig = field(default_factory=VerifyConfig)  # whether CI stands in for the verify step's full suite
+    switches: Switches = DEFAULT_SWITCHES  # the host switches as loaded (user and engine layers only; a pack's are ignored)
+    hosts: Hosts = GITHUB_ONLY  # the forge and tracker this repository uses (`load_config` fills it from `origin`)
 
 
 def _holds_step(steps: list[Step], kind: str) -> bool:
@@ -1653,11 +1656,47 @@ def load_config(path: Path, *, layered: bool = True, user: bool = True, user_fil
     else:
         merged, origins = copy.deepcopy(project), {key: "project" for key in layers.leaf_keys(project)}
     try:
-        return _build(merged, origins, path, _switched_off(project, merged) if layered else ())
+        config = _build(merged, origins, path, _switched_off(project, merged) if layered else ())
     except ConfigError as exc:
         if user_path is not None and exc.path and layers.origin_of(origins, exc.path) == "user":
             raise ConfigError(f"{user_path}: {exc.path}", exc.message) from exc
         raise
+    config.switches = _loaded_switches(merged, origins)
+    config.hosts = _loaded_hosts(path, merged)
+    return config
+
+
+def _loaded_switches(merged: dict, origins: dict) -> Switches:
+    """The host switches a config load sees: a value counts only when the user file or the engine defaults set it,
+    so a pack (or a starter) can never turn a host on or off. A value `switch_values` refuses is the default here
+    (`validate` reports it; the live `integrations_run.switches()` refuses the user file)."""
+    trusted: dict = {}
+    for name in ("github", "azure_devops"):
+        block = merged.get(name)
+        if isinstance(block, dict) and origins.get((name, "enabled")) in ("user", "engine"):
+            trusted[name] = {"enabled": block.get("enabled")}
+    try:
+        github, azure = layers.switch_values(trusted)
+    except layers.LayerError:
+        return DEFAULT_SWITCHES
+    return Switches(github, azure)
+
+
+def _loaded_hosts(path: Path, merged: dict) -> Hosts:
+    """The forge and tracker of the repository the pack at `path` belongs to (`integrations_run.resolve`); a
+    `forge.host` or `tracker.kind` it refuses is A1's GitHub-only pair (`validate` reports the value)."""
+    from agentflow import integrations_run
+
+    def key(block: str, name: str) -> str:
+        found = merged.get(block)
+        value = found.get(name, "auto") if isinstance(found, dict) else "auto"
+        return value if isinstance(value, str) else ""  # "" is no valid key: resolve refuses it
+
+    repo = path.parent.parent if path.parent.name == ".agentflow" else path.parent
+    try:
+        return integrations_run.resolve(repo, key("forge", "host"), key("tracker", "kind"))
+    except ValueError:
+        return GITHUB_ONLY
 
 
 def _switched_off(project: dict, merged: dict) -> tuple[str, ...]:

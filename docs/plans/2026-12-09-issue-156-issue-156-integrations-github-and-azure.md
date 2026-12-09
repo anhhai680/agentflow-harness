@@ -156,7 +156,7 @@ Expected: PASS; `All checks passed!`
 - Consumes: Task 1–2's C2 names; `forge.host_of`, `forge.Remote.parse`.
 - Produces: C3's `switches()`, `resolve(repo, forge_key, tracker_key)`, `connection_for(repo, cfg)`; `parked(cfg, repo)`; `Config.switches`, `Config.hosts`; `layers.switch_values`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_layers.py::test_user_file_accepts_the_integration_keys` — a user file with `github: {enabled: false}`, `azure_devops: {enabled: true, connections: [{url: ...}]}` passes `check_user`; `github: {token: x}` raises `LayerError` (not personal).
   - `test_layers.py::test_switch_values_shape` — `{"github": {"enabled": "no"}}` raises `LayerError` at `github.enabled`; absent blocks give `(True, False)`.
   - `test_integrations_run.py::test_switches_reads_the_file_each_call` — write the user file with Azure off, call `switches()`, rewrite it with Azure on, call again: `Switches(True, False)` then `Switches(True, True)`.
@@ -168,17 +168,17 @@ Expected: PASS; `All checks passed!`
   - `test_connection_for_boards_on_github` — `tracker.kind: azure_boards`, `azure_boards.project: Shared` → the connection with project `shared`; `azure_boards.project: ""` → `None`.
   - `test_parked` — Azure Repos repository with Azure off → `Parked("azure_devops", PARKED_LINE["azure_devops"])`; with Azure on and no connection → `NO_CONNECTION_LINE`; GitHub repository by default → `None`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_layers.py agentflow/tests/test_integrations_run.py`
 Expected: FAIL (`ModuleNotFoundError: agentflow.integrations_run`, `LayerError` on the new keys).
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - `integrations_run.switches()`: `layers.load_user_settings()` then `layers.switch_values` over its two blocks; no cache.
   - `resolve`: `subprocess.run(["git", "remote", "get-url", "origin"], cwd=repo, env` with `GIT_TERMINAL_PROMPT=0`, `GIT_CONFIG_NOSYSTEM=1`, `timeout=10`, `capture_output=True)`; cache in a module dict keyed by `Path(repo).resolve()`; a non-zero exit, `OSError` or timeout is `origin_host=None`.
   - `load_config`: after `_build`, set `switches` from the merged `github`/`azure_devops` leaves whose `layer_origins` origin is `"user"` or the engine's (pack and starter values ignored), and `hosts = integrations_run.resolve(path.parent, forge.host, tracker.kind)` imported inside the function. A `forge.host`/`tracker.kind` value `resolve_hosts` refuses leaves `hosts = GITHUB_ONLY` (validate reports it, Task 6).
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_layers.py agentflow/tests/test_integrations_run.py agentflow/tests/test_config.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
