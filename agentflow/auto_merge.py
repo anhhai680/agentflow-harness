@@ -2,7 +2,7 @@
 
 It reads these events of a run (as dicts): `conformance_checked` (`passed`), `hitl_approved`
 (`kind`), `constraint_approved`, `pr_merged`, and `auto_merge_skipped` (`reason`, `detail`).
-`ci_lane` acts on what it decides; `gitops` supplies the `MergeState` it judges.
+`ci_lane` acts on what it decides; `forge_github` supplies the `MergeState` it judges.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from agentflow.config import Config
-    from agentflow.gitops import MergeState
+    from agentflow.forge import MergeState
 
 SKIP_REASONS = (
     "findings_filed",

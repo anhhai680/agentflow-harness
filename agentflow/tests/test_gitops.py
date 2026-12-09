@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import gitops
+from agentflow import forge, forge_github, gitops
 from agentflow.gitops import CommitRejected, NothingToCommit, commit_lessons
 from conftest import run_git
 
@@ -1665,8 +1665,8 @@ def test_pr_merge_state_reads_all_fields(tmp_path, fake_gh, monkeypatch):
     monkeypatch.setenv("FAKE_GH_MERGEABLE", "MERGEABLE")
     monkeypatch.setenv("FAKE_GH_MERGE_STATE", "BLOCKED")
     monkeypatch.setenv("FAKE_GH_HEAD", "b" * 40)
-    got = gitops.pr_merge_state(tmp_path, PR_URL)
-    assert got == gitops.MergeState("MERGEABLE", "BLOCKED", "b" * 40, "Fix it", 42, "OPEN")
+    got = forge_github.pr_merge_state(tmp_path, PR_URL)
+    assert got == forge.MergeState("MERGEABLE", "BLOCKED", "b" * 40, "Fix it", 42, "OPEN")
 
 
 @pytest.mark.parametrize(
@@ -1682,20 +1682,20 @@ def test_pr_merge_state_reads_all_fields(tmp_path, fake_gh, monkeypatch):
 )
 def test_pr_merge_state_rejects_partial_reply(tmp_path, fake_gh, monkeypatch, reply):
     monkeypatch.setenv("FAKE_GH_VIEW_JSON", reply)
-    with pytest.raises(gitops.GhError):
-        gitops.pr_merge_state(tmp_path, PR_URL)
+    with pytest.raises(forge_github.GhError):
+        forge_github.pr_merge_state(tmp_path, PR_URL)
 
 
 def test_merge_state_reads_draft_and_branch(tmp_git, fake_gh, monkeypatch):
     monkeypatch.setenv("FAKE_GH_DRAFT", "1")
     monkeypatch.setenv("FAKE_GH_HEAD_REF", "someone/else")
-    state = gitops.pr_merge_state(tmp_git, PR_URL)
+    state = forge_github.pr_merge_state(tmp_git, PR_URL)
     assert state.draft is True and state.branch == "someone/else"
 
 
 def test_merge_state_defaults_to_not_draft_on_the_checked_out_branch(tmp_git, fake_gh):
     run_git(tmp_git, "checkout", "-q", "-b", "flow/mine")
-    state = gitops.pr_merge_state(tmp_git, PR_URL)
+    state = forge_github.pr_merge_state(tmp_git, PR_URL)
     assert state.draft is False and state.branch == "flow/mine"
 
 
@@ -1705,36 +1705,36 @@ def test_merge_state_rejects_a_draft_or_branch_of_the_wrong_type(tmp_path, fake_
     reply = {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "a" * 40, "title": "t", "number": 1,
              "state": "OPEN", "isDraft": False, "headRefName": "b"}
     monkeypatch.setenv("FAKE_GH_VIEW_JSON", json.dumps({**reply, field: bad}))
-    with pytest.raises(gitops.GhError):
-        gitops.pr_merge_state(tmp_path, PR_URL)
+    with pytest.raises(forge_github.GhError):
+        forge_github.pr_merge_state(tmp_path, PR_URL)
 
 
 def test_pr_merge_state_raises_when_gh_fails(tmp_path, fake_gh, monkeypatch):
     monkeypatch.setenv("FAKE_GH_FAIL", "1")
-    with pytest.raises(gitops.GhError):
-        gitops.pr_merge_state(tmp_path, PR_URL)
+    with pytest.raises(forge_github.GhError):
+        forge_github.pr_merge_state(tmp_path, PR_URL)
 
 
 def test_pr_mergeable_unchanged(tmp_path, fake_gh, monkeypatch):
     monkeypatch.setenv("FAKE_GH_MERGEABLE", "CONFLICTING")
-    assert gitops.pr_mergeable(tmp_path, PR_URL) == "CONFLICTING"
+    assert forge_github.pr_mergeable(tmp_path, PR_URL) == "CONFLICTING"
     monkeypatch.setenv("FAKE_GH_FAIL", "1")
-    assert gitops.pr_mergeable(tmp_path, PR_URL) == "UNKNOWN"  # a failed call is no verdict
+    assert forge_github.pr_mergeable(tmp_path, PR_URL) == "UNKNOWN"  # a failed call is no verdict
     monkeypatch.delenv("FAKE_GH_FAIL")
     monkeypatch.setenv("FAKE_GH_VIEW_JSON", "{}")
-    assert gitops.pr_mergeable(tmp_path, PR_URL) == "UNKNOWN"
+    assert forge_github.pr_mergeable(tmp_path, PR_URL) == "UNKNOWN"
 
 
 def test_pr_merge_runs_gh_with_the_given_argv(tmp_path, fake_gh):
     args = ["pr", "merge", PR_URL, "--squash", "--match-head-commit", "a" * 40]
-    gitops.pr_merge(tmp_path, args)
+    forge_github.pr_merge(tmp_path, args)
     assert fake_gh.read_text(encoding="utf-8").splitlines() == [json.dumps(args)]
 
 
 def test_pr_merge_failure_is_a_gh_error(tmp_path, fake_gh, monkeypatch):
     monkeypatch.setenv("FAKE_GH_MERGE_FAIL", "not allowed")
-    with pytest.raises(gitops.GhError, match="not allowed"):
-        gitops.pr_merge(tmp_path, ["pr", "merge", PR_URL, "--squash"])
+    with pytest.raises(forge_github.GhError, match="not allowed"):
+        forge_github.pr_merge(tmp_path, ["pr", "merge", PR_URL, "--squash"])
 
 
 @pytest.mark.parametrize(
@@ -1749,16 +1749,16 @@ def test_pr_merge_failure_is_a_gh_error(tmp_path, fake_gh, monkeypatch):
 )
 def test_pr_merge_refuses_forbidden_flags(tmp_path, fake_gh, args):
     with pytest.raises(ValueError):
-        gitops.pr_merge(tmp_path, args)
+        forge_github.pr_merge(tmp_path, args)
     assert fake_gh.read_text(encoding="utf-8") == ""
 
 
 def test_pr_comment_runs_gh_and_raises_on_failure(tmp_path, fake_gh, monkeypatch):
-    gitops.pr_comment(tmp_path, PR_URL, "hello --admin")
+    forge_github.pr_comment(tmp_path, PR_URL, "hello --admin")
     assert json.loads(fake_gh.read_text(encoding="utf-8")) == ["pr", "comment", PR_URL, "--body=hello --admin"]
     monkeypatch.setenv("FAKE_GH_FAIL_ON", "pr comment")
-    with pytest.raises(gitops.GhError):
-        gitops.pr_comment(tmp_path, PR_URL, "x")
+    with pytest.raises(forge_github.GhError):
+        forge_github.pr_comment(tmp_path, PR_URL, "x")
 
 
 def test_delete_remote_branch(tmp_git, tmp_path):
@@ -1815,14 +1815,14 @@ def _checks_dir(monkeypatch, tmp_path, var, lines):
 
 @pytest.mark.parametrize("sha", ["HEAD", "abc;rm -rf x", "a" * 39, "A" * 40, "a" * 41, "", "a" * 40 + "/../x"])
 def test_check_runs_at_refuses_bad_sha(tmp_path, fake_gh, sha):
-    assert gitops.check_runs_at(tmp_path, sha) is None
-    assert gitops.statuses_at(tmp_path, sha) is None
+    assert forge_github.check_runs_at(tmp_path, sha) is None
+    assert forge_github.statuses_at(tmp_path, sha) is None
     assert fake_gh.read_text(encoding="utf-8") == ""  # no gh call was made
 
 
 def test_check_runs_at_asks_for_the_commit_paginated(tmp_path, fake_gh, monkeypatch):
     _checks_dir(monkeypatch, tmp_path, "FAKE_GH_CHECK_RUNS_DIR", [{"id": 1, "name": "tests"}])
-    assert gitops.check_runs_at(tmp_path, SHA) == [{"id": 1, "name": "tests"}]
+    assert forge_github.check_runs_at(tmp_path, SHA) == [{"id": 1, "name": "tests"}]
     (argv,) = [json.loads(line) for line in fake_gh.read_text(encoding="utf-8").splitlines()]
     assert argv[:2] == ["api", "--paginate"]
     assert f"repos/{{owner}}/{{repo}}/commits/{SHA}/check-runs?per_page=100" in argv
@@ -1832,7 +1832,7 @@ def test_check_runs_at_asks_for_the_commit_paginated(tmp_path, fake_gh, monkeypa
 def test_check_runs_at_reads_every_page(tmp_path, fake_gh, monkeypatch):
     lines = [{"id": n, "name": f"job-{n}"} for n in range(150)]
     _checks_dir(monkeypatch, tmp_path, "FAKE_GH_CHECK_RUNS_DIR", lines)
-    got = gitops.check_runs_at(tmp_path, SHA)
+    got = forge_github.check_runs_at(tmp_path, SHA)
     assert len(got) == 150
     assert {"id": 139, "name": "job-139"} in got
 
@@ -1842,28 +1842,28 @@ def test_check_runs_at_skips_lines_that_are_not_json(tmp_path, fake_gh, monkeypa
     folder.mkdir()
     (folder / SHA).write_text('{"id": 1, "name": "a"}\nnot json\n\n[1]\n{"id": 2, "name": "b"}\n', encoding="utf-8")
     monkeypatch.setenv("FAKE_GH_CHECK_RUNS_DIR", str(folder))
-    assert gitops.check_runs_at(tmp_path, SHA) == [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
+    assert forge_github.check_runs_at(tmp_path, SHA) == [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
 
 
 def test_check_runs_at_with_nothing_is_an_empty_list(tmp_path, fake_gh, monkeypatch):
     monkeypatch.setenv("FAKE_GH_CHECK_RUNS_DIR", str(tmp_path))  # no file for the sha
-    assert gitops.check_runs_at(tmp_path, SHA) == []
+    assert forge_github.check_runs_at(tmp_path, SHA) == []
 
 
 def test_check_runs_at_failure_is_none(tmp_path, fake_gh, monkeypatch):
     monkeypatch.setenv("FAKE_GH_FAIL_COMMITS", "1")
-    assert gitops.check_runs_at(tmp_path, SHA) is None
-    assert gitops.statuses_at(tmp_path, SHA) is None
+    assert forge_github.check_runs_at(tmp_path, SHA) is None
+    assert forge_github.statuses_at(tmp_path, SHA) is None
 
 
 def test_check_runs_at_without_gh_is_none(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert gitops.check_runs_at(tmp_path, SHA) is None
+    assert forge_github.check_runs_at(tmp_path, SHA) is None
 
 
 def test_statuses_at_reads_ndjson(tmp_path, fake_gh, monkeypatch):
     _checks_dir(monkeypatch, tmp_path, "FAKE_GH_STATUSES_DIR", [{"id": 3, "context": "ci", "state": "success"}])
-    assert gitops.statuses_at(tmp_path, SHA) == [{"id": 3, "context": "ci", "state": "success"}]
+    assert forge_github.statuses_at(tmp_path, SHA) == [{"id": 3, "context": "ci", "state": "success"}]
     (argv,) = [json.loads(line) for line in fake_gh.read_text(encoding="utf-8").splitlines()]
     assert f"repos/{{owner}}/{{repo}}/commits/{SHA}/status" in argv
     assert argv[argv.index("--jq") + 1].startswith(".statuses[]")

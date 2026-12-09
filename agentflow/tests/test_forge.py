@@ -1,13 +1,18 @@
-"""The forge module's remote URL parser (docs/agentflow-issue-155-proposal.md §4)."""
+"""The forge module: its remote URL parser (docs/agentflow-issue-155-proposal.md §4) and the GitHub forge behind it."""
 
 import ast
 import dataclasses
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from agentflow import forge
+from agentflow import forge, forge_github, gitops
 from agentflow.forge import Remote, host_of
+
+ENGINE_PARENT = Path(forge.__file__).resolve().parents[1]
 
 GH = Remote(host="github", owner="acme", name="repo")
 AZ = Remote(host="azure_repos", org="org", project="p", repo="r")
@@ -187,3 +192,118 @@ def test_forge_module_is_pure():
     assert not imported & banned, imported & banned
     assert not {name.split(".")[0] for name in imported} & {"subprocess", "os", "socket"}
     assert ast.get_docstring(tree)
+
+
+# --- the GitHub forge (`forge.for_repo`, `forge_github`) ------------------------------------------------------------
+
+URL = "https://github.com/acme/repo/pull/42"
+SHA = "c" * 40
+
+
+def _argv(log: Path) -> list[list[str]]:
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def test_for_repo_returns_one_github_forge(tmp_path, monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("for_repo ran a process")
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    monkeypatch.setattr(subprocess, "Popen", boom)
+    one = forge.for_repo(tmp_path)
+    assert one is forge.for_repo("nowhere", cfg=object()) is forge.for_repo(Path("."))
+    assert one.name == "github"
+
+
+def _imports_in_fresh_interpreter(code: str) -> subprocess.CompletedProcess:
+    # `-I` ignores the working directory and PYTHON* variables, so the engine's parent folder goes on the path by hand
+    prelude = f"import sys; sys.path.insert(0, {str(ENGINE_PARENT)!r}); "
+    return subprocess.run([sys.executable, "-I", "-c", prelude + code], cwd=ENGINE_PARENT, capture_output=True,
+                          text=True, timeout=120)
+
+
+def test_importing_the_pure_modules_loads_no_host():
+    proc = _imports_in_fresh_interpreter(
+        "import sys, agentflow.forge; "
+        "print(any(m in sys.modules for m in ('agentflow.forge_github', 'agentflow.tracker_github')))")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "False"
+
+
+@pytest.mark.parametrize("module", ["agentflow.gitops", "agentflow.forge_github", "agentflow.auto_merge"])
+def test_host_modules_import_first_in_a_fresh_interpreter(module):
+    proc = _imports_in_fresh_interpreter(f"import {module}")
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_gh_error_is_a_host_error():
+    assert issubclass(forge_github.GhError, forge.HostError)
+    assert gitops.GhError is forge_github.GhError
+    assert gitops.MergeState is forge.MergeState
+
+
+def test_github_forge_runs_todays_argv(tmp_path, gh, monkeypatch):
+    checks = tmp_path / "checks.json"
+    checks.write_text(json.dumps([{"checks": []}]), encoding="utf-8")
+    monkeypatch.setenv("FAKE_GH_CHECKS", str(checks))
+    monkeypatch.setenv("FAKE_GH_HEAD", "b" * 40)
+    body = tmp_path / "body.md"
+    body.write_text("body\n", encoding="utf-8")
+    host = forge.for_repo(tmp_path)
+
+    assert host.create_draft_pr(tmp_path, "main", "flow/x", "A title", body) == URL
+    host.update_pr_body(tmp_path, URL, body)
+    assert host.pr_head(tmp_path, URL) == "b" * 40
+    assert host.pr_merge_state(tmp_path, URL).head == "b" * 40
+    assert host.pr_mergeable(tmp_path, URL) == "MERGEABLE"
+    host.comment(tmp_path, URL, "hi")
+    host.mark_ready(tmp_path, URL)
+    assert host.checks(tmp_path, URL) == []
+    assert host.checks_at(tmp_path, SHA) == forge.CommitChecks([], [])
+
+    assert _argv(gh) == [
+        ["pr", "create", "--draft", "--base", "main", "--head", "flow/x", "--title", "A title", "--body-file", str(body)],
+        ["pr", "edit", URL, "--body-file", str(body)],
+        ["pr", "view", URL, "--json", "headRefOid"],
+        ["pr", "view", URL, "--json", "mergeable,mergeStateStatus,headRefOid,title,number,state,isDraft,headRefName"],
+        ["pr", "view", URL, "--json", "mergeable,mergeStateStatus,headRefOid,title,number,state,isDraft,headRefName"],
+        ["pr", "comment", URL, "--body=hi"],
+        ["pr", "ready", URL],
+        ["pr", "checks", URL, "--json", "name,state,bucket,link"],
+        ["api", "--paginate", f"repos/{{owner}}/{{repo}}/commits/{SHA}/check-runs?per_page=100", "--jq",
+         ".check_runs[] | {id, name, status, conclusion, app: .app.slug, url: .html_url}"],
+        ["api", "--paginate", f"repos/{{owner}}/{{repo}}/commits/{SHA}/status", "--jq",
+         ".statuses[] | {id, context, state, url: .target_url}"],
+    ]
+
+
+def test_checks_maps_rows_to_checks(tmp_path, monkeypatch):
+    rows = [{"name": "lint", "state": "FAILURE", "bucket": "fail", "link": "https://x/actions/runs/1/job/2"}]
+    monkeypatch.setattr(forge_github, "pr_checks", lambda wt, url: rows)
+    assert forge.for_repo(tmp_path).checks(tmp_path, URL) == [
+        forge.Check("lint", "fail", "https://x/actions/runs/1/job/2", "")]
+    monkeypatch.setattr(forge_github, "pr_checks", lambda wt, url: [{"state": "PENDING", "bucket": None}])
+    assert forge.for_repo(tmp_path).checks(tmp_path, URL) == [forge.Check("None", "", "", "")]
+    monkeypatch.setattr(forge_github, "pr_checks", lambda wt, url: None)
+    assert forge.for_repo(tmp_path).checks(tmp_path, URL) is None
+
+
+def test_check_and_pr_ref_are_frozen():
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(forge.Check("a", "pass"), "name", "b")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(forge.PrRef("1", ""), "url", "x")
+
+
+def test_github_forge_reaches_a_patched_function(tmp_path, monkeypatch):
+    fake = forge.MergeState("MERGEABLE", "CLEAN", "d" * 40, "t", 7, "OPEN")
+    monkeypatch.setattr(forge_github, "pr_merge_state", lambda wt, url: fake)
+    assert forge.for_repo(tmp_path).pr_merge_state(tmp_path, URL) is fake
+
+
+def test_pr_mergeable_never_raises(tmp_path, monkeypatch):
+    def fail(wt, url):
+        raise forge_github.GhError("boom")
+
+    monkeypatch.setattr(forge_github, "pr_merge_state", fail)
+    assert forge.for_repo(tmp_path).pr_mergeable(tmp_path, URL) == "UNKNOWN"

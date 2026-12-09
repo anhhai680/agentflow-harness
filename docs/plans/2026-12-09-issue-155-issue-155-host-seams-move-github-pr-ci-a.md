@@ -125,7 +125,7 @@ git commit -m "Add the forge module's remote URL parser"
 
 Callers are not switched here: they keep importing from `gitops`, whose re-exports bind the same objects, so every existing `ci_lane.<name>` patch still works until Task 3.
 
-- [ ] **Step 1: Write the failing tests** in `test_forge.py`:
+- [x] **Step 1: Write the failing tests** in `test_forge.py`:
   - `test_for_repo_returns_one_github_forge` — `forge.for_repo(tmp_path) is forge.for_repo("nowhere", cfg=object()) is forge.for_repo(Path("."))`, `.name == "github"`; with `subprocess.run` and `subprocess.Popen` monkeypatched to raise, it still returns.
   - `test_importing_the_pure_modules_loads_no_host` — `subprocess.run([sys.executable, "-I", "-c", "import sys, agentflow.forge, agentflow.tracker; print(any(m in sys.modules for m in ('agentflow.forge_github', 'agentflow.tracker_github')))"], cwd=<repo root>)` prints `False`. `tracker.py` does not exist until Task 5, so in this task the child imports only `agentflow.forge`; Task 5 adds `agentflow.tracker` to the import line.
   - `test_host_modules_import_first_in_a_fresh_interpreter` (Review Focus 2) — for each of `agentflow.gitops`, `agentflow.forge_github`, `agentflow.auto_merge`: a fresh `-I` interpreter importing it alone exits 0.
@@ -135,23 +135,23 @@ Callers are not switched here: they keep importing from `gitops`, whose re-expor
   - `test_github_forge_reaches_a_patched_function` (D15) — patch `forge_github.pr_merge_state` with a fake; `forge.for_repo(tmp_path).pr_merge_state(tmp_path, URL)` returns the fake's value.
   - `test_pr_mergeable_never_raises` — `forge_github.pr_merge_state` patched to raise `GhError` → `"UNKNOWN"`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_forge.py`
 Expected: FAIL (`AttributeError: module 'agentflow.forge' has no attribute 'for_repo'`, missing `forge_github`).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - `forge.py`: the records and the Protocol exactly as spec §1 and C1; `for_repo` does `from agentflow import forge_github` inside the body and returns `forge_github.FORGE`. `Config` only under `TYPE_CHECKING`.
   - `forge_github.py`: move the listed bodies unchanged (byte-identical apart from `GhError` now subclassing `forge.HostError`); import `MergeState` from `forge`. `GitHubForge` methods are one-line calls of the module-level names (`return pr_head(wt, url)`), `checks` builds `Check(str(row.get("name")), str(row.get("bucket") or ""), str(row.get("link") or ""))` per row in gh's order (an attribute error on a non-dict row is left uncaught), `checks_at` is `CommitChecks(check_runs_at(wt, sha), statuses_at(wt, sha))`. Docstrings must not quote `merge` or any forbidden flag outside `pr_merge`/`_MERGE_FORBIDDEN` (C7).
   - `gitops.py`: a single re-export block near the top, `from agentflow.forge import MergeState` and `from agentflow.forge_github import (GhError, _gh, check_runs_at, create_draft_pr, gh_json, job_log, mark_pr_ready, pr_checks, pr_comment, pr_head, pr_merge, pr_merge_state, pr_mergeable, rerun_failed, statuses_at, update_pr_body)` with a comment `# re-exports for code outside this repository; A2 removes them`. Write each as `name as name` (the explicit re-export form ruff accepts without F401); no `noqa`.
   - `test_autonomy.py`: `MERGE_MODULES = {"auto_merge.py", "ci_lane.py", "doctor.py", "forge_github.py", "gitops.py"}` and `MERGE_MODULES - {"gitops.py", "forge_github.py"}`; nothing else.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_forge.py agentflow/tests/test_gitops.py agentflow/tests/test_autonomy.py agentflow/tests/test_ci.py agentflow/tests/test_pr_sync.py agentflow/tests/test_auto_merge.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/forge.py agentflow/forge_github.py agentflow/gitops.py agentflow/auto_merge.py agentflow/pr_sync.py agentflow/tests/test_forge.py agentflow/tests/test_gitops.py agentflow/tests/test_autonomy.py
