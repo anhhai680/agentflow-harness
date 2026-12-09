@@ -7,7 +7,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.58] - 2026-12-09
+## [3.59] - 2026-12-09
 
 ### Added
 
