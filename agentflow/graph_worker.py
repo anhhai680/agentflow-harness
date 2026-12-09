@@ -20,7 +20,7 @@ allows (macOS refuses), writes no bytecode, opens no file and no socket, and kee
 only: anything else written to stdout goes to stderr, which the parent sends to /dev/null.
 
 It imports `graph_model` and the extractors (`graph_python`, `graph_markdown`, `graph_manifest`, `graph_proto`,
-`graph_openapi`, `graph_razor`, `graph_schema`, `graph_coarse` and `graph_syntax`) and nothing else from the engine, and never `yaml`. The script
+`graph_openapi`, `graph_gateway`, `graph_razor`, `graph_schema`, `graph_coarse` and `graph_syntax`) and nothing else from the engine, and never `yaml`. The script
 header above names the exact tree-sitter packages, and `graph_worker.py.lock` beside it holds their hashes: under `uv run --locked
 --script` the worker also offers `graph_syntax.available()` (each language whose grammar loads and whose walker
 exists, versioned `<extractor>+<grammar>`; a grammar pinned ahead of its walker is not offered); under `python -I -S`
@@ -134,6 +134,7 @@ def main() -> int:
 
     from agentflow import (
         graph_coarse,
+        graph_gateway,
         graph_manifest,
         graph_markdown,
         graph_model,
@@ -149,7 +150,7 @@ def main() -> int:
         return 2  # some other `agentflow` came first: answer nothing rather than run code that is not ours
     extractors = {
         "python": graph_python.extract, "markdown": graph_markdown.extract, "manifest": graph_manifest.extract,
-        "proto": graph_proto.extract, "openapi": graph_openapi.extract,
+        "proto": graph_proto.extract, "openapi": graph_openapi.extract, "envoy": graph_gateway.extract,
         "razor": graph_razor.extract, "schema": graph_schema.extract,
     }
     languages = {lang: graph_model.EXTRACTOR_VERSIONS[lang] for lang in extractors}

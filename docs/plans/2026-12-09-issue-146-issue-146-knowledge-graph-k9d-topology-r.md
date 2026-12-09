@@ -186,7 +186,7 @@ git commit -m "Add the Endpoint facts and choose Envoy files by name"
 
 Security (security-and-hardening): every byte is hostile. The walk reads only the path in spec §1; it never reads `domains`, `clusters`, `address`, `socket_address`, ports, TLS or headers; no alias is followed (`graph_yaml` refuses them); the JSON walk carries an explicit depth counter capped at `graph_yaml.MAX_DEPTH` and catches `RecursionError`, `ValueError`, `MemoryError` as `malformed`; a note carries a count only, never a value from the file.
 
-- [ ] **Step 1: Write the failing reader tests**
+- [x] **Step 1: Write the failing reader tests**
 
 ```python
 FIX = ENGINE / "tests" / "fixtures" / "graph" / "k9d-topology" / "gateway"
@@ -233,20 +233,20 @@ def test_no_address_port_or_host_reaches_the_facts():
 def test_the_worker_sends_envoy_to_the_gateway_reader(): ...   # through graph_parse, as test_graph_openapi does
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_gateway.py --import-mode=prepend -q`
 Expected: FAIL (`No module named agentflow.graph_gateway`)
 
-- [ ] **Step 3: Implement `extract`**
+- [x] **Step 3: Implement `extract`**
 
 Decode `utf-8-sig` (a `UnicodeDecodeError` is `malformed`). JSON (`path` ends `.json`): `json.loads`, then the depth-capped walk. YAML: `graph_yaml.scan(text, wanted, MAX_ITEMS)` with `wanted` accepting only the key paths of spec §1 (`static_resources`, `listeners[]`, `filter_chains[]`, `filters[]`, `typed_config`/`config`, `route_config`, `rds`, `virtual_hosts[]`, `routes[]`, `match`, `route`, `redirect`, `direct_response` and the leaf keys listed there). Root without `static_resources` → `empty(LANG, "not_envoy")` exactly as `graph_openapi.py:69` returns `not_openapi` (a bare name; `malformed` likewise), and nothing else. The test's note lookup accepts a bare name as `"1"`. Per route, in file order: a `safe_regex` match → `routes_regex`; `route.regex_rewrite` → `rewrite_regex`; no `route.cluster` (`weighted_clusters`, `cluster_header`, `redirect`, `direct_response`) → `routes_no_cluster`; a cluster that fails `CLUSTER_NAME`/`token_shaped` → `cluster_skipped`; a prefix/rewrite value with `{` or `:` or that fails `endpoint_prefix_ok` after `rstrip("/")` and `graph_http.token_safe` → `prefix_skipped`; a `(match, prefix)` already kept → `endpoints_shadowed`; past `MAX_ENDPOINTS` → `endpoints_cut`. `rds` in a filter → `rds_skipped`. Register `"envoy": graph_gateway.extract` in the worker's table and in the docstring list.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: the command of Step 2. Expected: PASS. Then `uvx ruff@0.17.4 check .` and `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py --import-mode=prepend -q` → PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/graph_gateway.py agentflow/graph_worker.py agentflow/tests/test_graph_gateway.py agentflow/tests/fixtures/graph/k9d-topology/gateway
