@@ -292,7 +292,7 @@ Run `uvx ruff@0.17.4 check .` and confirm it prints `All checks passed!`, then c
        past `CONST_MEMBERS`), `wrappers_cut: <n>` and `call_sites_cut: <n>`, each only when not 0.
   - `skip_call` is unchanged.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 from agentflow.graph_http import Found, clean_parts, const_value, path_shape, template_parts
@@ -336,19 +336,19 @@ def test_found_drops_duplicate_constants_and_cuts_with_notes():
     assert all(c.name != "A.X" for c in found.consts)
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_http.py --import-mode=prepend -q`
 Expected: FAIL with `ImportError: cannot import name 'clean_parts'`
 
-- [ ] **Step 3: Implement the helpers and the `Found` fields in `agentflow/graph_http.py`**
+- [x] **Step 3: Implement the helpers and the `Found` fields in `agentflow/graph_http.py`**
 
-- [ ] **Step 4: Run the tests (the existing `test_found_notes_count_and_cap` must still pass unchanged)**
+- [x] **Step 4: Run the tests (the existing `test_found_notes_count_and_cap` must still pass unchanged)**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_http.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 1
 
