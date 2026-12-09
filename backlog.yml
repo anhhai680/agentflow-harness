@@ -288,6 +288,7 @@ items:
     plan: docs/plans/2026-12-08-agentflow-dashboard-header.md
     depends_on: [issue-133]
   - id: issue-149
+    spec: docs/agentflow-issue-149-proposal.md
     title: "GitHub issue #149"
     status: ready
     issue: 149
