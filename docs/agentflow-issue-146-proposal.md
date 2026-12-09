@@ -144,8 +144,8 @@ followed, so no input loops.
 `match`, `prefix`, `rewrite`, `cluster`), created on write-open like `edges_dst_kind` (no schema bump; a store without
 it has no endpoints), read back checked against the same grammar. `graph_store.link_key_fits(key, "http")` accepts a
 `gw:` key (`_gw_key`) beside `_http_key`, so a gateway row reads back. `graph status` counts `endpoints: N` and the
-reader's dropped notes in one line, as it counts calls. `graph card` lists endpoints under a `gateway` family of entry
-points. `EXTRACTOR_VERSIONS` gains `envoy`.
+reader's dropped notes in one line, as it counts calls. `graph card` lists endpoints under a `gw` family of entry
+points (a family is a key's text before its first `:`). `EXTRACTOR_VERSIONS` gains `envoy`.
 
 ### 3. The gateway hop in links
 
@@ -176,7 +176,8 @@ names that resolve to the provider, so `graph_link` stays a pure join of one off
 
 A gateway row continues a flow as any `http` row does (K9d-flow §1: outside a run, declared pair, share not `none`,
 `SIBLINGS_MAX`, `SIBLINGS_DEADLINE_S`, one budget). The walk lands on the gateway's endpoint `route` node. From an
-endpoint node the walk goes on across step 9's rows whose `consumer_path` and `line` are the endpoint's:
+endpoint node the walk goes on across step 9's rows of that endpoint (how a row names its endpoint is Open
+Questions 7: `consumer_path` and `line` alone do not, in a JSON file whose endpoints share a line):
 
 - When the walk entered the endpoint from a call, it carries that call's template, rewrites it (the endpoint's prefix
   replaced by its rewrite, for `prefix` and `sep`; unchanged for `path` or no rewrite) and keeps only the rows whose
@@ -202,14 +203,14 @@ route GET /orders                                src/pages/orders.tsx:4    (inde
 
 ### 5. Names and proposals (`graph_topology.py`, pure)
 
-`resolve(name, members)` finds the repository a cluster name names. Both the name and each member's label are reduced
+`resolve(name, labels)` finds the repository a cluster name names. Both the name and each member's label are reduced
 the same way: split on `-`, `_`, `.`, space and lower-to-upper case boundaries into tokens, lower-cased; the
 workspace's common prefix dropped (the first token that more than half of the labels start with, when the workspace
 has 3 labels or more); a trailing `service` token and a leading `api` token dropped. The reduced name matches a member
 when the token lists are equal. Exactly one match resolves; none or two do not, and say which (`none`, `ambiguous`
 with the candidates).
 
-`propose(gateways, calls, members, links, declared)` lists proposals, each a pair `<consumer> -> <provider>` with its
+`propose(endpoints, calls, labels, declared)` (Contracts) lists proposals, each a pair `<consumer> -> <provider>` with its
 id (Decision 48) and its evidence:
 
 - **`name`**: an endpoint's cluster resolves to a member → proposes `<gateway repo> -> <member>`. Evidence: `ref` the
@@ -233,8 +234,8 @@ copies rows only: a run's pinned `links.sqlite` holds no `proposals` table, so a
 
 - `agentflow graph links propose [--json]` reads the links file's proposals, drops the pairs the user's
   `workspace.calls` declares now, and prints one line per proposal led by its id, its evidence under it, then the
-  unmatched names. `--json` is C5's `{"proposals": [...], "more": N}` plus `"unmatched": [{"name", "reason",
-  "candidates", "repo", "path", "line"}]`. With `workspace.graph` off or no links file, it prints `no proposals (the
+  unmatched names. `--json` is C5's `{"proposals": [...], "more": N}` plus `evidence_more`, `unmatched` and
+  `unmatched_more`, exactly as Contracts gives it. With `workspace.graph` off or no links file, it prints `no proposals (the
   workspace graph is off)` or `no proposals (no links file: run agentflow graph build --all)` and exits 0.
 - `agentflow graph links confirm N [N ...]` resolves each id against the same list `propose` prints now, all or
   nothing: an id the list does not hold, or that two pairs share, is exit 2 with nothing written. It writes the lines
@@ -253,9 +254,9 @@ path `save_user` uses (no symlink followed). It refuses inside a run. It returns
 
 The `repos` view (`graph_walk.repos`, CLI `graph diagram repos`, MCP `graph_diagram`, the dashboard's Graph tab) draws
 each proposal the user has not declared as an edge with `DEdge.proposed` set, its label `proposed`, dashed through the
-existing flag; a declared pair keeps today's drawing. `GET /api/graph/node` for a proposed edge's pair (or the details
-panel's existing edge view) returns the evidence lines and the command `agentflow graph links confirm <id>`, which
-`graph.js` shows as text to copy. The dashboard writes nothing and has no Confirm button (Q9). A `flow` keeps K9b's
+existing flag; a declared pair keeps today's drawing. The details panel of a proposed edge shows its evidence lines
+and the command `agentflow graph links confirm <id>` as text to copy; which answer carries them is Open Questions 6
+(`GET /api/graph/node` answers only a node id of the serving repository's own store, so it cannot answer a pair). The dashboard writes nothing and has no Confirm button (Q9). A `flow` keeps K9b's
 `-> leaves repository` for a call no declared row covers (Open Questions 3).
 
 ## Commands
@@ -281,6 +282,12 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pack
 
 ## Contracts
 
+Every interface below is internal to the engine; the dashboard's one change, how a proposed edge's evidence reaches
+the map, is Open Questions 6. Every addition is optional on read, so a store, a cached facts row or a links file written before this
+slice reads as "no endpoints, no proposals" and nothing breaks (K9 C6). Names follow the existing modules: a repository
+is an id in a store or links table and a label (`graph_workspace.Member.label`) in what a person reads or a
+`workspace.calls` line names.
+
 ```python
 # graph_model.py
 LANGUAGES += ("envoy",)
@@ -289,60 +296,167 @@ CLUSTER_NAME = re.compile(r"[A-Za-z0-9_-]{1,100}")  # no dot: a DNS name is neve
 @dataclass(frozen=True)
 class Endpoint:
     match: str    # one of ENDPOINT_MATCHES
-    prefix: str   # a key template of literal segments (route_path_ok, no ":" written by the file)
-    rewrite: str  # the prefix_rewrite in the same form, or ""
+    prefix: str   # a key template ("/" + segments, route_path_ok); every segment a literal the file wrote, or ":"
+                  # where graph_http.token_safe replaced a secret-shaped one; never "/" alone, never a trailing "/"
+    rewrite: str  # the prefix_rewrite in the same form, "/" for the root, or "" when the route has none
     cluster: str  # CLUSTER_NAME, not graph_http.token_shaped
-    line: int
-# Facts gains endpoints: tuple[Endpoint, ...] = (); LATE_FIELDS gains "endpoints"; check_facts checks each field.
-GW_KEY = "gw:<match>:<prefix>"  # a gateway endpoint's route key
+    line: int     # 1-based; the `match` key's line in YAML, the JSON line search's line (graph_openapi's rule) in JSON
+# Facts gains endpoints: tuple[Endpoint, ...] = (); LATE_FIELDS gains "endpoints"; check_facts checks each field
+# against the grammar above and refuses the whole reply on a miss, as it does for routes.
+def gw_key(match: str, prefix: str) -> str     # "gw:<match>:<prefix>", e.g. "gw:prefix:/v1/b-x"
+EXTRACTOR_VERSIONS["envoy"] = 1
 
-# graph_gateway.py (worker, stdlib)
+# graph_gateway.py (worker, stdlib; imports graph_model, graph_http, graph_yaml only)
 LANG = "envoy"
-MAX_ENDPOINTS = MAX_ROUTES
-def extract(path: str, data: bytes) -> Facts
-# notes: not_envoy, malformed, routes_regex, rewrite_regex, routes_no_cluster, cluster_skipped, prefix_skipped,
-#        endpoints_shadowed, endpoints_cut, rds_skipped, yaml_*
+MAX_ENDPOINTS = graph_model.MAX_ROUTES
+def extract(path: str, data: bytes) -> Facts   # never raises; a fault is a note
+# notes (Facts.notes, each "<name>" or "<name> N" as graph_openapi writes them): not_envoy, malformed,
+#   routes_regex, rewrite_regex, routes_no_cluster, cluster_skipped, prefix_skipped, endpoints_shadowed,
+#   endpoints_cut, rds_skipped, and graph_yaml's yaml_*
 
-# graph_select.py: language() -> "envoy" for envoy*.{yaml,yml,json} and *.envoy.{yaml,yml,json}; LANGUAGES += envoy
+# graph_select.py: language(path) -> "envoy" when the lower-cased file name starts with "envoy" or holds ".envoy.",
+#   and ends in ".yaml", ".yml" or ".json"; LANGUAGES += ("envoy",). The openapi rule is checked first.
 
 # graph_store.py
-def endpoints_of(conn, path: str | None = None) -> tuple[StoredEndpoint, ...]  # checked on read
-# link_key_fits(key, "http") accepts _http_key or _gw_key
+@dataclass(frozen=True)
+class StoredEndpoint:
+    node: str     # the endpoint's route node id
+    path: str     # the Envoy file
+    line: int
+    match: str; prefix: str; rewrite: str; cluster: str   # as graph_model.Endpoint, checked again on read
+# table `endpoints (node TEXT, path TEXT, line INTEGER, match TEXT, prefix TEXT, rewrite TEXT, cluster TEXT)`,
+#   created on write-open (no schema bump); a store without it reads as no endpoints
+def endpoints_of(conn, path: str | None = None) -> tuple[StoredEndpoint, ...]
+    # one file's endpoints, or all; sorted by (path, line, node); a row failing a check is dropped; at most
+    # MAX_ENDPOINTS per file
+# link_key_fits(key, "http") accepts _http_key or _gw_key; _gw_key is "gw:" + one of ENDPOINT_MATCHES + ":" + a prefix
+#   of the Endpoint.prefix grammar
 
-# graph_link.py
+# graph_link.py (pure)
 GATEWAY_ROUTES_PER_ENDPOINT = 50
-# Offer gains endpoints: tuple[GatewayEndpoint, ...] (path, line, match, prefix, rewrite, cluster)
-# link(offer, ask, cap, *, declared=False, shared_types=..., clusters: frozenset[str] = frozenset())
-#   step 8 (declared): the consumer's http calls against the provider's endpoints
-#   step 9 (declared): the consumer's endpoints whose cluster is in `clusters` against the provider's http routes
-#   pair notes gain short_prefix, gateway_rows_cut, cluster_unresolved
+@dataclass(frozen=True)
+class GatewayEndpoint:
+    path: str; line: int; match: str; prefix: str; rewrite: str; cluster: str   # a StoredEndpoint without its node
+# Offer gains endpoints: tuple[GatewayEndpoint, ...] = ()   (step 8: the gateway as provider)
+# Ask gains endpoints: tuple[GatewayEndpoint, ...] = ()     (step 9: the gateway as consumer)
+def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, declared: bool = False,
+         shared_types: frozenset[str] = frozenset(),
+         clusters: Mapping[str, str] = {}) -> tuple[tuple[Row, ...], str]
+#   clusters: each cluster name of ask.endpoints -> the id of the one member graph_topology.resolve names, or ""
+#     when it names none or two; the caller builds it once per relink
+#   step 8 (declared): the ask's call: wants against offer.endpoints. Row(provider=offer.repo, provider_path=the
+#     Envoy file, package_path="", key=gw_key(match, prefix), grain="http", consumer=ask.repo, consumer_path and
+#     line = the call's, confidence="heuristic"), at most graph_http.ROUTES_PER_CALL rows per call
+#   step 9 (declared): the ask's endpoints with clusters[cluster] == offer.repo against offer.http.
+#     Row(provider=offer.repo, provider_path=the route's file, package_path="", key=the route's http: key,
+#     grain="http", consumer=ask.repo, consumer_path and line = the endpoint's, confidence="heuristic"; and the
+#     endpoint's gw: key as Open Questions 7 settles)
+#   pair notes gain "short_prefix N", "gateway_rows_cut N", "cluster_unresolved N" (an endpoint whose name maps to
+#     "" or is absent), in the note's existing "<name> N" form
 
-# graph_topology.py (pure; reads no file and no clock)
-@dataclass(frozen=True)
-class Evidence: kind: str; ref: str; repo: str; path: str; line: int   # kind: "name" | "gateway" in this slice
-@dataclass(frozen=True)
-class Proposal: n: str; consumer: str; provider: str; evidence: tuple[Evidence, ...]
-@dataclass(frozen=True)
-class Unmatched: name: str; reason: str; candidates: tuple[str, ...]; repo: str; path: str; line: int  # reason: none | ambiguous
-def tokens(name: str, common: str) -> tuple[str, ...]
-def common_prefix(labels: Sequence[str]) -> str
-def resolve(name: str, labels: Sequence[str]) -> str | Unmatched     # the one label it names
-def propose(endpoints, calls, members, declared) -> tuple[tuple[Proposal, ...], tuple[Unmatched, ...], int]
+# graph_topology.py (pure; reads no file and no clock; imports graph_link and graph_http only)
 PROPOSALS_MAX = 200; EVIDENCE_MAX = 5; UNMATCHED_MAX = 50
+EVIDENCE_KINDS = ("name", "gateway")                      # this slice's kinds of K9 C5's Evidence.kind
+@dataclass(frozen=True)
+class Evidence:
+    kind: str     # one of EVIDENCE_KINDS
+    ref: str      # "name": the cluster name; "gateway": the endpoint's gw: key
+    repo: str     # the label of the repository the evidence was read in
+    path: str     # repository-relative
+    line: int
+@dataclass(frozen=True)
+class Proposal:
+    n: str        # sha256("<consumer> -> <provider>".encode()).hexdigest()[:6] (Decision 48)
+    consumer: str # labels, as a workspace.calls line names them
+    provider: str
+    evidence: tuple[Evidence, ...]   # sorted by (kind, repo, path, line, ref), at most EVIDENCE_MAX
+    more: int = 0                    # evidence lines past EVIDENCE_MAX (additive to C5)
+@dataclass(frozen=True)
+class Unmatched:
+    name: str     # the cluster name
+    reason: str   # "none" | "ambiguous"
+    candidates: tuple[str, ...]      # the labels it names, sorted; () for "none"
+    repo: str; path: str; line: int  # the gateway's label and the endpoint's place
+@dataclass(frozen=True)
+class Resolution:
+    label: str    # the one label the name names, or ""
+    reason: str   # "" when resolved, else "none" | "ambiguous"
+    candidates: tuple[str, ...]
+@dataclass(frozen=True)
+class Proposals:
+    proposals: tuple[Proposal, ...]  # sorted by (consumer, provider), at most PROPOSALS_MAX
+    more: int                        # proposals past PROPOSALS_MAX
+    unmatched: tuple[Unmatched, ...] # sorted by (repo, path, line, name), at most UNMATCHED_MAX
+    unmatched_more: int
+def tokens(name: str, common: str) -> tuple[str, ...]   # §5's reduction; common == "" drops no prefix
+def common_prefix(labels: Sequence[str]) -> str         # §5's first token, or "" (fewer than 3 labels, or none)
+def resolve(name: str, labels: Sequence[str]) -> Resolution
+def propose(endpoints: Sequence[tuple[str, GatewayEndpoint]],   # (gateway label, endpoint)
+            calls: Sequence[tuple[str, Want]],                  # (consumer label, an http call: want)
+            labels: Sequence[str],                              # the linked members' labels
+            declared: Collection[tuple[str, str]]) -> Proposals # (consumer, provider) label pairs to leave out
+    # replaces C5's propose(endpoints, members, links, calls); a pair of one label with itself is never proposed
 
 # graph_links.py
-# a `proposals` table (consumer, provider, n, kind, ref, repo, path, line) and an `unmatched` table, both optional
-# on read; LinkSet gains proposals: tuple[Proposal, ...] = () and unmatched: tuple[Unmatched, ...] = ()
+# tables `proposals (consumer TEXT, provider TEXT, n TEXT, kind TEXT, ref TEXT, repo TEXT, path TEXT, line INTEGER,
+#   more INTEGER)` (one row per kept evidence line; consumer, provider, repo are repository ids, mapped to labels
+#   through `repos` on read; `more` the pair's Proposal.more), `unmatched (name TEXT, reason TEXT, candidates TEXT,
+#   repo TEXT, path TEXT, line INTEGER)` (candidates: ids joined by ","), and `topology_counts (name TEXT PRIMARY
+#   KEY, n INTEGER)` (names "proposals_more", "unmatched_more"). All three are optional on read and not in _TABLES.
+# load() checks every value (ids against `repos`, n against [0-9a-f]{6} and the pair's own hash, kind against
+#   EVIDENCE_KINDS, ref against CLUSTER_NAME or _gw_key, path through safe_path, line >= 1, counts >= 0), drops a
+#   bad row, and reads at most PROPOSALS_MAX * EVIDENCE_MAX and UNMATCHED_MAX rows.
+# LinkSet gains topology: graph_topology.Proposals = <empty Proposals>; LINKS_SCHEMA stays 1.
+# graph_pin copies repos, pairs and rows only: a run's links.sqlite has none of the three tables.
 
-# graph_walk.py: repos() sets DEdge.proposed on an undeclared proposal's pair; flow() steps from a gw: route node
-#   across step 9's rows, filtered by the entering call's rewritten template (§4)
+# graph_workspace.py
+# _join(...) builds `clusters` once per relink (resolve over the linked members' labels) and passes it to link();
+#   it computes graph_topology.propose over the stores it read and writes LinkSet.topology. A focused relink
+#   (relink(focus=...)) recomputes the evidence of every pair it joins again and keeps the old file's proposals of the
+#   pairs it keeps, as it does for rows; unmatched names are recomputed for each gateway whose store it read.
+
+# graph_walk.py
+# ROUTE_KINDS_BY_PREFIX gains ("gw:", "gateway"); flow() steps from a gw: route node across step 9's rows of that
+#   endpoint, filtered by the entering call's rewritten template (§4); repos() sets DEdge.proposed on the edge of an
+#   undeclared proposal's pair (one edge per ordered pair, beside any declared edge of the same two repositories)
+# graph_card.py: FAMILIES gains "gw" after "msg" (a family is a key's text before its first ":")
 
 # config_edit.py
 def append_calls(lines: Sequence[str], path: Path | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]
-    # (added, already there); all or nothing; refused inside a run
+    # (added, already there), each in the order given; path is the user file (None: the one save_user writes).
+    # All or nothing: a line failing layers.workspace_settings' check, or a result past MAX_WORKSPACE_ENTRIES, raises
+    # EditError naming the line by its 1-based position, never its text; inside a run (AGENTFLOW_RUN or
+    # AGENTFLOW_GRAPH_SNAPSHOT set) it raises Refused. A line already there (after the same normalisation as
+    # workspace_settings) is not written twice.
 
-# flow.py: `graph links propose [--json]`, `graph links confirm N [N ...]`; both refused inside a run
+# flow.py
+# `graph links propose [--json]`, `graph links confirm N [N ...]` (N: [0-9a-f]{6}, at least one)
+# inside a run (AGENTFLOW_RUN or AGENTFLOW_GRAPH_SNAPSHOT set): "error: graph links <cmd> cannot run inside an
+#   agentflow run (<NAME> is set)", exit 2, nothing read or written
+# exit codes: 0 done (or nothing to propose); 2 an argument fails the id grammar, an id the current list does not hold
+#   or holds twice, or in a run, with nothing written; 1 the links file is unusable (graph_store.Unusable) or
+#   append_calls raises EditError, with nothing written
 ```
+
+`graph links propose --json` prints, with labels and checked values only:
+
+```json
+{"proposals": [{"n": "a1b2c3", "line": "web -> gateway", "consumer": "web", "provider": "gateway",
+                "evidence": [{"kind": "gateway", "ref": "gw:prefix:/v1/b-x", "repo": "web",
+                              "path": "src/api/orders.ts", "line": 12}],
+                "evidence_more": 0}],
+ "more": 0,
+ "unmatched": [{"name": "payments", "reason": "ambiguous", "candidates": ["payments-api", "payments-web"],
+                "repo": "gateway", "path": "envoy.yaml", "line": 52}],
+ "unmatched_more": 0}
+```
+
+K9 C5's keys keep their meaning (`more` counts proposals past the cap); `evidence_more`, `unmatched` and
+`unmatched_more` are added. With the workspace graph off or no links file, `--json` prints the same object with empty
+lists and zero counts, and the text form prints the sentence §6 gives. The text form prints, per proposal, `<n>  <line>`
+and under it one indented line per evidence line, `<kind>  <ref>  <repo>  <path>:<line>`, then `  and N more` when
+`evidence_more` is not 0; then `unmatched:` and one line per name, `<name>  <reason>[ (<candidates>)]  <repo>
+<path>:<line>`.
 
 ## Project structure
 
@@ -360,7 +474,7 @@ agentflow/graph_workspace.py     cluster sets per pair, proposals at relink
 agentflow/graph_pin.py           copies rows only (no proposals in a run)
 agentflow/graph_walk.py          gateway step in flow, proposed edges in repos
 agentflow/graph_report.py        the gateway node's outline line; status counts; propose text and JSON
-agentflow/graph_card.py          the gateway family of entry points
+agentflow/graph_card.py          the gw family of entry points
 agentflow/graph_view.py          proposed edge details
 agentflow/dashboard_ui/graph.js  proposed edge details panel (evidence, command as text)
 agentflow/config_edit.py         append_calls
@@ -458,6 +572,13 @@ files and a writer of the user file.
   repository, or two, gives no proposal and says so").
 - K9 §5 keeps the endpoint's "name" for every topology source; for Envoy it is the cluster name only, and the route
   key is `gw:<match>:<prefix>`.
+- API review (2026-12-09): K9 C5's `propose(endpoints, members: Sequence[Member], links: LinkSet, calls)` becomes
+  `propose(endpoints, calls, labels, declared) -> Proposals`, so `graph_topology` stays pure and never sees a
+  `Member` (a path) or a `LinkSet`; `Proposal` gains `more`, and `propose --json` gains `evidence_more`, `unmatched`
+  and `unmatched_more` (additive to C5's keys). `graph_link.link` takes `clusters` as a name-to-provider-id map rather
+  than a set, so it can count `cluster_unresolved` while it stays a pure join; `Ask` gains `endpoints` beside
+  `Offer`'s, as step 9 reads the gateway on the asking side. The card's family is `gw` (`graph_card.FAMILIES` is a
+  key's text before its first `:`), not `gateway`; the outline still prints the word `gateway`.
 
 ## Open Questions
 
@@ -478,6 +599,24 @@ files and a writer of the user file.
    `envoy` and gives `not_envoy`, as OpenAPI does. B: `graph_build` marks it `unparsed` after reading.
 5. **After `confirm`.** Options: **A (recommended)**: `confirm` writes the user file only and prints that links follow
    at the next relink (`graph build --all`, or the background refresh). B: `confirm` also runs a focused relink.
+6. **Which answer carries a proposed edge's evidence to the map** (API review). `GET /api/graph/node?id=` answers a
+   node id of the serving repository's own store only, and a `repos` view's edge joins two repositories, so the
+   route §7 first named cannot answer it. Options: **A (recommended)**: no new route; in the `repos` view's answer
+   (`GET /api/graph?view=repos`, its scoped form, `graph diagram repos --json` and the MCP `graph_diagram` tool, all
+   through `graph_diagram.as_json`), an edge with `proposed` set gains one additive key, `"proposal": {"n", "line",
+   "evidence": [{"kind", "ref", "repo", "path", "line"}], "evidence_more", "command": "agentflow graph links confirm
+   <n>"}`, built from the links file's checked values only; `graph.js` shows it as text. B: a new read-only route
+   `GET /api/graph/proposal?n=<6 hex>` (and `/api/repos/<id>/graph/proposal`), answering one proposal of the current
+   list or `404`, with the K9v error body `{"error": message}` and no value echoed.
+7. **How a step-9 row names its endpoint** (API review). A `rows` row has one `key` (step 9's is the provider's route
+   key) and names the gateway side by `consumer_path` and `line` only, but endpoints of a minified or one-line JSON
+   Envoy file share a line (`graph_openapi`'s line search falls back to line 1), so a flow from one endpoint would
+   follow another's rows. Options: **A (recommended)**: `rows` gains a column `via TEXT NOT NULL DEFAULT ''`, the
+   endpoint's `gw:` key on a step-9 row and `""` on every other row, added when `save` creates the file and read as
+   `""` from a file without it (`LINKS_SCHEMA` stays 1; `Row` gains `via: str = ""`, checked with `_gw_key`); the
+   walk follows the rows whose `consumer_path` and `via` are the endpoint's. B: no new column; the walk follows the
+   rows whose `consumer_path` and `line` are the endpoint's, the rewritten-template filter separates most of them,
+   and a flow started at an endpoint that shares its line follows every endpoint of that line (said in the outline).
 
 ## Decisions
 
