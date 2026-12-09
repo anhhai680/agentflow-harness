@@ -247,7 +247,7 @@ def test_mermaid_of_hostile_labels_is_inert():
 
 
 K6_NODE_KEYS = {"id", "key", "kind", "label", "layer", "order", "group", "current"}
-K9_NODE_KEYS = {"leaves", "branches", "cut", "repo", "degree", "cluster", "seed", "attrs", "source", "why"}
+K9_NODE_KEYS = {"leaves", "branches", "cut", "repo", "degree", "cluster", "seed", "attrs", "source", "uses", "why"}
 
 
 def test_as_json_direction_and_node_keys():
@@ -342,9 +342,9 @@ def test_as_json_shape():
     assert (first["layer"], first["order"]) == (0, 0)
     assert out["edges"] == [
         {"src": "n0", "dst": "n1", "label": "imports", "dashed": False, "kind": "imports", "count": 1,
-         "cycle": False, "proposed": False},
+         "grains": {}, "cycle": False, "proposed": False},
         {"src": "n1", "dst": "n9", "label": "", "dashed": True, "kind": "imports", "count": 1,
-         "cycle": False, "proposed": False}]
+         "grains": {}, "cycle": False, "proposed": False}]
 
 
 def test_degree_is_the_summed_count():
@@ -447,7 +447,44 @@ def test_as_json_additive_keys_on_every_view():
         assert body["tests"] == [] and body["tests_total"] == 0
         assert {"degree", "cluster", "seed", "attrs"} <= set(body["nodes"][0])
         assert body["edges"][0] == {"src": "n0", "dst": "n1", "label": "", "dashed": False,
-                                    "kind": "imports", "count": 1, "cycle": False, "proposed": False}
+                                    "kind": "imports", "count": 1, "grains": {}, "cycle": False, "proposed": False}
+
+
+def test_as_json_edge_grains_only_known_names_and_positive_ints():
+    one = DEdge("a", "b", "link", "x", False, count=405,
+                grains=(("bogus", 3), ("http", 0), ("module", 400), ("package", True), ("proto", 2)))
+    body = as_json(build(sub([node("a"), node("b")], [one], view="repos")))
+    (edge_json,) = body["edges"]
+    assert edge_json["grains"] == {"module": 400, "proto": 2}
+    assert list(edge_json) == ["src", "dst", "label", "dashed", "kind", "count", "grains", "cycle", "proposed"]
+
+
+def test_as_json_grains_empty_outside_repos():
+    nodes = [node("a"), node("b")]
+    body = as_json(build(sub(nodes, [edge("a", "b")], view="module")))
+    assert [e["grains"] for e in body["edges"]] == [{}]
+
+
+def test_repos_label_cut_at_80_while_grains_exact():
+    grains = tuple((g, 10000 + i) for i, g in enumerate(("grpc", "http", "message", "module", "package", "proto")))
+    label = ", ".join(f"{g} x{n}" for g, n in grains)
+    assert len(label) > 80
+    one = DEdge("a", "b", "link", label, False, count=sum(n for _, n in grains), grains=grains)
+    (edge_json,) = as_json(build(sub([node("a"), node("b")], [one], view="repos")))["edges"]
+    assert len(edge_json["label"]) <= 80
+    assert edge_json["grains"] == dict(grains) and len(edge_json["grains"]) == 6
+
+
+def test_repo_attrs_role_is_cleaned_string():
+    d = build(sub([node("repo:a", kind="repo")], view="repos"))
+
+    def role(value):
+        return as_json(d, {"repo:a": {"role": value}})["nodes"][0]["attrs"]["role"]
+
+    assert REPO_ATTRS[-1] == "role"
+    assert role("service") == "service" and role(7) == ""
+    assert as_json(d, {"repo:a": {}})["nodes"][0]["attrs"]["role"] == ""
+    assert len(role("x" * 200)) == 80
 
 
 def test_as_json_dashed_is_heuristic_or_proposed():
@@ -596,14 +633,6 @@ def test_k9v_answers_are_unchanged_but_for_source_and_why():
     assert body["more"] == 0
 
 
-def test_a_table_and_a_state_node_carry_their_store_key_and_a_count_node_none():
-    nodes = [DNode("t:1", "table", "orders", source="schema"), DNode("s:1", "state", "cart", source="state"),
-             DNode("more:t:1", "more", "2 code")]
-    body = as_json(build(sub(nodes, [DEdge("more:t:1", "t:1", "stores", "", False, count=2)], view="domain")))
-    assert {n["kind"]: (n["key"], n["source"]) for n in body["nodes"]} == {
-        "table": ("t:1", "schema"), "state": ("s:1", "state"), "more": ("", "")}
-
-
 # --- proposed edges of the repos view (K9d-topology, Task 10) ---
 
 
@@ -641,7 +670,7 @@ def test_a_proposed_edge_sends_its_proposal_and_a_declared_one_none():
     assert set(got) == {"n", "line", "evidence", "evidence_more", "command"}
     assert got["line"] == "gw -> bff" and got["evidence_more"] == 0
     assert got["evidence"] == [{"kind": "name", "ref": "bff", "repo": "gw", "path": "envoy.yaml", "line": 12}]
-    assert {e["label"] for e in reply["edges"] if not e["proposed"]} == {"http"}
+    assert {e["label"] for e in reply["edges"] if not e["proposed"]} == {"http x1"}
     assert all("proposal" not in e for e in reply["edges"] if not e["proposed"])
 
 
@@ -707,3 +736,27 @@ def test_mermaid_draws_a_proposed_edge_dashed_and_a_declared_one_solid():
         want = f"  {d.ids[e.src]} {arrows[(d.ids[e.src], d.ids[e.dst])]}|\"{e.label}\"| {d.ids[e.dst]}"
         assert want in lines, (want, lines)
     assert sum("-.->" in line for line in lines) == 1 and sum("-->" in line for line in lines) == 1
+
+
+def test_a_domain_entity_carries_uses_and_its_label_stays_the_name():
+    nodes = [DNode("t:1", "table", "orders", source="schema", uses=3), DNode("s:1", "state", "cart", source="state")]
+    body = as_json(build(sub(nodes, [], view="domain")))
+    assert {n["key"]: (n["label"], n["source"], n["uses"]) for n in body["nodes"]} == {
+        "t:1": ("orders", "schema", 3), "s:1": ("cart", "state", 0)}
+    assert '["orders (used in 3 places)"]' in body["mermaid"] and '["cart"]' in body["mermaid"]
+
+
+def test_the_mermaid_mark_is_singular_for_one_and_cuts_a_long_name():
+    one = mermaid(build(sub([DNode("t:1", "table", "orders", source="schema", uses=1)], [], view="domain")))
+    assert '["orders (used in 1 place)"]' in one
+    long = mermaid(build(sub([DNode("t:1", "table", "x" * 120, source="schema", uses=12)], [], view="domain")))
+    quoted = next(line for line in long.splitlines() if "used in" in line).split('["', 1)[1].rsplit('"]', 1)[0]
+    assert len(quoted) <= 80 and quoted.endswith(" (used in 12 places)")
+
+
+def test_a_sibling_node_and_a_non_domain_node_carry_uses_zero():
+    here = node("r:route:a.cs#msg:x", "route", 0, label="here route")
+    theirs = replace(node("backend|r:symbol:b.cs#x", "symbol", 1, label="their symbol"), repo="backend")
+    out = as_json(build(sub([here, theirs], [edge(here.key, theirs.key)])))
+    assert [n["uses"] for n in out["nodes"]] == [0, 0]
+    assert "used in" not in out["mermaid"]

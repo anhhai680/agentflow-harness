@@ -670,6 +670,9 @@ These come from the define step's questions (the run's `questions.md`, each answ
    case-insensitive, bare or with a plain `s`/`es` plural. It is drawn dashed (`heuristic`).
 9. **One run and one PR** (q9). The plan puts the worker (`graph_schema.py`, client state) first, and the views and the
    dashboard after it.
+10. **Count nodes replaced** (issue #149). Amendment 3's count nodes and §5's "Count nodes" bullet are replaced by
+    `docs/agentflow-issue-149-proposal.md`'s `uses`: the count on the entity, its label line and radius, and "Show the N
+    places".
 
 This spec's own change to the approved contract: C1's `module(conn, root: Target, ...)` becomes `root: Target | None`.
 That is what the K9 Commands line `graph diagram module [TARGET]` and Amendment 6 need.

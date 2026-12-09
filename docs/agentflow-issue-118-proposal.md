@@ -214,7 +214,9 @@ as today.
     with, and which `/api/repos/<id>/` and the `repos` choices rows use; never the `repo:` key), `files`, `routes`,
     `language` (its main one, or `""`), `has_pack`, `commit` (8 hex, or `""`), `indexed_on` (`YYYY-MM-DD` or
     `date unknown`), and one integer per grain of `graph_links.GRAINS`: `links_package`, `links_module`,
-    `links_proto`, `links_http`, `links_grpc`, `links_message` (the rows it consumes or provides, in the gated links). `id` is the member id on
+    `links_proto`, `links_http`, `links_grpc`, `links_message` (the distinct units it consumes or provides, in the gated links:
+    `graph_walk.link_unit`, issue-148), and `role` (one of `graph_choices.ROLES`, or `""`: issue-148's fixed rule,
+    `graph_choices.role`). A `repos` edge also carries `grains`, its distinct count per grain. `id` is the member id on
     purpose (Decision 14). `files`, `routes`, `language`, `commit` and `indexed_on` come from the aggregate read of
     each linked member's store (Decision 9).
   - **`link`**: the eight checked values of the first of its rows in `graph_impact`'s row order (`consumer_path`,
@@ -301,7 +303,10 @@ and no path.
 One component draws every view on both tabs and replaces `graph.js`'s `svgGraph` and `graphLayout`. The Mermaid text
 stays beside it. The behaviour is §6's: circles coloured by kind, a legend, three radius steps by degree, a ring on
 the current node, and labels under the circle wrapped to two lines and cut at 32 characters, with the full label as
-the hover title. Edges have arrowheads and a chip with the edge kind (or the grain and count between repositories).
+the hover title. Edges have arrowheads and a chip with the edge kind (or, between repositories, the grain and its
+distinct count, drawn from the edge's `grains` as `module ×400 · package ×1`; issue-148). Under "Colour by: kind" a
+repository is coloured by its role, the legend lists the roles, and a repository circle carries a language badge
+(issue-148).
 Pan, zoom, Fit, drag-to-pin (double-click unpins), hover lighting, click to open the panel, "Expand" and "Hide", a
 search box, Tab and Enter, "Colour by" (kind, repository, directory, cluster) with soft hulls, legend toggles, the
 hubs/cycles/orphans switches, "Copy SVG", "Copy Mermaid" and "Download SVG".
@@ -715,6 +720,11 @@ To the K9 proposal (Decision 49) and to issue #118. Each was settled in this run
 7. **A `repos` row's `cluster` is `""`** (Decision 12). §5 gave "the parent folder's name", which names a local path.
 8. **`tests` and `tests_total` join `as_json`; `why` moves to K9e** (Decision 13). C3 (headed "K9v, K9e") listed all
    three for K9v and K9e together.
+9. **Issue-148's Amendment 1 to Decision 9** (`docs/agentflow-issue-148-proposal.md`). `graph_choices.aggregate` also
+   reads each linked sibling store's route nodes counted by bucket (`screen`, `contract`, `server`): integers only, no
+   text, under the same per-store clock and row bound and through the same hostile-input opener, and a failed read
+   gives no role. The counts feed a repository's `role` attr and the map's role colours. Boundaries still put any
+   other sibling-store read under "Ask first".
 
 ## Decisions
 

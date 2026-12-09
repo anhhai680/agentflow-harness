@@ -56,18 +56,67 @@ const MAP_CLASSES = ["graph-c0", "graph-c1", "graph-c2", "graph-c3", "graph-c4",
   "graph-c10", "graph-c11"];
 const MAP_NO_COLOUR = "graph-c-none";
 
+// The workspace map's tables (K9v, issue 148). Each is a fixed list the page trusts instead of the answer's words.
+const GRAIN_NAMES = ["grpc", "http", "message", "module", "package", "proto"];  // graph_links.GRAINS, in name order
+const ROLE_ORDER = ["service", "web", "library", "contracts", "deploy"];         // graph_choices.ROLES, same order
+const NO_ROLE = "no role";
+const LANG_BADGES = { "csharp": "C#", "typescript": "TS", "tsx": "TS", "javascript": "JS", "python": "Py", "go": "Go", "java": "Jv" };
+
+const mapOwn = (obj, name) => Object.prototype.hasOwnProperty.call(obj, name);
+
 // ---- pure rules (no DOM)
+
+// The text of an edge's chip: its per-grain distinct counts as "<name> ×<n>" joined by " · " (the table's order, only
+// positive integers), else the server's label.
+function edgeChipText(edge) {
+  const e = edge || {};
+  const g = e.grains;
+  if (g && typeof g === "object" && !Array.isArray(g)) {
+    const parts = [];
+    for (const name of GRAIN_NAMES) {
+      if (mapOwn(g, name) && Number.isInteger(g[name]) && g[name] > 0) parts.push(name + " ×" + String(g[name]));
+    }
+    if (parts.length) return parts.join(" · ");
+  }
+  return String(e.label || "");
+}
+
+// A repository's role: one of ROLE_ORDER, else NO_ROLE.
+function roleKey(node) {
+  const attrs = (node && node.attrs) || {};
+  const role = mapOwn(attrs, "role") ? attrs.role : "";
+  return typeof role === "string" && ROLE_ORDER.includes(role) ? role : NO_ROLE;
+}
+
+// The two characters drawn in a repository's circle: its language's entry in LANG_BADGES, else "".
+function repoBadge(node) {
+  if (!node || node.kind !== "repo") return "";
+  const lang = node.attrs ? node.attrs.language : "";
+  return typeof lang === "string" && mapOwn(LANG_BADGES, lang) ? LANG_BADGES[lang] : "";
+}
+
+// A repository of the opened workspace: a repo node that is not a sibling's (a sibling's carries a `repo` field).
+const ownRepo = (nd) => nd.kind === "repo" && !nd.repo;
 
 function radiusFor(degree) {
   const d = Number(degree) || 0;
   return d >= 7 ? RADII[2] : d >= 3 ? RADII[1] : RADII[0];
 }
 
-// A node's drawn radius: a repo node by how many files it holds (log scale, 10 to 22), any other node by its degree.
+// A node's drawn radius: a repo node by how many files it holds (log scale, 10 to 22), a domain entity (a node with a
+// `source`) by how many places use it, any other node by its degree.
 function nodeRadius(node) {
   const files = node && node.kind === "repo" && node.attrs ? Number(node.attrs.files) || 0 : 0;
   if (files > 0) return Math.min(REPO_R_MAX, REPO_R_MIN + Math.round(Math.log10(files + 1) * 3));
+  if (node && typeof node.source === "string" && node.source !== "") return radiusFor(node.uses);
   return radiusFor(node ? node.degree : 0);
+}
+
+// A domain entity's usage line under its label: "used in 1 place", "used in N places", "" for none or a bad value.
+function usesLine(node) {
+  const n = node ? node.uses : 0;
+  if (n === 1) return "used in 1 place";
+  return Number.isInteger(n) && n >= 2 ? "used in " + n + " places" : "";
 }
 
 // The label cut to LABEL_CUT characters, then split at most once, at the space nearest the middle; a label with no space
@@ -91,9 +140,10 @@ function wrapLabel(text) {
 function labelBox(node) {
   const lines = wrapLabel(mapLabel(node));
   const r = nodeRadius(node);
-  const text = lines.reduce((m, l) => Math.max(m, l.length), 0) * CHIP_CHAR;
+  const uses = usesLine(node);
+  const text = lines.reduce((m, l) => Math.max(m, l.length), uses.length) * CHIP_CHAR;
   const w = Math.max(2 * r, text);
-  return { x: -w / 2, y: -r, w: w, h: 2 * r + 2 + lines.length * LABEL_LINE };
+  return { x: -w / 2, y: -r, w: w, h: 2 * r + 2 + (lines.length + (uses ? 1 : 0)) * LABEL_LINE };
 }
 
 const rectsMeet = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -107,7 +157,7 @@ function rectMeetsCircle(rect, cx, cy, r) {
 // Where a line's chips go. `labels` are the chip texts, stacked as one column of CHIP_H rows around the anchor; the
 // anchor starts at the middle of the free stretch between the two circles and moves along the line, then across it, until
 // no chip meets either circle or an `obstacles` rect (absolute). Returns {x, y, rects} with the rects absolute; no
-// random source, so one input gives one answer.
+// random source, so one input gives one answer. Returns null when no spot is clear: the caller hides that chip until hover.
 function chipPlacement(labels, pa, pb, ra, rb, obstacles = []) {
   const dx = pb[0] - pa[0];
   const dy = pb[1] - pa[1];
@@ -119,7 +169,6 @@ function chipPlacement(labels, pa, pb, ra, rb, obstacles = []) {
   const rectsAt = (ax, ay) => labels.map((t, i) => ({ x: ax - widths[i] / 2, y: ay + (i - labels.length / 2) * CHIP_H, w: widths[i], h: CHIP_H }));
   const clear = (rects) => rects.every((r) => !rectMeetsCircle(r, pa[0], pa[1], ra) && !rectMeetsCircle(r, pb[0], pb[1], rb)
     && !obstacles.some((o) => rectsMeet(r, o)));
-  let first = null;
   for (let k = 0; k <= CHIP_TRIES; k++) {
     for (const side of k === 0 ? [0] : [1, -1]) {
       for (const along of [0, 1, -1]) {
@@ -128,12 +177,11 @@ function chipPlacement(labels, pa, pb, ra, rb, obstacles = []) {
         const ax = pa[0] + ux * t - uy * off;
         const ay = pa[1] + uy * t + ux * off;
         const rects = rectsAt(ax, ay);
-        if (first === null) first = { x: ax, y: ay, rects: rects };
         if (clear(rects)) return { x: ax, y: ay, rects: rects };
       }
     }
   }
-  return first;
+  return null;
 }
 
 // The text a node is drawn with: the server's label without the kind it starts with ("repo web" is drawn "web").
@@ -347,7 +395,7 @@ function bundleEdges(edges) {
     if (!pairs.has(key)) pairs.set(key, { a: a, b: b, chips: [], count: 0, width: 0, dashed: true });
     const p = pairs.get(key);
     const count = e.count || 1;
-    const chip = { src: e.src, dst: e.dst, kind: e.kind, label: e.label, count: count, dashed: !!e.dashed };
+    const chip = { src: e.src, dst: e.dst, kind: e.kind, label: edgeChipText(e), count: count, dashed: !!e.dashed };
     if (e.proposed && e.proposal) chip.edge = e; // a proposed edge's chip can be clicked: its proposal shows in the panel
     p.chips.push(chip);
     p.count += count;
@@ -407,7 +455,7 @@ function colourKey(node, mode) {
   if (mode === "language") return node.kind === "repo" ? String(attrs.language || "") : "";
   if (mode === "pack") return node.kind === "repo" ? (attrs.has_pack ? "pack" : "no pack") : "";
   if (mode === "indexed") return node.kind === "repo" ? String(attrs.indexed_on || "") : "";
-  return node.repo ? "link" : node.kind;
+  return node.repo ? "link" : ownRepo(node) ? roleKey(node) : node.kind;
 }
 
 // The node ids of each "Colour by" group, in node order; the key "" holds the nodes the mode gives no colour.
@@ -423,7 +471,7 @@ function colourSets(nodes, mode) {
 
 function visibleIds(answer, hiddenKinds) {
   const hidden = new Set(hiddenKinds || []);
-  return (answer.nodes || []).filter((nd) => !hidden.has(nd.kind)).map((nd) => nd.id);
+  return (answer.nodes || []).filter((nd) => !hidden.has(nd.kind) && !(ownRepo(nd) && hidden.has(roleKey(nd)))).map((nd) => nd.id);
 }
 
 function searchHits(answer, text) {
@@ -518,7 +566,13 @@ function capLine(answer) {
 // The class of a node's circle: from KIND_ORDER for a kind, else the nth key seen (mod 12), else no colour.
 function mapClassFor(mode, key, keys) {
   if (!key) return MAP_NO_COLOUR;
-  const i = mode === "kind" ? KIND_ORDER.indexOf(key) : keys.indexOf(key);
+  let i;
+  if (mode === "kind") {
+    i = KIND_ORDER.indexOf(key);
+    if (i < 0) i = ROLE_ORDER.indexOf(key);  // a repository's role has its own fixed class, NO_ROLE none
+  } else {
+    i = keys.indexOf(key);
+  }
   return i < 0 ? MAP_NO_COLOUR : MAP_CLASSES[i % MAP_CLASSES.length];
 }
 
@@ -614,8 +668,10 @@ function svgArrowDefs() {
   marker.setAttribute("viewBox", "0 0 10 10");
   marker.setAttribute("refX", "9");
   marker.setAttribute("refY", "5");
-  marker.setAttribute("markerWidth", "7");
-  marker.setAttribute("markerHeight", "7");
+  // A fixed size in the picture's own units: the default (stroke width) made a wide bundle's head bigger than a node.
+  marker.setAttribute("markerUnits", "userSpaceOnUse");
+  marker.setAttribute("markerWidth", "9");
+  marker.setAttribute("markerHeight", "9");
   marker.setAttribute("orient", "auto-start-reverse");
   marker.append(svgPath("M 0 0 L 10 5 L 0 10 z"));
   defs.append(marker);
@@ -637,6 +693,7 @@ const MAP_EXPORT_CSS = [
   ".graph-chip rect{fill:#ffffff;stroke:#c8ccd2}",
   ".graph-chip text,.graph-node text,.graph-legend text{fill:#1f2328}",
   ".graph-dot{stroke:#ffffff;stroke-width:1.5}",
+  ".graph-node text.graph-badge{font:700 8px sans-serif;fill:#ffffff;stroke:#1f2328;stroke-width:2px;paint-order:stroke;text-anchor:middle;pointer-events:none}",
   ".graph-ring{fill:none;stroke:#1f2328;stroke-width:2}",
   ".graph-hull{fill:currentColor;fill-opacity:.12;stroke:currentColor;stroke-opacity:.4}",
   ".graph-legend-item.off{opacity:.4}",
@@ -766,6 +823,10 @@ function drawMap(answer, into, opts) {
       const p = st.positions[id];
       item.g.setAttribute("transform", "translate(" + p[0] + " " + p[1] + ")");
     }
+    const boxOf = (nd, p) => { const b = labelBox(nd); return { x: p[0] + b.x, y: p[1] + b.y, w: b.w, h: b.h }; };
+    // Every node's circle and label, then each chip already placed: a chip keeps clear of both, or is hidden until hover.
+    const taken = [];
+    for (const n of nodes) taken.push(boxOf(n, st.positions[n.id]));
     for (const item of lineEls) {
       const pa = st.positions[item.bundle.a];
       const pb = st.positions[item.bundle.b];
@@ -782,9 +843,11 @@ function drawMap(answer, into, opts) {
       item.line.setAttribute("y1", from[0][1] + (sign * dy * from[1]) / d);
       item.line.setAttribute("x2", from[2][0] - (sign * dx * from[3]) / d);
       item.line.setAttribute("y2", from[2][1] - (sign * dy * from[3]) / d);
-      const boxOf = (nd, p) => { const b = labelBox(nd); return { x: p[0] + b.x, y: p[1] + b.y, w: b.w, h: b.h }; };
-      const spot = chipPlacement(item.labels, pa, pb, ra, rb, [boxOf(na, pa), boxOf(nb, pb)]);
-      item.chip.setAttribute("transform", "translate(" + spot.x + " " + spot.y + ")");
+      const spot = chipPlacement(item.labels, pa, pb, ra, rb, taken);
+      const at = spot || chipPlacement(item.labels, pa, pb, ra, rb, []);
+      item.chip.setAttribute("transform", "translate(" + at.x + " " + at.y + ")");
+      item.chip.classList.toggle("crowded", spot === null);
+      if (spot) taken.push(...spot.rects);
     }
     for (const item of hullEls) item.path.setAttribute("d", "M " + mapHull(item.ids.map((id) => st.positions[id])).map((p) => p[0] + " " + p[1]).join(" L ") + " z");
   };
@@ -837,7 +900,16 @@ function drawMap(answer, into, opts) {
       ring.setAttribute("class", "graph-ring");
       g.append(ring);
     }
-    wrapLabel(mapLabel(nd)).forEach((line, i) => g.append(svgText(0, r + 13 + i * 12, line)));
+    const badge = repoBadge(nd);
+    if (badge) {
+      const mark = svgText(0, 3, badge);
+      mark.setAttribute("class", "graph-badge");
+      g.append(mark);
+    }
+    const shown = wrapLabel(mapLabel(nd));
+    shown.forEach((line, i) => g.append(svgText(0, r + 13 + i * 12, line)));
+    const uses = usesLine(nd);
+    if (uses) g.append(svgText(0, r + 13 + shown.length * 12, uses));
     g.addEventListener("mousedown", (e) => {
       if (e.button) return;
       e.stopPropagation();
@@ -877,7 +949,13 @@ function drawMap(answer, into, opts) {
 
   const drawLegend = (keys) => {
     legend.replaceChildren();
-    const shown = st.colour === "kind" ? [...new Set(nodes.map((nd) => nd.kind))] : keys;
+    let shown = keys;
+    if (st.colour === "kind") {
+      // the kinds of every node but the workspace's own repositories, then the roles those repositories hold
+      shown = [...new Set(nodes.filter((nd) => !ownRepo(nd)).map((nd) => nd.kind))];
+      const roles = new Set(nodes.filter(ownRepo).map(roleKey));
+      shown.push(...[...ROLE_ORDER, NO_ROLE].filter((r) => roles.has(r)));
+    }
     shown.slice(0, MAP_CLASSES.length).forEach((key, i) => {
       const item = svgGroup(st.hidden.has(key) ? "graph-legend-item off" : "graph-legend-item");
       const dot = svgCircle(14, 18 + i * 18, 6);

@@ -2834,6 +2834,65 @@ def test_a_dir_node_panel_offers_expand_and_any_other_keyed_node_keeps_neighbour
     assert js(GM, "panelActions(args, [], [], [])", table) == [{"label": "Copy key", "go": {"copy": ENTITY_ID}}, {"label": "Expand", "go": {"expand": ENTITY_ID}}]
 
 
+def test_show_the_n_places_is_offered_only_for_a_listed_non_target_entity_with_uses():
+    rows = [{"id": ENTITY_ID}]
+    table = {"kind": "table", "key": ENTITY_ID, "source": "schema", "uses": 3, "attrs": {}}
+    show = {"label": "Show the 3 places", "go": {"entity": ENTITY_ID}}
+    copy_expand = [{"label": "Copy key", "go": {"copy": ENTITY_ID}}, {"label": "Expand", "go": {"expand": ENTITY_ID}}]
+    call = "panelActions(args.node, [], [], [], args.domain)"
+    assert js(GM, call, {"node": table, "domain": {"target": "", "rows": rows}}) == [show, *copy_expand]
+    one = js(GM, call, {"node": {**table, "uses": 1}, "domain": {"target": "", "rows": rows}})
+    assert one[0]["label"] == "Show the 1 place"
+    for node, domain in (
+        (table, {"target": ENTITY_ID, "rows": rows}),              # the target (D4)
+        (table, {"target": "", "rows": []}),                       # not in the Entity list (D6)
+        ({**table, "uses": 0}, {"target": "", "rows": rows}),      # zero (D7)
+        ({**table, "uses": "3"}, {"target": "", "rows": rows}),    # not a whole number
+        ({**table, "source": ""}, {"target": "", "rows": rows}),   # not a Domain entity
+        ({**table, "repo": "api"}, {"target": "", "rows": rows}),  # a sibling's node: no buttons at all
+    ):
+        assert show not in js(GM, call, {"node": node, "domain": domain})
+    assert js(GM, "panelActions(args, [], [], [])", table) == copy_expand  # no fifth argument: today's answer
+
+
+def test_the_entity_go_draws_that_entity_through_graph_set_entity():
+    got = js(GM, GRAPH_DOM + """var recorded = []; graphSetEntity = (row) => { recorded.push(row); };
+      graphUi.repo = 'r1'; graphUi.lists = {entities: {groups: args.groups}};
+      graphAct({entity: args.id}, null);
+      const first = recorded.slice();
+      graphAct({entity: 'r1:table:gone#x'}, null);
+      const second = recorded.slice();
+      graphUi.repo = 'r2';
+      graphAct({entity: args.id}, null);
+      [first, second, recorded]""", {"groups": ENTITY_GROUPS, "id": ENTITY_ID})
+    row = {"id": ENTITY_ID, "label": "orders", "repo": "r1"}
+    assert got == [[row], [row], [row]]  # an unlisted entity and another repository's answer draw nothing
+
+
+def test_the_panel_shows_used_in_n_places_as_text_in_every_paint():
+    run = GRAPH_DOM + """graphUi.repo = 'r1'; graphUi.view = 'domain'; graphUi.target = ''; graphUi.served = []; graphUi.live = [];
+      graphUi.lists = {entities: {groups: args.groups}}; graphLive = null;
+      const lines = (h) => walkAll(h).filter((n) => n.p && n.p['class'] === 'muted' && /^Used in /.test(n.p.text || '')).map((n) => n.p.text);
+      const buttons = (h) => walkAll(h).filter((n) => n.tag === 'button').map((n) => n.p.text);
+      const node = (uses) => ({kind: 'table', key: args.id, source: 'schema', uses: uses, attrs: {}});
+      const out = [];
+      api = async () => ({kind: 'table'});
+      let host = made('div'); let p = showPanel(node(3), host); out.push([lines(host), buttons(host)]); await p; out.push([lines(host), buttons(host)]);
+      host = made('div'); p = showPanel(node(1), host); await p; out.push([lines(host), buttons(host)]);
+      host = made('div'); p = showPanel(node(0), host); await p; out.push([lines(host), buttons(host)]);
+      api = async () => { throw new Error('boom'); };
+      host = made('div'); await showPanel(node(3), host); out.push([lines(host), buttons(host)]);
+      return out;"""
+    got = js_async(GM, "(async () => {" + run + "})()", {"groups": ENTITY_GROUPS, "id": ENTITY_ID})
+    assert got == [
+        [["Used in 3 places"], ["Close", "Show the 3 places", "Copy key", "Expand"]],
+        [["Used in 3 places"], ["Close", "Show the 3 places", "Copy key", "Expand"]],
+        [["Used in 1 place"], ["Close", "Show the 1 place", "Copy key", "Expand"]],
+        [[], ["Close", "Copy key", "Expand"]],
+        [["Used in 3 places"], ["Close", "Show the 3 places", "Copy key", "Expand"]],
+    ]
+
+
 def test_expanding_a_dir_asks_again_with_one_more_expand_and_replaces_the_map():
     got = js_async(GR, GRAPH_DOM + """var calls = [], out = made('div'); $ = () => out; history = {replaceState() {}};
       drawGraph = () => {}; api = async (path, body, repo) => { calls.push([path, repo]); return path.startsWith('/api/graph/choices') ? args : {nodes: [], edges: []}; };
@@ -3027,6 +3086,51 @@ def test_map_labels_wrap_at_a_dot_and_repo_circles_grow_with_their_files():
     assert 10 <= got[2] < got[3] <= 22 and got[4] == 16
 
 
+def test_uses_line_is_a_whole_positive_number_only():
+    got = js(GM, "args.map((u) => usesLine({uses: u})).concat([usesLine(null), usesLine({})])",
+             [0, 1, 3, -2, 1.5, "3", None])
+    assert got == ["", "used in 1 place", "used in 3 places", "", "", "", "", "", ""]
+
+
+def test_a_domain_entity_is_sized_by_uses_and_any_other_node_by_degree():
+    def ent(u):
+        return _map_node(1, "orders", kind="table", source="schema", uses=u, degree=9)
+    got = js(GM, "[...args.ents.map(nodeRadius), nodeRadius(args.other), RADII]",
+             {"ents": [ent(0), ent(3), ent(7), ent("x")], "other": _map_node(2, "f", uses=9, degree=0, source="")})
+    radii = got[-1]
+    assert got[:4] == [radii[0], radii[1], radii[2], radii[0]] and got[4] == radii[0]
+
+
+def test_the_label_box_grows_by_one_line_with_uses():
+    got = js(GM, "[labelBox(args[0]), labelBox(args[1]), LABEL_LINE, CHIP_CHAR]",
+             [_map_node(1, "orders", kind="table", source="schema", uses=0),
+              _map_node(1, "orders", kind="table", source="schema", uses=2)])
+    plain, used, line, char = got
+    assert used["h"] - plain["h"] == line  # same radius: uses 0 and 2 are both the smallest circle
+    assert used["w"] >= len("used in 2 places") * char and used["w"] >= plain["w"]
+
+
+def test_a_drawn_domain_entity_has_its_uses_line_as_text():
+    def table(i, uses):
+        return _map_node(i, f"t{i}", kind="table", source="schema", uses=uses, seed=[i * 60, 0])
+    answer = {"view": "domain", "indexed": [], "nodes": [table(0, 3), table(1, 0)], "groups": [], "more": 0, "more_plus": False,
+              "mermaid": "", "clusters": [], "edges": []}
+    got = js(GM, GRAPH_DOM + """const into = made('div'); drawGraph(args, into);
+      walkAll(into).filter((n) => n.tag === 'g' && (n.attrs['class'] || '').split(' ').includes('graph-node'))
+        .map((g) => walkAll(g).filter((x) => x.tag === 'text').map((x) => x.textContent))""", answer)
+    assert "used in 3 places" in got[0] and not any("used in" in t for t in got[1])
+
+
+def test_expand_keeps_an_entitys_uses():
+    old = {"view": "domain", "nodes": [_map_node(0, "orders", kind="table", source="schema", uses=4, degree=1)], "edges": [],
+           "clusters": [], "more": 0, "more_plus": False}
+    extra = {**old, "nodes": [_map_node(0, "orders", kind="table", source="schema", uses=0, degree=2),
+                              _map_node(1, "cart", kind="state", key="k:9")]}
+    got = js(GM, "const m = mergeAnswer(args.old, args.extra, {n0: [0, 0]}, 'n0'); m.answer.nodes.map((n) => [n.uses === undefined ? null : n.uses, usesLine(n)])",
+             {"old": old, "extra": extra})
+    assert got == [[4, "used in 4 places"], [None, ""]]
+
+
 def test_map_layout_leaves_no_two_label_boxes_overlapping_and_is_deterministic():
     nodes = [_map_node(i, "repo " + "agentflow.service_name_%d_xxxxxxxx" % i, kind="repo", seed=[i % 2, 0],
                        attrs={"files": 10 ** (i % 4)}) for i in range(8)]
@@ -3048,6 +3152,15 @@ def test_chip_placement_clears_both_circles_and_the_chips_do_not_overlap():
       [bad, overlap, JSON.stringify(s) === JSON.stringify(chipPlacement(['http', 'grpc, message', '~ module'], pa, pb, 22, 16, []))]""",
              [90])
     assert got == [False, 0, True]
+
+
+def test_chip_placement_returns_null_when_every_spot_meets_an_obstacle():
+    # A chip with no clear spot must not be drawn on top of another chip or node: the caller hides it until hover.
+    got = js(GM, """const wall = {x: -1000, y: -1000, w: 2000, h: 2000};
+      const none = chipPlacement(['http'], [0, 0], [args[0], 0], 22, 16, [wall]);
+      const free = chipPlacement(['http'], [0, 0], [args[0], 0], 22, 16, []);
+      [none, free !== null && free.rects.length]""", [200])
+    assert got == [None, 1]
 
 
 def test_graph_colour_by_directory_and_cluster_ask_again_kind_and_repository_do_not():
@@ -3190,14 +3303,95 @@ def test_repo_actions_are_disabled_with_the_reason():
 
 def test_attr_rows_are_readable():
     repo = {"kind": "repo", "attrs": {"routes": 2, "id": "web", "has_pack": True, "files": 9, "links_http": 1, "links_module": 174,
-                                      "links_proto": 0, "commit": "ba534477", "indexed_on": "2026-12-06", "language": "csharp", "extra": "x"}}
-    assert js(GM, "attrRows(args)", repo) == [["Language", "csharp"], ["Files", "9"], ["Routes", "2"], ["Pack", "yes"],
+                                      "links_proto": 0, "commit": "ba534477", "indexed_on": "2026-12-06", "language": "csharp", "extra": "x",
+                                      "role": "service"}}
+    assert js(GM, "attrRows(args)", repo) == [["Role", "service"], ["Language", "csharp"], ["Files", "9"], ["Routes", "2"], ["Pack", "yes"],
                                               ["Indexed", "ba534477 on 2026-12-06"], ["Links", "module 174 \u00b7 http 1"]]
     bare = {"kind": "repo", "attrs": {"id": "web", "has_pack": False, "links_package": 0}}
-    assert js(GM, "attrRows(args)", bare) == [["Pack", "no, read from git"], ["Links", "none"]]  # the id is the key line, not a row
+    assert js(GM, "attrRows(args)", bare) == [["Role", "no role"], ["Pack", "no, read from git"], ["Links", "none"]]  # the id is the key line, not a row
     link = {"kind": "link", "attrs": {"rows": 4, "provider": "api", "grain": "http", "consumer_path": "a.py", "line": 7, "package_path": ""}}
     assert js(GM, "attrRows(args)", link) == [["Provider", "api"], ["Grain", "http"], ["Consumer path", "a.py:7"], ["Rows", "4"]]
     assert js(GM, "attrRows(args)", {"kind": "file", "attrs": {"id": "x"}}) == []
+
+
+def test_edge_chip_text_from_grains():
+    got = js(GM, "args.map(edgeChipText)", [
+        {"label": "module x400, package x1", "grains": {"package": 1, "module": 400}},
+        {"label": "http x9", "grains": {"http": 9, "bogus": 2, "grpc": 1.5, "proto": "3", "message": 0}},
+        {"label": "fallback", "grains": {"__proto__": 3}}, {"label": "arr", "grains": [1]},
+        {"label": "nul", "grains": None}, {"label": "imports"}])
+    assert got == ["module ×400 · package ×1", "http ×9", "fallback", "arr", "nul", "imports"]
+    # bundleEdges' chip label uses it, and a dashed chip in a solid bundle keeps the "~ " mark
+    bundled = js(GM, "const b = bundleEdges(args)[0]; [b.chips.map((c) => c.label), b.dashed]", [
+        {"src": "a", "dst": "b", "kind": "link", "label": "http x2", "count": 2, "grains": {"http": 2}},
+        {"src": "a", "dst": "b", "kind": "imports", "label": "imports", "count": 1, "dashed": True}])
+    assert bundled == [["imports", "http ×2"], False]
+
+
+def test_role_key_colour_and_class():
+    roles = ["service", "web", "library", "contracts", "deploy"]
+    nodes = [{"kind": "repo", "attrs": {"role": r}} for r in roles]
+    got = js(GM, """[args.nodes.map((n) => colourKey(n, "kind")), args.roles.map((r, i) => mapClassFor("kind", r, []) === MAP_CLASSES[i]),
+                    args.nodes.map(roleKey)]""", {"nodes": nodes, "roles": roles})
+    assert got == [roles, [True] * 5, roles]
+    odd = [{"kind": "repo", "attrs": {"role": ""}}, {"kind": "repo", "attrs": {"role": "toString"}}, {"kind": "repo", "attrs": {"role": 7}},
+           {"kind": "repo", "attrs": {}}, {"kind": "repo"}, {"kind": "repo", "attrs": {"role": "__proto__"}}]
+    got = js(GM, """[args.map((n) => colourKey(n, "kind")), args.map((n) => mapClassFor("kind", colourKey(n, "kind"), [])), NO_ROLE]""", odd)
+    assert got == [["no role"] * 6, ["graph-c-none"] * 6, "no role"]
+    # a non-repo node keeps its kind, a sibling repository's node keeps "link", and other modes are as they were
+    got = js(GM, "args.map((n) => colourKey(n, 'kind'))", [
+        {"kind": "file", "attrs": {"role": "web"}}, {"kind": "repo", "repo": "other", "attrs": {"role": "web"}}])
+    assert got == ["file", "link"]
+    assert js(GM, "colourKey(args, 'language')", {"kind": "repo", "attrs": {"role": "web", "language": "go"}}) == "go"
+
+
+def test_repo_badge_from_fixed_table():
+    cases = {"csharp": "C#", "typescript": "TS", "tsx": "TS", "javascript": "JS", "python": "Py", "go": "Go", "java": "Jv",
+             "rust": "", "": "", "constructor": "", "__proto__": ""}
+    nodes = [{"kind": "repo", "attrs": {"language": lang}} for lang in cases]
+    assert js(GM, "args.map(repoBadge)", nodes) == list(cases.values())
+    assert js(GM, "repoBadge(args)", {"kind": "file", "attrs": {"language": "python"}}) == ""
+    assert js(GM, "repoBadge(args)", {"kind": "repo"}) == ""
+
+
+def _repo_node(i, role, language, **extra):
+    attrs = {"id": "r%d" % i, "files": 20}
+    if role is not None:
+        attrs["role"] = role
+    if language is not None:
+        attrs["language"] = language
+    return {"id": "n%d" % i, "key": "", "kind": "repo", "label": "repo r%d" % i, "layer": 0, "order": i, "group": "", "current": False,
+            "degree": 0, "cluster": "", "seed": [i * 10, 0], "attrs": attrs, **extra}
+
+
+def _repos_answer(nodes):
+    return {"view": "repos", "indexed": [], "nodes": nodes, "groups": [], "edges": [], "more": 0, "more_plus": False,
+            "mermaid": "flowchart LR\n", "clusters": []}
+
+
+def test_hiding_a_role_hides_only_those_repositories():
+    answer = _repos_answer([_repo_node(0, "service", "csharp"), _repo_node(1, "web", "tsx"), _repo_node(2, "", "go"),
+                            _repo_node(3, None, None), {"id": "n4", "kind": "file", "label": "f", "attrs": {"role": "service"}},
+                            _repo_node(5, "service", "python", repo="sib")])
+    got = js(GM, "[visibleIds(args, ['service']), visibleIds(args, ['no role']), visibleIds(args, ['repo']), visibleIds(args, [])]", answer)
+    # the node of a sibling repository (a `repo` field) and a non-repo node are never hidden by a role
+    assert got == [["n1", "n2", "n3", "n4", "n5"], ["n0", "n1", "n4", "n5"], ["n4"], ["n0", "n1", "n2", "n3", "n4", "n5"]]
+
+
+def test_repos_legend_lists_roles_in_order_and_draws_badges():
+    nodes = [_repo_node(0, "web", "csharp"), _repo_node(1, "", "rust"), _repo_node(2, "service", "tsx"), _repo_node(3, "web", "python")]
+    got = js(GM, GRAPH_DOM + """const into = made('div'); drawGraph(args, into);
+      const items = walkAll(into).filter((x) => x.tag === 'g' && (x.attrs['class'] || '').split(' ').includes('graph-legend-item'));
+      const badges = walkAll(into).filter((x) => x.tag === 'text' && (x.attrs['class'] || '') === 'graph-badge');
+      [items.map((g) => walkAll(g).filter((x) => x.tag === 'text').map((x) => x.textContent).join('')),
+       items.map((g) => walkAll(g).find((x) => x.tag === 'circle').attrs['class']),
+       badges.map((b) => b.textContent),
+       walkAll(into).filter((x) => x.tag === 'g' && (x.attrs['class'] || '').split(' ').includes('graph-node')).map((g) =>
+         walkAll(g).filter((x) => x.tag === 'text' && x.attrs['class'] === 'graph-badge').length)]""", _repos_answer(nodes))
+    assert got[0] == ["service", "web", "no role"]
+    assert got[1] == ["graph-dot graph-c0", "graph-dot graph-c1", "graph-dot graph-c-none"]
+    assert got[2] == ["C#", "TS", "Py"]
+    assert got[3] == [1, 0, 1, 1]  # the rust repository has no badge
 
 
 def test_node_labels_drop_the_kind_they_start_with():

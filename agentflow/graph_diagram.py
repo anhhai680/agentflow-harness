@@ -11,6 +11,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
+from agentflow import graph_links
 from agentflow.graph_model import NODE_KINDS
 from agentflow.graph_topology import EVIDENCE_MAX, Proposal
 from agentflow.graph_walk import DEdge, DNode, Indexed, Subgraph
@@ -31,7 +32,7 @@ SEED_BUCKETS = (17, 60, 150, 300)
 SEED_SPREAD = 12
 SEED_RING = 3
 REPO_ATTRS = ("id", "files", "routes", "language", "has_pack", "commit", "indexed_on",
-              "links_package", "links_module", "links_proto", "links_http", "links_grpc", "links_message")
+              "links_package", "links_module", "links_proto", "links_http", "links_grpc", "links_message", "role")
 LINK_ATTRS = ("provider", "provider_path", "package_path", "key", "grain", "consumer_path", "line", "confidence",
               "rows")
 DIR_ATTRS = ("path", "files", "dirs")
@@ -297,7 +298,8 @@ def mermaid(d: Diagram) -> str:
     group_id = {label: gid for gid, label in d.groups}
 
     def line(n: DNode) -> str:
-        return f'{d.ids[n.key]}["{clean(n.label)}"]'
+        mark = f" (used in {n.uses} place{'' if n.uses == 1 else 's'})" if n.uses > 0 else ""
+        return f'{d.ids[n.key]}["{clean(n.label, 80 - len(mark)) + mark}"]'
 
     done: set[str] = set()
     for n in d.nodes:
@@ -346,6 +348,12 @@ def _path_max() -> int:
     return PATH_MAX
 
 
+def _grains(e: DEdge) -> dict[str, int]:
+    """A repos edge's per-grain counts, exact (the label is cut at 80 characters, these are not): only a known grain
+    name with a positive int count (a bool is not one) survives; `{}` for every other view's edge."""
+    return {g: n for g, n in sorted(e.grains) if g in graph_links.GRAINS and type(n) is int and n >= 1}
+
+
 def _proposal_json(proposal: Proposal) -> dict:
     """A proposed edge's `proposal` key (K9d-topology §7): the `workspace.calls` line it proposes, at most
     `EVIDENCE_MAX` evidence lines and the command that confirms it. Every string is data of a repository and goes
@@ -364,7 +372,7 @@ def _proposal_json(proposal: Proposal) -> dict:
 
 def _edge_json(e: DEdge, d: Diagram) -> dict:
     edge = {"src": d.ids[e.src], "dst": d.ids[e.dst], "label": clean(e.label),
-            "dashed": e.heuristic or e.proposed, "kind": e.kind, "count": e.count,
+            "dashed": e.heuristic or e.proposed, "kind": e.kind, "count": e.count, "grains": _grains(e),
             "cycle": e.kind in CYCLE_KINDS and (e.src, e.dst) in d.cycles, "proposed": e.proposed}
     if e.proposed and e.proposal is not None:
         edge["proposal"] = _proposal_json(e.proposal)
@@ -398,6 +406,7 @@ def as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None)
             "seed": list(d.seed.get(n.key, (0, 0))),
             "attrs": _attrs(n, given if given.get(n.key) else d.attrs),
             "source": n.source,
+            "uses": n.uses,
             "why": [{"kind": w.kind, "ref": w.ref} for w in n.why],
         })
     return {

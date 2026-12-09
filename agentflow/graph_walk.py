@@ -67,6 +67,7 @@ class DNode:
     cut: int = 0  # flow: the distinct step targets of this node that the depth or the cap left out
     why: tuple[Why, ...] = ()  # flow, `--why` only
     source: str = ""  # K9e, domain only: where an entity comes from (`orm`, `schema` or `state`), else ""
+    uses: int = 0  # domain only: an entity's _Domain.count (distinct places that read or write it), else 0
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,7 @@ class DEdge:
     count: int = 1
     evidence: str = ""  # flow: "declared" on an edge that crosses into a sibling repository, else ""
     proposal: graph_topology.Proposal | None = None  # repos: the proposed `workspace.calls` line a `proposed` edge draws
+    grains: tuple[tuple[str, int], ...] = ()  # repos only: (grain, distinct link units), sorted by grain
 
 
 @dataclass(frozen=True)
@@ -434,10 +436,12 @@ def expand_held(conn: sqlite3.Connection, value: str) -> bool:
     return prefix is not None and _held(graph_store.files(conn), prefix)
 
 
-def cut(nodes: list[DNode], edges: list[DEdge], max_nodes: int, first: Collection[str] = ()
+def cut(nodes: list[DNode], edges: list[DEdge], max_nodes: int, first: Collection[str] = (),
+        weight: Mapping[str, int] | None = None
         ) -> tuple[list[DNode], list[DEdge], int, tuple[tuple[str, int], ...]]:
     """The cut both module and domain use: the nodes in `first`, then the highest degree (the sum of `count` over all of
-    `edges`, before the cut; ties to the key), at most `max_nodes` of them, in `nodes` order. Every edge between kept
+    `edges`, before the cut, plus `weight` (domain: an entity's `uses`); ties to the key), at most `max_nodes` of them,
+    in `nodes` order. Every edge between kept
     nodes stays. Returns `(kept, kept edges, nodes cut, (dir cluster label, nodes cut there) sorted by label)`; a cut
     node with a `path` is counted under graph_diagram's cluster label of it."""
     from agentflow.graph_diagram import clean, directory
@@ -449,7 +453,8 @@ def cut(nodes: list[DNode], edges: list[DEdge], max_nodes: int, first: Collectio
         if e.dst in degree:
             degree[e.dst] += e.count
     ahead = set(first)
-    ranked = sorted(nodes, key=lambda n: (n.key not in ahead, -degree[n.key], n.key))
+    extra = weight or {}
+    ranked = sorted(nodes, key=lambda n: (n.key not in ahead, -(degree[n.key] + extra.get(n.key, 0)), n.key))
     keep = {n.key for n in ranked[: max(max_nodes, 0)]}
     kept = [n for n in nodes if n.key in keep]
     gone = Counter(clean(directory(n.path)) for n in nodes if n.key not in keep and n.path)
@@ -1801,7 +1806,7 @@ def _docs(walk: _Domain, kept: list[DNode], room: int) -> tuple[list[DNode], lis
 
 def domain(conn: sqlite3.Connection, root: Target | None, max_nodes: int, *, why: bool = False) -> Subgraph:
     """The domain view (K9e §5): the entities (every table, client store and entity class) and the `has` edges between
-    them, each entity's code collapsed to one `N code` count node. With a `root`, only that entity and the entities one
+    them, each entity carrying `uses`, the distinct places that read or write it. With a `root`, only that entity and the entities one
     `has` away, with the root's own code, and the entry points (routes, screens, messages) the walk in reaches from that
     code, each joined to it by a `reaches` edge. `source` says where an entity comes from. With `why`, the docs that
     specify each drawn entity are nodes too. The cut keeps the root, its `has` neighbours and its code first."""
@@ -1818,7 +1823,7 @@ def domain(conn: sqlite3.Connection, root: Target | None, max_nodes: int, *, why
     for key in keys:
         node = walk.rep[key]
         nodes[key] = DNode(key, node.kind, walk.label[key], 0 if key == target or root is None else 1, path=_path(node),
-                           line=node.line, source=_source(node))
+                           line=node.line, source=_source(node), uses=walk.count(key))
     edges: dict[tuple[str, str, str], DEdge] = {}
     for (a, b), heuristic in sorted(walk.has.items()):
         if a in nodes and b in nodes:
@@ -1838,15 +1843,10 @@ def domain(conn: sqlite3.Connection, root: Target | None, max_nodes: int, *, why
                     code_nodes.append(found)
                     first.append(found.id)
                 edges[(found.id, key, kind)] = DEdge(found.id, key, kind, "", heuristic)
-        else:
-            n = walk.count(key)
-            if n:
-                more_key = "more:" + key
-                nodes[more_key] = DNode(more_key, "more", f"{n} code", 1)
-                edges[(more_key, key, "stores")] = DEdge(more_key, key, "stores", "", False, count=n)
     if root is not None:
         _entry_points(walk, code_nodes, nodes, edges)
-    kept, kept_edges, more, dropped = cut(list(nodes.values()), list(edges.values()), max_nodes, first)
+    kept, kept_edges, more, dropped = cut(list(nodes.values()), list(edges.values()), max_nodes, first,
+                                          weight={key: nodes[key].uses for key in keys})
     if why:
         entity_nodes = [n for n in kept if n.key in walk.rep]
         docs, doc_edges, left = _docs(walk, entity_nodes, max(max_nodes - len(kept), 0))
@@ -1863,12 +1863,29 @@ def clean_label(node: Node) -> str:
     return clean(node.name) if node.kind == "symbol" else _label(node)
 
 
+_ROUTE_GRAINS = frozenset({"http", "grpc", "message"})
+_FILE_GRAINS = frozenset({"module"})
+
+
+def link_unit(row: graph_link.Row) -> tuple[str, str, str]:
+    """The one thing a link row counts as, so a count means something: a provider's route (`http`, `grpc`,
+    `message`: its key, not its call sites), a consumer's file (`module`) or a provider's key (`package`, `proto`).
+    Reads only the row's grain, repositories, consumer path and key, and never raises."""
+    grain = getattr(row, "grain", "")
+    if grain in _ROUTE_GRAINS:
+        return ("route", row.provider, row.key)
+    if grain in _FILE_GRAINS:
+        return ("file", row.consumer, row.consumer_path)
+    return ("key", row.provider, row.key)
+
+
 def repos(links: graph_links.LinkSet,
           declared: set[tuple[str, str]] | frozenset[tuple[str, str]] = frozenset()) -> Subgraph:
     """The repos view (§2): a `repo` node for each repository of `links` (already gated by the caller: linked members
     only, undeclared HTTP rows dropped), and one edge for each `(consumer, provider)` pair of the rows that pass
-    `graph_impact.safe_row`, labelled with the pair's distinct grains (no counts) and dashed only when every row is
-    heuristic. `note` is empty when a surviving row has a gated grain; else `NO_CALLS_MATCHED` when a pair that was
+    `graph_impact.safe_row`. The edge's `grains` are each grain's count of distinct `link_unit`s (so 1023 module
+    rows from 400 files are `module x400`), its label is `"module x400, package x1"`, its `count` their sum, and it
+    is dashed only when every row is heuristic. `note` is empty when a surviving row has a gated grain; else `NO_CALLS_MATCHED` when a pair that was
     joined with a `workspace.calls` line and is still in `declared` (`graph_workspace.allowed_calls`, `(consumer,
     provider)` ids) matched no call; else `NO_SERVICE_LINKS`. Of a row, only its two repositories, grain and
     confidence reach the view."""
@@ -1881,15 +1898,17 @@ def repos(links: graph_links.LinkSet,
     for row in links.rows:
         if (row.provider in links.repos and graph_impact.safe_row(row, links.repos)
                 and row.consumer != row.provider):
-            entry = groups.setdefault((row.consumer, row.provider), [set(), 0, True])
-            entry[0].add(row.grain)
-            entry[1] += 1
-            entry[2] = entry[2] and row.confidence == "heuristic"
+            entry = groups.setdefault((row.consumer, row.provider), [{}, True])
+            entry[0].setdefault(row.grain, set()).add(link_unit(row))
+            entry[1] = entry[1] and row.confidence == "heuristic"
             gated = gated or row.grain in graph_links.GATED_GRAINS
-    edges = tuple(DEdge(f"repo:{consumer}", f"repo:{provider}", "link", clean(", ".join(sorted(grains))), heuristic,
-                        count=count)
-                  for (consumer, provider), (grains, count, heuristic) in sorted(groups.items()))
-    edges += _proposed_edges(links, declared)
+    edges = []
+    for (consumer, provider), (per_grain, heuristic) in sorted(groups.items()):
+        grains = tuple(sorted((g, len(units)) for g, units in per_grain.items()))
+        edges.append(DEdge(f"repo:{consumer}", f"repo:{provider}", "link",
+                           clean(", ".join(f"{g} x{n}" for g, n in grains)), heuristic,
+                           count=sum(n for _, n in grains), grains=grains))
+    edges = tuple(edges) + _proposed_edges(links, declared)
     indexed = []
     for repo in links.repos.values():
         commit = repo.commit if isinstance(repo.commit, str) else ""
