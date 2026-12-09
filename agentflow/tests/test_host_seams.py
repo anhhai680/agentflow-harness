@@ -49,15 +49,11 @@ def _imports_host(node: ast.AST) -> bool:
 
 
 def _exempt(path: Path, tree: ast.Module) -> set[int]:
-    """Node ids the rules skip: `for_repo`'s body in `forge.py`/`tracker.py`, and `gitops.py`'s re-export block."""
+    """Node ids the rules skip: `for_repo`'s body in `forge.py`/`tracker.py`."""
     skip: set[int] = set()
     if path.name in ("forge.py", "tracker.py"):
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and node.name == "for_repo":
-                skip |= _subtree(node)
-    if path.name == "gitops.py":
-        for node in tree.body:
-            if isinstance(node, ast.ImportFrom) and (node.module or "").endswith("forge_github"):
                 skip |= _subtree(node)
     return skip
 
@@ -151,8 +147,8 @@ def test_the_listed_exceptions_hold_only_where_listed():
     assert len(violations(Path("forge.py"), "from agentflow import forge_github")) == 1
     assert len(violations(Path("views.py"), inside)) == 1
     block = "from agentflow.forge_github import (\n    _gh as _gh,\n    gh_json as gh_json,\n)"
-    assert violations(Path("gitops.py"), block) == []
-    assert len(violations(Path("views.py"), block)) == 3  # the import, and both helper names
+    assert len(violations(Path("gitops.py"), block)) == 3  # no exception any more: the import, and both helper names
+    assert len(violations(Path("views.py"), block)) == 3
 
 
 # -- review focus 1: a patch must target the module that now holds the name -------------------------------------------
@@ -266,55 +262,14 @@ def test_the_patch_scan_sees_both_spellings_and_catches_a_stale_target():
 # -- D8: nothing uses gitops' re-exports ------------------------------------------------------------------------------
 
 
-def _reexported() -> set[str]:
-    """The names `gitops.py` imports from the forge modules only to re-export them."""
+def test_gitops_reexports_nothing_from_the_forge_modules():
+    """`gitops` exports no forge name (spec success criterion 8): no module-level import of a forge module."""
     tree = ast.parse((ENGINE / "gitops.py").read_text(encoding="utf-8"))
-    names: set[str] = set()
-    for node in tree.body:
-        if isinstance(node, ast.ImportFrom) and node.module in ("agentflow.forge", "agentflow.forge_github"):
-            names |= {a.asname or a.name for a in node.names if a.asname == a.name}
-    return names
-
-
-def _gitops_uses(path: Path, names: set[str]) -> list[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    aliases = {"gitops"}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "agentflow":
-            aliases |= {a.asname or a.name for a in node.names if a.name == "gitops"}
-        elif isinstance(node, ast.Import):
-            aliases |= {a.asname for a in node.names if a.name == "agentflow.gitops" and a.asname}
-    found: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "agentflow.gitops":
-            found += [f"{path.name}:{node.lineno}: imports {a.name}" for a in node.names if a.name in names]
-        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases and node.attr in names:
-            found.append(f"{path.name}:{node.lineno}: reads gitops.{node.attr}")
-    return found
-
-
-def test_the_reexport_block_is_what_the_scan_expects():
-    names = _reexported()
-    assert {"GhError", "_gh", "gh_json", "pr_checks", "pr_merge", "MergeState"} <= names
-
-
-def test_gitops_reexports_are_the_moved_objects():
-    """The one place that reads the block: code outside this repository still gets the same objects (D8)."""
-    from agentflow import forge, forge_github, gitops
-
-    for name in _reexported():
-        moved = getattr(forge_github, name, None) or getattr(forge, name)
-        assert getattr(gitops, name) is moved, name
-    assert issubclass(forge_github.GhError, forge.HostError)
-
-
-def test_nothing_uses_gitops_reexports():
-    names = _reexported()
-    found: list[str] = []
-    for path in [*_engine_modules(), *sorted(TESTS.glob("*.py"))]:
-        if path.name == "gitops.py" and path.parent == ENGINE:
-            continue
-        found += _gitops_uses(path, names)
+    found = [
+        f"gitops.py:{node.lineno}: imports {node.module}"
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module in ("agentflow.forge", "agentflow.forge_github")
+    ]
     assert found == []
 
 

@@ -231,16 +231,16 @@ Expected: PASS; `All checks passed!`
 - Consumes: nothing.
 - Produces: `gitops` exports no forge name (spec success criterion 8).
 
-- [ ] **Step 1: Write the failing test** `test_host_seams.py::test_gitops_reexports_nothing_from_the_forge_modules` — `ast` over `gitops.py`: no `ImportFrom` of `agentflow.forge_github` or `agentflow.forge` at module level.
+- [x] **Step 1: Write the failing test** `test_host_seams.py::test_gitops_reexports_nothing_from_the_forge_modules` — `ast` over `gitops.py`: no `ImportFrom` of `agentflow.forge_github` or `agentflow.forge` at module level.
 
-- [ ] **Step 2: Run it and see it fail**
+- [x] **Step 2: Run it and see it fail**
 
 Run: `PYTEST agentflow/tests/test_host_seams.py`
 Expected: FAIL on the new test.
 
-- [ ] **Step 3: Remove the block, the exception and the two D8 tests; edit `MERGE_MODULES`.** Grep `agentflow/` (tests included) for `gitops\.(GhError|gh_json|_gh|pr_|check_runs_at|statuses_at|job_log|rerun_failed|create_draft_pr|update_pr_body|mark_pr_ready|MergeState)` and point any hit at `forge_github`/`forge`.
+- [x] **Step 3: Remove the block, the exception and the two D8 tests; edit `MERGE_MODULES`.** Grep `agentflow/` (tests included) for `gitops\.(GhError|gh_json|_gh|pr_|check_runs_at|statuses_at|job_log|rerun_failed|create_draft_pr|update_pr_body|mark_pr_ready|MergeState)` and point any hit at `forge_github`/`forge`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_host_seams.py agentflow/tests/test_autonomy.py agentflow/tests/test_gitops.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
