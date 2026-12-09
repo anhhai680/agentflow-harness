@@ -291,5 +291,5 @@ items:
     plan: docs/plans/2026-12-09-issue-149-issue-149-domain-view-show-each-entity-s.md
     spec: docs/agentflow-issue-149-proposal.md
     title: "GitHub issue #149"
-    status: ready
+    status: done
     issue: 149
