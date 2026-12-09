@@ -107,9 +107,9 @@ tracker:
   `forge.host_of`: `github` → `github`, `azure_repos` → `azure_repos`, anything else (no `origin`, GitHub Enterprise,
   any other host, an unparsable URL) → `github`, today's behaviour.
 - `tracker.kind: auto` follows the forge (`github` → `github`, `azure_repos` → `azure_boards`).
-- `integrations.needs(forge, tracker)` gives the hosts a repository needs: `github` for a `github` forge or tracker,
+- `integrations.needs(hosts)` gives the hosts a repository needs: `github` for a `github` forge or tracker,
   `azure_devops` for an `azure_repos` forge or an `azure_boards` tracker.
-- `integrations.verdict(needs, switches, connection_ok)` is `Usable` or `Parked(host, line)`. A repository is parked
+- `integrations.verdict(hosts, switches, connection)` is `Usable()` or `Parked(host, line)` (C2). A repository is parked
   when a host it needs is off, with the one fix line of proposal §0:
   `This repository uses Azure DevOps (off). Turn it on in Your settings → Integrations.` (and its GitHub twin). A
   repository that needs Azure DevOps with Azure on but no matching connection is parked with
@@ -119,8 +119,10 @@ tracker:
   and the dashboard's Backlog Start refuse it with the line (section 7); the workspace views show it with a badge
   (`needs Azure DevOps (off)`).
 - `forge.for_repo(repo, cfg)` and `tracker.for_repo(repo, cfg)` keep A1's signature and stay pure. They read the
-  resolved pair the config carries (`cfg.hosts`, filled at load by `integrations_run.resolve`; a `cfg` of `None` is
-  `github`/`github`, A1's answer), and import a host module only inside the call and only when its switch is on. A call
+  resolved pair and the switches the config carries (`cfg.hosts: Hosts` and `cfg.switches: Switches`, both filled when
+  the config loads, by `integrations_run.resolve` and `integrations_run.switches`; a `cfg` of `None` is `github`/`github`
+  with the engine-default switches, A1's answer, so every caller on a path GitHub-off must not reach passes its `cfg`),
+  and import a host module only inside the call and only when its switch is on. A call
   for a host that is off raises `integrations.HostOff(host)` (a `HostError`) before any import; callers already treat
   `HostError` as today's `GhError`, and section 6's hold keeps a run from reaching one.
 - Each run records its pair: `run_started` gains `forge` and `tracker` (D6). A resumed run uses its recorded pair, never
@@ -157,7 +159,7 @@ azure_devops:
       git_auth: credential_manager                  # credential_manager (default) | pat
 ```
 
-- Parsing and matching are pure, in `integrations.py` (`Connection.parse`, `match`), because `validate` checks a
+- Parsing and matching are pure, in `integrations.py` (`parse_connections`, `match`, C2), because `validate` checks a
   connection's well-formedness even with Azure off (proposal D24 "No config noise"), when no Azure module may load.
 - `url` is `https://dev.azure.com/<org>[/<project>]` or `https://<org>.visualstudio.com[/<project>]`, with no
   userinfo, port, query, fragment, further path or trailing segment other than one `/`. `<org>` matches
@@ -198,7 +200,8 @@ An actor module, imported only when Azure is on (proposal D24).
   directory (replaced atomically with `safeio.replace_file` when one exists). `env:NAME` is never written: the panel
   says to set the variable. `store` accepts only a PAT of 20 to 256 ASCII letters and digits, so nothing can break out of
   the `security -i` line.
-- `forget(conn)` (Remove connection, D3): `security delete-generic-password -s agentflow-ado -a <org>`, `secret-tool
+- `forget(conn, remaining)` (Remove connection, D3; `remaining` is the connections left after the removal):
+  `security delete-generic-password -s agentflow-ado -a <org>`, `secret-tool
   clear service agentflow-ado org <org>`, or `safeio.remove` of the token file; never anything for `env:NAME`. The
   stored token is per organization, so it is forgotten only when no connection that remains names the same organization
   and source (D12).
@@ -255,11 +258,13 @@ class AdoError(HostError):   # kind: auth | policy | not_found | conflict | thro
   no machine-wide slot; its `{slot}` lease stays (D13). The new `host_lane.py` mixin holds it; it never raises (it fails
   open on a read fault, as the governor does, because a host that is really off still refuses through `HostOff`).
 - **Owed writes (`host_write_pending`).** When a cancel, archive or end of a run would write to a host that is off, the
-  write is not attempted. Instead the run records `host_write_pending` with `host` and `what` (`claim_release`,
-  `issue_label_remove`, and the kinds later slices add). In A2 the owed writes are GitHub's: releasing a git claim on a
+  write is not attempted. Instead the run records `host_write_pending` in its own `events.jsonl` with `host`, `what`
+  (`claim_release`, `issue_label_remove`, and the kinds later slices add) and `target` (the claim id or the issue
+  number, as text; C6). In A2 the owed writes are GitHub's: releasing a git claim on a
   GitHub `origin` and removing the issue's in-progress label (D14). A sweep, `integrations_run.settle_pending(cfg, repo)`,
   called from the dashboard's `_refresh` and each `queue` tick under a non-blocking lock (`runs/host_writes.lock`),
-  does each owed write once its host is on and records `host_write_done` (or keeps it pending on a failure, with a
+  reads every run of the repository's runs directory (archived ones included) and does each owed write once its host
+  is on and records `host_write_done` (or keeps it pending on a failure, with a
   `host_write_failed` event at most once per hour). `doctor` lists the pending ones with a fix line ("issue #12 is
   still labelled as taken; turn GitHub on to release it").
 - **Off means absent (D24).** With a host off: none of its modules is imported (GitHub: `forge_github`,
@@ -305,30 +310,45 @@ tracker github`), or `fail` with the parked line. Then:
 
 ### 10. Dashboard (proposal §0 "No UI", §2 "Dashboard", D3, D9)
 
-- **`/api/info`** gains `integrations: {"github": bool, "azure_devops": bool}`.
+The routes follow the dashboard's existing conventions, which this section reuses and does not decide again: every
+`/api/*` route needs the dashboard token (`X-Agentflow-Token`) and passes the same-site check (one `Host` the server
+serves, an `Origin`, when sent, its own), which together are the dashboard's CSRF defence (there is no separate CSRF
+token); an error is `{"error": "<text>"}` (`_error`), 400 for a bad body, 404 for a route that is not served, 409 when
+the user file changed since the page read it (`base_sha256`) or the state refuses the action; a user route is 404
+under `/api/repos/<id>/`. C7 lists every route's exact body and answer.
+
+- **`/api/info`** (and `/api/repos/<id>/info`) gains `integrations: {"github": bool, "azure_devops": bool}`, the
+  switches read for that request (`integrations_run.switches()`).
+- **`/api/repos`**: each repository row gains `parked`: the parked line (section 2) or `null`, and `hosts`:
+  `{"forge": ..., "tracker": ...}` or `null` for a repository that is not live. No path, URL or connection is added.
 - **Your settings → Integrations** (a new user section): two toggles, *GitHub* (`github.enabled`) and *Azure DevOps*
-  (`azure_devops.enabled`), saved through the existing `propose_user`/`save_user` (both keys in `USER_FIELD_KEYS`). The
-  GitHub toggle shows the `gh` sign-in status from one `gh auth status` when GitHub is on (proposal D25). Turning Azure
-  on for the first time opens the connection form.
+  (`azure_devops.enabled`), saved through the existing `/api/user-config/preview|save` (`propose_user`/`save_user`;
+  both keys in `USER_FIELD_KEYS`). `GET /api/user-config` gains the `integrations` object of C7, which carries the `gh`
+  sign-in state from one bounded `gh auth status` per request when GitHub is on, and nothing from `gh` when it is off
+  (proposal D25). Turning Azure on for the first time opens the connection form.
 - **Azure DevOps panel** (shown only when Azure is on): the list of connections (URL, token source, git auth, "a token
-  is stored, last checked <date>, scopes OK" from the last test), editable through `azure_devops.connections` in
-  `USER_FIELD_KEYS` (a list-of-mappings field with section 4's checks in `propose_user`). New routes in `USER_ROUTES`,
-  each needing the dashboard token and the CSRF token, each answering `404` with Azure off, and each importing
-  `ado_auth`/`ado_http` inside the handler:
-  - `POST /api/user/azure/test`: body `{url, pat?}`; runs `connectionData` and the scope probes server-side, with the
-    pasted PAT if given (held in memory only) or the stored one; answers the check rows, never a token.
-  - `POST /api/user/azure/token`: body `{url, pat}`; runs the same test with the pasted PAT and, only if it passes,
-    `ado_auth.store`s it (D9 of the proposal: a new PAT must pass before it replaces the old). Each replacement appends
-    one JSON line `{"event": "ado_token_replaced", "org", "at", "scopes"}` to `<user state root>/integrations.log`
-    through `safeio.open_append`.
-  - `POST /api/user/azure/remove`: body `{url, confirm: true}`; removes the connection from the user file (through the
-    `propose_user`/`save_user` path, so its hash check applies) and `ado_auth.forget`s the stored token as section 5
-    says, then logs `{"event": "ado_token_removed", "org", "at"}` (D3).
+  is stored, last checked <date>, scopes OK"), editable through `azure_devops.connections` in `USER_FIELD_KEYS` (a
+  list-of-mappings field with section 4's checks in `propose_user`). The "stored" and "last checked" facts come from
+  `<user state root>/integrations.log` (C7's log lines), never from a keychain or token-file read. Three new routes join
+  `USER_ROUTES`; each is `POST` only, answers 404 `not found` with Azure off (read per request) and reads no body then,
+  imports `ado_auth`/`ado_http` inside the handler, and takes a body of at most 4 KiB:
+  - `POST /api/user-config/azure/test`: runs `connectionData` and the scope probes (Open Question 4) server-side, with the pasted PAT if
+    given (held in memory only) or the stored one; answers the check rows, never a token.
+  - `POST /api/user-config/azure/token`: runs the same test with the pasted PAT and, only if it passes,
+    `ado_auth.store`s it (D9 of the proposal: a new PAT must pass before it replaces the old; Open Question 4 settles
+    what "passes" means). Each replacement appends one `ado_token_replaced` line to `integrations.log`.
+  - `POST /api/user-config/azure/remove`: removes the connection from the user file through `propose_user`/`save_user`
+    (so the `base_sha256` check and the validation apply), then `ado_auth.forget`s the stored token as section 5 says
+    and appends one `ado_token_removed` line (D3).
   - The PAT field is write-only: no route ever returns a token, a token's length or a prefix; the page never pre-fills
-    it. A request body is never logged.
-- **Hidden parts.** With GitHub off: issue cards, the Dependabot sync, GitHub PR links and the `gh` status are hidden
-  and their routes answer `404`. With Azure off: the connections panel and its routes. A parked repository shows a
-  badge in the workspace picker and on the Backlog.
+    it. A request body is never logged, and no error text holds a request value (the `_log_reason` line logs the error
+    text).
+- **Hidden parts.** With GitHub off: issue cards (`/api/backlog` sends no card that `backlog.sync_issues` made, and
+  `/api/backlog/file`'s `add_issue` op answers 404 `not found`), the Dependabot sync (`_refresh` calls neither
+  `sync_issues` nor `sync_alerts`), GitHub PR links (the page draws a run's PR URL as text, never as a link) and the
+  `gh` status are hidden. With Azure off:
+  the connections panel and its three routes. A parked repository shows a badge in the workspace picker (from
+  `/api/repos`' `parked`) and on the Backlog (`/api/backlog`'s new top-level `parked`, the same value).
 - **Pack Settings form.** `forge.host` and `tracker.kind` go into `_PROTECTED_KEYS` (D5): they decide where the runner
   pushes and whom it calls, which the page may not change.
 
@@ -370,52 +390,226 @@ two D8 tests that guarded the re-exports; `test_autonomy.py`'s `MERGE_MODULES` d
 **C2. `integrations.py`** (pure: no file, clock, process or network; imports no host module):
 
 ```python
-HOSTS = ("github", "azure_devops")
-@dataclass(frozen=True) class Switches: github: bool; azure_devops: bool
-@dataclass(frozen=True) class Hosts: forge: str; tracker: str          # "github"|"azure_repos", "github"|"azure_boards"
-@dataclass(frozen=True) class Connection: org: str; project: str | None; origin: str; token: str; git_auth: str
-@dataclass(frozen=True) class Usable: ...
-@dataclass(frozen=True) class Parked: host: str; line: str
-class HostOff(HostError): host: str
+from agentflow.forge import HostError          # the one import from another engine module
+
+HOSTS = ("github", "azure_devops")             # the switch names, in the order verdict() checks them
+FORGES = ("github", "azure_repos")
+TRACKERS = ("github", "azure_boards")
+
+@dataclass(frozen=True)
+class Switches:
+    github: bool
+    azure_devops: bool
+DEFAULT_SWITCHES = Switches(github=True, azure_devops=False)   # the engine defaults (section 1)
+
+@dataclass(frozen=True)
+class Hosts:
+    forge: str                                 # one of FORGES
+    tracker: str                               # one of TRACKERS
+GITHUB_ONLY = Hosts("github", "github")        # A1's answer, a cfg of None, a run with no recorded pair (D7)
+
+@dataclass(frozen=True)
+class Connection:
+    index: int                                 # its position in azure_devops.connections (messages name it)
+    org: str                                   # lower-cased
+    project: str | None                        # percent-decoded once; None when the URL names none
+    origin: str                                # "https://dev.azure.com" or "https://<org>.visualstudio.com", no path
+    token: str                                 # "keychain" | "file" | "env:NAME"
+    git_auth: str                              # "credential_manager" | "pat"
+
+@dataclass(frozen=True)
+class Usable: pass
+
+@dataclass(frozen=True)
+class Parked:
+    host: str                                  # one of HOSTS
+    line: str                                  # PARKED_LINE[host] or NO_CONNECTION_LINE, verbatim
+
+class HostOff(HostError):                      # str(e) == PARKED_LINE[host]
+    host: str
+
+class Tie(ValueError):                         # two equally specific connections match
+    indexes: tuple[int, int]                   # ascending
+
 def resolve_hosts(forge_key: str, tracker_key: str, origin_host: str | None) -> Hosts: ...
 def needs(hosts: Hosts) -> frozenset[str]: ...
 def verdict(hosts: Hosts, switches: Switches, connection: Connection | None) -> Usable | Parked: ...
-def not_yet(hosts: Hosts, issue: bool) -> str | None: ...           # D1/D2 refusal line, or None
-def parse_connections(raw: object) -> tuple[list[Connection], list[tuple[str, str]]]: ...   # (connections, (path, error))
-def match(conns: Sequence[Connection], org: str, project: str | None) -> Connection | None: ...  # raises Tie
-def pat_shaped(data: object) -> list[str]: ...                       # dotted keys whose value looks like a PAT
-def pending(events: Sequence[dict]) -> list[dict]: ...               # host_write_pending not yet done
-class UnbuiltTracker: ...                                            # D2's no-op tracker, name "azure_boards"
-PARKED_LINE: dict[str, str]; NO_CONNECTION_LINE: str; NOT_YET_FORGE: str; NOT_YET_ISSUE: str; BOTH_OFF: str
+def not_yet(hosts: Hosts, issue: bool) -> str | None: ...
+def parse_connections(raw: object) -> tuple[list[Connection], list[tuple[str, str]]]: ...
+def match(conns: Sequence[Connection], org: str, project: str | None) -> Connection | None: ...
+def pat_shaped(data: object) -> list[str]: ...
+def pending(events: Sequence[dict]) -> list[dict]: ...
+class UnbuiltTracker: ...                      # satisfies tracker.Tracker; name "azure_boards"
+PARKED_LINE: dict[str, str]                    # keyed by HOSTS
+NO_CONNECTION_LINE: str; NOT_YET_FORGE: str; NOT_YET_ISSUE: str; BOTH_OFF: str
 ```
 
-**C3. `integrations_run.py`** (actor): `switches() -> Switches` (the user layer, read each call), `resolve(repo, cfg)
--> Hosts` (one `git remote get-url origin`, cached per process and path), `connection_for(repo, cfg) -> Connection |
-None`, `settle_pending(cfg, repo) -> None` (never raises).
+Exactly:
 
-**C4. `ado_auth.py`**: `token(conn) -> str`, `store(conn, pat) -> None`, `forget(conn, remaining) -> None`,
-`git_env(conn, token) -> dict[str, str]`, `AdoAuthError(kind, fix)` (a `HostError`).
+- `resolve_hosts`: `forge_key` is `auto`, `github` or `azure_repos`; `tracker_key` is `auto`, `github` or
+  `azure_boards`; `origin_host` is `forge.host_of(<origin URL>)` or `None` (no `origin`). `auto` forge is
+  `origin_host` when it is `azure_repos`, else `github`; `auto` tracker is `github` for a `github` forge and
+  `azure_boards` for an `azure_repos` forge. Any other key raises `ValueError` (`validate` refuses it first).
+- `needs`: `{"github"}` when the forge or the tracker is `github`, plus `{"azure_devops"}` when the forge is
+  `azure_repos` or the tracker is `azure_boards`.
+- `verdict`: for each host of `HOSTS` in order that `needs(hosts)` holds and `switches` has off, `Parked(host,
+  PARKED_LINE[host])` (so GitHub's line comes first when both are off); else, when `azure_devops` is needed and
+  `connection` is `None`, `Parked("azure_devops", NO_CONNECTION_LINE)`; else `Usable()`. It never looks at `not_yet`.
+- `not_yet`: `NOT_YET_FORGE` when the forge is `azure_repos`; else `NOT_YET_ISSUE` when the tracker is `azure_boards`
+  and `issue` is true (the run starts from `--issue`); else `None`. Callers ask it only after `verdict` is `Usable`.
+- `parse_connections`: never raises. A non-list `raw` is one error at `azure_devops.connections`; each bad entry gives
+  errors at `azure_devops.connections[<i>]` or `azure_devops.connections[<i>].<key>` and is left out of the list;
+  past 32 entries, one error and the rest unread; two entries with the same `(org, project)` give one error at the
+  second index. A message never holds more than 80 printable characters of a value, and never a value that
+  `pat_shaped` would flag.
+- `match`: the connections whose `org` equals `org` (lower-cased) and whose `project` is `None` or equals `project`
+  case-insensitively; the one with a project wins over one without; `None` when none match; `Tie` when the most
+  specific level holds two (the two lowest indexes).
+- `pat_shaped`: the dotted keys (`a.b[2].c`), sorted, of every string value matching section 4's two PAT forms; it
+  walks mappings and lists only, to the layers' `MAX_DEPTH`, and never returns a value.
+- `pending`: the `host_write_pending` events of one run's log (in log order) with no later `host_write_done` of the
+  same `host`, `what` and `target`.
+- `UnbuiltTracker` (D2, D8) satisfies A1's `tracker.Tracker`, with `name = "azure_boards"`: `issue` raises
+  `HostError(NOT_YET_ISSUE)`; `issue_state` returns `None` (module_queue's "can't tell" path); `issue_status_facts`
+  returns `(None, False)`; `open_issues` returns `([], False)`; `add_label`, `remove_label`, `create_label` and
+  `comment` do nothing and return `None`; `link_pr` does nothing and returns `""` (nothing linked); `closing_line`
+  returns `""`; `create_issue` raises `HostError` (Open Question 2 settles whether it is ever reached). A caller that
+  writes checks `isinstance(tracker, UnbuiltTracker)` first and records `tracker_unsupported` (C6) instead of calling.
 
-**C5. `ado_http.py`**: `request`, `pages`, `AdoError` (section 6), `TIMEOUT_S`, `REPLY_MAX`, `DEPTH_MAX`,
-`PAGES_MAX`, `POLICY_PATTERNS`, `base_url(conn) -> str` (the seam applied).
+**C3. `integrations_run.py`** (actor; imports no host module):
 
-**C6. Events** (each added to `state.py`'s required fields where it has any):
+```python
+def switches() -> Switches: ...
+def resolve(repo: Path, forge_key: str, tracker_key: str) -> Hosts: ...
+def connection_for(repo: Path, cfg: Config) -> Connection | None: ...
+def settle_pending(cfg: Config, repo: Path) -> None: ...
+```
+
+- `switches()` loads the user layer on every call (`layers.load_user_settings`, no process-wide cache) and returns
+  `Switches` with `DEFAULT_SWITCHES` for an absent key. It raises the `layers.LayerError` every command already stops
+  on when the user file cannot be read or is invalid; `host_lane` catches it and fails open (section 7).
+- `resolve` is what fills `cfg.hosts` while the config loads: one hardened `git remote get-url origin` per process
+  per resolved `repo` path (cached), `forge.host_of` on the URL, then `resolve_hosts`. A failed or missing `origin`
+  is `origin_host=None`. It raises only `resolve_hosts`' `ValueError`.
+- `connection_for` parses the user file's `azure_devops.connections` (`parse_connections`) and matches them for the
+  repository's pair: for an `azure_repos` forge, `origin`'s `Remote.org` and `Remote.project`; for an `azure_boards`
+  tracker on a GitHub forge, Open Question 1's rule. It returns `None` when nothing matches, when `match` raises `Tie`
+  (`validate` reports the tie), and when the pair needs no Azure DevOps. It reads no token.
+- `settle_pending` never raises (section 7).
+
+**C4. `ado_auth.py`** (actor; imported only when Azure is on):
+
+```python
+KEYCHAIN_SERVICE = "agentflow-ado"
+def token_file(org: str) -> Path: ...                  # <user state root>/secrets/ado-<org>.token
+def token(conn: Connection) -> str: ...
+def store(conn: Connection, pat: str) -> None: ...
+def forget(conn: Connection, remaining: Sequence[Connection]) -> bool: ...
+def git_env(conn: Connection, token: str) -> dict[str, str]: ...
+class AdoAuthError(HostError):
+    kind: str      # missing | empty | malformed | refused_file | no_tool | tool_failed | env_source
+    fix: str       # one fixed line naming the source and the organization, never a value
+```
+
+- `token` returns the token (section 5) or raises `AdoAuthError`; `str(e)` names the source and the organization.
+- `store` raises `AdoAuthError("malformed")` before any process or file for a PAT that is not 20–256 ASCII letters and
+  digits, and `AdoAuthError("env_source")` for an `env:NAME` connection; a keychain tool's failure is `tool_failed`,
+  a missing tool `no_tool`.
+- `forget` returns `True` when it removed a stored token, `False` when it kept it (a connection in `remaining` names
+  the same organization and source, D12) or there was none; it never touches an `env:` variable; a tool's failure
+  raises `AdoAuthError("tool_failed")`.
+- `git_env` is pure: section 5's three variables, nothing else.
+
+**C5. `ado_http.py`** (actor; imported only when Azure is on):
+
+```python
+TIMEOUT_S = 30; REPLY_MAX = 8 * 1024 * 1024; DEPTH_MAX = 64; PAGES_MAX = 10; API_VERSION = "7.1"
+POLICY_PATTERNS: tuple[re.Pattern[str], ...]
+KINDS = ("auth", "policy", "not_found", "conflict", "throttled", "server", "network", "refused")
+MESSAGES: dict[str, str]                               # one fixed text per kind
+def base_url(conn: Connection) -> str: ...
+def seam_ignored() -> bool: ...
+def request(conn: Connection, token: str, method: str, path: Sequence[str], *, query: Mapping[str, str] | None = None,
+            body: object | None = None, project: bool = True, limit: int = REPLY_MAX) -> object: ...
+def pages(conn: Connection, token: str, path: Sequence[str], *, query: Mapping[str, str] | None = None,
+          project: bool = True) -> list[object]: ...
+class AdoError(HostError):
+    kind: str                                          # one of KINDS
+    status: int | None                                 # the HTTP status; None for network and refused
+    message: str                                       # MESSAGES[kind], plus Retry-After's wait for throttled
+```
+
+- `base_url` ends with `/`: `https://dev.azure.com/<org>/`, `https://<org>.visualstudio.com/`, or with the seam
+  `http://127.0.0.1:<port>/<org>/`. `seam_ignored()` is true when `AGENTFLOW_ADO_BASE` is set and section 6 ignores it
+  (doctor's `ado test seam` row).
+- `request` returns the parsed JSON reply, or `None` for an empty 2xx body; `body` is sent as JSON with
+  `Content-Type: application/json` (`POST`/`PATCH` only). A reply past `limit`, past `DEPTH_MAX` or not JSON is
+  `AdoError("refused")`, as a 3xx is.
+- `pages` returns the concatenated `value` lists of the pages; a page whose `value` is not a list, or a
+  continuation past `PAGES_MAX` pages, is `AdoError("refused")`.
+- No `AdoError` text, `repr` or `args` holds a token, its base64 form, a header or a reply body.
+
+**C6. Events** (in the run's own `events.jsonl`; each new event's fields join `state.py`'s required-fields table, and
+every field is text unless the row says otherwise; no field holds a URL, a token or a path):
 
 | Event | Fields | When |
 |---|---|---|
-| `run_started` | adds `forge`, `tracker` | every new run |
-| `run_held` / `run_hold_ended` | `reason: "host_disabled"`, `host`, `key: "<phase>/host"`, `until` (now) | a host the run needs is off |
-| `host_write_pending` | `host`, `what`, plus the write's own non-secret ids (issue number, claim id) | an owed write was not attempted |
-| `host_write_done` / `host_write_failed` | `host`, `what` | the sweep did it / failed (at most once per hour) |
-| `tracker_unsupported` | `tracker`, `what` | D2's first skipped tracker write in a run |
+| `run_started` | adds `forge` (one of `FORGES`), `tracker` (one of `TRACKERS`); absent on a run from before A2, read as `GITHUB_ONLY` (D7) | every new run |
+| `run_held` | `key: "<phase>/host"`, `reason: "host_disabled"`, `host` (one of `HOSTS`), `until` (ISO time of the hold's start: the hold has no end time) | a host the run needs is off |
+| `run_hold_ended` | `key` (the governor's shape, unchanged) | the host is on again |
+| `host_write_pending` | `host`, `what` (`claim_release` or `issue_label_remove` in A2), `target` (the claim id or issue number) | an owed write was not attempted |
+| `host_write_done` | `host`, `what`, `target` | the sweep did it |
+| `host_write_failed` | `host`, `what`, `target`, `reason` (a fixed text per failure kind, never a host's reply) | the sweep failed, at most once per hour per `(host, what, target)` |
+| `tracker_unsupported` | `tracker` (`"azure_boards"`), `what` (the first skipped method's name: `add_label`, `remove_label`, `create_label`, `comment` or `link_pr`) | D2's first skipped tracker write in a run, once per run |
 
-**C7. Routes:** `/api/info`'s `integrations`; `POST /api/user/azure/test|token|remove` (section 10).
+A reader of `run_held` that does not know `host_disabled` (an older dashboard) shows the run as held, as for the
+governor's reason; `run_started` keeps every field it has.
+
+**C7. Routes and the files they write** (section 10's conventions; every body is a JSON object, and an unknown key, a
+wrong type or a body past 4 KiB is 400 with a fixed text that echoes no value):
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/info` | none | adds `"integrations": {"github": bool, "azure_devops": bool}` |
+| `GET /api/repos` | none | each row adds `"parked": str \| null` and `"hosts": {"forge": str, "tracker": str} \| null` |
+| `GET /api/backlog` | none | adds `"parked": str \| null` |
+| `GET /api/user-config` | none | adds `"integrations"`: `{"github": {"enabled": bool, "gh": "signed_in" \| "signed_out" \| "no_gh" \| null}, "azure_devops": {"enabled": bool, "connections": [ConnectionStatus]}}`; `gh` is `null` with GitHub off (no `gh` run), `connections` is `[]` with Azure off |
+| `POST /api/user-config/azure/test` | `{"url": str, "pat"?: str}` | 200 `{"ok": bool, "checks": [CheckRow]}`; 400 for a `url` `parse_connections` refuses, or no `pat` and no connection of that URL in the user file |
+| `POST /api/user-config/azure/token` | `{"url": str, "pat": str}` | 200 `{"ok": true, "stored": true, "checks": [CheckRow]}`; 400 `{"error": "the token did not pass; nothing was stored", "checks": [CheckRow]}`; 400 when no connection in the user file has that URL; 409 `{"error": <AdoAuthError fix>}` for `env_source`, `no_tool` or `tool_failed` |
+| `POST /api/user-config/azure/remove` | `{"base_sha256": str, "url": str, "confirm": true}` | 200 `{"ok": true, "sha256": str, "restart": [...], "rescanned": bool, "token_forgotten": bool}` (the save's answer plus `token_forgotten`); 400 without `"confirm": true` or for a URL no connection has; 409 when the user file changed; when the save succeeds and `forget` raises, 200 with `"token_forgotten": false` and `"error"` holding the fix |
+
+- `ConnectionStatus` is `{"index": int, "url": str, "token": str, "git_auth": str, "stored": bool, "checked_at": str
+  | null, "scopes": [str] | null}`: `url`, `token` and `git_auth` are the user file's own values (the user's own data,
+  served only on this token-guarded user route); `stored`, `checked_at` and `scopes` come from the newest
+  `integrations.log` line for that organization, never from a keychain or file read.
+- `CheckRow` is doctor's `Check` as `{"name": str, "status": "ok" | "warn" | "fail", "detail": str, "fix": str}`, with
+  section 9's `ado token valid` and `ado scopes` names; no row holds a token, a header or a reply body.
+- `url` in a body is matched to a connection by `parse_connections`' `(org, project)`, never by string, and is never
+  joined to a path or sent anywhere but `ado_http`'s fixed origin.
+- `<user state root>/integrations.log` is JSON lines, appended through `safeio.open_append`, one line per event, each
+  with `event`, `org` (lower-cased) and `at` (ISO UTC): `ado_token_replaced` adds `scopes` (the scope names that
+  passed); `ado_connection_tested` (a test of the stored token only, never of a pasted one) adds `ok` and `scopes`;
+  `ado_token_removed` adds nothing. A line that does not parse is skipped. Nothing else writes it.
 
 **C8. Messages:** `integrations.PARKED_LINE`, `NO_CONNECTION_LINE`, `NOT_YET_FORGE`, `NOT_YET_ISSUE`, `BOTH_OFF`
-are the only texts for these cases, used by `validate`, `doctor`, `run`, `queue`, the dashboard and `init`.
+are the only texts for these cases, used by `validate`, `doctor`, `run`, `queue`, the dashboard and `init`, character
+for character:
 
-**C9. Test seams:** `AGENTFLOW_ADO_BASE` (loopback + `AGENTFLOW_TESTING=1` only), and `agentflow/tests/fake_ado.py`
-(section "Testing strategy").
+| Constant | Text |
+|---|---|
+| `PARKED_LINE["github"]` | `This repository uses GitHub (off). Turn it on in Your settings → Integrations.` |
+| `PARKED_LINE["azure_devops"]` | `This repository uses Azure DevOps (off). Turn it on in Your settings → Integrations.` |
+| `NO_CONNECTION_LINE` | `Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations.` |
+| `NOT_YET_FORGE` | `Azure Repos runs are not supported yet; they arrive in a later release.` |
+| `NOT_YET_ISSUE` | `Reading Azure Boards work items arrives in a later release.` |
+| `BOTH_OFF` | `At least one integration must stay on.` |
+
+`run` prints the line to stderr and exits 2; the dashboard's Start answers 409 `{"error": <line>}`; `doctor`'s
+`integrations` row is `fail` with the line as its `detail`.
+
+**C9. Test seams:** `AGENTFLOW_ADO_BASE` (exactly `http://127.0.0.1:<port>/`, port 1–65535, and only with
+`AGENTFLOW_TESTING=1`; any other value is ignored and `ado_http.seam_ignored()` is true), and
+`agentflow/tests/fake_ado.py` (section "Testing strategy").
 
 ### Contracts this module needs
 
@@ -632,6 +826,25 @@ safer reading of the proposal where it leaves A2's shape open.
      the PR body of this run lists the exact line to add; nothing in the run touches `.agentflow/`.
    - B: Leave `when_paths` as it is and rely on each later slice's own touched paths (`layers.py`, `init.py`, and so
      on) to trigger the overlay.
+4. **What does the panel's Test connection probe, and what must a pasted PAT pass before `POST
+   /api/user-config/azure/token` stores it?** (API review.) Section 9's `ado scopes` probes follow one repository's
+   needs (D16) and its Code probe names the repository (`git/repositories/{repo}`), but the panel's routes are user
+   routes with no repository, and a connection may give no project. Proposal D9 says only that a new PAT "must pass
+   Test connection".
+   - A (recommended): the test runs `connectionData`, then, for a connection with a project, three project-level
+     probes (Code `GET git/repositories`, Build `GET build/builds?$top=1`, Work Items `POST wit/wiql` with the id-0
+     query), one `CheckRow` each; an organization-only connection gets one `warn` `ado scopes` row ("checked per
+     repository by doctor"). A pasted PAT passes when `connectionData` succeeds and no probed scope that a live
+     workspace repository matched to this connection needs (D16) fails; the other scope rows are shown only.
+   - B: a pasted PAT passes when `connectionData` succeeds; scope rows are shown only, and `doctor` fails a
+     repository's missing scope (D16).
+   - C: a pasted PAT passes only when `connectionData` and all three scope probes pass, whatever the repositories
+     need (an organization-only connection can then never store a token from the panel).
+
+Note (API review, 2026-12-09): section 10 and C7 make D3's "the CSRF token" exact as the dashboard's token plus its
+same-site check, which are the dashboard's only CSRF defence today; no separate CSRF token is added, and D3's row is
+left as written. The panel's routes move from `/api/user/azure/*` to `/api/user-config/azure/*`, under the existing
+`USER_ROUTES` prefix; no decision covered the old names.
 
 ## Next step
 
