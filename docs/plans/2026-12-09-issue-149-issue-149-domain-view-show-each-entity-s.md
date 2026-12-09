@@ -147,7 +147,7 @@ Commit: `git add agentflow/graph_walk.py agentflow/tests/test_graph_domain_k9e.p
 - Produces: every `as_json` node has `"uses": int` (placed after `"source"`); `label` stays `clean(n.label)`.
 - Produces: Mermaid line `<id>["<clean(label, 80 - len(mark))><mark>"]`, mark per Global Constraints, `""` when `uses == 0`. Built only in `line(n)`; `_flow_label` and `build` are not changed.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_graph_diagram.py`:
 - `K9_NODE_KEYS` gains `"uses"` (so `test_as_json_direction_and_node_keys` checks the key is on every node of every view).
@@ -181,21 +181,21 @@ def test_a_sibling_node_and_a_non_domain_node_carry_uses_zero():
     assert "orders (used in 1 place)" in body["mermaid"]
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_diagram.py agentflow/tests/test_graph_view.py --import-mode=prepend -q`
 Expected: FAIL (no `uses` key; no mark). The view test's `more` assertion already passes after Task 1.
 
-- [ ] **Step 3: Implement in `agentflow/graph_diagram.py`**
+- [x] **Step 3: Implement in `agentflow/graph_diagram.py`**
 
 `as_json`: add `"uses": n.uses,` after `"source"`. `mermaid.line(n)`: compute the mark from `n.uses` and return `f'{d.ids[n.key]}["{clean(n.label, 80 - len(mark)) + mark}"]'`. No other change.
 
-- [ ] **Step 4: Run them and see them pass**
+- [x] **Step 4: Run them and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_diagram.py agentflow/tests/test_graph_view.py agentflow/tests/test_graph_mcp.py --import-mode=prepend -q`
 Expected: all pass (`test_k9v_answers_are_unchanged_but_for_source_and_why` keeps passing: `uses` is present on both sides of its comparison).
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit: `git add agentflow/graph_diagram.py agentflow/tests/test_graph_diagram.py agentflow/tests/test_graph_view.py` — "Show each domain entity's usage count in the diagram JSON and as a Mermaid mark".
