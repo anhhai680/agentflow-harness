@@ -787,9 +787,9 @@ Expected: `All checks passed!`
 - Modify: `CHANGELOG.md` (under a new `## [3.63] - <today>`: one `Added` line (switches, connections, tokens, the HTTP client, doctor's Azure checks), one `Changed` line (`run_started` carries `forge` and `tracker`), one `Removed` line (`gitops`' re-exports of the forge modules); then a fresh empty `## [Unreleased]`)
 - Modify: `pyproject.toml` `version = "3.63"`, `agentflow/pack.py:27` `ENGINE_VERSION = "3.63"` (past `main` if it moved)
 
-- [ ] **Step 1: Make the edits.**
+- [x] **Step 1: Make the edits.**
 
-- [ ] **Step 2: Verify**
+- [x] **Step 2: Verify**
 
 Run: `PYTEST agentflow/tests/test_packaging.py agentflow/tests/test_portability.py`, then `git diff --exit-code main -- agentflow/tests/fixtures/explain/`, then `bin/agentflow validate` (expect `0 warnings`), then `uvx ruff@0.17.4 check .`
 Expected: PASS; no diff; `0 warnings`; `All checks passed!`

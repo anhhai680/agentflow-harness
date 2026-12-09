@@ -7,6 +7,20 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.63] - 2026-12-10
+
+### Added
+
+- Integrations: the personal `github.enabled` and `azure_devops.enabled` switches, `azure_devops.connections` (an organisation, a token source and a repository match), per-organisation tokens kept in the user state root, a stdlib Azure DevOps HTTP client, the Settings page's Integrations section and Azure panel with its three routes, a parked repository and the `host_disabled` hold, and `doctor`'s Azure DevOps checks (#156).
+
+### Changed
+
+- `run_started` carries the `forge` and `tracker` a run uses (#156).
+
+### Removed
+
+- `gitops`' re-exports of the forge modules' names (#156).
+
 ## [3.62] - 2026-12-09
 
 ### Changed
