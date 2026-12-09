@@ -310,3 +310,8 @@ items:
     status: backlog
     spec: docs/specs/agentflow-azure-devops-proposal.md
     notes: Built through one GitHub issue per slice, A1-A9
+  - id: issue-145
+    title: "GitHub issue #145"
+    status: backlog
+    issue: 145
+    spec: docs/agentflow-issue-145-proposal.md
