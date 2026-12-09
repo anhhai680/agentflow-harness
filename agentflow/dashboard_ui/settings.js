@@ -309,6 +309,7 @@ function fieldInput(field, id, scope, aria) {
     return input;
   }
   if (kind === "map") return mapInput(field, id, scope);
+  if (kind === "records") return recordsInput(field, id, scope);  // user_settings.js: the Azure DevOps connections
   const input = el("input", { type: "text", id: id, "aria-label": aria, value: current === null || current === undefined ? "" : current,
     placeholder: hold, disabled: ro });
   input.addEventListener("input", () => edit(field.optional && !input.value.trim() ? null : input.value));

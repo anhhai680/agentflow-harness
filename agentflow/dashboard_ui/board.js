@@ -284,11 +284,34 @@ function alertLines(item) {
     ...item.dependabot_prs.map((k) => "Dependabot PR #" + k + " open")];
 }
 
+// The line that says why this repository cannot start a run (a host it needs is off, or Azure DevOps has no connection
+// for it), as the board answer last gave it; null when it is usable.
+function parkedLine() {
+  const board = typeof ui !== "undefined" && ui ? ui.board : null;
+  return board && typeof board.parked === "string" && board.parked ? board.parked : null;
+}
+
+// The banner above the columns: the server's fixed line, as text.
+function parkedNote(line) {
+  return typeof line === "string" && line ? el("div", { id: "parked-note", class: "muted parked-note", role: "status", text: line }) : null;
+}
+
+function showParkedNote(line) {
+  const box = $("parked-note");
+  if (!line) { if (box) box.hidden = true; return; }
+  if (!box) { $("columns").before(parkedNote(line)); return; }
+  box.hidden = false;
+  box.textContent = line;
+}
+
 function backlogNode(item) {
-  const canStart = (item.status === "parallel" || item.status === "ready") && item.startable !== false;
+  const parked = parkedLine();
+  const canStart = !parked && (item.status === "parallel" || item.status === "ready") && item.startable !== false;
   const names = (list) => list.map((p) => p.label).join(", ");
   const buttons = [];
-  if (canStart) buttons.push(el("button", { type: "button", class: "primary", text: item.armed ? "Confirm start" : "Start", onclick: (ev) => { ev.stopPropagation(); startItem(item); } }));
+  const wantsStart = item.status === "parallel" || item.status === "ready";
+  if (parked && wantsStart) buttons.push(el("button", { type: "button", class: "primary", text: "Start", disabled: "disabled", title: parked }));
+  else if (canStart) buttons.push(el("button", { type: "button", class: "primary", text: item.armed ? "Confirm start" : "Start", onclick: (ev) => { ev.stopPropagation(); startItem(item); } }));
   else if (item.startable === false) buttons.push(el("button", { type: "button", class: "primary", text: "Start", disabled: "disabled", title: item.note || "" }));
   if (item.removable) buttons.push(el("button", { type: "button", class: "danger", text: "Remove", onclick: (ev) => { ev.stopPropagation(); removeItem(item); } }));
   if (isOpenFileCard(item)) buttons.push(...fileButtons(item));
@@ -760,6 +783,7 @@ function renderBoard(data) {
   $("backlog-note").hidden = !data.backlog_note;
   $("backlog-note").textContent = data.backlog_note || "";
   showClaimsNote(data.claims_note);
+  showParkedNote(data.parked);
   $("issues-note").hidden = !data.issues_note;
   $("issues-note").textContent = data.issues_note || "";
   $("alerts-note").hidden = !data.alerts_note;

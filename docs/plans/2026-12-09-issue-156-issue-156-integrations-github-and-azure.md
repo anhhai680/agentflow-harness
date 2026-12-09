@@ -721,21 +721,21 @@ Expected: PASS; `All checks passed!`
 - Consumes: C7's answers.
 - Produces: no new route or key.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js.py` (its existing node/static style):
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js.py` (its existing node/static style):
   - `test_pat_field_is_write_only` — no assignment to the PAT input's `value` from any response object; the field is cleared after `fetch` resolves; the page never logs the field.
   - `test_panel_hidden_with_azure_off` — with `integrations.azure_devops: false` the panel is not rendered.
   - `test_labels_are_text` — the new code sets text with `textContent` only (the file scan for `innerHTML` and the like passes).
   - `test_pr_link_text_when_github_off` — with `integrations.github: false` the PR URL renders inside a text node, no `<a>`.
   - `test_parked_badge` — a row with `parked` set shows the badge text `needs Azure DevOps (off)` / `needs GitHub (off)`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_dashboard_js.py`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_dashboard_js.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`

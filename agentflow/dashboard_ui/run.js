@@ -243,6 +243,13 @@ function worktreeNote(removed, kept) {
   return kept ? "worktree kept: " + kept.reason : "";
 }
 
+// A run's pull request: a link, or with GitHub off (`hostSwitches`, from `/api/info`) only its URL as text, so nothing on
+// the page sends you to a host this machine does not use.
+function runPrNode(url) {
+  if (hostSwitches.github) return el("a", { href: url, target: "_blank", rel: "noopener noreferrer", text: "PR ↗" });
+  return el("span", { text: "PR " + url });
+}
+
 function runHeadNodes(detail) {
   const f = detail.facts;
   const spend = money(f.spend_usd) + limits(f.soft_budget_usd, f.budget_usd).replace(" / ", " of ");
@@ -255,7 +262,7 @@ function runHeadNodes(detail) {
       el("span", { class: "badge", text: workLabel(detail.lane) }),
       el("span", { class: "badge " + (STATUS_CLASS[detail.status] || "muted"), text: String(detail.status).replace("_", " ") })),
     el("div", { class: "muted run-facts" }, facts,
-      f.pr_link ? [" · ", el("a", { href: f.pr_link, target: "_blank", rel: "noopener noreferrer", text: "PR ↗" })] : null),
+      f.pr_link ? [" · ", runPrNode(f.pr_link)] : null),
   ];
 }
 
