@@ -220,25 +220,25 @@ git commit -m "Run the ci step's GitHub calls through the forge"
 
 Each caller keeps its messages (`conditions`' `"gh failed: {exc}"`, `"no branch to look for"`, both `_branch_merged` replies), events and catch tuples with `HostError` in place of `GhError`. `conditions._merged_heads(ctx)` becomes `forge.for_repo(ctx.repo, ctx.cfg).merged_branches(ctx.repo, 200)`. `sync_lane` calls `host.pr_mergeable(...)`. `graph_runs` keeps every other rule; only the `_PULL`/`_PR_URL` reads become `host.pr_ref(url)` (`ref.number`, `ref.url`).
 
-- [ ] **Step 1: Write the failing tests** in `test_forge.py`:
+- [x] **Step 1: Write the failing tests** in `test_forge.py`:
   - `test_merged_branches_runs_todays_argv` — logs `["pr", "list", "--state", "merged", "--json", "headRefName", "--limit", "200"]` and returns the set of `headRefName` strings (a row with none gives `""`).
   - `test_branch_merged_runs_todays_argv` — logs `["pr", "list", "--head", "b", "--state", "merged", "--json", "number,mergedAt", "--limit", "1"]`; `[]` → `False`, one row → `True`.
   - `test_pr_url_pattern_is_views_old_pattern` — `.pattern == r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+"`.
   - `test_pr_ref_matches_graph_runs` — `https://github.com/o/r/pull/7` → `PrRef("7", that url)`; `https://ghe.example.com/o/r/pull/7` → `PrRef("7", that url)`; `javascript:alert(1)/pull/3` → `PrRef("3", "")`; `https://github.com/o/r/issues/7` → `None`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_forge.py`
 Expected: FAIL (`AttributeError: … 'merged_branches'`).
 
-- [ ] **Step 3: Implement** the moves and the four methods, then switch every caller in the Files list; remove `PR_URL`, `_PULL`, `_PR_URL` and the two `gh_json` calls from their old modules.
+- [x] **Step 3: Implement** the moves and the four methods, then switch every caller in the Files list; remove `PR_URL`, `_PULL`, `_PR_URL` and the two `gh_json` calls from their old modules.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_forge.py agentflow/tests/test_conditions.py agentflow/tests/test_pr_sync.py agentflow/tests/test_feature_lane.py agentflow/tests/test_retro.py agentflow/tests/test_sync.py agentflow/tests/test_graph_context.py agentflow/tests/test_ask_cli.py agentflow/tests/test_dashboard.py agentflow/tests/test_worktree_cleanup.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/ agentflow/tests/

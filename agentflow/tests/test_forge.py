@@ -376,3 +376,32 @@ def test_checks_keeps_todays_reads_of_odd_rows(tmp_path, monkeypatch):
     assert got == [forge.Check("None", "", ""), forge.Check("x", "pass", "")]
     assert ci_lane.failed_checks(got) == [forge.Check("None", "", "")]
     assert ci_lane._failed_names(got) == ["None"]
+
+
+def test_merged_branches_runs_todays_argv(tmp_path, gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_JSON", json.dumps([{"headRefName": "a"}, {"headRefName": "b"}, {}]))
+    got = forge.for_repo(tmp_path).merged_branches(tmp_path, 200)
+    assert got == {"a", "b", ""}
+    assert _argv(gh) == [["pr", "list", "--state", "merged", "--json", "headRefName", "--limit", "200"]]
+
+
+def test_branch_merged_runs_todays_argv(tmp_path, gh, monkeypatch):
+    host = forge.for_repo(tmp_path)
+    monkeypatch.setenv("FAKE_GH_JSON", "[]")
+    assert host.branch_merged(tmp_path, "b") is False
+    monkeypatch.setenv("FAKE_GH_JSON", json.dumps([{"number": 3, "mergedAt": "2026-01-01T00:00:00Z"}]))
+    assert host.branch_merged(tmp_path, "b") is True
+    want = ["pr", "list", "--head", "b", "--state", "merged", "--json", "number,mergedAt", "--limit", "1"]
+    assert _argv(gh) == [want, want]
+
+
+def test_pr_url_pattern_is_views_old_pattern(tmp_path):
+    assert forge.for_repo(tmp_path).pr_url_pattern().pattern == r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+"
+
+
+def test_pr_ref_matches_graph_runs(tmp_path):
+    host = forge.for_repo(tmp_path)
+    assert host.pr_ref("https://github.com/o/r/pull/7") == forge.PrRef("7", "https://github.com/o/r/pull/7")
+    assert host.pr_ref("https://ghe.example.com/o/r/pull/7") == forge.PrRef("7", "https://ghe.example.com/o/r/pull/7")
+    assert host.pr_ref("javascript:alert(1)/pull/3") == forge.PrRef("3", "")
+    assert host.pr_ref("https://github.com/o/r/issues/7") is None

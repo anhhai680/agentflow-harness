@@ -14,7 +14,7 @@ import pytest
 import yaml
 from agentflow.conditions import CondResult, Ctx, evaluate, explain, fmt, make_ctx, plan_warnings
 from agentflow.config import Parallel, WorkSource, resolve_model
-from agentflow.gitops import GhError, gh_json
+from agentflow.forge_github import GhError, gh_json
 from conftest import PYTHON_PACK, run_git
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"

@@ -16,9 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from agentflow.auto_merge import MERGE_METHODS
-from agentflow.forge import Check, CommitChecks, HostError, MergeState
+from agentflow.forge import Check, CommitChecks, HostError, MergeState, PrRef
 
 JOB_LINK = re.compile(r"/actions/runs/(\d+)/job/(\d+)")
+PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")  # the dashboard's PR link
+PR_NUMBER = re.compile(r"/pull/(\d{1,9})\Z")
+PR_URL_ANY_HOST = re.compile(r"^https://[A-Za-z0-9.-]+/[A-Za-z0-9_./-]+/pull/\d+$")  # the graph's pr node url
 
 
 class GhError(HostError):
@@ -247,6 +250,21 @@ def create_draft_pr(worktree: Path, base: str, branch: str, title: str, body_fil
     return lines[-1]
 
 
+def merged_heads(worktree: Path, limit: int) -> set[str]:
+    """The head branch names of the `limit` most recent merged pull requests."""
+    prs = gh_json(["pr", "list", "--state", "merged", "--json", "headRefName", "--limit", str(limit)], cwd=worktree)
+    return {str(pr.get("headRefName", "")) for pr in prs or []}
+
+
+def branch_merged(worktree: Path, branch: str) -> bool:
+    """Whether a pull request from `branch` is merged."""
+    prs = gh_json(
+        ["pr", "list", "--head", branch, "--state", "merged", "--json", "number,mergedAt", "--limit", "1"],
+        cwd=worktree,
+    )
+    return bool(prs)
+
+
 class GitHubForge:
     """`forge.Forge` for GitHub, over the functions above."""
 
@@ -298,6 +316,21 @@ class GitHubForge:
 
     def merge(self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str) -> None:
         pr_merge(wt, merge_args(method, url, sha, title, number, trailer))
+
+    def merged_branches(self, wt: Path, limit: int) -> set[str]:
+        return merged_heads(wt, limit)
+
+    def branch_merged(self, wt: Path, branch: str) -> bool:
+        return branch_merged(wt, branch)
+
+    def pr_url_pattern(self) -> re.Pattern[str]:
+        return PR_URL
+
+    def pr_ref(self, url: str) -> PrRef | None:
+        match = PR_NUMBER.search(url)
+        if not match:
+            return None
+        return PrRef(match.group(1), url if PR_URL_ANY_HOST.fullmatch(url) else "")
 
 
 FORGE = GitHubForge()

@@ -33,15 +33,15 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from agentflow import backlog_writes, vuln
+from agentflow import backlog_writes, forge, vuln
 from agentflow.backlog_file import EditRefused
 from agentflow.ci_evidence import left_to_ci
 from agentflow.config import Config, Phase, Step, backlog_path
 from agentflow.conformance import probe_before_push
+from agentflow.forge import HostError
 from agentflow.gates import GateResult, gates_ok, record_results, run_gates, run_gates_reusing
 from agentflow.gitops import (
     CommitRejected,
-    GhError,
     GitError,
     PullResult,
     PushRejected,
@@ -51,7 +51,6 @@ from agentflow.gitops import (
     head,
     merge_in_progress,
     merge_target,
-    pr_mergeable,
     pull_base,
     push,
     unmerged_paths,
@@ -344,8 +343,8 @@ class SyncLane:
         verdict = "UNKNOWN"
         for _ in range(MERGEABLE_TRIES):
             try:
-                verdict = pr_mergeable(self.worktree, url)
-            except GhError:
+                verdict = forge.for_repo(self.run.repo, self.cfg).pr_mergeable(self.worktree, url)
+            except HostError:
                 return "UNKNOWN"
             if verdict != "UNKNOWN":
                 return verdict

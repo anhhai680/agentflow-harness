@@ -255,7 +255,8 @@ def _by(args: argparse.Namespace) -> str:
 def _human_errors() -> tuple[type[Exception], ...]:
     from agentflow.config import ConfigError
     from agentflow.events import EventError
-    from agentflow.gitops import GhError, GitError
+    from agentflow.forge import HostError
+    from agentflow.gitops import GitError
     from agentflow.hitl import NotWaiting
     from agentflow.pack import PackError
     from agentflow.pipeline import RunLocked
@@ -263,7 +264,7 @@ def _human_errors() -> tuple[type[Exception], ...]:
     from agentflow.slots import SlotsFull
     from agentflow.state import RunNotFound
 
-    return (RunNotFound, NotWaiting, EventError, ConfigError, PackError, ValueError, GitError, GhError, RunLocked,
+    return (RunNotFound, NotWaiting, EventError, ConfigError, PackError, ValueError, GitError, HostError, RunLocked,
             ControlError, SlotsFull)
 
 

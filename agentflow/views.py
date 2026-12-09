@@ -36,7 +36,7 @@ from typing import Any
 from agentflow.activity import activity_page
 from agentflow.artifacts import artifact_tabs
 from agentflow.config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, check_lane, for_lane, resolve_model
-from agentflow import safeio
+from agentflow import forge, safeio
 from agentflow.events import lock_state, parse_iso
 from agentflow import governor
 from agentflow import lessons as lessons_mod
@@ -48,7 +48,6 @@ from agentflow.state import OPEN_HOLDS, TERMINAL, Run, cost_added, display_statu
 
 ARROWS = {"up": "↑", "down": "↓"}
 BADGES = {"waiting_human": "waiting human", "awaiting_approval": "awaiting approval"}
-PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 LABEL_PARAMS = ("module", "issue", "topic", "task", "slice", "log")
 TASK_KEY = re.compile(r"^.+/task-(?P<n>\d+)/(?P<part>[\w-]+)$")
 ROUND_KEY = re.compile(r"/r(\d+)(?:/|$)")
@@ -345,10 +344,10 @@ def _ready(state: dict, cfg: Config) -> dict | None:
     return {"phase": ready["phase"], "next": skips[0] if skips else None, "skips": skips}
 
 
-def _pr_link(state: dict) -> str | None:
+def _pr_link(state: dict, host: forge.Forge) -> str | None:
     """`pr_url` when it is safe to render as a link: it comes from `gh`'s output, so the page does not trust it."""
     url = state.get("pr_url")
-    return url if isinstance(url, str) and PR_URL.fullmatch(url) else None
+    return url if isinstance(url, str) and host.pr_url_pattern().fullmatch(url) else None
 
 
 def _column(state: dict, phases: list[str]) -> str:
@@ -473,7 +472,7 @@ def _card(run: Run, status: str, cfg: Config, now: datetime, digest: dict, metri
         "ended_at": digest.get("last_ts") if state.get("status") in TERMINAL else None,
         "branch": state.get("branch"),
         "pr_url": state.get("pr_url"),
-        "pr_link": _pr_link(state),
+        "pr_link": _pr_link(state, forge.for_repo(run.repo, cfg)),
         "ready": _ready(state, cfg),
         "failure": state.get("failure"),
         "wall_s": metrics["wall_s"],
@@ -897,7 +896,7 @@ def run_detail(run: Run, cfg: Config, raw: bool = False) -> dict:
             "worktree_removed": state.get("worktree_removed"),
             "worktree_kept": state.get("worktree_kept"),
             "pr_url": state.get("pr_url"),
-            "pr_link": _pr_link(state),
+            "pr_link": _pr_link(state, forge.for_repo(run.repo, cfg)),
             "spend_usd": state.get("spend_usd"),
             "budget_usd": state.get("budget_usd"),
             "soft_budget_usd": state.get("soft_budget_usd"),
@@ -1012,7 +1011,7 @@ def metrics_view(repo: Path, cfg: Config, lane: str | None = None, date_from: da
             "archived": bool(state.get("archived")),
             "budget": state.get("budget_usd"),
             "soft_budget": state.get("soft_budget_usd"),
-            "pr_link": _pr_link(state),
+            "pr_link": _pr_link(state, forge.for_repo(repo, cfg)),
             "started_on": day.isoformat() if day else None,
             "metrics": metrics,
             "signals": run_signals(run.events.read(), metrics, full_suite=full_suite),

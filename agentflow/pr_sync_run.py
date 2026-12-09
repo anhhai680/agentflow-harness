@@ -25,17 +25,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import keepawake, pack, pr_sync, retro, run_cap, safeio, slots
+from . import forge, keepawake, pack, pr_sync, retro, run_cap, safeio, slots
 from .agents import make_agents
 from .conditions import make_ctx
 from .config import PR_SYNC_PIPELINE, Config, Phase, Step, for_lane, worktrees_root
+from .forge import HostError, MergeState
 from .gitops import (
-    GhError,
-    MergeState,
     add_detached_worktree,
     fetch_remote_branch,
     merge_in_progress,
-    pr_merge_state,
     remote_branch_sha,
     remove_worktree,
 )
@@ -111,14 +109,15 @@ def _row(cand: pr_sync.Candidate, v: pr_sync.Verdict, record: str | None = None,
 
 def _read_state(cfg: Config, cwd: Path, url: str) -> MergeState:
     """GitHub's merge state, read again while it is `UNKNOWN` on an open pull request (as a run's `ci` step does).
-    Raises `GhError`."""
+    Raises `HostError`."""
     pause = min(float(cfg.ci.get("poll_s", 0) or 0), 3.0)
-    state = pr_merge_state(cwd, url)
+    host = forge.for_repo(cwd, cfg)
+    state = host.pr_merge_state(cwd, url)
     for _ in range(MERGEABLE_TRIES - 1):
         if state.mergeable != "UNKNOWN" or state.state != "OPEN":
             break
         time.sleep(pause)
-        state = pr_merge_state(cwd, url)
+        state = host.pr_merge_state(cwd, url)
     return state
 
 
@@ -183,7 +182,7 @@ def _judge(cfg: Config, repo: Path, cand: pr_sync.Candidate, run_events: list[di
         return pr_sync.Verdict("skip", "unknown", "the pull request's url is not an https url")
     try:
         state = _read_state(cfg, repo, cand.url)
-    except GhError as exc:
+    except HostError as exc:
         return pr_sync.Verdict("skip", "unknown", str(exc)[:EVENT_EXTRA_MAX])
     return pr_sync.verdict(state, cand.branch, pr_sync.last_pushed(run_events, mine_events),
                            pr_sync.declined(mine_events))
@@ -329,7 +328,7 @@ class _Sync:
             return self._moved()
         try:
             state = _read_state(self.cfg, path, self.url)
-        except GhError as exc:
+        except HostError as exc:
             return self._stop(f"Could not read {self.url}: {str(exc)[:EVENT_EXTRA_MAX]}")
         if state.head != self._pushed():
             return self._moved()
@@ -376,7 +375,7 @@ class _Sync:
                 return self._status()
             try:
                 state = executor._merge_state(self.url)
-            except GhError as exc:
+            except HostError as exc:
                 return self._stop(f"Could not read {self.url} after CI passed: {str(exc)[:EVENT_EXTRA_MAX]}")
             sha = executor._pushed_sha() or self._pushed()
             if not sha or state.head != sha:

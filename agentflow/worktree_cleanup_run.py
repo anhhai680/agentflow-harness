@@ -15,17 +15,16 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
-from agentflow import auto_merge
+from agentflow import auto_merge, forge
 from agentflow import worktree_cleanup as wc
 from agentflow.claims import one_line
+from agentflow.forge import HostError
 from agentflow.config import Config, worktrees_root
 from agentflow.gitops import (
-    GhError,
     GitError,
     dirty_paths,
     head,
     is_ancestor,
-    pr_merge_state,
     remove_worktree,
     tree_bytes,
     worktree_paths,
@@ -124,9 +123,9 @@ def _check(cfg: Config, repo: Path, run: Run, trigger: str, read_gh: bool) -> st
         pr_state, pr_head = known
     elif read_gh:
         try:
-            merge = pr_merge_state(repo, str(run.state["pr_url"]))
+            merge = forge.for_repo(repo, cfg).pr_merge_state(repo, str(run.state["pr_url"]))
             pr_state, pr_head = merge.state, merge.head
-        except GhError as exc:
+        except HostError as exc:
             pr_state, pr_head, detail = None, None, one_line(exc)
     else:
         return ""
