@@ -338,7 +338,7 @@ Security (spec section 5 is the checklist): the tool is found with `shutil.which
 
 The fake tools: `security` and `secret-tool` append `{"argv": [...], "stdin": bool}` (whether stdin carried any bytes; never the bytes) as one JSON line to `$HOME/.fake-keychain/calls.jsonl`, and keep stored secrets in `$HOME/.fake-keychain/<service>-<account>` so `find-generic-password -w`/`lookup` print them and `delete-generic-password`/`clear` remove them. A missing entry exits 44 (`security`) / 1 (`secret-tool`).
 
-- [ ] **Step 1: Write the failing tests** (`HOME` monkeypatched to `tmp_path`, `PATH` to `tests/bin` plus `/usr/bin:/bin`, `fake_ado.SENTINEL`-shaped tokens written inline until Task 9 exists — use the literal 84-character `AZDO` string):
+- [x] **Step 1: Write the failing tests** (`HOME` monkeypatched to `tmp_path`, `PATH` to `tests/bin` plus `/usr/bin:/bin`, `fake_ado.SENTINEL`-shaped tokens written inline until Task 9 exists — use the literal 84-character `AZDO` string):
   - `test_keychain_round_trip_macos` / `test_keychain_round_trip_linux` — `store` then `token` return the PAT; `calls.jsonl` holds no argv item containing the PAT and the `store` call has `stdin: true`.
   - `test_env_source` — `env:ADO_PAT` set → its value; unset → `AdoAuthError(kind="missing")`; `store` on an env connection → `kind="env_source"` and no process ran.
   - `test_store_refuses_bad_pats` — `"short"`, `"a" * 257`, `"abc\nadd-generic-password ..."` padded to 30, a PAT with `-` or space → `kind="malformed"`, `calls.jsonl` absent.
@@ -351,14 +351,14 @@ The fake tools: `security` and `secret-tool` append `{"argv": [...], "stdin": bo
   - `test_git_env` — `git_env(conn, "tok")` equals `{"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://dev.azure.com/contoso/.extraheader", "GIT_CONFIG_VALUE_0": "Authorization: Basic " + base64(":tok")}`; a `visualstudio.com` connection keys `http.https://contoso.visualstudio.com/.extraheader`.
   - `test_errors_hold_no_token` — for every raised `AdoAuthError` above, `str(e)`, `e.fix`, `repr(e)` and `e.args` hold no PAT.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_ado_auth.py`
 Expected: FAIL, `ModuleNotFoundError: agentflow.ado_auth`.
 
-- [ ] **Step 3: Implement `ado_auth.py` and the two fake tools.**
+- [x] **Step 3: Implement `ado_auth.py` and the two fake tools.**
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_ado_auth.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
