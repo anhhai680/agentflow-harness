@@ -302,20 +302,20 @@ Expected: PASS; `0 warnings`; `All checks passed!`
 
 Security: dropping a variable reads no secret (D15), so the floor applies with Azure off.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_floor_drops_token_variables` — environ with `AZURE_DEVOPS_EXT_PAT`, `SYSTEM_ACCESSTOKEN`, `AGENTFLOW_ADO_X`, `MY_PAT` (named by a user connection `token: env:MY_PAT`, Azure off) and `KEEP=1`; `base(cfg, environ)` keeps only `KEEP` and the non-token names; `dropped` lists all four.
   - `test_floor_ignores_env_inherit` — a pack whose `defaults.env_inherit` drops nothing still drops the four.
   - `test_never_dropped_is_disjoint_from_the_floor` — `NEVER_DROPPED.isdisjoint(TOKEN_FLOOR)` and no `NEVER_DROPPED` name starts with `TOKEN_PREFIX`.
   - `test_floor_with_a_broken_user_file` — invalid user YAML: `base` still drops the three fixed names and does not raise.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_run_env.py`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** in `_scan` and `dropped`.
+- [x] **Step 3: Implement** in `_scan` and `dropped`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_run_env.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`

@@ -6,7 +6,9 @@ environment without those variables; `defaults.env` is laid on top by the caller
 
 A name is dropped when it matches a `drop` glob, or when its inherited value equals that name's value in a
 `drop_dotenv` file of the main checkout (the user set a different value on purpose, so that one stays). A
-few names a process cannot do without are never dropped. The dotenv files are untrusted input: they are read
+few names a process cannot do without are never dropped. A host token is never inherited, whatever
+`env_inherit` says: `TOKEN_FLOOR`, the `TOKEN_PREFIX` names and the variable a user connection's `token:
+env:NAME` names (`floor_names`; dropping a variable reads no secret, so it holds with Azure off). The dotenv files are untrusted input: they are read
 without following a symlink, cut at `MAX_DOTENV_BYTES`, and parsed in one linear pass. `dropped` returns
 names and reasons only, never a value.
 """
@@ -21,15 +23,18 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
-from agentflow import pack
+from agentflow import integrations, layers, pack
 from agentflow.config import Config
 
-__all__ = ["MAX_DOTENV_BYTES", "NEVER_DROPPED", "base", "dropped"]
+__all__ = ["MAX_DOTENV_BYTES", "NEVER_DROPPED", "TOKEN_FLOOR", "TOKEN_PREFIX", "base", "dropped", "floor_names"]
 
 MAX_DOTENV_BYTES = 256 * 1024
 MAX_LINE_CHARS = 8192  # a longer line is no variable a shell would have loaded
 NEVER_DROPPED = frozenset({"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TERM"})
 _NEVER_PREFIXES = ("LC_",)
+TOKEN_FLOOR = frozenset({"AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN"})  # a host's own token names, always dropped
+TOKEN_PREFIX = "AGENTFLOW_ADO_"
+FLOOR_REASON = "a host token (never inherited)"
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 _EXPORT = re.compile(r"export[ \t]+")
 _COMMENT = re.compile(r"[ \t]#")
@@ -39,6 +44,26 @@ _PARSED: dict[tuple[str, int, int], dict[str, str]] = {}
 
 def _protected(name: str) -> bool:
     return name in NEVER_DROPPED or name.startswith(_NEVER_PREFIXES)
+
+
+def _connection_env_names() -> set[str]:
+    """The `NAME` of each well-formed user connection's `token: env:NAME`. A user file that cannot be read drops
+    nothing extra: this never raises."""
+    try:
+        raw = layers.load_user_settings().azure_devops.get("connections")
+        found, _ = integrations.parse_connections(raw)
+    except (layers.LayerError, OSError, ValueError, RecursionError):
+        return set()
+    return {c.token[4:] for c in found if c.token.startswith("env:")}
+
+
+def floor_names(environ: Mapping[str, str]) -> set[str]:
+    """The names of `environ` a run never inherits because they carry a host token: `TOKEN_FLOOR`, a name that
+    starts with `TOKEN_PREFIX` and the variable a user connection names with `token: env:NAME`. A name in
+    `NEVER_DROPPED` stays (a connection that names `PATH` cannot take it away)."""
+    named = _connection_env_names()
+    return {name for name in environ
+            if not _protected(name) and (name in TOKEN_FLOOR or name.startswith(TOKEN_PREFIX) or name in named)}
 
 
 def _quoted(text: str) -> str | None:
@@ -165,8 +190,12 @@ def _scan(cfg: Config, environ: Mapping[str, str]) -> list[tuple[str, str]]:
     root = _main_checkout(cfg)
     files = [(rel, _cached(root / rel, root)) for rel in inherit.drop_dotenv if _safe_relative(rel)]
     files = [(rel, values) for rel, values in files if values]
+    floor = floor_names(environ)
     out: list[tuple[str, str]] = []
     for name in sorted(environ):
+        if name in floor:
+            out.append((name, FLOOR_REASON))
+            continue
         if _protected(name):
             continue
         pattern = next((p for p in inherit.drop if fnmatch.fnmatchcase(name, p)), None)
@@ -181,9 +210,10 @@ def _scan(cfg: Config, environ: Mapping[str, str]) -> list[tuple[str, str]]:
 
 def dropped(cfg: Config, environ: Mapping[str, str] | None = None) -> list[tuple[str, str]]:
     """`(name, reason)` for each variable of `environ` (default: this process's) that a run does not inherit,
-    sorted by name. A name `defaults.env` sets is not listed: the pack's value replaces it anyway."""
+    sorted by name. A name `defaults.env` sets is not listed (the pack's value replaces it anyway), except a host
+    token, which is listed all the same."""
     environ = os.environ if environ is None else environ
-    return [row for row in _scan(cfg, environ) if row[0] not in cfg.defaults.env]
+    return [row for row in _scan(cfg, environ) if row[0] not in cfg.defaults.env or row[1] == FLOOR_REASON]
 
 
 def base(cfg: Config, environ: Mapping[str, str] | None = None) -> dict[str, str]:
