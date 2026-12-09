@@ -73,7 +73,7 @@ Exact signatures are spec C1 (Forge) and C2 (Tracker); they are not repeated her
 
 Security: this is new untrusted-input handling. Spec §4's hostile list is the review checklist; the parser answers `None`, never a normalised `Remote`.
 
-- [ ] **Step 1: Write the failing table tests** in `test_forge.py`:
+- [x] **Step 1: Write the failing table tests** in `test_forge.py`:
   - `test_remote_parses_every_recognised_form` — parametrised over spec §4's table, each with and without `.git` (GitHub), with a trailing `/`, with userinfo (`https://user:secret@github.com/o/r.git`, `https://org@dev.azure.com/org/p/_git/r`), with a port (`ssh://git@github.com:22/o/r`), and with an upper-case host. Examples of the expected values:
     - `https://github.com/acme/repo.git` → `Remote(host="github", owner="acme", name="repo", org="", project="", repo="")`
     - `git@ssh.dev.azure.com:v3/org/My%20Project/r` → `Remote(host="azure_repos", org="org", project="My Project", repo="r", owner="", name="")`
@@ -85,21 +85,21 @@ Security: this is new untrusted-input handling. Spec §4's hostile list is the r
   - `test_host_of_agrees_with_parse` — over every row of both tables, `host_of(x) == (Remote.parse(x).host if Remote.parse(x) else None)`.
   - `test_forge_module_is_pure` — `ast` over `agentflow/forge.py`: no top-level import of `subprocess`, `os`, `socket`, `agentflow.forge_github`, `agentflow.tracker_github`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_forge.py`
 Expected: FAIL, `ModuleNotFoundError: agentflow.forge` (or `ImportError`).
 
-- [ ] **Step 3: Implement `Remote`, `Remote.parse` and `host_of` in `agentflow/forge.py`**
+- [x] **Step 3: Implement `Remote`, `Remote.parse` and `host_of` in `agentflow/forge.py`**
 
 Approach: reject non-`str` first; turn the scp forms (`git@github.com:`, `git@ssh.dev.azure.com:`, `<org>@vs-ssh.visualstudio.com:`) into `ssh://` URLs; `urllib.parse.urlsplit`; take `hostname` (after userinfo) and compare lower-cased against the exact host set; refuse a query, a fragment, or a port except on `ssh://`; split the path on `/`, check every raw segment (empty, `.`, `..`, `\`, `%2F`/`%5C` any case, control characters) before and after one `urllib.parse.unquote`; then match the host's fixed segment shape. Never strip, join or rewrite a hostile segment. Catch `ValueError` from `urlsplit`/port parsing and answer `None`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_forge.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/forge.py agentflow/tests/test_forge.py
