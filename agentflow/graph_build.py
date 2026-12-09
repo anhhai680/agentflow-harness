@@ -86,7 +86,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import detect, graph_backlog, graph_git, graph_parse, graph_runs, graph_store, layers, lessons, pack, safeio
+from agentflow import detect, forge, graph_backlog, graph_git, graph_parse, graph_runs, graph_store, layers, lessons, pack, safeio
 from agentflow.graph_git import Entry
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import OVER_CAP, Ignore
@@ -780,7 +780,8 @@ class _Build:
         touched = self._touched(run_id, reduced.get("base_sha"), graph_runs.last_commit(events))
         docs = (graph_store.incoming(self.conn, item, ("specifies", "implements"), origin_not_under=graph_store.RUN_SOURCE)
                 if item else [])
-        nodes, edges, notes = graph_runs.run_graph(run_id, events, touched=touched, item_docs=docs)
+        nodes, edges, notes = graph_runs.run_graph(run_id, events, touched=touched, item_docs=docs,
+                                                  host=forge.for_repo(self.repo))
         self.file_notes.extend(notes)
         if nodes:
             graph_store.replace_graph(self.conn, run_source(run_id), nodes, edges)

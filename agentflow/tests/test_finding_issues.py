@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from agentflow import finding_issues
+from agentflow import finding_issues, tracker_github
 
 MEDIUM = {"severity": "medium", "file": "src/a.py", "line": 3, "text": "leaks the handle",
           "key": "review/branch_review"}
@@ -105,7 +105,7 @@ def test_body_place_cannot_carry_a_link_or_a_mention():
 def test_labels_and_argv():
     assert finding_issues.labels(MEDIUM) == ["agentflow:review-finding", "severity:medium"]
     assert finding_issues.labels({**MEDIUM, "severity": "HIGH"})[1] == "severity:high"
-    argv = finding_issues.create_argv("T", "/r/finding-issues/d.md", ["a", "b"])
+    argv = tracker_github.create_argv("T", "/r/finding-issues/d.md", ["a", "b"])
     assert argv == ["issue", "create", "--title", "T", "--body-file", "/r/finding-issues/d.md",
                     "--label", "a", "--label", "b"]
 

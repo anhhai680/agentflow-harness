@@ -1,0 +1,287 @@
+"""The forge: what a code host's pull requests and CI look like to the engine.
+
+This module is pure. It reads no file, no clock, no environment and no network, and it runs no program: it must not
+import `subprocess`, `os` or `socket`, nor `forge_github` or `tracker_github` (the host modules import it, never the
+other way round). `agentflow/tests/test_forge.py` pins that with an AST check.
+
+It holds the records a code host's pull requests and CI are read into (`MergeState`, `Check`, `CommitChecks`,
+`PrRef`), the `Forge` protocol a host implements, `for_repo` (which host a repository uses) and the remote URL parser
+(docs/agentflow-issue-155-proposal.md §1 and §4). A remote URL is untrusted input, so `Remote.parse` is string
+handling only and answers `None` for anything it does not recognise exactly: it never normalises a hostile form into a
+valid one.
+"""
+
+from __future__ import annotations
+
+import re
+import urllib.parse
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple, Protocol
+
+if TYPE_CHECKING:
+    from agentflow.config import Config
+
+GITHUB = "github"
+AZURE_REPOS = "azure_repos"
+
+_GITHUB_HOST = "github.com"
+_AZURE_HTTPS_HOST = "dev.azure.com"
+_AZURE_SSH_HOST = "ssh.dev.azure.com"
+_VS_SSH_HOST = "vs-ssh.visualstudio.com"
+_VS_SUFFIX = ".visualstudio.com"
+
+# `user@host:path`, the scp form of an ssh remote; only the three known hosts are turned into an ssh:// URL.
+_SCP = re.compile(r"^(?P<user>[^@/:]+)@(?P<host>[^@/:]+):(?P<path>.*)$")
+# The part of a netloc after the userinfo: a host and, for ssh only, a decimal port.
+_HOSTPORT = re.compile(r"^(?P<host>[^:]+)(?::(?P<port>[0-9]{1,5}))?$")
+_ORG_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
+_ENCODED_SLASH = re.compile(r"%(?:2f|5c)", re.IGNORECASE)
+
+
+class HostError(Exception):
+    """A call to the code host (or its issue tracker) failed. `forge_github.GhError` is the GitHub one."""
+
+
+@dataclass(frozen=True)
+class MergeState:
+    """What the host says about a pull request's merge state, upper-cased (GitHub's words)."""
+
+    mergeable: str  # MERGEABLE | CONFLICTING | UNKNOWN
+    merge_state: str  # CLEAN | HAS_HOOKS | BEHIND | BLOCKED | UNSTABLE | DIRTY | UNKNOWN | DRAFT
+    head: str
+    title: str
+    number: int
+    state: str  # OPEN | MERGED | CLOSED
+    draft: bool = False  # GitHub's `isDraft`
+    branch: str = ""  # the pull request's head branch (`headRefName`)
+
+
+@dataclass(frozen=True)
+class Check:
+    """One CI check of a pull request. `bucket` is `pass`, `fail`, `pending`, `skipping` or `cancel`; `detail` is set
+    only on a check the runner judged itself, never on one the host reported."""
+
+    name: str
+    bucket: str
+    link: str = ""
+    detail: str = ""
+
+
+class CommitChecks(NamedTuple):
+    """The checks of one commit as the row shapes `ci_evidence.judge` reads; a side that cannot be read is None."""
+
+    check_runs: list[dict] | None
+    statuses: list[dict] | None
+
+
+@dataclass(frozen=True)
+class PrRef:
+    """A pull request named by an event's URL; `url` is `""` when the URL is not one that may be kept as a link."""
+
+    number: str
+    url: str
+
+
+class Forge(Protocol):
+    """What the engine asks of a code host. `wt` is the directory the host's command runs in (a worktree or the
+    repository). Every method raises `HostError` when the host call fails, unless its line says otherwise."""
+
+    name: str
+
+    def create_draft_pr(self, wt: Path, base: str, branch: str, title: str, body_file: Path) -> str:
+        """Open a draft pull request and return its URL."""
+        ...
+
+    def update_pr_body(self, wt: Path, url: str, body_file: Path) -> None: ...
+
+    def pr_head(self, wt: Path, url: str) -> str:
+        """The sha the host has for the pull request's head, `""` when it names none."""
+        ...
+
+    def pr_merge_state(self, wt: Path, url: str) -> MergeState: ...
+
+    def pr_mergeable(self, wt: Path, url: str) -> str:
+        """`MERGEABLE`, `CONFLICTING` or `UNKNOWN`; never raises (a failed call is `UNKNOWN`)."""
+        ...
+
+    def merge(self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str) -> None: ...
+
+    def comment(self, wt: Path, url: str, body: str) -> None: ...
+
+    def mark_ready(self, wt: Path, url: str) -> None: ...
+
+    def checks(self, wt: Path, url: str) -> list[Check] | None:
+        """The pull request's checks, in the host's order; None when none are reported yet."""
+        ...
+
+    def checks_at(self, wt: Path, sha: str) -> CommitChecks:
+        """The checks of one commit; never raises (an unreadable side is None)."""
+        ...
+
+    def job_of(self, check: Check) -> str | None:
+        """The handle of the check's log; None when it has no log to fetch."""
+        ...
+
+    def failed_log(self, wt: Path, check: Check) -> str: ...
+
+    def rerun(self, wt: Path, checks: Sequence[Check]) -> None:
+        """Run the given checks again, each distinct run once, in sorted order."""
+        ...
+
+    def merged_branches(self, wt: Path, limit: int) -> set[str]:
+        """The head branch names of the most recent merged pull requests."""
+        ...
+
+    def branch_merged(self, wt: Path, branch: str) -> bool: ...
+
+    def pr_url_pattern(self) -> re.Pattern[str]:
+        """The pattern a pull request URL must match fully to be rendered as a link."""
+        ...
+
+    def pr_ref(self, url: str) -> PrRef | None:
+        """The pull request an event's URL names; None when it names none."""
+        ...
+
+
+def for_repo(repo: Path | str, cfg: Config | None = None) -> Forge:
+    """The forge a repository uses. Today every repository uses GitHub, so both arguments are ignored; this runs no
+    process and reads no file. The host module is imported here, so importing `forge` loads no host."""
+    from agentflow import forge_github
+
+    return forge_github.FORGE
+
+
+def _has_control(text: str) -> bool:
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text)
+
+
+def _segment(raw: str) -> str | None:
+    """One path segment, percent-decoded once; None when the raw or the decoded text is hostile."""
+    if raw in ("", ".", "..") or "\\" in raw or _ENCODED_SLASH.search(raw) or _has_control(raw):
+        return None
+    try:
+        text = urllib.parse.unquote(raw, errors="strict")
+    except ValueError:
+        return None
+    if text in ("", ".", "..") or "\\" in text or "/" in text or _has_control(text):
+        return None
+    return text
+
+
+def _segments(path: str) -> list[str] | None:
+    """The path's segments after the leading `/` and at most one trailing `/`, each checked."""
+    if not path.startswith("/"):
+        return None
+    body = path[1:]
+    if body.endswith("/"):
+        body = body[:-1]
+    out = []
+    for raw in body.split("/"):
+        text = _segment(raw)
+        if text is None:
+            return None
+        out.append(text)
+    return out
+
+
+def _github(segments: list[str]) -> "Remote | None":
+    if len(segments) != 2:
+        return None
+    owner, name = segments
+    name = name.removesuffix(".git")
+    if not name:
+        return None
+    return Remote(host=GITHUB, owner=owner, name=name)
+
+
+def _azure_https(segments: list[str]) -> "Remote | None":
+    if len(segments) != 4 or segments[2] != "_git":
+        return None
+    return Remote(host=AZURE_REPOS, org=segments[0], project=segments[1], repo=segments[3])
+
+
+def _azure_visualstudio(org: str, segments: list[str]) -> "Remote | None":
+    if len(segments) == 4 and segments[0].lower() == "defaultcollection":
+        segments = segments[1:]
+    if len(segments) != 3 or segments[1] != "_git":
+        return None
+    return Remote(host=AZURE_REPOS, org=org, project=segments[0], repo=segments[2])
+
+
+def _azure_ssh(segments: list[str]) -> "Remote | None":
+    if len(segments) != 4 or segments[0] != "v3":
+        return None
+    return Remote(host=AZURE_REPOS, org=segments[1], project=segments[2], repo=segments[3])
+
+
+@dataclass(frozen=True)
+class Remote:
+    """A parsed git remote URL. The fields a host does not use are `""`; userinfo is never kept."""
+
+    host: str
+    org: str = ""
+    project: str = ""
+    repo: str = ""
+    owner: str = ""
+    name: str = ""
+
+    @staticmethod
+    def parse(url: object) -> "Remote | None":
+        """The remote `url` names, or None for anything that is not exactly a recognised form."""
+        if not isinstance(url, str) or not url or _has_control(url) or url != url.strip():
+            return None
+        if "\\" in url or "?" in url or "#" in url:
+            return None
+        if "://" not in url:
+            match = _SCP.match(url)
+            if match is None or not match["host"].isascii() or match["host"].lower() not in (
+                _GITHUB_HOST,
+                _AZURE_SSH_HOST,
+                _VS_SSH_HOST,
+            ):
+                return None
+            url = f"ssh://{match['user']}@{match['host']}/{match['path']}"
+        try:
+            parts = urllib.parse.urlsplit(url)
+        except ValueError:
+            return None
+        if parts.query or parts.fragment or not parts.netloc.isascii():
+            return None
+        scheme = parts.scheme.lower()
+        if scheme not in ("https", "ssh"):
+            return None
+        userinfo, at, hostport = parts.netloc.rpartition("@")
+        match = _HOSTPORT.match(hostport)
+        if match is None:
+            return None
+        host = match["host"].lower()
+        port = match["port"]
+        if port is not None and (scheme != "ssh" or not 0 < int(port) < 65536):
+            return None
+        segments = _segments(parts.path)
+        if segments is None:
+            return None
+        if scheme == "https":
+            if host == _GITHUB_HOST:
+                return _github(segments)
+            if host == _AZURE_HTTPS_HOST:
+                return _azure_https(segments)
+            org = host.removesuffix(_VS_SUFFIX)
+            if host.endswith(_VS_SUFFIX) and org != "vs-ssh" and _ORG_LABEL.match(org):
+                return _azure_visualstudio(org, segments)
+            return None
+        if host == _GITHUB_HOST and userinfo == "git" and at:
+            return _github(segments)
+        if host == _AZURE_SSH_HOST and userinfo == "git" and at:
+            return _azure_ssh(segments)
+        if host == _VS_SSH_HOST and userinfo and at:
+            return _azure_ssh(segments)
+        return None
+
+
+def host_of(url: object) -> str | None:
+    """The host kind (`"github"` or `"azure_repos"`) of a remote URL, or None; `Remote.parse(url).host`."""
+    remote = Remote.parse(url)
+    return remote.host if remote else None

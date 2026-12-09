@@ -16,10 +16,10 @@ from test_claims import OTHER, remote_refs, run_git_input, second_clone
 
 from agentflow import (
     backlog,
-    ci_lane,
     claim_sync,
     claims,
     conditions,
+    forge_github,
     gitops,
     hitl,
     pipeline,
@@ -762,14 +762,14 @@ def test_auto_merged_run_releases_claim(cflow, ci_gh, tmp_path, monkeypatch):
     from test_backlog_runs import _walk, _whole
 
     monkeypatch.setitem(test_ci.PIPE, "ci", {**test_ci.PIPE["ci"], "auto_merge": ["feature"]})
-    real = ci_lane.pr_merge
+    real = forge_github.pr_merge
 
     def merging(worktree, args):
         out = real(worktree, args)
         _merge_b(cflow, tmp_path)  # what the merge does on origin
         return out
 
-    monkeypatch.setattr(ci_lane, "pr_merge", merging, raising=False)
+    monkeypatch.setattr(forge_github, "pr_merge", merging, raising=False)
     run, _ = _whole(cflow, claims=True)
     assert _walk(cflow, run) == "done", run.state["waiting"]
     assert [e["type"] for e in run.events.read() if e["type"] in ("pr_merged", "auto_merge_skipped")] == ["pr_merged"]

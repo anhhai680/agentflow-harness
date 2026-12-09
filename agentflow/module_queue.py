@@ -30,9 +30,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import claims, finished, gitops, governor, pack, safeio, slots, sources, work_source
+from agentflow import claims, finished, gitops, governor, pack, safeio, slots, sources, tracker, work_source
 from agentflow.backlog_file import BacklogItem
 from agentflow.conditions import Ctx, evaluate, make_ctx
+from agentflow.forge import HostError
 from agentflow.gitops import uncommitted_paths
 from agentflow.guards import path_matches
 from agentflow.events import lock_state, parse_iso
@@ -160,8 +161,8 @@ def issue_of_module(module: str) -> str | None:
 def issue_is_closed(cfg: Config, repo: Path, number: str) -> tuple[bool | None, str]:
     """Whether GitHub issue `number` is closed; `(None, why)` when `gh` cannot tell. Only the state word is read."""
     try:
-        reply = gitops.gh_json(["issue", "view", number, "--json", "state"], cwd=Path(repo))
-    except gitops.GhError as exc:
+        reply = tracker.for_repo(repo, cfg).issue_state(Path(repo), number)
+    except HostError as exc:
         return None, str(exc)
     state = reply.get("state") if isinstance(reply, dict) else None
     if not isinstance(state, str) or state.upper() not in ("OPEN", "CLOSED"):

@@ -10,7 +10,7 @@ import pytest
 from agentflow import flow, intake, pack, vuln
 from agentflow.config import Gate, load_config
 from agentflow.gates import run_gates
-from agentflow.gitops import GhError
+from agentflow.forge_github import GhError
 from agentflow.pipeline import RunOptions, start
 from conftest import GLOBAL_ADVISORY, PYTHON_CONFIG, VULN_ALERT, add_vuln_lane
 
@@ -284,6 +284,21 @@ def test_the_alerts_query_cannot_be_altered_by_the_package_name(flow_repo, gh_al
     assert urllib.parse.parse_qs(query) == {"state": ["open"], "package": [name], "ecosystem": ["pip"],
                                             "per_page": ["100"]}
     assert vuln.read_alert(run.dir)["package"] == name
+
+
+def test_list_open_alerts_runs_backlogs_argv(flow_repo, gh_alerts):
+    listing = vuln.list_open_alerts(flow_repo.root, "high")
+    assert gh_alerts.calls() == [
+        ["api", "repos/{owner}/{repo}/dependabot/alerts?state=open&severity=high,critical&per_page=100"]]
+    assert isinstance(listing, list) and listing[0]["number"] == VULN_ALERT["number"]
+
+
+def test_open_dependabot_prs_runs_backlogs_argv(flow_repo, gh_alerts, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_PR_LIST", json.dumps([{"number": 7, "title": "Bump requests"}]))
+    prs = vuln.open_dependabot_prs(flow_repo.root)
+    assert gh_alerts.calls() == [["pr", "list", "--author", "app/dependabot", "--state", "open", "--json",
+                                  "number,title", "--limit", "100"]]
+    assert prs == [{"number": 7, "title": "Bump requests"}]
 
 
 @pytest.mark.parametrize("prs,warned", [

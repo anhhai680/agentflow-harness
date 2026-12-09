@@ -13,8 +13,9 @@ import test_vuln_lane
 from conftest import run_git
 from test_ci import PASS, PIPE, go, position, to_ship
 
-from agentflow import auto_merge, ci_lane, overlays, run_control, worktree_cleanup_run
-from agentflow.gitops import GitError, MergeState, PushRejected
+from agentflow import auto_merge, ci_lane, forge_github, overlays, run_control, worktree_cleanup_run
+from agentflow.forge import MergeState
+from agentflow.gitops import GitError, PushRejected
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance
 
@@ -94,7 +95,7 @@ def test_pre_merge_rows(state, contained, want):
 
 
 def test_merge_args_squash():
-    got = auto_merge.merge_args("squash", URL, SHA, "Fix x", 42, "Co-Authored-By: A <a@b>")
+    got = forge_github.merge_args("squash", URL, SHA, "Fix x", 42, "Co-Authored-By: A <a@b>")
     assert got == [
         "pr", "merge", URL, "--squash", "--match-head-commit", SHA,
         "--subject=Fix x (#42)", "--body=Co-Authored-By: A <a@b>",
@@ -102,21 +103,21 @@ def test_merge_args_squash():
 
 
 def test_merge_args_rebase_has_no_subject():
-    got = auto_merge.merge_args("rebase", URL, SHA, "Fix x", 42, "Co-Authored-By: A <a@b>")
+    got = forge_github.merge_args("rebase", URL, SHA, "Fix x", 42, "Co-Authored-By: A <a@b>")
     assert got == ["pr", "merge", URL, "--rebase", "--match-head-commit", SHA]
 
 
 def test_merge_args_title_is_one_element():
-    got = auto_merge.merge_args("merge", URL, SHA, "--admin\n; rm -rf ~", 1, "T")
+    got = forge_github.merge_args("merge", URL, SHA, "--admin\n; rm -rf ~", 1, "T")
     assert len([a for a in got if a.startswith("--subject=")]) == 1
     assert not {"--admin", "--auto", "--delete-branch"} & set(got)
 
 
 def test_merge_args_refuses_bad_input():
     with pytest.raises(ValueError):
-        auto_merge.merge_args("admin", URL, SHA, "T", 1, "")
+        forge_github.merge_args("admin", URL, SHA, "T", 1, "")
     with pytest.raises(ValueError):
-        auto_merge.merge_args("squash", URL, "HEAD", "T", 1, "")
+        forge_github.merge_args("squash", URL, "HEAD", "T", 1, "")
 
 
 def test_merged_here():
@@ -355,13 +356,13 @@ def test_vuln_changed_starts_at_the_last_merge_the_runner_pushed(flow_repo, gh_a
 def test_paused_before_merge_never_merges(flow_repo, gh, monkeypatch):
     gh.play(PASS)
     run = to_ship(flow_repo, merging("bug"))
-    real = ci_lane.pr_merge_state
+    real = forge_github.GitHubForge.pr_merge_state
 
-    def pausing(worktree, url):
+    def pausing(self, worktree, url):
         run_control.pause(run, "me")
-        return real(worktree, url)
+        return real(self, worktree, url)
 
-    monkeypatch.setattr(ci_lane, "pr_merge_state", pausing)
+    monkeypatch.setattr(forge_github.GitHubForge, "pr_merge_state", pausing)
     assert go(flow_repo, run) == "paused"
     assert not merges(gh)
 
@@ -395,15 +396,16 @@ def test_reentry_after_ready_still_merges(flow_repo, gh, monkeypatch):
 def play_states(monkeypatch, *states: tuple[str, str]) -> list[int]:
     """GitHub's `(mergeable, mergeStateStatus)` for each read of the merge state, the last pair repeating; the count of
     reads is the returned list's one element. The head, title and state stay what the fake `gh` says."""
-    real = ci_lane.pr_merge_state
+    real = forge_github.GitHubForge.pr_merge_state
     reads = [0]
 
-    def read(worktree, url):
+    def read(self, worktree, url):
         mergeable, merge_state = states[min(reads[0], len(states) - 1)]
         reads[0] += 1
-        return replace(real(worktree, url), mergeable=mergeable, merge_state=merge_state)
+        return replace(real(self, worktree, url), mergeable=mergeable, merge_state=merge_state)
 
-    monkeypatch.setattr(ci_lane, "pr_merge_state", read)
+    # the method, not the module function: only the ci step reads through it, as before
+    monkeypatch.setattr(forge_github.GitHubForge, "pr_merge_state", read)
     return reads
 
 

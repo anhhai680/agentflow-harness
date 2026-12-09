@@ -16,10 +16,11 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from agentflow import finished, pack, route, sources, work_source
+from agentflow import finished, forge, pack, route, sources, work_source
 from agentflow.config import ON_UNKNOWN_VALUES, Config, Phase, Step, check_lane, for_lane, resolve_model
 from agentflow.doubt import RECONCILE_ONLY
-from agentflow.gitops import GhError, changed_files, gh_json
+from agentflow.forge import HostError
+from agentflow.gitops import changed_files
 from agentflow.guards import path_matches
 from agentflow.state import SLUG_PARAMS, slugify
 
@@ -283,8 +284,7 @@ def _plan_unchecked(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
 
 
 def _merged_heads(ctx: Ctx) -> set[str]:
-    prs = gh_json(["pr", "list", "--state", "merged", "--json", "headRefName", "--limit", "200"], cwd=ctx.repo)
-    return {str(pr.get("headRefName", "")) for pr in prs or []}
+    return forge.for_repo(ctx.repo, ctx.cfg).merged_branches(ctx.repo, 200)
 
 
 def _modules_done(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
@@ -317,7 +317,7 @@ def _modules_done(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
         return True, "done: " + ", ".join(f"{dep} ({done[dep]})" for dep in node.deps)
     try:
         heads = _merged_heads(ctx)
-    except GhError as exc:
+    except HostError as exc:
         return None, f"gh failed: {exc}"
     template = ctx.cfg.project.branch.replace("{lane}", "feature")
     unmerged = [
@@ -349,13 +349,9 @@ def _branch_merged(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
     if not branch:
         return None, "no branch to look for"
     try:
-        prs = gh_json(
-            ["pr", "list", "--head", branch, "--state", "merged", "--json", "number,mergedAt", "--limit", "1"],
-            cwd=ctx.repo,
-        )
-    except GhError as exc:
+        merged = forge.for_repo(ctx.repo, ctx.cfg).branch_merged(ctx.repo, branch)
+    except HostError as exc:
         return None, f"gh failed: {exc}"
-    merged = bool(prs)
     return merged, f"{branch} {'is merged' if merged else 'has no merged pull request'}"
 
 

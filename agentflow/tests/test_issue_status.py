@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import config, issue_status, pipeline, run_control
+from agentflow import config, issue_status, pipeline, run_control, tracker_github
 from agentflow.config import ConfigError, Issue
 from agentflow.feature_lane import render_pr_body
-from agentflow.intake import ISSUE_FIELDS
 from agentflow.pipeline import RunOptions, dry_run, start
 from agentflow.run_control import ControlError
 from agentflow.state import TERMINAL
+from agentflow.tracker_github import ISSUE_FIELDS
 
 BIN = Path(__file__).resolve().parent / "bin"
 LABEL = "agentflow:in-progress"
@@ -490,7 +490,7 @@ def test_an_unlinked_pr_is_linked_through_the_api(flow_repo, gh, monkeypatch):
     after = after_create(gh)
     first = after.index(["pr", "view", PR_URL, "--json", CLOSING_QUERY])
     view = after.index(["issue", "view", "7", "--json", "id"])
-    mutation = after.index(["api", "graphql", "-f", f"query={issue_status.LINK_MUTATION}",
+    mutation = after.index(["api", "graphql", "-f", f"query={tracker_github.LINK_MUTATION}",
                             "-f", "issue=I_fake7", "-f", "pr=PR_fake"])
     again = after.index(["pr", "view", PR_URL, "--json", "closingIssuesReferences"])
     assert first < view < mutation < again
@@ -500,7 +500,7 @@ def test_an_unlinked_pr_is_linked_through_the_api(flow_repo, gh, monkeypatch):
 
 
 def test_the_mutation_is_the_constant_from_the_spec():
-    assert issue_status.LINK_MUTATION == (
+    assert tracker_github.LINK_MUTATION == (
         "mutation($issue: ID!, $pr: ID!) { addCloseIssueReferences(input: {issueId: $issue, pullRequestIds: [$pr]})"
         " { clientMutationId } }")
 
@@ -538,7 +538,7 @@ def test_a_bad_issue_node_id_never_reaches_an_argv(flow_repo, gh, monkeypatch):
 
 def test_a_reply_that_is_not_json_is_a_failure(flow_repo, gh, monkeypatch):
     run = begin_ship(flow_repo, monkeypatch)
-    monkeypatch.setattr(issue_status, "_gh_out", lambda repo, args: "not json")
+    monkeypatch.setattr(tracker_github, "_gh_out", lambda repo, args: "not json")
     run.emit("pr_opened", url=PR_URL, key="ship/finish")
     issue_status.link(run)
     assert [e["action"] for e in flow_repo.events(run, "issue_status_failed")] == ["link"]
@@ -547,7 +547,7 @@ def test_a_reply_that_is_not_json_is_a_failure(flow_repo, gh, monkeypatch):
 
 def test_deeply_nested_json_is_a_failure(flow_repo, gh, monkeypatch):
     run = begin_ship(flow_repo, monkeypatch)
-    monkeypatch.setattr(issue_status, "_gh_out", lambda repo, args: "[" * 100000 + "]" * 100000)
+    monkeypatch.setattr(tracker_github, "_gh_out", lambda repo, args: "[" * 100000 + "]" * 100000)
     run.emit("pr_opened", url=PR_URL, key="ship/finish")
     issue_status.link(run)
     assert [e["action"] for e in flow_repo.events(run, "issue_status_failed")] == ["link"]

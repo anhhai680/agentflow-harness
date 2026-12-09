@@ -40,12 +40,24 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
-from agentflow import backlog_file, claim_sync, claims, finished, intake, module_queue, sources, vuln, work_source
+from agentflow import (
+    backlog_file,
+    claim_sync,
+    claims,
+    finished,
+    intake,
+    module_queue,
+    sources,
+    tracker,
+    vuln,
+    work_source,
+)
 from agentflow.backlog_file import BacklogItem
 from agentflow.conditions import first_phase_with_work, make_ctx
 from agentflow.config import check_lane
 from agentflow.events import EventLog, nfc
-from agentflow.gitops import GhError, commit_at, fetch_remote_branch, gh_json, sync_branch
+from agentflow.forge import HostError
+from agentflow.gitops import commit_at, fetch_remote_branch, sync_branch
 from agentflow.state import TERMINAL, Run, list_runs, runs_root
 from agentflow.views import lane_first_phase, lane_phases
 
@@ -69,8 +81,6 @@ ISSUE_RESPONSIBILITY = "GitHub issue #{number}"  # its capability-map row's resp
 ISSUES_MAX = 100  # the most synced issues the Backlog shows
 ALL_ISSUES = "*"  # an `issues.sync_label` that syncs every open issue, whatever its labels
 TITLE_MAX = 200
-ISSUE_LIST_FIELDS = "number,title,labels,url,blockedBy,blocking"
-ISSUE_LIST_FIELDS_OLD = "number,title,labels,url"  # what a `gh` without the relationship fields can list
 REFS_MAX = 100  # more nodes than this, or a `totalCount` above the nodes kept, is an incomplete list
 REF_URL_MAX = 512
 ISSUE_URL = re.compile(r"https://[A-Za-z0-9.-]+(?::\d{1,5})?/[\w.-]+/[\w.-]+/issues/(\d+)")
@@ -580,11 +590,6 @@ def _parse_issues(cfg: Config, reply: Any, *, with_deps: bool = True) -> list[di
     return out
 
 
-def _old_gh(exc: GhError) -> bool:
-    """Whether `gh` failed because it does not know a `--json` field (one older than the relationship fields)."""
-    return "unknown json field" in str(exc).lower()
-
-
 def _synced_words(label: str) -> str:
     """How the board names the synced set: open issues `labelled 'x'`, or no words for `*` (every open issue)."""
     return "" if label == ALL_ISSUES else f" labelled {label!r}"
@@ -600,20 +605,10 @@ def sync_issues(cfg: Config, repo: Path) -> str:
         if _load_state(repo).get("issues_label"):
             _save_state(repo, issues=[], issues_label="", issues_note="")
         return ""
-    old_gh = False
-    which = [] if label == ALL_ISSUES else ["--label", label]
     try:
-        try:
-            reply = gh_json(["issue", "list", *which, "--state", "open", "--json", ISSUE_LIST_FIELDS,
-                             "--limit", str(ISSUES_MAX)], cwd=repo)
-        except GhError as exc:
-            if not _old_gh(exc):
-                raise
-            old_gh = True  # a `gh` without the relationship fields: ask once more for the rest
-            reply = gh_json(["issue", "list", *which, "--state", "open", "--json", ISSUE_LIST_FIELDS_OLD,
-                             "--limit", str(ISSUES_MAX)], cwd=repo)
+        reply, old_gh = tracker.for_repo(repo, cfg).open_issues(repo, None if label == ALL_ISSUES else label, ISSUES_MAX)
         issues = _parse_issues(cfg, reply, with_deps=not old_gh)
-    except (GhError, OSError, ValueError, TypeError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
+    except (HostError, OSError, ValueError, TypeError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
         note = f"GitHub issues not updated: {_reason(exc)}"
         _save_state(repo, issues_note=note)
         return note
@@ -665,18 +660,16 @@ def sync_alerts(cfg: Config, repo: Path) -> str:
         return ""
     floor = cfg.vuln.min_severity
     try:
-        listing = gh_json(["api", f"{vuln.ALERTS_API}?state=open&severity={vuln.severity_query(floor)}"
-                           f"&per_page={vuln.ALERTS_MAX}"], cwd=repo)
+        listing = vuln.list_open_alerts(repo, floor)
         groups, skipped = vuln.group_alerts(listing, floor)
-    except (GhError, OSError, ValueError, TypeError, RecursionError) as exc:  # AlertError is a ValueError
+    except (HostError, OSError, ValueError, TypeError, RecursionError) as exc:  # AlertError is a ValueError
         note = f"Dependabot alerts not updated: {_reason(exc)}"
         _save_state(repo, alerts_note=note)
         return note
     notes = []
     try:
-        prs = gh_json(["pr", "list", "--author", "app/dependabot", "--state", "open", "--json", "number,title",
-                       "--limit", "100"], cwd=repo)
-    except (GhError, OSError, ValueError, TypeError, RecursionError):
+        prs = vuln.open_dependabot_prs(repo)
+    except (HostError, OSError, ValueError, TypeError, RecursionError):
         prs = []
         notes.append("Dependabot pull requests not read")
     for group in groups:
@@ -812,16 +805,9 @@ def _taken_now(cfg: Config, repo: Path, number: str) -> str | None:
     asked once more for the state and labels alone, and the cached decision on the blockers stands."""
     if not cfg.issues.sync_label:
         return None
-    old_gh = False
     try:
-        try:
-            reply = gh_json(["issue", "view", number, "--json", "state,labels,blockedBy"], cwd=repo)
-        except GhError as exc:
-            if not _old_gh(exc):
-                raise
-            old_gh = True
-            reply = gh_json(["issue", "view", number, "--json", "state,labels"], cwd=repo)
-    except (GhError, OSError, ValueError, RecursionError):
+        reply, old_gh = tracker.for_repo(repo, cfg).issue_status_facts(repo, number)
+    except (HostError, OSError, ValueError, RecursionError):
         return None  # the run's own intake asks GitHub again and stops on a real failure
     if not isinstance(reply, dict):
         return None

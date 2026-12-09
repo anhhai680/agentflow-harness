@@ -13,10 +13,10 @@ from conftest import land_on_origin, run_git
 from test_ci import BIN, FAIL, FIX, PASS, PIPE, Gh, go, to_ship
 from test_ci import URL as CI_URL
 
-from agentflow import ci_lane, gitops, hitl, pipeline, pr_sync, pr_sync_run, run_control, slots, state, sync_lane, views
+from agentflow import ci_lane, forge_github, gitops, hitl, pipeline, pr_sync, pr_sync_run, run_control, slots, state, sync_lane, views
 from agentflow.config import PR_SYNC_PIPELINE, RETRO_PIPELINE
 from agentflow.flow import main
-from agentflow.gitops import MergeState
+from agentflow.forge import MergeState
 from agentflow.pipeline import RunOptions
 from agentflow.state import Run, list_runs, runs_root
 
@@ -351,9 +351,8 @@ def hub(monkeypatch, flow_repo, run, *pairs, draft=False, state="OPEN", head=Non
         return MergeState(mergeable, merge_state, head or origin_head(flow_repo, run), "t", 42, state, draft,
                           run.state["branch"] if branch is None else branch)
 
-    monkeypatch.setattr(pr_sync_run, "pr_merge_state", read)
-    monkeypatch.setattr(ci_lane, "pr_merge_state", read)
-    monkeypatch.setattr(ci_lane, "pr_head", lambda _cwd, _url: head or origin_head(flow_repo, run))
+    monkeypatch.setattr(forge_github, "pr_merge_state", read)
+    monkeypatch.setattr(forge_github, "pr_head", lambda _cwd, _url: head or origin_head(flow_repo, run))
     return seen
 
 
@@ -614,7 +613,7 @@ def test_record_exception_ends_failed_and_frees_lock(flow_repo, gh, monkeypatch)
         raise RuntimeError("boom")
 
     monkeypatch.setattr(ci_lane.CILane, "watch_ci", boom)
-    monkeypatch.setattr(pr_sync_run, "pr_merge_state", lambda *_a, **_k: MergeState(
+    monkeypatch.setattr(forge_github, "pr_merge_state", lambda *_a, **_k: MergeState(
         "CONFLICTING", "DIRTY", origin_head(flow_repo, run), "t", 42, "OPEN", False, run.state["branch"]))
     with pytest.raises(RuntimeError):
         sync_prs(flow_repo)

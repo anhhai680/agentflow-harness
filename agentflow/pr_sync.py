@@ -5,7 +5,7 @@ It reads each run's `(state, events)` (events as dicts, the run's own log) and t
 records, one list per record in creation order. A run's events it uses are `pr_opened` (`url`, `sha`),
 `pr_marked_ready`, `pr_merged`, `pr_updated`, `ci_round`, `base_synced` and `auto_merge_synced` (`sha`). A
 record's are `pr_synced` (`sha`), `ci_round` (`sha`), `pr_sync_finished` (`outcome`), `hitl_approved` and
-`run_cancelled` (`reason`). `pr_sync_run` acts on what it decides; `gitops` supplies the `MergeState` it judges.
+`run_cancelled` (`reason`). `pr_sync_run` acts on what it decides; `forge_github` supplies the `MergeState` it judges.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from agentflow.config import ASK_PIPELINE, RETRO_PIPELINE
 
 if TYPE_CHECKING:
     from agentflow.config import Config
-    from agentflow.gitops import MergeState
+    from agentflow.forge import MergeState
 
 SKIP_REASONS = ("closed", "draft", "branch", "head_moved", "declined", "unknown", "mergeable", "waiting")
 

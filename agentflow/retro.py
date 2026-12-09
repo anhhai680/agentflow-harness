@@ -53,13 +53,14 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import pack, safeio, views, workspace
+from . import forge, pack, safeio, views, workspace
 from .agents import ADAPTERS, make_agents
 from .conditions import fmt, make_ctx
 from .config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, worktrees_root
 from .events import EventLog, nfc, parse_iso
-from .gitops import (CommitRejected, GhError, GitError, NothingToCommit, add_worktree, blob_at, branch_exists,
-                     commit_lessons, create_draft_pr, git_state, head, push, tree_state)
+from .forge import HostError
+from .gitops import (CommitRejected, GitError, NothingToCommit, add_worktree, blob_at, branch_exists,
+                     commit_lessons, git_state, head, push, tree_state)
 from .hitl import FACT_MAX, ResultError, clean_fact, raise_hitl
 from .lanes import READ_ONLY_NOTE, Executor, build_prompt
 from .lessons import (_LEADING, BODY_MAX, CORRELATION_NOTE, ENGINE_PREFIX, FILE_MAX, RUN_ERRORS, SOURCE, Lesson, effects,
@@ -1216,8 +1217,8 @@ class _Retro:
         safeio.write_text(body_file, pr_body(self.repo, cfg, self.digest, checked, self.today))
         title = PR_TITLE.format(n=n, date=self.today.isoformat())
         try:
-            url = create_draft_pr(worktree, cfg.project.fork_from, branch, title, body_file)
-        except GhError as exc:
+            url = forge.for_repo(self.repo, cfg).create_draft_pr(worktree, cfg.project.fork_from, branch, title, body_file)
+        except HostError as exc:
             return self.stop(f"pushed {branch} but could not open the PR: {exc}")
         run.emit("pr_opened", url=url)
         run.emit("run_finished", summary=f"opened {url}")

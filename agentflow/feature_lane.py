@@ -100,8 +100,8 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import (backlog_file, backlog_writes, carry, constraint, finding_issues, overlays, park, precedent,
-                       route, sizing, sources, verification, vuln, waves)
+from agentflow import (backlog_file, backlog_writes, carry, constraint, finding_issues, forge, overlays, park,
+                       precedent, route, sizing, sources, tracker, verification, vuln, waves)
 from agentflow.autonomy import (
     AUTO_BY, FORBIDDEN, GUARD_KIND, PRECEDENT_BY, Resolver, as_finding, blocking_of, finding_line, queues)
 from agentflow.commit_checks import foreign_commits, runner_head
@@ -110,15 +110,14 @@ from agentflow.config import Config, Phase, Step, brief_files, carry_limits, for
 from agentflow.conformance import audit, ci_stands_in, clean_tree, render_section
 from agentflow.doubt import RECONCILE
 from agentflow.flow_control import current_refine, halted, refine_note_block, refine_subject
+from agentflow.forge import HostError
 from agentflow.gates import deferred_full, failure_report, gates_ok, record_results, run_gates_reusing
 from agentflow.gitops import (
     CommitRejected,
-    GhError,
     GitError,
     NothingToCommit,
     changed_since,
     commit,
-    create_draft_pr,
     dirty_paths,
     drop_shelf,
     head,
@@ -128,7 +127,6 @@ from agentflow.gitops import (
     shelf_ref,
     shelve,
     unshelve,
-    update_pr_body,
 )
 from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import (
@@ -145,6 +143,7 @@ from agentflow.issue_status import link
 
 if TYPE_CHECKING:
     from agentflow.state import Run
+    from agentflow.tracker import Tracker
 
 Outcome = Literal["done", "skipped", "stopped"]
 Settled = Literal["done", "parked", "stopped"]
@@ -1423,16 +1422,16 @@ class FeatureLane:
             url = str(early[-1]["url"])
             try:
                 push(self.worktree, branch, sha=sha)
-                update_pr_body(self.worktree, url, body)
-            except (GitError, GhError) as exc:
+                forge.for_repo(self.run.repo, self.cfg).update_pr_body(self.worktree, url, body)
+            except (GitError, HostError) as exc:
                 raise_hitl(self.cfg, self.run, "blocked", key, f"Could not push {branch} or update {url}: {exc}")
                 return "stopped"
             self.run.emit("pr_updated", url=url, key=key, sha=sha)
         else:
             try:
                 push(self.worktree, branch, sha=sha)
-                url = create_draft_pr(self.worktree, target, branch, self._pr_title(), body)
-            except (GitError, GhError) as exc:
+                url = forge.for_repo(self.run.repo, self.cfg).create_draft_pr(self.worktree, target, branch, self._pr_title(), body)
+            except (GitError, HostError) as exc:
                 raise_hitl(self.cfg, self.run, "blocked", key, f"Could not push {branch} or open the pull request: {exc}")
                 return "stopped"
             self.run.emit("pr_opened", url=url, key=key, sha=sha)  # the pushed head `ci` watches and reviews
@@ -1471,7 +1470,8 @@ class FeatureLane:
             sha = head(self.worktree)
             body = self.write_pr_body(early=True)  # before the push: a body that cannot be written pushes nothing
             push(self.worktree, branch, sha=sha)
-            url = create_draft_pr(self.worktree, self.cfg.project.fork_from, branch, self._pr_title(), body)
+            url = forge.for_repo(self.run.repo, self.cfg).create_draft_pr(
+                self.worktree, self.cfg.project.fork_from, branch, self._pr_title(), body)
         except Exception as exc:  # noqa: BLE001 - not KeyboardInterrupt or SystemExit, which still end the runner
             self.run.emit("early_pr_failed", phase=phase, reason=clean_fact(str(exc) or type(exc).__name__))
             return
@@ -1859,11 +1859,12 @@ def _security_advisory(run: Run) -> str | None:
     return _section("Security advisory", lines) if lines else None
 
 
-def issue_line(params: dict) -> str | None:
-    """`Refs #N` for an epic, `Closes #N` for any other issue, else None. It depends on `params` alone."""
+def issue_line(params: dict, host: Tracker) -> str | None:
+    """The tracker's closing line (`Refs #N` for an epic, `Closes #N` for any other issue), else None. It depends on
+    `params` and the tracker, which only words the line."""
     if not params.get("issue"):
         return None
-    return f"{'Refs' if params.get('issue_epic') else 'Closes'} #{params['issue']}"
+    return host.closing_line(str(params["issue"]), bool(params.get("issue_epic")))
 
 
 def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) -> str:
@@ -1897,7 +1898,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) ->
     parts = [
         EARLY_LINE if early else None,
         f"Opened by agentflow run `{run.id}` ({state.get('pipeline')}) from branch `{branch}`.",
-        issue_line(state.get("params") or {}),
+        issue_line(state.get("params") or {}, tracker.for_repo(run.repo)),
         _security_advisory(run),
         f"Marked done after `{marked['phase']}` by {marked['by']}: the phases under Skipped steps did not run."
         if marked else None,

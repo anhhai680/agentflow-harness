@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentflow import ci_lane
-from agentflow.gitops import GhError
+from agentflow import ci_lane, forge_github
+from agentflow.forge_github import GhError
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance, start
 from agentflow.run_control import pause
@@ -259,7 +259,7 @@ def test_checks_that_never_settle_stop(flow_repo, gh):
 def test_a_pause_ends_the_wait_and_a_resume_picks_it_up(flow_repo, gh, monkeypatch):
     gh.play(PENDING, PASS)
     run = to_ship(flow_repo, PATIENT)
-    real = ci_lane.pr_checks
+    real = forge_github.pr_checks
     state = {"n": 0}
 
     def once(worktree, url):
@@ -268,7 +268,7 @@ def test_a_pause_ends_the_wait_and_a_resume_picks_it_up(flow_repo, gh, monkeypat
             pause(run, "me")
         return real(worktree, url)
 
-    monkeypatch.setattr("agentflow.ci_lane.pr_checks", once)
+    monkeypatch.setattr("agentflow.forge_github.pr_checks", once)
     assert go(flow_repo, run) == "paused"
     assert not gh.did("pr", "ready", URL)
     assert advance(run, flow_repo.cfg, RunOptions()) == "done"
@@ -291,7 +291,7 @@ def test_a_failed_ready_call_stops_rather_than_finishing(flow_repo, gh, monkeypa
     def refuse(worktree, url):
         raise GhError("not allowed")
 
-    monkeypatch.setattr("agentflow.ci_lane.mark_pr_ready", refuse)
+    monkeypatch.setattr("agentflow.forge_github.mark_pr_ready", refuse)
     assert go(flow_repo, run) == "waiting_human"
     assert "could not be marked ready" in run.state["waiting"]["summary"]
 
@@ -464,7 +464,7 @@ def test_no_checks_forever_during_the_watch_gives_up(flow_repo, gh, clock):
 def test_an_exception_during_the_watch_ends_the_hold(flow_repo, gh, clock, monkeypatch):
     gh.play(PENDING)
     run = to_ship(flow_repo, WATCH)
-    real = ci_lane.pr_checks
+    real = forge_github.pr_checks
     calls = {"n": 0}
 
     def third_fails(worktree, url):
@@ -473,7 +473,7 @@ def test_an_exception_during_the_watch_ends_the_hold(flow_repo, gh, clock, monke
             raise RuntimeError("boom")
         return real(worktree, url)
 
-    monkeypatch.setattr("agentflow.ci_lane.pr_checks", third_fails)
+    monkeypatch.setattr("agentflow.forge_github.pr_checks", third_fails)
     with pytest.raises(RuntimeError, match="boom"):
         go(flow_repo, run)
     assert len(flow_repo.events(run, "run_hold_ended")) == 1
@@ -484,7 +484,7 @@ def test_an_exception_during_the_watch_ends_the_hold(flow_repo, gh, clock, monke
 def test_a_pause_ends_the_ci_watch(flow_repo, gh, clock, monkeypatch):
     gh.play(PENDING, PENDING, PENDING, PASS)
     run = to_ship(flow_repo, WATCH)
-    real = ci_lane.pr_checks
+    real = forge_github.pr_checks
     state = {"n": 0}
 
     def third(worktree, url):
@@ -493,7 +493,7 @@ def test_a_pause_ends_the_ci_watch(flow_repo, gh, clock, monkeypatch):
             pause(run, "me")
         return real(worktree, url)
 
-    monkeypatch.setattr("agentflow.ci_lane.pr_checks", third)
+    monkeypatch.setattr("agentflow.forge_github.pr_checks", third)
     assert go(flow_repo, run) == "paused"
     assert len(flow_repo.events(run, "run_held")) == 1 and len(flow_repo.events(run, "run_hold_ended")) == 1
     assert not gh.did("pr", "ready", URL)

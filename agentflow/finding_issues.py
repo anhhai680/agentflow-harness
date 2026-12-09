@@ -103,14 +103,6 @@ def labels(finding: dict) -> list[str]:
     return [LABEL, f"severity:{_severity(finding)}"]
 
 
-def create_argv(title: str, body_path: str, labels: list[str]) -> list[str]:
-    """The `gh` argv that opens the issue: the body comes from a file, never from the command line."""
-    argv = ["issue", "create", "--title", title, "--body-file", body_path]
-    for label in labels:
-        argv += ["--label", label]
-    return argv
-
-
 def issue_number(url: str) -> int:
     """The issue number of the URL `gh issue create` printed; raises `ValueError` for anything but an issue's URL."""
     match = ISSUE_URL.fullmatch(url.strip())

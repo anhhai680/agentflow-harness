@@ -11,7 +11,7 @@ import pytest
 import test_ci
 from test_ci import FIX, FIXED, LINK, PASS, PIPE, URL, change, go, to_ship
 
-from agentflow import ci_lane
+from agentflow import ci_lane, forge_github
 
 gh = test_ci.gh  # the fake `gh` fixture of the `ci` step's tests
 CI ={**PIPE, "verify": {"evidence": "ci", "ci_checks": ["tests"]}}
@@ -80,13 +80,13 @@ def test_failed_named_check_goes_to_fix(flow_repo, gh, api, monkeypatch):
     gh.play(PASS)
     api.runs(check(conclusion="failure"))
     seen: list[str] = []
-    real = ci_lane.check_runs_at
+    real = forge_github.check_runs_at
 
     def read(worktree, sha):  # the first commit's check fails, a later commit's passes
         seen.append(sha)
         return real(worktree, sha) if sha == seen[0] else [check()]
 
-    monkeypatch.setattr(ci_lane, "check_runs_at", read)
+    monkeypatch.setattr(forge_github, "check_runs_at", read)
     run = to_ship(flow_repo, CI, acts={FIX: [change()]})
     assert go(flow_repo, run) == "done"
     [fix] = flow_repo.events(run, "ci_round")
@@ -151,7 +151,7 @@ def test_never_merge_while_waiting_ci(flow_repo, gh, api):
 def test_fix_runs_affected_and_forbids_ci_paths(flow_repo, gh, api, monkeypatch):
     gh.play(PASS)
     api.runs(check(conclusion="failure"))
-    monkeypatch.setattr(ci_lane, "job_log", lambda worktree, job: "FAILED tests/test_x.py::test_y - assert 0")
+    monkeypatch.setattr(forge_github, "job_log", lambda worktree, job: "FAILED tests/test_x.py::test_y - assert 0")
     gate = {"gates": {"ok": {"affected": {"run": "true {paths}", "paths": ["tests/**"]}}}}
     build = {"write": {"fixed.txt": "ok\n", "tests/test_x.py": "def test_y():\n    pass\n"},
              "result": FIXED["result"]}
@@ -167,14 +167,14 @@ def test_fix_gates_run_at_the_affected_tier_over_the_failed_paths(flow_repo, gh,
     gh.play(PASS)
     api.runs(check(conclusion="failure"))
     seen: list[str] = []
-    real = ci_lane.check_runs_at
+    real = forge_github.check_runs_at
 
     def read(worktree, sha):
         seen.append(sha)
         return real(worktree, sha) if sha == seen[0] else [check()]
 
-    monkeypatch.setattr(ci_lane, "check_runs_at", read)
-    monkeypatch.setattr(ci_lane, "job_log", lambda worktree, job: "FAILED tests/test_x.py::test_y - assert 0")
+    monkeypatch.setattr(forge_github, "check_runs_at", read)
+    monkeypatch.setattr(forge_github, "job_log", lambda worktree, job: "FAILED tests/test_x.py::test_y - assert 0")
     gate = {"gates": {"ok": {"affected": {"run": "true {paths}", "paths": ["tests/**"]}}}}
     build = {"write": {"fixed.txt": "ok\n", "tests/test_x.py": "def test_y():\n    pass\n"},
              "result": FIXED["result"]}
@@ -188,13 +188,13 @@ def test_fix_step_without_gates_runs_unscoped(flow_repo, gh, api, monkeypatch):
     gh.play(PASS)
     api.runs(check(conclusion="failure"))
     seen: list[str] = []
-    real = ci_lane.check_runs_at
+    real = forge_github.check_runs_at
 
     def read(worktree, sha):
         seen.append(sha)
         return real(worktree, sha) if sha == seen[0] else [check()]
 
-    monkeypatch.setattr(ci_lane, "check_runs_at", read)
+    monkeypatch.setattr(forge_github, "check_runs_at", read)
     replace = ci_lane.replace
     monkeypatch.setattr(ci_lane, "replace", lambda step, **kw: replace(step, **kw, gates=None))  # `gates:` left out
     run = to_ship(flow_repo, CI, acts={FIX: [change()]})
