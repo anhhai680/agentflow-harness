@@ -352,7 +352,7 @@ git commit -m "Store Envoy endpoints as gw route nodes and count them in graph s
   - `same_template(a: str, b: str) -> bool`: equal segment count, each pair equal or either `:`.
   - Pair notes: `short_prefix N`, `gateway_rows_cut N`, `cluster_unresolved N`, appended in that order after the existing notes, only when N > 0.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def ep(prefix, match="prefix", rewrite="", cluster="bff-service", path="envoy.yaml", line=3):
@@ -406,20 +406,20 @@ def test_both_steps_spend_the_http_work_budget(monkeypatch): ...   # HTTP_WORK p
 def test_a_direct_pair_makes_no_row_through_a_rewrite(): ...    # Offer bff + Ask web call /v1/b-x/list → no row (Q6)
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_links_gateway.py --import-mode=prepend -q`
 Expected: FAIL (`cannot import name 'GatewayEndpoint'`)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 A `_GatewayJoins(offer, ask, clusters)` built only with `declared`, beside `_HttpJoins`: it exposes `count`, `first(cap) -> list[Row]` and `notes()` like `_HttpJoins` (`agentflow/graph_link.py:302`), so `link`'s total, cap and sort code take it unchanged. Step 8: distinct checked `call:` wants (`split_key(key, CALL)`), endpoints grouped by file in `(path, line)` order, each endpoint's prefix checked with `endpoint_prefix_ok` and `safe_path(path)`; an endpoint with fewer than `CROSS_LITERALS` literal segments is skipped and counted once per endpoint in `short_prefix`. Step 9: for each ask endpoint, `clusters.get(cluster, "")`; `""` counts `cluster_unresolved`, another id skips silently; the routes of `offer.http` (checked with `split_key(key, HTTP)`, sorted `(path, key)`) whose template `segments_hold(rewrite or prefix, template, whole=False)`. Charge each endpoint and each route compared to a shared `HTTP_WORK` counter; past it, stop and give no further row. A `Row` of step 9 has `package_path=""` and `via=gw_key(match, prefix)`. Add `via` as the last tie-breaker of `_order`.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: the command of Step 2 and `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_link.py --import-mode=prepend -q`. Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/graph_link.py agentflow/tests/test_graph_links_gateway.py
