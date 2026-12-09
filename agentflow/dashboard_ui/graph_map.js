@@ -60,7 +60,7 @@ const MAP_NO_COLOUR = "graph-c-none";
 const GRAIN_NAMES = ["grpc", "http", "message", "module", "package", "proto"];  // graph_links.GRAINS, in name order
 const ROLE_ORDER = ["service", "web", "library", "contracts", "deploy"];         // graph_choices.ROLES, same order
 const NO_ROLE = "no role";
-const LANG_BADGES = { csharp: "C#", typescript: "TS", tsx: "TS", javascript: "JS", python: "Py", go: "Go", java: "Jv" };
+const LANG_BADGES = { "csharp": "C#", "typescript": "TS", "tsx": "TS", "javascript": "JS", "python": "Py", "go": "Go", "java": "Jv" };
 
 const mapOwn = (obj, name) => Object.prototype.hasOwnProperty.call(obj, name);
 
