@@ -349,7 +349,7 @@ Commit: `git add agentflow/dashboard_ui/graph.js agentflow/tests/test_dashboard_
 - Modify: `docs/agentflow-issue-131-proposal.md` (Amendments, after item 9 at `:671-672`), `docs/agentflow-playbook.md:1798`, `CLAUDE.md:157`, `CHANGELOG.md`, `pyproject.toml:7`, `agentflow/pack.py:27`
 - Test: `agentflow/tests/test_packaging.py`, `agentflow/tests/test_portability.py`
 
-- [ ] **Step 1: Write the text**
+- [x] **Step 1: Write the text**
 
 - K9e proposal: add item `10. **Count nodes replaced** (issue #149).` saying Amendment 3's count nodes and §5's "Count nodes" bullet are replaced by `docs/agentflow-issue-149-proposal.md`'s `uses`: the count on the entity, its label line and radius, and "Show the N places". Edit no earlier text.
 - Playbook `:1798`: replace "Every other entity shows its code only as one `N code` node." with a sentence saying every entity carries "used in N places" (a ` (used in N places)` mark in Mermaid, a label line on the map), is drawn larger the more places use it, and that its panel's **Show the N places** draws that entity with its code.
@@ -357,12 +357,12 @@ Commit: `git add agentflow/dashboard_ui/graph.js agentflow/tests/test_dashboard_
 - `CHANGELOG.md` under `## [Unreleased]` → `### Changed`: one line, e.g. "The Domain view puts each entity's usage count on the entity (`uses` in the diagram JSON, a ` (used in N places)` Mermaid mark, a map label line and radius, and **Show the N places** in its panel) instead of drawing a separate `N code` node per entity."
 - Version: `3.56` → `3.57` in `pyproject.toml` and `ENGINE_VERSION`; rename `## [Unreleased]` to `## [3.57] - 2026-12-09` and add a fresh empty `## [Unreleased]` above it. If `main` already has `3.57` when this lands, bump past it.
 
-- [ ] **Step 2: Run the checks**
+- [x] **Step 2: Run the checks**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: all pass. Then `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 `git add docs/agentflow-issue-131-proposal.md docs/agentflow-playbook.md CLAUDE.md CHANGELOG.md pyproject.toml agentflow/pack.py` — "Document the domain entities' usage count and release 3.57".
 

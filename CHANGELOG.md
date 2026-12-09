@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.57] - 2026-12-09
+
+### Changed
+
+- The Domain view puts each entity's usage count on the entity (`uses` in the diagram JSON, a ` (used in N places)` Mermaid mark, a map label line and radius, and **Show the N places** in its panel) instead of drawing a separate `N code` node per entity.
+
 ## [3.56] - 2026-12-09
 
 ### Fixed
