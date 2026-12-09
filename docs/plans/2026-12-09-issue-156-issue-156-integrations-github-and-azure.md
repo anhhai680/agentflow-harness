@@ -383,7 +383,7 @@ Security (section 6 is the checklist): fixed origin; each path segment `quote(sa
 
 `Retry-After`: a whole number of seconds 0–60 waits that long; above 60 waits 60; anything else (an HTTP date, a negative, text) does not retry. One retry at most.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_url_layout` — a request to `["git", "repositories", "r"]` with `query={"x": "1"}` reaches the fake at `/contoso/Fabrikam/_apis/git/repositories/r` with `api-version=7.1&x=1`; `project=False` drops `/Fabrikam`.
   - `test_hostile_project_is_one_segment` — project `a/../b`-free but with `?`, `#`, space and `%` (allowed by `parse_connections`), and a path segment `../x`: the fake sees each as one percent-encoded segment.
   - `test_redirect_is_refused` — a 302 to a second fake → `AdoError(kind="refused", status=None)` and the second fake logged no request.
@@ -396,14 +396,14 @@ Security (section 6 is the checklist): fixed origin; each path segment `quote(sa
   - `test_seam_rules` — `AGENTFLOW_ADO_BASE` of `http://localhost:1/`, `https://127.0.0.1:1/`, `http://10.0.0.1:1/`, `http://127.0.0.1:0/`, `http://127.0.0.1:1/x`, or any value without `AGENTFLOW_TESTING=1` → ignored (`base_url` is `https://dev.azure.com/<org>/`) and `seam_ignored()` true; the exact form with testing on → `http://127.0.0.1:<port>/<org>/`, `seam_ignored()` false; unset → false.
   - `test_body_is_json_for_post_only` — `POST` with `body={"query": "..."}` arrives with `Content-Type: application/json`; `GET` with `body` raises `ValueError` before any request.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_ado_http.py`
 Expected: FAIL, `ModuleNotFoundError`.
 
-- [ ] **Step 3: Implement `fake_ado.py`, then `ado_http.py`.** The depth guard is a recursive walk after `json.loads` plus the `RecursionError` catch `backlog.py` uses.
+- [x] **Step 3: Implement `fake_ado.py`, then `ado_http.py`.** The depth guard is a recursive walk after `json.loads` plus the `RecursionError` catch `backlog.py` uses.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_ado_http.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
