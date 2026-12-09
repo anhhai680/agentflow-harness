@@ -1227,6 +1227,41 @@ def test_status_counts_calls(workspace, capsys, monkeypatch):
     assert code == 0 and re.fullmatch(r"files \d+ · nodes \d+ · edges \d+ · routes \d+ · calls 1", out.splitlines()[1])
 
 
+def test_status_shows_the_unresolved_and_no_client_counts():
+    meta = {"commit": "a" * 40}
+    lines = graph_report.status_lines(meta, {"files": 3, "calls": 2, "calls_unresolved": 4, "calls_no_client": 1}, 0.0)
+    assert "· calls 2 · calls_unresolved 4 · calls_no_client 1" in lines[1]
+    both = graph_report.status_lines(meta, {"files": 3, "calls_unresolved": 4, "endpoints": 5}, 0.0)
+    assert both[1].endswith(" · calls_unresolved 4 · endpoints 5")
+    assert "calls_unresolved" not in graph_report.status_lines(meta, {"files": 3}, 0.0)[1]
+    assert "calls_no_client" not in graph_report.status_lines(meta, {"files": 3, "calls_unresolved": 1}, 0.0)[1]
+    data = graph_report.status_json(meta, {"files": 3}, 0.0)
+    assert (data["calls_unresolved"], data["calls_no_client"]) == (0, 0)
+    data = graph_report.status_json(meta, {"calls_unresolved": 4, "calls_no_client": 1}, 0.0)
+    assert (data["calls_unresolved"], data["calls_no_client"]) == (4, 1)
+
+
+def test_graph_show_and_status_list_a_resolved_call(repo, capsys):
+    need_grammars()
+    files = {
+        "Urls/ActionUrl.cs": b'public static class ActionUrl { public const string List = "/v1/x/listbyids?{0}"; }\n',
+        "Svc.cs": (b'public class Svc { HttpClient _h; public Task A() => _h.GetAsync(ActionUrl.List);'
+                   b' public Task B() { var u = ActionUrl.List; u += "x"; return _h.GetAsync(u); } }\n'),
+        "Api/XController.cs": (b'[ApiController]\n[Route("v1/x")]\npublic class XController : ControllerBase '
+                               b'{ [HttpGet("listbyids")] public IActionResult ListByIds() => Ok(); }\n')}
+    for name, data in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_bytes(data)
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", "add the client")
+    assert graph(capsys, "graph", "build")[0] == 0
+    code, out = graph(capsys, "graph", "show", "Svc.cs")
+    assert code == 0 and "calls GET /v1/x/listbyids (line 1)" in out
+    code, out = graph(capsys, "graph", "status", "--json")
+    data = json.loads(out)
+    assert code == 0 and data["calls_unresolved"] == 1 and data["calls"] >= 1
+
+
 def test_status_shows_behind_and_dropped(repo, capsys):
     assert graph(capsys, "graph", "build")[0] == 0
     code, out = graph(capsys, "graph", "status")

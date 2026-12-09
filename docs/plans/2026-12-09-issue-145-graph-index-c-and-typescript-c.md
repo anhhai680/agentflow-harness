@@ -1119,7 +1119,7 @@ Expected: PASS
   - **`graph show <file>`** lists a resolved call as `calls GET /v1/x/listbyids (line N)`, through `calls_of` with
     no change of its own.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_status_shows_the_unresolved_and_no_client_counts():
@@ -1140,19 +1140,19 @@ def test_graph_show_and_status_list_a_resolved_call(tmp_path, capsys):
 Write the second test with the CLI helpers `test_graph_cli.py` already uses to build a repository and call
 `flow.main`. Its assertions are the two comment lines.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py -k "unresolved or resolved_call" --import-mode=prepend -q`
 Expected: FAIL with `KeyError: 'calls_unresolved'`
 
-- [ ] **Step 3: Implement the status text and JSON keys**
+- [x] **Step 3: Implement the status text and JSON keys**
 
-- [ ] **Step 4: Run the CLI tests**
+- [x] **Step 4: Run the CLI tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_view.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 8
 
