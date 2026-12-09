@@ -238,7 +238,7 @@ Expected: PASS. Then run ruff.
 - Consumes: `graph_walk.link_unit` (Task 1), `REPO_ATTRS` `role` (Task 2), `graph_choices.role` and the `Aggregate` fields (Task 3).
 - Produces: `_repo_attrs(links, members, aggs) -> dict[str, dict]` (same signature). Each value also holds `"role": str`, and its `links_<grain>` values are distinct-unit counts.
 
-- [ ] **Step 1: Write the failing tests.** Call `graph_view._repo_attrs` directly with a hand-made `graph_links.LinkSet` (built as in `test_graph_walk.py:532`), `Member`s and `Aggregate`s made with `dataclasses.replace(graph_choices.EMPTY, readable=True, ...)`:
+- [x] **Step 1: Write the failing tests.** Call `graph_view._repo_attrs` directly with a hand-made `graph_links.LinkSet` (built as in `test_graph_walk.py:532`), `Member`s and `Aggregate`s made with `dataclasses.replace(graph_choices.EMPTY, readable=True, ...)`:
 
 ```python
 def test_a_repository_with_routes_is_service():   # server_routes=3 -> attrs["repo:api"]["role"] == "service"
@@ -254,19 +254,19 @@ def test_links_per_grain_are_distinct_counts():
 
 Extend `test_repo_attrs_are_flat_and_use_the_member_id` (:551) to expect the `role` key. The existing `test_a_share_none_sibling_is_never_opened`/`test_a_corrupt_or_slow_sibling_gives_zeros` must keep passing, and the corrupt sibling now also has `role == ""`.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_view.py --import-mode=prepend -q -k "repo_attrs or role or service or web or library or deploy or imported or distinct or sibling"`
 Expected: FAIL (no `role`, row counts).
 
-- [ ] **Step 3: Implement.** Over the same filtered rows, collect `units: dict[tuple[str, str], set]` keyed `(side, grain)` and filled with `link_unit(r)` for both sides, plus `imported: set[str]` of `r.provider` for grain `module` or `package`. Send `links_<grain> = len(units.get((member.id, grain), ()))` and `"role": graph_choices.role(agg, member.id in imported)`. Update the docstring.
+- [x] **Step 3: Implement.** Over the same filtered rows, collect `units: dict[tuple[str, str], set]` keyed `(side, grain)` and filled with `link_unit(r)` for both sides, plus `imported: set[str]` of `r.provider` for grain `module` or `package`. Send `links_<grain> = len(units.get((member.id, grain), ()))` and `"role": graph_choices.role(agg, member.id in imported)`. Update the docstring.
 
-- [ ] **Step 4: Run the tests again**
+- [x] **Step 4: Run the tests again**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_view.py agentflow/tests/test_dashboard.py --import-mode=prepend -q`
 Expected: PASS. Then run ruff.
 
-- [ ] **Step 5: Commit:** `Send each repository's role and distinct link counts on the repos view`
+- [x] **Step 5: Commit:** `Send each repository's role and distinct link counts on the repos view`
 
 ---
 

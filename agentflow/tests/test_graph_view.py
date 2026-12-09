@@ -13,6 +13,7 @@ import sqlite3
 import threading
 import urllib.parse
 from contextlib import nullcontext
+from pathlib import Path
 
 import pytest
 import test_graph_build
@@ -23,6 +24,7 @@ import test_graph_workspace
 from agentflow import (
     dashboard,
     graph_card,
+    graph_choices,
     graph_diagram,
     graph_links,
     graph_refresh,
@@ -565,9 +567,65 @@ def test_repo_attrs_are_flat_and_use_the_member_id(workspace, monkeypatch):
     assert (lib["files"], lib["routes"], lib["language"]) == (files, routes, language)
     assert re.fullmatch(r"[0-9a-f]{8}", lib["commit"]) and re.fullmatch(r"\d{4}-\d\d-\d\d", lib["indexed_on"])
     assert lib["has_pack"] is True
-    assert sum(lib[f"links_{g}"] for g in graph_links.GRAINS) == sum(
+    assert lib["role"] in graph_choices.ROLES + ("",)
+    assert sum(lib[f"links_{g}"] for g in graph_links.GRAINS) <= sum(  # distinct units, so never more than the rows
         1 for r in test_graph_workspace.links().rows if workspace.lib_id in (r.consumer, r.provider)
         and r.consumer != r.provider)
+
+
+def _hand_attrs(rows, **aggs):
+    """`graph_view._repo_attrs` for repositories `lib` and `app` with hand-made rows and aggregates (a keyword per id)."""
+    from agentflow.graph_workspace import Member
+
+    def repo(rid):
+        return graph_links.RepoRow(rid, rid, "a" * 40, "2026-12-05T00:00:00Z", "d")
+
+    links = graph_links.LinkSet({"lib": repo("lib"), "app": repo("app")}, {}, tuple(rows))
+    members = [Member(rid, rid, Path("/x/" + rid), True, True, "interface", True, True) for rid in ("lib", "app")]
+    full = {rid: dataclasses.replace(graph_choices.EMPTY, readable=True, **aggs.get(rid, {})) for rid in ("lib", "app")}
+    return graph_view._repo_attrs(links, members, full)
+
+
+def _row(grain, key, path="a.py", confidence="exact"):
+    from agentflow.graph_link import Row
+
+    return Row("lib", "lib/" + path, "lib/pyproject.toml", key, grain, "app", "app/" + path, 3, confidence)
+
+
+def test_a_repository_with_routes_is_service():
+    attrs = _hand_attrs([], lib=dict(files=3, routes=3, server_routes=3, langs=(("python", 3),)))
+    assert attrs["repo:lib"]["role"] == "service"
+
+
+def test_a_repository_with_only_screens_is_web():
+    attrs = _hand_attrs([], app=dict(files=4, routes=4, screen_routes=4, langs=(("typescript", 4),)))
+    assert attrs["repo:app"]["role"] == "web"
+
+
+def test_a_repository_others_import_is_library():
+    rows = [_row("module", "py:toylib.a")]
+    attrs = _hand_attrs(rows, lib=dict(files=2, langs=(("python", 2),)), app=dict(files=2, langs=(("python", 2),)))
+    assert attrs["repo:lib"]["role"] == "library"
+    assert attrs["repo:app"]["role"] == ""  # it consumes, nothing consumes it
+
+
+def test_a_repository_of_only_manifests_is_deploy():
+    attrs = _hand_attrs([], lib=dict(files=2, manifests=2, langs=(("manifest", 2),)))
+    assert attrs["repo:lib"]["role"] == "deploy"
+
+
+def test_an_http_row_does_not_make_a_provider_imported():
+    rows = [_row("http", "http:GET:/x")]
+    attrs = _hand_attrs(rows, lib=dict(files=2, langs=(("python", 2),)), app=dict(files=2, langs=(("python", 2),)))
+    assert attrs["repo:lib"]["role"] == ""
+
+
+def test_links_per_grain_are_distinct_counts():
+    rows = [_row("module", f"py:toylib.m{i}", path=f"m{i % 2}.py") for i in range(6)]
+    rows += [_row("http", "http:GET:/x", path=f"h{i}.py") for i in range(3)]
+    attrs = _hand_attrs(rows)
+    assert attrs["repo:app"]["links_module"] == 2 and attrs["repo:lib"]["links_module"] == 2
+    assert attrs["repo:lib"]["links_http"] == 1 and attrs["repo:app"]["links_http"] == 1
 
 
 def test_a_share_none_sibling_is_never_opened(workspace, monkeypatch):
@@ -596,7 +654,7 @@ def test_a_corrupt_or_slow_sibling_gives_zeros(workspace, monkeypatch):
     status, body = repos_body(workspace, monkeypatch)
     assert status == 200
     lib = next(n["attrs"] for n in body["nodes"] if n["kind"] == "repo" and n["attrs"]["id"] == workspace.lib_id)
-    assert (lib["files"], lib["language"], lib["commit"]) == (0, "", "")
+    assert (lib["files"], lib["language"], lib["commit"], lib["role"]) == (0, "", "", "")
     monkeypatch.setattr(graph_view, "AGGREGATE_S", 0)
     status, body = repos_body(workspace, monkeypatch)
     assert status == 200
