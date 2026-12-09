@@ -737,7 +737,8 @@ def test_dump_is_the_same_whatever_order_the_store_was_built_in(tmp_path):
     first, second = fill(["a.py", "b.py"]), fill(["b.py", "a.py"])
     first["meta"], second["meta"] = [], []
     assert first == second
-    assert set(first) == {"meta", "files", "facts", "provides", "wants", "nodes", "edges", "ignore_files", "search"}
+    assert set(first) == {"meta", "files", "facts", "provides", "wants", "nodes", "edges", "ignore_files", "search",
+                          "resolved_calls", "resolve_counts"}
     assert len(first["search"]) == 3
 
 
@@ -1565,3 +1566,75 @@ def test_link_key_fits_takes_a_gw_key_for_http(key, ok):
     assert gs.link_key_fits(key, "http") is ok
     assert gs.link_key_fits(key, "grpc") is False
     assert gs.link_key_fits(key, "message") is False
+
+
+# --- K9f: the calls a file's call sites resolve to ---
+
+
+def test_resolved_calls_round_trip_and_are_checked_on_read(conn):
+    gs.set_resolved(conn, "Svc.cs", [Call("GET", "/v1/x/listbyids", 4, "client")],
+                    {"calls_unresolved": 2, "calls_no_client": 1, "other": 9, "calls_zero": 0})
+    conn.execute("INSERT INTO resolved_calls VALUES ('Svc.cs', 'FETCH', '/v1/x', 5), ('Svc.cs', 'GET', '/v1/x?k=1', 6),"
+                 " ('Svc.cs', 'GET', '/v1/y', 0), ('Svc.cs', 'GET', '/v1/z', 10000001)")
+    assert gs.resolved_of(conn, "Svc.cs") == (Call("GET", "/v1/x/listbyids", 4, "client"),)
+    assert gs.resolved_of(conn, "Other.cs") == ()
+    assert {name for (name,) in conn.execute("SELECT name FROM resolve_counts")} == {"calls_unresolved", "calls_no_client"}
+    counts = gs.counts(conn)
+    assert (counts["calls_unresolved"], counts["calls_no_client"]) == (2, 1)
+    gs.drop_file(conn, "Svc.cs")
+    assert gs.resolved_of(conn, "Svc.cs") == () and "calls_unresolved" not in gs.counts(conn)
+    assert "calls_no_client" not in gs.counts(conn)
+
+
+def test_set_resolved_replaces_the_paths_rows_and_honours_the_cap(conn):
+    gs.set_resolved(conn, "A.cs", [Call("GET", "/a/b", 1, "client"), Call("POST", "/a/c", 2, "client")], {"calls_unresolved": 3})
+    gs.set_resolved(conn, "B.cs", [Call("GET", "/b/b", 1, "client")], {})
+    gs.set_resolved(conn, "A.cs", [Call("GET", "/a/d", 7, "client")], {})
+    assert gs.resolved_of(conn, "A.cs") == (Call("GET", "/a/d", 7, "client"),)
+    assert gs.resolved_of(conn, "B.cs") == (Call("GET", "/b/b", 1, "client"),)
+    assert "calls_unresolved" not in gs.counts(conn)
+    gs.set_resolved(conn, "A.cs", [Call("GET", f"/a/{n}", n + 1, "client") for n in range(5)], {})
+    assert [c.path for c in gs.resolved_of(conn, "A.cs", 2)] == ["/a/0", "/a/1"]
+
+
+def test_a_store_without_the_tables_reads_as_none():
+    conn = sqlite3.connect(":memory:")
+    assert gs.resolved_of(conn, "Svc.cs") == ()
+
+
+def test_counts_sum_the_notes_of_the_workers_unresolved_sites(conn):
+    conn.executemany("INSERT INTO files (path, blob, mode, lang, state, version, note) VALUES (?, 'b', '100644', 'csharp', 'indexed', '4', ?)",
+                     [("A.cs", "calls_unresolved: 2; cut calls to 5"), ("B.cs", "calls_unresolved: 3"),
+                      ("C.cs", "calls_unresolved: 9999999999"), ("D.cs", "xcalls_unresolved: 4; calls_unresolved: x")])
+    gs.set_resolved(conn, "A.cs", [], {"calls_unresolved": 4})
+    assert gs.counts(conn)["calls_unresolved"] == 2 + 3 + 4
+
+
+def test_const_and_wrap_keys_never_link():
+    for key in ("const:csharp:ActionUrl.List", "wrap:js:get/1"):
+        assert all(not gs.link_key_fits(key, grain) for grain in ("http", "module", "package", "proto"))
+        assert gs._wanted_key(key) is None
+
+
+def test_set_wants_and_set_provides_replace_one_side(conn):
+    gs.set_keys(conn, "A.cs", {"p1"}, {"w1"})
+    gs.set_wants(conn, "A.cs", {"w2", "w3"})
+    assert gs.provided_by(conn, "A.cs") == {"p1"} and gs.wanting(conn, {"w1", "w2", "w3"}) == {"A.cs"}
+    assert gs.wanting(conn, {"w1"}) == set()
+    gs.set_provides(conn, "A.cs", {"p2"})
+    assert gs.provided_by(conn, "A.cs") == {"p2"} and gs.wanting(conn, {"w2"}) == {"A.cs"}
+
+
+def test_calls_of_merges_the_resolved_calls_even_with_no_facts_row(conn):
+    _call_file("A.cs", "csharp", Call("GET", "/users/:", 30, "client"))(conn)
+    gs.set_resolved(conn, "A.cs", [Call("GET", "/v1/x", 12, "client"), Call("GET", "/users/:", 5, "client")], {})
+    assert gs.calls_of(conn, "A.cs") == [("call:GET:/users/:", 5), ("call:GET:/v1/x", 12)]
+    gs.set_resolved(conn, "NoFacts.cs", [Call("GET", "/v1/y", 3, "client")], {})
+    assert gs.calls_of(conn, "NoFacts.cs") == [("call:GET:/v1/y", 3)]
+
+
+def test_ask_reads_a_resolved_calls_line(conn):
+    _call_file("A.cs", "csharp")(conn)
+    gs.set_resolved(conn, "A.cs", [Call("GET", "/v1/x/listbyids", 8, "client")], {})
+    gs.set_wants(conn, "A.cs", {"call:GET:/v1/x/listbyids"})
+    assert [(w.key, w.line) for w in gs.ask(conn, "r").wants if w.key.startswith("call:")] == [("call:GET:/v1/x/listbyids", 8)]

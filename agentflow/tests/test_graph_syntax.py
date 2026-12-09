@@ -12,7 +12,14 @@ import pytest
 
 from agentflow import graph_model as gm
 from agentflow import graph_parse, graph_syntax
+from agentflow.graph_model import Arg, CallSite, Part
 from agentflow.graph_parse import Parser
+
+HOLE = Part("hole", "")
+
+
+def ref(name: str) -> Part:
+    return Part("ref", name)
 
 
 @pytest.fixture(scope="module")
@@ -143,8 +150,8 @@ def test_a_broken_file_keeps_what_was_found(exact):
 
 def test_the_locked_worker_offers_the_pinned_grammars(exact):
     assert exact.mode in ("offline", "locked")
-    assert exact.languages["typescript"] == "6+0.23.2"
-    assert exact.languages["tsx"] == "6+0.23.2" and exact.languages["javascript"] == "6+0.25.0"
+    assert exact.languages["typescript"] == "7+0.23.2"
+    assert exact.languages["tsx"] == "7+0.23.2" and exact.languages["javascript"] == "7+0.25.0"
     assert {"python", "markdown", "manifest"} <= set(exact.languages)
 
 
@@ -155,7 +162,7 @@ def test_the_script_lock_is_used_inside_a_project_of_its_own(exact, tmp_path):
     (project / "pyproject.toml").write_text('[project]\nname = "other"\nversion = "0"\ndependencies = ["requests"]\n')
     out = subprocess.run(graph_parse.worker_argv(exact.mode), input=b"", capture_output=True, cwd=project,
                          env=graph_parse.worker_env(), timeout=120)
-    assert json.loads(out.stdout.splitlines()[0])["languages"]["typescript"] == "6+0.23.2"
+    assert json.loads(out.stdout.splitlines()[0])["languages"]["typescript"] == "7+0.23.2"
     assert sorted(p.name for p in project.iterdir()) == ["pyproject.toml"]
 
 
@@ -253,7 +260,7 @@ def test_a_grammar_without_a_walker_is_not_offered():
 
 
 def test_the_locked_worker_offers_all_five_tree_sitter_languages_exactly(exact):
-    assert exact.languages["java"] == "2+0.23.5" and exact.languages["csharp"] == "5+0.24.0"
+    assert exact.languages["java"] == "2+0.23.5" and exact.languages["csharp"] == "6+0.24.0"
     assert exact.languages["go"] == "2+0.25.0"
     assert not any(gm.is_coarse(exact.languages[lang]) for lang in ("typescript", "tsx", "javascript", "java", "csharp", "go"))
 
@@ -395,12 +402,13 @@ def test_fetch_lines_and_other_path_shapes(exact):
     src = 'const a = 1;\nfetch("/a/b");\nawait fetch("/u/" + id + "/x");\nfetch(url);\nfetch(obj.url);\nfetch(build());\nfetch(...args);\nfoo`a/b`;\n'
     f = _http(exact, "javascript", src, "w.js")
     assert [(c.method, c.path, c.line) for c in f.calls] == [("GET", "/a/b", 2), ("GET", "/u/:/x", 3)]
-    assert f.notes == ()  # a bare name, member, call or spread is silent
+    assert f.notes == ("calls_unresolved: 3",)  # a bare name, a call with no constant and a spread are counted
+    assert f.sites == (CallSite("", "GET", (Arg(0, (ref("obj.url"),)),), 5),)  # a member chain is a reference, pending
 
 
 def test_a_path_with_no_literal_text_is_counted(exact):
     f = _http(exact, "javascript", 'fetch(`${x}`);\nfetch(a + b);\nfetch(`${a}${b}`);\nfetch(url);\n', "w.js")
-    assert f.calls == () and f.notes == ("calls_skipped: 3",)
+    assert f.calls == () and f.notes == ("calls_skipped: 3", "calls_unresolved: 1")
 
 
 def test_axios_and_supertest_need_their_import(exact):
@@ -455,7 +463,8 @@ def test_a_template_with_many_parts_is_skipped(exact):
 
 def test_only_a_plus_chain_is_a_path_and_a_non_literal_method_value_is_any(exact):
     f = _http(exact, "javascript", 'fetch("/a/b" - x);\nfetch("/c/d", { method: `P${x}` });\nfetch("/e/f", { "method": "delete" });\n', "w.js")
-    assert [(c.method, c.path) for c in f.calls] == [("ANY", "/c/d"), ("DELETE", "/e/f")] and f.notes == ()
+    assert [(c.method, c.path) for c in f.calls] == [("ANY", "/c/d"), ("DELETE", "/e/f")]
+    assert f.notes == ("calls_unresolved: 1",)  # `"/a/b" - x` is no path expression: counted, no call
 
 
 def test_an_unknown_literal_method_is_counted(exact):
@@ -476,7 +485,8 @@ def test_hostile_nesting_around_calls_is_linear_and_still_found(exact):
     t0 = time.monotonic()
     f = _http(exact, "javascript", deep, "w.js")
     assert time.monotonic() - t0 < LINEAR_S
-    assert [c.path for c in f.calls] == ["/c/d"] and f.notes == ()  # a parenthesised path is no path expression
+    assert [c.path for c in f.calls] == ["/c/d"]
+    assert f.notes == ("calls_unresolved: 1",)  # 3000 parentheses are past what is unwrapped: no path, counted
     nest = "fetch(" * 3000 + '"/a/b"' + ")" * 3000 + ";\n"
     f = _http(exact, "javascript", nest, "w.js")
     assert f.calls == () or all(c.path == "/a/b" for c in f.calls)
@@ -497,10 +507,20 @@ def test_the_http_reader_imports_only_the_standard_library_and_the_graph_vocabul
         lines = fh.read().splitlines()
     assert not any("yaml" in line or "tree_sitter" in line for line in lines)
     assert [line for line in lines if line.startswith(("from agentflow", "import agentflow"))] == [
-        "from agentflow.graph_bind import (", "from agentflow.graph_http import (",
-        "from agentflow.graph_model import ROUTE_METHODS, SIGNATURE_MAX, Call, Import, Route, ident, rpc_path_ok, text"]
+        "from agentflow.graph_bind import (", "from agentflow.graph_http import (", "from agentflow.graph_model import (",
+        "from agentflow.graph_paths_script import ("]
     with open(graph_syntax.__file__, encoding="utf-8") as fh:
         assert "from agentflow.graph_http_script import read as read_http" in fh.read().splitlines()
+
+
+def test_the_path_reader_imports_only_the_standard_library_and_the_graph_vocabulary():
+    import agentflow.graph_paths_script as ps
+
+    with open(ps.__file__, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    assert not any("yaml" in line or "tree_sitter" in line for line in lines)
+    assert [line for line in lines if line.startswith(("from agentflow", "import agentflow"))] == [
+        "from agentflow.graph_http import (", "from agentflow.graph_model import ("]
 
 
 def test_javascript_decorators_inside_a_method_and_a_doc_above_them(exact):
@@ -509,3 +529,227 @@ def test_javascript_decorators_inside_a_method_and_a_doc_above_them(exact):
     f = _http(exact, "javascript", js, "j.js")
     assert [(r.method, r.path, r.name, r.line, r.doc) for r in f.routes] == [
         ("GET", "/js/p/q", "J.h", 5, "Reads one."), ("POST", "/js/p/q", "J.h", 5, "Reads one.")]
+
+
+# --- constants, path arguments and call sites (issue 145) ---
+
+URL_API = '''export const ConfigUrlApi = {
+  Urls: { ListByIds: "/v1/x/listbyids", Item: `/v1/x/item`, Deep: { A: { B: "/v1/too/deep" } } },
+  Mime: "application/json",
+} as const;
+export const ROOT = "/v1/root";
+export class Paths { static readonly Health = "/v1/x/health"; }
+'''
+
+
+def test_ts_constants(exact):
+    f = _http(exact, "typescript", URL_API, "url-api.ts")
+    assert {(c.name, c.value, c.shape) for c in f.consts} == {
+        ("ConfigUrlApi.Urls.ListByIds", "/v1/x/listbyids", "path"), ("ConfigUrlApi.Urls.Item", "/v1/x/item", "path"),
+        ("ROOT", "/v1/root", "path"), ("Paths.Health", "/v1/x/health", "path")}
+    assert f.notes == ()
+
+
+def test_only_a_static_readonly_literal_or_a_module_const_is_a_constant(exact):
+    src = ('const A = "/v1/a" + "/b";\nlet B = "/v1/b";\nconst C = fn("/v1/c");\nconst D = "/v1/" + x;\n'
+           'class K { static X = "/v1/x"; static readonly Y = "/v1/y"; readonly Z = "/v1/z"; static readonly W = f("/v1/w"); }\n'
+           'const E = { ...rest, ["k"]: "/v1/k", "q-r": "/v1/q", s: "/v1/s", t() { return "/v1/t"; }, "ok_1": "/v1/o" };\n'
+           'function inner() { const F = "/v1/f"; return F; }\n')
+    f = _http(exact, "typescript", src, "k.ts")
+    assert {(c.name, c.value) for c in f.consts} == {("A", "/v1/a/b"), ("K.Y", "/v1/y"), ("E.s", "/v1/s"), ("E.ok_1", "/v1/o")}
+
+
+def test_a_constant_with_a_shape_that_is_no_path_is_never_stored(exact):
+    f = _http(exact, "typescript", 'export const MIME = "application/json";\nexport const O = { a: "key", b: "/v1/b" };\n', "m.ts")
+    assert [(c.name, c.value) for c in f.consts] == [("O.b", "/v1/b")]
+
+
+def test_a_url_constant_keeps_its_path_and_a_duplicate_name_is_no_constant(exact):
+    src = 'export class A { static readonly U = "https://h.example/v1/u"; }\nexport class A { static readonly U = "/v1/other"; }\nexport const V = "/v1/v";\n'
+    f = _http(exact, "typescript", src, "d.ts")
+    assert [(c.name, c.value, c.shape) for c in f.consts] == [("V", "/v1/v", "path")]
+
+
+PRODUCT = '''import { ConfigUrlApi as Api, ROOT } from "../config/url-api";
+export class ProductService extends BaseService {
+  static readonly Own = "/v1/x/own";
+  list() { return this.get(Api.Urls.ListByIds); }
+  add(body: unknown) { const u = Api.Urls.Item; return this.post(u, body); }
+  item(id: string) { return this.get(`${ROOT}/items/${id}`); }
+  own() { return fetch(this.Own); }
+}
+'''
+
+
+def test_ts_sites(exact):
+    f = _http(exact, "typescript", PRODUCT, "product.service.ts")
+    assert set(f.sites) == {
+        CallSite("get", "", (Arg(0, (ref("ConfigUrlApi.Urls.ListByIds"),)),), 4),
+        CallSite("post", "", (Arg(0, (ref("ConfigUrlApi.Urls.Item"),)), Arg(1, (HOLE,))), 5),
+        CallSite("get", "", (Arg(0, (ref("ROOT"), Part("text", "/items/"), HOLE)),), 6),
+        CallSite("", "GET", (Arg(0, (ref("ProductService.Own"),)),), 7)}
+    assert f.calls == () and len(f.sites) == 4
+
+
+def test_a_known_client_call_with_a_pending_path_is_a_site_with_its_verb(exact):
+    src = ('import axios from "axios";\nimport { U } from "./u";\n'
+           'export const a = () => axios.delete(U.Base + "/x");\n'
+           'export const b = (id: string) => fetch(U.Base, { method: "post", body: id });\n')
+    f = _http(exact, "typescript", src, "c.ts")
+    assert f.sites == (CallSite("", "DELETE", (Arg(0, (ref("U.Base"), Part("text", "/x"))),), 3),
+                       CallSite("", "POST", (Arg(0, (ref("U.Base"),)),), 4))
+    assert f.calls == ()
+
+
+def test_a_known_client_call_with_a_literal_path_stays_the_k3c_call(exact):
+    src = 'import axios from "axios";\nconst u = "/v1/local";\nfunction f(id: string) { const p = "/v1/p"; axios.get("/v1/a/" + id); axios.get(p); fetch(`/v1/b/${id}`); }\n'
+    f = _http(exact, "typescript", src, "k.ts")
+    assert [(c.method, c.path, c.line) for c in f.calls] == [("GET", "/v1/a/:", 3), ("GET", "/v1/p", 3), ("GET", "/v1/b/:", 3)]
+    assert f.sites == () and f.notes == ()
+
+
+def test_a_known_client_call_whose_path_is_no_reference_is_counted_unresolved(exact):
+    src = ('import axios from "axios";\nfunction f(url: string, urls: string[], ...rest: string[]) {\n'
+           '  axios.get(url); axios.get(urls[0]); axios.get(...rest); fetch(make(1, 2, 3, 4, 5, 6, 7, 8, 9));\n}\n')
+    f = _http(exact, "typescript", src, "u.ts")
+    # `axios.get(url)` passes the parameter on: a forwarding call, which records nothing (and `f` has a rest parameter, so no wrapper)
+    assert f.calls == () and f.sites == () and f.wrappers == () and f.notes == ("calls_unresolved: 3",)
+
+
+def test_a_spread_argument_records_no_site(exact):
+    src = 'import { U } from "./u";\nfunction f(args: string[]) { go(U.Base, ...args); go(...args, U.Base); go(U.Base); }\n'
+    f = _http(exact, "typescript", src, "s.ts")
+    assert f.sites == (CallSite("go", "", (Arg(0, (ref("U.Base"),)),), 2),)
+
+
+def test_a_call_with_more_than_eight_arguments_or_no_path_records_no_site(exact):
+    src = ('import { U } from "./u";\nfunction f() { go(U.A, 1, 2, 3, 4, 5, 6, 7, 8); go(1, 2); go("x", "y"); go(); go("/v1/lit", 2); }\n')
+    f = _http(exact, "typescript", src, "n.ts")
+    assert f.sites == (CallSite("go", "", (Arg(0, (Part("text", "/v1/lit"),)), Arg(1, (HOLE,))), 2),)
+
+
+def test_a_tagged_template_and_a_chain_call_record_no_site(exact):
+    src = 'import { U } from "./u";\nsql`${U.Base}`;\n(get)(U.Base);\nnew Thing(U.Base);\nfoo()(U.Base);\n'
+    f = _http(exact, "typescript", src, "t.ts")
+    assert f.sites == ()
+
+
+def test_a_helper_invocation_records_no_site_of_its_own_ts(exact):
+    src = 'import { U } from "./u";\nfunction a(x: string) { return fetch(link(U.Base, U.List, x)); }\n'
+    f = _http(exact, "typescript", src, "a.ts")
+    assert [s.name for s in f.sites] == [""] and f.sites[0].args[0].parts == (Part("helper", "U.Base,U.List"),)
+
+
+def test_a_router_registration_is_never_a_site(exact):
+    src = 'import express from "express";\nconst app = express();\napp.get("/v1/x/list", (req, res) => res.send());\n'
+    f = _http(exact, "javascript", src, "app.js")
+    assert f.sites == () and len(f.routes) == 1
+
+
+def test_a_closure_sees_its_own_parameters_and_locals_only(exact):
+    src = ('import { U } from "./u";\nexport function outer(base: string) {\n  const own = U.Own;\n'
+           '  return [1].map((own2) => go(base, own, own2));\n}\n')
+    f = _http(exact, "typescript", src, "c.ts")
+    assert f.sites == ()  # `base` and `own` are the outer function's: holes in the arrow, so nothing is pending or path-shaped
+
+
+def test_a_local_bound_twice_or_to_another_local_is_a_hole(exact):
+    src = ('import { U } from "./u";\nfunction f() {\n  const a = U.A; const b = a; const c = U.C;\n'
+           '  { const c = U.D; }\n  go(a, b, c);\n}\n')
+    f = _http(exact, "typescript", src, "l.ts")
+    assert f.sites == (CallSite("go", "", (Arg(0, (ref("U.A"),)), Arg(1, (HOLE,)), Arg(2, (HOLE,))), 5),)
+
+
+def test_an_optional_and_a_rest_and_a_destructured_parameter_are_holes(exact):
+    src = ('import { U } from "./u";\nfunction f(a?: string, b = U.B, ...r: string[]) { go(a, b, r); }\n'
+           'const g = ({ x }, y) => go(x, y, U.G);\nconst h = z => go(z, U.H);\n')
+    f = _http(exact, "typescript", src, "p.ts")
+    assert f.sites == (CallSite("go", "", (Arg(0, (HOLE,)), Arg(1, (HOLE,)), Arg(2, (ref("U.G"),))), 3),
+                       CallSite("go", "", (Arg(0, (HOLE,)), Arg(1, (ref("U.H"),))), 4))  # line 2: nothing pending, no site
+
+
+def test_a_50_deep_object_literal_is_one_pass(exact):
+    src = "export const O = " + "{ a: " * 50 + '"/v1/x"' + " }" * 50 + ";\n"
+    f, took = _timed(exact, "typescript", src.encode())
+    assert took < LINEAR_S and f.consts == ()
+
+
+def test_ten_thousand_ts_constants_are_cut(exact):
+    src = "".join(f'export const C{i} = "/v1/c{i}";\n' for i in range(N)).encode()
+    f, took = _timed(exact, "typescript", src)
+    assert took < 5 * LINEAR_S and len(f.consts) == gm.MAX_CONSTS and f"consts_cut: {N - gm.MAX_CONSTS}" in f.notes
+
+
+def test_a_wide_object_literal_is_read_up_to_the_member_cap(exact):
+    src = "export const O = {" + ",".join(f'm{i}: "/v1/m{i}"' for i in range(gm.CONST_MEMBERS + 5)) + "};\n"
+    f, took = _timed(exact, "typescript", src.encode())
+    assert took < 5 * LINEAR_S and len(f.consts) == gm.CONST_MEMBERS
+    assert "consts_cut: 5" in f.notes
+
+
+def test_ten_thousand_calls_with_references_are_cut_at_the_site_cap(exact):
+    src = 'import { U } from "./u";\n' + "".join(f"go(U.P{i});\n" for i in range(N))
+    f, took = _timed(exact, "typescript", src.encode())
+    assert took < 5 * LINEAR_S and len(f.sites) == gm.MAX_CALL_SITES and f"call_sites_cut: {N - gm.MAX_CALL_SITES}" in f.notes
+
+
+def test_a_deeply_nested_function_chain_is_read_in_linear_time(exact):
+    src = 'import { U } from "./u";\n' + "(() => { const a = U.A; " * 300 + "go(a);" + " })();" * 300 + "\n"
+    f, took = _timed(exact, "typescript", src.encode())
+    assert took < LINEAR_S
+
+
+def test_javascript_reads_the_same_constants_and_sites(exact):
+    src = ('import { U } from "./u";\nexport const K = { a: "/v1/a" };\n'
+           'export function f(id) { const p = U.P; return fetch(p + "/" + id); }\n')
+    f = _http(exact, "javascript", src, "j.js")
+    assert [(c.name, c.value) for c in f.consts] == [("K.a", "/v1/a")]
+    assert f.sites == (CallSite("", "GET", (Arg(0, (ref("U.P"), Part("text", "/"), HOLE)),), 3),)
+
+
+BASE = '''import { HttpClient } from "@angular/common/http";
+export class BaseService {
+  constructor(private http: HttpClient) {}
+  baseUrl = "";
+  get(url: string) { return this.http.get(this.baseUrl + url); }
+  post(url: string, body?: unknown) { return this.http.post(url, body); }
+  suffix(url: string) { return this.http.get(url + "/x"); }
+  rest(...urls: string[]) { return this.http.get(urls[0]); }
+}
+export function load(path: string) { return fetch(path, { method: "DELETE" }); }
+export const remove = (path: string, opts = {}) => fetch(path, { method: "PATCH" });
+export const any = (path: string, init: RequestInit) => fetch(path, init);
+'''
+
+
+def test_ts_wrappers(exact):
+    f = _http(exact, "typescript", BASE, "base.service.ts")
+    assert {(w.name, w.index, w.min_args, w.max_args, w.verb) for w in f.wrappers} == {
+        ("get", 0, 1, 1, "GET"), ("post", 0, 1, 2, "POST"), ("load", 0, 1, 1, "DELETE"),
+        ("remove", 0, 1, 2, "PATCH"), ("any", 0, 2, 2, "ANY")}
+    assert [(c.method, c.path) for c in f.calls] == [("GET", "/x")] and f.sites == ()
+
+
+def test_a_planted_get_with_every_arity_stays_bounded(exact):
+    src = "".join(f"export class G{n} {{ get(a: string{''.join(f', b{i}?: number' for i in range(n))}) {{ return fetch(a); }} }}\n"
+                  for n in range(9))
+    f, took = _timed(exact, "typescript", src.encode())
+    assert took < LINEAR_S and {(w.name, w.min_args, w.max_args) for w in f.wrappers} == {("get", 1, 1 + n) for n in range(8)}
+
+
+def test_a_rest_parameter_a_default_path_and_a_nested_function_are_no_wrapper(exact):
+    src = ('export function a(...p: string[]) { return fetch(p); }\n'
+           'export function b(p = "/x") { return fetch(p); }\n'
+           'export function c(p: string) { const d = (q: string) => fetch(q); return fetch(p); }\n'
+           'export function e(p: string, q: string) { fetch(p); return fetch(q); }\n'
+           'function f({ p }: { p: string }, q: string) { return fetch(q); }\n'
+           'class K { constructor(p: string) { fetch(p); } }\n')
+    f = _http(exact, "typescript", src)
+    assert {(w.name, w.index, w.min_args, w.max_args) for w in f.wrappers} == {("c", 0, 1, 1), ("f", 1, 2, 2)}
+
+
+def test_a_javascript_wrapper_and_a_function_expression_wrapper(exact):
+    src = ('const fx = function (path, opts) { return fetch(path, opts); };\n'
+           'export default class S { post(u) { return axios.post(u); } }\n')
+    f = _http(exact, "javascript", 'import axios from "axios";\n' + src, "j.js")
+    assert {(w.name, w.verb) for w in f.wrappers} == {("fx", "ANY"), ("post", "POST")}

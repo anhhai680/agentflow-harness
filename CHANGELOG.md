@@ -13,6 +13,22 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 - The engine's GitHub calls now go through the `forge` and `tracker` modules (`forge_github`, `tracker_github`, and `for_repo` to pick the host), with a remote URL parser and a test that no other engine module runs `gh`; nothing behaves differently, and `gitops`' re-exports of the moved names are removed in A2 (#155).
 
+## [3.61] - 2026-12-09
+
+### Added
+
+- The knowledge graph reads C# and TypeScript/JavaScript calls whose path is a constant (in another file of the same repository, through one local or one helper call) and calls through same-repository HTTP client wrappers; `graph status` shows `calls_unresolved` and `calls_no_client`. Wrappers from a shared library are still not read (#145).
+
+### Changed
+
+- Run `agentflow graph build --all` once after upgrading: C#, TypeScript, TSX and JavaScript files are parsed again.
+
+## [3.60] - 2026-12-09
+
+### Added
+
+- The Azure DevOps integration proposal (`docs/specs/agentflow-azure-devops-proposal.md`, approved): Azure Repos as a second forge, Azure Boards as a second tracker with claims on the work item, and an on/off switch per host, rolled out as slices A1–A9.
+
 ## [3.59] - 2026-12-09
 
 ### Added

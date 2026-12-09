@@ -16,14 +16,23 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from agentflow.graph_model import (
+    ARG_PARTS_MAX,
+    MAX_CALL_SITES,
     MAX_CALLS,
+    MAX_CONSTS,
     MAX_ROUTES,
+    MAX_WRAPPERS,
     MSG_NAME,
     ROUTE_METHODS,
     SIGNATURE_MAX,
+    SITE_TEXT,
     Call,
+    CallSite,
+    Const,
     Import,
+    Part,
     Route,
+    Wrapper,
     ident,
     route_path_ok,
     route_template,
@@ -131,6 +140,101 @@ def call_template(parts: Sequence[str | None]) -> str | None:
     if not route_path_ok(key) or not literal_segments(key):
         return None
     return key
+
+
+def path_shape(raw: str) -> str:
+    """How a string constant reads as a path: `path` when it starts with `/` or `~/`, `url` when it holds `://`, else ``."""
+    if raw.startswith(("/", "~/")):
+        return "path"
+    return "url" if "://" in raw else ""
+
+
+def const_value(raw: str) -> tuple[str, str] | None:
+    """A string constant's `(shape, key template)`, or None when it is no path (`path_shape` says ``) or the call-path
+    rules (`call_template`) leave no template with a literal segment. A leading `~/` is the web root and is dropped."""
+    shape = path_shape(raw)
+    if not shape:
+        return None
+    template = call_template([raw[1:] if raw.startswith("~/") else raw])
+    return None if template is None else (shape, template)
+
+
+_PLACEHOLDER = re.compile(r"\{[^{}]*\}")  # a written `{0}` or `{id}` inside a stored text part
+
+
+def clean_parts(parts: Sequence[Part]) -> tuple[Part, ...] | None:
+    """`parts` (a call's path argument) under the call-path rules, or None when nothing usable is left.
+
+    A first `text` part that starts with a scheme loses `scheme://authority`; a `://` in any other `text` part gives
+    None. Everything from the first `?` or `#` of a `text` part goes, and every later part with it. A `{...}` in a
+    `text` part, and each `/`-piece of one that is `token_shaped`, becomes a `hole`; adjacent holes merge and empty
+    texts go. None when a text then fails `SITE_TEXT`, more than `ARG_PARTS_MAX` parts remain, or none do. `ref` and
+    `helper` parts pass through."""
+    out: list[Part] = []
+    for i, part in enumerate(parts):
+        if part.kind != "text":
+            out.append(Part("hole", "") if part.kind == "hole" else part)
+            continue
+        value = part.text
+        if i == 0 and _SCHEME.match(value):
+            value = _authority_rest(value)
+        if "://" in value:
+            return None
+        cut = min((value.find(c) for c in "?#" if c in value), default=-1)
+        if cut >= 0:
+            value = value[:cut]
+        out.extend(_text_parts(value))
+        if cut >= 0:
+            break
+    merged: list[Part] = []
+    for part in out:
+        if part.kind == "hole" and merged and merged[-1].kind == "hole":
+            continue
+        merged.append(part)
+    if not merged or len(merged) > ARG_PARTS_MAX:
+        return None
+    if any(p.kind == "text" and not SITE_TEXT.fullmatch(p.text) for p in merged):
+        return None
+    return tuple(merged)
+
+
+def _authority_rest(value: str) -> str:
+    """`value` (which starts with `scheme://`) from the first `/`, `?` or `#` after the authority; "" when none follows."""
+    start = value.index("://") + 3
+    for j in range(start, len(value)):
+        if value[j] in "/?#":
+            return value[j:]
+    return ""
+
+
+def _text_parts(value: str) -> list[Part]:
+    """A text part as text and hole parts: a `{...}` and each token-shaped `/`-piece is a hole; empty texts are not kept."""
+    out: list[Part] = []
+    for k, chunk in enumerate(_PLACEHOLDER.split(value)):
+        if k:
+            out.append(Part("hole", ""))
+        buf: list[str] = []  # the literal pieces since the last hole, each with the `/` in front of it
+        for m, piece in enumerate(chunk.split("/")):
+            if token_shaped(piece):
+                out.append(Part("text", "".join(buf) + ("/" if m else "")))
+                out.append(Part("hole", ""))
+                buf = []
+            else:
+                buf.append(("/" if m else "") + piece)
+        out.append(Part("text", "".join(buf)))
+    return [p for p in out if p.kind == "hole" or p.text]
+
+
+def template_parts(template: str) -> tuple[Part, ...]:
+    """A key template as parts: each `:` is a hole, the text between them is a text part (`/v1/:/x` is text `/v1/`,
+    a hole, text `/x`)."""
+    out: list[Part] = []
+    for k, chunk in enumerate(template.split(":")):
+        if k:
+            out.append(Part("hole", ""))
+        if chunk:
+            out.append(Part("text", chunk))
+    return tuple(out)
 
 
 def unresolved(parts: Sequence[str | None]) -> bool:
@@ -288,6 +392,9 @@ class Found:
     routes: list[Route] = field(default_factory=list)
     calls: list[Call] = field(default_factory=list)
     skipped: dict[str, int] = field(default_factory=dict)
+    consts: list[Const] = field(default_factory=list)
+    wrappers: list[Wrapper] = field(default_factory=list)
+    sites: list[CallSite] = field(default_factory=list)
 
     def skip(self, kind: str) -> None:
         """Count one record the reader dropped; `kind` is `routes` or `calls`."""
@@ -305,7 +412,10 @@ class Found:
     def notes(self) -> list[str]:
         """The `<name>: <n>` notes of the counts. It cuts the routes at `MAX_ROUTES` and the calls at `MAX_CALLS`
         (`routes_cut`, `calls_cut`), and counts the calls with more than `SEGMENT_LOOKUPS` literal segments
-        (`calls_long`), which the delta may miss a match for."""
+        (`calls_long`), which the delta may miss a match for. Then it drops every constant whose name is defined more than
+        once (all its definitions, so no value is guessed), cuts the constants, wrappers and call sites at `MAX_CONSTS`,
+        `MAX_WRAPPERS` and `MAX_CALL_SITES`, and counts each cut (`consts_cut`, which also holds the object members the
+        reader left unread, `wrappers_cut`, `call_sites_cut`); a note is written only when its count is not 0."""
         notes = [f"{name}: {n}" for name in ("routes_skipped", "calls_skipped", "calls_unresolved")
                  if (n := self.skipped.get(name, 0))]
         if len(self.routes) > MAX_ROUTES:
@@ -317,6 +427,18 @@ class Found:
         long = sum(1 for c in self.calls if len(literal_segments(c.path)) > SEGMENT_LOOKUPS)
         if long:
             notes.append(f"calls_long: {long}")
+        seen: dict[str, int] = {}
+        for const in self.consts:
+            seen[const.name] = seen.get(const.name, 0) + 1
+        if any(n > 1 for n in seen.values()):
+            self.consts[:] = [c for c in self.consts if seen[c.name] == 1]
+        cut = self.skipped.get("consts_cut", 0) + max(0, len(self.consts) - MAX_CONSTS)
+        del self.consts[MAX_CONSTS:]
+        wrappers_cut = max(0, len(self.wrappers) - MAX_WRAPPERS)
+        del self.wrappers[MAX_WRAPPERS:]
+        sites_cut = max(0, len(self.sites) - MAX_CALL_SITES)
+        del self.sites[MAX_CALL_SITES:]
+        notes += [f"{name}: {n}" for name, n in (("consts_cut", cut), ("wrappers_cut", wrappers_cut), ("call_sites_cut", sites_cut)) if n]
         return notes
 
 

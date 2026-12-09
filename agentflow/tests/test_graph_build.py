@@ -19,7 +19,7 @@ from agentflow.config import GraphPolicy, load_config
 from agentflow.graph_build import TIMED_OUT, BuildError, build, doc_roots
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import MAX_LINES
-from agentflow.graph_model import COARSE_VERSION, EXTRACTOR_VERSIONS, MAX_ROUTES, is_coarse
+from agentflow.graph_model import COARSE_VERSION, EXTRACTOR_VERSIONS, MAX_ROUTES, Call, is_coarse
 
 REPO_A = {
     "pkg/slots.py": b"def lease():\n    return 1\n",
@@ -197,8 +197,15 @@ def _amend_and_prune(repo, cfg):
     assert graph_git.changes(repo, previous, run_git(repo, "rev-parse", "HEAD").strip()) is None
 
 
+def _change_constant(repo, cfg):
+    need_grammars()
+    commit(repo, {"Urls/ActionUrl.cs": URLS, "Svc.cs": SVC, "Api/XController.cs": CTRL})
+    build(repo, cfg, download=False)
+    commit(repo, {"Urls/ActionUrl.cs": URLS.replace(b"listbyids", b"other")})
+
+
 @pytest.mark.parametrize("edit", [_add, _change_referenced, _delete_imported, _rename_imported, _revert, _amend,
-                                  _amend_and_prune])
+                                  _amend_and_prune, _change_constant])
 def test_delta_equals_full(repo_a, cfg, tmp_path, monkeypatch, edit):
     build(repo_a, cfg, download=False)
     edit(repo_a, cfg)
@@ -1278,3 +1285,67 @@ def test_a_body_only_edit_of_a_controller_keeps_the_calls_that_sort_before_it(tm
     build(repo, cfg)
     assert _route_edges(repo, "Caller.cs") == before  # `Caller.cs` is resolved before `HomeController.cs`
     assert graph_of(repo) == full_graph_of(repo, cfg, monkeypatch, tmp_path / "elsewhere")
+
+
+# --- K9f: constants and wrappers across files ---
+
+URLS = b'public static class ActionUrl { public const string List = "/v1/x/listbyids?{0}"; }\n'
+# B changes its local, so the worker cannot read its path (a forwarded parameter would be a wrapper, which counts nothing)
+SVC = (b'public class Svc { HttpClient _h; public Task A() => _h.GetAsync(ActionUrl.List);'
+       b' public Task B() { var u = ActionUrl.List; u += "x"; return _h.GetAsync(u); } }\n')
+CTRL = (b'[ApiController]\n[Route("v1/x")]\npublic class XController : ControllerBase '
+        b'{ [HttpGet("listbyids")] public IActionResult ListByIds() => Ok(); }\n')
+
+
+def cs_repo(tmp_path):
+    need_grammars()
+    return make_repo(tmp_path, {"Urls/ActionUrl.cs": URLS, "Svc.cs": SVC, "Api/XController.cs": CTRL})
+
+
+def test_a_cross_file_constant_gives_a_call_an_edge_and_a_count(tmp_path, cfg):
+    repo = cs_repo(tmp_path)
+    build(repo, cfg)
+    assert read(repo, graph_store.resolved_of, "Svc.cs") == (Call("GET", "/v1/x/listbyids", 1, "client"),)
+    assert read(repo, graph_store.calls_of, "Svc.cs") == [("call:GET:/v1/x/listbyids", 1)]
+    assert any("http:GET:/v1/x/listbyids" in e for e in _route_edges(repo, "Svc.cs"))
+    assert read(repo, graph_store.counts)["calls_unresolved"] == 1  # B's plain parameter, from the worker's note
+
+
+def test_a_changed_constant_re_resolves_its_users(tmp_path, cfg, monkeypatch):
+    repo = cs_repo(tmp_path)
+    build(repo, cfg)
+    resolved = spy_on_resolve(monkeypatch)
+    commit(repo, {"Urls/ActionUrl.cs": URLS.replace(b"listbyids", b"other")})
+    build(repo, cfg)
+    assert "Svc.cs" in resolved
+    assert read(repo, graph_store.resolved_of, "Svc.cs") == (Call("GET", "/v1/x/other", 1, "client"),)
+
+
+def test_a_controller_change_keeps_the_resolved_call_wants(tmp_path, cfg, monkeypatch):
+    repo = cs_repo(tmp_path)
+    build(repo, cfg)
+    resolved = spy_on_resolve(monkeypatch)
+    commit(repo, {"Api/XController.cs": CTRL.replace(b'"listbyids"', b'"listbyids2"')})
+    build(repo, cfg)
+    assert "Svc.cs" in resolved and not any("listbyids" in e for e in _route_edges(repo, "Svc.cs"))
+    assert read(repo, lambda c: graph_store.wanting(c, {"call:GET:/v1/x/listbyids"})) == {"Svc.cs"}
+
+
+def test_a_deleted_user_of_a_constant_leaves_no_resolved_rows(tmp_path, cfg):
+    repo = cs_repo(tmp_path)
+    build(repo, cfg)
+    commit(repo, {"Svc.cs": None})
+    build(repo, cfg)
+    assert read(repo, graph_store.resolved_of, "Svc.cs") == ()
+    assert "calls_unresolved" not in read(repo, graph_store.counts)
+
+
+def test_a_delta_of_a_constant_change_equals_a_full_build(tmp_path, cfg, monkeypatch):
+    repo = cs_repo(tmp_path)
+    build(repo, cfg)
+    commit(repo, {"Urls/ActionUrl.cs": URLS.replace(b"listbyids", b"other")})
+    build(repo, cfg)
+    delta_graph = graph_of(repo)
+    assert delta_graph["resolved_calls"] == [(1, "GET", "Svc.cs", "/v1/x/other")]
+    assert delta_graph["resolve_counts"] == []
+    assert delta_graph == full_graph_of(repo, cfg, monkeypatch, tmp_path / "elsewhere")

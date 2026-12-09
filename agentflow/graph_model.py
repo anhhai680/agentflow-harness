@@ -30,15 +30,15 @@ EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so ca
     "python": "6",  # 2: no default's or class keyword's value in a signature; 3: code routes and HTTP client calls;
     # 4: how a name is used, receiver calls, typed members, route handlers, a class's `metaclass=` name; 5: `__tablename__`;
     # 6: a field's collection annotation as a Bind
-    "typescript": "6",  # 2: no parameter initialiser in a signature; 3: code routes and HTTP client calls;
+    "typescript": "7",  # 2: no parameter initialiser in a signature; 3: code routes and HTTP client calls;
     # 4: how a name is used, receiver calls, typed members, JSX; 5: message routes and calls, gRPC calls;
-    # 6: tables, foreign keys, states
-    "tsx": "6",
-    "javascript": "6",
+    # 6: tables, foreign keys, states; 7: constants, wrappers, call sites
+    "tsx": "7",
+    "javascript": "7",
     "markdown": "1",
     "manifest": "1",
-    "csharp": "5",  # 2: code routes; 3: how a name is used, receiver calls, typed members, inline handlers;
-    # 4: message routes and calls, gRPC calls; 5: tables, foreign keys
+    "csharp": "6",  # 2: code routes; 3: how a name is used, receiver calls, typed members, inline handlers;
+    # 4: message routes and calls, gRPC calls; 5: tables, foreign keys; 6: constants, wrappers, call sites
     "java": "2",
     "go": "2",
     "proto": "1",
@@ -76,7 +76,16 @@ ENDPOINT_MATCHES = ("prefix", "path", "sep")  # how an Envoy route matches: a pr
 CLUSTER_NAME = re.compile(r"[A-Za-z0-9_-]{1,100}")  # an Envoy cluster's name: no dot, so never a host or an address
 TABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")  # a table's, a model's or a foreign key end's name
 LATE_FIELDS = ("routes", "calls", "binds", "wires", "conventions", "actions", "tables", "fks", "states",
-               "endpoints")  # a cached row may lack these
+               "endpoints", "consts", "wrappers", "sites")  # a cached row may lack these
+MAX_CONSTS, CONST_MEMBERS, MAX_WRAPPERS, MAX_CALL_SITES = 2000, 2000, 256, 5000  # issue-145: path constants, wrappers, call sites
+CHAIN_MAX = 4  # identifiers in a constant's name or a reference to it
+SITE_ARGS_MAX = 8  # arguments of a call site, and names in a helper part
+ARG_PARTS_MAX = 33  # parts of one argument: 2 * graph_http.OPERANDS_MAX + 1
+PART_KINDS = ("text", "hole", "ref", "helper")  # a piece of a call's path argument
+CONST_SHAPES = ("path", "url")  # what a constant's value was written as
+CONST_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{0,99}(?:\.[A-Za-z_$][A-Za-z0-9_$]{0,99}){0,%d}" % (CHAIN_MAX - 1))
+WRAPPER_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{0,99}")  # a wrapper's name: one identifier, no dot
+SITE_TEXT = re.compile(r"[A-Za-z0-9._~@+/-]{1,200}")  # a literal part of a call site's path: no `?`, `#`, `:` or `{`
 MAX_ROUTES, ROUTE_SEGMENTS_MAX, ROUTE_PATH_MAX, PROTO_CANDIDATES_MAX = 5000, 32, 200, 16
 SECTION_LEVEL_MAX = 6  # a Markdown heading is 1 to 6; 0 is for text that comes before the first heading
 
@@ -230,6 +239,50 @@ class Endpoint:
 
 
 @dataclass(frozen=True)
+class Part:
+    """One piece of a call's path argument."""
+
+    kind: str  # one of PART_KINDS
+    text: str  # literal text, "" for a hole, a `CONST_NAME` for a ref, `CONST_NAME`s joined by "," for a helper
+
+
+@dataclass(frozen=True)
+class Arg:
+    index: int  # the argument's position in the invocation
+    parts: tuple[Part, ...]  # 1 to ARG_PARTS_MAX
+
+
+@dataclass(frozen=True)
+class CallSite:
+    """A call whose path is not yet a literal: a client call with a pending path, or a call to a wrapper."""
+
+    name: str  # the wrapper's name; "" when `client` is set
+    client: str  # "" for a wrapper call, else the verb of a known client call
+    args: tuple[Arg, ...]  # a client call: exactly one; a wrapper call: every argument, indexed 0..n-1
+    line: int
+
+
+@dataclass(frozen=True)
+class Const:
+    name: str  # a `CONST_NAME`
+    value: str  # a checked key template with at least one literal segment
+    shape: str  # one of CONST_SHAPES
+    line: int
+
+
+@dataclass(frozen=True)
+class Wrapper:
+    """A method that passes one of its parameters on as a client call's path."""
+
+    name: str  # a `WRAPPER_NAME`
+    index: int  # which parameter is the path
+    min_args: int
+    max_args: int  # at most SITE_ARGS_MAX
+    verb: str  # one of ROUTE_METHODS
+    line: int
+
+
+@dataclass(frozen=True)
 class Facts:
     lang: str
     doc: str = ""
@@ -253,6 +306,9 @@ class Facts:
     fks: tuple[ForeignKey, ...] = ()
     states: tuple[State, ...] = ()
     endpoints: tuple[Endpoint, ...] = ()
+    consts: tuple[Const, ...] = ()
+    wrappers: tuple[Wrapper, ...] = ()
+    sites: tuple[CallSite, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -491,6 +547,10 @@ def to_json(facts: Facts) -> dict:
         "fks": [vars(k).copy() for k in facts.fks],
         "states": [{**vars(st), "types": list(st.types)} for st in facts.states],
         "endpoints": [vars(e).copy() for e in facts.endpoints],
+        "consts": [vars(c).copy() for c in facts.consts],
+        "wrappers": [vars(w).copy() for w in facts.wrappers],
+        "sites": [{**vars(s), "args": [{"index": a.index, "parts": [vars(p).copy() for p in a.parts]} for a in s.args]}
+                  for s in facts.sites],
     }
 
 
@@ -512,6 +572,11 @@ _TABLE_KEYS = frozenset(("name", "line", "model"))
 _FK_KEYS = frozenset(("src", "dst", "line"))
 _STATE_KEYS = frozenset(("name", "line", "types"))
 _ENDPOINT_KEYS = frozenset(("match", "prefix", "rewrite", "cluster", "line"))
+_CONST_KEYS = frozenset(("name", "value", "shape", "line"))
+_WRAPPER_KEYS = frozenset(("name", "index", "min_args", "max_args", "verb", "line"))
+_SITE_KEYS = frozenset(("name", "client", "args", "line"))
+_ARG_KEYS = frozenset(("index", "parts"))
+_PART_KEYS = frozenset(("kind", "text"))
 JS_LANGS = ("typescript", "tsx", "javascript")
 
 
@@ -705,6 +770,80 @@ def _endpoint(raw: object, lines: int) -> Endpoint | None:
     return Endpoint(r["match"], r["prefix"], r["rewrite"], cluster, r["line"])
 
 
+def _const(raw: object, lines: int) -> Const | None:
+    r = _record(raw, _CONST_KEYS)
+    if r is None or not isinstance(r["name"], str) or not CONST_NAME.fullmatch(r["name"]) or r["shape"] not in CONST_SHAPES:
+        return None
+    value = r["value"]
+    if not route_path_ok(value) or not _span(r["line"], r["line"], lines):
+        return None
+    segments = value[1:].split("/") if value != "/" else []
+    if all(seg == ":" for seg in segments) or any(_token_shaped(seg) for seg in segments):
+        return None  # no literal segment to match on, or one that looks like a secret
+    return Const(r["name"], value, r["shape"], r["line"])
+
+
+def _wrapper(raw: object, lines: int) -> Wrapper | None:
+    r = _record(raw, _WRAPPER_KEYS)
+    if r is None or not isinstance(r["name"], str) or not WRAPPER_NAME.fullmatch(r["name"]) or r["verb"] not in ROUTE_METHODS:
+        return None
+    if not (_int(r["index"]) and _int(r["min_args"]) and _int(r["max_args"])):
+        return None
+    if not (0 <= r["min_args"] <= r["max_args"] <= SITE_ARGS_MAX and 0 <= r["index"] < r["max_args"]):
+        return None
+    if not _span(r["line"], r["line"], lines):
+        return None
+    return Wrapper(r["name"], r["index"], r["min_args"], r["max_args"], r["verb"], r["line"])
+
+
+def _part(raw: object) -> Part | None:
+    r = _record(raw, _PART_KEYS)
+    if r is None or r["kind"] not in PART_KINDS or not isinstance(r["text"], str):
+        return None
+    kind, value = r["kind"], r["text"]
+    if kind == "hole":
+        ok = value == ""
+    elif kind == "text":
+        ok = SITE_TEXT.fullmatch(value) is not None and not any(_token_shaped(piece) for piece in value.split("/"))
+    elif kind == "ref":
+        ok = CONST_NAME.fullmatch(value) is not None
+    else:
+        names = value.split(",")
+        ok = 1 <= len(names) <= SITE_ARGS_MAX and all(CONST_NAME.fullmatch(n) for n in names)
+    return Part(kind, value) if ok else None
+
+
+def _arg(raw: object) -> Arg | None:
+    r = _record(raw, _ARG_KEYS)
+    if r is None or not _int(r["index"]) or not 0 <= r["index"] < SITE_ARGS_MAX:
+        return None
+    rows = _rows(r["parts"], ARG_PARTS_MAX)
+    if not rows:
+        return None
+    parts = _each(rows, _part)
+    return None if parts is None else Arg(r["index"], parts)
+
+
+def _site(raw: object, lines: int) -> CallSite | None:
+    r = _record(raw, _SITE_KEYS)
+    if r is None or not isinstance(r["name"], str) or not isinstance(r["client"], str) or not _span(r["line"], r["line"], lines):
+        return None
+    if r["client"] not in ("", *ROUTE_METHODS):
+        return None
+    rows = _rows(r["args"], SITE_ARGS_MAX)
+    if not rows:
+        return None
+    args = _each(rows, _arg)
+    if args is None:
+        return None
+    if r["client"] != "":
+        if r["name"] != "" or len(args) != 1:
+            return None
+    elif not WRAPPER_NAME.fullmatch(r["name"]) or [a.index for a in args] != list(range(len(args))):
+        return None
+    return CallSite(r["name"], r["client"], args, r["line"])
+
+
 def _call(raw: object, lines: int) -> Call | None:
     r = _record(raw, _CALL_KEYS) or _record(raw, _CALL_KEYS_CACHED)  # a cached row has no kind: it is an HTTP call
     if r is None:
@@ -773,7 +912,7 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
     `Link.target` valid for the language, and every line an int inside `1..lines`, with `line <= end`.
     Free text is cleaned with `text()` and cut to its limit, never refused. One bad record refuses the lot:
     an extractor that wants to survive an odd record drops it first, with a note. A reply must carry every field of
-    `LATE_FIELDS` (`routes`, `calls`, `binds`, `wires`, `conventions`, `actions`, `tables`, `fks`, `states`, `endpoints`), a `how` on each ref and a `handler` on
+    `LATE_FIELDS` (`routes`, `calls`, `binds`, `wires`, `conventions`, `actions`, `tables`, `fks`, `states`, `endpoints`, `consts`, `wrappers`, `sites`), a `how` on each ref and a `handler` on
     each route; only a `cached` row, written before they existed, may lack any of them and then has none (an absent
     table is empty, an absent `how` or `handler` is "").
     """
@@ -789,7 +928,8 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
         return None
     caps = (("defs", MAX_DEFS), ("imports", MAX_IMPORTS), ("refs", MAX_REFS), ("sections", MAX_SECTIONS), ("links", MAX_LINKS), ("deps", MAX_DEPS),
             ("routes", MAX_ROUTES), ("calls", MAX_CALLS), ("binds", MAX_BINDS), ("wires", MAX_WIRES), ("conventions", CONVENTIONS_MAX),
-            ("actions", MAX_ACTIONS), ("tables", TABLES_MAX), ("fks", FKS_MAX), ("states", STATES_MAX), ("endpoints", MAX_ROUTES))
+            ("actions", MAX_ACTIONS), ("tables", TABLES_MAX), ("fks", FKS_MAX), ("states", STATES_MAX), ("endpoints", MAX_ROUTES),
+            ("consts", MAX_CONSTS), ("wrappers", MAX_WRAPPERS), ("sites", MAX_CALL_SITES))
     rows = {name: _rows(raw[name], cap) for name, cap in caps}
     if any(v is None for v in rows.values()) or not isinstance(raw["notes"], (list, tuple)):
         return None
@@ -809,9 +949,14 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
     fks = _each(rows["fks"], lambda r: _fk(r, lines))
     states = _each(rows["states"], lambda r: _state(r, lines))
     endpoints = _each(rows["endpoints"], lambda r: _endpoint(r, lines))
+    consts = _each(rows["consts"], lambda r: _const(r, lines))
+    wrappers = _each(rows["wrappers"], lambda r: _wrapper(r, lines))
+    sites = _each(rows["sites"], lambda r: _site(r, lines))
     if any(v is None for v in (defs, imports, refs, sections, links, deps, routes, calls, binds, wires, conventions, actions,
-                               tables, fks, states, endpoints)):
+                               tables, fks, states, endpoints, consts, wrappers, sites)):
         return None
+    if (consts or wrappers or sites) and lang != "csharp" and lang not in JS_LANGS:
+        return None  # only the languages whose extractors read constants and wrappers may carry them
     return Facts(
         lang=lang,
         doc=text(raw["doc"], DOC_MAX),
@@ -835,4 +980,7 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
         fks=fks,
         states=states,
         endpoints=endpoints,
+        consts=consts,
+        wrappers=wrappers,
+        sites=sites,
     )

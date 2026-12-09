@@ -102,7 +102,7 @@ from agentflow.graph_model import (
     node_id,
 )
 from agentflow.graph_report import DISABLED, language_states
-from agentflow.graph_resolve import derived_keys, file_node, provided, resolve, wanted
+from agentflow.graph_resolve import Resolved, derived_keys, derived_wants, file_node, provided, resolve, resolved_calls, wanted
 from agentflow.graph_select import parses, state
 from agentflow.graph_store import HAS_NODES, FileRow, run_source
 from agentflow.state import TERMINAL, replay, runs_root
@@ -646,10 +646,17 @@ class _Build:
         facts = index.facts(path)
         if facts is not None:
             notes: list[str] = []
-            nodes, edges = resolve(self.repo_id, path, facts, index, coarse=index.coarse(path), notes=notes)
+            coarse = index.coarse(path)
+            resolved = Resolved((), 0, 0) if coarse or not facts.sites else resolved_calls(path, facts, index)
+            nodes, edges = resolve(self.repo_id, path, facts, index, coarse=coarse, notes=notes, resolved=resolved)
             self.file_notes.extend(line for line in (f"{path}: {note}" for note in notes) if line not in self.file_notes)
+            graph_store.set_resolved(self.conn, path, resolved.calls,
+                                     {"calls_unresolved": resolved.unresolved, "calls_no_client": resolved.no_client})
+            # the keys the resolution made from other files' constants and wrappers: `_derive` never rewrites them
+            graph_store.set_wants(self.conn, path, wanted(path, facts) | derived_wants(path, facts, index, resolved))
         elif path in self.fresh:
             nodes, edges = [file_node(self.repo_id, path, None)], []
+            graph_store.set_resolved(self.conn, path, (), {})
         else:  # an affected row whose cached facts are gone: its graph is left as it was
             self.file_notes.append(f"{path}: its cached facts are missing, not resolved again")
             return False
@@ -669,7 +676,7 @@ class _Build:
         stored = graph_store.provided_by(self.conn, path)
         before = self.old_keys.get(path, stored)
         if keys != stored:
-            graph_store.set_keys(self.conn, path, keys, wanted(path, facts))
+            graph_store.set_provides(self.conn, path, keys)  # its wants (derived ones too) are `_resolve_one`'s
             index.forget()  # a lookup made before this is out of date
         if differ is None or keys == before:
             return False

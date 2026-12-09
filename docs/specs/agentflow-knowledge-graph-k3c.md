@@ -2,6 +2,8 @@
 
 Status: approved (2026-11-30; four decisions asked in the spec session, see "Decisions"; built in 3.26, see "As built in K3c")
 
+Amended by `docs/agentflow-issue-145-proposal.md` (constants, one local, one helper call and same-repository wrappers for C# and TypeScript/JavaScript).
+
 Slice K3c of `docs/agentflow-knowledge-graph-proposal.md` (status `approved`). That proposal is the design, and this
 spec does not repeat it. The model, the worker, the delta build, the `.gitignore` rule and the store are K1's and K1b's.
 The context layer, the pinned snapshot and `{context}` are K2's. The workspace, the offer and the ask, the linker,

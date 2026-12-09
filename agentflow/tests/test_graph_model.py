@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 
 import pytest
 
 from agentflow import graph_model as gm
+from agentflow.graph_model import Arg, CallSite, Const, Part, Wrapper
 
 
 def _full() -> gm.Facts:
@@ -375,10 +377,10 @@ def test_coarse_version_and_language_sets():
     assert gm.is_coarse("c1") and not gm.is_coarse("1+0.23.5") and not gm.is_coarse("1")
     assert set(gm.SYNTAX_LANGS) | set(gm.COARSE_ONLY) <= set(gm.LANGUAGES)
     assert gm.EXTRACTOR_VERSIONS["java"] == gm.EXTRACTOR_VERSIONS["go"] == "2"
-    assert gm.EXTRACTOR_VERSIONS["csharp"] == "5"  # 3: how a name is used, typed members, inline handlers; 4: messages, gRPC calls; 5: tables
+    assert gm.EXTRACTOR_VERSIONS["csharp"] == "6"  # 3: how a name is used, typed members, inline handlers; 4: messages, gRPC calls; 5: tables; 6: constants, wrappers, call sites
     assert not set(gm.COARSE_ONLY) & set(gm.EXTRACTOR_VERSIONS)
     assert gm.EXTRACTOR_VERSIONS["python"] == "6"  # how a name is used, receiver calls, typed members, route handlers
-    assert all(gm.EXTRACTOR_VERSIONS[lang] == "6" for lang in ("typescript", "tsx", "javascript"))  # 5: messages, gRPC calls; 6: tables
+    assert all(gm.EXTRACTOR_VERSIONS[lang] == "7" for lang in ("typescript", "tsx", "javascript"))  # 5: messages, gRPC calls; 6: tables; 7: constants, wrappers, call sites
     assert gm.ECOSYSTEMS == ("", "pypi", "npm", "nuget", "maven", "go")
 
 
@@ -639,8 +641,8 @@ def test_call_want_per_kind():
 
 
 def test_extractor_versions_bumped():
-    assert gm.EXTRACTOR_VERSIONS["csharp"] == "5"
-    assert all(gm.EXTRACTOR_VERSIONS[lang] == "6" for lang in ("typescript", "tsx", "javascript"))
+    assert gm.EXTRACTOR_VERSIONS["csharp"] == "6"
+    assert all(gm.EXTRACTOR_VERSIONS[lang] == "7" for lang in ("typescript", "tsx", "javascript"))
 
 
 def test_any_is_a_code_route_method_only():
@@ -862,9 +864,9 @@ def _k9e(**over) -> dict:
 def test_k9e_kinds_and_versions():
     assert {"table", "state"} <= set(gm.NODE_KINDS) and {"has", "maps"} <= set(gm.EDGE_KINDS)
     assert "table" in gm.WIRE_HOWS and "schema" in gm.LANGUAGES and gm.SCHEMA_VERSION == 2
-    assert gm.EXTRACTOR_VERSIONS["schema"] == "1" and gm.EXTRACTOR_VERSIONS["csharp"] == "5"
+    assert gm.EXTRACTOR_VERSIONS["schema"] == "1" and gm.EXTRACTOR_VERSIONS["csharp"] == "6"
     assert gm.EXTRACTOR_VERSIONS["python"] == "6"
-    assert all(gm.EXTRACTOR_VERSIONS[k] == "6" for k in ("typescript", "tsx", "javascript"))
+    assert all(gm.EXTRACTOR_VERSIONS[k] == "7" for k in ("typescript", "tsx", "javascript"))
 
 
 def test_tables_fks_states_round_trip():
@@ -1001,3 +1003,121 @@ def test_the_private_token_rule_agrees_with_graph_http(cluster):
     from agentflow import graph_http
 
     assert gm._token_shaped(cluster) is graph_http.token_shaped(cluster)
+
+
+# --- issue-145: constants, wrappers and call sites ---
+
+
+def test_issue145_versions_caps_and_late_fields():
+    assert gm.EXTRACTOR_VERSIONS["csharp"] == "6"
+    assert [gm.EXTRACTOR_VERSIONS[x] for x in ("typescript", "tsx", "javascript")] == ["7", "7", "7"]
+    assert {"consts", "wrappers", "sites"} <= set(gm.LATE_FIELDS)
+    assert (gm.MAX_CONSTS, gm.CONST_MEMBERS, gm.MAX_WRAPPERS, gm.MAX_CALL_SITES) == (2000, 2000, 256, 5000)
+    assert (gm.SITE_ARGS_MAX, gm.ARG_PARTS_MAX) == (8, 33)
+
+
+def _check145(**rows):
+    raw = {"lang": "csharp", **{k: [dataclasses.asdict(r) for r in v] for k, v in rows.items()}}
+    return gm.check_facts({**gm.to_json(gm.Facts(lang="csharp")), **raw}, "csharp", 100)
+
+
+TOKEN = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.mark.parametrize("const, ok", [
+    (Const("ActionUrl.List", "/v1/x/listbyids", "path", 3), True),
+    (Const("ActionUrl.Item", "/v1/x/:", "path", 3), True),
+    (Const("A.B.C.D", "/v1/x", "url", 3), True),
+    (Const("A.B.C.D.E", "/v1/x", "path", 3), False),
+    (Const("A-B", "/v1/x", "path", 3), False),
+    (Const("A.X", "/v1/x", "key", 3), False),
+    (Const("A.X", "Product", "path", 3), False),
+    (Const("A.X", "/:", "path", 3), False),
+    (Const("A.X", f"/v1/{TOKEN}", "path", 3), False),
+    (Const("A.X", "/v1/x", "path", 0), False),
+    (Const("A.X", "/v1/x", "path", 101), False),
+])
+def test_check_facts_consts(const, ok):
+    assert (_check145(consts=[const]) is not None) is ok
+
+
+@pytest.mark.parametrize("w, ok", [
+    (Wrapper("CallAPIGetAsync", 0, 1, 1, "GET", 3), True),
+    (Wrapper("Post", 0, 1, 2, "POST", 3), True),
+    (Wrapper("get", 0, 1, 1, "ANY", 3), True),
+    (Wrapper("a.b", 0, 1, 1, "GET", 3), False),
+    (Wrapper("w", 1, 1, 1, "GET", 3), False),
+    (Wrapper("w", 0, 2, 1, "GET", 3), False),
+    (Wrapper("w", 0, 1, 9, "GET", 3), False),
+    (Wrapper("w", 0, 1, 1, "FETCH", 3), False),
+    (Wrapper("w", 0, -1, 1, "GET", 3), False),
+    (Wrapper("w", 0, 1, 1, "GET", 0), False),
+])
+def test_check_facts_wrappers(w, ok):
+    assert (_check145(wrappers=[w]) is not None) is ok
+
+
+REF, HOLE = Part("ref", "ActionUrl.List"), Part("hole", "")
+
+
+@pytest.mark.parametrize("site, ok", [
+    (CallSite("", "GET", (Arg(0, (REF,)),), 3), True),
+    (CallSite("CallAPIGetAsync", "", (Arg(0, (REF,)), Arg(1, (HOLE,))), 3), True),
+    (CallSite("", "GET", (Arg(0, (Part("helper", "ActionUrl.Api,ActionUrl.List"),)),), 3), True),
+    (CallSite("", "GET", (Arg(0, (Part("text", "/v1/x/"), HOLE)),), 3), True),
+    (CallSite("x", "GET", (Arg(0, (REF,)),), 3), False),
+    (CallSite("", "", (Arg(0, (REF,)),), 3), False),
+    (CallSite("w", "", (Arg(1, (REF,)),), 3), False),
+    (CallSite("w", "", tuple(Arg(i, (HOLE,)) for i in range(9)), 3), False),
+    (CallSite("w", "", (), 3), False),
+    (CallSite("a.b", "", (Arg(0, (REF,)),), 3), False),
+    (CallSite("", "FETCH", (Arg(0, (REF,)),), 3), False),
+    (CallSite("", "GET", (Arg(0, (REF,)), Arg(1, (REF,))), 3), False),
+    (CallSite("", "GET", (Arg(0, ()),), 3), False),
+    (CallSite("", "GET", (Arg(0, (Part("text", "/v1/x?key=1"),)),), 3), False),
+    (CallSite("", "GET", (Arg(0, (Part("text", f"/v1/{TOKEN}"),)),), 3), False),
+    (CallSite("", "GET", (Arg(0, (Part("hole", "x"),)),), 3), False),
+    (CallSite("", "GET", (Arg(0, (Part("ref", "a b"),)),), 3), False),
+    (CallSite("", "GET", (Arg(0, (Part("what", "x"),)),), 3), False),
+    (CallSite("", "GET", (Arg(0, (Part("helper", ",".join(["A.B"] * 9)),)),), 3), False),
+    (CallSite("", "GET", (Arg(0, (Part("helper", ""),)),), 3), False),
+    (CallSite("", "GET", (Arg(0, (HOLE,) * 34),), 3), False),
+    (CallSite("", "GET", (Arg(0, (HOLE,) * 33),), 3), True),
+    (CallSite("", "GET", (Arg(0, (REF,)),), 101), False),
+])
+def test_check_facts_sites(site, ok):
+    assert (_check145(sites=[site]) is not None) is ok
+
+
+def test_issue145_row_caps():
+    assert _check145(consts=[Const("A.X", "/v1/x", "path", 3)] * gm.MAX_CONSTS) is not None
+    assert _check145(consts=[Const("A.X", "/v1/x", "path", 3)] * (gm.MAX_CONSTS + 1)) is None
+    assert _check145(wrappers=[Wrapper("w", 0, 1, 1, "GET", 3)] * (gm.MAX_WRAPPERS + 1)) is None
+    assert _check145(sites=[CallSite("", "GET", (Arg(0, (REF,)),), 3)] * (gm.MAX_CALL_SITES + 1)) is None
+
+
+def test_issue145_facts_round_trip_through_to_json():
+    facts = _check145(
+        consts=[Const("A.X", "/v1/x", "path", 3)],
+        wrappers=[Wrapper("w", 0, 1, 2, "POST", 4)],
+        sites=[CallSite("w", "", (Arg(0, (Part("text", "/v1/"), REF)), Arg(1, (HOLE,))), 5)],
+    )
+    assert gm.check_facts(gm.to_json(facts), "csharp", 100) == facts
+    assert gm.to_json(facts)["sites"] == [{
+        "name": "w", "client": "", "line": 5,
+        "args": [{"index": 0, "parts": [{"kind": "text", "text": "/v1/"}, {"kind": "ref", "text": "ActionUrl.List"}]},
+                 {"index": 1, "parts": [{"kind": "hole", "text": ""}]}],
+    }]
+
+
+def test_a_cached_row_without_the_new_fields_reads_as_none():
+    old = {k: v for k, v in gm.to_json(gm.Facts(lang="csharp")).items() if k not in ("consts", "wrappers", "sites")}
+    f = gm.check_facts(old, "csharp", 10, cached=True)
+    assert (f.consts, f.wrappers, f.sites) == ((), (), ())
+    assert gm.check_facts(old, "csharp", 10) is None
+
+
+def test_only_languages_that_read_constants_may_carry_them():
+    raw = {**gm.to_json(gm.Facts(lang="python")), "consts": [dataclasses.asdict(Const("A.X", "/v1/x", "path", 3))]}
+    assert gm.check_facts(raw, "python", 100) is None
+    assert gm.check_facts({**raw, "lang": "typescript"}, "typescript", 100) is not None
