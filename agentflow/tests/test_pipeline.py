@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 from pathlib import Path
@@ -78,6 +79,55 @@ def test_a_pack_with_no_worktrees_dir_puts_the_worktree_in_the_state_dir(pipe):
     run = begin(pipe)
     worktree = Path(run.state["worktree"])
     assert worktree.is_dir() and worktree == (pack.state_dir(pipe.root) / "worktrees" / run.id).resolve()
+
+
+# --------------------------------------------------------------------------- the host pair a run records (issue-156 D6, D7)
+
+
+def test_run_started_records_the_pair(pipe):
+    run = begin(pipe)
+    started = pipe.events(run, "run_started")[0]
+    assert started["forge"] == "github" and started["tracker"] == "github"
+    assert run.state["forge"] == "github" and run.state["tracker"] == "github"
+
+
+def test_old_run_counts_as_github(pipe):
+    from agentflow.config_trust import run_hosts
+    from agentflow.integrations import GITHUB_ONLY
+
+    run = begin(pipe)
+    lines = run.events.path.read_text(encoding="utf-8").splitlines()
+    first = json.loads(lines[0])
+    assert first["type"] == "run_started"
+    del first["forge"], first["tracker"]  # a log written before the pair was recorded
+    lines[0] = json.dumps(first)
+    run.events.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    old = Run.load(pipe.root, run.id)
+    assert old.state["forge"] == "github" and old.state["tracker"] == "github"
+    assert run_hosts(old) == GITHUB_ONLY
+
+
+def test_resume_keeps_the_recorded_pair(pipe):
+    import argparse
+
+    from agentflow import flow
+    from agentflow.integrations import GITHUB_ONLY
+
+    run = begin(pipe)
+    pipe.configure({**PIPE, "tracker": {"kind": "azure_boards"}})  # the pack changes after the run began
+    assert pipe.cfg.hosts.tracker == "azure_boards"
+    resumed = flow._run_cfg(run, argparse.Namespace(config=str(pipe.cfg.path)))  # what `resume` loads
+    assert resumed.hosts == GITHUB_ONLY
+
+
+def test_the_live_loop_reload_keeps_the_recorded_pair(pipe, monkeypatch):
+    from agentflow.integrations import GITHUB_ONLY
+
+    loop, run = _live_loop(pipe, monkeypatch)
+    pipe.configure({**PIPE, "tracker": {"kind": "azure_boards"}})
+    loop.reload()
+    assert run.events.read()[-1]["type"] == "config_reloaded"
+    assert loop.cfg.hosts == GITHUB_ONLY
 
 
 # --------------------------------------------------------------------------- the config layers during and across a run

@@ -424,19 +424,19 @@ Expected: PASS; `All checks passed!`
 - Consumes: `Config.hosts`.
 - Produces: `state["forge"]`, `state["tracker"]`; `config_trust.run_hosts(run) -> Hosts` (`GITHUB_ONLY` when the event has neither field); `config_trust.pin_hosts(run, cfg) -> Config`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_run_started_records_the_pair` — a new run of the `python` fixture pack: the `run_started` event has `forge == "github"`, `tracker == "github"`; `run.state["forge"] == "github"`.
   - `test_old_run_counts_as_github` — an `events.jsonl` whose `run_started` lacks both → `run_hosts(run) == GITHUB_ONLY`.
   - `test_resume_keeps_the_recorded_pair` — a run started with `GITHUB_ONLY`, then the pack sets `tracker.kind: azure_boards`: the config the resume path loads has `hosts == GITHUB_ONLY`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_pipeline.py -k "pair or counts_as_github or recorded_pair"`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.** Add `"forge"`, `"tracker"` to nothing in the required-fields table (old runs lack them).
+- [x] **Step 3: Implement.** Add `"forge"`, `"tracker"` to nothing in the required-fields table (old runs lack them).
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_pipeline.py agentflow/tests/test_state.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`

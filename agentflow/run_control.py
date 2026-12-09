@@ -39,7 +39,7 @@ import time
 from pathlib import Path
 
 from agentflow.config import CONFORMANCE_FAILED, PR_SYNC_PIPELINE, Config, ConfigError, load_config
-from agentflow.config_trust import run_config_path
+from agentflow.config_trust import pin_hosts, run_config_path
 from agentflow import graph_pin, hitl, pack, safeio, sizing
 from agentflow.events import lock_state, parse_iso
 from agentflow.gitops import GitError, commits_between, dirty_paths, drop_shelves
@@ -65,8 +65,8 @@ class ControlError(Exception):
 
 def run_config(run: Run) -> Config:
     """The config the run was started with when it is still trusted (`config_trust`), else the repository's
-    pack when none is recorded; `ConfigUntrusted` otherwise."""
-    return load_config(run_config_path(run))
+    pack when none is recorded; `ConfigUntrusted` otherwise. Its hosts are the pair the run recorded."""
+    return pin_hosts(run, load_config(run_config_path(run)))
 
 
 def _refuse_terminal(run: Run, action: str) -> None:

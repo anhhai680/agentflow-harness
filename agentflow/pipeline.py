@@ -68,7 +68,7 @@ from agentflow import (
 )
 from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
-from agentflow.config_trust import layers_sha256, start_options
+from agentflow.config_trust import layers_sha256, pin_hosts, start_options
 from agentflow.config import (
     PR_SYNC_PIPELINE, Config, ConfigError, Phase, Step, check_lane, early_pr_phase, for_lane, layer_files, load_config,
     validate,
@@ -416,7 +416,7 @@ class _Loop:
             return
         self.config_sha = sha
         try:
-            cfg = load_config(self.cfg.path)
+            cfg = pin_hosts(self.run, load_config(self.cfg.path))
             errors = [f"{i.path}: {i.message}" for i in validate(cfg, self.run.repo) if i.level == "error"]
         except ConfigError as exc:
             errors = [f"{exc.path}: {exc.message}" if exc.path else exc.message]

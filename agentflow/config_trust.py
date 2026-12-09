@@ -14,16 +14,18 @@ An explicit `--config` on the invocation always wins (the human named it), and i
 
 from __future__ import annotations
 
+import copy
 import hashlib
 from pathlib import Path
 from typing import Any
 
 from agentflow import pack
 from agentflow.config import Config, ConfigError, layer_files
+from agentflow.integrations import FORGES, GITHUB_ONLY, TRACKERS, Hosts
 from agentflow.state import Run
 
-__all__ = ["ConfigUntrusted", "changed_layers", "config_sha256", "layers_sha256", "run_config_path", "start_options",
-           "trusted_config_path"]
+__all__ = ["ConfigUntrusted", "changed_layers", "config_sha256", "layers_sha256", "pin_hosts", "run_config_path",
+           "run_hosts", "start_options", "trusted_config_path"]
 
 
 class ConfigUntrusted(ConfigError):
@@ -104,6 +106,24 @@ def trusted_config_path(run: Run, explicit: str | Path | None, default: Path) ->
         raise ConfigUntrusted(started, f"{started} changed since {run.id} started (its SHA-256 is not the one "
                               f"recorded then); refusing to load it. Pass `--config {started}` to use it as it is now.")
     return path
+
+
+def run_hosts(run: Run) -> Hosts:
+    """The forge and tracker `run` began with (its `run_started` event, as `state.py` reduced it): a run never
+    changes host when its pack does. A log with neither field (a run from before slice A2), or one naming a
+    host this engine does not know, is `GITHUB_ONLY`."""
+    forge, tracker = run.state.get("forge"), run.state.get("tracker")
+    if forge in FORGES and tracker in TRACKERS:
+        return Hosts(forge, tracker)
+    return GITHUB_ONLY
+
+
+def pin_hosts(run: Run, cfg: Config) -> Config:
+    """`cfg` with `hosts` set to the pair `run` recorded, for every config a run loads after it began (resume, the
+    live loop's reload, the control actions). A copy: `cfg` itself is not changed."""
+    pinned = copy.copy(cfg)
+    pinned.hosts = run_hosts(run)
+    return pinned
 
 
 def run_config_path(run: Run, explicit: str | Path | None = None) -> Path:

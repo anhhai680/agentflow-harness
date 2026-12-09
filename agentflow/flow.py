@@ -582,9 +582,9 @@ def _run_cfg(run, args: argparse.Namespace):
     """The config a run continues with: `--config`, else the one it was started with when that is still
     trusted (`config_trust`), else the repository's pack."""
     from agentflow.config import load_config
-    from agentflow.config_trust import run_config_path
+    from agentflow.config_trust import pin_hosts, run_config_path
 
-    return load_config(run_config_path(run, getattr(args, "config", None)))
+    return pin_hosts(run, load_config(run_config_path(run, getattr(args, "config", None))))
 
 
 def _preflight(cfg) -> str | None:

@@ -78,6 +78,8 @@ def initial_state() -> dict:
         "hold": None,
         "budget_usd": None,  # the hard limit: the run stops when its spend crosses it
         "soft_budget_usd": None,  # the soft limit: crossing it only notifies; None for a run started before it
+        "forge": "github",  # the host pair `run_started` recorded (`config_trust.run_hosts`); a run without one is GitHub's
+        "tracker": "github",
         "context_windows": {},
         "usage_window": {},  # the latest `usage_window` per window (`five_hour`, `seven_day`): the plan's usage limits
         "usage_governed": None,  # the last `usage_governed`: what `usage.governor: observe` would have held
@@ -214,6 +216,9 @@ def _on_run_started(state: dict, ev: dict) -> None:
             state[field] = ev[field]
     for field in ("budget_usd", "soft_budget_usd"):
         if ev.get(field) is not None:
+            state[field] = ev[field]
+    for field in ("forge", "tracker"):  # the host pair the run began with; a log from before it counts as GitHub
+        if isinstance(ev.get(field), str) and ev[field]:
             state[field] = ev[field]
     state["status"] = "running"
 
@@ -1349,8 +1354,10 @@ class Run:
                     run_id = f"{base}-{n}"
         run = cls(repo, run_id)
         run.agent_dir.mkdir(parents=True, exist_ok=True)
+        hosts = getattr(cfg, "hosts", None)  # a stand-in config has none: A1's GitHub pair
         run.emit("run_started", run_id=run_id, pipeline=pipeline, params=params,
-                 budget_usd=cfg.defaults.run_budget_hard_usd, soft_budget_usd=cfg.defaults.run_budget_usd)
+                 budget_usd=cfg.defaults.run_budget_hard_usd, soft_budget_usd=cfg.defaults.run_budget_usd,
+                 forge=getattr(hosts, "forge", "github"), tracker=getattr(hosts, "tracker", "github"))
         return run
 
     @classmethod
