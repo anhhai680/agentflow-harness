@@ -1995,7 +1995,7 @@ def _graph_diagram(repo: Path, args: argparse.Namespace, at: GraphAt | None = No
             if links is None:
                 print(f"error: {why}")
                 return 1
-            return emit(graph_walk.repos(links))
+            return emit(graph_walk.repos(links, graph_workspace.allowed_calls()))
         if at is not None:
             conn = graph_store.open_read(at.store, checkout=at.repo)
         else:

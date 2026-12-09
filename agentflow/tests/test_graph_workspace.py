@@ -1498,6 +1498,24 @@ def test_diagram_repos_byte_stable(workspace, monkeypatch, capsys):
     assert diagram_repos(capsys, "--json") == as_json
 
 
+def test_diagram_repos_does_not_ask_to_declare_calls_that_are_declared(workspace, monkeypatch, capsys):
+    from agentflow import graph_walk
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    monkeypatch.chdir(workspace.app)
+    relink()
+    undeclared = json.loads(diagram_repos(capsys, "--json")[1])
+    assert undeclared["note"] == graph_walk.NO_SERVICE_LINKS  # nothing declared: the hint stays
+    # `lib -> stray` is declared, and lib's code calls nothing of stray's: the pair has no gated row
+    write_user([workspace.lib, workspace.app, workspace.stray], graph=True, calls=["lib -> stray"])
+    relink()
+    assert {ends for ends, pair in links().pairs.items() if pair.calls} == {(workspace.stray_id, workspace.lib_id)}
+    assert not any(r.grain in graph_links.GATED_GRAINS for r in links().rows)
+    declared = json.loads(diagram_repos(capsys, "--json")[1])
+    assert declared["note"] and "declare workspace.calls" not in declared["note"]  # a declared pair is not asked for again
+
+
 def test_diagram_repos_refusals(workspace, monkeypatch, capsys):
     monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
     monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)

@@ -99,6 +99,7 @@ class Subgraph:
 
 
 NO_SERVICE_LINKS = "no service links: declare workspace.calls"
+NO_CALLS_MATCHED = "no service links: the declared workspace.calls matched no calls in the index"
 
 
 @dataclass(frozen=True)
@@ -1777,12 +1778,15 @@ def clean_label(node: Node) -> str:
     return clean(node.name) if node.kind == "symbol" else _label(node)
 
 
-def repos(links: graph_links.LinkSet) -> Subgraph:
+def repos(links: graph_links.LinkSet,
+          declared: set[tuple[str, str]] | frozenset[tuple[str, str]] = frozenset()) -> Subgraph:
     """The repos view (§2): a `repo` node for each repository of `links` (already gated by the caller: linked members
     only, undeclared HTTP rows dropped), and one edge for each `(consumer, provider)` pair of the rows that pass
     `graph_impact.safe_row`, labelled with the pair's distinct grains (no counts) and dashed only when every row is
-    heuristic. `note` is `NO_SERVICE_LINKS` when no surviving row has a gated grain. Of a row, only its two
-    repositories, grain and confidence reach the view."""
+    heuristic. `note` is empty when a surviving row has a gated grain; else `NO_CALLS_MATCHED` when a pair that was
+    joined with a `workspace.calls` line and is still in `declared` (`graph_workspace.allowed_calls`, `(consumer,
+    provider)` ids) matched no call; else `NO_SERVICE_LINKS`. Of a row, only its two repositories, grain and
+    confidence reach the view."""
     from agentflow.graph_diagram import clean
 
     nodes = {f"repo:{rid}": DNode(f"repo:{rid}", "repo", clean(f"repo {graph_impact.label(repo)}"), 0)
@@ -1805,8 +1809,14 @@ def repos(links: graph_links.LinkSet) -> Subgraph:
         commit = repo.commit if isinstance(repo.commit, str) else ""
         indexed.append(Indexed(graph_impact.label(repo), commit[:8] if graph_links.COMMIT.fullmatch(commit) else "",
                                graph_impact.indexed_on(repo.built_at)))
+    if gated:
+        note = ""
+    elif any(pair.calls and (consumer, provider) in declared for (provider, consumer), pair in links.pairs.items()):
+        note = NO_CALLS_MATCHED
+    else:
+        note = NO_SERVICE_LINKS
     return Subgraph("repos", tuple(nodes.values()), edges, tuple(sorted(indexed, key=lambda i: i.repo)), False,
-                    note="" if gated else NO_SERVICE_LINKS)
+                    note=note)
 
 
 def _group(name: str) -> str:
