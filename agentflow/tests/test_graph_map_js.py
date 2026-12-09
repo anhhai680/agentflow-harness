@@ -453,6 +453,31 @@ def test_chips_go_quiet_on_a_busy_map_except_at_the_hovered_or_chosen_node():
     assert calm is False
 
 
+def test_arrow_marker_has_a_fixed_size_whatever_the_bundle_width():
+    got = js(MAP, draw() + """const m = walkAll(into).filter((x) => x.tag === "marker" && x.attrs.id === "graph-arrow");
+      [m.length, m[0].attrs.markerUnits, m[0].attrs.markerWidth, m[0].attrs.markerHeight]""",
+             small([node(0), node(1)], [edge("n0", "n1", count=40)]))
+    assert got == [1, "userSpaceOnUse", "9", "9"]
+
+
+def test_draw_map_chips_on_a_star_clear_every_node_and_each_other():
+    nodes = [node(i) for i in range(11)]
+    spokes = [edge("n0", f"n{i}", label=f"kind{i}") for i in range(1, 11)]
+    got = js(MAP, draw() + """
+      const boxes = groups(into, "graph-chip").map((g) => {
+        const t = /translate\\(([-\\d.e]+) ([-\\d.e]+)\\)/.exec(g.attrs.transform);
+        const r = walkAll(g).find((x) => x.tag === "rect");
+        return { crowded: g.classes.has("crowded"), x: +t[1] + +r.attrs.x, y: +t[2] + +r.attrs.y, w: +r.attrs.width, h: +r.attrs.height * 1 };
+      });
+      const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+      const seen = boxes.filter((b) => !b.crowded);
+      const nodeBoxes = args.nodes.map((n) => { const b = labelBox(n), p = view.positions[n.id]; return { x: p[0] + b.x, y: p[1] + b.y, w: b.w, h: b.h }; });
+      let chipChip = 0, chipNode = 0;
+      seen.forEach((a, i) => { seen.slice(i + 1).forEach((b) => { if (hit(a, b)) chipChip++; }); nodeBoxes.forEach((b) => { if (hit(a, b)) chipNode++; }); });
+      [boxes.length, chipChip, chipNode]""", small(nodes, spokes))
+    assert got == [10, 0, 0]
+
+
 def test_colour_classes_come_from_a_fixed_list():
     nodes = [node(0, kind="file", cluster="c0"), node(1, kind="made-up-kind<script>", cluster="c1"), node(2, kind="symbol")]
     got = js(MAP, draw('{colour: "cluster"}') + """
