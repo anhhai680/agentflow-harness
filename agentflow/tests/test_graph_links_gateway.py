@@ -688,3 +688,62 @@ def test_links_is_no_read_only_graph_command_and_no_mcp_tool():
 
     assert "links" not in agents.GRAPH_READ
     assert not any("link" in tool["name"] for tool in graph_mcp.TOOLS)
+
+
+# --- machine detail and proposals that stay proposals (Task 11) ---
+
+MACHINE_DETAIL = ("10.1.2.3", "8443", "shop.example.test", "bff.internal.test", "9000", "https://", "http://")
+
+
+def test_no_machine_detail_anywhere(make, capsys):   # success criteria 1 and 4
+    from test_graph_k9d import cli, sql
+
+    topo = make()
+    gateway, frontend = topo.repos["gateway"], topo.repos["frontend"]
+    tables = {name: sql(gateway, f"SELECT * FROM {name}") for name in ("nodes", "endpoints")}
+    assert tables["endpoints"], "the gateway store must hold endpoints, or the check below reads nothing"
+    texts = {
+        "nodes": repr(tables["nodes"]),
+        "endpoints": repr(tables["endpoints"]),
+        "file notes": repr(sql(gateway, "SELECT note FROM files")),
+        "links": repr(links()),
+        "propose": cli(capsys, frontend, "links", "propose", "--json")[1],
+        "flow": cli(capsys, frontend, "flow", FRONTEND_ENTRY, "--depth", "8")[1],
+        "status": cli(capsys, gateway, "status")[1],
+    }
+    assert "gw:" in texts["nodes"] and "gateway" in texts["flow"]   # each text is real, not an empty answer
+    for where, text in texts.items():
+        assert not [leak for leak in MACHINE_DETAIL if leak in text], where
+
+
+def test_no_proposal_reaches_a_row_a_prompt_or_a_pin(make, capsys, tmp_path):   # success criterion 5
+    import sqlite3
+
+    from test_graph_k9d import cli
+
+    from agentflow import graph_impact, graph_lane, graph_links
+
+    topo = make(calls=())
+    held = links()
+    assert held.topology.proposals, "the workspace must hold proposals, or the checks below prove nothing"
+    assert not [r for r in held.rows if r.grain == "http"]   # a proposal is no row
+    for name, other in (("frontend", "gateway"), ("gateway", "bff")):
+        repo, provider = topo.repos[name], topo.id(name)
+        paths = sorted({r.provider_path for r in held.rows_of(provider)} | {FRONTEND_ENTRY, "envoy.yaml"})
+        code, text = cli(capsys, repo, "impact", *[item for path in paths for item in ("--path", path)])
+        assert code == 0, text
+        assert other not in text, text
+        gated = graph_links.http_gated(held, graph_workspace.allowed_calls())
+        result = graph_impact.impact(paths, (), gated, provider, commit="a" * 40, off="")
+        assert not [line for _, line in graph_lane.impact_block(result, gated, provider).lines if other in line]
+    flow = cli(capsys, topo.repos["frontend"], "flow", FRONTEND_ENTRY, "--depth", "8")[1]
+    assert "gateway" not in flow and "bff" not in flow, flow   # a proposed edge never draws in a flow
+    pin = tmp_path / "pinned.sqlite"
+    graph_links.save(pin, graph_links.slice_for(held, topo.id("frontend")), topology=False)
+    conn = sqlite3.connect(f"file:{pin}?mode=ro", uri=True)
+    try:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    finally:
+        conn.close()
+    assert not tables & {"proposals", "unmatched", "topology_counts"}
+    assert not graph_links.load(pin).topology.proposals

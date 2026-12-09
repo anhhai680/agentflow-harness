@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.58] - 2026-12-09
+
+### Added
+
+- K9d-topology: an Envoy reader (`envoy*` and `*.envoy.*` files, names only: route prefixes, rewrites and cluster names), a flow that follows a request through a declared gateway hop to the provider's handler, `agentflow graph links propose|confirm` (the `workspace.calls` lines the index suggests, and writing the ones you pick), and dashed `proposed` edges in the repositories map.
+
 ## [3.56] - 2026-12-09
 
 ### Fixed

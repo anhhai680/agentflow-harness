@@ -862,7 +862,7 @@ git commit -m "Draw link proposals dashed in the repos map with their evidence"
 **Interfaces:**
 - Consumes: everything above; `test_graph_k9d.leaks_in` (import it).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 LEAKS = ("10.1.2.3", "8443", "shop.example.test", "bff.internal.test", "9000", "https://", "http://")
@@ -885,16 +885,16 @@ def test_no_proposal_reaches_a_row_a_prompt_or_a_pin(tmp_path, capsys, monkeypat
     # links.sqlite lists no topology table
 ```
 
-- [ ] **Step 2: Run the tests to verify they pass or fail**
+- [x] **Step 2: Run the tests to verify they pass or fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_links_gateway.py --import-mode=prepend -q`
 Expected: PASS if Tasks 2–10 hold; a failure here is a leak to fix in the owning task's module, not in the test.
 
-- [ ] **Step 3: Write the docs and the changelog line**
+- [x] **Step 3: Write the docs and the changelog line**
 
 `CHANGELOG.md` `## [Unreleased]` → `### Added`: one line for the Envoy reader, the gateway hop, `graph links propose|confirm` and the dashed proposals. Then the release: rename `## [Unreleased]` to `## [3.57] - <today>` and open a fresh empty `## [Unreleased]` above it; set both versions to `3.57` (bump past `main` again if `main` has moved past 3.56 by then). No engine prompt text changes, so no `pack_fix` `Retired` entry. No config key, so no playbook §14 line.
 
-- [ ] **Step 4: Run the release checks**
+- [x] **Step 4: Run the release checks**
 
 Run:
 - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q` → PASS
@@ -902,7 +902,7 @@ Run:
 - `git diff --exit-code -- agentflow/tests/fixtures/explain/` → no output
 - `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/tests/test_graph_links_gateway.py docs/agentflow-playbook.md CLAUDE.md ARCHITECTURES.md CHANGELOG.md pyproject.toml agentflow/pack.py
