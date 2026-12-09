@@ -6,18 +6,36 @@ from agentflow import graph_http
 from agentflow.graph_http import (
     Found,
     call_template,
+    clean_parts,
     code_template,
+    const_value,
     imports_any,
     join,
     key_text,
     literal_segments,
     match,
     message_name,
+    path_shape,
     seg_keys,
     split_key,
+    template_parts,
     token_safe,
 )
-from agentflow.graph_model import MAX_CALLS, MAX_ROUTES, Call, Import, Route
+from agentflow.graph_model import (
+    MAX_CALL_SITES,
+    MAX_CALLS,
+    MAX_CONSTS,
+    MAX_ROUTES,
+    MAX_WRAPPERS,
+    Arg,
+    Call,
+    CallSite,
+    Const,
+    Import,
+    Part,
+    Route,
+    Wrapper,
+)
 
 
 def test_the_token_rule():
@@ -252,3 +270,85 @@ def test_a_signature_never_shows_a_token_shaped_segment():  # audit L2
     assert sig("GET", "/users/:id/orders") == "GET /users/:id/orders"
     assert sig("GET", "/u/<int:id>/" + "a" * 41) == "GET /u/<int:id>/{}"
     assert len(sig("GET", "/" + "/".join(["abc"] * 400))) == graph_http.SIGNATURE_MAX
+
+
+# --- issue-145: value and part helpers, and what `Found` keeps of constants, wrappers and call sites ---
+
+H = Part("hole", "")
+
+
+def T(s):
+    return Part("text", s)
+
+
+@pytest.mark.parametrize("raw, want", [
+    ("/v1/x/listbyids?{0}", ("path", "/v1/x/listbyids")),
+    ("~/v1/x/{id}", ("path", "/v1/x/:")),
+    ("https://u:p@h.example:8443/v1/x", ("url", "/v1/x")),
+    ("Product", None), ("application/json", None), ("https://h.example", None),
+    ("/v1/0123456789abcdef0123456789abcdef01234567", ("path", "/v1/:")),
+])
+def test_const_value(raw, want):
+    assert const_value(raw) == want
+
+
+def test_path_shape():
+    assert [path_shape(s) for s in ("/a", "~/a", "x://h/a", "a/b", "")] == ["path", "path", "url", "", ""]
+
+
+def test_clean_parts_drops_authority_query_and_tokens():
+    assert clean_parts([T("https://bot:s3cret@h:8080/v1/x"), H]) == (T("/v1/x"), H)
+    assert clean_parts([Part("ref", "A.Base"), T("/items?key=abc"), Part("ref", "A.Tail")]) == (Part("ref", "A.Base"), T("/items"))
+    assert clean_parts([T("/v1/{0}/x")]) == (T("/v1/"), H, T("/x"))
+    assert clean_parts([T("/v1/0123456789abcdef0123456789abcdef01234567/x")]) == (T("/v1/"), H, T("/x"))
+    assert clean_parts([H, T("://h/v1")]) is None
+    assert clean_parts([T("/v1/a b")]) is None
+    assert clean_parts([T("?only")]) is None
+
+
+def test_clean_parts_merges_holes_drops_empty_texts_and_passes_refs_and_helpers():
+    helper = Part("helper", "A.B,A.C")
+    assert clean_parts([H, T(""), H, helper, T("/x")]) == (H, helper, T("/x"))
+    assert clean_parts([]) is None
+    assert clean_parts([H] * 40) == (H,)
+    assert clean_parts([Part("ref", f"A.R{i}") for i in range(34)]) is None
+    assert clean_parts([T("/a" * 150)]) is None  # a text over SITE_TEXT's 200 characters
+
+
+def test_template_parts():
+    assert template_parts("/v1/:/x") == (T("/v1/"), H, T("/x"))
+    assert template_parts("/v1/x") == (T("/v1/x"),)
+
+
+def test_found_drops_duplicate_constants_and_cuts_with_notes():
+    found = Found()
+    found.consts += [Const("A.X", "/a/x", "path", 1), Const("A.X", "/a/y", "path", 2)]
+    found.consts += [Const(f"B.C{i}", f"/b/c{i}", "path", 3) for i in range(MAX_CONSTS + 5)]
+    found.skipped["consts_cut"] = 2
+    notes = found.notes()
+    assert "consts_cut: 7" in notes and len(found.consts) == MAX_CONSTS
+    assert all(c.name != "A.X" for c in found.consts)
+
+
+def test_found_cuts_wrappers_and_sites_with_notes():
+    found = Found()
+    found.wrappers += [Wrapper(f"w{i}", 0, 1, 1, "GET", 1) for i in range(MAX_WRAPPERS + 3)]
+    found.sites += [CallSite("", "GET", (Arg(0, (H,)),), 1)] * (MAX_CALL_SITES + 4)
+    notes = found.notes()
+    assert len(found.wrappers) == MAX_WRAPPERS and len(found.sites) == MAX_CALL_SITES
+    assert notes == ["wrappers_cut: 3", "call_sites_cut: 4"]
+
+
+def test_found_new_notes_come_after_the_old_ones_and_only_when_not_zero():
+    found = Found()
+    found.skip("calls")
+    found.skipped["consts_cut"] = 1
+    found.consts.append(Const("A.X", "/a/x", "path", 1))
+    assert found.notes() == ["calls_skipped: 1", "consts_cut: 1"]
+    assert Found().notes() == []
+
+
+def test_arg_parts_max_is_two_operands_per_concatenation_plus_one():
+    from agentflow.graph_model import ARG_PARTS_MAX
+
+    assert ARG_PARTS_MAX == 2 * graph_http.OPERANDS_MAX + 1

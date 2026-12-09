@@ -62,6 +62,13 @@ A manifest's links (a `.csproj` `ProjectReference`, a Gradle `project(":a:b")`) 
 one with a provider is a `depends_on` edge from the manifest's package node (or its file node when it has none), `exact`.
 Every edge from a file whose name starts with `build.gradle` is `heuristic`, its dependencies' edges included.
 
+Constants and wrappers (issue 145). A C# or TypeScript/JavaScript file provides `const:<family>:<name>` for each path or URL
+constant and `wrap:<family>:<name>/<n>` for each arity `n` of each wrapper (`family` is `csharp` or `js`), and wants the
+`const:` key of each reference or helper name of its call sites and the `wrap:` key of each wrapper call. `resolved_calls`
+turns the sites into calls: a reference is the constant that 1 to `MAX_SAME_NAME` files define, each once and all alike (else a
+hole), and a wrapper call takes the verb and argument its providers agree on. At most `CONST_LOOKUPS` distinct keys are
+looked up for one file; `resolve` merges the calls into the file's own before the `references` edges.
+
 HTTP (K3c). An HTTP route, from code or an OpenAPI file, provides its `http:<METHOD>:<template>` key and an `httpseg:<s>`
 key for each literal segment `s` of its template, lower-cased; a call wants its `call:<METHOD>:<template>` key (which no
 file provides) and the `httpseg:` keys of its last `SEGMENT_LOOKUPS` literal segments. Only a key that passes
@@ -241,10 +248,11 @@ from itertools import chain
 from typing import Protocol
 
 from agentflow.graph_bind import AS_VIEW, ENTITY_SETS, MANAGERS, VIEW_VERBS, gated, is_abstract_type, python_abstract
-from agentflow.graph_http import (CALL, HTTP, MSG, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, code_template, match, seg_keys,
-                                  signature, split_key)
-from agentflow.graph_model import (JS_LANGS, MSG_NAME, PRISMA_PREFIX, SIGNATURE_MAX, Bind, Call, Def, Edge, Endpoint, Facts, Import,
-                                   Node, Ref, Route, Wire, call_want, gw_key, module, node_id, proto_candidates, rpc_path_ok, text)
+from agentflow.graph_http import (CALL, HTTP, MSG, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, call_template, code_template,
+                                  match, seg_keys, signature, split_key, template_parts)
+from agentflow.graph_model import (JS_LANGS, MAX_CALLS, MSG_NAME, PRISMA_PREFIX, ROUTE_METHODS, SIGNATURE_MAX, Bind, Call, CallSite,
+                                   Def, Edge, Endpoint, Facts, Import, Node, Part, Ref, Route, Wire, call_want, gw_key, module, node_id,
+                                   proto_candidates, rpc_path_ok, text)
 from agentflow.graph_pages_csharp import controller_paths, expand_convention, view_paths
 from agentflow.graph_select import is_test, language
 
@@ -253,6 +261,7 @@ NAMESPACE_LANGS = ("java", "csharp")  # resolved by namespace and type keys
 MAX_SAME_NAME = 8  # the most files that define one name and still get an edge for it
 MAX_LOOKUPS = 50_000  # distinct provider lookups one Java, C# or Go file's references may make
 MAX_GO_SEGMENTS = 32  # a Go import path with more segments names no directory and wants no key
+CONST_LOOKUPS = 2000  # distinct `const:` and `wrap:` keys one file's call sites may look up
 MAX_HTTP_WORK = 1_000_000  # provider paths read, candidate files visited, routes tabled and scored for one file's calls
 HANDLER_WINDOW = 3  # a route's handler may start this many lines below it (an attribute or decorator sits above the method)
 CONVENTION_FILES_MAX = 8  # the files that provide `conv:csharp` whose conventions an action is expanded through; more give none
@@ -446,6 +455,201 @@ def derived_keys(path: str, facts: Facts, index: Index) -> frozenset[str]:
     return frozenset(keys)
 
 
+def _family(lang: str) -> str | None:
+    """The language family whose constants and wrappers a file's call sites may use: C#, or TypeScript and JavaScript."""
+    if lang == "csharp":
+        return "csharp"
+    return "js" if lang in JS_LANGS else None
+
+
+def _const_key(family: str, name: str) -> str:
+    return f"const:{family}:{name}"
+
+
+def _wrap_key(family: str, name: str, arity: int) -> str:
+    return f"wrap:{family}:{name}/{arity}"
+
+
+def _site_keys(family: str, facts: Facts) -> set[str]:
+    """The `const:` key of each constant and the `wrap:` key of each arity of each wrapper that `facts` defines."""
+    keys = {_const_key(family, c.name) for c in facts.consts}
+    for w in facts.wrappers:
+        keys.update(_wrap_key(family, w.name, n) for n in range(w.min_args, w.max_args + 1))
+    return keys
+
+
+def _site_wants(family: str, facts: Facts) -> set[str]:
+    """The `const:` key of each constant a call site names (a reference, or a name of a helper) and the `wrap:` key of each
+    wrapper call."""
+    keys: set[str] = set()
+    for site in facts.sites:
+        if not site.client:
+            keys.add(_wrap_key(family, site.name, len(site.args)))
+        for arg in site.args:
+            for part in arg.parts:
+                if part.kind == "ref":
+                    keys.add(_const_key(family, part.text))
+                elif part.kind == "helper":
+                    keys.update(_const_key(family, name) for name in part.text.split(","))
+    return keys
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """The calls a file's call sites resolve to, and the sites that did not."""
+
+    calls: tuple[Call, ...]
+    unresolved: int  # a site that names a client or a wrapper and gives no call (counted as `calls_unresolved`)
+    no_client: int = 0  # a site of no wrapper whose argument is a path constant (counted as `calls_no_client`)
+
+
+def _texts(parts: Sequence[Part]) -> list[str | None]:
+    return [None if p.kind == "hole" else p.text for p in parts]
+
+
+class _Sites:
+    """One file's call sites resolved against the other files' constants and wrappers. Every lookup is memoised, and each
+    distinct key costs one of `CONST_LOOKUPS`."""
+
+    def __init__(self, path: str, facts: Facts, index: Index, family: str) -> None:
+        self.path = path
+        self.facts = facts
+        self.index = index
+        self.family = family
+        self.own = _site_keys(family, facts)  # the file's own keys: the index may not hold them yet
+        self.keys: dict[str, list[str]] = {}
+        self.files: dict[str, Facts | None] = {path: facts}
+        self.consts: dict[str, tuple[str, str] | None] = {}
+
+    def providers(self, key: str) -> list[str]:
+        found = self.keys.get(key)
+        if found is None:
+            if len(self.keys) >= CONST_LOOKUPS:
+                raise _Spent
+            files = set(self.index.providers(key))
+            if key in self.own:
+                files.add(self.path)
+            found = self.keys[key] = sorted(files)
+        return found
+
+    def facts_of(self, file: str) -> Facts | None:
+        if file not in self.files:
+            self.files[file] = self.index.facts(file)
+        return self.files[file]
+
+    def const(self, name: str) -> tuple[str, str] | None:
+        """`(value, shape)` of the constant `name` when 1 to `MAX_SAME_NAME` files define it, each once, all alike."""
+        if name in self.consts:
+            return self.consts[name]
+        found = self.providers(_const_key(self.family, name))
+        values: set[tuple[str, str]] = set()
+        if 0 < len(found) <= MAX_SAME_NAME:
+            for file in found:
+                other = self.facts_of(file)
+                mine = [c for c in other.consts if c.name == name] if other is not None else []
+                if len(mine) != 1:
+                    values.clear()
+                    break
+                values.add((mine[0].value, mine[0].shape))
+        self.consts[name] = next(iter(values)) if len(values) == 1 else None
+        return self.consts[name]
+
+    def argument(self, parts: Sequence[Part]) -> tuple[list[str | None], bool] | None:
+        """The argument's parts as literal text (None for a hole), and whether a reference or helper stood for a `path`
+        constant; None when a helper does not name exactly one `path` constant."""
+        out: list[str | None] = []
+        path_const = False
+        for part in parts:
+            if part.kind == "text":
+                out.append(part.text)
+            elif part.kind == "ref":
+                got = self.const(part.text)
+                if got is None:
+                    out.append(None)
+                else:
+                    path_const = path_const or got[1] == "path"
+                    out.extend(_texts(template_parts(got[0])))
+            elif part.kind == "helper":
+                paths = [got for got in (self.const(name) for name in part.text.split(",")) if got is not None and got[1] == "path"]
+                if len(paths) != 1:
+                    return None
+                path_const = True
+                out.append(None)
+                out.extend(_texts(template_parts(paths[0][0])))
+            else:
+                out.append(None)
+        return out, path_const
+
+    def call(self, site: CallSite) -> Call | str | None:
+        """The call of `site`; `"unresolved"` or `"no_client"` for a site that counts; None for one that is nothing."""
+        if site.client:
+            verb, arg = site.client, (site.args[0] if site.args else None)
+        else:
+            arity = len(site.args)
+            found = self.providers(_wrap_key(self.family, site.name, arity))
+            if not found:
+                for each in site.args:  # a library's method: no call, but one that held a path constant is counted
+                    got = self.argument(each.parts)
+                    if got is not None and got[1] and call_template(got[0]) is not None:
+                        return "no_client"
+                return None
+            picks: set[tuple[int, str]] = set()
+            if len(found) <= MAX_SAME_NAME:
+                for file in found:
+                    other = self.facts_of(file)
+                    picks.update((w.index, w.verb) for w in (other.wrappers if other is not None else ())
+                                 if w.name == site.name and w.min_args <= arity <= w.max_args)
+            if len(picks) != 1:
+                return "unresolved"
+            position, verb = next(iter(picks))
+            arg = next((a for a in site.args if a.index == position), None)
+        if arg is None or verb not in ROUTE_METHODS or (verb == "ANY" and self.family == "csharp"):
+            return "unresolved"
+        got = self.argument(arg.parts)
+        template = call_template(got[0]) if got is not None else None
+        return "unresolved" if template is None else Call(verb, template, site.line, "client")
+
+
+def resolved_calls(path: str, facts: Facts, index: Index) -> Resolved:
+    """The calls `facts`' call sites make once the constants and wrappers of the other files (and this one) are known: a
+    client call's path with its references filled in, and a call of a wrapper as the wrapper's own client call. A reference
+    no file defines once, alike, is a hole. Pure over `facts` and `index`; at most `CONST_LOOKUPS` distinct keys are looked
+    up (the sites that need more count as unresolved) and the calls are cut at `MAX_CALLS` with the file's own."""
+    family = _family(facts.lang)
+    if family is None or not facts.sites:
+        return Resolved((), 0, 0)
+    sites = _Sites(path, facts, index, family)
+    calls: list[Call] = []
+    unresolved = no_client = 0
+    for site in facts.sites:
+        try:
+            got = sites.call(site)
+        except _Spent:
+            got = "unresolved"
+        if isinstance(got, Call):
+            calls.append(got)
+        elif got == "unresolved":
+            unresolved += 1
+        elif got == "no_client":
+            no_client += 1
+    return Resolved(tuple(calls[:max(MAX_CALLS - len(facts.calls), 0)]), unresolved, no_client)
+
+
+def derived_wants(path: str, facts: Facts, index: Index, resolved: Resolved | None = None) -> frozenset[str]:
+    """The `call:` key and the `httpseg:` keys of each call the file's call sites resolve to: wanted by the file, but made
+    from other files, so a build stores them after resolving the file (`graph_build`)."""
+    if resolved is None:
+        resolved = resolved_calls(path, facts, index)
+    keys: set[str] = set()
+    for call in resolved.calls:
+        key = f"{CALL}{call.method}:{call.path}"
+        pair = split_key(key, CALL)
+        if pair is not None:
+            keys.add(key)
+            keys.update(seg_keys(pair[1], last=SEGMENT_LOOKUPS))
+    return frozenset(keys)
+
+
 def _http_calls(facts: Facts) -> list[tuple[str, str, str]]:
     """`(key, method, template)` of each distinct call of `facts` whose `call:` key passes `split_key`, sorted."""
     out = set()
@@ -613,6 +817,9 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
         keys.add(key)
         keys.update(seg_keys(template))
     keys.update(route_key(r) for r in facts.routes if r.kind == "msg" and MSG_NAME.fullmatch(r.path))
+    family = _family(facts.lang)
+    if family is not None:
+        keys |= _site_keys(family, facts)
     if facts.lang == "proto":
         keys |= protofile_keys(path)
         keys.update(_grpcm(r.path) for r in facts.routes if r.kind == "rpc" and rpc_path_ok(r.path))  # a server asks for it
@@ -1063,6 +1270,9 @@ def wanted(path: str, facts: Facts) -> frozenset[str]:
     for key, _, template in _http_calls(facts):
         keys.add(key)
         keys.update(seg_keys(template, last=SEGMENT_LOOKUPS))
+    family = _family(facts.lang)
+    if family is not None:
+        keys |= _site_wants(family, facts)
     for call in _msg_calls(facts):
         keys.add(call_want(call))
         keys.add(f"{MSG}{call.path}" if call.kind == "msg" else _grpcm(call.path))
@@ -2299,12 +2509,14 @@ def _call_targets(path: str, facts: Facts, index: Index) -> list[tuple[str, str]
 
 
 def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
-            coarse: bool = False, notes: list[str] | None = None) -> tuple[list[Node], list[Edge]]:
+            coarse: bool = False, notes: list[str] | None = None,
+            resolved: Resolved | None = None) -> tuple[list[Node], list[Edge]]:
     """The nodes and edges `facts` (the facts of `path`) make, looking other files up in `index`; both sorted.
 
     Every edge has `origin == path`. A node id appears once and an edge is kept once per `(src, dst, kind)`. With
     `coarse` (the facts came from the coarse extractor, by line pattern) every edge is `heuristic`. A note the
-    resolution has for the file (the foreign keys that matched no table) is appended to `notes` when it is given.
+    resolution has for the file (the foreign keys that matched no table) is appended to `notes` when it is given. The calls
+    the file's call sites resolve to (`resolved`, computed when it is not given) are matched to routes like its own calls.
     """
     own = _defs_by_name(facts.defs)
     routes = _Routes(path, index)
@@ -2356,7 +2568,12 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             matched, file = _provider(path, (key,), index) if key else (False, None)
             if matched and file is not None:
                 add(owner, target(file), "depends_on", confidence)
-    for file, key in _call_targets(path, facts, index) if facts.calls and not coarse else ():  # every language, Go too
+    with_sites = facts
+    if facts.sites and not coarse:
+        if resolved is None:
+            resolved = resolved_calls(path, facts, index)
+        with_sites = replace(facts, calls=(*facts.calls, *resolved.calls))
+    for file, key in _call_targets(path, with_sites, index) if with_sites.calls and not coarse else ():  # every language, Go too
         add(me, node_id(repo_id, "route", file, key), "references", "heuristic")
 
     def scope(ref: Ref) -> str:

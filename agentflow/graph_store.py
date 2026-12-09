@@ -31,7 +31,7 @@ import secrets
 import sqlite3
 import stat
 import unicodedata
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
@@ -40,9 +40,9 @@ from agentflow import safeio
 from agentflow.graph_http import CALL, GRPC, HTTP, MSG, split_key, token_shaped
 from agentflow.graph_link import (MODULE_ECOSYSTEMS, PROTO_PREFIXES, Ask, GatewayEndpoint, HttpRoute, KeyedRoute, Module, Offer,
                                   Package, Proto, Want, call_lines, import_line, nearest_package, package_index, proto_lines, safe_path)
-from agentflow.graph_model import (CLUSTER_NAME, ECOSYSTEMS, ENDPOINT_MATCHES, ENVOY_NOTES, GRPC_WANT, MAX_ROUTES, MSG_NAME, MSG_WANT,
-                                   SCHEMA_VERSION, Edge, Facts, Node, check_facts, endpoint_prefix_ok, ident, is_coarse, module,
-                                   package_name, rpc_path_ok, specifier, to_json)
+from agentflow.graph_model import (CLUSTER_NAME, ECOSYSTEMS, ENDPOINT_MATCHES, ENVOY_NOTES, GRPC_WANT, MAX_CALLS, MAX_ROUTES, MSG_NAME,
+                                   MSG_WANT, ROUTE_METHODS, SCHEMA_VERSION, Call, Edge, Facts, Node, check_facts, endpoint_prefix_ok,
+                                   ident, is_coarse, module, package_name, rpc_path_ok, specifier, to_json)
 
 HAS_NODES = ("indexed", "unparsed")  # the `files` states whose paths have nodes; every other state is left out
 RUN_SOURCE = "/runs/"  # a run's nodes have this and its id as their `path`; no git tree path starts with `/`
@@ -97,6 +97,14 @@ _SCHEMA = (
 ENDPOINTS_TABLE = ("CREATE TABLE IF NOT EXISTS endpoints (node TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL,"
                    " match TEXT NOT NULL, prefix TEXT NOT NULL, rewrite TEXT NOT NULL, cluster TEXT NOT NULL)")
 ENDPOINTS_INDEX = "CREATE INDEX IF NOT EXISTS endpoints_path ON endpoints (path)"
+# K9f: the calls a file's call sites resolve to (made from other files' constants and wrappers, so not in its cached facts)
+# and the sites that did not resolve, by file. Both are created on write-open, as `endpoints` is (no schema bump).
+RESOLVED_TABLE = ("CREATE TABLE IF NOT EXISTS resolved_calls (path TEXT NOT NULL, method TEXT NOT NULL, template TEXT NOT NULL,"
+                  " line INTEGER NOT NULL)")
+RESOLVED_INDEX = "CREATE INDEX IF NOT EXISTS resolved_calls_path ON resolved_calls (path)"
+COUNTS_TABLE = ("CREATE TABLE IF NOT EXISTS resolve_counts (path TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL,"
+                " PRIMARY KEY (path, name))")
+RESOLVE_COUNT_NAMES = ("calls_unresolved", "calls_no_client")
 MAX_ENDPOINTS = MAX_ROUTES  # the most endpoint rows `endpoints_of` takes from one file
 MAX_ENDPOINT_ROWS = 5_000  # the most endpoints an `offer` or an `ask` carries, in all of the store's files
 
@@ -356,6 +364,9 @@ def begin(path: Path, fresh: bool = False, *, checkout: Path | None = None) -> t
         conn.execute("DROP INDEX IF EXISTS edges_dst")
         conn.execute(ENDPOINTS_TABLE)  # K9d-topology: a store of before it has none (no schema bump)
         conn.execute(ENDPOINTS_INDEX)
+        conn.execute(RESOLVED_TABLE)  # K9f: likewise
+        conn.execute(RESOLVED_INDEX)
+        conn.execute(COUNTS_TABLE)
     except BaseException:
         if conn is not None:
             conn.close()
@@ -528,6 +539,51 @@ def set_keys(conn: sqlite3.Connection, path: str, provided: Iterable[str], wante
     conn.execute("DELETE FROM wants WHERE path = ?", (path,))
     conn.executemany("INSERT OR IGNORE INTO provides (key, path) VALUES (?, ?)", [(key, path) for key in provided])
     conn.executemany("INSERT OR IGNORE INTO wants (key, path) VALUES (?, ?)", [(key, path) for key in wanted])
+
+
+def set_wants(conn: sqlite3.Connection, path: str, wanted: Iterable[str]) -> None:
+    """Replace the keys `path` wants (its provided keys stay)."""
+    conn.execute("DELETE FROM wants WHERE path = ?", (path,))
+    conn.executemany("INSERT OR IGNORE INTO wants (key, path) VALUES (?, ?)", [(key, path) for key in wanted])
+
+
+def set_provides(conn: sqlite3.Connection, path: str, provided: Iterable[str]) -> None:
+    """Replace the keys `path` provides (its wanted keys stay)."""
+    conn.execute("DELETE FROM provides WHERE path = ?", (path,))
+    conn.executemany("INSERT OR IGNORE INTO provides (key, path) VALUES (?, ?)", [(key, path) for key in provided])
+
+
+def set_resolved(conn: sqlite3.Connection, path: str, calls: Sequence[Call], counts: Mapping[str, int]) -> None:
+    """Replace the resolved calls and the resolve counts of `path`. Only a name of `RESOLVE_COUNT_NAMES` with `n > 0` is kept."""
+    conn.execute("DELETE FROM resolved_calls WHERE path = ?", (path,))
+    conn.execute("DELETE FROM resolve_counts WHERE path = ?", (path,))
+    conn.executemany("INSERT INTO resolved_calls (path, method, template, line) VALUES (?, ?, ?, ?)",
+                     [(path, c.method, c.path, c.line) for c in calls])
+    conn.executemany("INSERT INTO resolve_counts (path, name, n) VALUES (?, ?, ?)",
+                     [(path, name, counts[name]) for name in RESOLVE_COUNT_NAMES if counts.get(name, 0) > 0])
+
+
+def _table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
+
+
+def resolved_of(conn: sqlite3.Connection, path: str, cap: int = MAX_CALLS) -> tuple[Call, ...]:
+    """The stored resolved calls of `path`, in line order, at most `cap`. The store is untrusted, so each row is checked
+    again: a method of `ROUTE_METHODS`, a `call:` key that passes `_call_key` and a line that is an int in `1..LINE_MAX`;
+    a row that fails is dropped. A store with no `resolved_calls` table has none. `sqlite3.Error` propagates."""
+    if cap <= 0 or not _table(conn, "resolved_calls"):
+        return ()
+    out: list[Call] = []
+    for method, template, line in conn.execute(
+            "SELECT method, template, line FROM resolved_calls WHERE path = ? ORDER BY line, method, template LIMIT ?",
+            (path, cap * SCAN_FACTOR)):
+        if not _typed((method, template, line), (str, str, int)) or not 1 <= line <= LINE_MAX:
+            continue
+        if method in ROUTE_METHODS and _call_key(f"{CALL}{method}:{template}") is not None:
+            out.append(Call(method, template, line, "client"))
+            if len(out) >= cap:
+                break
+    return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -780,6 +836,8 @@ def drop_file(conn: sqlite3.Connection, path: str) -> None:
     conn.execute("DELETE FROM provides WHERE path = ?", (path,))
     conn.execute("DELETE FROM wants WHERE path = ?", (path,))
     conn.execute("DELETE FROM endpoints WHERE path = ?", (path,))
+    conn.execute("DELETE FROM resolved_calls WHERE path = ?", (path,))
+    conn.execute("DELETE FROM resolve_counts WHERE path = ?", (path,))
     conn.execute("DELETE FROM files WHERE path = ?", (path,))
 
 
@@ -967,7 +1025,30 @@ def counts(conn: sqlite3.Connection) -> dict[str, int]:
     endpoints = _endpoint_count(conn)
     if endpoints:
         out["endpoints"] = endpoints
+    for name, number in _resolve_counts(conn).items():
+        out[name] = number
     return out
+
+
+_UNRESOLVED_PART = re.compile(r"calls_unresolved: (\d{1,9})")
+
+
+def _resolve_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """`calls_unresolved`: the call sites that named a client or a wrapper and gave no call: the `calls_unresolved: <n>`
+    parts of the file notes (the worker's count; split at `; `, a number of at most nine digits, a part cut short or spelled
+    another way counts nothing) plus the `resolve_counts` rows of that name (the resolution's). `calls_no_client`: those
+    rows' sum, for a site of no wrapper whose argument was a path constant. Each is given only when not 0."""
+    out: dict[str, int] = {}
+    for (note,) in conn.execute("SELECT note FROM files WHERE note LIKE '%calls_unresolved%'"):
+        for part in note.split("; ") if isinstance(note, str) else ():
+            hit = _UNRESOLVED_PART.fullmatch(part)
+            if hit is not None:
+                out["calls_unresolved"] = out.get("calls_unresolved", 0) + int(hit.group(1))
+    if _table(conn, "resolve_counts"):
+        for name, number in conn.execute("SELECT name, SUM(n) FROM resolve_counts WHERE name IN (?, ?) GROUP BY name", RESOLVE_COUNT_NAMES):
+            if type(number) is int and number > 0:
+                out[name] = out.get(name, 0) + number
+    return {name: number for name, number in out.items() if number}
 
 
 def _endpoint_count(conn: sqlite3.Connection) -> int:
@@ -1115,19 +1196,30 @@ def routes_at(conn: sqlite3.Connection, paths: Sequence[str], cap: int) -> list[
 
 def calls_of(conn: sqlite3.Connection, path: str, cap: int = CALLS_MAX) -> list[tuple[str, int]]:
     """`(want key, line)` of each call in the stored facts of the file at `path`, of every kind (`call:`, `grpcsvc:`,
-    `msgcall:`): one a key, with its lowest line, sorted by line and key and cut to `cap`. A file with no facts row, facts
-    past `LINK_FACTS_MAX` or facts that fail `check_facts` gives none, and so does a key that fails its grammar
-    (`_call_key`).
+    `msgcall:`): one a key, with its lowest line, sorted by line and key and cut to `cap`. The calls the file's call sites
+    resolve to (K9f, `resolved_of`) are merged in, the lowest line of a key winning, so a file with no facts row still lists
+    them. Facts past `LINK_FACTS_MAX` or facts that fail `check_facts` give no facts' calls, and a key that fails its
+    grammar (`_call_key`) is dropped.
 
     `sqlite3.Error` propagates: the caller catches it."""
+    if cap <= 0:
+        return []
     row = conn.execute("SELECT blob, lang, version FROM files WHERE path = ?", (path,)).fetchone()
-    if row is None or cap <= 0 or not _typed(row, (str, str, str)):
-        return []
-    found = facts(conn, row[0], row[1], row[2], max_json=LINK_FACTS_MAX)
-    if found is None:
-        return []
-    ordered = sorted(((line, key) for key, line in call_lines(found).items() if _call_key(key) is not None))
+    found = facts(conn, row[0], row[1], row[2], max_json=LINK_FACTS_MAX) if row is not None and _typed(row, (str, str, str)) else None
+    lines = call_lines(found) if found is not None else {}
+    for key, line in _resolved_lines(conn, path).items():
+        lines[key] = min(line, lines.get(key, line))
+    ordered = sorted(((line, key) for key, line in lines.items() if _call_key(key) is not None))
     return [(key, line) for line, key in ordered[:cap]]
+
+
+def _resolved_lines(conn: sqlite3.Connection, path: str) -> dict[str, int]:
+    """The lowest line of each `call:` key of `path`'s resolved calls."""
+    out: dict[str, int] = {}
+    for call in resolved_of(conn, path):
+        key = f"{CALL}{call.method}:{call.path}"
+        out[key] = min(call.line, out.get(key, call.line))
+    return out
 
 
 # --- what other repositories may link to: the offer and the ask ---
@@ -1370,7 +1462,7 @@ def offer(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] |
 def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts | None],
           protos: dict[str, dict[str, int]], calls: dict[str, dict[str, int]] | None = None) -> int | None:
     """The line of the want `key` in the file `row` (`path, blob, lang, version`): the import that names it (for a
-    `call:`, `grpcsvc:` or `msgcall:` key, the lowest line of a call with that key), else 1 (also when the file's facts are past
+    `call:`, `grpcsvc:` or `msgcall:` key, the lowest line of a call with that key, resolved calls (K9f) included), else 1 (also when the file's facts are past
     `LINK_FACTS_MAX`); None when the line read is not an int in `1..LINE_MAX`. `protos` holds the last file's
     `proto_lines` and `calls` its `call_lines`, so its `proto:` and call wants cost one lookup each."""
     path, blob, lang, version = row
@@ -1382,12 +1474,14 @@ def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts
             except (TypeError, ValueError, RecursionError):
                 cache[path] = None
     found = cache[path]
-    if found is not None and key.startswith((CALL, GRPC_WANT, MSG_WANT)):
+    if key.startswith((CALL, GRPC_WANT, MSG_WANT)):
         if calls is None:
             calls = {}
         if path not in calls:
             calls.clear()  # the wants come by path: only the file being read is kept
-            calls[path] = call_lines(found)
+            calls[path] = call_lines(found) if found is not None else {}
+            for resolved, at in _resolved_lines(conn, path).items():  # K9f: the calls its call sites resolve to, merged
+                calls[path][resolved] = min(at, calls[path].get(resolved, at))
         line = calls[path].get(key, 1)
         return line if type(line) is int and 1 <= line <= LINE_MAX else None
     lines = None
@@ -1520,6 +1614,8 @@ _DUMPED = {
     "edges": "src, dst, kind, confidence, origin",
     "ignore_files": "directory, text",
     "search": "node_id, name, words, path, text",
+    "resolved_calls": "line, method, path, template",
+    "resolve_counts": "n, name, path",
 }
 
 

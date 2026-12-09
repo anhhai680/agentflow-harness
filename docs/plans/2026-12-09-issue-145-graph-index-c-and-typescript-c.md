@@ -159,7 +159,7 @@ Fixture workspace `agentflow/tests/fixtures/graph/issue-145/` (Task 10):
   - **Lines:** every line is in `1..lines`.
   - **Row caps:** `MAX_CONSTS`, `MAX_WRAPPERS` and `MAX_CALL_SITES` rows, through `_rows` like the others.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 from agentflow.graph_model import Arg, CallSite, Const, Part, Wrapper
@@ -229,24 +229,24 @@ def test_a_cached_row_without_the_new_fields_reads_as_none():
     assert (f.consts, f.wrappers, f.sites) == ((), (), ())
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_model.py --import-mode=prepend -q`
 Expected: FAIL with `ImportError: cannot import name 'Arg'`
 
-- [ ] **Step 3: Implement the records, constants, `to_json` and `check_facts` in `agentflow/graph_model.py`**
+- [x] **Step 3: Implement the records, constants, `to_json` and `check_facts` in `agentflow/graph_model.py`**
 
 Follow the `_endpoint`/`_call` pattern: one `_const`, `_wrapper` and `_site` row checker, and `to_json` writes the
 three lists (a site's args as `{"index", "parts": [{"kind", "text"}]}`). Bump the four version strings, each with a
 version-history comment ("6: constants, wrappers, call sites" for C#; "7: …" for the JS languages). Update any test
 that pins the old version strings to the new ones.
 
-- [ ] **Step 4: Run the model tests**
+- [x] **Step 4: Run the model tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_model.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run `uvx ruff@0.17.4 check .` and confirm it prints `All checks passed!`, then commit `graph_model.py` and its tests.
 
@@ -292,7 +292,7 @@ Run `uvx ruff@0.17.4 check .` and confirm it prints `All checks passed!`, then c
        past `CONST_MEMBERS`), `wrappers_cut: <n>` and `call_sites_cut: <n>`, each only when not 0.
   - `skip_call` is unchanged.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 from agentflow.graph_http import Found, clean_parts, const_value, path_shape, template_parts
@@ -336,19 +336,19 @@ def test_found_drops_duplicate_constants_and_cuts_with_notes():
     assert all(c.name != "A.X" for c in found.consts)
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_http.py --import-mode=prepend -q`
 Expected: FAIL with `ImportError: cannot import name 'clean_parts'`
 
-- [ ] **Step 3: Implement the helpers and the `Found` fields in `agentflow/graph_http.py`**
+- [x] **Step 3: Implement the helpers and the `Found` fields in `agentflow/graph_http.py`**
 
-- [ ] **Step 4: Run the tests (the existing `test_found_notes_count_and_cap` must still pass unchanged)**
+- [x] **Step 4: Run the tests (the existing `test_found_notes_count_and_cap` must still pass unchanged)**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_http.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 1
 
@@ -419,7 +419,7 @@ Expected: PASS
     - `name` is `_simple_name` of the invoked name.
   - After the walk, `read` drops every site whose invocation's `start_byte` is in `ctx.helpers` (Review Focus 1).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 from agentflow.graph_model import Arg, CallSite, Part
@@ -522,23 +522,23 @@ list gains `"from agentflow.graph_paths_csharp import ("`, or the exact import l
 test for `graph_paths_csharp.py`: its only `agentflow` imports are `graph_http` and `graph_model`, and no line holds
 `yaml` or `tree_sitter`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py --import-mode=prepend -q`
 Expected: FAIL. `f.consts` is `()`, and `graph_paths_csharp` does not exist.
 
-- [ ] **Step 3: Implement `graph_paths_csharp.py`, the hook in `graph_http_csharp.py`, and the three `Facts` fields in `graph_syntax_csharp.py`**
+- [x] **Step 3: Implement `graph_paths_csharp.py`, the hook in `graph_http_csharp.py`, and the three `Facts` fields in `graph_syntax_csharp.py`**
 
 Never raise on a tree. Every loop over children is bounded by `SCAN` or by the caps above. The per-method `Scope`
 cache is keyed by `start_byte` and dropped at the end of `read`.
 
-- [ ] **Step 4: Run the C# syntax tests; the K3c C# call tests must pass unchanged**
+- [x] **Step 4: Run the C# syntax tests; the K3c C# call tests must pass unchanged**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_graph_msg_csharp.py --import-mode=prepend -q`
 Expected: PASS. A K3c test may still assert that a plain-name argument gives no note; only such a test is changed,
 to expect `calls_unresolved`, as the spec's Testing strategy allows.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 2
 
@@ -564,7 +564,7 @@ to expect `calls_unresolved`, as the spec's Testing strategy allows.
     line of the method)`. A method with more than `SITE_ARGS_MAX` parameters gives none.
   - **The cap:** past `MAX_WRAPPERS`, `Found.notes` cuts them (`wrappers_cut`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 API_REQUEST = '''public class ApiRequest {
@@ -598,19 +598,19 @@ def test_wrappers_are_cut_with_a_note(exact):
     assert len(f.wrappers) == gm.MAX_WRAPPERS and "wrappers_cut: 3" in f.notes
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py -k "wrapper or forwarding" --import-mode=prepend -q`
 Expected: FAIL. `f.wrappers` is `()`.
 
-- [ ] **Step 3: Implement the wrapper rules in `graph_paths_csharp.py` and `graph_http_csharp._add_call`**
+- [x] **Step 3: Implement the wrapper rules in `graph_paths_csharp.py` and `graph_http_csharp._add_call`**
 
-- [ ] **Step 4: Run the C# syntax tests**
+- [x] **Step 4: Run the C# syntax tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 3
 
@@ -667,7 +667,7 @@ Expected: PASS
     - so does a call whose arguments node is not `arguments` (a tagged template).
   - After the walk, sites in `ctx.helpers` are dropped.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 URL_API = '''export const ConfigUrlApi = {
@@ -726,19 +726,19 @@ def test_ten_thousand_ts_constants_are_cut(exact):
 Also update `test_the_http_reader_imports_only_the_standard_library_and_the_graph_vocabulary` (:493) for the new
 import lines, and add the import test for `graph_paths_script.py`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax.py --import-mode=prepend -q`
 Expected: FAIL. `f.consts` is `()`.
 
-- [ ] **Step 3: Implement `graph_paths_script.py`, the hook, and the `Facts` fields**
+- [x] **Step 3: Implement `graph_paths_script.py`, the hook, and the `Facts` fields**
 
-- [ ] **Step 4: Run the TS/JS syntax tests and the K9 node tests unchanged**
+- [x] **Step 4: Run the TS/JS syntax tests and the K9 node tests unchanged**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_graph_msg_script.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 2
 
@@ -761,7 +761,7 @@ Expected: PASS
   - The verb is the client verb upper-cased, or `_fetch_method`'s answer (which may be `ANY`).
   - The leading operands before `p` may be holes or refs (`this.baseUrl + url`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 BASE = '''import { HttpClient } from "@angular/common/http";
@@ -793,19 +793,19 @@ def test_a_planted_get_with_every_arity_stays_bounded(exact):
 
 (`get` with 9 parameters has more than `SITE_ARGS_MAX`, so it gives no wrapper.)
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax.py -k "wrapper or planted" --import-mode=prepend -q`
 Expected: FAIL
 
-- [ ] **Step 3: Implement the wrapper rules**
+- [x] **Step 3: Implement the wrapper rules**
 
-- [ ] **Step 4: Run the TS/JS syntax tests**
+- [x] **Step 4: Run the TS/JS syntax tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 5
 
@@ -859,7 +859,7 @@ Expected: PASS
     `resolved` (computed when None) is merged as `replace(facts, calls=(*facts.calls, *resolved.calls))` before the
     HTTP edges (`_call_targets`). Nothing else in `resolve` changes.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 from test_graph_resolve import Idx
@@ -964,19 +964,19 @@ def test_a_resolved_call_gets_the_references_edge_to_the_route():
 (Check `Route`'s field order at `graph_model.py:146` before you rely on the positional call above, and use keywords
 if it differs.)
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_consts.py --import-mode=prepend -q`
 Expected: FAIL with `ImportError: cannot import name 'Resolved'`
 
-- [ ] **Step 3: Implement the keys, `Resolved`, `resolved_calls`, `derived_wants` and the merge in `resolve`**
+- [x] **Step 3: Implement the keys, `Resolved`, `resolved_calls`, `derived_wants` and the merge in `resolve`**
 
-- [ ] **Step 4: Run the new tests and the existing resolve tests unchanged**
+- [x] **Step 4: Run the new tests and the existing resolve tests unchanged**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_consts.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve_node.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 1
 
@@ -1021,7 +1021,7 @@ Expected: PASS
   - A path whose facts are gone calls `set_resolved(conn, path, (), {})`.
   - `_derive` writes only provides (`set_provides`), so it never drops derived wants (Review Focus 4).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_graph_store.py
@@ -1085,19 +1085,19 @@ own re-resolution. Check `wanting`'s signature (`graph_store.py`) before relying
 coverage: extend `test_delta_equals_full`'s parametrised edits with `_change_constant` (the edit above, on a repo that
 holds `cs_repo`'s three files). `dump` then compares `resolved_calls` and `resolve_counts` too.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_store.py agentflow/tests/test_graph_build.py -k "resolved or constant or const_and_wrap or controller_change or without_the_tables or delta_equals_full" --import-mode=prepend -q`
 Expected: FAIL with `AttributeError: module 'agentflow.graph_store' has no attribute 'set_resolved'`
 
-- [ ] **Step 3: Implement the store tables and readers, then the build changes**
+- [x] **Step 3: Implement the store tables and readers, then the build changes**
 
-- [ ] **Step 4: Run the store and build tests**
+- [x] **Step 4: Run the store and build tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_store.py agentflow/tests/test_graph_build.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 4, Task 6, Task 7
 
@@ -1119,7 +1119,7 @@ Expected: PASS
   - **`graph show <file>`** lists a resolved call as `calls GET /v1/x/listbyids (line N)`, through `calls_of` with
     no change of its own.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_status_shows_the_unresolved_and_no_client_counts():
@@ -1140,19 +1140,19 @@ def test_graph_show_and_status_list_a_resolved_call(tmp_path, capsys):
 Write the second test with the CLI helpers `test_graph_cli.py` already uses to build a repository and call
 `flow.main`. Its assertions are the two comment lines.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py -k "unresolved or resolved_call" --import-mode=prepend -q`
 Expected: FAIL with `KeyError: 'calls_unresolved'`
 
-- [ ] **Step 3: Implement the status text and JSON keys**
+- [x] **Step 3: Implement the status text and JSON keys**
 
-- [ ] **Step 4: Run the CLI tests**
+- [x] **Step 4: Run the CLI tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_view.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 8
 
@@ -1173,7 +1173,7 @@ The banner is global in `graph_walk.repos` (it shows only when no gated row exis
 checked in a world where `bff -> provider` is the only declared line. The banner rule and its text are unchanged
 (spec §6).
 
-- [ ] **Step 1: Write the fixture files and the failing tests**
+- [x] **Step 1: Write the fixture files and the failing tests**
 
 ```python
 DECLARED = ("consumer -> provider", "frontend -> provider", "bff -> provider")
@@ -1242,18 +1242,18 @@ The hostile build must finish inside `graph.build_timeout_s` and the worker's li
 sites past `MAX_CALL_SITES` are cut with `call_sites_cut`. Assert that note is on `src/hostile/calls.ts` through
 `sql(repo, "SELECT note FROM files WHERE path = ?", "src/hostile/calls.ts")`.
 
-- [ ] **Step 2: Run them and see them fail, then pass**
+- [x] **Step 2: Run them and see them fail, then pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_issue145.py --import-mode=prepend -q`
 Expected: PASS. Tasks 1–9 are built, so a failure here is a defect in them: fix it in the module that owns it, and
 add the missing unit test there too.
 
-- [ ] **Step 3: Run the portability and golden-file checks**
+- [x] **Step 3: Run the portability and golden-file checks**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_graph_k9d.py agentflow/tests/test_graph_links_gateway.py --import-mode=prepend -q`
 Expected: PASS. Then `git status --porcelain agentflow/tests/fixtures/explain` prints nothing.
 
-- [ ] **Step 4: Lint and commit**
+- [x] **Step 4: Lint and commit**
 
 **Depends on:** Task 9
 
@@ -1279,9 +1279,9 @@ Expected: PASS. Then `git status --porcelain agentflow/tests/fixtures/explain` p
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Write the playbook, spec-pointer and `CLAUDE.md` lines above**
+- [x] **Step 1: Write the playbook, spec-pointer and `CLAUDE.md` lines above**
 
-- [ ] **Step 2: Add the changelog lines under `## [Unreleased]`**
+- [x] **Step 2: Add the changelog lines under `## [Unreleased]`**
 
 `Added`: "The knowledge graph reads C# and TypeScript/JavaScript calls whose path is a constant (in another file of the
 same repository, through one local or one helper call) and calls through same-repository HTTP client wrappers;
@@ -1289,17 +1289,17 @@ same repository, through one local or one helper call) and calls through same-re
 (#145)." `Changed`: "Run `agentflow graph build --all` once after upgrading: C#, TypeScript, TSX and JavaScript files
 are parsed again."
 
-- [ ] **Step 3: Bump the version**
+- [x] **Step 3: Bump the version**
 
 `pyproject.toml` `[project] version` and `pack.ENGINE_VERSION` both become `"3.60"`. Rename `## [Unreleased]` to
 `## [3.60] - 2026-12-09`, and add a fresh empty `## [Unreleased]` above it. If `main` has moved past 3.60 by then,
 bump past it.
 
-- [ ] **Step 4: Run the packaging test and lint**
+- [x] **Step 4: Run the packaging test and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 **Depends on:** Task 10

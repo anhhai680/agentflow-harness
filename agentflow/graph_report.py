@@ -286,9 +286,12 @@ def status_lines(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
     states = {key.partition(":")[2]: n for key, n in counts.items() if key.startswith("files:")}
     shown = languages if languages is not None else _offered_states(meta)
     routes, calls, endpoints = _int(counts.get("nodes:route")), _int(counts.get("calls")), _int(counts.get("endpoints"))
+    unresolved, no_client = _int(counts.get("calls_unresolved")), _int(counts.get("calls_no_client"))
     lines = [f"graph: {sha12(meta.get('commit', ''))}{age}",
              f"files {_int(counts.get('files'))} · nodes {_int(counts.get('nodes'))} · edges {_int(counts.get('edges'))}"
              + (f" · routes {routes}" if routes else "") + (f" · calls {calls}" if calls else "")
+             + (f" · calls_unresolved {unresolved}" if unresolved else "")
+             + (f" · calls_no_client {no_client}" if no_client else "")
              + (f" · endpoints {endpoints}" if endpoints else ""),
              languages_line(shown)]
     if (left := left_out_line(left_out_counts(states))) is not None:
@@ -333,6 +336,8 @@ def status_json(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
             "age_s": None if built is None else max(now - built, 0.0), "engine": str(meta.get("engine", "")),
             "files": _int(counts.get("files")), "nodes": _int(counts.get("nodes")), "edges": _int(counts.get("edges")),
             "routes": _int(counts.get("nodes:route")), "calls": _int(counts.get("calls")),
+            "calls_unresolved": _int(counts.get("calls_unresolved")),
+            "calls_no_client": _int(counts.get("calls_no_client")),
             "endpoints": _int(counts.get("endpoints")),
             "left_out": left_out_counts(states), "context": context_counts(counts),
             "languages": dict(languages) if languages is not None else _offered_states(meta),

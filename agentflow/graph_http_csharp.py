@@ -46,27 +46,54 @@ from agentflow.graph_bind import (
     GRPC_GATES,
 )
 from agentflow.graph_http import (
-    OPERANDS_MAX,
     PATHS_PER_DECL,
     ROUTES_PER_HANDLER,
     Found,
     call_template,
+    clean_parts,
     code_template,
     imports_any,
     inline_handler,
     join,
+    path_shape,
     signature,
+    template_parts,
 )
 from agentflow.graph_model import (
     NAME_MAX,
     ROUTE_METHODS,
     SIGNATURE_MAX,
+    SITE_ARGS_MAX,
+    WRAPPER_NAME,
+    Arg,
     Call,
+    CallSite,
     Import,
+    Part,
     Route,
     ident,
     rpc_path_ok,
     text,
+)
+from agentflow.graph_paths_csharp import (
+    CLIENT_METHODS,
+    SCAN,
+    Consts,
+    Ctx,
+    Scope,
+    argument,
+    constants,
+    enclosing_type,
+    invoked_name,
+    plus_operands,
+    wrappers,
+    COMMENTS as _COMMENTS,
+    STRINGS as _STRINGS,
+    TYPES as _TYPES,
+    first_arguments as _first_arguments,
+    is_plus as _is_plus,
+    simple_name as _simple_name,
+    string_parts as _string_parts,
 )
 
 REFIT_GATE = ("Refit",)
@@ -74,11 +101,6 @@ VERB_ATTRIBUTES = {"HttpGet": "GET", "HttpPost": "POST", "HttpPut": "PUT", "Http
                    "HttpHead": "HEAD", "HttpOptions": "OPTIONS"}
 REFIT_ATTRIBUTES = {"Get": "GET", "Post": "POST", "Put": "PUT", "Delete": "DELETE", "Patch": "PATCH", "Head": "HEAD",
                     "Options": "OPTIONS"}
-CLIENT_METHODS = {
-    "GetAsync": "GET", "GetStringAsync": "GET", "GetStreamAsync": "GET", "GetByteArrayAsync": "GET",
-    "GetFromJsonAsync": "GET", "PostAsync": "POST", "PostAsJsonAsync": "POST", "PutAsync": "PUT",
-    "PutAsJsonAsync": "PUT", "PatchAsync": "PATCH", "PatchAsJsonAsync": "PATCH", "DeleteAsync": "DELETE",
-    "DeleteFromJsonAsync": "DELETE"}
 MINIMAL_METHODS = {"MapGet": "GET", "MapPost": "POST", "MapPut": "PUT", "MapDelete": "DELETE", "MapPatch": "PATCH",
                    "MapMethods": ""}
 GROUP_CHAIN = 16  # `MapGroup` links followed in one receiver
@@ -86,12 +108,7 @@ GROUPS_PER_FILE = 64  # group variables kept for one file; one more is one skip
 CLASS_ATTRIBUTES = frozenset({"ApiController", "Route"})
 HANDLER_ATTRIBUTES = frozenset({*VERB_ATTRIBUTES, "AcceptVerbs", "Route"})
 ATTRIBUTES_PER_DECL = 2 * ROUTES_PER_HANDLER  # route attributes kept for one declaration; one more is one skip
-TEMPLATE_PARTS = 2 * OPERANDS_MAX + 1  # fragments and holes of a string that is read
-SCAN = 64  # child positions read of an attribute list, an argument list or a node's own attribute lists
-_TYPES = frozenset(("class_declaration", "struct_declaration", "interface_declaration", "record_declaration",
-                    "record_struct_declaration"))
-_COMMENTS = frozenset(("comment",))
-_STRINGS = frozenset(("string_literal", "verbatim_string_literal", "raw_string_literal", "interpolated_string_expression"))
+_METHODS = frozenset(("method_declaration", "constructor_declaration", "local_function_statement"))  # a call's scope
 _TOKEN = re.compile(r"\[([^\[\]]*)\]")
 _ABSENT = object()  # an attribute with no template argument
 GRPC_RECEIVERS = 256  # client variables, fields and parameters kept for one file; one more is one skip
@@ -104,14 +121,22 @@ def read(walk, root, imports: Sequence[Import], conventional: Callable[[object, 
     `walk` is the file's `graph_syntax_csharp.Walk` (its `text`, `line` and `doc`); `root` is the tree's root node.
     `conventional(walk, class_node)` says whether a class is routed by convention (`graph_pages_csharp.conventional`;
     it is passed in because that module imports this one): such a class's methods give a route only for a template of
-    their own. Never raises on a tree."""
+    their own. Never raises on a tree.
+
+    It also reads the file's constants (`graph_paths_csharp.constants`) and records a call site for a client call with a
+    pending path and for an invocation that passes a path or a pending one on (`Found.sites`); an invocation another
+    call took as a helper gives none."""
     found = Found()
     refit = imports_any(imports, REFIT_GATE)
+    consts = constants(walk, root, found)
+    helpers: set[int] = set()  # start bytes of the invocations read as a helper part
+    sites: list[tuple[int, CallSite]] = []  # (the invocation's start byte, its site)
+    scopes: dict[int, Scope] = {}  # a method's start byte -> what it binds, built on first use
     groups: dict[tuple[str, str], str | None] = {}  # (scope, variable) -> a group's prefix, None when it is not known
     handlers: dict[int, str] = {}  # start byte of an inline handler's lambda -> its scope
-    stack: list[tuple[object, str, str]] = [(root, "", "")]
+    stack: list[tuple[object, str, str, object]] = [(root, "", "", None)]
     while stack:
-        node, outer, scope = stack.pop()
+        node, outer, scope, method = stack.pop()
         kind = node.type
         inner = outer
         if kind == "lambda_expression":
@@ -121,10 +146,10 @@ def read(walk, root, imports: Sequence[Import], conventional: Callable[[object, 
         elif kind == "interface_declaration" and refit:
             _interface(walk, node, found)
         elif kind == "invocation_expression":
-            _invocation(walk, node, found)
+            _invocation(walk, node, found, _context(walk, consts, method, outer, scopes, helpers), sites)
             _minimal(walk, node, scope, groups, handlers, found)
         elif kind == "object_creation_expression":
-            _creation(walk, node, found)
+            _creation(walk, node, found, _context(walk, consts, method, outer, scopes, helpers), sites)
         elif kind == "local_declaration_statement":
             _declare_groups(walk, node, scope, groups, found)
         elif kind == "assignment_expression":
@@ -137,52 +162,27 @@ def read(walk, root, imports: Sequence[Import], conventional: Callable[[object, 
             name = node.child_by_field_name("name")
             if name is not None and name.type == "identifier":
                 scope = ident(outer + walk.text(name)) or scope
-        stack.extend((c, inner, scope) for c in reversed(node.named_children))
+        if kind in _METHODS:
+            method = node
+        stack.extend((c, inner, scope, method) for c in reversed(node.named_children))
     if imports_any(imports, GRPC_GATES["csharp"]):
         _grpc(walk, root, found)
+    found.sites.extend(site for start, site in sites if start not in helpers)
+    wrappers(walk, scopes, found)
     return found
 
 
+def _context(walk, consts: Consts, method, outer: str, scopes: dict[int, Scope], helpers: set[int]) -> Ctx:
+    """What a call at this place is read in: the enclosing method's scope (built once), the innermost type's name."""
+    scope = None
+    if method is not None:
+        scope = scopes.get(method.start_byte)
+        if scope is None:
+            scope = scopes[method.start_byte] = Scope.of(walk, method)
+    return Ctx(consts, scope, enclosing_type(outer), helpers)
+
+
 # --- strings and paths ---
-
-
-def _string_parts(walk, node) -> list[str | None] | None:
-    """A string as literal text with None for each hole (an interpolation, an escape, an escaped brace); None for a
-    string with too many parts, or one written in a form that is not read (a `u8` suffix)."""
-    kind = node.type
-    if kind in ("string_literal", "interpolated_string_expression"):
-        if node.child_count > TEMPLATE_PARTS + 4:
-            return None
-        out: list[str | None] = []
-        for i in range(node.child_count):
-            child = node.child(i)
-            if child is None:
-                continue
-            part = child.type
-            if part == "string_literal_content":
-                out.append(walk.text(child))
-            elif part == "string_content":
-                raw = walk.text(child)
-                out.append(None if "{{" in raw or "}}" in raw else raw)
-            elif part in ("escape_sequence", "interpolation"):
-                out.append(None)
-        return out
-    raw = walk.text(node)
-    if kind == "verbatim_string_literal":
-        if len(raw) < 3 or not raw.startswith('@"') or not raw.endswith('"'):
-            return None
-        return [raw[2:-1].replace('""', '"')]
-    quotes = len(raw) - len(raw.lstrip('"'))  # a raw string: its own run of quotes opens and closes it
-    if quotes < 3 or len(raw) < 2 * quotes or not raw.endswith('"' * quotes):
-        return None
-    return [raw[quotes:-quotes]]
-
-
-def _is_plus(node) -> bool:
-    if node.type != "binary_expression":
-        return False
-    op = node.child_by_field_name("operator")
-    return op is not None and op.type == "+"
 
 
 def _is_path_expression(node) -> bool:
@@ -199,21 +199,9 @@ def _operand(walk, node) -> list[str | None] | None:
 def _parts(walk, expr) -> list[str | None] | None:
     """`expr` as literal text with None for each hole; None for a concatenation of more than `OPERANDS_MAX` operands or
     a string of too many parts."""
-    if not _is_plus(expr):
-        return _operand(walk, expr)
-    operands: list = []
-    stack = [expr]
-    while stack:
-        node = stack.pop()
-        if _is_plus(node):
-            for side in ("right", "left"):  # left is popped first
-                child = node.child_by_field_name(side)
-                if child is not None:
-                    stack.append(child)
-            continue
-        operands.append(node)
-        if len(operands) > OPERANDS_MAX:
-            return None
+    operands = plus_operands(expr)
+    if operands is None:
+        return None
     out: list[str | None] = []
     for operand in operands:
         part = _operand(walk, operand)
@@ -233,17 +221,6 @@ def _literal(walk, node) -> str | None:
 
 
 # --- attributes ---
-
-
-def _simple_name(walk, node) -> str:
-    """The identifier of an `identifier`, a `generic_name` (its head) or a `qualified_name` (its last name)."""
-    if node is not None and node.type == "qualified_name":
-        node = node.child_by_field_name("name")
-    if node is not None and node.type == "generic_name":
-        node = next((node.child(i) for i in range(min(node.child_count, 2)) if node.child(i).type == "identifier"), None)
-    if node is None or node.type != "identifier":
-        return ""
-    return walk.text(node)
 
 
 def _attribute_name(walk, attr) -> str:
@@ -660,29 +637,7 @@ def _interface(walk, node, found: Found) -> None:
 # --- calls ---
 
 
-def _first_arguments(node, limit: int) -> list[tuple[object, object]]:
-    """`(argument, expression)` of the first `limit` arguments of an argument list: the expression is what follows a
-    `name:`. Only the first `SCAN` child positions are asked for."""
-    out: list[tuple[object, object]] = []
-    for i in range(min(node.child_count, SCAN)):
-        arg = node.child(i)
-        if arg is None or arg.type != "argument":
-            continue
-        name_node = arg.child_by_field_name("name")
-        expr = None
-        for j in range(min(arg.child_count, 4)):
-            child = arg.child(j)
-            if child is not None and child.is_named and child.type not in _COMMENTS and child != name_node:
-                expr = child
-                break
-        if expr is not None:
-            out.append((name_node, expr))
-        if len(out) == limit:
-            break
-    return out
-
-
-def _invocation(walk, node, found: Found) -> None:
+def _invocation(walk, node, found: Found, ctx: Ctx, sites: list[tuple[int, CallSite]]) -> None:
     func = node.child_by_field_name("function")
     if func is None:
         return
@@ -697,6 +652,7 @@ def _invocation(walk, node, found: Found) -> None:
                 break
     method = CLIENT_METHODS.get(_simple_name(walk, name_node)) if name_node is not None else None
     if method is None:
+        _wrapper_site(walk, node, func, ctx, sites)
         return
     args = node.child_by_field_name("arguments")
     given = _first_arguments(args, 1) if args is not None else []
@@ -705,10 +661,10 @@ def _invocation(walk, node, found: Found) -> None:
     label, expr = given[0]
     if label is not None and walk.text(label) not in ("requestUri", "uri"):  # `GetAsync(cancellationToken: ct, ...)`
         return
-    _add_call(walk, node, expr, method, found)
+    _add_call(walk, node, expr, method, found, ctx, sites, 0, label is not None)
 
 
-def _creation(walk, node, found: Found) -> None:
+def _creation(walk, node, found: Found, ctx: Ctx, sites: list[tuple[int, CallSite]]) -> None:
     """`new HttpRequestMessage(HttpMethod.<Verb>, path)`."""
     if _simple_name(walk, node.child_by_field_name("type")) != "HttpRequestMessage":
         return
@@ -729,21 +685,85 @@ def _creation(walk, node, found: Found) -> None:
     if owner_name != "HttpMethod":
         return
     word = _simple_name(walk, verb.child_by_field_name("name")).upper()
-    _add_call(walk, node, given[1][1], word, found)
+    _add_call(walk, node, given[1][1], word, found, ctx, sites, 1, given[1][0] is not None)
 
 
-def _add_call(walk, node, expr, method: str, found: Found) -> None:
-    if not _is_path_expression(expr):  # a plain name, member or call is not a path
+def _add_call(walk, node, expr, method: str, found: Found, ctx: Ctx, sites: list[tuple[int, CallSite]], index: int,
+              named: bool) -> None:
+    """A known client call whose path argument is `expr`, `index`-th. A path that is the enclosing method's parameter (after
+    leading holes and references only) is a forwarding call: it records nothing but the method's candidacy as a wrapper
+    (`graph_paths_csharp.wrappers`). A K3c path expression with nothing pending is a
+    call as K3c read it. One that is pending (a reference, a local or a helper call) is a call site, unless the argument
+    is named (no position for a wrapper to match): then it is read as K3c reads it. Any other expression is a call
+    only when it is a local bound to a literal; otherwise it is counted `calls_unresolved`."""
+    path = argument(walk, expr, ctx)
+    if path is not None and path.forwards is not None and not named and ctx.scope is not None \
+            and method in ROUTE_METHODS and method != "ANY":
+        ctx.scope.forwards.append((path.forwards, method))  # the method passes its parameter on: a wrapper, no call
         return
-    parts = _parts(walk, expr)
-    if parts is None or all(p is None for p in parts):  # too many operands or parts, or no literal text: counted
+    if path is not None and path.pending and not named:
+        parts = clean_parts(path.parts) if method in ROUTE_METHODS and method != "ANY" else None
+        if parts is None:
+            found.skip("calls")
+        else:
+            sites.append((node.start_byte, CallSite("", method, (Arg(index, parts),), walk.line(node.start_point[0]))))
+        return
+    if _is_path_expression(expr):
+        parts = _parts(walk, expr)
+        if parts is None or all(p is None for p in parts):  # too many operands or parts, or no literal text: counted
+            found.skip("calls")
+            return
+        _finish(walk, node, parts, method, found)
+    elif path is None:
         found.skip("calls")
-        return
+    elif not path.pending and any(p.kind == "text" for p in path.parts):  # a local bound once to a literal
+        _finish(walk, node, [p.text if p.kind == "text" else None for p in path.parts], method, found)
+    else:
+        found.skipped["calls_unresolved"] = found.skipped.get("calls_unresolved", 0) + 1
+
+
+def _finish(walk, node, parts: list[str | None], method: str, found: Found) -> None:
     template = call_template(parts)
     if template is None or method not in ROUTE_METHODS or method == "ANY":
         found.skip_call(parts, template)
         return
     found.calls.append(Call(method, template, walk.line(node.start_point[0]), "client"))
+
+
+def _wrapper_site(walk, node, func, ctx: Ctx, sites: list[tuple[int, CallSite]]) -> None:
+    """An invocation that is no known client call, as a call site when it passes a path on: at most `SITE_ARGS_MAX`
+    positional arguments, one of them pending or a literal with a path or URL shape. Each argument is kept as its parts
+    (an argument that is neither is a hole); nothing else of the call is kept."""
+    name = invoked_name(walk, func)
+    args = node.child_by_field_name("arguments")
+    if not WRAPPER_NAME.fullmatch(name) or args is None or args.child_count > SCAN:
+        return
+    given = _first_arguments(args, SITE_ARGS_MAX + 1)
+    if not given or len(given) > SITE_ARGS_MAX or any(label is not None for label, _ in given):
+        return
+    out: list[Arg] = []
+    kept = False
+    for i, (_, expr) in enumerate(given):
+        stored = _stored(walk, expr, ctx)
+        kept = kept or stored is not None
+        out.append(Arg(i, stored if stored is not None else (Part("hole", ""),)))
+    if kept:
+        sites.append((node.start_byte, CallSite(name, "", tuple(out), walk.line(node.start_point[0]))))
+
+
+def _stored(walk, expr, ctx: Ctx) -> tuple[Part, ...] | None:
+    """A site's argument as parts: its cleaned parts when pending, the template's parts when it is finished and its text
+    is `path`- or `url`-shaped; None otherwise."""
+    path = argument(walk, expr, ctx)
+    if path is None:
+        return None
+    if path.pending:
+        return clean_parts(path.parts)
+    raw = _parts(walk, expr) if _is_path_expression(expr) else [p.text if p.kind == "text" else None for p in path.parts]
+    if raw is None or not path_shape("".join(p for p in raw if p is not None)):
+        return None
+    template = call_template(raw)
+    return None if template is None else template_parts(template)
 
 
 # --- gRPC ---
