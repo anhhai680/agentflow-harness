@@ -16,6 +16,7 @@ names and reasons only, never a value.
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import os
 import re
 import stat
@@ -40,21 +41,49 @@ _EXPORT = re.compile(r"export[ \t]+")
 _COMMENT = re.compile(r"[ \t]#")
 _CACHE_SIZE = 32
 _PARSED: dict[tuple[str, int, int], dict[str, str]] = {}
+_NAMED: dict[tuple[str, str | None], frozenset[str]] = {}  # (user file, its digest) -> the connections' env names
 
 
 def _protected(name: str) -> bool:
     return name in NEVER_DROPPED or name.startswith(_NEVER_PREFIXES)
 
 
-def _connection_env_names() -> set[str]:
-    """The `NAME` of each well-formed user connection's `token: env:NAME`. A user file that cannot be read drops
-    nothing extra: this never raises."""
+def _user_file_key() -> tuple[str, str | None] | None:
+    """The user file's path and the digest of its bytes (None for no file), or None when it cannot be told."""
+    try:
+        path = layers.user_config_path()
+        with path.open("rb") as handle:
+            data = handle.read(layers.MAX_CONFIG_BYTES + 1)
+    except FileNotFoundError:
+        return (str(path), None)
+    except (OSError, RuntimeError):
+        return None
+    return (str(path), hashlib.sha256(data).hexdigest())
+
+
+def _load_connection_env_names() -> frozenset[str]:
     try:
         raw = layers.load_user_settings().azure_devops.get("connections")
         found, _ = integrations.parse_connections(raw)
     except (layers.LayerError, OSError, ValueError, RecursionError):
-        return set()
-    return {c.token[4:] for c in found if c.token.startswith("env:")}
+        return frozenset()
+    return frozenset(c.token[4:] for c in found if c.token.startswith("env:"))
+
+
+def _connection_env_names() -> set[str]:
+    """The `NAME` of each well-formed user connection's `token: env:NAME`. A user file that cannot be read drops
+    nothing extra: this never raises. Cached on the user file's path and bytes (`run_env.base` runs on the agent
+    stream's hot path, and loading the settings parses the engine defaults); an answer is kept only when the file
+    read the same before and after the load."""
+    key = _user_file_key()
+    if key is not None and key in _NAMED:
+        return set(_NAMED[key])
+    names = _load_connection_env_names()
+    if key is not None and _user_file_key() == key:
+        if len(_NAMED) >= _CACHE_SIZE:
+            _NAMED.pop(next(iter(_NAMED)), None)
+        _NAMED[key] = names
+    return set(names)
 
 
 def floor_names(environ: Mapping[str, str]) -> set[str]:

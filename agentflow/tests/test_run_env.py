@@ -206,6 +206,22 @@ def test_a_connection_token_named_like_a_protected_variable_keeps_it(main, make)
     assert run_env.base(make(), {"PATH": "/bin", "KEEP": "1"}) == {"PATH": "/bin", "KEEP": "1"}
 
 
+def test_floor_loads_the_user_settings_once_per_file_content(main, monkeypatch):
+    # `run_env.base` runs on the agent stream's hot path (`governor.account_of`): an unchanged user file is not loaded
+    # again, and a changed one is
+    write_user("azure_devops:\n  connections:\n    - url: https://dev.azure.com/acme\n      token: env:MY_PAT\n")
+    loads = []
+    real = run_env.layers.load_user_settings
+    monkeypatch.setattr(run_env.layers, "load_user_settings", lambda *a, **k: loads.append(1) or real(*a, **k))
+    environ = {"MY_PAT": "d", "OTHER_PAT": "e", "KEEP": "1"}
+    assert run_env.floor_names(environ) == {"MY_PAT"}
+    assert run_env.floor_names(environ) == {"MY_PAT"}
+    assert len(loads) == 1
+    write_user("azure_devops:\n  connections:\n    - url: https://dev.azure.com/acme\n      token: env:OTHER_PAT\n")
+    assert run_env.floor_names(environ) == {"OTHER_PAT"}
+    assert len(loads) == 2
+
+
 def test_floor_with_a_broken_user_file(main, make):
     cfg = make()  # loads while the file is still good; the file breaks before the run's environment is built
     write_user("azure_devops: [unclosed\n")
