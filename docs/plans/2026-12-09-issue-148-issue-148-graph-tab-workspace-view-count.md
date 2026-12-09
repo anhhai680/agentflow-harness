@@ -125,7 +125,7 @@ Expected: PASS. Then `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 - Consumes: `DEdge.grains` (Task 1).
 - Produces: each edge dict in `as_json` has `"grains": {name: int}` placed after `"count"`. `REPO_ATTRS` ends with `"role"`, a string attr cleaned to 80 characters, `""` when missing or not a string.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_as_json_edge_grains_only_known_names_and_positive_ints():
@@ -145,19 +145,19 @@ def test_repo_attrs_role_is_cleaned_string():
 
 Keep or extend the existing check that the Mermaid of `module`, `flow` and `trace` is unchanged (the golden-string tests at :207 and :505 must pass untouched).
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_diagram.py --import-mode=prepend -q`
 Expected: FAIL (no `grains` key, `role` not in attrs).
 
-- [ ] **Step 3: Implement.** Append `"role"` to `REPO_ATTRS`, keeping it out of `_INT_ATTRS` and `_BOOL_ATTRS`. In `as_json`, add `"grains": {g: n for g, n in sorted(e.grains) if g in graph_links.GRAINS and type(n) is int and n >= 1}` after `"count"`. Import `graph_links` only if it isn't imported yet, and check for an import cycle. `replace(e, label=...)` at :262 already carries `grains` through.
+- [x] **Step 3: Implement.** Append `"role"` to `REPO_ATTRS`, keeping it out of `_INT_ATTRS` and `_BOOL_ATTRS`. In `as_json`, add `"grains": {g: n for g, n in sorted(e.grains) if g in graph_links.GRAINS and type(n) is int and n >= 1}` after `"count"`. Import `graph_links` only if it isn't imported yet, and check for an import cycle. `replace(e, label=...)` at :262 already carries `grains` through.
 
-- [ ] **Step 4: Run the tests again**
+- [x] **Step 4: Run the tests again**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_diagram.py agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_mcp.py --import-mode=prepend -q`
 Expected: PASS. Then run ruff.
 
-- [ ] **Step 5: Commit:** `Add the grains object to every diagram edge and role to repo attrs`
+- [x] **Step 5: Commit:** `Add the grains object to every diagram edge and role to repo attrs`
 
 ---
 

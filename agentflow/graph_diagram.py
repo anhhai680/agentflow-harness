@@ -11,6 +11,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
+from agentflow import graph_links
 from agentflow.graph_model import NODE_KINDS
 from agentflow.graph_walk import DEdge, DNode, Indexed, Subgraph
 
@@ -30,7 +31,7 @@ SEED_BUCKETS = (17, 60, 150, 300)
 SEED_SPREAD = 12
 SEED_RING = 3
 REPO_ATTRS = ("id", "files", "routes", "language", "has_pack", "commit", "indexed_on",
-              "links_package", "links_module", "links_proto", "links_http", "links_grpc", "links_message")
+              "links_package", "links_module", "links_proto", "links_http", "links_grpc", "links_message", "role")
 LINK_ATTRS = ("provider", "provider_path", "package_path", "key", "grain", "consumer_path", "line", "confidence",
               "rows")
 DIR_ATTRS = ("path", "files", "dirs")
@@ -345,6 +346,12 @@ def _path_max() -> int:
     return PATH_MAX
 
 
+def _grains(e: DEdge) -> dict[str, int]:
+    """A repos edge's per-grain counts, exact (the label is cut at 80 characters, these are not): only a known grain
+    name with a positive int count (a bool is not one) survives; `{}` for every other view's edge."""
+    return {g: n for g, n in sorted(e.grains) if g in graph_links.GRAINS and type(n) is int and n >= 1}
+
+
 def as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None) -> dict:
     """The diagram's JSON shape (§7): edges name nodes by id, and only a clickable node carries its store key. A sibling
     repository's node (`repo` not empty) carries no key whatever its kind: its id means nothing in this index.
@@ -382,6 +389,7 @@ def as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None)
         "groups": [{"id": gid, "label": label} for gid, label in d.groups],
         "edges": [{"src": d.ids[e.src], "dst": d.ids[e.dst], "label": clean(e.label),
                    "dashed": e.heuristic or e.proposed, "kind": e.kind, "count": e.count,
+                   "grains": _grains(e),
                    "cycle": e.kind in CYCLE_KINDS and (e.src, e.dst) in d.cycles, "proposed": e.proposed}
                   for e in d.edges if e.src in d.ids and e.dst in d.ids],
         "more": d.more,
