@@ -78,6 +78,7 @@ class DEdge:
     proposed: bool = False  # K9d's
     count: int = 1
     evidence: str = ""  # flow: "declared" on an edge that crosses into a sibling repository, else ""
+    grains: tuple[tuple[str, int], ...] = ()  # repos only: (grain, distinct link units), sorted by grain
 
 
 @dataclass(frozen=True)
@@ -1778,12 +1779,29 @@ def clean_label(node: Node) -> str:
     return clean(node.name) if node.kind == "symbol" else _label(node)
 
 
+_ROUTE_GRAINS = frozenset({"http", "grpc", "message"})
+_FILE_GRAINS = frozenset({"module"})
+
+
+def link_unit(row: graph_link.Row) -> tuple[str, str, str]:
+    """The one thing a link row counts as, so a count means something: a provider's route (`http`, `grpc`,
+    `message`: its key, not its call sites), a consumer's file (`module`) or a provider's key (`package`, `proto`).
+    Reads only the row's grain, repositories, consumer path and key, and never raises."""
+    grain = getattr(row, "grain", "")
+    if grain in _ROUTE_GRAINS:
+        return ("route", row.provider, row.key)
+    if grain in _FILE_GRAINS:
+        return ("file", row.consumer, row.consumer_path)
+    return ("key", row.provider, row.key)
+
+
 def repos(links: graph_links.LinkSet,
           declared: set[tuple[str, str]] | frozenset[tuple[str, str]] = frozenset()) -> Subgraph:
     """The repos view (§2): a `repo` node for each repository of `links` (already gated by the caller: linked members
     only, undeclared HTTP rows dropped), and one edge for each `(consumer, provider)` pair of the rows that pass
-    `graph_impact.safe_row`, labelled with the pair's distinct grains (no counts) and dashed only when every row is
-    heuristic. `note` is empty when a surviving row has a gated grain; else `NO_CALLS_MATCHED` when a pair that was
+    `graph_impact.safe_row`. The edge's `grains` are each grain's count of distinct `link_unit`s (so 1023 module
+    rows from 400 files are `module x400`), its label is `"module x400, package x1"`, its `count` their sum, and it
+    is dashed only when every row is heuristic. `note` is empty when a surviving row has a gated grain; else `NO_CALLS_MATCHED` when a pair that was
     joined with a `workspace.calls` line and is still in `declared` (`graph_workspace.allowed_calls`, `(consumer,
     provider)` ids) matched no call; else `NO_SERVICE_LINKS`. Of a row, only its two repositories, grain and
     confidence reach the view."""
@@ -1796,14 +1814,17 @@ def repos(links: graph_links.LinkSet,
     for row in links.rows:
         if (row.provider in links.repos and graph_impact.safe_row(row, links.repos)
                 and row.consumer != row.provider):
-            entry = groups.setdefault((row.consumer, row.provider), [set(), 0, True])
-            entry[0].add(row.grain)
-            entry[1] += 1
-            entry[2] = entry[2] and row.confidence == "heuristic"
+            entry = groups.setdefault((row.consumer, row.provider), [{}, True])
+            entry[0].setdefault(row.grain, set()).add(link_unit(row))
+            entry[1] = entry[1] and row.confidence == "heuristic"
             gated = gated or row.grain in graph_links.GATED_GRAINS
-    edges = tuple(DEdge(f"repo:{consumer}", f"repo:{provider}", "link", clean(", ".join(sorted(grains))), heuristic,
-                        count=count)
-                  for (consumer, provider), (grains, count, heuristic) in sorted(groups.items()))
+    edges = []
+    for (consumer, provider), (per_grain, heuristic) in sorted(groups.items()):
+        grains = tuple(sorted((g, len(units)) for g, units in per_grain.items()))
+        edges.append(DEdge(f"repo:{consumer}", f"repo:{provider}", "link",
+                           clean(", ".join(f"{g} x{n}" for g, n in grains)), heuristic,
+                           count=sum(n for _, n in grains), grains=grains))
+    edges = tuple(edges)
     indexed = []
     for repo in links.repos.values():
         commit = repo.commit if isinstance(repo.commit, str) else ""

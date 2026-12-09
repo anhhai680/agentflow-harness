@@ -67,7 +67,7 @@ No new file or package. Each file keeps its role:
 - Produces: `link_unit(row: graph_link.Row) -> tuple[str, str, str]` in `graph_walk.py`; `DEdge.grains: tuple[tuple[str, int], ...] = ()`, declared after `evidence`.
 - Produces: a `repos` edge has `label` `"module x400, package x1"`, `count` 401, `grains` `(("module", 400), ("package", 1))`.
 
-- [ ] **Step 1: Write the failing tests** in `test_graph_walk.py`, reusing the `repo()`/`Row(...)` builders of the existing repos tests (:532 to :568):
+- [x] **Step 1: Write the failing tests** in `test_graph_walk.py`, reusing the `repo()`/`Row(...)` builders of the existing repos tests (:532 to :568):
 
 ```python
 def test_link_unit_per_grain():
@@ -97,19 +97,19 @@ def test_repos_unsafe_and_self_rows_count_nowhere():
 
 Also assert every non-`repos` walk's edges keep `grains == ()` (one existing module/flow walk test gains `assert all(e.grains == () for e in sub.edges)`).
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py --import-mode=prepend -q -k "link_unit or repos"`
 Expected: FAIL (`link_unit` not defined, labels without counts).
 
-- [ ] **Step 3: Implement** `link_unit` (spec §1's three cases; reads only `grain`, `provider`, `consumer`, `consumer_path`, `key`; never raises), `DEdge.grains`, and in `repos` collect `per_grain: dict[str, set]` per pair (keep the heuristic-AND and the `gated` flag). Build `label = clean(", ".join(f"{g} x{len(u)}" for g, u in sorted(per_grain.items())))`, `count = sum(len(u) ...)`, `grains = tuple(sorted((g, len(u)) for g, u in per_grain.items()))`. In the docstring, replace "(no counts)" with the counting rule.
+- [x] **Step 3: Implement** `link_unit` (spec §1's three cases; reads only `grain`, `provider`, `consumer`, `consumer_path`, `key`; never raises), `DEdge.grains`, and in `repos` collect `per_grain: dict[str, set]` per pair (keep the heuristic-AND and the `gated` flag). Build `label = clean(", ".join(f"{g} x{len(u)}" for g, u in sorted(per_grain.items())))`, `count = sum(len(u) ...)`, `grains = tuple(sorted((g, len(u)) for g, u in per_grain.items()))`. In the docstring, replace "(no counts)" with the counting rule.
 
-- [ ] **Step 4: Run the tests again**
+- [x] **Step 4: Run the tests again**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py agentflow/tests/test_graph_workspace.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
-- [ ] **Step 5: Commit** (the runner commits in a run): `Count distinct link units per grain on the repos view's edges`
+- [x] **Step 5: Commit** (the runner commits in a run): `Count distinct link units per grain on the repos view's edges`
 
 ---
 
