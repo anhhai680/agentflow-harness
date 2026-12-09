@@ -96,6 +96,75 @@ def test_aggregate_reads_only_three_tables(store):
     assert seen and seen <= {"files", "nodes", "meta"}
 
 
+def test_aggregate_buckets_routes_by_screen_contract_server(store):
+    model_route = Node("r:route:a.py#http:GET:/model", "route", "http:GET:/model", "a.py", 1, 1, "model", "", "")
+    nodes = [route("a.py", "http:GET:/a"), route("a.py", "grpc:x.S/M"), route("a.py", "msg:orders"),
+             route("web.tsx", "screen:/home"), route("api.yaml", "http:GET:/a"), route("svc.proto", "grpc:x.S/M"),
+             route("orphan.py", "http:GET:/o"), model_route]  # orphan.py has no files row
+    files = [("a.py", "python", "indexed"), ("web.tsx", "tsx", "indexed"), ("api.yaml", "openapi", "indexed"),
+             ("svc.proto", "proto", "indexed"), ("README.md", "markdown", "indexed"),
+             ("pyproject.toml", "manifest", "indexed")]
+    conn = make(store, nodes, files)
+    try:
+        agg = graph_choices.aggregate(conn)
+    finally:
+        conn.close()
+    assert (agg.server_routes, agg.screen_routes, agg.manifests, agg.markdown, agg.readable) == (4, 1, 1, 1, True)
+
+
+class _Hostile:
+    """A connection whose bucket query answers `rows`; every other statement is the real one."""
+
+    def __init__(self, conn, rows):
+        self.conn, self.rows = conn, rows
+
+    def execute(self, sql, *args):
+        if "AS bucket" in sql:
+            return _Rows(self.rows)
+        return self.conn.execute(sql, *args)
+
+
+class _Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchall(self):
+        return list(self.rows)
+
+
+def test_aggregate_skips_hostile_bucket_rows(store):
+    conn = make(store, [], [("a.py", "python", "indexed")])
+    try:
+        rows = [("server", "9"), ("evil", 4), ("screen", -1), ("screen", True), ("server", 2)]
+        agg = graph_choices.aggregate(_Hostile(conn, rows))
+    finally:
+        conn.close()
+    assert (agg.server_routes, agg.screen_routes, agg.readable) == (2, 0, True)
+
+
+def test_role_rules_in_order():
+    import dataclasses
+
+    def A(**kw):
+        return dataclasses.replace(graph_choices.EMPTY, readable=True, **kw)
+
+    role = graph_choices.role
+    assert role(graph_choices.EMPTY, True) == ""  # rule 1
+    assert role(A(langs=(("openapi", 2),), files=2), False) == "contracts"  # rule 2
+    assert role(A(langs=(("tsx", 9),), server_routes=2, screen_routes=3), False) == "web"
+    assert role(A(langs=(("tsx", 9),), server_routes=3, screen_routes=3), False) == "service"  # tie
+    assert role(A(langs=(("tsx", 6), ("javascript", 4)), files=10), False) == "web"  # 2*tsx > code
+    assert role(A(langs=(("tsx", 5), ("javascript", 5)), files=10), False) == ""  # not more than half
+    assert role(A(langs=(("tsx", 9), ("openapi", 1)), screen_routes=1), False) == "web"  # vendored openapi.yaml
+    assert role(A(langs=(("csharp", 9),), server_routes=1), False) == "service"
+    assert role(A(langs=(("python", 9),)), True) == "library"
+    assert role(A(files=3, manifests=2, markdown=1), False) == "deploy"
+    assert role(A(files=2, markdown=2), False) == ""  # markdown only
+    assert role(A(), False) == ""  # an empty readable store
+    assert role(A(langs=(("python", 9),)), False) == ""  # a CLI tool nothing imports
+    assert not graph_choices.EMPTY.readable  # a failed read
+
+
 def test_aggregate_of_a_broken_store_is_empty(store, tmp_path):
     conn = make(store, [], [("a.py", "python", "indexed")])
     conn.set_progress_handler(lambda: 1, 1)  # every statement is interrupted

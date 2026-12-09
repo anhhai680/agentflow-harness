@@ -175,7 +175,7 @@ Plan and review this task with the `security-and-hardening` skill (spec Amendmen
 - Produces: `Aggregate` gains, after `indexed_on`, `readable: bool = False`, `server_routes: int = 0`, `screen_routes: int = 0`, `manifests: int = 0`, `markdown: int = 0`. `EMPTY` is unchanged and so has `readable=False`.
 - Produces: `ROLES = ("service", "web", "library", "contracts", "deploy")`, `CONTRACT_LANGS = ("openapi", "proto")`, `NOT_CODE = IGNORED_LANGS + CONTRACT_LANGS + ("schema",)`, `role(agg: Aggregate, imported: bool) -> str` (a `ROLES` value or `""`, pure, never raises).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_aggregate_buckets_routes_by_screen_contract_server(store):
@@ -210,19 +210,19 @@ def test_role_rules_in_order():
 
 `test_aggregate_of_a_broken_store_is_empty` keeps asserting `== EMPTY`. `test_aggregate_reads_only_three_tables` must still pass unchanged (`seen <= {"files", "nodes", "meta"}`).
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_choices.py --import-mode=prepend -q`
 Expected: FAIL (`Aggregate` has no `server_routes`, `role` not defined).
 
-- [ ] **Step 3: Implement.** In `aggregate`, run the spec §3 SQL exactly (with `LIMIT 3`) inside the same `try`. Keep a row only when `bucket in ("server", "screen", "contract")` and `type(n) is int and n >= 0`. Keep `server` and `screen`, and drop `contract`. Take `manifests = counts.get("manifest", 0)` and `markdown = counts.get("markdown", 0)` from the existing `counts` dict, and return with `readable=True`. Any failure still returns `EMPTY`. Write `role` per spec §3 rules 1 to 7, with `code`, `tsx` and `contract_files` computed from `agg.langs` as the spec says. Update the docstrings ("four queries"). Security checks: the query returns only the SQL `CASE` literals and `COUNT(*)`, so no node text is read; the result is bounded by `LIMIT 3`; every value is type-checked; it runs under the caller's existing `_bound` progress handler.
+- [x] **Step 3: Implement.** In `aggregate`, run the spec §3 SQL exactly (with `LIMIT 3`) inside the same `try`. Keep a row only when `bucket in ("server", "screen", "contract")` and `type(n) is int and n >= 0`. Keep `server` and `screen`, and drop `contract`. Take `manifests = counts.get("manifest", 0)` and `markdown = counts.get("markdown", 0)` from the existing `counts` dict, and return with `readable=True`. Any failure still returns `EMPTY`. Write `role` per spec §3 rules 1 to 7, with `code`, `tsx` and `contract_files` computed from `agg.langs` as the spec says. Update the docstrings ("four queries"). Security checks: the query returns only the SQL `CASE` literals and `COUNT(*)`, so no node text is read; the result is bounded by `LIMIT 3`; every value is type-checked; it runs under the caller's existing `_bound` progress handler.
 
-- [ ] **Step 4: Run the tests again**
+- [x] **Step 4: Run the tests again**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_choices.py --import-mode=prepend -q`
 Expected: PASS. Then run ruff.
 
-- [ ] **Step 5: Commit:** `Read route buckets in the sibling aggregate and add the fixed repository role rule`
+- [x] **Step 5: Commit:** `Read route buckets in the sibling aggregate and add the fixed repository role rule`
 
 ---
 
