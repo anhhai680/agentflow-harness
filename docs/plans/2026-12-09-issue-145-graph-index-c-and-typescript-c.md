@@ -1173,7 +1173,7 @@ The banner is global in `graph_walk.repos` (it shows only when no gated row exis
 checked in a world where `bff -> provider` is the only declared line. The banner rule and its text are unchanged
 (spec §6).
 
-- [ ] **Step 1: Write the fixture files and the failing tests**
+- [x] **Step 1: Write the fixture files and the failing tests**
 
 ```python
 DECLARED = ("consumer -> provider", "frontend -> provider", "bff -> provider")
@@ -1242,18 +1242,18 @@ The hostile build must finish inside `graph.build_timeout_s` and the worker's li
 sites past `MAX_CALL_SITES` are cut with `call_sites_cut`. Assert that note is on `src/hostile/calls.ts` through
 `sql(repo, "SELECT note FROM files WHERE path = ?", "src/hostile/calls.ts")`.
 
-- [ ] **Step 2: Run them and see them fail, then pass**
+- [x] **Step 2: Run them and see them fail, then pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_issue145.py --import-mode=prepend -q`
 Expected: PASS. Tasks 1–9 are built, so a failure here is a defect in them: fix it in the module that owns it, and
 add the missing unit test there too.
 
-- [ ] **Step 3: Run the portability and golden-file checks**
+- [x] **Step 3: Run the portability and golden-file checks**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_graph_k9d.py agentflow/tests/test_graph_links_gateway.py --import-mode=prepend -q`
 Expected: PASS. Then `git status --porcelain agentflow/tests/fixtures/explain` prints nothing.
 
-- [ ] **Step 4: Lint and commit**
+- [x] **Step 4: Lint and commit**
 
 **Depends on:** Task 9
 
