@@ -1160,9 +1160,7 @@ def _settle_owed(cfg: Config, repo: Path, say: Callable[[str], None]) -> None:
     from agentflow import integrations_run
 
     try:
-        before = len(integrations_run.pending_writes(repo))
-        integrations_run.settle_pending(cfg, repo)
-        done = before - len(integrations_run.pending_writes(repo))
+        done = integrations_run.settle_pending(cfg, repo)
         if done > 0:
             say(f"host writes: {done} owed write{'s' if done != 1 else ''} done now that the host is on")
     except Exception as exc:  # noqa: BLE001 - the queue goes on with its modules

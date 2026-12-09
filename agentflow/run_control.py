@@ -164,8 +164,9 @@ def archive(run: Run, by: str, cfg: Config | None = None) -> None:
     drop_shelves(run.repo, run.id)
     _drop_record_tree(run, cfg)
     # outside the lock, so a gh call never holds it: the second try for a link or a release that failed earlier
-    link(run, cfg)
-    release(run, cfg)
+    own = _own_cfg(run, cfg)
+    link(run, own)
+    release(run, own)
     _clean_merged_tree(run, cfg)
 
 
@@ -291,15 +292,24 @@ def _agent_commands(run: Run, cfg: Config | None) -> dict[str, list[str]]:
     """The agent commands `cancel` matches live processes against. They only name processes, never run, so an
     untrusted or unloadable recorded config gives way to the repository's pack, and with neither no process
     matches."""
+    cfg = _own_cfg(run, cfg)
     if cfg is None:
-        try:
-            cfg = run_config(run)
-        except (ConfigError, pack.PackError):  # ConfigUntrusted is a ConfigError
-            try:
-                cfg = load_config(pack.pack_config(run.repo))
-            except (ConfigError, pack.PackError):
-                return {}
+        return {}
     return {name: list(spec.command) for name, spec in cfg.agents.items()}
+
+
+def _own_cfg(run: Run, cfg: Config | None) -> Config | None:
+    """`cfg`, else the run's own config (its pinned hosts and the user layer's switches), else the repository's
+    pack, else None. Never raises."""
+    if cfg is not None:
+        return cfg
+    try:
+        return run_config(run)
+    except (ConfigError, pack.PackError):  # ConfigUntrusted is a ConfigError
+        try:
+            return load_config(pack.pack_config(run.repo))
+        except (ConfigError, pack.PackError):
+            return None
 
 
 def _signal(pid: int, sig: int) -> bool:
@@ -331,7 +341,7 @@ def cancel(run: Run, by: str, cfg: Config | None = None, grace_s: float = KILL_G
         finally:
             graph_pin.release(run)  # the agents are stopped: nothing reads the snapshot now, and this never raises
             _drop_record_tree(run, cfg)
-            release(run, cfg)  # last, outside the lock: a slow gh call never delays stopping the agents
+            release(run, _own_cfg(run, cfg))  # last, outside the lock: a slow gh call never delays stopping the agents
     return verified + late
 
 

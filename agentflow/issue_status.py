@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from agentflow import integrations, integrations_run, safeio, tracker
+from agentflow import integrations, integrations_run, layers, safeio, tracker
 from agentflow.forge import HostError
 from agentflow.state import TERMINAL
 
@@ -33,6 +33,12 @@ def _host(run: Run, cfg: Config | None, what: str) -> tracker.Tracker | None:
     """The run's tracker, or None for Azure Boards (not built yet): the first write it would have made, `what`, is
     recorded once per run as `tracker_unsupported` and nothing is called. A tracker whose switch is off raises
     `integrations.HostOff`, as `tracker.for_repo` does."""
+    if cfg is None:  # no config could be loaded: the live switches decide, and an unreadable user file fails closed
+        try:
+            if not integrations_run.switches().github:
+                raise integrations.HostOff("github")
+        except layers.LayerError as exc:
+            raise integrations.HostOff("github") from exc
     host = tracker.for_repo(run.repo, cfg)
     if not isinstance(host, integrations.UnbuiltTracker):
         return host

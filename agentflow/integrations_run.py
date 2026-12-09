@@ -96,6 +96,7 @@ def parked(cfg: Config, repo: Path) -> Parked | None:
 # --------------------------------------------------------------------------- owed writes (a host that is off)
 
 LOCK_NAME = "host_writes.lock"  # under the runs root: held by a sweep pass
+OWED_MARK = "host_writes.owed"  # under the runs root: a write may be owed; a hint, the run logs are the truth
 FAILED_EVERY_S = 3600  # a still-owed write that keeps failing is recorded once an hour at most
 
 # What `host_write_failed` says, one fixed text per kind of failure: never the host's reply.
@@ -128,6 +129,23 @@ def owe(run: Run, host: str, what: str, target: str, **extra: str) -> None:
            for e in integrations.pending(run.events.read())):
         return
     run.emit("host_write_pending", host=host, what=what, target=target, **extra)
+    _touch_mark(Path(run.repo))
+
+
+def _mark_path(repo: Path) -> Path:
+    from agentflow.state import runs_root  # here: state imports config, which imports this module
+
+    return runs_root(Path(repo)) / OWED_MARK
+
+
+def _touch_mark(repo: Path) -> None:
+    """Note that a write may be owed, so the sweep looks at the run logs. A hint only: never raises."""
+    try:
+        path = _mark_path(repo)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600))
+    except OSError:
+        pass
 
 
 def pending_writes(repo: Path) -> list[tuple[str, dict]]:
@@ -187,47 +205,58 @@ def _do(cfg: Config, run: Run, event: dict) -> None:
         raise ValueError(what)  # a write a later slice owes: this engine cannot make it
 
 
-def _settle(cfg: Config, repo: Path, on: Switches) -> None:
+def _settle(cfg: Config, repo: Path, on: Switches) -> tuple[int, bool]:
+    """One pass: `(writes done, a write is still owed)`."""
     from agentflow.state import list_runs
 
     live = copy.copy(cfg)
     live.switches = on
+    done = 0
+    owed = False
     for run in list_runs(repo):
-        events = run.events.read()
-        for event in integrations.pending(events):
+        for event in integrations.pending(run.events.read()):
             host = event.get("host")
             if host not in integrations.HOSTS or not getattr(on, str(host)):
+                owed = True
                 continue
             key = (host, event.get("what"), event.get("target"))
             try:
                 _do(live, run, event)
             except Exception as exc:  # the write stays owed; the next pass tries it again
+                owed = True
                 if _failure_due(run.events.read(), key, _now()):
                     run.emit("host_write_failed", host=host, what=key[1], target=key[2], reason=reason_for(exc))
                 continue
             run.emit("host_write_done", host=host, what=key[1], target=key[2])
+            done += 1
+    return done, owed
 
 
-def settle_pending(cfg: Config, repo: Path) -> None:
+def settle_pending(cfg: Config, repo: Path) -> int:
     """Do every owed write whose host is on now (the user file's switches, read live) and record `host_write_done`;
-    one that fails stays owed, with a `host_write_failed` event at most once an hour per write. One pass at a time
-    per repository (`runs/host_writes.lock`; another pass holding it ends this one at once). Never raises."""
+    one that fails stays owed, with a `host_write_failed` event at most once an hour per write. Returns the number
+    done. With no `OWED_MARK` (nothing was ever owed since the last clean pass) no run log is read. One pass at a
+    time per repository (`runs/host_writes.lock`; another pass holding it ends this one at once). Never raises."""
     try:
-        from agentflow.state import runs_root
-
         on = switches()
         if not any(getattr(on, host) for host in integrations.HOSTS):
-            return
-        path = runs_root(Path(repo)) / LOCK_NAME
-        path.parent.mkdir(parents=True, exist_ok=True)
+            return 0
+        mark = _mark_path(Path(repo))
+        if not mark.exists():
+            return 0
+        path = mark.parent / LOCK_NAME
         with open(path, "a", encoding="utf-8") as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
-                return
+                return 0
             try:
-                _settle(cfg, Path(repo), on)
+                mark.unlink(missing_ok=True)  # before the scan: an owe() that races it makes the mark again
+                done, owed = _settle(cfg, Path(repo), on)
+                if owed:
+                    _touch_mark(Path(repo))
+                return done
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
     except Exception:  # a sweep that cannot run is tried again by the next one
-        return
+        return 0

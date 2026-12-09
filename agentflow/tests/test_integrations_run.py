@@ -324,6 +324,39 @@ def test_sweep_failure_is_recorded_hourly(cflow, gh, monkeypatch):
     assert integrations.pending(run.events.read()) == []
 
 
+def test_sweep_reads_no_log_when_nothing_is_owed(cflow, gh, monkeypatch):
+    from agentflow import state
+
+    cfg, root = cflow.cfg, cflow.repo.root
+    start(cfg, root, "feature", {"module": "b"}, RunOptions())
+    github(True)
+
+    def scanned(*args, **kwargs):
+        raise AssertionError("the sweep scanned the runs")
+
+    monkeypatch.setattr(state, "list_runs", scanned)
+    assert integrations_run.settle_pending(cfg, root) == 0
+
+
+def test_owed_mark_follows_the_owed_writes(cflow, gh, monkeypatch):
+    cfg, root, run = owing(cflow)
+    mark = runs_root(root) / integrations_run.OWED_MARK
+    assert mark.exists()
+    github(False)
+    assert integrations_run.settle_pending(cfg, root) == 0
+    assert mark.exists()  # the host is off: still owed
+    github(True)
+    monkeypatch.setenv("FAKE_GH_FAIL_ON", "issue edit")
+    assert integrations_run.settle_pending(cfg, root) == 1  # the claim; the label write fails
+    assert mark.exists()
+    monkeypatch.delenv("FAKE_GH_FAIL_ON")
+    assert integrations_run.settle_pending(cfg, root) == 1
+    assert not mark.exists()
+    run.emit("host_write_pending", host="github", what="issue_label_remove", target="8", label=LABEL)
+    integrations_run.owe(run, "github", "issue_label_remove", "9", label=LABEL)  # a new owe makes the mark again
+    assert mark.exists()
+
+
 def test_sweep_lock_is_non_blocking(cflow, gh):
     cfg, root, run = owing(cflow)
     github(True)

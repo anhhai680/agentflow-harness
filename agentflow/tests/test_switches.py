@@ -411,6 +411,26 @@ def test_cancel_while_off_then_sweep(cflow, issue_gh):
     assert test_integrations_run.kinds(run, "host_write_done")[0][1] == "claim_release"
 
 
+def test_cancel_and_archive_without_cfg_owe_the_label(cflow, issue_gh):
+    """`cancel` and `archive` with no config (the dashboard's Cancel, `agentflow cancel`) take the run's own config:
+    with GitHub off in the user file the label removal is owed and `gh` is not called."""
+    from agentflow import run_control
+
+    cfg, root = cflow.cfg, cflow.repo.root
+    log = Path(os.environ["FAKE_GH_LOG"])
+    run = start(cfg, root, "feature", {"module": "b"}, RunOptions())
+    run.emit("issue_marked", issue="7", label=test_issue_status.LABEL, commented=False)
+    user(github=False, azure=True)
+    before = len(gh_calls(log))
+    run_control.cancel(run, "me", grace_s=0)
+    owed = [e for e in run.events.read() if e["type"] == "host_write_pending" and e["what"] == "issue_label_remove"]
+    assert [e["target"] for e in owed] == ["7"]
+    run_control.archive(run, "me")
+    assert not [c for c in gh_calls(log)[before:] if "--remove-label" in c or c[:2] == ["issue", "comment"]]
+    assert len([e for e in run.events.read() if e["type"] == "host_write_pending"
+                and e["what"] == "issue_label_remove"]) == 1
+
+
 # --------------------------------------------------------------------------- the sentinel
 
 
