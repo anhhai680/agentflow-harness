@@ -1934,7 +1934,7 @@ def test_the_page_wires_the_backlog_actions():
 def test_a_blocked_backlog_card_gets_no_start_button_or_drag_handle():
     source = page_source()
     block = source[source.index("function backlogNode"):source.index("function renderBoard")]
-    assert 'const canStart = (item.status === "parallel" || item.status === "ready") && item.startable !== false' in block  # not blocked, not starting, in the module lane
+    assert 'const canStart = !parked && (item.status === "parallel" || item.status === "ready") && item.startable !== false' in block  # not parked by a switch, not blocked, not starting, in the module lane
     assert "draggable: canStart" in block and "if (canStart) buttons.push" in block and "if (canStart) dragFrom" in block
 
 

@@ -281,7 +281,7 @@ function recordsInput(field, id, scope) {
   };
   const addRow = (orig, status) => {
     const url = el("input", { type: "text", value: orig.url || "", "aria-label": "Azure DevOps URL", disabled: ro,
-      placeholder: "https://dev.azure.com/<organization>/<project>" });
+      placeholder: "https URL of the organization or project, on dev.azure.com or <organization>.visualstudio.com" });
     const token = el("input", { type: "text", value: orig.token || "", "aria-label": "Token source", disabled: ro, placeholder: "keychain, file or env:NAME" });
     const auth = el("select", { "aria-label": "Git sign-in", disabled: ro }, GIT_AUTHS.map((o) => el("option", { value: o, text: o })));
     auth.value = orig.git_auth || GIT_AUTHS[0];
