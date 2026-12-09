@@ -931,3 +931,41 @@ def test_read_only_role_runs_flow_on_the_snapshot(tmp_path, monkeypatch, capsys)
     assert code == 0 and out.startswith("card ")
     code, out = cli("graph", "build")
     assert code == 1 and "cannot run inside an agentflow run" in out
+
+
+def test_a_pinned_links_file_holds_no_proposals(workspace, monkeypatch):
+    """The live links file carries proposals and a gateway row's `via`; the run's copy keeps the rows and never the
+    proposals (a run reads `Row.via`, and proposals are for a person at `graph links`)."""
+    from agentflow import graph_topology as gt
+
+    real = graph_workspace.relink
+    gateway = gt.Proposal(gt.proposal_id("lib", "app"), "lib", "app",
+                          (gt.Evidence("name", "app", "lib", "gateway.yaml", 4),))
+
+    def with_topology(focus=None, *, deadline=None):
+        result = real(focus, deadline=deadline)
+        live = graph_links.load(graph_links.links_path())
+        labels = {r.label for r in live.repos.values()}
+        assert {"lib", "app"} <= labels  # the fixture's folder names, the proposal's labels
+        row = graph_links.Row(workspace.lib_id, "gateway.yaml", "", "http:GET:/v1/hello/:", "http", workspace.app_id,
+                              "web.js", 5, "heuristic", "gw:prefix:/v1/hello")
+        topped = dataclasses.replace(live, rows=live.rows + (row,), topology=gt.Proposals((gateway,), 0, (), 0))
+        pairs = dict(topped.pairs)
+        pairs[(workspace.lib_id, workspace.app_id)] = dataclasses.replace(pairs[(workspace.lib_id, workspace.app_id)], calls=True)
+        with graph_links.locked(graph_links.links_path().parent):
+            graph_links.save(graph_links.links_path(), dataclasses.replace(topped, pairs=pairs))
+        return result
+
+    monkeypatch.setattr(graph_workspace, "relink", with_topology)
+    monkeypatch.setattr(graph_workspace, "allowed_calls", lambda: frozenset({(workspace.app_id, workspace.lib_id)}))
+    run = lib_run(workspace)
+    live = graph_links.load(graph_links.links_path())
+    assert live.topology.proposals == (gateway,)  # the live file has it ...
+    pinned = run_links(run)
+    assert [r.via for r in pinned.rows if r.via] == ["gw:prefix:/v1/hello"]  # ... the run's rows keep their via
+    assert pinned.topology.proposals == ()
+    import sqlite3
+
+    with sqlite3.connect(run.dir / graph_links.RUN_FILE) as conn:
+        names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+    assert not names & {"proposals", "unmatched", "topology_counts"}

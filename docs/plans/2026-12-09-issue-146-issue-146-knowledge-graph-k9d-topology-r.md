@@ -526,7 +526,7 @@ Security (security-and-hardening): the links file is untrusted on read; every va
 
 Label ↔ id rule (Review Focus 1): `save` maps a label to an id through `links.repos` using only labels held by exactly one repo; a proposal whose consumer, provider or an evidence repo is not such a label is not written; an unmatched name's `candidates` are written as the ids of every repo carrying each candidate label. `load` maps ids back with `graph_impact.label`, drops a proposal row whose `n` is not `proposal_id(consumer label, provider label)`, and groups rows per pair (evidence sorted, cut to `EVIDENCE_MAX`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_via_round_trips_and_an_old_file_reads_as_empty(tmp_path): ...
@@ -549,20 +549,20 @@ def test_a_pinned_links_file_holds_no_proposals(...): ...   # pin a run in a wor
     # the run's links.sqlite has rows with via, and sqlite_master lists no proposals, unmatched or topology_counts
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_links.py agentflow/tests/test_graph_pin.py --import-mode=prepend -q`
 Expected: FAIL (`LinkSet` has no `topology`; `Row` lacks `via` in the file)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `open_read` still requires only `_TABLES`. `load` reads the optional tables when `sqlite_master` lists them, with `LIMIT PROPOSALS_MAX * EVIDENCE_MAX + 1` and `LIMIT UNMATCHED_MAX + 1`; values through the existing `_text`/`_fullmatch` helpers, `ref` with `CLUSTER_NAME.fullmatch` for `name` and `graph_store._gw_key` for `gateway`, `path` with `safe_path`, ints with `type(x) is int` and `1 <= line`. Write order in `save`: the existing tables, then (with `topology`) the three tables in one transaction.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: the command of Step 2, and `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_workspace.py --import-mode=prepend -q` (no regression). Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/graph_links.py agentflow/graph_pin.py agentflow/tests/test_graph_links.py agentflow/tests/test_graph_pin.py
