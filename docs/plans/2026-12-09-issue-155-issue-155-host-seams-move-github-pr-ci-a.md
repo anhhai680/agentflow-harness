@@ -264,7 +264,7 @@ Caller rules stay in the callers (spec C2 per method): `intake` keeps `issue_num
 
 Security (`intake.py` is a security-overlay path): the issue number is validated by `intake.issue_number` before `tracker.issue` is called, as today; `NODE_ID` still gates both node ids before the GraphQL argv; no argv gains a value it did not carry.
 
-- [ ] **Step 1: Write the failing tests** in `test_tracker.py` (all with the `gh` fixture, asserting the logged argv):
+- [x] **Step 1: Write the failing tests** in `test_tracker.py` (all with the `gh` fixture, asserting the logged argv):
   - `test_for_repo_returns_one_github_tracker` — as Task 2's forge test, `.name == "github"`.
   - `test_work_item_is_frozen` — construct one with every field; assigning raises `FrozenInstanceError`.
   - `test_issue_runs_intakes_argv` — `["issue", "view", "7", "--json", "title,body,url,labels"]`; a non-dict reply raises `GhError("gh issue view 7 printed no issue")`.
@@ -278,19 +278,19 @@ Security (`intake.py` is a security-overlay path): the issue number is validated
   - `test_gather_refuses_a_bad_issue_number_before_the_tracker` (Review Focus 5) — `intake.gather({"issue": "7 --repo x"}, tmp_path)` raises `ValueError`; `gh.jsonl` does not exist.
   - `test_tracker_module_is_pure` — as Task 1's `ast` check, for `tracker.py`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_tracker.py`
 Expected: FAIL (`ModuleNotFoundError: agentflow.tracker`).
 
-- [ ] **Step 3: Implement** `tracker.py` (pure, `HostError` imported from `forge`, lazy `for_repo`), `tracker_github.py` (moved bodies unchanged; `GitHubTracker` methods are one-line calls of module-level names, `open_issues`/`issue_status_facts` hold the moved try/retry exactly, `link_pr` is `_api_link`), then switch each caller and drop the moved names from it.
+- [x] **Step 3: Implement** `tracker.py` (pure, `HostError` imported from `forge`, lazy `for_repo`), `tracker_github.py` (moved bodies unchanged; `GitHubTracker` methods are one-line calls of module-level names, `open_issues`/`issue_status_facts` hold the moved try/retry exactly, `link_pr` is `_api_link`), then switch each caller and drop the moved names from it.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_tracker.py agentflow/tests/test_forge.py agentflow/tests/test_issue_status.py agentflow/tests/test_backlog.py agentflow/tests/test_backlog_runs.py agentflow/tests/test_finding_issues.py agentflow/tests/test_finding_issue_lane.py agentflow/tests/test_next_queue.py agentflow/tests/test_ci.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/ agentflow/tests/

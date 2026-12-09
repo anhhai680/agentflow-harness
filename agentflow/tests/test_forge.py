@@ -224,7 +224,7 @@ def _imports_in_fresh_interpreter(code: str) -> subprocess.CompletedProcess:
 
 def test_importing_the_pure_modules_loads_no_host():
     proc = _imports_in_fresh_interpreter(
-        "import sys, agentflow.forge; "
+        "import sys, agentflow.forge, agentflow.tracker; "
         "print(any(m in sys.modules for m in ('agentflow.forge_github', 'agentflow.tracker_github')))")
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "False"

@@ -11,10 +11,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import finding_issues, overlays, safeio
+from agentflow import finding_issues, forge, overlays, safeio, tracker
 from agentflow.autonomy import finding_line
 from agentflow.config import Config
-from agentflow.gitops import GhError, _gh, update_pr_body
+from agentflow.forge import HostError
 from agentflow.hitl import raise_hitl
 
 if TYPE_CHECKING:
@@ -53,7 +53,7 @@ class FindingIssueLane:
         for finding in owed:
             try:
                 self._file(finding, labels, attempts.get(str(finding.get("digest")), 1))
-            except (GhError, OSError, ValueError) as exc:
+            except (HostError, OSError, ValueError) as exc:
                 self.run.emit("finding_issue_failed", digest=finding["digest"], error=str(exc)[:ERROR_CAP])
                 unfiled.append(finding)
             else:
@@ -61,8 +61,9 @@ class FindingIssueLane:
         if opened:  # the issues are open: write the links into the pull request's description
             try:
                 body = self.write_pr_body()
-                update_pr_body(self.worktree, str(self.run.state.get("pr_url") or ""), body)
-            except GhError as exc:
+                forge.for_repo(self.run.repo, self.cfg).update_pr_body(
+                    self.worktree, str(self.run.state.get("pr_url") or ""), body)
+            except HostError as exc:
                 raise_hitl(self.cfg, self.run, "blocked", key,
                            f"Findings were filed as issues, but the pull request's description could not be updated: {exc}")
                 return "stopped"
@@ -82,15 +83,14 @@ class FindingIssueLane:
         exists is no failure), and one that could not be created is left off, never the reason an issue is not filed."""
         wanted = dict.fromkeys(label for f in findings for label in finding_issues.labels(f))
         usable: set[str] = set()
+        host = tracker.for_repo(self.run.repo, self.cfg)
         for label in wanted:
             try:
-                proc = _gh(["label", "create", label], self.worktree)
-            except GhError as exc:
+                host.create_label(self.worktree, label)
+            except HostError as exc:
                 error = str(exc)
             else:
-                error = proc.stderr.strip() or f"gh exited {proc.returncode}"
-                if proc.returncode == 0:
-                    error = ""
+                error = ""
             if error and "already exists" not in error:
                 self.run.emit("finding_label_failed", label=label, error=error[:ERROR_CAP])
             else:
@@ -98,7 +98,7 @@ class FindingIssueLane:
         return usable
 
     def _file(self, finding: dict, usable: set[str], attempts: int) -> None:
-        """Open one issue for `finding` and record it; raises `GhError`, `OSError` or `ValueError` when it cannot."""
+        """Open one issue for `finding` and record it; raises `HostError`, `OSError` or `ValueError` when it cannot."""
         run = self.run
         digest = str(finding["digest"])
         params = run.state.get("params") or {}
@@ -107,10 +107,7 @@ class FindingIssueLane:
         ctx = {"run_id": run.id, "pr_url": run.state.get("pr_url") or "", "source": source, "attempts": attempts}
         path = safeio.write_text(run.dir / "finding-issues" / f"{digest}.md", finding_issues.body(finding, ctx))
         labels = [label for label in finding_issues.labels(finding) if label in usable]
-        proc = _gh(finding_issues.create_argv(finding_issues.title(finding), str(path), labels), self.worktree)
-        if proc.returncode != 0:
-            raise GhError(proc.stderr.strip() or f"gh exited {proc.returncode}")
-        url = proc.stdout.strip()
+        url = tracker.for_repo(run.repo, self.cfg).create_issue(self.worktree, finding_issues.title(finding), path, labels)
         number = finding_issues.issue_number(url)
         run.emit("finding_issue_opened", digest=digest, issue=number, url=url, key=finding.get("key"),
                  severity=finding.get("severity"))

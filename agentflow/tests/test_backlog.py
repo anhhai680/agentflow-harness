@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from agentflow import backlog, claims, finished, module_queue, run_control, vuln
+from agentflow import backlog, claims, finished, module_queue, run_control, tracker_github, vuln
 from agentflow.flow import main
 from agentflow.backlog import Invalid, Refused
 from agentflow.state import Run, runs_root
@@ -1071,7 +1071,8 @@ def test_an_old_gh_is_asked_again_without_the_dependency_fields(ibk, monkeypatch
     _list_issues(monkeypatch, _issue(2))
     note = ibk.refresh()["issues_note"]
     lists = [c for c in _gh_calls(ibk) if c[:2] == ["issue", "list"]]
-    assert [c[c.index("--json") + 1] for c in lists] == [backlog.ISSUE_LIST_FIELDS, backlog.ISSUE_LIST_FIELDS_OLD]
+    assert [c[c.index("--json") + 1] for c in lists] == [tracker_github.ISSUE_LIST_FIELDS,
+                                                         tracker_github.ISSUE_LIST_FIELDS_OLD]
     assert "update gh" in note
     entry = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     assert entry["deps_complete"] is False and entry["deps_note"] == "update gh"

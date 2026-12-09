@@ -3,21 +3,17 @@ issue's Development section once the PR is open, and release it when the run end
 the module's spec).
 
 A GitHub problem never fails, stops or blocks a run, the rule `hitl.notify` follows: a `GhError` or `OSError` is
-recorded as an `issue_status_failed` event and the run goes on. Every `gh` call goes through `gitops._gh` (an argv
-list, no shell). The comment bodies are built from the run id, lane, branch, label and PR URL only, never from
-issue text. A node id from gh's JSON goes into an argv only after it matches `NODE_ID`, as its own `-f` element; the
-GraphQL text is the constant `LINK_MUTATION` and nothing is spliced into it.
+recorded as an `issue_status_failed` event and the run goes on. Every call to the host goes through the repository's
+`tracker` (`tracker_github` runs `gh` with an argv list, no shell, and holds the node-id check and the GraphQL
+constant). The comment bodies are built from the run id, lane, branch, label and PR URL only, never from issue text.
 """
 
 from __future__ import annotations
 
-import json
-import re
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import safeio
-from agentflow.gitops import GhError, _gh
+from agentflow import safeio, tracker
+from agentflow.forge import HostError
 from agentflow.state import TERMINAL
 
 if TYPE_CHECKING:
@@ -27,23 +23,6 @@ if TYPE_CHECKING:
 COMMENT_FILE = "issue-comment.md"
 LINK_FILE = "issue-link.md"
 LABEL_DESCRIPTION = "agentflow is working on this issue"
-LINK_MUTATION = ("mutation($issue: ID!, $pr: ID!) { addCloseIssueReferences(input: {issueId: $issue, "
-                 "pullRequestIds: [$pr]}) { clientMutationId } }")
-NODE_ID = re.compile(r"^[A-Za-z0-9_=-]{1,100}$")
-NOT_LISTED = "GitHub does not list the link"
-
-
-def _gh_out(repo: Path, args: list[str]) -> str:
-    """`gh <args>`'s stdout; a non-zero exit is a `GhError` carrying gh's own message."""
-    proc = _gh(args, cwd=repo)
-    if proc.returncode != 0:
-        raise GhError(proc.stderr.strip() or f"gh exited {proc.returncode}")
-    return proc.stdout
-
-
-def _edit(repo: Path, number: str, *flags: str) -> None:
-    """`gh issue edit <number> <flags>`."""
-    _gh_out(repo, ["issue", "edit", number, *flags])
 
 
 def _failed(run: Run, action: str, exc: BaseException) -> None:
@@ -52,21 +31,22 @@ def _failed(run: Run, action: str, exc: BaseException) -> None:
 
 def _add_label(run: Run, number: str, label: str) -> bool:
     """Add `label` to the issue, creating it first when GitHub does not have it. False after a failure was recorded."""
+    host = tracker.for_repo(run.repo)
     try:
-        _edit(run.repo, number, "--add-label", label)
+        host.add_label(run.repo, number, label)
         return True
-    except (GhError, OSError) as exc:
+    except (HostError, OSError) as exc:
         if "not found" not in str(exc):
             _failed(run, "mark", exc)
             return False
     try:
-        _gh_out(run.repo, ["label", "create", label, "--description", LABEL_DESCRIPTION])
-    except (GhError, OSError) as exc:
+        host.create_label(run.repo, label, LABEL_DESCRIPTION)
+    except (HostError, OSError) as exc:
         _failed(run, "label_create", exc)
         return False
     try:
-        _edit(run.repo, number, "--add-label", label)
-    except (GhError, OSError) as exc:
+        host.add_label(run.repo, number, label)
+    except (HostError, OSError) as exc:
         _failed(run, "mark", exc)
         return False
     return True
@@ -89,9 +69,9 @@ def mark(cfg: Config, run: Run) -> None:
         try:
             path = run.dir / COMMENT_FILE
             safeio.write_text(path, body)
-            _gh_out(run.repo, ["issue", "comment", number, "--body-file", str(path)])
+            tracker.for_repo(run.repo, cfg).comment(run.repo, number, path)
             commented = True
-        except (GhError, OSError, ValueError) as exc:
+        except (HostError, OSError, ValueError) as exc:
             _failed(run, "comment", exc)
     run.emit("issue_marked", issue=number, label=label, commented=commented)
 
@@ -107,49 +87,14 @@ def release(run: Run) -> None:
         return
     number, label = str(marked["issue"]), str(marked["label"])
     try:
-        _edit(run.repo, number, "--remove-label", label)
-    except (GhError, OSError) as exc:
+        tracker.for_repo(run.repo).remove_label(run.repo, number, label)
+    except (HostError, OSError) as exc:
         _failed(run, "release", exc)
         return
     run.emit("issue_released", issue=number, label=label)
 
 
 # --------------------------------------------------------------------------- link
-
-
-def _json(repo: Path, args: list[str]) -> dict:
-    """`gh <args>`'s JSON object; anything else is a `ValueError`."""
-    reply = json.loads(_gh_out(repo, args))
-    if not isinstance(reply, dict):
-        raise ValueError(f"gh {' '.join(args[:2])} printed no JSON object")
-    return reply
-
-
-def _node_id(reply: dict, what: str) -> str:
-    """The reply's `id`, once it is a plain node id; otherwise a `ValueError`, before it can reach an argv."""
-    node = reply.get("id")
-    if not isinstance(node, str) or not NODE_ID.fullmatch(node):
-        raise ValueError(f"the {what} reply has no valid node id")
-    return node
-
-
-def _closes(reply: dict, number: str) -> bool:
-    """True when the PR's `closingIssuesReferences` lists issue `number`."""
-    refs = reply.get("closingIssuesReferences")
-    return isinstance(refs, list) and any(isinstance(ref, dict) and str(ref.get("number")) == number for ref in refs)
-
-
-def _api_link(repo: Path, number: str, url: str) -> str:
-    """Link the PR to the issue when its body keyword did not: `keyword` or `api`, or a raise when it can't."""
-    pr = _json(repo, ["pr", "view", url, "--json", "id,closingIssuesReferences"])
-    if _closes(pr, number):
-        return "keyword"
-    pr_id = _node_id(pr, "pull request")
-    issue_id = _node_id(_json(repo, ["issue", "view", number, "--json", "id"]), "issue")
-    _json(repo, ["api", "graphql", "-f", f"query={LINK_MUTATION}", "-f", f"issue={issue_id}", "-f", f"pr={pr_id}"])
-    if not _closes(_json(repo, ["pr", "view", url, "--json", "closingIssuesReferences"]), number):
-        raise ValueError(NOT_LISTED)
-    return "api"
 
 
 def _comment_link(run: Run, number: str, url: str) -> str:
@@ -159,7 +104,7 @@ def _comment_link(run: Run, number: str, url: str) -> str:
             "merging it won't close this issue.\n")
     path = run.dir / LINK_FILE
     safeio.write_text(path, body)
-    _gh_out(run.repo, ["issue", "comment", number, "--body-file", str(path)])
+    tracker.for_repo(run.repo).comment(run.repo, number, path)
     return "comment"
 
 
@@ -176,8 +121,9 @@ def link(run: Run) -> None:
         return
     number, url = str(params["issue"]), str(opened[-1]["url"])
     try:
-        how = _comment_link(run, number, url) if params.get("issue_epic") else _api_link(run.repo, number, url)
-    except (GhError, OSError, ValueError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
+        how = (_comment_link(run, number, url) if params.get("issue_epic")
+               else tracker.for_repo(run.repo).link_pr(run.repo, number, url))
+    except (HostError, OSError, ValueError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
         _failed(run, "link", exc)
         return
     run.emit("issue_linked", issue=number, pr=url, how=how)

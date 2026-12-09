@@ -101,7 +101,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from agentflow import (backlog_file, backlog_writes, carry, constraint, finding_issues, forge, overlays, park,
-                       precedent, route, sizing, sources, verification, vuln, waves)
+                       precedent, route, sizing, sources, tracker, verification, vuln, waves)
 from agentflow.autonomy import (
     AUTO_BY, FORBIDDEN, GUARD_KIND, PRECEDENT_BY, Resolver, as_finding, blocking_of, finding_line, queues)
 from agentflow.commit_checks import foreign_commits, runner_head
@@ -143,6 +143,7 @@ from agentflow.issue_status import link
 
 if TYPE_CHECKING:
     from agentflow.state import Run
+    from agentflow.tracker import Tracker
 
 Outcome = Literal["done", "skipped", "stopped"]
 Settled = Literal["done", "parked", "stopped"]
@@ -1858,11 +1859,12 @@ def _security_advisory(run: Run) -> str | None:
     return _section("Security advisory", lines) if lines else None
 
 
-def issue_line(params: dict) -> str | None:
-    """`Refs #N` for an epic, `Closes #N` for any other issue, else None. It depends on `params` alone."""
+def issue_line(params: dict, host: Tracker) -> str | None:
+    """The tracker's closing line (`Refs #N` for an epic, `Closes #N` for any other issue), else None. It depends on
+    `params` and the tracker, which only words the line."""
     if not params.get("issue"):
         return None
-    return f"{'Refs' if params.get('issue_epic') else 'Closes'} #{params['issue']}"
+    return host.closing_line(str(params["issue"]), bool(params.get("issue_epic")))
 
 
 def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) -> str:
@@ -1896,7 +1898,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) ->
     parts = [
         EARLY_LINE if early else None,
         f"Opened by agentflow run `{run.id}` ({state.get('pipeline')}) from branch `{branch}`.",
-        issue_line(state.get("params") or {}),
+        issue_line(state.get("params") or {}, tracker.for_repo(run.repo)),
         _security_advisory(run),
         f"Marked done after `{marked['phase']}` by {marked['by']}: the phases under Skipped steps did not run."
         if marked else None,
