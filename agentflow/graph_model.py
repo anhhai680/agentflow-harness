@@ -24,7 +24,7 @@ EDGE_KINDS = ("contains", "imports", "references", "tests", "depends_on", "menti
               "handled_by", "calls", "inherits", "binds", "stores", "renders", "has", "maps")  # the six before the last two are K9's flow edges; K9e adds has, maps
 SYNTAX_LANGS = ("typescript", "tsx", "javascript", "csharp", "java", "go")  # the languages tree-sitter parses exactly
 COARSE_ONLY = ("kotlin", "rust", "ruby", "php", "swift", "scala", "c", "cpp")  # read only by the coarse extractor
-LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", "proto", "openapi", "razor", "schema", *COARSE_ONLY)
+LANGUAGES = ("python", "typescript", "tsx", "javascript", "markdown", "manifest", "csharp", "java", "go", "proto", "openapi", "razor", "schema", "envoy", *COARSE_ONLY)
 COARSE_VERSION = "c1"  # the version a worker reports for a language it reads only coarsely
 EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so cached facts are extracted again
     "python": "6",  # 2: no default's or class keyword's value in a signature; 3: code routes and HTTP client calls;
@@ -45,6 +45,7 @@ EXTRACTOR_VERSIONS = {  # bumped with any change to an extractor's output, so ca
     "openapi": "1",
     "razor": "1",
     "schema": "1",
+    "envoy": "1",
 }  # COARSE_ONLY languages have none: their facts carry COARSE_VERSION
 
 ROUTE_KINDS = ("http", "rpc", "screen", "msg")  # a screen is a page the user opens: no method, a key template for a path;
@@ -71,8 +72,11 @@ MAX_CALLS = 5000
 MAX_BINDS, MAX_WIRES, MAX_ACTIONS, CONVENTIONS_MAX, BIND_ARGS_MAX = 5000, 2000, 5000, 16, 4
 MAX_TABLES, MAX_FKS, MAX_STATES, STATE_TYPES_MAX = 1000, 4000, 200, 20  # K9e
 TABLES_MAX, FKS_MAX, STATES_MAX = MAX_TABLES, MAX_FKS, MAX_STATES
+ENDPOINT_MATCHES = ("prefix", "path", "sep")  # how an Envoy route matches: a prefix, an exact path, or a prefix on a segment boundary
+CLUSTER_NAME = re.compile(r"[A-Za-z0-9_-]{1,100}")  # an Envoy cluster's name: no dot, so never a host or an address
 TABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")  # a table's, a model's or a foreign key end's name
-LATE_FIELDS = ("routes", "calls", "binds", "wires", "conventions", "actions", "tables", "fks", "states")  # a cached row may lack these
+LATE_FIELDS = ("routes", "calls", "binds", "wires", "conventions", "actions", "tables", "fks", "states",
+               "endpoints")  # a cached row may lack these
 MAX_ROUTES, ROUTE_SEGMENTS_MAX, ROUTE_PATH_MAX, PROTO_CANDIDATES_MAX = 5000, 32, 200, 16
 SECTION_LEVEL_MAX = 6  # a Markdown heading is 1 to 6; 0 is for text that comes before the first heading
 
@@ -215,6 +219,17 @@ class State:
 
 
 @dataclass(frozen=True)
+class Endpoint:
+    """One route of an Envoy file: the gateway's public prefix, what it rewrites to, and the cluster it sends to."""
+
+    match: str  # one of ENDPOINT_MATCHES
+    prefix: str  # a key template (`/v1/b-x`): never `/` alone, never a trailing `/`
+    rewrite: str  # "" (none) or a key template, `/` meaning the root
+    cluster: str  # CLUSTER_NAME, never token-shaped
+    line: int
+
+
+@dataclass(frozen=True)
 class Facts:
     lang: str
     doc: str = ""
@@ -237,6 +252,7 @@ class Facts:
     tables: tuple[Table, ...] = ()
     fks: tuple[ForeignKey, ...] = ()
     states: tuple[State, ...] = ()
+    endpoints: tuple[Endpoint, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -355,6 +371,31 @@ def route_path_ok(path: object) -> bool:
     return len(segments) <= ROUTE_SEGMENTS_MAX and all(segments)
 
 
+def gw_key(match: str, prefix: str) -> str:
+    """The key of a gateway endpoint's route node: `gw:<match>:<prefix>`."""
+    return f"gw:{match}:{prefix}"
+
+
+def endpoint_prefix_ok(value: object, *, root: bool = False) -> bool:
+    """Whether `value` is a key template for an Envoy prefix or rewrite: `route_path_ok`, no `{`, no trailing `/`, and
+    not `/` alone (unless `root`); each segment is `:` or holds characters other than `:`."""
+    if not route_path_ok(value) or "{" in value:
+        return False
+    if value == "/":
+        return root
+    return all(seg == ":" or ":" not in seg for seg in value[1:].split("/"))
+
+
+ENVOY_NOTES = ("not_envoy", "malformed", "routes_regex", "rewrite_regex", "routes_no_cluster", "cluster_skipped", "prefix_skipped",
+               "endpoints_shadowed", "endpoints_cut", "rds_skipped")  # the notes the Envoy reader may write
+
+
+def _token_shaped(seg: str) -> bool:
+    """`graph_http.token_shaped`'s rule (graph_http imports this module, so it is written out here too): a piece of `seg`
+    between its `:`s of 16 characters or more holding a letter and a digit, or of more than 40 characters."""
+    return any(len(p) > 40 or (len(p) >= 16 and any(c.isalpha() for c in p) and any(c.isdigit() for c in p)) for p in seg.split(":"))
+
+
 def rpc_path_ok(path: object) -> bool:
     """Whether `path` is `[<package>.]<Service>/<Method>`: identifiers, the method without a dot, no empty dotted part."""
     if not isinstance(path, str) or path.count("/") != 1:
@@ -449,6 +490,7 @@ def to_json(facts: Facts) -> dict:
         "tables": [vars(t).copy() for t in facts.tables],
         "fks": [vars(k).copy() for k in facts.fks],
         "states": [{**vars(st), "types": list(st.types)} for st in facts.states],
+        "endpoints": [vars(e).copy() for e in facts.endpoints],
     }
 
 
@@ -469,6 +511,7 @@ _ACTION_KEYS = frozenset(("controller", "action", "method", "area", "line"))
 _TABLE_KEYS = frozenset(("name", "line", "model"))
 _FK_KEYS = frozenset(("src", "dst", "line"))
 _STATE_KEYS = frozenset(("name", "line", "types"))
+_ENDPOINT_KEYS = frozenset(("match", "prefix", "rewrite", "cluster", "line"))
 JS_LANGS = ("typescript", "tsx", "javascript")
 
 
@@ -648,6 +691,20 @@ def _state(raw: object, lines: int) -> State | None:
     return State(r["name"], r["line"], tuple(types))
 
 
+def _endpoint(raw: object, lines: int) -> Endpoint | None:
+    r = _record(raw, _ENDPOINT_KEYS)
+    if r is None or r["match"] not in ENDPOINT_MATCHES or not endpoint_prefix_ok(r["prefix"]):
+        return None
+    if r["rewrite"] != "" and not endpoint_prefix_ok(r["rewrite"], root=True):
+        return None
+    cluster = r["cluster"]
+    if not isinstance(cluster, str) or not CLUSTER_NAME.fullmatch(cluster) or _token_shaped(cluster):
+        return None
+    if not _span(r["line"], r["line"], lines):
+        return None
+    return Endpoint(r["match"], r["prefix"], r["rewrite"], cluster, r["line"])
+
+
 def _call(raw: object, lines: int) -> Call | None:
     r = _record(raw, _CALL_KEYS) or _record(raw, _CALL_KEYS_CACHED)  # a cached row has no kind: it is an HTTP call
     if r is None:
@@ -716,7 +773,7 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
     `Link.target` valid for the language, and every line an int inside `1..lines`, with `line <= end`.
     Free text is cleaned with `text()` and cut to its limit, never refused. One bad record refuses the lot:
     an extractor that wants to survive an odd record drops it first, with a note. A reply must carry every field of
-    `LATE_FIELDS` (`routes`, `calls`, `binds`, `wires`, `conventions`, `actions`, `tables`, `fks`, `states`), a `how` on each ref and a `handler` on
+    `LATE_FIELDS` (`routes`, `calls`, `binds`, `wires`, `conventions`, `actions`, `tables`, `fks`, `states`, `endpoints`), a `how` on each ref and a `handler` on
     each route; only a `cached` row, written before they existed, may lack any of them and then has none (an absent
     table is empty, an absent `how` or `handler` is "").
     """
@@ -732,7 +789,7 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
         return None
     caps = (("defs", MAX_DEFS), ("imports", MAX_IMPORTS), ("refs", MAX_REFS), ("sections", MAX_SECTIONS), ("links", MAX_LINKS), ("deps", MAX_DEPS),
             ("routes", MAX_ROUTES), ("calls", MAX_CALLS), ("binds", MAX_BINDS), ("wires", MAX_WIRES), ("conventions", CONVENTIONS_MAX),
-            ("actions", MAX_ACTIONS), ("tables", TABLES_MAX), ("fks", FKS_MAX), ("states", STATES_MAX))
+            ("actions", MAX_ACTIONS), ("tables", TABLES_MAX), ("fks", FKS_MAX), ("states", STATES_MAX), ("endpoints", MAX_ROUTES))
     rows = {name: _rows(raw[name], cap) for name, cap in caps}
     if any(v is None for v in rows.values()) or not isinstance(raw["notes"], (list, tuple)):
         return None
@@ -751,8 +808,9 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
     tables = _each(rows["tables"], lambda r: _table(r, lines))
     fks = _each(rows["fks"], lambda r: _fk(r, lines))
     states = _each(rows["states"], lambda r: _state(r, lines))
+    endpoints = _each(rows["endpoints"], lambda r: _endpoint(r, lines))
     if any(v is None for v in (defs, imports, refs, sections, links, deps, routes, calls, binds, wires, conventions, actions,
-                               tables, fks, states)):
+                               tables, fks, states, endpoints)):
         return None
     return Facts(
         lang=lang,
@@ -776,4 +834,5 @@ def check_facts(raw: object, lang: str, lines: int, *, cached: bool = False) -> 
         tables=tables,
         fks=fks,
         states=states,
+        endpoints=endpoints,
     )

@@ -32,7 +32,7 @@ _LANGUAGES = {
     ".cshtml": "razor", ".razor": "razor", ".prisma": "schema",
 }
 # Every value a `files.lang` can hold: the languages of the extension table, and the two read by name.
-LANGUAGES = frozenset(_LANGUAGES.values()) | {"manifest", "openapi"}
+LANGUAGES = frozenset(_LANGUAGES.values()) | {"manifest", "openapi", "envoy"}
 _CONTRACT_SUFFIXES = (".yaml", ".yml", ".json")
 _CONTRACT_STEMS = ("openapi", "swagger")
 _MANIFEST_NAMES = frozenset({"pyproject.toml", "package.json", "go.mod", "Directory.Packages.props", "pom.xml",
@@ -71,6 +71,8 @@ def language(path: str) -> str | None:
     low = name.lower()
     if low.endswith(_CONTRACT_SUFFIXES) and (low.startswith(_CONTRACT_STEMS) or any(f".{s}." in low for s in _CONTRACT_STEMS)):
         return "openapi"
+    if low.endswith(_CONTRACT_SUFFIXES) and (low.startswith("envoy") or ".envoy." in low):
+        return "envoy"
     return _LANGUAGES.get(_extension(name))
 
 

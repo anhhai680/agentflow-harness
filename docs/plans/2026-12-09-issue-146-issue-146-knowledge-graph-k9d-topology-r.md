@@ -107,7 +107,7 @@ Fixtures: `agentflow/tests/fixtures/graph/k9d-topology/` with four repositories 
   - `graph_model.ENVOY_NOTES = ("not_envoy", "malformed", "routes_regex", "rewrite_regex", "routes_no_cluster", "cluster_skipped", "prefix_skipped", "endpoints_shadowed", "endpoints_cut", "rds_skipped")`
   - `graph_select.language("…/envoy.yaml") == "envoy"`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_graph_model.py
@@ -148,20 +148,20 @@ def test_envoy_files_are_chosen_by_name(path, lang):
     assert graph_select.language(path) == lang
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_model.py agentflow/tests/test_graph_select.py --import-mode=prepend -q`
 Expected: FAIL (`gw_key` / `Endpoint` not defined; `envoy.yaml` gives None)
 
-- [ ] **Step 3: Implement the model and the selection**
+- [x] **Step 3: Implement the model and the selection**
 
 In `check_facts`, check `endpoints` like `routes`: a list of at most `MAX_ROUTES` objects with exactly the five keys; `match in ENDPOINT_MATCHES`, `endpoint_prefix_ok(prefix)`, `rewrite == "" or endpoint_prefix_ok(rewrite, root=True)`, `CLUSTER_NAME.fullmatch(cluster) and not graph_http.token_shaped(cluster)` (import as the module already imports its helpers; if `graph_model` cannot import `graph_http`, copy `token_shaped`'s rule into a private `_token_shaped` and add a test that the two agree on `graph_http`'s own test vectors), `1 <= line <= lines`. Any miss refuses the whole reply (returns None). In `graph_select.language`, after the openapi rule: `low.endswith(_CONTRACT_SUFFIXES) and (low.startswith("envoy") or ".envoy." in low)` → `"envoy"`; add `"envoy"` to `LANGUAGES`.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: the command of Step 2. Expected: PASS. Then `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/graph_model.py agentflow/graph_select.py agentflow/tests/test_graph_model.py agentflow/tests/test_graph_select.py
@@ -850,13 +850,13 @@ git commit -m "Draw link proposals dashed in the repos map with their evidence"
 
 ---
 
-### Task 11: The leak test, the docs, the backlog item and the release
+### Task 11: The leak test, the docs and the release
 
 **Files:**
 - Test: `agentflow/tests/test_graph_links_gateway.py` (leak and no-silent-link tests)
 - Modify: `docs/agentflow-playbook.md` (§17 "Several repositories": the gateway hop and `graph links propose|confirm`; §18: a new `### Gateways and proposals (K9d-topology)` after "Topology and messages (K9d-flow)"; §10 cheat sheet: the two commands)
 - Modify: `CLAUDE.md` (the Commands block: `graph links propose|confirm`; one K9d-topology paragraph after K9d-flow's) and `ARCHITECTURES.md` §5 module table (`graph_gateway.py`, `graph_topology.py`)
-- Modify: `backlog.yml` (the follow-up item: `graph links export|import`, the card's `calls`/`called_by`, Decision 50 with message and gRPC proposals; plus the flow-style YAML reader item, Decision 63), through `bin/agentflow backlog add` or a hand edit that `bin/agentflow validate` accepts
+- Not modified: `backlog.yml`. The backlog file is the runner's own (a run's agent may not write it, so the build stopped `blocked` on it). The two follow-up items (`graph links export|import`, the card's `calls`/`called_by`, Decision 50 with message and gRPC proposals; and the flow-style YAML reader, Decision 63) stay listed in the proposal's "Out of scope (deferred)" and are named in this task's result summary, so a person adds them with `agentflow backlog add` after the merge.
 - Modify: `CHANGELOG.md`, `pyproject.toml` (`version = "3.57"`), `agentflow/pack.py` (`ENGINE_VERSION = "3.57"`)
 
 **Interfaces:**
@@ -890,7 +890,7 @@ def test_no_proposal_reaches_a_row_a_prompt_or_a_pin(tmp_path, capsys, monkeypat
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_links_gateway.py --import-mode=prepend -q`
 Expected: PASS if Tasks 2–10 hold; a failure here is a leak to fix in the owning task's module, not in the test.
 
-- [ ] **Step 3: Write the docs, the backlog item and the changelog line**
+- [ ] **Step 3: Write the docs and the changelog line**
 
 `CHANGELOG.md` `## [Unreleased]` → `### Added`: one line for the Envoy reader, the gateway hop, `graph links propose|confirm` and the dashed proposals. Then the release: rename `## [Unreleased]` to `## [3.57] - <today>` and open a fresh empty `## [Unreleased]` above it; set both versions to `3.57` (bump past `main` again if `main` has moved past 3.56 by then). No engine prompt text changes, so no `pack_fix` `Retired` entry. No config key, so no playbook §14 line.
 
@@ -905,8 +905,8 @@ Run:
 - [ ] **Step 5: Commit**
 
 ```bash
-git add agentflow/tests/test_graph_links_gateway.py docs/agentflow-playbook.md CLAUDE.md ARCHITECTURES.md backlog.yml CHANGELOG.md pyproject.toml agentflow/pack.py
-git commit -m "Document K9d-topology, add its follow-up backlog item and release 3.57"
+git add agentflow/tests/test_graph_links_gateway.py docs/agentflow-playbook.md CLAUDE.md ARCHITECTURES.md CHANGELOG.md pyproject.toml agentflow/pack.py
+git commit -m "Document K9d-topology and release 3.57"
 ```
 
 **Depends on:** Task 8, Task 9, Task 10

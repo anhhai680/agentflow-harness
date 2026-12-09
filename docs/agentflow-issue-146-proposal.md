@@ -578,8 +578,9 @@ files and a writer of the user file.
 ## Out of scope (deferred)
 
 - **Follow-up backlog item** (Q1, Q8): `graph links export|import`, the card's `calls`/`called_by`, and Decision 50
-  (keeping a confirmed name-only message match so that it makes a row), with message and gRPC proposals. The plan's
-  last task adds the item to `backlog.yml`.
+  (keeping a confirmed name-only message match so that it makes a row), with message and gRPC proposals. A person
+  adds it to `backlog.yml` after the merge (a run's agent may not write the backlog file); the plan's last task names
+  it in its summary.
 - Other readers (Q2): nginx, Traefik, Kong, Kubernetes Ingress and Gateway API, API-management route files, compose
   and Kubernetes names, Helm values and URL config keys.
 - Envoy beyond Q3/Q4: other file names (`front-envoy.yaml`), dynamic route configs (`rds`, xDS resource files),
