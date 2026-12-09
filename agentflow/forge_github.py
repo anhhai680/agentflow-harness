@@ -11,10 +11,14 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from agentflow.auto_merge import MERGE_METHODS
 from agentflow.forge import Check, CommitChecks, HostError, MergeState
+
+JOB_LINK = re.compile(r"/actions/runs/(\d+)/job/(\d+)")
 
 
 class GhError(HostError):
@@ -186,6 +190,18 @@ def pr_mergeable(worktree: Path, url: str) -> str:
         return "UNKNOWN"
 
 
+def merge_args(method: str, url: str, sha: str, title: str, number: int, trailer: str) -> list[str]:
+    """The argv of `gh pr merge`, pinned to `sha`. Never `--admin`, `--auto` or `--delete-branch`."""
+    if method not in MERGE_METHODS:
+        raise ValueError(f"unknown merge method: {method!r}")
+    if not _HEAD_SHA.fullmatch(sha):
+        raise ValueError("the head to merge must be a 40-hex commit sha")
+    args = ["pr", "merge", url, f"--{method}", "--match-head-commit", sha]
+    if method != "rebase":
+        args += [f"--subject={title} (#{number})", f"--body={trailer}"]
+    return args
+
+
 _MERGE_FORBIDDEN = ("--admin", "--auto", "--delete-branch")
 
 
@@ -265,6 +281,23 @@ class GitHubForge:
 
     def checks_at(self, wt: Path, sha: str) -> CommitChecks:
         return CommitChecks(check_runs_at(wt, sha), statuses_at(wt, sha))
+
+    def job_of(self, check: Check) -> str | None:
+        match = JOB_LINK.search(check.link)
+        return match.group(2) if match else None
+
+    def failed_log(self, wt: Path, check: Check) -> str:
+        job = self.job_of(check)
+        if job is None:
+            raise ValueError("the check has no Actions job to read a log from")
+        return job_log(wt, job)
+
+    def rerun(self, wt: Path, checks: Sequence[Check]) -> None:
+        for run_id in sorted({m.group(1) for c in checks if (m := JOB_LINK.search(c.link))}):
+            rerun_failed(wt, run_id)
+
+    def merge(self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str) -> None:
+        pr_merge(wt, merge_args(method, url, sha, title, number, trailer))
 
 
 FORGE = GitHubForge()

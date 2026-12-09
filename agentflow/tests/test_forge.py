@@ -307,3 +307,72 @@ def test_pr_mergeable_never_raises(tmp_path, monkeypatch):
 
     monkeypatch.setattr(forge_github, "pr_merge_state", fail)
     assert forge.for_repo(tmp_path).pr_mergeable(tmp_path, URL) == "UNKNOWN"
+
+
+JOB_URL = "https://github.com/o/r/actions/runs/11/job/22"
+
+
+def test_job_of_reads_the_actions_job(tmp_path, gh):
+    host = forge.for_repo(tmp_path)
+    assert host.job_of(forge.Check("a", "fail", JOB_URL)) == "22"
+    assert host.job_of(forge.Check("a", "fail", "https://ci.example/build/9")) is None
+    assert host.job_of(forge.Check("a", "fail", "")) is None
+    assert not gh.exists()
+
+
+def test_failed_log_refuses_a_check_with_no_job(tmp_path, gh):
+    host = forge.for_repo(tmp_path)
+    with pytest.raises(ValueError):
+        host.failed_log(tmp_path, forge.Check("a", "fail", "https://ci.example/build/9"))
+    assert not gh.exists()
+    assert host.failed_log(tmp_path, forge.Check("a", "fail", JOB_URL)) == "[]\n"
+    assert _argv(gh) == [["run", "view", "--job", "22", "--log-failed"]]
+
+
+def test_rerun_dedupes_and_sorts_runs(tmp_path, gh, monkeypatch):
+    host = forge.for_repo(tmp_path)
+    checks = [
+        forge.Check("a", "fail", "https://github.com/o/r/actions/runs/30/job/1"),
+        forge.Check("b", "fail", "https://github.com/o/r/actions/runs/4/job/2"),
+        forge.Check("c", "fail", "https://github.com/o/r/actions/runs/30/job/3"),
+        forge.Check("d", "fail", "https://ci.example/build/9"),
+    ]
+    host.rerun(tmp_path, checks)
+    assert _argv(gh) == [["run", "rerun", "30", "--failed"], ["run", "rerun", "4", "--failed"]]
+
+    gh.unlink()
+    monkeypatch.setenv("FAKE_GH_FAIL_ON", "run rerun")
+    with pytest.raises(forge.HostError):
+        host.rerun(tmp_path, checks)
+    assert _argv(gh) == [["run", "rerun", "30", "--failed"]]
+
+
+def test_merge_refuses_before_any_call(tmp_path, gh, monkeypatch):
+    host = forge.for_repo(tmp_path)
+    with pytest.raises(ValueError):
+        host.merge(tmp_path, URL, "a" * 40, "admin", "T", 7, "x")
+    with pytest.raises(ValueError):
+        host.merge(tmp_path, URL, "a" * 39, "squash", "T", 7, "x")
+    real = forge_github.merge_args
+    monkeypatch.setattr(forge_github, "merge_args", lambda *a: [*real(*a), "--admin"])
+    with pytest.raises(ValueError):
+        host.merge(tmp_path, URL, "a" * 40, "squash", "T", 7, "x")
+    assert not gh.exists()
+
+
+def test_merge_runs_todays_argv(tmp_path, gh):
+    forge.for_repo(tmp_path).merge(tmp_path, URL, "a" * 40, "squash", "T", 7, "Co-Authored-By: x")
+    assert _argv(gh) == [forge_github.merge_args("squash", URL, "a" * 40, "T", 7, "Co-Authored-By: x")]
+    assert _argv(gh) == [["pr", "merge", URL, "--squash", "--match-head-commit", "a" * 40,
+                          "--subject=T (#7)", "--body=Co-Authored-By: x"]]
+
+
+def test_checks_keeps_todays_reads_of_odd_rows(tmp_path, monkeypatch):
+    from agentflow import ci_lane
+
+    rows = [{"bucket": None}, {"name": "x", "bucket": "pass"}]
+    monkeypatch.setattr(forge_github, "pr_checks", lambda wt, url: rows)
+    got = forge.for_repo(tmp_path).checks(tmp_path, URL)
+    assert got == [forge.Check("None", "", ""), forge.Check("x", "pass", "")]
+    assert ci_lane.failed_checks(got) == [forge.Check("None", "", "")]
+    assert ci_lane._failed_names(got) == ["None"]

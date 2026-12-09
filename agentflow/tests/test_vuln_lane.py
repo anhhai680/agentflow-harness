@@ -15,6 +15,7 @@ from conftest import SPARSE_PACK, add_vuln_lane, deep_merge, run_git, vuln_steps
 
 from agentflow import conditions, flow, hitl, pack, pipeline, vuln, workspace
 from agentflow.config import load_config, validate
+from agentflow.forge import Check
 from agentflow.state import Run
 
 PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
@@ -465,7 +466,7 @@ def test_ci_fix_session_of_a_vuln_run_forbids_ignore_files(flow_repo, gh_alerts)
     ci = next(s for s in phase.steps if s.type == "ci")
     key = "ship/ci/fix-1"
     flow_repo.script({key: [{"write": {".nsprc": "{}\n"}, **_done("silenced it")}]})
-    failed = [{"name": "audit", "state": "FAILURE", "bucket": "fail", "link": ""}]
+    failed = [Check("audit", "fail", "")]
     assert flow_repo.executor(run)._fix(phase, ci, "ship/ci", 1, failed) == "stopped"
     [call] = [c for c in flow_repo.calls() if c["step"] == key]
     deny = _deny(call["argv"])

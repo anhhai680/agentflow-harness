@@ -7,7 +7,6 @@ It reads these events of a run (as dicts): `conformance_checked` (`passed`), `hi
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
@@ -30,8 +29,6 @@ SKIP_REASONS = (
 HUMAN_OVERRIDE_STOPS = ("new_advisory", "dependency_review_failed", "conformance_failed")
 MERGE_METHODS = ("merge", "squash", "rebase")
 DEFAULT_METHOD = "squash"
-
-_SHA = re.compile(r"[0-9a-fA-F]{40}")
 
 
 class Action(NamedTuple):
@@ -91,18 +88,6 @@ def pre_merge(state: MergeState, base_contained: bool) -> Action:
     if state.merge_state in ("CLEAN", "HAS_HOOKS") and state.mergeable == "MERGEABLE":
         return Action("merge")
     return Action("skip", "unknown", f"{state.mergeable}/{state.merge_state}")
-
-
-def merge_args(method: str, url: str, sha: str, title: str, number: int, trailer: str) -> list[str]:
-    """The argv of `gh pr merge`, pinned to `sha`. Never `--admin`, `--auto` or `--delete-branch`."""
-    if method not in MERGE_METHODS:
-        raise ValueError(f"unknown merge method: {method!r}")
-    if not _SHA.fullmatch(sha):
-        raise ValueError("the head to merge must be a 40-hex commit sha")
-    args = ["pr", "merge", url, f"--{method}", "--match-head-commit", sha]
-    if method != "rebase":
-        args += [f"--subject={title} (#{number})", f"--body={trailer}"]
-    return args
 
 
 def merged_here(events: list[dict]) -> bool:

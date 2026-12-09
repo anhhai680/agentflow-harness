@@ -40,7 +40,6 @@ watch limits, so the early push's checks never pass it.
 
 from __future__ import annotations
 
-import re
 import subprocess
 import time
 from collections.abc import Callable
@@ -49,36 +48,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import auto_merge, claim_sync, overlays
+from agentflow import auto_merge, claim_sync, forge, overlays
 from agentflow.autonomy import AUTO_BY
 from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, effective_ci_paths, judge, left_to_ci
 from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
+from agentflow.forge import Check, HostError, MergeState
 from agentflow.gate_report import failed_paths
 from agentflow.gates import failure_report, gates_ok, record_results, run_gates
 from agentflow.gates import resolve as resolve_gates
-from agentflow.gitops import (
-    GhError,
-    GitError,
-    MergeState,
-    base_contained,
-    changed_since,
-    check_runs_at,
-    delete_remote_branch,
-    head,
-    job_log,
-    mark_pr_ready,
-    pr_checks,
-    pr_comment,
-    pr_head,
-    pr_merge,
-    pr_merge_state,
-    push,
-    rerun_failed,
-    statuses_at,
-    update_pr_body,
-)
+from agentflow.gitops import GitError, base_contained, changed_since, delete_remote_branch, head, push
 from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
 from agentflow.issue_status import link
@@ -93,18 +73,17 @@ MergeOutcome = Literal["done", "stopped", "wait"]
 Verdict = Literal["pass", "fail", "stopped", "conflict"]
 GOOD = ("pass", "skipping")
 PENDING = ("pending",)
-JOB_LINK = re.compile(r"/actions/runs/(\d+)/job/(\d+)")
 STOP = "ci_failed"
 HOLD_REASON = "ci_pending"  # checks still pending after `ci.timeout_min`, watched for up to `ci.watch_max_h`
 
 
-def failed_checks(checks: list[dict]) -> list[dict]:
-    return [c for c in checks if c.get("bucket") not in (*GOOD, *PENDING)]
+def failed_checks(checks: list[Check]) -> list[Check]:
+    return [c for c in checks if c.bucket not in (*GOOD, *PENDING)]
 
 
-def _failed_names(checks: list[dict]) -> list[str]:
+def _failed_names(checks: list[Check]) -> list[str]:
     """The sorted names of the failed checks."""
-    return sorted({str(c.get("name")) for c in failed_checks(checks)})
+    return sorted({c.name for c in failed_checks(checks)})
 
 
 class CILane:
@@ -233,8 +212,8 @@ class CILane:
         if not want:  # `_finish_took` guarantees one for a real early PR: none is never read as a match
             return f"no pushed commit is recorded for {url}"
         try:
-            got = pr_head(self.worktree, url)
-        except GhError as exc:
+            got = self._forge().pr_head(self.worktree, url)
+        except HostError as exc:
             return f"GitHub's head for {url} could not be read: {exc}"
         if got == want:
             return ""
@@ -259,7 +238,7 @@ class CILane:
         rounds = [e for e in events if e["type"] == "ci_round"]
         return (sum(1 for e in rounds if e.get("action") == "fix"), sum(1 for e in rounds if e.get("action") == "rerun"))
 
-    def _wait(self, key: str, url: str) -> tuple[Verdict, str, list[dict]]:
+    def _wait(self, key: str, url: str) -> tuple[Verdict, str, list[Check]]:
         """Poll until the checks settle: `(verdict, what is wrong, checks)`.
 
         `appear_min` and `timeout_min` are measured on `monotonic`; the watch past `timeout_min` on the wall clock,
@@ -282,9 +261,9 @@ class CILane:
                 waited = (time.monotonic() - started) / 60
                 stale = self._stale_head(url)  # an early draft whose head is not the pushed sha: none yet
                 try:
-                    checks = [] if stale else pr_checks(self.worktree, url)
+                    checks = [] if stale else self._forge().checks(self.worktree, url)
                     error = ""
-                except GhError as exc:  # GitHub being unreachable for a moment is no verdict on the code
+                except HostError as exc:  # GitHub being unreachable for a moment is no verdict on the code
                     checks, error = [], str(exc)
                 if not checks and not error and deadline is None:  # none yet: GitHub has not seen the push, or no CI
                     if waited >= float(settings["appear_min"]):
@@ -295,7 +274,7 @@ class CILane:
                         return "stopped", "", []
                     continue
                 failed = failed_checks(checks or [])
-                pending = [c for c in checks or [] if c.get("bucket") in PENDING]
+                pending = [c for c in checks or [] if c.bucket in PENDING]
                 if checks and not failed and not pending:
                     held = self._end_hold(key, held)
                     return "pass", "", checks
@@ -365,7 +344,7 @@ class CILane:
         them: `ci_evidence` when all passed, `ci_evidence_missing` when a name has not reported `appear_min` minutes
         after `waited_s` began. A name still unreported before that is `pending`."""
         names = list(self.cfg.verify.ci_checks)
-        judged = judge(check_runs_at(self.worktree, sha), statuses_at(self.worktree, sha), names)
+        judged = judge(*self._forge().checks_at(self.worktree, sha), names)
         self._judged = judged
         if judged.state == "met":
             self.run.emit("ci_evidence", key=key, sha=sha, checks=[c.as_event() for c in judged.counted])
@@ -376,7 +355,7 @@ class CILane:
             self.run.emit("ci_evidence_missing", key=key, sha=sha, missing=list(judged.missing))
         return judged.state
 
-    def _evidence(self, key: str) -> tuple[Verdict, str, list[dict]]:
+    def _evidence(self, key: str) -> tuple[Verdict, str, list[Check]]:
         """The verdict on the pushed commit's CI evidence: `pass` (recorded, conformance re-audited), `fail` (a named
         check failed, or the local run that stood in for a check that never reported: the checks are the failures,
         for the fix round) or `stopped` (still pending after `ci.timeout_min`, or the run was paused)."""
@@ -392,8 +371,10 @@ class CILane:
             if state == "failed":
                 judged = self._judged or Judgement(state="failed")
                 urls = {c.name: c.url for c in judged.counted}
-                rows = [{"name": n, "bucket": "fail", "link": urls.get(n, ""),
-                         **({} if JOB_LINK.search(urls.get(n, "")) else {"detail": f"{n} did not pass on {sha[:12]}"})}
+                host = self._forge()
+                rows = [Check(n, "fail", urls.get(n, ""),
+                              "" if host.job_of(Check(n, "fail", urls.get(n, ""))) is not None
+                              else f"{n} did not pass on {sha[:12]}")
                         for n in judged.failed]
                 return "fail", ", ".join(judged.failed), rows
             if state == "missing":
@@ -403,7 +384,7 @@ class CILane:
                     return "pass", "", []
                 failed = self._local_failed
                 return "fail", f"{missing} never reported; the full local run failed: " + ", ".join(r.name for r in failed), [
-                    {"name": r.name, "bucket": "fail", "link": "", "detail": failure_report([r])} for r in failed]
+                    Check(r.name, "fail", "", failure_report([r])) for r in failed]
             if waited >= limit:
                 names = ", ".join(self.cfg.verify.ci_checks)
                 self._ci_stop(key, f"CI's check(s) {names} had not settled on {sha[:12]} after {self.cfg.ci['timeout_min']} "
@@ -431,34 +412,37 @@ class CILane:
         """Audit the obligations again after the evidence: `conformance_checked` is the PR body's Conformance section."""
         recheck(self.cfg, self.run, self.worktree, self.ctx, key, ci_sha=ci_sha)
 
-    def _report(self, key: str, checks: list[dict]) -> str:
+    def _forge(self) -> forge.Forge:
+        """The host the run's repository uses."""
+        return forge.for_repo(self.run.repo, self.cfg)
+
+    def _report(self, key: str, checks: list[Check]) -> str:
         """The failed checks with the tail of each job's log, the log itself kept in the run."""
         keep = int(self.cfg.context.gate_output_lines)
         logs = self.run.gate_log_dir(key)
         logs.mkdir(parents=True, exist_ok=True)
         parts: list[str] = []
         seen: set[str] = set()
+        host = self._forge()
         for check in failed_checks(checks):
-            if check.get("detail"):  # evidence the runner judged itself (no GitHub job): the text is the report
-                parts.append(f"### {check.get('name')}\n\n```\n{check['detail']}\n```")
+            if check.detail:  # evidence the runner judged itself (no GitHub job): the text is the report
+                parts.append(f"### {check.name}\n\n```\n{check.detail}\n```")
                 continue
-            link = str(check.get("link") or "")
-            match = JOB_LINK.search(link)
-            if match is None:
-                parts.append(f"### {check.get('name')}\n\nNot a GitHub Actions job, so no log: {link or 'no link'}")
+            job = host.job_of(check)
+            if job is None:
+                parts.append(f"### {check.name}\n\nNot a GitHub Actions job, so no log: {check.link or 'no link'}")
                 continue
-            job = match.group(2)
-            name = str(check.get("name"))
+            name = check.name
             if name in seen:  # `pull_request` and `push` each run the workflow: one log per check is enough
                 continue
             seen.add(name)
-            text = job_log(self.worktree, job)
+            text = host.failed_log(self.worktree, check)
             (logs / f"ci-{job}.log").write_text(text, encoding="utf-8")
             tail = "\n".join(text.splitlines()[-keep:])
-            parts.append(f"### {check.get('name')} (job {job})\n\n```\n{tail}\n```")
+            parts.append(f"### {check.name} (job {job})\n\n```\n{tail}\n```")
         return "\n\n".join(parts) or "(no failed job could be named)"
 
-    def _fix(self, phase: Phase, step: Step, key: str, round_: int, checks: list[dict]) -> Outcome:
+    def _fix(self, phase: Phase, step: Step, key: str, round_: int, checks: list[Check]) -> Outcome:
         if step.gates:
             results = run_gates(self.cfg, step.gates, self.worktree, self.run.gate_log_dir(key))
             if not gates_ok(results):
@@ -494,7 +478,7 @@ class CILane:
         named = failed_paths(None, report, self._tracked_paths(), patterns) if patterns else []
         return list(dict.fromkeys([*changed, *named]))
 
-    def _push(self, key: str, round_: int, checks: list[dict]) -> bool:
+    def _push(self, key: str, round_: int, checks: list[Check]) -> bool:
         """Push the fix commit; in a vuln run only once the probe on it passed (`probe_before_push`): the commit
         probed is the commit pushed."""
         if not self.runner_commits_only(key):
@@ -516,13 +500,11 @@ class CILane:
                       failed=_failed_names(checks), tail=self._ci_report[-EVENT_EXTRA_MAX:])
         return True
 
-    def _rerun(self, key: str, checks: list[dict], round_: int) -> bool:
+    def _rerun(self, key: str, checks: list[Check], round_: int) -> bool:
         """Nothing to fix in the code: a flake, or the infrastructure. Run the failed jobs again."""
-        ids = sorted({m.group(1) for c in failed_checks(checks) if (m := JOB_LINK.search(str(c.get("link") or "")))})
         try:
-            for run_id in ids:
-                rerun_failed(self.worktree, run_id)
-        except GhError as exc:
+            self._forge().rerun(self.worktree, failed_checks(checks))
+        except HostError as exc:
             self._ci_raise("blocked", key, f"Could not run the failed CI jobs again: {exc}")
             return False
         self.run.emit("ci_round", key=key, action="rerun", round=round_, note="no code change: failed jobs run again",
@@ -533,9 +515,10 @@ class CILane:
         if not self._evidenced():  # never ready on CI's word for another commit, or on none
             return self._no_evidence(key)
         try:
-            update_pr_body(self.worktree, url, self.write_pr_body())
-            mark_pr_ready(self.worktree, url)
-        except GhError as exc:
+            host = self._forge()
+            host.update_pr_body(self.worktree, url, self.write_pr_body())
+            host.mark_ready(self.worktree, url)
+        except HostError as exc:
             self._ci_raise("blocked", key, f"CI passed, but {url} could not be marked ready: {exc}")
             return "stopped"
         if not any(e["type"] == "pr_marked_ready" for e in self.run.events.read()):
@@ -562,7 +545,7 @@ class CILane:
             return self._merge_skip(key, reason)
         try:
             state = self._merge_state(url)
-        except GhError as exc:
+        except HostError as exc:
             return self._merge_skip(key, "unknown", f"GitHub's merge state could not be read: {exc}")
         action = auto_merge.pre_merge(state, base_contained(self.worktree, self.cfg.project.fork_from, sha))
         if action.kind == "skip" and action.reason == "closed":  # merged or closed by a person: no merge, no sync
@@ -578,23 +561,22 @@ class CILane:
         self.run.refresh()
         if halted(self.run.state["status"]):  # a pause or a cancel since the wait: the merge waits for a person
             return "stopped"
-        args = auto_merge.merge_args(auto_merge.method(self.cfg), url, sha, state.title, state.number,
-                                     self.cfg.project.commit_trailer)
         try:
-            pr_merge(self.worktree, args)
-        except GhError as exc:
+            self._forge().merge(self.worktree, url, sha, auto_merge.method(self.cfg), state.title, state.number,
+                                self.cfg.project.commit_trailer)
+        except HostError as exc:
             return self._merge_refused(key, url, sha, exc)
         self._after_merge(key, url, sha)
         return "done"
 
-    def _merge_refused(self, key: str, url: str, sha: str, error: GhError) -> MergeOutcome:
+    def _merge_refused(self, key: str, url: str, sha: str, error: HostError) -> MergeOutcome:
         """`gh pr merge` failed. A head GitHub now has other than the pushed one means a person pushed since the
         merge state was read (`--match-head-commit` refused it): the pull request stays ready, never merged, never
         watched again. Any other failure is a `merge_failed` stop; an approve re-enters the wait loop for one more
         try, and a second failure is a new stop."""
         try:
-            head = pr_merge_state(self.worktree, url).head
-        except GhError:
+            head = self._forge().pr_merge_state(self.worktree, url).head
+        except HostError:
             head = sha  # unreadable: the refusal itself is what a person must look at
         if head != sha:
             self.run.emit("auto_merge_refused", key=key, head=head)
@@ -606,14 +588,15 @@ class CILane:
     def _merge_state(self, url: str) -> MergeState:
         """GitHub's merge state of the pull request; an `UNKNOWN` verdict (GitHub is still working it out) is read
         again, as `SyncLane._mergeable` does, and is left for `pre_merge` to turn into a skip once the tries run out.
-        Raises `GhError` when it cannot be read."""
+        Raises `HostError` when it cannot be read."""
         pause = min(float(self.cfg.ci.get("poll_s", 0) or 0), 3.0)
-        state = pr_merge_state(self.worktree, url)
+        host = self._forge()
+        state = host.pr_merge_state(self.worktree, url)
         for _ in range(MERGEABLE_TRIES - 1):
             if state.mergeable != "UNKNOWN" or state.state != "OPEN":
                 break
             time.sleep(pause)
-            state = pr_merge_state(self.worktree, url)
+            state = host.pr_merge_state(self.worktree, url)
         return state
 
     def _merge_syncs(self, key: str) -> int:
@@ -691,8 +674,8 @@ class CILane:
             self.run.emit("branch_delete_failed", key=key, branch=branch, error=str(exc)[:EVENT_EXTRA_MAX])
         notify_run(self.cfg, self.run, f"merged {url} at {sha} ({method})")
         try:
-            pr_comment(self.worktree, url, f"Merged by agentflow run {self.run.id} after CI passed on {sha}")
-        except GhError as exc:
+            self._forge().comment(self.worktree, url, f"Merged by agentflow run {self.run.id} after CI passed on {sha}")
+        except HostError as exc:
             self.run.emit("pr_comment_failed", key=key, url=url, error=str(exc)[:EVENT_EXTRA_MAX])
         self.run.emit("step_finished", key=key, status="done", summary=f"merged: {url}")
 

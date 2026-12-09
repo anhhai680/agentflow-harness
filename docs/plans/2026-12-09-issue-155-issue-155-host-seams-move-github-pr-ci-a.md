@@ -176,7 +176,7 @@ git commit -m "Move gitops' GitHub calls into forge_github behind the Forge prot
 
 `ci_lane` gets its host once per call site as `host = forge.for_repo(self.run.repo, self.cfg)` (a small `_forge()` helper method is fine). Events and texts stay identical: `_report` keeps "Not a GitHub Actions job, so no log: …", the name dedupe, the `### name (job N)` headings and `ci-<job>.log`; evidence rows become `Check(n, "fail", url, "" if host.job_of(Check(n, "fail", url)) is not None else f"{n} did not pass on {sha[:12]}")`; local-failure rows become `Check(r.name, "fail", "", failure_report([r]))`; `_ci_evidence` calls `judge(*host.checks_at(self.worktree, sha), names)`; `_auto_merge` keeps letting `ValueError` propagate and catches `HostError` around `host.merge(...)`.
 
-- [ ] **Step 1: Write the failing tests** in `test_forge.py`:
+- [x] **Step 1: Write the failing tests** in `test_forge.py`:
   - `test_job_of_reads_the_actions_job` — `job_of(Check("a", "fail", "https://github.com/o/r/actions/runs/11/job/22")) == "22"`; a non-Actions link and `""` → `None`; no `gh` call logged.
   - `test_failed_log_refuses_a_check_with_no_job` — `pytest.raises(ValueError)` and `gh.jsonl` absent/empty; with a job link, argv `["run", "view", "--job", "22", "--log-failed"]`.
   - `test_rerun_dedupes_and_sorts_runs` — checks with links for runs `30`, `4`, `30`, and one with no run link → argv log `[["run","rerun","30","--failed"], ["run","rerun","4","--failed"]]` (string sort, as today's `sorted` of strings); with the fake failing on the first call, `HostError` is raised and only one call is logged.
@@ -184,19 +184,19 @@ git commit -m "Move gitops' GitHub calls into forge_github behind the Forge prot
   - `test_merge_runs_todays_argv` — `merge(wt, URL, "a"*40, "squash", "T", 7, "Co-Authored-By: x")` logs exactly what `merge_args("squash", URL, "a"*40, "T", 7, "Co-Authored-By: x")` returns.
   - `test_checks_keeps_todays_reads_of_odd_rows` (Review Focus 3) — `forge_github.pr_checks` returning `[{"bucket": None}, {"name": "x", "bucket": "pass"}]` → `[Check("None", "", ""), Check("x", "pass", "")]`, and `ci_lane.failed_checks` of that list is the first only; `_failed_names` gives `["None"]`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_forge.py`
 Expected: FAIL (`AttributeError: 'GitHubForge' object has no attribute 'job_of'`).
 
-- [ ] **Step 3: Implement** the four `GitHubForge` methods per spec C1 (`rerun` iterates `sorted({m.group(1) for c in checks if (m := JOB_LINK.search(c.link))})`), move `JOB_LINK` and `merge_args`, then switch `ci_lane` as described above. `ci_lane` no longer imports `JOB_LINK`, `merge_args` or any moved `gitops` name; it imports `Check`, `HostError`, `MergeState` and the module `forge` from `agentflow.forge`.
+- [x] **Step 3: Implement** the four `GitHubForge` methods per spec C1 (`rerun` iterates `sorted({m.group(1) for c in checks if (m := JOB_LINK.search(c.link))})`), move `JOB_LINK` and `merge_args`, then switch `ci_lane` as described above. `ci_lane` no longer imports `JOB_LINK`, `merge_args` or any moved `gitops` name; it imports `Check`, `HostError`, `MergeState` and the module `forge` from `agentflow.forge`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_forge.py agentflow/tests/test_ci.py agentflow/tests/test_ci_evidence_lane.py agentflow/tests/test_auto_merge.py agentflow/tests/test_claim_runs.py agentflow/tests/test_pr_sync.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_autonomy.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/forge_github.py agentflow/auto_merge.py agentflow/ci_lane.py agentflow/tests/
