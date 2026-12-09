@@ -564,7 +564,7 @@ to expect `calls_unresolved`, as the spec's Testing strategy allows.
     line of the method)`. A method with more than `SITE_ARGS_MAX` parameters gives none.
   - **The cap:** past `MAX_WRAPPERS`, `Found.notes` cuts them (`wrappers_cut`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 API_REQUEST = '''public class ApiRequest {
@@ -598,19 +598,19 @@ def test_wrappers_are_cut_with_a_note(exact):
     assert len(f.wrappers) == gm.MAX_WRAPPERS and "wrappers_cut: 3" in f.notes
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py -k "wrapper or forwarding" --import-mode=prepend -q`
 Expected: FAIL. `f.wrappers` is `()`.
 
-- [ ] **Step 3: Implement the wrapper rules in `graph_paths_csharp.py` and `graph_http_csharp._add_call`**
+- [x] **Step 3: Implement the wrapper rules in `graph_paths_csharp.py` and `graph_http_csharp._add_call`**
 
-- [ ] **Step 4: Run the C# syntax tests**
+- [x] **Step 4: Run the C# syntax tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 3
 

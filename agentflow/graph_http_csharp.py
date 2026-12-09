@@ -86,6 +86,7 @@ from agentflow.graph_paths_csharp import (
     enclosing_type,
     invoked_name,
     plus_operands,
+    wrappers,
     COMMENTS as _COMMENTS,
     STRINGS as _STRINGS,
     TYPES as _TYPES,
@@ -167,6 +168,7 @@ def read(walk, root, imports: Sequence[Import], conventional: Callable[[object, 
     if imports_any(imports, GRPC_GATES["csharp"]):
         _grpc(walk, root, found)
     found.sites.extend(site for start, site in sites if start not in helpers)
+    wrappers(walk, scopes, found)
     return found
 
 
@@ -688,11 +690,17 @@ def _creation(walk, node, found: Found, ctx: Ctx, sites: list[tuple[int, CallSit
 
 def _add_call(walk, node, expr, method: str, found: Found, ctx: Ctx, sites: list[tuple[int, CallSite]], index: int,
               named: bool) -> None:
-    """A known client call whose path argument is `expr`, `index`-th. A K3c path expression with nothing pending is a
+    """A known client call whose path argument is `expr`, `index`-th. A path that is the enclosing method's parameter (after
+    leading holes and references only) is a forwarding call: it records nothing but the method's candidacy as a wrapper
+    (`graph_paths_csharp.wrappers`). A K3c path expression with nothing pending is a
     call as K3c read it. One that is pending (a reference, a local or a helper call) is a call site, unless the argument
     is named (no position for a wrapper to match): then it is read as K3c reads it. Any other expression is a call
     only when it is a local bound to a literal; otherwise it is counted `calls_unresolved`."""
     path = argument(walk, expr, ctx)
+    if path is not None and path.forwards is not None and not named and ctx.scope is not None \
+            and method in ROUTE_METHODS and method != "ANY":
+        ctx.scope.forwards.append((path.forwards, method))  # the method passes its parameter on: a wrapper, no call
+        return
     if path is not None and path.pending and not named:
         parts = clean_parts(path.parts) if method in ROUTE_METHODS and method != "ANY" else None
         if parts is None:

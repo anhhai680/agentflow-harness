@@ -26,8 +26,10 @@ from agentflow.graph_model import (
     CONST_NAME,
     NAME_MAX,
     SITE_ARGS_MAX,
+    WRAPPER_NAME,
     Const,
     Part,
+    Wrapper,
 )
 
 SCAN = 64  # child positions read of an attribute list, an argument list or a node's own attribute lists
@@ -249,13 +251,15 @@ class Scope:
     params: dict[str, Param]
     locals: dict[str, object]
     read: dict[str, Path | None] = field(default_factory=dict)  # a local's initializer, read once
+    method: object = None  # the method's node
+    forwards: list[tuple[int, str]] = field(default_factory=list)  # (parameter index, verb) of each client call that passes a parameter on
 
     @classmethod
     def of(cls, walk, method) -> Scope:
         params = _params(walk, method.child_by_field_name("parameters"))
         body = method.child_by_field_name("body")
         found = _locals(walk, body) if body is not None else {}
-        return cls(params, {k: v for k, v in found.items() if k not in params})
+        return cls(params, {k: v for k, v in found.items() if k not in params}, method=method)
 
 
 def _params(walk, plist) -> dict[str, Param]:
@@ -408,18 +412,19 @@ def _operand(walk, node, ctx: Ctx, locals_on: bool) -> tuple[list[Part], int | N
     """One operand as parts, and the parameter index when it is a bare parameter. None when unreadable."""
     kind = node.type
     if kind == "interpolated_string_expression":
-        parts = _interpolated(walk, node, ctx)
-        return None if parts is None else (parts, None)
+        return _interpolated(walk, node, ctx)
     if kind in STRINGS:
         raw = string_parts(walk, node)
         return None if raw is None else ([_HOLE if p is None else Part("text", p) for p in raw if p is None or p], None)
     return _reference(walk, node, ctx, locals_on)
 
 
-def _interpolated(walk, node, ctx: Ctx) -> list[Part] | None:
+def _interpolated(walk, node, ctx: Ctx) -> tuple[list[Part], int | None] | None:
+    """An interpolated string as parts, and the parameter index when its last piece is an interpolation of a bare parameter."""
     if node.child_count > TEMPLATE_PARTS + 4:
         return None
     out: list[Part] = []
+    forwards: int | None = None
     for i in range(node.child_count):
         child = node.child(i)
         if child is None:
@@ -429,15 +434,19 @@ def _interpolated(walk, node, ctx: Ctx) -> list[Part] | None:
             raw = walk.text(child)
             if "{{" in raw or "}}" in raw:
                 out.append(_HOLE)
+                forwards = None
             elif raw:
                 out.append(Part("text", raw))
+                forwards = None
         elif kind == "escape_sequence":
             out.append(_HOLE)
+            forwards = None
         elif kind == "interpolation":
             inner = next((c for c in child.children[:6] if c.is_named and c.type not in _INTERPOLATION_NOISE), None)
             got = _reference(walk, inner, ctx, False) if inner is not None else None
             out.extend(got[0] if got is not None else [_HOLE])
-    return out
+            forwards = got[1] if got is not None else None
+    return out, forwards
 
 
 def _chain(walk, node) -> list[str] | None:
@@ -532,6 +541,31 @@ def invoked_name(walk, func) -> str:
                 return simple_name(walk, child.child_by_field_name("name"))
         return ""
     return simple_name(walk, func)
+
+
+def wrappers(walk, scopes, found: Found) -> None:
+    """Append to `found.wrappers` a `Wrapper` for each method of `scopes` (their start byte -> `Scope`) that passes one of its
+    parameters on as a known client call's path. The forwarding calls themselves record no call, site or count.
+
+    Not a wrapper: a constructor, a method with a `params` or a `this` parameter, one whose forwarding calls disagree on the
+    parameter or the verb, one whose path parameter has a default, one with more than `SITE_ARGS_MAX` parameters, or one
+    whose name is no `WRAPPER_NAME`. `min_args` is the parameters with no default, `max_args` all of them."""
+    for scope in scopes.values():
+        method = scope.method
+        if not scope.forwards or method is None or method.type not in ("method_declaration", "local_function_statement"):
+            continue
+        name_node = method.child_by_field_name("name")
+        name = walk.text(name_node) if name_node is not None and name_node.type == "identifier" else ""
+        params = list(scope.params.values())
+        total = 1 + max((p.index for p in params), default=-1)
+        chosen = set(scope.forwards)
+        if len(chosen) != 1 or not WRAPPER_NAME.fullmatch(name) or total > SITE_ARGS_MAX:
+            continue
+        index, verb = next(iter(chosen))
+        if any(p.variadic or p.receiver for p in params) or any(p.index == index and p.optional for p in params):
+            continue
+        found.wrappers.append(Wrapper(name, index, sum(1 for p in params if not p.optional), total, verb,
+                                      walk.line(method.start_point[0])))
 
 
 def enclosing_type(outer: str) -> str:

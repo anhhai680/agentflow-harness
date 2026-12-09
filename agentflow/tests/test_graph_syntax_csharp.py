@@ -1142,7 +1142,9 @@ PLAIN = '''public class P {
 def test_a_plain_variable_now_counts_unresolved(exact):
     f = _http(exact, PLAIN, "P.cs")
     assert f.sites == () and f.calls == ()
-    assert "calls_unresolved: 4" in f.notes and not any(n.startswith("calls_skipped") for n in f.notes)
+    # A forwards its parameter, so it is a wrapper and counts nothing; B (a reassigned local), C (an element) and D (a name) count
+    assert [w.name for w in f.wrappers] == ["A"]
+    assert "calls_unresolved: 3" in f.notes and not any(n.startswith("calls_skipped") for n in f.notes)
 
 
 @pytest.mark.parametrize("change", [
@@ -1190,6 +1192,68 @@ def test_a_named_argument_records_no_wrapper_site_and_a_named_client_path_is_cou
            '  Log(name: ActionUrl.Item);\n  await c.GetAsync(requestUri: u);\n} }\n')
     f = _http(exact, src, "Q.cs")
     assert f.sites == () and f.notes == ("calls_unresolved: 1",)
+
+
+API_REQUEST = '''public class ApiRequest {
+  private readonly HttpClient _client; private readonly string _base;
+  public async Task<string> CallAPIGetAsync(string pURI) { var r = await _client.GetAsync(pURI); return await r.Content.ReadAsStringAsync(); }
+  public Task CallAPIPostAsync(string pURI, object body = null) => _client.PostAsync($"{_base}{pURI}", body);
+  public Task Suffix(string p) => _client.GetAsync(p + "/x");
+  public Task Inner(string p) => _client.GetAsync(Encode(p));
+  public Task Many(params string[] p) => _client.GetAsync(p[0]);
+  public Task Local(string p) { var u = $"{_base}{p}"; return _client.DeleteAsync(u); }
+  public Task Msg(string p) => _client.SendAsync(new HttpRequestMessage(HttpMethod.Put, p));
+  public static Task Ext(this HttpClient c, string p) => c.GetAsync(p);
+}
+'''
+
+
+def test_csharp_wrappers(exact):
+    f = _http(exact, API_REQUEST, "ApiRequest.cs")
+    assert {(w.name, w.index, w.min_args, w.max_args, w.verb) for w in f.wrappers} == {
+        ("CallAPIGetAsync", 0, 1, 1, "GET"), ("CallAPIPostAsync", 0, 1, 2, "POST"),
+        ("Local", 0, 1, 1, "DELETE"), ("Msg", 0, 1, 1, "PUT")}
+    assert {w.name: w.line for w in f.wrappers} == {"CallAPIGetAsync": 3, "CallAPIPostAsync": 4, "Local": 8, "Msg": 9}
+
+
+def test_the_forwarding_call_is_neither_a_call_nor_a_count(exact):
+    f = _http(exact, API_REQUEST, "ApiRequest.cs")
+    assert [(c.method, c.path) for c in f.calls] == [("GET", "/x")]   # Suffix: K3c's hole + text, as before
+    assert f.sites == ()
+    assert "calls_unresolved: 2" in f.notes   # Inner (a helper with no chain argument) and Many (an element access); Ext forwards, so it counts nothing
+
+
+def test_wrappers_are_cut_with_a_note(exact):
+    methods = "".join(f"Task W{i}(string p) => _c.GetAsync(p);\n" for i in range(gm.MAX_WRAPPERS + 3))
+    f = _http(exact, "class W { HttpClient _c;\n" + methods + "}\n", "W.cs")
+    assert len(f.wrappers) == gm.MAX_WRAPPERS and "wrappers_cut: 3" in f.notes
+
+
+@pytest.mark.parametrize("body", [
+    "Task M(string p, string q) { _c.GetAsync(p); return _c.PostAsync(q, null); }",  # two forwarding calls disagree
+    "Task M(string p, string q) { _c.GetAsync(p); return _c.GetAsync(q); }",         # ... on the index
+    "Task M(string p = \"/x\") => _c.GetAsync(p);",                                    # a defaulted path parameter
+    "Task M(string p) => _c.GetAsync(requestUri: p);",                                 # a named argument has no position
+    "Task M(string p, string a, string b, string c, string d, string e, string f, string g, string h, string i) => _c.GetAsync(p);",
+])
+def test_a_method_that_is_no_wrapper_gives_none(exact, body):
+    f = _http(exact, "class W { HttpClient _c;\n" + body + "\n}\n", "W.cs")
+    assert f.wrappers == ()
+
+
+def test_a_wrapper_forwards_after_leading_references_only(exact):
+    src = ('class W { HttpClient _c; const string Root = "/v1";\n'
+           '  Task A(string p) => _c.GetAsync(Root + p);\n'
+           '  Task B(string p) => _c.GetAsync("/v1" + p);\n'
+           '  Task C(string p) => _c.GetAsync($"/v1/{p}");\n}\n')
+    f = _http(exact, src, "W.cs")
+    assert [(w.name, w.index) for w in f.wrappers] == [("A", 0)]
+
+
+def test_the_wrapper_index_is_the_parameter_position(exact):
+    src = 'class W { HttpClient _c; Task M(int id, string p, object b = null) => _c.PutAsync(p, b); }\n'
+    f = _http(exact, src, "W.cs")
+    assert [(w.name, w.index, w.min_args, w.max_args, w.verb) for w in f.wrappers] == [("M", 1, 2, 3, "PUT")]
 
 
 def test_ten_thousand_constants_are_cut_with_a_note(exact):
