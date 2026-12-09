@@ -1279,9 +1279,9 @@ Expected: PASS. Then `git status --porcelain agentflow/tests/fixtures/explain` p
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Write the playbook, spec-pointer and `CLAUDE.md` lines above**
+- [x] **Step 1: Write the playbook, spec-pointer and `CLAUDE.md` lines above**
 
-- [ ] **Step 2: Add the changelog lines under `## [Unreleased]`**
+- [x] **Step 2: Add the changelog lines under `## [Unreleased]`**
 
 `Added`: "The knowledge graph reads C# and TypeScript/JavaScript calls whose path is a constant (in another file of the
 same repository, through one local or one helper call) and calls through same-repository HTTP client wrappers;
@@ -1289,17 +1289,17 @@ same repository, through one local or one helper call) and calls through same-re
 (#145)." `Changed`: "Run `agentflow graph build --all` once after upgrading: C#, TypeScript, TSX and JavaScript files
 are parsed again."
 
-- [ ] **Step 3: Bump the version**
+- [x] **Step 3: Bump the version**
 
 `pyproject.toml` `[project] version` and `pack.ENGINE_VERSION` both become `"3.60"`. Rename `## [Unreleased]` to
 `## [3.60] - 2026-12-09`, and add a fresh empty `## [Unreleased]` above it. If `main` has moved past 3.60 by then,
 bump past it.
 
-- [ ] **Step 4: Run the packaging test and lint**
+- [x] **Step 4: Run the packaging test and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 **Depends on:** Task 10

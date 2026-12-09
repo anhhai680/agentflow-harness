@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.61] - 2026-12-09
+
+### Added
+
+- The knowledge graph reads C# and TypeScript/JavaScript calls whose path is a constant (in another file of the same repository, through one local or one helper call) and calls through same-repository HTTP client wrappers; `graph status` shows `calls_unresolved` and `calls_no_client`. Wrappers from a shared library are still not read (#145).
+
+### Changed
+
+- Run `agentflow graph build --all` once after upgrading: C#, TypeScript, TSX and JavaScript files are parsed again.
+
 ## [3.60] - 2026-12-09
 
 ### Added
