@@ -63,11 +63,20 @@ function radiusFor(degree) {
   return d >= 7 ? RADII[2] : d >= 3 ? RADII[1] : RADII[0];
 }
 
-// A node's drawn radius: a repo node by how many files it holds (log scale, 10 to 22), any other node by its degree.
+// A node's drawn radius: a repo node by how many files it holds (log scale, 10 to 22), a domain entity (a node with a
+// `source`) by how many places use it, any other node by its degree.
 function nodeRadius(node) {
   const files = node && node.kind === "repo" && node.attrs ? Number(node.attrs.files) || 0 : 0;
   if (files > 0) return Math.min(REPO_R_MAX, REPO_R_MIN + Math.round(Math.log10(files + 1) * 3));
+  if (node && typeof node.source === "string" && node.source !== "") return radiusFor(node.uses);
   return radiusFor(node ? node.degree : 0);
+}
+
+// A domain entity's usage line under its label: "used in 1 place", "used in N places", "" for none or a bad value.
+function usesLine(node) {
+  const n = node ? node.uses : 0;
+  if (n === 1) return "used in 1 place";
+  return Number.isInteger(n) && n >= 2 ? "used in " + n + " places" : "";
 }
 
 // The label cut to LABEL_CUT characters, then split at most once, at the space nearest the middle; a label with no space
@@ -91,9 +100,10 @@ function wrapLabel(text) {
 function labelBox(node) {
   const lines = wrapLabel(mapLabel(node));
   const r = nodeRadius(node);
-  const text = lines.reduce((m, l) => Math.max(m, l.length), 0) * CHIP_CHAR;
+  const uses = usesLine(node);
+  const text = lines.reduce((m, l) => Math.max(m, l.length), uses.length) * CHIP_CHAR;
   const w = Math.max(2 * r, text);
-  return { x: -w / 2, y: -r, w: w, h: 2 * r + 2 + lines.length * LABEL_LINE };
+  return { x: -w / 2, y: -r, w: w, h: 2 * r + 2 + (lines.length + (uses ? 1 : 0)) * LABEL_LINE };
 }
 
 const rectsMeet = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -835,7 +845,10 @@ function drawMap(answer, into, opts) {
       ring.setAttribute("class", "graph-ring");
       g.append(ring);
     }
-    wrapLabel(mapLabel(nd)).forEach((line, i) => g.append(svgText(0, r + 13 + i * 12, line)));
+    const shown = wrapLabel(mapLabel(nd));
+    shown.forEach((line, i) => g.append(svgText(0, r + 13 + i * 12, line)));
+    const uses = usesLine(nd);
+    if (uses) g.append(svgText(0, r + 13 + shown.length * 12, uses));
     g.addEventListener("mousedown", (e) => {
       if (e.button) return;
       e.stopPropagation();

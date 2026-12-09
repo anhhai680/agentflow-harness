@@ -3027,6 +3027,51 @@ def test_map_labels_wrap_at_a_dot_and_repo_circles_grow_with_their_files():
     assert 10 <= got[2] < got[3] <= 22 and got[4] == 16
 
 
+def test_uses_line_is_a_whole_positive_number_only():
+    got = js(GM, "args.map((u) => usesLine({uses: u})).concat([usesLine(null), usesLine({})])",
+             [0, 1, 3, -2, 1.5, "3", None])
+    assert got == ["", "used in 1 place", "used in 3 places", "", "", "", "", "", ""]
+
+
+def test_a_domain_entity_is_sized_by_uses_and_any_other_node_by_degree():
+    def ent(u):
+        return _map_node(1, "orders", kind="table", source="schema", uses=u, degree=9)
+    got = js(GM, "[...args.ents.map(nodeRadius), nodeRadius(args.other), RADII]",
+             {"ents": [ent(0), ent(3), ent(7), ent("x")], "other": _map_node(2, "f", uses=9, degree=0, source="")})
+    radii = got[-1]
+    assert got[:4] == [radii[0], radii[1], radii[2], radii[0]] and got[4] == radii[0]
+
+
+def test_the_label_box_grows_by_one_line_with_uses():
+    got = js(GM, "[labelBox(args[0]), labelBox(args[1]), LABEL_LINE, CHIP_CHAR]",
+             [_map_node(1, "orders", kind="table", source="schema", uses=0),
+              _map_node(1, "orders", kind="table", source="schema", uses=2)])
+    plain, used, line, char = got
+    assert used["h"] - plain["h"] == line  # same radius: uses 0 and 2 are both the smallest circle
+    assert used["w"] >= len("used in 2 places") * char and used["w"] >= plain["w"]
+
+
+def test_a_drawn_domain_entity_has_its_uses_line_as_text():
+    def table(i, uses):
+        return _map_node(i, f"t{i}", kind="table", source="schema", uses=uses, seed=[i * 60, 0])
+    answer = {"view": "domain", "indexed": [], "nodes": [table(0, 3), table(1, 0)], "groups": [], "more": 0, "more_plus": False,
+              "mermaid": "", "clusters": [], "edges": []}
+    got = js(GM, GRAPH_DOM + """const into = made('div'); drawGraph(args, into);
+      walkAll(into).filter((n) => n.tag === 'g' && (n.attrs['class'] || '').split(' ').includes('graph-node'))
+        .map((g) => walkAll(g).filter((x) => x.tag === 'text').map((x) => x.textContent))""", answer)
+    assert "used in 3 places" in got[0] and not any("used in" in t for t in got[1])
+
+
+def test_expand_keeps_an_entitys_uses():
+    old = {"view": "domain", "nodes": [_map_node(0, "orders", kind="table", source="schema", uses=4, degree=1)], "edges": [],
+           "clusters": [], "more": 0, "more_plus": False}
+    extra = {**old, "nodes": [_map_node(0, "orders", kind="table", source="schema", uses=0, degree=2),
+                              _map_node(1, "cart", kind="state", key="k:9")]}
+    got = js(GM, "const m = mergeAnswer(args.old, args.extra, {n0: [0, 0]}, 'n0'); m.answer.nodes.map((n) => [n.uses === undefined ? null : n.uses, usesLine(n)])",
+             {"old": old, "extra": extra})
+    assert got == [[4, "used in 4 places"], [None, ""]]
+
+
 def test_map_layout_leaves_no_two_label_boxes_overlapping_and_is_deterministic():
     nodes = [_map_node(i, "repo " + "agentflow.service_name_%d_xxxxxxxx" % i, kind="repo", seed=[i % 2, 0],
                        attrs={"files": 10 ** (i % 4)}) for i in range(8)]

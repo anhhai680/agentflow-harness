@@ -216,7 +216,7 @@ Commit: `git add agentflow/graph_diagram.py agentflow/tests/test_graph_diagram.p
 - Produces: `labelBox(node)`: `extra = usesLine(node) ? 1 : 0`; width uses the longest of the wrapped lines and `usesLine(node)`, times `CHIP_CHAR`; `h = 2 * r + 2 + (lines.length + extra) * LABEL_LINE`.
 - Produces: the node drawing appends `svgText(0, r + 13 + lines.length * 12, usesLine(nd))` after the wrapped lines when it is not empty (so "Download SVG", which serialises the drawn SVG, carries it).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_uses_line_is_a_whole_positive_number_only():
@@ -252,19 +252,19 @@ def test_expand_keeps_an_entitys_uses():
 (`_map_node` takes `**kw`, so `source`/`uses` go through it. Assign the `ent` lambda as a nested `def` — an assigned
 lambda is ruff E731.)
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "uses or label_box or sized_by" --import-mode=prepend -q`
 Expected: FAIL (`usesLine is not defined`).
 
-- [ ] **Step 3: Implement C6 in `agentflow/dashboard_ui/graph_map.js`** (update `nodeRadius`'s comment to name the entity rule).
+- [x] **Step 3: Implement C6 in `agentflow/dashboard_ui/graph_map.js`** (update `nodeRadius`'s comment to name the entity rule).
 
-- [ ] **Step 4: Run the whole JS file and see it pass**
+- [x] **Step 4: Run the whole JS file and see it pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`
 Expected: all pass, including the layout overlap test (`:3030`) and the `innerHTML` scan (`:3119`).
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit: `git add agentflow/dashboard_ui/graph_map.js agentflow/tests/test_dashboard_js.py` — "Draw a domain entity's usage count as a label line and size it by its uses".
