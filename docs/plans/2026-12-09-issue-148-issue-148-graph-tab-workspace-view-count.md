@@ -283,7 +283,7 @@ Expected: PASS. Then run ruff.
 **Interfaces:**
 - Produces (`graph_map.js`): `GRAIN_NAMES`, `ROLE_ORDER`, `NO_ROLE = "no role"`, `LANG_BADGES`, exactly as spec §4. Also `edgeChipText(edge) -> string`, `roleKey(node) -> string`, `repoBadge(node) -> string`, and the widened `colourKey`, `mapClassFor` and `visibleIds` (same signatures).
 
-- [ ] **Step 1: Write the failing tests** (with `js(GM, ...)`, and `GRAPH_DOM` + `drawGraph` + `walkAll` for drawing):
+- [x] **Step 1: Write the failing tests** (with `js(GM, ...)`, and `GRAPH_DOM` + `drawGraph` + `walkAll` for drawing):
 
 ```python
 def test_edge_chip_text_from_grains():
@@ -315,12 +315,12 @@ def test_repos_legend_lists_roles_in_order_and_draws_badges():
 Update `attrRows` expectations: `[["Role", "service"], ["Language", "csharp"], ...]` and the bare repo
 `[["Role", "no role"], ["Pack", "no, read from git"], ["Links", "none"]]`. The existing `innerHTML` scan test (:3117) must pass unchanged.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py --import-mode=prepend -q -k "graph or map or attr or chip or role or badge or legend"`
 Expected: FAIL (`edgeChipText` not defined).
 
-- [ ] **Step 3: Implement in `graph_map.js`.**
+- [x] **Step 3: Implement in `graph_map.js`.**
   - `edgeChipText`: when `grains` is a non-null, non-array object, take each `GRAIN_NAMES` entry that is an own property with `Number.isInteger(n) && n > 0` as `name + " ×" + String(n)` and join with `" · "`. If nothing is left, return `String(edge.label || "")`. `bundleEdges` sets the chip `label: edgeChipText(e)`.
   - `roleKey`: `attrs.role` when it is an own property, a string, and in `ROLE_ORDER`; else `NO_ROLE`. `repoBadge`: `""` unless `node.kind === "repo"` and `attrs.language` is an own property of `LANG_BADGES` (`Object.prototype.hasOwnProperty.call`).
   - `colourKey`, "kind" mode: return `roleKey(node)` for `node.kind === "repo" && !node.repo`, before the existing return.
@@ -334,12 +334,12 @@ Expected: FAIL (`edgeChipText` not defined).
   - `dashboard.html`: add the same rule. In the dark-mode block keep a white fill with a `#0d1117` outline.
   - `graph.js` `attrRows`: for a repo node, the first row is `["Role", roleKey(node)]`.
 
-- [ ] **Step 4: Run the tests again**
+- [x] **Step 4: Run the tests again**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS. Then run ruff.
 
-- [ ] **Step 5: Commit:** `Draw counted chips, role colours and legend, and language badges on the workspace map`
+- [x] **Step 5: Commit:** `Draw counted chips, role colours and legend, and language badges on the workspace map`
 
 ---
 

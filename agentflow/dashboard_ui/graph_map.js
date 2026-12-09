@@ -56,7 +56,47 @@ const MAP_CLASSES = ["graph-c0", "graph-c1", "graph-c2", "graph-c3", "graph-c4",
   "graph-c10", "graph-c11"];
 const MAP_NO_COLOUR = "graph-c-none";
 
+// The workspace map's tables (K9v, issue 148). Each is a fixed list the page trusts instead of the answer's words.
+const GRAIN_NAMES = ["grpc", "http", "message", "module", "package", "proto"];  // graph_links.GRAINS, in name order
+const ROLE_ORDER = ["service", "web", "library", "contracts", "deploy"];         // graph_choices.ROLES, same order
+const NO_ROLE = "no role";
+const LANG_BADGES = { csharp: "C#", typescript: "TS", tsx: "TS", javascript: "JS", python: "Py", go: "Go", java: "Jv" };
+
+const mapOwn = (obj, name) => Object.prototype.hasOwnProperty.call(obj, name);
+
 // ---- pure rules (no DOM)
+
+// The text of an edge's chip: its per-grain distinct counts as "<name> ×<n>" joined by " · " (the table's order, only
+// positive integers), else the server's label.
+function edgeChipText(edge) {
+  const e = edge || {};
+  const g = e.grains;
+  if (g && typeof g === "object" && !Array.isArray(g)) {
+    const parts = [];
+    for (const name of GRAIN_NAMES) {
+      if (mapOwn(g, name) && Number.isInteger(g[name]) && g[name] > 0) parts.push(name + " ×" + String(g[name]));
+    }
+    if (parts.length) return parts.join(" · ");
+  }
+  return String(e.label || "");
+}
+
+// A repository's role: one of ROLE_ORDER, else NO_ROLE.
+function roleKey(node) {
+  const attrs = (node && node.attrs) || {};
+  const role = mapOwn(attrs, "role") ? attrs.role : "";
+  return typeof role === "string" && ROLE_ORDER.includes(role) ? role : NO_ROLE;
+}
+
+// The two characters drawn in a repository's circle: its language's entry in LANG_BADGES, else "".
+function repoBadge(node) {
+  if (!node || node.kind !== "repo") return "";
+  const lang = node.attrs ? node.attrs.language : "";
+  return typeof lang === "string" && mapOwn(LANG_BADGES, lang) ? LANG_BADGES[lang] : "";
+}
+
+// A repository of the opened workspace: a repo node that is not a sibling's (a sibling's carries a `repo` field).
+const ownRepo = (nd) => nd.kind === "repo" && !nd.repo;
 
 function radiusFor(degree) {
   const d = Number(degree) || 0;
@@ -347,7 +387,7 @@ function bundleEdges(edges) {
     if (!pairs.has(key)) pairs.set(key, { a: a, b: b, chips: [], count: 0, width: 0, dashed: true });
     const p = pairs.get(key);
     const count = e.count || 1;
-    p.chips.push({ src: e.src, dst: e.dst, kind: e.kind, label: e.label, count: count, dashed: !!e.dashed });
+    p.chips.push({ src: e.src, dst: e.dst, kind: e.kind, label: edgeChipText(e), count: count, dashed: !!e.dashed });
     p.count += count;
     if (!e.dashed) p.dashed = false;
   }
@@ -405,7 +445,7 @@ function colourKey(node, mode) {
   if (mode === "language") return node.kind === "repo" ? String(attrs.language || "") : "";
   if (mode === "pack") return node.kind === "repo" ? (attrs.has_pack ? "pack" : "no pack") : "";
   if (mode === "indexed") return node.kind === "repo" ? String(attrs.indexed_on || "") : "";
-  return node.repo ? "link" : node.kind;
+  return node.repo ? "link" : ownRepo(node) ? roleKey(node) : node.kind;
 }
 
 // The node ids of each "Colour by" group, in node order; the key "" holds the nodes the mode gives no colour.
@@ -421,7 +461,7 @@ function colourSets(nodes, mode) {
 
 function visibleIds(answer, hiddenKinds) {
   const hidden = new Set(hiddenKinds || []);
-  return (answer.nodes || []).filter((nd) => !hidden.has(nd.kind)).map((nd) => nd.id);
+  return (answer.nodes || []).filter((nd) => !hidden.has(nd.kind) && !(ownRepo(nd) && hidden.has(roleKey(nd)))).map((nd) => nd.id);
 }
 
 function searchHits(answer, text) {
@@ -516,7 +556,13 @@ function capLine(answer) {
 // The class of a node's circle: from KIND_ORDER for a kind, else the nth key seen (mod 12), else no colour.
 function mapClassFor(mode, key, keys) {
   if (!key) return MAP_NO_COLOUR;
-  const i = mode === "kind" ? KIND_ORDER.indexOf(key) : keys.indexOf(key);
+  let i;
+  if (mode === "kind") {
+    i = KIND_ORDER.indexOf(key);
+    if (i < 0) i = ROLE_ORDER.indexOf(key);  // a repository's role has its own fixed class, NO_ROLE none
+  } else {
+    i = keys.indexOf(key);
+  }
   return i < 0 ? MAP_NO_COLOUR : MAP_CLASSES[i % MAP_CLASSES.length];
 }
 
@@ -635,6 +681,7 @@ const MAP_EXPORT_CSS = [
   ".graph-chip rect{fill:#ffffff;stroke:#c8ccd2}",
   ".graph-chip text,.graph-node text,.graph-legend text{fill:#1f2328}",
   ".graph-dot{stroke:#ffffff;stroke-width:1.5}",
+  ".graph-node text.graph-badge{font:700 8px sans-serif;fill:#ffffff;stroke:#1f2328;stroke-width:2px;paint-order:stroke;text-anchor:middle;pointer-events:none}",
   ".graph-ring{fill:none;stroke:#1f2328;stroke-width:2}",
   ".graph-hull{fill:currentColor;fill-opacity:.12;stroke:currentColor;stroke-opacity:.4}",
   ".graph-legend-item.off{opacity:.4}",
@@ -835,6 +882,12 @@ function drawMap(answer, into, opts) {
       ring.setAttribute("class", "graph-ring");
       g.append(ring);
     }
+    const badge = repoBadge(nd);
+    if (badge) {
+      const mark = svgText(0, 3, badge);
+      mark.setAttribute("class", "graph-badge");
+      g.append(mark);
+    }
     wrapLabel(mapLabel(nd)).forEach((line, i) => g.append(svgText(0, r + 13 + i * 12, line)));
     g.addEventListener("mousedown", (e) => {
       if (e.button) return;
@@ -875,7 +928,13 @@ function drawMap(answer, into, opts) {
 
   const drawLegend = (keys) => {
     legend.replaceChildren();
-    const shown = st.colour === "kind" ? [...new Set(nodes.map((nd) => nd.kind))] : keys;
+    let shown = keys;
+    if (st.colour === "kind") {
+      // the kinds of every node but the workspace's own repositories, then the roles those repositories hold
+      shown = [...new Set(nodes.filter((nd) => !ownRepo(nd)).map((nd) => nd.kind))];
+      const roles = new Set(nodes.filter(ownRepo).map(roleKey));
+      shown.push(...[...ROLE_ORDER, NO_ROLE].filter((r) => roles.has(r)));
+    }
     shown.slice(0, MAP_CLASSES.length).forEach((key, i) => {
       const item = svgGroup(st.hidden.has(key) ? "graph-legend-item off" : "graph-legend-item");
       const dot = svgCircle(14, 18 + i * 18, 6);
