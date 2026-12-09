@@ -21,7 +21,8 @@ under "Decisions" (D1 to D9); the decisions this spec adds to keep behaviour unc
 - `forge.py` and `tracker.py` are pure. `forge.py` also parses a remote URL into a `Remote` (GitHub and Azure forms,
   string parsing only), which nothing calls in A1 except its table tests; A2's `forge.host: auto` is its first user.
 - No config key, no event, no prompt text, no PR text and no dashboard change. The explain golden files stay
-  byte-identical, and existing tests change only the modules they import from or patch.
+  byte-identical, and existing tests change only the modules they import from or patch, plus `test_autonomy.py`'s
+  merge allow-list (D17).
 
 ## Objective
 
@@ -339,8 +340,10 @@ Catching `GhError` or `HostError` is allowed everywhere.
 `doctor.py`, `gitops.py`) are the only engine files whose text may name a merge (`"merge"` quoted, `pr merge`,
 `--auto`, `--admin`), and of them only `gitops.py` may quote a forbidden flag. A1 moves `merge_args`' argv and
 `pr_merge`'s flag check into `forge_github.py`, which then holds that text, so both checks fail unless
-`forge_github.py` joins `MERGE_MODULES` and is excluded from the flag check beside `gitops.py` (Open Question 1). `forge.py`, `tracker.py` and `tracker_github.py` never hold it:
-the protocol's method is `merge` (an unquoted name), and their docstrings and comments name no flag.
+`forge_github.py` joins `MERGE_MODULES` and is excluded from the flag check beside `gitops.py` (D17):
+`MERGE_MODULES - {"gitops.py", "forge_github.py"}`. `gitops.py` stays listed until A2 drops its re-exports. That edit
+to `test_autonomy.py` changes a module list only, not an assertion. `forge.py`, `tracker.py` and `tracker_github.py`
+never hold it: the protocol's method is `merge` (an unquoted name), and their docstrings and comments name no flag.
 
 ### Contracts this module needs
 
@@ -402,7 +405,8 @@ pytest, in `agentflow/tests/`, with `tests/bin/gh` and no real `gh` or network.
 - **Existing tests** change only what they import or patch: `gitops.pr_merge_state` → `forge_github.pr_merge_state`,
   `ci_lane.check_runs_at` → `forge_github.check_runs_at`, `issue_status._gh_out` → `tracker_github._gh_out`,
   `auto_merge.merge_args` → `forge_github.merge_args`, and so on. A test's assertions, fixtures and fakes are not
-  edited (D15). The `explain` golden files are byte-identical.
+  edited (D15). The one other edit is `test_autonomy.py`'s merge allow-list: `forge_github.py` joins `MERGE_MODULES`
+  and the flag check's exclusion (C7, D17). The `explain` golden files are byte-identical.
 - The full suite runs before the PR, as CLAUDE.md requires.
 
 ## Boundaries
@@ -425,8 +429,8 @@ pytest, in `agentflow/tests/`, with `tests/bin/gh` and no real `gh` or network.
 2. `test_host_seams.py` passes, and fails when any rule of C6 is broken in a module outside the four allowed ones.
 3. `test_forge.py`'s table covers every GitHub and Azure form and every hostile form of section 4.
 4. Importing `agentflow.forge` and `agentflow.tracker` alone loads neither host module.
-5. The full suite passes with existing tests edited only in imports and patch targets; `tests/bin/gh` records the same
-   argv for the same scenarios.
+5. The full suite passes with existing tests edited only in imports, patch targets and the module names of
+   `test_autonomy.py`'s merge allow-list (D17); `tests/bin/gh` records the same argv for the same scenarios.
 6. `agentflow/tests/fixtures/explain/*.txt` are byte-identical to `ca5759b`; `test_portability.py` passes.
 7. `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 8. The version is bumped in both places, `CHANGELOG.md` has the `Changed` line, and `test_packaging.py` passes.
@@ -448,7 +452,8 @@ pytest, in `agentflow/tests/`, with `tests/bin/gh` and no real `gh` or network.
 ## Decisions
 
 D1–D9 are the run's `questions.md` answers (each the recommended option). D10–D16 follow from the issue's rule "no
-behaviour change; existing tests change only their imports" where proposal §1's sketch would have changed behaviour.
+behaviour change; existing tests change only their imports" where proposal §1's sketch would have changed behaviour;
+the grilling round (2026-12-09) confirmed D11–D14 and D16. D17 is that round's answer on the merge allow-list.
 
 | # | Decision |
 |---|---|
@@ -468,29 +473,25 @@ behaviour change; existing tests change only their imports" where proposal §1's
 | D14 | `rerun` takes the failed checks, not one check, and reruns each distinct run once in sorted order, as `_rerun` does today; `job_of` gives the log handle before the fetch, so the report's name dedupe, headings and `ci-<job>.log` file names stay as they are. |
 | D15 | A test's monkeypatch target moves with the name it patches (`ci_lane.pr_merge_state` → `forge_github.pr_merge_state`) and counts as an import change. The host classes call the module-level functions by name at call time, so those patches reach them and the fakes keep their signatures. |
 | D16 | `Forge.pr_mergeable` stays a protocol method (`sync_lane` uses it; it never raises), rather than `sync_lane` deriving it from `pr_merge_state`, so `sync_lane`'s code and tests don't change beyond the call. |
+| D17 | `forge_github.py` joins `test_autonomy.py`'s `MERGE_MODULES` and is excluded from the flag check beside `gitops.py` (`MERGE_MODULES - {"gitops.py", "forge_github.py"}`); `gitops.py` stays listed until A2 drops its re-exports. Success criterion 5 and the Testing strategy allow this module-name edit besides imports and patch targets. The rule the tests guard is unchanged; only the file holding the merge text moves. |
 
 ## Open Questions
 
-The proposal approves the design, the run's `questions.md` settles A1's scope (D1–D9), and D10–D16 apply the
-issue's "no behaviour change" rule. Where A1 differs from proposal §1's sketch (D11–D14, D16), the approver may want to
-confirm the difference before the plan.
+None.
 
 The API review (2026-12-09) made C1 and C2 exact without changing a decision: it dropped `Forge.merge_forbidden` (no
 caller reads it, and a flag list is GitHub argv, which Azure has none of; the list stays private in `forge_github`),
 typed `merged_branches` as the `set[str]` its caller uses, and wrote down each method's failures, the `Check` row
-reads, where the gh field lists live and `issue_line`'s new parameter. It left one question:
+reads, where the gh field lists live and `issue_line`'s new parameter.
 
-1. **`test_autonomy.py`'s merge allow-list (C7).** Moving `merge_args` and `pr_merge` into `forge_github.py` puts merge
-   text in a file `test_nothing_in_agentflow_can_merge` and `test_no_merge_module_builds_a_forbidden_flag` do not
-   allow, so those two tests fail unless their module list changes. That edit is neither an import nor a patch target,
-   which success criterion 5 and "Testing strategy" (`agentflow/tests/* imports and patch targets only`) allow.
-   - **A (recommended):** add `forge_github.py` to `MERGE_MODULES` and exclude it from the flag check beside
-     `gitops.py` (`MERGE_MODULES - {"gitops.py", "forge_github.py"}`), keep `gitops.py` listed until A2 drops its
-     re-exports, and widen criterion 5 and the Testing strategy line to "imports, patch targets and the module names
-     of `test_autonomy.py`'s merge allow-list". The rule the tests guard (only the guarded wrapper and the argv builder
-     name a merge) is unchanged; only the file that holds them moves.
-   - **B:** keep `merge_args` in `auto_merge.py` and `pr_merge` in `gitops.py` for A1, which breaks C6 (a `["pr",
-     "merge", ...]` literal and `_gh` outside the allowed modules) until A3 moves them.
+**Resolved (2026-12-09, grilling, each as recommended)**
+- **Q1 — `test_autonomy.py`'s merge allow-list (C7).** A: `forge_github.py` joins `MERGE_MODULES` and is excluded
+  from the flag check beside `gitops.py`; `gitops.py` stays listed until A2; criterion 5 and the Testing strategy allow
+  the module-name edit (D17; C7, Testing strategy, Success criteria 5). B (leave `merge_args` and `pr_merge` where they
+  are for A1) was rejected because it breaks C6's own scan until A3.
+- **Q2 — Deviations from proposal §1's sketch.** A: keep D11–D14 and D16 as written; the sketch's shapes are revisited
+  in A2–A4 when Azure needs them (D11–D14, D16). B (follow the sketch now) was rejected because it would change events,
+  CI text, `ci_evidence.judge`'s signature and `sync_lane`'s tests.
 
 ## Next step
 
