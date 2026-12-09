@@ -353,11 +353,11 @@ Expected: PASS. Then run ruff.
 - Modify: `ARCHITECTURES.md` and `CLAUDE.md`: in the K9v paragraph, add one clause naming the role (`graph_choices.role`) and the distinct counts (`graph_walk.link_unit`).
 - Modify: `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`
 
-- [ ] **Step 1: Edit the docs** as listed. Read each section by `grep -n '^#'` and offset; never read a doc whole.
-- [ ] **Step 2: Changelog.** Under `## [Unreleased]`, `Added`: repository roles and the "Colour by: kind" role legend, the language badge, and the edge `grains` key in `/api/graph`, `graph diagram --json` and the MCP `json` format. `Changed`: the `repos` edge label (dashboard, CLI and MCP Mermaid), its `count` and the `links_<grain>` attrs are distinct counts.
-- [ ] **Step 3: Version bump.** Raise `pyproject.toml` `version` and `pack.ENGINE_VERSION` to the next minor past `main` (`3.56` becomes `3.57`, unless `main` has moved on). Rename `[Unreleased]` to `## [3.57] - 2026-12-09` and add a fresh empty `## [Unreleased]` above it. Leave `.agentflow/config.yaml`'s `version:` alone.
-- [ ] **Step 4: Verify**
+- [x] **Step 1: Edit the docs** as listed. Read each section by `grep -n '^#'` and offset; never read a doc whole.
+- [x] **Step 2: Changelog.** Under `## [Unreleased]`, `Added`: repository roles and the "Colour by: kind" role legend, the language badge, and the edge `grains` key in `/api/graph`, `graph diagram --json` and the MCP `json` format. `Changed`: the `repos` edge label (dashboard, CLI and MCP Mermaid), its `count` and the `links_<grain>` attrs are distinct counts.
+- [x] **Step 3: Version bump.** Raise `pyproject.toml` `version` and `pack.ENGINE_VERSION` to the next minor past `main` (`3.56` becomes `3.57`, unless `main` has moved on). Rename `[Unreleased]` to `## [3.57] - 2026-12-09` and add a fresh empty `## [Unreleased]` above it. Leave `.agentflow/config.yaml`'s `version:` alone.
+- [x] **Step 4: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_packaging.py --import-mode=prepend -q`, expecting PASS. Then `bin/agentflow validate`, expecting `0 warnings`, and `uvx ruff@0.17.4 check .`, expecting `All checks passed!`.
 
-- [ ] **Step 5: Commit:** `Document the workspace map's counts, roles and badges and release 3.57`
+- [x] **Step 5: Commit:** `Document the workspace map's counts, roles and badges and release 3.57`

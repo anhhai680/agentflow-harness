@@ -7,6 +7,17 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.57] - 2026-12-09
+
+### Added
+
+- The Graph tab's workspace view gives each repository a role (`service`, `web`, `library`, `contracts` or `deploy`, from a fixed rule over integer counts read from its store) with role colours and a legend under "Colour by: kind", and a language badge on each repository circle (#148).
+- A `repos` edge carries a `grains` key (its distinct count per grain) in `/api/graph`, `graph diagram --json` and the MCP `json` format, and a repository's `attrs` carry `role` (#148).
+
+### Changed
+
+- The `repos` edge label (the dashboard's, the CLI's and the MCP's Mermaid) shows distinct counts per grain, such as `module x400, package x1`, and its `count` and a repository's `links_<grain>` attrs are distinct counts, not rows (#148).
+
 ## [3.56] - 2026-12-09
 
 ### Fixed
