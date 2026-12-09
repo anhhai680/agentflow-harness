@@ -15,13 +15,14 @@ It builds on A1 (`docs/agentflow-issue-155-proposal.md`, merged): `forge.for_rep
 `forge.Remote.parse`/`host_of`, `forge.HostError`, and the seam rule of `test_host_seams.py`.
 
 The run's idea step asked three questions (the run's `questions.md`), each answered as recommended. They are D1 to D3
-under "Decisions"; the decisions this spec adds are D4 to D20. In short:
+under "Decisions"; the decisions this spec adds are D4 to D21. In short:
 
 - Two personal switches, `github.enabled` (default `true`) and `azure_devops.enabled` (default `false`), decide which
   hosts this machine uses. Both off is refused. A repository that needs a host that is off is **parked**; a host that
   is off is **absent** (no module loaded, no call, no token read, no UI).
 - Two pack keys, `forge.host` and `tracker.kind`, say which host a repository's code and work live on, resolved from
-  `origin` when `auto`. Each run records its pair in `run_started`.
+  `origin` when `auto`. Each run records its pair in `run_started`. A third, `azure_boards.project`, names the project of
+  a GitHub repository's Azure Boards tracker (D18).
 - A developer adds Azure DevOps connections (`azure_devops.connections`); `ado_auth.py` finds a connection's token and
   `ado_http.py` is the one HTTPS client. The token never reaches YAML, argv, `.git/config`, an event, a log, a prompt,
   an agent or a gate.
@@ -93,14 +94,20 @@ Two keys in the **user file**, added to `layers.USER_KEYS` (`github.enabled`, `a
 
 ### 2. What a repository uses and needs (proposal §0 "What a repository needs", §1 "Choosing them")
 
-Two new pack keys:
+Three new pack keys:
 
 ```yaml
 forge:
   host: auto       # auto | github | azure_repos
 tracker:
   kind: auto       # auto (follows the forge) | github | azure_boards
+azure_boards:
+  project: ""      # the Azure DevOps project of a GitHub repository's azure_boards tracker (D18)
 ```
+
+`azure_boards.project` is read only on a GitHub forge with an `azure_boards` tracker, where it must be set (1–64
+characters, section 4's project rules); on an `azure_repos` forge A2 does not read it (the project comes from
+`origin`). The `azure_boards` block gains no other key in A2 (A6).
 
 - `forge.host: auto` resolves from `origin`: `integrations_run.resolve(repo, cfg)` runs one `git remote get-url
   origin` (hardened, no network, the result cached per process per repository path) and passes the URL to the pure
@@ -143,8 +150,13 @@ tracker:
   `what`: the first write it skipped), following the rule that a tracker failure is an event and never a stop.
   `--issue N` is refused with `Reading Azure Boards work items arrives in a later release.`, and no Boards cards sync.
   `issue_state` answers "unknown" (`module_queue` keeps its existing "can't tell" path), and the PR body carries no
-  closing line (D8). Open Question 2 settles the residual findings and the GitHub
-  issue cards on such a repository.
+  closing line (D8). The GitHub tracker features that remain are settled by D19: `autonomy.residual_findings: issue` on
+  such a repository is a `validate` error, `NOT_YET_FINDINGS` ("Filing findings as Azure Boards work items arrives in a
+  later release; use `human` or `carry`."), because an unfiled finding stops a run as `finding_untracked` and that guarantee
+  does not weaken; the engine default is `issue`, so such a repository sets `human` or `carry`. `issues.sync_label`
+  syncs no GitHub issue cards on it (`backlog.sync_issues` skips it), with one `validate` note, `NOTE_NO_CARDS`
+  ("GitHub issue cards are not synced here: this repository's tracker is Azure Boards."), which is a `note`, not a
+  warning. A run that passed `validate` never calls `UnbuiltTracker.create_issue`.
 - An Azure Repos repository with `tracker.kind: github` (allowed, untested, proposal D4) is refused as any Azure Repos
   repository is.
 
@@ -171,8 +183,13 @@ azure_devops:
   (D9); two entries with the same organization and project are an error.
 - **Matching:** for an `azure_repos` forge, the connections whose organization equals `origin`'s, and whose project, when
   given, equals `origin`'s project. The most specific wins (organization + project over organization alone); two
-  equally specific matches are a `validate` error naming both indexes. For an `azure_boards` tracker on a GitHub forge,
-  see Open Question 1.
+  equally specific matches are a `validate` error naming both indexes. For an `azure_boards` tracker on a GitHub forge
+  (D18), the connections whose project equals the pack's `azure_boards.project` (case-insensitive, `match_project`); a
+  connection without a project never serves such a repository, since a project name alone would pick an organization
+  by guess. No match parks the repository with `NO_CONNECTION_LINE` and is a `validate` error; two matches (the same
+  project name in two organizations) are a `validate` error naming both indexes, and `connection_for` returns `None`.
+  An unset `azure_boards.project` on such a repository is a `validate` error too, and it is not read on an
+  `azure_repos` forge.
 - **PAT-shaped values:** a string anywhere in the user file or the pack's `config.yaml` that matches the classic
   (`^[a-z2-7]{52}$`) or the new (`^[A-Za-z0-9]{84}$` containing `AZDO`) format is a `validate` error that names the
   dotted key and never the value (D10). It is checked whatever the switches say: a secret in YAML is a leak with
@@ -332,11 +349,19 @@ under `/api/repos/<id>/`. C7 lists every route's exact body and answer.
   `<user state root>/integrations.log` (C7's log lines), never from a keychain or token-file read. Three new routes join
   `USER_ROUTES`; each is `POST` only, answers 404 `not found` with Azure off (read per request) and reads no body then,
   imports `ado_auth`/`ado_http` inside the handler, and takes a body of at most 4 KiB:
-  - `POST /api/user-config/azure/test`: runs `connectionData` and the scope probes (Open Question 4) server-side, with the pasted PAT if
-    given (held in memory only) or the stored one; answers the check rows, never a token.
+  - `POST /api/user-config/azure/test`: runs `connectionData` and the scope probes of D21 server-side, with the pasted
+    PAT if given (held in memory only) or the stored one; answers the check rows, never a token. The routes have no
+    repository, so the probes are the connection's own: for a connection with a project, three project-level probes,
+    one `CheckRow` named `ado scopes` each (Code `GET git/repositories`, Build `GET build/builds?$top=1`, Work Items
+    `POST wit/wiql` with the id-0 query, all read-only); an organization-only connection gets one `warn` `ado scopes`
+    row, "checked per repository by doctor".
   - `POST /api/user-config/azure/token`: runs the same test with the pasted PAT and, only if it passes,
-    `ado_auth.store`s it (D9 of the proposal: a new PAT must pass before it replaces the old; Open Question 4 settles
-    what "passes" means). Each replacement appends one `ado_token_replaced` line to `integrations.log`.
+    `ado_auth.store`s it (D9 of the proposal: a new PAT must pass before it replaces the old). It **passes** when
+    `connectionData` succeeds and no probed scope fails that a live workspace repository matched to this connection
+    needs (D16: Code and Build for an `azure_repos` forge, Work Items for an `azure_boards` tracker, matched as
+    `connection_for` matches); the other scope rows are shown only. A repository the PAT does not serve, or an
+    organization-only connection, blocks nothing beyond `connectionData`. Each replacement appends one
+    `ado_token_replaced` line to `integrations.log`.
   - `POST /api/user-config/azure/remove`: removes the connection from the user file through `propose_user`/`save_user`
     (so the `base_sha256` check and the validation apply), then `ado_auth.forget`s the stored token as section 5 says
     and appends one `ado_token_removed` line (D3).
@@ -349,8 +374,8 @@ under `/api/repos/<id>/`. C7 lists every route's exact body and answer.
   `gh` status are hidden. With Azure off:
   the connections panel and its three routes. A parked repository shows a badge in the workspace picker (from
   `/api/repos`' `parked`) and on the Backlog (`/api/backlog`'s new top-level `parked`, the same value).
-- **Pack Settings form.** `forge.host` and `tracker.kind` go into `_PROTECTED_KEYS` (D5): they decide where the runner
-  pushes and whom it calls, which the page may not change.
+- **Pack Settings form.** `forge.host`, `tracker.kind` and `azure_boards.project` go into `_PROTECTED_KEYS` (D5, D18):
+  they decide where the runner pushes and whom it calls, which the page may not change.
 
 ### 11. Removing `gitops`' re-exports (A1 "Out of scope")
 
@@ -363,14 +388,16 @@ two D8 tests that guarded the re-exports; `test_autonomy.py`'s `MERGE_MODULES` d
 - `ARCHITECTURES.md` and `CLAUDE.md` name `integrations.py`, `integrations_run.py`, `host_lane.py`, `ado_auth.py` and
   `ado_http.py`, the switches and parking.
 - Playbook §14 gets one line per new key (`github.enabled`, `azure_devops.enabled`, `azure_devops.connections`,
-  `forge.host`, `tracker.kind`); §12 gets the parked and `host_disabled` entries; §13 says how to turn Azure on.
+  `forge.host`, `tracker.kind`, `azure_boards.project`); §12 gets the parked and `host_disabled` entries; §13 says how to turn Azure on.
 - `CHANGELOG.md`: one `Added` line (switches, connections, doctor), one `Changed` line (`run_started` carries the host
   pair) and one `Removed` line (`gitops`' re-exports).
 - Version `3.62` → `3.63` in `pyproject.toml` and `pack.ENGINE_VERSION`. The pack's `engine:` range stays (no change
   breaks a pack).
 - The security overlay's `when_paths` should gain `agentflow/forge*.py`, `agentflow/tracker*.py`,
   `agentflow/ado_*.py` and `agentflow/integrations*.py`. That line is in `.agentflow/config.yaml`, which no run may
-  edit (CLAUDE.md "Engine floor"): see Open Question 3.
+  edit (CLAUDE.md "Engine floor"), so a human adds it by hand, on `main` or on this branch before the PR merges, and
+  updates the CLAUDE.md invariant that lists the overlay paths in the same edit (D20). Nothing in the run touches
+  `.agentflow/` or that invariant; the PR body lists the exact line to add.
 
 ## Contracts
 
@@ -386,6 +413,7 @@ two D8 tests that guarded the re-exports; `test_autonomy.py`'s `MERGE_MODULES` d
 | `azure_devops.connections` | user | list of `{url, token, git_auth}` (section 4) | `[]` | Your settings → Azure DevOps panel |
 | `forge.host` | pack | `auto`, `github`, `azure_repos` | `auto` | `_PROTECTED_KEYS` |
 | `tracker.kind` | pack | `auto`, `github`, `azure_boards` | `auto` | `_PROTECTED_KEYS` |
+| `azure_boards.project` | pack | a project name (section 4's rules), or `""` | `""` | `_PROTECTED_KEYS` |
 
 **C2. `integrations.py`** (pure: no file, clock, process or network; imports no host module):
 
@@ -437,11 +465,13 @@ def verdict(hosts: Hosts, switches: Switches, connection: Connection | None) -> 
 def not_yet(hosts: Hosts, issue: bool) -> str | None: ...
 def parse_connections(raw: object) -> tuple[list[Connection], list[tuple[str, str]]]: ...
 def match(conns: Sequence[Connection], org: str, project: str | None) -> Connection | None: ...
+def match_project(conns: Sequence[Connection], project: str) -> Connection | None: ...   # D18
 def pat_shaped(data: object) -> list[str]: ...
 def pending(events: Sequence[dict]) -> list[dict]: ...
 class UnbuiltTracker: ...                      # satisfies tracker.Tracker; name "azure_boards"
 PARKED_LINE: dict[str, str]                    # keyed by HOSTS
 NO_CONNECTION_LINE: str; NOT_YET_FORGE: str; NOT_YET_ISSUE: str; BOTH_OFF: str
+NOT_YET_FINDINGS: str; NOTE_NO_CARDS: str      # D19: validate's error and note for an azure_boards tracker
 ```
 
 Exactly:
@@ -465,6 +495,9 @@ Exactly:
 - `match`: the connections whose `org` equals `org` (lower-cased) and whose `project` is `None` or equals `project`
   case-insensitively; the one with a project wins over one without; `None` when none match; `Tie` when the most
   specific level holds two (the two lowest indexes).
+- `match_project` (D18): the connections whose `project` is not `None` and equals `project` case-insensitively (a
+  connection without a project never matches); the one, else `None` for none, else `Tie` (the two lowest indexes).
+  It is the rule for a GitHub forge with an `azure_boards` tracker only.
 - `pat_shaped`: the dotted keys (`a.b[2].c`), sorted, of every string value matching section 4's two PAT forms; it
   walks mappings and lists only, to the layers' `MAX_DEPTH`, and never returns a value.
 - `pending`: the `host_write_pending` events of one run's log (in log order) with no later `host_write_done` of the
@@ -473,7 +506,8 @@ Exactly:
   `HostError(NOT_YET_ISSUE)`; `issue_state` returns `None` (module_queue's "can't tell" path); `issue_status_facts`
   returns `(None, False)`; `open_issues` returns `([], False)`; `add_label`, `remove_label`, `create_label` and
   `comment` do nothing and return `None`; `link_pr` does nothing and returns `""` (nothing linked); `closing_line`
-  returns `""`; `create_issue` raises `HostError` (Open Question 2 settles whether it is ever reached). A caller that
+  returns `""`; `create_issue` raises `HostError(NOT_YET_FINDINGS)` (D19: `validate` refuses the one setting that
+  would reach it, so a run never does). A caller that
   writes checks `isinstance(tracker, UnbuiltTracker)` first and records `tracker_unsupported` (C6) instead of calling.
 
 **C3. `integrations_run.py`** (actor; imports no host module):
@@ -481,7 +515,7 @@ Exactly:
 ```python
 def switches() -> Switches: ...
 def resolve(repo: Path, forge_key: str, tracker_key: str) -> Hosts: ...
-def connection_for(repo: Path, cfg: Config) -> Connection | None: ...
+def connection_for(repo: Path, cfg: Config) -> Connection | None: ...      # D18 for a GitHub forge + azure_boards
 def settle_pending(cfg: Config, repo: Path) -> None: ...
 ```
 
@@ -493,7 +527,8 @@ def settle_pending(cfg: Config, repo: Path) -> None: ...
   is `origin_host=None`. It raises only `resolve_hosts`' `ValueError`.
 - `connection_for` parses the user file's `azure_devops.connections` (`parse_connections`) and matches them for the
   repository's pair: for an `azure_repos` forge, `origin`'s `Remote.org` and `Remote.project`; for an `azure_boards`
-  tracker on a GitHub forge, Open Question 1's rule. It returns `None` when nothing matches, when `match` raises `Tie`
+  tracker on a GitHub forge, `match_project` on the pack's `azure_boards.project` (D18; an unset project matches
+  nothing). It returns `None` when nothing matches, when `match` raises `Tie`
   (`validate` reports the tie), and when the pair needs no Azure DevOps. It reads no token.
 - `settle_pending` never raises (section 7).
 
@@ -591,9 +626,9 @@ wrong type or a body past 4 KiB is 400 with a fixed text that echoes no value):
   passed); `ado_connection_tested` (a test of the stored token only, never of a pasted one) adds `ok` and `scopes`;
   `ado_token_removed` adds nothing. A line that does not parse is skipped. Nothing else writes it.
 
-**C8. Messages:** `integrations.PARKED_LINE`, `NO_CONNECTION_LINE`, `NOT_YET_FORGE`, `NOT_YET_ISSUE`, `BOTH_OFF`
-are the only texts for these cases, used by `validate`, `doctor`, `run`, `queue`, the dashboard and `init`, character
-for character:
+**C8. Messages:** `integrations.PARKED_LINE`, `NO_CONNECTION_LINE`, `NOT_YET_FORGE`, `NOT_YET_ISSUE`, `BOTH_OFF`,
+`NOT_YET_FINDINGS` and `NOTE_NO_CARDS` are the only texts for these cases, used by `validate`, `doctor`, `run`,
+`queue`, the dashboard and `init`, character for character:
 
 | Constant | Text |
 |---|---|
@@ -603,6 +638,8 @@ for character:
 | `NOT_YET_FORGE` | `Azure Repos runs are not supported yet; they arrive in a later release.` |
 | `NOT_YET_ISSUE` | `Reading Azure Boards work items arrives in a later release.` |
 | `BOTH_OFF` | `At least one integration must stay on.` |
+| `NOT_YET_FINDINGS` | ``Filing findings as Azure Boards work items arrives in a later release; use `human` or `carry`.`` |
+| `NOTE_NO_CARDS` | `GitHub issue cards are not synced here: this repository's tracker is Azure Boards.` |
 
 `run` prints the line to stderr and exits 2; the dashboard's Start answers 409 `{"error": <line>}`; `doctor`'s
 `integrations` row is `fail` with the line as its `detail`.
@@ -695,8 +732,12 @@ keychain or network.
     against the fake server and its start is refused with `NOT_YET_FORGE` (D1). Across `validate`, `doctor`,
     `status`, a `queue` tick, a dashboard refresh and that refused start, the fake `gh` logs no call and
     `forge_github`/`tracker_github` are not in `sys.modules`. The full-lane form of this check is A3's (D1).
-  - **Both on:** a GitHub repository with `tracker.kind: azure_boards` runs a full feature lane on the fake `gh`,
-    records `tracker_unsupported` once when it has an issue number, and `--issue N` is refused (D2).
+  - **Both on:** a GitHub repository with `tracker.kind: azure_boards`, `azure_boards.project` equal to a connection's
+    project and `residual_findings: carry` runs a full feature lane on the fake `gh`, records `tracker_unsupported` once
+    when it has an issue number, and `--issue N` is refused (D2). `validate` on the same repository reports: an unset
+    `azure_boards.project`, no matching connection (and a parked run) and two matching connections (D18);
+    `residual_findings: issue` (`NOT_YET_FINDINGS`) and, with `issues.sync_label` set, the `NOTE_NO_CARDS` note, which
+    is not counted as a warning (D19).
   - **Both off:** `validate` reports `BOTH_OFF`; `propose_user` refuses the save.
   - **Mid-run:** turning GitHub off while a run waits before a step gives `run_held` with `reason: host_disabled`, no
     run-cap slot held; turning it on gives `run_hold_ended` and the run carries on. A cancel while GitHub is off records
@@ -711,9 +752,11 @@ keychain or network.
   refusal named; `git_auth: pat` passes the header by env only; `gh` checks skipped when GitHub is off or the repository
   doesn't need it; the ignored-seam warning; a pending owed write listed.
 - **`test_config_edit.py`**: a case per new key (the two toggles, the connections field with an invalid URL refused,
-  `forge.host`/`tracker.kind` refused as protected) and the refused both-off save.
+  `forge.host`/`tracker.kind`/`azure_boards.project` refused as protected) and the refused both-off save.
 - **Dashboard**: `/api/info` carries `integrations`; the three Azure routes need both tokens, answer `404` with Azure
-  off, never return a token; `token` writes only after a passing test and appends `ado_token_replaced`; `remove` needs
+  off, never return a token; `token` writes only after a passing test (D21: `connectionData` and every scope a live
+  matched repository needs; an organization-only connection stores on `connectionData` alone, with its one `warn`
+  row) and appends `ado_token_replaced`; `remove` needs
   `confirm` and appends `ado_token_removed`; hidden GitHub routes answer `404` with GitHub off. `test_dashboard_js.py`
   covers the panel's write-only field (never set from a reply).
 - **Existing tests**: with the default switches no assertion changes, except `test_host_seams.py` (the `gitops.py`
@@ -751,7 +794,7 @@ keychain or network.
 5. `doctor` is green against `agentflow/tests/fake_ado.py`, names a missing scope, and names a policy refusal.
 6. With the default switches, the full suite passes with only the test edits listed under "Testing strategy", and
    `agentflow/tests/fixtures/explain/*.txt` are byte-identical to `main`.
-7. Each of the five new keys has its four obligations; `bin/agentflow validate` prints "0 warnings" on this repository.
+7. Each of the six new keys has its four obligations; `bin/agentflow validate` prints "0 warnings" on this repository.
 8. `gitops.py` holds no re-export of the forge modules, and `test_host_seams.py` has no `gitops.py` exception.
 9. The version is bumped in both places, `CHANGELOG.md` has its lines, `test_packaging.py` and `test_portability.py`
    pass, and `uvx ruff@0.17.4 check .` prints `All checks passed!`.
@@ -762,8 +805,9 @@ keychain or network.
   Until A3, an Azure Repos repository's runs are refused (D1).
 - The full-lane `sys.modules`/fake-`gh` check with GitHub off: A3, when an Azure Repos run can finish (D1).
 - Reading or writing Azure Boards (`--issue N`, marking, linking, claims on work items, Backlog cards, import),
-  `azure_boards.*` keys beyond what Open Question 1 settles, and `ado_html.py`: A6–A7.
-- Residual findings as work items, repository badges beyond the parked one, playbook §19 "Azure DevOps": A8.
+  `azure_boards.*` keys beyond `azure_boards.project` (D18), and `ado_html.py`: A6–A7.
+- Residual findings as work items (until then `residual_findings: issue` is a `validate` error under an
+  `azure_boards` tracker, D19), repository badges beyond the parked one, playbook §19 "Azure DevOps": A8.
 - `token: az_cli` (Entra tokens): A9.
 - `doctor`'s merge-method check against Azure policies (A5) and its Boards checks (A7).
 - `detect.py` reading `azure-pipelines.yml`, and `init` proposing `forge.host`/`tracker.kind`/`claim_ref: branch`: A7.
@@ -773,7 +817,8 @@ keychain or network.
 ## Decisions
 
 D1–D3 are the run's `questions.md` answers (each the recommended option). D4–D17 are this spec's, each the narrower or
-safer reading of the proposal where it leaves A2's shape open.
+safer reading of the proposal where it leaves A2's shape open. D18–D21 are the answers to the spec's four open
+questions (each the recommended option).
 
 | # | Decision |
 |---|---|
@@ -794,52 +839,29 @@ safer reading of the proposal where it leaves A2's shape open.
 | D15 | The `run_env` floor drops every connection's `env:NAME` even with Azure off: dropping a variable reads no secret, and a stale variable must not reach an agent. |
 | D16 | The scope probes follow what the repository needs: Code and Build for an `azure_repos` forge, Work Items for an `azure_boards` tracker. A PAT is not failed for a scope the repository never uses. |
 | D17 | Proposal §2's `validate` errors for GitHub-only keys on an `azure_repos` forge (`vuln` in `lanes`, `vuln.sync`, `vuln.dependency_review`) wait for A3, because before A3 such a repository's runs are refused (D1) and its pack can't be exercised. |
+| D18 | A2 adds one pack key, `azure_boards.project` (default `""`), which names the Azure DevOps project a GitHub repository's `azure_boards` tracker lives in. It is a `_PROTECTED_KEYS` entry (it decides whom the runner calls). On a GitHub forge with an `azure_boards` tracker it must be set; it matches the connections whose project equals it (case-insensitive); a connection without a project never serves such a repository; no match is `NO_CONNECTION_LINE` (parked) and a `validate` error, and two matches are a `validate` error naming both indexes. On an `azure_repos` forge A2 does not read it. The other `azure_boards.*` keys stay A6's. |
+| D19 | A repository whose tracker is `azure_boards` has `autonomy.residual_findings: issue` refused by `validate` (`NOT_YET_FINDINGS`) until A8, so the `finding_untracked` stop stays the only outcome of an unfiled finding and no finding is silently left untracked; the engine default is `issue`, so such a repository sets `human` or `carry`. `issues.sync_label` syncs no GitHub issue cards on it, with one `validate` note (`NOTE_NO_CARDS`). `UnbuiltTracker.create_issue` is never reached by a run that passed `validate`. |
+| D20 | The `overlays.security.when_paths` edit (`agentflow/forge*.py`, `agentflow/tracker*.py`, `agentflow/ado_*.py`, `agentflow/integrations*.py`) and the matching line of CLAUDE.md's security-overlay invariant are made by a human, by hand, on `main` or on this branch before the PR merges. The run touches neither `.agentflow/` nor CLAUDE.md's invariant, and its PR body lists the exact line to add. |
+| D21 | The panel's Test connection runs `connectionData`, then for a connection with a project three project-level probes (Code `GET git/repositories`, Build `GET build/builds?$top=1`, Work Items `POST wit/wiql` with the id-0 query), one `CheckRow` each; an organization-only connection gets one `warn` `ado scopes` row ("checked per repository by doctor"). A pasted PAT is stored when `connectionData` succeeds and no probed scope needed by a live workspace repository matched to this connection (D16) fails; the other scope rows are shown only. |
 
 ## Open Questions
 
-1. **Which connection serves a GitHub repository whose tracker is `azure_boards`?** Proposal §2 matches it by "the
-   pack's `azure_boards.project`", but the `azure_boards.*` block is not in A2's Rollout row, and a project name alone
-   names no organization. Without a match, D25 of the proposal parks the repository, so D2's "Both on: runs" test
-   needs an answer.
-   - A (recommended): A2 adds the one key `azure_boards.project` (pack, default `""`, four obligations). On a GitHub
-     forge with an `azure_boards` tracker it must be set; it matches the connections that give a project equal to it
-     (case-insensitive), a connection without a project never serves such a repository, and none or two matches are a
-     `validate` error. On an `azure_repos` forge it is not read in A2.
-   - B: A2 adds `azure_boards.project` in an `<org>/<project>` form, matched against each connection's organization and
-     project.
-   - C: No new key in A2: such a repository uses the only connection when exactly one exists, and is parked otherwise,
-     until A6 adds `azure_boards.*`.
-2. **What do the GitHub tracker features do on a GitHub repository whose tracker is `azure_boards` (D2)?** Residual
-   findings (`autonomy.residual_findings: issue`) are filed with the tracker, and an unfiled one stops the run as
-   `finding_untracked`, which contradicts "skip with an event"; GitHub issue cards (`issues.sync_label`) read the
-   GitHub tracker the repository doesn't use.
-   - A (recommended): `residual_findings: issue` with an `azure_boards` tracker is a `validate` error until A8 ("Filing
-     findings as Azure Boards work items arrives in a later release; use `human` or `carry`"), and `issues.sync_label`
-     syncs no GitHub issue cards on such a repository, with one `validate` note.
-   - B: The findings are skipped with `tracker_unsupported` and listed in the PR body instead of filed; issue cards as
-     in A.
-3. **How does the `overlays.security.when_paths` edit land?** The issue asks to add `agentflow/forge*.py`,
-   `agentflow/tracker*.py` and `agentflow/ado_*.py` (this spec adds `agentflow/integrations*.py`), but
-   `.agentflow/**` is always forbidden in a run, so this run can't make it. This run's overlay already applies through
-   `layers.py` and `init.py` (Assumption 7), so only later slices depend on it.
-   - A (recommended): a human makes the one-line edit by hand on `main` (or on this branch before the PR merges), and
-     the PR body of this run lists the exact line to add; nothing in the run touches `.agentflow/`.
-   - B: Leave `when_paths` as it is and rely on each later slice's own touched paths (`layers.py`, `init.py`, and so
-     on) to trigger the overlay.
-4. **What does the panel's Test connection probe, and what must a pasted PAT pass before `POST
-   /api/user-config/azure/token` stores it?** (API review.) Section 9's `ado scopes` probes follow one repository's
-   needs (D16) and its Code probe names the repository (`git/repositories/{repo}`), but the panel's routes are user
-   routes with no repository, and a connection may give no project. Proposal D9 says only that a new PAT "must pass
-   Test connection".
-   - A (recommended): the test runs `connectionData`, then, for a connection with a project, three project-level
-     probes (Code `GET git/repositories`, Build `GET build/builds?$top=1`, Work Items `POST wit/wiql` with the id-0
-     query), one `CheckRow` each; an organization-only connection gets one `warn` `ado scopes` row ("checked per
-     repository by doctor"). A pasted PAT passes when `connectionData` succeeds and no probed scope that a live
-     workspace repository matched to this connection needs (D16) fails; the other scope rows are shown only.
-   - B: a pasted PAT passes when `connectionData` succeeds; scope rows are shown only, and `doctor` fails a
-     repository's missing scope (D16).
-   - C: a pasted PAT passes only when `connectionData` and all three scope probes pass, whatever the repositories
-     need (an organization-only connection can then never store a token from the panel).
+None open.
+
+**Resolved (2026-12-09, API review, each as recommended)**
+
+- **Q1 — Which connection serves a GitHub repository whose tracker is `azure_boards`?** The one pack key
+  `azure_boards.project`, matched to the connections that give an equal project, case-insensitively (D18; sections 2
+  and 4, C1, C2 `match_project`, C3 `connection_for`).
+- **Q2 — What do the GitHub tracker features do under an `azure_boards` tracker?** `autonomy.residual_findings: issue`
+  is a `validate` error until A8, and `issues.sync_label` syncs no cards, with one `validate` note (D19; section 3, C2,
+  C8).
+- **Q3 — How does the `overlays.security.when_paths` edit land?** A human adds the four path globs to
+  `.agentflow/config.yaml` and updates CLAUDE.md's overlay invariant by hand; nothing in the run touches `.agentflow/`
+  (D20; section 12).
+- **Q4 — What does Test connection probe, and what must a pasted PAT pass?** `connectionData`, then three project-level
+  scope probes for a connection with a project (one `warn` row for an organization-only one); the PAT is stored when
+  `connectionData` passes and no scope a live matched repository needs fails (D21; section 10, C7).
 
 Note (API review, 2026-12-09): section 10 and C7 make D3's "the CSRF token" exact as the dashboard's token plus its
 same-site check, which are the dashboard's only CSRF defence today; no separate CSRF token is added, and D3's row is
@@ -848,6 +870,6 @@ left as written. The panel's routes move from `/api/user/azure/*` to `/api/user-
 
 ## Next step
 
-Resolve the Open Questions, approve this spec (`Status: approved`), then `writing-plans` (lane: feature). It touches
-security paths (`layers.py`, `init.py`, `run_env.py`, new token code), so the plan adds `security-and-hardening` and
-the review uses the `security-auditor` agent.
+Approve this spec (`Status: approved`), then `writing-plans` (lane: feature). A human makes the overlay edit of D20 by
+hand on `main` or on this branch. The spec touches security paths (`layers.py`, `init.py`, `run_env.py`, new token
+code), so the plan adds `security-and-hardening` and the review uses the `security-auditor` agent.
