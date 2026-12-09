@@ -52,7 +52,7 @@ from typing import Any
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from agentflow import layers, repo_set, safeio
+from agentflow import integrations, layers, repo_set, safeio
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.config import (
     CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config, ConfigError,
@@ -75,7 +75,7 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "hitl.notify", "dashboard.host", "work_source", "skills", "starter", "policy",
     "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples", "autonomy.precedent",
     "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "workspace", "graph.share",
-    "ci.auto_merge", "ci.keep_mergeable", "verify",
+    "ci.auto_merge", "ci.keep_mergeable", "verify", "forge.host", "tracker.kind", "azure_boards.project",
 )
 PROTECTED = (
     *_PROTECTED_KEYS,
@@ -308,6 +308,7 @@ _USER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("runs", "Runs", ("Budgets", "Usage window", "Reminders")),
     ("models", "Models", ("Models",)),
     ("dashboard", "Dashboard", ("Dashboard",)),
+    ("integrations", "Integrations", ("Integrations",)),
 )
 _RESERVED_IDS = frozenset({"protected", "yaml"})  # the page's own tabs
 _NOT_ID = re.compile(r"[^a-z0-9]+")
@@ -599,6 +600,12 @@ def _check_value(fdef: dict, value: Any) -> str | None:
             return f"{label} must be a list of one-line texts"
         if fdef.get("options") and any(v not in fdef["options"] for v in value):
             return f"{label} may only hold {', '.join(fdef['options'])}"
+        return None
+    if kind == "records":
+        if not isinstance(value, list) or len(value) > fdef.get("max", 32):
+            return f"{label} must be a list of at most {fdef.get('max', 32)} entries"
+        if not all(isinstance(v, dict) and set(v) <= set(fdef["fields"]) for v in value):
+            return f"{label} must hold mappings with only {', '.join(fdef['fields'])} keys"
         return None
     if kind == "map":
         if not isinstance(value, dict) or not all(isinstance(k, str) and k.strip() and "\n" not in k for k in value):
@@ -1146,6 +1153,12 @@ _USER_SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str | None, dic
         (("agents", "claude", "models"), "claude: model by role", _MODELS),
         (("agents", "codex", "models"), "codex: model by role", _MODELS),
     ]),
+    ("Integrations", "Which hosts this machine uses; a change takes effect at the next command, with no restart.", [
+        (("github", "enabled"), "GitHub", {"kind": "bool"}),
+        (("azure_devops", "enabled"), "Azure DevOps", {"kind": "bool"}),
+        (("azure_devops", "connections"), "Azure DevOps connections",
+         {"kind": "records", "fields": ["url", "token", "git_auth"], "max": integrations.MAX_CONNECTIONS}),
+    ]),
 ]
 USER_FIELD_KEYS: tuple[tuple[str, ...], ...] = tuple(key for _, _, rows in _USER_SECTIONS for key, _, _ in rows)
 _PACK_FIELDS = {key: (label, extra) for _, _, rows in _SECTIONS for key, label, extra in rows}
@@ -1364,9 +1377,12 @@ def _propose_user(base_sha256: str, changes: list, packs: UserPacks, path: Path 
     listed = listed if isinstance(listed, list) else []
     for change in changes:
         key, value = tuple(change["key"]), change["value"]
+        _refuse_pat(".".join(key), value)
         problem = _check_value(index[key], value)
         if problem:
-            raise EditError(problem)
+            raise (Refused if index[key]["kind"] == "records" else EditError)(problem)
+        if key == _CONNECTIONS_KEY and value is not None:
+            _refuse_bad_connections(value)
         if key[0] != "workspace":
             continue
         try:
@@ -1385,10 +1401,48 @@ def _propose_user(base_sha256: str, changes: list, packs: UserPacks, path: Path 
         raise EditError(f"your user config would be larger than {MAX_TEXT} bytes")
     if _without_user_fields(data, tuple(extra)) != _without_user_fields(_parse_user(new_text, path), tuple(extra)):
         raise Refused("the change would touch more of your user config than its personal settings; edit it by hand")
+    candidate = _parse_user(new_text, path)
+    _refuse_pat("", candidate)
+    if any(tuple(c["key"]) in _SWITCH_KEYS for c in changes) and _both_off(path, new_text, candidate):
+        raise Refused(integrations.BOTH_OFF)
     issues = _check_user_text(path, new_text, packs)
     diff = "".join(difflib.unified_diff(current.splitlines(keepends=True), new_text.splitlines(keepends=True),
                                         "config.yaml", "config.yaml (new)"))
     return Proposal(digest, new_text, diff, issues, repos=_repo_changes(data, _parse_user(new_text, path), changes, issues))
+
+
+_CONNECTIONS_KEY = ("azure_devops", "connections")
+_SWITCH_KEYS = frozenset({("github", "enabled"), ("azure_devops", "enabled")})
+
+
+def _refuse_pat(dotted: str, value: Any) -> None:
+    """`Refused` when a string under `value` has a personal access token's shape: the user file never holds one. The
+    message names the key and never the value."""
+    found = integrations.pat_shaped({dotted: value} if dotted else value)
+    if found:
+        raise Refused(f"{found[0]} holds a value shaped like a personal access token; keep it in the keychain, a file "
+                      "or an environment variable and name that source instead")
+
+
+def _refuse_bad_connections(value: Any) -> None:
+    """`Refused` with the first problem `integrations.parse_connections` finds in a connections list: its dotted path
+    and the reason, never the value."""
+    _, errors = integrations.parse_connections(value)
+    if errors:
+        where, message = errors[0]
+        raise Refused(f"{where} {message}")
+
+
+def _both_off(path: Path, new_text: str, candidate: dict) -> bool:
+    """Does the candidate user file leave both hosts off? A file that does not merge is not judged here: the load
+    check after it says why."""
+    lay, problem = _user_layers(path, new_text, candidate)
+    if problem:
+        return False
+    try:
+        return integrations.Switches(*layers.switch_values(lay.merged)) == integrations.Switches(False, False)
+    except layers.LayerError:
+        return False
 
 
 def _scanned(side: dict) -> set[str]:

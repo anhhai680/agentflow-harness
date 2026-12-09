@@ -610,20 +610,20 @@ Expected: PASS; `All checks passed!`
 - Consumes: `parse_connections`, `pat_shaped`, `BOTH_OFF`, `layers.switch_values`.
 - Produces: `USER_FIELD_KEYS` holding the three keys; the `records` field kind in `user_form_fields()`'s catalog.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_user_toggle_github_and_azure` — `propose_user` with `github.enabled: false` (Azure on) writes the key; `azure_devops.enabled: true` likewise.
   - `test_user_both_off_refused` — a change turning the last host off raises `Refused` whose text is `BOTH_OFF`; the file is unchanged.
   - `test_user_connections_field` — a valid list saves; an invalid `url` raises `Refused` naming `azure_devops.connections[0].url` and not echoing past 80 characters; 33 entries refused; an extra key `pat` refused; a PAT-shaped `token` refused without the value in the text.
   - `test_pack_form_refuses_host_keys` — the pack form's propose with `forge.host`, `tracker.kind` or `azure_boards.project` raises `Refused` (protected).
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_config_edit.py -k "toggle or both_off or connections_field or host_keys"`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_config_edit.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
