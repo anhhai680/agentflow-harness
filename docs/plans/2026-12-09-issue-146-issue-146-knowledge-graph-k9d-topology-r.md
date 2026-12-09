@@ -803,7 +803,7 @@ git commit -m "Add graph links propose and confirm, and config_edit.append_calls
   - `as_json` edge key `"proposal": {"n", "line": f"{consumer} -> {provider}", "evidence": [{"kind", "ref", "repo", "path", "line"}], "evidence_more", "command": f"agentflow graph links confirm {n}"}` only on an edge with `proposed` and a `proposal`; every string through `clean`.
   - `graph.js` `showProposal(edge, host)`: heading `proposed <line>`, one row per evidence line `<kind>  <ref>  <repo>  <path>:<line>`, `and N more` when non-zero, and the command in a `<code>` element; every value set with `textContent`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_graph_diagram.py (linkset_with, http_row and prop are local helpers that build a LinkSet, a Row and a Proposal)
@@ -828,18 +828,18 @@ def test_graph_proposed_edge_panel_sets_text_only(): ...   # run showProposal wi
 # and extend test_graph_source_scan / test_graph_js_labels_are_text so they cover showProposal
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_diagram.py agentflow/tests/test_graph_view.py agentflow/tests/test_dashboard_js.py -k "proposal or proposed or graph" --import-mode=prepend -q`
 Expected: FAIL (no proposed edge; `showProposal` not defined)
 
-- [ ] **Step 3: Implement** as Interfaces says. `graph_diagram.build`'s cap must not drop a proposed edge for a kept pair of nodes (it keeps edges whose ends it keeps).
+- [x] **Step 3: Implement** as Interfaces says. `graph_diagram.build`'s cap must not drop a proposed edge for a kept pair of nodes (it keeps edges whose ends it keeps).
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: the command of Step 2 without `-k`. Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/graph_walk.py agentflow/graph_diagram.py agentflow/graph_view.py agentflow/dashboard_ui/graph_map.js agentflow/dashboard_ui/graph.js agentflow/tests/test_graph_diagram.py agentflow/tests/test_graph_view.py agentflow/tests/test_dashboard_js.py

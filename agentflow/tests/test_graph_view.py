@@ -1254,3 +1254,47 @@ def test_choices_entities_refuses_a_sibling_repo_and_opens_nothing(workspace, mo
     monkeypatch.setattr(graph_store, "open_read", lambda path, **kw: opened.append(path) or real(path, **kw))
     got = graph_view.choices(workspace.app, cfg, {"list": ["entities"], "repo": [workspace.lib_id]})
     assert got == (400, {"error": "repo must be the repository this route serves"}) and opened == []
+
+
+def test_repos_answer_carries_proposals_and_the_routes_are_unchanged(workspace, monkeypatch):
+    from agentflow import graph_topology
+
+    test_graph_workspace.write_user([workspace.lib, workspace.app, workspace.stray], graph=True)
+    test_graph_workspace.relink()
+    real = graph_view._links
+    evidence = (graph_topology.Evidence("name", "lib", "stray", "envoy.yaml", 7),)
+    proposal = graph_topology.Proposal(graph_topology.proposal_id("stray", "lib"), "stray", "lib", evidence, 2)
+
+    def with_proposal(repo):
+        links, why = real(repo)
+        return dataclasses.replace(links, topology=graph_topology.Proposals((proposal,), 0, (), 0)), why
+
+    monkeypatch.setattr(graph_view, "_links", with_proposal)
+    status, body = repos_body(workspace, monkeypatch)
+    assert status == 200
+    proposed = [e for e in body["edges"] if e["proposed"]]
+    assert len(proposed) == 1 and proposed[0]["dashed"] and proposed[0]["label"] == "proposed"
+    got = proposed[0]["proposal"]
+    assert got["line"] == "stray -> lib" and got["evidence_more"] == 2
+    assert got["command"] == f"agentflow graph links confirm {proposal.n}"
+    assert got["evidence"] == [{"kind": "name", "ref": "lib", "repo": "stray", "path": "envoy.yaml", "line": 7}]
+    assert all(n["key"] == "" for n in body["nodes"])  # a repo node is still no store key (Decision 67: no route added, the answer is the repos view's own)
+    assert str(workspace.lib) not in json.dumps(body)  # no path of this machine
+
+
+def test_a_proposal_of_an_unlinked_repository_is_not_drawn(workspace, monkeypatch):
+    from agentflow import graph_topology
+
+    test_graph_workspace.write_user([workspace.lib, workspace.app], graph=True)  # stray is not a member
+    test_graph_workspace.relink()
+    real = graph_view._links
+    evidence = (graph_topology.Evidence("name", "lib", "stray", "envoy.yaml", 7),)
+    proposal = graph_topology.Proposal(graph_topology.proposal_id("stray", "lib"), "stray", "lib", evidence)
+
+    def with_proposal(repo):
+        links, why = real(repo)
+        return dataclasses.replace(links, topology=graph_topology.Proposals((proposal,), 0, (), 0)), why
+
+    monkeypatch.setattr(graph_view, "_links", with_proposal)
+    status, body = repos_body(workspace, monkeypatch)
+    assert status == 200 and not [e for e in body["edges"] if e["proposed"]]

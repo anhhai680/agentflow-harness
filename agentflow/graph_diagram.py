@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from agentflow.graph_model import NODE_KINDS
+from agentflow.graph_topology import EVIDENCE_MAX, Proposal
 from agentflow.graph_walk import DEdge, DNode, Indexed, Subgraph
 
 MAX_NODES = 60
@@ -316,7 +317,7 @@ def mermaid(d: Diagram) -> str:
             continue
         label = clean(e.label)
         tag = f'|"{label}"|' if label else ""
-        lines.append(f"  {d.ids[e.src]} {'-.->' if e.heuristic else '-->'}{tag} {d.ids[e.dst]}")
+        lines.append(f"  {d.ids[e.src]} {'-.->' if e.heuristic or e.proposed else '-->'}{tag} {d.ids[e.dst]}")
     return "\n".join(lines) + "\n"
 
 
@@ -343,6 +344,31 @@ def _path_max() -> int:
     from agentflow.graph_card import PATH_MAX  # graph_card imports this module
 
     return PATH_MAX
+
+
+def _proposal_json(proposal: Proposal) -> dict:
+    """A proposed edge's `proposal` key (K9d-topology §7): the `workspace.calls` line it proposes, at most
+    `EVIDENCE_MAX` evidence lines and the command that confirms it. Every string is data of a repository and goes
+    through `clean`; the arrow and the command's words are fixed text, joined after the cleaning."""
+    n = clean(proposal.n)
+    return {
+        "n": n,
+        "line": f"{clean(proposal.consumer)} -> {clean(proposal.provider)}",
+        "evidence": [{"kind": clean(e.kind), "ref": clean(e.ref), "repo": clean(e.repo), "path": clean(e.path, _path_max()),
+                      "line": e.line if type(e.line) is int else 0}
+                     for e in proposal.evidence[:EVIDENCE_MAX]],
+        "evidence_more": proposal.more if type(proposal.more) is int and proposal.more > 0 else 0,
+        "command": f"agentflow graph links confirm {n}",
+    }
+
+
+def _edge_json(e: DEdge, d: Diagram) -> dict:
+    edge = {"src": d.ids[e.src], "dst": d.ids[e.dst], "label": clean(e.label),
+            "dashed": e.heuristic or e.proposed, "kind": e.kind, "count": e.count,
+            "cycle": e.kind in CYCLE_KINDS and (e.src, e.dst) in d.cycles, "proposed": e.proposed}
+    if e.proposed and e.proposal is not None:
+        edge["proposal"] = _proposal_json(e.proposal)
+    return edge
 
 
 def as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None) -> dict:
@@ -380,10 +406,7 @@ def as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None)
         "indexed": [{"repo": i.repo, "commit": i.commit, "indexed_on": i.indexed_on} for i in d.indexed],
         "nodes": nodes,
         "groups": [{"id": gid, "label": label} for gid, label in d.groups],
-        "edges": [{"src": d.ids[e.src], "dst": d.ids[e.dst], "label": clean(e.label),
-                   "dashed": e.heuristic or e.proposed, "kind": e.kind, "count": e.count,
-                   "cycle": e.kind in CYCLE_KINDS and (e.src, e.dst) in d.cycles, "proposed": e.proposed}
-                  for e in d.edges if e.src in d.ids and e.dst in d.ids],
+        "edges": [_edge_json(e, d) for e in d.edges if e.src in d.ids and e.dst in d.ids],
         "more": d.more,
         "more_plus": d.more_plus,
         "mermaid": mermaid(d),

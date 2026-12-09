@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 
-from agentflow import graph_http, graph_impact, graph_link, graph_links, graph_store
+from agentflow import graph_http, graph_impact, graph_link, graph_links, graph_store, graph_topology
 from agentflow.doctor import printable
 from agentflow.graph_resolve import HANDLER_WINDOW, INHERIT_DEPTH
 from agentflow.graph_model import (ENDPOINT_MATCHES, GRPC_WANT, MSG_NAME, MSG_WANT, Node, endpoint_prefix_ok, is_coarse,
@@ -79,6 +79,7 @@ class DEdge:
     proposed: bool = False  # K9d's
     count: int = 1
     evidence: str = ""  # flow: "declared" on an edge that crosses into a sibling repository, else ""
+    proposal: graph_topology.Proposal | None = None  # repos: the proposed `workspace.calls` line a `proposed` edge draws
 
 
 @dataclass(frozen=True)
@@ -1888,6 +1889,7 @@ def repos(links: graph_links.LinkSet,
     edges = tuple(DEdge(f"repo:{consumer}", f"repo:{provider}", "link", clean(", ".join(sorted(grains))), heuristic,
                         count=count)
                   for (consumer, provider), (grains, count, heuristic) in sorted(groups.items()))
+    edges += _proposed_edges(links, declared)
     indexed = []
     for repo in links.repos.values():
         commit = repo.commit if isinstance(repo.commit, str) else ""
@@ -1901,6 +1903,25 @@ def repos(links: graph_links.LinkSet,
         note = NO_SERVICE_LINKS
     return Subgraph("repos", tuple(nodes.values()), edges, tuple(sorted(indexed, key=lambda i: i.repo)), False,
                     note=note)
+
+
+def _proposed_edges(links: graph_links.LinkSet,
+                    declared: set[tuple[str, str]] | frozenset[tuple[str, str]]) -> tuple[DEdge, ...]:
+    """A dashed `proposed` edge for each proposal of `links` whose consumer and provider labels each name exactly one
+    repository of `links` (a label two members share names none), that are two repositories, and whose
+    `(consumer id, provider id)` is not in `declared`: a `workspace.calls` line already says it. It sits beside any
+    declared edge of the same pair, and carries the `Proposal` itself, whose strings `graph_diagram.as_json` cleans."""
+    by_label: dict[str, list[str]] = {}
+    for rid, repo in links.repos.items():
+        by_label.setdefault(graph_impact.label(repo), []).append(rid)
+    found = []
+    for proposal in links.topology.proposals:
+        ends = by_label.get(proposal.consumer, []), by_label.get(proposal.provider, [])
+        if len(ends[0]) != 1 or len(ends[1]) != 1 or ends[0] == ends[1] or (ends[0][0], ends[1][0]) in declared:
+            continue
+        found.append(DEdge(f"repo:{ends[0][0]}", f"repo:{ends[1][0]}", "link", "proposed", False, proposed=True,
+                           proposal=proposal))
+    return tuple(sorted(found, key=lambda e: (e.src, e.dst)))
 
 
 def _group(name: str) -> str:

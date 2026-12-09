@@ -347,7 +347,9 @@ function bundleEdges(edges) {
     if (!pairs.has(key)) pairs.set(key, { a: a, b: b, chips: [], count: 0, width: 0, dashed: true });
     const p = pairs.get(key);
     const count = e.count || 1;
-    p.chips.push({ src: e.src, dst: e.dst, kind: e.kind, label: e.label, count: count, dashed: !!e.dashed });
+    const chip = { src: e.src, dst: e.dst, kind: e.kind, label: e.label, count: count, dashed: !!e.dashed };
+    if (e.proposed && e.proposal) chip.edge = e; // a proposed edge's chip can be clicked: its proposal shows in the panel
+    p.chips.push(chip);
     p.count += count;
     if (!e.dashed) p.dashed = false;
   }
@@ -666,7 +668,7 @@ function downloadSvg(svg, name) {
 
 // Draw `answer` into `into`: a toolbar (search, the hubs, cycles and orphans switches, zoom, Fit, saving), the cap line,
 // and the SVG. `opts`: layout "map" | "layers", colour (a colourKey mode), hidden (kinds), lit (ids to ring),
-// onPick(node), onExpand(node), onSearch(text). Returns the live view: {svg, positions, pinned, redraw(), fit(), expand(id)}.
+// onPick(node), onExpand(node), onEdge(edge) (a click on a proposed edge's chip or line), onSearch(text). Returns the live view: {svg, positions, pinned, redraw(), fit(), expand(id)}.
 function drawMap(answer, into, opts) {
   const o = opts || {};
   const st = {
@@ -932,6 +934,23 @@ function drawMap(answer, into, opts) {
       line.setAttribute("marker-end", "url(#graph-arrow)");
       if (forward && backward) line.setAttribute("marker-start", "url(#graph-arrow)");
       const chip = chipGroup(b);
+      const proposed = b.chips.find((c) => c.edge);
+      if (proposed) {
+        classes.push("proposed");
+        line.setAttribute("class", classes.join(" "));
+        chip.setAttribute("class", "graph-chip proposed clickable");
+        chip.setAttribute("tabindex", "0");
+        chip.setAttribute("role", "button");
+        const open = () => { if (o.onEdge) o.onEdge(proposed.edge); };
+        chip.addEventListener("click", open);
+        line.addEventListener("click", open);
+        chip.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            open();
+          }
+        });
+      }
       edgeLayer.append(line);
       chipLayer.append(chip);
       lineEls.push({ bundle: b, line: line, chip: chip, reversed: reversed, labels: chipLabels(b) });

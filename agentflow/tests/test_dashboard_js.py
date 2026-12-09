@@ -3553,3 +3553,51 @@ def test_the_worktree_note():
     assert js([VIEWS_STUB, "run.js"], "worktreeNote(args.r, null)", {"r": {"freed_bytes": 0}}) == "worktree removed"
     assert js([VIEWS_STUB, "run.js"], "worktreeNote(null, args.k)", {"k": {"reason": "dirty"}}) == "worktree kept: dirty"
     assert js([VIEWS_STUB, "run.js"], "worktreeNote(null, null)", None) == ""
+
+
+PROPOSED_EDGE = {"src": "n0", "dst": "n1", "label": "proposed", "dashed": True, "kind": "link", "count": 1, "cycle": False,
+                 "proposed": True,
+                 "proposal": {"n": "abc123", "line": "gw -> bff", "evidence_more": 2, "command": "agentflow graph links confirm abc123",
+                              "evidence": [{"kind": "name", "ref": "<img onerror=x>", "repo": "gw", "path": "<b>envoy.yaml</b>", "line": 12},
+                                           {"kind": "gateway", "ref": "gw:/orders", "repo": "gw", "path": "envoy.yaml", "line": 30}]}}
+
+
+def test_graph_proposed_edge_panel_sets_text_only():
+    got = js(GM, GRAPH_DOM + """const host = made('div'); showProposal(args, host);
+      const all = walkAll(host);
+      [texts(host), all.filter((n) => n.tag === 'code').map((n) => n.p.text), all.filter((n) => n.tag === 'h3').map((n) => n.p.text),
+       all.every((n) => Object.values(n.attrs).every((v) => !String(v).includes('<')) &&
+                        Object.entries(n.p).every(([k, v]) => k === 'text' || !String(v).includes('<')))]""", PROPOSED_EDGE)
+    seen, command, heading, attrs_ok = got
+    assert command == ["agentflow graph links confirm abc123"] and heading == ["proposed gw -> bff"]
+    assert "name  <img onerror=x>  gw  <b>envoy.yaml</b>:12" in seen  # one row a line, the markup held as text
+    assert "gateway  gw:/orders  gw  envoy.yaml:30" in seen and "and 2 more" in seen
+    assert attrs_ok is True
+    # a proposal with every line shown says nothing of "more", and an edge with no proposal draws nothing
+    full = {**PROPOSED_EDGE, "proposal": {**PROPOSED_EDGE["proposal"], "evidence_more": 0}}
+    assert not any(t.startswith("and ") for t in js(GM, GRAPH_DOM + "const host = made('div'); showProposal(args, host); texts(host)", full))
+    assert js(GM, GRAPH_DOM + "const host = made('div'); showProposal({proposed: true}, host); host.c.length", None) == 0
+
+
+def test_graph_click_on_a_proposed_edge_opens_its_proposal_and_a_plain_edge_does_not():
+    plain = {"src": "n0", "dst": "n2", "label": "http", "dashed": False, "kind": "link", "count": 1, "cycle": False, "proposed": False}
+    answer = {"view": "repos", "indexed": [], "groups": [], "edges": [PROPOSED_EDGE, plain], "more": 0, "more_plus": False,
+              "mermaid": "", "clusters": [],
+              "nodes": [{"id": f"n{i}", "key": "", "kind": "repo", "label": f"repo r{i}", "layer": 0, "order": i, "group": "",
+                         "current": False, "degree": 1, "cluster": "", "seed": [0, 0], "attrs": {}} for i in range(3)]}
+    got = js(GM, GRAPH_DOM + """const sent = []; const into = made('div');
+      drawMap(args, into, {onEdge: (edge) => sent.push(edge.proposal.n)});
+      const chips = walkAll(into).filter((n) => n.tag === 'g' && /^graph-chip/.test(String(n.attrs.class || '')) && n.on.click);
+      chips.forEach((n) => n.on.click());
+      const lines = walkAll(into).filter((n) => n.tag === 'line' && / proposed/.test(String(n.attrs.class || '')));
+      lines.forEach((n) => n.on.click());
+      [sent, chips.map((n) => n.attrs.class), lines.length]""", answer)
+    assert got == [["abc123", "abc123"], ["graph-chip proposed clickable"], 1]  # the chip and the line; the declared edge's chip is inert
+
+
+def test_the_live_map_routes_an_edge_click_to_the_panel():
+    got = js(GM, GRAPH_DOM + """graphLive = {panel: made('div'), view: {select(id) { graphLive.selected = id; }}};
+      const opts = liveOpts('map', []); opts.onEdge(args);
+      [typeof opts.onEdge, graphLive.selected, walkAll(graphLive.panel).filter((n) => n.tag === 'code').map((n) => n.p.text)]""",
+             PROPOSED_EDGE)
+    assert got == ["function", None, ["agentflow graph links confirm abc123"]]
