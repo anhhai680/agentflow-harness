@@ -164,6 +164,7 @@ def test_resolve_trace_doc_specifying_two_items_is_ambiguous(graph_repo):
 def test_module_of_a_file_depth_1(conn):
     sub = graph_walk.module(conn, target(conn, "module", "pkg/cap.py"), 1, 60)
     assert sub.view == "module" and not sub.stopped
+    assert sub.edges and all(e.grains == () for e in sub.edges)
     nodes = paths_of(conn, sub)
     assert set(nodes) == {"pkg/cap.py", "pkg/slots.py", "tests/test_cap.py", "api/routes.py"}
     assert nodes["pkg/cap.py"].layer == 0 and nodes["pkg/cap.py"].group == "module pkg/cap.py"
@@ -538,8 +539,67 @@ def test_repos_edges_carry_the_group_count():
         row("h.py", "module", "py:toylib.h", "heuristic"),)
     sub = graph_walk.repos(graph_links.LinkSet({"lib": repo("lib"), "app": repo("app")}, {}, rows))
     got = {(e.src, e.dst, e.label, e.heuristic, e.count) for e in sub.edges}
-    assert got == {("repo:app", "repo:lib", "module", False, 4)}
+    assert got == {("repo:app", "repo:lib", "module x4", False, 4)}
     assert sub.note == graph_walk.NO_SERVICE_LINKS
+
+
+def _link_repos():
+    from agentflow import graph_links
+
+    def repo(rid):
+        return graph_links.RepoRow(rid, rid, "a" * 40, "2026-12-05T00:00:00Z", "d")
+
+    return {"lib": repo("lib"), "app": repo("app")}
+
+
+def test_link_unit_per_grain():
+    from agentflow.graph_link import Row
+
+    def r(grain, key="k"):
+        return Row("lib", "lib/p", "lib/pyproject.toml", key, grain, "app", "app/a.py", 3, "exact")
+
+    assert graph_walk.link_unit(r("http", "http:GET:/x")) == ("route", "lib", "http:GET:/x")
+    assert graph_walk.link_unit(r("grpc")) == ("route", "lib", "k")
+    assert graph_walk.link_unit(r("message"))[0] == "route"
+    assert graph_walk.link_unit(r("module")) == ("file", "app", "app/a.py")
+    assert graph_walk.link_unit(r("package")) == ("key", "lib", "k")
+    assert graph_walk.link_unit(r("proto"))[0] == "key"
+
+
+def test_repos_counts_distinct_things_per_grain():
+    from agentflow import graph_links
+    from agentflow.graph_link import Row
+
+    rows = tuple(Row("lib", f"lib/m{i}.py", "lib/pyproject.toml", f"py:toylib.m{i}", "module", "app",
+                     f"app/m{i % 400}.py", 3, "exact") for i in range(1023))
+    rows += (Row("lib", "lib/p", "lib/pyproject.toml", "pkg:pypi/toylib", "package", "app", "app/pyproject.toml", 1,
+                 "exact"),)
+    sub = graph_walk.repos(graph_links.LinkSet(_link_repos(), {}, rows))
+    (edge,) = sub.edges
+    assert edge.label == "module x400, package x1" and edge.count == 401
+    assert edge.grains == (("module", 400), ("package", 1))
+
+
+def test_repos_http_counts_provider_routes_not_call_sites():
+    from agentflow import graph_links
+    from agentflow.graph_link import Row
+
+    rows = tuple(Row("lib", "lib/r", "lib/openapi.yaml", f"http:GET:/r{i % 9}", "http", "app", f"app/c{i}.py", 4,
+                     "heuristic") for i in range(50))
+    sub = graph_walk.repos(graph_links.LinkSet(_link_repos(), {}, rows))
+    (edge,) = sub.edges
+    assert (edge.label, edge.count, edge.grains) == ("http x9", 9, (("http", 9),))
+
+
+def test_repos_unsafe_and_self_rows_count_nowhere():
+    from agentflow import graph_links
+    from agentflow.graph_link import Row
+
+    rows = (Row("lib", "lib/a", "lib/pyproject.toml", "py:toylib.a", "module", "app", "app/a.py", 3, "exact"),
+            Row("lib", "lib/b", "lib/pyproject.toml", "py:toylib.b", "bogus", "app", "app/b.py", 3, "exact"),
+            Row("lib", "lib/c", "lib/pyproject.toml", "py:toylib.c", "module", "lib", "lib/c.py", 3, "exact"))
+    sub = graph_walk.repos(graph_links.LinkSet(_link_repos(), {}, rows))
+    assert [(e.label, e.count) for e in sub.edges] == [("module x1", 1)]
 
 
 def test_repos_note_tells_a_declared_pair_with_no_matched_call_from_an_undeclared_one():
@@ -566,7 +626,7 @@ def test_repos_edge_is_one_per_pair_and_a_declared_row_clears_the_note():
     rows = (Row("lib", "lib/a", "lib/pyproject.toml", "py:toylib.a", "module", "app", "app/a.py", 3, "exact"),
             Row("lib", "lib/r", "lib/openapi.yaml", "http:GET:/x/y", "http", "app", "app/b.py", 4, "heuristic"))
     sub = graph_walk.repos(graph_links.LinkSet({"lib": repo("lib"), "app": repo("app")}, {}, rows))
-    assert [(e.label, e.heuristic, e.count) for e in sub.edges] == [("http, module", False, 2)]
+    assert [(e.label, e.heuristic, e.count) for e in sub.edges] == [("http x1, module x1", False, 2)]
     assert sub.note == ""
 
 

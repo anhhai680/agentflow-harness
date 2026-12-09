@@ -157,7 +157,7 @@ def test_legend_toggles_and_colour_by():
     link = {**node(1, kind="link", key=""), "attrs": {"provider": "api"}}
     plain = node(2, kind="file", cluster="c3")
     got = js(MAP, "args.map((n) => ['kind', 'repository', 'directory', 'cluster'].map((m) => colourKey(n, m)))", [repo, link, plain])
-    assert got == [["repo", "web", "", ""], ["link", "api", "", ""], ["file", "", "c3", "c3"]]
+    assert got == [["no role", "web", "", ""], ["link", "api", "", ""], ["file", "", "c3", "c3"]]  # a repository is coloured by its role
 
 
 def test_hubs_cycles_orphans():

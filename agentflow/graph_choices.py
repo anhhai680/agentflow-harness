@@ -1,7 +1,8 @@
 """What the dashboard's Graph tab offers to pick (K9v §5): the four lists, and the aggregate counts of a store.
 
-`aggregate` reads three small facts of one store (how many files and routes it holds, the languages of its files, the
-commit and date it indexes) and nothing else: three bounded queries, no node text, no path. A sibling repository's
+`aggregate` reads four small facts of one store (how many files and routes it holds, the languages of its files, the
+commit and date it indexes, and its routes by bucket) and nothing else: four bounded queries, no node text, no path.
+`role` turns an aggregate into the repository's fixed role label with no further read. A sibling repository's
 store is hostile input, so each value is checked against a fixed shape (a language must be one `graph_select` can
 assign, a commit must be hex) and a store that cannot be read, or is interrupted, gives `EMPTY`. It never raises.
 
@@ -55,6 +56,12 @@ VALUE_CHARS = 65  # the longest part of a language, commit or date read (a commi
 _FAILURES = (sqlite3.Error, graph_store.Unusable, ValueError, TypeError, OverflowError, MemoryError)
 
 
+ROLES = ("service", "web", "library", "contracts", "deploy")  # the fixed order: the legend's and the colours'
+CONTRACT_LANGS = ("openapi", "proto")
+NOT_CODE = IGNORED_LANGS + CONTRACT_LANGS + ("schema",)  # every other language of graph_select.LANGUAGES is code
+BUCKETS = ("server", "screen", "contract")  # the only bucket names the route query's answer may hold
+
+
 @dataclass(frozen=True)
 class Aggregate:
     files: int
@@ -63,6 +70,11 @@ class Aggregate:
     langs: tuple[tuple[str, int], ...]  # source languages by count (descending), then name
     commit: str  # 8 hex, or ""
     indexed_on: str  # `YYYY-MM-DD`, or `graph_impact.DATE_UNKNOWN`
+    readable: bool = False  # True only when every query succeeded; `EMPTY` keeps False
+    server_routes: int = 0  # route nodes not keyed `screen:` whose file is not an `openapi` or `proto` one
+    screen_routes: int = 0  # route nodes keyed `screen:`
+    manifests: int = 0  # files of language `manifest`
+    markdown: int = 0  # files of language `markdown`
 
 
 EMPTY = Aggregate(0, 0, "", (), "", graph_impact.DATE_UNKNOWN)
@@ -73,8 +85,10 @@ def _count(value: object) -> int:
 
 
 def aggregate(conn: sqlite3.Connection) -> Aggregate:
-    """The counts of `conn`'s store: three queries, each bounded. A value of the wrong type is skipped, and a language
-    outside `graph_select.LANGUAGES` is dropped. `EMPTY` on any failure of the read."""
+    """The counts of `conn`'s store: four queries, each bounded. A value of the wrong type is skipped, and a language
+    outside `graph_select.LANGUAGES` is dropped. The route query answers only the fixed bucket names and counts (no
+    node text), at most three rows, and keeps a bucket only when its count is a non-negative int. `EMPTY` on any
+    failure of the read."""
     try:
         marks = ", ".join("?" * len(graph_store.HAS_NODES))
         # A value is cut to `VALUE_CHARS` in SQL, so a hostile store cannot make this read a long text into memory.
@@ -86,6 +100,12 @@ def aggregate(conn: sqlite3.Connection) -> Aggregate:
         routes = conn.execute("SELECT COUNT(*) FROM nodes WHERE kind = 'route' AND trust != 'model'").fetchone()
         meta = dict(conn.execute(
             f"SELECT key, substr(value, 1, {VALUE_CHARS}) FROM meta WHERE key IN ('commit', 'built_at')").fetchall())
+        buckets = conn.execute(
+            "SELECT CASE WHEN substr(n.name, 1, 7) = 'screen:' THEN 'screen' "
+            "WHEN f.lang IN ('openapi', 'proto') THEN 'contract' ELSE 'server' END AS bucket, COUNT(*) "
+            "FROM nodes n LEFT JOIN files f ON f.path = n.path "
+            "WHERE n.kind = 'route' AND n.trust != 'model' GROUP BY bucket LIMIT 3").fetchall()
+        sizes = {name: n for name, n in buckets if isinstance(name, str) and name in BUCKETS and type(n) is int and n >= 0}
         counts = {lang: n for lang, n in groups if isinstance(lang, str) and lang in LANGUAGES and type(n) is int}
         langs = tuple(sorted(((lang, n) for lang, n in counts.items() if lang not in IGNORED_LANGS),
                              key=lambda item: (-item[1], item[0])))
@@ -93,9 +113,35 @@ def aggregate(conn: sqlite3.Connection) -> Aggregate:
         short = commit[:COMMIT_CHARS] if isinstance(commit, str) and graph_links.COMMIT.fullmatch(commit) else ""
         dated = built_at if isinstance(built_at, str) and graph_links.EPOCH.fullmatch(built_at) else None
         return Aggregate(sum(counts.values()), _count(routes[0] if routes else 0), langs[0][0] if langs else "", langs,
-                         short, graph_impact.indexed_on(dated))
+                         short, graph_impact.indexed_on(dated), True, sizes.get("server", 0), sizes.get("screen", 0),
+                         counts.get("manifest", 0), counts.get("markdown", 0))
     except _FAILURES:
         return EMPTY
+
+
+def role(agg: Aggregate, imported: bool) -> str:
+    """A repository's role: the first of seven rules that holds (spec §3), a `ROLES` value or `""`. Pure, and it reads
+    only `agg`'s integers and `langs`. `imported` is whether another repository of the workspace consumes this one's
+    modules or packages."""
+    try:
+        if not agg.readable:  # a store that failed to read is never `deploy`
+            return ""
+        code = sum(n for lang, n in agg.langs if lang not in NOT_CODE)
+        tsx = dict(agg.langs).get("tsx", 0)
+        contract_files = sum(n for lang, n in agg.langs if lang in CONTRACT_LANGS)
+        if code == 0 and contract_files > 0:
+            return "contracts"
+        if agg.screen_routes > agg.server_routes or (agg.server_routes == 0 and 2 * tsx > code):
+            return "web"
+        if agg.server_routes > 0:
+            return "service"
+        if agg.screen_routes == 0 and imported:
+            return "library"
+        if agg.manifests > 0 and agg.files == agg.manifests + agg.markdown:
+            return "deploy"
+        return ""
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        return ""
 
 
 # --- the lists ---

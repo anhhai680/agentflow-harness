@@ -422,7 +422,7 @@ function attrRows(node) {
   const a = (node && node.attrs) || {};
   const has = (name) => name in a && panelText(a[name]) !== "";
   if (kind === "repo") {
-    const rows = [];
+    const rows = [["Role", roleKey(node)]];
     if (has("language")) rows.push(["Language", panelText(a.language)]);
     if (has("files")) rows.push(["Files", panelText(a.files)]);
     if (has("routes")) rows.push(["Routes", panelText(a.routes)]);

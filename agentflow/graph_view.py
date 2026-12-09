@@ -283,7 +283,7 @@ def _open_stores(repo: Path, cfg: Config) -> Iterator[tuple[list[Member], dict[s
 
 def _aggregates(repo: Path, cfg: Config) -> tuple[list[Member], dict[str, Aggregate]]:
     """The members of the repos view and their `graph_choices.aggregate`, `EMPTY` for a member with no readable store.
-    Nothing is read from a store but `aggregate`'s three queries."""
+    Nothing is read from a store but `aggregate`'s four queries."""
     with _open_stores(repo, cfg) as (members, stores):
         return members, {m.id: graph_choices.aggregate(stores[m.id]) if m.id in stores else graph_choices.EMPTY
                          for m in members}
@@ -291,20 +291,26 @@ def _aggregates(repo: Path, cfg: Config) -> tuple[list[Member], dict[str, Aggreg
 
 def _repo_attrs(links: graph_links.LinkSet, members: Iterable[Member], aggs: dict[str, Aggregate]) -> dict[str, dict]:
     """The `attrs` of each `repo` node, keyed `repo:<member id>`: the member's id, whether it has a pack, its aggregate,
-    and for each grain of `graph_links.GRAINS` the number of rows (passing `graph_impact.safe_row`, between two
-    repositories of `links`) where it is the consumer or the provider."""
-    counts: dict[tuple[str, str], int] = {}
+    its `graph_choices.role`, and for each grain of `graph_links.GRAINS` the number of distinct `graph_walk.link_unit`s
+    of the rows (passing `graph_impact.safe_row`, between two repositories of `links`) where it is the consumer or the
+    provider. A repository is `imported` when a `module` or `package` row names it as the provider."""
+    units: dict[tuple[str, str], set] = {}
+    imported: set[str] = set()
     for r in links.rows:
         if r.consumer != r.provider and r.provider in links.repos and graph_impact.safe_row(r, links.repos):
+            unit = graph_walk.link_unit(r)
             for side in (r.consumer, r.provider):
-                counts[(side, r.grain)] = counts.get((side, r.grain), 0) + 1
+                units.setdefault((side, r.grain), set()).add(unit)
+            if r.grain in ("module", "package"):
+                imported.add(r.provider)
     out: dict[str, dict] = {}
     for member in members:
         agg = aggs.get(member.id, graph_choices.EMPTY)
         out[f"repo:{member.id}"] = {
             "id": member.id, "has_pack": member.has_pack, "files": agg.files, "routes": agg.routes,
             "language": agg.language, "commit": agg.commit, "indexed_on": agg.indexed_on,
-            **{f"links_{grain}": counts.get((member.id, grain), 0) for grain in graph_links.GRAINS},
+            "role": graph_choices.role(agg, member.id in imported),
+            **{f"links_{grain}": len(units.get((member.id, grain), ())) for grain in graph_links.GRAINS},
         }
     return out
 

@@ -3303,14 +3303,95 @@ def test_repo_actions_are_disabled_with_the_reason():
 
 def test_attr_rows_are_readable():
     repo = {"kind": "repo", "attrs": {"routes": 2, "id": "web", "has_pack": True, "files": 9, "links_http": 1, "links_module": 174,
-                                      "links_proto": 0, "commit": "ba534477", "indexed_on": "2026-12-06", "language": "csharp", "extra": "x"}}
-    assert js(GM, "attrRows(args)", repo) == [["Language", "csharp"], ["Files", "9"], ["Routes", "2"], ["Pack", "yes"],
+                                      "links_proto": 0, "commit": "ba534477", "indexed_on": "2026-12-06", "language": "csharp", "extra": "x",
+                                      "role": "service"}}
+    assert js(GM, "attrRows(args)", repo) == [["Role", "service"], ["Language", "csharp"], ["Files", "9"], ["Routes", "2"], ["Pack", "yes"],
                                               ["Indexed", "ba534477 on 2026-12-06"], ["Links", "module 174 \u00b7 http 1"]]
     bare = {"kind": "repo", "attrs": {"id": "web", "has_pack": False, "links_package": 0}}
-    assert js(GM, "attrRows(args)", bare) == [["Pack", "no, read from git"], ["Links", "none"]]  # the id is the key line, not a row
+    assert js(GM, "attrRows(args)", bare) == [["Role", "no role"], ["Pack", "no, read from git"], ["Links", "none"]]  # the id is the key line, not a row
     link = {"kind": "link", "attrs": {"rows": 4, "provider": "api", "grain": "http", "consumer_path": "a.py", "line": 7, "package_path": ""}}
     assert js(GM, "attrRows(args)", link) == [["Provider", "api"], ["Grain", "http"], ["Consumer path", "a.py:7"], ["Rows", "4"]]
     assert js(GM, "attrRows(args)", {"kind": "file", "attrs": {"id": "x"}}) == []
+
+
+def test_edge_chip_text_from_grains():
+    got = js(GM, "args.map(edgeChipText)", [
+        {"label": "module x400, package x1", "grains": {"package": 1, "module": 400}},
+        {"label": "http x9", "grains": {"http": 9, "bogus": 2, "grpc": 1.5, "proto": "3", "message": 0}},
+        {"label": "fallback", "grains": {"__proto__": 3}}, {"label": "arr", "grains": [1]},
+        {"label": "nul", "grains": None}, {"label": "imports"}])
+    assert got == ["module ×400 · package ×1", "http ×9", "fallback", "arr", "nul", "imports"]
+    # bundleEdges' chip label uses it, and a dashed chip in a solid bundle keeps the "~ " mark
+    bundled = js(GM, "const b = bundleEdges(args)[0]; [b.chips.map((c) => c.label), b.dashed]", [
+        {"src": "a", "dst": "b", "kind": "link", "label": "http x2", "count": 2, "grains": {"http": 2}},
+        {"src": "a", "dst": "b", "kind": "imports", "label": "imports", "count": 1, "dashed": True}])
+    assert bundled == [["imports", "http ×2"], False]
+
+
+def test_role_key_colour_and_class():
+    roles = ["service", "web", "library", "contracts", "deploy"]
+    nodes = [{"kind": "repo", "attrs": {"role": r}} for r in roles]
+    got = js(GM, """[args.nodes.map((n) => colourKey(n, "kind")), args.roles.map((r, i) => mapClassFor("kind", r, []) === MAP_CLASSES[i]),
+                    args.nodes.map(roleKey)]""", {"nodes": nodes, "roles": roles})
+    assert got == [roles, [True] * 5, roles]
+    odd = [{"kind": "repo", "attrs": {"role": ""}}, {"kind": "repo", "attrs": {"role": "toString"}}, {"kind": "repo", "attrs": {"role": 7}},
+           {"kind": "repo", "attrs": {}}, {"kind": "repo"}, {"kind": "repo", "attrs": {"role": "__proto__"}}]
+    got = js(GM, """[args.map((n) => colourKey(n, "kind")), args.map((n) => mapClassFor("kind", colourKey(n, "kind"), [])), NO_ROLE]""", odd)
+    assert got == [["no role"] * 6, ["graph-c-none"] * 6, "no role"]
+    # a non-repo node keeps its kind, a sibling repository's node keeps "link", and other modes are as they were
+    got = js(GM, "args.map((n) => colourKey(n, 'kind'))", [
+        {"kind": "file", "attrs": {"role": "web"}}, {"kind": "repo", "repo": "other", "attrs": {"role": "web"}}])
+    assert got == ["file", "link"]
+    assert js(GM, "colourKey(args, 'language')", {"kind": "repo", "attrs": {"role": "web", "language": "go"}}) == "go"
+
+
+def test_repo_badge_from_fixed_table():
+    cases = {"csharp": "C#", "typescript": "TS", "tsx": "TS", "javascript": "JS", "python": "Py", "go": "Go", "java": "Jv",
+             "rust": "", "": "", "constructor": "", "__proto__": ""}
+    nodes = [{"kind": "repo", "attrs": {"language": lang}} for lang in cases]
+    assert js(GM, "args.map(repoBadge)", nodes) == list(cases.values())
+    assert js(GM, "repoBadge(args)", {"kind": "file", "attrs": {"language": "python"}}) == ""
+    assert js(GM, "repoBadge(args)", {"kind": "repo"}) == ""
+
+
+def _repo_node(i, role, language, **extra):
+    attrs = {"id": "r%d" % i, "files": 20}
+    if role is not None:
+        attrs["role"] = role
+    if language is not None:
+        attrs["language"] = language
+    return {"id": "n%d" % i, "key": "", "kind": "repo", "label": "repo r%d" % i, "layer": 0, "order": i, "group": "", "current": False,
+            "degree": 0, "cluster": "", "seed": [i * 10, 0], "attrs": attrs, **extra}
+
+
+def _repos_answer(nodes):
+    return {"view": "repos", "indexed": [], "nodes": nodes, "groups": [], "edges": [], "more": 0, "more_plus": False,
+            "mermaid": "flowchart LR\n", "clusters": []}
+
+
+def test_hiding_a_role_hides_only_those_repositories():
+    answer = _repos_answer([_repo_node(0, "service", "csharp"), _repo_node(1, "web", "tsx"), _repo_node(2, "", "go"),
+                            _repo_node(3, None, None), {"id": "n4", "kind": "file", "label": "f", "attrs": {"role": "service"}},
+                            _repo_node(5, "service", "python", repo="sib")])
+    got = js(GM, "[visibleIds(args, ['service']), visibleIds(args, ['no role']), visibleIds(args, ['repo']), visibleIds(args, [])]", answer)
+    # the node of a sibling repository (a `repo` field) and a non-repo node are never hidden by a role
+    assert got == [["n1", "n2", "n3", "n4", "n5"], ["n0", "n1", "n4", "n5"], ["n4"], ["n0", "n1", "n2", "n3", "n4", "n5"]]
+
+
+def test_repos_legend_lists_roles_in_order_and_draws_badges():
+    nodes = [_repo_node(0, "web", "csharp"), _repo_node(1, "", "rust"), _repo_node(2, "service", "tsx"), _repo_node(3, "web", "python")]
+    got = js(GM, GRAPH_DOM + """const into = made('div'); drawGraph(args, into);
+      const items = walkAll(into).filter((x) => x.tag === 'g' && (x.attrs['class'] || '').split(' ').includes('graph-legend-item'));
+      const badges = walkAll(into).filter((x) => x.tag === 'text' && (x.attrs['class'] || '') === 'graph-badge');
+      [items.map((g) => walkAll(g).filter((x) => x.tag === 'text').map((x) => x.textContent).join('')),
+       items.map((g) => walkAll(g).find((x) => x.tag === 'circle').attrs['class']),
+       badges.map((b) => b.textContent),
+       walkAll(into).filter((x) => x.tag === 'g' && (x.attrs['class'] || '').split(' ').includes('graph-node')).map((g) =>
+         walkAll(g).filter((x) => x.tag === 'text' && x.attrs['class'] === 'graph-badge').length)]""", _repos_answer(nodes))
+    assert got[0] == ["service", "web", "no role"]
+    assert got[1] == ["graph-dot graph-c0", "graph-dot graph-c1", "graph-dot graph-c-none"]
+    assert got[2] == ["C#", "TS", "Py"]
+    assert got[3] == [1, 0, 1, 1]  # the rust repository has no badge
 
 
 def test_node_labels_drop_the_kind_they_start_with():

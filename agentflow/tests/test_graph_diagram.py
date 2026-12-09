@@ -342,9 +342,9 @@ def test_as_json_shape():
     assert (first["layer"], first["order"]) == (0, 0)
     assert out["edges"] == [
         {"src": "n0", "dst": "n1", "label": "imports", "dashed": False, "kind": "imports", "count": 1,
-         "cycle": False, "proposed": False},
+         "grains": {}, "cycle": False, "proposed": False},
         {"src": "n1", "dst": "n9", "label": "", "dashed": True, "kind": "imports", "count": 1,
-         "cycle": False, "proposed": False}]
+         "grains": {}, "cycle": False, "proposed": False}]
 
 
 def test_degree_is_the_summed_count():
@@ -447,7 +447,44 @@ def test_as_json_additive_keys_on_every_view():
         assert body["tests"] == [] and body["tests_total"] == 0
         assert {"degree", "cluster", "seed", "attrs"} <= set(body["nodes"][0])
         assert body["edges"][0] == {"src": "n0", "dst": "n1", "label": "", "dashed": False,
-                                    "kind": "imports", "count": 1, "cycle": False, "proposed": False}
+                                    "kind": "imports", "count": 1, "grains": {}, "cycle": False, "proposed": False}
+
+
+def test_as_json_edge_grains_only_known_names_and_positive_ints():
+    one = DEdge("a", "b", "link", "x", False, count=405,
+                grains=(("bogus", 3), ("http", 0), ("module", 400), ("package", True), ("proto", 2)))
+    body = as_json(build(sub([node("a"), node("b")], [one], view="repos")))
+    (edge_json,) = body["edges"]
+    assert edge_json["grains"] == {"module": 400, "proto": 2}
+    assert list(edge_json) == ["src", "dst", "label", "dashed", "kind", "count", "grains", "cycle", "proposed"]
+
+
+def test_as_json_grains_empty_outside_repos():
+    nodes = [node("a"), node("b")]
+    body = as_json(build(sub(nodes, [edge("a", "b")], view="module")))
+    assert [e["grains"] for e in body["edges"]] == [{}]
+
+
+def test_repos_label_cut_at_80_while_grains_exact():
+    grains = tuple((g, 10000 + i) for i, g in enumerate(("grpc", "http", "message", "module", "package", "proto")))
+    label = ", ".join(f"{g} x{n}" for g, n in grains)
+    assert len(label) > 80
+    one = DEdge("a", "b", "link", label, False, count=sum(n for _, n in grains), grains=grains)
+    (edge_json,) = as_json(build(sub([node("a"), node("b")], [one], view="repos")))["edges"]
+    assert len(edge_json["label"]) <= 80
+    assert edge_json["grains"] == dict(grains) and len(edge_json["grains"]) == 6
+
+
+def test_repo_attrs_role_is_cleaned_string():
+    d = build(sub([node("repo:a", kind="repo")], view="repos"))
+
+    def role(value):
+        return as_json(d, {"repo:a": {"role": value}})["nodes"][0]["attrs"]["role"]
+
+    assert REPO_ATTRS[-1] == "role"
+    assert role("service") == "service" and role(7) == ""
+    assert as_json(d, {"repo:a": {}})["nodes"][0]["attrs"]["role"] == ""
+    assert len(role("x" * 200)) == 80
 
 
 def test_as_json_dashed_is_heuristic_or_proposed():
