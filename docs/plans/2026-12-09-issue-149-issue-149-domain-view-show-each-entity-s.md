@@ -65,7 +65,7 @@ No new file. Every change is to an existing module, following its own patterns.
 - Produces: `cut(nodes: list[DNode], edges: list[DEdge], max_nodes: int, first: Collection[str] = (), weight: Mapping[str, int] | None = None) -> tuple[list[DNode], list[DEdge], int, tuple[tuple[str, int], ...]]`. Rank key `(n.key not in ahead, -(degree[n.key] + (weight or {}).get(n.key, 0)), n.key)`; the return is unchanged.
 - Produces: `domain(conn, root, max_nodes, *, why=False) -> Subgraph`, signature unchanged; no node of kind `more`, no key starting `more:`.
 
-- [ ] **Step 1: Rewrite the two count-node tests and add the new ones (failing)**
+- [x] **Step 1: Rewrite the two count-node tests and add the new ones (failing)**
 
 In `test_graph_domain_k9e.py`:
 
@@ -111,23 +111,23 @@ def test_cut_weight_ranks_a_used_entity_above_a_better_connected_one():
 imports.) Leave every other test in the file,
 including `:368` and `:374` (the target cut), unchanged: they must still pass.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_domain_k9e.py --import-mode=prepend -q`
 Expected: FAIL (`DNode` has no `uses`; `cut` takes no `weight`; a `more` node is found).
 
-- [ ] **Step 3: Implement C1–C3 in `agentflow/graph_walk.py`**
+- [x] **Step 3: Implement C1–C3 in `agentflow/graph_walk.py`**
 
 - `DNode.uses` as above.
 - `cut`: add `weight`; the degree loop is unchanged; only the sort key adds the weight. Docstring: "plus `weight` (domain: an entity's `uses`)".
 - `domain`: in the first loop build each entity with `uses=walk.count(key)` (target included). Delete the `else:` branch at `:1756-1761`. Call `cut(..., first, weight={key: nodes[key].uses for key in keys})`. Rewrite the docstring sentence "each entity's code collapsed to one `N code` count node" as "each entity carrying `uses`, the distinct places that read or write it". `_Domain.count`, `walk.code` and `_entry_points` are untouched.
 
-- [ ] **Step 4: Run the file and see it pass**
+- [x] **Step 4: Run the file and see it pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_domain_k9e.py --import-mode=prepend -q`
 Expected: all pass. Then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_walk.py --import-mode=prepend -q` (`module`'s cut tests) — all pass unchanged.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit: `git add agentflow/graph_walk.py agentflow/tests/test_graph_domain_k9e.py` — "Carry each domain entity's usage count on the entity and drop the count nodes".
