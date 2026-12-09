@@ -261,7 +261,7 @@ Expected: PASS; `All checks passed!`
 
 Security: `pat_shaped` runs on the pack file's mapping and the user file's mapping whatever the switches say (D10); the error names `<dotted key>` only, message `looks like an Azure DevOps personal access token; a token never goes in a config file (use token: keychain, env:NAME or file)`.
 
-- [ ] **Step 1: Write the failing tests** (each builds a temp repo with the `python` fixture pack, a user file under the test's `XDG_CONFIG_HOME`/home as `test_layers.py` does, and `origin` as needed):
+- [x] **Step 1: Write the failing tests** (each builds a temp repo with the `python` fixture pack, a user file under the test's `XDG_CONFIG_HOME`/home as `test_layers.py` does, and `origin` as needed):
   - `test_validate_pack_switch_is_personal` — pack `github: {enabled: false}` → one `warning` at `github.enabled` containing `is a personal setting`; likewise `azure_devops.connections`.
   - `test_validate_both_off` — user file with both off → `error` whose message is `BOTH_OFF`.
   - `test_validate_bad_host_keys` — `forge.host: gitlab` → error at `forge.host` listing `auto, github, azure_repos`; `tracker.kind: jira` likewise; `azure_boards.project` of 65 characters → error.
@@ -274,14 +274,14 @@ Security: `pat_shaped` runs on the pack file's mapping and the user file's mappi
   - `test_validate_github_off_skips_github_features` — GitHub off, Azure on: no error from `issues.*`/`vuln.*`, and one `note` saying the vuln lane, issue cards, the Dependabot sync and residual findings as GitHub issues are off.
   - `test_validate_this_repository_still_clean` — `bin/agentflow validate` equivalent over the repository's own pack (via `config.validate(load_config(...), repo)` on a copy) has 0 warnings.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_config.py -k "validate_pack_switch or both_off or bad_host or connections_shape or parked or usable_passes or boards_on_github or keychain or pat_shaped or github_off or still_clean"`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `_Validator.integrations()`**, using the `workspace()` pattern at `config.py:3773` for the personal-key warning. The `flow.py` `validate` command already prints notes beside issues (`deprecation_notes`); route the new note through the same printing and keep it out of the warning count.
+- [x] **Step 3: Implement `_Validator.integrations()`**, using the `workspace()` pattern at `config.py:3773` for the personal-key warning. The `flow.py` `validate` command already prints notes beside issues (`deprecation_notes`); route the new note through the same printing and keep it out of the warning count.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_config.py` then `bin/agentflow validate` (expect `0 warnings`) then `uvx ruff@0.17.4 check .`
 Expected: PASS; `0 warnings`; `All checks passed!`

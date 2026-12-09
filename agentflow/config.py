@@ -13,7 +13,9 @@ import os
 import posixpath
 import re
 import shlex
+import shutil
 import string
+import sys
 import subprocess
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
@@ -26,6 +28,7 @@ import yaml
 from agentflow import layers, pack
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.ci_evidence import CI_PATHS_FLOOR
+from agentflow import integrations
 from agentflow.integrations import DEFAULT_SWITCHES, GITHUB_ONLY, Hosts, Switches
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
 
@@ -2029,7 +2032,7 @@ class _Validator:
         self.issues: list[Issue] = []
         self.roles = {role for agent in cfg.agents.values() for role in agent.models}
 
-    def add(self, level: Literal["error", "warning"], path: str, message: str, fixable: bool = False) -> None:
+    def add(self, level: Literal["error", "warning", "note"], path: str, message: str, fixable: bool = False) -> None:
         issue = Issue(level, path, message, fixable)
         if issue not in self.issues:
             self.issues.append(issue)
@@ -3819,15 +3822,140 @@ class _Validator:
         except layers.LayerError as exc:
             self.error(exc.path, exc.message)
         for key in layers.WORKSPACE_KEYS:
-            path = f"workspace.{key}"
-            origin = layers.origin_of(self.cfg.layer_origins, path)
-            if origin is not None and (origin == "project" or origin.startswith("starter")):
-                try:
-                    where = f"({layers.user_config_path()})"
-                except RuntimeError:  # no home directory to name
-                    where = "file"
-                self.add("warning", path, "is a personal setting and is ignored in a pack; set it in your user "
-                         f"config {where}")
+            self.personal_in_pack(f"workspace.{key}")
+
+    def personal_in_pack(self, path: str) -> None:
+        """A warning when a pack (or a starter) sets the personal key `path`: only the user file is read for it."""
+        origin = layers.origin_of(self.cfg.layer_origins, path)
+        if origin is not None and (origin == "project" or origin.startswith("starter")):
+            try:
+                where = f"({layers.user_config_path()})"
+            except RuntimeError:  # no home directory to name
+                where = "file"
+            self.add("warning", path, "is a personal setting and is ignored in a pack; set it in your user "
+                     f"config {where}")
+
+    def integrations(self) -> None:
+        """The host switches, `forge.host`, `tracker.kind`, `azure_boards.project` and `azure_devops.connections`
+        (issue-156, slice A2). Shapes are checked whatever the switches say; a PAT-shaped string in the pack or the
+        user file is an error with every switch off too, and its message names the key, never the value."""
+        cfg = self.cfg
+        for key in ("github.enabled", "azure_devops.enabled", "azure_devops.connections"):
+            self.personal_in_pack(key)
+        try:
+            layers.switch_values(cfg.merged)
+        except layers.LayerError as exc:
+            self.error(exc.path, exc.message)
+        if not cfg.switches.github and not cfg.switches.azure_devops:
+            self.error("github.enabled", integrations.BOTH_OFF)
+        if not cfg.switches.github:
+            self.add("note", "github.enabled", "GitHub is off: the vuln lane, GitHub issue cards, the Dependabot sync "
+                     "and residual findings filed as GitHub issues are off here, so `issues.*` and `vuln.*` are "
+                     "not checked.")
+        self.host_keys()
+        user = self.user_connections()
+        azure = cfg.merged.get("azure_devops")
+        if isinstance(azure, dict):
+            for path, message in integrations.parse_connections(azure.get("connections"))[1]:
+                self.error(path, message)
+        self.connection_for_repo()
+        if cfg.switches.azure_devops:
+            self.keychain_tool(user)
+        self.pat_values()
+        if cfg.hosts.tracker == "azure_boards":
+            if cfg.autonomy.get("residual_findings") == "issue":
+                self.error("autonomy.residual_findings", integrations.NOT_YET_FINDINGS)
+            if cfg.issues.sync_label:
+                self.add("note", "issues.sync_label", integrations.NOTE_NO_CARDS)
+
+    def host_keys(self) -> None:
+        merged = self.cfg.merged
+        for block, name, allowed in (("forge", "host", integrations.FORGES), ("tracker", "kind", integrations.TRACKERS)):
+            found = merged.get(block)
+            value = found.get(name, "auto") if isinstance(found, dict) else "auto"
+            if not isinstance(value, str) or (value != "auto" and value not in allowed):
+                self.error(f"{block}.{name}", f"must be one of {', '.join(('auto', *allowed))}")
+        boards = merged.get("azure_boards")
+        project = boards.get("project", "") if isinstance(boards, dict) else ""
+        if not isinstance(project, str):
+            self.error("azure_boards.project", "must be text")
+        elif project and (len(project) > 64 or not project.isprintable() or "/" in project or "\\" in project
+                          or ".." in project):
+            self.error("azure_boards.project", "must be 1 to 64 characters with no control character, slash, "
+                       "backslash or '..'")
+
+    def user_connections(self) -> list:
+        """The user file's valid connections, the ones a run would use; none when the user file cannot be read (the
+        config load reports that)."""
+        try:
+            raw = layers.load_user_settings().azure_devops.get("connections")
+        except layers.LayerError:
+            return []
+        return integrations.parse_connections(raw)[0]
+
+    def connection_for_repo(self) -> None:
+        """The error for a parked repository, with the one fixed line, or for an `azure_boards` project that no
+        connection serves, or that two serve."""
+        from agentflow import integrations_run
+
+        hosts = self.cfg.hosts
+        boards_project = ""
+        if hosts.forge == "github" and hosts.tracker == "azure_boards":
+            block = self.cfg.merged.get("azure_boards")
+            found = block.get("project") if isinstance(block, dict) else None
+            boards_project = found if isinstance(found, str) else ""
+            if not boards_project:
+                self.error("azure_boards.project", "must name the Azure DevOps project of a repository whose "
+                           "tracker is azure_boards")
+        try:
+            parked = integrations_run.parked(self.cfg, self.repo)
+        except layers.LayerError as exc:
+            self.error(exc.path, exc.message)
+            return
+        if parked is None:
+            return
+        if parked.line != integrations.NO_CONNECTION_LINE:
+            self.error(f"{parked.host}.enabled", parked.line)
+        elif hosts.forge == "github" and not boards_project:
+            return  # the unset project above is the report
+        elif hosts.forge == "github":
+            try:  # an `azure_repos` match can't tie: `parse_connections` refuses two with one organization and project
+                integrations.match_project(self.user_connections(), boards_project)
+            except integrations.Tie as tie:
+                first, second = tie.indexes
+                self.error("azure_devops.connections", f"azure_devops.connections[{first}] and "
+                           f"azure_devops.connections[{second}] both match azure_boards.project; remove one")
+                return
+            self.error("azure_devops.connections", parked.line)
+        else:
+            self.error("azure_devops.connections", parked.line)
+
+    def keychain_tool(self, conns: list) -> None:
+        tool = "security" if sys.platform == "darwin" else "secret-tool"
+        if shutil.which(tool) is not None:
+            return
+        for conn in conns:
+            if conn.token == "keychain":
+                self.error(f"azure_devops.connections[{conn.index}].token", f"token: keychain needs `{tool}` on PATH, "
+                           "and it is missing; use env:NAME or file")
+
+    def pat_values(self) -> None:
+        """An error for every PAT-shaped string in the pack file and in the user file."""
+        files: list[Path] = [self.cfg.path]
+        try:
+            user_path = layers.load_user_settings().path
+        except layers.LayerError:
+            user_path = None
+        if user_path is not None:
+            files.append(user_path)
+        for file in files:
+            try:
+                data = _read_mapping(file)
+            except (ConfigError, OSError, ValueError, RecursionError):
+                continue
+            for key in integrations.pat_shaped(data):
+                self.error(key, "looks like an Azure DevOps personal access token; a token never goes in a config "
+                           "file (use token: keychain, env:NAME or file)")
 
     def backlog(self, block: Any) -> None:
         """`dashboard.backlog`: which lane runs a map module, each lane's New task fields, a new module's row."""
@@ -3997,7 +4125,8 @@ def validate(cfg: Config, repo: Path) -> list[Issue]:
     v.agents()
     v.gate_definitions()
     v.bug_lane()
-    v.vuln_lane()
+    if cfg.switches.github:
+        v.vuln_lane()
     v.lanes()
     v.conditions()
     v.phases()
@@ -4006,8 +4135,9 @@ def validate(cfg: Config, repo: Path) -> list[Issue]:
     v.memory()
     v.graph()
     v.verify()
-    v.issue_policy()
-    v.vuln()
+    if cfg.switches.github:  # GitHub off: no issue cards, no Dependabot sync, no vuln lane (`integrations` notes it)
+        v.issue_policy()
+        v.vuln()
     v.preflight()
     v.watchdog()
     v.parallel()
@@ -4022,6 +4152,7 @@ def validate(cfg: Config, repo: Path) -> list[Issue]:
     v.overlays()
     v.dashboard()
     v.workspace()
+    v.integrations()
     v.templates()
     v.brief_overrides()
     v.prompt_drift()
