@@ -130,7 +130,10 @@ Dropped and counted, by note: `routes_regex` (a `safe_regex` match), `rewrite_re
 the grammar refuses), `endpoints_shadowed` (a later route with the same `match` and `prefix` in the file: the first is
 kept, as Envoy takes the first match), `endpoints_cut` (past `MAX_ENDPOINTS`), `rds_skipped`, and `graph_yaml`'s
 `yaml_*`. A short prefix (fewer than 2 literal segments) is kept as an endpoint: it is the link step that refuses it
-(§3), so `graph status` can show it.
+(§3), so `graph status` can show it. `graph_yaml`'s block-style subset is not widened in this slice: a route written in
+flow style (`match: { prefix: "/x" }`) gives `yaml_flow` and no endpoint, and `graph status` shows that count so the gap
+is visible (Decision 63). A JSON file is read in full. A file chosen by name that is not Envoy gives `not_envoy`
+and no facts and stays selected as `envoy` (Decision 65).
 
 Bounds: the worker's `DATA_MAX_BYTES`, `MAX_ITEMS` and `MAX_DEPTH` for YAML, an explicit depth limit of
 `graph_yaml.MAX_DEPTH` on the walk of a JSON tree, and `MAX_ENDPOINTS` (`graph_model.MAX_ROUTES`). No alias is
@@ -164,8 +167,10 @@ now), both grain `http`, both `heuristic`:
   gives one row per provider HTTP route whose template starts with the endpoint's rewritten prefix (`rewrite`, else
   `prefix`), segment-aligned, at most `GATEWAY_ROUTES_PER_ENDPOINT` (50) rows, the rest counted in the pair's note
   (`gateway_rows_cut: N`). The row's `key` is the provider's own route key, its `consumer_path` and `line` the
-  endpoint's. An endpoint whose cluster names no member, or two, gives no row here and is counted
-  (`cluster_unresolved: N`).
+  endpoint's, and its `via` the endpoint's `gw:` key (Decision 68; every other row has `via` `""`). An endpoint whose
+  cluster names no member, or two, gives no row here and is counted (`cluster_unresolved: N`). A gateway whose
+  cluster names follow no naming convention therefore links to nothing, and `graph status` and the pair's note say
+  how many endpoints were left out (Decision 62).
 
 Both steps spend a work budget like step 5's (`HTTP_WORK`). `graph_workspace._join` passes step 9 the set of cluster
 names that resolve to the provider, so `graph_link` stays a pure join of one offer and one ask. Nothing else changes:
@@ -176,8 +181,9 @@ names that resolve to the provider, so `graph_link` stays a pure join of one off
 
 A gateway row continues a flow as any `http` row does (K9d-flow §1: outside a run, declared pair, share not `none`,
 `SIBLINGS_MAX`, `SIBLINGS_DEADLINE_S`, one budget). The walk lands on the gateway's endpoint `route` node. From an
-endpoint node the walk goes on across step 9's rows of that endpoint (how a row names its endpoint is Open
-Questions 7: `consumer_path` and `line` alone do not, in a JSON file whose endpoints share a line):
+endpoint node the walk goes on across step 9's rows of that endpoint: the rows whose `consumer_path` and `via` are the
+endpoint's file and `gw:` key (`line` alone would not tell them apart in a minified JSON file whose endpoints share
+a line; Decision 68):
 
 - When the walk entered the endpoint from a call, it carries that call's template, rewrites it (the endpoint's prefix
   replaced by its rewrite, for `prefix` and `sep`; unchanged for `path` or no rewrite) and keeps only the rows whose
@@ -241,7 +247,8 @@ copies rows only: a run's pinned `links.sqlite` holds no `proposals` table, so a
   nothing: an id the list does not hold, or that two pairs share, is exit 2 with nothing written. It writes the lines
   through `config_edit.append_calls` and prints `added: <line>` or `already there: <line>` for each, then
   `links follow at the next relink: agentflow graph build --all` (with `workspace.graph_refresh: auto`, the background
-  refresh relinks).
+  refresh relinks). `confirm` writes the user file only: it opens no sibling store, runs no relink and takes no
+  refresh lock (Decision 66).
 - Both refuse inside a run (`cannot run inside an agentflow run`, exit 2), as `graph build` does. `agents.GRAPH_READ`
   does not gain `links`, and no MCP tool calls them.
 
@@ -255,9 +262,14 @@ path `save_user` uses (no symlink followed). It refuses inside a run. It returns
 The `repos` view (`graph_walk.repos`, CLI `graph diagram repos`, MCP `graph_diagram`, the dashboard's Graph tab) draws
 each proposal the user has not declared as an edge with `DEdge.proposed` set, its label `proposed`, dashed through the
 existing flag; a declared pair keeps today's drawing. The details panel of a proposed edge shows its evidence lines
-and the command `agentflow graph links confirm <id>` as text to copy; which answer carries them is Open Questions 6
-(`GET /api/graph/node` answers only a node id of the serving repository's own store, so it cannot answer a pair). The dashboard writes nothing and has no Confirm button (Q9). A `flow` keeps K9b's
-`-> leaves repository` for a call no declared row covers (Open Questions 3).
+and the command `agentflow graph links confirm <id>` as text to copy. `GET /api/graph/node` answers only a node id of
+the serving repository's own store, so it cannot answer a pair, and no route is added (Decision 67): in the `repos`
+view's answer (`GET /api/graph?view=repos`, its scoped form, `graph diagram repos --json` and the MCP `graph_diagram`
+tool, all through `graph_diagram.as_json`), an edge with `proposed` set gains one additive key, `"proposal": {"n",
+"line", "evidence": [{"kind", "ref", "repo", "path", "line"}], "evidence_more", "command": "agentflow graph links
+confirm <n>"}`, built from the links file's checked values only; `graph.js` shows it as text. The dashboard writes
+nothing and has no Confirm button (Q9). A `flow` draws no proposal and keeps K9b's `-> leaves repository` for a call no
+declared row covers (Decision 64).
 
 ## Commands
 
@@ -283,7 +295,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pack
 ## Contracts
 
 Every interface below is internal to the engine; the dashboard's one change, how a proposed edge's evidence reaches
-the map, is Open Questions 6. Every addition is optional on read, so a store, a cached facts row or a links file written before this
+the map, is the `proposal` key of §7 (Decision 67). Every addition is optional on read, so a store, a cached facts row or a links file written before this
 slice reads as "no endpoints, no proposals" and nothing breaks (K9 C6). Names follow the existing modules: a repository
 is an id in a store or links table and a label (`graph_workspace.Member.label`) in what a person reads or a
 `workspace.calls` line names.
@@ -349,8 +361,9 @@ def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, declared: bool = F
 #     line = the call's, confidence="heuristic"), at most graph_http.ROUTES_PER_CALL rows per call
 #   step 9 (declared): the ask's endpoints with clusters[cluster] == offer.repo against offer.http.
 #     Row(provider=offer.repo, provider_path=the route's file, package_path="", key=the route's http: key,
-#     grain="http", consumer=ask.repo, consumer_path and line = the endpoint's, confidence="heuristic"; and the
-#     endpoint's gw: key as Open Questions 7 settles)
+#     grain="http", consumer=ask.repo, consumer_path and line = the endpoint's, confidence="heuristic",
+#     via=the endpoint's gw_key(match, prefix); every other step's rows keep via="")
+# Row gains via: str = ""   (checked with graph_store's _gw_key when set; "" otherwise)
 #   pair notes gain "short_prefix N", "gateway_rows_cut N", "cluster_unresolved N" (an endpoint whose name maps to
 #     "" or is absent), in the note's existing "<name> N" form
 
@@ -406,6 +419,9 @@ def propose(endpoints: Sequence[tuple[str, GatewayEndpoint]],   # (gateway label
 # load() checks every value (ids against `repos`, n against [0-9a-f]{6} and the pair's own hash, kind against
 #   EVIDENCE_KINDS, ref against CLUSTER_NAME or _gw_key, path through safe_path, line >= 1, counts >= 0), drops a
 #   bad row, and reads at most PROPOSALS_MAX * EVIDENCE_MAX and UNMATCHED_MAX rows.
+# table `rows` gains a column `via TEXT NOT NULL DEFAULT ''` (the endpoint's gw: key on a step-9 row, "" on every
+#   other); save() writes it, load() reads a file without the column as "" and checks a non-empty value with _gw_key
+#   (a bad row is dropped); graph_pin copies it with the rows. The column is additive: LINKS_SCHEMA stays 1.
 # LinkSet gains topology: graph_topology.Proposals = <empty Proposals>; LINKS_SCHEMA stays 1.
 # graph_pin copies repos, pairs and rows only: a run's links.sqlite has none of the three tables.
 
@@ -417,9 +433,13 @@ def propose(endpoints: Sequence[tuple[str, GatewayEndpoint]],   # (gateway label
 
 # graph_walk.py
 # ROUTE_KINDS_BY_PREFIX gains ("gw:", "gateway"); flow() steps from a gw: route node across step 9's rows of that
-#   endpoint, filtered by the entering call's rewritten template (§4); repos() sets DEdge.proposed on the edge of an
+#   endpoint (rows matching consumer_path and via), filtered by the entering call's rewritten template (§4); repos() sets DEdge.proposed on the edge of an
 #   undeclared proposal's pair (one edge per ordered pair, beside any declared edge of the same two repositories)
 # graph_card.py: FAMILIES gains "gw" after "msg" (a family is a key's text before its first ":")
+# graph_diagram.py: as_json adds, to an edge with proposed set (and to no other), "proposal": {"n", "line", "evidence":
+#   [{"kind", "ref", "repo", "path", "line"}], "evidence_more", "command"}; DEdge gains the optional checked proposal
+#   it is built from, set by graph_walk.repos() from LinkSet.topology (labels and checked values only). No route is
+#   added: graph_view's GET /api/graph/node is unchanged and answers own-store node ids only.
 
 # config_edit.py
 def append_calls(lines: Sequence[str], path: Path | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]
@@ -493,7 +513,9 @@ pytest, as the suite runs it; no test calls a real model or GitHub.
   rewrite, cluster, line); `path` and `path_separated_prefix`; each dropped kind gives its note and no endpoint
   (`safe_regex`, `regex_rewrite`, `weighted_clusters`, `cluster_header`, `redirect`, `rds`); a file with no
   `static_resources` gives `not_envoy`; the JSON form gives the same facts as the YAML form; the language choice by
-  name (and `front-envoy.yaml`, `config.yaml` stay `unparsed`).
+  name (and `front-envoy.yaml`, `config.yaml` stay `unparsed`); `envoy-notes.yaml` with no `static_resources` is
+  selected as `envoy` and gives `not_envoy` and no facts (Decision 65); a flow-style route gives `yaml_flow`, no
+  endpoint, and shows in `graph status` (Decision 63).
 - **Hostile input:** a file at the worker's size cap; 10,000 routes (`endpoints_cut`, bounded time); nesting past
   `MAX_DEPTH` in YAML and in JSON (bounded, no `RecursionError` escapes); anchors and aliases (an alias loop is never
   followed: `yaml_alias`); flow collections (`yaml_flow`); a tab indent (`malformed`); secret-shaped prefix segments
@@ -505,9 +527,13 @@ pytest, as the suite runs it; no test calls a real model or GitHub.
   frontend's call to `/v1/b-x/list` gives a step 8 row keyed `gw:prefix:/v1/b-x` and the BFF's `/v1/bff-x/list` gives
   a step 9 row; with either line removed, that hop has no row; a direct `frontend -> bff` line gives no row; a
   one-segment prefix gives no row and counts `short_prefix`; a segment-unaligned prefix holds nothing; a cluster that
-  names no member or two gives no step 9 row; caps and the work budget.
+  names no member or two gives no step 9 row and counts `cluster_unresolved` (a gateway whose cluster names follow no
+  convention links to nothing: Decision 62); a step 9 row carries its endpoint's `gw:` key in `via` and every other
+  row has `via` `""`; a links file without the `via` column reads as `""`; caps and the work budget.
 - **Flow:** the outline and JSON cross both hops and land on the BFF's handler, and stop at the gateway endpoint when
-  `gateway -> bff` is undeclared; inside a run the flow stops at the first link, as today.
+  `gateway -> bff` is undeclared; two endpoints of a one-line JSON file that share a line each follow only their own
+  rows (`via`, Decision 68); a call covered only by a proposal still ends at `-> leaves repository` (Decision 64);
+  inside a run the flow stops at the first link, as today.
 - **Topology** (`test_graph_topology.py`): `tokens`, `common_prefix`, `resolve` (`bff-service`, `BffService`,
   `API_BFF` → `bff`; none; ambiguous); `propose` evidence, ids (Decision 48), caps, a declared pair never proposed.
 - **CLI:** `propose` text and JSON; `confirm` writes the lines (and a second time reports `already there`), refuses
@@ -515,7 +541,8 @@ pytest, as the suite runs it; no test calls a real model or GitHub.
 - **Links file:** a file without the `proposals` table still opens; hostile proposal rows are dropped; a pinned run
   file holds no proposals.
 - **Map:** `repos` JSON sends a proposed pair with `proposed: true` and `dashed: true`; `test_dashboard_js.py` checks
-  the details panel sets the evidence and command as text.
+  the details panel sets the evidence and command as text; the proposed edge's `proposal` key holds only checked
+  values, a declared edge has none, and `GET /api/graph/node` and the route list are unchanged (Decision 67).
 - The golden files `agentflow/tests/fixtures/explain/*.txt` are unchanged.
 
 ## Boundaries
@@ -557,6 +584,10 @@ files and a writer of the user file.
   and Kubernetes names, Helm values and URL config keys.
 - Envoy beyond Q3/Q4: other file names (`front-envoy.yaml`), dynamic route configs (`rds`, xDS resource files),
   regex matches and rewrites, `weighted_clusters`, `cluster_header`, header and method matchers.
+- A bounded reader of flat flow mappings of scalars in `graph_yaml` (Envoy's inline `match: { prefix: "/" }` form);
+  a later backlog item with its own hostile-input tests (Decision 63).
+- A proposal drawn in a flow, as a terminal dashed `proposed` node (Decision 64).
+- A focused relink run by `graph links confirm` (Decision 66).
 - A direct `consumer -> provider` row through a gateway's rewrite (Q6).
 - A Confirm button on the dashboard (Q9).
 - Constant and wrapper call reading in C#/TypeScript (a separate issue).
@@ -567,7 +598,10 @@ files and a writer of the user file.
   where the step that drafted it and the K9d-flow spec put a module's proposal.
 - Q3's answer says a non-Envoy file "stays `unparsed`". The selection state is decided by name, before the file is
   read, so such a file is selected as `envoy` and gives `not_envoy` and no facts, as a non-OpenAPI `openapi.yaml`
-  gives `not_openapi` (Open Questions 4).
+  gives `not_openapi` (Decision 65).
+- K9 §5 and Contract C5 say "the `repos` view and a flow draw proposals dashed and labelled `proposed`". In this slice
+  only the `repos` view draws them: a flow keeps `-> leaves repository` for a call no declared row covers, so a flow
+  shows only rows the user's `workspace.calls` gates (Decision 64). The K9 proposal names this in its Amendments.
 - K9 C5's `Evidence.kind` gains `gateway`, and `propose --json` gains `unmatched` (the issue: "a name that matches no
   repository, or two, gives no proposal and says so").
 - K9 §5 keeps the endpoint's "name" for every topology source; for Envoy it is the cluster name only, and the route
@@ -582,41 +616,32 @@ files and a writer of the user file.
 
 ## Open Questions
 
-1. **Must a cluster name the provider for a `gateway -> provider` row?** A gateway with 57 routes to the BFF and 22 to
-   another service, both declared, would join an endpoint's rewritten prefix to the wrong provider if path alone
-   decided. Options: **A (recommended)**: step 9 joins an endpoint only to the provider its cluster name resolves to
-   (§5, exactly one member); an endpoint whose cluster resolves to none or two makes no row and is counted. B: any
-   declared provider whose routes sit under the rewritten prefix, so a gateway whose cluster names follow no
-   convention still links.
-2. **YAML flow style.** Envoy files written with `match: { prefix: "/x" }` fall outside `graph_yaml`'s subset
-   (`yaml_flow`), so their routes give no endpoint. Options: **A (recommended)**: keep the subset in this slice and
-   count it; `graph status` shows `yaml_flow`, and a bounded flow-mapping reader is a later item. B: add a bounded
-   reader of flat flow mappings of scalars to `graph_yaml` in this slice.
-3. **A flow's proposed step.** K9 §5 says "a flow draws proposals dashed". Options: **A (recommended)**: only the
-   `repos` view draws proposals in this slice; a flow keeps `-> leaves repository`. B: a flow also draws a terminal
-   dashed `proposed` link node for a call a `gateway` proposal covers, never continuing.
-4. **`unparsed` in Q3's answer.** Options: **A (recommended)**: a file chosen by name and not Envoy is selected as
-   `envoy` and gives `not_envoy`, as OpenAPI does. B: `graph_build` marks it `unparsed` after reading.
-5. **After `confirm`.** Options: **A (recommended)**: `confirm` writes the user file only and prints that links follow
-   at the next relink (`graph build --all`, or the background refresh). B: `confirm` also runs a focused relink.
-6. **Which answer carries a proposed edge's evidence to the map** (API review). `GET /api/graph/node?id=` answers a
-   node id of the serving repository's own store only, and a `repos` view's edge joins two repositories, so the
-   route §7 first named cannot answer it. Options: **A (recommended)**: no new route; in the `repos` view's answer
-   (`GET /api/graph?view=repos`, its scoped form, `graph diagram repos --json` and the MCP `graph_diagram` tool, all
-   through `graph_diagram.as_json`), an edge with `proposed` set gains one additive key, `"proposal": {"n", "line",
-   "evidence": [{"kind", "ref", "repo", "path", "line"}], "evidence_more", "command": "agentflow graph links confirm
-   <n>"}`, built from the links file's checked values only; `graph.js` shows it as text. B: a new read-only route
-   `GET /api/graph/proposal?n=<6 hex>` (and `/api/repos/<id>/graph/proposal`), answering one proposal of the current
-   list or `404`, with the K9v error body `{"error": message}` and no value echoed.
-7. **How a step-9 row names its endpoint** (API review). A `rows` row has one `key` (step 9's is the provider's route
-   key) and names the gateway side by `consumer_path` and `line` only, but endpoints of a minified or one-line JSON
-   Envoy file share a line (`graph_openapi`'s line search falls back to line 1), so a flow from one endpoint would
-   follow another's rows. Options: **A (recommended)**: `rows` gains a column `via TEXT NOT NULL DEFAULT ''`, the
-   endpoint's `gw:` key on a step-9 row and `""` on every other row, added when `save` creates the file and read as
-   `""` from a file without it (`LINKS_SCHEMA` stays 1; `Row` gains `via: str = ""`, checked with `_gw_key`); the
-   walk follows the rows whose `consumer_path` and `via` are the endpoint's. B: no new column; the walk follows the
-   rows whose `consumer_path` and `line` are the endpoint's, the rewritten-template filter separates most of them,
-   and a flow started at an endpoint that shares its line follows every endpoint of that line (said in the outline).
+None open. Q1 to Q7 below are resolved; later questions are added here.
+
+**Resolved (2026-12-09, grilling of the open questions, each as recommended)**
+
+- **Q1 — Must a cluster name the provider for a `gateway -> provider` row?** Yes: step 9 joins an endpoint only to the
+  one provider its cluster name resolves to; none or two matches gives no row and counts `cluster_unresolved` (§3,
+  §5, Contracts `link`, Decision 62).
+- **Q2 — YAML flow style.** The block-style subset stays in this slice and `graph status` shows the `yaml_flow` count;
+  a bounded flow-mapping reader is a later backlog item with its own hostile-input tests (§1, Out of scope,
+  Decision 63).
+- **Q3 — A flow's proposed step.** Only the `repos` view draws proposals; a flow keeps `-> leaves repository`, and K9
+  §5's "and a flow" is recorded as an amendment (§7, Amendments, Decision 64).
+- **Q4 — A file chosen by name that is not Envoy.** It is selected as `envoy` and gives `not_envoy` and no facts, as
+  a non-OpenAPI `openapi.yaml` gives `not_openapi`; no worker reply changes a selection state (§1, Amendments,
+  Decision 65).
+- **Q5 — After `confirm`.** It writes the user file only and prints that links follow at the next relink (§6,
+  Decision 66).
+
+**Resolved (2026-12-09, API review, each as recommended)**
+
+- **Q6 — Which answer carries a proposed edge's evidence to the map.** No new route: a `proposed` edge in the `repos`
+  view's `as_json` answer gains one additive `proposal` key, built from checked values only (§7, Contracts
+  `graph_diagram.py`, Decision 67).
+- **Q7 — How a step-9 row names its endpoint.** `rows` gains `via TEXT NOT NULL DEFAULT ''` (the endpoint's `gw:` key
+  on a step-9 row, `""` elsewhere, read as `""` from an older file; `LINKS_SCHEMA` stays 1), and the walk matches on
+  `consumer_path` and `via` (§3, §4, Contracts `Row` and `graph_links.py`, Decision 68).
 
 ## Decisions
 
@@ -630,6 +655,13 @@ These continue the numbering of the K9 proposal (1 to 49) and the K9d-flow spec 
 | 59 | The gateway hop is two gated `http` rows on two declared pairs; at flow time the entering call's template is rewritten and matched whole against the provider's routes. | §3, §4 |
 | 60 | Proposals live in an optional `proposals` table of `links.sqlite` (`LINKS_SCHEMA` stays 1), are never pinned into a run, and are drawn only in the `repos` view. | §5, §7 |
 | 61 | `confirm` and `append_calls` refuse inside a run; neither is a read-only graph command, an MCP tool or a dashboard action. | §6 |
+| 62 | Step 9 is cluster-gated: an endpoint joins only the one provider its cluster name resolves to, and an endpoint whose cluster resolves to none or two makes no row and is counted as `cluster_unresolved`. A wrong row is a false edge in every flow and in `graph impact`; a missing one is counted. | §3, §5 |
+| 63 | `graph_yaml`'s block-style subset is not widened in this slice; flow-style Envoy routes are counted as `yaml_flow` in `graph status`, and a bounded flow-mapping reader is a later backlog item. | §1 |
+| 64 | A flow draws no proposal: only the `repos` view does, and K9 §5's "and a flow" is amended. | §7, Amendments |
+| 65 | A file chosen as `envoy` by name and not Envoy gives `not_envoy` and no facts and stays selected as `envoy`, as K3b's `not_openapi`; a worker reply never changes a selection state. | §1, Amendments |
+| 66 | `graph links confirm` writes only the user file and prints that links follow at the next relink: it opens no sibling store, runs no relink and takes no refresh lock. | §6 |
+| 67 | A proposed edge's evidence reaches the map through an additive `proposal` key of the `repos` view's `as_json` answer, built from checked values only; no route is added. | §7, Contracts |
+| 68 | `rows` gains `via TEXT NOT NULL DEFAULT ''`, the endpoint's `gw:` key on a step-9 row and `""` elsewhere, read as `""` from an older file; `LINKS_SCHEMA` stays 1, and a flow from an endpoint follows the rows matching `consumer_path` and `via`. | §3, §4, Contracts |
 
 ## Next step
 

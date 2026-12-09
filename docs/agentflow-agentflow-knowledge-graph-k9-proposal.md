@@ -1080,7 +1080,9 @@ default of `graph_flow` and `graph_card` (Decision 9); K8 §4 says the server ad
 is exactly the CLI's, and §7 adds an `outline` reply cap and `repo` (Decisions 46 and 47). K6's dashboard drawing (boxes on a layer grid) is replaced by K9v's map; K6's views,
 routes, label cleaner and Mermaid text stay, and its rule that a diagram is never written to a file holds: the map's
 "Download SVG" is the browser's, not the engine's. The playbook's §14 gets the two user keys, §17 the refresh, and §18 a "Following a flow"
-section in K9b and a "Topology and messages" section in K9d.
+section in K9b and a "Topology and messages" section in K9d. §5's and C5's "the `repos` view and a flow draw proposals
+dashed and labelled `proposed`" is narrowed by the K9d-topology spec (`docs/agentflow-issue-146-proposal.md`, Decision 64):
+only the `repos` view draws a proposal, and a flow keeps `-> leaves repository` for a call no declared row covers.
 
 ## Decisions
 
