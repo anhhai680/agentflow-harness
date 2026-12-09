@@ -29,9 +29,13 @@ def _failed(run: Run, action: str, exc: BaseException) -> None:
     run.emit("issue_status_failed", action=action, error=(str(exc) or type(exc).__name__)[:300])  # a retry per CI round
 
 
-def _add_label(run: Run, number: str, label: str) -> bool:
+def _add_label(run: Run, number: str, label: str, cfg: Config | None = None) -> bool:
     """Add `label` to the issue, creating it first when GitHub does not have it. False after a failure was recorded."""
-    host = tracker.for_repo(run.repo)
+    try:
+        host = tracker.for_repo(run.repo, cfg)  # a host whose switch is off raises `HostOff`: a recorded failure
+    except HostError as exc:
+        _failed(run, "mark", exc)
+        return False
     try:
         host.add_label(run.repo, number, label)
         return True
@@ -59,7 +63,7 @@ def mark(cfg: Config, run: Run) -> None:
     if not number or not label:
         return
     number = str(number)
-    if not _add_label(run, number, label):
+    if not _add_label(run, number, label, cfg):
         return
     commented = False
     if cfg.issues.comment:
@@ -76,7 +80,7 @@ def mark(cfg: Config, run: Run) -> None:
     run.emit("issue_marked", issue=number, label=label, commented=commented)
 
 
-def release(run: Run) -> None:
+def release(run: Run, cfg: Config | None = None) -> None:
     """Remove the label `mark` added, once the run has ended. A GitHub failure is logged, never raised."""
     run.refresh()
     if run.state["status"] not in TERMINAL:
@@ -87,7 +91,7 @@ def release(run: Run) -> None:
         return
     number, label = str(marked["issue"]), str(marked["label"])
     try:
-        tracker.for_repo(run.repo).remove_label(run.repo, number, label)
+        tracker.for_repo(run.repo, cfg).remove_label(run.repo, number, label)
     except (HostError, OSError) as exc:
         _failed(run, "release", exc)
         return
@@ -97,18 +101,18 @@ def release(run: Run) -> None:
 # --------------------------------------------------------------------------- link
 
 
-def _comment_link(run: Run, number: str, url: str) -> str:
+def _comment_link(run: Run, number: str, url: str, cfg: Config | None = None) -> str:
     """An epic gets a comment with the PR's URL instead of a link, which would close it on merge."""
     body = (f"agentflow run `{run.id}` opened {url} for this issue.\n\n"
             "This issue has an epic label, so the pull request is not linked as closing it: "
             "merging it won't close this issue.\n")
     path = run.dir / LINK_FILE
     safeio.write_text(path, body)
-    tracker.for_repo(run.repo).comment(run.repo, number, path)
+    tracker.for_repo(run.repo, cfg).comment(run.repo, number, path)
     return "comment"
 
 
-def link(run: Run) -> None:
+def link(run: Run, cfg: Config | None = None) -> None:
     """Put the run's PR in its issue's Development section, or comment on an epic. A GitHub failure is logged,
     never raised, and no config key turns it off."""
     run.refresh()
@@ -121,8 +125,8 @@ def link(run: Run) -> None:
         return
     number, url = str(params["issue"]), str(opened[-1]["url"])
     try:
-        how = (_comment_link(run, number, url) if params.get("issue_epic")
-               else tracker.for_repo(run.repo).link_pr(run.repo, number, url))
+        how = (_comment_link(run, number, url, cfg) if params.get("issue_epic")
+               else tracker.for_repo(run.repo, cfg).link_pr(run.repo, number, url))
     except (HostError, OSError, ValueError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
         _failed(run, "link", exc)
         return

@@ -146,8 +146,21 @@ class Forge(Protocol):
 
 
 def for_repo(repo: Path | str, cfg: Config | None = None) -> Forge:
-    """The forge a repository uses. Today every repository uses GitHub, so both arguments are ignored; this runs no
-    process and reads no file. The host module is imported here, so importing `forge` loads no host."""
+    """The forge a repository uses, behind the user's host switches (docs/agentflow-issue-156-proposal.md). `cfg` None
+    (or a stand-in with no `hosts` or `switches`) means GitHub with the default switches. A host whose switch is off
+    raises `integrations.HostOff`, and Azure Repos with its switch on raises a `HostError` (`NOT_YET_FORGE`) until a
+    later slice builds it. Every refusal comes before any import of a host module, and this runs no process and reads
+    no file. `integrations` is imported here because it imports this module."""
+    from agentflow import integrations
+
+    hosts = getattr(cfg, "hosts", integrations.GITHUB_ONLY)
+    switches = getattr(cfg, "switches", integrations.DEFAULT_SWITCHES)
+    if hosts.forge == "azure_repos":
+        if not switches.azure_devops:
+            raise integrations.HostOff("azure_devops")
+        raise HostError(integrations.NOT_YET_FORGE)
+    if not switches.github:
+        raise integrations.HostOff("github")
     from agentflow import forge_github
 
     return forge_github.FORGE

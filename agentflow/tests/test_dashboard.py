@@ -4781,3 +4781,19 @@ def test_the_user_preview_names_the_repositories_a_root_adds_and_drops(dash, hom
     status, data = user_save(dash, (["workspace", "roots"], None), route="preview")
     assert status == 200, data
     assert (data["repos_added"], data["repos_dropped"]) == ([], ["~/code/a", "~/code/b", "~/code/c/d"])
+
+
+def test_cards_and_details_render_with_github_off(flow_repo):
+    """A switch never takes a view down: with GitHub off the forge cannot be had, so the PR is text, not a link."""
+    from agentflow import integrations, views
+
+    run = flow_repo.new_run()
+    run.emit("pr_opened", url="https://github.com/acme/repo/pull/42", key="ship/finish")
+    flow_repo.cfg.switches = integrations.Switches(github=False, azure_devops=True)
+    (card,) = views.board(flow_repo.root, flow_repo.cfg)["cards"]
+    assert (card["pr_url"], card["pr_link"]) == ("https://github.com/acme/repo/pull/42", None)
+    assert views.run_detail(run, flow_repo.cfg)["facts"]["pr_link"] is None
+    assert [row["pr_link"] for row in views.metrics_view(flow_repo.root, flow_repo.cfg)["runs"]] == [None]
+    flow_repo.cfg.switches = integrations.Switches(github=True, azure_devops=False)
+    (card,) = views.board(flow_repo.root, flow_repo.cfg)["cards"]
+    assert card["pr_link"] == "https://github.com/acme/repo/pull/42"

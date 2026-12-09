@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from pathlib import Path
 
 import pytest
 
-from agentflow import config, issue_status, pipeline, run_control, tracker_github
+from agentflow import config, integrations, issue_status, pipeline, run_control, tracker_github
 from agentflow.config import ConfigError, Issue
 from agentflow.feature_lane import render_pr_body
 from agentflow.pipeline import RunOptions, dry_run, start
@@ -252,7 +253,7 @@ def test_cancel_stops_the_agents_before_it_releases_the_label(flow_repo, gh, mon
     order: list[str] = []
     real_settle, real_release = run_control._settle, run_control.release
     monkeypatch.setattr(run_control, "_settle", lambda *a, **k: (order.append("settle"), real_settle(*a, **k))[1])
-    monkeypatch.setattr(run_control, "release", lambda r: (order.append("release"), real_release(r))[1])
+    monkeypatch.setattr(run_control, "release", lambda r, cfg=None: (order.append("release"), real_release(r, cfg))[1])
     run = begin(flow_repo)
     run_control.cancel(run, by="me", grace_s=0)
     assert order == ["settle", "release"]
@@ -649,3 +650,44 @@ def test_a_feature_run_without_an_issue_makes_no_link_call(flow_repo, gh):
     assert not api_calls(gh)
     assert not [c for c in calls(gh) if c[0] == "issue"]
     assert not flow_repo.events(run, "issue_linked")
+
+
+# --------------------------------------------------------------------------- a parked host (issue 156)
+
+
+def github_off(cfg):
+    """`cfg` with the user's GitHub switch off: every `tracker.for_repo` call raises `HostOff`."""
+    return dataclasses.replace(cfg, switches=integrations.Switches(github=False, azure_devops=False))
+
+
+def parked_failures(flow_repo, run, action: str) -> list[str]:
+    return [e["error"] for e in flow_repo.events(run, "issue_status_failed") if e["action"] == action]
+
+
+def test_mark_with_github_off_is_a_recorded_failure(flow_repo, gh):
+    run = begin(flow_repo)
+    before = len(calls(gh))
+    issue_status.mark(github_off(flow_repo.cfg), run)  # raises nothing
+    assert parked_failures(flow_repo, run, "mark") == [integrations.PARKED_LINE["github"]]
+    assert len(flow_repo.events(run, "issue_marked")) == 1  # only the first, GitHub-on mark
+    assert len(calls(gh)) == before
+
+
+def test_release_with_github_off_is_a_recorded_failure(flow_repo, gh):
+    run = begin(flow_repo)
+    run_control.cancel(run, by="me", cfg=github_off(flow_repo.cfg), grace_s=0)
+    assert parked_failures(flow_repo, run, "release") == [integrations.PARKED_LINE["github"]]
+    assert not flow_repo.events(run, "issue_released")
+    assert not removes(gh)
+    run.refresh()
+    assert run.state["status"] == "cancelled"
+
+
+def test_link_with_github_off_is_a_recorded_failure(flow_repo, gh):
+    run = begin(flow_repo)
+    run.emit("pr_opened", url=PR_URL, key="ship/finish")
+    before = len(calls(gh))
+    issue_status.link(run, github_off(flow_repo.cfg))
+    assert parked_failures(flow_repo, run, "link") == [integrations.PARKED_LINE["github"]]
+    assert not flow_repo.events(run, "issue_linked")
+    assert len(calls(gh)) == before

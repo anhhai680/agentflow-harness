@@ -198,21 +198,21 @@ Expected: PASS; `All checks passed!`
 - Consumes: `Config.switches`, `Config.hosts`, `HostOff`, `UnbuiltTracker`, `NOT_YET_FORGE`.
 - Produces: `forge.for_repo(repo, cfg)`: `cfg is None` → GitHub with default switches; `cfg.hosts.forge == "github"` and GitHub off → `HostOff("github")`; `azure_repos` with Azure off → `HostOff("azure_devops")`; `azure_repos` with Azure on → `HostError(NOT_YET_FORGE)` (A3 builds it). `tracker.for_repo`: `github` tracker → as above; `azure_boards` with Azure off → `HostOff("azure_devops")`, on → a module-level `UnbuiltTracker()` instance. Each raise happens before any import.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_host_seams.py::test_for_repo_with_github_off_imports_nothing` — in a subprocess (`sys.executable -c`), build a `Config` stand-in with `switches=Switches(False, True)`, `hosts=GITHUB_ONLY`, call `forge.for_repo` and `tracker.for_repo` catching `HostOff`, then print `"agentflow.forge_github" in sys.modules or "agentflow.tracker_github" in sys.modules`: prints `False`.
   - `test_tracker.py::test_for_repo_azure_boards` — Azure on → `isinstance(t, integrations.UnbuiltTracker)`; Azure off → `HostOff` with `.host == "azure_devops"`.
   - `test_forge.py::test_for_repo_azure_repos_not_yet` — Azure on → `HostError` with `str == NOT_YET_FORGE`; off → `HostOff`.
   - `test_forge.py::test_for_repo_default_is_github` — `for_repo(repo)` and `for_repo(repo, cfg_default)` return `forge_github.FORGE`.
   - `test_host_seams.py::test_for_repo_stays_pure` — the existing purity scan still passes over `forge.py`/`tracker.py` (no new top-level import beyond `agentflow.integrations`).
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_host_seams.py agentflow/tests/test_forge.py agentflow/tests/test_tracker.py`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** the two `for_repo` bodies (import `integrations` at module level in `forge.py`/`tracker.py` only if no cycle arises — `integrations` imports `forge.HostError`, so import it inside `for_repo`), then pass `cfg` at each listed caller. `graph_runs`/`graph_build` treat `HostError` from `for_repo` as "no PR pattern" (no `pr` nodes), never a failed build.
+- [x] **Step 3: Implement** the two `for_repo` bodies (import `integrations` at module level in `forge.py`/`tracker.py` only if no cycle arises — `integrations` imports `forge.HostError`, so import it inside `for_repo`), then pass `cfg` at each listed caller. `graph_runs`/`graph_build` treat `HostError` from `for_repo` as "no PR pattern" (no `pr` nodes), never a failed build.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_host_seams.py agentflow/tests/test_forge.py agentflow/tests/test_tracker.py agentflow/tests/test_issue_status.py agentflow/tests/test_feature_lane.py agentflow/tests/test_graph_context.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`

@@ -344,10 +344,18 @@ def _ready(state: dict, cfg: Config) -> dict | None:
     return {"phase": ready["phase"], "next": skips[0] if skips else None, "skips": skips}
 
 
-def _pr_link(state: dict, host: forge.Forge) -> str | None:
-    """`pr_url` when it is safe to render as a link: it comes from `gh`'s output, so the page does not trust it."""
+def _pr_link(state: dict, repo: Path, cfg: Config) -> str | None:
+    """`pr_url` when it is safe to render as a link: it comes from the host's output, so the page does not trust it.
+    None when the repository's forge cannot be had (its integration is off, or not built yet): the card then shows
+    the URL as text, and a switch never takes a view down."""
     url = state.get("pr_url")
-    return url if isinstance(url, str) and host.pr_url_pattern().fullmatch(url) else None
+    if not isinstance(url, str):
+        return None
+    try:
+        host = forge.for_repo(repo, cfg)
+    except forge.HostError:
+        return None
+    return url if host.pr_url_pattern().fullmatch(url) else None
 
 
 def _column(state: dict, phases: list[str]) -> str:
@@ -472,7 +480,7 @@ def _card(run: Run, status: str, cfg: Config, now: datetime, digest: dict, metri
         "ended_at": digest.get("last_ts") if state.get("status") in TERMINAL else None,
         "branch": state.get("branch"),
         "pr_url": state.get("pr_url"),
-        "pr_link": _pr_link(state, forge.for_repo(run.repo, cfg)),
+        "pr_link": _pr_link(state, run.repo, cfg),
         "ready": _ready(state, cfg),
         "failure": state.get("failure"),
         "wall_s": metrics["wall_s"],
@@ -896,7 +904,7 @@ def run_detail(run: Run, cfg: Config, raw: bool = False) -> dict:
             "worktree_removed": state.get("worktree_removed"),
             "worktree_kept": state.get("worktree_kept"),
             "pr_url": state.get("pr_url"),
-            "pr_link": _pr_link(state, forge.for_repo(run.repo, cfg)),
+            "pr_link": _pr_link(state, run.repo, cfg),
             "spend_usd": state.get("spend_usd"),
             "budget_usd": state.get("budget_usd"),
             "soft_budget_usd": state.get("soft_budget_usd"),
@@ -1011,7 +1019,7 @@ def metrics_view(repo: Path, cfg: Config, lane: str | None = None, date_from: da
             "archived": bool(state.get("archived")),
             "budget": state.get("budget_usd"),
             "soft_budget": state.get("soft_budget_usd"),
-            "pr_link": _pr_link(state, forge.for_repo(repo, cfg)),
+            "pr_link": _pr_link(state, repo, cfg),
             "started_on": day.isoformat() if day else None,
             "metrics": metrics,
             "signals": run_signals(run.events.read(), metrics, full_suite=full_suite),

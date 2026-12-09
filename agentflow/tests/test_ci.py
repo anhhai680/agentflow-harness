@@ -367,11 +367,11 @@ def test_a_link_that_failed_at_finish_is_tried_again_each_ci_round_until_it_hold
     monkeypatch.setenv("FAKE_GH_FAIL_ON", "api graphql")  # GitHub refuses the link at `finish` and on round 1
     tries: list[int] = []
 
-    def link(run):
+    def link(run, cfg=None):
         tries.append(len(tries))
         if len(tries) == 2:
             monkeypatch.delenv("FAKE_GH_FAIL_ON")
-        issue_status.link(run)
+        issue_status.link(run, cfg)
 
     monkeypatch.setattr(ci_lane, "link", link)
     gh.play(FAIL, PASS)
@@ -735,10 +735,10 @@ def test_a_failing_pr_body_is_an_early_pr_failure_with_no_push(flow_repo, gh, mo
 
     real = feature_lane.render_pr_body
 
-    def render(run, plan=None, *, early=False):
+    def render(run, plan=None, *, early=False, cfg=None):
         if early:
             raise ValueError("body broke\nsecond line")
-        return real(run, plan, early=early)
+        return real(run, plan, early=early, cfg=cfg)
 
     monkeypatch.setattr(feature_lane, "render_pr_body", render)
     gh.play(PASS)

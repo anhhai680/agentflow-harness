@@ -316,3 +316,45 @@ def test_nothing_uses_gitops_reexports():
             continue
         found += _gitops_uses(path, names)
     assert found == []
+
+
+def test_for_repo_with_github_off_imports_nothing():
+    """A refused `for_repo` raises before it imports a host module (D-switches): GitHub off loads no GitHub code."""
+    import subprocess
+    import sys
+
+    code = (
+        f"import sys; sys.path.insert(0, {str(ENGINE.parent)!r})\n"
+        "from types import SimpleNamespace\n"
+        "from agentflow import forge, integrations, tracker\n"
+        "cfg = SimpleNamespace(switches=integrations.Switches(False, True), hosts=integrations.GITHUB_ONLY)\n"
+        "for module in (forge, tracker):\n"
+        "    try:\n"
+        "        module.for_repo('.', cfg)\n"
+        "    except integrations.HostOff:\n"
+        "        pass\n"
+        "    else:\n"
+        "        raise SystemExit('no HostOff')\n"
+        "print('agentflow.forge_github' in sys.modules or 'agentflow.tracker_github' in sys.modules)\n"
+    )
+    proc = subprocess.run([sys.executable, "-I", "-c", code], cwd=ENGINE.parent, capture_output=True, text=True,
+                          timeout=120)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "False"
+
+
+@pytest.mark.parametrize("name", ["forge.py", "tracker.py"])
+def test_for_repo_stays_pure(name):
+    """The pure modules import no host and no `integrations` at module level (it imports `forge`: a cycle)."""
+    tree = ast.parse((ENGINE / name).read_text(encoding="utf-8"))
+    top = []
+    for node in tree.body:
+        if isinstance(node, ast.If):  # `if TYPE_CHECKING:` blocks are not runtime imports
+            continue
+        if isinstance(node, ast.Import):
+            top += [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            top.append(node.module or "")
+    assert not [m for m in top if m in ("agentflow.forge_github", "agentflow.tracker_github", "subprocess", "os",
+                                        "socket")]
+    assert "agentflow.integrations" not in top

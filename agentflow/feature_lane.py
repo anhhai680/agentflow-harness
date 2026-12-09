@@ -1376,7 +1376,7 @@ class FeatureLane:
         events = self.run.events.read()
         opened = [e for e in events if e["type"] in ("pr_opened", "pr_updated") and e.get("key") == key]
         if opened:  # this step's own pull request, opened or updated; an early one (`<phase>/early_pr`) is not it
-            link(self.run)  # a runner stopped between `pr_opened` and its link links on resume; a no-op once linked
+            link(self.run, self.cfg)  # a runner stopped between `pr_opened` and its link links on resume; a no-op once linked
             if self.file_findings(key) != "done":  # what an earlier pass left owed (a retry), filed once the PR exists
                 return "stopped"
             self.run.emit("step_finished", key=key, status="done", summary=f"draft pull request {opened[-1]['url']}")
@@ -1435,7 +1435,7 @@ class FeatureLane:
                 raise_hitl(self.cfg, self.run, "blocked", key, f"Could not push {branch} or open the pull request: {exc}")
                 return "stopped"
             self.run.emit("pr_opened", url=url, key=key, sha=sha)  # the pushed head `ci` watches and reviews
-        link(self.run)  # as soon as the PR exists, before a conflict or a CI stop can park the run
+        link(self.run, self.cfg)  # as soon as the PR exists, before a conflict or a CI stop can park the run
         if self.confirm_mergeable(phase, step, key, url) != "done":
             return "stopped"
         if self.file_findings(key) != "done":  # the queued findings become issues now that the PR has a URL
@@ -1476,7 +1476,7 @@ class FeatureLane:
             self.run.emit("early_pr_failed", phase=phase, reason=clean_fact(str(exc) or type(exc).__name__))
             return
         self.run.emit("pr_opened", url=url, key=key, early=True)
-        link(self.run)
+        link(self.run, self.cfg)
 
     def _walks_finish(self) -> bool:
         """Whether this run reaches a `finish` step: its lane walks one, in a phase at or before any `--to`."""
@@ -1557,7 +1557,7 @@ class FeatureLane:
         section = _impact_section(self.run)  # computed once: the body and the event come from the same rows
         _IMPACT_HELD[self.run.id] = section
         try:
-            text = render_pr_body(self.run, plan=self.ctx.values.get("plan") or None, early=early)
+            text = render_pr_body(self.run, plan=self.ctx.values.get("plan") or None, early=early, cfg=self.cfg)
         finally:
             _IMPACT_HELD.pop(self.run.id, None)
         body.write_text(text, encoding="utf-8")
@@ -1867,7 +1867,15 @@ def issue_line(params: dict, host: Tracker) -> str | None:
     return host.closing_line(str(params["issue"]), bool(params.get("issue_epic")))
 
 
-def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) -> str:
+def _issue_line_for(run: Run, params: dict, cfg: Config | None) -> str | None:
+    """`issue_line` for the run's tracker; None when that host is off (a PR body never fails on a parked host)."""
+    try:
+        return issue_line(params, tracker.for_repo(run.repo, cfg))
+    except HostError:
+        return None
+
+
+def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False, cfg: Config | None = None) -> str:
     """The draft pull request's body: plan link, spend vs budget, gate summary, the verification story, the conformance audit, skipped steps and reasons,
     effort changes with reasons, footer mismatches, refine rounds, then the attribution line. `early`: the body of a
     draft opened before `finish` (`ci.early_pr_after`), whose first line says review is still running. It writes no
@@ -1898,7 +1906,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False) ->
     parts = [
         EARLY_LINE if early else None,
         f"Opened by agentflow run `{run.id}` ({state.get('pipeline')}) from branch `{branch}`.",
-        issue_line(state.get("params") or {}, tracker.for_repo(run.repo)),
+        _issue_line_for(run, state.get("params") or {}, cfg),
         _security_advisory(run),
         f"Marked done after `{marked['phase']}` by {marked['by']}: the phases under Skipped steps did not run."
         if marked else None,

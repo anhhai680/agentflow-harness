@@ -203,3 +203,31 @@ def test_the_github_tracker_holds_the_moved_names():
     assert tracker_github.ISSUE_FIELDS == "title,body,url,labels"
     assert ISSUE_LIST_FIELDS == "number,title,labels,url,blockedBy,blocking"
     assert ISSUE_LIST_FIELDS_OLD == "number,title,labels,url"
+
+
+def _hosts_cfg(*, github=True, azure=False, tracker_key="github"):
+    from types import SimpleNamespace
+
+    from agentflow import integrations
+
+    return SimpleNamespace(switches=integrations.Switches(github, azure), hosts=integrations.Hosts("github", tracker_key))
+
+
+def test_for_repo_azure_boards(tmp_path):
+    from agentflow import integrations
+
+    on = tracker.for_repo(tmp_path, _hosts_cfg(azure=True, tracker_key="azure_boards"))
+    assert isinstance(on, integrations.UnbuiltTracker)
+    assert on is tracker.for_repo(tmp_path, _hosts_cfg(azure=True, tracker_key="azure_boards"))
+    with pytest.raises(integrations.HostOff) as caught:
+        tracker.for_repo(tmp_path, _hosts_cfg(azure=False, tracker_key="azure_boards"))
+    assert caught.value.host == "azure_devops"
+
+
+def test_for_repo_github_tracker_with_github_off(tmp_path):
+    from agentflow import integrations
+
+    with pytest.raises(integrations.HostOff) as caught:
+        tracker.for_repo(tmp_path, _hosts_cfg(github=False, azure=True))
+    assert caught.value.host == "github"
+    assert tracker.for_repo(tmp_path, _hosts_cfg()) is TRACKER

@@ -164,8 +164,8 @@ def archive(run: Run, by: str, cfg: Config | None = None) -> None:
     drop_shelves(run.repo, run.id)
     _drop_record_tree(run, cfg)
     # outside the lock, so a gh call never holds it: the second try for a link or a release that failed earlier
-    link(run)
-    release(run)
+    link(run, cfg)
+    release(run, cfg)
     _clean_merged_tree(run, cfg)
 
 
@@ -331,7 +331,7 @@ def cancel(run: Run, by: str, cfg: Config | None = None, grace_s: float = KILL_G
         finally:
             graph_pin.release(run)  # the agents are stopped: nothing reads the snapshot now, and this never raises
             _drop_record_tree(run, cfg)
-            release(run)  # last, outside the lock: a slow gh call never delays stopping the agents
+            release(run, cfg)  # last, outside the lock: a slow gh call never delays stopping the agents
     return verified + late
 
 

@@ -206,7 +206,7 @@ def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions
         raise ValueError(f"--alert and --advisory start a vuln run, not a {pipeline} run: agentflow run vuln --alert N, "
                          "or --advisory ID --package NAME --manifest PATH")
     slots.check_free(cfg, repo)  # the common refusal, before the inputs are read
-    params, inputs, warnings = gather(params, repo, cfg.issues.epic_labels, cfg.vuln, fork)
+    params, inputs, warnings = gather(params, repo, cfg.issues.epic_labels, cfg.vuln, fork, cfg)
     # `{date}` (in `plan_target`) is the day the run started, every day it runs: a step resumed tomorrow still names
     # the file the plan step wrote today, and a reconcile step may edit only that file.
     if params.get("date") in (None, ""):
@@ -359,7 +359,7 @@ def advance(run: Run, cfg: Config, opts: RunOptions | None = None) -> str:
         finally:
             _release_snapshot(run)  # a run that ended before the loop raised keeps none either; it never raises
             lock.release()
-            release(run)  # after the lock, and it never raises, so it cannot hide the exception on its way out
+            release(run, cfg)  # after the lock, and it never raises, so it cannot hide the exception on its way out
             worktree_cleanup_run.after_turn(cfg, run)  # last: the claim and the issue release still had the tree; never raises
 
 

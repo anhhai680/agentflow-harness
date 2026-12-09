@@ -82,11 +82,11 @@ import stat
 import time
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import detect, forge, graph_backlog, graph_git, graph_parse, graph_runs, graph_store, layers, lessons, pack, safeio
+from agentflow import detect, graph_backlog, graph_git, graph_parse, graph_runs, graph_store, layers, lessons, pack, safeio
 from agentflow.graph_git import Entry
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import OVER_CAP, Ignore
@@ -206,6 +206,7 @@ class Settings:
     exclude: tuple[str, ...]  # `graph.exclude`
     max_file_kb: int  # `graph.max_file_kb`
     backlog_path: str  # the backlog file of a `backlog` work source, else ""
+    cfg: Config | None = field(default=None, compare=False, repr=False)  # picks the forge a run's PR URLs are read with
 
     @classmethod
     def of(cls, cfg: Config) -> Settings:
@@ -214,7 +215,7 @@ class Settings:
         return cls(
             base_branch=cfg.project.base_branch, docs=cfg.project.docs, exclude=tuple(cfg.graph.exclude),
             max_file_kb=cfg.graph.max_file_kb,
-            backlog_path=source.path if source is not None and source.kind == "backlog" else "",
+            backlog_path=source.path if source is not None and source.kind == "backlog" else "", cfg=cfg,
         )
 
     @classmethod
@@ -349,6 +350,7 @@ class _Build:
         self.doc_roots = doc_roots(given.docs)
         self.limit = given.max_file_kb * 1024
         self.backlog_path = given.backlog_path
+        self.cfg = given.cfg
         self.exclude = Ignore({"": "\n".join(given.exclude)})
         self.settings = json.dumps({"exclude": list(given.exclude), "max_file_kb": given.max_file_kb,
                                     "doc_roots": list(self.doc_roots), "repo_id": self.repo_id,
@@ -781,7 +783,7 @@ class _Build:
         docs = (graph_store.incoming(self.conn, item, ("specifies", "implements"), origin_not_under=graph_store.RUN_SOURCE)
                 if item else [])
         nodes, edges, notes = graph_runs.run_graph(run_id, events, touched=touched, item_docs=docs,
-                                                  host=forge.for_repo(self.repo))
+                                                  cfg=self.cfg)
         self.file_notes.extend(notes)
         if nodes:
             graph_store.replace_graph(self.conn, run_source(run_id), nodes, edges)

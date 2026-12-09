@@ -356,6 +356,21 @@ def test_run_graph_nodes_and_trust():
     assert all(e.confidence == "exact" and e.origin == run_source(RUN) for e in edges) and notes == []
 
 
+@pytest.mark.parametrize("github, forge_key", [(False, "github"), (True, "azure_repos")])
+def test_run_graph_without_a_forge_has_no_pr_nodes_and_keeps_the_rest(github, forge_key):
+    """A forge `for_repo` refuses (GitHub off, or Azure Repos not built yet) leaves the run no `pr` node: never a note."""
+    from types import SimpleNamespace
+
+    from agentflow import integrations
+
+    cfg = SimpleNamespace(switches=integrations.Switches(github, True), hosts=integrations.Hosts(forge_key, "github"))
+    events = fake_run_events(answers=[("alice", {"Q2": "B"})], pr="https://github.com/o/r/pull/7")
+    nodes, edges, notes = run_graph(RUN, events, touched=["r:file:a.py#"], item_docs=[], cfg=cfg)
+    assert sorted(n.kind for n in nodes) == ["answer", "run"]
+    assert not any(e.dst == "pr:7" for e in edges)
+    assert (f"run:{RUN}", "r:file:a.py#", "touches") in edge_set(edges) and notes == []
+
+
 def test_run_graph_pr_is_ready_once_marked_ready():
     nodes, _, _ = run_graph(RUN, fake_run_events(pr="https://github.com/o/r/pull/7", ready=True), touched=[], item_docs=[])
     assert next(n for n in nodes if n.id == "pr:7").text == "ready"
