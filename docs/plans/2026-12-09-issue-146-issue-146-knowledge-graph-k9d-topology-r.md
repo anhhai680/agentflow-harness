@@ -440,7 +440,7 @@ git commit -m "Join a declared gateway hop in graph_link steps 8 and 9"
 - Consumes: Task 4's `GatewayEndpoint`, `gateway_holds`, `Want`; `graph_http.split_key`, `literal_segments`, `CROSS_LITERALS`; Task 1's `gw_key` through `graph_link` (re-export or import `graph_model.gw_key` via `graph_link`; the module imports only `graph_link` and `graph_http`).
 - Produces: exactly the Contracts block's `PROPOSALS_MAX`, `EVIDENCE_MAX`, `UNMATCHED_MAX`, `EVIDENCE_KINDS`, `Evidence`, `Proposal`, `Unmatched`, `Resolution`, `Proposals`, `tokens`, `common_prefix`, `resolve`, `propose`; plus `EMPTY = Proposals((), 0, (), 0)` and `proposal_id(consumer: str, provider: str) -> str`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_tokens():
@@ -482,20 +482,20 @@ def test_caps_and_more_counts(): ...   # 7 evidence lines → 5 kept, more 2; 25
 def test_propose_reads_no_file_and_no_clock(): ...   # module source has no `open(`, `time`, `os`, `Path` (as test_graph_link's purity test)
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_topology.py --import-mode=prepend -q`
 Expected: FAIL (`No module named agentflow.graph_topology`)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `tokens`: split on `-`, `_`, `.`, space and lower→upper boundaries (`re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+", part)` per part), lower-case; drop a first token equal to `common`; drop a trailing `service`, then a leading `api`, each only when another token remains. `common_prefix`: with 3 labels or more, the first token (no common dropped) that more than half of the labels start with, else `""`. `resolve`: compare `tokens(name, c)` with `tokens(label, c)` for `c = common_prefix(labels)`; candidates are the distinct labels that match, sorted; two entries in `labels` that are equal strings count as two matches. `propose`: `name` evidence from each endpoint whose cluster resolves (consumer = gateway label); `gateway` evidence from each `(consumer, call)` × `(gateway, endpoint)` with `consumer != gateway`, `split_key(call.key, CALL)` checked, the endpoint's prefix with `>= CROSS_LITERALS` literal segments and `gateway_holds`. Drop declared and self pairs; group per pair; sort as Contracts says; cut.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: the command of Step 2. Expected: PASS. `uvx ruff@0.17.4 check .` and the portability test → PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/graph_topology.py agentflow/tests/test_graph_topology.py
