@@ -1211,7 +1211,9 @@ def test_show_prints_no_call_from_facts_that_fail_their_check(workspace, capsys,
     conn.commit()
     conn.close()
     code, out = graph(capsys, "graph", "show", "web.js")
-    assert code == 0 and "calls " not in out and "\x1b" not in out and "inv" not in out
+    # the facts' call is gone; the call its `${API}` site resolves to is the store's own row, checked on its own
+    assert code == 0 and [line.strip() for line in out.splitlines() if "calls " in line] == ["calls GET /v1/users/{} (line 5)"]
+    assert "\x1b" not in out and "inv" not in out
 
 
 def test_status_counts_calls(workspace, capsys, monkeypatch):

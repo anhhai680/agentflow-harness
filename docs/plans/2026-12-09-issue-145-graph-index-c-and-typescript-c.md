@@ -1021,7 +1021,7 @@ Expected: PASS
   - A path whose facts are gone calls `set_resolved(conn, path, (), {})`.
   - `_derive` writes only provides (`set_provides`), so it never drops derived wants (Review Focus 4).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_graph_store.py
@@ -1085,19 +1085,19 @@ own re-resolution. Check `wanting`'s signature (`graph_store.py`) before relying
 coverage: extend `test_delta_equals_full`'s parametrised edits with `_change_constant` (the edit above, on a repo that
 holds `cs_repo`'s three files). `dump` then compares `resolved_calls` and `resolve_counts` too.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_store.py agentflow/tests/test_graph_build.py -k "resolved or constant or const_and_wrap or controller_change or without_the_tables or delta_equals_full" --import-mode=prepend -q`
 Expected: FAIL with `AttributeError: module 'agentflow.graph_store' has no attribute 'set_resolved'`
 
-- [ ] **Step 3: Implement the store tables and readers, then the build changes**
+- [x] **Step 3: Implement the store tables and readers, then the build changes**
 
-- [ ] **Step 4: Run the store and build tests**
+- [x] **Step 4: Run the store and build tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_store.py agentflow/tests/test_graph_build.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 4, Task 6, Task 7
 
