@@ -212,7 +212,6 @@ interfaces below; A2–A8 build on them.
 ```python
 class Forge(Protocol):
     name: str                                                     # "github"
-    merge_forbidden: tuple[str, ...]                              # GitHub: ("--admin", "--auto", "--delete-branch")
     def create_draft_pr(self, wt: Path, base: str, branch: str, title: str, body_file: Path) -> str: ...  # the URL
     def update_pr_body(self, wt: Path, url: str, body_file: Path) -> None: ...
     def pr_head(self, wt: Path, url: str) -> str: ...
@@ -226,7 +225,7 @@ class Forge(Protocol):
     def job_of(self, check: Check) -> str | None: ...                # the log handle; None: no log to fetch
     def failed_log(self, wt: Path, check: Check) -> str: ...
     def rerun(self, wt: Path, checks: Sequence[Check]) -> None: ...  # each distinct run once, in sorted order
-    def merged_branches(self, wt: Path, limit: int) -> list[str]: ...
+    def merged_branches(self, wt: Path, limit: int) -> set[str]: ...  # the head branch names
     def branch_merged(self, wt: Path, branch: str) -> bool: ...
     def pr_url_pattern(self) -> re.Pattern[str]: ...                 # a PR URL safe to render as a link
     def pr_ref(self, url: str) -> PrRef | None: ...                  # None: the URL names no PR
@@ -235,16 +234,31 @@ class Forge(Protocol):
 For `GitHubForge`, each method runs exactly the argv the moved function ran, in the same order and number, with the
 same timeout, and raises the same `GhError` text (a `HostError`):
 
-- `merge` raises `ValueError` before any call for a bad method or sha (`merge_args`' rules) and for an argv holding a
-  `merge_forbidden` flag (`pr_merge`'s rule).
-- `checks` returns `pr_checks`' rows as `Check(name, bucket, link)`; any other row key is not kept.
-- `checks_at` is `CommitChecks(check_runs_at(wt, sha), statuses_at(wt, sha))`.
-- `job_of` is `JOB_LINK`'s job group on `check.link`.
-- `failed_log` is `job_log(wt, job_of(check))`.
-- `rerun` calls `rerun_failed` once per distinct `JOB_LINK` run group of the checks' links, sorted, and stops at the
-  first failure.
-- `merged_branches(wt, 200)` is today's `_merged_heads` list (`gh pr list --state merged --json headRefName --limit
-  200`), and `branch_merged` is today's `_branch_merged` reply, as a bool.
+- Failures: every method raises `HostError` (for GitHub, a `GhError` with today's text) when the host call fails,
+  except where a line below says otherwise. No method catches `OSError` or `ValueError` it does not catch today.
+- `merge` is `pr_merge(wt, merge_args(method, url, sha, title, number, trailer))`: it raises `ValueError` before any
+  call for a bad method or sha (`merge_args`' rules) and for an argv holding `--admin`, `--auto` or
+  `--delete-branch` (`pr_merge`'s rule, `forge_github._MERGE_FORBIDDEN`, private). A caller catches `HostError`
+  around it and lets `ValueError` propagate, as `ci_lane` lets `merge_args`' `ValueError` propagate today.
+- `pr_mergeable` never raises: a failed call is `UNKNOWN`.
+- `checks` returns `pr_checks`' rows as `Check(str(row.get("name")), str(row.get("bucket") or ""),
+  str(row.get("link") or ""))`, the reads `ci_lane` makes today (a row with no name is named `None`, as in today's
+  messages), in gh's order; any other row key (`state`) is not kept; `None` when gh reports no checks. A row that is
+  not an object raises the `AttributeError` that `ci_lane`'s reads raise today, uncaught (no new handling).
+- `checks_at` is `CommitChecks(check_runs_at(wt, sha), statuses_at(wt, sha))`, the two calls in that order. It never
+  raises: an unreadable side is `None`, as today.
+- `job_of` is pure (no call): `JOB_LINK.search(check.link).group(2)`, or `None` when the link has no job. A caller that
+  only needs to know whether a link has a log (ci_lane's evidence rows, which set `detail` when it has none) asks
+  `job_of(Check(name, "fail", link)) is None` instead of matching `JOB_LINK` itself.
+- `failed_log` is `job_log(wt, job_of(check))`: a failed fetch is the returned line `(gh could not fetch this log:
+  ...)`, never a raise; it raises `HostError` only when gh cannot run. It is called only for a check whose `job_of` is
+  not `None`; for any other check it raises `ValueError` before any call.
+- `rerun` filters on no `bucket`: the caller passes the checks to rerun (`ci_lane` passes `failed_checks(checks)`).
+  It calls `rerun_failed` once per distinct `JOB_LINK` run group of their links, in sorted order, and the first
+  failure raises; checks with no run group run nothing.
+- `merged_branches(wt, 200)` is today's `_merged_heads` set (`gh pr list --state merged --json headRefName --limit
+  200`, one `str(pr.get("headRefName", ""))` per row), and `branch_merged` is today's `_branch_merged` reply, as a
+  bool (`bool(prs)`); the caller keeps the "no branch to look for" check and both messages.
 - `pr_url_pattern` is today's `views.PR_URL`, character for character.
 - `pr_ref` is `PrRef(number, url if PR_URL_ANY_HOST.fullmatch(url) else "")` when `PR_NUMBER` finds a number, else
   None: exactly what `graph_runs` does today.
@@ -272,6 +286,33 @@ For `GitHubTracker`, argv, retries, parsing and error text are today's. `create_
 raises with gh's message, so `finding_issue_lane` keeps its "already exists" rule by reading the error text it reads
 today. `create_issue` returns `stdout.strip()`; `finding_issues.issue_number(url)` stays in `finding_issues` (D5).
 
+Exactly, per method (every failure is a `HostError` with today's text unless a line says otherwise):
+
+- `issue` returns `gh_json`'s reply as is (intake's `nfc`, `is_epic` and file text stay in `intake`); a reply that is
+  not a dict raises `GhError(f"gh issue view {number} printed no issue")`.
+- `issue_state` returns the raw reply; `module_queue.issue_is_closed` keeps reading `state` from it and both its
+  `(None, why)` texts.
+- `open_issues(repo, label, limit)`: `label` is `None` for every open issue (`backlog` maps its `ALL_ISSUES` to `None`)
+  and `limit` is `backlog.ISSUES_MAX`. It returns `(reply, old_gh)`, `old_gh` being `True` only when the first call
+  failed with gh's "unknown json field" error and `reply` came from the retry without the relationship fields; any
+  other first failure, or a failed retry, raises. `issue_status_facts` follows the same rule for `_taken_now`'s two
+  `issue view` calls. The callers keep parsing, notes and their catch tuples (`HostError` in place of `GhError`).
+- `add_label` and `remove_label` are `issue edit <number> --add-label|--remove-label <label>`; `issue_status` keeps
+  the "not found" rule (create the label, then add again) by reading the raised text, as today.
+- `comment` is `issue comment <number> --body-file <body_file>`; the caller writes the file.
+- `link_pr` is `_api_link`: it returns `"keyword"` or `"api"` and raises `HostError`, `ValueError` (invalid JSON, a
+  reply that is no object, a bad node id, `NOT_LISTED`) or `RecursionError`, which `issue_status.link` catches as
+  today. An epic's comment (`_comment_link`) stays in `issue_status` and calls `comment`.
+- `closing_line(number, epic)` returns `f"{'Refs' if epic else 'Closes'} #{number}"` and calls nothing.
+  `feature_lane.issue_line` becomes `issue_line(params: dict, tracker: Tracker) -> str | None` (its one caller,
+  `render_pr_body`, passes `tracker.for_repo(run.repo, ...)` with the run's config when it has one): `None` when `params` has no `issue`, else
+  `tracker.closing_line(str(params["issue"]), bool(params.get("issue_epic")))`.
+
+The gh field lists move with the argv that uses them, so `tracker_github` holds `ISSUE_FIELDS` (from `intake`),
+`ISSUE_LIST_FIELDS` and `ISSUE_LIST_FIELDS_OLD` (from `backlog`), and `LINK_MUTATION`, `NODE_ID` and `NOT_LISTED`
+(from `issue_status`); tests that import them change their import (D15). `LABEL_DESCRIPTION`, `ISSUES_MAX`,
+`UNKNOWN_OLD_GH` and every message a caller emits stay in the caller.
+
 **C3. `forge.for_repo` / `tracker.for_repo`**: `(repo: Path | str, cfg: Config | None = None)`; in A1, always the
 GitHub host object, the same instance on each call, no process, no file, and the host module imported only inside the
 function. Callers pass `cfg` where they have it, so A2 adds the switch without touching them.
@@ -293,6 +334,13 @@ function. Callers pass `cfg` where they have it, so A2 adds the switch without t
   re-export block (and `vuln.py`, `doctor.py`, `tracker_github.py` as allowed above).
 
 Catching `GhError` or `HostError` is allowed everywhere.
+
+**C7. The merge rule stays where it is.** `test_autonomy.py`'s `MERGE_MODULES` (`auto_merge.py`, `ci_lane.py`,
+`doctor.py`, `gitops.py`) are the only engine files whose text may name a merge (`"merge"` quoted, `pr merge`,
+`--auto`, `--admin`), and of them only `gitops.py` may quote a forbidden flag. A1 moves `merge_args`' argv and
+`pr_merge`'s flag check into `forge_github.py`, which then holds that text, so both checks fail unless
+`forge_github.py` joins `MERGE_MODULES` and is excluded from the flag check beside `gitops.py` (Open Question 1). `forge.py`, `tracker.py` and `tracker_github.py` never hold it:
+the protocol's method is `merge` (an unquoted name), and their docstrings and comments name no flag.
 
 ### Contracts this module needs
 
@@ -423,9 +471,26 @@ behaviour change; existing tests change only their imports" where proposal §1's
 
 ## Open Questions
 
-None. The proposal approves the design, the run's `questions.md` settles A1's scope (D1–D9), and D10–D16 apply the
+The proposal approves the design, the run's `questions.md` settles A1's scope (D1–D9), and D10–D16 apply the
 issue's "no behaviour change" rule. Where A1 differs from proposal §1's sketch (D11–D14, D16), the approver may want to
 confirm the difference before the plan.
+
+The API review (2026-12-09) made C1 and C2 exact without changing a decision: it dropped `Forge.merge_forbidden` (no
+caller reads it, and a flag list is GitHub argv, which Azure has none of; the list stays private in `forge_github`),
+typed `merged_branches` as the `set[str]` its caller uses, and wrote down each method's failures, the `Check` row
+reads, where the gh field lists live and `issue_line`'s new parameter. It left one question:
+
+1. **`test_autonomy.py`'s merge allow-list (C7).** Moving `merge_args` and `pr_merge` into `forge_github.py` puts merge
+   text in a file `test_nothing_in_agentflow_can_merge` and `test_no_merge_module_builds_a_forbidden_flag` do not
+   allow, so those two tests fail unless their module list changes. That edit is neither an import nor a patch target,
+   which success criterion 5 and "Testing strategy" (`agentflow/tests/* imports and patch targets only`) allow.
+   - **A (recommended):** add `forge_github.py` to `MERGE_MODULES` and exclude it from the flag check beside
+     `gitops.py` (`MERGE_MODULES - {"gitops.py", "forge_github.py"}`), keep `gitops.py` listed until A2 drops its
+     re-exports, and widen criterion 5 and the Testing strategy line to "imports, patch targets and the module names
+     of `test_autonomy.py`'s merge allow-list". The rule the tests guard (only the guarded wrapper and the argv builder
+     name a merge) is unchanged; only the file that holds them moves.
+   - **B:** keep `merge_args` in `auto_merge.py` and `pr_merge` in `gitops.py` for A1, which breaks C6 (a `["pr",
+     "merge", ...]` literal and `_gh` outside the allowed modules) until A3 moves them.
 
 ## Next step
 
