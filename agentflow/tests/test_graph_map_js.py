@@ -332,7 +332,7 @@ def test_draw_map_attribute_names_are_literals_of_a_short_list():
              {**small([node(0), node(1)], [edge("n0", "n1")]), "mermaid": ""})
     allowed = {"viewBox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "d", "class", "transform", "tabindex",
                "role", "text-anchor", "stroke-width", "stroke-dasharray", "marker-start", "marker-end", "id", "orient",
-               "markerWidth", "markerHeight", "refX", "refY"}
+               "markerWidth", "markerHeight", "markerUnits", "refX", "refY"}
     assert set(got) <= allowed, set(got) - allowed
 
 

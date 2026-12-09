@@ -3050,6 +3050,15 @@ def test_chip_placement_clears_both_circles_and_the_chips_do_not_overlap():
     assert got == [False, 0, True]
 
 
+def test_chip_placement_returns_null_when_every_spot_meets_an_obstacle():
+    # A chip with no clear spot must not be drawn on top of another chip or node: the caller hides it until hover.
+    got = js(GM, """const wall = {x: -1000, y: -1000, w: 2000, h: 2000};
+      const none = chipPlacement(['http'], [0, 0], [args[0], 0], 22, 16, [wall]);
+      const free = chipPlacement(['http'], [0, 0], [args[0], 0], 22, 16, []);
+      [none, free !== null && free.rects.length]""", [200])
+    assert got == [None, 1]
+
+
 def test_graph_colour_by_directory_and_cluster_ask_again_kind_and_repository_do_not():
     got = js_async(GR, GRAPH_DOM + """var calls = 0, shown = [], out = made('div'); $ = () => out; history = {replaceState() {}};
       graphUi.served = [{id: 'r1', name: 'web'}]; graphUi.repo = 'r1'; graphUi.view = 'module'; graphUi.target = 'pkg/';

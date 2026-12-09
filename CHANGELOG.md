@@ -7,6 +7,10 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+### Fixed
+
+- The Graph tab's map draws arrowheads at a fixed size, so a wide bundle no longer gets a head bigger than a repository node, and a line's chip is placed clear of every node and every other chip, or hidden until hover when no spot is free (issue 147).
+
 ## [3.56] - 2026-12-09
 
 ### Fixed
