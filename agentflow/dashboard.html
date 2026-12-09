@@ -504,7 +504,7 @@ marker path { fill: var(--muted); }
 .graph-chip rect { fill: var(--panel); stroke: var(--line); } .graph-chip text { fill: var(--ink); font-size: 10px; text-anchor: middle; }
 .graph-node text, .graph-legend text { fill: var(--ink); font-size: 11px; } .graph-node text { text-anchor: middle; }
 .graph-node text { paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
-.graph-chip.quiet:not(.near) { display: none; }
+.graph-chip.quiet:not(.near), .graph-chip.crowded:not(.near) { display: none; }
 .graph-node.clickable { cursor: pointer; } .graph-node:focus { outline: none; } .graph-node:focus-visible .graph-dot { stroke: var(--accent); stroke-width: 3; }
 .graph-dot { stroke: var(--panel); stroke-width: 1.5; } .graph-ring { fill: none; stroke: var(--ink); stroke-width: 2; }
 .graph-hull { fill: currentColor; fill-opacity: .12; stroke: currentColor; stroke-opacity: .4; }
