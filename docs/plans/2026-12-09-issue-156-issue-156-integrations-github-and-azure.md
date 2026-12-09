@@ -572,7 +572,7 @@ Rows (names exact): `ado connection`, `ado token`, `ado token valid` (`GET _apis
 
 Security: no row's detail or fix holds a token; the `ls-remote` argv never holds it (env only).
 
-- [ ] **Step 1: Write the failing tests** (Azure tests use `fake_ado.FakeAdo`, an `env:` connection carrying `SENTINEL`, and an Azure `origin` whose `ls-remote` is served by a local bare repo through `url.<fake>.insteadOf` in the test repo's config):
+- [x] **Step 1: Write the failing tests** (Azure tests use `fake_ado.FakeAdo`, an `env:` connection carrying `SENTINEL`, and an Azure `origin` whose `ls-remote` is served by a local bare repo through `url.<fake>.insteadOf` in the test repo's config):
   - `test_doctor_green_against_the_fake` — every `ado *` row `ok`; the fake logged `connectionData`, `git/repositories/r`, `build/builds`; `integrations` row `ok` with `forge azure_repos, tracker azure_boards`.
   - `test_doctor_names_a_missing_scope` — parametrised Code/Build/Work Items each answered 401 → that row `fail` naming the scope.
   - `test_doctor_names_a_policy_refusal` — `connectionData` 403 with a `POLICY_PATTERNS` body → `ado token valid` `fail` whose detail names a policy.
@@ -584,14 +584,14 @@ Security: no row's detail or fix holds a token; the `ls-remote` argv never holds
   - `test_doctor_default_rows_unchanged` — with default switches on the `python` fixture pack, the check names after `integrations` equal today's list.
   - `test_doctor_never_prints_the_token` — `fake_ado.leaks([], [doctor.render(checks)])` is empty.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_doctor.py`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_doctor.py agentflow/tests/test_host_seams.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`

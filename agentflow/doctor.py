@@ -10,6 +10,7 @@ creating the state dir and a probe file there that it removes at once.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -18,12 +19,13 @@ import shutil
 import signal
 import subprocess
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Sequence
 
-from agentflow import claims, keepawake, layers, metrics, pack, repo_set, run_env, safeio
+from agentflow import claims, forge, integrations, integrations_run, keepawake, layers, metrics, pack, repo_set, run_env, safeio
 from agentflow.config import Config, ConfigError, load_config
+from agentflow.integrations import Connection, Hosts
 from agentflow.state import runs_root
 from agentflow.vuln import REVIEW_API
 
@@ -265,6 +267,203 @@ def _dependency_review_check(repo: Path, fork_from: str) -> Check:
     return Check("dependency review", "warn", f"could not read the dependency review: {detail}", "check `gh auth status` and the network")
 
 
+def gh_sign_in(repo: Path) -> str:
+    """Whether `gh` is signed in: `"signed_in"`, `"signed_out"` or `"no_gh"` (not on PATH). One bounded `gh auth status`."""
+    if not shutil.which("gh"):
+        return "no_gh"
+    code, _ = run_bounded(["gh", "auth", "status"], repo)
+    return "signed_in" if code == 0 else "signed_out"
+
+
+# --------------------------------------------------------------------------- hosts (issue-156, slice A2)
+
+SCOPES = ("Code", "Build", "Work Items")  # the Azure DevOps token scopes doctor probes, in the order it reports them
+_HOST_NAMES = {"github": "GitHub", "azure_devops": "Azure DevOps"}
+_WIQL_PROBE = "SELECT [System.Id] FROM WorkItems WHERE [System.Id] = 0"
+_FIELD_MAX = 80  # the most of an event's field a row repeats
+
+
+def _integrations_check(cfg: Config, repo: Path) -> Check:
+    """The first row: the forge and tracker this repository uses, or the parked line that says why a run cannot start."""
+    try:
+        parked = integrations_run.parked(cfg, repo)
+    except layers.LayerError as exc:
+        return Check("integrations", "fail", f"could not read the user file: {exc}", "repair the user file")
+    if parked is not None:
+        return Check("integrations", "fail", parked.line, "open Your settings → Integrations in `agentflow dashboard`")
+    return Check("integrations", "ok", f"forge {cfg.hosts.forge}, tracker {cfg.hosts.tracker}")
+
+
+def _switches(cfg: Config) -> integrations.Switches:
+    """The host switches now (the user file, read live), or the loaded ones when the file cannot be read."""
+    try:
+        return integrations_run.switches()
+    except layers.LayerError:
+        return cfg.switches
+
+
+def ado_needed_scopes(hosts: Hosts) -> tuple[str, ...]:
+    """The token scopes a pair needs: Code and Build for an Azure Repos forge (its pull requests and CI), Work Items
+    for an Azure Boards tracker."""
+    scopes: list[str] = []
+    if hosts.forge == "azure_repos":
+        scopes += ["Code", "Build"]
+    if hosts.tracker == "azure_boards":
+        scopes.append("Work Items")
+    return tuple(scopes)
+
+
+def _ado_refusal(name: str, exc: BaseException, scope: str = "") -> Check:
+    """The row for a refused call, from the kind of the `AdoError` and never its reply: a missing scope or an expired
+    token, a policy, or anything else (a warning: the network or the host, not the token)."""
+    kind = getattr(exc, "kind", "")
+    if kind == "policy":
+        return Check(name, "fail", "an organization or tenant policy refused the token",
+                     "ask the organization's administrator about its PAT policy (global, full-scoped and lifespan limits)")
+    if kind == "auth" and scope:
+        return Check(name, "fail", f"missing the {scope} scope",
+                     f"make a token with the {scope} scope and save it again in Your settings → Integrations")
+    if kind == "auth":
+        return Check(name, "fail", str(exc), "make a new token and save it in Your settings → Integrations")
+    return Check(name, "warn", str(exc), "check the network and the connection's organization, then run doctor again")
+
+
+def ado_valid_row(conn: Connection, token: str) -> Check:
+    """`ado token valid`: one `GET _apis/connectionData` for the organization, which any valid token may read."""
+    from agentflow import ado_http
+
+    try:
+        ado_http.request(conn, token, "GET", ["connectionData"], project=False)
+    except ado_http.AdoError as exc:
+        return _ado_refusal("ado token valid", exc)
+    return Check("ado token valid", "ok", "Azure DevOps accepts the token")
+
+
+def _probe(conn: Connection, token: str, scope: str, repo_name: str | None) -> None:
+    from agentflow import ado_http
+
+    if scope == "Code":
+        ado_http.request(conn, token, "GET", ["git", "repositories", *([repo_name] if repo_name else [])])
+    elif scope == "Build":
+        ado_http.request(conn, token, "GET", ["build", "builds"], query={"$top": "1"})
+    else:
+        ado_http.request(conn, token, "POST", ["wit", "wiql"], body={"query": _WIQL_PROBE})
+
+
+def ado_scope_rows(conn: Connection, token: str, scopes: Sequence[str], repo_name: str | None) -> list[Check]:
+    """One `ado scopes` row per scope: a cheap read the scope allows. Code reads the repository `repo_name` (the
+    repositories when it is None), Build lists one build, Work Items runs a query that matches nothing."""
+    from agentflow import ado_http
+
+    rows: list[Check] = []
+    for scope in scopes:
+        try:
+            _probe(conn, token, scope, repo_name)
+        except ado_http.AdoError as exc:
+            row = _ado_refusal("ado scopes", exc, scope)
+            rows.append(row if row.status == "fail" else replace(row, detail=f"{scope}: {row.detail}"))
+        else:
+            rows.append(Check("ado scopes", "ok", f"{scope} scope ok"))
+    return rows
+
+
+def _scrubbed(text: str, token: str) -> str:
+    """`text` with the token and its Basic-header form removed (git is not expected to print either)."""
+    for secret in (token, base64.b64encode(f":{token}".encode()).decode("ascii")):
+        if secret:
+            text = text.replace(secret, "[redacted]")
+    return text
+
+
+def _git_auth_row(conn: Connection, token: str, repo: Path) -> Check:
+    """`ado git auth`: `git ls-remote origin HEAD` with prompts off. With `git_auth: pat` the token reaches git through
+    its environment (`ado_auth.git_env`), never argv."""
+    from agentflow import ado_auth
+
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    if conn.git_auth == "pat":
+        env.update(ado_auth.git_env(conn, token))
+    code, output = run_bounded(["git", "ls-remote", "origin", "HEAD"], repo, env)
+    if code == 0:
+        return Check("ado git auth", "ok", f"git reads origin ({conn.git_auth})")
+    detail = "timed out" if code is None and output == "timed out" else (_last_line(_scrubbed(output, token)) or f"exit {code}")
+    fix = ("sign in with your git credential manager, or set `git_auth: pat` on this connection"
+           if conn.git_auth == "credential_manager" else "check that the token has the Code scope and that origin is right")
+    return Check("ado git auth", "fail", f"git could not read origin: {detail}", fix)
+
+
+def _source_label(conn: Connection) -> str:
+    """How a row names the token's source: `keychain`, `file`, `env:NAME`; anything else (never a value) is unnamed."""
+    if conn.token in ("keychain", "file") or re.fullmatch(r"env:[A-Z_][A-Z0-9_]{0,63}", conn.token):
+        return conn.token
+    return "its configured source"
+
+
+def _ado_checks(cfg: Config, repo: Path) -> list[Check]:
+    """The Azure DevOps rows (the user's Azure DevOps switch is on): the test seam warning, then, when this repository
+    needs Azure DevOps, the connection, its token, whether Azure DevOps accepts it, each needed scope and git's access.
+    A failed connection, token or acceptance row skips the rows after it, so no request is made without a token."""
+    from agentflow import ado_http
+
+    rows: list[Check] = []
+    if ado_http.seam_ignored():
+        rows.append(Check("ado test seam", "warn", "AGENTFLOW_ADO_BASE is set, but the test seam applies only with "
+                          "AGENTFLOW_TESTING=1 and a value of exactly http://127.0.0.1:<port>/, so it is ignored",
+                          "unset AGENTFLOW_ADO_BASE"))
+    if "azure_devops" not in integrations.needs(cfg.hosts):
+        return rows
+    try:
+        conn = integrations_run.connection_for(repo, cfg)
+    except layers.LayerError:
+        conn = None
+    if conn is None:
+        return [*rows, Check("ado connection", "fail", integrations.NO_CONNECTION_LINE,
+                             "add a connection in Your settings → Integrations")]
+    where = conn.org + (f"/{conn.project}" if conn.project else "")
+    rows.append(Check("ado connection", "ok", f"{where}, token in {_source_label(conn)}, git auth {conn.git_auth}"))
+    from agentflow import ado_auth
+
+    try:
+        token = ado_auth.token(conn)
+    except ado_auth.AdoAuthError as exc:
+        return [*rows, Check("ado token", "fail", str(exc), exc.fix)]
+    rows.append(Check("ado token", "ok", f"found in {_source_label(conn)}"))
+    valid = ado_valid_row(conn, token)
+    rows.append(valid)
+    if valid.status != "ok":
+        return rows
+    remote = None
+    if cfg.hosts.forge == "azure_repos":
+        code, output = run_bounded(["git", "remote", "get-url", "origin"], repo)
+        remote = forge.Remote.parse(output) if code == 0 else None
+    if conn.project is None and remote is not None and remote.project:
+        conn = replace(conn, project=remote.project)
+    rows.extend(ado_scope_rows(conn, token, ado_needed_scopes(cfg.hosts), remote.repo if remote is not None else None))
+    if cfg.hosts.forge == "azure_repos":
+        rows.append(_git_auth_row(conn, token, repo))
+    return rows
+
+
+def _owed_checks(repo: Path) -> list[Check]:
+    """One warning per write a run owed to a host that was off (`host_write_pending` with no `host_write_done`)."""
+    try:
+        owed = integrations_run.pending_writes(repo)
+    except Exception:  # a view for the person, never a reason to stop the other checks
+        return []
+    rows: list[Check] = []
+    for _, event in owed:
+        what, target = str(event.get("what")), str(event.get("target"))[:_FIELD_MAX]
+        host = _HOST_NAMES.get(str(event.get("host")), "the host")
+        if what == "issue_label_remove":
+            detail = f"issue #{target} is still labelled as taken"
+        elif what == "claim_release":
+            detail = f"the claim on {target} is still held"
+        else:
+            detail = f"{what[:_FIELD_MAX]} on {target} is still owed"
+        rows.append(Check("owed write", "warn", detail, f"turn {host} on to release it"))
+    return rows
+
+
 def _remote_check(repo: Path) -> Check:
     code, output = run_bounded(["git", "remote", "get-url", "origin"], repo)
     if code == 0 and output:
@@ -467,21 +666,26 @@ def _gate_checks(cfg: Config) -> tuple[list[Check], bool]:
 
 
 def run_checks(cfg: Config, repo: Path) -> list[Check]:
-    """Every check, in order: the agents, the user's Claude settings a run skips, `gh`, its issue fields (with `issues.sync_label`), Dependabot alerts (when the pack can run the vuln lane), the dependency review API (with `vuln.dependency_review`), the merge method (with `ci.auto_merge`), the remote, the claims on it (a `backlog` pack with `backlog.claims`), Docker (when a gate runs it), the state dir, the workspace (when the user's settings name one), keeping the
+    """Every check, in order: the integrations (the forge and tracker this repository uses, or why it is parked), the agents, the user's Claude settings a run skips, then, when GitHub is on and the repository uses it, `gh`, its issue fields (with `issues.sync_label`), Dependabot alerts (when the pack can run the vuln lane), the dependency review API (with `vuln.dependency_review`) and the merge method (with `ci.auto_merge`); the Azure DevOps rows (when it is on and the repository uses it); one warning per write owed to a host that was off; the remote, the claims on it (a `backlog` pack with `backlog.claims`), Docker (when a gate runs it), the state dir, the workspace (when the user's settings name one), keeping the
     machine awake, the inherited environment, the knowledge graph (with `graph.enabled`), the gates and the vuln probe."""
     gate_checks, uses_docker = _gate_checks(cfg)
-    checks = [*_agent_checks(cfg, repo)]
+    checks = [_integrations_check(cfg, repo), *_agent_checks(cfg, repo)]
     if (settings := _user_settings_check(cfg)) is not None:
         checks.append(settings)
-    checks.append(_gh_check(repo))
-    if cfg.issues.sync_label and shutil.which("gh"):
-        checks.append(_gh_fields_check(repo))
-    if "vuln" in cfg.lanes and cfg.vuln.source == "dependabot" and cfg.vuln.probe and shutil.which("gh"):
-        checks.append(_dependabot_check(repo))
-    if cfg.vuln.dependency_review and "vuln" in cfg.lanes and shutil.which("gh"):
-        checks.append(_dependency_review_check(repo, cfg.project.fork_from))
-    if cfg.ci.get("auto_merge") and shutil.which("gh"):
-        checks.append(_merge_method_check(repo, str(cfg.ci.get("merge_method") or "squash")))
+    on = _switches(cfg)
+    if on.github and "github" in integrations.needs(cfg.hosts):
+        checks.append(_gh_check(repo))
+        if cfg.issues.sync_label and shutil.which("gh"):
+            checks.append(_gh_fields_check(repo))
+        if "vuln" in cfg.lanes and cfg.vuln.source == "dependabot" and cfg.vuln.probe and shutil.which("gh"):
+            checks.append(_dependabot_check(repo))
+        if cfg.vuln.dependency_review and "vuln" in cfg.lanes and shutil.which("gh"):
+            checks.append(_dependency_review_check(repo, cfg.project.fork_from))
+        if cfg.ci.get("auto_merge") and shutil.which("gh"):
+            checks.append(_merge_method_check(repo, str(cfg.ci.get("merge_method") or "squash")))
+    if on.azure_devops:
+        checks.extend(_ado_checks(cfg, repo))
+    checks.extend(_owed_checks(repo))
     checks.append(_remote_check(repo))
     if claims.enabled(cfg, repo):
         checks.append(_claims_check(cfg, repo))
