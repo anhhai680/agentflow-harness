@@ -27,9 +27,12 @@ from agentflow.graph_model import (
     CHAIN_MAX,
     CONST_MEMBERS,
     CONST_NAME,
+    ROUTE_METHODS,
     SITE_ARGS_MAX,
+    WRAPPER_NAME,
     Const,
     Part,
+    Wrapper,
 )
 
 SCAN = 64  # child positions read of an argument list or a parameter list
@@ -285,15 +288,19 @@ class Scope:
     read: dict[str, Path | None] = field(default_factory=dict)  # a local's initializer, read once
     method: object = None  # the function's node
     forwards: list[tuple[int, str]] = field(default_factory=list)  # (parameter index, verb) of each client call that passes a parameter on
+    total: int = 0  # the parameters, a destructured one too
+    required: int = 0  # the parameters with no `?` and no default
+    rest: bool = False  # one of them is a rest parameter
 
     @classmethod
     def of(cls, walk, fn) -> Scope:
         """The scope of `fn`, a `function_declaration`, `method_definition`, `arrow_function` or `function_expression`."""
-        params, hidden = _params(walk, fn)
+        params, hidden, counts = _params(walk, fn)
         body = fn.child_by_field_name("body")
         found, spoiled = _locals(walk, body) if body is not None and body.type == "statement_block" else ({}, set())
         taken = set(params)
-        return cls(params, {k: v for k, v in found.items() if k not in taken}, frozenset(hidden | (spoiled - taken)), method=fn)
+        return cls(params, {k: v for k, v in found.items() if k not in taken}, frozenset(hidden | (spoiled - taken)), method=fn,
+                   total=counts[0], required=counts[1], rest=counts[2])
 
 
 def _pattern_names(walk, node, out: set[str]) -> None:
@@ -317,17 +324,21 @@ def _pattern_names(walk, node, out: set[str]) -> None:
             stack.extend(n.named_children[:SCAN])
 
 
-def _params(walk, fn) -> tuple[dict[str, Param], set[str]]:
+def _params(walk, fn) -> tuple[dict[str, Param], set[str], tuple[int, int, bool]]:
+    """The identifier parameters of `fn`, the names its other parameters bind, and `(total, required, rest)`: the positions,
+    those with no `?` and no default, and whether any is a rest parameter."""
     out: dict[str, Param] = {}
     hidden: set[str] = set()
     single = fn.child_by_field_name("parameter")  # `x => ...`
     if single is not None and single.type == "identifier":
         out[walk.text(single)] = Param(0, False, False)
-        return out, hidden
+        return out, hidden, (1, 1, False)
     plist = fn.child_by_field_name("parameters")
     if plist is None:
-        return out, hidden
+        return out, hidden, (0, 0, False)
     index = 0
+    required = 0
+    rest = False
     for i in range(min(plist.child_count, SCAN)):
         child = plist.child(i)
         if child is None or not child.is_named or child.type in COMMENTS:
@@ -342,10 +353,12 @@ def _params(walk, fn) -> tuple[dict[str, Param], set[str]]:
             optional = True
         if pattern is None:
             index += 1
+            required += 0 if optional else 1
             continue
         if pattern.type == "this":  # TypeScript's `this: T` is no argument
             continue
         variadic = pattern.type == "rest_pattern"
+        rest = rest or variadic
         if variadic:
             pattern = pattern.named_child(0) if pattern.named_child_count else None
         if pattern is not None and pattern.type == "identifier":
@@ -353,7 +366,8 @@ def _params(walk, fn) -> tuple[dict[str, Param], set[str]]:
         elif pattern is not None:
             _pattern_names(walk, pattern, hidden)
         index += 1
-    return out, hidden
+        required += 0 if optional or variadic else 1
+    return out, hidden, (index, required, rest)
 
 
 def _locals(walk, body) -> tuple[dict[str, object], set[str]]:
@@ -586,6 +600,53 @@ def _helper(walk, node, ctx: Ctx) -> Path:
     if not names:
         return Path((_HOLE,), False, None)
     return Path((Part("helper", ",".join(names)),), True, None)
+
+
+def _wrapper_name(walk, fn) -> str:
+    """The name `fn` is called by when it can be a wrapper: a `function_declaration`, a class's method (not the constructor)
+    or a top-level `const f = (...) => ...` / `= function (...) {...}`; "" for any other function."""
+    kind = fn.type
+    if kind == "function_declaration":
+        name = fn.child_by_field_name("name")
+        ok = name is not None and name.type == "identifier"
+    elif kind == "method_definition":
+        name = fn.child_by_field_name("name")
+        parent = fn.parent
+        ok = name is not None and name.type == "property_identifier" and parent is not None and parent.type == "class_body" \
+            and walk.text(name) != "constructor"
+    elif kind in ("arrow_function", "function_expression"):
+        declarator = fn.parent
+        name = declarator.child_by_field_name("name") if declarator is not None and declarator.type == "variable_declarator" else None
+        value = declarator.child_by_field_name("value") if name is not None else None
+        decl = declarator.parent if value is not None and value.start_byte == fn.start_byte else None
+        outer = decl.parent if decl is not None and decl.type == "lexical_declaration" else None
+        ok = name is not None and name.type == "identifier" and outer is not None and outer.type in ("program", "export_statement") \
+            and any(c.type == "const" for c in decl.children[:2])
+    else:
+        return ""
+    return walk.text(name) if ok else ""
+
+
+def wrappers(walk, scopes: dict[int, Scope], found: Found) -> None:
+    """Append to `found.wrappers` a `Wrapper` for each function of `scopes` (their start byte -> `Scope`) that passes one of its
+    parameters on as a known client call's path. The forwarding calls themselves record no call, site or count.
+
+    Not a wrapper: a function with a rest parameter, one whose forwarding calls disagree on the parameter or the verb, one
+    whose path parameter is optional or has a default, one with more than `SITE_ARGS_MAX` parameters, or one that is no
+    `_wrapper_name` or whose name is no `WRAPPER_NAME`. `min_args` is the parameters with no `?` and no default, `max_args` all
+    of them."""
+    for scope in scopes.values():
+        fn = scope.method
+        if not scope.forwards or fn is None or scope.rest or not 0 < scope.total <= SITE_ARGS_MAX:
+            continue
+        name = _wrapper_name(walk, fn)
+        chosen = set(scope.forwards)
+        if len(chosen) != 1 or not WRAPPER_NAME.fullmatch(name):
+            continue
+        index, verb = next(iter(chosen))
+        if verb not in ROUTE_METHODS or any(p.index == index and p.optional for p in scope.params.values()):
+            continue
+        found.wrappers.append(Wrapper(name, index, scope.required, scope.total, verb, walk.line(fn.start_point[0])))
 
 
 def _lookup(ctx: Ctx, ids: list[str]) -> str | None:

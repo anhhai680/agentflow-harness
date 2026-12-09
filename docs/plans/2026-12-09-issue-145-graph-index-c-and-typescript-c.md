@@ -761,7 +761,7 @@ Expected: PASS
   - The verb is the client verb upper-cased, or `_fetch_method`'s answer (which may be `ANY`).
   - The leading operands before `p` may be holes or refs (`this.baseUrl + url`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 BASE = '''import { HttpClient } from "@angular/common/http";
@@ -793,19 +793,19 @@ def test_a_planted_get_with_every_arity_stays_bounded(exact):
 
 (`get` with 9 parameters has more than `SITE_ARGS_MAX`, so it gives no wrapper.)
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax.py -k "wrapper or planted" --import-mode=prepend -q`
 Expected: FAIL
 
-- [ ] **Step 3: Implement the wrapper rules**
+- [x] **Step 3: Implement the wrapper rules**
 
-- [ ] **Step 4: Run the TS/JS syntax tests**
+- [x] **Step 4: Run the TS/JS syntax tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 5
 

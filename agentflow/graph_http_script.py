@@ -88,6 +88,7 @@ from agentflow.graph_paths_script import (
     constants,
     first_arguments,
     invoked_name,
+    wrappers,
 )
 
 GRPC_RECEIVERS = 256  # client names kept for one file; one more is one skip
@@ -165,6 +166,7 @@ def read(walk, root, imports: Sequence[Import], receivers: Mapping[str, tuple[st
         else:
             stack.extend((c, None, fn, cls) for c in reversed(children))
     _grpc(walk, root, imports, found)
+    wrappers(walk, paths.scopes, found)
     found.sites.extend(site for start, site in sites if start not in paths.helpers)
     return found
 
@@ -783,9 +785,11 @@ def _call(walk, node, calls_on: bool, receivers: Mapping[str, tuple[str, ...]], 
 
 
 def _client(walk, node, args, fetch: bool, method: str, found: Found, ctx: Ctx, sites: list[tuple[int, CallSite]]) -> None:
-    """A known client call. A path that is pending (a reference, a local or a helper call) is a call site with the call's verb.
-    A K3c path expression with nothing pending is a call as K3c read it. Any other expression is a call only when it is a
-    local bound to a literal; otherwise it is counted `calls_unresolved`."""
+    """A known client call. A path that is the enclosing function's parameter (after leading holes and references only) is a
+    forwarding call: it records nothing but the function's candidacy as a wrapper (`graph_paths_script.wrappers`). A path that
+    is pending (a reference, a local or a helper call) is a call site with the call's verb. A K3c path expression with nothing
+    pending is a call as K3c read it. Any other expression is a call only when it is a local bound to a literal; otherwise it
+    is counted `calls_unresolved`."""
     items, _ = _items(args, 2)
     if not items:
         return
@@ -793,6 +797,10 @@ def _client(walk, node, args, fetch: bool, method: str, found: Found, ctx: Ctx, 
     if fetch:
         method = _fetch_method(walk, items[1] if len(items) > 1 else None)
     path = argument(walk, first, ctx)
+    if path is not None and path.forwards is not None and ctx.scope is not None and method in ROUTE_METHODS \
+            and first.type != "spread_element":
+        ctx.scope.forwards.append((path.forwards, method))  # the function passes its parameter on: a wrapper, no call
+        return
     if path is not None and path.pending and first.type != "spread_element":
         parts = clean_parts(path.parts) if method in ROUTE_METHODS else None
         if parts is None:

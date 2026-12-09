@@ -612,7 +612,8 @@ def test_a_known_client_call_whose_path_is_no_reference_is_counted_unresolved(ex
     src = ('import axios from "axios";\nfunction f(url: string, urls: string[], ...rest: string[]) {\n'
            '  axios.get(url); axios.get(urls[0]); axios.get(...rest); fetch(make(1, 2, 3, 4, 5, 6, 7, 8, 9));\n}\n')
     f = _http(exact, "typescript", src, "u.ts")
-    assert f.calls == () and f.sites == () and f.notes == ("calls_unresolved: 4",)
+    # `axios.get(url)` passes the parameter on: a forwarding call, which records nothing (and `f` has a rest parameter, so no wrapper)
+    assert f.calls == () and f.sites == () and f.wrappers == () and f.notes == ("calls_unresolved: 3",)
 
 
 def test_a_spread_argument_records_no_site(exact):
@@ -704,3 +705,51 @@ def test_javascript_reads_the_same_constants_and_sites(exact):
     f = _http(exact, "javascript", src, "j.js")
     assert [(c.name, c.value) for c in f.consts] == [("K.a", "/v1/a")]
     assert f.sites == (CallSite("", "GET", (Arg(0, (ref("U.P"), Part("text", "/"), HOLE)),), 3),)
+
+
+BASE = '''import { HttpClient } from "@angular/common/http";
+export class BaseService {
+  constructor(private http: HttpClient) {}
+  baseUrl = "";
+  get(url: string) { return this.http.get(this.baseUrl + url); }
+  post(url: string, body?: unknown) { return this.http.post(url, body); }
+  suffix(url: string) { return this.http.get(url + "/x"); }
+  rest(...urls: string[]) { return this.http.get(urls[0]); }
+}
+export function load(path: string) { return fetch(path, { method: "DELETE" }); }
+export const remove = (path: string, opts = {}) => fetch(path, { method: "PATCH" });
+export const any = (path: string, init: RequestInit) => fetch(path, init);
+'''
+
+
+def test_ts_wrappers(exact):
+    f = _http(exact, "typescript", BASE, "base.service.ts")
+    assert {(w.name, w.index, w.min_args, w.max_args, w.verb) for w in f.wrappers} == {
+        ("get", 0, 1, 1, "GET"), ("post", 0, 1, 2, "POST"), ("load", 0, 1, 1, "DELETE"),
+        ("remove", 0, 1, 2, "PATCH"), ("any", 0, 2, 2, "ANY")}
+    assert [(c.method, c.path) for c in f.calls] == [("GET", "/x")] and f.sites == ()
+
+
+def test_a_planted_get_with_every_arity_stays_bounded(exact):
+    src = "".join(f"export class G{n} {{ get(a: string{''.join(f', b{i}?: number' for i in range(n))}) {{ return fetch(a); }} }}\n"
+                  for n in range(9))
+    f, took = _timed(exact, "typescript", src.encode())
+    assert took < LINEAR_S and {(w.name, w.min_args, w.max_args) for w in f.wrappers} == {("get", 1, 1 + n) for n in range(8)}
+
+
+def test_a_rest_parameter_a_default_path_and_a_nested_function_are_no_wrapper(exact):
+    src = ('export function a(...p: string[]) { return fetch(p); }\n'
+           'export function b(p = "/x") { return fetch(p); }\n'
+           'export function c(p: string) { const d = (q: string) => fetch(q); return fetch(p); }\n'
+           'export function e(p: string, q: string) { fetch(p); return fetch(q); }\n'
+           'function f({ p }: { p: string }, q: string) { return fetch(q); }\n'
+           'class K { constructor(p: string) { fetch(p); } }\n')
+    f = _http(exact, "typescript", src)
+    assert {(w.name, w.index, w.min_args, w.max_args) for w in f.wrappers} == {("c", 0, 1, 1), ("f", 1, 2, 2)}
+
+
+def test_a_javascript_wrapper_and_a_function_expression_wrapper(exact):
+    src = ('const fx = function (path, opts) { return fetch(path, opts); };\n'
+           'export default class S { post(u) { return axios.post(u); } }\n')
+    f = _http(exact, "javascript", 'import axios from "axios";\n' + src, "j.js")
+    assert {(w.name, w.verb) for w in f.wrappers} == {("fx", "ANY"), ("post", "POST")}
