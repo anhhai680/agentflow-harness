@@ -2834,6 +2834,65 @@ def test_a_dir_node_panel_offers_expand_and_any_other_keyed_node_keeps_neighbour
     assert js(GM, "panelActions(args, [], [], [])", table) == [{"label": "Copy key", "go": {"copy": ENTITY_ID}}, {"label": "Expand", "go": {"expand": ENTITY_ID}}]
 
 
+def test_show_the_n_places_is_offered_only_for_a_listed_non_target_entity_with_uses():
+    rows = [{"id": ENTITY_ID}]
+    table = {"kind": "table", "key": ENTITY_ID, "source": "schema", "uses": 3, "attrs": {}}
+    show = {"label": "Show the 3 places", "go": {"entity": ENTITY_ID}}
+    copy_expand = [{"label": "Copy key", "go": {"copy": ENTITY_ID}}, {"label": "Expand", "go": {"expand": ENTITY_ID}}]
+    call = "panelActions(args.node, [], [], [], args.domain)"
+    assert js(GM, call, {"node": table, "domain": {"target": "", "rows": rows}}) == [show, *copy_expand]
+    one = js(GM, call, {"node": {**table, "uses": 1}, "domain": {"target": "", "rows": rows}})
+    assert one[0]["label"] == "Show the 1 place"
+    for node, domain in (
+        (table, {"target": ENTITY_ID, "rows": rows}),              # the target (D4)
+        (table, {"target": "", "rows": []}),                       # not in the Entity list (D6)
+        ({**table, "uses": 0}, {"target": "", "rows": rows}),      # zero (D7)
+        ({**table, "uses": "3"}, {"target": "", "rows": rows}),    # not a whole number
+        ({**table, "source": ""}, {"target": "", "rows": rows}),   # not a Domain entity
+        ({**table, "repo": "api"}, {"target": "", "rows": rows}),  # a sibling's node: no buttons at all
+    ):
+        assert show not in js(GM, call, {"node": node, "domain": domain})
+    assert js(GM, "panelActions(args, [], [], [])", table) == copy_expand  # no fifth argument: today's answer
+
+
+def test_the_entity_go_draws_that_entity_through_graph_set_entity():
+    got = js(GM, GRAPH_DOM + """var recorded = []; graphSetEntity = (row) => { recorded.push(row); };
+      graphUi.repo = 'r1'; graphUi.lists = {entities: {groups: args.groups}};
+      graphAct({entity: args.id}, null);
+      const first = recorded.slice();
+      graphAct({entity: 'r1:table:gone#x'}, null);
+      const second = recorded.slice();
+      graphUi.repo = 'r2';
+      graphAct({entity: args.id}, null);
+      [first, second, recorded]""", {"groups": ENTITY_GROUPS, "id": ENTITY_ID})
+    row = {"id": ENTITY_ID, "label": "orders", "repo": "r1"}
+    assert got == [[row], [row], [row]]  # an unlisted entity and another repository's answer draw nothing
+
+
+def test_the_panel_shows_used_in_n_places_as_text_in_every_paint():
+    run = GRAPH_DOM + """graphUi.repo = 'r1'; graphUi.view = 'domain'; graphUi.target = ''; graphUi.served = []; graphUi.live = [];
+      graphUi.lists = {entities: {groups: args.groups}}; graphLive = null;
+      const lines = (h) => walkAll(h).filter((n) => n.p && n.p['class'] === 'muted' && /^Used in /.test(n.p.text || '')).map((n) => n.p.text);
+      const buttons = (h) => walkAll(h).filter((n) => n.tag === 'button').map((n) => n.p.text);
+      const node = (uses) => ({kind: 'table', key: args.id, source: 'schema', uses: uses, attrs: {}});
+      const out = [];
+      api = async () => ({kind: 'table'});
+      let host = made('div'); let p = showPanel(node(3), host); out.push([lines(host), buttons(host)]); await p; out.push([lines(host), buttons(host)]);
+      host = made('div'); p = showPanel(node(1), host); await p; out.push([lines(host), buttons(host)]);
+      host = made('div'); p = showPanel(node(0), host); await p; out.push([lines(host), buttons(host)]);
+      api = async () => { throw new Error('boom'); };
+      host = made('div'); await showPanel(node(3), host); out.push([lines(host), buttons(host)]);
+      return out;"""
+    got = js_async(GM, "(async () => {" + run + "})()", {"groups": ENTITY_GROUPS, "id": ENTITY_ID})
+    assert got == [
+        [["Used in 3 places"], ["Close", "Show the 3 places", "Copy key", "Expand"]],
+        [["Used in 3 places"], ["Close", "Show the 3 places", "Copy key", "Expand"]],
+        [["Used in 1 place"], ["Close", "Show the 1 place", "Copy key", "Expand"]],
+        [[], ["Close", "Copy key", "Expand"]],
+        [["Used in 3 places"], ["Close", "Show the 3 places", "Copy key", "Expand"]],
+    ]
+
+
 def test_expanding_a_dir_asks_again_with_one_more_expand_and_replaces_the_map():
     got = js_async(GR, GRAPH_DOM + """var calls = [], out = made('div'); $ = () => out; history = {replaceState() {}};
       drawGraph = () => {}; api = async (path, body, repo) => { calls.push([path, repo]); return path.startsWith('/api/graph/choices') ? args : {nodes: [], edges: []}; };

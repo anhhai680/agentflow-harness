@@ -286,7 +286,7 @@ Commit: `git add agentflow/dashboard_ui/graph_map.js agentflow/tests/test_dashbo
 - Produces: `graphAct(go, node)` handles `go.entity` first (before `copy`): `const row = domainRows().find((r) => r.id === go.entity); if (row) return graphSetEntity(row); return;`.
 - Produces: `showPanel` passes `graphUi.view === "domain" ? { target: graphUi.target, rows: domainRows() } : undefined` as the fifth argument, and every `paint` shows, when `usesLine(node)` is not empty, `el("p", { class: "muted", text: "Used in 1 place" | "Used in <uses> places" })` right after the key line.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_show_the_n_places_is_offered_only_for_a_listed_non_target_entity_with_uses():
@@ -322,19 +322,19 @@ def test_the_panel_shows_used_in_n_places_as_text_in_every_paint():
     # paint still holds the line. No innerHTML write (the stub throws).
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "show_the_n_places or entity_go or used_in_n_places" --import-mode=prepend -q`
 Expected: FAIL (no button; `graphAct` sends `{entity}` to `graphGo`).
 
-- [ ] **Step 3: Implement C7 in `agentflow/dashboard_ui/graph.js`**, and extend `panelActions`'s comment with one sentence on the Domain button. The `more`/`call` rule at `:483` stays.
+- [x] **Step 3: Implement C7 in `agentflow/dashboard_ui/graph.js`**, and extend `panelActions`'s comment with one sentence on the Domain button. The `more`/`call` rule at `:483` stays.
 
-- [ ] **Step 4: Run the whole JS file and see it pass**
+- [x] **Step 4: Run the whole JS file and see it pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`
 Expected: all pass, including every existing `panelActions` case (called with four or fewer arguments) and the `innerHTML` scan.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit: `git add agentflow/dashboard_ui/graph.js agentflow/tests/test_dashboard_js.py` — "Offer Show the N places and a usage line in a domain entity's panel".
