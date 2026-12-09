@@ -533,7 +533,7 @@ Expected: PASS; `All checks passed!`
 - Consumes: `integrations.pending`, `integrations_run.switches`, `config_trust.run_hosts`, `claims.release`, `tracker.for_repo`, `state.list_runs`.
 - Produces: `settle_pending(cfg, repo) -> None` (never raises): takes `runs/host_writes.lock` non-blocking (skip the pass when held), and for each pending write whose host is on, does it (`claim_release` through `claims.release`; `issue_label_remove` through `tracker.for_repo(repo, cfg).remove_label`) and records `host_write_done`, or `host_write_failed(reason=<fixed text per exception class>)` at most once per hour per `(host, what, target)`. `pending_writes(repo) -> list[(run_id, event)]`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_cancel_with_github_off_owes_the_claim_release` — a backlog run holding a claim, GitHub turned off, `run_control.cancel`: `host_write_pending(host="github", what="claim_release", target=<item>)`, the claim ref still on the bare `origin`, fake `gh` log empty.
   - `test_release_label_owed` — a run with `issue_marked`, ended with GitHub off: `host_write_pending(what="issue_label_remove", target="7")`, no `gh` call.
   - `test_sweep_settles_after_switch_on` — GitHub back on, `settle_pending`: the claim ref is gone, the fake `gh` logged one `issue edit 7 --remove-label`, two `host_write_done`; a second sweep does nothing.
@@ -542,14 +542,14 @@ Expected: PASS; `All checks passed!`
   - `test_tracker_unsupported_once` — a run on `Hosts("github","azure_boards")` with `--issue 7`-free params but an `issue` param injected: `mark` then `link` record exactly one `tracker_unsupported(what="add_label")` and the fake `gh` logged nothing.
   - `test_pending_writes_lists_archived_runs` — an archived run's pending write is listed.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_issue_status.py agentflow/tests/test_integrations_run.py -k "owe or owed or sweep or unsupported or pending_writes"`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_issue_status.py agentflow/tests/test_integrations_run.py agentflow/tests/test_claim_runs.py agentflow/tests/test_module_queue.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`

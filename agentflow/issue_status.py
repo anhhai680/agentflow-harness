@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from agentflow import safeio, tracker
+from agentflow import integrations, integrations_run, safeio, tracker
 from agentflow.forge import HostError
 from agentflow.state import TERMINAL
 
@@ -29,12 +29,27 @@ def _failed(run: Run, action: str, exc: BaseException) -> None:
     run.emit("issue_status_failed", action=action, error=(str(exc) or type(exc).__name__)[:300])  # a retry per CI round
 
 
+def _host(run: Run, cfg: Config | None, what: str) -> tracker.Tracker | None:
+    """The run's tracker, or None for Azure Boards (not built yet): the first write it would have made, `what`, is
+    recorded once per run as `tracker_unsupported` and nothing is called. A tracker whose switch is off raises
+    `integrations.HostOff`, as `tracker.for_repo` does."""
+    host = tracker.for_repo(run.repo, cfg)
+    if not isinstance(host, integrations.UnbuiltTracker):
+        return host
+    if not any(e["type"] == "tracker_unsupported" for e in run.events.read()):
+        run.emit("tracker_unsupported", tracker=host.name, what=what)
+    return None
+
+
 def _add_label(run: Run, number: str, label: str, cfg: Config | None = None) -> bool:
-    """Add `label` to the issue, creating it first when GitHub does not have it. False after a failure was recorded."""
+    """Add `label` to the issue, creating it first when GitHub does not have it. False after a failure was recorded,
+    or when the tracker does not write (Azure Boards)."""
     try:
-        host = tracker.for_repo(run.repo, cfg)  # a host whose switch is off raises `HostOff`: a recorded failure
+        host = _host(run, cfg, "add_label")  # a host whose switch is off raises `HostOff`: a recorded failure
     except HostError as exc:
         _failed(run, "mark", exc)
+        return False
+    if host is None:
         return False
     try:
         host.add_label(run.repo, number, label)
@@ -91,7 +106,16 @@ def release(run: Run, cfg: Config | None = None) -> None:
         return
     number, label = str(marked["issue"]), str(marked["label"])
     try:
-        tracker.for_repo(run.repo, cfg).remove_label(run.repo, number, label)
+        host = _host(run, cfg, "remove_label")
+        if host is None:
+            return
+        host.remove_label(run.repo, number, label)
+    except integrations.HostOff as exc:
+        if exc.host == "github":  # GitHub is off: the label stays, and the sweep takes it off once GitHub is on
+            integrations_run.owe(run, "github", "issue_label_remove", number, label=label)
+        else:
+            _failed(run, "release", exc)
+        return
     except (HostError, OSError) as exc:
         _failed(run, "release", exc)
         return
@@ -101,14 +125,14 @@ def release(run: Run, cfg: Config | None = None) -> None:
 # --------------------------------------------------------------------------- link
 
 
-def _comment_link(run: Run, number: str, url: str, cfg: Config | None = None) -> str:
+def _comment_link(run: Run, number: str, url: str, host: tracker.Tracker) -> str:
     """An epic gets a comment with the PR's URL instead of a link, which would close it on merge."""
     body = (f"agentflow run `{run.id}` opened {url} for this issue.\n\n"
             "This issue has an epic label, so the pull request is not linked as closing it: "
             "merging it won't close this issue.\n")
     path = run.dir / LINK_FILE
     safeio.write_text(path, body)
-    tracker.for_repo(run.repo, cfg).comment(run.repo, number, path)
+    host.comment(run.repo, number, path)
     return "comment"
 
 
@@ -124,9 +148,12 @@ def link(run: Run, cfg: Config | None = None) -> None:
     if not opened or any(e["type"] == "issue_linked" for e in events):
         return
     number, url = str(params["issue"]), str(opened[-1]["url"])
+    epic = bool(params.get("issue_epic"))
     try:
-        how = (_comment_link(run, number, url, cfg) if params.get("issue_epic")
-               else tracker.for_repo(run.repo, cfg).link_pr(run.repo, number, url))
+        host = _host(run, cfg, "comment" if epic else "link_pr")
+        if host is None:
+            return
+        how = _comment_link(run, number, url, host) if epic else host.link_pr(run.repo, number, url)
     except (HostError, OSError, ValueError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
         _failed(run, "link", exc)
         return

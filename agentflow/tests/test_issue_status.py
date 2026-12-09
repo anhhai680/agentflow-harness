@@ -673,12 +673,16 @@ def test_mark_with_github_off_is_a_recorded_failure(flow_repo, gh):
     assert len(calls(gh)) == before
 
 
-def test_release_with_github_off_is_a_recorded_failure(flow_repo, gh):
+def test_release_label_owed(flow_repo, gh):
     run = begin(flow_repo)
+    before = len(calls(gh))
     run_control.cancel(run, by="me", cfg=github_off(flow_repo.cfg), grace_s=0)
-    assert parked_failures(flow_repo, run, "release") == [integrations.PARKED_LINE["github"]]
-    assert not flow_repo.events(run, "issue_released")
-    assert not removes(gh)
+    pending = flow_repo.events(run, "host_write_pending")
+    assert [(e["host"], e["what"], e["target"]) for e in pending] == [("github", "issue_label_remove", "7")]
+    assert not flow_repo.events(run, "issue_status_failed") and not flow_repo.events(run, "issue_released")
+    assert len(calls(gh)) == before and not removes(gh)
+    issue_status.release(run, github_off(flow_repo.cfg))  # asked again: it is owed once
+    assert len(flow_repo.events(run, "host_write_pending")) == 1
     run.refresh()
     assert run.state["status"] == "cancelled"
 
@@ -691,3 +695,26 @@ def test_link_with_github_off_is_a_recorded_failure(flow_repo, gh):
     assert parked_failures(flow_repo, run, "link") == [integrations.PARKED_LINE["github"]]
     assert not flow_repo.events(run, "issue_linked")
     assert len(calls(gh)) == before
+
+
+# --------------------------------------------------------------------------- Azure Boards is not built yet (issue 156)
+
+
+def boards(cfg):
+    """`cfg` for a GitHub repository whose tracker is Azure Boards, with both switches on."""
+    return dataclasses.replace(cfg, hosts=integrations.Hosts("github", "azure_boards"),
+                               switches=integrations.Switches(github=True, azure_devops=True))
+
+
+def test_tracker_unsupported_once(flow_repo, gh):
+    run = begin(flow_repo)
+    run.emit("pr_opened", url=PR_URL, key="ship/finish")
+    cfg, before = boards(flow_repo.cfg), len(calls(gh))
+    issue_status.mark(cfg, run)
+    issue_status.link(run, cfg)
+    issue_status.release(run, cfg)
+    unsupported = flow_repo.events(run, "tracker_unsupported")
+    assert [(e["tracker"], e["what"]) for e in unsupported] == [("azure_boards", "add_label")]
+    assert len(calls(gh)) == before  # no call reached GitHub
+    assert not flow_repo.events(run, "issue_status_failed") and not flow_repo.events(run, "issue_linked")
+    assert len(flow_repo.events(run, "issue_marked")) == 1  # only the first, GitHub-tracker mark

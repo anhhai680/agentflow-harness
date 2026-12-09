@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import dataclasses
+import fcntl
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import test_claim_runs
+import test_issue_status
 import yaml
 from conftest import run_git, user_config_file
 
-from agentflow import integrations_run, layers
+from agentflow import claim_sync, claims, integrations, integrations_run, layers, run_control
 from agentflow.config import load_config
 from agentflow.integrations import (
     DEFAULT_SWITCHES,
@@ -20,6 +25,8 @@ from agentflow.integrations import (
     Parked,
     Switches,
 )
+from agentflow.pipeline import RunOptions, start
+from agentflow.state import runs_root
 
 AZURE_URL = "https://dev.azure.com/contoso/Fabrikam/_git/r"
 
@@ -225,3 +232,129 @@ def test_parked_fails_closed_on_a_broken_user_file(pack_repo_python):
     write_user("github:\n  enabled: maybe\n")
     with pytest.raises(layers.LayerError):
         integrations_run.parked(cfg, pack_repo_python)
+
+
+# --------------------------------------------------------------------------- owed writes and the sweep (issue 156)
+
+# Fixtures and helpers of the two files that already run whole runs against a bare `origin` and the fake `gh`.
+cflow = test_claim_runs.cflow
+gh = test_issue_status.gh
+calls = test_issue_status.calls
+removes = test_issue_status.removes
+LABEL = test_issue_status.LABEL
+
+
+def github(on: bool) -> None:
+    """The user file's switches now: GitHub `on` (Azure DevOps takes the other value, since one must stay on)."""
+    write_user(f"github:\n  enabled: {str(on).lower()}\nazure_devops:\n  enabled: {str(not on).lower()}\n")
+
+
+def github_off(cfg):
+    return dataclasses.replace(cfg, switches=Switches(github=False, azure_devops=True))
+
+
+def owing(cflow):
+    """A backlog run on a claimed item with a marked issue, cancelled while GitHub is off: `(cfg, root, run)`."""
+    cfg, root = cflow.cfg, cflow.repo.root
+    run = start(cfg, root, "feature", {"module": "b"}, RunOptions())
+    run.emit("issue_marked", issue="7", label=LABEL, commented=False)
+    run_control.cancel(run, "me", cfg=github_off(cfg), grace_s=0)
+    return cfg, root, run
+
+
+def kinds(run, *types: str) -> list[tuple]:
+    return [(e["type"], e["what"], e["target"]) for e in run.events.read() if e["type"] in types]
+
+
+def test_cancel_with_github_off_owes_the_claim_release(cflow, gh):
+    cfg, root, run = owing(cflow)
+    pending = [e for e in run.events.read() if e["type"] == "host_write_pending" and e["what"] == "claim_release"]
+    assert [(e["host"], e["target"]) for e in pending] == [("github", "b")]
+    assert claims.read(cfg, root, "b") is not None  # the ref is still on `origin`
+    assert run.refresh()["claim"]["released"] is False
+    assert calls(gh) == []
+    # a second end-of-run pass owes nothing new, and release_merged pushes nothing while GitHub is off
+    assert claim_sync.release_merged(github_off(cfg), root) == []
+    claim_sync.release_run(github_off(cfg), run, "cancelled")
+    assert len(kinds(run, "host_write_pending")) == 2  # the claim and the label, once each
+    assert claims.read(cfg, root, "b") is not None
+
+
+def test_sweep_settles_after_switch_on(cflow, gh):
+    cfg, root, run = owing(cflow)
+    github(False)
+    integrations_run.settle_pending(cfg, root)  # GitHub is still off: nothing is done
+    assert not kinds(run, "host_write_done") and claims.read(cfg, root, "b") is not None
+    github(True)
+    integrations_run.settle_pending(cfg, root)
+    assert claims.read(cfg, root, "b") is None
+    assert removes(gh) == [["issue", "edit", "7", "--remove-label", LABEL]]
+    assert kinds(run, "host_write_done") == [
+        ("host_write_done", "claim_release", "b"),
+        ("host_write_done", "issue_label_remove", "7"),
+    ]
+    assert run.refresh()["claim"]["released"] is True
+    assert [e["reason"] for e in run.events.read() if e["type"] == "claim_released"] == ["cancelled"]
+    assert len([e for e in run.events.read() if e["type"] == "issue_released"]) == 1
+    assert integrations.pending(run.events.read()) == []
+    before = len(calls(gh))
+    integrations_run.settle_pending(cfg, root)  # a second sweep does nothing
+    assert len(calls(gh)) == before and len(kinds(run, "host_write_done")) == 2
+
+
+def test_sweep_failure_is_recorded_hourly(cflow, gh, monkeypatch):
+    cfg, root, run = owing(cflow)
+    github(True)
+    monkeypatch.setenv("FAKE_GH_FAIL_ON", "issue edit")
+    integrations_run.settle_pending(cfg, root)
+    failed = [e for e in run.events.read() if e["type"] == "host_write_failed"]
+    assert [(e["host"], e["what"], e["target"]) for e in failed] == [("github", "issue_label_remove", "7")]
+    assert failed[0]["reason"] and "issue edit" not in failed[0]["reason"]  # a fixed text, never the host's reply
+    assert len(kinds(run, "host_write_done")) == 1  # the claim release went through
+    assert integrations.pending(run.events.read())[0]["what"] == "issue_label_remove"  # still owed
+    integrations_run.settle_pending(cfg, root)  # within the hour: tried, but not recorded again
+    assert len([e for e in run.events.read() if e["type"] == "host_write_failed"]) == 1
+    assert len(removes(gh)) == 2
+    later = datetime.now(UTC) + timedelta(hours=2)
+    monkeypatch.setattr(integrations_run, "_now", lambda: later)
+    integrations_run.settle_pending(cfg, root)
+    assert len([e for e in run.events.read() if e["type"] == "host_write_failed"]) == 2
+    monkeypatch.delenv("FAKE_GH_FAIL_ON")
+    integrations_run.settle_pending(cfg, root)  # GitHub answers again: the label comes off
+    assert integrations.pending(run.events.read()) == []
+
+
+def test_sweep_lock_is_non_blocking(cflow, gh):
+    cfg, root, run = owing(cflow)
+    github(True)
+    path = runs_root(root) / "host_writes.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)  # another holder is sweeping
+        integrations_run.settle_pending(cfg, root)  # returns at once
+    assert not kinds(run, "host_write_done", "host_write_failed")
+    assert claims.read(cfg, root, "b") is not None and calls(gh) == []
+
+
+def test_pending_writes_lists_archived_runs(cflow, gh):
+    cfg, root, run = owing(cflow)
+    run_control.archive(run, "me", cfg=github_off(cfg))
+    assert run.refresh()["archived"]
+    found = integrations_run.pending_writes(root)
+    assert [(run_id, e["what"], e["target"]) for run_id, e in found] == [
+        (run.id, "claim_release", "b"),
+        (run.id, "issue_label_remove", "7"),
+    ]
+
+
+def test_a_queue_tick_settles_the_owed_writes_and_says_so(cflow, gh):
+    from agentflow import module_queue
+
+    cfg, root, run = owing(cflow)
+    github(True)
+    said: list[str] = []
+    module_queue._settle_owed(cfg, root, said.append)
+    assert said == ["host writes: 2 owed writes done now that the host is on"]
+    assert claims.read(cfg, root, "b") is None
+    module_queue._settle_owed(cfg, root, said.append)  # nothing owed: nothing said
+    assert len(said) == 1

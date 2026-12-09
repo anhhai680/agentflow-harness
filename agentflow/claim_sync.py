@@ -26,7 +26,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import backlog_writes, claims, gitops, pack, work_source
+from agentflow import backlog_writes, claims, gitops, integrations_run, pack, work_source
 from agentflow.backlog_file import BacklogItem
 from agentflow.config import CLAIM_STEP_ID, Config, backlog_path
 from agentflow.hitl import raise_hitl
@@ -46,7 +46,7 @@ CLAIM_STATUS = {"running": "running", "refining": "running", "waiting_human": "w
                 "done": "waiting"}
 RELEASED_BY = ("failed", "cancelled")
 
-__all__ = ["CLAIM_STATUS", "record", "release_merged", "release_run", "release_start", "start", "sync", "sync_quietly",
+__all__ = ["CLAIM_STATUS", "record", "release_merged", "release_owed", "release_run", "release_start", "start", "sync", "sync_quietly",
            "target"]
 
 
@@ -331,17 +331,26 @@ def _claim_again(cfg: Config, run: Run, state: dict, item: str, phase: str, key:
     return True
 
 
+def _run_claim(run: Run, row: dict) -> claims.Claim:
+    """The claim `row` (the run's `state["claim"]`) says the run holds."""
+    return claims.Claim(item=str(row["item"]), run=run.id, lane="", phase="", status="", by="", started="", updated="",
+                        sha=str(row.get("sha") or ""))
+
+
 def release_run(cfg: Config, run: Run, reason: str) -> None:
     """Release the run's claim (a leased delete on the sha it holds) and record `claim_released` with `reason`.
     Never raises: a failure is `claim_release_failed`, tried again by `release_merged` (the Board's refresh, a CI
     watch, an archive), since an ended run gets no further `sync`. A claim another clone holds now is not the run's
-    to delete: it is recorded as `claim_lost`, and stays."""
+    to delete: it is recorded as `claim_lost`, and stays. A run on a GitHub `origin` while GitHub is off does not
+    push: the release is owed (`host_write_pending`) and the sweep does it once GitHub is on."""
     row = _row(run.refresh())
     if row is None or row.get("released"):
         return
     item = str(row["item"])
-    held = claims.Claim(item=item, run=run.id, lane="", phase="", status="", by="", started="", updated="",
-                        sha=str(row.get("sha") or ""))
+    if integrations_run.github_off(cfg, run):
+        integrations_run.owe(run, "github", "claim_release", item, reason=reason)
+        return
+    held = _run_claim(run, row)
     repo = Path(run.repo)
     try:
         claims.release(cfg, repo, held)
@@ -355,6 +364,27 @@ def release_run(cfg: Config, run: Run, reason: str) -> None:
         run.emit("claim_release_failed", item=item, error=_error(exc))
         return
     run.emit("claim_released", item=item, reason=reason)
+
+
+def release_owed(cfg: Config, run: Run, reason: str) -> None:
+    """The sweep's half of an owed `claim_release` (`integrations_run.settle_pending`): release the run's claim under
+    its claim lock and record `claim_released`. A claim that is gone, already released or lost is nothing owed. A
+    claim another clone holds is recorded as `claim_lost` and is nothing owed either. Every other failure is raised
+    for the sweep to record: `claims.Lost` when the run's own claim moved again, `claims.Unreachable` and
+    `claims.HostRefused` for `origin`."""
+    with _serial(run):
+        row = _row(run.refresh())
+        if row is None or row.get("released") or row.get("lost"):
+            return
+        held, repo = _run_claim(run, row), Path(run.repo)
+        try:
+            claims.release(cfg, repo, held)
+        except claims.Lost as exc:
+            if claims.own(repo, held.sha, run.id, exc.claim):
+                raise
+            run.emit("claim_lost", item=held.item, why=_error(exc))
+            return
+        run.emit("claim_released", item=held.item, reason=reason)
 
 
 # --------------------------------------------------------------------------- a merged item
@@ -413,6 +443,8 @@ def release_merged(cfg: Config, repo: Path, fetch: bool = False) -> list[str]:
     try:
         repo = Path(repo)
         if backlog_path(cfg.work_source) is None:
+            return released
+        if integrations_run.github_off(cfg):  # a GitHub `origin` is not pushed to while GitHub is off
             return released
         runs = _candidates(repo)
         if not runs:

@@ -153,6 +153,7 @@ from agentflow import (
     folders,
     graph_view,
     hitl,
+    integrations_run,
     layers,
     module_queue,
     pack,
@@ -764,6 +765,10 @@ def _refresh(snap: Snapshot, ctx: RepoContext) -> None:
         worktree_cleanup_run.sweep(ctx.cfg, ctx.repo)
     except Exception as exc:
         _say(snap, ctx, f"worktree cleanup failed: {doctor.printable(exc)}")
+    try:  # its own try too: the writes a host that was off still owes
+        integrations_run.settle_pending(ctx.cfg, ctx.repo)
+    except Exception as exc:
+        _say(snap, ctx, f"owed host writes failed: {doctor.printable(exc)}")
 
 
 def refresh_once(server: DashboardServer, ctx: RepoContext | None = None) -> None:

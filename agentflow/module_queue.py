@@ -1154,6 +1154,21 @@ def _sweep_worktrees(cfg: Config, repo: Path, say: Callable[[str], None]) -> Non
         say(f"worktrees: the sweep failed: {type(exc).__name__}: {_first_line(str(exc))}")
 
 
+def _settle_owed(cfg: Config, repo: Path, say: Callable[[str], None]) -> None:
+    """One sweep of the writes a host that was off still owes (`integrations_run.settle_pending`): says how many it
+    did. Never raises: a sweep that fails must not stop the modules."""
+    from agentflow import integrations_run
+
+    try:
+        before = len(integrations_run.pending_writes(repo))
+        integrations_run.settle_pending(cfg, repo)
+        done = before - len(integrations_run.pending_writes(repo))
+        if done > 0:
+            say(f"host writes: {done} owed write{'s' if done != 1 else ''} done now that the host is on")
+    except Exception as exc:  # noqa: BLE001 - the queue goes on with its modules
+        say(f"host writes: the sweep failed: {type(exc).__name__}: {_first_line(str(exc))}")
+
+
 def usage_hold(cfg: Config) -> str | None:
     """Why no new run may start now: the usage window's reason (`governor.start_gate`), or None. It reads the `usage`
     keys afresh, so `usage.governor: off` frees the queue and the Backlog with no restart. It fails open: a governor
@@ -1204,6 +1219,7 @@ def run_queue(
                     _sweep_worktrees(cfg, repo, say)
                     for module in queue_tick(cfg, repo, max_parallel, start, log=say, hold=hold):
                         say(f"started {module}")
+                _settle_owed(cfg, repo, say)  # every tick, a parked repository's too: it is the way an owed write ends
                 hitl.remind_due(cfg, repo, datetime.now(UTC))  # waits past `hitl.remind_after_h` are notified again
                 for run_id in preflight.recheck_waiting(cfg, repo, log=say):  # a fixed machine ends its wait
                     say(f"{run_id}: the machine checks pass now, so the runner approved its environment stop")
