@@ -379,3 +379,125 @@ def test_the_frontend_store_offers_no_endpoints_and_the_gateway_both(make):
     assert offer.endpoints == ask.endpoints
     first = [e for e in offer.endpoints if e.path == "envoy.yaml"][0]
     assert (first.match, first.prefix, first.rewrite, first.cluster) == ("prefix", "/v1/b-x", "/v1/bff-x", "bff-service")
+
+
+# --- the flow across a gateway (Task 8) ---
+
+FRONTEND_ENTRY = "src/pages/orders.tsx"   # the file of the React Router screen /orders (`flow` takes no `screen:` key); Task 11 reuses it
+REWRITTEN = "gateway prefix /v1/b-x to bff-service rewrite /v1/bff-x"   # the cleaner turns an arrow into `_`
+
+
+def _flow(capsys, repo, target, *extra):
+    from test_graph_k9d import flow_json
+
+    return flow_json(capsys, repo, target, *extra)
+
+
+def _outline(capsys, repo, target):
+    from test_graph_k9d import cli
+
+    return cli(capsys, repo, "flow", target)[1]
+
+
+def _node_id(repo, name, path):
+    from test_graph_build import read
+
+    found = read(repo, lambda conn: [row[0] for row in conn.execute(
+        "SELECT id FROM nodes WHERE kind = 'route' AND name = ? AND path = ?", (name, path))])
+    assert len(found) == 1
+    return found[0]
+
+
+def _labels(reply):
+    return [(n["repo"], n["label"]) for n in reply["nodes"]]
+
+
+def test_flow_crosses_the_gateway_to_the_bff_handler(make, capsys):   # success criterion 2
+    topo = make()
+    reply = _flow(capsys, topo.repos["frontend"], FRONTEND_ENTRY, "--depth", "8")   # the handler is 5 layers in
+    labels = _labels(reply)
+    assert ("gateway", REWRITTEN) in labels
+    assert ("bff", "route GET /v1/bff-x/list") in labels
+    bff = {n["label"] for n in reply["nodes"] if n["repo"] == "bff"}
+    assert not [label for label in bff if "/v2/orders" in label]
+    # `:` matches any segment (`same_template`), so the parameter route `/v1/bff-x/{id}` is kept for a call to `list`
+    assert "route GET /v1/bff-x/_" in bff
+    assert any(n["repo"] == "bff" and n["label"].startswith("symbol") for n in reply["nodes"])   # the handler
+    out = _outline(capsys, topo.repos["frontend"], FRONTEND_ENTRY)
+    assert "declared frontend -> gateway" in out and "declared gateway -> bff" in out
+
+
+def _add_other_route(dirs):
+    path = dirs["bff"] / "Api" / "Orders.cs"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        '    [HttpGet("{id}")]', '    [HttpGet("other")]\n    public string Other()\n    {\n        return "x";\n    }\n\n    [HttpGet("{id}")]'),
+        encoding="utf-8")
+
+
+def test_the_entering_call_filters_the_routes_after_the_rewrite(make, capsys):
+    topo = make(prepare=_add_other_route)
+    from_call = {n["label"] for n in _flow(capsys, topo.repos["frontend"], FRONTEND_ENTRY, "--depth", "8")["nodes"]
+                 if n["repo"] == "bff"}
+    assert "route GET /v1/bff-x/list" in from_call and "route GET /v1/bff-x/other" not in from_call
+    start = _node_id(topo.repos["gateway"], B_X, "envoy.yaml")
+    from_endpoint = {n["label"] for n in _flow(capsys, topo.repos["gateway"], start)["nodes"] if n["repo"] == "bff"}
+    assert {"route GET /v1/bff-x/list", "route GET /v1/bff-x/other"} <= from_endpoint
+
+
+def test_flow_stops_at_the_endpoint_without_the_second_line(make, capsys):
+    topo = make(calls=("frontend -> gateway",))
+    reply = _flow(capsys, topo.repos["frontend"], FRONTEND_ENTRY)
+    assert ("gateway", REWRITTEN) in _labels(reply)
+    assert not [n for n in reply["nodes"] if n["repo"] == "bff"]
+    assert "declared gateway -> bff" not in _outline(capsys, topo.repos["frontend"], FRONTEND_ENTRY)
+
+
+def test_a_flow_started_at_the_endpoint_follows_every_row(make, capsys):
+    topo = make()
+    start = _node_id(topo.repos["gateway"], B_X, "envoy.yaml")
+    reply = _flow(capsys, topo.repos["gateway"], start)
+    bff = {n["label"] for n in reply["nodes"] if n["repo"] == "bff"}
+    assert {"route GET /v1/bff-x/list", "route GET /v1/bff-x/_"} <= bff
+
+
+def test_two_endpoints_on_one_json_line_follow_only_their_own_rows(make, capsys):   # Decision 68
+    topo = make(calls=(*HOPS, "gateway -> svc-a"))
+    gateway = topo.repos["gateway"]
+    first = _flow(capsys, gateway, _node_id(gateway, B_X, "edge.envoy.json"))
+    assert {n["repo"] for n in first["nodes"]} == {"", "bff"}
+    sep = [n for n in graph_store_names(gateway) if n.endswith(":/v2/orders")]
+    assert len(sep) == 1
+    second = _flow(capsys, gateway, _node_id(gateway, sep[0], "edge.envoy.json"))
+    assert {n["repo"] for n in second["nodes"]} == {"", "svc-a"}
+
+
+def graph_store_names(repo):
+    from test_graph_build import read
+
+    return read(repo, lambda conn: [row[0] for row in conn.execute(
+        "SELECT name FROM nodes WHERE kind = 'route' AND path = 'edge.envoy.json'")])
+
+
+def test_a_call_covered_only_by_a_proposal_leaves_the_repository(make, capsys):   # Decision 64
+    topo = make(calls=())
+    reply = _flow(capsys, topo.repos["frontend"], FRONTEND_ENTRY)
+    assert not [n for n in reply["nodes"] if n["repo"]]
+    assert "-> leaves repository" in _outline(capsys, topo.repos["frontend"], FRONTEND_ENTRY)
+
+
+def test_inside_a_run_the_flow_stops_at_the_first_link(make, capsys, monkeypatch):
+    topo = make()
+    monkeypatch.setenv("AGENTFLOW_RUN", "20261206-0900-x")
+    reply = _flow(capsys, topo.repos["frontend"], FRONTEND_ENTRY)
+    assert not [n for n in reply["nodes"] if n["repo"]]
+    assert not [e for e in reply["edges"] if e["evidence"] == "declared"]
+
+
+def test_flow_json_adds_no_field(make, capsys):
+    topo = make()
+    crossed = _flow(capsys, topo.repos["frontend"], FRONTEND_ENTRY, "--depth", "8")
+    assert any(e["evidence"] == "declared" for e in crossed["edges"])
+    for kind in ("nodes", "edges"):
+        assert len({frozenset(item) for item in crossed[kind]}) == 1   # one shape, the same as before K9d-topology
+    assert set(crossed["nodes"][0]) == {"id", "repo", "kind", "label", "path", "line", "key", "layer", "leaves", "branches", "cut"}
+    assert set(crossed["edges"][0]) == {"src", "src_repo", "dst", "dst_repo", "kind", "confidence", "proposed", "grain", "evidence"}

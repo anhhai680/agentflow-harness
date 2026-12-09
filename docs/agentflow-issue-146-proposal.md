@@ -192,14 +192,15 @@ a line; Decision 68):
 - When the flow starts at the endpoint (`graph flow "gw:prefix:/v1/b-x"` in the gateway repository), every row of the
   endpoint is followed, under the budget.
 
-The outline prints a gateway node as `gateway <match> <prefix> -> <cluster> [rewrite <rewrite>]`, and the crossing
-edges as K9d-flow prints them (`link http`, `declared <consumer> -> <provider>`):
+The outline prints a gateway node as `gateway <match> <prefix> to <cluster> [rewrite <rewrite>]` (it says
+`to`, not an arrow, because `graph_diagram.clean` turns `>` into `_` in every label), and the crossing edges as
+K9d-flow prints them (`link http`, `declared <consumer> -> <provider>`):
 
 ```
 route GET /orders                                src/pages/orders.tsx:4    (index 1a2b3c4d, 2026-12-09)
 `- handled_by OrdersPage                         src/pages/orders.tsx:6    (exact)
    `- http  calls GET /v1/b-x/list               src/api/orders.ts:12      (heuristic)
-      `- link http  [gateway] gateway prefix /v1/b-x -> bff-service rewrite /v1/bff-x  envoy.yaml:40  (heuristic, declared frontend -> gateway)
+      `- link http  [gateway] gateway prefix /v1/b-x to bff-service rewrite /v1/bff-x  envoy.yaml:40  (heuristic, declared frontend -> gateway)
          `- link http  [bff] route GET /v1/bff-x/list    Api/Orders.cs:8   (heuristic, declared gateway -> bff)
             `- handled_by [bff] OrdersController.List    Api/Orders.cs:9   (exact)
 ```

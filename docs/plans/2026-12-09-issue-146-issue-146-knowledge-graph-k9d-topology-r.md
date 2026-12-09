@@ -653,11 +653,11 @@ git commit -m "Join declared gateway hops and compute link proposals at relink"
 **Interfaces:**
 - Consumes: Task 3's `endpoints_of`, Task 4's `gateway_rewrite`, `same_template`, Task 6's `Row.via`, Task 7's fixture workspace.
 - Produces:
-  - `graph_walk.gateway_label(ep: graph_store.StoredEndpoint | None, key: str) -> str`: `gateway <match> <prefix> -> <cluster>` + (` rewrite <rewrite>` when set), through `graph_diagram.clean`; with `ep` None, `gateway <match> <prefix>` from the key alone. `_Out` uses it (looking the endpoint up by node id in `endpoints_of(conn, node.path)`, cached per path) for a route node whose name starts `gw:`.
+  - `graph_walk.gateway_label(ep: graph_store.StoredEndpoint | None, key: str) -> str`: `gateway <match> <prefix> to <cluster>` (`to`, not `->`: `graph_diagram.clean` drops `>`) + (` rewrite <rewrite>` when set), through `graph_diagram.clean`; with `ep` None, `gateway <match> <prefix>` from the key alone. `_Out` uses it (looking the endpoint up by node id in `endpoints_of(conn, node.path)`, cached per path) for a route node whose name starts `gw:`.
   - `_Out.gateway_crossings(node: Node, final: bool) -> list[_Step]`: for a `gw:` route node, the rows with `consumer == self.member`, `consumer_path == node.path`, `via == node.name`, `grain == "http"`, a linked provider and `graph_impact.safe_row`; when the walk entered the node from a call, only the rows whose route template `same_template(gateway_rewrite(ep, call_template), row_template)`; landing and terminal handling as `crossings` does. The entering call's template is recorded by `crossings` in `root.entered[there.prefix + landing.id]` when the landing is a `gw:` node.
   - Nothing runs without `root.opener` (inside a run the flow stops at the first link, as today).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 FRONTEND_ENTRY = "screen:/orders"   # the React Router screen of frontend/src/pages/orders.tsx; Task 11 reuses it
@@ -666,7 +666,7 @@ def test_flow_crosses_the_gateway_to_the_bff_handler(tmp_path, capsys):   # succ
     topo = make_topo(tmp_path)
     reply = flow_json(capsys, topo.repos["frontend"], FRONTEND_ENTRY)
     labels = [(n["repo"], n["label"]) for n in reply["nodes"]]
-    assert ("gateway", "gateway prefix /v1/b-x -> bff-service rewrite /v1/bff-x") in labels
+    assert ("gateway", "gateway prefix /v1/b-x to bff-service rewrite /v1/bff-x") in labels
     assert ("bff", "route GET /v1/bff-x/list") in labels
     assert ("bff", "route GET /v1/bff-x/:") not in labels      # only the rewritten template's route
     assert any(n["repo"] == "bff" and n["label"].startswith("symbol") for n in reply["nodes"])   # the handler
@@ -683,18 +683,18 @@ def test_flow_json_adds_no_field(tmp_path, capsys): ...   # node and edge key se
 
 If `graph card` on the built frontend prints a different key for that screen, change only `FRONTEND_ENTRY`.
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_links_gateway.py -k flow --import-mode=prepend -q`
 Expected: FAIL (the walk stops at the gateway endpoint)
 
-- [ ] **Step 3: Implement** as Interfaces says; in `run`, `steps += walker.gateway_crossings(node, layer >= self.depth)` beside `crossings`.
+- [x] **Step 3: Implement** as Interfaces says; in `run`, `steps += walker.gateway_crossings(node, layer >= self.depth)` beside `crossings`.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: the command of Step 2 (without `-k`), and `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_k9d.py agentflow/tests/test_graph_walk.py --import-mode=prepend -q`. Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/graph_walk.py agentflow/tests/test_graph_links_gateway.py
