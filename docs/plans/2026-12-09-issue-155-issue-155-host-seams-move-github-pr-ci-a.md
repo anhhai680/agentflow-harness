@@ -313,21 +313,21 @@ git commit -m "Move the engine's issue calls behind the Tracker protocol"
 
 Security (`vuln.py` is a security-overlay path): the argv strings are copied unchanged; `severity_query(floor)` stays the only value interpolated; no new process or network call.
 
-- [ ] **Step 1: Write the failing tests** in `test_vuln.py`: `test_list_open_alerts_runs_backlogs_argv` and `test_open_dependabot_prs_runs_backlogs_argv` — with the `gh_alerts` fixture (`conftest.py:768`; its `log` holds every argv), the logged argv equals what `backlog.sync_alerts` logged before (copy the literal from `backlog.py:668-678`).
+- [x] **Step 1: Write the failing tests** in `test_vuln.py`: `test_list_open_alerts_runs_backlogs_argv` and `test_open_dependabot_prs_runs_backlogs_argv` — with the `gh_alerts` fixture (`conftest.py:768`; its `log` holds every argv), the logged argv equals what `backlog.sync_alerts` logged before (copy the literal from `backlog.py:668-678`).
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_vuln.py -k "runs_backlogs_argv"`
 Expected: FAIL (`AttributeError: module 'agentflow.vuln' has no attribute 'list_open_alerts'`).
 
-- [ ] **Step 3: Implement** the two functions and switch `sync_alerts`; switch `vuln`'s in-function imports.
+- [x] **Step 3: Implement** the two functions and switch `sync_alerts`; switch `vuln`'s in-function imports.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_vuln.py agentflow/tests/test_backlog.py agentflow/tests/test_dashboard.py agentflow/tests/test_doctor.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/vuln.py agentflow/backlog.py agentflow/tests/test_vuln.py

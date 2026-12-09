@@ -57,7 +57,8 @@ from agentflow.conditions import first_phase_with_work, make_ctx
 from agentflow.config import check_lane
 from agentflow.events import EventLog, nfc
 from agentflow.forge import HostError
-from agentflow.gitops import GhError, commit_at, fetch_remote_branch, gh_json, sync_branch
+from agentflow.forge_github import GhError
+from agentflow.gitops import commit_at, fetch_remote_branch, sync_branch
 from agentflow.state import TERMINAL, Run, list_runs, runs_root
 from agentflow.views import lane_first_phase, lane_phases
 
@@ -660,8 +661,7 @@ def sync_alerts(cfg: Config, repo: Path) -> str:
         return ""
     floor = cfg.vuln.min_severity
     try:
-        listing = gh_json(["api", f"{vuln.ALERTS_API}?state=open&severity={vuln.severity_query(floor)}"
-                           f"&per_page={vuln.ALERTS_MAX}"], cwd=repo)
+        listing = vuln.list_open_alerts(repo, floor)
         groups, skipped = vuln.group_alerts(listing, floor)
     except (GhError, OSError, ValueError, TypeError, RecursionError) as exc:  # AlertError is a ValueError
         note = f"Dependabot alerts not updated: {_reason(exc)}"
@@ -669,8 +669,7 @@ def sync_alerts(cfg: Config, repo: Path) -> str:
         return note
     notes = []
     try:
-        prs = gh_json(["pr", "list", "--author", "app/dependabot", "--state", "open", "--json", "number,title",
-                       "--limit", "100"], cwd=repo)
+        prs = vuln.open_dependabot_prs(repo)
     except (GhError, OSError, ValueError, TypeError, RecursionError):
         prs = []
         notes.append("Dependabot pull requests not read")

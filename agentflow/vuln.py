@@ -29,7 +29,7 @@ import urllib.parse
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from agentflow.config import Config, VulnPolicy
@@ -463,7 +463,7 @@ def alert_number(ref: object) -> str:
 
 def _api(path: str, repo: Path, number: str) -> object:
     """`gh api <path>`'s JSON; a 403 or a 404 becomes a `GhError` that says which permission the token needs."""
-    from agentflow.gitops import GhError, gh_json
+    from agentflow.forge_github import GhError, gh_json
 
     try:
         return gh_json(["api", path], cwd=repo)
@@ -481,6 +481,24 @@ _GROUP_KEYS = ("ecosystem", "package", "manifest", "severity", "alerts", "fixabl
 def severity_query(floor: str) -> str:
     """The severities at or above `floor`, comma-joined for the alerts API's `severity` filter."""
     return ",".join(s for s in SEVERITIES if severity_at_least(s, floor))
+
+
+def list_open_alerts(repo: Path, floor: str) -> Any:
+    """`gh api`'s reply for the open Dependabot alerts at or above `floor`, at most `ALERTS_MAX` of them (raises
+    `GhError`); `group_alerts` reads it."""
+    from agentflow.forge_github import gh_json
+
+    return gh_json(["api", f"{ALERTS_API}?state=open&severity={severity_query(floor)}&per_page={ALERTS_MAX}"],
+                   cwd=repo)
+
+
+def open_dependabot_prs(repo: Path) -> Any:
+    """`gh pr list`'s reply for the open pull requests Dependabot authored (`number` and `title`; raises
+    `GhError`); `prs_naming` reads it."""
+    from agentflow.forge_github import gh_json
+
+    return gh_json(["pr", "list", "--author", "app/dependabot", "--state", "open", "--json", "number,title",
+                    "--limit", "100"], cwd=repo)
 
 
 def group_alerts(listing: object, floor: str) -> tuple[list[dict], int]:
@@ -569,7 +587,7 @@ def prs_naming(package: str, prs: object) -> list[int]:
 
 def _dependabot_prs(package: str, repo: Path) -> list[int]:
     """The open Dependabot PRs whose title names `package` as a whole token; [] when `gh` fails or prints junk."""
-    from agentflow.gitops import GhError, gh_json
+    from agentflow.forge_github import GhError, gh_json
 
     try:
         data = gh_json(["pr", "list", "--author", "app/dependabot", "--state", "open", "--search", package,
@@ -582,7 +600,7 @@ def _dependabot_prs(package: str, repo: Path) -> list[int]:
 def _group(primary: Alert, listing: object, number: str) -> tuple[list[Alert], list[str]]:
     """`primary` and its open siblings in the same manifest that have a patched version, and a warning for each
     sibling left out because it has none (no upgrade can clear it)."""
-    from agentflow.gitops import GhError
+    from agentflow.forge_github import GhError
 
     if not isinstance(listing, list):
         raise GhError(f"gh api {ALERTS_API} printed no list of alerts")
@@ -695,7 +713,7 @@ ADVISORIES_API = "advisories"  # GitHub's global advisory database: public, so `
 def _fetch_advisories(ghsa_or_cve: str, repo: Path) -> list[Advisory]:
     """The global advisories for one id: a GHSA id is one `GET advisories/<id>`, a CVE id is one listing filtered by
     `cve_id`. The id was checked by `advisory_id`, and the query is encoded like an alert listing's."""
-    from agentflow.gitops import GhError, gh_json
+    from agentflow.forge_github import GhError, gh_json
 
     if CVE_ID.fullmatch(ghsa_or_cve):
         query = urllib.parse.urlencode({"cve_id": ghsa_or_cve, "per_page": 100}, quote_via=urllib.parse.quote, safe="")
@@ -875,7 +893,8 @@ def review_dependencies(cfg: Config, run: Run, worktree: Path, key: str, head: s
     nothing but `ok` and `accepted` lets the pull request be marked ready. Each verdict but `off` and `accepted` is a
     `dependency_reviewed` event. Text from GitHub reaches the summary and the event only as `review_changes`' validated
     fields or a `gh` error, and each passes `hitl.clean_fact`."""
-    from agentflow.gitops import GhError, commit_at, gh_json
+    from agentflow.forge_github import GhError, gh_json
+    from agentflow.gitops import commit_at
     from agentflow.hitl import clean_fact
 
     if not cfg.vuln.dependency_review or run.state.get("pipeline") != "vuln":
