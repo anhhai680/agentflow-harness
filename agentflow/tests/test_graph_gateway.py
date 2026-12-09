@@ -7,8 +7,12 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
+from conftest import SPARSE_PACK, run_git
+from test_graph_build import commit
 
-from agentflow import graph_gateway, graph_worker, graph_yaml
+from agentflow import flow, graph_build, graph_gateway, graph_pin, graph_store, graph_worker, graph_yaml, pack
+from agentflow.config import load_config
 from agentflow.graph_model import MAX_ROUTES, check_facts, to_json
 from agentflow.graph_parse import Parser, worker_argv
 
@@ -195,3 +199,167 @@ def test_the_worker_sends_envoy_to_the_gateway_reader():
         facts = parser.parse("envoy.yaml", "envoy", data)
     assert [e.prefix for e in facts.endpoints] == ["/v1/b-x", "/v1/a", "/v1/b-x/health", "/v2/orders", "/v1/pay/x"]
     assert "routes_regex: 1" in facts.notes
+
+
+# --- the build: endpoints in the store, route nodes, status ---
+
+STATE = "../graph-state"  # beside the repository: a store inside its checkout is refused
+
+
+def make_gateway_repo(root: Path, files: dict[str, bytes]) -> Path:
+    root.mkdir()
+    run_git(root, "init", "-q", "-b", "main")
+    for key, value in (("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false")):
+        run_git(root, "config", key, value)
+    config = {**SPARSE_PACK, "graph": {"enabled": True}, "paths": {"state_dir": STATE}}
+    (root / ".agentflow").mkdir()
+    (root / ".agentflow" / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    for path, data in files.items():
+        (root / path).write_bytes(data)
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "initial")
+    graph_build.build(root, load_config(root / ".agentflow" / "config.yaml"), download=False)
+    return root
+
+
+@pytest.fixture(autouse=True)
+def outside_a_run(monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv(graph_pin.ENV, raising=False)
+
+
+@pytest.fixture
+def gateway_repo(tmp_path) -> Path:
+    return make_gateway_repo(tmp_path / "repo", {"envoy.yaml": (FIX / "envoy.yaml").read_bytes(),
+                                                  "edge.envoy.json": (FIX / "edge.envoy.json").read_bytes()})
+
+
+def store_path(repo: Path) -> Path:
+    return graph_store.path_for(pack.state_dir(repo))
+
+
+def sql(repo: Path, query: str, *params) -> list[tuple]:
+    conn = graph_store.open_read(store_path(repo))
+    try:
+        return conn.execute(query, params).fetchall()
+    finally:
+        conn.close()
+
+
+def cli(capsys, repo: Path, *argv: str) -> tuple[int, str]:
+    code = flow.main(["-C", str(repo), "graph", *argv])
+    return code, capsys.readouterr().out
+
+
+def test_the_build_makes_one_gw_route_node_per_endpoint(gateway_repo):
+    rows = sql(gateway_repo, "SELECT name, signature FROM nodes WHERE kind='route' AND path='envoy.yaml' ORDER BY line")
+    assert rows[0] == ("gw:prefix:/v1/b-x", "prefix /v1/b-x -> bff-service /v1/bff-x")
+    assert rows[1] == ("gw:prefix:/v1/a", "prefix /v1/a -> svc-a")
+    assert len(rows) == 5
+    line = sql(gateway_repo, "SELECT line FROM nodes WHERE kind='route' AND path='envoy.yaml' AND name='gw:prefix:/v1/a'")[0][0]
+    assert line == match_lines(FIX / "envoy.yaml")[1]
+
+
+def test_endpoints_of_reads_the_table_back_checked(gateway_repo):
+    conn = graph_store.open_read(store_path(gateway_repo))
+    try:
+        got = graph_store.endpoints_of(conn, "envoy.yaml")
+        assert [(e.match, e.prefix, e.rewrite, e.cluster, e.path) for e in got][0] == (
+            "prefix", "/v1/b-x", "/v1/bff-x", "bff-service", "envoy.yaml")
+        assert len(got) == 5 and len(graph_store.endpoints_of(conn)) == 9
+        assert [(e.path, e.line, e.node) for e in got] == sorted((e.path, e.line, e.node) for e in got)
+    finally:
+        conn.close()
+
+
+def forged(conn, **over) -> None:
+    row = {"node": "n", "path": "envoy.yaml", "line": 3, "match": "prefix", "prefix": "/v1/forged", "rewrite": "", "cluster": "svc-a"}
+    row.update(over)
+    conn.execute("INSERT INTO endpoints VALUES (:node, :path, :line, :match, :prefix, :rewrite, :cluster)", row)
+
+
+@pytest.mark.parametrize("over", [{"cluster": "a.b"}, {"path": "../x"}, {"line": 0}, {"match": "regex"},
+                                  {"prefix": "/"}, {"prefix": "/v1/"}, {"rewrite": "/v1/"}, {"cluster": "a" * 101}])
+def test_a_forged_endpoint_row_is_dropped_on_the_way_out(gateway_repo, over):
+    conn, temp = graph_store.begin(store_path(gateway_repo))
+    forged(conn, **over)
+    graph_store.publish(conn, temp, store_path(gateway_repo))
+    conn = graph_store.open_read(store_path(gateway_repo))
+    try:
+        assert len(graph_store.endpoints_of(conn)) == 9
+    finally:
+        conn.close()
+
+
+def test_endpoints_of_takes_at_most_max_endpoints_a_file(gateway_repo):
+    conn, temp = graph_store.begin(store_path(gateway_repo))
+    for i in range(MAX_ROUTES + 5):
+        forged(conn, path="big.yaml", prefix=f"/v1/r{i}", node=f"n{i}")
+    graph_store.publish(conn, temp, store_path(gateway_repo))
+    conn = graph_store.open_read(store_path(gateway_repo))
+    try:
+        assert len(graph_store.endpoints_of(conn, "big.yaml")) == MAX_ROUTES
+    finally:
+        conn.close()
+
+
+def test_a_store_without_the_table_has_no_endpoints(gateway_repo):
+    conn, temp = graph_store.begin(store_path(gateway_repo))
+    conn.execute("DROP TABLE endpoints")
+    graph_store.publish(conn, temp, store_path(gateway_repo))
+    conn = graph_store.open_read(store_path(gateway_repo))
+    try:
+        assert graph_store.endpoints_of(conn) == ()
+        assert "endpoints" not in graph_store.counts(conn)
+    finally:
+        conn.close()
+
+
+def test_status_counts_endpoints_and_the_dropped_notes(gateway_repo, capsys):
+    out = cli(capsys, gateway_repo, "status")[1]
+    assert " · endpoints 9" in out
+    assert "envoy: dropped cluster_skipped 1, endpoints_shadowed 1, rewrite_regex 1, routes_no_cluster 4, routes_regex 1" in out
+    code, text = cli(capsys, gateway_repo, "status", "--json")
+    data = json.loads(text)
+    assert code == 0 and data["endpoints"] == 9
+    assert data["envoy_dropped"] == {"cluster_skipped": 1, "endpoints_shadowed": 1, "rewrite_regex": 1, "routes_no_cluster": 4,
+                                     "routes_regex": 1}
+
+
+def test_a_flow_style_route_shows_in_status(tmp_path, capsys):
+    repo = make_gateway_repo(tmp_path / "repo", {"envoy.yaml": FLOW_STYLE_ROUTE.encode()})
+    line = next(x for x in cli(capsys, repo, "status")[1].splitlines() if x.startswith("envoy: dropped"))
+    assert "yaml_flow 1" in line
+
+
+def test_a_status_without_endpoints_has_no_envoy_line(tmp_path, capsys):
+    repo = make_gateway_repo(tmp_path / "repo", {"a.py": b"x = 1\n"})
+    out = cli(capsys, repo, "status")[1]
+    assert "endpoints" not in out and "envoy" not in out
+
+
+def test_envoy_notes_file_is_selected_and_gives_no_node(tmp_path):
+    repo = make_gateway_repo(tmp_path / "repo", {"envoy-notes.yaml": b"notes: hello\n"})
+    assert sql(repo, "SELECT lang, state FROM files WHERE path='envoy-notes.yaml'") == [("envoy", "indexed")]
+    assert sql(repo, "SELECT COUNT(*) FROM nodes WHERE kind='route'") == [(0,)]
+    assert sql(repo, "SELECT COUNT(*) FROM endpoints") == [(0,)]
+
+
+def test_dropping_the_file_drops_its_endpoints(gateway_repo):
+    conn, temp = graph_store.begin(store_path(gateway_repo))
+    graph_store.drop_file(conn, "envoy.yaml")
+    graph_store.publish(conn, temp, store_path(gateway_repo))
+    assert sql(gateway_repo, "SELECT COUNT(*) FROM endpoints WHERE path='envoy.yaml'") == [(0,)]
+    assert sql(gateway_repo, "SELECT COUNT(*) FROM endpoints WHERE path='edge.envoy.json'") == [(4,)]
+
+
+def test_a_new_commit_replaces_a_files_endpoints(gateway_repo):
+    one = route("/v1/only")
+    commit(gateway_repo, {"envoy.yaml": yaml_of(one)})
+    graph_build.build(gateway_repo, load_config(gateway_repo / ".agentflow" / "config.yaml"), download=False)
+    assert sql(gateway_repo, "SELECT prefix, cluster FROM endpoints WHERE path='envoy.yaml'") == [("/v1/only", "svc-a")]
+    assert sql(gateway_repo, "SELECT name FROM nodes WHERE kind='route' AND path='envoy.yaml'") == [("gw:prefix:/v1/only",)]
+
+
+def test_an_envoy_file_provides_no_key(gateway_repo):
+    assert sql(gateway_repo, "SELECT key FROM provides WHERE path='envoy.yaml'") == [("path:envoy.yaml",)]

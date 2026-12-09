@@ -142,6 +142,12 @@ def dropped_line(counts: Mapping[str, int]) -> str | None:
     return "dropped: " + "; ".join(parts) if parts else None
 
 
+def envoy_dropped_line(counts: Mapping[str, int]) -> str | None:
+    """`envoy: dropped routes_regex 1, yaml_flow 2` (names sorted), or None when the Envoy reader left nothing out."""
+    parts = [f"{printable(name)} {_int(n)}" for name, n in sorted(counts.items()) if _int(n) > 0]
+    return "envoy: dropped " + ", ".join(parts) if parts else None
+
+
 def _age(seconds: float) -> str:
     if seconds < 60:
         return "just now"
@@ -267,7 +273,8 @@ def _offered_states(meta: Mapping[str, str]) -> dict[str, str]:
 
 def status_lines(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
                  languages: Mapping[str, str] | None = None, *, behind: int | None = None,
-                 dropped: Mapping[str, int] | None = None, base: str = "") -> list[str]:
+                 dropped: Mapping[str, int] | None = None, base: str = "",
+                 envoy_dropped: Mapping[str, int] | None = None) -> list[str]:
     """The commit, its age and how far it is behind `base` (when `behind` is 1 or more), the counts, the languages,
     what is left out and what the extractors dropped. `languages` is `language_states` of the stored files; without
     it the languages are the ones the last build's parser offered."""
@@ -277,15 +284,18 @@ def status_lines(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
         age += f", {_plural(behind, 'commit')} behind {printable(base)}".rstrip()
     states = {key.partition(":")[2]: n for key, n in counts.items() if key.startswith("files:")}
     shown = languages if languages is not None else _offered_states(meta)
-    routes, calls = _int(counts.get("nodes:route")), _int(counts.get("calls"))
+    routes, calls, endpoints = _int(counts.get("nodes:route")), _int(counts.get("calls")), _int(counts.get("endpoints"))
     lines = [f"graph: {sha12(meta.get('commit', ''))}{age}",
              f"files {_int(counts.get('files'))} · nodes {_int(counts.get('nodes'))} · edges {_int(counts.get('edges'))}"
-             + (f" · routes {routes}" if routes else "") + (f" · calls {calls}" if calls else ""),
+             + (f" · routes {routes}" if routes else "") + (f" · calls {calls}" if calls else "")
+             + (f" · endpoints {endpoints}" if endpoints else ""),
              languages_line(shown)]
     if (left := left_out_line(left_out_counts(states))) is not None:
         lines.append(left)
     if (cut := dropped_line(dropped or {})) is not None:
         lines.append(cut)
+    if (gone := envoy_dropped_line(envoy_dropped or {})) is not None:
+        lines.append(gone)
     if (context := context_line(counts)) is not None:
         lines.append(context)
     return lines
@@ -315,16 +325,18 @@ def context_line(counts: Mapping[str, int]) -> str | None:
 
 def status_json(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
                 languages: Mapping[str, str] | None = None, *, behind: int | None = None,
-                dropped: Mapping[str, int] | None = None) -> dict:
+                dropped: Mapping[str, int] | None = None, envoy_dropped: Mapping[str, int] | None = None) -> dict:
     built = _built_at(meta)
     states = {key.partition(":")[2]: n for key, n in counts.items() if key.startswith("files:")}
     return {"commit": str(meta.get("commit", "")), "built_at": built,
             "age_s": None if built is None else max(now - built, 0.0), "engine": str(meta.get("engine", "")),
             "files": _int(counts.get("files")), "nodes": _int(counts.get("nodes")), "edges": _int(counts.get("edges")),
             "routes": _int(counts.get("nodes:route")), "calls": _int(counts.get("calls")),
+            "endpoints": _int(counts.get("endpoints")),
             "left_out": left_out_counts(states), "context": context_counts(counts),
             "languages": dict(languages) if languages is not None else _offered_states(meta),
-            "behind": behind, "dropped": {str(kind): _int(n) for kind, n in (dropped or {}).items() if _int(n) > 0}}
+            "behind": behind, "dropped": {str(kind): _int(n) for kind, n in (dropped or {}).items() if _int(n) > 0},
+            "envoy_dropped": {str(name): _int(n) for name, n in (envoy_dropped or {}).items() if _int(n) > 0}}
 
 
 def _clean_note(note: str) -> str:

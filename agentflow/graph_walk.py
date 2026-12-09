@@ -200,7 +200,7 @@ NO_ENTITY = "no such entity in the index"  # the one `Missing` text of a domain 
 ENTITIES_MAX = 5000  # the most nodes, ends and rows one entity read takes; past it `Entities.stopped` is set
 DOMAIN_CODE_MAX = 50  # the code nodes of a domain target whose entry points are looked for
 DOMAIN_WALK_NODES = 100  # the node cap of each of those walks
-ROUTE_KINDS_BY_PREFIX = (("http:", "http"), ("grpc:", "rpc"), ("screen:", "screen"), ("msg:", "msg"))
+ROUTE_KINDS_BY_PREFIX = (("http:", "http"), ("grpc:", "rpc"), ("screen:", "screen"), ("msg:", "msg"), ("gw:", "gateway"))
 
 
 @dataclass(frozen=True)

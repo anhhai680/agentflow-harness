@@ -18,7 +18,7 @@ from agentflow.graph_report import sha12
 
 CARD_OWNERS, CARD_ROWS, CARD_ENTITIES, CARD_PACKAGES = 40, 25, 50, 50
 CARD_DOCS = 3  # docs pointers per entity
-FAMILIES = ("http", "grpc", "screen", "msg", "cmd", "job")  # the key families, in the card's order; a route key's text
+FAMILIES = ("http", "grpc", "screen", "msg", "gw", "cmd", "job")  # the key families, in the card's order; a route key's text
 # before its first ":". A route of no family here is not an entry point.
 PACKAGES_READ_MAX = 10_000  # the `depends_on` targets read to sort the names (the cut is taken after sorting)
 PATH_MAX = 200

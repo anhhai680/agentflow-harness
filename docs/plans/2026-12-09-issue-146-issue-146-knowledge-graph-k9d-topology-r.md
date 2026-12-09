@@ -278,7 +278,7 @@ git commit -m "Read Envoy route tables in the graph worker"
   - Route node: `Node(node_id(repo, "route", path, gw_key(...)), "route", gw_key, path, line, line, "code", f"{match} {prefix} -> {cluster}" + (f" {rewrite}" if rewrite else ""), "")`.
   - Status text: the counts line gains ` · endpoints N`; a new line when `envoy_dropped` is non-empty: `envoy: dropped routes_regex 1, yaml_flow 2` (names sorted). `status_json` gains `"endpoints": N` and `"envoy_dropped": {...}`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_graph_gateway.py (build part; build the fixture gateway as test_graph_openapi builds its fixture)
@@ -309,20 +309,20 @@ def test_link_key_fits_takes_a_gw_key_for_http(key, ok):
 def test_card_lists_endpoints_under_gw(gateway_repo): ...   # FAMILIES has "gw" right after "msg"; entry points count gw 9
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_gateway.py agentflow/tests/test_graph_store.py agentflow/tests/test_graph_card.py --import-mode=prepend -q`
 Expected: FAIL (no route nodes for `envoy.yaml`; `endpoints_of` not defined)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 On write-open add `CREATE TABLE IF NOT EXISTS endpoints (node TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, match TEXT NOT NULL, prefix TEXT NOT NULL, rewrite TEXT NOT NULL, cluster TEXT NOT NULL)` and an index on `path`, beside `edges_dst_kind` (no schema bump). `drop_file` deletes the path's endpoints. `endpoints_of` checks the table exists (`sqlite_master`) before reading. `graph_resolve._own_nodes` adds the route nodes; `graph_build._resolve` calls `set_endpoints` for each changed path (empty for a non-envoy file whose facts have none). `ROUTE_KINDS_BY_PREFIX` gains `("gw:", "gateway")`; `FAMILIES = ("http", "grpc", "screen", "msg", "gw", "cmd", "job")`.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: the command of Step 2, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_report.py agentflow/tests/test_graph_walk.py --import-mode=prepend -q` (no regression in the status and route-kind tests; skip a file that does not exist). Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/graph_resolve.py agentflow/graph_store.py agentflow/graph_build.py agentflow/graph_report.py agentflow/flow.py agentflow/graph_card.py agentflow/graph_walk.py agentflow/graph_choices.py agentflow/tests/test_graph_gateway.py agentflow/tests/test_graph_store.py agentflow/tests/test_graph_card.py

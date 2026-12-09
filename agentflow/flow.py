@@ -1846,9 +1846,10 @@ def _graph_read(repo: Path, args: argparse.Namespace, snapshot: Path | None = No
                     base = _graph_base_branch(repo) if snapshot is None else None  # a run's snapshot is read as it was pinned
                 behind = _graph_behind(at.repo if at else repo, base, commit) if base else None
                 lost = graph_store.dropped(conn)
+                envoy = graph_store.envoy_dropped(conn)
                 if args.json:
-                    return [_graph_json(report.status_json(meta, counts, now, langs, behind=behind, dropped=lost))], 0
-                return report.status_lines(meta, counts, now, langs, behind=behind, dropped=lost, base=base or ""), 0
+                    return [_graph_json(report.status_json(meta, counts, now, langs, behind=behind, dropped=lost, envoy_dropped=envoy))], 0
+                return report.status_lines(meta, counts, now, langs, behind=behind, dropped=lost, base=base or "", envoy_dropped=envoy), 0
             if args.graph_command == "impact":
                 return _graph_impact(conn, repo, args, commit, snapshot, at)
             if args.graph_command == "query":

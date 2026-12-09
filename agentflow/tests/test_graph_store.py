@@ -1555,3 +1555,13 @@ def test_offer_and_ask_drop_unsafe_rows(store):
     )
     assert [g.key for g in off.grpc] == ["grpc:Orders/Reserve"] and off.messages == ()
     assert [w.key for w in ask.wants] == ["msgcall:orders.ok"]
+
+
+@pytest.mark.parametrize("key, ok", [("gw:prefix:/v1/b-x", True), ("gw:path:/v1/b-x/health", True), ("gw:sep:/v1/:/x", True),
+                                     ("gw:regex:/v1", False), ("gw:prefix:/", False), ("gw:prefix:/v1/", False),
+                                     ("gw:prefix:/v1/{id}", False), ("gw:prefix:v1", False), ("gw:prefix:/v1/a:b", False),
+                                     ("http:GET:/v1", True), (7, False)])
+def test_link_key_fits_takes_a_gw_key_for_http(key, ok):
+    assert gs.link_key_fits(key, "http") is ok
+    assert gs.link_key_fits(key, "grpc") is False
+    assert gs.link_key_fits(key, "message") is False
