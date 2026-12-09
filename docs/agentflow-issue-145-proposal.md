@@ -618,8 +618,9 @@ None.
 - **Q4 — Named and spread arguments.** An invocation with a named or spread argument records no call site; a known
   client call among them with a non-literal path is counted `calls_unresolved` in the worker (`skip_call`), anything
   else is neither a call nor counted (Decision 12; section 4, Contracts).
-- **Q5 — A wrapper whose path parameter has a default value.** Such a method is no wrapper, `index < min_args` is part
-  of `check_facts`'s bound, and its forwarding call is read as any client call is (Decision 13; section 3, Contracts).
+- **Q5 — A wrapper whose path parameter has a default value.** Such a method is no wrapper (the walkers emit no `Wrapper`
+  whose `index >= min_args`; `check_facts` bounds `index < max_args`), and its forwarding call is read as any client
+  call is (Decision 13; section 3, Contracts).
 
 ## Decisions
 
