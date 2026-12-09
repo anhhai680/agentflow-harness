@@ -79,7 +79,7 @@ Spec C2–C5 are exact and not repeated. Plan-level additions, none of them a ro
 - Consumes: `forge.HostError`.
 - Produces: everything above, exactly as C2 and C8 write it.
 
-- [ ] **Step 1: Write the failing tests** in `test_integrations.py`:
+- [x] **Step 1: Write the failing tests** in `test_integrations.py`:
   - `test_resolve_hosts_table` — parametrised over `forge_key` × `tracker_key` × `origin_host` (`"github"`, `"azure_repos"`, `None`): `("auto","auto","azure_repos") → Hosts("azure_repos","azure_boards")`; `("auto","auto",None) → GITHUB_ONLY`; `("auto","azure_boards","github") → Hosts("github","azure_boards")`; `("github","auto","azure_repos") → GITHUB_ONLY`; `("azure_repos","github",None) → Hosts("azure_repos","github")`; `resolve_hosts("gitlab","auto",None)` and `("auto","jira",None)` raise `ValueError`.
   - `test_needs` — `GITHUB_ONLY → {"github"}`, `Hosts("azure_repos","azure_boards") → {"azure_devops"}`, `Hosts("github","azure_boards") → {"github","azure_devops"}`, `Hosts("azure_repos","github") → {"github","azure_devops"}`.
   - `test_verdict_rows` — proposal §0's four rows: GitHub-only repo with `Switches(True, False)` → `Usable()`; with `Switches(False, True)` → `Parked("github", PARKED_LINE["github"])`; Azure repo with `Switches(True, False)` → `Parked("azure_devops", PARKED_LINE["azure_devops"])`; both needed and both off → GitHub's line first; Azure on and `connection=None` → `Parked("azure_devops", NO_CONNECTION_LINE)`; Azure on with a `Connection` → `Usable()`.
@@ -89,14 +89,14 @@ Spec C2–C5 are exact and not repeated. Plan-level additions, none of them a ro
   - `test_unbuilt_tracker` — `name == "azure_boards"`; `issue` raises `HostError` with `str == NOT_YET_ISSUE`; `create_issue` raises `HostError` with `NOT_YET_FINDINGS`; `issue_state → None`, `issue_status_facts → (None, False)`, `open_issues → ([], False)`, `add_label/remove_label/create_label/comment → None`, `link_pr → ""`, `closing_line("7", False) → ""`; with `subprocess.run` and `os.open` monkeypatched to raise, every write still returns.
   - `test_integrations_module_is_pure` — `ast` over `agentflow/integrations.py`: no import of `subprocess`, `os`, `socket`, `urllib.request`, `ssl`, `time`, `agentflow.forge_github`, `agentflow.tracker_github`, `agentflow.ado_http`, `agentflow.ado_auth`; the only `agentflow` import is `from agentflow.forge import HostError`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_integrations.py`
 Expected: FAIL, `ModuleNotFoundError: agentflow.integrations`.
 
-- [ ] **Step 3: Implement the module part** in `agentflow/integrations.py` with the module docstring stating the purity rule. `HostOff.__init__(self, host)` sets `.host` and passes `PARKED_LINE[host]` to `HostError`. `UnbuiltTracker` is a plain class whose methods take the `tracker.Tracker` protocol's parameters.
+- [x] **Step 3: Implement the module part** in `agentflow/integrations.py` with the module docstring stating the purity rule. `HostOff.__init__(self, host)` sets `.host` and passes `PARKED_LINE[host]` to `HostError`. `UnbuiltTracker` is a plain class whose methods take the `tracker.Tracker` protocol's parameters.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_integrations.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
