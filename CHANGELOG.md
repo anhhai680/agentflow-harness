@@ -7,7 +7,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.57] - 2026-12-09
+## [3.58] - 2026-12-09
 
 ### Added
 
@@ -17,6 +17,15 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Changed
 
 - The `repos` edge label (the dashboard's, the CLI's and the MCP's Mermaid) shows distinct counts per grain, such as `module x400, package x1`, and its `count` and a repository's `links_<grain>` attrs are distinct counts, not rows (#148).
+
+## [3.57] - 2026-12-09
+
+### Changed
+
+- The Domain view puts each entity's usage count on the entity (`uses` in the diagram JSON, a ` (used in N places)` Mermaid mark, a map label line and radius, and **Show the N places** in its panel) instead of drawing a separate `N code` node per entity.
+### Fixed
+
+- The Graph tab's map draws arrowheads at a fixed size, so a wide bundle no longer gets a head bigger than a repository node, and a line's chip is placed clear of every node and every other chip, or hidden until hover when no spot is free (issue 147).
 
 ## [3.56] - 2026-12-09
 
