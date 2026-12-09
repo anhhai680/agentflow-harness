@@ -458,7 +458,7 @@ Expected: PASS; `All checks passed!`
 - Consumes: `integrations_run.parked`, `integrations.not_yet`, `cfg.hosts`.
 - Produces: `pipeline.StartRefused(line)`, `pipeline.start_refusal(cfg, repo, params) -> str | None`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_start_refuses_a_parked_repository` — Azure Repos `origin`, Azure off: `start` raises `StartRefused` with `.line == PARKED_LINE["azure_devops"]`; no run dir, branch, worktree or claim exists afterwards.
   - `test_start_refuses_azure_repos_with_not_yet` — Azure on and a matching connection: `.line == NOT_YET_FORGE`, nothing created.
   - `test_start_refuses_issue_on_boards` — `tracker.kind: azure_boards`, both on, `--issue 7`: `.line == NOT_YET_ISSUE`, and the fake `gh` log is empty.
@@ -467,14 +467,14 @@ Expected: PASS; `All checks passed!`
   - `test_queue_tick_skips_a_parked_repository` — `run_queue(..., once=True)` with GitHub off on a GitHub repository: the log holds the parked line once, `start` was never called, `fetch_remote_branch` was never called.
   - `test_init_stops_when_the_host_is_off` — `init` in a repository with an Azure `origin` and Azure off prints `PARKED_LINE["azure_devops"]`, returns 1 and writes no `.agentflow/`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_pipeline.py agentflow/tests/test_module_queue.py agentflow/tests/test_init.py -k "refuse or exit_2 or parked or host_is_off"`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_pipeline.py agentflow/tests/test_module_queue.py agentflow/tests/test_init.py agentflow/tests/test_explain_golden.py` then `git diff --exit-code main -- agentflow/tests/fixtures/explain/` then `uvx ruff@0.17.4 check .`
 Expected: PASS; no diff; `All checks passed!`

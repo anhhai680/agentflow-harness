@@ -1173,6 +1173,7 @@ def run_queue(
 
     A pack with no `work_source` has no modules to start, so the queue refuses to run."""
     from agentflow import hitl, preflight
+    from agentflow.pipeline import start_refusal
 
     if cfg.work_source is None:
         raise ValueError("this pack has no work_source: the queue has no modules to start")
@@ -1183,19 +1184,26 @@ def run_queue(
     with queue_lock(repo):
         try:
             while True:
-                gitops.fetch_remote_branch(repo, cfg.project.fork_from)  # where a merged plan lands (see _plan_finished)
-                hold = usage_hold(cfg)
-                if hold != held_for:
-                    held_for = hold
-                    if hold is not None:
-                        say(f"usage: {hold}; no new run starts")
-                if not retro_gave_up and hold is None:
-                    retro_gave_up = _retro_if_due(cfg, repo, say, say_first)
-                _pr_sync_if_due(cfg, repo, say)
-                _graph_refresh_if_due(cfg, repo, say)
-                _sweep_worktrees(cfg, repo, say)
-                for module in queue_tick(cfg, repo, max_parallel, start, log=say, hold=hold):
-                    say(f"started {module}")
+                # read afresh each tick, so a switch flipped in the dashboard counts; a parked repository gets no host
+                # call, agent call or run, and only the local worktree cleanup goes on
+                refusal = start_refusal(cfg, repo, {})
+                if refusal is not None:
+                    say(refusal)
+                    _sweep_worktrees(cfg, repo, say)
+                else:
+                    gitops.fetch_remote_branch(repo, cfg.project.fork_from)  # where a merged plan lands (see _plan_finished)
+                    hold = usage_hold(cfg)
+                    if hold != held_for:
+                        held_for = hold
+                        if hold is not None:
+                            say(f"usage: {hold}; no new run starts")
+                    if not retro_gave_up and hold is None:
+                        retro_gave_up = _retro_if_due(cfg, repo, say, say_first)
+                    _pr_sync_if_due(cfg, repo, say)
+                    _graph_refresh_if_due(cfg, repo, say)
+                    _sweep_worktrees(cfg, repo, say)
+                    for module in queue_tick(cfg, repo, max_parallel, start, log=say, hold=hold):
+                        say(f"started {module}")
                 hitl.remind_due(cfg, repo, datetime.now(UTC))  # waits past `hitl.remind_after_h` are notified again
                 for run_id in preflight.recheck_waiting(cfg, repo, log=say):  # a fixed machine ends its wait
                     say(f"{run_id}: the machine checks pass now, so the runner approved its environment stop")

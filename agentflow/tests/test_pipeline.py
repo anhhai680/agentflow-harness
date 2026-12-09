@@ -774,3 +774,130 @@ def test_approval_page_unchanged_without_precedents(pipe):
     run = begin(pipe)
     assert go(pipe, run) == "awaiting_approval"
     assert "Precedents applied" not in approval_text(pipe.cfg, run, "define")
+
+
+# --------------------------------------------------------------------------- refusals at start (issue-156 D1, D2, D3)
+
+AZURE_ORIGIN = "https://dev.azure.com/contoso/Fabrikam/_git/repo"
+AZURE_CONNECTION = "azure_devops:\n  enabled: true\n  connections:\n    - url: https://dev.azure.com/contoso/Fabrikam\n"
+
+
+def azure_pipe(pipe, monkeypatch, user: str = "", patch: dict | None = None):
+    """`pipe` with the user file `user` and the pack `patch` loaded again. With no `patch`, the repository is an Azure
+    Repos one: `forge.host: azure_repos` (the fixture's pack sits outside the repository, so its `origin` is not what
+    `load_config` reads) and an Azure `origin`, which the connection match reads."""
+    from conftest import run_git, user_config_file
+
+    from agentflow import integrations_run
+
+    monkeypatch.setattr(integrations_run, "_ORIGINS", {})  # the origin is read once per path per process
+    if patch is None:
+        run_git(pipe.root, "remote", "set-url", "origin", AZURE_ORIGIN)
+        patch = {"forge": {"host": "azure_repos"}}
+    user_config_file().write_text(user, encoding="utf-8")
+    pipe.configure({**PIPE, **patch})
+    return pipe
+
+
+BOARDS = {"tracker": {"kind": "azure_boards"}, "azure_boards": {"project": "Fabrikam"}}
+
+
+def nothing_created(pipe) -> None:
+    from conftest import run_git
+
+    root = runs_root(pipe.root)
+    assert not root.exists() or not [p for p in root.iterdir() if p.is_dir()]
+    assert run_git(pipe.root, "branch", "--list", "flow/*").strip() == ""
+    assert len(run_git(pipe.root, "worktree", "list").splitlines()) == 1
+    assert run_git(pipe.root, "for-each-ref", "refs/agentflow").strip() == ""
+
+
+def test_start_refuses_a_parked_repository(pipe, monkeypatch):
+    from agentflow.integrations import PARKED_LINE
+    from agentflow.pipeline import StartRefused
+
+    azure_pipe(pipe, monkeypatch)  # Azure DevOps stays off
+    with pytest.raises(StartRefused) as refused:
+        begin(pipe)
+    assert refused.value.line == PARKED_LINE["azure_devops"]
+    nothing_created(pipe)
+
+
+def test_start_refuses_azure_repos_with_not_yet(pipe, monkeypatch):
+    from agentflow.integrations import NOT_YET_FORGE
+    from agentflow.pipeline import StartRefused
+
+    azure_pipe(pipe, monkeypatch, AZURE_CONNECTION)
+    with pytest.raises(StartRefused) as refused:
+        begin(pipe)
+    assert refused.value.line == NOT_YET_FORGE
+    nothing_created(pipe)
+
+
+def test_start_refuses_issue_on_boards(pipe, monkeypatch, gh):
+    from agentflow.integrations import NOT_YET_ISSUE
+    from agentflow.pipeline import StartRefused
+
+    azure_pipe(pipe, monkeypatch, AZURE_CONNECTION, BOARDS)
+    assert pipe.cfg.hosts.forge == "github" and pipe.cfg.hosts.tracker == "azure_boards"
+    with pytest.raises(StartRefused) as refused:
+        begin(pipe, params={"issue": "7"})
+    assert refused.value.line == NOT_YET_ISSUE
+    assert not gh.exists() or gh.read_text(encoding="utf-8") == ""
+    nothing_created(pipe)
+    run = begin(pipe)  # the same pair with no `--issue` is a GitHub-forge run, as today
+    assert run.state["tracker"] == "azure_boards"
+
+
+def test_a_start_with_both_hosts_on_is_not_refused(pipe, monkeypatch):
+    from agentflow.pipeline import start_refusal
+
+    azure_pipe(pipe, monkeypatch, patch={})
+    assert start_refusal(pipe.cfg, pipe.root, {"module": "demo"}) is None
+
+
+def test_a_broken_user_file_refuses_the_start(pipe, monkeypatch):
+    from conftest import user_config_file
+
+    from agentflow.pipeline import StartRefused, start_refusal
+
+    azure_pipe(pipe, monkeypatch, patch={})
+    user_config_file().write_text("github: [not, a, mapping\n", encoding="utf-8")
+    line = start_refusal(pipe.cfg, pipe.root, {"module": "demo"})
+    assert line  # fails closed: no run starts on a switch it cannot read
+    with pytest.raises(StartRefused):
+        begin(pipe)
+
+
+def test_cmd_run_exit_2(pipe, monkeypatch, capsys):
+    from agentflow.integrations import PARKED_LINE
+
+    azure_pipe(pipe, monkeypatch)
+    config = ["--config", str(pipe.cfg.path)]
+    for argv in (["run", "feature", "--module", "x"], ["run", "feature", "--module", "x", "--dry-run"],
+                 ["explain", "feature", "--module", "x"]):
+        assert main([*argv, *config]) == 2
+        captured = capsys.readouterr()
+        assert PARKED_LINE["azure_devops"] in captured.err
+        assert "dry run:" not in captured.out and "explain feature" not in captured.out
+    nothing_created(pipe)
+
+
+def test_dry_run_raises_the_refusal_before_printing(pipe, monkeypatch):
+    import io
+
+    from agentflow.pipeline import StartRefused, dry_run
+
+    azure_pipe(pipe, monkeypatch)
+    out = io.StringIO()
+    with pytest.raises(StartRefused):
+        dry_run(pipe.cfg, pipe.root, "feature", {"module": "demo"}, RunOptions(dry_run=True), out)
+    assert out.getvalue() == ""
+
+
+def test_explain_refuses_an_issue_on_boards(pipe, monkeypatch, capsys):
+    from agentflow.integrations import NOT_YET_ISSUE
+
+    azure_pipe(pipe, monkeypatch, AZURE_CONNECTION, BOARDS)
+    assert main(["explain", "feature", "--issue", "7", "--config", str(pipe.cfg.path)]) == 2
+    assert NOT_YET_ISSUE in capsys.readouterr().err

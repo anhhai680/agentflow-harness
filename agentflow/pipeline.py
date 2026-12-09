@@ -63,7 +63,7 @@ from agentflow.autonomy import (
     runner_settles,
 )
 from agentflow import (
-    auto_merge, backlog_writes, claim_sync, constraint, doubt, finding_issues, governor, graph_pin, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
+    auto_merge, backlog_writes, claim_sync, constraint, doubt, finding_issues, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source, worktree_cleanup_run,
 )
 from agentflow.commit_checks import runner_head
@@ -165,6 +165,29 @@ def _free_branch(repo: Path, name: str) -> str:
     return branch
 
 
+class StartRefused(Exception):
+    """A run, dry run or explain was refused before anything existed: `line` is the one fixed sentence to print
+    (`integrations.PARKED_LINE`, `NO_CONNECTION_LINE`, `NOT_YET_FORGE` or `NOT_YET_ISSUE`). The CLI exits 2."""
+
+    def __init__(self, line: str) -> None:
+        super().__init__(line)
+        self.line = line
+
+
+def start_refusal(cfg: Config, repo: Path, params: dict) -> str | None:
+    """Why a run for `repo` may not start now, or None. A repository whose host is off or has no connection is
+    parked (`integrations_run.parked`, read from the user file now); one whose pair this release does not run yet
+    (`integrations.not_yet`: an Azure Repos forge, or `--issue` on an Azure Boards tracker) gets that line. It fails
+    closed: a user file that cannot be read refuses the start with the reason. Pure of side effects."""
+    try:
+        found = integrations_run.parked(cfg, repo)
+    except layers.LayerError as exc:
+        return str(exc)
+    if found is not None:
+        return found.line
+    return integrations.not_yet(cfg.hosts, params.get("issue") not in (None, ""))
+
+
 def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions) -> Run:
     """Create the run and the checkout it works in (D7), recording the options for `resume`.
 
@@ -175,6 +198,9 @@ def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions
     so a refused claim leaves no run, worktree or branch; the run records the claim (`item_claimed`) as soon as it
     exists, and any failure after the claim releases it (`claim_sync.release_start`).
     """
+    refusal = start_refusal(cfg, repo, params)  # first: nothing below may run for a parked repository
+    if refusal is not None:
+        raise StartRefused(refusal)
     _check_range(cfg, pipeline, opts)
     _check_new_module(cfg, params, opts.new_module)
     repo = Path(repo).resolve()
@@ -1271,6 +1297,9 @@ def dry_run(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptio
     Nothing is created or called: no run directory, no worktree, no agent. Conditions are read from
     the main checkout as it is now.
     """
+    refusal = start_refusal(cfg, repo, params)  # before a line is printed: the CLI prints the refusal once, on stderr
+    if refusal is not None:
+        raise StartRefused(refusal)
     out = out or sys.stdout
     names = _check_range(cfg, pipeline, opts)
     repo = Path(repo).resolve()
