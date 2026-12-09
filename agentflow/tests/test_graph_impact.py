@@ -784,6 +784,7 @@ def test_calls_of_reads_a_files_stored_calls(workspace):
 def test_calls_of_a_planted_facts_row_gives_only_what_passes_check_facts(workspace):
     import sqlite3
 
+    exact_js()
     store = graph_store.path_for(pack.state_dir(workspace.app))
     shutil.copyfile(store, store.with_name("copy.sqlite"))
     conn = sqlite3.connect(store.with_name("copy.sqlite"))
@@ -792,7 +793,18 @@ def test_calls_of_a_planted_facts_row_gives_only_what_passes_check_facts(workspa
     conn.close()
     read = graph_store.open_read(store.with_name("copy.sqlite"))
     try:
-        assert graph_store.calls_of(read, "web.js") == []  # the facts fail `check_facts`: no call, no error
+        # the facts fail `check_facts`: no call from them and no error; the call the file's call sites resolved to
+        # (stored apart, in `resolved_calls`) is still listed
+        assert graph_store.calls_of(read, "web.js") == [("call:GET:/v1/users/:", 5)]
+    finally:
+        read.close()
+    conn = sqlite3.connect(store.with_name("copy.sqlite"))
+    conn.execute("DELETE FROM resolved_calls WHERE path = 'web.js'")
+    conn.commit()
+    conn.close()
+    read = graph_store.open_read(store.with_name("copy.sqlite"))
+    try:
+        assert graph_store.calls_of(read, "web.js") == []  # with no resolved calls either, nothing is left
     finally:
         read.close()
 
