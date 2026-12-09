@@ -7,8 +7,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.56] - 2026-12-09
+
 ### Fixed
 
+- The Graph tab's `repos` view no longer asks to "declare workspace.calls" when a `workspace.calls` line is declared but matched no call: it says the declared lines matched no calls in the index (#143).
 - The background graph refresh rebuilds an index that another engine version built even when the base commit has not moved, so an upgrade's readers (and the Domain map's edges) reach it without a new commit (#139).
 - The Graph tab's maps are readable (#139): the `repos` view draws one edge per repository pair labelled with its grains and says "no service links: declare workspace.calls" when none is declared, the module view drops a `references` edge beside an `imports` one, repo circles grow with their file count, labels wrap at dots and slashes, label boxes and edge chips no longer overlap, and "Colour by" gains language, pack and indexed.
 - The C# index reads a verbatim identifier (`@event`) as the name `event` in a parameter or declarator bind and in a call or member chain, instead of dropping it and counting a dropped bind or reference.

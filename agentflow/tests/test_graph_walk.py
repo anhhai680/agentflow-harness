@@ -542,6 +542,20 @@ def test_repos_edges_carry_the_group_count():
     assert sub.note == graph_walk.NO_SERVICE_LINKS
 
 
+def test_repos_note_tells_a_declared_pair_with_no_matched_call_from_an_undeclared_one():
+    from agentflow import graph_links
+
+    def repo(rid):
+        return graph_links.RepoRow(rid, rid, "a" * 40, "2026-12-05T00:00:00Z", "d")
+
+    pair = graph_links.Pair("lib", "app", "d", "d", "", calls=True)  # keyed (provider, consumer)
+    links = graph_links.LinkSet({"lib": repo("lib"), "app": repo("app")}, {("lib", "app"): pair}, ())
+    assert graph_walk.repos(links, {("app", "lib")}).note == graph_walk.NO_CALLS_MATCHED
+    # the line was removed since the relink: the pair still says calls=True, but nothing declares it now
+    assert graph_walk.repos(links, frozenset()).note == graph_walk.NO_SERVICE_LINKS
+    assert graph_walk.repos(links).note == graph_walk.NO_SERVICE_LINKS
+
+
 def test_repos_edge_is_one_per_pair_and_a_declared_row_clears_the_note():
     from agentflow import graph_links
     from agentflow.graph_link import Row

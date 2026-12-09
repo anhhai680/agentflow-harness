@@ -351,7 +351,7 @@ def diagram(repo: Path, cfg: Config | None, query: dict[str, list[str]]) -> tupl
             links, why = _links(repo)
             if links is None:
                 return 409, {"error": why}
-            sub = graph_walk.repos(links)
+            sub = graph_walk.repos(links, graph_workspace.allowed_calls())
             members, aggs = _aggregates(repo, cfg)  # only now: a 409 above opened no store
             return 200, graph_diagram.as_json(graph_diagram.build(sub, max_nodes, cluster=cluster),
                                               _repo_attrs(links, members, aggs))

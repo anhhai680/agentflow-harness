@@ -194,7 +194,9 @@ Each remaining `RepoRow` is a node keyed `repo:<id>` and labelled `repo <graph_i
 remaining rows that pass `graph_impact.safe_row(row, links.repos)` grouped by `(consumer, provider)`:
 one edge per pair, from the consumer to the provider, labelled with the pair's distinct grains (`module, package`; no
 counts), dashed only when every row of the pair is `heuristic`. When no surviving row has a declared-call grain
-(`graph_links.GATED_GRAINS`), the answer's `note` says `no service links: declare workspace.calls` and the tab shows it.
+(`graph_links.GATED_GRAINS`), the answer's `note` says `no service links: declare workspace.calls` and the tab shows it;
+when a pair was joined with a `workspace.calls` line that is still declared (`graph_workspace.allowed_calls`) and matched no
+call, the note says `no service links: the declared workspace.calls matched no calls in the index` instead (#143).
 A repository with no rows is still a node. Nothing of a row but its two repositories, grain and confidence reaches this view.
 
 **`module`.** The target is a file path in the `files` table, a directory prefix that some indexed file starts with
