@@ -92,6 +92,12 @@ Routes:
   server's map holds as a usable repository (else 404 or 409), or null to clear; the server writes that context's
   own checkout path (`~/` when under the home directory) as `workspace.default` through the same check and save as
   `/api/user-config/save`, from the file's current hash (409 when it changes meanwhile), and answers the same.
+- `POST /api/user-config/azure/test|token|remove` (Azure DevOps connections, issue-156 C7; `integrations_view`): POST
+  only, 404 `not found` with Azure DevOps off (the switch is read per request, before the body), a body of at most
+  4096 bytes (a fixed 400 text that echoes no value). `test` probes `connectionData` and the scopes with a pasted PAT
+  or the stored token, `token` stores a pasted PAT only after the probes pass, and `remove` takes the connection out of
+  the user file through the same save as above (409 on a stale hash, nothing forgotten) and then forgets its token.
+  No answer or log line holds a token, its length or a prefix, and a request body is never logged.
 - `GET /api/repos`: every repository the server holds (`repo_context.repos_view`, from one snapshot: its id, name,
   state, counts and load error, `parked` (the line that says why a run cannot start, or null) and `hosts` (its forge
   and tracker, null unless live), the skipped settings entries, the default's id, and `preferred`: the id the user's
@@ -229,8 +235,10 @@ FILE_OPS = {"add": ("item",), "edit": ("id", "fields"), "move": ("id", "directio
 CONFIG_ROUTES = ("/api/config/preview", "/api/config/save")
 CONFIG_MAX_BODY = config_edit.MAX_TEXT + 64 * 1024  # the YAML tab sends the whole file
 USER_ROUTES = ("/api/user-config", "/api/user-config/preview", "/api/user-config/save",  # Your settings: no repository
-               "/api/user-config/default", "/api/user-config/folders")
-USER_FOLDERS = USER_ROUTES[-1]  # GET only: the folder picker's listing of the home folder
+               "/api/user-config/default", "/api/user-config/folders",
+               "/api/user-config/azure/test", "/api/user-config/azure/token", "/api/user-config/azure/remove")
+USER_FOLDERS = "/api/user-config/folders"  # GET only: the folder picker's listing of the home folder
+AZURE_ROUTES = USER_ROUTES[-3:]  # POST only, and 404 with Azure DevOps off (the switch is read per request)
 RESTART_KEYS = ("dashboard.port",)  # a user-file key the running server reads only at start-up
 # the user-file keys that change which repositories the workspace holds: a save of one rescans, or needs a restart
 WORKSPACE_LIST_KEYS = frozenset(f"workspace.{k}" for k in layers.WORKSPACE_SCAN)
@@ -1446,6 +1454,9 @@ class _Handler(BaseHTTPRequestHandler):
         """Preview or save a Your settings change. The file is always the default user file (no request value is a
         path), the check runs against every live repository's pack, and a save is proposed and written in this one
         request, so only text the server checked is ever written."""
+        if path in AZURE_ROUTES:
+            self._azure_post(path)
+            return
         body = self._body()
         if body is None:
             return
@@ -1457,6 +1468,61 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(400, "send base_sha256 and changes (your user config takes form changes only)")
             return
         self._user_save(path, base, changes)
+
+    def _azure_post(self, path: str) -> None:
+        """One of the three Azure DevOps routes of Your settings. With Azure DevOps off (read now) it is 404 before the
+        body is read; the body is at most `integrations_view.BODY_MAX` bytes and is never logged or echoed. The pasted
+        PAT stays in `integrations_view`'s locals: the answer holds check rows only."""
+        if not live_switches().azure_devops:
+            self.close_connection = True  # the body is left unread
+            self._error(404, "not found")
+            return
+        raw = self._raw_body(integrations_view.BODY_MAX)
+        if raw is None:
+            return
+        route = path.rsplit("/", 1)[-1]
+        keys, required = {
+            "test": ({"url": str, "pat": str}, {"url"}),
+            "token": ({"url": str, "pat": str}, {"url", "pat"}),
+            "remove": ({"base_sha256": str, "url": str, "confirm": bool}, {"base_sha256", "url"}),
+        }[route]
+        try:
+            body = integrations_view.parse_body(raw, keys, required)
+        except integrations_view.BadRequest as exc:
+            self._error(400, str(exc))
+            return
+        if route == "test":
+            answer = integrations_view.azure_test(body)
+        elif route == "token":
+            answer = integrations_view.azure_token(
+                body, [(ctx.repo, ctx.cfg) for ctx in self.server.live_contexts(self._snap)])
+        else:
+            answer = integrations_view.azure_remove(
+                body, lambda base, changes: self._user_save_answer("/api/user-config/save", base, changes))
+        self._json(*answer)
+
+    def _raw_body(self, limit: int) -> bytes | None:
+        """The request's body bytes (JSON, at most `limit`), or None after answering the error. A body past `limit` is
+        read no further than a small drain and answered 400, so the reply reaches the client."""
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            self.close_connection = True
+            self._error(415, "send application/json")
+            return None
+        try:
+            length = int(self.headers.get("Content-Length") or "")
+        except ValueError:
+            length = -1
+        if length < 0:
+            self.close_connection = True
+            self._error(411, "Content-Length is required")
+            return None
+        data = self.rfile.read(min(length, MAX_BODY))
+        if length > limit:
+            self.close_connection = True
+            self._error(400, f"the body must be at most {limit} bytes")
+            return None
+        return data
 
     def _user_folders(self, query: dict) -> None:
         """The folder picker's answer: `path` (`~` or `~/...`) listed one level, or with `stat=1` only that folder's
@@ -1517,22 +1583,22 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _user_save(self, path: str, base: str, changes: list) -> None:
         """Propose `changes` from `base`, and on the save route write them; answers the request either way."""
+        self._json(*self._user_save_answer(path, base, changes))
+
+    def _user_save_answer(self, path: str, base: str, changes: list) -> tuple[int, dict]:
+        """`_user_save`'s answer as `(status, body)`, without sending it (the Azure remove route adds to it)."""
         packs = [(ctx.name, Path(ctx.cfg.path), ctx.repo) for ctx in self.server.live_contexts(self._snap)]
         try:
             proposal = config_edit.propose_user(base, changes, packs)
             if path == "/api/user-config/preview":
-                self._json(200, proposal.as_dict())
-                return
+                return 200, proposal.as_dict()
             if proposal.errors:
-                self._json(400, {**proposal.as_dict(), "error": "the change does not validate"})
-                return
+                return 400, {**proposal.as_dict(), "error": "the change does not validate"}
             digest = config_edit.save_user(proposal) if proposal.changed else proposal.base_sha256
         except config_edit.Conflict as exc:
-            self._error(409, str(exc))
-            return
+            return 409, {"error": str(exc)}
         except config_edit.EditError as exc:
-            self._error(400, str(exc))
-            return
+            return 400, {"error": str(exc)}
         keys = [".".join(change["key"]) for change in changes]
         restart: list[str] = []
         rescanned = False
@@ -1543,7 +1609,7 @@ class _Handler(BaseHTTPRequestHandler):
                     restart.append(key)
             rescanned = self.server.user_saved(keys)
             self.log_message("user config saved from the Settings page (sha256 %s)", digest[:12])
-        self._json(200, {"ok": True, "sha256": digest, "restart": restart, "rescanned": rescanned})
+        return 200, {"ok": True, "sha256": digest, "restart": restart, "rescanned": rescanned}
 
     @staticmethod
     def _start_key(body: dict) -> str:

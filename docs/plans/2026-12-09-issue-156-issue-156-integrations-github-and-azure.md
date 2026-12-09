@@ -682,7 +682,7 @@ Expected: PASS; `All checks passed!`
 
 Security: the routes keep the dashboard token and same-site check (`_allowed`), never log a request body, never answer a token, its length or prefix; a `url` is matched by `parse_connections`' `(org, project)`, never joined to a path; a pasted PAT lives only in the handler's locals.
 
-- [ ] **Step 1: Write the failing tests** (`FakeAdo`, fake keychain, `SENTINEL` as the PAT):
+- [x] **Step 1: Write the failing tests** (`FakeAdo`, fake keychain, `SENTINEL` as the PAT):
   - `test_azure_routes_need_the_token_and_same_site` — no `X-Agentflow-Token` → 403; a foreign `Origin` → 403.
   - `test_azure_routes_404_with_azure_off` — each route → 404 `not found`; `GET` → 404.
   - `test_body_limits` — 4097 bytes, a non-object, an unknown key, `pat: 5` → 400 with a fixed text not containing the value.
@@ -694,14 +694,14 @@ Security: the routes keep the dashboard token and same-site check (`_allowed`), 
   - `test_remove_forget_failure_still_saves` — `forget` raising `tool_failed` → 200, `token_forgotten: false`, `error` holding the fix.
   - `test_no_route_leaks` — `fake_ado.leaks([state_root], [all reply bodies, dashboard stderr])` is empty.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_dashboard.py -k "azure or remove or token_stored or body_limits"`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_dashboard.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
