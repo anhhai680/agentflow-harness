@@ -14,6 +14,13 @@ class's `@Controller("...")` gives the prefix, and the method decorators `Get`, 
 is read in every file, and `<expr>.get(...)` and the other verbs only when the file imports `axios`, `ky`,
 `@angular/common/http` or `supertest`.
 
+A client call's path may also be a reference to a constant, a local bound to one or a helper call (`graph_paths_script`,
+issue 145): such a path is *pending*, and the call is a `CallSite` with its verb (`_client`). Any other call that passes a
+path or a pending one on, and is no router's registration, is a `CallSite` named by its callee's last identifier (`_site`),
+unless one of its arguments is a spread. `constants` records the file's path constants, and a call another call took as a
+helper records no site of its own. A known client call whose path is no K3c literal and nothing pending is counted
+`calls_unresolved`.
+
 A router is a name the file imports its way to (`routers`): `const app = express()`, `Router()`, `new Router({...})` or
 `Fastify()` from a module in `ROUTER_FACTORIES`, a parameter typed with a name in `ROUTER_TYPES`, and the first
 parameter of a function given to `fastify-plugin` or to `<router>.register(...)`. A file that imports none of them reads
@@ -28,7 +35,8 @@ on a NestJS `getService("S")` or `@grpc/grpc-js` `new <loaded>.pkg.S(...)` clien
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from itertools import islice
 from typing import NamedTuple
 
@@ -45,12 +53,42 @@ from agentflow.graph_http import (
     ROUTES_PER_HANDLER,
     Found,
     call_template,
+    clean_parts,
     code_template,
     imports_any,
     join,
+    path_shape,
     signature,
+    template_parts,
 )
-from agentflow.graph_model import ROUTE_METHODS, SIGNATURE_MAX, Call, Import, Route, ident, rpc_path_ok, text
+from agentflow.graph_model import (
+    NAME_MAX,
+    ROUTE_METHODS,
+    SIGNATURE_MAX,
+    SITE_ARGS_MAX,
+    WRAPPER_NAME,
+    Arg,
+    Call,
+    CallSite,
+    Import,
+    Part,
+    Route,
+    ident,
+    rpc_path_ok,
+    text,
+)
+from agentflow.graph_paths_script import (
+    CALL_VERBS,
+    CLASSES,
+    FUNCTIONS,
+    Consts,
+    Ctx,
+    Scope,
+    argument,
+    constants,
+    first_arguments,
+    invoked_name,
+)
 
 GRPC_RECEIVERS = 256  # client names kept for one file; one more is one skip
 GRPC_MEMBERS = 8192  # members of a class body read for a `@GrpcMethod`
@@ -64,11 +102,10 @@ NEST_METHODS = {"Get": "GET", "Post": "POST", "Put": "PUT", "Delete": "DELETE", 
                 "Options": "OPTIONS", "All": "ANY"}
 NEST_NAMES = frozenset({*NEST_METHODS, "Controller"})
 CALL_GATE = ("axios", "ky", "@angular/common/http", "supertest")
-CALL_VERBS = frozenset({"get", "post", "put", "delete", "patch", "head", "options"})
 DECORATORS_PER_HANDLER = 2 * ROUTES_PER_HANDLER  # route decorators kept for one handler; one more is one skip
 TEMPLATE_PARTS = 2 * OPERANDS_MAX + 1  # fragments and substitutions of a template literal that is read
 SCAN = 64  # child positions read of an array, argument list or options object
-_CLASSES = frozenset(("class_declaration", "abstract_class_declaration", "class"))
+_CLASSES = CLASSES  # graph_bind_script reads it from here
 _COMMENTS = frozenset(("comment", "block_comment"))
 
 # module -> the imported names that make a router (`default` is the default import, `Router` a named one)
@@ -102,25 +139,54 @@ def read(walk, root, imports: Sequence[Import], receivers: Mapping[str, tuple[st
     nest = {i.alias: i.name for i in imports if i.module == NEST_MODULE and i.alias and i.name in NEST_NAMES}
     calls_on = imports_any(imports, CALL_GATE)
     docs = {d.name: d.doc for d in getattr(walk, "defs", ())}
-    stack: list[tuple[object, tuple | None]] = [(root, None)]
+    paths = _Paths(walk, constants(walk, root, found), {i.alias: i.name for i in imports if i.alias and i.name not in ("default", "*")})
+    sites: list[tuple[int, CallSite]] = []  # (the call's start byte, its site)
+    # (node, the `export` statement's (decorators, default) around a class, the innermost function, the innermost class's name)
+    stack: list[tuple[object, tuple | None, object, str]] = [(root, None, None, "")]
     while stack:
-        node, export = stack.pop()
+        node, export, fn, cls = stack.pop()
         kind = node.type
         if kind == "call_expression":
             if receivers:
                 _route(walk, node, receivers, found)
-            _call(walk, node, calls_on, receivers, found)
-        elif kind in _CLASSES and nest:
+            _call(walk, node, calls_on, receivers, found, partial(paths.at, fn, cls), sites)
+        elif kind in CLASSES and nest:
             _class(walk, node, export, nest, docs, found)
+        if kind in FUNCTIONS:
+            fn = node
+        elif kind in CLASSES:
+            name = node.child_by_field_name("name")
+            cls = walk.text(name) if name is not None else ""
         children = node.named_children
         if kind == "export_statement":
             decorators = tuple(c for c in children if c.type == "decorator")
             default = any(c.type == "default" for c in node.children)
-            stack.extend((c, (decorators, default) if c.type in _CLASSES else None) for c in reversed(children))
+            stack.extend((c, (decorators, default) if c.type in CLASSES else None, fn, cls) for c in reversed(children))
         else:
-            stack.extend((c, None) for c in reversed(children))
+            stack.extend((c, None, fn, cls) for c in reversed(children))
     _grpc(walk, root, imports, found)
+    found.sites.extend(site for start, site in sites if start not in paths.helpers)
     return found
+
+
+class _Paths:
+    """What a call's path argument is read in: the file's constants and import aliases, and each function's scope (built once,
+    on its first call that needs it)."""
+
+    def __init__(self, walk, consts: Consts, aliases: dict[str, str]) -> None:
+        self.walk = walk
+        self.consts = consts
+        self.aliases = aliases
+        self.scopes: dict[int, Scope] = {}  # a function's start byte -> what it binds
+        self.helpers: set[int] = set()  # start bytes of the calls read as a helper part
+
+    def at(self, fn, cls: str) -> Ctx:
+        scope = None
+        if fn is not None:
+            scope = self.scopes.get(fn.start_byte)
+            if scope is None:
+                scope = self.scopes[fn.start_byte] = Scope.of(self.walk, fn)
+        return Ctx(self.consts, scope, cls[:NAME_MAX], self.aliases, self.helpers)
 
 
 # --- shared helpers ---
@@ -686,44 +752,109 @@ def _route(walk, call, receivers: Mapping[str, tuple[str, ...]], found: Found) -
 # --- calls ---
 
 
-def _call(walk, node, calls_on: bool, receivers: Mapping[str, tuple[str, ...]], found: Found) -> None:
+def _call(walk, node, calls_on: bool, receivers: Mapping[str, tuple[str, ...]], found: Found,
+          context: Callable[[], Ctx], sites: list[tuple[int, CallSite]]) -> None:
+    """A call as a client call (`fetch` anywhere, `<x>.get` and the other verbs in a file that passes the client gate), or
+    else as a call site. A router's registration, a callee that is neither a name nor a member and a tagged template give
+    nothing. `context` makes the `Ctx` the call's arguments are read in, only when one is."""
     func = node.child_by_field_name("function")
-    if func is None:
+    args = node.child_by_field_name("arguments")
+    if func is None or args is None or args.type != "arguments":  # a tagged template has its template there
         return
-    fetch = False
     method = ""
+    fetch = False
+    client = False
     if func.type == "identifier":
-        if walk.text(func) != "fetch":
-            return
-        fetch = True
-    elif func.type == "member_expression" and calls_on:
+        fetch = client = walk.text(func) == "fetch"
+    elif func.type == "member_expression":
         obj = func.child_by_field_name("object")
-        if obj is not None and obj.type == "identifier" and walk.text(obj) in receivers:  # a route, not a client call
+        if obj is not None and obj.type == "identifier" and walk.text(obj) in receivers:  # a route, not a call
             return
-        prop = func.child_by_field_name("property")
-        verb = walk.text(prop) if prop is not None and prop.type == "property_identifier" else ""
-        if verb not in CALL_VERBS:
-            return
-        method = verb.upper()
+        verb = invoked_name(walk, func)
+        if calls_on and verb in CALL_VERBS:
+            client = True
+            method = verb.upper()
     else:
         return
-    args = node.child_by_field_name("arguments")
-    if args is None or args.type != "arguments":  # a tagged template has its template there
-        return
+    if client:
+        _client(walk, node, args, fetch, method, found, context(), sites)
+    else:
+        _site(walk, node, invoked_name(walk, func), args, context, sites)
+
+
+def _client(walk, node, args, fetch: bool, method: str, found: Found, ctx: Ctx, sites: list[tuple[int, CallSite]]) -> None:
+    """A known client call. A path that is pending (a reference, a local or a helper call) is a call site with the call's verb.
+    A K3c path expression with nothing pending is a call as K3c read it. Any other expression is a call only when it is a
+    local bound to a literal; otherwise it is counted `calls_unresolved`."""
     items, _ = _items(args, 2)
-    if not items or not _is_path_expression(items[0]):  # a plain name, member or call is not a path
+    if not items:
         return
-    parts = _parts(walk, items[0])
-    if parts is None or all(p is None for p in parts):  # too many operands or parts, or no literal text: counted
-        found.skip("calls")
-        return
+    first = items[0]
     if fetch:
         method = _fetch_method(walk, items[1] if len(items) > 1 else None)
+    path = argument(walk, first, ctx)
+    if path is not None and path.pending and first.type != "spread_element":
+        parts = clean_parts(path.parts) if method in ROUTE_METHODS else None
+        if parts is None:
+            found.skip("calls")
+        else:
+            sites.append((node.start_byte, CallSite("", method, (Arg(0, parts),), walk.line(node.start_point[0]))))
+        return
+    if _is_path_expression(first):
+        parts = _parts(walk, first)
+        if parts is None or all(p is None for p in parts):  # too many operands or parts, or no literal text: counted
+            found.skip("calls")
+            return
+        _finish(walk, node, parts, method, found)
+    elif path is None:
+        found.skip("calls")
+    elif not path.pending and any(p.kind == "text" for p in path.parts):  # a local bound once to a literal
+        _finish(walk, node, [p.text if p.kind == "text" else None for p in path.parts], method, found)
+    else:
+        found.skipped["calls_unresolved"] = found.skipped.get("calls_unresolved", 0) + 1
+
+
+def _finish(walk, node, parts: list[str | None], method: str, found: Found) -> None:
     template = call_template(parts)
     if template is None or method not in ROUTE_METHODS:
         found.skip_call(parts, template)
         return
     found.calls.append(Call(method, template, walk.line(node.start_point[0]), "client"))
+
+
+def _site(walk, node, name: str, args, context: Callable[[], Ctx], sites: list[tuple[int, CallSite]]) -> None:
+    """A call that is no known client, as a call site when it passes a path on: at most `SITE_ARGS_MAX` arguments and no
+    spread, one of them pending or a literal with a path or URL shape. Each argument is kept as its parts (an argument that
+    is neither is a hole); nothing else of the call is kept."""
+    if not WRAPPER_NAME.fullmatch(name):
+        return
+    given = first_arguments(args, SITE_ARGS_MAX + 1)
+    if not given or len(given) > SITE_ARGS_MAX or any(g.type == "spread_element" for g in given):
+        return
+    ctx = context()
+    out: list[Arg] = []
+    kept = False
+    for i, expr in enumerate(given):
+        stored = _stored(walk, expr, ctx)
+        kept = kept or stored is not None
+        out.append(Arg(i, stored if stored is not None else (Part("hole", ""),)))
+    if kept:
+        sites.append((node.start_byte, CallSite(name, "", tuple(out), walk.line(node.start_point[0]))))
+
+
+def _stored(walk, expr, ctx: Ctx) -> tuple[Part, ...] | None:
+    """A site's argument as parts: its cleaned parts when pending, the template's parts when it is finished and its text is
+    `path`- or `url`-shaped; None otherwise."""
+    path = argument(walk, expr, ctx)
+    if path is None:
+        return None
+    if path.pending:
+        return clean_parts(path.parts)
+    raw = _parts(walk, expr) if _is_path_expression(expr) else [p.text if p.kind == "text" else None for p in path.parts]
+    if raw is None or not path_shape("".join(p for p in raw if p is not None)):
+        return None
+    template = call_template(raw)
+    return None if template is None else template_parts(template)
 
 
 def _fetch_method(walk, init) -> str:

@@ -667,7 +667,7 @@ Expected: PASS
     - so does a call whose arguments node is not `arguments` (a tagged template).
   - After the walk, sites in `ctx.helpers` are dropped.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 URL_API = '''export const ConfigUrlApi = {
@@ -726,19 +726,19 @@ def test_ten_thousand_ts_constants_are_cut(exact):
 Also update `test_the_http_reader_imports_only_the_standard_library_and_the_graph_vocabulary` (:493) for the new
 import lines, and add the import test for `graph_paths_script.py`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax.py --import-mode=prepend -q`
 Expected: FAIL. `f.consts` is `()`.
 
-- [ ] **Step 3: Implement `graph_paths_script.py`, the hook, and the `Facts` fields**
+- [x] **Step 3: Implement `graph_paths_script.py`, the hook, and the `Facts` fields**
 
-- [ ] **Step 4: Run the TS/JS syntax tests and the K9 node tests unchanged**
+- [x] **Step 4: Run the TS/JS syntax tests and the K9 node tests unchanged**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax.py agentflow/tests/test_graph_k9_node.py agentflow/tests/test_graph_msg_script.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 2
 

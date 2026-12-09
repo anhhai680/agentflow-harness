@@ -257,7 +257,8 @@ class _Walk(Base):
         client_states = cut_rows(found, STATES_MAX, "states", notes)
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), notes=tuple(notes),
                      routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds), wires=tuple(wires),
-                     states=tuple(client_states))
+                     states=tuple(client_states), consts=tuple(http.consts), wrappers=tuple(http.wrappers),
+                     sites=tuple(http.sites))
 
     def kept(self, name: str, scope: str, how: str, known: set[str]) -> bool:
         """Whether a noted reference is a fact: its first part is an import or a definition of this file; or it is built,
