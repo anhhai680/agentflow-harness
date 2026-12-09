@@ -333,42 +333,88 @@ Const(name: str, value: str, shape: str, line: int)        # shape in CONST_SHAP
                                                            # value a checked key template (route_path_ok, a literal segment)
 Wrapper(name: str, index: int, min_args: int, max_args: int, verb: str, line: int)
                                                            # 0 <= index < max_args <= 8, min_args <= max_args; verb in ROUTE_METHODS
-CallSite(name: str, client: str, args: tuple[Arg, ...], line: int)
+                                                           # (index < min_args too if Open Question Q5 is A)
+CallSite(name: str, client: str, argc: int, args: tuple[Arg, ...], line: int)
                                                            # name "" when client != ""; client a verb in ROUTE_METHODS for a
-                                                           # known client call with a pending path, else ""
-Arg(index: int, parts: tuple[Part, ...])                   # at most 8 a site
-Part(kind: str, text: str)                                 # kind in ("text", "hole", "ref", "helper");
+                                                           # known client call with a pending path, else "";
+                                                           # argc: the invocation's argument count, 0 <= argc <= 8, the <argc>
+                                                           # of its wrap: want; every Arg.index < argc, indexes distinct, sorted
+Arg(index: int, parts: tuple[Part, ...])                   # at most 8 a site; at most ARG_PARTS_MAX parts an Arg
+Part(kind: str, text: str)                                 # kind in PART_KINDS = ("text", "hole", "ref", "helper");
                                                            # text: literal text (checked as the call-path rules leave it),
-                                                           # "" for a hole, a lookup name for a ref,
-                                                           # lookup names joined by "," for a helper's arguments (at most 8)
-Facts gains consts, wrappers, sites (tuples, default ()); LATE_FIELDS gains all three
+                                                           # "" for a hole, a lookup name for a ref (what an
+                                                           # unresolved ref becomes: Open Question Q3),
+                                                           # lookup names joined by "," for a helper's arguments (1 to 8;
+                                                           # a helper's literal arguments are not recorded)
+Facts gains consts, wrappers, sites (tuples, default ()); LATE_FIELDS gains all three; to_json writes them as
+  lists of objects keyed by the field names above (Arg and Part nested), and a cached row without them reads as ()
 MAX_CONSTS = 2000, MAX_WRAPPERS = 256, MAX_CALL_SITES = 5000, CONST_MEMBERS = 2000
+ARG_PARTS_MAX = 16                                         # equal to graph_http.OPERANDS_MAX (a test pins it; graph_model
+                                                           # does not import graph_http)
+CONST_FAMILIES = {"csharp": "csharp", "typescript": "js", "tsx": "js", "javascript": "js"}  # language -> key family
 EXTRACTOR_VERSIONS: csharp "6"; typescript, tsx, javascript "7"
 check_facts checks each field (the name grammar, the shapes, the template, the bounds) and refuses the whole reply
-  on a miss
+  on a miss; a fact of a language not in CONST_FAMILIES that holds any of the three fields is a miss
 
 # keys (graph_resolve.provided / wanted; derived_wants new)
 provides  const:<family>:<name>            family in ("csharp", "js")
 provides  wrap:<family>:<name>/<n>         for n in min_args..max_args
 wants     const:<family>:<lookup name>     for each ref and each helper argument of a site
 wants     wrap:<family>:<name>/<argc>      for each site with client == ""
-derived wants (stored after resolving): call:<METHOD>:<template>, httpseg:<s> of each resolved call
-no const:, wrap: key is a link key (graph_store.link_key_fits refuses them; ask() skips them)
+derived wants (stored after resolving): call:<METHOD>:<template>, and httpseg: of its last SEGMENT_LOOKUPS (8)
+  literal segments, of each resolved call (the keys wanted() gives a fact's call)
+no const:, wrap: key is a link key: graph_store.link_key_fits, ask() (its prefixes) and link_digest() (its prefixes)
+  already pass over them, unchanged; offer() reads provides only by its own prefixes, so neither reaches it
 
 # graph_resolve.py
-resolved_calls(path, facts, index) -> Resolved              # pure over the index; never raises
-Resolved(calls: tuple[Call, ...], unresolved: int)          # calls with how "client", kind "http"
-derived_wants(path, facts, index) -> frozenset[str]         # the call: and httpseg: keys of resolved_calls
+resolved_calls(path, facts, index) -> Resolved              # pure over the index; never raises; reads only facts.sites
+                                                            # of `path` and the consts/wrappers of the files
+                                                            # index.providers() names for its const:/wrap: wants
+Resolved(calls: tuple[Call, ...], unresolved: int)          # calls with how "client", kind "http", sorted by
+                                                            # (line, method, path), distinct; unresolved >= 0
+                                                            # Resolved((), 0) for a file with no sites
+derived_wants(path, facts, index) -> frozenset[str]         # the call: and httpseg: keys of resolved_calls(...).calls
+resolve(repo_id, path, facts, index, *, coarse=False, notes=None, calls: Sequence[Call] = ())
+                                                            # new keyword: the file's resolved calls, matched to the
+                                                            # repository's routes (references edges) exactly as
+                                                            # facts.calls are; () gives today's result byte for byte
+wrapper lookup: every Wrapper record of every provider of wrap:<family>:<name>/<argc> with
+  min_args <= argc <= max_args takes part; more than MAX_SAME_NAME providers gives no call and counts 1
 CONST_LOOKUPS = 2000
 
 # graph_store.py (tables created on write-open, no schema bump; a store without them reads as none)
-table resolved_calls (path TEXT, method TEXT, template TEXT, line INTEGER)  # checked on read like a fact's Call
-table resolve_counts (path TEXT, name TEXT, n INTEGER)                      # name "calls_unresolved"
-calls_of(), call_lines() and the facts-line lookup read resolved_calls too
-status gains "calls_unresolved": int (the sum of files' notes and resolve_counts)
+table resolved_calls (path TEXT NOT NULL, method TEXT NOT NULL, template TEXT NOT NULL, line INTEGER NOT NULL)
+                                                            # checked on read like a fact's Call (_call_key of
+                                                            # call:<method>:<template>, line in 1..LINE_MAX); a row
+                                                            # that fails is skipped
+table resolve_counts (path TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL)
+                                                            # name "calls_unresolved" only; a row with n == 0 is not written
+set_resolved(conn, path, calls: Sequence[Call], unresolved: int) -> None
+                                                            # replaces the path's rows in both tables (graph_store does
+                                                            # not import graph_resolve)
+resolved_of(conn, path) -> tuple[Call, ...]                 # the checked rows, how "client", kind "http"
+drop_file(conn, path) also deletes the path's rows in both tables
+calls_of(conn, path, cap) and ask()'s line lookup (_line) take each key's lowest line over
+  graph_link.call_lines(facts) and resolved_of(conn, path); graph_link.call_lines stays pure over Facts, unchanged
+counts(conn) gains "calls_unresolved" when it is not 0: the sum over files of their notes' `calls_unresolved: <n>`
+  parts (untrusted text: at most nine digits, a part spelled any other way counts nothing, as envoy_dropped reads)
+  plus resolve_counts' n
+counts(conn)["calls"] counts resolved calls already: their call: keys are wants rows
+
+# graph_report.py
+status_json(...) always carries "calls_unresolved": int (0 when counts has none)
+status_lines(...) prints "calls_unresolved <n>" after the calls line when n is not 0
+
+# graph_build.py
+_resolve_one(path, index): r = resolved_calls(...); resolve(..., calls=r.calls);
+  set_resolved(conn, path, r.calls, r.unresolved); the path's wants become wanted(path, facts) | derived_wants(...)
+_derive's set_keys keeps the path's derived wants (it no longer writes wanted() alone)
+a file whose facts are None, or of a language not in CONST_FAMILIES, gets set_resolved(conn, path, (), 0)
 
 # graph_http.py
-Found.skip_call unchanged; new worker notes: consts_cut, wrappers_cut, call_sites_cut
+Found.skip_call unchanged; new worker notes, each `<name>: <n>` as Found.notes writes them: consts_cut,
+  wrappers_cut, call_sites_cut; a known client call whose path argument is unresolved in the worker (no pending
+  part) still counts calls_unresolved through skip_call
 ```
 
 ## Project structure
@@ -521,6 +567,30 @@ fake `gh`. No test calls a real model.
   - **A (recommended):** count such sites as `calls_no_client: <n>`, in `graph status` only (no prompt, no row), and
     have the playbook name it as the sign of a shared-library wrapper.
   - **B:** count nothing, as Q7 reads.
+- **Q3 — A reference that does not resolve inside a concatenation (API review).** Section 2 keeps each reference
+  operand of a concatenation or interpolation as a `ref` part, where K3c read it as a hole, and section 5 says a
+  reference that does not resolve gives no path. So `$"{_baseUrl}/v1/orders"` or `this.baseUrl + '/v1/orders'`, where
+  the base is a field set at runtime (no constant), is a call K3c makes today and would be lost and counted. The
+  contract's `Part` needs to say what an unresolved `ref` becomes.
+  - **A (recommended):** a `ref` part that does not resolve is a hole, as K3c read it, so every call K3c makes today is
+    still made. Only a path argument that is a reference, a local or a helper call **as a whole** is unresolved and
+    counted when it does not resolve.
+  - **B:** any `ref` part that does not resolve leaves the call unresolved and counted, as section 5 reads.
+- **Q4 — Named and spread arguments (API review).** A call site is keyed by its argument count and records each path
+  argument by its index (`CallSite.argc`, `Arg.index`), but a C# named argument (`GetAsync(requestUri: X)`,
+  `Fetch(path: X, ct)`) or a TypeScript/JavaScript spread (`get(...args)`) has no position the wrapper's `index` can
+  be compared with, and a spread has no count.
+  - **A (recommended):** an invocation with a named or spread argument records no call site. A known client call among
+    them whose path argument is not a K3c literal is counted `calls_unresolved` in the worker (`skip_call`); any other
+    is neither a call nor counted.
+  - **B:** read a C# named argument by the wrapper's parameter name, which adds the parameter's name to `Wrapper` and a
+    second key form to `wrap:`.
+- **Q5 — A wrapper whose path parameter has a default value (API review).** `Task<T> Get<T>(string url = "/health")`
+  or `get(url = '/health')` has `min_args <= index`, so a call with fewer arguments than `index + 1` gives the wrapper's
+  path no argument, and `Wrapper` does not store the default.
+  - **A (recommended):** a method whose path parameter has a default value is no wrapper (`index < min_args` is part of
+    `check_facts`'s bound), and its forwarding call is read as any client call is.
+  - **B:** keep such a wrapper, and a call with `argc <= index` gives no call and counts `calls_unresolved`.
 
 ## Decisions
 
