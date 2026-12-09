@@ -159,7 +159,7 @@ Fixture workspace `agentflow/tests/fixtures/graph/issue-145/` (Task 10):
   - **Lines:** every line is in `1..lines`.
   - **Row caps:** `MAX_CONSTS`, `MAX_WRAPPERS` and `MAX_CALL_SITES` rows, through `_rows` like the others.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 from agentflow.graph_model import Arg, CallSite, Const, Part, Wrapper
@@ -229,24 +229,24 @@ def test_a_cached_row_without_the_new_fields_reads_as_none():
     assert (f.consts, f.wrappers, f.sites) == ((), (), ())
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_model.py --import-mode=prepend -q`
 Expected: FAIL with `ImportError: cannot import name 'Arg'`
 
-- [ ] **Step 3: Implement the records, constants, `to_json` and `check_facts` in `agentflow/graph_model.py`**
+- [x] **Step 3: Implement the records, constants, `to_json` and `check_facts` in `agentflow/graph_model.py`**
 
 Follow the `_endpoint`/`_call` pattern: one `_const`, `_wrapper` and `_site` row checker, and `to_json` writes the
 three lists (a site's args as `{"index", "parts": [{"kind", "text"}]}`). Bump the four version strings, each with a
 version-history comment ("6: constants, wrappers, call sites" for C#; "7: …" for the JS languages). Update any test
 that pins the old version strings to the new ones.
 
-- [ ] **Step 4: Run the model tests**
+- [x] **Step 4: Run the model tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_model.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run `uvx ruff@0.17.4 check .` and confirm it prints `All checks passed!`, then commit `graph_model.py` and its tests.
 
