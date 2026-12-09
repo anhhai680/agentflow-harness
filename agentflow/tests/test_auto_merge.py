@@ -14,7 +14,8 @@ from conftest import run_git
 from test_ci import PASS, PIPE, go, position, to_ship
 
 from agentflow import auto_merge, ci_lane, forge_github, overlays, run_control, worktree_cleanup_run
-from agentflow.gitops import GitError, MergeState, PushRejected
+from agentflow.forge import MergeState
+from agentflow.gitops import GitError, PushRejected
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance
 

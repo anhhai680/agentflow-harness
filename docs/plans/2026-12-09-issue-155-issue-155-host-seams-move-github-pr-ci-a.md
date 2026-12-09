@@ -354,7 +354,7 @@ Rules (spec C6), each an `ast` check over `agentflow/*.py` (not `tests/`), skipp
 3. a `List`/`Tuple` whose first element is the constant `"api"`, or is `"pr"`, `"issue"`, `"run"` or `"label"` with a second constant element in `{"create", "edit", "view", "list", "checks", "comment", "ready", "merge", "rerun"}`;
 4. an `Import`/`ImportFrom` of `agentflow.forge_github` or `agentflow.tracker_github` (or `from agentflow import forge_github`), except inside the body of `for_repo` in `forge.py`/`tracker.py` and `gitops.py`'s re-export block.
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
   - `test_no_engine_module_runs_gh_outside_the_host_modules` — `violations` is empty for every engine module.
   - `test_allowed_modules_are_exactly_these` — `ALLOWED == {"forge_github.py", "tracker_github.py", "vuln.py", "doctor.py"}`.
   - `test_each_rule_fires` — parametrised synthetic sources, each giving one violation: `x = "gh"`; `from agentflow.gitops import gh_json`; `argv = ["pr", "view", url]`; `argv = ("api", path)`; `import agentflow.forge_github`; `def f():\n    from agentflow import tracker_github`.
@@ -362,19 +362,19 @@ Rules (spec C6), each an `ast` check over `agentflow/*.py` (not `tests/`), skipp
   - `test_no_test_patches_a_moved_name_where_it_no_longer_lives` (Review Focus 1) — `ast` over `agentflow/tests/*.py`: for every `monkeypatch.setattr(<module>, "<attr>", …)` (the module named by the test's `from agentflow import <module>` / `import agentflow.<module> as …`) and `monkeypatch.setattr("agentflow.<mod>.<attr>", …)` whose `<attr>` is in `MOVED` (a literal set in the test: the names spec §3 moves, e.g. `pr_checks`, `pr_merge_state`, `pr_merge`, `pr_head`, `job_log`, `check_runs_at`, `mark_pr_ready`, `merge_args`, `JOB_LINK`, `PR_URL`, `gh_json`, `_gh`, `_gh_out`, `_api_link`, `create_argv`, `ISSUE_FIELDS`, `ISSUE_LIST_FIELDS`, `LINK_MUTATION`), the target module has that attribute, and when it is a function its `__module__` is the target module's name. Today's `ci_lane.pr_merge` with `raising=False` is exactly what this catches.
   - `test_nothing_uses_gitops_reexports` (D8) — no `agentflow/*.py` other than `gitops.py`, and no `agentflow/tests/*.py`, imports a name of the re-export block from `agentflow.gitops` or reads it as `gitops.<name>`.
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `PYTEST agentflow/tests/test_host_seams.py`
 Expected: PASS. If a rule flags a real module, move that call to the host module (same argv) and run again; if the fix would change an argv, stop with `needs_human`.
 
-- [ ] **Step 3: Check the positive controls really guard**: temporarily add `x = "gh"` to `agentflow/views.py`, run `PYTEST agentflow/tests/test_host_seams.py::test_no_engine_module_runs_gh_outside_the_host_modules`, expect FAIL naming `views.py`, then remove the line and see it pass.
+- [x] **Step 3: Check the positive controls really guard**: temporarily add `x = "gh"` to `agentflow/views.py`, run `PYTEST agentflow/tests/test_host_seams.py::test_no_engine_module_runs_gh_outside_the_host_modules`, expect FAIL naming `views.py`, then remove the line and see it pass.
 
-- [ ] **Step 4: Lint**
+- [x] **Step 4: Lint**
 
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/tests/test_host_seams.py

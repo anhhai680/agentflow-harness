@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import forge, forge_github, gitops
+from agentflow import forge, forge_github
 from agentflow.forge import Remote, host_of
 
 ENGINE_PARENT = Path(forge.__file__).resolve().parents[1]
@@ -238,8 +238,6 @@ def test_host_modules_import_first_in_a_fresh_interpreter(module):
 
 def test_gh_error_is_a_host_error():
     assert issubclass(forge_github.GhError, forge.HostError)
-    assert gitops.GhError is forge_github.GhError
-    assert gitops.MergeState is forge.MergeState
 
 
 def test_github_forge_runs_todays_argv(tmp_path, gh, monkeypatch):

@@ -14,7 +14,7 @@ from test_graph_workspace import HTTP_CASES
 
 from agentflow import lanes
 from agentflow.flow import main
-from agentflow.gitops import gh_json
+from agentflow.forge_github import gh_json
 from agentflow.hitl import answer, approve, inbox_items
 from agentflow.pipeline import RunOptions, advance, start
 
