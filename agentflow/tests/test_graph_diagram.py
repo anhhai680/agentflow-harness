@@ -633,6 +633,111 @@ def test_k9v_answers_are_unchanged_but_for_source_and_why():
     assert body["more"] == 0
 
 
+# --- proposed edges of the repos view (K9d-topology, Task 10) ---
+
+
+def _linkset(proposals=(), rows=(), ids=("web", "gw", "bff"), labels=None):
+    from agentflow import graph_links, graph_topology
+
+    labels = labels or {}
+    repos = {rid: graph_links.RepoRow(rid, labels.get(rid, rid), "a" * 40, "2026-12-05T00:00:00Z", "d") for rid in ids}
+    return graph_links.LinkSet(repos, {}, tuple(rows), graph_topology.Proposals(tuple(proposals), 0, (), 0))
+
+
+def _http_row(consumer, provider):
+    from agentflow.graph_link import Row
+
+    return Row(provider, f"{provider}/openapi.yaml", f"{provider}/openapi.yaml", "http:GET:/orders", "http", consumer,
+               f"{consumer}/api.ts", 3, "heuristic")
+
+
+def _prop(consumer, provider, evidence=None, more=0):
+    from agentflow import graph_topology
+
+    lines = evidence or (graph_topology.Evidence("name", "bff", "gw", "envoy.yaml", 12),)
+    return graph_topology.Proposal(graph_topology.proposal_id(consumer, provider), consumer, provider, tuple(lines), more)
+
+
+def test_a_proposed_edge_sends_its_proposal_and_a_declared_one_none():
+    from agentflow import graph_walk
+
+    links = _linkset(rows=[_http_row("web", "gw")], proposals=[_prop("gw", "bff")])
+    reply = as_json(build(graph_walk.repos(links, frozenset())))
+    proposed = [e for e in reply["edges"] if e["proposed"]]
+    assert len(proposed) == 1 and proposed[0]["dashed"] is True and proposed[0]["label"] == "proposed"
+    got = proposed[0]["proposal"]
+    assert got["command"] == f"agentflow graph links confirm {got['n']}" and got["n"] == _prop("gw", "bff").n
+    assert set(got) == {"n", "line", "evidence", "evidence_more", "command"}
+    assert got["line"] == "gw -> bff" and got["evidence_more"] == 0
+    assert got["evidence"] == [{"kind": "name", "ref": "bff", "repo": "gw", "path": "envoy.yaml", "line": 12}]
+    assert {e["label"] for e in reply["edges"] if not e["proposed"]} == {"http x1"}
+    assert all("proposal" not in e for e in reply["edges"] if not e["proposed"])
+
+
+def test_a_proposed_edge_is_drawn_beside_a_declared_edge_of_another_pair_only():
+    from agentflow import graph_walk
+
+    links = _linkset(rows=[_http_row("web", "gw")], proposals=[_prop("gw", "bff")])
+    sub = graph_walk.repos(links, {("web", "gw")})
+    assert {(e.src, e.dst, e.proposed) for e in sub.edges} == {("repo:web", "repo:gw", False),
+                                                                 ("repo:gw", "repo:bff", True)}
+    assert all(e.proposal is None for e in sub.edges if not e.proposed)
+    assert next(e for e in sub.edges if e.proposed).proposal == _prop("gw", "bff")
+
+
+def test_a_declared_proposal_is_not_drawn():
+    from agentflow import graph_walk
+
+    links = _linkset(proposals=[_prop("gw", "bff")])
+    assert [e for e in graph_walk.repos(links, {("gw", "bff")}).edges if e.proposed] == []
+    assert len([e for e in graph_walk.repos(links, frozenset()).edges if e.proposed]) == 1
+
+
+def test_a_proposal_naming_a_shared_label_is_not_drawn():
+    from agentflow import graph_walk
+
+    shared = _linkset(proposals=[_prop("gw", "bff")], ids=("web", "gw", "bff", "bff2"), labels={"bff2": "bff"})
+    assert [e for e in graph_walk.repos(shared).edges if e.proposed] == []
+    missing = _linkset(proposals=[_prop("gw", "ghost")])
+    assert [e for e in graph_walk.repos(missing).edges if e.proposed] == []
+    self_edge = _linkset(proposals=[_prop("gw", "gw")])
+    assert [e for e in graph_walk.repos(self_edge).edges if e.proposed] == []
+
+
+def test_a_proposal_cleans_every_string_and_keeps_its_evidence_more():
+    from agentflow import graph_topology, graph_walk
+
+    evil = graph_topology.Evidence("name", "<img onerror=x>", "gw", "a>b\"c.yaml", 4)
+    links = _linkset(proposals=[_prop("gw", "bff", (evil,), more=3)])
+    got = [e for e in as_json(build(graph_walk.repos(links)))["edges"] if e["proposed"]][0]["proposal"]
+    assert got["evidence_more"] == 3
+    for value in (got["evidence"][0]["ref"], got["evidence"][0]["path"]):
+        assert not set("<>\"") & set(value)
+    assert got["evidence"][0]["line"] == 4
+
+
+def test_the_cap_keeps_a_proposed_edge_between_two_kept_repositories():
+    from agentflow import graph_walk
+
+    links = _linkset(proposals=[_prop("gw", "bff")])
+    body = as_json(build(graph_walk.repos(links), 3))
+    assert len([e for e in body["edges"] if e["proposed"]]) == 1
+
+
+def test_mermaid_draws_a_proposed_edge_dashed_and_a_declared_one_solid():
+    from agentflow import graph_walk
+
+    exact = replace(_http_row("web", "gw"), confidence="exact")  # a heuristic row would be dashed too
+    links = _linkset(rows=[exact], proposals=[_prop("gw", "bff")])
+    d = build(graph_walk.repos(links, frozenset()))
+    arrows = {(d.ids[e.src], d.ids[e.dst]): ("-.->" if e.proposed else "-->") for e in d.edges}
+    lines = mermaid(d).splitlines()
+    for e in d.edges:
+        want = f"  {d.ids[e.src]} {arrows[(d.ids[e.src], d.ids[e.dst])]}|\"{e.label}\"| {d.ids[e.dst]}"
+        assert want in lines, (want, lines)
+    assert sum("-.->" in line for line in lines) == 1 and sum("-->" in line for line in lines) == 1
+
+
 def test_a_domain_entity_carries_uses_and_its_label_stays_the_name():
     nodes = [DNode("t:1", "table", "orders", source="schema", uses=3), DNode("s:1", "state", "cart", source="state")]
     body = as_json(build(sub(nodes, [], view="domain")))

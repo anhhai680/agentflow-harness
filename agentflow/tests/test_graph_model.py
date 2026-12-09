@@ -914,3 +914,90 @@ def test_a_table_wire_is_accepted():
     raw["wires"].append({"how": "table", "src": "Order", "dst": "orders", "line": 3})
     f = _k9_check(raw)
     assert f.wires[-1].how == "table"
+
+
+# K9d-topology: the Endpoint facts of an Envoy file
+
+def _endpoint(**over) -> dict:
+    row = {"match": "prefix", "prefix": "/v1/b-x", "rewrite": "/v1/bff-x", "cluster": "bff-service", "line": 3}
+    row.update(over)
+    return row
+
+
+def _envoy_raw(*endpoints: dict) -> dict:
+    raw = gm.to_json(gm.Facts(lang="envoy"))
+    raw["endpoints"] = list(endpoints)
+    return raw
+
+
+def test_gw_key_and_endpoint_grammar():
+    assert gm.gw_key("prefix", "/v1/b-x") == "gw:prefix:/v1/b-x"
+    assert "envoy" in gm.LANGUAGES and gm.EXTRACTOR_VERSIONS["envoy"] == "1"
+    assert "endpoints" in gm.LATE_FIELDS
+
+
+@pytest.mark.parametrize(
+    "over, ok",
+    [
+        ({}, True),
+        ({"match": "sep", "prefix": "/v1/:/x", "rewrite": "", "cluster": "svc_a"}, True),
+        ({"match": "path", "rewrite": "/"}, True),  # "/" as a rewrite is the root
+        ({"match": "regex"}, False),
+        ({"prefix": "/", "rewrite": ""}, False),  # never "/" alone as a prefix
+        ({"prefix": "/v1/"}, False),  # never a trailing "/"
+        ({"prefix": "/v1/{id}"}, False),
+        ({"prefix": "/v1//x"}, False),
+        ({"rewrite": "/v1/"}, False),
+        ({"rewrite": "v1"}, False),
+        ({"cluster": "bff.svc.local"}, False),  # a dot: never a cluster
+        ({"cluster": "a" * 101}, False),
+        ({"cluster": ""}, False),
+        ({"cluster": "0123456789abcdef0123456789abcdef01234567"}, False),  # token-shaped
+        ({"line": 0}, False),
+        ({"line": 101}, False),
+        ({"line": True}, False),
+    ],
+)
+def test_check_facts_refuses_a_reply_with_a_bad_endpoint(over, ok):
+    assert (gm.check_facts(_envoy_raw(_endpoint(**over)), "envoy", 100) is not None) is ok
+
+
+def test_an_endpoint_record_must_have_exactly_its_keys():
+    row = _endpoint()
+    del row["cluster"]
+    assert gm.check_facts(_envoy_raw(row), "envoy", 100) is None
+    assert gm.check_facts(_envoy_raw({**_endpoint(), "extra": 1}), "envoy", 100) is None
+
+
+def test_endpoints_are_capped():
+    assert gm.check_facts(_envoy_raw(*[_endpoint()] * gm.MAX_ROUTES), "envoy", 100) is not None
+    assert gm.check_facts(_envoy_raw(*[_endpoint()] * (gm.MAX_ROUTES + 1)), "envoy", 100) is None
+
+
+def test_an_accepted_endpoint_round_trips():
+    facts = gm.check_facts(_envoy_raw(_endpoint()), "envoy", 100)
+    assert facts.endpoints == (gm.Endpoint("prefix", "/v1/b-x", "/v1/bff-x", "bff-service", 3),)
+    assert gm.check_facts(gm.to_json(facts), "envoy", 100) == facts
+
+
+def test_a_cached_row_without_endpoints_reads_as_none():
+    raw = gm.to_json(gm.Facts(lang="envoy"))
+    del raw["endpoints"]
+    facts = gm.check_facts(raw, "envoy", 10, cached=True)
+    assert facts is not None and facts.endpoints == ()
+    assert gm.check_facts(raw, "envoy", 10) is None  # a fresh reply may not omit it
+
+
+@pytest.mark.parametrize("value, root, ok", [
+    ("/v1", False, True), ("/", False, False), ("/", True, True), ("", True, False), ("/v1/", True, False),
+    ("/a/:/b", False, True), ("/a:b", False, False), (None, False, False), ("/a b", False, False),
+])
+def test_endpoint_prefix_ok(value, root, ok):
+    assert gm.endpoint_prefix_ok(value, root=root) is ok
+
+
+@pytest.mark.parametrize("cluster", ["abcdefghijklmnop", "bff-service", "a1b2c3d4e5f6g7h8", "0123456789abcdef", "x" * 41])
+def test_the_private_token_rule_agrees_with_graph_http(cluster):
+    from agentflow import graph_http
+
+    assert gm._token_shaped(cluster) is graph_http.token_shaped(cluster)

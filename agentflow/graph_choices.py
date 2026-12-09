@@ -41,6 +41,7 @@ LOOKED_FOR: Mapping[str, str] = MappingProxyType({
     "python": "FastAPI and Flask routes",
     "java": "Spring routes",
     "openapi": "OpenAPI operations",
+    "envoy": "Envoy routes",
     "proto": "gRPC services",
 })  # a language -> the readers the engine has for it
 NO_READER = "no reader for these languages"

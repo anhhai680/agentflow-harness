@@ -97,7 +97,9 @@ from agentflow.graph_model import (
     SYNTAX_LANGS,
     Facts,
     empty,
+    gw_key,
     is_coarse,
+    node_id,
 )
 from agentflow.graph_report import DISABLED, language_states
 from agentflow.graph_resolve import derived_keys, file_node, provided, resolve, wanted
@@ -275,6 +277,14 @@ def build_with(repo: Path, settings: Settings, *, full: bool = False, download: 
             graph_store.discard(conn, temp)
             raise
     return result
+
+
+def endpoint_rows(repo_id: str, path: str, facts: Facts | None) -> list[graph_store.StoredEndpoint]:
+    """The `endpoints` rows of a file: one for each Envoy endpoint in its facts, naming the route node `resolve` makes for it."""
+    if facts is None:
+        return []
+    return [graph_store.StoredEndpoint(node_id(repo_id, "route", path, gw_key(e.match, e.prefix)), path, e.line, e.match, e.prefix,
+                                       e.rewrite, e.cluster) for e in facts.endpoints]
 
 
 class _Index:
@@ -606,6 +616,7 @@ class _Build:
             keys = provided(path, facts)
             touched |= keys
             graph_store.set_keys(self.conn, path, keys, wanted(path, facts) if facts is not None else ())
+            graph_store.set_endpoints(self.conn, path, endpoint_rows(self.repo_id, path, facts))
         affected = graph_store.wanting(self.conn, touched) - set(self.changed)
         index = _Index(self.conn, self.rows, self.fresh, self.versions)
         order: dict[str, int] = {}  # each path resolved this build, by its place in the run

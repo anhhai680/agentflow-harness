@@ -592,6 +592,32 @@ async function showPanel(node, host) {
   }
 }
 
+// A proposed edge's panel (K9d-topology): the `workspace.calls` line the index proposes, the evidence it rests on and the
+// command that adds it. Nothing is asked of the server and the page never writes the line: the command is the person's.
+// Every value is text.
+function showProposal(edge, host) {
+  const proposal = edge && edge.proposal;
+  if (!proposal || !host) return;
+  panelRequest++;
+  const rows = (proposal.evidence || []).map((e) => el("div", { class: "graph-panel-row",
+    text: [e.kind, e.ref, e.repo, panelText(e.path) + ":" + panelText(e.line)].map(panelText).join("  ") }));
+  const more = proposal.evidence_more || 0;
+  host.replaceChildren(
+    el("div", { class: "graph-panel-head" }, el("span", { class: "chip", text: "proposed" }),
+      el("button", { type: "button", text: "Close", "aria-label": "Close details", onclick: () => clearPanel(host) })),
+    el("h3", { class: "graph-panel-title", text: "proposed " + panelText(proposal.line) }),
+    el("div", { class: "graph-panel-rows" }, rows),
+    ...(more ? [el("p", { class: "muted", text: "and " + more + " more" })] : []),
+    el("p", { class: "muted", text: "To declare this call, run:" }),
+    el("code", { class: "graph-panel-command", text: panelText(proposal.command) }));
+}
+
+function graphEdge(edge) {
+  if (!graphLive || !edge) return;
+  if (graphLive.view.select) graphLive.view.select(null);
+  showProposal(edge, graphLive.panel);
+}
+
 function graphPick(node) {
   if (!graphLive || !node) return;
   if (graphLive.view.select) graphLive.view.select(node.id);
@@ -613,7 +639,7 @@ const graphTools = (answer) => [
   choiceSelect("Colour by", GRAPH_COLOURS, graphUi.colour, null, (v) => chooseColour(v))];
 
 const liveOpts = (layout, tools) => ({ layout: layout, colour: graphUi.colour, onPick: graphPick, onExpand: (nd) => graphExpand(nd),
-  onSearch: (text) => graphSearch(text), tools: tools || [] });
+  onEdge: graphEdge, onSearch: (text) => graphSearch(text), tools: tools || [] });
 
 // The layers layout reads each node's own `layer` and `order`, which for a node an expansion brought are relative to the
 // neighbours answer. Put each new node (one `old` does not hold) in the layer after the expanded node's, below every

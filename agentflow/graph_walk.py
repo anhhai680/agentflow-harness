@@ -11,10 +11,11 @@ from collections import Counter
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 
-from agentflow import graph_http, graph_impact, graph_link, graph_links, graph_store
+from agentflow import graph_http, graph_impact, graph_link, graph_links, graph_store, graph_topology
 from agentflow.doctor import printable
 from agentflow.graph_resolve import HANDLER_WINDOW, INHERIT_DEPTH
-from agentflow.graph_model import GRPC_WANT, MSG_NAME, MSG_WANT, Node, is_coarse, rpc_path_ok
+from agentflow.graph_model import (ENDPOINT_MATCHES, GRPC_WANT, MSG_NAME, MSG_WANT, Node, endpoint_prefix_ok, is_coarse,
+                                   rpc_path_ok)
 
 VIEWS = ("repos", "module", "flow", "trace", "domain")
 DEPTHS = {"module": (1, 3), "flow": (4, 8)}  # view -> (default, max); repos and trace take no depth
@@ -79,6 +80,7 @@ class DEdge:
     proposed: bool = False  # K9d's
     count: int = 1
     evidence: str = ""  # flow: "declared" on an edge that crosses into a sibling repository, else ""
+    proposal: graph_topology.Proposal | None = None  # repos: the proposed `workspace.calls` line a `proposed` edge draws
     grains: tuple[tuple[str, int], ...] = ()  # repos only: (grain, distinct link units), sorted by grain
 
 
@@ -202,7 +204,7 @@ NO_ENTITY = "no such entity in the index"  # the one `Missing` text of a domain 
 ENTITIES_MAX = 5000  # the most nodes, ends and rows one entity read takes; past it `Entities.stopped` is set
 DOMAIN_CODE_MAX = 50  # the code nodes of a domain target whose entry points are looked for
 DOMAIN_WALK_NODES = 100  # the node cap of each of those walks
-ROUTE_KINDS_BY_PREFIX = (("http:", "http"), ("grpc:", "rpc"), ("screen:", "screen"), ("msg:", "msg"))
+ROUTE_KINDS_BY_PREFIX = (("http:", "http"), ("grpc:", "rpc"), ("screen:", "screen"), ("msg:", "msg"), ("gw:", "gateway"))
 
 
 @dataclass(frozen=True)
@@ -601,6 +603,8 @@ def _flow_label(node: Node) -> str:
     <name>`, or the file's own label."""
     from agentflow.graph_diagram import clean
 
+    if node.kind == "route" and node.name.startswith("gw:"):
+        return gateway_label(None, node.name)
     if node.kind == "route":
         text = graph_http.key_text(node.name)
         return clean(f"route {text}" if text else "route")
@@ -616,6 +620,29 @@ def _flow_label(node: Node) -> str:
         text = graph_http.key_text(graph_http.HTTP + node.name[len(graph_http.CALL):])
         return clean(f"calls {text}" if text else "calls")
     return _label(node)
+
+
+def gateway_label(ep: graph_store.StoredEndpoint | None, key: str) -> str:
+    """A gateway endpoint's label (K9d-topology): `gateway <match> <prefix> to <cluster>` and ` rewrite <rewrite>` when
+    the endpoint has one, rebuilt from checked values; with no stored endpoint (`ep` None), `gateway <match> <prefix>`
+    from the key alone. A key that fails the Endpoint grammar gives just `gateway`. It says `to`, not an arrow: the
+    one label cleaner (`graph_diagram.clean`, applied again by every output) turns `>` into `_`."""
+    from agentflow.graph_diagram import clean
+
+    match, _, prefix = key[len("gw:"):].partition(":")
+    if not key.startswith("gw:") or match not in ENDPOINT_MATCHES or not endpoint_prefix_ok(prefix):
+        return clean("gateway")
+    text = f"gateway {match} {prefix}"
+    if ep is not None:
+        text += f" to {ep.cluster}" + (f" rewrite {ep.rewrite}" if ep.rewrite else "")
+    return clean(text, 160)
+
+
+def _row_ok(row: graph_link.Row, repos: Mapping[str, graph_links.RepoRow]) -> bool:
+    """`graph_impact.safe_row`, for a gateway row too: it goes through no package file, so its `package_path` is empty."""
+    if row.package_path == "" and row.grain == "http":
+        row = dataclasses.replace(row, package_path=row.provider_path)
+    return graph_impact.safe_row(row, repos)
 
 
 def node_label(node: Node) -> str:
@@ -680,7 +707,7 @@ def _link_nodes(walked: dict[str, Node], layers: dict[str, int], links: graph_li
         if n.kind != "call" and n.path:
             files.setdefault(n.path, key)
     rows = [r for r in links.rows if r.consumer == here and r.consumer_path in files and r.provider != here
-            and r.provider in links.repos and r not in handled and graph_impact.safe_row(r, links.repos)]
+            and r.provider in links.repos and r not in handled and _row_ok(r, links.repos)]
     entries = [(r, files[r.consumer_path], "") for r in rows] + [(row, src, suffix) for src, row, suffix in terminals]
     entries.sort(key=lambda e: (e[0].provider, e[0].provider_path, e[0].key, e[0].consumer_path, e[0].line))
     base = len(walked) if total is None else total
@@ -825,6 +852,7 @@ class _Out:
             self.open_count = 0
             self.handled: set[graph_link.Row] = set()  # the rows the walk dealt with at a call node
             self.terminals: list[tuple[str, graph_link.Row, str]] = []  # `(call key, row, label suffix)` for `_link_nodes`
+            self.entered: dict[str, set[str]] = {}  # a gateway node's kept key -> the templates of the calls that entered it
         else:
             self.kept, self.layers, self.dropped = root.kept, root.layers, root.dropped
             self.edges, self.targets, self.leaves = root.edges, root.targets, root.leaves
@@ -836,6 +864,7 @@ class _Out:
         self.routes: list[tuple[Node, str, str]] | None = None
         self.rpcs: list[tuple[Node, str, str, str]] | None = None
         self.route_cache: dict[str, list[Node]] = {}  # the walk in's: a path -> the route nodes of its file
+        self.endpoints: dict[str, dict[str, graph_store.StoredEndpoint]] = {}  # a path -> its endpoints by node id
 
     @property
     def stopped(self) -> bool:
@@ -1119,13 +1148,24 @@ class _Out:
         root.opened[provider] = walker
         return walker
 
-    def _landing(self, key: str) -> Node | None:
-        """The route this store names `key`: the first non-model `route` node, by id, whose path is a safe one."""
+    def _landing(self, key: str, path: str = "") -> Node | None:
+        """The route this store names `key`: the first non-model `route` node, by id, whose path is a safe one (and is
+        `path`, when given: two Envoy files may hold one gateway key)."""
         try:
             found = graph_store.nodes_of(self.conn, "route", name=key, cap=SIBLING_ROUTES_MAX)
         except (sqlite3.Error, graph_store.Unusable):
             return None
-        return next((n for n in found if n.trust != "model" and graph_link.safe_path(n.path)), None)
+        return next((n for n in found if n.trust != "model" and graph_link.safe_path(n.path) and path in ("", n.path)), None)
+
+    def endpoint(self, node: Node) -> graph_store.StoredEndpoint | None:
+        """The stored endpoint of a gateway route node, or None (cached per file; a store that cannot be read has none)."""
+        if node.path not in self.endpoints:
+            try:
+                found = graph_store.endpoints_of(self.conn, node.path)
+            except sqlite3.Error:
+                found = ()
+            self.endpoints[node.path] = {e.node: e for e in found}
+        return self.endpoints[node.path].get(node.id)
 
     def crossings(self, call: Node, final: bool) -> list[_Step]:
         """The steps from a call node into the repositories `links` declares for it (K9d §1): each row of this
@@ -1141,9 +1181,52 @@ class _Out:
         grain = "message" if kind == "msg" else kind
         rows = [r for r in links.rows if r.consumer == self.member and r.consumer_path == call.path and r.grain == grain
                 and r.line == call.line and r.provider != self.member and r.provider in links.repos
-                and graph_impact.safe_row(r, links.repos)]
+                and _row_ok(r, links.repos)]
         rows.sort(key=lambda r: (r.provider, r.key, r.provider_path))
         ckey = self.prefix + call.id
+        template = graph_http.split_key(call.name, graph_http.CALL) if kind == "http" else None
+        out: list[_Step] = []
+        for row in rows:
+            there = self.sibling(row.provider)
+            gateway = row.key.startswith("gw:")
+            landing = there._landing(row.key, row.provider_path if gateway else "") if there is not None else None
+            if landing is None:
+                if not final:
+                    root.handled.add(row)
+                    root.terminals.append((ckey, row, "" if there is None else NO_SIBLING_ROUTE))
+                continue
+            root.handled.add(row)
+            if gateway and template is not None:  # the call's template, for the rows the gateway goes on to
+                root.entered.setdefault(there.prefix + landing.id, set()).add(template[1])
+            edge = DEdge(ckey, there.prefix + landing.id, "link", row.grain, row.confidence == "heuristic",
+                         evidence="declared")
+            out.append(_Step(edge, landing, walker=there))
+        return out
+
+    def gateway_crossings(self, node: Node, final: bool) -> list[_Step]:
+        """The steps from a gateway endpoint (a `gw:` route node) into the repositories `links` declares behind it (K9d-
+        topology): each row of this repository whose consumer path and line are the endpoint's, whose `via` is its key,
+        of grain `http`, with a linked provider, passing `_row_ok`. When the walk entered the node from a call, only
+        the routes whose template is the call's after the gateway's rewrite (`same_template`); a walk that started at
+        the endpoint follows every row. Landing and terminal links are as `crossings` does them."""
+        root = self.root
+        links = root.links
+        if root.opener is None or links is None or node.kind != "route" or not node.name.startswith("gw:"):
+            return []
+        stored = self.endpoint(node)
+        entered = root.entered.get(self.prefix + node.id)
+        if entered is not None and stored is None:
+            return []
+        rows = [r for r in links.rows if r.consumer == self.member and r.consumer_path == node.path and r.via == node.name
+                and r.grain == "http" and r.line == node.line and r.provider != self.member and r.provider in links.repos
+                and _row_ok(r, links.repos)]
+        if entered is not None and stored is not None:
+            ep = graph_link.GatewayEndpoint(stored.path, stored.line, stored.match, stored.prefix, stored.rewrite, stored.cluster)
+            after = [graph_link.gateway_rewrite(ep, t) for t in sorted(entered)]
+            rows = [r for r in rows if (pair := graph_http.split_key(r.key, graph_http.HTTP)) is not None
+                    and any(graph_link.same_template(a, pair[1]) for a in after)]
+        rows.sort(key=lambda r: (r.provider, r.key, r.provider_path))
+        ckey = self.prefix + node.id
         out: list[_Step] = []
         for row in rows:
             there = self.sibling(row.provider)
@@ -1154,8 +1237,7 @@ class _Out:
                     root.terminals.append((ckey, row, "" if there is None else NO_SIBLING_ROUTE))
                 continue
             root.handled.add(row)
-            edge = DEdge(ckey, there.prefix + landing.id, "link", row.grain, row.confidence == "heuristic",
-                         evidence="declared")
+            edge = DEdge(ckey, there.prefix + landing.id, "link", row.grain, True, evidence="declared")
             out.append(_Step(edge, landing, walker=there))
         return out
 
@@ -1173,6 +1255,7 @@ class _Out:
                 if walker.prefix:  # a sibling's node is shown only by a path that is safe to print
                     steps = [s for s in steps if graph_link.safe_path(s.far.path)]
                 steps += walker.crossings(node, layer >= self.depth)
+                steps += walker.gateway_crossings(node, layer >= self.depth)
                 self.targets.setdefault(key, []).extend((s.walker or walker).prefix + s.far.id for s in steps)
                 if layer >= self.depth:
                     continue
@@ -1190,7 +1273,9 @@ class _Out:
         for key, node in self.kept.items():
             walker = self.owner[key]
             cut = len({t for t in self.targets.get(key, ()) if t not in self.kept})
-            out[key] = DNode(key, node.kind, _flow_label(node), self.layers[key], path=node.path, line=node.line,
+            label = (gateway_label(walker.endpoint(node), node.name) if node.kind == "route" and node.name.startswith("gw:")
+                     else _flow_label(node))
+            out[key] = DNode(key, node.kind, label, self.layers[key], path=node.path, line=node.line,
                              repo=walker.label, leaves=node.kind == "call" and not walker.matches(node),
                              branches=walker.branches.get(node.id, 0), cut=cut, why=(why or {}).get(key, ()))
         return out
@@ -1823,7 +1908,7 @@ def repos(links: graph_links.LinkSet,
         edges.append(DEdge(f"repo:{consumer}", f"repo:{provider}", "link",
                            clean(", ".join(f"{g} x{n}" for g, n in grains)), heuristic,
                            count=sum(n for _, n in grains), grains=grains))
-    edges = tuple(edges)
+    edges = tuple(edges) + _proposed_edges(links, declared)
     indexed = []
     for repo in links.repos.values():
         commit = repo.commit if isinstance(repo.commit, str) else ""
@@ -1837,6 +1922,25 @@ def repos(links: graph_links.LinkSet,
         note = NO_SERVICE_LINKS
     return Subgraph("repos", tuple(nodes.values()), edges, tuple(sorted(indexed, key=lambda i: i.repo)), False,
                     note=note)
+
+
+def _proposed_edges(links: graph_links.LinkSet,
+                    declared: set[tuple[str, str]] | frozenset[tuple[str, str]]) -> tuple[DEdge, ...]:
+    """A dashed `proposed` edge for each proposal of `links` whose consumer and provider labels each name exactly one
+    repository of `links` (a label two members share names none), that are two repositories, and whose
+    `(consumer id, provider id)` is not in `declared`: a `workspace.calls` line already says it. It sits beside any
+    declared edge of the same pair, and carries the `Proposal` itself, whose strings `graph_diagram.as_json` cleans."""
+    by_label: dict[str, list[str]] = {}
+    for rid, repo in links.repos.items():
+        by_label.setdefault(graph_impact.label(repo), []).append(rid)
+    found = []
+    for proposal in links.topology.proposals:
+        ends = by_label.get(proposal.consumer, []), by_label.get(proposal.provider, [])
+        if len(ends[0]) != 1 or len(ends[1]) != 1 or ends[0] == ends[1] or (ends[0][0], ends[1][0]) in declared:
+            continue
+        found.append(DEdge(f"repo:{ends[0][0]}", f"repo:{ends[1][0]}", "link", "proposed", False, proposed=True,
+                           proposal=proposal))
+    return tuple(sorted(found, key=lambda e: (e.src, e.dst)))
 
 
 def _group(name: str) -> str:

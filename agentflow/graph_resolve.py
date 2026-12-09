@@ -243,8 +243,8 @@ from typing import Protocol
 from agentflow.graph_bind import AS_VIEW, ENTITY_SETS, MANAGERS, VIEW_VERBS, gated, is_abstract_type, python_abstract
 from agentflow.graph_http import (CALL, HTTP, MSG, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, code_template, match, seg_keys,
                                   signature, split_key)
-from agentflow.graph_model import (JS_LANGS, MSG_NAME, PRISMA_PREFIX, SIGNATURE_MAX, Bind, Call, Def, Edge, Facts, Import, Node,
-                                   Ref, Route, Wire, call_want, module, node_id, proto_candidates, rpc_path_ok, text)
+from agentflow.graph_model import (JS_LANGS, MSG_NAME, PRISMA_PREFIX, SIGNATURE_MAX, Bind, Call, Def, Edge, Endpoint, Facts, Import,
+                                   Node, Ref, Route, Wire, call_want, gw_key, module, node_id, proto_candidates, rpc_path_ok, text)
 from agentflow.graph_pages_csharp import controller_paths, expand_convention, view_paths
 from agentflow.graph_select import is_test, language
 
@@ -1268,7 +1268,16 @@ def _own_nodes(repo_id: str, path: str, facts: Facts, defs: dict[str, Def]) -> l
         key = route_key(route)
         nodes.append(Node(node_id(repo_id, "route", path, key), "route", key, path, route.line, route.line, "code",
                           _route_signature(route), route.doc))
+    for endpoint in facts.endpoints:  # an Envoy file's routes: a gateway's public prefix, names only
+        key = gw_key(endpoint.match, endpoint.prefix)
+        nodes.append(Node(node_id(repo_id, "route", path, key), "route", key, path, endpoint.line, endpoint.line, "code",
+                          endpoint_signature(endpoint), ""))
     return nodes
+
+
+def endpoint_signature(endpoint: Endpoint) -> str:
+    """`prefix /v1/b-x -> bff-service /v1/bff-x`: how the gateway matches, where it sends and what it rewrites to."""
+    return f"{endpoint.match} {endpoint.prefix} -> {endpoint.cluster}" + (f" {endpoint.rewrite}" if endpoint.rewrite else "")
 
 
 # --- edges ---

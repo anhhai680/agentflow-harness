@@ -1,0 +1,95 @@
+static_resources:
+  listeners:
+    - name: edge
+      address:
+        socket_address:
+          address: 10.1.2.3
+          port_value: 8443
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: edge
+                route_config:
+                  name: local
+                  virtual_hosts:
+                    - name: shop
+                      domains:
+                        - shop.example.test
+                      routes:
+                        - match:
+                            prefix: /v1/b-x/
+                          route:
+                            cluster: bff-service
+                            prefix_rewrite: /v1/bff-x/
+                        - match:
+                            prefix: "/v1/a"
+                          route:
+                            cluster: svc-a
+                        - match:
+                            path: /v1/b-x/health
+                          route:
+                            cluster: bff-service
+                        - match:
+                            path_separated_prefix: /v2/orders
+                          route:
+                            cluster: svc-a
+                        - match:
+                            prefix: /v1/pay/x
+                          route:
+                            cluster: payments
+                        - match:
+                            safe_regex:
+                              regex: /v1/r/.*
+                          route:
+                            cluster: svc-a
+                        - match:
+                            prefix: /v1/rw
+                          route:
+                            cluster: svc-a
+                            regex_rewrite:
+                              pattern:
+                                regex: ^/v1
+                              substitution: ""
+                        - match:
+                            prefix: /v1/w
+                          route:
+                            weighted_clusters:
+                              clusters:
+                                - name: svc-a
+                                  weight: 100
+                        - match:
+                            prefix: /v1/h
+                          route:
+                            cluster_header: x-target
+                        - match:
+                            prefix: /v1/old
+                          redirect:
+                            path_redirect: /v1/new
+                        - match:
+                            prefix: /v1/gone
+                          direct_response:
+                            status: 410
+                        - match:
+                            prefix: /v1/addr
+                          route:
+                            cluster: bff.internal.test
+                        - match:
+                            prefix: /v1/a/
+                          route:
+                            cluster: svc-b
+  clusters:
+    - name: bff-service
+      type: STRICT_DNS
+      load_assignment:
+        cluster_name: bff-service
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: bff.internal.test
+                      port_value: 9000
+      transport_socket:
+        name: envoy.transport_sockets.tls

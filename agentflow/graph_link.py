@@ -27,6 +27,14 @@ Pure: the offer and the ask go in as values, rows come out. It reads no file, no
    whose key is `msg:<name>`, one row for each of at most `ROUTES_PER_CALL` providing files. A `type:<Name>` name joins
    only when `<Name>` is in `shared_types` (the type names of a third member both ends take it from, which the caller
    works out from other pairs' rows). Rows are always `heuristic`.
+8. Gateway rows, consumer to gateway (grain `http`), only with `declared`: each `call:` want of C reaches the `gw:`
+   endpoints P offers (Envoy routes), the first endpoint of each of P's files that holds it (segment-aligned, a prefix of
+   `CROSS_LITERALS` literal segments at least), at most `ROUTES_PER_CALL` files a call. The row carries the endpoint's
+   `gw:` key and file, and the call's file and line.
+9. Gateway rows, gateway to provider (grain `http`), only with `declared`: each endpoint C (the gateway) asks with, whose
+   cluster `clusters` maps to P, reaches the `http:` routes of P that start with its rewritten prefix (`rewrite`, else
+   `prefix`), at most `GATEWAY_ROUTES_PER_ENDPOINT` a endpoint. The row carries P's own route key and file, the
+   endpoint's file and line, and the endpoint's `gw:` key as `via`. See `_GatewayJoins`; both steps spend `HTTP_WORK`.
 
 A row is `heuristic` when the consumer's want or the provider's module was read coarsely, else `exact`. Rows are
 sorted by consumer path, line, key and provider path, then cut to the cap; the pair's note counts what was cut. Only
@@ -58,8 +66,20 @@ from agentflow.graph_http import (
     match,
     split_key,
 )
-from agentflow.graph_model import GRPC_WANT, MSG_WANT, Facts, Import, call_want, proto_candidates, rpc_path_ok
+from agentflow.graph_model import (
+    ENDPOINT_MATCHES,
+    GRPC_WANT,
+    MSG_WANT,
+    Facts,
+    Import,
+    call_want,
+    endpoint_prefix_ok,
+    gw_key,
+    proto_candidates,
+    rpc_path_ok,
+)
 
+GATEWAY_ROUTES_PER_ENDPOINT = 50  # most rows one gateway endpoint gives in step 9; the pair's note counts the rest
 ROWS_PER_PAIR = 5000
 PROTO_PREFIXES = ("proto:", "protofile:")
 PROTO_FILES_PER_KEY = 20  # most provider files one proto key joins; the pair's note counts the rest
@@ -118,6 +138,16 @@ class KeyedRoute:
 
 
 @dataclass(frozen=True)
+class GatewayEndpoint:
+    path: str  # the Envoy file
+    line: int
+    match: str  # one of graph_model.ENDPOINT_MATCHES
+    prefix: str  # a key template, never `/` alone
+    rewrite: str  # "" or a key template (`/` is the root)
+    cluster: str
+
+
+@dataclass(frozen=True)
 class Offer:
     repo: str
     packages: tuple[Package, ...]
@@ -126,6 +156,7 @@ class Offer:
     http: tuple[HttpRoute, ...] = ()
     grpc: tuple[KeyedRoute, ...] = ()
     messages: tuple[KeyedRoute, ...] = ()
+    endpoints: tuple[GatewayEndpoint, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -133,6 +164,7 @@ class Ask:
     repo: str
     needs: tuple[Want, ...]
     wants: tuple[Want, ...]
+    endpoints: tuple[GatewayEndpoint, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -146,6 +178,7 @@ class Row:
     consumer_path: str
     line: int
     confidence: str  # exact | heuristic
+    via: str = ""  # step 9's row: the `gw:` key of the gateway endpoint it goes through; "" for every other row
 
 
 def _ecosystem_of_package(key: str) -> str:
@@ -173,10 +206,12 @@ def _holds(folder: str, path: str) -> bool:
 
 
 def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, declared: bool = False,
-         shared_types: frozenset[str] = frozenset()) -> tuple[tuple[Row, ...], str]:
+         shared_types: frozenset[str] = frozenset(),
+         clusters: Mapping[str, str] | None = None) -> tuple[tuple[Row, ...], str]:
     """The rows that join the offer to the ask, sorted and cut to `cap`, and the pair's note; never links a repository
-    to itself. Steps 5 to 7 (HTTP, gRPC and message rows) run only with `declared`: the caller's gate, a resolved
-    `workspace.calls` line. `shared_types` is the simple type names the two ends take from one third member (step 7)."""
+    to itself. Steps 5 to 9 (HTTP, gRPC, message and gateway rows) run only with `declared`: the caller's gate, a resolved
+    `workspace.calls` line. `shared_types` is the simple type names the two ends take from one third member (step 7).
+    `clusters` maps a gateway cluster name to the one repository id it names, `""` when it names none or several (step 9)."""
     if offer.repo == ask.repo:
         return (), ""
     packages: dict[str, str] = {}  # the key to the manifest of lowest path, when several declare it
@@ -218,7 +253,9 @@ def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, declared: bool = F
     joins = _ProtoJoins(offer.repo, ask, protos)
     calls = _HttpJoins(offer, ask) if declared else None
     keyed = _KeyedJoins(offer, ask, shared_types) if declared else None
-    total = len(rows) + joins.count + (calls.count if calls is not None else 0) + (keyed.count if keyed is not None else 0)
+    gateway = _GatewayJoins(offer, ask, clusters or {}) if declared else None
+    total = (len(rows) + joins.count + (calls.count if calls is not None else 0) + (keyed.count if keyed is not None else 0)
+             + (gateway.count if gateway is not None else 0))
     # Only the first `cap` rows are built: groups (a row, or one proto want's provider files) are walked by the
     # sort key's head, and every group that shares the head of the last one taken is taken too, so the exact sort
     # below picks the same rows a sort of all of them would.
@@ -234,6 +271,8 @@ def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, declared: bool = F
         taken.extend(calls.first(cap))
     if keyed is not None:
         taken.extend(keyed.first(cap))
+    if gateway is not None:
+        taken.extend(gateway.first(cap))
     ordered = sorted(taken, key=_order)
     cut = max(total - cap, 0)
     notes = [f"{cut} rows past the cap of {cap}"] if cut else []
@@ -242,11 +281,13 @@ def link(offer: Offer, ask: Ask, cap: int = ROWS_PER_PAIR, *, declared: bool = F
         notes.append(f"{cut_files} proto provider files past the cap of {PROTO_FILES_PER_KEY}")
     if calls is not None:
         notes.extend(calls.notes())
+    if gateway is not None:
+        notes.extend(gateway.notes())
     return tuple(ordered[:cap]), "; ".join(notes)
 
 
-def _order(row: Row) -> tuple[str, int, str, str, str]:
-    return row.consumer_path, row.line, row.key, row.provider_path, row.grain
+def _order(row: Row) -> tuple[str, int, str, str, str, str]:
+    return row.consumer_path, row.line, row.key, row.provider_path, row.grain, row.via
 
 
 class _ProtoJoins:
@@ -502,6 +543,152 @@ class _KeyedJoins:
                 out.append(Row(self.provider, provider_path, provider_path, key, grain, self.consumer, path, line,
                                "exact" if exact else "heuristic"))
         return out
+
+
+def _parts(template: str) -> list[str]:
+    """The segments of a key template: `/` has none."""
+    return [] if template == "/" else template[1:].split("/")
+
+
+def segments_hold(prefix: str, template: str, *, whole: bool) -> bool:
+    """Whether `template` starts with the segments of `prefix` (segment-aligned), or, with `whole`, equals them. A `:`
+    in the prefix holds any segment; a literal of the prefix holds only an equal literal of the template (a `:` of the
+    template does not hold it, and the comparison is case-sensitive)."""
+    wanted, found = _parts(prefix), _parts(template)
+    if len(found) != len(wanted) if whole else len(found) < len(wanted):
+        return False
+    return all(a == ":" or a == b for a, b in zip(wanted, found, strict=False))
+
+
+def gateway_holds(ep: GatewayEndpoint, template: str) -> bool:
+    """Whether the gateway endpoint takes a call whose template is `template`: `path` needs it equal, the others a prefix."""
+    return segments_hold(ep.prefix, template, whole=ep.match == "path")
+
+
+def gateway_rewrite(ep: GatewayEndpoint, template: str) -> str:
+    """The template a held `template` has after the gateway: for `prefix` and `sep` with a rewrite, the rewrite's
+    segments followed by the template's past the prefix (a `/` rewrite gives `/`, or `/<rest>`); else `template`."""
+    if ep.match == "path" or not ep.rewrite:
+        return template
+    segments = _parts(ep.rewrite) + _parts(template)[len(_parts(ep.prefix)):]
+    return "/" + "/".join(segments)
+
+
+def same_template(a: str, b: str) -> bool:
+    """Whether two key templates have the same number of segments and each pair is equal or has a `:`."""
+    left, right = _parts(a), _parts(b)
+    return len(left) == len(right) and all(x == y or ":" in (x, y) for x, y in zip(left, right, strict=True))
+
+
+class _GatewayJoins:
+    """Steps 8 and 9 as counts, built only when `link` is given `declared=True`; the two steps share one `HTTP_WORK`
+    budget (an endpoint and each route compared cost one unit), and past it a step stops and gives no further row.
+
+    Step 8 (the offer's endpoints, the ask's calls): the endpoints of each file by line; each distinct checked `call:` key
+    of the ask, in key order, takes the first endpoint of each file, in path order, that `gateway_holds` it, at most
+    `ROUTES_PER_CALL` files; an endpoint whose prefix has fewer than `CROSS_LITERALS` literal segments is left out and
+    counted (`short`) once, when the ask has a call. A call's rows are made only when `first` takes them.
+    Step 9 (the ask's endpoints, the offer's routes): an endpoint whose cluster maps to the provider gives a row to each of
+    the first `GATEWAY_ROUTES_PER_ENDPOINT` checked routes (by path, key) that start with its rewrite (else its prefix);
+    the rest are counted (`cut`); a cluster that maps to no repository is counted (`unresolved`), one that maps to
+    another repository is not."""
+
+    def __init__(self, offer: Offer, ask: Ask, clusters: Mapping[str, str]) -> None:
+        self.provider, self.consumer = offer.repo, ask.repo
+        self.work = 0
+        self.short = self.cut = self.unresolved = 0
+        self.holders: dict[str, list[tuple[str, str]]] = {}  # call key -> (the gw: key, the Envoy file), in file order
+        self.blocks: list[tuple[tuple[str, int], list[str]]] = []
+        self.rows9: list[Row] = []
+        self._consumer_side(offer, ask)
+        try:
+            self._provider_side(offer, ask, clusters)
+        except _Spent:
+            pass
+        self.count = sum(len(self._pairs(keys)) for _, keys in self.blocks) + len(self.rows9)
+
+    def _spend(self, units: int) -> None:
+        if self.work + units > HTTP_WORK:
+            raise _Spent
+        self.work += units
+
+    @staticmethod
+    def _valid(ep: GatewayEndpoint, *, rewrite: bool) -> bool:
+        return (safe_path(ep.path) and ep.match in ENDPOINT_MATCHES and endpoint_prefix_ok(ep.prefix)
+                and (not rewrite or ep.rewrite == "" or endpoint_prefix_ok(ep.rewrite, root=True)))
+
+    def _consumer_side(self, offer: Offer, ask: Ask) -> None:
+        calls = sorted({want.key for want in ask.wants if split_key(want.key, CALL) is not None})
+        if not calls:
+            return
+        files: dict[str, list[GatewayEndpoint]] = {}
+        for ep in sorted({e for e in offer.endpoints if self._valid(e, rewrite=False)},
+                         key=lambda e: (e.path, e.line, e.match, e.prefix)):
+            if len(literal_segments(ep.prefix)) < CROSS_LITERALS:
+                self.short += 1
+            else:
+                files.setdefault(ep.path, []).append(ep)
+        try:
+            for key, template in ((key, pair[1]) for key in calls if (pair := split_key(key, CALL)) is not None):
+                found: list[tuple[str, str]] = []
+                for path in sorted(files):
+                    if len(found) >= ROUTES_PER_CALL:
+                        break
+                    for ep in files[path]:
+                        self._spend(1)
+                        if gateway_holds(ep, template):
+                            found.append((gw_key(ep.match, ep.prefix), path))
+                            break
+                self.holders[key] = found
+        except _Spent:  # the call being matched gave no row; the calls matched before it keep theirs
+            pass
+        wants = sorted({(want.path, want.line, want.key) for want in ask.wants if self.holders.get(want.key)})
+        self.blocks = [(head, [key for _, _, key in group]) for head, group in groupby(wants, key=lambda w: w[:2])]
+
+    def _provider_side(self, offer: Offer, ask: Ask, clusters: Mapping[str, str]) -> None:
+        routes: list[tuple[str, str, str]] | None = None  # (path, key, template), checked, once a pair
+        for ep in sorted({e for e in ask.endpoints if self._valid(e, rewrite=True)},
+                         key=lambda e: (e.path, e.line, e.match, e.prefix)):
+            target = clusters.get(ep.cluster, "")
+            if not target:
+                self.unresolved += 1
+                continue
+            if target != offer.repo:
+                continue
+            if routes is None:
+                checked = {(r.path, r.key): split_key(r.key, HTTP) for r in offer.http if safe_path(r.path)}
+                routes = [(path, key, pair[1]) for (path, key), pair in sorted(checked.items()) if pair is not None]
+            self._spend(1)
+            head = ep.rewrite or ep.prefix
+            hits: list[tuple[str, str]] = []
+            for path, key, template in routes:
+                self._spend(1)
+                if segments_hold(head, template, whole=False):
+                    hits.append((path, key))
+            via = gw_key(ep.match, ep.prefix)
+            self.rows9.extend(Row(self.provider, path, "", key, "http", self.consumer, ep.path, ep.line, "heuristic", via)
+                              for path, key in hits[:GATEWAY_ROUTES_PER_ENDPOINT])
+            self.cut += max(len(hits) - GATEWAY_ROUTES_PER_ENDPOINT, 0)
+
+    def _pairs(self, keys: Sequence[str]) -> set[tuple[str, str]]:
+        """The distinct `(gw: key, Envoy file)` of one `(consumer path, line)`'s calls: two calls on one line may reach
+        one endpoint, and that is one row."""
+        return {pair for key in keys for pair in self.holders[key]}
+
+    def first(self, cap: int) -> list[Row]:
+        """The first `cap` rows of both steps in row order: step 8's blocks come by `(consumer path, line)`, and a
+        block's rows by key and provider path, so only the rows under the cap are made."""
+        out: list[Row] = []
+        for (path, line), keys in self.blocks:
+            if len(out) >= cap:
+                break
+            for key, file in sorted(self._pairs(keys))[:cap - len(out)]:
+                out.append(Row(self.provider, file, "", key, "http", self.consumer, path, line, "heuristic"))
+        return sorted([*out, *self.rows9], key=_order)[:cap]
+
+    def notes(self) -> list[str]:
+        return [f"{name} {count}" for name, count in (("short_prefix", self.short), ("gateway_rows_cut", self.cut),
+                                                       ("cluster_unresolved", self.unresolved)) if count]
 
 
 def call_lines(facts: Facts) -> dict[str, int]:

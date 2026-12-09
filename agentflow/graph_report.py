@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from agentflow.graph_model import Edge, Node
     from agentflow.graph_refresh import Status
     from agentflow.graph_store import FileRow, Hit
+    from agentflow.graph_topology import Proposals
     from agentflow.graph_walk import DEdge, DNode, Subgraph
     from agentflow.graph_workspace import CallLine, RelinkResult
 
@@ -140,6 +141,12 @@ def dropped_line(counts: Mapping[str, int]) -> str | None:
     if cut:
         parts.append(f"{_plural(cut, 'list')} cut at {'its' if cut == 1 else 'their'} cap")
     return "dropped: " + "; ".join(parts) if parts else None
+
+
+def envoy_dropped_line(counts: Mapping[str, int]) -> str | None:
+    """`envoy: dropped routes_regex 1, yaml_flow 2` (names sorted), or None when the Envoy reader left nothing out."""
+    parts = [f"{printable(name)} {_int(n)}" for name, n in sorted(counts.items()) if _int(n) > 0]
+    return "envoy: dropped " + ", ".join(parts) if parts else None
 
 
 def _age(seconds: float) -> str:
@@ -267,7 +274,8 @@ def _offered_states(meta: Mapping[str, str]) -> dict[str, str]:
 
 def status_lines(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
                  languages: Mapping[str, str] | None = None, *, behind: int | None = None,
-                 dropped: Mapping[str, int] | None = None, base: str = "") -> list[str]:
+                 dropped: Mapping[str, int] | None = None, base: str = "",
+                 envoy_dropped: Mapping[str, int] | None = None) -> list[str]:
     """The commit, its age and how far it is behind `base` (when `behind` is 1 or more), the counts, the languages,
     what is left out and what the extractors dropped. `languages` is `language_states` of the stored files; without
     it the languages are the ones the last build's parser offered."""
@@ -277,15 +285,18 @@ def status_lines(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
         age += f", {_plural(behind, 'commit')} behind {printable(base)}".rstrip()
     states = {key.partition(":")[2]: n for key, n in counts.items() if key.startswith("files:")}
     shown = languages if languages is not None else _offered_states(meta)
-    routes, calls = _int(counts.get("nodes:route")), _int(counts.get("calls"))
+    routes, calls, endpoints = _int(counts.get("nodes:route")), _int(counts.get("calls")), _int(counts.get("endpoints"))
     lines = [f"graph: {sha12(meta.get('commit', ''))}{age}",
              f"files {_int(counts.get('files'))} · nodes {_int(counts.get('nodes'))} · edges {_int(counts.get('edges'))}"
-             + (f" · routes {routes}" if routes else "") + (f" · calls {calls}" if calls else ""),
+             + (f" · routes {routes}" if routes else "") + (f" · calls {calls}" if calls else "")
+             + (f" · endpoints {endpoints}" if endpoints else ""),
              languages_line(shown)]
     if (left := left_out_line(left_out_counts(states))) is not None:
         lines.append(left)
     if (cut := dropped_line(dropped or {})) is not None:
         lines.append(cut)
+    if (gone := envoy_dropped_line(envoy_dropped or {})) is not None:
+        lines.append(gone)
     if (context := context_line(counts)) is not None:
         lines.append(context)
     return lines
@@ -315,16 +326,18 @@ def context_line(counts: Mapping[str, int]) -> str | None:
 
 def status_json(meta: Mapping[str, str], counts: Mapping[str, int], now: float,
                 languages: Mapping[str, str] | None = None, *, behind: int | None = None,
-                dropped: Mapping[str, int] | None = None) -> dict:
+                dropped: Mapping[str, int] | None = None, envoy_dropped: Mapping[str, int] | None = None) -> dict:
     built = _built_at(meta)
     states = {key.partition(":")[2]: n for key, n in counts.items() if key.startswith("files:")}
     return {"commit": str(meta.get("commit", "")), "built_at": built,
             "age_s": None if built is None else max(now - built, 0.0), "engine": str(meta.get("engine", "")),
             "files": _int(counts.get("files")), "nodes": _int(counts.get("nodes")), "edges": _int(counts.get("edges")),
             "routes": _int(counts.get("nodes:route")), "calls": _int(counts.get("calls")),
+            "endpoints": _int(counts.get("endpoints")),
             "left_out": left_out_counts(states), "context": context_counts(counts),
             "languages": dict(languages) if languages is not None else _offered_states(meta),
-            "behind": behind, "dropped": {str(kind): _int(n) for kind, n in (dropped or {}).items() if _int(n) > 0}}
+            "behind": behind, "dropped": {str(kind): _int(n) for kind, n in (dropped or {}).items() if _int(n) > 0},
+            "envoy_dropped": {str(name): _int(n) for name, n in (envoy_dropped or {}).items() if _int(n) > 0}}
 
 
 def _clean_note(note: str) -> str:
@@ -403,6 +416,54 @@ def calls_lines(lines: Sequence[CallLine]) -> list[str]:
     shows them after the links; none for none. The names are `layers.CALL_NAME`'s and the verdict one of a fixed set,
     and both are printed cleaned all the same."""
     return [f"calls: {printable(line.consumer)} -> {printable(line.provider)} ({printable(line.verdict)})" for line in lines]
+
+
+# --- proposals (`graph links propose`) ---
+
+NO_PROPOSALS_OFF = "no proposals (the workspace graph is off)"
+NO_PROPOSALS_NO_LINKS = "no proposals (no links file: run agentflow graph build --all)"
+NO_PROPOSALS = "no proposals"
+
+
+def propose_json(top: Proposals) -> dict:
+    """`graph links propose --json`: the proposals (each with its checked evidence), the unmatched cluster names and
+    the counts the caps cut off. Labels and checked values only; `json.dumps` escapes every character."""
+    return {
+        "proposals": [{"n": p.n, "line": f"{p.consumer} -> {p.provider}", "consumer": p.consumer, "provider": p.provider,
+                       "evidence": [{"kind": e.kind, "ref": e.ref, "repo": e.repo, "path": e.path, "line": e.line}
+                                    for e in p.evidence],
+                       "evidence_more": p.more} for p in top.proposals],
+        "more": top.more,
+        "unmatched": [{"name": u.name, "reason": u.reason, "candidates": list(u.candidates), "repo": u.repo,
+                       "path": u.path, "line": u.line} for u in top.unmatched],
+        "unmatched_more": top.unmatched_more,
+    }
+
+
+def propose_lines(top: Proposals) -> list[str]:
+    """`graph links propose`: `<n>  <line>` for each proposal and, indented under it, one line per piece of evidence
+    (`<kind>  <ref>  <repo>  <path>:<line>`) and `and N more` when the cap cut some; then `unmatched:` and one line per
+    name. Every piece goes through `printable`: a name or a path is a repository's text."""
+    if not (top.proposals or top.unmatched or top.more or top.unmatched_more):
+        return [NO_PROPOSALS]
+    lines: list[str] = []
+    for proposal in top.proposals:
+        lines.append(f"{printable(proposal.n)}  {printable(proposal.consumer)} -> {printable(proposal.provider)}")
+        lines += [f"  {printable(e.kind)}  {printable(e.ref)}  {printable(e.repo)}  {printable(e.path)}:{e.line}"
+                  for e in proposal.evidence]
+        if proposal.more:
+            lines.append(f"  and {proposal.more} more")
+    if top.more:
+        lines.append(f"and {top.more} more proposals")
+    if top.unmatched or top.unmatched_more:
+        lines.append("unmatched:")
+        for name in top.unmatched:
+            named = f" ({printable(', '.join(name.candidates))})" if name.candidates else ""
+            lines.append(f"  {printable(name.name)}  {printable(name.reason)}{named}  {printable(name.repo)}  "
+                         f"{printable(name.path)}:{name.line}")
+        if top.unmatched_more:
+            lines.append(f"  and {top.unmatched_more} more")
+    return lines
 
 
 # --- impact ---

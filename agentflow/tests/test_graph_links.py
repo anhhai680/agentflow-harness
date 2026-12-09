@@ -155,14 +155,14 @@ def _plant(path, sql, args=()):
 def test_a_row_of_the_wrong_type_drops_out(tmp_path):
     path = tmp_path / "links.sqlite"
     save(path, sample())
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', 'not-a-line', 'exact')")
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', 4, 'certain')")  # a confidence it never writes
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'k', 'stuff', 'b', 'q', 4, 'exact')")  # a grain it never writes
-    _plant(path, "INSERT INTO rows VALUES ('a', X'00ff', 'm', 'py:k', 'module', 'b', 'q', 4, 'exact')")  # a blob
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p\nq', 'm', 'py:k', 'module', 'b', 'q', 4, 'exact')")  # a newline
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'a', 'q', 4, 'exact')")  # a repo linked to itself
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', -1, 'exact')")  # a negative line
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', 9, 'heuristic')")  # sound
+    _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', 'not-a-line', 'exact')")
+    _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', 4, 'certain')")  # a confidence it never writes
+    _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p', 'm', 'k', 'stuff', 'b', 'q', 4, 'exact')")  # a grain it never writes
+    _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', X'00ff', 'm', 'py:k', 'module', 'b', 'q', 4, 'exact')")  # a blob
+    _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p\nq', 'm', 'py:k', 'module', 'b', 'q', 4, 'exact')")  # a newline
+    _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p', 'm', 'py:k', 'module', 'a', 'q', 4, 'exact')")  # a repo linked to itself
+    _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', -1, 'exact')")  # a negative line
+    _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', 9, 'heuristic')")  # sound
     got = load(path)
     assert [r.provider_path for r in got.rows] == ["src/a.py", "p"] and got.rows[1].line == 9
 
@@ -172,9 +172,9 @@ def test_a_row_whose_key_breaks_the_store_grammar_or_its_grain_drops_out(tmp_pat
     save(path, sample())
     for key, grain in [("pkg:pypi/x", "module"), ("py:x", "package"), ("zz:x", "module"), ("pkg:nope/x", "package"),
                        ("pkg:pypi/", "package"), ("ns:rust:x", "module"), ("py:", "module"), ("k", "module")]:
-        _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', ?, ?, 'b', 'q', 4, 'exact')", (key, grain))
+        _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p', 'm', ?, ?, 'b', 'q', 4, 'exact')", (key, grain))
     for key, grain in [("py:a.b", "module"), ("ns:java:com.acme", "module"), ("pkg:npm/@s/n", "package")]:
-        _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', ?, ?, 'b', 'q', 5, 'exact')", (key, grain))
+        _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p', 'm', ?, ?, 'b', 'q', 5, 'exact')", (key, grain))
     got = load(path)
     assert [(r.key, r.grain) for r in got.rows[1:]] == [("py:a.b", "module"), ("ns:java:com.acme", "module"),
                                                        ("pkg:npm/@s/n", "package")]
@@ -186,9 +186,9 @@ def test_a_planted_proto_row_off_the_grammar_is_dropped_at_load(tmp_path):
     for key, grain in [("protofile:b.proto", "proto"), ("proto:acme", "proto"), ("proto:a b", "proto"),
                        ("protofile:../a/b.proto", "proto"), ("protofile:a/b.txt", "proto"), ("py:a.b", "proto"),
                        ("protofile:a/b.proto", "module"), ("protofile:a/b.proto", "package")]:
-        _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', ?, ?, 'b', 'q', 4, 'exact')", (key, grain))
+        _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p', 'm', ?, ?, 'b', 'q', 4, 'exact')", (key, grain))
     for key in ("protofile:a/b.proto", "proto:acme.v1"):
-        _plant(path, "INSERT INTO rows VALUES ('a', 'p.proto', 'p.proto', ?, 'proto', 'b', 'q.proto', 5, 'exact')", (key,))
+        _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p.proto', 'p.proto', ?, 'proto', 'b', 'q.proto', 5, 'exact')", (key,))
     got = load(path)
     assert [(r.key, r.grain) for r in got.rows[1:]] == [("protofile:a/b.proto", "proto"), ("proto:acme.v1", "proto")]
 
@@ -258,7 +258,7 @@ def test_a_planted_sentence_in_an_id_of_a_row_or_pair_drops_it(tmp_path):
 def test_a_row_of_an_unlisted_repository_drops_out(tmp_path):
     path = tmp_path / "links.sqlite"
     save(path, sample())
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'zz', 'q', 4, 'exact')")
+    _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p', 'm', 'py:k', 'module', 'zz', 'q', 4, 'exact')")
     _plant(path, "INSERT INTO pairs (provider, consumer, provider_digest, consumer_digest, note) VALUES ('a', 'zz', 'd', 'd', '')")
     got = load(path)
     assert got.rows == (ROW,) and set(got.pairs) == {("a", "b")}
@@ -271,7 +271,7 @@ def test_a_row_of_an_unlisted_repository_drops_out(tmp_path):
 def test_a_path_or_key_outside_the_safe_set_drops_the_row(tmp_path, column, value):
     path = tmp_path / "links.sqlite"
     save(path, sample())
-    _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', 'k', 'module', 'b', 'q', 4, 'exact')")
+    _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p', 'm', 'k', 'module', 'b', 'q', 4, 'exact')")
     _plant(path, f"UPDATE rows SET {column} = ? WHERE line = 4", (value,))
     assert load(path).rows == (ROW,)
 
@@ -320,7 +320,7 @@ def test_a_links_file_without_the_calls_column_loads(tmp_path):
         conn.execute("INSERT INTO repos VALUES ('b', 'app', 'def5678', '1700000001', 'd2')")
         conn.execute("INSERT INTO pairs VALUES ('a', 'b', 'd1', 'd2', '')")
         conn.execute("INSERT INTO pairs VALUES ('b', 'a', 'd2', 'd1', 'a note')")
-        conn.execute("INSERT INTO rows VALUES ('a', 'src/a.py', 'pyproject.toml', 'py:a.core', 'module', 'b', "
+        conn.execute("INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'src/a.py', 'pyproject.toml', 'py:a.core', 'module', 'b', "
                      "'app/main.py', 3, 'exact')")
     got = load(path)
     assert got.pairs == {("a", "b"): Pair("a", "b", "d1", "d2", "", False),
@@ -346,8 +346,8 @@ def test_an_http_row_loads_only_when_its_key_fits(tmp_path):
     for key, grain in [("http:GET:/users/: hi", "http"), ("call:GET:/a/b", "http"), ("http:get:/a/b", "http"),
                        ("http:GET:/a/b", "module"), ("http:GET:/a/b", "proto"), ("httpseg:a", "http"),
                        ("py:a.b", "http"), ("grpc:a.b/C", "http")]:
-        _plant(path, "INSERT INTO rows VALUES ('a', 'p', 'm', ?, ?, 'b', 'q', 4, 'heuristic')", (key, grain))
-    _plant(path, "INSERT INTO rows VALUES ('a', 'openapi.yaml', 'openapi.yaml', 'http:ANY:/v1/users/:', 'http', 'b', "
+        _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'p', 'm', ?, ?, 'b', 'q', 4, 'heuristic')", (key, grain))
+    _plant(path, "INSERT INTO rows (provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence) VALUES ('a', 'openapi.yaml', 'openapi.yaml', 'http:ANY:/v1/users/:', 'http', 'b', "
                  "'web.js', 5, 'heuristic')")
     got = load(path)
     assert gl.GRAINS == ("package", "module", "proto", "http", "grpc", "message")
@@ -409,3 +409,192 @@ def test_an_older_grain_set_drops_new_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(gl, "GRAINS", ("package", "module", "proto", "http"))  # the K3c engine's set
     assert load(path).rows == (ROW, HTTP_ROW)
     assert gl.LINKS_SCHEMA == 1
+
+
+# --- K9d-topology: the rows' `via`, the proposals and the unmatched names ---
+
+from agentflow import graph_topology as gt  # noqa: E402  (kept beside its tests)
+
+GW_KEY = "gw:prefix:/v1/b-x"
+VIA_ROW = Row("a", "gateway.yaml", "", "http:GET:/v1/b-x/:", "http", "b", "app/web.js", 9, "heuristic", GW_KEY)
+ROW_COLUMNS = ("provider, provider_path, package_path, key, grain, consumer, consumer_path, line, confidence, via")
+PROPOSAL = gt.Proposal(
+    gt.proposal_id("lib", "app"), "lib", "app",
+    (gt.Evidence("gateway", GW_KEY, "app", "app/web.js", 9), gt.Evidence("name", "app-svc", "lib", "gateway.yaml", 4)), 2)
+UNMATCHED = gt.Unmatched("shop-svc", "ambiguous", ("app", "lib"), "lib", "gateway.yaml", 12)
+
+
+def two_repos() -> dict:
+    return {"a": RepoRow("a", "lib", "abc1234", "1700000000", "d1"), "b": RepoRow("b", "app", "def5678", "1700000001", "d2")}
+
+
+def topo_links(topology: gt.Proposals, repos=None) -> LinkSet:
+    return LinkSet(repos or two_repos(), {}, (), topology)
+
+
+def test_via_round_trips_and_an_old_file_reads_as_empty(tmp_path):
+    path = tmp_path / "links.sqlite"
+    links = LinkSet(sample().repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", True)}, (ROW, VIA_ROW))
+    save(path, links)
+    assert [row.via for row in load(path).rows] == ["", GW_KEY]
+    old = tmp_path / "old.sqlite"
+    with sqlite3.connect(old) as conn:
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("CREATE TABLE repos (id TEXT PRIMARY KEY, label TEXT NOT NULL, commit_id TEXT NOT NULL, "
+                     "built_at TEXT NOT NULL, digest TEXT NOT NULL)")
+        conn.execute("CREATE TABLE pairs (provider TEXT NOT NULL, consumer TEXT NOT NULL, provider_digest TEXT NOT NULL, "
+                     "consumer_digest TEXT NOT NULL, note TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, "
+                     "PRIMARY KEY (provider, consumer))")
+        conn.execute("CREATE TABLE rows (provider TEXT NOT NULL, provider_path TEXT NOT NULL, package_path TEXT NOT NULL, "
+                     "key TEXT NOT NULL, grain TEXT NOT NULL, consumer TEXT NOT NULL, consumer_path TEXT NOT NULL, "
+                     "line INTEGER NOT NULL, confidence TEXT NOT NULL)")
+        conn.execute("INSERT INTO meta VALUES ('schema', '1')")
+        conn.execute("INSERT INTO repos VALUES ('a', 'lib', 'abc1234', '1700000000', 'd1')")
+        conn.execute("INSERT INTO repos VALUES ('b', 'app', 'def5678', '1700000001', 'd2')")
+        conn.execute("INSERT INTO pairs VALUES ('a', 'b', 'd1', 'd2', '', 1)")
+        conn.execute("INSERT INTO rows VALUES ('a', 'p', 'm', 'py:k', 'module', 'b', 'q', 4, 'exact')")
+        conn.execute("INSERT INTO rows VALUES ('a', 'openapi.yaml', 'openapi.yaml', 'http:GET:/v1/b-x/:', 'http', 'b', 'w.js', 9, 'heuristic')")
+    got = load(old)
+    assert [row.via for row in got.rows] == ["", ""] and len(got.rows) == 2 and got.topology == gt.EMPTY
+
+
+@pytest.mark.parametrize("via", ["gw:regex:/x", "gw:prefix:/", "gw:prefix:/v1/", "http:GET:/x", "gw:prefix:/a\nb"])
+def test_a_bad_via_drops_the_row(tmp_path, via):
+    path = tmp_path / "links.sqlite"
+    save(path, LinkSet(sample().repos, {("a", "b"): Pair("a", "b", "d1", "d2", "", True)}, (ROW,)))
+    _plant(path, f"INSERT INTO rows ({ROW_COLUMNS}) VALUES ('a', 'gw.yaml', '', 'http:GET:/v1/b-x/:', 'http', 'b', 'w.js', 9, "
+                 "'heuristic', ?)", (via,))
+    assert load(path).rows == (ROW,)
+
+
+def test_proposals_round_trip_in_labels(tmp_path):
+    path = tmp_path / "links.sqlite"
+    topology = gt.Proposals((PROPOSAL,), 3, (UNMATCHED,), 1)
+    save(path, topo_links(topology))
+    got = load(path).topology
+    assert got == topology
+    with sqlite3.connect(path) as conn:  # the file holds ids, never labels
+        assert conn.execute("SELECT consumer, provider, repo FROM proposals ORDER BY rowid").fetchall() == [
+            ("a", "b", "b"), ("a", "b", "a")]
+        assert conn.execute("SELECT repo, candidates FROM unmatched").fetchall() == [("a", "b a")]
+
+
+def test_a_file_without_the_topology_tables_opens(tmp_path):
+    path = tmp_path / "links.sqlite"
+    save(path, sample(), topology=False)
+    assert load(path).topology == gt.EMPTY and load(path).rows == (ROW,)
+
+
+def test_save_without_topology_creates_no_topology_table(tmp_path):
+    path = tmp_path / "links.sqlite"
+    save(path, topo_links(gt.Proposals((PROPOSAL,), 0, (UNMATCHED,), 0)), topology=False)
+    with sqlite3.connect(path) as conn:
+        names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+    assert not names & {"proposals", "unmatched", "topology_counts"}
+    save(path, topo_links(gt.EMPTY))
+    with sqlite3.connect(path) as conn:
+        names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+    assert {"proposals", "unmatched", "topology_counts"} <= names
+
+
+GOOD = ("a", "b", PROPOSAL.n, "name", "app-svc", "a", "gateway.yaml", 4, 0)
+
+
+def planted(tmp_path, row) -> gt.Proposals:
+    path = tmp_path / "links.sqlite"
+    save(path, topo_links(gt.EMPTY))
+    _plant(path, "INSERT INTO proposals (consumer, provider, n, kind, ref, repo, path, line, more) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+           row)
+    return load(path).topology
+
+
+def test_a_sound_planted_proposal_row_loads(tmp_path):
+    got = planted(tmp_path, GOOD)
+    assert [(p.consumer, p.provider, p.n) for p in got.proposals] == [("lib", "app", PROPOSAL.n)]
+    assert got.proposals[0].evidence == (gt.Evidence("name", "app-svc", "lib", "gateway.yaml", 4),)
+
+
+@pytest.mark.parametrize("column, value", [("n", "zzzzzz"), ("n", "abcdef"), ("kind", "dns"), ("ref", "a.b.c"),
+                                           ("path", "../etc/x"), ("line", 0), ("consumer", "nobody"), ("more", -1)])
+def test_a_hostile_proposal_row_is_dropped(tmp_path, column, value):
+    order = ["consumer", "provider", "n", "kind", "ref", "repo", "path", "line", "more"]
+    row = list(GOOD)
+    row[order.index(column)] = value
+    assert planted(tmp_path, tuple(row)) == gt.EMPTY
+
+
+def test_a_gateway_ref_must_be_a_gateway_key(tmp_path):
+    row = ("a", "b", PROPOSAL.n, "gateway", GW_KEY, "b", "app/web.js", 9, 0)
+    assert len(planted(tmp_path, row).proposals) == 1
+    other = tmp_path / "other"
+    other.mkdir()
+    bad = ("a", "b", PROPOSAL.n, "gateway", "gw:regex:/x", "b", "app/web.js", 9, 0)
+    assert planted(other, bad) == gt.EMPTY
+
+
+def test_proposal_rows_are_capped_on_read(tmp_path):
+    repos = {f"r{i}": RepoRow(f"r{i}", f"repo{i}", "abc1234", "1700000000", "d") for i in range(40)}
+    path = tmp_path / "links.sqlite"
+    save(path, LinkSet(repos, {}, (), gt.EMPTY))
+    rows = [(f"r{i}", f"r{j}", gt.proposal_id(f"repo{i}", f"repo{j}"), "name", "svc", f"r{i}", "g.yaml", 1, 0)
+            for i in range(40) for j in range(40) if i != j]
+    assert len(rows) > gt.PROPOSALS_MAX * gt.EVIDENCE_MAX
+    with sqlite3.connect(path) as conn:
+        conn.executemany("INSERT INTO proposals (consumer, provider, n, kind, ref, repo, path, line, more) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    got = load(path).topology
+    assert len(got.proposals) == gt.PROPOSALS_MAX and got.more > 0
+    assert all(len(p.evidence) <= gt.EVIDENCE_MAX for p in got.proposals)
+
+
+def test_evidence_of_one_proposal_is_capped_and_sorted_on_read(tmp_path):
+    path = tmp_path / "links.sqlite"
+    save(path, topo_links(gt.EMPTY))
+    with sqlite3.connect(path) as conn:
+        conn.executemany("INSERT INTO proposals (consumer, provider, n, kind, ref, repo, path, line, more) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         [("a", "b", PROPOSAL.n, "name", "svc", "a", "g.yaml", line, 0) for line in range(9, 0, -1)])
+    got = load(path).topology.proposals[0]
+    assert [e.line for e in got.evidence] == [1, 2, 3, 4, 5] and got.more == 4
+
+
+def test_a_label_two_repos_share_is_not_written(tmp_path):  # Review Focus 1
+    repos = {**two_repos(), "c": RepoRow("c", "app", "0123abc", "1700000002", "d3")}
+    path = tmp_path / "links.sqlite"
+    clash = gt.Proposal(gt.proposal_id("lib", "app"), "lib", "app", (gt.Evidence("name", "svc", "lib", "g.yaml", 1),))
+    fine = gt.Proposal(gt.proposal_id("app", "lib"), "app", "lib", (gt.Evidence("name", "svc", "lib", "g.yaml", 1),))
+    lost = gt.Unmatched("svc", "ambiguous", ("app", "lib"), "app", "g.yaml", 2)
+    kept = gt.Unmatched("svc", "ambiguous", ("app", "lib"), "lib", "g.yaml", 3)
+    save(path, topo_links(gt.Proposals((clash, fine), 0, (lost, kept), 0), repos))
+    got = load(path).topology
+    assert got.proposals == ()  # `app` names two repositories: "lib -> app" and "app -> lib" both name it
+    assert [u.repo for u in got.unmatched] == ["lib"]
+    with sqlite3.connect(path) as conn:  # an ambiguous candidate is written as the ids of every repository carrying it
+        assert sorted(conn.execute("SELECT candidates FROM unmatched").fetchone()[0].split()) == ["a", "b", "c"]
+    assert got.unmatched[0].candidates == ("app", "lib")
+
+
+def test_save_never_writes_the_topology_of_an_unlinked_label(tmp_path):
+    path = tmp_path / "links.sqlite"
+    stranger = gt.Proposal(gt.proposal_id("lib", "nobody"), "lib", "nobody", (gt.Evidence("name", "svc", "lib", "g.yaml", 1),))
+    save(path, topo_links(gt.Proposals((stranger,), 0, (), 0)))
+    assert load(path).topology == gt.EMPTY
+
+
+def test_restricted_filters_proposals_by_kept_labels():
+    repos = {**two_repos(), "c": RepoRow("c", "web", "0123abc", "1700000002", "d3")}
+    far = gt.Proposal(gt.proposal_id("web", "lib"), "web", "lib", (gt.Evidence("name", "svc", "web", "g.yaml", 1),))
+    odd = gt.Proposal(gt.proposal_id("lib", "app"), "lib", "app", (gt.Evidence("gateway", GW_KEY, "web", "w.js", 1),))
+    lost = gt.Unmatched("svc", "ambiguous", ("app", "web"), "lib", "g.yaml", 1)
+    gone = gt.Unmatched("svc", "ambiguous", ("web",), "lib", "g.yaml", 2)
+    far_gw = gt.Unmatched("svc", "none", (), "web", "g.yaml", 3)
+    links = topo_links(gt.Proposals((PROPOSAL, far, odd), 7, (lost, gone, far_gw), 2), repos)
+    got = gl.restricted(links, frozenset({"a", "b"})).topology
+    assert got.proposals == (PROPOSAL,) and got.more == 7 and got.unmatched_more == 2
+    assert got.unmatched == (gt.Unmatched("svc", "ambiguous", ("app",), "lib", "g.yaml", 1),)
+
+
+def test_slice_for_and_http_gated_treat_the_topology():
+    links = topo_links(gt.Proposals((PROPOSAL,), 0, (UNMATCHED,), 0))
+    assert slice_for(links, "a").topology == gt.EMPTY
+    assert gl.http_gated(links, frozenset()).topology == links.topology

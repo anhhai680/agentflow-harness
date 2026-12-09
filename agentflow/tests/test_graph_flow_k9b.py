@@ -1061,7 +1061,7 @@ def test_card_on_the_fixtures(csharp, tmp_path, capsys):
     assert cli(capsys, csharp, "card")[1] == out  # two runs, the same bytes
     library = indexed_repo(tmp_path, {"lib.py": b"def helper():\n    return 1\n"})
     code, out = cli(capsys, library, "card")
-    assert code == 0 and "entry points: none found (looked for: http, grpc, screen, msg, cmd, job)" in out
+    assert code == 0 and "entry points: none found (looked for: http, grpc, screen, msg, gw, cmd, job)" in out
 
 
 def test_outline_is_a_third_of_the_json(csharp, capsys, monkeypatch):

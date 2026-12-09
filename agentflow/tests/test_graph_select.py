@@ -154,3 +154,13 @@ def test_not_tests(path):
 )
 def test_contract_names(path, lang):
     assert gs.language(path) == lang
+
+
+@pytest.mark.parametrize(
+    "path, lang",
+    [("envoy.yaml", "envoy"), ("deploy/envoy-docker.yml", "envoy"), ("edge.envoy.json", "envoy"), ("ENVOY.YAML", "envoy"),
+     ("envoy-notes.yaml", "envoy"), ("front-envoy.yaml", None), ("config.yaml", None), ("envoy.toml", None),
+     ("openapi.envoy.yaml", "openapi")],  # the openapi rule is checked first
+)
+def test_envoy_files_are_chosen_by_name(path, lang):
+    assert gs.language(path) == lang

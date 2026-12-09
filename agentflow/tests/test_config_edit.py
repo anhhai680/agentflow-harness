@@ -2370,3 +2370,109 @@ def test_a_scan_key_change_lists_the_repositories_it_adds_and_drops(tmp_path, mo
 def test_the_pack_form_answer_has_no_repository_lists(shipped):
     answer = form(shipped, (["defaults", "run_budget_usd"], 5)).as_dict()
     assert "repos_added" not in answer and "repos_dropped" not in answer
+
+
+# --------------------------------------------------------------------------- append_calls (the one writer of workspace.calls)
+
+
+def _calls_file(tmp_path: Path, text: str | None) -> Path:
+    path = tmp_path / "home" / "agentflow" / "config.yaml"
+    path.parent.mkdir(parents=True)
+    if text is not None:
+        path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_append_calls_adds_and_reports_already_there(tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    user = _calls_file(tmp_path, "workspace:\n  calls:\n    - web -> api  # kept comment\n")
+    assert config_edit.append_calls(["gateway -> bff", "web -> api"], user) == (("gateway -> bff",), ("web -> api",))
+    text = user.read_text(encoding="utf-8")
+    assert "# kept comment" in text and "gateway -> bff" in text
+    assert yaml.safe_load(text) == {"workspace": {"calls": ["web -> api", "gateway -> bff"]}}
+    assert config_edit.append_calls(["gateway -> bff"], user) == ((), ("gateway -> bff",))
+    assert user.read_text(encoding="utf-8") == text  # nothing new: nothing written
+
+
+def test_append_calls_normalises_before_it_compares(tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    user = _calls_file(tmp_path, "workspace:\n  calls:\n    - web -> api\n")
+    assert config_edit.append_calls(["web->api", "a -> b", "a->b"], user) == (("a -> b",), ("web->api", "a->b"))
+    assert yaml.safe_load(user.read_text(encoding="utf-8"))["workspace"]["calls"] == ["web -> api", "a -> b"]
+
+
+def test_append_calls_creates_the_list_and_the_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    user = _calls_file(tmp_path, "dashboard:\n  port: 8123  # mine\n")
+    assert config_edit.append_calls(["a -> b"], user) == (("a -> b",), ())
+    text = user.read_text(encoding="utf-8")
+    assert "# mine" in text
+    assert yaml.safe_load(text) == {"dashboard": {"port": 8123}, "workspace": {"calls": ["a -> b"]}}
+    fresh = _calls_file(tmp_path / "x", None)
+    assert config_edit.append_calls(["c -> d"], fresh) == (("c -> d",), ())
+    assert yaml.safe_load(fresh.read_text(encoding="utf-8")) == {"workspace": {"calls": ["c -> d"]}}
+
+
+def test_append_calls_is_all_or_nothing(tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    original = "workspace:\n  calls:\n    - web -> api\n"
+    user = _calls_file(tmp_path, original)
+    with pytest.raises(EditError, match="line 2") as caught:
+        config_edit.append_calls(["a -> b", "not a line"], user)
+    assert "not a line" not in str(caught.value)  # the position, never the text
+    for bad in ("a -> a", "a ->", "a -> b -> c", "a -> b\nc -> d", ""):
+        with pytest.raises(EditError, match="line 1"):
+            config_edit.append_calls([bad], user)
+    assert user.read_text(encoding="utf-8") == original
+
+
+def test_append_calls_refuses_past_the_entry_cap(tmp_path, monkeypatch):
+    from agentflow import layers
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    monkeypatch.setattr(layers, "MAX_WORKSPACE_ENTRIES", 2)
+    user = _calls_file(tmp_path, "workspace:\n  calls:\n    - a -> b\n")
+    assert config_edit.append_calls(["c -> d"], user) == (("c -> d",), ())
+    before = user.read_text(encoding="utf-8")
+    with pytest.raises(EditError, match="at most 2"):
+        config_edit.append_calls(["e -> f"], user)
+    assert user.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("name", ["AGENTFLOW_RUN", "AGENTFLOW_GRAPH_SNAPSHOT"])
+def test_append_calls_refuses_inside_a_run(tmp_path, monkeypatch, name):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    monkeypatch.setenv(name, "x")
+    user = _calls_file(tmp_path, "workspace:\n  calls:\n    - a -> b\n")
+    before = user.read_text(encoding="utf-8")
+    with pytest.raises(Refused):
+        config_edit.append_calls(["c -> d"], user)
+    assert user.read_text(encoding="utf-8") == before
+
+
+def test_append_calls_never_follows_a_symlinked_user_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    target = tmp_path / "elsewhere.yaml"
+    target.write_text("workspace:\n  calls:\n    - a -> b\n", encoding="utf-8")
+    link = tmp_path / "home" / "agentflow" / "config.yaml"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(target)
+    with pytest.raises(EditError, match="symlink"):
+        config_edit.append_calls(["c -> d"], link)
+    assert target.read_text(encoding="utf-8") == "workspace:\n  calls:\n    - a -> b\n"
+
+
+def test_append_calls_leaves_the_settings_page_refusing_calls(tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv("AGENTFLOW_GRAPH_SNAPSHOT", raising=False)
+    user = _calls_file(tmp_path, None)
+    config_edit.append_calls(["a -> b"], user)
+    with pytest.raises(Refused):
+        _user_propose((["workspace", "calls"], ["c -> d"]), path=user)

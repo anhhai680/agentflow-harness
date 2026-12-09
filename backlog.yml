@@ -299,3 +299,9 @@ items:
     title: "GitHub issue #148"
     status: done
     issue: 148
+  - id: issue-146
+    plan: docs/plans/2026-12-09-issue-146-issue-146-knowledge-graph-k9d-topology-r.md
+    spec: docs/agentflow-issue-146-proposal.md
+    title: "GitHub issue #146"
+    status: done
+    issue: 146

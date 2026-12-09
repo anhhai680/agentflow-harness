@@ -116,7 +116,7 @@ def test_a_library_says_what_it_looked_for(store):
         assert card.entry_points == () and card.counts == {}
         lines = graph_report.card_lines(card)
         assert lines == [f"card this repository   (index {COMMIT[:12]}, 2023-11-14)",
-                         "entry points: none found (looked for: http, grpc, screen, msg, cmd, job)",
+                         "entry points: none found (looked for: http, grpc, screen, msg, gw, cmd, job)",
                          "entities: 0", "packages: none", "tests: 0"]
     finally:
         conn.close()
@@ -259,10 +259,20 @@ def test_no_text_reaches_the_card(store):
         conn.close()
 
 
-@pytest.mark.parametrize("family", ["http", "grpc", "screen", "msg", "cmd", "job"])
+@pytest.mark.parametrize("family", ["http", "grpc", "screen", "msg", "gw", "cmd", "job"])
 def test_every_family_is_an_entry_point(store, family):
     conn = make(store, [other("route", "x.cs", f"{family}:Name")])
     try:
         assert card_of(conn).counts == {family: 1}
+    finally:
+        conn.close()
+
+
+def test_card_lists_endpoints_under_gw(store):
+    conn = make(store, [other("route", "envoy.yaml", f"gw:prefix:/v1/r{i}", line=i + 1) for i in range(3)])
+    try:
+        card = card_of(conn)
+        assert card.counts == {"gw": 3}
+        assert graph_card.FAMILIES[graph_card.FAMILIES.index("msg") + 1] == "gw"
     finally:
         conn.close()

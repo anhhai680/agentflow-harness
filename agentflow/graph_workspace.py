@@ -24,13 +24,16 @@ import re
 import sqlite3
 import stat
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agentflow import graph_build, graph_git, graph_impact, graph_link, graph_links, graph_store, layers, pack, repo_set
+from agentflow import (graph_build, graph_git, graph_impact, graph_link, graph_links, graph_store, graph_topology, layers, pack,
+                       repo_set)
 from agentflow.config import GRAPH_SHARES, load_config
+from agentflow.graph_http import CALL
 
 SHARES = GRAPH_SHARES
 DEFAULT_SHARE = "interface"
@@ -597,6 +600,41 @@ def _shared_types(ends: tuple[str, str], reach: dict[str, set[str]], stores: dic
     return frozenset(names)
 
 
+PROPOSE_CALLS_MAX = 2000  # most `call:` wants one relink's proposals read: they are matched with every endpoint
+PROPOSE_ENDPOINTS_MAX = 500  # most gateway endpoints one relink's proposals read
+
+
+def _clusters(stores: Mapping[str, _Store], labels: Mapping[str, str]) -> dict[str, str]:
+    """Every cluster name of the endpoints of the read `stores` (their offer or ask), each with the one repository id
+    `graph_topology.resolve` says it names among `labels` (id to label), or `""` when it names none or several, or when
+    the label it names is a label of more than one id (a label is a way back to an id only when it is unique)."""
+    names: set[str] = set()
+    for store in stores.values():
+        for what in ("offer", "ask"):
+            read = store.reads.get(what)
+            if read is not None:
+                names.update(endpoint.cluster for endpoint in read.endpoints)  # type: ignore[attr-defined]
+    every = list(labels.values())
+    count = Counter(every)
+    by_label = {label: ident for ident, label in labels.items() if count[label] == 1}
+    return {name: by_label.get(graph_topology.resolve(name, every).label, "") for name in sorted(names)}
+
+
+def _merge_topology(old: graph_topology.Proposals, new: graph_topology.Proposals,
+                    read: Collection[str]) -> graph_topology.Proposals:
+    """`new` (computed from the stores read now, whose labels are `read`) together with what `old` holds that this
+    relink did not read: a proposal whose consumer and provider are both not in `read`, and an unmatched name whose
+    gateway is not. Sorted and cut as `graph_topology.propose` does."""
+    proposals = [p for p in old.proposals if p.consumer not in read and p.provider not in read]
+    lost = [u for u in old.unmatched if u.repo not in read]
+    merged = sorted([*new.proposals, *proposals], key=lambda p: (p.consumer, p.provider))
+    unmatched = sorted([*new.unmatched, *lost], key=lambda u: (u.repo, u.path, u.line, u.name))
+    p_cut, u_cut = len(merged) - graph_topology.PROPOSALS_MAX, len(unmatched) - graph_topology.UNMATCHED_MAX
+    return graph_topology.Proposals(
+        tuple(merged[:graph_topology.PROPOSALS_MAX]), new.more + max(p_cut, 0) + (old.more if proposals else 0),
+        tuple(unmatched[:graph_topology.UNMATCHED_MAX]), new.unmatched_more + max(u_cut, 0) + (old.unmatched_more if lost else 0))
+
+
 def relink(focus: str | None = None, *, deadline: float | None = None) -> RelinkResult:
     """Join again the pairs of linked repositories with `focus` on one side (every pair when None) whose provider's
     or consumer's link digest moved or whose `workspace.calls` gate changed (`call_pairs`, whose notes it records),
@@ -695,6 +733,28 @@ def siblings(here: str) -> Iterator[Callable[[str], sqlite3.Connection | None]]:
                 conn.close()
 
 
+def _topology(old: graph_topology.Proposals, stores: Mapping[str, _Store], labels: Mapping[str, str],
+              declared: Collection[tuple[str, str]], deadline: float | None, notes: list[str]) -> graph_topology.Proposals:
+    """The proposals of the stores read now (`labels` holds their ids and labels; every one has its offer and its ask),
+    kept with the old ones this relink did not read (`_merge_topology`). `declared` is the id pairs `workspace.calls`
+    names. At most `PROPOSE_ENDPOINTS_MAX` endpoints and `PROPOSE_CALLS_MAX` calls are read, the first of each store in
+    order, and a note says when more were left out."""
+    endpoints: list[tuple[str, graph_link.GatewayEndpoint]] = []
+    wants: list[tuple[str, graph_link.Want]] = []
+    for ident in sorted(labels):
+        endpoints.extend((labels[ident], e) for e in stores[ident].reads["offer"].endpoints)  # type: ignore[attr-defined]
+        wants.extend((labels[ident], w) for w in stores[ident].reads["ask"].wants  # type: ignore[attr-defined]
+                     if w.key.startswith(CALL))
+    if len(endpoints) > PROPOSE_ENDPOINTS_MAX or len(wants) > PROPOSE_CALLS_MAX:
+        notes.append(f"proposals read at most {PROPOSE_ENDPOINTS_MAX} gateway endpoints and {PROPOSE_CALLS_MAX} calls")
+    _check(deadline)
+    pairs = {(labels[consumer], labels[provider]) for consumer, provider in declared
+             if consumer in labels and provider in labels}
+    found = graph_topology.propose(endpoints[:PROPOSE_ENDPOINTS_MAX], wants[:PROPOSE_CALLS_MAX], list(labels.values()), pairs)
+    _check(deadline)
+    return _merge_topology(old, found, set(labels.values()))
+
+
 def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None, deadline: float | None,
           notes: list[str], calls: frozenset[tuple[str, str]] = frozenset(),
           ) -> tuple[graph_links.LinkSet, int, int, set[str]]:
@@ -732,17 +792,27 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
             else:
                 fresh.append(ends)
     failed: set[str] = set()
+
+    def read(ident: str, what: str) -> None:
+        if ident in failed:
+            return
+        try:
+            _read(stores[ident], what, deadline)
+        except graph_build.BuildError:
+            raise
+        except _READ_ERRORS:
+            failed.add(ident)
+            notes.append(f"{stores[ident].member.label}: its graph store cannot be read: its links are dropped")
+
     for provider, consumer in fresh:
-        for ident, what in ((provider, "offer"), (consumer, "ask")):
-            if ident in failed:
-                continue
-            try:
-                _read(stores[ident], what, deadline)
-            except graph_build.BuildError:
-                raise
-            except _READ_ERRORS:
-                failed.add(ident)
-                notes.append(f"{stores[ident].member.label}: its graph store cannot be read: its links are dropped")
+        read(provider, "offer")
+        read(consumer, "ask")
+    if fresh:  # the proposals and the cluster names come from every member's endpoints and calls
+        for ident in ids:
+            read(ident, "offer")
+            read(ident, "ask")
+    labels = {ident: stores[ident].repo.label for ident in ids if ident not in failed}
+    clusters = _clusters({ident: stores[ident] for ident in labels}, labels) if fresh else {}
     pairs: dict[tuple[str, str], graph_links.Pair] = {}
     rows_of: dict[tuple[str, str], tuple[graph_link.Row, ...]] = {}
     joined = unchanged = 0
@@ -767,7 +837,7 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
             continue
         shared = _shared_types(ends, reach, stores, failed, deadline)
         rows, note = graph_link.link(stores[provider].reads["offer"], stores[consumer].reads["ask"],  # type: ignore[arg-type]
-                                     declared=True, shared_types=shared)
+                                     declared=True, shared_types=shared, clusters=clusters)
         pairs[ends] = graph_links.Pair(provider, consumer, stores[provider].repo.digest,
                                        stores[consumer].repo.digest, note, True)
         rows_of[ends] = rows
@@ -783,4 +853,5 @@ def _join(old: graph_links.LinkSet, stores: dict[str, _Store], focus: str | None
         notes.append(f"{cut} pairs past the links file's cap of {graph_links.MAX_ROWS} rows are left out: "
                      "they are joined again at the next relink")
     repos = {ident: stores[ident].repo for ident in ids if ident not in failed}
-    return graph_links.LinkSet(repos, dict(sorted(pairs.items())), tuple(out)), joined, unchanged, failed
+    topology = _topology(old.topology, stores, labels, calls, deadline, notes) if fresh else old.topology
+    return graph_links.LinkSet(repos, dict(sorted(pairs.items())), tuple(out), topology), joined, unchanged, failed
