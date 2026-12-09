@@ -7,9 +7,11 @@ this module only decides from the values it is handed.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
+from urllib.parse import unquote, urlsplit
 
 from agentflow.forge import HostError
 
@@ -123,6 +125,227 @@ def not_yet(hosts: Hosts, issue: bool) -> str | None:
     if hosts.tracker == "azure_boards" and issue:
         return NOT_YET_ISSUE
     return None
+
+
+class Tie(ValueError):
+    """Two equally specific connections match."""
+
+    def __init__(self, first: int, second: int) -> None:
+        super().__init__(f"connections {first} and {second} match equally")
+        self.indexes: tuple[int, int] = (first, second)
+
+
+MAX_CONNECTIONS = 32
+_MAX_DEPTH = 64  # layers.MAX_DEPTH, kept as a literal so this module imports no other engine module
+_MAX_NODES = 100_000  # how many values pat_shaped looks at, so a shared-alias bomb costs a bounded walk
+_URL_MAX = 512
+_ORG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,49}")
+_TOKEN_ENV = re.compile(r"env:[A-Z_][A-Z0-9_]{0,63}")
+_ENCODED_SLASH = re.compile(r"%(?:2f|5c)", re.IGNORECASE)
+_CLASSIC_PAT = re.compile(r"[a-z2-7]{52}")
+_NEW_PAT = re.compile(r"[A-Za-z0-9]{84}")
+_TOKEN_SOURCES = ("keychain", "file")
+_GIT_AUTHS = ("credential_manager", "pat")
+_KEYS = ("url", "token", "git_auth")
+_AT = "azure_devops.connections"
+_VS_SUFFIX = ".visualstudio.com"
+
+
+def _pat_value(value: object) -> bool:
+    """Is this string one of the two PAT shapes? Length first, so a huge string is never scanned."""
+    if not isinstance(value, str):
+        return False
+    if len(value) == 52:
+        return _CLASSIC_PAT.fullmatch(value) is not None
+    if len(value) == 84:
+        return _NEW_PAT.fullmatch(value) is not None and "AZDO" in value
+    return False
+
+
+def _clip(value: object) -> str:
+    """At most 40 printable ASCII characters of an untrusted name, or a fixed word; never a PAT-shaped value."""
+    if not isinstance(value, str) or _pat_value(value):
+        return "<hidden>"
+    text = "".join(ch if " " <= ch <= "~" else "?" for ch in value[:40])
+    return text + ("..." if len(value) > 40 else "")
+
+
+def _project(segment: str) -> tuple[str | None, str]:
+    """(project, problem) for one raw path segment: percent-decoded once, then checked."""
+    if not segment:
+        return None, "has an empty path segment"
+    if "\\" in segment or _ENCODED_SLASH.search(segment):
+        return None, "has a project with a slash or backslash"
+    try:
+        name = unquote(segment, errors="strict")
+    except (ValueError, UnicodeError):
+        return None, "has a project that is not valid UTF-8"
+    if not 1 <= len(name) <= 64:
+        return None, "has a project that is not 1 to 64 characters"
+    if not name.isprintable() or "/" in name or "\\" in name or ".." in name:
+        return None, "has a project with a control character, slash, backslash or '..'"
+    return name, ""
+
+
+def _parse_url(url: str) -> tuple[tuple[str, str, str | None] | None, str]:
+    """((org, origin, project), problem) for one connection url."""
+    if len(url) > _URL_MAX or not all(" " < ch <= "~" for ch in url):
+        return None, "must be a plain ASCII https URL with no spaces or control characters"
+    if "\\" in url or "?" in url or "#" in url or "@" in url:
+        return None, "must have no userinfo, query, fragment or backslash"
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None, "is not a valid URL"
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not host or port is not None or parts.netloc.lower() != host:
+        return None, "must be https://dev.azure.com/<org>[/<project>] or https://<org>.visualstudio.com[/<project>]"
+    if parts.query or parts.fragment:
+        return None, "must have no query or fragment"
+    path = parts.path
+    if path.endswith("/"):
+        path = path[:-1]  # one trailing slash only; a second leaves an empty segment below
+    segments = path[1:].split("/") if path else []
+    if host == "dev.azure.com":
+        if not segments or len(segments) > 2:
+            return None, "must name an organization and at most a project"
+        org, rest = segments[0], segments[1:]  # an encoded organization fails the pattern below
+    elif host.endswith(_VS_SUFFIX):
+        if len(segments) > 1:
+            return None, "must name at most a project after the host"
+        org, rest = host[: -len(_VS_SUFFIX)], segments
+    else:
+        return None, "must be on dev.azure.com or <org>.visualstudio.com"
+    if not _ORG.fullmatch(org):
+        return None, "has an organization that is not 1 to 50 letters, digits or hyphens, starting with one"
+    project = None
+    if rest:
+        project, problem = _project(rest[0])
+        if problem:
+            return None, problem
+    origin = "https://dev.azure.com" if host == "dev.azure.com" else f"https://{host}"
+    return (org.lower(), origin, project), ""
+
+
+def parse_connections(raw: object) -> tuple[list[Connection], list[tuple[str, str]]]:
+    """The valid connections of `azure_devops.connections`, and (dotted path, message) for everything else.
+
+    It never raises. A bad entry is left out of the list but keeps its place in the indexes. A message names the
+    reason, never the value (a name is cut to 40 characters, and a PAT-shaped one is hidden)."""
+    errors: list[tuple[str, str]] = []
+    if not isinstance(raw, list):
+        return [], [(_AT, "must be a list of connections")]
+    if len(raw) > MAX_CONNECTIONS:
+        errors.append((_AT, f"holds more than {MAX_CONNECTIONS} connections; the rest are not read"))
+    found: list[Connection] = []
+    seen: set[tuple[str, str | None]] = set()
+    for index, entry in enumerate(raw[:MAX_CONNECTIONS]):
+        at = f"{_AT}[{index}]"
+        if not isinstance(entry, dict):
+            errors.append((at, "must be a mapping with url, token and git_auth keys"))
+            continue
+        bad = False
+        for key in entry:
+            if key not in _KEYS:
+                errors.append((at, f"has an unknown key {_clip(key)!r}"))
+                bad = True
+        url = entry.get("url")
+        parsed = None
+        if not isinstance(url, str):
+            errors.append((f"{at}.url", "is required and must be a string"))
+            bad = True
+        else:
+            parsed, problem = _parse_url(url)
+            if parsed is None:
+                errors.append((f"{at}.url", problem))
+                bad = True
+        token = entry.get("token", "keychain")
+        if not isinstance(token, str) or not (token in _TOKEN_SOURCES or _TOKEN_ENV.fullmatch(token)):
+            errors.append((f"{at}.token", "must be keychain, file, or env:NAME with NAME in capitals, digits and _"))
+            bad = True
+        git_auth = entry.get("git_auth", "credential_manager")
+        if not isinstance(git_auth, str) or git_auth not in _GIT_AUTHS:
+            errors.append((f"{at}.git_auth", "must be credential_manager or pat"))
+            bad = True
+        if bad or parsed is None or not isinstance(token, str) or not isinstance(git_auth, str):
+            continue
+        org, origin, project = parsed
+        identity = (org, project.casefold() if project is not None else None)
+        if identity in seen:
+            errors.append((at, "repeats the organization and project of an earlier connection"))
+            continue
+        seen.add(identity)
+        found.append(Connection(index, org, project, origin, token, git_auth))
+    return found, errors
+
+
+def _one(candidates: list[Connection]) -> Connection | None:
+    """The one connection, None for none; Tie with the two lowest indexes for several."""
+    ordered = sorted(candidates, key=lambda c: c.index)
+    if len(ordered) > 1:
+        raise Tie(ordered[0].index, ordered[1].index)
+    return ordered[0] if ordered else None
+
+
+def match(conns: Sequence[Connection], org: str, project: str | None) -> Connection | None:
+    """The connection for an `azure_repos` forge: organization, and project when the connection names one.
+
+    The one with a project wins over one without it; a tie at the most specific level raises `Tie`."""
+    wanted = org.lower()
+    same = [c for c in conns if c.org == wanted]
+    if project is not None:
+        exact = [c for c in same if c.project is not None and c.project.casefold() == project.casefold()]
+        if exact:
+            return _one(exact)
+    return _one([c for c in same if c.project is None])
+
+
+def match_project(conns: Sequence[Connection], project: str) -> Connection | None:
+    """The connection for a GitHub forge with an `azure_boards` tracker: by project alone (a connection without
+    a project never matches). `Tie` when two organizations hold it."""
+    wanted = project.casefold()
+    return _one([c for c in conns if c.project is not None and c.project.casefold() == wanted])
+
+
+def pat_shaped(data: object) -> list[str]:
+    """The sorted dotted keys (`a.b[2].c`) of every string in `data` that has a PAT's shape. It walks mappings
+    and lists only, never deeper than `_MAX_DEPTH`, and never returns a value."""
+    found: list[str] = []
+    stack: list[tuple[object, str, int]] = [(data, "", 0)]
+    budget = _MAX_NODES
+    while stack and budget > 0:
+        node, path, depth = stack.pop()
+        budget -= 1
+        if isinstance(node, dict):
+            if depth < _MAX_DEPTH:
+                for key, value in node.items():
+                    stack.append((value, f"{path}.{key}" if path else str(key), depth + 1))
+        elif isinstance(node, list):
+            if depth < _MAX_DEPTH:
+                for i, value in enumerate(node):
+                    stack.append((value, f"{path}[{i}]", depth + 1))
+        elif path and _pat_value(node):
+            found.append(path)
+    return sorted(found)
+
+
+def pending(events: Sequence[dict]) -> list[dict]:
+    """The `host_write_pending` events of one run's log, in log order, with no later `host_write_done` of the same
+    host, what and target."""
+    owed: list[dict] = []
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        if kind not in ("host_write_pending", "host_write_done"):
+            continue
+        key = (event.get("host"), event.get("what"), event.get("target"))
+        if kind == "host_write_pending":
+            owed.append(event)
+        else:
+            owed = [e for e in owed if (e.get("host"), e.get("what"), e.get("target")) != key]
+    return owed
 
 
 class UnbuiltTracker:

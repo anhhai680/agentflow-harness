@@ -117,7 +117,7 @@ Expected: PASS; `All checks passed!`
 
 Security: this parses the untrusted user file. Section 4's rules are the review checklist; a message never holds more than 80 printable characters of a value, and never a PAT-shaped value.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_parse_connections_valid_forms` — `https://dev.azure.com/Contoso` → `Connection(0, "contoso", None, "https://dev.azure.com", "keychain", "credential_manager")`; `https://dev.azure.com/contoso/My%20Project` → `project == "My Project"`; `https://contoso.visualstudio.com/Fabrikam/` (one trailing `/`) → `origin == "https://contoso.visualstudio.com"`, `project == "Fabrikam"`; `token: env:ADO_PAT`, `token: file`, `git_auth: pat` kept.
   - `test_parse_connections_hostile` — parametrised, each gives an error at `azure_devops.connections[0]` or `[0].url` and an empty list: userinfo (`https://u:p@dev.azure.com/c`), a port, a query, a fragment, `http://`, an extra segment (`/c/p/_git/r`), two trailing slashes, `..`, `%2F`, `%5C`, a backslash, `%0A`, a 51-character organization, an organization starting with `-`, a project of 65 characters, `dev.azure.com.evil.example`; non-string `url`; `token: env:lower`, `token: env:`, `token: vault`; `git_auth: ssh`; an unknown key `password`; a non-mapping entry.
   - `test_parse_connections_bounds` — a non-list → one error at `azure_devops.connections`; 33 entries → 32 read and one error; two entries with the same `(org, project)` up to case → one error at `azure_devops.connections[1]`.
@@ -127,14 +127,14 @@ Security: this parses the untrusted user file. Section 4's rules are the review 
   - `test_pat_shaped` — `{"a": {"b": [ "x", CLASSIC ]}, "c": NEW84}` → `["a.b[1]", "c"]` (sorted); near misses not flagged: 51 and 53 base32 characters, a 40-hex sha, a 64-hex digest, 84 alphanumerics without `AZDO`, a classic one with an upper-case letter.
   - `test_pending` — `[pending(github,claim_release,"x"), pending(github,issue_label_remove,"7"), done(github,claim_release,"x")]` → only the label one; a `host_write_failed` does not settle anything.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_integrations.py`
 Expected: FAIL, `AttributeError` for `parse_connections`.
 
-- [ ] **Step 3: Implement** with `urllib.parse.urlsplit` plus explicit checks of the raw path segments before one `urllib.parse.unquote` (the same discipline as `forge._segment`); `pat_shaped` walks dicts and lists to `layers.MAX_DEPTH` only by value comparison (import the constant's value as a literal `64` to keep the module pure of `layers`, with a comment naming `layers.MAX_DEPTH`).
+- [x] **Step 3: Implement** with `urllib.parse.urlsplit` plus explicit checks of the raw path segments before one `urllib.parse.unquote` (the same discipline as `forge._segment`); `pat_shaped` walks dicts and lists to `layers.MAX_DEPTH` only by value comparison (import the constant's value as a literal `64` to keep the module pure of `layers`, with a comment naming `layers.MAX_DEPTH`).
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_integrations.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
