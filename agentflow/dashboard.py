@@ -6,12 +6,14 @@ Routes:
   prints `http://127.0.0.1:<port>/#token=<token>`; the fragment never reaches the server or its log, and
   the page keeps the token in `sessionStorage`, so a reload works. Every other route needs the token.
 - `GET /ui/<name>.js`, the page's scripts, from a fixed list; they hold no run data, so they need no token.
-- `GET /api/info` (the harness name, the engine version the page shows in its header and the `graph` flags),
+- `GET /api/info` (the harness name, the engine version the page shows in its header, the `graph` flags and
+  `integrations`, `{github, azure_devops}`: the user file's switches read for that request),
   `GET /api/graph` (a diagram of the knowledge graph: `?view=repos|module|flow|trace|neighbours`, `&target=`, `&depth=`,
   `&max=`; `graph_view.py`), `GET /api/graph/node?id=` (the details panel's model of one store node),
   `GET /api/graph/card` (the repository's card), `GET /api/graph/choices?list=repos|dirs|entries|targets[&repo=]` (what the
   Graph tab's pickers offer) and `GET /api/runs/<id>/trace` (the trace of the run's backlog item, no parameters),
-  `GET /api/board` (every lane, or `?lane=<name>`), `GET /api/workflow`, `GET /api/agents`,
+  `GET /api/board` (every lane, or `?lane=<name>`; `parked` is the repository's parked line or null, and with GitHub
+  off no issue or Dependabot card and no note about them), `GET /api/workflow`, `GET /api/agents`,
   `GET /api/runs/<id>` (the run's facts, steps, actions, stage rail, time and cost; `?raw=1` adds its whole `state.json`), `GET /api/scorecard` (the Metrics tab's scorecard), `GET /api/metrics` (time and cost over
   the runs started in `?from=YYYY-MM-DD&to=YYYY-MM-DD`, this month by default, or `?all=1`; `&lane=<name>`
   narrows it; a bad date is a 400); `GET /api/lessons` (every lesson with its evidence and its target signal before
@@ -47,14 +49,16 @@ Routes:
   transcript as turns, in whole-line pages of at most `dashboard.artifact_max_kb`).
 - `POST /api/backlog` (add a card: `lane`, `fields`, `after`, `to_phase`), `POST /api/backlog/start` (`module` or
   `item`: `card:<id>`, `module:<id>`, a synced `issue:<number>` or a Dependabot `alert:<number>`; `confirm: true`
-  starts a backlog-file item whose status is `backlog`, which is refused with 409 without it) and
+  starts a backlog-file item whose status is `backlog`, which is refused with 409 without it; a parked repository, or
+  a pair this release does not run yet, is 409 `{error: <the line>}` first: `pipeline.start_refusal`) and
   `POST /api/backlog/remove` (`item`, a card only: a synced issue leaves Backlog when it is closed or loses its label,
   an alert group when Dependabot closes it). A start re-checks that the card is not blocked and has no
   duplicate (409 with the reason otherwise), answers 202 at once and runs the slow part (`flow.py run --detach`)
   on a worker thread, one start at a time. Nothing starts by itself: only these calls start work.
 - `POST /api/backlog/file` (a `backlog` pack: `op` `add` with `item`, `edit` with `id` and `fields`, `move` with
   `id` and `direction`, or `add_issue` with `number`, a synced module-lane issue's number: the server appends the
-  item `issue-<number>` from its cache, and the page sends nothing else; and always `sha256`, the board's
+  item `issue-<number>` from its cache, and the page sends nothing else, and is 404 with GitHub off; and always
+  `sha256`, the board's
   `backlog_sha256`) edits `backlog.yml` in the working tree and
   never commits. It answers 200 `{ok, sha256, notes}` (the file's new sha, and the lines about the claim of a `done`
   item an edit reopened), 409 when the file changed since the page read it or a `done`/`dropped` status meets a
@@ -66,7 +70,9 @@ Routes:
   and a live runner on the pack config picks it up when its next phase starts.
 - `GET /api/user-config` (Your settings: the user file's path, hash and allow-listed fields, `config_edit.
   user_form_fields`, plus `rescans`, whether a workspace change takes effect at once, and `repos`, each workspace
-  repository's `{id, name, path, saved}` with `path` written as the user file writes it), `POST /api/user-config/preview`
+  repository's `{id, name, path, saved}` with `path` written as the user file writes it, and `integrations`, the
+  switches, the `gh` sign-in state (only with GitHub on) and each Azure DevOps connection's facts from
+  `integrations.log`: `integrations_view.user_status`), `POST /api/user-config/preview`
   (which also answers `repos_added` and `repos_dropped`, the repositories a `workspace` scan key adds and drops)
   and `POST /api/user-config/save` with `base_sha256` and `changes` (form changes only: a body with `text` is a 400),
   and `GET /api/user-config/folders?path=~/...[&stat=1][&depth=N]` (the folder picker: the folders of one folder
@@ -86,8 +92,15 @@ Routes:
   server's map holds as a usable repository (else 404 or 409), or null to clear; the server writes that context's
   own checkout path (`~/` when under the home directory) as `workspace.default` through the same check and save as
   `/api/user-config/save`, from the file's current hash (409 when it changes meanwhile), and answers the same.
+- `POST /api/user-config/azure/test|token|remove` (Azure DevOps connections, issue-156 C7; `integrations_view`): POST
+  only, 404 `not found` with Azure DevOps off (the switch is read per request, before the body), a body of at most
+  4096 bytes (a fixed 400 text that echoes no value). `test` probes `connectionData` and the scopes with a pasted PAT
+  or the stored token, `token` stores a pasted PAT only after the probes pass, and `remove` takes the connection out of
+  the user file through the same save as above (409 on a stale hash, nothing forgotten) and then forgets its token.
+  No answer or log line holds a token, its length or a prefix, and a request body is never logged.
 - `GET /api/repos`: every repository the server holds (`repo_context.repos_view`, from one snapshot: its id, name,
-  state, counts and load error, the skipped settings entries, the default's id, and `preferred`: the id the user's
+  state, counts and load error, `parked` (the line that says why a run cannot start, or null) and `hosts` (its forge
+  and tracker, null unless live), the skipped settings entries, the default's id, and `preferred`: the id the user's
   `workspace.default` names, or null), with no checkout path in it.
   The counts are cached for `repo_context.COUNTS_TTL_S` seconds per context object (`DashboardServer.counts`).
 - `/api/repos/<id>/<rest>` (GET and POST) is the legacy `/api/<rest>` served for the repository `<id>`: the id is
@@ -153,9 +166,13 @@ from agentflow import (
     folders,
     graph_view,
     hitl,
+    integrations,
+    integrations_run,
+    integrations_view,
     layers,
     module_queue,
     pack,
+    pipeline,
     preflight,
     repo_context,
     repo_set,
@@ -218,8 +235,10 @@ FILE_OPS = {"add": ("item",), "edit": ("id", "fields"), "move": ("id", "directio
 CONFIG_ROUTES = ("/api/config/preview", "/api/config/save")
 CONFIG_MAX_BODY = config_edit.MAX_TEXT + 64 * 1024  # the YAML tab sends the whole file
 USER_ROUTES = ("/api/user-config", "/api/user-config/preview", "/api/user-config/save",  # Your settings: no repository
-               "/api/user-config/default", "/api/user-config/folders")
-USER_FOLDERS = USER_ROUTES[-1]  # GET only: the folder picker's listing of the home folder
+               "/api/user-config/default", "/api/user-config/folders",
+               "/api/user-config/azure/test", "/api/user-config/azure/token", "/api/user-config/azure/remove")
+USER_FOLDERS = "/api/user-config/folders"  # GET only: the folder picker's listing of the home folder
+AZURE_ROUTES = USER_ROUTES[-3:]  # POST only, and 404 with Azure DevOps off (the switch is read per request)
 RESTART_KEYS = ("dashboard.port",)  # a user-file key the running server reads only at start-up
 # the user-file keys that change which repositories the workspace holds: a save of one rescans, or needs a restart
 WORKSPACE_LIST_KEYS = frozenset(f"workspace.{k}" for k in layers.WORKSPACE_SCAN)
@@ -749,21 +768,63 @@ def prepare(server: DashboardServer, ctx: RepoContext | None = None) -> list[str
     return settled
 
 
+def live_switches() -> integrations.Switches:
+    """The user file's host switches now; the engine defaults when the user file cannot be read (the page says so
+    through `user_config_error`)."""
+    try:
+        return integrations_run.switches()
+    except layers.LayerError:
+        return integrations.DEFAULT_SWITCHES
+
+
+def _github_synced_off(cfg: Config) -> Config:
+    """`cfg` with the issue and Dependabot syncs turned off, for a repository whose user switch for GitHub is off:
+    the refresh then makes no `gh` call and clears what those syncs cached."""
+    return replace(cfg, issues=replace(cfg.issues, sync_label=""), vuln=replace(cfg.vuln, sync=False))
+
+
+def _board_hosts(data: dict, ctx: RepoContext) -> dict:
+    """The board answer with the repository's `parked` line (None when usable) and, with GitHub off, no issue or
+    Dependabot card and no note about either: what `backlog.sync_issues` and `sync_alerts` cached is not shown."""
+    data["parked"] = repo_context.parked_line(ctx.cfg, ctx.repo)
+    if not live_switches().github:
+        data["backlog"] = [card for card in data["backlog"] if card.get("kind") not in ("issue", "alert")]
+        data["issues_note"] = data["alerts_note"] = ""
+    return data
+
+
+def _user_integrations() -> dict:
+    """`GET /api/user-config`'s `integrations` object: the switches and connections now, the newest facts of
+    `integrations.log` and, with GitHub on, one bounded `gh auth status` (nothing from `gh` with it off)."""
+    on = live_switches()
+    try:
+        connections = layers.load_user_settings().azure_devops.get("connections")
+    except layers.LayerError:
+        connections = None
+    gh = doctor.gh_sign_in(Path.home()) if on.github else None
+    return integrations_view.user_status(on, connections, integrations_view.read_log() if on.azure_devops else [], gh)
+
+
 def _refresh(snap: Snapshot, ctx: RepoContext) -> None:
     try:
-        if module_queue.backlog_settings(ctx.cfg):
-            backlog.refresh(ctx.cfg, ctx.repo)
+        cfg = ctx.cfg if live_switches().github else _github_synced_off(ctx.cfg)
+        if module_queue.backlog_settings(cfg):
+            backlog.refresh(cfg, ctx.repo)
         else:
-            if ctx.cfg.issues.sync_label:
-                backlog.sync_issues(ctx.cfg, ctx.repo)
-            if backlog._alerts_on(ctx.cfg):
-                backlog.sync_alerts(ctx.cfg, ctx.repo)
+            if cfg.issues.sync_label:
+                backlog.sync_issues(cfg, ctx.repo)
+            if backlog._alerts_on(cfg):
+                backlog.sync_alerts(cfg, ctx.repo)
     except Exception as exc:  # a failed round must not end the loop or stop another repository; the next one tries again
         _say(snap, ctx, f"backlog refresh failed: {doctor.printable(exc)}")
     try:  # its own try: a failed backlog round must not skip it, and it must not stop the loop
         worktree_cleanup_run.sweep(ctx.cfg, ctx.repo)
     except Exception as exc:
         _say(snap, ctx, f"worktree cleanup failed: {doctor.printable(exc)}")
+    try:  # its own try too: the writes a host that was off still owes
+        integrations_run.settle_pending(ctx.cfg, ctx.repo)
+    except Exception as exc:
+        _say(snap, ctx, f"owed host writes failed: {doctor.printable(exc)}")
 
 
 def refresh_once(server: DashboardServer, ctx: RepoContext | None = None) -> None:
@@ -1001,7 +1062,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._ctx = None
                 if self.command == "GET" and path == USER_ROUTES[0]:
                     self._json(200, {**config_edit.user_form_fields(), "rescans": self.server.workspace,
-                                     "repos": user_repos(snap)})
+                                     "repos": user_repos(snap), "integrations": _user_integrations()})
                 elif self.command == "GET" and path == USER_FOLDERS:
                     self._user_folders(parse_qs(parts.query, keep_blank_values=True, errors="surrogateescape"))
                 elif self.command == "POST" and path not in (USER_ROUTES[0], USER_FOLDERS):
@@ -1071,17 +1132,19 @@ class _Handler(BaseHTTPRequestHandler):
             if lane is not None and lane not in self._ctx.cfg.lanes:
                 self._error(404, f"unknown lane {lane!r}")
                 return
-            self._json(200, board(self._ctx.repo, self._ctx.cfg, lane))
+            self._json(200, _board_hosts(board(self._ctx.repo, self._ctx.cfg, lane), self._ctx))
         elif path == "/api/info":  # needs no repository: the user settings answer when there is no config
             ctx = self._ctx
             settings = ctx.cfg.dashboard if ctx is not None and ctx.cfg is not None else self._snap.user.dashboard
             refresh, shown = info_numbers(settings)
             graph = (graph_view.info(ctx.repo, ctx.cfg) if ctx is not None and ctx.cfg is not None
                      else {"enabled": False, "repos": False})
+            on = live_switches()
             self._json(200, {"name": "agentflow-harness", "version": pack.ENGINE_VERSION,
                              "board_refresh_s": refresh, "done_shown": shown,
                              "inbox_legacy": isinstance(settings, dict) and settings.get("inbox_legacy") is True,
-                             "graph": graph})
+                             "graph": graph,
+                             "integrations": {"github": on.github, "azure_devops": on.azure_devops}})
         elif path == "/api/graph":  # a blank value counts, so the shared parse is not used
             status, body = graph_view.diagram(self._ctx.repo, self._ctx.cfg,
                                               parse_qs(urlsplit(self.path).query, keep_blank_values=True))
@@ -1303,6 +1366,9 @@ class _Handler(BaseHTTPRequestHandler):
                                    _text(body, "to_phase"))
                 self._json(200, {"ok": True, "key": f"card:{item.id}", "id": item.id})
             elif path == "/api/backlog/file":
+                if body.get("op") == "add_issue" and not live_switches().github:  # a GitHub part, hidden with it off
+                    self._error(404, "not found")
+                    return
                 new_sha, notes = _file_edit(ctx.cfg, ctx.repo, body)
                 self._json(200, {"ok": True, "sha256": new_sha, "notes": notes})
             elif path == "/api/backlog/start":
@@ -1310,6 +1376,10 @@ class _Handler(BaseHTTPRequestHandler):
                 confirm = body.get("confirm", False)
                 if not isinstance(confirm, bool):
                     raise BadRequest("confirm must be true or false")
+                number = key.partition(":")[2] if key.startswith("issue:") else ""
+                refusal_line = pipeline.start_refusal(ctx.cfg, ctx.repo, {"issue": number} if number else {})
+                if refusal_line is not None:  # a parked repository, or a pair this release does not run yet
+                    raise backlog.Refused(refusal_line)
                 job = backlog.begin_start(ctx.cfg, ctx.repo, key, confirm=confirm)
                 thread = threading.Thread(target=self._start_worker, args=(job, ctx), daemon=True)
                 self.server.starts.append(thread)
@@ -1384,6 +1454,9 @@ class _Handler(BaseHTTPRequestHandler):
         """Preview or save a Your settings change. The file is always the default user file (no request value is a
         path), the check runs against every live repository's pack, and a save is proposed and written in this one
         request, so only text the server checked is ever written."""
+        if path in AZURE_ROUTES:
+            self._azure_post(path)
+            return
         body = self._body()
         if body is None:
             return
@@ -1395,6 +1468,61 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(400, "send base_sha256 and changes (your user config takes form changes only)")
             return
         self._user_save(path, base, changes)
+
+    def _azure_post(self, path: str) -> None:
+        """One of the three Azure DevOps routes of Your settings. With Azure DevOps off (read now) it is 404 before the
+        body is read; the body is at most `integrations_view.BODY_MAX` bytes and is never logged or echoed. The pasted
+        PAT stays in `integrations_view`'s locals: the answer holds check rows only."""
+        if not live_switches().azure_devops:
+            self.close_connection = True  # the body is left unread
+            self._error(404, "not found")
+            return
+        raw = self._raw_body(integrations_view.BODY_MAX)
+        if raw is None:
+            return
+        route = path.rsplit("/", 1)[-1]
+        keys, required = {
+            "test": ({"url": str, "pat": str}, {"url"}),
+            "token": ({"url": str, "pat": str}, {"url", "pat"}),
+            "remove": ({"base_sha256": str, "url": str, "confirm": bool}, {"base_sha256", "url"}),
+        }[route]
+        try:
+            body = integrations_view.parse_body(raw, keys, required)
+        except integrations_view.BadRequest as exc:
+            self._error(400, str(exc))
+            return
+        if route == "test":
+            answer = integrations_view.azure_test(body)
+        elif route == "token":
+            answer = integrations_view.azure_token(
+                body, [(ctx.repo, ctx.cfg) for ctx in self.server.live_contexts(self._snap)])
+        else:
+            answer = integrations_view.azure_remove(
+                body, lambda base, changes: self._user_save_answer("/api/user-config/save", base, changes))
+        self._json(*answer)
+
+    def _raw_body(self, limit: int) -> bytes | None:
+        """The request's body bytes (JSON, at most `limit`), or None after answering the error. A body past `limit` is
+        read no further than a small drain and answered 400, so the reply reaches the client."""
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            self.close_connection = True
+            self._error(415, "send application/json")
+            return None
+        try:
+            length = int(self.headers.get("Content-Length") or "")
+        except ValueError:
+            length = -1
+        if length < 0:
+            self.close_connection = True
+            self._error(411, "Content-Length is required")
+            return None
+        data = self.rfile.read(min(length, MAX_BODY))
+        if length > limit:
+            self.close_connection = True
+            self._error(400, f"the body must be at most {limit} bytes")
+            return None
+        return data
 
     def _user_folders(self, query: dict) -> None:
         """The folder picker's answer: `path` (`~` or `~/...`) listed one level, or with `stat=1` only that folder's
@@ -1455,22 +1583,22 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _user_save(self, path: str, base: str, changes: list) -> None:
         """Propose `changes` from `base`, and on the save route write them; answers the request either way."""
+        self._json(*self._user_save_answer(path, base, changes))
+
+    def _user_save_answer(self, path: str, base: str, changes: list) -> tuple[int, dict]:
+        """`_user_save`'s answer as `(status, body)`, without sending it (the Azure remove route adds to it)."""
         packs = [(ctx.name, Path(ctx.cfg.path), ctx.repo) for ctx in self.server.live_contexts(self._snap)]
         try:
             proposal = config_edit.propose_user(base, changes, packs)
             if path == "/api/user-config/preview":
-                self._json(200, proposal.as_dict())
-                return
+                return 200, proposal.as_dict()
             if proposal.errors:
-                self._json(400, {**proposal.as_dict(), "error": "the change does not validate"})
-                return
+                return 400, {**proposal.as_dict(), "error": "the change does not validate"}
             digest = config_edit.save_user(proposal) if proposal.changed else proposal.base_sha256
         except config_edit.Conflict as exc:
-            self._error(409, str(exc))
-            return
+            return 409, {"error": str(exc)}
         except config_edit.EditError as exc:
-            self._error(400, str(exc))
-            return
+            return 400, {"error": str(exc)}
         keys = [".".join(change["key"]) for change in changes]
         restart: list[str] = []
         rescanned = False
@@ -1481,7 +1609,7 @@ class _Handler(BaseHTTPRequestHandler):
                     restart.append(key)
             rescanned = self.server.user_saved(keys)
             self.log_message("user config saved from the Settings page (sha256 %s)", digest[:12])
-        self._json(200, {"ok": True, "sha256": digest, "restart": restart, "rescanned": rescanned})
+        return 200, {"ok": True, "sha256": digest, "restart": restart, "rescanned": rescanned}
 
     @staticmethod
     def _start_key(body: dict) -> str:

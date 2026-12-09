@@ -105,7 +105,7 @@ class CILane:
             return self._ci_stop(key, "There is no pull request to watch: `finish` has not opened one.")
         url = str(opened[-1]["url"])
         self._early = bool(opened[-1].get("early"))
-        link(self.run)  # a link that failed at `finish` gets another try; a no-op once `issue_linked` is logged
+        link(self.run, self.cfg)  # a link that failed at `finish` gets another try; a no-op once `issue_linked` is logged
         ready = [i for i, e in enumerate(events) if e["type"] == "pr_marked_ready"]
         lane = str(self.run.state.get("pipeline") or "")
         if ready and not (
@@ -117,7 +117,7 @@ class CILane:
         first = True
 
         def again() -> None:
-            link(self.run)  # and again on every later round, until GitHub lists the link
+            link(self.run, self.cfg)  # and again on every later round, until GitHub lists the link
 
         while True:
             if not first:

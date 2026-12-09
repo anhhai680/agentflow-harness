@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""A stand-in for macOS `security` in agentflow tests (tests put this directory first on PATH).
+
+Every call appends `{"argv": [...], "stdin": bool}` as one JSON line to `$HOME/.fake-keychain/calls.jsonl`: `stdin` is
+whether stdin carried any bytes, never the bytes. Secrets live in `$HOME/.fake-keychain/<service>-<account>`.
+`find-generic-password -s S -a A -w` prints the secret and a newline (exit 44 when there is none),
+`add-generic-password [-U] -s S -a A -w PAT` stores it, `delete-generic-password -s S -a A` removes it (exit 44 when
+there is none), and `-i` reads those commands, one per line, from stdin. A file `$HOME/.fake-keychain/fail` makes every
+call exit 1.
+"""
+
+import json
+import os
+import shlex
+import sys
+from pathlib import Path
+
+root = Path(os.environ["HOME"]) / ".fake-keychain"
+root.mkdir(parents=True, exist_ok=True)
+data = b"" if sys.stdin.isatty() else sys.stdin.buffer.read()
+with open(root / "calls.jsonl", "a", encoding="utf-8") as log:
+    log.write(json.dumps({"argv": sys.argv[1:], "stdin": bool(data)}) + "\n")
+if (root / "fail").exists():
+    print("security: simulated failure", file=sys.stderr)
+    sys.exit(1)
+
+
+def options(args):
+    found = {}
+    index = 0
+    while index < len(args):
+        if args[index] in ("-s", "-a", "-w") and index + 1 < len(args):
+            found[args[index]] = args[index + 1]
+            index += 2
+        else:
+            found.setdefault("flags", []).append(args[index])
+            index += 1
+    return found
+
+
+def run(args):
+    if not args:
+        return 2
+    command, rest = args[0], args[1:]
+    if command == "find-generic-password":
+        # `-w` has no value here: it asks for the password on stdout
+        rest = [item for item in rest if item != "-w"]
+        found = options(rest)
+        path = root / f"{found.get('-s')}-{found.get('-a')}"
+        if not path.exists():
+            print("security: SecKeychainSearchCopyNext: The specified item could not be found.", file=sys.stderr)
+            return 44
+        print(path.read_text())
+        return 0
+    if command == "add-generic-password":
+        found = options(rest)
+        (root / f"{found.get('-s')}-{found.get('-a')}").write_text(found.get("-w", ""))
+        return 0
+    if command == "delete-generic-password":
+        found = options(rest)
+        path = root / f"{found.get('-s')}-{found.get('-a')}"
+        if not path.exists():
+            return 44
+        path.unlink()
+        return 0
+    return 2
+
+
+if sys.argv[1:2] == ["-i"]:
+    status = 0
+    for line in data.decode("utf-8", "replace").splitlines():
+        if line.strip():
+            status = run(shlex.split(line)) or status
+    sys.exit(status)
+sys.exit(run(sys.argv[1:]))

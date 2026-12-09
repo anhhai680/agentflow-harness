@@ -29,6 +29,7 @@ USER_KEYS = (  # dotted patterns of the settings that are personal; `*` matches 
     "workspace.roots", "workspace.repos", "workspace.exclude", "workspace.depth", "workspace.max_active_runs",
     "workspace.digest", "workspace.graph", "workspace.graph_refresh", "workspace.default", "workspace.calls",
     "dashboard.board_refresh_s", "dashboard.done_shown",
+    "github.enabled", "azure_devops.enabled", "azure_devops.connections",
 )
 MAX_WORKSPACE_ENTRIES = 256  # per list of `workspace`: a hand-written file never nears it, a hostile one is cut off
 WORKSPACE_LISTS = ("roots", "repos", "exclude")  # the lists that say which repositories the workspace holds
@@ -448,6 +449,27 @@ class UserSettings(NamedTuple):
     workspace: WorkspaceSettings
     dashboard: dict  # the merged `dashboard` block: host, port, and board_refresh_s / done_shown when set
     path: Path | None  # the user file, when it exists
+    github: dict = {}  # the merged `github` block (`enabled`); `{}` when it is not a mapping
+    azure_devops: dict = {}  # the merged `azure_devops` block (`enabled`, `connections`); `{}` when it is not a mapping
+
+
+def switch_values(merged: dict) -> tuple[bool, bool]:
+    """`(github enabled, azure_devops enabled)` from a merged config: an absent block or key is the engine's
+    default (GitHub on, Azure DevOps off). A block that is not a mapping, or an `enabled` that is not a bool, is a
+    `LayerError` at `github`, `azure_devops` or `<block>.enabled`."""
+    found: list[bool] = []
+    for name, default in (("github", True), ("azure_devops", False)):
+        block = merged.get(name)
+        if block is None:
+            found.append(default)
+            continue
+        if not isinstance(block, dict):
+            raise LayerError(name, "must be a mapping")
+        value = block.get("enabled", default)
+        if not isinstance(value, bool):
+            raise LayerError(f"{name}.enabled", "must be true or false")
+        found.append(value)
+    return found[0], found[1]
 
 
 def _path_shaped(entry: str) -> bool:
@@ -574,7 +596,11 @@ def load_user_settings(path: Path | None = None) -> UserSettings:
         merged, _ = merge([*stack, Layer("user", data, path)])
     try:
         workspace = workspace_settings(merged.get("workspace"))
+        switch_values(merged)  # a bad `enabled` is refused here, with the file named, like a bad `workspace` key
     except LayerError as exc:
         raise LayerError(f"{path}: {exc.path}" if path else exc.path, exc.message) from exc
     dashboard = merged.get("dashboard")
-    return UserSettings(workspace, copy.deepcopy(dashboard) if isinstance(dashboard, dict) else {}, path)
+    github, azure = merged.get("github"), merged.get("azure_devops")
+    return UserSettings(workspace, copy.deepcopy(dashboard) if isinstance(dashboard, dict) else {}, path,
+                        copy.deepcopy(github) if isinstance(github, dict) else {},
+                        copy.deepcopy(azure) if isinstance(azure, dict) else {})

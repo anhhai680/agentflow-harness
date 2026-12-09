@@ -403,3 +403,42 @@ def test_pr_ref_matches_graph_runs(tmp_path):
     assert host.pr_ref("https://ghe.example.com/o/r/pull/7") == forge.PrRef("7", "https://ghe.example.com/o/r/pull/7")
     assert host.pr_ref("javascript:alert(1)/pull/3") == forge.PrRef("3", "")
     assert host.pr_ref("https://github.com/o/r/issues/7") is None
+
+
+# --- `for_repo` behind the switches (docs/agentflow-issue-156-proposal.md, Task 4) -----------------------------
+
+
+def _cfg(*, github=True, azure=False, forge_key="github", tracker_key="github"):
+    from types import SimpleNamespace
+
+    from agentflow import integrations
+
+    return SimpleNamespace(switches=integrations.Switches(github, azure), hosts=integrations.Hosts(forge_key, tracker_key))
+
+
+def test_for_repo_default_is_github(tmp_path):
+    assert forge.for_repo(tmp_path) is forge_github.FORGE
+    assert forge.for_repo(tmp_path, _cfg()) is forge_github.FORGE
+
+
+def test_for_repo_github_off_raises_host_off(tmp_path):
+    from agentflow import integrations
+
+    with pytest.raises(integrations.HostOff) as caught:
+        forge.for_repo(tmp_path, _cfg(github=False, azure=True))
+    assert caught.value.host == "github"
+    assert str(caught.value) == integrations.PARKED_LINE["github"]
+    assert isinstance(caught.value, forge.HostError)
+
+
+def test_for_repo_azure_repos_not_yet(tmp_path):
+    from agentflow import integrations
+
+    on = _cfg(azure=True, forge_key="azure_repos", tracker_key="azure_boards")
+    with pytest.raises(forge.HostError) as caught:
+        forge.for_repo(tmp_path, on)
+    assert not isinstance(caught.value, integrations.HostOff)
+    assert str(caught.value) == integrations.NOT_YET_FORGE
+    with pytest.raises(integrations.HostOff) as off:
+        forge.for_repo(tmp_path, _cfg(azure=False, forge_key="azure_repos", tracker_key="azure_boards"))
+    assert off.value.host == "azure_devops"

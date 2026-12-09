@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-from . import hitl, layers, pack, repo_set, state
+from . import hitl, integrations_run, layers, pack, repo_set, state
 from .config import Config, ConfigError, load_config
 from .events import lock_state
 from .repo_set import RepoRef, RepoSet, Skipped
@@ -290,6 +290,20 @@ def saved_default(contexts: Iterable[RepoContext], entry: str | None) -> str | N
     return next((ctx.id for ctx in contexts if ctx.id == wanted), None)
 
 
+def parked_line(cfg: Config | None, repo: Path) -> str | None:
+    """Why `repo` is parked (its host is off, or Azure DevOps has no connection for it), as the one fixed line of
+    `integrations.PARKED_LINE`/`NO_CONNECTION_LINE`; None when it is usable, `cfg` is None, or the answer cannot be
+    had (an unreadable user file is reported by `user_config_error`, never as a parked repository). Reads the user
+    file's switches now."""
+    if cfg is None:
+        return None
+    try:
+        found = integrations_run.parked(cfg, repo)
+    except Exception:  # a listing must never fail for this
+        return None
+    return found.line if found is not None else None
+
+
 def repos_view(contexts: Iterable[RepoContext], skipped: Iterable[Skipped], default: str | None,
                user_error: str | None, count: Callable[[RepoContext], dict] | None = None,
                preferred: str | None = None) -> dict:
@@ -307,6 +321,8 @@ def repos_view(contexts: Iterable[RepoContext], skipped: Iterable[Skipped], defa
             "pack_version": ctx.cfg.version if live else None,
             **count(ctx),
             "error": ctx.error if ctx.state == "error" else None,
+            "parked": parked_line(ctx.cfg, ctx.repo) if live else None,
+            "hosts": {"forge": ctx.cfg.hosts.forge, "tracker": ctx.cfg.hosts.tracker} if live else None,
         })
     return {
         "repos": rows,

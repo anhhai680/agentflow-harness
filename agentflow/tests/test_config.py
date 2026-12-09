@@ -4103,3 +4103,226 @@ def test_effective_ci_paths_keeps_floor():
     assert effective_ci_paths(None) == [".github/workflows/**"]
     assert effective_ci_paths(["ci/**", ".github/workflows/**"]) == [".github/workflows/**", "ci/**"]
     assert effective_ci_paths(["ci/**", "ci/**", "docs/**"]) == [".github/workflows/**", "ci/**", "docs/**"]
+
+
+# ---- issue-156 (A2): `validate` for the integrations
+
+_ACME = "https://dev.azure.com/acme/Proj/_git/app"
+_CLASSIC_PAT_SAMPLE = "a" * 52  # the classic Azure DevOps token shape
+_NEW_PAT_SAMPLE = "AZDO" + "b" * 80
+
+
+def _user(github: bool | None = None, azure: bool | None = None, connections: list | None = None) -> Path:
+    data: dict = {}
+    if github is not None:
+        data["github"] = {"enabled": github}
+    azure_block: dict = {}
+    if azure is not None:
+        azure_block["enabled"] = azure
+    if connections is not None:
+        azure_block["connections"] = connections
+    if azure_block:
+        data["azure_devops"] = azure_block
+    return _write_user_file(data)
+
+
+def _validated(tmp_cfg, patch=None, origin: str | None = None) -> list[Issue]:
+    """The issues of the `python` pack in a repository whose `origin` is `origin` (none: no remote)."""
+    from conftest import run_git
+
+    path = tmp_cfg(patch)
+    repo = path.parent.parent
+    if origin:
+        run_git(repo, "init", "-q")
+        if "origin" not in run_git(repo, "remote").split():
+            run_git(repo, "remote", "add", "origin", origin)  # one origin per test: the engine reads it once per path
+    return validate(load_config(path), repo)
+
+
+def _integration_issues(issues: list[Issue], path: str, level: str | None = None) -> list[Issue]:
+    return [i for i in issues if i.path == path and (level is None or i.level == level)]
+
+
+def test_validate_pack_switch_is_personal(tmp_cfg):
+    found = _validated(tmp_cfg, {"github": {"enabled": False}})
+    mine = _integration_issues(found, "github.enabled", "warning")
+    assert len(mine) == 1 and "is a personal setting" in mine[0].message
+    conns = [{"url": "https://dev.azure.com/acme", "token": "env:AZ_TOKEN"}]
+    found = _validated(tmp_cfg, {"azure_devops": {"connections": conns}})
+    mine = _integration_issues(found, "azure_devops.connections", "warning")
+    assert len(mine) == 1 and "is a personal setting" in mine[0].message
+    assert _integration_issues(_validated(tmp_cfg), "github.enabled") == []  # the engine's own value is no warning
+
+
+def test_validate_both_off(tmp_cfg):
+    from agentflow.integrations import BOTH_OFF
+
+    _user(github=False, azure=False)
+    found = _validated(tmp_cfg)
+    assert [i.message for i in found if i.level == "error" and i.message == BOTH_OFF] == [BOTH_OFF]
+    _user(github=False, azure=True)
+    assert not [i for i in _validated(tmp_cfg) if i.message == BOTH_OFF]
+
+
+def test_validate_a_pack_that_turns_both_off_is_ignored(tmp_cfg):
+    from agentflow.integrations import BOTH_OFF
+
+    found = _validated(tmp_cfg, {"github": {"enabled": False}, "azure_devops": {"enabled": False}})
+    assert not [i for i in found if i.message == BOTH_OFF]  # only the user file counts
+
+
+def test_validate_bad_host_keys(tmp_cfg):
+    found = _validated(tmp_cfg, {"forge": {"host": "gitlab"}, "tracker": {"kind": "jira"},
+                                 "azure_boards": {"project": "p" * 65}})
+    forge_error = _integration_issues(found, "forge.host", "error")
+    assert len(forge_error) == 1 and "auto, github, azure_repos" in forge_error[0].message
+    tracker_error = _integration_issues(found, "tracker.kind", "error")
+    assert len(tracker_error) == 1 and "auto, github, azure_boards" in tracker_error[0].message
+    assert len(_integration_issues(found, "azure_boards.project", "error")) == 1
+    for bad in (7, "a/b", "x\ny"):
+        assert len(_integration_issues(_validated(tmp_cfg, {"azure_boards": {"project": bad}}), "azure_boards.project", "error")) == 1
+    assert _integration_issues(_validated(tmp_cfg, {"azure_boards": {"project": "p" * 64}}), "azure_boards.project") == []
+    assert _integration_issues(_validated(tmp_cfg, {"forge": {"host": "azure_repos"}, "tracker": {"kind": "github"}}),
+               "forge.host", "error") == []
+
+
+def test_validate_connections_shape_even_with_azure_off(tmp_cfg):
+    _user(azure=False, connections=[{"url": "http://dev.azure.com/acme"}, "nope"])
+    found = _validated(tmp_cfg)
+    url_error = _integration_issues(found, "azure_devops.connections[0].url", "error")
+    assert len(url_error) == 1 and url_error[0].message.startswith("must be https://dev.azure.com/<org>")
+    assert len(_integration_issues(found, "azure_devops.connections[1]", "error")) == 1
+
+
+def test_validate_parked(tmp_cfg):
+    from agentflow.integrations import NO_CONNECTION_LINE, PARKED_LINE
+
+    found = _validated(tmp_cfg, {"autonomy": {"residual_findings": "carry"}}, origin=_ACME)
+    parked = [i for i in found if i.message == PARKED_LINE["azure_devops"]]
+    assert len(parked) == 1 and parked[0].level == "error"
+    _user(azure=True)
+    found = _validated(tmp_cfg, {"autonomy": {"residual_findings": "carry"}}, origin=_ACME)
+    assert [i.level for i in found if i.message == NO_CONNECTION_LINE] == ["error"]
+    assert not [i for i in found if i.message == PARKED_LINE["azure_devops"]]
+
+
+def test_validate_parked_github_repository_with_github_off(tmp_cfg):
+    from agentflow.integrations import PARKED_LINE
+
+    _user(github=False, azure=True)
+    found = _validated(tmp_cfg)
+    assert [i.level for i in found if i.message == PARKED_LINE["github"]] == ["error"]
+
+
+def test_validate_two_equally_specific_connections(tmp_cfg):
+    from agentflow.integrations import NO_CONNECTION_LINE
+
+    _user(azure=True, connections=[{"url": "https://dev.azure.com/one/Proj", "token": "env:AZ_ONE"},
+                                   {"url": "https://dev.azure.com/two/proj", "token": "env:AZ_TWO"}])
+    found = _validated(tmp_cfg, {"tracker": {"kind": "azure_boards"}, "azure_boards": {"project": "PROJ"},
+                                 "autonomy": {"residual_findings": "carry"}})
+    tie = [i for i in found if i.level == "error" and "azure_devops.connections[0]" in i.message]
+    assert len(tie) == 1 and "azure_devops.connections[1]" in tie[0].message
+    assert not [i for i in found if i.message == NO_CONNECTION_LINE]  # the tie is the one report
+
+
+def test_validate_azure_repos_usable_passes(tmp_cfg):
+    _user(azure=True, connections=[{"url": "https://dev.azure.com/acme", "token": "env:AZ_TOKEN"}])
+    found = _validated(tmp_cfg, {"autonomy": {"residual_findings": "carry"}}, origin=_ACME)
+    assert errors(found) == []  # D1: usable here; the run itself is refused later
+
+
+def test_validate_boards_on_github(tmp_cfg):
+    from agentflow.integrations import NOT_YET_FINDINGS, NOTE_NO_CARDS
+
+    _user(azure=True, connections=[{"url": "https://dev.azure.com/acme/Proj", "token": "env:AZ_TOKEN"}])
+    boards = {"tracker": {"kind": "azure_boards"}}
+    # the `python` fixture pack is a full pack, so the engine's `issue` default is not merged in: state it
+    found = _validated(tmp_cfg, {**boards, "autonomy": {"residual_findings": "issue"}})
+    assert len(_integration_issues(found, "azure_boards.project", "error")) == 1
+    findings = _integration_issues(found, "autonomy.residual_findings", "error")
+    assert [i.message for i in findings] == [NOT_YET_FINDINGS]
+    complete = {**boards, "azure_boards": {"project": "proj"}, "autonomy": {"residual_findings": "carry"}}
+    found = _validated(tmp_cfg, complete)
+    assert errors(found) == []
+    assert [i for i in found if i.level == "note"] == []
+    warned = len([i for i in found if i.level == "warning"])
+    found = _validated(tmp_cfg, {**complete, "issues": {"sync_label": "agentflow"}})
+    notes = [i for i in found if i.level == "note"]
+    assert [(i.path, i.message) for i in notes] == [("issues.sync_label", NOTE_NO_CARDS)]
+    assert len([i for i in found if i.level == "warning"]) == warned
+
+
+def test_validate_keychain_tool_missing(tmp_cfg, monkeypatch, tmp_path):
+    _user(azure=True, connections=[{"url": "https://dev.azure.com/acme", "token": "keychain"},
+                                   {"url": "https://dev.azure.com/other", "token": "env:AZ_TOKEN"}])
+    path = tmp_cfg()
+    cfg = load_config(path)
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    found = validate(cfg, path.parent.parent)
+    missing = _integration_issues(found, "azure_devops.connections[0].token", "error")
+    assert len(missing) == 1 and "env:NAME" in missing[0].message and "file" in missing[0].message
+    assert _integration_issues(found, "azure_devops.connections[1].token") == []
+    _user(azure=False, connections=[{"url": "https://dev.azure.com/acme", "token": "keychain"}])
+    cfg = load_config(path)
+    assert _integration_issues(validate(cfg, path.parent.parent), "azure_devops.connections[0].token") == []
+
+
+def test_validate_keychain_tool_present(tmp_cfg, monkeypatch, tmp_path):
+    _user(azure=True, connections=[{"url": "https://dev.azure.com/acme", "token": "keychain"}])
+    path = tmp_cfg()
+    cfg = load_config(path)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("security", "secret-tool"):
+        tool = tools / name
+        tool.write_text("#!/bin/sh\n", encoding="utf-8")
+        tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tools))
+    assert _integration_issues(validate(cfg, path.parent.parent), "azure_devops.connections[0].token") == []
+
+
+@pytest.mark.parametrize("sample", [_CLASSIC_PAT_SAMPLE, _NEW_PAT_SAMPLE])
+def test_validate_pat_shaped_values(tmp_cfg, sample):
+    found = _validated(tmp_cfg, {"project": {"name": sample}})
+    named = _integration_issues(found, "project.name", "error")
+    assert len(named) == 1 and sample not in named[0].message
+    assert "looks like an Azure DevOps personal access token" in named[0].message
+    assert "use token: keychain, env:NAME or file" in named[0].message
+    _user(azure=False, connections=[{"url": "https://dev.azure.com/acme", "token": sample}])
+    found = _validated(tmp_cfg)  # even with Azure off
+    named = _integration_issues(found, "azure_devops.connections[0].token", "error")
+    assert named and all(sample not in i.message for i in found)
+    assert any("looks like an Azure DevOps personal access token" in i.message for i in named)
+
+
+def test_validate_github_off_skips_github_features(tmp_cfg):
+    bad_label = {"issues": {"sync_label": "a,b"}, "vuln": {"min_severity": "nope"}}
+    on = _validated(tmp_cfg, bad_label)
+    assert _integration_issues(on, "issues.sync_label", "error") and _integration_issues(on, "vuln.min_severity", "error")
+    _user(github=False, azure=True)
+    found = _validated(tmp_cfg, bad_label)
+    assert not [i for i in found if i.path.startswith(("issues.", "vuln."))]
+    notes = [i for i in found if i.level == "note"]
+    assert len(notes) == 1
+    for words in ("vuln lane", "issue cards", "Dependabot sync", "residual findings"):
+        assert words in notes[0].message
+
+
+def test_validate_this_repository_still_clean(tmp_path):
+    import shutil
+
+    from conftest import ROOT
+
+    repo = tmp_path / "self"
+    repo.mkdir()
+    shutil.copytree(ROOT / ".agentflow", repo / ".agentflow")
+    if (ROOT / ".claude").is_dir():
+        shutil.copytree(ROOT / ".claude", repo / ".claude")
+    cfg = load_config(repo / ".agentflow" / "config.yaml")
+    found = validate(cfg, repo)
+    assert [i for i in found if i.level == "note"] == []  # no integrations note on the repository's own pack
+    assert not [i for i in found if i.path.split(".")[0] in ("github", "azure_devops", "forge", "tracker",
+                                                              "azure_boards")]

@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import user_config_file
 
 from agentflow import run_env
 from agentflow.config import ConfigError, load_config
@@ -163,3 +164,66 @@ def test_a_malformed_env_inherit_is_a_config_error(tmp_cfg):
         load_config(tmp_cfg({"defaults": {"env_inherit": {"drop": "A"}}}))
     with pytest.raises(ConfigError):
         load_config(tmp_cfg({"defaults": {"env_inherit": ["A"]}}))
+
+
+def write_user(text: str) -> Path:
+    path = user_config_file()
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+FLOOR_ENVIRON = {
+    "AZURE_DEVOPS_EXT_PAT": "a", "SYSTEM_ACCESSTOKEN": "b", "AGENTFLOW_ADO_X": "c", "MY_PAT": "d", "KEEP": "1",
+    "PATH": "/bin",
+}
+
+
+def test_floor_drops_token_variables(main, make):
+    write_user("azure_devops:\n  enabled: false\n  connections:\n"
+               "    - url: https://dev.azure.com/acme\n      token: env:MY_PAT\n")
+    cfg = make()
+    assert run_env.base(cfg, FLOOR_ENVIRON) == {"KEEP": "1", "PATH": "/bin"}
+    rows = run_env.dropped(cfg, FLOOR_ENVIRON)
+    assert names(rows) == {"AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN", "AGENTFLOW_ADO_X", "MY_PAT"}
+    assert {reason for _, reason in rows} == {"a host token (never inherited)"}
+    assert run_env.floor_names(FLOOR_ENVIRON) == names(rows)
+
+
+def test_floor_ignores_env_inherit(main, make):
+    cfg = make({"drop": [], "drop_dotenv": []}, env={"SYSTEM_ACCESSTOKEN": "pack"})
+    environ = {"AZURE_DEVOPS_EXT_PAT": "a", "SYSTEM_ACCESSTOKEN": "b", "AGENTFLOW_ADO_X": "c", "KEEP": "1"}
+    assert run_env.base(cfg, environ) == {"KEEP": "1"}
+    assert names(run_env.dropped(cfg, environ)) == {"AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN", "AGENTFLOW_ADO_X"}
+
+
+def test_never_dropped_is_disjoint_from_the_floor():
+    assert run_env.NEVER_DROPPED.isdisjoint(run_env.TOKEN_FLOOR)
+    assert not any(name.startswith(run_env.TOKEN_PREFIX) for name in run_env.NEVER_DROPPED)
+
+
+def test_a_connection_token_named_like_a_protected_variable_keeps_it(main, make):
+    write_user("azure_devops:\n  connections:\n    - url: https://dev.azure.com/acme\n      token: env:PATH\n")
+    assert run_env.base(make(), {"PATH": "/bin", "KEEP": "1"}) == {"PATH": "/bin", "KEEP": "1"}
+
+
+def test_floor_loads_the_user_settings_once_per_file_content(main, monkeypatch):
+    # `run_env.base` runs on the agent stream's hot path (`governor.account_of`): an unchanged user file is not loaded
+    # again, and a changed one is
+    write_user("azure_devops:\n  connections:\n    - url: https://dev.azure.com/acme\n      token: env:MY_PAT\n")
+    loads = []
+    real = run_env.layers.load_user_settings
+    monkeypatch.setattr(run_env.layers, "load_user_settings", lambda *a, **k: loads.append(1) or real(*a, **k))
+    environ = {"MY_PAT": "d", "OTHER_PAT": "e", "KEEP": "1"}
+    assert run_env.floor_names(environ) == {"MY_PAT"}
+    assert run_env.floor_names(environ) == {"MY_PAT"}
+    assert len(loads) == 1
+    write_user("azure_devops:\n  connections:\n    - url: https://dev.azure.com/acme\n      token: env:OTHER_PAT\n")
+    assert run_env.floor_names(environ) == {"OTHER_PAT"}
+    assert len(loads) == 2
+
+
+def test_floor_with_a_broken_user_file(main, make):
+    cfg = make()  # loads while the file is still good; the file breaks before the run's environment is built
+    write_user("azure_devops: [unclosed\n")
+    environ = {"AZURE_DEVOPS_EXT_PAT": "a", "SYSTEM_ACCESSTOKEN": "b", "AGENTFLOW_ADO_X": "c", "MY_PAT": "d"}
+    assert run_env.base(cfg, environ) == {"MY_PAT": "d"}

@@ -63,12 +63,12 @@ from agentflow.autonomy import (
     runner_settles,
 )
 from agentflow import (
-    auto_merge, backlog_writes, claim_sync, constraint, doubt, finding_issues, governor, graph_pin, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
+    auto_merge, backlog_writes, claim_sync, constraint, doubt, finding_issues, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source, worktree_cleanup_run,
 )
 from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
-from agentflow.config_trust import layers_sha256, start_options
+from agentflow.config_trust import layers_sha256, pin_hosts, start_options
 from agentflow.config import (
     PR_SYNC_PIPELINE, Config, ConfigError, Phase, Step, check_lane, early_pr_phase, for_lane, layer_files, load_config,
     validate,
@@ -165,6 +165,29 @@ def _free_branch(repo: Path, name: str) -> str:
     return branch
 
 
+class StartRefused(Exception):
+    """A run, dry run or explain was refused before anything existed: `line` is the one fixed sentence to print
+    (`integrations.PARKED_LINE`, `NO_CONNECTION_LINE`, `NOT_YET_FORGE` or `NOT_YET_ISSUE`). The CLI exits 2."""
+
+    def __init__(self, line: str) -> None:
+        super().__init__(line)
+        self.line = line
+
+
+def start_refusal(cfg: Config, repo: Path, params: dict) -> str | None:
+    """Why a run for `repo` may not start now, or None. A repository whose host is off or has no connection is
+    parked (`integrations_run.parked`, read from the user file now); one whose pair this release does not run yet
+    (`integrations.not_yet`: an Azure Repos forge, or `--issue` on an Azure Boards tracker) gets that line. It fails
+    closed: a user file that cannot be read refuses the start with the reason. Pure of side effects."""
+    try:
+        found = integrations_run.parked(cfg, repo)
+    except layers.LayerError as exc:
+        return str(exc)
+    if found is not None:
+        return found.line
+    return integrations.not_yet(cfg.hosts, params.get("issue") not in (None, ""))
+
+
 def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions) -> Run:
     """Create the run and the checkout it works in (D7), recording the options for `resume`.
 
@@ -175,6 +198,9 @@ def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions
     so a refused claim leaves no run, worktree or branch; the run records the claim (`item_claimed`) as soon as it
     exists, and any failure after the claim releases it (`claim_sync.release_start`).
     """
+    refusal = start_refusal(cfg, repo, params)  # first: nothing below may run for a parked repository
+    if refusal is not None:
+        raise StartRefused(refusal)
     _check_range(cfg, pipeline, opts)
     _check_new_module(cfg, params, opts.new_module)
     repo = Path(repo).resolve()
@@ -206,7 +232,7 @@ def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions
         raise ValueError(f"--alert and --advisory start a vuln run, not a {pipeline} run: agentflow run vuln --alert N, "
                          "or --advisory ID --package NAME --manifest PATH")
     slots.check_free(cfg, repo)  # the common refusal, before the inputs are read
-    params, inputs, warnings = gather(params, repo, cfg.issues.epic_labels, cfg.vuln, fork)
+    params, inputs, warnings = gather(params, repo, cfg.issues.epic_labels, cfg.vuln, fork, cfg)
     # `{date}` (in `plan_target`) is the day the run started, every day it runs: a step resumed tomorrow still names
     # the file the plan step wrote today, and a reconcile step may edit only that file.
     if params.get("date") in (None, ""):
@@ -359,7 +385,7 @@ def advance(run: Run, cfg: Config, opts: RunOptions | None = None) -> str:
         finally:
             _release_snapshot(run)  # a run that ended before the loop raised keeps none either; it never raises
             lock.release()
-            release(run)  # after the lock, and it never raises, so it cannot hide the exception on its way out
+            release(run, cfg)  # after the lock, and it never raises, so it cannot hide the exception on its way out
             worktree_cleanup_run.after_turn(cfg, run)  # last: the claim and the issue release still had the tree; never raises
 
 
@@ -416,7 +442,7 @@ class _Loop:
             return
         self.config_sha = sha
         try:
-            cfg = load_config(self.cfg.path)
+            cfg = pin_hosts(self.run, load_config(self.cfg.path))
             errors = [f"{i.path}: {i.message}" for i in validate(cfg, self.run.repo) if i.level == "error"]
         except ConfigError as exc:
             errors = [f"{exc.path}: {exc.message}" if exc.path else exc.message]
@@ -487,6 +513,8 @@ class _Loop:
         if self.cfg.route.mode in ("observe", "on") or history:
             executor = self.executor()
             if executor.route_due():
+                if not executor.hold_for_hosts(first):  # a host switched off holds the triage too
+                    return self.status()
                 if not executor.govern(_governor_key(first), "soft", first):  # the soft mark holds a new run's triage
                     return self.status()
                 if executor.size_route(first) == "stopped":
@@ -1271,6 +1299,9 @@ def dry_run(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptio
     Nothing is created or called: no run directory, no worktree, no agent. Conditions are read from
     the main checkout as it is now.
     """
+    refusal = start_refusal(cfg, repo, params)  # before a line is printed: the CLI prints the refusal once, on stderr
+    if refusal is not None:
+        raise StartRefused(refusal)
     out = out or sys.stdout
     names = _check_range(cfg, pipeline, opts)
     repo = Path(repo).resolve()

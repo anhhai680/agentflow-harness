@@ -25,7 +25,7 @@ from agentflow.events import nfc
 from agentflow.state import slugify
 
 if TYPE_CHECKING:
-    from agentflow.config import VulnPolicy
+    from agentflow.config import Config, VulnPolicy
     from agentflow.state import Run
 
 ISSUE_FILE = "issue.md"
@@ -65,11 +65,12 @@ def is_epic(data: dict, epic_labels: Iterable[str]) -> bool:
 
 
 def gather(params: dict, repo: Path, epic_labels: Iterable[str] = (), vuln_policy: VulnPolicy | None = None,
-           fork_from: str = "") -> tuple[dict, dict[str, bytes], list[str]]:
+           fork_from: str = "", cfg: Config | None = None) -> tuple[dict, dict[str, bytes], list[str]]:
     """`(params, files, warnings)`: the run's parameters (an issue adds `slug`, and `issue_epic` when one of its
     labels is in `epic_labels`; an alert or an advisory adds `slug` and `advisory_ids`), the input files to save, and
     lines for the CLI to show. An alert is checked against `vuln_policy`, its manifest at the branch `fork_from`, and
-    so is an advisory's `--manifest`."""
+    so is an advisory's `--manifest`. `cfg` picks the issue tracker (None: GitHub); a tracker whose host is off raises
+    `HostOff`."""
     params = dict(params)
     files: dict[str, bytes] = {}
     warnings: list[str] = []
@@ -90,7 +91,7 @@ def gather(params: dict, repo: Path, epic_labels: Iterable[str] = (), vuln_polic
         warnings += notes
     if params.get("issue") not in (None, ""):
         number = issue_number(params["issue"])
-        data = nfc(tracker.for_repo(repo).issue(Path(repo), number))
+        data = nfc(tracker.for_repo(repo, cfg).issue(Path(repo), number))
         params["issue"] = number
         if is_epic(data, epic_labels):
             params["issue_epic"] = True

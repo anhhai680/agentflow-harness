@@ -237,6 +237,7 @@ async function loadInfo() {
     }
     const legacy = info.inbox_legacy === true;
     if (legacy !== ui.inboxLegacy) { ui.inboxLegacy = legacy; if (ui.board) renderBoard(ui.board); }
+    setHostSwitches(info);  // a host that is off hides its links (a run's PR becomes text)
     graphInfo(info);
     if (ui.view === "graph" && !graphTabShown(info)) show("board");  // a saved place the graph being off no longer has
   } catch (err) { console.warn("agentflow: info unavailable", err); }  // the badge is optional; the refresh keeps 2 s

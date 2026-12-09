@@ -11,10 +11,14 @@ from pathlib import Path
 
 import pytest
 import yaml
+from conftest import user_config_file
 
 from agentflow import doctor, flow, graph_build, graph_parse, graph_store, keepawake, layers, pack
 from agentflow.config import load_config
 from agentflow.doctor import Check, gate_programs, render, run_checks
+from agentflow.integrations import NO_CONNECTION_LINE, PARKED_LINE
+from agentflow.state import runs_root
+from agentflow.tests import fake_ado
 
 ENGINE_BIN = Path(__file__).resolve().parent / "bin"
 SYSTEM_PATH = os.environ.get("PATH", "")
@@ -73,7 +77,7 @@ def test_doctor_is_all_ok_with_every_tool_present_and_logged_in(tmp_cfg, repo, m
     monkeypatch.setattr(keepawake, "describe", lambda platform=None: "caffeinate")
     checks = _checks(tmp_cfg, repo)
     assert {n: c.status for n, c in checks.items()} == {
-        "agent:claude": "ok", "gh": "ok", "claude user settings": "ok", "remote": "ok",
+        "integrations": "ok", "agent:claude": "ok", "gh": "ok", "claude user settings": "ok", "remote": "ok",
         "state dir": "ok", "keep awake": "ok", "inherited environment": "ok", "gate:build": "ok"}
     assert "network" in checks["gh"].detail
 
@@ -846,7 +850,6 @@ def test_doctor_survives_a_blob_where_a_language_belongs(tmp_cfg, repo):
 def _seed_gate_runs(repo: Path, cfg, name: str, seconds: float, runs: int = 3) -> None:
     """`runs` finished runs, each with one passing full-tier result of `name` that took `seconds`."""
     from agentflow.gates import command_digest
-    from agentflow.state import runs_root
 
     digest = command_digest(cfg.gates[name], cfg.defaults.env)
     for i in range(runs):
@@ -880,3 +883,232 @@ def test_doctor_quiet_for_a_fast_gate(tmp_cfg, repo):
     cfg = load_config(tmp_cfg(_timed_patch()))
     _seed_gate_runs(repo, cfg, "build", 60.0)
     assert "gate_time:build" not in {c.name for c in run_checks(cfg, repo)}
+
+
+# --------------------------------------------------------------------------- hosts: integrations, Azure DevOps, owed writes
+
+AZURE_ORIGIN = "https://dev.azure.com/contoso/Fabrikam/_git/r"
+ADO_ROWS = ("ado connection", "ado token", "ado token valid", "ado scopes", "ado git auth")
+SCOPE_PATHS = {"Code": ("GET", "/contoso/Fabrikam/_apis/git/repositories/r"),
+               "Build": ("GET", "/contoso/Fabrikam/_apis/build/builds"),
+               "Work Items": ("POST", "/contoso/Fabrikam/_apis/wit/wiql")}
+
+
+def _user(text: str) -> None:
+    user_config_file().write_text(text, encoding="utf-8")
+
+
+def _azure_user(git_auth: str = "credential_manager", *, github: bool = True) -> None:
+    _user(f"github:\n  enabled: {str(github).lower()}\nazure_devops:\n  enabled: true\n  connections:\n"
+          f"    - url: https://dev.azure.com/contoso/Fabrikam\n      token: env:AF_DOCTOR_PAT\n      git_auth: {git_auth}\n")
+
+
+@pytest.fixture
+def ado(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """An Azure Repos `origin`, a user connection whose token is `SENTINEL` (in the environment) and a FakeAdo that
+    answers every needed call; `git ls-remote origin HEAD` is served by an empty local bare repository."""
+    _git(repo, "remote", "set-url", "origin", AZURE_ORIGIN)
+    _azure_user()
+    monkeypatch.setenv("AF_DOCTOR_PAT", fake_ado.SENTINEL)
+    bare = tmp_path / "served.git"
+    _git(tmp_path, "init", "-q", "--bare", str(bare))
+    seen: list[tuple[list[str], dict | None]] = []
+    real = doctor.run_bounded
+
+    def serve(argv, cwd, env=None):
+        seen.append((list(argv), env))
+        if argv[:2] == ["git", "ls-remote"]:
+            argv = [*argv[:2], str(bare), *argv[3:]]
+        return real(argv, cwd, env)
+
+    monkeypatch.setattr(doctor, "run_bounded", serve)
+    with fake_ado.FakeAdo() as fake:
+        for name, value in fake_ado.env(fake).items():
+            monkeypatch.setenv(name, value)
+        fake.reply("GET", "/contoso/_apis/connectionData", 200, {"authenticatedUser": {}})
+        fake.reply("GET", "/contoso/Fabrikam/_apis/git/repositories/r", 200, {"name": "r"})
+        fake.reply("GET", "/contoso/Fabrikam/_apis/build/builds", 200, {"value": []})
+        fake.reply("POST", "/contoso/Fabrikam/_apis/wit/wiql", 200, {"workItems": []})
+        fake.ls_remote = seen
+        yield fake
+
+
+def _rows(tmp_cfg, repo: Path) -> list[Check]:
+    return run_checks(load_config(tmp_cfg(_patch())), repo)
+
+
+def _ado(checks: list[Check]) -> list[Check]:
+    return [c for c in checks if c.name.startswith("ado ")]
+
+
+def test_doctor_green_against_the_fake(tmp_cfg, repo, ado):
+    checks = _rows(tmp_cfg, repo)
+    assert checks[0] == Check("integrations", "ok", "forge azure_repos, tracker azure_boards")
+    rows = _ado(checks)
+    assert [c.name for c in rows] == ["ado connection", "ado token", "ado token valid", "ado scopes", "ado scopes",
+                                      "ado scopes", "ado git auth"]
+    assert [c.status for c in rows] == ["ok"] * 7
+    assert [c.detail for c in rows if c.name == "ado scopes"] == ["Code scope ok", "Build scope ok", "Work Items scope ok"]
+    assert sorted((r["method"], r["path"]) for r in ado.requests) == sorted(
+        [("GET", "/contoso/_apis/connectionData"), *SCOPE_PATHS.values()])
+    assert [c.name for c in checks if c.name in ("gh", "gh issue fields")] == []  # GitHub is unneeded here
+    assert ado.requests[0]["query"].count("api-version") == 1 and "%24top=1" in next(
+        r["query"] for r in ado.requests if r["path"].endswith("/build/builds"))
+    assert ado.requests[-1]["body"] == '{"query": "SELECT [System.Id] FROM WorkItems WHERE [System.Id] = 0"}'
+
+
+@pytest.mark.parametrize("scope", ["Code", "Build", "Work Items"])
+def test_doctor_names_a_missing_scope(tmp_cfg, repo, ado, scope):
+    method, path = SCOPE_PATHS[scope]
+    ado.reply(method, path, 401, {"message": "no"})
+    ado._replies[(method, path)].pop(0)  # the scripted 200 is replaced by the 401
+    rows = [c for c in _ado(_rows(tmp_cfg, repo)) if c.name == "ado scopes"]
+    failed = [c for c in rows if c.status == "fail"]
+    assert len(failed) == 1 and failed[0].detail == f"missing the {scope} scope"
+    assert len(rows) == 3  # the other two scopes still answer ok
+
+
+def test_doctor_names_a_policy_refusal(tmp_cfg, repo, ado):
+    ado.reply("GET", "/contoso/_apis/connectionData", 403, {"message": "Restrict creation of global PATs"})
+    ado._replies[("GET", "/contoso/_apis/connectionData")].pop(0)
+    rows = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}
+    assert rows["ado token valid"].status == "fail" and "policy" in rows["ado token valid"].detail
+    assert "PAT policy" in rows["ado token valid"].fix
+    assert "ado scopes" not in rows and "ado git auth" not in rows  # a failed row skips the later ones
+    assert [r["path"] for r in ado.requests] == ["/contoso/_apis/connectionData"]
+
+
+def test_doctor_a_missing_token_makes_no_request(tmp_cfg, repo, ado, monkeypatch):
+    monkeypatch.delenv("AF_DOCTOR_PAT")
+    rows = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}
+    assert list(rows) == ["ado connection", "ado token"] and rows["ado token"].status == "fail"
+    assert rows["ado token"].fix and "AF_DOCTOR_PAT" in rows["ado token"].fix
+    assert ado.requests == []
+
+
+def test_doctor_a_connection_that_matches_nothing_fails(tmp_cfg, repo, ado):
+    _user("azure_devops:\n  enabled: true\n  connections:\n    - url: https://dev.azure.com/other\n")
+    checks = _rows(tmp_cfg, repo)
+    assert [(c.name, c.status) for c in _ado(checks)] == [("ado connection", "fail")]
+    assert checks[0].status == "fail" and checks[0].detail == NO_CONNECTION_LINE
+    assert ado.requests == []
+
+
+def test_doctor_git_auth_pat_by_env_only(tmp_cfg, repo, ado):
+    _azure_user("pat")
+    rows = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}
+    assert rows["ado git auth"].status == "ok"
+    (argv, env), = [seen for seen in ado.ls_remote if seen[0][:2] == ["git", "ls-remote"]]
+    assert argv == ["git", "ls-remote", "origin", "HEAD"]
+    assert not fake_ado.leaks(argv) and env is not None
+    assert env["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic ") and env["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_doctor_git_auth_with_the_credential_manager_sends_no_token(tmp_cfg, repo, ado):
+    rows = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}
+    assert rows["ado git auth"].status == "ok"
+    (_, env), = [seen for seen in ado.ls_remote if seen[0][:2] == ["git", "ls-remote"]]
+    assert env["GIT_TERMINAL_PROMPT"] == "0" and "GIT_CONFIG_VALUE_0" not in env
+
+
+@pytest.mark.parametrize(("auth", "fix"), [("credential_manager", "git_auth: pat"), ("pat", "Code")])
+def test_doctor_git_auth_failure_names_the_way_out(tmp_cfg, repo, ado, monkeypatch, auth, fix):
+    _azure_user(auth)
+    real = doctor.run_bounded
+    monkeypatch.setattr(doctor, "run_bounded", lambda argv, cwd, env=None: (
+        (128, f"fatal: Authentication failed {fake_ado.SENTINEL}") if argv[:2] == ["git", "ls-remote"]
+        else real(argv, cwd, env)))
+    row = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}["ado git auth"]
+    assert row.status == "fail" and fix in row.fix and "Authentication failed" in row.detail
+    assert not fake_ado.leaks(row.detail, row.fix)
+
+
+def test_doctor_skips_gh_when_github_is_off_or_unneeded(tmp_cfg, repo, ado, tmp_path, monkeypatch):
+    log = tmp_path / "gh.log"
+    monkeypatch.setenv("FAKE_GH_LOG", str(log))
+    _azure_user(github=False)  # GitHub off
+    assert "gh" not in [c.name for c in _rows(tmp_cfg, repo)]
+    _azure_user(github=True)  # GitHub on, but an Azure-only repository
+    assert "gh" not in [c.name for c in _rows(tmp_cfg, repo)]
+    assert not log.exists()
+
+
+def test_doctor_checks_gh_for_a_github_repository(tmp_cfg, repo, tmp_path, monkeypatch):
+    log = tmp_path / "gh.log"
+    monkeypatch.setenv("FAKE_GH_LOG", str(log))
+    checks = _rows(tmp_cfg, repo)
+    assert checks[0] == Check("integrations", "ok", "forge github, tracker github")
+    assert any(c.name == "gh" for c in checks) and log.exists()
+
+
+def test_doctor_parked_row(tmp_cfg, repo, tmp_path):
+    _git(repo, "remote", "set-url", "origin", AZURE_ORIGIN)
+    _user("github:\n  enabled: true\nazure_devops:\n  enabled: false\n")
+    script = tmp_path / "probe.py"
+    script.write_text(
+        "import sys\nfrom pathlib import Path\nfrom agentflow import doctor\nfrom agentflow.config import load_config\n"
+        f"cfg = load_config(Path({str(repo / '.agentflow' / 'config.yaml')!r}))\n"
+        f"checks = doctor.run_checks(cfg, Path({str(repo)!r}))\n"
+        "print(checks[0].name, checks[0].status, checks[0].detail)\n"
+        "print([c.name for c in checks if c.name.startswith('ado ')])\n"
+        "print('agentflow.ado_http' in sys.modules)\n", encoding="utf-8")
+    tmp_cfg(_patch())
+    done = subprocess.run(["python", str(script)], capture_output=True, text=True, cwd=repo, env={
+        **os.environ, "PYTHONPATH": str(Path(doctor.__file__).parent.parent)})
+    lines = done.stdout.splitlines()
+    assert lines == [f"integrations fail {PARKED_LINE['azure_devops']}", "[]", "False"], done.stderr
+
+
+def test_doctor_seam_ignored_warning(tmp_cfg, repo, monkeypatch):
+    _user("azure_devops:\n  enabled: true\n")  # a GitHub repository: Azure DevOps is on, and no call is made
+    monkeypatch.setenv("AGENTFLOW_ADO_BASE", "http://localhost:1/")
+    rows = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}
+    assert rows["ado test seam"].status == "warn" and "AGENTFLOW_ADO_BASE" in rows["ado test seam"].detail
+
+
+def test_doctor_no_seam_row_when_the_seam_applies_or_azure_is_off(tmp_cfg, repo, ado, monkeypatch):
+    assert "ado test seam" not in [c.name for c in _rows(tmp_cfg, repo)]
+    monkeypatch.setenv("AGENTFLOW_ADO_BASE", "http://localhost:1/")
+    _user("github:\n  enabled: true\n")
+    assert [c.name for c in _rows(tmp_cfg, repo) if c.name.startswith("ado ")] == []
+
+
+def _owed(repo: Path, **event) -> None:
+    folder = runs_root(repo) / "20261209-1000-feature-x"
+    folder.mkdir(parents=True)
+    pending = {"seq": 1, "type": "host_write_pending", "ts": "2026-12-09T10:00:00+00:00", "host": "github", **event}
+    (folder / "events.jsonl").write_text(json.dumps(pending) + "\n", encoding="utf-8")
+
+
+def test_doctor_lists_owed_writes(tmp_cfg, repo):
+    _owed(repo, what="issue_label_remove", target="12", label="agentflow:taken")
+    rows = [c for c in _rows(tmp_cfg, repo) if c.name == "owed write"]
+    assert rows == [Check("owed write", "warn", "issue #12 is still labelled as taken", "turn GitHub on to release it")]
+
+
+def test_doctor_lists_an_owed_claim_release_and_none_once_done(tmp_cfg, repo):
+    _owed(repo, what="claim_release", target="item-a", reason="released")
+    rows = [c for c in _rows(tmp_cfg, repo) if c.name == "owed write"]
+    assert len(rows) == 1 and "item-a" in rows[0].detail and rows[0].fix == "turn GitHub on to release it"
+    path = runs_root(repo) / "20261209-1000-feature-x" / "events.jsonl"
+    done = {"seq": 2, "type": "host_write_done", "ts": "2026-12-09T11:00:00+00:00", "host": "github", "what": "claim_release",
+            "target": "item-a"}
+    path.write_text(path.read_text(encoding="utf-8") + json.dumps(done) + "\n", encoding="utf-8")
+    assert [c for c in _rows(tmp_cfg, repo) if c.name == "owed write"] == []
+
+
+def test_doctor_default_rows_unchanged(tmp_cfg, repo, monkeypatch):
+    monkeypatch.setattr(keepawake, "describe", lambda platform=None: "caffeinate")
+    names = [c.name for c in _rows(tmp_cfg, repo)]
+    assert names == ["integrations", "agent:claude", "claude user settings", "gh", "remote", "state dir", "keep awake",
+                     "inherited environment", "gate:build"]
+
+
+def test_doctor_never_prints_the_token(tmp_cfg, repo, ado):
+    _azure_user("pat")
+    ado.reply("GET", "/contoso/Fabrikam/_apis/build/builds", 401, {"message": fake_ado.SENTINEL})
+    ado._replies[("GET", "/contoso/Fabrikam/_apis/build/builds")].pop(0)
+    checks = _rows(tmp_cfg, repo)
+    assert [c for c in checks if c.name == "ado scopes" and c.status == "fail"]
+    assert fake_ado.leaks([], [render(checks)]) is False
+    assert fake_ado.leaks([c.fix for c in checks], [c.detail for c in checks]) is False

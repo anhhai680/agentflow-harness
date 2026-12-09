@@ -1,0 +1,262 @@
+"""The actor beside `integrations.py` (issue-156, slice A2): it reads the user file's switches, the repository's
+`origin` and the user's connections, and hands them to the pure rules. It imports no host module.
+
+`switches()` reads the user file on every call, so a switch the dashboard flips takes effect in a running process
+without a restart. `resolve` runs one `git remote get-url origin` per repository path per process. Nothing here
+reads a token.
+"""
+
+from __future__ import annotations
+
+import copy
+import fcntl
+import os
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from agentflow import forge, integrations, layers
+from agentflow.events import parse_iso
+from agentflow.integrations import Connection, Hosts, Parked, Switches
+
+if TYPE_CHECKING:
+    from agentflow.config import Config
+    from agentflow.state import Run
+
+_ORIGINS: dict[Path, str | None] = {}  # the `origin` URL of each repository path asked about, None for no origin
+_GIT_TIMEOUT_S = 10
+
+
+def switches() -> Switches:
+    """The host switches in the user file now. Raises the `layers.LayerError` of a user file that cannot be read or
+    holds a value `layers.switch_values` refuses; there is no cache."""
+    settings = layers.load_user_settings()
+    github, azure = layers.switch_values({"github": settings.github, "azure_devops": settings.azure_devops})
+    return Switches(github, azure)
+
+
+def _origin_url(repo: Path) -> str | None:
+    """`origin`'s URL for `repo`, asked once per process per resolved path; None when there is none or git fails."""
+    try:
+        key = Path(repo).resolve()
+    except (OSError, RuntimeError):
+        key = Path(repo)
+    if key in _ORIGINS:
+        return _ORIGINS[key]
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1"}
+    url: str | None
+    try:
+        done = subprocess.run(["git", "remote", "get-url", "origin"], cwd=repo, env=env, timeout=_GIT_TIMEOUT_S,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
+        url = done.stdout.strip() if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        url = None
+    _ORIGINS[key] = url or None
+    return _ORIGINS[key]
+
+
+def resolve(repo: Path, forge_key: str, tracker_key: str) -> Hosts:
+    """The forge and tracker `repo` uses, from its `origin` and the two config keys. Raises only
+    `integrations.resolve_hosts`' `ValueError`."""
+    return integrations.resolve_hosts(forge_key, tracker_key, forge.host_of(_origin_url(repo)))
+
+
+def connection_for(repo: Path, cfg: Config) -> Connection | None:
+    """The user's connection that serves `repo`'s pair, or None: nothing matches, two match equally (`validate`
+    reports the tie), or the pair needs no Azure DevOps. An `azure_repos` forge is matched by `origin`'s
+    organization and project; a GitHub forge with an `azure_boards` tracker, by `azure_boards.project` (an unset
+    project matches nothing). Only the user file's connections count. It reads no token."""
+    hosts = cfg.hosts
+    if "azure_devops" not in integrations.needs(hosts):
+        return None
+    conns, _ = integrations.parse_connections(layers.load_user_settings().azure_devops.get("connections"))
+    try:
+        if hosts.forge == "azure_repos":
+            remote = forge.Remote.parse(_origin_url(repo))
+            if remote is None or remote.host != forge.AZURE_REPOS:
+                return None
+            return integrations.match(conns, remote.org, remote.project or None)
+        block = cfg.merged.get("azure_boards")
+        project = block.get("project") if isinstance(block, dict) else None
+        if not isinstance(project, str) or not project:
+            return None
+        return integrations.match_project(conns, project)
+    except integrations.Tie:
+        return None
+
+
+def parked(cfg: Config, repo: Path) -> Parked | None:
+    """Why `repo` is parked (`integrations.verdict` of its pair, the user file's switches now and its connection), or
+    None when it is usable. It fails closed: a `LayerError` from `switches()` propagates."""
+    found = integrations.verdict(cfg.hosts, switches(), connection_for(repo, cfg))
+    return found if isinstance(found, Parked) else None
+
+
+# --------------------------------------------------------------------------- owed writes (a host that is off)
+
+LOCK_NAME = "host_writes.lock"  # under the runs root: held by a sweep pass
+OWED_MARK = "host_writes.owed"  # under the runs root: a write may be owed; a hint, the run logs are the truth
+FAILED_EVERY_S = 3600  # a still-owed write that keeps failing is recorded once an hour at most
+
+# What `host_write_failed` says, one fixed text per kind of failure: never the host's reply.
+REASON_UNREACHABLE = "the host could not be reached"
+REASON_REFUSED = "the host refused the write"
+REASON_MOVED = "the claim moved again, so it was not deleted"
+REASON_OTHER = "the write failed"
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def github_off(cfg: Config, run: Run | None = None) -> bool:
+    """A GitHub forge's writes are owed: the forge is GitHub (the `run`'s recorded pair, else `cfg`'s) and `cfg`'s
+    switch for GitHub is off. It reads the loaded switches, as `forge.for_repo` and `tracker.for_repo` do."""
+    if run is not None:
+        from agentflow import config_trust  # here: it imports config, which imports this module
+
+        hosts = config_trust.run_hosts(run)
+    else:
+        hosts = getattr(cfg, "hosts", integrations.GITHUB_ONLY)
+    return hosts.forge == "github" and not getattr(cfg, "switches", integrations.DEFAULT_SWITCHES).github
+
+
+def owe(run: Run, host: str, what: str, target: str, **extra: str) -> None:
+    """Record `host_write_pending` for a write to `host` that is off, once: a write already owed (no later
+    `host_write_done`) is not recorded again. Raises nothing the event log does not."""
+    if any((e.get("host"), e.get("what"), e.get("target")) == (host, what, target)
+           for e in integrations.pending(run.events.read())):
+        return
+    run.emit("host_write_pending", host=host, what=what, target=target, **extra)
+    _touch_mark(Path(run.repo))
+
+
+def _mark_path(repo: Path) -> Path:
+    from agentflow.state import runs_root  # here: state imports config, which imports this module
+
+    return runs_root(Path(repo)) / OWED_MARK
+
+
+def _touch_mark(repo: Path) -> None:
+    """Note that a write may be owed, so the sweep looks at the run logs. A hint only: never raises."""
+    try:
+        path = _mark_path(repo)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600))
+    except OSError:
+        pass
+
+
+def pending_writes(repo: Path) -> list[tuple[str, dict]]:
+    """Every owed write of the repository's runs, archived ones included, as `(run id, its host_write_pending
+    event)`, oldest run first. A run whose log cannot be read is left out."""
+    from agentflow.state import list_runs  # here: state imports config, which imports this module
+
+    found: list[tuple[str, dict]] = []
+    for run in list_runs(Path(repo)):
+        try:
+            found.extend((run.id, event) for event in integrations.pending(run.events.read()))
+        except Exception:  # one unreadable log is not a reason to list no other
+            continue
+    return found
+
+
+def reason_for(exc: BaseException) -> str:
+    """The fixed text for a failed owed write, by the kind of exception; never the exception's own text."""
+    from agentflow import claims
+
+    if isinstance(exc, claims.Unreachable | OSError | subprocess.SubprocessError):
+        return REASON_UNREACHABLE
+    if isinstance(exc, claims.Lost):
+        return REASON_MOVED
+    if isinstance(exc, claims.ClaimError | forge.HostError):
+        return REASON_REFUSED
+    return REASON_OTHER
+
+
+def _failure_due(events: list[dict], key: tuple, now: datetime) -> bool:
+    """No `host_write_failed` of `key` was recorded within the last `FAILED_EVERY_S`."""
+    for event in reversed(events):
+        if event.get("type") == "host_write_failed" and (event.get("host"), event.get("what"),
+                                                         event.get("target")) == key:
+            at = parse_iso(event.get("ts"))
+            return at is None or (now - at).total_seconds() >= FAILED_EVERY_S
+    return True
+
+
+def _do(cfg: Config, run: Run, event: dict) -> None:
+    """Make one owed write. Raises what the write raises."""
+    what, target = event.get("what"), str(event.get("target"))
+    if what == "claim_release":
+        from agentflow import claim_sync
+
+        claim_sync.release_owed(cfg, run, str(event.get("reason") or "released"))
+    elif what == "issue_label_remove":
+        from agentflow import tracker
+
+        label = str(event.get("label") or cfg.issues.in_progress_label)
+        github = copy.copy(cfg)
+        github.hosts = integrations.GITHUB_ONLY  # the write is GitHub's whatever the pack names now
+        tracker.for_repo(run.repo, github).remove_label(run.repo, target, label)
+        if not any(e.get("type") == "issue_released" for e in run.events.read()):
+            run.emit("issue_released", issue=target, label=label)
+    else:
+        raise ValueError(what)  # a write a later slice owes: this engine cannot make it
+
+
+def _settle(cfg: Config, repo: Path, on: Switches) -> tuple[int, bool]:
+    """One pass: `(writes done, a write is still owed)`."""
+    from agentflow.state import list_runs
+
+    live = copy.copy(cfg)
+    live.switches = on
+    done = 0
+    owed = False
+    for run in list_runs(repo):
+        for event in integrations.pending(run.events.read()):
+            host = event.get("host")
+            if host not in integrations.HOSTS or not getattr(on, str(host)):
+                owed = True
+                continue
+            key = (host, event.get("what"), event.get("target"))
+            try:
+                _do(live, run, event)
+            except Exception as exc:  # the write stays owed; the next pass tries it again
+                owed = True
+                if _failure_due(run.events.read(), key, _now()):
+                    run.emit("host_write_failed", host=host, what=key[1], target=key[2], reason=reason_for(exc))
+                continue
+            run.emit("host_write_done", host=host, what=key[1], target=key[2])
+            done += 1
+    return done, owed
+
+
+def settle_pending(cfg: Config, repo: Path) -> int:
+    """Do every owed write whose host is on now (the user file's switches, read live) and record `host_write_done`;
+    one that fails stays owed, with a `host_write_failed` event at most once an hour per write. Returns the number
+    done. With no `OWED_MARK` (nothing was ever owed since the last clean pass) no run log is read. One pass at a
+    time per repository (`runs/host_writes.lock`; another pass holding it ends this one at once). Never raises."""
+    try:
+        on = switches()
+        if not any(getattr(on, host) for host in integrations.HOSTS):
+            return 0
+        mark = _mark_path(Path(repo))
+        if not mark.exists():
+            return 0
+        path = mark.parent / LOCK_NAME
+        with open(path, "a", encoding="utf-8") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return 0
+            try:
+                mark.unlink(missing_ok=True)  # before the scan: an owe() that races it makes the mark again
+                done, owed = _settle(cfg, Path(repo), on)
+                if owed:
+                    _touch_mark(Path(repo))
+                return done
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+    except Exception:  # a sweep that cannot run is tried again by the next one
+        return 0

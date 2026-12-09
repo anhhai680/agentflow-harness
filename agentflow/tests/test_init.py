@@ -910,3 +910,29 @@ def test_init_quotes_a_safe_name_with_a_colon_or_quote():
     text = init.render_pack(_found('Tests: "py" 3.12'), base=init.base_of("python-uv"))
     line = next(row for row in text.splitlines() if row.startswith("#   ci_checks:"))
     assert yaml.safe_load(line.removeprefix("#   ")) == {"ci_checks": ['Tests: "py" 3.12']}
+
+
+def test_init_stops_when_the_host_is_off(toy_repo):
+    from agentflow import integrations_run
+    from agentflow.integrations import PARKED_LINE
+
+    integrations_run._ORIGINS.clear()  # the repository's origin is read once per process
+    run_git(toy_repo, "remote", "set-url", "origin", "https://dev.azure.com/contoso/Fabrikam/_git/toy")
+    code, out = run_init(toy_repo)  # Azure DevOps is off by default
+    assert code == 1
+    assert PARKED_LINE["azure_devops"] in out
+    assert not (toy_repo / ".agentflow").exists()
+    assert not list(pack.state_dir(toy_repo).glob("init"))  # not even the provisional pack
+
+
+def test_init_writes_the_pack_when_the_host_is_on(toy_repo):
+    from agentflow import integrations_run
+
+    integrations_run._ORIGINS.clear()
+    run_git(toy_repo, "remote", "set-url", "origin", "https://dev.azure.com/contoso/Fabrikam/_git/toy")
+    user = layers.user_config_path()
+    user.parent.mkdir(parents=True, exist_ok=True)
+    user.write_text("azure_devops:\n  enabled: true\n", encoding="utf-8")
+    code, out = run_init(toy_repo)
+    assert code == 0, out
+    assert pack_file(toy_repo).is_file()

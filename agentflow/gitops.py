@@ -17,25 +17,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow.config import backlog_path
-from agentflow.forge import MergeState as MergeState
-from agentflow.forge_github import (  # re-exports for code outside this repository; A2 removes them
-    GhError as GhError,
-    _gh as _gh,
-    check_runs_at as check_runs_at,
-    create_draft_pr as create_draft_pr,
-    gh_json as gh_json,
-    job_log as job_log,
-    mark_pr_ready as mark_pr_ready,
-    pr_checks as pr_checks,
-    pr_comment as pr_comment,
-    pr_head as pr_head,
-    pr_merge as pr_merge,
-    pr_merge_state as pr_merge_state,
-    pr_mergeable as pr_mergeable,
-    rerun_failed as rerun_failed,
-    statuses_at as statuses_at,
-    update_pr_body as update_pr_body,
-)
 from agentflow.guards import HARDENED, Violation, check_message, path_matches
 from agentflow.pack import LESSONS_FILE
 

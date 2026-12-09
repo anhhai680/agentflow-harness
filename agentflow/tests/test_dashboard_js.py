@@ -3795,3 +3795,193 @@ def test_the_live_map_routes_an_edge_click_to_the_panel():
       [typeof opts.onEdge, graphLive.selected, walkAll(graphLive.panel).filter((n) => n.tag === 'code').map((n) => n.p.text)]""",
              PROPOSED_EDGE)
     assert got == ["function", None, ["agentflow graph links confirm abc123"]]
+
+
+# ---- integrations: the switches, the Azure DevOps panel, the parked badge and the hidden GitHub links (issue-156, A2 task 18)
+AZ_EL = ("el = (tag, p, ...c) => { const n = {tag, p: p || {}, c: c.flat().filter((x) => x), on: {}, value: p && p.value !== undefined ? p.value : '',"
+         " addEventListener(t, f) { n.on[t] = f; }, append(...k) { n.c.push(...k.flat().filter((x) => x)); },"
+         " replaceChildren(...k) { n.c = k.flat().filter((x) => x); }, remove() {}, focus() {}, classList: {toggle() {}}};"
+         " Object.defineProperty(n, 'innerHTML', {set() { throw new Error('innerHTML written'); }, enumerable: false}); return n; };"
+         " globalThis.Node = Object; var toasts = []; toast = (t) => { toasts.push(t); };"
+         " var updated = 0; var scope = {edits: new Map(), rows: new Map(), update: () => { updated++; }};")
+AZ_URL = "https://dev.azure.com/acme/proj"
+AZ_CONN = {"index": 0, "url": AZ_URL, "token": "keychain", "git_auth": "credential_manager", "stored": True,
+           "checked_at": "2026-12-09T10:00:00+00:00", "scopes": ["Code", "Build", "Work Items"]}
+
+
+def _user_data(azure_on: bool, conns=(AZ_CONN,)) -> dict:
+    return {"sha256": "a" * 64, "editable": True, "sections": [],
+            "integrations": {"github": {"enabled": True, "gh": "signed_in"},
+                             "azure_devops": {"enabled": azure_on, "connections": list(conns) if azure_on else []}}}
+
+
+CONN_FIELD = {"key": ["azure_devops", "connections"], "label": "Azure DevOps connections", "kind": "records",
+              "fields": ["url", "token", "git_auth"], "max": 8, "value": [{"url": AZ_URL, "token": "keychain"}], "present": True,
+              "source": "user", "optional": True, "target": "user"}
+
+
+def _walk_tags(node, tag):
+    return [n for n in walk([node]) if n["tag"] == tag]
+
+
+def test_pat_field_is_write_only():
+    text = (ENGINE / "dashboard_ui" / "user_settings.js").read_text()
+    for line in text.splitlines():
+        code = line.split("//")[0]
+        if re.search(r"\bpat\w*\.value\s*=[^=]", code):
+            assert re.search(r'\.value\s*=\s*"";', code), line  # the field is only ever cleared, never set from anything
+        assert not re.search(r"\.value\s*=\s*(answer|failure|err|data|result)\b", code), line  # no field is filled from a reply
+    assert "console." not in text  # the page never logs the field (or anything else)
+    got = js_async(USER_UI, AZ_EL + """userSettings.data = args.data; var seen = []; var reloaded = 0;
+      refreshIntegrations = async () => { reloaded++; };
+      api = async (path, body) => { seen.push([path, body]); if (body.pat === 'rejectrejectreject1234') throw new Error('refused');
+        return {ok: true, stored: true, checks: [], pat: 'LEAKED', value: 'LEAKED'}; };
+      (async () => {
+        const input = patInput(); const out = el('div', {});
+        input.value = 'abcdefghijklmnopqrstuvwxyz12'; const wait = sendToken(args.conn, input, out); const during = input.value;
+        await wait; const afterOk = input.value;
+        input.value = 'rejectrejectreject1234'; await sendToken(args.conn, input, out); const afterFail = input.value;
+        input.value = 'abcdefghijklmnopqrstuvwxyz12'; await sendTest(args.conn, input, out);
+        const empty = patInput(); await sendToken(args.conn, empty, out);
+        return [input.p.type, input.autocomplete, seen, during, afterOk, afterFail, input.value, reloaded]; })()""",
+                   {"data": _user_data(True), "conn": AZ_CONN})
+    assert got[0] == "password" and got[1] == "off"
+    assert got[2] == [["/api/user-config/azure/token", {"url": AZ_URL, "pat": "abcdefghijklmnopqrstuvwxyz12"}],
+                      ["/api/user-config/azure/token", {"url": AZ_URL, "pat": "rejectrejectreject1234"}],
+                      ["/api/user-config/azure/test", {"url": AZ_URL, "pat": "abcdefghijklmnopqrstuvwxyz12"}]]  # an empty field sends nothing
+    assert got[3:7] == ["abcdefghijklmnopqrstuvwxyz12", "", "", ""]  # cleared once the request is over, whatever it answered
+    assert got[7] == 2  # the two answered requests redraw the status line; the refused one does not
+
+
+def test_panel_hidden_with_azure_off():
+    off = js(USER_UI, AZ_EL + "userSettings.data = args.data; recordsInput(args.field, 'f', scope)",
+             {"data": _user_data(False), "field": CONN_FIELD})
+    assert not _walk_tags(off, "input") and not _walk_tags(off, "button") and not _walk_tags(off, "select")
+    assert "Azure DevOps" in off["c"][0]["p"]["text"]
+    on = js(USER_UI, AZ_EL + "userSettings.data = args.data; recordsInput(args.field, 'f', scope)",
+            {"data": _user_data(True), "field": CONN_FIELD})
+    labels = [n["p"].get("aria-label") for n in _walk_tags(on, "input")]
+    assert "Personal access token" in labels and "Azure DevOps URL" in labels
+    assert [b["p"]["text"] for b in _walk_tags(on, "button")] == ["Test", "Save token", "Remove", "+ Add a connection"]
+    assert js(USER_UI, "[azureOn(args), azureOn({}), azureOn(null)]", _user_data(False)) == [False, False, False]
+
+
+def test_labels_are_text():
+    for name in ("user_settings.js", "repos.js", "board.js", "run.js"):
+        text = (ENGINE / "dashboard_ui" / name).read_text()
+        for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
+            assert banned not in text, (name, banned)
+    hostile = {**AZ_CONN, "url": "<img src=x onerror=alert(1)>"}  # the stub's innerHTML throws, so a write would fail here
+    field = {**CONN_FIELD, "value": [{"url": "<img src=x onerror=alert(1)>"}]}
+    node = js(USER_UI, AZ_EL + "userSettings.data = args.data; recordsInput(args.field, 'f', scope)",
+              {"data": _user_data(True, [hostile]), "field": field})
+    texts = [n["p"]["text"] for n in walk([node]) if "text" in n["p"]]
+    assert "a token is stored, last checked 2026-12-09, scopes OK" in texts
+    assert all(n["tag"] in ("div", "input", "select", "option", "button") for n in walk([node]))  # nothing is parsed into markup
+
+
+def test_a_connection_line_says_what_is_stored_and_what_passed():
+    line = "connectionLine(args)"
+    assert js(USER_UI, line, AZ_CONN) == "a token is stored, last checked 2026-12-09, scopes OK"
+    assert js(USER_UI, line, {**AZ_CONN, "stored": False, "checked_at": None, "scopes": None}) == "no token stored"
+    assert js(USER_UI, line, {**AZ_CONN, "scopes": ["Code"]}) == \
+        "a token is stored, last checked 2026-12-09, scopes OK: Code (missing Build, Work Items)"
+    assert js(USER_UI, line, {**AZ_CONN, "checked_at": None, "scopes": []}) == "a token is stored, no scope passed"
+
+
+def test_the_connections_field_sends_the_list_it_shows():
+    got = js(USER_UI, AZ_EL + """userSettings.data = args.data; const node = recordsInput(args.field, 'f', scope);
+      const find = (label) => { const out = []; const go = (n) => { if (n.p && n.p['aria-label'] === label) out.push(n); (n.c || []).forEach(go); };
+        go(node); return out; };
+      const url = find('Azure DevOps URL')[0]; const auth = find('Git sign-in')[0];
+      url.value = 'https://dev.azure.com/acme/other'; url.on.input(); const renamed = [...scope.edits.values()];
+      auth.value = 'pat'; auth.on.change(); const signed = [...scope.edits.values()];
+      const add = node.c.flatMap((k) => k.c || []).concat(node.c).find((n) => n.p && n.p.text === '+ Add a connection'); add.p.onclick();
+      const urls = find('Azure DevOps URL'); urls[1].value = 'https://dev.azure.com/acme/new'; urls[1].on.input();
+      [renamed, signed, [...scope.edits.values()], updated]""",
+             {"data": _user_data(True), "field": CONN_FIELD})
+    assert got[0] == [{"key": ["azure_devops", "connections"], "value": [{"url": "https://dev.azure.com/acme/other", "token": "keychain"}]}]
+    assert got[1][0]["value"] == [{"url": "https://dev.azure.com/acme/other", "token": "keychain", "git_auth": "pat"}]
+    assert got[2][0]["value"] == [{"url": "https://dev.azure.com/acme/other", "token": "keychain", "git_auth": "pat"},
+                                  {"url": "https://dev.azure.com/acme/new"}]  # an added row carries only what was typed
+    assert got[3] == 3
+
+
+def test_turning_azure_on_the_first_time_opens_the_connection_form():
+    cases = [(False, _user_data(True, []), True), (False, _user_data(True), False), (True, _user_data(True, []), False),
+             (False, _user_data(False), False)]
+    for was_on, data, want in cases:
+        assert js(USER_UI, "azureFirstOn(args.was, args.data)", {"was": was_on, "data": data}) is want
+    got = js(USER_UI, AZ_EL + "userSettings.data = args.data; userSettings.openAzureForm = true;"
+             " const node = recordsInput(args.field, 'f', scope); [node.c.length, userSettings.openAzureForm, scope.edits.size]",
+             {"data": _user_data(True, []), "field": {**CONN_FIELD, "value": [], "present": False}})
+    assert got[1:] == [False, 0]  # the blank row is drawn once and is no edit until something is typed
+
+
+def test_removing_a_connection_asks_first_and_then_posts_the_hash_and_the_url():
+    got = js_async(USER_UI, AZ_EL + """userSettings.data = args.data; var seen = []; var ok = null; var shown = null; var after = 0;
+      dialog = (title, body, onOk, label) => { shown = [title, label]; ok = onOk; };
+      afterUserSave = async () => { after++; };
+      api = async (path, body) => { seen.push([path, body]); return {ok: true, token_forgotten: true}; };
+      (async () => { removeConnection(args.conn); const before = seen.length; const done = await ok();
+        return [shown, before, done, seen, after]; })()""", {"data": _user_data(True), "conn": AZ_CONN})
+    assert got[0] == ["Remove this connection?", "Remove"] and got[1] == 0 and got[2] is True
+    assert got[3] == [["/api/user-config/azure/remove", {"base_sha256": "a" * 64, "url": AZ_URL, "confirm": True}]] and got[4] == 1
+
+
+def test_parked_badge():
+    badge = "parkedBadge(args)"
+    assert js(["repos.js"], badge, "This repository uses Azure DevOps (off). Turn it on in Your settings → Integrations.") == \
+        "needs Azure DevOps (off)"
+    assert js(["repos.js"], badge, "This repository uses GitHub (off). Turn it on in Your settings → Integrations.") == "needs GitHub (off)"
+    assert js(["repos.js"], badge, "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations.") \
+        == "needs an Azure DevOps connection"
+    assert js(["repos.js"], badge, None) is None and js(["repos.js"], badge, "") is None
+    rows = js(["repos.js"], "chipModel(args, null)", {"repos": [
+        {"id": "a", "name": "a", "state": "live", "parked": "This repository uses GitHub (off). Turn it on in Your settings → Integrations."},
+        {"id": "b", "name": "b", "state": "live", "parked": None}]})
+    assert [r["parked"] for r in rows] == ["needs GitHub (off)", None]
+    node = js(["repos.js"], AZ_EL + "picker.active = null; repoOptionNode(chipModel(args, null)[0])",
+              {"repos": [{"id": "a", "name": "a", "state": "live",
+                          "parked": "This repository uses Azure DevOps (off). Turn it on in Your settings → Integrations."}]})
+    badge_node = next(n for n in node["c"] if n["p"].get("class") == "repo-note")
+    assert badge_node["p"]["text"] == "needs Azure DevOps (off)"
+
+
+def test_the_backlog_start_is_disabled_with_the_parked_line_as_its_title():
+    line = "This repository uses GitHub (off). Turn it on in Your settings → Integrations."
+    node = js(["board.js"], FAKE_EL + "ui = {board: {parked: args.line}}; backlogNode(args.item)", {"line": line, "item": {**IDEA, "planning": "ready"}})
+    start = next(b for k in node["c"] if k["p"].get("class") == "moves" for b in k["c"])
+    assert start["p"]["text"] == "Start" and start["p"]["disabled"] == "disabled" and start["p"]["title"] == line
+    free = js(["board.js"], FAKE_EL + "ui = {board: {parked: null}}; backlogNode(args)", {**IDEA, "planning": "ready"})
+    assert "disabled" not in next(b for k in free["c"] if k["p"].get("class") == "moves" for b in k["c"])["p"]
+    banner = js(["board.js"], FAKE_EL + "parkedNote(args)", line)
+    assert banner["p"]["class"] == "muted parked-note" and banner["p"]["text"] == line
+    assert js(["board.js"], FAKE_EL + "parkedNote(args)", None) is None
+
+
+def test_pr_link_text_when_github_off():
+    files = [VIEWS_STUB, DOM_STUB, "repos.js", "run.js"]
+    url = "https://github.com/acme/app/pull/7"
+    on = js(files, FAKE_EL + "runPrNode(args)", url)
+    assert on["tag"] == "a" and on["p"]["href"] == url and on["p"]["text"] == "PR ↗"
+    off = js(files, FAKE_EL + "setHostSwitches({integrations: {github: false, azure_devops: true}}); runPrNode(args)", url)
+    assert off["tag"] == "span" and off["p"]["text"] == "PR " + url and "href" not in off["p"]
+    assert js(files, FAKE_EL + "setHostSwitches({integrations: {github: false}}); setHostSwitches({}); runPrNode(args).tag", url) == "span"  # no answer: unchanged
+    assert js(files, FAKE_EL + "setHostSwitches({integrations: {github: false}}); setHostSwitches({integrations: {github: true}}); runPrNode(args).tag", url) == "a"
+
+
+def test_board_pr_node_survives_run_js_loaded_after_it():
+    """The page loads every script into one global scope, so a name declared twice is silently replaced by the later file."""
+    url = "https://github.com/acme/app/pull/7"
+    got = js([VIEWS_STUB, DOM_STUB, "repos.js", "board.js", "run.js"], FAKE_EL + "const n = prNode(args); [n.tag, n.c.map((k) => [k.tag, k.p.href])]",
+             {"pr_link": url})
+    assert got == ["div", [["a", url]]]
+
+
+def test_no_top_level_function_is_declared_in_two_page_scripts():
+    seen: dict[str, str] = {}
+    for path in sorted((ENGINE / "dashboard_ui").glob("*.js")):
+        for name in re.findall(r"^(?:async )?function\s+(\w+)\s*\(", path.read_text(), re.M):
+            assert name not in seen, f"{name} is declared in {seen[name]} and {path.name}"
+            seen[name] = path.name

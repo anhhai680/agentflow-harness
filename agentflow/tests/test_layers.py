@@ -932,3 +932,41 @@ def test_workspace_calls_is_a_personal_key_of_the_user_file(tmp_path):
     with pytest.raises(LayerError) as err:
         load_user_settings(user)
     assert "workspace.calls" in str(err.value) and str(user) in str(err.value)
+
+
+def test_user_file_accepts_the_integration_keys(tmp_path):
+    user = tmp_path / "u.yaml"
+    user.write_text("github:\n  enabled: false\nazure_devops:\n  enabled: true\n"
+                    "  connections:\n    - url: https://dev.azure.com/contoso\n")
+    check_user({"github": {"enabled": False},
+                "azure_devops": {"enabled": True, "connections": [{"url": "https://dev.azure.com/contoso"}]}},
+               {}, USER_FILE)
+    got = load_user_settings(user)
+    assert got.github == {"enabled": False}
+    assert got.azure_devops == {"enabled": True, "connections": [{"url": "https://dev.azure.com/contoso"}]}
+    with pytest.raises(LayerError, match="not a personal setting"):
+        check_user({"github": {"token": "x"}}, {}, USER_FILE)
+    with pytest.raises(LayerError, match="not a personal setting"):
+        check_user({"azure_devops": {"token": "x"}}, {}, USER_FILE)
+
+
+def test_user_settings_blocks_default_to_the_engine_values(tmp_path):
+    got = load_user_settings(tmp_path / "none.yaml")
+    assert got.github == {"enabled": True}
+    assert got.azure_devops == {"enabled": False, "connections": []}
+
+
+def test_switch_values_shape():
+    assert layers.switch_values({}) == (True, False)
+    assert layers.switch_values({"github": None, "azure_devops": None}) == (True, False)
+    assert layers.switch_values({"github": {"enabled": False}, "azure_devops": {"enabled": True}}) == (False, True)
+    assert layers.switch_values({"github": {}, "azure_devops": {"connections": []}}) == (True, False)
+    with pytest.raises(LayerError) as err:
+        layers.switch_values({"github": {"enabled": "no"}})
+    assert err.value.path == "github.enabled" and "true or false" in err.value.message
+    with pytest.raises(LayerError) as err:
+        layers.switch_values({"azure_devops": {"enabled": 1}})  # an int is not a bool
+    assert err.value.path == "azure_devops.enabled"
+    with pytest.raises(LayerError) as err:
+        layers.switch_values({"github": ["enabled"]})
+    assert err.value.path == "github"

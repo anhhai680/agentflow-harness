@@ -125,3 +125,37 @@ def test_a_capability_map_queue_reads_no_claims(flow_repo, monkeypatch):
     monkeypatch.setattr(claims, "_run", no_git)
     found = module_queue.assess_modules(flow_repo.configure({"backlog": {"claims": True}}), flow_repo.root)
     assert found.claims_error == ""
+
+
+def test_queue_tick_skips_a_parked_repository(flow_repo, tmp_path, monkeypatch):
+    from conftest import user_config_file
+
+    from agentflow import gitops, graph_refresh_run
+    from agentflow.integrations import PARKED_LINE
+
+    cb = ClaimBoard(flow_repo, tmp_path, QUEUE_YML)
+    user_config_file().write_text("github:\n  enabled: false\nazure_devops:\n  enabled: true\n", encoding="utf-8")
+    fetched: list = []
+    refreshed: list = []
+    monkeypatch.setattr(gitops, "fetch_remote_branch", lambda *a, **k: fetched.append(a))
+    monkeypatch.setattr(graph_refresh_run, "start", lambda repos: refreshed.append(repos))
+    monkeypatch.setattr(module_queue, "_pr_sync_if_due", lambda *a, **k: refreshed.append("pr_sync"))
+    swept: list = []
+    monkeypatch.setattr(module_queue, "_sweep_worktrees", lambda *a, **k: swept.append(1))
+    started: list[str] = []
+    said: list[str] = []
+
+    def go(module: str) -> str:
+        started.append(module)
+        return f"run-{module}"
+
+    assert module_queue.run_queue(cb.cfg, cb.root, 5, go, once=True, log=said.append) == 0
+    assert said.count(PARKED_LINE["github"]) == 1
+    assert started == [] and fetched == [] and refreshed == []
+    assert swept == [1]  # a parked repository's finished worktrees are still cleaned up
+    assert not [line for line in said if line.startswith("started ")]
+
+    user_config_file().write_text("github:\n  enabled: true\n", encoding="utf-8")  # switched on: the tick runs again
+    said.clear()
+    assert module_queue.run_queue(cb.cfg, cb.root, 5, go, once=True, log=said.append) == 0
+    assert PARKED_LINE["github"] not in said and fetched and started

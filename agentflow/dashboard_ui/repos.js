@@ -33,13 +33,34 @@ function routeRepo(view, hashRepo, current, stored) {
   return pickRepo(view, null, stored);
 }
 
+// The hosts the user file switches on, as `/api/info` last said (`integrations`). Until it answers both are on, so a page
+// that cannot read it hides nothing. A host that is off hides its parts: a GitHub link becomes text, and so on.
+const hostSwitches = { github: true, azure_devops: true };
+
+function setHostSwitches(info) {
+  const on = info && info.integrations;
+  if (!on || typeof on !== "object") return;
+  for (const name of Object.keys(hostSwitches)) if (typeof on[name] === "boolean") hostSwitches[name] = on[name];
+}
+
+// The badge a parked repository wears, from the one fixed line the server gives (`parked`), or null when it is usable.
+// The line is only matched here, never shown as markup; an unknown line still marks the row.
+function parkedBadge(line) {
+  if (typeof line !== "string" || !line) return null;
+  if (line.includes("Azure DevOps (off)")) return "needs Azure DevOps (off)";
+  if (line.includes("GitHub (off)")) return "needs GitHub (off)";
+  if (line.startsWith("Azure DevOps is on")) return "needs an Azure DevOps connection";
+  return "parked";
+}
+
 // The dropdown's rows, as data: the live, broken and missing repositories in the server's order, then the ones not set
-// up. `preferred` marks the user's saved default.
+// up. `preferred` marks the user's saved default; `parked` is the badge text of a repository that needs a host that is off.
 function chipModel(view, selected) {
   const rows = (view && Array.isArray(view.repos)) ? view.repos : [];
   const ordered = [...rows.filter((r) => r.state !== "not_set_up"), ...rows.filter((r) => r.state === "not_set_up")];
   return ordered.map((r) => ({ id: r.id, name: r.name || r.id, waiting: typeof r.waiting === "number" ? r.waiting : 0, state: r.state,
-    selected: r.id === selected, disabled: !selectable(r), note: r.error || null, preferred: !!view.preferred && r.id === view.preferred }));
+    selected: r.id === selected, disabled: !selectable(r), note: r.error || null, preferred: !!view.preferred && r.id === view.preferred,
+    parked: parkedBadge(r.parked), parked_line: typeof r.parked === "string" ? r.parked : null }));
 }
 
 // The rows whose name holds every word of `query`, in any case and any order ("pgb client" finds "Tiva.PGB.Client").
@@ -210,7 +231,8 @@ function setAllRepos(on) {
 
 const picker = { open: false, active: null, wired: false };
 
-const rowTitle = (row) => (row.disabled ? row.note || REPO_NOTE[row.state] || row.state : (row.waiting ? row.waiting + " waiting on you" : null));
+const rowTitle = (row) => (row.disabled ? row.note || REPO_NOTE[row.state] || row.state
+  : row.parked_line || (row.waiting ? row.waiting + " waiting on you" : null));
 
 function repoOptionNode(row) {
   return el("li", { role: "option", id: "repo-opt-" + row.id.replace(/[^A-Za-z0-9_-]/g, "_"), class: "repo-opt" + (row.state === "not_set_up" ? " greyed" : ""),
@@ -220,6 +242,7 @@ function repoOptionNode(row) {
   el("span", { class: "repo-name", text: row.name }),
   row.preferred ? el("span", { class: "repo-tag", text: "default" }) : null,
   row.disabled ? el("span", { class: "repo-note", text: row.state === "not_set_up" ? "not set up" : row.state }) : null,
+  !row.disabled && row.parked ? el("span", { class: "repo-note", text: row.parked }) : null,
   row.waiting > 0 ? el("span", { class: "repo-badge", text: String(row.waiting) }) : null);
 }
 

@@ -20,6 +20,7 @@ import re
 import stat
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from agentflow import forge, lessons, state
 from agentflow.config import ASK_PIPELINE, PR_SYNC_PIPELINE
@@ -27,6 +28,9 @@ from agentflow.events import EventLog
 from agentflow.graph_model import NAME_MAX, SECTION_TEXT_MAX, SIGNATURE_MAX, Edge, Node
 from agentflow.graph_model import text as clean
 from agentflow.graph_store import run_source
+
+if TYPE_CHECKING:
+    from agentflow.config import Config
 
 ANSWERS_MAX = 200  # answers indexed per run
 TOUCHED_MAX = 2000  # touched paths linked per run
@@ -78,19 +82,26 @@ def _questions(event: dict) -> dict[str, str]:
 
 
 def run_graph(run_id: str, events: Sequence[dict], *, touched: Sequence[str], item_docs: Sequence[str],
-              host: forge.Forge | None = None) -> Graph:
+              host: forge.Forge | None = None, cfg: Config | None = None) -> Graph:
     """The nodes and edges of one finished run; `([], [], [note])` for a run that is not terminal.
 
     `touched` holds the node ids of the files the run changed and `item_docs` those of its item's spec and plan.
+    `host` is the forge whose pull request URLs are read; without it the forge `cfg` names is used (None: GitHub). A
+    forge that cannot be had (its integration is off, or not built yet) leaves the run no `pr` nodes: never a failure.
     """
     try:
-        return _run_graph(run_id, events, touched, item_docs, host or forge.for_repo(Path(".")))
+        if host is None:
+            try:
+                host = forge.for_repo(Path("."), cfg)
+            except forge.HostError:
+                host = None
+        return _run_graph(run_id, events, touched, item_docs, host)
     except Exception as exc:  # fail open: a run the graph cannot read is a note, never a stop
         return [], [], [f"{clean(run_id, NAME_MAX)}: cannot be read ({type(exc).__name__})"]
 
 
 def _run_graph(run_id: str, events: Sequence[dict], touched: Sequence[str], item_docs: Sequence[str],
-               host: forge.Forge) -> Graph:
+               host: forge.Forge | None) -> Graph:
     from agentflow.autonomy import MACHINE_BY  # lazy: autonomy imports flow_control, and a later graph_lane import would make a cycle
 
     events = sorted((e for e in events if _seq(e) is not None), key=_seq)
@@ -151,7 +162,7 @@ def _run_graph(run_id: str, events: Sequence[dict], touched: Sequence[str], item
                             "model" if by_runner else "human", clean(option, ANSWER_MAX), clean(question, SECTION_TEXT_MAX))
                 nodes.append(node)
                 edges.append(Edge(me, node.id, "contains", "exact", source))
-        elif kind == "pr_opened" and isinstance(event.get("url"), str):
+        elif kind == "pr_opened" and isinstance(event.get("url"), str) and host is not None:
             ref = host.pr_ref(event["url"])
             if ref and ref.number not in opened:
                 opened[ref.number] = seq

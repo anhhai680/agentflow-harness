@@ -773,7 +773,8 @@ def test_the_user_form_has_groups_ids_and_no_pack_only_keys():
     by = {s["title"]: (s["id"], s["group"]) for s in data["sections"]}
     assert by["Across repositories"] == ("across-repositories", "workspace")
     assert by["Budgets"] == ("budgets", "runs") and by["Reminders"] == ("reminders", "runs")
-    assert [s["title"] for s in data["sections"]][-1] == "Dashboard"                      # display order
+    assert [s["title"] for s in data["sections"]][-2:] == ["Dashboard", "Integrations"]   # display order
+    assert by["Integrations"] == ("integrations", "integrations")
     for s in data["sections"]:
         assert "layout" not in s
         assert not [f for f in s["fields"] if {"row", "column", "inherited", "inherited_source", "pack_value"} & set(f)]
@@ -2476,3 +2477,93 @@ def test_append_calls_leaves_the_settings_page_refusing_calls(tmp_path, monkeypa
     config_edit.append_calls(["a -> b"], user)
     with pytest.raises(Refused):
         _user_propose((["workspace", "calls"], ["c -> d"]), path=user)
+
+
+# --------------------------------------------------------------------------- Your settings: Integrations
+
+_ORG_URL = "https://dev.azure.com/acme"
+_CLASSIC_PAT = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst"  # 52 characters of [a-z2-7]
+
+
+def _user_text(path: Path | None = None) -> str:
+    from agentflow import layers
+
+    return (path or layers.user_config_path()).read_text(encoding="utf-8")
+
+
+def test_user_toggle_github_and_azure():
+    from agentflow import layers
+
+    assert {("github", "enabled"), ("azure_devops", "enabled"), ("azure_devops", "connections")} <= set(
+        config_edit.USER_FIELD_KEYS)
+    fields = _user_fields()
+    assert fields[("github", "enabled")]["kind"] == "bool"
+    assert fields[("azure_devops", "connections")]["kind"] == "records"
+    _user_save((["azure_devops", "enabled"], True), (["github", "enabled"], False))
+    assert yaml.safe_load(_user_text()) == {"azure_devops": {"enabled": True}, "github": {"enabled": False}}
+    settings = layers.load_user_settings(layers.user_config_path())
+    assert layers.switch_values({"github": settings.github, "azure_devops": settings.azure_devops}) == (False, True)
+    _user_save((["github", "enabled"], True), (["azure_devops", "enabled"], False))
+    assert yaml.safe_load(_user_text()) == {"azure_devops": {"enabled": False}, "github": {"enabled": True}}
+    with pytest.raises(EditError):
+        _user_propose((["github", "enabled"], "yes"))
+
+
+def test_user_both_off_refused():
+    from agentflow import integrations
+
+    path = _user_file({"azure_devops": {"enabled": True}, "github": {"enabled": True}})
+    before = _user_text(path)
+    with pytest.raises(Refused) as caught:  # azure is on and github goes off: fine; then the last one cannot
+        _user_propose((["github", "enabled"], False), (["azure_devops", "enabled"], False), path=path)
+    assert str(caught.value) == integrations.BOTH_OFF
+    _user_save((["github", "enabled"], False), path=path)
+    with pytest.raises(Refused) as caught:
+        _user_propose((["azure_devops", "enabled"], False), path=path)
+    assert str(caught.value) == integrations.BOTH_OFF
+    assert _user_text(path) != before  # only the first save wrote
+    assert yaml.safe_load(_user_text(path)) == {"azure_devops": {"enabled": True}, "github": {"enabled": False}}
+
+
+def test_user_connections_field():
+    good = [{"url": _ORG_URL}, {"url": "https://dev.azure.com/acme/Web", "token": "env:ADO_TOKEN", "git_auth": "pat"}]
+    _user_save((["azure_devops", "connections"], good))
+    from agentflow import layers
+
+    assert yaml.safe_load(_user_text())["azure_devops"]["connections"] == good
+    assert _user_fields()[("azure_devops", "connections")]["value"] == good
+    assert layers.load_user_settings(layers.user_config_path()).azure_devops["connections"] == good
+    _user_save((["azure_devops", "connections"], None))
+    assert "connections" not in _user_text()
+    before = _user_text()
+
+    long_url = "https://evil.example/" + "x" * 300
+    with pytest.raises(Refused) as caught:
+        _user_propose((["azure_devops", "connections"], [{"url": long_url}]))
+    assert "azure_devops.connections[0].url" in str(caught.value)
+    assert "x" * 80 not in str(caught.value)
+    with pytest.raises(Refused):
+        _user_propose((["azure_devops", "connections"], [{"url": _ORG_URL}] * 33))
+    with pytest.raises(Refused):
+        _user_propose((["azure_devops", "connections"], [{"url": _ORG_URL, "pat": "hunter2"}]))
+    with pytest.raises(Refused):
+        _user_propose((["azure_devops", "connections"], "not a list"))
+    with pytest.raises(Refused):
+        _user_propose((["azure_devops", "connections"], ["https://dev.azure.com/acme"]))
+    with pytest.raises(Refused) as caught:
+        _user_propose((["azure_devops", "connections"], [{"url": _ORG_URL, "token": _CLASSIC_PAT}]))
+    assert "azure_devops.connections[0].token" in str(caught.value)
+    assert _CLASSIC_PAT not in str(caught.value)
+    with pytest.raises(Refused) as caught:  # a PAT-shaped value anywhere in the candidate, not only in the records
+        _user_propose((["workspace", "default"], _CLASSIC_PAT))
+    assert "workspace.default" in str(caught.value) and _CLASSIC_PAT not in str(caught.value)
+    assert _user_text() == before
+
+
+def test_pack_form_refuses_host_keys(shipped):
+    _, sha = config_edit.read(shipped)
+    for key, value in (("forge", "host: azure_repos"), ("tracker", "kind: azure_boards"),
+                       ("azure_boards", "project: Web")):
+        assert key in config_edit.PROTECTED or f"{key}.{value.split(':')[0]}" in config_edit.PROTECTED
+        with pytest.raises(Refused, match="protected"):
+            config_edit.propose(shipped, sha, text=SHIPPED + f"{key}: {{{value}}}\n", repo=REPO)

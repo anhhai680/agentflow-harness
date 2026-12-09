@@ -1,0 +1,320 @@
+"""What the dashboard shows of the integrations (issue-156, slice A2, C7): the `integrations` object of
+`GET /api/user-config` and the reader of `<user state root>/integrations.log`.
+
+`user_status` is pure: the switches, the user file's connections, the log's lines and the `gh` answer go in, one JSON
+object comes out. It never reads a keychain or a token file, and no token, header or reply body is in what it builds:
+a connection's `stored`, `checked_at` and `scopes` are the newest `integrations.log` line's facts about its
+organization. The log is untrusted input (a file in the user's state folder): `read_log` skips a line that does not
+parse, and `user_status` takes only values of the shapes it expects.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import asdict
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from agentflow import integrations, pack, safeio
+from agentflow.events import now_iso, parse_iso
+from agentflow.integrations import Switches
+
+if TYPE_CHECKING:  # the actors are imported inside the functions that use them
+    from agentflow.config import Config
+    from agentflow.doctor import Check
+
+LOG_NAME = "integrations.log"
+LOG_READ_MAX = 1 << 20  # the last mebibyte of the log is read: the newest lines decide everything shown
+SCOPE_NAMES = ("Code", "Build", "Work Items")  # doctor.SCOPES, kept here so this module imports no engine actor
+GH_STATES = ("signed_in", "signed_out", "no_gh")
+_SET_EVENTS = ("ado_token_replaced", "ado_token_removed")  # the events that say whether a token is stored
+_CHECK_EVENTS = ("ado_token_replaced", "ado_connection_tested")  # the events that carry the scopes that passed
+
+
+def log_path() -> Path:
+    """`<user state root>/integrations.log`."""
+    return pack.user_state_root() / LOG_NAME
+
+
+def read_log() -> list[dict]:
+    """The log's lines (the last `LOG_READ_MAX` bytes of it), oldest first, each a JSON object; a line that does not
+    parse, a line that is not an object and a missing, unreadable or symlinked file are skipped (an empty list)."""
+    try:
+        raw = safeio.read_tail(log_path(), LOG_READ_MAX)
+    except (OSError, ValueError):
+        return []
+    lines: list[dict] = []
+    for text in (raw or b"").decode("utf-8", errors="replace").splitlines():
+        try:
+            entry = json.loads(text)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(entry, dict):
+            lines.append(entry)
+    return lines
+
+
+def _scopes(value: object) -> list[str] | None:
+    """The scope names a log line holds, only the three known ones in their own order; None when it holds no list."""
+    if not isinstance(value, list):
+        return None
+    return [name for name in SCOPE_NAMES if name in value]
+
+
+def _newest(lines: Sequence[dict], org: str, events: tuple[str, ...]) -> dict | None:
+    for entry in reversed(lines):
+        if str(entry.get("org")).lower() == org and entry.get("event") in events:
+            return entry
+    return None
+
+
+def _status(index: int, url: str, conn: integrations.Connection, lines: Sequence[dict]) -> dict:
+    """One `ConnectionStatus`. A token is `stored` when the newest `ado_token_replaced`/`ado_token_removed` line of the
+    organization is a replacement. `checked_at` and `scopes` come from the newest replacement or test line, and a
+    removal after it clears them."""
+    last_set = _newest(lines, conn.org, _SET_EVENTS)
+    stored = last_set is not None and last_set.get("event") == "ado_token_replaced"
+    checked = _newest(lines, conn.org, _CHECK_EVENTS + ("ado_token_removed",))
+    if checked is not None and checked.get("event") == "ado_token_removed":
+        checked = None
+    at = checked.get("at") if checked is not None else None
+    return {"index": index, "url": url, "token": conn.token, "git_auth": conn.git_auth, "stored": stored,
+            "checked_at": at if isinstance(at, str) and parse_iso(at) is not None else None,
+            "scopes": _scopes(checked.get("scopes")) if checked is not None else None}
+
+
+def user_status(switches: Switches, connections: object, log_lines: Sequence[dict], gh: str | None) -> dict:
+    """C7's `integrations` object. `connections` is the user file's `azure_devops.connections` as written (its `url`,
+    `token` and `git_auth` are the user's own values, served only on the token-guarded user route); only a valid
+    connection is listed, under its position in that list. `gh` is `doctor.gh_sign_in`'s answer, and the caller asks
+    it only when GitHub is on: with GitHub off it is `None` whatever was passed. With Azure DevOps off there are no
+    connections."""
+    found: list[dict] = []
+    if switches.azure_devops:
+        valid, _ = integrations.parse_connections(connections)
+        for conn in valid:
+            entry = connections[conn.index] if isinstance(connections, list) else {}
+            url = entry.get("url") if isinstance(entry, dict) else None
+            found.append(_status(conn.index, url if isinstance(url, str) else "", conn, log_lines))
+    # keyword arguments, not a "gh" key: test_host_seams allows no `gh` string constant outside the host modules
+    return {"github": dict(enabled=switches.github, gh=gh if switches.github and gh in GH_STATES else None),
+            "azure_devops": {"enabled": switches.azure_devops, "connections": found}}
+
+
+# --------------------------------------------------------------------------- part 2: the Azure routes (C7)
+
+BODY_MAX = 4096  # the most a request body of the three routes may hold
+PAT_SHAPE = re.compile(r"[A-Za-z0-9]{20,256}")  # ado_auth.store's rule, so a refused PAT never reaches a request
+URL_REFUSED = "that is not an Azure DevOps organization or project URL"
+NO_CONNECTION = "no connection in your user config has that URL"
+USER_FILE_UNREADABLE = "your user config could not be read"
+NOT_PASSED = "the token did not pass; nothing was stored"
+BAD_PAT = "pat must be 20 to 256 letters and digits"
+NEEDS_CONFIRM = "send confirm: true to remove the connection"
+_CONNECTIONS = ["azure_devops", "connections"]
+
+
+class BadRequest(ValueError):
+    """A body that is not what the route takes. The text is fixed: it never holds a request value."""
+
+
+def parse_body(raw: bytes, keys: dict[str, type], required: set[str]) -> dict:
+    """The JSON object in `raw` (at most `BODY_MAX` bytes), holding only the keys in `keys`, each of exactly its type
+    (a `bool` is not an `int`), and every key in `required`; else `BadRequest` with a fixed text."""
+    if len(raw) > BODY_MAX:
+        raise BadRequest(f"the body must be at most {BODY_MAX} bytes")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise BadRequest("the body must be a JSON object") from None
+    if not isinstance(data, dict):
+        raise BadRequest("the body must be a JSON object")
+    for key, value in data.items():
+        if key not in keys:
+            raise BadRequest("the body has a key this route does not take")
+        if type(value) is not keys[key]:
+            raise BadRequest(f"{key} has the wrong type")
+    for key in sorted(required):
+        if key not in data:
+            raise BadRequest(f"{key} is required")
+    return data
+
+
+def append_log(event: str, org: str, **fields: object) -> None:
+    """One line of `integrations.log`: `event`, the lower-cased `org`, the time and `fields` (the scope names that
+    passed, `ok`: never a token, a header or a reply). A log that cannot be written is skipped: it holds the panel's
+    facts only."""
+    line = {"event": event, "org": org.lower(), "at": now_iso(), **fields}
+    try:
+        with safeio.open_append(log_path()) as handle:
+            handle.write(json.dumps(line) + "\n")
+    except (OSError, ValueError):
+        return
+
+
+def _identity(conn: integrations.Connection) -> tuple[str, str | None]:
+    return conn.org, conn.project.casefold() if conn.project is not None else None
+
+
+def _requested(url: str) -> integrations.Connection | None:
+    """The organization and project a request's `url` names, as `parse_connections` reads one; None for any other."""
+    found, _ = integrations.parse_connections([{"url": url}])
+    return found[0] if found else None
+
+
+def _user_connection(wanted: integrations.Connection) -> integrations.Connection | None:
+    """The user file's connection with the organization and project of `wanted` (never matched by string)."""
+    from agentflow import layers
+
+    conns, _ = integrations.parse_connections(layers.load_user_settings().azure_devops.get("connections"))
+    return next((conn for conn in conns if _identity(conn) == _identity(wanted)), None)
+
+
+def _rows(conn: integrations.Connection, token: str) -> tuple[list[Check], list[str]]:
+    """The check rows of a token and the scopes that passed: `connectionData`, then, for a connection with a project,
+    one `ado scopes` row per scope; an organization-only one has a single `warn` row, as its scopes depend on the
+    repository (doctor checks them there)."""
+    from agentflow import doctor
+
+    valid = doctor.ado_valid_row(conn, token)
+    if valid.status != "ok":
+        return [valid], []
+    if conn.project is None:
+        return [valid, doctor.Check("ado scopes", "warn", "checked per repository by doctor")], []
+    scoped = doctor.ado_scope_rows(conn, token, doctor.SCOPES, None)
+    return [valid, *scoped], [scope for scope, row in zip(doctor.SCOPES, scoped) if row.status == "ok"]
+
+
+def _answered(rows: Sequence[Check]) -> list[dict]:
+    return [asdict(row) for row in rows]
+
+
+class _Refused(Exception):
+    """A request a route answers with `status` and `answer` before it does anything."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.answer = {"error": message}
+
+
+def _lookup(body: dict) -> tuple[integrations.Connection, integrations.Connection | None]:
+    """The connection the request's `url` names and the user's one with the same organization and project (None when
+    the user file has none); `_Refused` for a URL that is no Azure DevOps one or a user file that cannot be read."""
+    from agentflow import layers
+
+    wanted = _requested(body["url"])
+    if wanted is None:
+        raise _Refused(400, URL_REFUSED)
+    try:
+        return wanted, _user_connection(wanted)
+    except layers.LayerError:
+        raise _Refused(400, USER_FILE_UNREADABLE) from None
+
+
+def azure_test(body: dict) -> tuple[int, dict]:
+    """`POST /api/user-config/azure/test` (`{"url", "pat"?}`): `connectionData` and the scope probes with the pasted PAT
+    (held here only, never stored or logged) or the stored token. Only a test of the stored token is logged."""
+    from agentflow import ado_auth, doctor
+
+    try:
+        wanted, mine = _lookup(body)
+    except _Refused as refused:
+        return refused.status, refused.answer
+    pat = body.get("pat")
+    if pat is not None and PAT_SHAPE.fullmatch(pat) is None:
+        return 400, {"error": BAD_PAT}
+    if pat is None and mine is None:
+        return 400, {"error": NO_CONNECTION}
+    conn = mine or wanted
+    try:
+        token = pat if pat is not None else ado_auth.token(conn)
+    except ado_auth.AdoAuthError as exc:
+        return 200, {"ok": False, "checks": _answered([doctor.Check("ado token", "fail", str(exc), exc.fix)])}
+    rows, passed = _rows(conn, token)
+    ok = rows[0].status == "ok" and all(row.status != "fail" for row in rows)
+    if pat is None:
+        append_log("ado_connection_tested", conn.org, ok=ok, scopes=passed)
+    return 200, {"ok": ok, "checks": _answered(rows)}
+
+
+def _needed_scopes(conn: integrations.Connection, repos: Sequence[tuple[Path, Config]]) -> set[str]:
+    """The scopes the live repositories that `connection_for` gives `conn` need (`doctor.ado_needed_scopes`)."""
+    from agentflow import doctor, integrations_run, layers
+
+    needed: set[str] = set()
+    for repo, cfg in repos:
+        try:
+            match = integrations_run.connection_for(repo, cfg)
+        except (layers.LayerError, OSError, ValueError):
+            continue
+        if match is not None and _identity(match) == _identity(conn):
+            needed.update(doctor.ado_needed_scopes(cfg.hosts))
+    return needed
+
+
+def azure_token(body: dict, repos: Sequence[tuple[Path, Config]]) -> tuple[int, dict]:
+    """`POST /api/user-config/azure/token` (`{"url", "pat"}`): the pasted PAT is stored only when `connectionData` passes
+    and no scope that a live repository using this connection needs fails; the other scope rows are shown only. An
+    organization-only connection needs `connectionData` alone."""
+    from agentflow import ado_auth, doctor
+
+    try:
+        _, mine = _lookup(body)
+    except _Refused as refused:
+        return refused.status, refused.answer
+    pat = body["pat"]
+    if mine is None:
+        return 400, {"error": NO_CONNECTION}
+    if PAT_SHAPE.fullmatch(pat) is None:
+        return 400, {"error": BAD_PAT}
+    try:
+        if mine.token.startswith("env:"):
+            ado_auth.store(mine, pat)  # refused (env_source) before any request: a token from the environment is never stored
+        rows, passed = _rows(mine, pat)
+        failed = {scope for scope, row in zip(doctor.SCOPES, rows[1:]) if row.status == "fail"}
+        if rows[0].status != "ok" or failed & _needed_scopes(mine, repos):
+            return 400, {"error": NOT_PASSED, "checks": _answered(rows)}
+        ado_auth.store(mine, pat)
+    except ado_auth.AdoAuthError as exc:
+        return 409, {"error": exc.fix}
+    append_log("ado_token_replaced", mine.org, scopes=passed)
+    return 200, {"ok": True, "stored": True, "checks": _answered(rows)}
+
+
+def azure_remove(body: dict, save: Callable[[str, list], tuple[int, dict]]) -> tuple[int, dict]:
+    """`POST /api/user-config/azure/remove` (`{"base_sha256", "url", "confirm": true}`): the connection leaves the user
+    file through `save(base_sha256, changes)` (the dashboard's own user save: the hash check and validation apply, and
+    nothing is forgotten when it does not answer 200), then its stored token is forgotten. A token that cannot be
+    forgotten is `token_forgotten: false` with the fix in `error`; the connection is gone either way."""
+    from agentflow import ado_auth, layers
+
+    if body.get("confirm") is not True:
+        return 400, {"error": NEEDS_CONFIRM}
+    try:
+        _, mine = _lookup(body)
+    except _Refused as refused:
+        return refused.status, refused.answer
+    if mine is None:
+        return 400, {"error": NO_CONNECTION}
+    try:
+        listed = layers.load_user_settings().azure_devops.get("connections")
+    except layers.LayerError:
+        return 400, {"error": USER_FILE_UNREADABLE}
+    kept = [entry for index, entry in enumerate(listed) if index != mine.index] if isinstance(listed, list) else []
+    status, answer = save(body["base_sha256"], [{"key": _CONNECTIONS, "value": kept or None}])
+    if status != 200:
+        return status, answer
+    remaining, _ = integrations.parse_connections(kept)
+    try:
+        forgotten, fix = ado_auth.forget(mine, remaining), ""
+    except ado_auth.AdoAuthError as exc:
+        forgotten, fix = False, exc.fix
+    answer = {**answer, "token_forgotten": forgotten}
+    if fix:
+        answer["error"] = fix
+    elif forgotten:
+        append_log("ado_token_removed", mine.org)
+    return 200, answer

@@ -582,9 +582,9 @@ def _run_cfg(run, args: argparse.Namespace):
     """The config a run continues with: `--config`, else the one it was started with when that is still
     trusted (`config_trust`), else the repository's pack."""
     from agentflow.config import load_config
-    from agentflow.config_trust import run_config_path
+    from agentflow.config_trust import pin_hosts, run_config_path
 
-    return load_config(run_config_path(run, getattr(args, "config", None)))
+    return pin_hosts(run, load_config(run_config_path(run, getattr(args, "config", None))))
 
 
 def _preflight(cfg) -> str | None:
@@ -709,7 +709,7 @@ def _parse_new_module(text: str | None) -> dict | None:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    from agentflow.pipeline import RunOptions, advance, dry_run, start
+    from agentflow.pipeline import RunOptions, StartRefused, advance, dry_run, start, start_refusal
 
     params = {flag: getattr(args, flag) for flag in PARAM_FLAGS if getattr(args, flag)}
     try:
@@ -721,6 +721,9 @@ def cmd_run(args: argparse.Namespace) -> int:
                           model_overrides=_parse_models(args.model, cfg.phases), dry_run=args.dry_run,
                           detach=args.detach, new_module=new_module)
         repo = _find_repo()
+        refusal = start_refusal(cfg, repo, params)  # a parked repository costs no agent time, not even `--dry-run`
+        if refusal is not None:
+            raise StartRefused(refusal)
         if args.dry_run:
             dry_run(cfg, repo, args.lane, params, opts)
             return 0
@@ -739,6 +742,9 @@ def cmd_run(args: argparse.Namespace) -> int:
             return 0
         _survive_hangup(run)
         _report(run, advance(run, cfg, opts))
+    except StartRefused as exc:
+        print(exc.line, file=sys.stderr)
+        return 2
     except _human_errors() as exc:
         print(f"error: {exc}")
         return 1
@@ -791,6 +797,7 @@ def _explain_row(line, indent: str) -> str:
 
 def cmd_explain(args: argparse.Namespace) -> int:
     from agentflow.conditions import explain, make_ctx, plan_warnings
+    from agentflow.pipeline import start_refusal
 
     params = {k: v for k, v in (("module", args.module), ("topic", args.topic), ("issue", args.issue),
                                 ("alert", args.alert), ("advisory", args.advisory)) if v}  # only named: explain calls no `gh`
@@ -799,7 +806,12 @@ def cmd_explain(args: argparse.Namespace) -> int:
             raise ValueError("explain needs --module <id>, --topic <text>, --issue <ref>, --alert <n> or --advisory <id>")
         cfg = _load_cfg(args)
         overrides = _parse_models(args.model, cfg.phases)
-        ctx = make_ctx(cfg, _find_repo(), args.lane, params)
+        repo = _find_repo()
+        refusal = start_refusal(cfg, repo, params)  # explain answers for a run: a run that would be refused says so
+        if refusal is not None:
+            print(refusal, file=sys.stderr)
+            return 2
+        ctx = make_ctx(cfg, repo, args.lane, params)
         lines = explain(cfg, args.lane, ctx, overrides, args.profile)
         warnings = plan_warnings(ctx)
     except _human_errors() as exc:

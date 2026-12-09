@@ -36,7 +36,7 @@ from typing import Any, Literal, TextIO
 
 import yaml
 
-from agentflow import backlog_file, detect, doctor, layers, pack, repo_set, safeio
+from agentflow import backlog_file, detect, doctor, integrations, integrations_run, layers, pack, repo_set, safeio
 from agentflow.config import Config, ConfigError, Gate
 from agentflow.detect import Detected
 from agentflow.gates import GateResult, resolve, run_gates
@@ -697,6 +697,20 @@ def _workspace_note(repo: Path, out: TextIO) -> None:
         pass
 
 
+def _host_off(repo: Path) -> str | None:
+    """The parked line of a host `repo` needs that the user's switches turn off, or None. No pack exists yet, so the
+    pair is `origin`'s own (`forge.host` and `tracker.kind` `auto`), as `integrations_run.resolve` reads it. A user file
+    that cannot be read parks nothing here: init has always written the pack beside one (`doctor` and `validate` say
+    what is wrong with the file). Reads, never writes."""
+    try:
+        wanted = integrations.needs(integrations_run.resolve(repo, "auto", "auto"))
+        switches = integrations_run.switches()
+    except (layers.LayerError, ValueError):
+        return None
+    return next((integrations.PARKED_LINE[host] for host in integrations.HOSTS
+                 if host in wanted and not getattr(switches, host)), None)
+
+
 def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) -> int:
     """Detect, check the machine, run the baseline when asked, and write `.agentflow/config.yaml` once.
 
@@ -718,6 +732,9 @@ def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) ->
         return refuse(f"{pack.PACK_DIR} is not a folder")
     if starter is not None and starter not in layers.starter_names():
         return refuse(f"unknown starter {starter!r}; the starters are {', '.join(layers.starter_names())}")
+    off = _host_off(repo)  # before anything is rendered or written: a pack for a repository that cannot run is no help
+    if off is not None:
+        return refuse(off)
 
     found = detect.detect(repo, starter)
     base = base_of(found.starter)
