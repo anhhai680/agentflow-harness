@@ -296,7 +296,8 @@ def mermaid(d: Diagram) -> str:
     group_id = {label: gid for gid, label in d.groups}
 
     def line(n: DNode) -> str:
-        return f'{d.ids[n.key]}["{clean(n.label)}"]'
+        mark = f" (used in {n.uses} place{'' if n.uses == 1 else 's'})" if n.uses > 0 else ""
+        return f'{d.ids[n.key]}["{clean(n.label, 80 - len(mark)) + mark}"]'
 
     done: set[str] = set()
     for n in d.nodes:
@@ -372,6 +373,7 @@ def as_json(d: Diagram, attrs: Mapping[str, Mapping[str, object]] | None = None)
             "seed": list(d.seed.get(n.key, (0, 0))),
             "attrs": _attrs(n, given if given.get(n.key) else d.attrs),
             "source": n.source,
+            "uses": n.uses,
             "why": [{"kind": w.kind, "ref": w.ref} for w in n.why],
         })
     return {

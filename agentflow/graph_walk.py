@@ -66,6 +66,7 @@ class DNode:
     cut: int = 0  # flow: the distinct step targets of this node that the depth or the cap left out
     why: tuple[Why, ...] = ()  # flow, `--why` only
     source: str = ""  # K9e, domain only: where an entity comes from (`orm`, `schema` or `state`), else ""
+    uses: int = 0  # domain only: an entity's _Domain.count (distinct places that read or write it), else 0
 
 
 @dataclass(frozen=True)
@@ -432,10 +433,12 @@ def expand_held(conn: sqlite3.Connection, value: str) -> bool:
     return prefix is not None and _held(graph_store.files(conn), prefix)
 
 
-def cut(nodes: list[DNode], edges: list[DEdge], max_nodes: int, first: Collection[str] = ()
+def cut(nodes: list[DNode], edges: list[DEdge], max_nodes: int, first: Collection[str] = (),
+        weight: Mapping[str, int] | None = None
         ) -> tuple[list[DNode], list[DEdge], int, tuple[tuple[str, int], ...]]:
     """The cut both module and domain use: the nodes in `first`, then the highest degree (the sum of `count` over all of
-    `edges`, before the cut; ties to the key), at most `max_nodes` of them, in `nodes` order. Every edge between kept
+    `edges`, before the cut, plus `weight` (domain: an entity's `uses`); ties to the key), at most `max_nodes` of them,
+    in `nodes` order. Every edge between kept
     nodes stays. Returns `(kept, kept edges, nodes cut, (dir cluster label, nodes cut there) sorted by label)`; a cut
     node with a `path` is counted under graph_diagram's cluster label of it."""
     from agentflow.graph_diagram import clean, directory
@@ -447,7 +450,8 @@ def cut(nodes: list[DNode], edges: list[DEdge], max_nodes: int, first: Collectio
         if e.dst in degree:
             degree[e.dst] += e.count
     ahead = set(first)
-    ranked = sorted(nodes, key=lambda n: (n.key not in ahead, -degree[n.key], n.key))
+    extra = weight or {}
+    ranked = sorted(nodes, key=lambda n: (n.key not in ahead, -(degree[n.key] + extra.get(n.key, 0)), n.key))
     keep = {n.key for n in ranked[: max(max_nodes, 0)]}
     kept = [n for n in nodes if n.key in keep]
     gone = Counter(clean(directory(n.path)) for n in nodes if n.key not in keep and n.path)
@@ -1716,7 +1720,7 @@ def _docs(walk: _Domain, kept: list[DNode], room: int) -> tuple[list[DNode], lis
 
 def domain(conn: sqlite3.Connection, root: Target | None, max_nodes: int, *, why: bool = False) -> Subgraph:
     """The domain view (K9e §5): the entities (every table, client store and entity class) and the `has` edges between
-    them, each entity's code collapsed to one `N code` count node. With a `root`, only that entity and the entities one
+    them, each entity carrying `uses`, the distinct places that read or write it. With a `root`, only that entity and the entities one
     `has` away, with the root's own code, and the entry points (routes, screens, messages) the walk in reaches from that
     code, each joined to it by a `reaches` edge. `source` says where an entity comes from. With `why`, the docs that
     specify each drawn entity are nodes too. The cut keeps the root, its `has` neighbours and its code first."""
@@ -1733,7 +1737,7 @@ def domain(conn: sqlite3.Connection, root: Target | None, max_nodes: int, *, why
     for key in keys:
         node = walk.rep[key]
         nodes[key] = DNode(key, node.kind, walk.label[key], 0 if key == target or root is None else 1, path=_path(node),
-                           line=node.line, source=_source(node))
+                           line=node.line, source=_source(node), uses=walk.count(key))
     edges: dict[tuple[str, str, str], DEdge] = {}
     for (a, b), heuristic in sorted(walk.has.items()):
         if a in nodes and b in nodes:
@@ -1753,15 +1757,10 @@ def domain(conn: sqlite3.Connection, root: Target | None, max_nodes: int, *, why
                     code_nodes.append(found)
                     first.append(found.id)
                 edges[(found.id, key, kind)] = DEdge(found.id, key, kind, "", heuristic)
-        else:
-            n = walk.count(key)
-            if n:
-                more_key = "more:" + key
-                nodes[more_key] = DNode(more_key, "more", f"{n} code", 1)
-                edges[(more_key, key, "stores")] = DEdge(more_key, key, "stores", "", False, count=n)
     if root is not None:
         _entry_points(walk, code_nodes, nodes, edges)
-    kept, kept_edges, more, dropped = cut(list(nodes.values()), list(edges.values()), max_nodes, first)
+    kept, kept_edges, more, dropped = cut(list(nodes.values()), list(edges.values()), max_nodes, first,
+                                          weight={key: nodes[key].uses for key in keys})
     if why:
         entity_nodes = [n for n in kept if n.key in walk.rep]
         docs, doc_edges, left = _docs(walk, entity_nodes, max(max_nodes - len(kept), 0))

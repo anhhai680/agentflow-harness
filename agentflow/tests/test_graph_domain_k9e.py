@@ -13,11 +13,11 @@ from conftest import PYTHON_CONFIG
 from test_graph_build import build, commit, make_repo, need_grammars, read, store_of
 from test_graph_languages import edges_of
 
-from agentflow import graph_store
+from agentflow import graph_store, graph_walk
 from agentflow.config import GraphPolicy, load_config
 from agentflow.graph_model import Edge, Node
 from agentflow.graph_resolve import entity_key, model_key, snake, table_key
-from agentflow.graph_walk import NO_ENTITY, Missing, Target, domain, entities, resolve
+from agentflow.graph_walk import NO_ENTITY, DEdge, DNode, Missing, Target, cut, domain, entities, resolve
 
 FIXTURES = Path(__file__).parent / "fixtures" / "graph"
 OWNERS_AND_STORES = "CREATE TABLE owners (id int);\nCREATE TABLE stores (id int);\n"
@@ -299,28 +299,50 @@ def table_ids(conn) -> dict[str, str]:
     return {n.name.removeprefix("table:"): n.id for n in graph_store.nodes_of(conn, "table", cap=100)}
 
 
-def test_a_target_draws_its_code_entry_points_and_count_nodes(tmp_path, cfg):
+def test_a_target_draws_its_code_entry_points_and_carries_uses(tmp_path, cfg):
     conn = opened(tmp_path, cfg, "k9e-prisma")
+    ids = table_ids(conn)
     sub = domain(conn, resolve(conn, "domain", "table:orders"), 150)
     kinds = {(n.kind, n.label) for n in sub.nodes}
     assert ("table", "orders") in kinds and ("symbol", "OrdersService.list") in kinds
     assert any(e.kind == "reaches" and e.count == 1 for e in sub.edges)  # the route reaches `list`
     reaching = [e for e in sub.edges if e.kind == "reaches"]
     assert [n.kind for n in sub.nodes if n.key == reaching[0].src] == ["route"]
-    assert [n.label for n in sub.nodes if n.kind == "more"] == []  # Customer has no code
+    assert not [n for n in sub.nodes if n.kind == "more" or n.key.startswith("more:")]
     assert {n.source for n in sub.nodes if n.kind == "table"} == {"schema"}
     assert [n.source for n in sub.nodes if n.kind in ("symbol", "route")] == ["", ""]
+    uses = {n.key: n.uses for n in sub.nodes}
+    assert uses[ids["orders"]] == 1 and uses[ids["Customer"]] == 0  # the target carries uses too
+    assert all(n.uses == 0 for n in sub.nodes if not n.source)  # code and routes carry none
 
 
-def test_all_entities_collapse_every_entitys_code(tmp_path, cfg):
+def test_all_entities_carry_their_count_and_draw_no_count_node(tmp_path, cfg):
     conn = opened(tmp_path, cfg, "k9e-prisma")
     sub = domain(conn, None, 150)
-    assert not [e for e in sub.edges if e.kind == "reaches"]
-    assert not [n for n in sub.nodes if n.kind in ("symbol", "route")]
     ids = table_ids(conn)
-    assert [(n.label, e.count, e.dst) for n in sub.nodes if n.kind == "more" for e in sub.edges if e.src == n.key] == [
-        ("1 code", 1, ids["orders"])]
-    assert sorted(e.kind for e in sub.edges if e.kind != "stores") == ["has"]
+    assert not [n for n in sub.nodes if n.kind == "more" or n.key.startswith("more:")]
+    assert not [e for e in sub.edges if e.kind == "stores"]  # no target: no code node, so no stores edge
+    assert not [e for e in sub.edges if e.kind == "reaches"]
+    assert sorted(e.kind for e in sub.edges) == ["has"]
+    walk = graph_walk._Domain(conn)
+    assert {n.key: n.uses for n in sub.nodes} == {n.key: walk.count(n.key) for n in sub.nodes}
+    assert {n.key: n.uses for n in sub.nodes}[ids["orders"]] == 1
+
+
+def test_all_entities_spend_no_slot_on_a_count_node(tmp_path, cfg):
+    conn = opened(tmp_path, cfg, "k9e-prisma")
+    ids = table_ids(conn)
+    sub = domain(conn, None, 2)
+    assert len(sub.nodes) == 2 and all(n.source for n in sub.nodes)  # two entities, not one entity + its count node
+    assert {n.key for n in domain(conn, None, 1).nodes} == {ids["orders"]}  # has 1 + uses 1 beats has 1 + uses 0
+
+
+def test_cut_weight_ranks_a_used_entity_above_a_better_connected_one():
+    a, b, c = (DNode(k, "table", k, source="schema") for k in ("a", "b", "c"))
+    edges = [DEdge("b", "c", "has", "", False)]
+    assert [n.key for n in cut([a, b, c], edges, 1, weight={"a": 5})[0]] == ["a"]
+    assert [n.key for n in cut([a, b, c], edges, 1)[0]] == ["b"]  # no weight: today's ranking
+    assert cut([a, b, c], edges, 2) == cut([a, b, c], edges, 2, weight=None) == cut([a, b, c], edges, 2, weight={})
 
 
 def test_a_joined_entity_and_table_are_one_node(tmp_path, cfg):

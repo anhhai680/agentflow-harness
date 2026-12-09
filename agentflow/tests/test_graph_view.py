@@ -369,6 +369,10 @@ def test_domain_without_a_target_draws_every_entity(domain_repo):
     repo = domain_repo
     status, body = ask(repo, repo.cfg, view="domain")
     assert status == 200 and {n["label"] for n in body["nodes"] if n["kind"] == "table"} >= {"orders", "Customer"}
+    by_label = {n["label"]: n for n in body["nodes"]}
+    assert by_label["orders"]["uses"] == 1 and by_label["Customer"]["uses"] == 0
+    assert not [n for n in body["nodes"] if n["kind"] == "more"]
+    assert "orders (used in 1 place)" in body["mermaid"]
     assert ask(repo, repo.cfg, view="domain", cluster="links")[0] == 200
 
 

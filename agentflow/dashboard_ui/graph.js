@@ -85,6 +85,9 @@ function dirExpand(state, node) {
 
 const entityRowsOf = (groups) => (groups || []).flatMap((g) => g.rows || []);
 
+// The Entity list's rows of the repository this page draws (a row of another repository, or one with no id, is not offered).
+const domainRows = () => entityRowsOf(((graphUi.lists || {}).entities || {}).groups).filter((r) => r.id && (!r.repo || r.repo === graphUi.repo));
+
 // The Domain query: the whole domain of the repository, or one entity's when `target` is a row the list holds (any other
 // target is dropped, never sent); `why` adds the documents that specify them.
 function domainQuery(choice, groups) {
@@ -458,8 +461,9 @@ const servedIds = (list) => new Set((list || []).map((s) => graphMemberId(typeof
 // The buttons of a node's panel. A view button's `go` is a choice `graphApiQuery` takes (with the node's key as target);
 // `copy` and `expand` act on the node; a repository's buttons name the repository and are disabled, with the reason, unless
 // this page serves its graph. A directory node (it has no key) offers "Expand" while fewer than EXPAND_MAX directories are
-// open (`expand`), else the button is disabled with EXPAND_FULL.
-function panelActions(node, served, live, expand) {
+// open (`expand`), else the button is disabled with EXPAND_FULL. In the Domain view (`domain` is `{target, rows}`), a listed
+// entity other than the target that is used in at least one place also offers "Show the N places", which draws its own domain.
+function panelActions(node, served, live, expand, domain) {
   if (!node) return [];
   if (node.kind === "dir") {
     const r = dirExpand({ expand: expand }, node);
@@ -481,6 +485,10 @@ function panelActions(node, served, live, expand) {
   if (node.kind === "route") out.push({ label: "Flow out", go: { view: "flow-out", target: k } });
   if (node.kind === "item") out.push({ label: "Trace", go: { view: "trace", target: k } });
   if (node.kind === "more" || node.kind === "call") return [];
+  if (domain && typeof node.source === "string" && node.source !== "" && Number.isInteger(node.uses) && node.uses > 0 &&
+      k !== domain.target && (domain.rows || []).some((r) => r.id === k)) {
+    out.push({ label: node.uses === 1 ? "Show the 1 place" : "Show the " + node.uses + " places", go: { entity: k } });
+  }
   out.push({ label: "Copy key", go: { copy: k } }, { label: "Expand", go: { expand: k } });
   return out;
 }
@@ -488,6 +496,11 @@ function panelActions(node, served, live, expand) {
 const graphPageId = (member) => ((graphUi.served.find((s) => graphMemberId(s.id) === member) || {}).id || null);
 
 function graphAct(go, node) {
+  if (go.entity !== undefined) {
+    const row = domainRows().find((r) => r.id === go.entity);
+    if (row) return graphSetEntity(row);
+    return;
+  }
   if (go.copy) return copyText(go.copy);
   if (go.expandDir) return graphExpandDir(node);
   if (go.expand) return graphExpand(node);
@@ -553,16 +566,19 @@ function relationNodes(node) {
 // is text. A later click wins: an answer for an earlier one is dropped.
 async function showPanel(node, host) {
   const mine = ++panelRequest;
-  const actions = panelActions(node, graphUi.served, graphUi.live, graphUi.expand);
+  const actions = panelActions(node, graphUi.served, graphUi.live, graphUi.expand,
+    graphUi.view === "domain" ? { target: graphUi.target, rows: domainRows() } : undefined);
   const buttons = actions.map((a) => el("button", { type: "button", text: a.label, disabled: a.disabled ? "disabled" : null, title: a.disabled || null,
     onclick: a.disabled ? null : () => graphAct(a.go, node) }));
   const key = panelKey(node);
   const relations = relationNodes(node);
+  const used = usesLine(node);
   const paint = (rows, note) => host.replaceChildren(
     el("div", { class: "graph-panel-head" }, el("span", { class: "chip", text: panelText(node.kind) }),
       el("button", { type: "button", text: "Close", "aria-label": "Close details", onclick: () => clearPanel(host) })),
     el("h3", { class: "graph-panel-title", text: mapLabel(node) }),
     ...(key ? [el("div", { class: "muted graph-panel-key", text: key })] : []),
+    ...(used ? [el("p", { class: "muted", text: used.charAt(0).toUpperCase() + used.slice(1) })] : []),
     panelTable(rows), ...(note ? [el("p", { class: "muted", text: note })] : []),
     ...relations,
     ...(buttons.length ? [el("div", { class: "graph-panel-actions" }, buttons)] : []));

@@ -247,7 +247,7 @@ def test_mermaid_of_hostile_labels_is_inert():
 
 
 K6_NODE_KEYS = {"id", "key", "kind", "label", "layer", "order", "group", "current"}
-K9_NODE_KEYS = {"leaves", "branches", "cut", "repo", "degree", "cluster", "seed", "attrs", "source", "why"}
+K9_NODE_KEYS = {"leaves", "branches", "cut", "repo", "degree", "cluster", "seed", "attrs", "source", "uses", "why"}
 
 
 def test_as_json_direction_and_node_keys():
@@ -596,9 +596,25 @@ def test_k9v_answers_are_unchanged_but_for_source_and_why():
     assert body["more"] == 0
 
 
-def test_a_table_and_a_state_node_carry_their_store_key_and_a_count_node_none():
-    nodes = [DNode("t:1", "table", "orders", source="schema"), DNode("s:1", "state", "cart", source="state"),
-             DNode("more:t:1", "more", "2 code")]
-    body = as_json(build(sub(nodes, [DEdge("more:t:1", "t:1", "stores", "", False, count=2)], view="domain")))
-    assert {n["kind"]: (n["key"], n["source"]) for n in body["nodes"]} == {
-        "table": ("t:1", "schema"), "state": ("s:1", "state"), "more": ("", "")}
+def test_a_domain_entity_carries_uses_and_its_label_stays_the_name():
+    nodes = [DNode("t:1", "table", "orders", source="schema", uses=3), DNode("s:1", "state", "cart", source="state")]
+    body = as_json(build(sub(nodes, [], view="domain")))
+    assert {n["key"]: (n["label"], n["source"], n["uses"]) for n in body["nodes"]} == {
+        "t:1": ("orders", "schema", 3), "s:1": ("cart", "state", 0)}
+    assert '["orders (used in 3 places)"]' in body["mermaid"] and '["cart"]' in body["mermaid"]
+
+
+def test_the_mermaid_mark_is_singular_for_one_and_cuts_a_long_name():
+    one = mermaid(build(sub([DNode("t:1", "table", "orders", source="schema", uses=1)], [], view="domain")))
+    assert '["orders (used in 1 place)"]' in one
+    long = mermaid(build(sub([DNode("t:1", "table", "x" * 120, source="schema", uses=12)], [], view="domain")))
+    quoted = next(line for line in long.splitlines() if "used in" in line).split('["', 1)[1].rsplit('"]', 1)[0]
+    assert len(quoted) <= 80 and quoted.endswith(" (used in 12 places)")
+
+
+def test_a_sibling_node_and_a_non_domain_node_carry_uses_zero():
+    here = node("r:route:a.cs#msg:x", "route", 0, label="here route")
+    theirs = replace(node("backend|r:symbol:b.cs#x", "symbol", 1, label="their symbol"), repo="backend")
+    out = as_json(build(sub([here, theirs], [edge(here.key, theirs.key)])))
+    assert [n["uses"] for n in out["nodes"]] == [0, 0]
+    assert "used in" not in out["mermaid"]
