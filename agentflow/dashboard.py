@@ -6,12 +6,14 @@ Routes:
   prints `http://127.0.0.1:<port>/#token=<token>`; the fragment never reaches the server or its log, and
   the page keeps the token in `sessionStorage`, so a reload works. Every other route needs the token.
 - `GET /ui/<name>.js`, the page's scripts, from a fixed list; they hold no run data, so they need no token.
-- `GET /api/info` (the harness name, the engine version the page shows in its header and the `graph` flags),
+- `GET /api/info` (the harness name, the engine version the page shows in its header, the `graph` flags and
+  `integrations`, `{github, azure_devops}`: the user file's switches read for that request),
   `GET /api/graph` (a diagram of the knowledge graph: `?view=repos|module|flow|trace|neighbours`, `&target=`, `&depth=`,
   `&max=`; `graph_view.py`), `GET /api/graph/node?id=` (the details panel's model of one store node),
   `GET /api/graph/card` (the repository's card), `GET /api/graph/choices?list=repos|dirs|entries|targets[&repo=]` (what the
   Graph tab's pickers offer) and `GET /api/runs/<id>/trace` (the trace of the run's backlog item, no parameters),
-  `GET /api/board` (every lane, or `?lane=<name>`), `GET /api/workflow`, `GET /api/agents`,
+  `GET /api/board` (every lane, or `?lane=<name>`; `parked` is the repository's parked line or null, and with GitHub
+  off no issue or Dependabot card and no note about them), `GET /api/workflow`, `GET /api/agents`,
   `GET /api/runs/<id>` (the run's facts, steps, actions, stage rail, time and cost; `?raw=1` adds its whole `state.json`), `GET /api/scorecard` (the Metrics tab's scorecard), `GET /api/metrics` (time and cost over
   the runs started in `?from=YYYY-MM-DD&to=YYYY-MM-DD`, this month by default, or `?all=1`; `&lane=<name>`
   narrows it; a bad date is a 400); `GET /api/lessons` (every lesson with its evidence and its target signal before
@@ -47,14 +49,16 @@ Routes:
   transcript as turns, in whole-line pages of at most `dashboard.artifact_max_kb`).
 - `POST /api/backlog` (add a card: `lane`, `fields`, `after`, `to_phase`), `POST /api/backlog/start` (`module` or
   `item`: `card:<id>`, `module:<id>`, a synced `issue:<number>` or a Dependabot `alert:<number>`; `confirm: true`
-  starts a backlog-file item whose status is `backlog`, which is refused with 409 without it) and
+  starts a backlog-file item whose status is `backlog`, which is refused with 409 without it; a parked repository, or
+  a pair this release does not run yet, is 409 `{error: <the line>}` first: `pipeline.start_refusal`) and
   `POST /api/backlog/remove` (`item`, a card only: a synced issue leaves Backlog when it is closed or loses its label,
   an alert group when Dependabot closes it). A start re-checks that the card is not blocked and has no
   duplicate (409 with the reason otherwise), answers 202 at once and runs the slow part (`flow.py run --detach`)
   on a worker thread, one start at a time. Nothing starts by itself: only these calls start work.
 - `POST /api/backlog/file` (a `backlog` pack: `op` `add` with `item`, `edit` with `id` and `fields`, `move` with
   `id` and `direction`, or `add_issue` with `number`, a synced module-lane issue's number: the server appends the
-  item `issue-<number>` from its cache, and the page sends nothing else; and always `sha256`, the board's
+  item `issue-<number>` from its cache, and the page sends nothing else, and is 404 with GitHub off; and always
+  `sha256`, the board's
   `backlog_sha256`) edits `backlog.yml` in the working tree and
   never commits. It answers 200 `{ok, sha256, notes}` (the file's new sha, and the lines about the claim of a `done`
   item an edit reopened), 409 when the file changed since the page read it or a `done`/`dropped` status meets a
@@ -66,7 +70,9 @@ Routes:
   and a live runner on the pack config picks it up when its next phase starts.
 - `GET /api/user-config` (Your settings: the user file's path, hash and allow-listed fields, `config_edit.
   user_form_fields`, plus `rescans`, whether a workspace change takes effect at once, and `repos`, each workspace
-  repository's `{id, name, path, saved}` with `path` written as the user file writes it), `POST /api/user-config/preview`
+  repository's `{id, name, path, saved}` with `path` written as the user file writes it, and `integrations`, the
+  switches, the `gh` sign-in state (only with GitHub on) and each Azure DevOps connection's facts from
+  `integrations.log`: `integrations_view.user_status`), `POST /api/user-config/preview`
   (which also answers `repos_added` and `repos_dropped`, the repositories a `workspace` scan key adds and drops)
   and `POST /api/user-config/save` with `base_sha256` and `changes` (form changes only: a body with `text` is a 400),
   and `GET /api/user-config/folders?path=~/...[&stat=1][&depth=N]` (the folder picker: the folders of one folder
@@ -87,7 +93,8 @@ Routes:
   own checkout path (`~/` when under the home directory) as `workspace.default` through the same check and save as
   `/api/user-config/save`, from the file's current hash (409 when it changes meanwhile), and answers the same.
 - `GET /api/repos`: every repository the server holds (`repo_context.repos_view`, from one snapshot: its id, name,
-  state, counts and load error, the skipped settings entries, the default's id, and `preferred`: the id the user's
+  state, counts and load error, `parked` (the line that says why a run cannot start, or null) and `hosts` (its forge
+  and tracker, null unless live), the skipped settings entries, the default's id, and `preferred`: the id the user's
   `workspace.default` names, or null), with no checkout path in it.
   The counts are cached for `repo_context.COUNTS_TTL_S` seconds per context object (`DashboardServer.counts`).
 - `/api/repos/<id>/<rest>` (GET and POST) is the legacy `/api/<rest>` served for the repository `<id>`: the id is
@@ -153,10 +160,13 @@ from agentflow import (
     folders,
     graph_view,
     hitl,
+    integrations,
     integrations_run,
+    integrations_view,
     layers,
     module_queue,
     pack,
+    pipeline,
     preflight,
     repo_context,
     repo_set,
@@ -750,15 +760,53 @@ def prepare(server: DashboardServer, ctx: RepoContext | None = None) -> list[str
     return settled
 
 
+def live_switches() -> integrations.Switches:
+    """The user file's host switches now; the engine defaults when the user file cannot be read (the page says so
+    through `user_config_error`)."""
+    try:
+        return integrations_run.switches()
+    except layers.LayerError:
+        return integrations.DEFAULT_SWITCHES
+
+
+def _github_synced_off(cfg: Config) -> Config:
+    """`cfg` with the issue and Dependabot syncs turned off, for a repository whose user switch for GitHub is off:
+    the refresh then makes no `gh` call and clears what those syncs cached."""
+    return replace(cfg, issues=replace(cfg.issues, sync_label=""), vuln=replace(cfg.vuln, sync=False))
+
+
+def _board_hosts(data: dict, ctx: RepoContext) -> dict:
+    """The board answer with the repository's `parked` line (None when usable) and, with GitHub off, no issue or
+    Dependabot card and no note about either: what `backlog.sync_issues` and `sync_alerts` cached is not shown."""
+    data["parked"] = repo_context.parked_line(ctx.cfg, ctx.repo)
+    if not live_switches().github:
+        data["backlog"] = [card for card in data["backlog"] if card.get("kind") not in ("issue", "alert")]
+        data["issues_note"] = data["alerts_note"] = ""
+    return data
+
+
+def _user_integrations() -> dict:
+    """`GET /api/user-config`'s `integrations` object: the switches and connections now, the newest facts of
+    `integrations.log` and, with GitHub on, one bounded `gh auth status` (nothing from `gh` with it off)."""
+    on = live_switches()
+    try:
+        connections = layers.load_user_settings().azure_devops.get("connections")
+    except layers.LayerError:
+        connections = None
+    gh = doctor.gh_sign_in(Path.home()) if on.github else None
+    return integrations_view.user_status(on, connections, integrations_view.read_log() if on.azure_devops else [], gh)
+
+
 def _refresh(snap: Snapshot, ctx: RepoContext) -> None:
     try:
-        if module_queue.backlog_settings(ctx.cfg):
-            backlog.refresh(ctx.cfg, ctx.repo)
+        cfg = ctx.cfg if live_switches().github else _github_synced_off(ctx.cfg)
+        if module_queue.backlog_settings(cfg):
+            backlog.refresh(cfg, ctx.repo)
         else:
-            if ctx.cfg.issues.sync_label:
-                backlog.sync_issues(ctx.cfg, ctx.repo)
-            if backlog._alerts_on(ctx.cfg):
-                backlog.sync_alerts(ctx.cfg, ctx.repo)
+            if cfg.issues.sync_label:
+                backlog.sync_issues(cfg, ctx.repo)
+            if backlog._alerts_on(cfg):
+                backlog.sync_alerts(cfg, ctx.repo)
     except Exception as exc:  # a failed round must not end the loop or stop another repository; the next one tries again
         _say(snap, ctx, f"backlog refresh failed: {doctor.printable(exc)}")
     try:  # its own try: a failed backlog round must not skip it, and it must not stop the loop
@@ -1006,7 +1054,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._ctx = None
                 if self.command == "GET" and path == USER_ROUTES[0]:
                     self._json(200, {**config_edit.user_form_fields(), "rescans": self.server.workspace,
-                                     "repos": user_repos(snap)})
+                                     "repos": user_repos(snap), "integrations": _user_integrations()})
                 elif self.command == "GET" and path == USER_FOLDERS:
                     self._user_folders(parse_qs(parts.query, keep_blank_values=True, errors="surrogateescape"))
                 elif self.command == "POST" and path not in (USER_ROUTES[0], USER_FOLDERS):
@@ -1076,17 +1124,19 @@ class _Handler(BaseHTTPRequestHandler):
             if lane is not None and lane not in self._ctx.cfg.lanes:
                 self._error(404, f"unknown lane {lane!r}")
                 return
-            self._json(200, board(self._ctx.repo, self._ctx.cfg, lane))
+            self._json(200, _board_hosts(board(self._ctx.repo, self._ctx.cfg, lane), self._ctx))
         elif path == "/api/info":  # needs no repository: the user settings answer when there is no config
             ctx = self._ctx
             settings = ctx.cfg.dashboard if ctx is not None and ctx.cfg is not None else self._snap.user.dashboard
             refresh, shown = info_numbers(settings)
             graph = (graph_view.info(ctx.repo, ctx.cfg) if ctx is not None and ctx.cfg is not None
                      else {"enabled": False, "repos": False})
+            on = live_switches()
             self._json(200, {"name": "agentflow-harness", "version": pack.ENGINE_VERSION,
                              "board_refresh_s": refresh, "done_shown": shown,
                              "inbox_legacy": isinstance(settings, dict) and settings.get("inbox_legacy") is True,
-                             "graph": graph})
+                             "graph": graph,
+                             "integrations": {"github": on.github, "azure_devops": on.azure_devops}})
         elif path == "/api/graph":  # a blank value counts, so the shared parse is not used
             status, body = graph_view.diagram(self._ctx.repo, self._ctx.cfg,
                                               parse_qs(urlsplit(self.path).query, keep_blank_values=True))
@@ -1308,6 +1358,9 @@ class _Handler(BaseHTTPRequestHandler):
                                    _text(body, "to_phase"))
                 self._json(200, {"ok": True, "key": f"card:{item.id}", "id": item.id})
             elif path == "/api/backlog/file":
+                if body.get("op") == "add_issue" and not live_switches().github:  # a GitHub part, hidden with it off
+                    self._error(404, "not found")
+                    return
                 new_sha, notes = _file_edit(ctx.cfg, ctx.repo, body)
                 self._json(200, {"ok": True, "sha256": new_sha, "notes": notes})
             elif path == "/api/backlog/start":
@@ -1315,6 +1368,10 @@ class _Handler(BaseHTTPRequestHandler):
                 confirm = body.get("confirm", False)
                 if not isinstance(confirm, bool):
                     raise BadRequest("confirm must be true or false")
+                number = key.partition(":")[2] if key.startswith("issue:") else ""
+                refusal_line = pipeline.start_refusal(ctx.cfg, ctx.repo, {"issue": number} if number else {})
+                if refusal_line is not None:  # a parked repository, or a pair this release does not run yet
+                    raise backlog.Refused(refusal_line)
                 job = backlog.begin_start(ctx.cfg, ctx.repo, key, confirm=confirm)
                 thread = threading.Thread(target=self._start_worker, args=(job, ctx), daemon=True)
                 self.server.starts.append(thread)

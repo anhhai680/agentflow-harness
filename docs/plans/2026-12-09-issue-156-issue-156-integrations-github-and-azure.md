@@ -644,7 +644,7 @@ Expected: PASS; `All checks passed!`
 - Consumes: `integrations_run.switches/parked`, `pipeline.start_refusal`, `doctor.gh_sign_in`, `parse_connections`.
 - Produces: C7's read answers; `integrations_view.user_status`, `log_path`, `read_log`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_info_carries_integrations` — `GET /api/info` → `"integrations": {"github": true, "azure_devops": false}`; after the user file turns Azure on, the next request says `true` with no restart.
   - `test_repos_rows_parked_and_hosts` — an Azure Repos repository with Azure off → `parked == PARKED_LINE["azure_devops"]`, `hosts == {"forge": "azure_repos", "tracker": "azure_boards"}`; a GitHub one → `parked is None`.
   - `test_backlog_parked` — `/api/backlog` → `"parked"` equals the same value.
@@ -653,14 +653,14 @@ Expected: PASS; `All checks passed!`
   - `test_github_off_hides_github_parts` — GitHub off: `_refresh` logs no `gh` call; `/api/backlog` holds no issue card; `add_issue` → 404.
   - `test_refresh_with_github_off_imports_no_github_module` — in a subprocess: load the dashboard server for a repository with GitHub off, run `refresh_once`, `status`, `/api/info`: `forge_github`/`tracker_github` not in `sys.modules`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_dashboard.py agentflow/tests/test_repo_context.py -k "integrations or parked or start_refused or github_off"`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_dashboard.py agentflow/tests/test_repo_context.py agentflow/tests/test_workspace_view.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`

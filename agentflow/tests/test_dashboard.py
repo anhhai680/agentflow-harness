@@ -143,7 +143,8 @@ def test_info_names_the_engine_version(dash):
     assert status == 200 and headers["content-type"].startswith("application/json")
     assert json.loads(body) == {"name": "agentflow-harness", "version": pack.ENGINE_VERSION, "board_refresh_s": 2.0,
                                "inbox_legacy": False, "done_shown": 10,
-                               "graph": {"enabled": False, "repos": False, "freshness": None}}
+                               "graph": {"enabled": False, "repos": False, "freshness": None},
+                               "integrations": {"github": True, "azure_devops": False}}
     assert dash.get("/api/info", token=None)[0] == 403
     page = page_source()
     assert 'id="version"' in page and "/api/info" in page
@@ -2911,7 +2912,8 @@ def test_with_no_default_a_legacy_route_is_404_and_info_still_answers(empty_dash
     status, _, body = empty_dash.get("/api/info")
     assert status == 200 and payload(body) == {"name": "agentflow-harness", "version": pack.ENGINE_VERSION,
                                                 "board_refresh_s": 2.0, "inbox_legacy": False, "done_shown": 10,
-                                                "graph": {"enabled": False, "repos": False}}
+                                                "graph": {"enabled": False, "repos": False},
+                                                "integrations": {"github": True, "azure_devops": False}}
     assert empty_dash.get("/api/workflow")[0] == 404
     assert empty_dash.post("/api/backlog", {"lane": "feature"})[0] == 404
     assert empty_dash.get("/api/board", token=None)[0] == 403  # the token is still checked first
@@ -4797,3 +4799,196 @@ def test_cards_and_details_render_with_github_off(flow_repo):
     flow_repo.cfg.switches = integrations.Switches(github=True, azure_devops=False)
     (card,) = views.board(flow_repo.root, flow_repo.cfg)["cards"]
     assert card["pr_link"] == "https://github.com/acme/repo/pull/42"
+
+
+# --------------------------------------------------------------------------- integrations: the read side (issue-156, A2 C7)
+
+AZURE_URL = "https://dev.azure.com/contoso/Fabrikam"
+AZURE_ORIGIN = AZURE_URL + "/_git/repo"
+
+
+def write_user(text: str) -> None:
+    from conftest import user_config_file
+
+    user_config_file().write_text(text, encoding="utf-8")
+
+
+def azure_user(github: bool = True) -> None:
+    write_user(f"github:\n  enabled: {str(github).lower()}\nazure_devops:\n  enabled: true\n  connections:\n"
+               f"    - url: {AZURE_URL}\n      token: keychain\n")
+
+
+def azure_repos(dash, monkeypatch) -> None:
+    """`dash`'s repository becomes an Azure Repos one: the pair on its config and an Azure `origin`."""
+    from agentflow import integrations, integrations_run
+
+    monkeypatch.setattr(integrations_run, "_ORIGINS", {})  # the origin is read once per path per process
+    run_git(dash.flow.root, "remote", "set-url", "origin", AZURE_ORIGIN)
+    dash.server.cfg = dataclasses.replace(dash.server.cfg, hosts=integrations.Hosts("azure_repos", "azure_boards"))
+
+
+def test_info_carries_integrations(dash):
+    assert payload(dash.get("/api/info")[2])["integrations"] == {"github": True, "azure_devops": False}
+    azure_user()
+    assert payload(dash.get("/api/info")[2])["integrations"] == {"github": True, "azure_devops": True}  # no restart
+    write_user("github:\n  enabled: false\nazure_devops:\n  enabled: true\n")
+    assert payload(dash.get("/api/info")[2])["integrations"] == {"github": False, "azure_devops": True}
+    write_user("github: [unclosed")  # a user file that cannot be read: the engine defaults
+    assert payload(dash.get("/api/info")[2])["integrations"] == {"github": True, "azure_devops": False}
+
+
+def test_backlog_parked(dash, monkeypatch):
+    from agentflow.integrations import PARKED_LINE
+
+    assert payload(dash.get("/api/board")[2])["parked"] is None
+    azure_repos(dash, monkeypatch)  # Azure DevOps stays off
+    assert payload(dash.get("/api/board")[2])["parked"] == PARKED_LINE["azure_devops"]
+    azure_user()
+    assert payload(dash.get("/api/board")[2])["parked"] is None  # a connection matches: usable
+
+
+def test_start_refused_409(idash, monkeypatch):
+    from agentflow.integrations import NOT_YET_FORGE, PARKED_LINE
+    from agentflow.state import list_runs
+
+    azure_repos(idash, monkeypatch)  # Azure DevOps stays off
+    code, _, body = idash.post("/api/backlog/start", {"item": "issue:12"})
+    assert code == 409 and payload(body) == {"error": PARKED_LINE["azure_devops"]}
+    azure_user()  # usable now, but its runs are not built yet
+    code, _, body = idash.post("/api/backlog/start", {"item": "issue:12"})
+    assert code == 409 and payload(body) == {"error": NOT_YET_FORGE}
+    settle(idash)
+    assert idash.fake.calls == [] and list_runs(idash.flow.root) == []  # nothing started, no card marked
+
+
+def test_start_goes_on_for_a_usable_repository(idash):
+    assert idash.post("/api/backlog/start", {"item": "issue:12"})[0] == 202
+    settle(idash)
+
+
+def test_github_off_hides_github_parts(idash, tmp_path):
+    from agentflow.dashboard import refresh_once
+
+    log = tmp_path / "gh.log"
+    assert {"issue:12", "issue:14"} <= set(backlog_of(idash))
+    write_user("github:\n  enabled: false\nazure_devops:\n  enabled: true\n")
+    board = payload(idash.get("/api/board")[2])
+    assert [c["key"] for c in board["backlog"] if c["kind"] in ("issue", "alert")] == []
+    assert board["issues_note"] == "" and board["alerts_note"] == ""
+    log.unlink(missing_ok=True)
+    refresh_once(idash.server)
+    assert not log.exists()  # no `gh` call: neither the issues, nor the alerts, nor anything else
+    code, _, body = idash.post("/api/backlog/file", {"op": "add_issue", "number": "12", "sha256": "0" * 64})
+    assert (code, payload(body)) == (404, {"error": "not found"})
+    write_user("")  # GitHub on again: the issues come back with the next refresh
+    refresh_once(idash.server)
+    assert {"issue:12", "issue:14"} <= set(backlog_of(idash))
+
+
+def test_a_refresh_with_github_off_syncs_no_issue_and_no_alert(idash, monkeypatch):
+    from agentflow.dashboard import refresh_once
+
+    seen = []
+    monkeypatch.setattr(backlog, "refresh", lambda cfg, repo: seen.append((cfg.issues.sync_label, cfg.vuln.sync)))
+    refresh_once(idash.server)
+    write_user("github:\n  enabled: false\nazure_devops:\n  enabled: true\n")
+    refresh_once(idash.server)  # `backlog.refresh` still runs (claims, the base branch), told to sync neither
+    assert seen == [("agentflow", False), ("", False)]
+    idash.flow.configure({"issues": {"sync_label": "agentflow"}, "vuln": {"sync": True}, "dashboard": {"backlog": None}})
+    idash.server.cfg = idash.flow.cfg
+    monkeypatch.setattr(backlog, "sync_alerts", lambda cfg, repo: pytest.fail("Dependabot sync with GitHub off"))
+    monkeypatch.setattr(backlog, "sync_issues", lambda cfg, repo: pytest.fail("issue sync with GitHub off"))
+    refresh_once(idash.server)  # a pack with no backlog block calls neither
+
+
+def integration_lines(*lines) -> None:
+    from agentflow import integrations_view
+
+    path = integrations_view.log_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(line if isinstance(line, str) else json.dumps(line) + "\n" for line in lines),
+                    encoding="utf-8")
+
+
+def test_user_config_integrations_object(dash, gh, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))  # the fake keychain tools write under it
+    keychain = tmp_path / ".fake-keychain" / "calls.jsonl"
+
+    def asked() -> dict:
+        status, _, body = dash.get("/api/user-config")
+        assert status == 200
+        return payload(body)["integrations"]
+
+    github = asked()["github"]  # GitHub on: one bounded `gh auth status`
+    assert github["enabled"] is True and github["gh"] in ("signed_in", "signed_out", "no_gh")
+    assert github["gh"] == "signed_in" and [json.loads(line) for line in gh.read_text().splitlines()] == [["auth", "status"]]
+    monkeypatch.setenv("FAKE_GH_FAIL", "1")
+    assert asked()["github"]["gh"] == "signed_out"
+    assert asked()["azure_devops"] == {"enabled": False, "connections": []}
+
+    write_user("github:\n  enabled: false\nazure_devops:\n  enabled: true\n  connections:\n"
+               f"    - url: {AZURE_URL}\n      token: keychain\n    - url: https://dev.azure.com/other\n      token: file\n"
+               "      git_auth: pat\n    - url: not-a-url\n")
+    gh.unlink()
+    integration_lines(
+        {"event": "ado_token_replaced", "org": "contoso", "at": "2026-12-01T10:00:00+00:00", "scopes": ["Code", "Build"]},
+        "this is not json\n",
+        {"event": "ado_connection_tested", "org": "contoso", "at": "2026-12-02T10:00:00+00:00", "ok": True,
+         "scopes": ["Code", "Build", "Work Items", "<b>x</b>"]},
+        {"event": "ado_token_replaced", "org": "other", "at": "2026-12-03T10:00:00+00:00", "scopes": ["Code"]},
+        {"event": "ado_token_removed", "org": "other", "at": "2026-12-04T10:00:00+00:00"},
+        [1, 2, 3])
+    answer = asked()
+    assert answer["github"] == {"enabled": False, "gh": None} and not gh.exists()  # GitHub off: `gh` never runs
+    assert answer["azure_devops"] == {"enabled": True, "connections": [
+        {"index": 0, "url": AZURE_URL, "token": "keychain", "git_auth": "credential_manager", "stored": True,
+         "checked_at": "2026-12-02T10:00:00+00:00", "scopes": ["Code", "Build", "Work Items"]},
+        {"index": 1, "url": "https://dev.azure.com/other", "token": "file", "git_auth": "pat", "stored": False,
+         "checked_at": None, "scopes": None}]}
+    assert not keychain.exists()  # the page's facts come from the log, never from the keychain
+    write_user("github:\n  enabled: true\nazure_devops:\n  enabled: false\n  connections:\n"
+               f"    - url: {AZURE_URL}\n")
+    assert asked()["azure_devops"] == {"enabled": False, "connections": []}
+
+
+def test_the_integrations_log_is_untrusted(tmp_path):
+    from agentflow import integrations_view
+
+    assert integrations_view.read_log() == []  # no file
+    path = integrations_view.log_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'{"event": "ok"}\n\xff\xfe not utf-8\n[1]\n"text"\n' + b"[" * 100000 + b'\n{"event": "two"}\n')
+    assert integrations_view.read_log() == [{"event": "ok"}, {"event": "two"}]
+    path.unlink()
+    path.symlink_to(tmp_path)  # a symlink, and then a folder: both read as no log
+    assert integrations_view.read_log() == []
+
+
+def test_refresh_with_github_off_imports_no_github_module(dash):
+    """With GitHub off, a refresh, `status` and the read routes never load a GitHub module (a process with no
+    `gh` should not even import it)."""
+    write_user("github:\n  enabled: false\nazure_devops:\n  enabled: true\n")
+    code = (
+        f"import sys, threading, http.client, json; sys.path.insert(0, {str(AGENTFLOW.parent)!r})\n"
+        "from pathlib import Path\n"
+        "from agentflow import dashboard, flow\n"
+        "from agentflow.config import load_config\n"
+        "repo, cfg_path = Path(sys.argv[1]), Path(sys.argv[2])\n"
+        "server = dashboard.make_server(repo, load_config(cfg_path), '127.0.0.1', 0, 'k' * 40)\n"
+        "dashboard.refresh_once(server)\n"
+        "threading.Thread(target=server.serve_forever, daemon=True).start()\n"
+        "for path in ('/api/info', '/api/board', '/api/repos'):\n"
+        "    conn = http.client.HTTPConnection('127.0.0.1', server.server_address[1], timeout=20)\n"
+        "    conn.request('GET', path, headers={'X-Agentflow-Token': 'k' * 40})\n"
+        "    response = conn.getresponse()\n"
+        "    assert response.status == 200, (path, response.status, response.read())\n"
+        "    response.read()\n"
+        "server.close()\n"
+        "if flow.main(['status', '--config', str(cfg_path)]) != 0:\n"
+        "    raise SystemExit('status failed')\n"
+        "print(sorted(m for m in sys.modules if m in ('agentflow.forge_github', 'agentflow.tracker_github')))\n"
+    )
+    done = subprocess.run([sys.executable, "-I", "-c", code, str(dash.flow.root), str(dash.flow.cfg.path)],
+                          cwd=dash.flow.root, capture_output=True, text=True, timeout=180, env=dict(os.environ))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip().splitlines()[-1] == "[]"

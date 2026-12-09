@@ -512,8 +512,11 @@ def test_repos_view(tmp_path):
     assert [r["state"] for r in rows] == ["live", "not_set_up", "error", "missing"]
     assert [r["name"] for r in rows] == ["live", "bare", "broken", "left"]
     for row in rows:
-        assert set(row) == {"id", "name", "state", "pack_version", "waiting", "active", "failed", "error"}
+        assert set(row) == {"id", "name", "state", "pack_version", "waiting", "active", "failed", "error", "parked",
+                            "hosts"}
         assert (row["waiting"], row["active"], row["failed"]) == (0, 0, 0)
+    assert [r["hosts"] for r in rows] == [{"forge": "github", "tracker": "github"}, None, None, None]
+    assert [r["parked"] for r in rows] == [None, None, None, None]
     assert [r["pack_version"] for r in rows] == [2, None, None, None]
     assert rows[2]["error"] and [r["error"] for r in rows[:2] + rows[3:]] == [None, None, None]
     text = json.dumps(view)
@@ -722,3 +725,35 @@ def test_repos_view_takes_its_counts_from_the_callable_it_is_given(tmp_path):
     ctx = RepoContext("one", "one", tmp_path, cfg=None, state="not_set_up")
     view = repo_context.repos_view([ctx], [], None, None, count=lambda c: {"waiting": 7, "active": 1, "failed": 2})
     assert (view["repos"][0]["waiting"], view["repos"][0]["active"], view["repos"][0]["failed"]) == (7, 1, 2)
+
+
+# --------------------------------------------------------------------------- parked and hosts (issue-156, A2 C7)
+
+
+def test_repos_rows_parked_and_hosts(tmp_path):
+    from agentflow.integrations import PARKED_LINE
+    from agentflow.tests.conftest import run_git
+
+    azure = make_repo(tmp_path, "azure")
+    run_git(azure, "remote", "add", "origin", "https://dev.azure.com/contoso/Fabrikam/_git/azure")
+    hub = make_repo(tmp_path, "hub")
+    run_git(hub, "remote", "add", "origin", "https://github.com/acme/hub.git")
+    bare = make_repo(tmp_path, "bare", with_pack=False)
+    contexts = repo_context.reconcile({}, found(azure, hub, bare))  # Azure DevOps is off by default
+    rows = {r["name"]: r for r in repo_context.repos_view(contexts.values(), [], None, None)["repos"]}
+    assert rows["azure"]["parked"] == PARKED_LINE["azure_devops"]
+    assert rows["azure"]["hosts"] == {"forge": "azure_repos", "tracker": "azure_boards"}
+    assert rows["hub"]["parked"] is None and rows["hub"]["hosts"] == {"forge": "github", "tracker": "github"}
+    assert rows["bare"]["parked"] is None and rows["bare"]["hosts"] is None
+    text = json.dumps(rows)
+    assert "contoso" not in text and str(azure.resolve()) not in text  # no URL and no path
+
+
+def test_a_repos_row_is_not_parked_when_the_user_file_cannot_be_read(tmp_path):
+    from agentflow.tests.conftest import user_config_file
+
+    repo = make_repo(tmp_path, "hub")
+    ctx = ctx_of(repo)
+    user_config_file().write_text("github: [unclosed", encoding="utf-8")
+    (row,) = repo_context.repos_view([ctx], [], None, "unreadable")["repos"]
+    assert row["parked"] is None and row["hosts"] == {"forge": "github", "tracker": "github"}
