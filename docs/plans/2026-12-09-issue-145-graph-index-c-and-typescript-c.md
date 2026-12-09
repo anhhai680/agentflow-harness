@@ -859,7 +859,7 @@ Expected: PASS
     `resolved` (computed when None) is merged as `replace(facts, calls=(*facts.calls, *resolved.calls))` before the
     HTTP edges (`_call_targets`). Nothing else in `resolve` changes.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 from test_graph_resolve import Idx
@@ -964,19 +964,19 @@ def test_a_resolved_call_gets_the_references_edge_to_the_route():
 (Check `Route`'s field order at `graph_model.py:146` before you rely on the positional call above, and use keywords
 if it differs.)
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_consts.py --import-mode=prepend -q`
 Expected: FAIL with `ImportError: cannot import name 'Resolved'`
 
-- [ ] **Step 3: Implement the keys, `Resolved`, `resolved_calls`, `derived_wants` and the merge in `resolve`**
+- [x] **Step 3: Implement the keys, `Resolved`, `resolved_calls`, `derived_wants` and the merge in `resolve`**
 
-- [ ] **Step 4: Run the new tests and the existing resolve tests unchanged**
+- [x] **Step 4: Run the new tests and the existing resolve tests unchanged**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_consts.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve_node.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 1
 
