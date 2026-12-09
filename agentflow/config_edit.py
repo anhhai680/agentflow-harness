@@ -1309,10 +1309,11 @@ def _prune_empty(text: str, key: tuple[str, ...]) -> str:
     return text
 
 
-def _without_user_fields(data: dict) -> dict:
-    """`data` with every allow-listed leaf taken out, and each parent on the way that is left empty or null."""
+def _without_user_fields(data: dict, extra: Sequence[tuple[str, ...]] = ()) -> dict:
+    """`data` with every allow-listed leaf (and each `extra` key) taken out, and each parent on the way that is left
+    empty or null."""
     out = copy.deepcopy(data)
-    for key in USER_FIELD_KEYS:
+    for key in (*USER_FIELD_KEYS, *extra):
         _drop(out, key)
         for depth in range(len(key) - 1, 0, -1):
             present, parent = _get(out, key[:depth])
@@ -1337,12 +1338,19 @@ def propose_user(base_sha256: str, changes: list, packs: UserPacks = (), path: P
     loads with the file on disk, and there `validate` must find no error at a key that had none with the file on disk
     (as a run's reload and `agentflow validate` would see it); an issue names that repository, and the real file,
     never the temporary one."""
+    return _propose_user(base_sha256, changes, packs, path, {})
+
+
+def _propose_user(base_sha256: str, changes: list, packs: UserPacks, path: Path | None,
+                  extra: dict[tuple[str, ...], dict]) -> Proposal:
+    """`propose_user`, with `extra` (key -> field definition) allowed besides the Your settings fields: the keys only
+    a command writes (`append_calls`), never the page."""
     path = _user_path(path)
     current, digest, _ = read_user(path)
     if base_sha256 != digest:
         raise Conflict(_USER_CONFLICT)
     _changes_list(changes)
-    allowed = set(USER_FIELD_KEYS)
+    allowed = set(USER_FIELD_KEYS) | set(extra)
     for change in changes:
         if not isinstance(change, dict) or set(change) != {"key", "value"}:
             raise EditError("each change is an object with exactly key and value")
@@ -1351,7 +1359,7 @@ def propose_user(base_sha256: str, changes: list, packs: UserPacks = (), path: P
             raise Refused(f"{key!r} is not a personal setting this page can change; edit your user config by hand")
     data = _parse_user(current, path)
     lay, _ = _user_layers(path, current, data)
-    index = {tuple(f["key"]): f for section in _user_catalog() for f in section["fields"]}
+    index = {tuple(f["key"]): f for section in _user_catalog() for f in section["fields"]} | extra
     _, listed = _get(data, ("workspace", "roots"))
     listed = listed if isinstance(listed, list) else []
     for change in changes:
@@ -1375,7 +1383,7 @@ def propose_user(base_sha256: str, changes: list, packs: UserPacks = (), path: P
             new_text = _prune_empty(new_text, tuple(change["key"]))
     if len(new_text.encode("utf-8")) > MAX_TEXT:
         raise EditError(f"your user config would be larger than {MAX_TEXT} bytes")
-    if _without_user_fields(data) != _without_user_fields(_parse_user(new_text, path)):
+    if _without_user_fields(data, tuple(extra)) != _without_user_fields(_parse_user(new_text, path), tuple(extra)):
         raise Refused("the change would touch more of your user config than its personal settings; edit it by hand")
     issues = _check_user_text(path, new_text, packs)
     diff = "".join(difflib.unified_diff(current.splitlines(keepends=True), new_text.splitlines(keepends=True),
@@ -1494,3 +1502,52 @@ def save_user(proposal: Proposal, path: Path | None = None) -> str:
             Path(temp).unlink(missing_ok=True)
             raise
     return sha256(proposal.text)
+
+
+_CALLS_KEY = ("workspace", "calls")
+_CALLS_FIELD = {"key": list(_CALLS_KEY), "label": "workspace.calls", "kind": "list", "optional": True}
+
+
+def append_calls(lines: Sequence[str], path: Path | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Append `<consumer> -> <provider>` lines to the user file's `workspace.calls`; `(added, already there)`, each in
+    the order given. It is the one writer of that list outside a hand edit (the Settings page never writes it): the
+    lines go through `propose_user` and `save_user`, so a comment is kept, no symlink is followed and a change made
+    meanwhile is a `Conflict`. A line is checked as `layers.workspace_settings` checks it and counts as there when its
+    normalised pair is; all or nothing: a bad line (named by its 1-based position, never its text) or a result past
+    `layers.MAX_WORKSPACE_ENTRIES` is an `EditError` with nothing written. Inside a run (`AGENTFLOW_RUN` or
+    `AGENTFLOW_GRAPH_SNAPSHOT` set) it is `Refused` first."""
+    for name in ("AGENTFLOW_RUN", "AGENTFLOW_GRAPH_SNAPSHOT"):
+        if name in os.environ:
+            raise Refused(f"workspace.calls cannot be changed inside an agentflow run ({name} is set)")
+    path = _user_path(path)
+    text, digest, _ = read_user(path)
+    data = _parse_user(text, path)
+    _, existing = _get(data, _CALLS_KEY)
+    kept = [entry for entry in existing if isinstance(entry, str)] if isinstance(existing, list) else []
+    have: set[tuple[str, str]] = set()
+    for entry in kept:
+        try:
+            have.update(layers._call_lines([entry]))
+        except layers.LayerError:  # a hand-written entry that does not load: kept as it is, compared as nothing
+            continue
+    added: list[str] = []
+    already: list[str] = []
+    fresh: list[str] = []
+    for position, line in enumerate(lines, 1):
+        try:
+            pair = layers._call_lines([line])[0]
+        except layers.LayerError as exc:
+            raise EditError(f"line {position}: every entry is `<consumer> -> <provider>`") from exc
+        if pair in have:
+            already.append(line)
+            continue
+        have.add(pair)
+        added.append(line)
+        fresh.append(f"{pair[0]} -> {pair[1]}")
+    if added:
+        merged = [*kept, *fresh]
+        if len(merged) > layers.MAX_WORKSPACE_ENTRIES:
+            raise EditError(f"workspace.calls would hold {len(merged)} entries; at most {layers.MAX_WORKSPACE_ENTRIES}")
+        proposal = _propose_user(digest, [{"key": list(_CALLS_KEY), "value": merged}], (), path, {_CALLS_KEY: _CALLS_FIELD})
+        save_user(proposal, path)
+    return tuple(added), tuple(already)

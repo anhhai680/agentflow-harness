@@ -722,7 +722,7 @@ git commit -m "Follow a flow across a declared gateway's rewrite"
 
 Security (security-and-hardening): `confirm` writes only the user file, through `save_user` (no symlink followed, `Conflict` on a concurrent edit); it opens no sibling store, runs no relink, takes no refresh lock (Decision 66). `agents.GRAPH_READ` does not gain `links`; `graph_mcp` gains no tool.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_config_edit.py
@@ -764,18 +764,18 @@ def test_links_is_no_read_only_graph_command_and_no_mcp_tool():
     assert not any("links" in t["name"] for t in graph_mcp.TOOLS)   # use graph_mcp's real tool list name
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py agentflow/tests/test_graph_links_gateway.py -k "append_calls or propose or confirm or links_" --import-mode=prepend -q`
 Expected: FAIL (`append_calls` not defined; `invalid choice: 'links'`)
 
-- [ ] **Step 3: Implement** as Interfaces says. `cmd_graph` handles `links` first: the in-run refusal (exit 2) before anything is read; then `graph_workspace.enabled()`, then `graph_links.load(links_path())` (missing file → the no-links sentence; `graph_store.Unusable` → exit 1), then drop pairs declared now (`(line.consumer, line.provider)` of `call_lines()`). `confirm` validates every id against `[0-9a-f]{6}` and the current list (absent or held by two pairs → exit 2) before `append_calls`.
+- [x] **Step 3: Implement** as Interfaces says. `cmd_graph` handles `links` first: the in-run refusal (exit 2) before anything is read; then `graph_workspace.enabled()`, then `graph_links.load(links_path())` (missing file → the no-links sentence; `graph_store.Unusable` → exit 1), then drop pairs declared now (`(line.consumer, line.provider)` of `call_lines()`). `confirm` validates every id against `[0-9a-f]{6}` and the current list (absent or held by two pairs → exit 2) before `append_calls`.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: the command of Step 2 without `-k`. Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/config_edit.py agentflow/graph_report.py agentflow/flow.py agentflow/tests/test_config_edit.py agentflow/tests/test_graph_links_gateway.py

@@ -501,3 +501,190 @@ def test_flow_json_adds_no_field(make, capsys):
         assert len({frozenset(item) for item in crossed[kind]}) == 1   # one shape, the same as before K9d-topology
     assert set(crossed["nodes"][0]) == {"id", "repo", "kind", "label", "path", "line", "key", "layer", "leaves", "branches", "cut"}
     assert set(crossed["edges"][0]) == {"src", "src_repo", "dst", "dst_repo", "kind", "confidence", "proposed", "grain", "evidence"}
+
+
+# --- `graph links propose|confirm` (Task 9) ---
+
+LINES = ("gateway -> bff", "frontend -> gateway")
+
+
+def _links_cli(capsys, repo, *argv):
+    from test_graph_k9d import cli
+
+    return cli(capsys, repo, "links", *argv)
+
+
+def _ids(capsys, repo):
+    """`{line: id}` of what `propose --json` lists now."""
+    import json
+
+    code, out = _links_cli(capsys, repo, "propose", "--json")
+    assert code == 0, out
+    return {p["line"]: p["n"] for p in json.loads(out)["proposals"]}
+
+
+def _user_calls():
+    import yaml
+    from conftest import user_config_file
+
+    return (yaml.safe_load(user_config_file().read_text(encoding="utf-8")).get("workspace") or {}).get("calls")
+
+
+def test_propose_text_and_json(make, capsys):   # success criterion 3
+    import json
+    import re
+
+    topo = make(calls=())
+    code, out = _links_cli(capsys, topo.repos["frontend"], "propose", "--json")
+    reply = json.loads(out)
+    assert code == 0 and set(reply) == {"proposals", "more", "unmatched", "unmatched_more"}
+    assert {p["line"] for p in reply["proposals"]} >= set(LINES)
+    assert set(reply["proposals"][0]) == {"n", "line", "consumer", "provider", "evidence", "evidence_more"}
+    by_line = {p["line"]: p for p in reply["proposals"]}
+    assert by_line["gateway -> bff"]["evidence"][0]["kind"] == "name"
+    assert set(by_line["gateway -> bff"]["evidence"][0]) == {"kind", "ref", "repo", "path", "line"}
+    assert by_line["frontend -> gateway"]["evidence"][0]["kind"] == "gateway"
+    code, out = _links_cli(capsys, topo.repos["frontend"], "propose")
+    assert code == 0
+    assert re.search(r"^[0-9a-f]{6}  gateway -> bff$", out, re.M)
+    assert re.search(r"^  name  bff-service  gateway  envoy\.yaml:\d+$", out, re.M)
+    assert re.search(r"^[0-9a-f]{6}  frontend -> gateway$", out, re.M)
+    assert re.search(r"^  gateway  gw:prefix:/v1/b-x  frontend  src/\S+:\d+$", out, re.M)
+
+
+def test_propose_lists_the_unmatched_names(make, capsys):
+    import re
+
+    def rename(dirs):
+        retarget(dirs["gateway"], "bff-service", "ledger")
+
+    topo = make(calls=(), prepare=rename)
+    code, out = _links_cli(capsys, topo.repos["frontend"], "propose")
+    assert code == 0
+    assert re.search(r"^unmatched:$", out, re.M)
+    assert re.search(r"^  ledger  none  gateway  \S+:\d+$", out, re.M)
+
+
+def test_confirm_writes_the_lines_then_says_already_there(make, capsys):
+    topo = make(calls=())
+    frontend = topo.repos["frontend"]
+    ids = _ids(capsys, frontend)
+    from agentflow import graph_links
+
+    stored = graph_links.links_path().read_bytes()
+    code, out = _links_cli(capsys, frontend, "confirm", ids["gateway -> bff"], ids["frontend -> gateway"])
+    assert code == 0, out
+    assert out.splitlines() == ["added: gateway -> bff", "added: frontend -> gateway",
+                                "links follow at the next relink: agentflow graph build --all"]
+    assert _user_calls() == ["gateway -> bff", "frontend -> gateway"]
+    assert graph_links.links_path().read_bytes() == stored   # Decision 66: no relink, no sibling store opened
+    code, out = _links_cli(capsys, frontend, "confirm", ids["gateway -> bff"], ids["gateway -> bff"])
+    assert code == 2   # the pair is declared now: the list no longer holds its id
+    assert not set(_ids(capsys, frontend)) & set(LINES)   # both are declared now: the list drops them
+
+
+def test_confirm_the_same_id_twice_reports_already_there(make, capsys):
+    topo = make(calls=())
+    n = _ids(capsys, topo.repos["frontend"])["gateway -> bff"]
+    code, out = _links_cli(capsys, topo.repos["frontend"], "confirm", n, n)
+    assert code == 0
+    assert out.splitlines()[:2] == ["added: gateway -> bff", "already there: gateway -> bff"]
+    assert _user_calls() == ["gateway -> bff"]
+
+
+@pytest.mark.parametrize("bad", ["zzzzzz", "abcdef", "ABCDEF", "abc", "abcdef0"])
+def test_confirm_refuses_an_unknown_id_with_nothing_written(make, capsys, bad):
+    topo = make(calls=())
+    frontend = topo.repos["frontend"]
+    good = _ids(capsys, frontend)["gateway -> bff"]
+    code, out = _links_cli(capsys, frontend, "confirm", good, bad)
+    assert code == 2
+    assert out.startswith("error:") and bad not in out.replace(good, "")   # the refused text is not echoed
+    assert _user_calls() == []
+
+
+def test_confirm_refuses_an_id_two_pairs_share(make, capsys, monkeypatch):
+    from agentflow import graph_links
+
+    topo = make(calls=())
+    frontend = topo.repos["frontend"]
+    real = graph_links.load
+
+    def collide(path):
+        found = real(path)
+        top = found.topology
+        same = tuple(dataclasses.replace(p, n="abcdef") for p in top.proposals)
+        return dataclasses.replace(found, topology=dataclasses.replace(top, proposals=same))
+
+    monkeypatch.setattr(graph_links, "load", collide)
+    code, out = _links_cli(capsys, frontend, "confirm", "abcdef")
+    assert code == 2 and out.startswith("error:")
+    assert _user_calls() == []
+
+
+@pytest.mark.parametrize("cmd", [["propose"], ["confirm", "abcdef"]])
+@pytest.mark.parametrize("name", ["AGENTFLOW_RUN", "AGENTFLOW_GRAPH_SNAPSHOT"])
+def test_links_commands_refuse_inside_a_run(tmp_path, capsys, monkeypatch, cmd, name):
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv(graph_pin.ENV, raising=False)
+    write_user([], graph=True, calls=["a -> b"])
+    monkeypatch.setenv(name, "x")
+    code, out = _links_cli(capsys, tmp_path, *cmd)
+    assert code == 2
+    assert out == f"error: graph links {cmd[0]} cannot run inside an agentflow run ({name} is set)\n"
+    assert _user_calls() == ["a -> b"]
+
+
+def test_propose_with_the_graph_off_or_no_links_file(tmp_path, capsys, monkeypatch):
+    import json
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv(graph_pin.ENV, raising=False)
+    empty = {"proposals": [], "more": 0, "unmatched": [], "unmatched_more": 0}
+    write_user([], graph=False)
+    code, out = _links_cli(capsys, tmp_path, "propose")
+    assert (code, out) == (0, "no proposals (the workspace graph is off)\n")
+    code, out = _links_cli(capsys, tmp_path, "propose", "--json")
+    assert code == 0 and json.loads(out) == empty
+    write_user([], graph=True)
+    code, out = _links_cli(capsys, tmp_path, "propose")
+    assert (code, out) == (0, "no proposals (no links file: run agentflow graph build --all)\n")
+    code, out = _links_cli(capsys, tmp_path, "propose", "--json")
+    assert code == 0 and json.loads(out) == empty
+    code, out = _links_cli(capsys, tmp_path, "confirm", "abcdef")   # nothing to hold the id
+    assert code == 2 and _user_calls() is None
+
+
+def test_links_on_an_unusable_links_file_exit_1(tmp_path, capsys, monkeypatch):
+    from agentflow import graph_links
+
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+    monkeypatch.delenv(graph_pin.ENV, raising=False)
+    write_user([], graph=True)
+    path = graph_links.links_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"this is not a database" * 50)
+    for cmd in (["propose"], ["confirm", "abcdef"]):
+        code, out = _links_cli(capsys, tmp_path, *cmd)
+        assert code == 1 and out.startswith("error:")
+    assert _user_calls() is None
+
+
+def test_propose_drops_a_pair_declared_since_the_relink(make, capsys):
+    import json
+
+    from agentflow import config_edit
+
+    topo = make(calls=())
+    config_edit.append_calls(["gateway -> bff"])   # declared after the relink, before the next one
+    code, out = _links_cli(capsys, topo.repos["frontend"], "propose", "--json")
+    assert code == 0
+    lines = {p["line"] for p in json.loads(out)["proposals"]}
+    assert "frontend -> gateway" in lines and "gateway -> bff" not in lines
+
+
+def test_links_is_no_read_only_graph_command_and_no_mcp_tool():
+    from agentflow import agents, graph_mcp
+
+    assert "links" not in agents.GRAPH_READ
+    assert not any("link" in tool["name"] for tool in graph_mcp.TOOLS)

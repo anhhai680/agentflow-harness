@@ -1678,6 +1678,15 @@ def build_parser() -> argparse.ArgumentParser:
         view_parser.add_argument("--max-nodes", dest="max_nodes", type=_graph_number(1, 300), default=60, metavar="N",
                                  help="most nodes to draw, 1 to 300 (default 60); the rest is one 'and N more' node")
         _graph_arg(view_parser)
+    gph_links = gph_sub.add_parser("links", help="the workspace.calls lines the index proposes: propose, confirm")
+    links_sub = gph_links.add_subparsers(dest="links_command", required=True)
+    links_propose = links_sub.add_parser("propose", help="the proposed `workspace.calls` lines, each with its evidence, "
+                                                         "and the cluster names that matched no repository")
+    links_propose.add_argument("--json", action="store_true", help="print the data as JSON")
+    links_propose.set_defaults(func=cmd_graph)
+    links_confirm = links_sub.add_parser("confirm", help="add the named proposals to your user config's workspace.calls")
+    links_confirm.add_argument("ids", metavar="N", nargs="+", help="a proposal's id, as `graph links propose` prints it")
+    links_confirm.set_defaults(func=cmd_graph)
     gph_mcp = gph_sub.add_parser("mcp", help="serve the graph's read-only tools over MCP on stdio")
     gph_mcp.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
     gph_mcp.set_defaults(func=cmd_graph_mcp)
@@ -2237,6 +2246,74 @@ def _graph_all(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+PROPOSAL_ID = re.compile(r"[0-9a-f]{6}")
+
+
+def _graph_links(args: argparse.Namespace) -> int:
+    """`graph links propose` prints the links file's proposals the user's `workspace.calls` does not declare yet;
+    `graph links confirm` appends the named ones to the user file (`config_edit.append_calls`) and nothing else: it
+    opens no sibling store, runs no relink and takes no refresh lock (Decision 66). Both refuse in any agent session,
+    before anything is read. The links file is untrusted: its proposals were checked by `graph_links.load`."""
+    import dataclasses
+    import sqlite3
+    from collections import Counter
+
+    from agentflow import config_edit, graph_links, graph_pin, graph_report, graph_store, graph_workspace
+    from agentflow.doctor import printable
+
+    cmd, confirm = args.links_command, args.links_command == "confirm"
+    for name in (graph_pin.ENV, "AGENTFLOW_RUN"):
+        if name in os.environ:
+            print(f"error: graph links {cmd} cannot run inside an agentflow run ({name} is set)")
+            return 2
+    if confirm and not all(PROPOSAL_ID.fullmatch(n) for n in args.ids):
+        print("error: graph links confirm: an id is six lowercase hex digits, as `graph links propose` prints it")
+        return 2
+    unknown = "error: graph links confirm: an id is not among the current proposals (`graph links propose` lists them); nothing written"
+    as_json = not confirm and args.json
+
+    def nothing(sentence: str) -> int:
+        if confirm:
+            print(unknown)
+            return 2
+        print(json.dumps(graph_report.propose_json(graph_topology.EMPTY)) if as_json else sentence)
+        return 0
+
+    from agentflow import graph_topology
+
+    if not graph_workspace.enabled():
+        return nothing(graph_report.NO_PROPOSALS_OFF)
+    try:
+        links = graph_links.load(graph_links.links_path())
+    except (graph_store.Unusable, sqlite3.Error, OSError, ValueError):
+        print("error: the links file cannot be read: run `agentflow graph build --all` to make it again")
+        return 1
+    if not links.repos:  # no file at all reads as no links
+        return nothing(graph_report.NO_PROPOSALS_NO_LINKS)
+    declared = {(line.consumer, line.provider) for line in graph_workspace.call_lines()}
+    top = links.topology
+    top = dataclasses.replace(top, proposals=tuple(p for p in top.proposals if (p.consumer, p.provider) not in declared))
+    if not confirm:
+        print(json.dumps(graph_report.propose_json(top)) if as_json else "\n".join(graph_report.propose_lines(top)))
+        return 0
+    held = Counter(p.n for p in top.proposals)
+    by_id = {p.n: f"{p.consumer} -> {p.provider}" for p in top.proposals}
+    if any(held[n] != 1 for n in args.ids):  # absent, or two pairs hold it: nothing is written
+        print(unknown)
+        return 2
+    try:
+        added, already = config_edit.append_calls([by_id[n] for n in args.ids])
+    except config_edit.EditError as exc:
+        print(f"error: {printable(exc)}")
+        return 1
+    for line in added:
+        print(f"added: {printable(line)}")
+    for line in already:
+        print(f"already there: {printable(line)}")
+    print("links follow at the next relink: agentflow graph build --all")
+    return 0
+
+
 def cmd_graph(args: argparse.Namespace, at: GraphAt | None = None) -> int:
     """`graph build` indexes the base branch; `status`, `query`, `show`, `why`, `impact`, `flow` and `card` read what
     it built, even when `graph.enabled` has since been turned off. Inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` set) they
@@ -2251,6 +2328,8 @@ def cmd_graph(args: argparse.Namespace, at: GraphAt | None = None) -> int:
     from agentflow.doctor import printable
     from agentflow.pack import PackError
 
+    if args.graph_command == "links":  # before any repository is looked for: it reads the user's files only
+        return _graph_links(args)
     if at is not None:
         if args.graph_command == "build":
             print("error: graph build cannot run for another repository")

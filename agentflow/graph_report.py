@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from agentflow.graph_model import Edge, Node
     from agentflow.graph_refresh import Status
     from agentflow.graph_store import FileRow, Hit
+    from agentflow.graph_topology import Proposals
     from agentflow.graph_walk import DEdge, DNode, Subgraph
     from agentflow.graph_workspace import CallLine, RelinkResult
 
@@ -415,6 +416,54 @@ def calls_lines(lines: Sequence[CallLine]) -> list[str]:
     shows them after the links; none for none. The names are `layers.CALL_NAME`'s and the verdict one of a fixed set,
     and both are printed cleaned all the same."""
     return [f"calls: {printable(line.consumer)} -> {printable(line.provider)} ({printable(line.verdict)})" for line in lines]
+
+
+# --- proposals (`graph links propose`) ---
+
+NO_PROPOSALS_OFF = "no proposals (the workspace graph is off)"
+NO_PROPOSALS_NO_LINKS = "no proposals (no links file: run agentflow graph build --all)"
+NO_PROPOSALS = "no proposals"
+
+
+def propose_json(top: Proposals) -> dict:
+    """`graph links propose --json`: the proposals (each with its checked evidence), the unmatched cluster names and
+    the counts the caps cut off. Labels and checked values only; `json.dumps` escapes every character."""
+    return {
+        "proposals": [{"n": p.n, "line": f"{p.consumer} -> {p.provider}", "consumer": p.consumer, "provider": p.provider,
+                       "evidence": [{"kind": e.kind, "ref": e.ref, "repo": e.repo, "path": e.path, "line": e.line}
+                                    for e in p.evidence],
+                       "evidence_more": p.more} for p in top.proposals],
+        "more": top.more,
+        "unmatched": [{"name": u.name, "reason": u.reason, "candidates": list(u.candidates), "repo": u.repo,
+                       "path": u.path, "line": u.line} for u in top.unmatched],
+        "unmatched_more": top.unmatched_more,
+    }
+
+
+def propose_lines(top: Proposals) -> list[str]:
+    """`graph links propose`: `<n>  <line>` for each proposal and, indented under it, one line per piece of evidence
+    (`<kind>  <ref>  <repo>  <path>:<line>`) and `and N more` when the cap cut some; then `unmatched:` and one line per
+    name. Every piece goes through `printable`: a name or a path is a repository's text."""
+    if not (top.proposals or top.unmatched or top.more or top.unmatched_more):
+        return [NO_PROPOSALS]
+    lines: list[str] = []
+    for proposal in top.proposals:
+        lines.append(f"{printable(proposal.n)}  {printable(proposal.consumer)} -> {printable(proposal.provider)}")
+        lines += [f"  {printable(e.kind)}  {printable(e.ref)}  {printable(e.repo)}  {printable(e.path)}:{e.line}"
+                  for e in proposal.evidence]
+        if proposal.more:
+            lines.append(f"  and {proposal.more} more")
+    if top.more:
+        lines.append(f"and {top.more} more proposals")
+    if top.unmatched or top.unmatched_more:
+        lines.append("unmatched:")
+        for name in top.unmatched:
+            named = f" ({printable(', '.join(name.candidates))})" if name.candidates else ""
+            lines.append(f"  {printable(name.name)}  {printable(name.reason)}{named}  {printable(name.repo)}  "
+                         f"{printable(name.path)}:{name.line}")
+        if top.unmatched_more:
+            lines.append(f"  and {top.unmatched_more} more")
+    return lines
 
 
 # --- impact ---
