@@ -754,7 +754,7 @@ Expected: PASS; `All checks passed!`
 - Consumes: everything above; `fake_agent.py`, `tests/bin/gh`, `fake_ado.FakeAdo`, `fake_ado.leaks`.
 - Produces: the spec's acceptance tests (success criteria 1–5).
 
-- [ ] **Step 1: Write the tests** (spec "Testing strategy: test_switches.py"):
+- [x] **Step 1: Write the tests** (spec "Testing strategy: test_switches.py"):
   - `test_github_on_azure_off_full_lane` — a full `feature` lane on the `python` fixture pack with `fake_agent.py` and the fake `gh`, run in a subprocess that prints `sorted(m for m in sys.modules if m in ("agentflow.ado_http", "agentflow.ado_auth"))` at the end: `[]`; a `FakeAdo` started for the test logged no request.
   - `test_github_on_azure_off_parks_azure_repos` — one `validate` error, one failing `doctor` row, and `run`, `queue` (once) and dashboard Start refuse with `PARKED_LINE["azure_devops"]`.
   - `test_github_off_azure_on` — a GitHub repository is parked; an Azure Repos repository passes `validate` and `doctor` against `FakeAdo`, and its start is refused with `NOT_YET_FORGE`; across `validate`, `doctor`, `status`, a `queue` tick, a dashboard refresh and that refused start (one subprocess), the fake `gh` log is empty and `forge_github`/`tracker_github` are not in `sys.modules`.
@@ -764,12 +764,12 @@ Expected: PASS; `All checks passed!`
   - `test_cancel_while_off_then_sweep` — cancel with GitHub off → `host_write_pending(claim_release)`; GitHub on and `settle_pending` → `host_write_done`.
   - `test_sentinel_never_leaks` — after the Azure tests above, `fake_ado.leaks([run dir, state dir], [every recorded argv from gh.jsonl and calls.jsonl, the env `fake_agent.py` recorded, a gate's env dump])` is empty (the gate is a `python -c` that writes `os.environ` to a file in the run's workspace).
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `PYTEST agentflow/tests/test_switches.py`
 Expected: PASS (fix the owning module for any failure, re-running that module's tests too).
 
-- [ ] **Step 3: Lint**
+- [x] **Step 3: Lint**
 
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
