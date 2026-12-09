@@ -320,5 +320,5 @@ items:
     plan: docs/plans/2026-12-09-issue-155-issue-155-host-seams-move-github-pr-ci-a.md
     spec: docs/agentflow-issue-155-proposal.md
     title: "GitHub issue #155"
-    status: ready
+    status: done
     issue: 155
