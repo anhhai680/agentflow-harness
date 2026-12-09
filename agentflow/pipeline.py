@@ -513,6 +513,8 @@ class _Loop:
         if self.cfg.route.mode in ("observe", "on") or history:
             executor = self.executor()
             if executor.route_due():
+                if not executor.hold_for_hosts(first):  # a host switched off holds the triage too
+                    return self.status()
                 if not executor.govern(_governor_key(first), "soft", first):  # the soft mark holds a new run's triage
                     return self.status()
                 if executor.size_route(first) == "stopped":

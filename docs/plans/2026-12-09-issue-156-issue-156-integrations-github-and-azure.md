@@ -495,7 +495,7 @@ Expected: PASS; no diff; `All checks passed!`
 - Consumes: `config_trust.run_hosts(run)`, `integrations.needs`, `integrations_run.switches`, `governor.POLL_S`, `GovernorLane._governor_sleep`.
 - Produces: `HostLane.hold_for_hosts(phase: str) -> bool` — True to go on; False only when paused or cancelled while held. Never raises. Emits `run_held(key=f"{phase}/host", reason="host_disabled", host=<first off host in HOSTS order>, until=<ISO now>)` once per hold and `run_hold_ended(key=...)` in `finally`. Notifies once with `notify_run(cfg, run, f"{key} is held: {line}; it carries on by itself.")` using the host's `PARKED_LINE`.
 
-- [ ] **Step 1: Write the failing tests** (a minimal executor stand-in with `run`, `cfg`; `governor.POLL_S` monkeypatched to `0.01`; `integrations_run.switches` monkeypatched to a sequence):
+- [x] **Step 1: Write the failing tests** (a minimal executor stand-in with `run`, `cfg`; `governor.POLL_S` monkeypatched to `0.01`; `integrations_run.switches` monkeypatched to a sequence):
   - `test_no_hold_when_the_hosts_are_on` — returns True, no event.
   - `test_hold_until_the_host_is_back` — switches `[off, off, on]`: one `run_held` with `reason == "host_disabled"`, `host == "github"`, `key == "build/host"`, then one `run_hold_ended`, returns True.
   - `test_hold_takes_no_run_cap_slot` — `run_cap.working` monkeypatched to record entries: none while held (the hold sits before `lanes._loop`'s `run_cap.working`).
@@ -503,14 +503,14 @@ Expected: PASS; no diff; `All checks passed!`
   - `test_hold_fails_open_on_a_broken_user_file` (Review Focus 1) — `switches` raises `layers.LayerError` → True, no `runner_error`, and if a hold had begun, `run_hold_ended` is recorded.
   - `test_old_run_needs_github_only` — a run with no pair is held only for GitHub.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_host_lane.py`
 Expected: FAIL, `ModuleNotFoundError`.
 
-- [ ] **Step 3: Implement `HostLane` and wire the three call sites.**
+- [x] **Step 3: Implement `HostLane` and wire the three call sites.**
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_host_lane.py agentflow/tests/test_pipeline.py agentflow/tests/test_governor.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`

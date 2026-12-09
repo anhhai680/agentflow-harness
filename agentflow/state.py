@@ -356,6 +356,8 @@ def _on_slot_acquired(state: dict, ev: dict) -> None:
 
 def _on_run_held(state: dict, ev: dict) -> None:
     state["hold"] = {"key": ev["key"], "reason": ev["reason"], "until": ev["until"]}
+    if ev.get("host") is not None:  # a `host_disabled` hold names the host that is off
+        state["hold"]["host"] = ev["host"]
 
 
 def _on_run_hold_ended(state: dict, ev: dict) -> None:

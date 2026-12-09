@@ -261,6 +261,8 @@ class StepControl:
         }
         if step.type not in handlers:
             raise ValueError(f"step {key}: unknown step type {step.type!r}")
+        if step.type in ("agent", "gate", "finish", "ci") and not self.hold_for_hosts(phase.name):
+            return "stopped", False  # paused or cancelled while a host was switched off
         return handlers[step.type](phase, step, key), True
 
     def _children_ran(self, key: str) -> bool:

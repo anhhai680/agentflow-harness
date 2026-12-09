@@ -63,6 +63,7 @@ from agentflow.gates import resolve as resolve_gates
 from agentflow.gitops import (CommitRejected, GitError, NothingToCommit, changed_since, commit, commit_artifact,
                               commits_between, git_state_changes, head, outside_only, reconcile_baseline, shown)
 from agentflow.governor_lane import GovernorLane
+from agentflow.host_lane import HostLane
 from agentflow.graph_lane import GraphLane
 from agentflow.guards import HARDENED, Violation, changed_paths, check_step, path_matches, snapshot
 from agentflow.hitl import ResultError, StepResult, clean_fact, notify_run, raise_hitl, read_result
@@ -720,7 +721,7 @@ def _violation_text(violations: list[Violation]) -> str:
 
 
 class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, FindingIssueLane, SizingLane, RouteLane,
-               GovernorLane, GraphLane, PrecedentLane):
+               GovernorLane, HostLane, GraphLane, PrecedentLane):
     """Runs a run's steps: `run_steps`/`run_step` (control flow, in `flow_control`), plan tasks and
     `finish` (in `feature_lane`), test expectations and fix-looping gate steps (in `bug_eval`) and the
     agent step lifecycle here. `dry_run` prints each agent's command line and calls nothing."""
@@ -1007,6 +1008,8 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             # The hard mark holds a Claude step's fresh session and its first call, never a resume within the step.
             first_call = not (self.run.state["steps"].get(sr.key) or {}).get("attempts", 0)
             if sr.agent_name == "claude" and (turn.resume is None or first_call):
+                if not self.hold_for_hosts(sr.phase.name):  # a host switched off: wait, holding no run cap slot
+                    return "stopped"
                 if not self.govern(sr.key, "hard", sr.phase.name):
                     return "stopped"
 
