@@ -197,8 +197,9 @@ def _row(raw: Sequence) -> Row | None:
     grain, confidence, via = raw[4], raw[8], raw[9]
     if via != "" and graph_store._gw_key(via) is None:  # a step 9 row's `gw:` key, else empty
         return None
-    # a step 9 row goes through an Envoy file, not a package file: its `package_path` is empty
-    paths = [raw[i] if safe_path(raw[i]) or (i == 2 and via != "" and raw[i] == "") else None for i in (1, 2, 6)]
+    # a gateway row (step 8: the Envoy file; step 9: carries a `via`) goes through no package file: its `package_path` is empty
+    gateway = via != "" or grain == "http"
+    paths = [raw[i] if safe_path(raw[i]) or (i == 2 and gateway and raw[i] == "") else None for i in (1, 2, 6)]
     key, line = _fullmatch(KEY, raw[3]), raw[7]
     if None in (provider, consumer, key, *paths) or provider == consumer or type(line) is not int:
         return None

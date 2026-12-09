@@ -38,8 +38,8 @@ from urllib.parse import quote
 
 from agentflow import safeio
 from agentflow.graph_http import CALL, GRPC, HTTP, MSG, split_key, token_shaped
-from agentflow.graph_link import (MODULE_ECOSYSTEMS, PROTO_PREFIXES, Ask, HttpRoute, KeyedRoute, Module, Offer, Package, Proto,
-                                  Want, call_lines, import_line, nearest_package, package_index, proto_lines, safe_path)
+from agentflow.graph_link import (MODULE_ECOSYSTEMS, PROTO_PREFIXES, Ask, GatewayEndpoint, HttpRoute, KeyedRoute, Module, Offer,
+                                  Package, Proto, Want, call_lines, import_line, nearest_package, package_index, proto_lines, safe_path)
 from agentflow.graph_model import (CLUSTER_NAME, ECOSYSTEMS, ENDPOINT_MATCHES, ENVOY_NOTES, GRPC_WANT, MAX_ROUTES, MSG_NAME, MSG_WANT,
                                    SCHEMA_VERSION, Edge, Facts, Node, check_facts, endpoint_prefix_ok, ident, is_coarse, module,
                                    package_name, rpc_path_ok, specifier, to_json)
@@ -98,6 +98,7 @@ ENDPOINTS_TABLE = ("CREATE TABLE IF NOT EXISTS endpoints (node TEXT NOT NULL, pa
                    " match TEXT NOT NULL, prefix TEXT NOT NULL, rewrite TEXT NOT NULL, cluster TEXT NOT NULL)")
 ENDPOINTS_INDEX = "CREATE INDEX IF NOT EXISTS endpoints_path ON endpoints (path)"
 MAX_ENDPOINTS = MAX_ROUTES  # the most endpoint rows `endpoints_of` takes from one file
+MAX_ENDPOINT_ROWS = 5_000  # the most endpoints an `offer` or an `ask` carries, in all of the store's files
 
 
 class Unusable(Exception):
@@ -566,14 +567,15 @@ def _stored_endpoint(row: Sequence) -> StoredEndpoint | None:
     return StoredEndpoint(node, path, line, match, prefix, rewrite, cluster)
 
 
-def endpoints_of(conn: sqlite3.Connection, path: str | None = None) -> tuple[StoredEndpoint, ...]:
+def endpoints_of(conn: sqlite3.Connection, path: str | None = None, *, limit: int = -1) -> tuple[StoredEndpoint, ...]:
     """The stored endpoints of `path` (of every file when None), sorted (path, line, node), each row checked again and a
-    bad one dropped, at most `MAX_ENDPOINTS` for one file. A store with no `endpoints` table has none. `sqlite3.Error`
-    propagates."""
+    bad one dropped, at most `MAX_ENDPOINTS` for one file; `limit` bounds the rows read from SQLite (a sibling's store is
+    untrusted; negative reads them all). A store with no `endpoints` table has none. `sqlite3.Error` propagates."""
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'endpoints'").fetchone() is None:
         return ()
     query = "SELECT node, path, line, match, prefix, rewrite, cluster FROM endpoints"
-    cursor = conn.execute(query + " WHERE path = ?" if path is not None else query, (path,) if path is not None else ())
+    cursor = (conn.execute(query + " WHERE path = ? LIMIT ?", (path, limit)) if path is not None
+              else conn.execute(query + " LIMIT ?", (limit,)))
     kept: dict[str, list[StoredEndpoint]] = {}
     for raw in cursor:
         found = _stored_endpoint(raw)
@@ -1292,6 +1294,15 @@ def _manifest_rows(conn: sqlite3.Connection, kind: str, cap: int,
     return [(key, path, coarse) for (key, path), coarse in found.items()]
 
 
+def _gateway_endpoints(conn: sqlite3.Connection, cap: int, tick: Callable[[], None]) -> tuple[GatewayEndpoint, ...]:
+    """The store's Envoy endpoints as `GatewayEndpoint`s (`endpoints_of`: each row checked), at most `cap`."""
+    found = []
+    for stored in endpoints_of(conn, limit=cap * SCAN_FACTOR)[:cap]:
+        tick()
+        found.append(GatewayEndpoint(stored.path, stored.line, stored.match, stored.prefix, stored.rewrite, stored.cluster))
+    return tuple(found)
+
+
 def offer(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | None = None) -> Offer:
     """What the store's repository offers: the packages its manifests declare, and each module key a file provides
     under the nearest package of the key's ecosystem (a module with no package is left out), each proto key a file
@@ -1352,7 +1363,8 @@ def offer(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] |
             taken += 1
             if taken >= cap:
                 break
-    return Offer(repo_id, packages, tuple(modules), tuple(protos), tuple(found[HTTP]), tuple(found[GRPC]), tuple(found[MSG]))
+    return Offer(repo_id, packages, tuple(modules), tuple(protos), tuple(found[HTTP]), tuple(found[GRPC]), tuple(found[MSG]),
+                 _gateway_endpoints(conn, MAX_ENDPOINT_ROWS, tick))
 
 
 def _line(conn: sqlite3.Connection, row: tuple, key: str, cache: dict[str, Facts | None],
@@ -1426,7 +1438,7 @@ def ask(conn: sqlite3.Connection, repo_id: str, *, check: Callable[[], None] | N
             wants.append(Want(key, path, line, is_coarse(version)))
             if len(needs) + len(wants) >= cap:
                 break
-    return Ask(repo_id, needs, tuple(wants))
+    return Ask(repo_id, needs, tuple(wants), _gateway_endpoints(conn, MAX_ENDPOINT_ROWS, tick))
 
 
 TYPE_NAMES_MAX = OFFER_MAX  # most names one `type_names` returns
@@ -1468,7 +1480,8 @@ def link_digest(conn: sqlite3.Connection) -> str:
     linkable want comes or goes, and on any edit to a file that holds one (a moved import line, a coarse or exact
     read of it), since those set a want's line and a row's confidence. An edit to a file with none leaves it. HTTP
     route keys (`http:`, `grpc:`, `msg:`; provided) and call keys (`call:`, `grpcsvc:`, `msgcall:`; wanted) count;
-    `httpseg:` and `grpcm:` keys never do."""
+    `httpseg:` and `grpcm:` keys never do. So does each Envoy endpoint (`endpoints`: match, prefix, rewrite, cluster and
+    line, with its file), which the links' gateway rows and proposals are read from."""
     modules, module_params = _prefixed("x.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, HTTP, GRPC, MSG])
     wanted, wanted_params = _prefixed("x.key", [*MODULE_ECOSYSTEMS, *PROTO_PREFIXES, *WANTED_PACKAGES, CALL, GRPC_WANT, MSG_WANT])
     file = "LEFT JOIN files f ON f.path = x.path"
@@ -1478,8 +1491,11 @@ def link_digest(conn: sqlite3.Connection) -> str:
         f" UNION ALL SELECT 'm', x.key, x.path, f.blob, f.version FROM provides x {file} WHERE {modules}"
         f" UNION ALL SELECT 'w', x.key, x.path, f.blob, f.version FROM wants x {file} WHERE {wanted}"
         " AND NOT EXISTS (SELECT 1 FROM provides p WHERE p.key = x.key)"
-        " ORDER BY 1, 2, 3, 4, 5"
     )
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'endpoints'").fetchone() is not None:
+        query += (" UNION ALL SELECT 'e', x.match || ' ' || x.prefix || ' ' || x.rewrite || ' ' || x.cluster || ' ' || x.line,"
+                  f" x.path, f.blob, f.version FROM endpoints x {file}")  # a gateway's route moves its digest too
+    query += " ORDER BY 1, 2, 3, 4, 5"
     digest = hashlib.sha256()
     for row in conn.execute(query, [*module_params, *wanted_params]):
         key = str(row[1])

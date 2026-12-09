@@ -588,7 +588,7 @@ git commit -m "Store link proposals and the gateway rows' via in links.sqlite, n
   - `_join` sets `LinkSet.topology`: `graph_topology.propose(endpoints, calls, labels, declared)` over the stores read in this relink (`endpoints` from `reads["offer"].endpoints`, `calls` from `reads["ask"].wants` with a `call:` key, `declared` the label pairs of `calls`), merged with `old.topology`'s proposals whose consumer and provider are both labels of stores *not* read now, and its unmatched names whose gateway was not read now; then re-sorted and re-cut. All under `_check(deadline)`.
   - A store's reads for proposals: every linked member's offer and ask are read when any pair is fresh (a member none of whose pairs is fresh keeps its old proposals by the rule above).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 TOPO = ENGINE / "tests" / "fixtures" / "graph" / "k9d-topology"
@@ -622,18 +622,18 @@ def test_a_focused_relink_keeps_proposals_it_did_not_read(tmp_path): ...       #
 def test_the_frontend_store_offers_no_endpoints_and_the_gateway_both(tmp_path): ...   # offer/ask endpoints
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_links_gateway.py --import-mode=prepend -q`
 Expected: FAIL (no gateway rows; `topology` empty)
 
-- [ ] **Step 3: Implement** as Interfaces says; keep `_join`'s two passes, passing `clusters=` only in the declared pass.
+- [x] **Step 3: Implement** as Interfaces says; keep `_join`'s two passes, passing `clusters=` only in the declared pass.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: the command of Step 2 and `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_k9d.py agentflow/tests/test_graph_workspace.py --import-mode=prepend -q`. Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/graph_store.py agentflow/graph_workspace.py agentflow/tests/fixtures/graph/k9d-topology agentflow/tests/test_graph_links_gateway.py
