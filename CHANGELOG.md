@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.61] - 2026-12-09
+
+### Changed
+
+- The engine's GitHub calls now go through the `forge` and `tracker` modules (`forge_github`, `tracker_github`, and `for_repo` to pick the host), with a remote URL parser and a test that no other engine module runs `gh`; nothing behaves differently, and `gitops`' re-exports of the moved names are removed in A2 (#155).
+
 ## [3.59] - 2026-12-09
 
 ### Added

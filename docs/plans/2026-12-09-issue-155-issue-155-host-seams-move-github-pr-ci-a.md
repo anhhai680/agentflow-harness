@@ -393,17 +393,17 @@ git commit -m "Pin the host seam rule with an AST scan"
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Write the docs** (spec §5):
+- [x] **Step 1: Write the docs** (spec §5):
   - `CHANGELOG.md` under `## [Unreleased]` → `### Changed`: one line: the engine's GitHub calls now go through the `forge` and `tracker` modules (`forge_github`, `tracker_github`); nothing behaves differently; `gitops`' re-exports of the moved names are removed in A2.
   - `ARCHITECTURES.md` §5 module map and §5.1 reference: rows for `forge.py`, `tracker.py`, `forge_github.py`, `tracker_github.py`; `gitops`, `auto_merge`, `issue_status`, `ci_lane`, `views`, `graph_runs`, `conditions`, `intake`, `backlog`, `finding_issues` rows no longer name a moved function.
   - `CLAUDE.md` "Engine architecture": one paragraph on the seams (`forge`/`tracker`, `for_repo`, the two GitHub modules, the `vuln`/`doctor` exception, the A2 removal of the re-exports), and the lines naming `gitops.pr_merge`, `auto_merge`'s `gh pr merge` argv and `issue_status`' functions point at `forge_github`/`tracker_github`.
-- [ ] **Step 2: Bump the version**: `pyproject.toml` `[project] version` and `pack.ENGINE_VERSION` to `3.60` (check `git show origin/main:agentflow/pack.py | grep ENGINE_VERSION` first and go past it if `main` moved); rename `## [Unreleased]` to `## [3.60] - <today>` and add an empty `## [Unreleased]` above it.
-- [ ] **Step 3: Run the checks**
+- [x] **Step 2: Bump the version**: `pyproject.toml` `[project] version` and `pack.ENGINE_VERSION` to `3.60` (check `git show origin/main:agentflow/pack.py | grep ENGINE_VERSION` first and go past it if `main` moved); rename `## [Unreleased]` to `## [3.60] - <today>` and add an empty `## [Unreleased]` above it.
+- [x] **Step 3: Run the checks**
 
 Run: `PYTEST agentflow/tests/test_packaging.py agentflow/tests/test_portability.py`, then `git diff --exit-code ca5759b -- agentflow/tests/fixtures/explain/`, then `uvx ruff@0.17.4 check .`
 Expected: PASS; no diff; `All checks passed!`
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add CHANGELOG.md pyproject.toml agentflow/pack.py ARCHITECTURES.md CLAUDE.md
