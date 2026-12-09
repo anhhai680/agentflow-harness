@@ -354,16 +354,17 @@ note name or a JSON key.
 Const(name: str, value: str, shape: str, line: int)        # shape in CONST_SHAPES = ("path", "url");
                                                            # value a checked key template (route_path_ok, a literal segment)
 Wrapper(name: str, index: int, min_args: int, max_args: int, verb: str, line: int)
-                                                           # 0 <= index < min_args <= max_args <= 8 (index < min_args: a method
-                                                           # whose path parameter has a default is no wrapper, Decision 13);
-                                                           # verb in ROUTE_METHODS
-CallSite(name: str, client: str, argc: int, args: tuple[Arg, ...], line: int)
+                                                           # 0 <= min_args <= max_args <= 8, 0 <= index < max_args (check_facts
+                                                           # accepts index < max_args; the walkers keep a method whose path
+                                                           # parameter has a default out of the wrappers, Decision 13, and a
+                                                           # missing Arg gives "unresolved" in the resolver); verb in ROUTE_METHODS
+CallSite(name: str, client: str, args: tuple[Arg, ...], line: int)
                                                            # name "" when client != ""; client a verb in ROUTE_METHODS for a
                                                            # known client call with a pending path, else "";
-                                                           # argc: the invocation's argument count, 0 <= argc <= 8, the <argc>
-                                                           # of its wrap: want; every Arg.index < argc, indexes distinct, sorted;
+                                                           # no argc field: the <argc> of a wrap: want is len(args); a wrapper
+                                                           # call's args are every argument, indexed 0..n-1, n <= 8;
                                                            # an invocation with a named or spread argument has no CallSite
-                                                           # (Decision 12), so argc is always a plain count
+                                                           # (Decision 12), so len(args) is always a plain count
 Arg(index: int, parts: tuple[Part, ...])                   # at most 8 a site; at most ARG_PARTS_MAX parts an Arg
 Part(kind: str, text: str)                                 # kind in PART_KINDS = ("text", "hole", "ref", "helper");
                                                            # text: literal text (checked as the call-path rules leave it),
@@ -374,11 +375,11 @@ Part(kind: str, text: str)                                 # kind in PART_KINDS 
 Facts gains consts, wrappers, sites (tuples, default ()); LATE_FIELDS gains all three; to_json writes them as
   lists of objects keyed by the field names above (Arg and Part nested), and a cached row without them reads as ()
 MAX_CONSTS = 2000, MAX_WRAPPERS = 256, MAX_CALL_SITES = 5000, CONST_MEMBERS = 2000
-ARG_PARTS_MAX = 16                                         # equal to graph_http.OPERANDS_MAX (a test pins it; graph_model
+ARG_PARTS_MAX = 33                                         # 2 * graph_http.OPERANDS_MAX + 1 (a test pins it; graph_model
                                                            # does not import graph_http)
 CONST_FAMILIES = {"csharp": "csharp", "typescript": "js", "tsx": "js", "javascript": "js"}  # language -> key family
 EXTRACTOR_VERSIONS: csharp "6"; typescript, tsx, javascript "7"
-check_facts checks each field (the name grammar, the shapes, the template, the bounds, and Wrapper.index < min_args)
+check_facts checks each field (the name grammar, the shapes, the template, the bounds, and Wrapper.index < max_args)
   and refuses the whole reply on a miss; a fact of a language not in CONST_FAMILIES that holds any of the three fields is a miss
 
 # keys (graph_resolve.provided / wanted; derived_wants new)
@@ -496,8 +497,8 @@ fake `gh`. No test calls a real model.
   - a TypeScript base class `get(url)` over `this.http.get(this.baseUrl + url)` in an `@angular/common/http` file;
   - `fetch(url)` with a literal `method`;
   - optional parameters after the path parameter (arity range), and a method whose path parameter has a default
-    (`Get<T>(string url = "/health")`, `get(url = '/health')`) that is no wrapper, with `check_facts` refusing a
-    `Wrapper` whose `index >= min_args`;
+    (`Get<T>(string url = "/health")`, `get(url = '/health')`) that is no wrapper (the walkers leave it out;
+    `check_facts` refuses only a `Wrapper` whose `index >= max_args`);
   - two wrappers of one name with different verbs give no call and one count;
   - the forwarding call is never counted.
 - **Resolution (build):**
@@ -638,7 +639,7 @@ These amend K3c's Decisions 1 to 12, which hold as written. They are numbered he
 | 10 | A constant defined in several files resolves only when every definition's stored value is identical. Differing values give no path and count `calls_unresolved`. | §5, Contracts |
 | 11 | A `ref` part of a concatenation or interpolation that does not resolve is a hole, as K3c read it, so no call K3c makes today is lost. Only a whole-argument reference, local or helper that does not resolve is unresolved and counted. | §2, §5, Contracts |
 | 12 | An invocation with a C# named argument or a TypeScript/JavaScript spread records no call site. A known client call among them with a non-literal path counts `calls_unresolved` in the worker; any other is not counted. `wrap:` keeps one key form. | §4, Contracts |
-| 13 | A method whose path parameter has a default value is no wrapper (`Wrapper.index < min_args`, checked by `check_facts`); its forwarding call is read as any client call is. | §3, Contracts |
+| 13 | A method whose path parameter has a default value is no wrapper (the walkers emit no `Wrapper` whose `index >= min_args`; `check_facts` bounds `index < max_args`); its forwarding call is read as any client call is. | §3, Contracts |
 | 14 | A call site whose argument resolves to a path constant, with no known client and no wrapper provider, counts `calls_no_client`, shown in `graph status` text and `--json` only. It adds no prompt text, row or edge, and Decision 5 stands. | §5, §6, Contracts |
 
 ## Next step
