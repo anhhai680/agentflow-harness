@@ -419,7 +419,7 @@ Expected: PASS
     - `name` is `_simple_name` of the invoked name.
   - After the walk, `read` drops every site whose invocation's `start_byte` is in `ctx.helpers` (Review Focus 1).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 from agentflow.graph_model import Arg, CallSite, Part
@@ -522,23 +522,23 @@ list gains `"from agentflow.graph_paths_csharp import ("`, or the exact import l
 test for `graph_paths_csharp.py`: its only `agentflow` imports are `graph_http` and `graph_model`, and no line holds
 `yaml` or `tree_sitter`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py --import-mode=prepend -q`
 Expected: FAIL. `f.consts` is `()`, and `graph_paths_csharp` does not exist.
 
-- [ ] **Step 3: Implement `graph_paths_csharp.py`, the hook in `graph_http_csharp.py`, and the three `Facts` fields in `graph_syntax_csharp.py`**
+- [x] **Step 3: Implement `graph_paths_csharp.py`, the hook in `graph_http_csharp.py`, and the three `Facts` fields in `graph_syntax_csharp.py`**
 
 Never raise on a tree. Every loop over children is bounded by `SCAN` or by the caps above. The per-method `Scope`
 cache is keyed by `start_byte` and dropped at the end of `read`.
 
-- [ ] **Step 4: Run the C# syntax tests; the K3c C# call tests must pass unchanged**
+- [x] **Step 4: Run the C# syntax tests; the K3c C# call tests must pass unchanged**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_syntax_csharp.py agentflow/tests/test_graph_k9_csharp.py agentflow/tests/test_graph_msg_csharp.py --import-mode=prepend -q`
 Expected: PASS. A K3c test may still assert that a plain-name argument gives no note; only such a test is changed,
 to expect `calls_unresolved`, as the spec's Testing strategy allows.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 **Depends on:** Task 2
 

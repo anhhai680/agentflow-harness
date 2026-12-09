@@ -11,6 +11,7 @@ import pytest
 
 from agentflow import graph_model as gm
 from agentflow import graph_syntax
+from agentflow.graph_model import Arg, CallSite, Part
 from agentflow.graph_parse import Parser
 
 
@@ -62,7 +63,7 @@ def test_csharp(exact):
         ("System", "*", "", 0), ("Acme.Money", "*", "", 0), ("Acme.Core", "SystemClock", "Clock", 0), ("Acme.Core.Guard", "*", "", 1)]
     assert {(r.name, r.scope) for r in f.refs} >= {
         ("Money.Of", "Biller.Bill"), ("Clock.Now", "Biller.Bill"), ("Ledger", "Biller"), ("BaseBiller", "Biller")}
-    assert exact.languages["csharp"] == "5+0.24.0"
+    assert exact.languages["csharp"] == "6+0.24.0"
 
 
 def test_lines_signature_and_notes(exact):
@@ -807,15 +808,17 @@ def test_a_non_controller_with_many_attributes_is_bounded(exact):
     ('c.GetAsync(@"a/b")', ("GET", "/a/b")), ('c.GetAsync("""a/b""")', ("GET", "/a/b")),
     ('c.GetAsync("https://h:8080/a/b?k=v#f")', ("GET", "/a/b")), ('c.GetAsync($"{baseUrl}/a/{id}/b")', ("GET", "/a/:/b")),
     ('c.GetAsync($@"a/{id}\\b")', None), ('c.GetAsync($"a/{id:N}/{n,5}")', ("GET", "/a/:/:")),
-    ('c.GetAsync("a/" + id + "/b")', ("GET", "/a/:/b")), ('c.GetAsync(b ? "a/b" : "c/d")', "silent"),
-    ('c.GetAsync(url)', "silent"), ('c.GetAsync(obj.Url)', "silent"), ('c.GetAsync(Build())', "silent"),
-    ('c.GetAsync(("a/b"))', "silent"), ('c.GetAsync()', "silent"), ('c.GetAsync(cancellationToken: ct)', "silent"),
+    ('c.GetAsync("a/" + id + "/b")', ("GET", "/a/:/b")), ('c.GetAsync(b ? "a/b" : "c/d")', "unresolved"),
+    ('c.GetAsync(url)', "unresolved"), ('c.GetAsync(obj.Url)', "silent"), ('c.GetAsync(Build())', "unresolved"),
+    ('c.GetAsync(("a/b"))', "unresolved"), ('c.GetAsync()', "silent"), ('c.GetAsync(cancellationToken: ct)', "silent"),
     ('c.Get("a/b")', "silent"), ('GetAsync("a/b")', "silent"),
 ])
 def test_httpclient_call_forms(exact, call, want):
     f = _http(exact, f"class C {{ async Task M() {{\n  await {call};\n}} }}\n", "C.cs")
-    if want == "silent":
+    if want == "silent":  # `obj.Url` is a pending reference: a call site, no call and no count
         assert f.calls == () and f.notes == ()
+    elif want == "unresolved":
+        assert f.calls == () and f.sites == () and f.notes == ("calls_unresolved: 1",)
     elif want is None:
         assert f.calls == () and f.notes == ("calls_skipped: 1",)
     else:
@@ -825,7 +828,7 @@ def test_httpclient_call_forms(exact, call, want):
 def test_a_path_with_no_literal_text_is_counted(exact):
     src = 'class C { void M() {\n  c.GetAsync($"{x}");\n  c.GetAsync(a + b);\n  c.GetAsync($"{a}{b}");\n  c.GetAsync(url);\n  c.GetAsync("");\n} }\n'
     f = _http(exact, src, "C.cs")
-    assert f.calls == () and f.notes == ("calls_skipped: 4",)  # `url` is silent; `""` has no segment to match
+    assert f.calls == () and f.notes == ("calls_skipped: 4", "calls_unresolved: 1")  # `""` has no segment to match
 
 
 def test_http_request_message_forms(exact):
@@ -845,7 +848,7 @@ def test_http_request_message_forms(exact):
 '''
     f = _http(exact, src, "C.cs")
     assert [(c.method, c.path, c.line) for c in f.calls] == [("GET", "/a/b", 2), ("POST", "/a/:", 3), ("PATCH", "/a/:/c", 4)]
-    assert f.notes == ("calls_skipped: 1",)  # Connect is no route method
+    assert f.notes == ("calls_skipped: 1", "calls_unresolved: 1")  # Connect is no route method; `uri` is a plain name
 
 
 def test_a_declared_call_keeps_no_secret_and_a_client_call_keeps_no_host(exact):
@@ -892,7 +895,7 @@ def test_hostile_nesting_around_calls_is_linear_and_still_found(exact):
     t0 = time.monotonic()
     f = _http(exact, f"class C {{ void M() {{ {deep} }} }}\n", "C.cs")
     assert time.monotonic() - t0 < LINEAR_S
-    assert [c.path for c in f.calls] == ["/c/d"] and f.notes == ()  # a parenthesised path is no path expression
+    assert [c.path for c in f.calls] == ["/c/d"] and f.notes == ("calls_unresolved: 1",)  # a parenthesised path is no path expression
 
 
 def test_a_file_of_many_calls_is_cut_at_the_cap(exact):
@@ -1036,9 +1039,191 @@ def test_the_csharp_http_reader_imports_only_the_standard_library_and_the_graph_
     assert not any("yaml" in line or "tree_sitter" in line for line in lines)
     engine = [line for line in lines if line.startswith(("from agentflow", "import agentflow"))]
     assert engine == ["from agentflow.graph_bind import (", "from agentflow.graph_http import (",
-                      "from agentflow.graph_model import ("]
+                      "from agentflow.graph_model import (", "from agentflow.graph_paths_csharp import ("]
     with open(graph_syntax.__file__.replace("graph_syntax.py", "graph_syntax_csharp.py"), encoding="utf-8") as fh:
         assert "from agentflow.graph_http_csharp import read as read_http" in fh.read().splitlines()
+
+
+def test_the_csharp_path_reader_imports_only_the_standard_library_and_the_graph_vocabulary():
+    import agentflow.graph_paths_csharp as pc
+
+    with open(pc.__file__, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    assert not any("yaml" in line or "tree_sitter" in line for line in lines)
+    engine = [line for line in lines if line.startswith(("from agentflow", "import agentflow"))]
+    assert sorted(line.split(" import")[0] for line in engine) == ["from agentflow.graph_http", "from agentflow.graph_model"]
+
+
+def ref(name: str) -> Part:
+    return Part("ref", name)
+
+
+HOLE = Part("hole", "")
+
+ACTION_URL = '''namespace Shop.Urls {
+  public static class ActionUrl {
+    public const string API_Product = "Product";
+    public const string Product_X_ListByIds = "/v1/x/listbyids?{0}";
+    public static readonly string Item = "/v1/x/" + "item/{0}";
+    public const string Verbatim = @"/v1/x/verbatim";
+    public const string Mime = "application/json";
+    public const string Key = "0123456789abcdef0123456789abcdef01234567";
+    public const string Base = "https://u:p@h.example/v1/x";
+    public static class Nested { public const string Deep = "/v1/x/deep"; }
+  }
+  public static class A { public static class Inner { public const string X = "/a/x"; } }
+  public static class B { public static class Inner { public const string X = "/b/x"; } }
+}
+'''
+
+
+def test_csharp_constants(exact):
+    f = _http(exact, ACTION_URL, "ActionUrl.cs")
+    assert {(c.name, c.value, c.shape) for c in f.consts} == {
+        ("ActionUrl.Product_X_ListByIds", "/v1/x/listbyids", "path"),
+        ("ActionUrl.Item", "/v1/x/item/:", "path"),
+        ("ActionUrl.Verbatim", "/v1/x/verbatim", "path"),
+        ("ActionUrl.Base", "/v1/x", "url"),
+        ("Nested.Deep", "/v1/x/deep", "path")}  # Inner.X is defined twice: nothing
+
+
+SERVICE = '''using Shop.Urls;
+public class ProductService {
+  private readonly HttpClient _http; private readonly UrlHelper _urls;
+  public async Task A() { await _http.GetAsync(ActionUrl.Product_X_ListByIds); }
+  public async Task B() { var url = ActionUrl.Item; await _http.PostAsync(url, null); }
+  public async Task C(string args) { var url = _urls.GetFullLink(ActionUrl.API_Product, ActionUrl.Product_X_ListByIds, args); await _http.GetAsync(url); }
+  public async Task D(string id) { await _http.GetAsync($"{ActionUrl.Base}/items/{id}"); }
+}
+'''
+
+
+def test_pending_client_calls_become_sites(exact):
+    f = _http(exact, SERVICE, "ProductService.cs")
+    assert f.calls == ()
+    assert set(f.sites) == {
+        CallSite("", "GET", (Arg(0, (ref("ActionUrl.Product_X_ListByIds"),)),), 4),
+        CallSite("", "POST", (Arg(0, (ref("ActionUrl.Item"),)),), 5),
+        CallSite("", "GET", (Arg(0, (Part("helper", "ActionUrl.API_Product,ActionUrl.Product_X_ListByIds"),)),), 6),
+        CallSite("", "GET", (Arg(0, (ref("ActionUrl.Base"), Part("text", "/items/"), HOLE)),), 7)}
+
+
+def test_a_helper_invocation_records_no_site_of_its_own(exact):
+    f = _http(exact, SERVICE, "ProductService.cs")
+    assert all(s.name != "GetFullLink" for s in f.sites)
+
+
+CALLER = '''public class Caller {
+  private readonly ApiRequest _api;
+  public async Task A() { await _api.CallAPIGetAsync(ActionUrl.Product_X_ListByIds); }
+  public async Task B() { await _api.CallAPIGetAsync("/v1/x/listbyids?id=1", 5); }
+  public void C(string s) { Log(s); Log("hello"); Log(name: ActionUrl.Item); }
+}
+'''
+
+
+def test_non_client_invocations_record_sites(exact):
+    f = _http(exact, CALLER, "Caller.cs")
+    assert set(f.sites) == {
+        CallSite("CallAPIGetAsync", "", (Arg(0, (ref("ActionUrl.Product_X_ListByIds"),)),), 3),
+        CallSite("CallAPIGetAsync", "", (Arg(0, (Part("text", "/v1/x/listbyids"),)), Arg(1, (HOLE,))), 4)}
+
+
+PLAIN = '''public class P {
+  private readonly HttpClient _http;
+  public async Task A(string uri) { await _http.GetAsync(uri); }
+  public async Task B() { var u = ActionUrl.Item; u = Other(); await _http.GetAsync(u); }
+  public async Task C(string[] a) { await _http.GetAsync(a[0]); }
+  public async Task D() { await _http.GetAsync(unknownName); }
+}
+'''
+
+
+def test_a_plain_variable_now_counts_unresolved(exact):
+    f = _http(exact, PLAIN, "P.cs")
+    assert f.sites == () and f.calls == ()
+    assert "calls_unresolved: 4" in f.notes and not any(n.startswith("calls_skipped") for n in f.notes)
+
+
+@pytest.mark.parametrize("change", [
+    "u += \"x\";", "u++;", "Fill(ref u);", "Fill(out u);", "foreach (var u in all) { }", "string u = \"/a/b\";",
+    "Func<string, int> f = u => 1;", "if (z is string u) { }", "{ string u = \"/z/y\"; }"])
+def test_a_local_that_is_changed_or_bound_again_is_no_local(exact, change):
+    src = f'class L {{ async Task M(HttpClient c, string z, string[] all) {{\n  var u = ActionUrl.Item;\n  {change}\n  await c.GetAsync(u);\n}} }}\n'
+    f = _http(exact, src, "L.cs")
+    assert f.sites == () and f.calls == () and f.notes == ("calls_unresolved: 1",)
+
+
+def test_a_local_function_does_not_see_the_locals_of_its_method(exact):
+    src = ('class L { async Task M(HttpClient c) {\n  var u = ActionUrl.Item;\n'
+           '  async Task Inner() { await c.GetAsync(u); }\n  await c.GetAsync(u);\n} }\n')
+    f = _http(exact, src, "L.cs")
+    assert f.sites == (CallSite("", "GET", (Arg(0, (ref("ActionUrl.Item"),)),), 4),)
+    assert f.notes == ("calls_unresolved: 1",)
+
+
+def test_a_local_bound_to_a_literal_is_a_finished_call_and_a_local_of_a_local_is_a_hole(exact):
+    src = ('class L { async Task M(HttpClient c) {\n'
+           '  var a = "/v1/a/b";\n  await c.GetAsync(a);\n'
+           '  var b = a;\n  await c.GetAsync(b);\n} }\n')
+    f = _http(exact, src, "L.cs")
+    assert [(c.method, c.path, c.line) for c in f.calls] == [("GET", "/v1/a/b", 3)]
+    assert f.notes == ("calls_unresolved: 1",)
+
+
+def test_a_same_file_constant_of_the_enclosing_type_is_a_bare_reference(exact):
+    src = ('class S { const string Root = "/v1/r"; async Task M(HttpClient c) {\n'
+           '  await c.GetAsync(Root);\n  await c.GetAsync(Elsewhere);\n} }\n')
+    f = _http(exact, src, "S.cs")
+    assert f.sites == (CallSite("", "GET", (Arg(0, (ref("S.Root"),)),), 2),)
+    assert f.notes == ("calls_unresolved: 1",)
+
+
+def test_a_request_message_with_a_pending_path_is_a_site_at_index_one(exact):
+    src = 'class R { void M() { new HttpRequestMessage(HttpMethod.Put, ActionUrl.Item); } }\n'
+    f = _http(exact, src, "R.cs")
+    assert f.sites == (CallSite("", "PUT", (Arg(1, (ref("ActionUrl.Item"),)),), 1),)
+
+
+def test_a_named_argument_records_no_wrapper_site_and_a_named_client_path_is_counted(exact):
+    src = ('class Q { async Task M(HttpClient c, string u) {\n'
+           '  Log(name: ActionUrl.Item);\n  await c.GetAsync(requestUri: u);\n} }\n')
+    f = _http(exact, src, "Q.cs")
+    assert f.sites == () and f.notes == ("calls_unresolved: 1",)
+
+
+def test_ten_thousand_constants_are_cut_with_a_note(exact):
+    body = "".join(f'public const string C{i} = "/v1/c{i}";\n' for i in range(N))
+    t0 = time.monotonic()
+    f = _http(exact, "public static class K {\n" + body + "}\n", "K.cs")
+    assert time.monotonic() - t0 < 5 * LINEAR_S
+    assert len(f.consts) == gm.MAX_CONSTS and f"consts_cut: {N - gm.MAX_CONSTS}" in f.notes
+
+
+def test_one_huge_plus_initializer_used_many_times_is_linear(exact):
+    # the initializer is over the operand cap, so each use is unreadable: it must cost a bounded step, not its size
+    big = " + ".join(['"/a"'] * 2500)
+    calls = "".join("  await c.GetAsync(u);\n" for _ in range(800))
+    src = f"class U {{ async Task M(HttpClient c) {{\n  var u = {big};\n{calls}}} }}\n"
+    t0 = time.monotonic()
+    f = _http(exact, src, "U.cs")
+    assert time.monotonic() - t0 < 5 * LINEAR_S
+    assert f.sites == () and f.calls == ()
+
+
+def test_a_huge_plus_chain_in_a_site_argument_is_cut_fast(exact):
+    big = " + ".join(['"/a"'] * 20000)
+    src = "class U { void M() {\n" + "".join(f"  Call({big});\n" for _ in range(20)) + "} }\n"
+    t0 = time.monotonic()
+    f = _http(exact, src, "U.cs")
+    assert time.monotonic() - t0 < 5 * LINEAR_S and f.sites == ()
+
+
+def test_a_huge_argument_list_records_no_site(exact):
+    src = "class H { void M() { F(" + ", ".join(["ActionUrl.Item"] * 100_000) + "); } }\n"
+    t0 = time.monotonic()
+    f = _http(exact, src, "H.cs")
+    assert time.monotonic() - t0 < 5 * LINEAR_S and f.sites == ()
 
 
 # --- dependency injection, mediator handlers and EF Core entity sets (Task 6) ---

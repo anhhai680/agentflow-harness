@@ -143,8 +143,8 @@ def test_a_broken_file_keeps_what_was_found(exact):
 
 def test_the_locked_worker_offers_the_pinned_grammars(exact):
     assert exact.mode in ("offline", "locked")
-    assert exact.languages["typescript"] == "6+0.23.2"
-    assert exact.languages["tsx"] == "6+0.23.2" and exact.languages["javascript"] == "6+0.25.0"
+    assert exact.languages["typescript"] == "7+0.23.2"
+    assert exact.languages["tsx"] == "7+0.23.2" and exact.languages["javascript"] == "7+0.25.0"
     assert {"python", "markdown", "manifest"} <= set(exact.languages)
 
 
@@ -155,7 +155,7 @@ def test_the_script_lock_is_used_inside_a_project_of_its_own(exact, tmp_path):
     (project / "pyproject.toml").write_text('[project]\nname = "other"\nversion = "0"\ndependencies = ["requests"]\n')
     out = subprocess.run(graph_parse.worker_argv(exact.mode), input=b"", capture_output=True, cwd=project,
                          env=graph_parse.worker_env(), timeout=120)
-    assert json.loads(out.stdout.splitlines()[0])["languages"]["typescript"] == "6+0.23.2"
+    assert json.loads(out.stdout.splitlines()[0])["languages"]["typescript"] == "7+0.23.2"
     assert sorted(p.name for p in project.iterdir()) == ["pyproject.toml"]
 
 
@@ -253,7 +253,7 @@ def test_a_grammar_without_a_walker_is_not_offered():
 
 
 def test_the_locked_worker_offers_all_five_tree_sitter_languages_exactly(exact):
-    assert exact.languages["java"] == "2+0.23.5" and exact.languages["csharp"] == "5+0.24.0"
+    assert exact.languages["java"] == "2+0.23.5" and exact.languages["csharp"] == "6+0.24.0"
     assert exact.languages["go"] == "2+0.25.0"
     assert not any(gm.is_coarse(exact.languages[lang]) for lang in ("typescript", "tsx", "javascript", "java", "csharp", "go"))
 

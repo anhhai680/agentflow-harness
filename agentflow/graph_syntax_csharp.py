@@ -219,7 +219,8 @@ class Walk(Base):
             notes = (notes + list(snap.notes))[:MAX_NOTES]
         return Facts(lang=self.lang, defs=tuple(defs), imports=tuple(imports), refs=tuple(refs), package=package,
                      notes=tuple(notes), routes=tuple(http.routes), calls=tuple(http.calls), binds=tuple(binds),
-                     wires=tuple(wires), conventions=tuple(mvc.conventions), actions=tuple(mvc.actions), tables=tables, fks=fks)
+                     wires=tuple(wires), conventions=tuple(mvc.conventions), actions=tuple(mvc.actions), tables=tables, fks=fks,
+                     consts=tuple(http.consts), wrappers=tuple(http.wrappers), sites=tuple(http.sites))
 
     def unique_defs(self) -> list[Def]:
         """The definitions in document order, an overload's later ones left out."""
