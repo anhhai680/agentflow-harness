@@ -1276,8 +1276,11 @@ def test_one_huge_plus_initializer_used_many_times_is_linear(exact):
 
 
 def test_a_huge_plus_chain_in_a_site_argument_is_cut_fast(exact):
+    # each chain is 20000 operands deep, but the file stays under graph.max_file_kb's default (512 KB), the largest a
+    # build hands the worker: a larger one spends the worker's PARSE_TIMEOUT_S on the tree walks, not on the site's cut
     big = " + ".join(['"/a"'] * 20000)
-    src = "class U { void M() {\n" + "".join(f"  Call({big});\n" for _ in range(20)) + "} }\n"
+    src = "class U { void M() {\n" + "".join(f"  Call({big});\n" for _ in range(3)) + "} }\n"
+    assert len(src.encode()) < 512 * 1024
     t0 = time.monotonic()
     f = _http(exact, src, "U.cs")
     assert time.monotonic() - t0 < 5 * LINEAR_S and f.sites == ()
