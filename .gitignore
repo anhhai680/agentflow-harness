@@ -21,3 +21,5 @@ agentflow/workspaces/
 
 # Scratch ledger of subagent-driven-development and executing-plans
 .superpowers
+obj/
+
