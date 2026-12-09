@@ -56,31 +56,41 @@ One pure helper says what one row counts as, so the edge label, the edge's `coun
 `links_<grain>` attrs agree (Decision 6):
 
 ```python
-# graph_walk.py
-def link_unit(row: graph_link.Row) -> tuple[str, str, str]  # the row type `graph_links` imports
+# graph_walk.py (pure: reads no file and no clock)
+def link_unit(row: graph_links.Row) -> tuple[str, str, str]:  # `graph_link.Row`, which `graph_links` imports
     # http, grpc, message -> ("route", row.provider, row.key)          a provider route key
     # module               -> ("file", row.consumer, row.consumer_path)  a consumer file
     # package, proto       -> ("key", row.provider, row.key)            a key
 ```
 
-`repos(links, declared)` keeps its signature and its one edge per `(consumer, provider)` pair, its dashed rule and its
-`note`. For each pair it collects, per grain, the set of `link_unit`s of the pair's rows, and the edge becomes:
+`link_unit` is called only on a row that passed `graph_impact.safe_row`, so `row.grain` is in `graph_links.GRAINS`;
+it never raises and never reads a row's `line`, `provider_path`, `package_path` or `confidence`. Its tuples are
+compared, never shown, so no row text reaches the view through it.
 
-- `label`: `clean(", ".join(f"{grain} x{n}" for grain, n in sorted(per_grain)))`, for example
-  `module x400, package x1`. ASCII only, through the existing cleaner, unchanged (Decision 2). The CLI's and MCP's
-  Mermaid show this label.
-- `count`: the sum of the per-grain distinct counts (401 in the example), so the line width and K9v's `degree` follow
-  the label.
-- `grains`: a new `DEdge` field, `tuple[tuple[str, int], ...]`, default `()`, the per-grain counts in grain-name
-  order. Only `repos` fills it.
+`repos(links, declared)` keeps its signature, its row filter, its one edge per `(consumer, provider)` pair, its dashed
+rule and its `note`. For each pair it collects `per_grain: dict[str, set[tuple[str, str, str]]]`, grain to the set of
+`link_unit`s of the pair's rows of that grain, and the edge becomes:
+
+- `label`: `clean(", ".join(f"{grain} x{len(units)}" for grain, units in sorted(per_grain.items())))`, for
+  example `module x400, package x1`. ASCII only, through the existing cleaner, unchanged (Decision 2). The CLI's and
+  MCP's Mermaid show this label; it is the only change to the `repos` Mermaid text (`mermaid` does not read `count`).
+- `count`: the sum of the per-grain distinct counts (401 in the example), always 1 or more, so the line width and
+  K9v's `degree` follow the label.
+- `grains`: a new `DEdge` field, `grains: tuple[tuple[str, int], ...] = ()`, declared after `evidence` so every
+  existing positional and keyword construction is unchanged: `tuple(sorted((g, len(u)) for g, u in
+  per_grain.items()))`, each count 1 or more, in grain-name order. Only `repos` fills it; every other walk leaves `()`.
 
 The docstring drops "no counts" and states the rule above.
 
 ### 2. The edge JSON (`graph_diagram.as_json`)
 
-Every edge of every answer gains one additive key, `grains`: an object of grain name to integer, holding only names in
-`graph_links.GRAINS` with an integer of 1 or more, and `{}` on every edge `repos` did not make. No other key changes.
-The Mermaid text of every view other than `repos` is byte-identical.
+Every edge of every answer gains one additive key, `grains`, placed after `count`: an object of grain name to integer,
+built from `DEdge.grains` keeping only a name in `graph_links.GRAINS` whose value is an `int` (not a `bool`) of 1 or
+more, keys in grain-name order, and `{}` on every edge `repos` did not make. It is a nested object of counts on an
+edge, as `/api/graph/node`'s `degree` and `confidence` are (K9 C3); node `attrs` stay flat. No other key changes, no
+parameter, refusal or status code of `GET /api/graph` (or its scoped form) changes, and no route is added.
+`as_json` serves `/api/graph`, the run page's trace, `agentflow graph diagram --json` and the MCP `graph_diagram`
+tool's `json` format, so all four gain the key. The Mermaid text of every view other than `repos` is byte-identical.
 
 ```json
 {"src": "n0", "dst": "n1", "label": "module x400, package x1", "dashed": false, "kind": "link", "count": 401,
@@ -101,18 +111,23 @@ WHERE n.kind = 'route' AND n.trust != 'model'
 GROUP BY bucket LIMIT 3
 ```
 
-Only the three literal bucket names and non-negative integers are kept; any other value is skipped. No text of a
-sibling's store is read. `Aggregate` gains, each with a default so `EMPTY` and existing callers keep working:
+Only the three literal bucket names and non-negative integers are kept; any other value is skipped, and the
+`contract` bucket's count is read but not kept (the rule takes contract files from `langs`). No text of a
+sibling's store is read. `Aggregate` gains these fields, after `indexed_on` and each with a default, so `EMPTY`
+(`Aggregate(0, 0, "", (), "", graph_impact.DATE_UNKNOWN)`) and every existing positional construction keep working:
 
-| Field | Meaning |
-|---|---|
-| `readable: bool` | `True` only when every query succeeded (`EMPTY` has `False`) |
-| `server_routes: int` | route nodes with an `http:`, `grpc:` or `msg:` key from a code file (not `openapi`/`proto`) |
-| `screen_routes: int` | route nodes with a `screen:` key |
-| `manifests: int` | files of lang `manifest` |
-| `markdown: int` | files of lang `markdown` |
+| Field | Default | Meaning |
+|---|---|---|
+| `readable: bool` | `False` | `True` only when every query succeeded; `aggregate` sets it, `EMPTY` keeps `False` |
+| `server_routes: int` | `0` | the `server` bucket: route nodes not keyed `screen:` whose file is not `openapi`/`proto` (in a well-formed store, the `http:`, `grpc:` and `msg:` routes of code files) |
+| `screen_routes: int` | `0` | the `screen` bucket: route nodes keyed `screen:` |
+| `manifests: int` | `0` | files of lang `manifest` |
+| `markdown: int` | `0` | files of lang `markdown` |
 
-The existing language query already returns the `manifest` and `markdown` groups, so these two need no new query.
+The existing language query already returns the `manifest` and `markdown` groups (they are in `files` and dropped
+only from `langs`), so these two need no new query. `aggregate` keeps its signature and its `EMPTY`-on-failure rule
+and its docstring says four queries. Its other callers, the `repos` choices list and `_looked_for`, run the new query
+too and their output does not change.
 
 **The rule.** A pure function in `graph_choices.py`:
 
@@ -120,14 +135,16 @@ The existing language query already returns the `manifest` and `markdown` groups
 ROLES = ("service", "web", "library", "contracts", "deploy")  # the fixed order: the legend's and the colours'
 CONTRACT_LANGS = ("openapi", "proto")
 NOT_CODE = IGNORED_LANGS + CONTRACT_LANGS + ("schema",)  # every other language of graph_select.LANGUAGES is code
-def role(agg: Aggregate, imported: bool) -> str  # a ROLES value, or ""
+def role(agg: Aggregate, imported: bool) -> str:  # a ROLES value, or ""; pure, never raises
 ```
 
-With `code` the files of code languages and `tsx` the files of lang `tsx`, the first rule that holds wins
+The rule reads only `agg`'s integers and `langs`, with `langs = dict(agg.langs)` (which already leaves out
+`IGNORED_LANGS`): `code = sum(n for lang, n in agg.langs if lang not in NOT_CODE)`, `tsx = langs.get("tsx", 0)` and
+`contract_files = sum(langs.get(lang, 0) for lang in CONTRACT_LANGS)`. The first rule that holds wins
 (Decisions 3 to 5):
 
 1. `""` when `agg.readable` is false (a store that failed to read is never `deploy`).
-2. `contracts` when `code == 0` and the repository has at least one `openapi` or `proto` file.
+2. `contracts` when `code == 0` and `contract_files > 0`.
 3. `web` when `screen_routes > server_routes`, or when `server_routes == 0` and `2 * tsx > code`.
 4. `service` when `server_routes > 0`.
 5. `library` when `server_routes == 0`, `screen_routes == 0` and `imported` is true.
@@ -139,34 +156,68 @@ With `code` the files of code languages and `tsx` the files of lang `tsx`, the f
 `graph_impact.safe_row`, between two repositories of `links`, has this member as provider, another as consumer, and
 grain `module` or `package`.
 
-**The attrs.** `graph_diagram.REPO_ATTRS` gains `role` (a string, through `_attrs`' cleaner, 80 characters).
-`_repo_attrs` sends `role(agg, imported)`. Its `links_<grain>` values become distinct counts: the size of the set of
-`link_unit`s over the rows where the member is the consumer or the provider (Decision 6). No other attr changes.
+**The attrs.** `graph_diagram.REPO_ATTRS` gains `role`, appended last (a string attr: not in `_INT_ATTRS` or
+`_BOOL_ATTRS`, so `_attrs` cleans it to 80 characters and gives `""` for a missing or non-string value).
+`_repo_attrs(links, members, aggs) -> dict[str, dict]` keeps its signature and sends `"role": role(agg, imported)`.
+Its `links_<grain>` values become distinct counts: for each `(member, grain)`, the size of the set of `link_unit`s
+over the rows (same filter as today) where the member is the consumer or the provider (Decision 6). No other attr
+changes. A `repo` node's `attrs` is then:
+
+```json
+{"id": "<member id>", "files": 812, "routes": 9, "language": "csharp", "has_pack": false, "commit": "1a2b3c4d",
+ "indexed_on": "2026-12-05", "links_package": 1, "links_module": 400, "links_proto": 0, "links_http": 9,
+ "links_grpc": 0, "links_message": 0, "role": "service"}
+```
+
+`role` is `""` or a `ROLES` value; the browser checks it against its own table anyway (§4). The details panel never
+asks `/api/graph/node` for a `repo` node (K9 C3), so that route does not change.
 
 ### 4. The map (`dashboard_ui/graph_map.js`, `graph.js`)
 
 All text below comes from fixed tables in the file, set with `textContent` or a text node; no server string is drawn
 as a role, a badge or a grain name.
 
-- **Edge chips.** For an edge whose `grains` object is non-empty, the chip text is built from it: each name that is in
-  a fixed `GRAIN_NAMES` table (`package`, `module`, `proto`, `http`, `grpc`, `message`), in name order, as
-  `<name> ×<n>` with `n` a positive integer (`String(Number(n))`), joined by ` · `: `module ×400 · package ×1`. A name
-  outside the table, or a value that is not a positive integer, is skipped; if nothing is left, the chip falls back to
-  the cleaned `label`. Every other edge keeps its `label`. The `~ ` mark for a dashed chip in a solid bundle stays.
-- **Role colour.** `colourKey(node, "kind")` returns, for a `repo` node, its role when `attrs.role` is one of a fixed
-  `ROLE_ORDER` (`service`, `web`, `library`, `contracts`, `deploy`), else `"no role"`. Each role has a fixed palette
-  class (its index in `ROLE_ORDER`), so a role keeps its colour across reloads; `no role` gets the neutral
+**The JS interface.** `graph_map.js` gains three fixed tables and three pure helpers (no DOM, so
+`test_dashboard_js.py` runs them under `node`), and two existing helpers widen without a signature change. No name
+below exists in `dashboard_ui/` today; `graph.js`'s own `LINK_GRAINS` stays as it is.
+
+```js
+const GRAIN_NAMES = ["grpc", "http", "message", "module", "package", "proto"];  // graph_links.GRAINS, in name order
+const ROLE_ORDER = ["service", "web", "library", "contracts", "deploy"];         // graph_choices.ROLES, same order
+const NO_ROLE = "no role";
+const LANG_BADGES = { csharp: "C#", typescript: "TS", tsx: "TS", javascript: "JS", python: "Py", go: "Go", java: "Jv" };
+
+function edgeChipText(edge)  // string: the counted chip text from edge.grains, else String(edge.label || "")
+function roleKey(node)       // a ROLE_ORDER value when node.attrs.role is one (own-property check), else NO_ROLE
+function repoBadge(node)     // LANG_BADGES[node.attrs.language] for a "repo" node (own-property check), else ""
+// widened, same signatures:
+function colourKey(node, mode)           // "kind" mode: roleKey(node) for a node of kind "repo" with no `repo` field
+function mapClassFor(mode, key, keys)    // "kind" mode: a ROLE_ORDER key -> MAP_CLASSES[its index]; NO_ROLE -> MAP_NO_COLOUR
+function visibleIds(answer, hiddenKinds) // also hides a "repo" node whose roleKey is in hiddenKinds
+```
+
+`bundleEdges` sets each chip's `label` to `edgeChipText(e)`, so `chipLabels`, the chip sort and the `~ ` mark keep
+working on it unchanged.
+
+- **Edge chips** (`edgeChipText`). For an edge whose `grains` object is non-empty, the chip text is built from it:
+  each name that is in `GRAIN_NAMES`, in that table's (name) order, as `<name> ×<n>` with `n` a positive integer
+  (`Number.isInteger(n) && n > 0`, written `String(n)`), joined by ` · `: `module ×400 · package ×1`. A name outside
+  the table, or a value that is not a positive integer, is skipped; if `grains` is missing, not a plain object, or
+  nothing is left, the chip falls back to the server's (cleaned) `label`. Every other edge keeps its `label`. The `~ `
+  mark for a dashed chip in a solid bundle stays.
+- **Role colour** (`roleKey`, `colourKey`, `mapClassFor`). `colourKey(node, "kind")` returns `roleKey(node)` for a
+  `repo` node: its `attrs.role` when that is in `ROLE_ORDER`, else `NO_ROLE`. Each role has a fixed palette class
+  (its index in `ROLE_ORDER`), so a role keeps its colour across reloads; `NO_ROLE` gets the neutral
   `MAP_NO_COLOUR`. Every other node, and every other "Colour by" mode, is unchanged.
 - **The legend.** In "kind" mode, the legend lists each `repo` node's role key instead of `repo`, in `ROLE_ORDER` with
-  `no role` last, only those present. Clicking a role item hides or shows the repositories of that role
-  (`visibleIds` hides a node whose kind is hidden, or a `repo` node whose role key is hidden). Other views' legends are
-  unchanged.
-- **The badge.** A `repo` node whose `attrs.language` is in a fixed table gets its badge drawn centred in the circle:
-  `csharp` `C#`, `typescript` `TS`, `tsx` `TS`, `javascript` `JS`, `python` `Py`, `go` `Go`, `java` `Jv`
-  (Decision 7). Any other language, and `""`, draws no badge. The badge fits the smallest repo circle (`REPO_R_MIN`)
-  and stays readable over every role colour; the plan picks the size and contrast.
-- **The details panel** (`graph.js`) gains a "Role" row for a repository: the `ROLE_ORDER` name, or `no role`. Its
-  links row now shows distinct counts; its text is unchanged.
+  `NO_ROLE` last, only those present. Clicking a role item hides or shows the repositories of that role
+  (`visibleIds` hides a node whose kind is hidden, or a `repo` node whose `roleKey` is hidden). Other views' legends
+  are unchanged.
+- **The badge** (`repoBadge`). A `repo` node whose `attrs.language` is a key of `LANG_BADGES` gets its badge drawn
+  centred in the circle (Decision 7). Any other language, and `""`, draws no badge. The badge fits the smallest repo
+  circle (`REPO_R_MIN`) and stays readable over every role colour; the plan picks the size and contrast.
+- **The details panel** (`graph.js`) gains a "Role" row for a repository, from the node's `attrs` (never a request):
+  `roleKey(node)`'s text. Its links row now shows distinct counts; its text is unchanged.
 
 ### 5. Docs, changelog and version
 
@@ -274,8 +325,8 @@ Issue #148's acceptance criteria, with Decision 2 applied:
 5. A repo node shows its language badge from the fixed table, and an unknown language shows none.
 6. `test_dashboard_js.py` still finds no `innerHTML` in the map files; the golden files are unchanged;
    `test_portability.py`, `validate`, `test_packaging.py` and `uvx ruff@0.17.4 check .` pass.
-7. Outside `repos`, `/api/graph`'s answers differ only by the `grains: {}` key on each edge, and the CLI's and MCP's
-   Mermaid is byte-identical.
+7. Outside `repos`, `/api/graph`'s answers (and `graph diagram --json`'s and the MCP `json` format's) differ only by
+   the `grains: {}` key on each edge, and the CLI's and MCP's Mermaid is byte-identical.
 
 ## Out of scope (deferred)
 
@@ -321,6 +372,19 @@ Issue #148's acceptance criteria, with Decision 2 applied:
 ## Open Questions
 
 None. The seven define-step questions are resolved as Decisions 1 to 7.
+
+**Resolved (2026-12-09, API review)**
+
+1. The contracts were checked against the code they change (`graph_walk.repos` and `DEdge`, `graph_link.Row`,
+   `graph_diagram.REPO_ATTRS`/`_attrs`/`as_json`, `graph_choices.Aggregate`/`aggregate`, `graph_view._repo_attrs`,
+   `graph_map.js`'s `bundleEdges`/`colourKey`/`mapClassFor`/`visibleIds`/legend) and the conventions K9 C3 and
+   issue-118 §2 already decided (additive keys present in every answer, flat node `attrs`, nested count objects as in
+   `/api/graph/node`, `{"error": ...}` refusals, no route or parameter added). No decision was needed; only the shapes
+   were made exact: `link_unit`'s signature and guarantees, `DEdge.grains`' default and place, the edge `grains` key's
+   order, validation and reach (the CLI's `--json` and MCP's `json` too), `Aggregate`'s new fields with their defaults,
+   the rule's inputs (`code`, `tsx`, `contract_files` from `langs`), a `repo` node's full `attrs` example, and the
+   map's JS tables and helpers (`GRAIN_NAMES`, `ROLE_ORDER`, `NO_ROLE`, `LANG_BADGES`, `edgeChipText`, `roleKey`,
+   `repoBadge`). No decision record changes.
 
 ## Next step
 
