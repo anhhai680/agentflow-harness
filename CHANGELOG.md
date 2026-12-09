@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.60] - 2026-12-09
+
+### Added
+
+- The Azure DevOps integration proposal (`docs/specs/agentflow-azure-devops-proposal.md`, approved): Azure Repos as a second forge, Azure Boards as a second tracker with claims on the work item, and an on/off switch per host, rolled out as slices A1–A9.
+
 ## [3.59] - 2026-12-09
 
 ### Added
