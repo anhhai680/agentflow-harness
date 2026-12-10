@@ -147,7 +147,7 @@ no `workItemRefs` and raises nothing.
 | `title` | `title` | a string |
 | `state` | `status`: `active` → `OPEN`, `completed` → `MERGED`, `abandoned` → `CLOSED` | any other value is refused |
 | `mergeable` | `mergeStatus`: `succeeded` → `MERGEABLE`, `conflicts` → `CONFLICTING`, `notSet`/`queued`/`rejectedByPolicy`/`failure` → `UNKNOWN`; a missing `mergeStatus` → `UNKNOWN` | any other value is refused |
-| `merge_state` | Open Question 4 | |
+| `merge_state` | always `UNKNOWN` in A3 (D16) | none |
 | `draft` | `isDraft` | a `bool`; missing → `False` |
 | `branch` | `sourceRefName` with its `refs/heads/` prefix removed | a string starting with `refs/heads/`, else `""` |
 
@@ -177,7 +177,8 @@ A pure module `pr_fit.py` holds the one rule (D4), and `render_pr_body` stays th
 On Azure the full body **always** lives in one thread the runner owns, so the pointer's "first comment" is true:
 
 - **Created** right after the PR is created, before `create_draft_pr` returns: `POST …/threads` with one comment
-  (`parentCommentId: 0`, `commentType: 1`, `content` = the whole body), `status` per Open Question 1, and the marker
+  (`parentCommentId: 0`, `commentType: 1`, `content` = the whole body), `status: "closed"` (D14: no "Check for comment
+  resolution" policy counts a closed thread, and Azure still shows it, collapsed, as the first comment), and the marker
   property `agentflow.prBody` (a string `"1"`), sent in Azure's property-collection form:
   `"properties": {"agentflow.prBody": {"$type": "System.String", "$value": "1"}}`. A thread carries the marker when
   its reply's `properties["agentflow.prBody"]` is an object whose `$value` is the string `"1"`; any other shape is no
@@ -534,31 +535,26 @@ sentinel token.
 | D7 | A failed thread post or update is handled like a failed PR body update today (the same stop and retry path), so a cut description never stands without the full text unnoticed. (idea q7) |
 | D8 | The runner's thread is found by a marker property **and** the authenticated user as its author, so a retry never posts it twice and a thread planted by someone else is never edited; its id is also recorded on `pr_opened`. |
 | D9 | On a 409 at create, the runner adopts the existing PR only when exactly one active PR goes from the run's branch to the target, it is a draft, and its `createdBy.id` is the authenticated user; otherwise it stops as today. This makes D7's retry work after a PR was created but its thread was not. |
-| D10 | A3 builds `pr_merge_state` and `pr_mergeable` (one `GET`, the proposal's mapping), because `finish`'s `confirm_mergeable` asks for `pr_mergeable` and `pr_head` reads the same reply. See Open Question 2. |
+| D10 | A3 builds `pr_merge_state` and `pr_mergeable` (one `GET`, the proposal's mapping), because `finish`'s `confirm_mergeable` asks for `pr_mergeable` and `pr_head` reads the same reply. The worktree cleanup's Azure tests stay with A5 (Q2). |
 | D11 | `ci.keep_mergeable` on Azure Repos is a `validate` error with the two of D1, because `sync-prs` runs the shared CI loop A4 builds. |
 | D12 | The PR's URL is built by the engine from `origin` and the reply's integer id, and every method checks a URL against the repository before any request. |
 | D13 | `git_auth.env_for` sends a header only for an HTTPS Azure origin with Azure on and a `pat` connection; it appends after the developer's own `GIT_CONFIG_*` and never writes `os.environ`. |
+| D14 | The runner's full-description thread is posted with `status: "closed"`, so no branch policy counts it and no reviewer has to resolve a runner artifact before completion; Azure still shows it, collapsed, as the first comment. (Q1) |
+| D15 | A human adds `agentflow/forge*.py`, `agentflow/tracker*.py`, `agentflow/ado_*.py` and `agentflow/git_auth.py` to `overlays.security.when_paths` in `.agentflow/config.yaml` before this run's plan, because a run may not edit `.agentflow/**`; the overlay then applies mechanically to this and later runs. (Q3, a `boundary` question) |
+| D16 | `MergeState.merge_state` is always `UNKNOWN` on Azure Repos in A3, because no A3 caller reads it; A5 defines the mapping together with `merge`. (Q4) |
 
 ## Open Questions
 
-1. **The thread's status.** A runner thread posted `active` counts against an Azure "Check for comment resolution"
-   branch policy and would block completion until someone resolves it. Options: **(A, recommended)** post it with
-   `status: closed`, which no comment-resolution policy counts and which Azure still shows (collapsed) as the first
-   comment; (B) post it `active` and leave resolving it to the reviewers.
-2. **`pr_merge_state` in A3 (D10).** Building it also makes the worktree cleanup's merge check work on Azure, which the
-   rollout gives A5. Options: **(A, recommended)** build it in A3 as D10 says and leave the cleanup's Azure tests to
-   A5; (B) build only `pr_mergeable` and `pr_head` in A3, with `pr_merge_state` raising `NOT_YET_MERGE` until A5.
-3. **The security overlay's paths.** The proposal's "Security" section asks to add `forge*.py`, `tracker*.py` and
-   `ado_*.py` to `overlays.security.when_paths`; A2 did not, and a run may not edit `.agentflow/**`. Options: **(A,
-   recommended)** a human adds them (plus `agentflow/git_auth.py`) in the pack before this run's plan, so the overlay
-   applies; (B) leave the pack as it is and have the plan apply `security-and-hardening` by hand.
-4. **`MergeState.merge_state` on Azure Repos** (API review). `forge.MergeState.merge_state` holds GitHub's words
-   (`CLEAN`, `HAS_HOOKS`, `BEHIND`, `BLOCKED`, `UNSTABLE`, `DIRTY`, `UNKNOWN`, `DRAFT`), and proposal §3 maps every
-   other field but not this one; Azure has no single equivalent. No A3 caller reads it (`finish` reads only
-   `pr_mergeable`; `ci_lane`'s merge path and `sync-prs` are refused on Azure by section 7), but the worktree cleanup
-   and A5 will. Options: **(A, recommended)** always `UNKNOWN` in A3, so no caller can act on a guess, and A5 defines
-   the mapping with `merge`; (B) map it now: `isDraft` → `DRAFT`, `mergeStatus` `conflicts` → `DIRTY`,
-   `rejectedByPolicy` → `BLOCKED`, `succeeded` → `CLEAN`, anything else → `UNKNOWN`. Moot if Open Question 2 is (B).
+None open.
+
+**Resolved (2026-12-10, grilling, each as recommended)**
+
+- **Q1 — The thread's status.** Post the runner's thread with `status: "closed"` (D14; section 4).
+- **Q2 — `pr_merge_state` in A3.** Build it in A3 as D10 says; the worktree cleanup's Azure tests stay with A5 (D10).
+- **Q3 — The security overlay's paths.** A human adds `agentflow/forge*.py`, `tracker*.py`, `ado_*.py` and
+  `git_auth.py` to `overlays.security.when_paths` before this run's plan (D15; Next step).
+- **Q4 — `MergeState.merge_state` on Azure Repos.** Always `UNKNOWN` in A3; A5 defines the mapping with `merge`
+  (D16; section 2's field table).
 
 Note from the API review (2026-12-10), not a question: two contract edits widen a recorded decision additively. D8
 and proposal §3's `update_pr_body` row record the thread id on `pr_opened`; C7 also records it on `finish`'s
@@ -567,6 +563,7 @@ errors on Azure Repos) is now in section 7 and C6; no decision record is edited.
 
 ## Next step
 
-Approve this spec (`Status: proposed` → `approved`), then `writing-plans`. The work touches security paths (token
+A human adds the four paths of D15 to `overlays.security.when_paths`, approves this spec (`Status: proposed` →
+`approved`), then `writing-plans`. The work touches security paths (token
 handling, `gitops.py`'s git auth, `ado_auth.py`), so the plan adds `security-and-hardening` and the review uses the
 `security-auditor` agent.
