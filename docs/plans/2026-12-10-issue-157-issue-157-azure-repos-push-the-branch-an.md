@@ -480,19 +480,19 @@ Expected: PASS; validate prints `0 warnings`; `All checks passed!`
 - Consumes: `azure_fixture.setup`, `FakeAdo.repos`, `FakeAdo.once`, `FakeAdo.serve_git`, `fake_ado.leaks`; `test_ci`'s pattern for a feature run (`test_only_define_and_plan_ask_and_the_run_ends_with_a_ready_pr`).
 - Produces: nothing.
 
-- [ ] **Step 1: Write the tests** (real `forge_azure`, no stub; `fake.repos(head=<the bare origin's rev-parse of the branch>)`; after each test `assert not fake_ado.leaks(*<every file under the run dir and the state dir>, *<recorded argv>, <the fake agent's recorded env>)`):
+- [x] **Step 1: Write the tests** (real `forge_azure`, no stub; `fake.repos(head=<the bare origin's rev-parse of the branch>)`; after each test `assert not fake_ado.leaks(*<every file under the run dir and the state dir>, *<recorded argv>, <the fake agent's recorded env>)`):
   - `test_feature_run_opens_updates_and_readies_a_draft` — a feature run (define, plan approved by `approve`) ends `done`: `pr_opened` with `thread`, `ci_not_watched`, `pr_marked_ready`; the fake holds one PR with `isDraft False`, its description equal to the final body (or its fit), and exactly one runner thread; the request log has exactly one `POST …/threads` and the PR `PATCH`es.
   - `test_long_body_is_cut_and_full_in_the_thread` — a plan or summary long enough that `render_pr_body` passes 4000 units: the stored description ends with `POINTER`, `pr_fit.units(description) <= 4000`, the thread content holds the whole body, and the fake never answered 400.
   - `test_thread_failure_stops_finish_and_the_retry_completes_once` — `fake.once("POST", <threads path for PR 1>, 500)`: `finish` stops `blocked` with `Could not push … or open the pull request`; `retry` then advance ends `done`; the fake holds one PR and one runner thread.
   - `test_github_off_full_lane` — `setup(..., github=False)`: the run ends `done`; `forge_github` and `tracker_github` are not in `sys.modules` (pop them before the run); the fake `gh` log is empty.
   - `test_git_auth_pat_run` — the run's `origin` is `fake.serve_git(<bare>, auth=<the expected Basic header>)` and `setup(..., git_auth="pat")`; `AGENTFLOW_FAKE_ENV=GIT_CONFIG_COUNT,GIT_CONFIG_KEY_0,GIT_CONFIG_VALUE_0`, a gate that prints `env`: the run ends `done`, the bare repo holds the branch, the fake agent's recorded env has none of the three names, the gate log has no `GIT_CONFIG_` line, and no file under the run or state dir leaks.
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `PYTEST agentflow/tests/test_azure_repos_run.py`
 Expected: PASS. A failure here is a bug in Tasks 3–10: fix it in the module that owns it and re-run that task's tests too.
 
-- [ ] **Step 3: Lint**
+- [x] **Step 3: Lint**
 
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`

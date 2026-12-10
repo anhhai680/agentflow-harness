@@ -1,0 +1,212 @@
+"""A whole `feature` run on Azure Repos, against `fake_ado` and the real `forge_azure` (issue-157, slice A3, tests of the
+proposal's sections 5 to 8): the draft pull request, its description and the one thread that holds the full body,
+marking it ready with no CI to watch, a thread that fails and the retry that finishes it, a GitHub-off machine, and a
+`git_auth: pat` push to a remote that checks the header. Every test ends by proving the token reached no file, argv,
+request body or agent environment."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from azure_fixture import setup
+from conftest import run_git
+from fake_ado import REPO_ID, SENTINEL, FakeAdo, leaks
+from test_ci import AT_FINISH, BIN, PIPE, go
+from test_git_auth import _http_backend, _recording
+
+from agentflow import feature_lane, pr_fit
+from agentflow.hitl import approve
+from agentflow.pipeline import RunOptions, start
+from agentflow.run_control import retry
+
+SPEC, PLAN = "docs/specs/SPEC-demo.md", "docs/plans/2026-10-29-demo.md"
+THREADS = f"/contoso/Fabrikam/_apis/git/repositories/{REPO_ID}/pullrequests/1/threads"
+PULL = f"/contoso/Fabrikam/_apis/git/repositories/{REPO_ID}/pullrequests/1"
+
+
+@pytest.fixture
+def ado():
+    with FakeAdo() as fake:
+        yield fake
+
+
+def head_of(flow):
+    """The commit a new pull request's source is at: what the bare `origin` holds for the branch."""
+    return lambda branch: run_git(flow.origin, "rev-parse", branch).strip()
+
+
+def script(flow) -> None:
+    flow.script({
+        "define/draft": [{"write": {SPEC: "# Spec: `demo`\n\n**Status: approved** 2026-10-01\n\n"
+                                          "## Open Questions\n\nNone for this module.\n"},
+                          "result": {"status": "done", "summary": "drafted"}}],
+        "plan/plan": [{"write": {PLAN: "# Plan: demo\n\n### Task 1: One\n\n**Depends on:** none\n\n"
+                                       "- [ ] **Step 1: Do it**\n"},
+                       "result": {"status": "done", "summary": "planned"}}],
+    })
+
+
+def to_ship(flow):
+    """A feature run started and approved through `define` and `plan`: it stops at the first thing it cannot settle,
+    or ends. Returns `(run, status)`."""
+    script(flow)
+    run = start(flow.cfg, flow.root, "feature", {"module": "demo"}, RunOptions())
+    status = go(flow, run)
+    while status == "awaiting_approval":
+        approve(run, run.state["waiting"]["phase"], by="me")
+        status = go(flow, run)
+    return run, status
+
+
+def state_files() -> list[str]:
+    """The text of every file under the state dir (the runs, their worktrees' files, the workspaces), read leniently."""
+    root = Path(os.environ["XDG_STATE_HOME"])
+    return [path.read_bytes().decode("utf-8", "replace") for path in root.rglob("*") if path.is_file()]
+
+
+def assert_no_leaks(flow, fake, *argvs) -> None:
+    requests = [(item["path"], item["query"], item["body"]) for item in fake.requests]
+    assert not leaks(*state_files()), "the token reached a file under the state dir"
+    assert not leaks(*requests), "the token reached a request's path, query or body"
+    assert not leaks(*flow.calls()), "the token reached the fake agent's argv or environment"
+    assert not leaks(*argvs), "the token reached a subprocess's argv"
+
+
+def only_pr(state) -> dict:
+    assert list(state.prs) == [1]
+    return state.prs[1]
+
+
+def test_feature_run_opens_updates_and_readies_a_draft(flow_repo, ado, monkeypatch):
+    setup(flow_repo, monkeypatch, ado, patch=PIPE)
+    state = ado.repos(head=head_of(flow_repo))
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    opened = flow_repo.events(run, "pr_opened")
+    assert len(opened) == 1 and opened[0]["thread"] == "10"
+    assert opened[0]["url"] == "https://dev.azure.com/contoso/Fabrikam/_git/repo/pullrequest/1"
+    assert opened[0]["early"] is True  # the shipped workflow opens the draft after verify; `finish` then updates it
+    [updated] = flow_repo.events(run, "pr_updated")
+    assert updated["thread"] == "10" and updated["url"] == opened[0]["url"]
+    unwatched = flow_repo.events(run, "ci_not_watched")
+    assert len(unwatched) == 1 and unwatched[0]["reason"] == "azure_repos" and unwatched[0]["sha"] == updated["sha"]
+    assert len(flow_repo.events(run, "pr_marked_ready")) == 1
+    pull = only_pr(state)
+    assert pull["isDraft"] is False and pull["status"] == "active"
+    assert pull["sourceRefName"] == f"refs/heads/{run.state['branch']}"
+    final = (run.dir / "pr.md").read_text(encoding="utf-8")  # the body `finish` and the `ci` refresh wrote last
+    assert pr_fit.fit(final) == (final, False)
+    assert pull["description"] == final
+    assert "Plan: `docs/plans/2026-10-29-demo.md`" in pull["description"]
+    assert pull["description"].startswith(f"Opened by agentflow run `{run.id}`")
+    assert len(state.threads[1]) == 1
+    runner = state.threads[1][0]
+    assert runner["comments"][0]["content"] == final  # the thread holds the whole body, refreshed with the description
+    assert str(runner["id"]) == opened[0]["thread"] and runner["status"] == "closed"
+    posts = [r for r in ado.requests if r["method"] == "POST" and r["path"] == THREADS]
+    patches = [r for r in ado.requests if r["method"] == "PATCH" and r["path"] == PULL]
+    assert len(posts) == 1
+    assert [json.loads(r["body"]).get("isDraft") for r in patches][-1] is False
+    assert len(patches) >= 2  # the body refresh and the ready flag, one request each
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_long_body_is_cut_and_full_in_the_thread(flow_repo, ado, monkeypatch):
+    setup(flow_repo, monkeypatch, ado, patch=PIPE)
+    state = ado.repos(head=head_of(flow_repo))
+    real = feature_lane.render_pr_body
+    padding = "\n\n## Notes\n\n" + "".join(f"- note {n}: kéo dài mô tả 🚀 để vượt quá bốn nghìn ký tự\n" for n in range(120))
+
+    def long_body(*args, **kwargs):
+        return real(*args, **kwargs).rstrip("\n") + padding
+
+    monkeypatch.setattr(feature_lane, "render_pr_body", long_body)
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    pull = only_pr(state)
+    assert pr_fit.units(padding) > pr_fit.DESCRIPTION_MAX
+    assert pull["description"].endswith(pr_fit.POINTER)
+    assert pr_fit.units(pull["description"]) <= pr_fit.DESCRIPTION_MAX
+    assert pull["isDraft"] is False
+    [thread] = state.threads[1]
+    full = thread["comments"][0]["content"]
+    final = (run.dir / "pr.md").read_text(encoding="utf-8")
+    assert full == final and pull["description"] == pr_fit.fit(final)[0]
+    assert padding.strip() in full and full.startswith(f"Opened by agentflow run `{run.id}`")
+    assert pr_fit.units(full) > pr_fit.DESCRIPTION_MAX
+    # the fake answers 400 to a description over the limit, so a run that ended `done` never sent one
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_thread_failure_stops_finish_and_the_retry_completes_once(flow_repo, ado, monkeypatch):
+    setup(flow_repo, monkeypatch, ado, patch=AT_FINISH)  # no early draft: the thread must fail inside `finish`
+    state = ado.repos(head=head_of(flow_repo))
+    ado.once("POST", THREADS, 500)
+    run, status = to_ship(flow_repo)
+    assert status == "waiting_human"
+    waiting = run.state["waiting"]
+    assert waiting["kind"] == "blocked" and "Could not push" in waiting["summary"]
+    assert "or open the pull request" in waiting["summary"]
+    assert flow_repo.events(run, "pr_opened") == []
+    assert list(state.prs) == [1] and not state.threads.get(1)
+    retry(run, "ship/finish", "me")
+    assert go(flow_repo, run) == "done", run.state["waiting"]
+    pull = only_pr(state)
+    assert pull["isDraft"] is False
+    assert len(state.threads[1]) == 1
+    assert len(flow_repo.events(run, "pr_opened")) == 1
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_github_off_full_lane(flow_repo, ado, monkeypatch, tmp_path):
+    log = tmp_path / "gh.jsonl"
+    log.touch()
+    monkeypatch.setenv("PATH", f"{BIN}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_GH_LOG", str(log))
+    setup(flow_repo, monkeypatch, ado, github=False, patch=PIPE)
+    state = ado.repos(head=head_of(flow_repo))
+    for name in ("agentflow.forge_github", "agentflow.tracker_github"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+        monkeypatch.delattr(sys.modules["agentflow"], name.rpartition(".")[2], raising=False)
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert only_pr(state)["isDraft"] is False
+    assert "agentflow.forge_github" not in sys.modules and "agentflow.tracker_github" not in sys.modules
+    assert log.read_text(encoding="utf-8") == ""
+    assert_no_leaks(flow_repo, ado)
+
+
+@pytest.mark.skipif(not _http_backend(), reason="git http-backend is not installed")
+def test_git_auth_pat_run(flow_repo, ado, monkeypatch, tmp_path):
+    header = "Basic " + base64.b64encode(f":{SENTINEL}".encode()).decode("ascii")
+    remote = ado.serve_git(flow_repo.origin, auth=header)
+    setup(flow_repo, monkeypatch, ado, git_auth="pat",
+          patch={**PIPE, "gates": {"envprint": {"run": "env"}},
+                 "gate_sets": {**PIPE["gate_sets"], "build": ["ok", "envprint"]}})
+    state = ado.repos(head=head_of(flow_repo))
+    run_git(flow_repo.root, "remote", "set-url", "origin", remote)
+    run_git(flow_repo.root, "config", "credential.helper", "")
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
+    monkeypatch.setenv("AGENTFLOW_FAKE_ENV", "GIT_CONFIG_COUNT,GIT_CONFIG_KEY_0,GIT_CONFIG_VALUE_0")
+    argvs: list[list[str]] = []
+    with _recording(monkeypatch, argvs):
+        run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert run_git(flow_repo.origin, "rev-parse", run.state["branch"]).strip() == run_git(
+        Path(run.state["worktree"]), "rev-parse", "HEAD").strip()
+    assert only_pr(state)["isDraft"] is False
+    for call in flow_repo.calls():
+        assert not [name for name in call["env"] if name.startswith("GIT_CONFIG_")]
+    logs = list((run.dir / "gates").rglob("envprint.log"))
+    assert logs
+    for path in logs:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        assert any(line.startswith("PATH=") for line in lines)  # `env` ran: the log is the gate's whole environment
+        assert not [line for line in lines if line.startswith("GIT_CONFIG_")]
+    assert [r for r in ado.requests if r["path"].startswith("/contoso/Fabrikam/_git/repo/")]
+    assert_no_leaks(flow_repo, ado, *argvs)
