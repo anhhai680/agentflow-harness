@@ -443,7 +443,7 @@ Expected: FAIL.
   - `CILane._evidence(key, url: str = "")`;
   - events `ci_policies` (`key`, `sha`, `policies`) and `ci_evidence_missing` with `unproven`.
 
-- [ ] **Step 1: Write the failing tests** in `test_azure_lane.py`, with `ScriptedForge` replacing the `azure` fixture's `StubForge`. Remove `test_ci_marks_ready_without_watching` and `test_ci_not_watched_once_per_sha`; the spec allows these assertion edits.
+- [x] **Step 1: Write the failing tests** in `test_azure_lane.py`, with `ScriptedForge` replacing the `azure` fixture's `StubForge`. Remove `test_ci_marks_ready_without_watching` and `test_ci_not_watched_once_per_sha`; the spec allows these assertion edits.
   - `test_ci_watches_until_green_then_ready`:
     - `checks_seq` = `[pending]`, then `[pass]`;
     - the step ends `done` with one `pr_marked_ready` and no `ci_not_watched`;
@@ -469,12 +469,12 @@ Expected: FAIL.
     - `ci.auto_merge` and `ci.keep_mergeable` still error;
     - drop the `AZURE_EVIDENCE_CI` assertion at `:4386`.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_lane.py agentflow/tests/test_config.py -k "azure or Azure" --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement spec §3:**
+- [x] **Step 3: Implement spec §3:**
   - `run_ci`: remove the `_ci_unwatched` branch for new runs. Keep `_ci_unwatched` and the `ci_not_watched` `REQUIRED` row; the existing `pr_marked_ready` check above covers resumed runs.
   - `_wait`: on `forge.AZURE_REPOS`, call `self.queue_builds(key, url)` after the halt check and before `checks`. `"stopped"` → end the hold and return `("stopped", "", [])`.
   - `watch_ci`: on Azure, call `_record_policies(key, url)` after `_wait` returns a verdict other than `stopped`, and pass `url` to `_evidence`.
@@ -488,12 +488,12 @@ Expected: FAIL.
   - `_report`: when `host.name == forge.AZURE_REPOS`, use the Azure no-log line.
   - `config.py`: delete the `verify.evidence` error. `integrations.py`: delete `AZURE_EVIDENCE_CI`.
 
-- [ ] **Step 4: Run and see them pass**
+- [x] **Step 4: Run and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_lane.py agentflow/tests/test_config.py agentflow/tests/test_ci.py agentflow/tests/test_ci_evidence_lane.py agentflow/tests/test_ci_queue_lane.py --import-mode=prepend -q`
 Expected: PASS (`test_ci.py` and `test_ci_evidence_lane.py` unchanged: GitHub is byte-identical). Then ruff.
 
-- [ ] **Step 5: Commit** — message "Watch build validation in the ci step on Azure Repos".
+- [x] **Step 5: Commit** — message "Watch build validation in the ci step on Azure Repos".
 
 ---
 

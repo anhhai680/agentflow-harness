@@ -36,6 +36,12 @@ watch limits, so the early push's checks never pass it.
    passed, `conformance.probe_before_push`, so a fix that pins the package back stops there); no commit means the
    session found nothing in the code to change, so the failed jobs run again, at most `ci.rerun_rounds` times.
 4. After `ci.fix_rounds` fixes, a `ci_failed` stop. A human's approval earns fresh rounds.
+
+On Azure Repos the same loop runs (`docs/agentflow-issue-158-proposal.md`, section 3), with these differences: each poll
+first queues the draft's builds (`queue_builds`), a rerun requeues the failed build policies instead of rerunning jobs,
+the non-check policies are recorded as `ci_policies` once per change, `checks_at` takes the pull request's url, and a
+pull request published with a `[WIP]` title (`ci_wip_published`) is marked ready with its own title back. There is no
+dependency review there.
 """
 
 from __future__ import annotations
@@ -48,7 +54,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import auto_merge, claim_sync, forge, overlays
+from agentflow import auto_merge, azure_checks, claim_sync, forge, overlays
 from agentflow.autonomy import AUTO_BY
 from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, effective_ci_paths, judge, left_to_ci
 from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
@@ -75,6 +81,8 @@ GOOD = ("pass", "skipping")
 PENDING = ("pending",)
 STOP = "ci_failed"
 HOLD_REASON = "ci_pending"  # checks still pending after `ci.timeout_min`, watched for up to `ci.watch_max_h`
+UNPROVEN_MAX = 20  # the names an `ci_evidence_missing` event lists as unproven
+NO_REQUEUE_NOTE = "no code change, and no failed check can be run again on Azure Repos"
 
 
 def failed_checks(checks: list[Check]) -> list[Check]:
@@ -114,8 +122,6 @@ class CILane:
         ):
             self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
             return "done"
-        if self.cfg.hosts.forge == forge.AZURE_REPOS:  # no checks are read there: ready for review on the push alone
-            return self._ci_unwatched(key, url)
         first = True
 
         def again() -> None:
@@ -127,7 +133,9 @@ class CILane:
             first = False
             if self.watch_ci(phase, step, key, url, each_round=again) != "pass":
                 return "stopped"
-            review, summary = review_dependencies(self.cfg, self.run, self.worktree, key, self._pushed_sha())
+            # GitHub's dependency review: the vuln lane is not available on Azure Repos (`validate` refuses it)
+            review, summary = (("off", "") if self._on_azure()
+                               else review_dependencies(self.cfg, self.run, self.worktree, key, self._pushed_sha()))
             if review in REVIEW_STOPS:
                 self._ci_raise(review, key, summary)
                 return "stopped"
@@ -141,9 +149,9 @@ class CILane:
                 return outcome
 
     def _ci_unwatched(self, key: str, url: str) -> Outcome:
-        """The step on a host whose CI the runner does not read (Azure Repos): record once per pushed sha that no
-        checks were watched, then refresh the body and mark the pull request ready, as the GitHub path does after a
-        pass. No dependency review, no auto-merge."""
+        """What the step did on Azure Repos before its CI was read: record once per pushed sha that no checks were
+        watched, then refresh the body and mark the pull request ready. No run takes it now (`run_ci` watches there
+        too); it stays, with the `ci_not_watched` event, for the log of a run that already recorded one."""
         sha = self._pushed_sha()
         if not any(e["type"] == "ci_not_watched" and e.get("sha") == sha for e in self.run.events.read()):
             self.run.emit("ci_not_watched", key=key, sha=sha, reason=forge.AZURE_REPOS)
@@ -167,13 +175,14 @@ class CILane:
             verdict, detail, checks = self._wait(key, url)
             if verdict == "stopped":
                 return "stopped"
+            self._record_policies(key, url)  # Azure Repos: the non-check policies, once per change
             if verdict == "conflict":  # no CI can start until the target is merged in: sync, push, watch again
                 if self._conflict_sync(phase, key, url) != "wait":
                     return "stopped"
                 continue
             if verdict == "pass":
                 if self._needs_evidence(self._pushed_sha()):  # CI's named checks stand in for the verify gates
-                    verdict, detail, checks = self._evidence(key)
+                    verdict, detail, checks = self._evidence(key, url)
                     if verdict == "stopped":
                         return "stopped"
             if verdict == "pass":
@@ -188,7 +197,7 @@ class CILane:
                 if not self._push(key, fixes + 1, checks):
                     return "stopped"
             elif reruns < int(self.cfg.ci["rerun_rounds"]):
-                if not self._rerun(key, checks, reruns + 1):
+                if not self._rerun(key, checks, reruns + 1, url):
                     return "stopped"
             else:
                 self._ci_stop(key, f"CI failed ({detail}), and the fix session found nothing in the code to change.",
@@ -272,6 +281,9 @@ class CILane:
                 if halted(self.run.state["status"]):
                     held = self._end_hold(key, held)
                     return "stopped", "", []
+                if self._on_azure() and self.queue_builds(key, url) == "stopped":  # a human is needed
+                    held = self._end_hold(key, held)
+                    return "stopped", "", []
                 waited = (time.monotonic() - started) / 60
                 stale = self._stale_head(url)  # an early draft whose head is not the pushed sha: none yet
                 try:
@@ -353,12 +365,14 @@ class CILane:
         """The negation of `_needs_evidence` for the commit pushed last: `_ready` and `_auto_merge` ask it again."""
         return not self._needs_evidence(self._pushed_sha())
 
-    def _ci_evidence(self, key: str, sha: str, waited_s: float) -> Literal["met", "failed", "pending", "missing"]:
+    def _ci_evidence(self, key: str, sha: str, waited_s: float,
+                     url: str = "") -> Literal["met", "failed", "pending", "missing"]:
         """Read the named checks of `sha` (its check runs and commit statuses, nothing of another commit) and record
         them: `ci_evidence` when all passed, `ci_evidence_missing` when a name has not reported `appear_min` minutes
-        after `waited_s` began. A name still unreported before that is `pending`."""
+        after `waited_s` began (on Azure Repos, with the `unproven` names its builds could not tie to `sha`). A name
+        still unreported before that is `pending`. `url` is the pull request's, which only Azure Repos reads."""
         names = list(self.cfg.verify.ci_checks)
-        found = self._forge().checks_at(self.worktree, sha)
+        found = self._forge().checks_at(self.worktree, sha, url=url)
         judged = judge(found.check_runs, found.statuses, names)
         self._judged = judged
         if judged.state == "met":
@@ -367,10 +381,11 @@ class CILane:
         if judged.state == "missing":
             if waited_s < float(self.cfg.ci["appear_min"]) * 60:
                 return "pending"
-            self.run.emit("ci_evidence_missing", key=key, sha=sha, missing=list(judged.missing))
+            extra = {"unproven": [str(n) for n in found.unproven][:UNPROVEN_MAX]} if found.unproven else {}
+            self.run.emit("ci_evidence_missing", key=key, sha=sha, missing=list(judged.missing), **extra)
         return judged.state
 
-    def _evidence(self, key: str) -> tuple[Verdict, str, list[Check]]:
+    def _evidence(self, key: str, url: str = "") -> tuple[Verdict, str, list[Check]]:
         """The verdict on the pushed commit's CI evidence: `pass` (recorded, conformance re-audited), `fail` (a named
         check failed, or the local run that stood in for a check that never reported: the checks are the failures,
         for the fix round) or `stopped` (still pending after `ci.timeout_min`, or the run was paused)."""
@@ -379,7 +394,7 @@ class CILane:
         started = time.monotonic()
         while True:
             waited = time.monotonic() - started
-            state = self._ci_evidence(key, sha, waited)
+            state = self._ci_evidence(key, sha, waited, url)
             if state == "met":
                 self._recheck(key, sha)
                 return "pass", "", []
@@ -445,7 +460,8 @@ class CILane:
                 continue
             job = host.job_of(check)
             if job is None:
-                parts.append(f"### {check.name}\n\nNot a GitHub Actions job, so no log: {check.link or 'no link'}")
+                what = "an Azure Pipelines build" if host.name == forge.AZURE_REPOS else "a GitHub Actions job"
+                parts.append(f"### {check.name}\n\nNot {what}, so no log: {check.link or 'no link'}")
                 continue
             name = check.name
             if name in seen:  # `pull_request` and `push` each run the workflow: one log per check is enough
@@ -515,8 +531,10 @@ class CILane:
                       failed=_failed_names(checks), tail=self._ci_report[-EVENT_EXTRA_MAX:])
         return True
 
-    def _rerun(self, key: str, checks: list[Check], round_: int) -> bool:
+    def _rerun(self, key: str, checks: list[Check], round_: int, url: str = "") -> bool:
         """Nothing to fix in the code: a flake, or the infrastructure. Run the failed jobs again."""
+        if self._on_azure():
+            return self._requeue_failed(key, checks, round_, url)
         try:
             self._forge().rerun(self.worktree, failed_checks(checks))
         except HostError as exc:
@@ -526,18 +544,67 @@ class CILane:
                       failed=_failed_names(checks))
         return True
 
+    def _requeue_failed(self, key: str, checks: list[Check], round_: int, url: str) -> bool:
+        """Azure Repos runs a failed build again by queueing its policy's evaluation: each build policy (not skipping)
+        named like a failed check is requeued (`ci_queued`, why `rerun`; a refused or retry verdict records nothing),
+        then the `rerun` round is recorded, so `ci.rerun_rounds` bounds it. With no such policy (only statuses failed,
+        which nothing can run again) the round is a `fix` round instead, so `ci.fix_rounds` bounds it. A host error is a
+        `blocked` stop."""
+        names = {c.name for c in failed_checks(checks)}
+        host, sha = self._forge(), self._pushed_sha()
+        try:
+            due = [p for p in host.policies(self.worktree, url) or []
+                   if p.kind == "build" and p.state != "skipping" and p.name in names]
+            for one in {p.evaluation: p for p in due}.values():
+                if host.requeue(self.worktree, url, one.evaluation).verdict == "queued":
+                    self.run.emit("ci_queued", key=key, sha=sha, evaluation=one.evaluation, name=one.name, why="rerun")
+        except HostError as exc:
+            self._ci_raise("blocked", key, f"Could not run the failed CI jobs again: {exc}")
+            return False
+        if due:
+            self.run.emit("ci_round", key=key, action="rerun", round=round_, note="no code change: failed jobs run again",
+                          failed=_failed_names(checks))
+        else:
+            self.run.emit("ci_round", key=key, action="fix", round=self._rounds(key)[0] + 1, note=NO_REQUEUE_NOTE,
+                          failed=_failed_names(checks))
+        return True
+
+    def _on_azure(self) -> bool:
+        return self.cfg.hosts.forge == forge.AZURE_REPOS
+
+    def _record_policies(self, key: str, url: str) -> None:
+        """Azure Repos only: record the non-check policies (`ci_policies`, no reviewer identity) when their list differs
+        from the last one recorded (none counts as empty, so an empty first list records nothing). A failed read
+        records nothing and never stops the run."""
+        if not self._on_azure():
+            return
+        try:
+            listed = self._forge().policies(self.worktree, url)
+        except HostError:
+            return
+        rows = azure_checks.other_rows(listed or [])
+        last = [e for e in self.run.events.read() if e["type"] == "ci_policies"]
+        before = last[-1].get("policies") if last else []
+        if rows != (before if isinstance(before, list) else []):
+            self.run.emit("ci_policies", key=key, sha=self._pushed_sha(), policies=rows)
+
     def _ready(self, key: str, url: str) -> Outcome:
         if not self._evidenced():  # never ready on CI's word for another commit, or on none
             return self._no_evidence(key)
+        wip = any(e["type"] == "ci_wip_published" for e in self.run.events.read())
         try:
             host = self._forge()
             host.update_pr_body(self.worktree, url, self.write_pr_body())
-            host.mark_ready(self.worktree, url)
+            if wip:  # the draft was published with a `[WIP]` title: the same request drops the prefix
+                host.mark_ready(self.worktree, url, title=self._pr_title())
+            else:
+                host.mark_ready(self.worktree, url)
         except HostError as exc:
             self._ci_raise("blocked", key, f"CI passed, but {url} could not be marked ready: {exc}")
             return "stopped"
         if not any(e["type"] == "pr_marked_ready" for e in self.run.events.read()):
             self.run.emit("pr_marked_ready", by=AUTO_BY, url=url, key=key)
+        self._record_policies(key, url)  # what the reviewers' policies say now that the pull request is out of draft
         return "done"
 
     def _no_evidence(self, key: str) -> Literal["stopped"]:
