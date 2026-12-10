@@ -1,0 +1,522 @@
+# Spec: Azure Repos — watch build validation, fix failed builds and record CI evidence (Azure DevOps A4) — V1
+
+Status: proposed
+
+**Depends on:** issue-157
+
+Module `issue-158`, from GitHub issue #158 ("Azure Repos: watch build validation, fix failed builds and record CI
+evidence (Azure DevOps A4)"). It is slice **A4** of `docs/specs/agentflow-azure-devops-proposal.md` (approved
+2026-12-09): §3 "Azure Repos as a forge" (the rows `checks`, `checks_at(sha)`, `failed_log`, `rerun`, "Drafts get no
+CI on Azure (D12)", "Kept as a safety net", "Conflicts and 'no checks'"), §5 "`ado_http.py`", §8 "Doctor", "Security",
+the Rollout row "A4" and Open Questions 1 and 3. That proposal is the design; this spec settles what A4 builds of it.
+
+It builds on A3 (`docs/agentflow-issue-157-proposal.md`): `forge_azure.AzureForge` (`_where`, `_open`, `_get_pr`, the
+URL check, the repository GUID cache, `pr_merge_state`), the `ci` step's `_ci_unwatched` path and `ci_not_watched`,
+the `validate` error on `verify.evidence: ci` for an Azure Repos repository, and `fake_ado.FakeAdo.repos`.
+
+The run's idea step asked six questions (the run's `questions.md`), each answered as recommended. They are D1 to D6
+under "Decisions"; the decisions this spec adds are D7 onwards. In short:
+
+- On Azure Repos the `ci` step **watches CI** instead of recording `ci_not_watched`: the same `watch_ci` loop (fix
+  rounds from the failed build's log, reruns, `ci.timeout_min`, `ci.watch_max_h`, the conflict sync) runs over the
+  PR's build-validation policy evaluations and its posted statuses.
+- Azure builds no draft PR, so while the PR is a draft the runner **queues each build-validation evaluation itself**
+  for every sha it pushes (`ci_queued`). A definite refusal (`ci_queue_refused`) publishes the PR with a `[WIP] `
+  title prefix, for every pack, and the prefix comes off only at the real `mark_ready`, once CI is green (D1, D2).
+- `verify.evidence: ci` works on Azure Repos: a build is evidence for the pushed sha only when its untrusted
+  `parameters` JSON names that sha as `system.pullRequest.sourceCommitId` (D5).
+- `doctor` warns when a `verify.ci_checks` name matches only classic pipelines; `validate` stays offline (D5).
+- Reviewer and other non-check policies are recorded (names and states only) and shown as one "waiting on reviewers"
+  line on the run card (D6).
+
+## Objective
+
+After A3, a run on an Azure Repos repository ends with a PR marked ready **without its CI ever being read**
+(`ci_not_watched`), and `validate` refuses `verify.evidence: ci` there. A PR whose build fails is handed to a human
+as "ready", and a team that relies on CI as its verify evidence cannot use agentflow on Azure Repos at all.
+
+A4 gives an Azure Repos run what a GitHub run has today: CI is watched until green, a failure gets a fix session from
+the failed build's log, a flake is requeued, a conflicting PR is synced, and with `verify.evidence: ci` the PR is
+marked ready only once the named checks passed **on the exact pushed commit**.
+
+**User:** a developer whose code lives in Azure Repos with build-validation branch policies (Azure Pipelines YAML),
+who has turned Azure DevOps on with a connection for the repository's organization; and the maintainer building A5
+(merge, `keep_mergeable`) on the same CI loop.
+
+**Success:**
+
+- On the fake Azure server, a draft PR's build is queued by the runner (`ci_queued`), fails, gets a fix round from its
+  log, is queued again for the fix's sha, and passes; the PR is then marked ready.
+- A refused requeue records `ci_queue_refused`, publishes the PR as `[WIP] <title>` (`ci_wip_published`), watches CI,
+  and removes the prefix in `mark_ready` once CI is green.
+- `verify.evidence: ci` accepts a build whose `parameters` names the pushed sha and rejects one naming another sha or
+  carrying no `parameters`; hostile `parameters` never crash the watch.
+- A conflicting PR goes through the existing `_conflict_sync` path.
+- GitHub repositories are unchanged: no `gh` argv changes, the explain golden files are byte-identical.
+
+## Assumptions
+
+1. A3 is merged (engine `3.64`); this PR bumps to `3.65` (or past whatever `main` holds when it ships).
+2. Azure DevOps REST API `7.1` (`ado_http.API_VERSION`) is the contract. The calls A4 adds, all through
+   `ado_http.request`/`pages`:
+   - `GET _apis/policy/evaluations?artifactId=vstfs:///CodeReview/CodeReviewId/{projectId}/{prId}` (the project's GUID
+     comes from the `GET git/repositories/{name}` reply A3 already makes, cached beside the repository GUID);
+   - `PATCH _apis/policy/evaluations/{evaluationId}` (requeue; no body);
+   - `GET git/repositories/{repoId}/pullrequests/{id}/statuses`;
+   - `GET git/repositories/{repoId}/commits/{sha}/statuses`;
+   - `GET build/builds?repositoryId={repoId}&repositoryType=TfsGit&branchName=refs/pull/{id}/merge` and
+     `GET build/builds/{buildId}`;
+   - `GET build/builds/{buildId}/timeline` and `GET build/builds/{buildId}/logs/{logId}?startLine=&endLine=` with
+     `Accept: application/json` (a `{count, value: [lines]}` reply, so `ado_http`'s JSON-only parser serves it);
+   - for `doctor` only: `GET policy/configurations` and `GET build/definitions/{id}`.
+3. A policy evaluation's `configuration.type.id` tells its kind. The build-validation type is
+   `0609b952-1397-4640-95ec-e00a01b2c241` and the status-check type `cbdc66da-9728-4af8-aada-9a5a32e4a226`; every other
+   type (minimum reviewers, required reviewers, comment resolution, work item linking, merge strategy…) is "other".
+   The plan confirms both ids against Microsoft's REST reference and pins them in `azure_checks.py` with a test.
+4. An evaluation's `status` is one of `queued`, `running`, `approved`, `rejected`, `notApplicable`, `broken`; a build
+   evaluation's `context` may carry `buildId`, `buildDefinitionId`, `buildDefinitionName`, `isExpired` and
+   `buildIsNotCurrent`. Any other value, type or a missing field is read as section 2 says, never as a pass.
+5. Publishing a PR (`isDraft: false`) makes Azure evaluate its build-validation policies on its own, as it does for
+   every later push to a published PR; the `[WIP]` fallback relies on that and queues nothing (D14).
+6. Every reply is untrusted JSON (A2's caps, depth guard and redaction apply). No URL is taken from a reply to be
+   called; a link shown to a person or a prompt is either built by the engine from integer ids (builds) or checked
+   (section 2, D9).
+
+## Design
+
+### 1. A pure rule module: `azure_checks.py`
+
+It reads no file, clock, process or network, and imports no host module (`forge_azure`, `ado_http`, `ado_auth`), so
+`ci_lane.py`, the new mixin and `forge_azure.py` can all use it. It holds:
+
+- `BUILD_POLICY`, `STATUS_POLICY`: the two type ids (Assumption 3).
+- `policy(row) -> Policy | None`: one evaluation reply row as a `forge.Policy` (C1): `kind` `build`, `status` or
+  `other`; `name` (the policy's `configuration.settings.displayName`, else the evaluation context's
+  `buildDefinitionName`, else `configuration.type.displayName`, else `Build <definition id>`; cleaned as
+  `ci_evidence._text` does: printable only, at most 200 characters); `state` (D3, below); `expired`; `blocking`
+  (`configuration.isBlocking`, a `bool`, missing → `True`); `build` (the integer `context.buildId`, else `None`).
+  A row that is not a dict, has no GUID `evaluationId` or an unknown status is `None` (left out).
+- The **bucket rule** (D3, D4), from the evaluation status and, for a build, the build's `result`:
+
+  | Evaluation | Build `result` | Bucket |
+  |---|---|---|
+  | `approved` | `succeeded` or none read | `pass` |
+  | `approved` or `rejected` | `partiallySucceeded`, `failed`, `canceled` | `fail` |
+  | `rejected`, `broken` | any | `fail` |
+  | `queued`, `running` | any | `pending` |
+  | any, with `isExpired` or `buildIsNotCurrent` true | any | `pending` (and requeued, section 4) |
+  | `notApplicable` | any | `skipping` (never requeued) |
+
+  A build's `result` is read with one `GET build/builds/{buildId}` per build-validation evaluation that names a build
+  and is not `queued`/`running`; it is the only way to see `partiallySucceeded` and `canceled`. Optional (non-blocking)
+  build policies count like blocking ones (D3), as a non-required GitHub check does today.
+- `status_check(row) -> forge.Check | None`: one PR status (the newest by integer `id` of each name). `name` is
+  `genre/name` (just `name` with no genre), cleaned; `succeeded` → `pass`, `failed`/`error` → `fail`,
+  `pending`/`notSet` → `pending`, `notApplicable` → `skipping`. `link` is the status's `targetUrl` only when it is an
+  `https://` URL of at most 500 characters with no control character or whitespace, else `""` (D9).
+- `build_link(remote, build_id) -> str`: `https://dev.azure.com/{org}/{project}/_build/results?buildId={id}` (or the
+  `visualstudio.com` form), each segment quoted as `ado_http` quotes one; `build_of(link) -> str | None` reads the
+  integer back for `job_of`.
+- `source_commit(parameters: object) -> str | None` (D5, D10): the build's `parameters` value parsed as untrusted
+  JSON. Only a `str` of at most `PARAMETERS_MAX` (64 KiB) is parsed; a parse error, `RecursionError`, a nesting deeper
+  than `PARAMETERS_DEPTH` (8), a value that is not an object, or a `system.pullRequest.sourceCommitId` that is not 40
+  hex characters is `None`. It never raises. The sha is returned lower-cased.
+- `requeue_verdict(kind, status) -> "refused" | "retry" | "auth"` (D2): HTTP `400`, `403` and `409` are `refused`;
+  `401` is `auth`; a network error, a timeout, `429` and any `5xx` are `retry`; anything else is `retry`.
+- `to_queue(policies, queued, sha) -> list[Policy]` (D7): the build policies to requeue now. `queued` is the run's
+  `ci_queued` events for `sha` since the last human approval of the step. A build policy is due when no `ci_queued`
+  names its evaluation for `sha` yet, or when it is `expired` and has fewer than `QUEUE_MAX` (3) `ci_queued` for
+  `sha`. A `notApplicable` policy is never due. Sorted by evaluation id.
+- `waiting_line(policies) -> str`: the run card's "waiting on reviewers" text from the `other` policies whose state is
+  not `pass` (D6), names only, at most 5 then "and N more".
+
+### 2. The Azure forge's CI methods (`forge_azure.py`)
+
+Each method that takes a `url` runs A3's URL check before any token read or request, and reads the token per method
+as A3 does.
+
+| Method | Azure call | Notes |
+|---|---|---|
+| `policies(wt, url)` | the evaluations `GET`, plus `GET build/builds/{id}` for each settled build evaluation | `[Policy]` in Azure's order, `None` when none is listed. |
+| `checks(wt, url)` | `pr_merge_state`'s `GET`, `policies`, the PR statuses `GET` | `None` while `mergeStatus` is `conflicts` (Azure runs no PR build then, D8), or when there is no build policy and no posted status. Otherwise one `Check` per build policy (`link` = `build_link`) and one per posted status. A status-check **policy** is never a check itself: only its posted status is (D4). `other` policies are not checks. |
+| `checks_at(wt, sha, *, url)` | the commit statuses `GET`; the PR builds `GET` (`branchName=refs/pull/{id}/merge`); the evaluations `GET` | Section 5. Never raises: an unreadable side is `None`, as on GitHub. |
+| `job_of(check)` | none | The build id from `build_link`'s form, else `None` (a status has no log). |
+| `failed_log(wt, check)` | the build's timeline, then each failed record's log | Section 6. Never raises: a failure is one line saying why. |
+| `requeue(wt, url, evaluation)` | `PATCH _apis/policy/evaluations/{id}` | `"queued"`, `"refused"` or `"retry"` by `requeue_verdict`; `auth` raises `HostError` (the token stop). The evaluation id must be a GUID, else `"refused"` with no request. |
+| `publish_wip(wt, url, title)` | `PATCH …/pullrequests/{id}` with `isDraft: false` and `title` | The fallback (D1). |
+| `mark_ready(wt, url, *, title=None)` | `PATCH …/pullrequests/{id}` with `isDraft: false`, plus `title` when given | A3's call, plus the title that drops the `[WIP] ` prefix (D1). |
+| `rerun(wt, checks)` | none | Raises `HostError(RERUN_NEEDS_PR)` (C5): the engine reruns through `requeue` on Azure (section 4). |
+
+`checks`'s requests are at most: one PR `GET`, one evaluations `GET`, one statuses `GET` and one build `GET` per
+settled build policy, per poll.
+
+### 3. The `ci` step on Azure Repos
+
+`run_ci` no longer takes `_ci_unwatched` on an `azure_repos` forge; it runs the same loop as on GitHub (`watch_ci`,
+then `_ready`). `_ci_unwatched` and `ci_not_watched` stay in the code for runs started before this version that
+already recorded one (a resumed run's `ci` step with a `pr_marked_ready` finishes as it does today), and `state.py`'s
+`REQUIRED` row stays. What changes on Azure:
+
+- **Queueing** (section 4) runs at every poll of `_wait`, before the checks are read.
+- **The ready step** (`_ready`): when the run recorded `ci_wip_published`, `mark_ready` gets `title=` the run's own PR
+  title, so the prefix comes off in the same request that would publish a draft. `_evidenced()` still holds the PR
+  back first: nothing is marked ready before CI is green and, with `verify.evidence: ci`, before `ci_evidence` or
+  `ci_local_verified` exists for the pushed sha (D1).
+- **Reruns** (`_rerun`): on Azure it requeues the build policy of each failed check whose name a build policy has,
+  each recorded as `ci_queued` with `why: "rerun"`, then the `ci_round` with `action: "rerun"` as today. When no failed
+  check is a build policy (only statuses failed, which nothing can requeue), the round is recorded as a `ci_round` with
+  `action: "fix"` and the note `no code change, and no failed check can be run again on Azure Repos`, so
+  `ci.fix_rounds` bounds it (D12).
+- **The report** (`_report`): a check with no log says `Not an Azure Pipelines build, so no log: <link>` on Azure; the
+  GitHub line is byte-identical.
+- **Evidence**: `_ci_evidence` calls `checks_at(wt, sha, url=url)`; when `judge` says `missing` and `checks_at`
+  returned names whose builds could not prove the sha (`CommitChecks.unproven`), `ci_evidence_missing` carries them
+  as `unproven` (D5). The existing path follows: the verify gates run in full on the pushed tree.
+- **Policies** (D6): at the end of each watch round (with its verdict) and once after `mark_ready`, the step reads
+  `policies` and records `ci_policies` when the `other` policies' names and states differ from the last
+  `ci_policies` of the run. A failed read records nothing.
+- **Conflicts** (D8): unchanged code. `checks` is `None` on a conflicting PR, so after `ci.appear_min` `_wait` asks
+  `_mergeable`, which is `CONFLICTING`, and `_conflict_sync` syncs and pushes as on GitHub.
+
+`validate` drops the `verify.evidence: ci` error for an Azure Repos repository (and `integrations.AZURE_EVIDENCE_CI`
+with it); `ci.auto_merge` and `ci.keep_mergeable` stay errors until A5 (D13).
+
+### 4. Queueing builds on a draft (proposal D12; D1, D2, D7, D14)
+
+A new `Executor` mixin, `ci_queue_lane.py` (`CIQueueLane.queue_builds(key, url) -> "ok" | "stopped"`), called by
+`_wait` at each poll on an `azure_repos` forge only (a GitHub run makes no extra call). Per poll:
+
+1. The run has a `ci_wip_published` → nothing to queue (D14): Azure builds a published PR on its own. Return `ok`.
+2. Read the PR (`pr_merge_state`). A read that fails is no verdict: return `ok` (the poll goes on as today). The PR is
+   not a draft, or its `head` is not the sha the runner pushed last (`_pushed_sha()`; Azure has not seen the push
+   yet), or its `mergeable` is `CONFLICTING` (no build can start, D8) → return `ok` and try at the next poll.
+3. Read `policies`; `to_queue(policies, <ci_queued for this sha>, sha)` names the due build policies.
+4. `requeue` each one, in order:
+   - `queued` → `ci_queued` (`key`, `sha`, `evaluation`, `name`, `why`: `draft` or `expired`).
+   - `retry` → nothing recorded; the next poll tries again. If it never succeeds the watch ends under
+     `ci.appear_min`/`ci.timeout_min`/`ci.watch_max_h` as today (D2).
+   - `refused` → `ci_queue_refused` (`key`, `sha`, `evaluation`, `name`, `status`), then the fallback: `publish_wip`
+     with `"[WIP] " + <the run's PR title>`, recorded as `ci_wip_published` (`key`, `url`, `sha`), and no further
+     requeue for this PR. A `HostError` from `publish_wip` is a `blocked` stop ("could not publish the pull request
+     after Azure refused to queue its build"); a retry after an approval finds the `ci_queue_refused` and publishes
+     again. The fallback is chosen from the recorded events, never by the model (proposal §3).
+   - a `HostError` (the `auth` verdict) → a `blocked` stop with `ado_http`'s fixed auth text, as a failed
+     `update_pr_body` is today.
+
+Pushes made before the `ci` step (`finish`'s push and its `pr_opened`/`pr_updated`), the fix rounds' pushes
+(`ci_round`), and the syncs' pushes (`ci_synced`, `base_synced`) are all "the sha the runner pushed last", so the
+first poll after each queues for it. The early draft (`ci.early_pr_after`) is the one push this does not cover: see
+Open Question 2.
+
+### 5. `checks_at` and `verify.evidence: ci` (proposal §3 `checks_at(sha)`; D5, D10)
+
+`Forge.checks_at` gains the keyword `url: str = ""` (C1); the GitHub forge ignores it and its `gh` argv are unchanged.
+On Azure, with no valid `url`, both sides are `None` (no request). Otherwise:
+
+- **Builds → `check_runs`.** The PR's builds (`branchName=refs/pull/{id}/merge`, newest first, one page of at most
+  50) are kept only when `source_commit(build["parameters"]) == sha`. Each kept build is one row in the shape
+  `ci_evidence.judge` reads: `id` (the integer build id), `name` (the name of the build policy whose
+  `buildDefinitionId` is the build's `definition.id`, from the evaluations `GET`; the definition's `name` when no
+  policy names it), `status` (`completed` when the build's `status` is `completed`, else that status), `conclusion`
+  (`success` for `succeeded`, else the build's `result` word, so `partiallySucceeded`, `failed` and `canceled` block,
+  D3), `app: "azure-pipelines"` and `url` (`build_link`).
+- **Builds that prove nothing.** A build whose `parameters` names another sha is left out (it is another commit's). A
+  build with no or unparsable `parameters` is left out too, and its name goes into `CommitChecks.unproven` (C1), so a
+  named check that only a classic pipeline runs is reported as `unproven` in `ci_evidence_missing` and never counted.
+- **Commit statuses → `statuses`.** `GET commits/{sha}/statuses` (the statuses of that commit, never of the merge
+  commit): `id`, `context` (`genre/name`), `state` (`succeeded` → `success`, `failed` → `failure`, `error` → `error`,
+  `pending`/`notSet` → `pending`), `url` (the checked `targetUrl`, D9). A `notApplicable` status is left out (not
+  reported).
+- A side whose request fails is `None` (the evidence is then `pending`, as on GitHub).
+
+`judge` itself does not change.
+
+### 6. `failed_log` (proposal §3 `failed_log`; D11)
+
+For the build `job_of(check)` names: `GET build/builds/{id}/timeline`, keep the records whose `result` is `failed`
+and whose `type` is `Task` (the leaves; a `Job` or `Stage` record is a parent of one), at most `FAILED_RECORDS_MAX`
+(5) in timeline order, each with an integer `log.id`. For each, `GET …/logs/{logId}` with `startLine` set so that only
+the last `LOG_LINES_MAX` (2000) lines come back (the record's `log.lineCount`, when it is an integer, gives the
+start; otherwise the whole log under `ado_http`'s reply cap). The text is the records' logs, each under a
+`## <record name>` header (the name cleaned), the token redacted (`ado_http.redact`). `_report` writes it to
+`ci-<build id>.log` and cuts the prompt's tail to `context.gate_output_lines`, as today. A failed request gives one
+line, `(Azure DevOps could not give this log: <ado_http's fixed text>)`, never raised.
+
+### 7. `doctor`: classic pipelines (proposal OQ3; D5)
+
+For a repository whose forge is `azure_repos`, with `verify.evidence: ci` and a non-empty `verify.ci_checks`, one row
+`ado ci checks`: `GET policy/configurations`, keep the enabled build-validation configurations whose scope names the
+repository's GUID (or no repository) and the branch `refs/heads/<project.fork_from>`; for each, `GET
+build/definitions/{buildDefinitionId}` → `process.type` (`2` YAML, `1` classic designer). The row warns, naming each
+`verify.ci_checks` entry that matches (by the policy's display name, else the definition's name) only classic
+definitions: "a classic build carries no source commit, so CI cannot stand in for verify with it". A name that
+matches no build policy is not warned (it may be a status). A failed read is a `warn` row through A2's
+`_ado_refusal`. No write is probed.
+
+### 8. Run card: waiting on reviewers (D6)
+
+`views.py`'s run summary (the CLI `status`/`agents` card and the dashboard's run card, which read the same view) gains
+one line from the run's last `ci_policies` event when `waiting_line` is not empty: `waiting on reviewers: <names>`.
+No route, tab or reviewer identity is added.
+
+### 9. Docs, changelog, version, pack
+
+- `CHANGELOG.md` (`Added`: CI on Azure Repos; `Changed`: `verify.evidence: ci` allowed on Azure Repos), version
+  `3.65` in `pyproject.toml` and `pack.ENGINE_VERSION`.
+- `CLAUDE.md` and `ARCHITECTURES.md`: the A4 paragraph (the `azure_checks.py` pure module, `ci_queue_lane.py`, the
+  events).
+- `docs/agentflow-playbook.md`: §8 (CI on Azure Repos: the queue, the `[WIP]` fallback, evidence through
+  `parameters`), §12 (troubleshooting `ci_queue_refused`, `unproven`), §14 (no new key; the `verify.evidence` line no
+  longer says "GitHub only" if it does).
+- `docs/specs/agentflow-azure-devops-proposal.md`: §3's "Kept as a safety net" paragraph, its `checks_at(sha)` row
+  and Open Question 3 already record D1, D2 and D5 (edited with this spec); the build adds nothing there.
+- No pack key is added, so the four config-key obligations do not apply.
+
+## Contracts
+
+### Contracts this module provides
+
+No route, dashboard payload or CLI output changes beyond the run card line (section 8) and the new `doctor` row.
+
+**C1. `forge.py` changes** (additive; every existing caller keeps working):
+
+```python
+@dataclass(frozen=True)
+class Policy:
+    evaluation: str          # the evaluation's GUID
+    kind: str                # "build" | "status" | "other"
+    name: str                # cleaned, at most 200 characters
+    state: str               # a Check bucket: "pass" | "fail" | "pending" | "skipping"
+    blocking: bool = True
+    expired: bool = False
+    build: int | None = None
+
+class CommitChecks(NamedTuple):
+    check_runs: list[dict] | None
+    statuses: list[dict] | None
+    unproven: tuple[str, ...] = ()    # new: names of builds whose parameters proved no sha
+
+class Forge(Protocol):
+    def checks_at(self, wt: Path, sha: str, *, url: str = "") -> CommitChecks: ...   # gains url
+    def mark_ready(self, wt: Path, url: str, *, title: str | None = None) -> None: ...  # gains title
+    def policies(self, wt: Path, url: str) -> list[Policy] | None: ...           # new
+    def requeue(self, wt: Path, url: str, evaluation: str) -> str: ...           # new: "queued" | "refused" | "retry"
+    def publish_wip(self, wt: Path, url: str, title: str) -> None: ...           # new
+```
+
+`GitHubForge`: `checks_at` ignores `url`; `policies` returns `None` with no call; `requeue`, `publish_wip` and
+`mark_ready` with a `title` raise `HostError(NOT_ON_GITHUB)` (C5) with no call (the engine never makes them for a
+GitHub forge); `mark_ready` without a title is today's `gh` argv.
+
+**C2. `azure_checks.py`** (pure): section 1's names, `PARAMETERS_MAX = 64 * 1024`, `PARAMETERS_DEPTH = 8`,
+`QUEUE_MAX = 3`, `FAILED_RECORDS_MAX = 5`, `LOG_LINES_MAX = 2000`. `source_commit`, `policy`, `status_check` and
+`requeue_verdict` never raise on any input.
+
+**C3. `forge_azure.AzureForge`**: section 2's table. `checks_at`, `job_of`, `failed_log` and `policies`' build reads
+never raise (`policies` raises `HostError` only when the evaluations list itself cannot be read). No `HostError` text
+holds a token, a header or reply text.
+
+**C4. `ci_queue_lane.CIQueueLane`** (an `Executor` mixin): `queue_builds(key, url) -> Literal["ok", "stopped"]`,
+section 4. It reads events through `self.run`, calls only `Forge` methods, and imports no host module.
+
+**C5. Messages** (fixed texts):
+
+| Name | Text |
+|---|---|
+| `forge_azure.RERUN_NEEDS_PR` | `On Azure Repos a build is run again through its pull request's policy, not by its check.` |
+| `forge_github.NOT_ON_GITHUB` | `That call is for Azure Repos only, so agentflow does not make it on GitHub.` |
+| `_report` line, Azure | `Not an Azure Pipelines build, so no log: <link or "no link">` |
+| `ci_round` note, Azure, nothing to requeue | `no code change, and no failed check can be run again on Azure Repos` |
+| `doctor`, `ado ci checks` warn | `<names> match only classic pipelines: a classic build carries no source commit, so CI cannot stand in for verify with it` |
+
+`forge_azure.NOT_YET_CI` and `integrations.AZURE_EVIDENCE_CI` are removed with their assertions.
+
+**C6. Events** (`state.py` `REQUIRED` rows; no new state handler):
+
+| Event | Fields | When |
+|---|---|---|
+| `ci_queued` | `key`, `sha`, `evaluation`, `name`, `why` (`draft`, `expired`, `rerun`); `REQUIRED`: `("key", "sha", "evaluation")` | each successful requeue |
+| `ci_queue_refused` | `key`, `sha`, `evaluation`, `name`, `status` (400, 403 or 409); `REQUIRED`: `("key", "sha", "status")` | a definite refusal (D2) |
+| `ci_wip_published` | `key`, `url`, `sha`; `REQUIRED`: `("key", "url")` | the fallback published the PR |
+| `ci_policies` | `key`, `sha`, `policies` (at most 20 `{name, state, blocking}`); `REQUIRED`: `("key", "policies")` | the `other` policies changed (D6) |
+| `ci_evidence_missing` | today's, plus optional `unproven` (at most 20 names) | section 5 |
+
+A GitHub run's events are byte-identical to today's.
+
+### Contracts this module needs
+
+- A3's `AzureForge` internals (`_where`, `_open`, `_get_pr`, the URL check, the repository GUID cache, which now also
+  keeps the project GUID), `pr_merge_state`, `fake_ado.FakeAdo.repos`.
+- A2's `ado_http.request`/`pages`, `AdoError` (`kind`, `status`), `ado_http.redact`, `doctor._ado_refusal`.
+- `ci_evidence.judge` and the row shapes it reads (unchanged).
+
+## Commands
+
+```bash
+# While working (the files a task touched)
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_checks.py agentflow/tests/test_forge_azure.py agentflow/tests/test_ci_queue_lane.py --import-mode=prepend -q
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ci_lane.py agentflow/tests/test_ci_evidence.py agentflow/tests/test_forge.py agentflow/tests/test_host_seams.py --import-mode=prepend -q
+uvx ruff@0.17.4 check .
+
+# Before the PR
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-mode=prepend -q
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q
+bin/agentflow validate
+```
+
+(The plan names the existing CI test files; `test_ci_lane.py` stands for wherever `watch_ci` is tested today.)
+
+## Project structure
+
+```
+agentflow/azure_checks.py         → new: C2 (pure)
+agentflow/ci_queue_lane.py        → new: C4 (Executor mixin)
+agentflow/forge.py                → C1: Policy, CommitChecks.unproven, the protocol's new methods and keywords
+agentflow/forge_github.py         → C1: url/title keywords, policies → None, NOT_ON_GITHUB
+agentflow/forge_azure.py          → C3: the CI methods; NOT_YET_CI removed; project GUID cached
+agentflow/ci_lane.py              → section 3: no _ci_unwatched on new runs, queue in _wait, _ready title, _rerun, _report, evidence url
+agentflow/lanes.py                → Executor gains CIQueueLane
+agentflow/config.py, integrations.py → the verify.evidence error on Azure Repos removed
+agentflow/doctor.py               → section 7's row
+agentflow/views.py                → section 8's line
+agentflow/state.py                → C6 REQUIRED rows
+agentflow/tests/fake_ado.py       → stateful CI routes (section "Testing strategy")
+agentflow/tests/test_*.py         → see Testing strategy
+CHANGELOG.md, pyproject.toml, agentflow/pack.py, CLAUDE.md, ARCHITECTURES.md, docs/agentflow-playbook.md,
+docs/specs/agentflow-azure-devops-proposal.md
+```
+
+## Testing strategy
+
+No test calls Azure or GitHub. Every Azure test uses `fake_ado.FakeAdo` with the `AGENTFLOW_ADO_BASE` seam and the
+sentinel token.
+
+- **`fake_ado.py`** gains stateful CI routes for the A3 repository: policy evaluations per PR (build, status-check and
+  reviewer types), the requeue `PATCH` (a scripted build lifecycle per evaluation: queued → running → a scripted
+  result; scriptable refusal with 400/403/409 and transient 429/5xx/drop), PR and commit statuses, builds by id and by
+  `branchName`, with `parameters` naming the PR's source commit at queue time, the timeline and logs (JSON lines, with
+  `startLine`/`endLine`). A draft PR's evaluation never starts a build by itself; a published one does on publish and
+  on push (Assumption 5).
+- **`test_azure_checks.py`** (pure, tables): every row of D3's bucket table; unknown status or type; the name
+  fallbacks and cleaning; `status_check` mapping and the newest-by-id rule; `targetUrl` accepted and refused forms;
+  `build_link`/`build_of` round trip and hostile links; `source_commit` with the sha, another sha, upper-case hex,
+  missing key, non-JSON, not a string, 64 KiB + 1, nesting 9 and 10 000 deep, a top-level list, a 39- and 41-character
+  value — none raises; `requeue_verdict` for 400/401/403/409/429/500/503 and `network`; `to_queue` (first queue,
+  already queued, expired under and at `QUEUE_MAX`, `notApplicable`, order).
+- **`test_forge_azure.py`** (fake server): `checks` (`None` with nothing, `None` on `conflicts`, builds and statuses
+  mapped, reviewer policies left out, status-check policy without a status left out); `checks_at` (a build naming the
+  sha counted with the policy's name, another sha left out, no `parameters` → `unproven`, commit statuses mapped,
+  `notApplicable` left out, a failed side `None`, no `url` → no request); `failed_log` (only failed Task records, at
+  most 5, the tail via `startLine`, the token redacted, a failure is one line); `requeue` verdicts and a non-GUID id
+  sending nothing; `publish_wip` and `mark_ready(title=)` request bodies; `rerun` raises `RERUN_NEEDS_PR`; a URL of
+  another repository is refused before any request.
+- **`test_ci_queue_lane.py`**: queued once per (sha, evaluation); nothing while Azure's head lags the pushed sha, while
+  `CONFLICTING`, or once `ci_wip_published` exists; a transient error records nothing and the next poll queues; a 401
+  stops `blocked`; a refusal records `ci_queue_refused` then `ci_wip_published` with a `[WIP] ` title; a failed
+  publish stops `blocked` and the retry publishes from the recorded refusal.
+- **End to end** (`fake_agent.py` script on the A3 Azure Repos fixture repository, the loopback remote and the fake
+  server), one test per acceptance criterion: (1) draft → `ci_queued` → build fails → fix round from the log (the fix
+  prompt holds the log tail) → pushed → `ci_queued` for the new sha → passes → `pr_marked_ready`, the PR still a draft
+  until then; (2) a refused requeue → `ci_queue_refused` → `ci_wip_published` → CI watched → `mark_ready` drops the
+  prefix (the fake's last PR title has none); (3) `verify.evidence: ci`: a build naming the pushed sha gives
+  `ci_evidence`; one naming another sha, or with no `parameters`, gives `ci_evidence_missing` (with `unproven` for the
+  latter) and the local full verify; (4) a PR the fake marks `conflicts` goes through `_conflict_sync` (`ci_synced`)
+  and is queued again after the sync's push; (5) hostile `parameters` (deep nesting, 1 MiB, non-JSON) and a hostile
+  timeline never crash the watch; (6) a flake: the fix session changes nothing, the build is requeued
+  (`ci_queued` `why: rerun`, `ci_round` `rerun`); only a status failed → `ci_round` `action: fix`.
+- **Validate:** `verify.evidence: ci` on an Azure Repos repository gives no message; `ci.auto_merge` and
+  `ci.keep_mergeable` still error.
+- **Doctor:** the `ado ci checks` row warns for a name only a classic definition matches, is `ok` for YAML, is absent
+  without `verify.evidence: ci`, and is a `warn` on a failed read.
+- **Views:** the run card shows `waiting on reviewers: …` from the last `ci_policies` and nothing without one.
+- **Unchanged GitHub:** the explain golden files byte-identical; the `gh` argv assertions of `test_forge.py` and the CI
+  tests unchanged. Assertion edits allowed: the A3 tests asserting `ci_not_watched` on a new Azure run, `NOT_YET_CI`,
+  and the `verify.evidence` `validate` error on Azure Repos.
+- **Secrets:** after each Azure test, `fake_ado.leaks` over the run dir, the state dir, the captured argv and the agent
+  and gate env (the CI fix session's included) finds no sentinel.
+
+## Boundaries
+
+- **Always:** the runner is the only writer to Azure Repos; every Azure call goes through `ado_http`; replies,
+  `parameters`, status URLs and build logs are untrusted; GitHub behaviour is unchanged; plan and review with
+  `security-and-hardening` and the `security-auditor` agent (`forge*.py` and `ado_*.py` are in the security overlay's
+  paths since A3).
+- **Ask first:** any new config key; any change to `ci_evidence.judge`'s rules; any change to the engine floor or to
+  what `run_env.py` passes to agents and gates; publishing a PR in any way other than D1's fallback.
+- **Never:** mark a PR ready, or drop the `[WIP] ` prefix, before CI is green and the evidence holds; count a build
+  as evidence without `parameters` naming the pushed sha; take a URL from a reply to call it; set `bypassPolicy` or
+  auto-complete; let an agent or a gate call Azure DevOps; edit `.agentflow/**` in a run.
+
+## Success criteria
+
+- [ ] On the fake server, a draft PR's build is queued by the runner, fails, gets a fix round from its log, is
+      requeued, and passes; each queue is a `ci_queued` event, and the PR is marked ready only after the pass.
+- [ ] A refused requeue (400/403/409) records `ci_queue_refused` and takes the `[WIP]` fallback chosen from that event;
+      the prefix is removed only by the `mark_ready` that follows a green CI. A transient failure records nothing and
+      is retried at the next poll.
+- [ ] `verify.evidence: ci` accepts a build whose `parameters` names the pushed sha and rejects one that names another
+      sha or has no `parameters` (`unproven` in `ci_evidence_missing`).
+- [ ] A conflicting PR goes through the existing `_conflict_sync` path.
+- [ ] Hostile `parameters` (deep nesting, huge, non-JSON) and a hostile timeline or status never crash the watch.
+- [ ] A failed status (not a build) that nothing can requeue counts as a fix round.
+- [ ] `doctor` warns when a `verify.ci_checks` name matches only classic pipelines; `validate` accepts
+      `verify.evidence: ci` on Azure Repos and makes no network call.
+- [ ] The run card shows "waiting on reviewers" from the recorded non-check policies, with no reviewer identity.
+- [ ] GitHub repositories unchanged (explain golden files byte-identical, `gh` argv unchanged); the sentinel token
+      appears nowhere; `uvx ruff@0.17.4 check .` passes; version `3.65` and a `CHANGELOG.md` line.
+
+## Out of scope (deferred)
+
+- Completing the PR (`merge`, async completion), `ci.auto_merge`, `sync-prs`/`ci.keep_mergeable`, `merged_branches`,
+  `branch_merged` and reading the policies again after `mark_ready` for an auto-merge lane: **A5**. Reviewer approvals
+  stay a human's job.
+- Statuses posted to a PR iteration (not to a commit) as evidence: they carry no sha the runner can check; only commit
+  statuses and builds count in A4.
+- A finer view of reviewer policies (a route, a tab, who must approve): **A8** if wanted.
+- Classic (designer) pipelines as evidence: never, by the proposal (OQ3); `doctor` warns.
+- Entra tokens: **A9**.
+
+## Decisions
+
+| # | Decision |
+|---|---|
+| D1 | A refused requeue takes the `[WIP]` path for every pack: publish the PR with a `[WIP] ` title prefix, watch CI as usual, and remove the prefix (the real `mark_ready`) only once CI is green and, with `verify.evidence: ci`, the evidence holds. The "ready once green" rule is never relaxed. This replaces proposal §3's "every other pack keeps the draft". (idea q1) |
+| D2 | Only a definite refusal of the requeue `PATCH` (HTTP 400, 403, 409) records `ci_queue_refused`. A 401 is the token stop (`blocked`); a network error, timeout, 429 or 5xx is retried at the next poll and never counts as refused. (idea q2) |
+| D3 | `partiallySucceeded` and `canceled` builds are `fail`; `notApplicable` is `skipping` and never requeued; an expired evaluation is `pending` and requeued like a draft's build; optional build policies count like blocking ones. (idea q3) |
+| D4 | A status-check policy with no posted status is not a check yet: it neither blocks nor passes; once a status is posted it is a check like any other. A `verify.ci_checks` name that never reports takes the existing `ci_evidence_missing` path. (idea q4) |
+| D5 | The classic-pipeline warning lives in `doctor`, which already makes read-only Azure probes; `validate` stays offline. At run time a named check whose build has no `parameters` is never evidence and is recorded as `unproven`. (idea q5) |
+| D6 | The watch records the non-check policies' names and states (no reviewer identity) as `ci_policies`, and the run card shows one "waiting on reviewers" line from the last one; no new route or tab. (idea q6) |
+| D7 | The requeue runs in the `ci` step's watch, at each poll, for the sha the runner pushed last, only while the PR is a draft, Azure's head equals that sha and the PR is not conflicting; once per (sha, evaluation), plus at most `QUEUE_MAX` (3) for an expired one. One place covers `finish`'s open, the fix rounds and the syncs, and a build of a head Azure has not caught up with is never queued. |
+| D8 | `checks` is `None` while `mergeStatus` is `conflicts`, and nothing is queued then, so the existing `ci.appear_min` → `_mergeable` → `_conflict_sync` path runs unchanged and a requeue on a conflicting PR is never misread as a refusal. |
+| D9 | A build's link is built by the engine from the origin and the integer build id; a status's `targetUrl` is kept only as a checked `https://` link for display and is never fetched. |
+| D10 | `checks_at` gains a `url` keyword (the PR is needed to list its merge-ref builds); builds become `check_runs` rows named by their build policy, commit statuses become `statuses` rows; `judge` is unchanged. |
+| D11 | `failed_log` reads only failed `Task` records (at most 5), each log's last 2000 lines through `startLine`, and never raises; the prompt's tail stays `context.gate_output_lines`. |
+| D12 | On Azure a rerun requeues the failed checks' build policies (each a `ci_queued`, `why: rerun`); when only statuses failed, nothing can be requeued and the round is a `ci_round` with `action: fix`, so `ci.fix_rounds` bounds it. `Forge.rerun` is not used on Azure. |
+| D13 | `validate` drops the `verify.evidence: ci` error for Azure Repos; `ci.auto_merge` and `ci.keep_mergeable` stay errors until A5. |
+| D14 | Once the PR is published by the fallback, the runner queues nothing more: Azure evaluates build validation on a published PR's pushes by itself (Assumption 5). |
+
+## Open Questions
+
+1. **The CI-paths floor on Azure Repos.** `ci_evidence.CI_PATHS_FLOOR` is `.github/workflows/**`: a run that edits
+   the workflows never uses CI as its verify evidence, and a CI fix may not edit them. On Azure Repos the pipeline
+   YAML can live anywhere (each definition's `process.yamlFilename`), so with `verify.evidence: ci` a run could edit
+   the pipeline that judges it. Options:
+   - **A (recommended):** for an `azure_repos` forge the floor also holds `azure-pipelines*.yml`, `.azure-pipelines/**`
+     and `.azuredevops/**`, and `doctor`'s `ado ci checks` row also warns when a build-validation definition's
+     `yamlFilename` is not matched by the effective `verify.ci_paths` (the pack then adds it).
+   - B: leave the floor as it is; a pack that uses CI evidence on Azure names its pipeline files in `verify.ci_paths`
+     (playbook only).
+2. **Queueing on the early draft (`ci.early_pr_after`).** The early draft exists "so CI runs while the later phases
+   do", but on Azure nothing builds it unless the runner queues it, and its checks are never read before `finish`
+   (`_stale_head`). Options:
+   - **A (recommended):** `open_early_pr` queues the build policies once, best effort: each queue is `ci_queued`
+     (`why: early`), a refusal is `ci_queue_refused` with `early: true` and takes **no** fallback (publishing before
+     `finish`'s audit is never done), and any failure is an event, never a stop, as `early_pr_failed` is today.
+   - B: the early draft gets no CI on Azure Repos in A4; the playbook says so.
+
+## Next step
+
+A human answers the two Open Questions (or accepts the recommendations), approves this spec (`Status: proposed` →
+`approved`), then `writing-plans`. The work touches the security overlay's paths (`forge*.py`, `ado_*.py`; untrusted
+`parameters`, logs and status URLs), so the plan adds `security-and-hardening` and the review uses the
+`security-auditor` agent.
