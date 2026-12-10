@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.65] - 2026-12-10
+
+### Added
+
+- CI on Azure Repos: the `ci` step queues the build policies of the draft PR (and of the early draft), falls back to a `[WIP]` title when a policy needs it, fixes failures from the build logs, and takes `verify.evidence: ci` from the builds' `parameters` (`azure_checks.py`, `ci_queue_lane.py`, `forge_azure.py`); `doctor` has an `ado ci checks` row, and the run card shows a "waiting on reviewers" line (#158).
+
+### Changed
+
+- `verify.evidence: ci` is allowed on Azure Repos, and the Azure Pipelines paths are added to the CI-paths floor there.
+
 ## [3.64] - 2026-12-10
 
 ### Added

@@ -631,7 +631,7 @@ Expected: FAIL.
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Write the docs.**
+- [x] **Step 1: Write the docs.**
   - `CHANGELOG.md` under `## [Unreleased]`:
     - `Added`: CI on Azure Repos (queued draft builds, the `[WIP]` fallback, fixes from build logs, `verify.evidence: ci` through build `parameters`, doctor's `ado ci checks` row, the run card's "waiting on reviewers" line);
     - `Changed`: `verify.evidence: ci` allowed on Azure Repos, and the Azure Pipelines paths added to the CI-paths floor there.
@@ -640,10 +640,10 @@ Expected: FAIL.
     - §12: troubleshooting `ci_queue_refused` and `unproven`;
     - §14: the `verify.evidence` line no longer says GitHub only, if it does.
   - `docs/specs/agentflow-azure-devops-proposal.md` and `docs/agentflow-issue-158-proposal.md` need no change (spec §10).
-- [ ] **Step 2: Bump the version** to `3.65` in both files (past `main` if `main` already holds `3.65`). Rename `## [Unreleased]` to `## [3.65] - <today>` and add an empty `## [Unreleased]` above it.
-- [ ] **Step 3: Run**
+- [x] **Step 2: Bump the version** to `3.65` in both files (past `main` if `main` already holds `3.65`). Rename `## [Unreleased]` to `## [3.65] - <today>` and add an empty `## [Unreleased]` above it.
+- [x] **Step 3: Run**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q`, then `bin/agentflow validate` (prints `0 warnings`), then `uvx ruff@0.17.4 check .`.
 Expected: PASS, `0 warnings` and `All checks passed!`. The explain golden files are unchanged: `git diff --stat agentflow/tests/fixtures/explain` is empty.
 
-- [ ] **Step 4: Commit** — message "Document CI on Azure Repos and release 3.65".
+- [x] **Step 4: Commit** — message "Document CI on Azure Repos and release 3.65".
