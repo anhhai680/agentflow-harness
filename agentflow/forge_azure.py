@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agentflow import ado_auth, ado_http, azure_checks, integrations, integrations_run, layers, pr_fit
+from agentflow.ci_evidence import _text
 from agentflow.forge import (
     AZURE_REPOS,
     Check,
@@ -36,7 +37,6 @@ from agentflow.integrations import Connection
 if TYPE_CHECKING:
     from agentflow.config import Config
 
-NOT_YET_CI = "Watching CI on Azure Repos arrives in a later release."
 NOT_YET_MERGE = "Merging on Azure Repos arrives in a later release."
 NOT_AZURE_ORIGIN = "origin is not an Azure Repos remote, so agentflow will not call Azure Repos for it."
 OTHER_REPO_URL = "That pull request URL is not one of this repository's, so agentflow will not use it."
@@ -75,6 +75,67 @@ _REPO_IDS: dict[tuple[str, str, str, str], str] = {}
 _PROJECT_IDS: dict[tuple[str, str, str, str], str] = {}
 _USER_IDS: dict[tuple[str, str], str] = {}
 _ROWS_MAX = 100  # the evaluations read from one reply: a hostile reply cannot make the forge read a build for each of thousands
+_BUILDS_MAX = 50  # the builds of a pull request one `checks_at` reads (one page, no continuation)
+_UNPROVEN_MAX = 20  # the names of the builds that prove nothing, which `checks_at` reports
+NO_BUILD = "that check is not a build of this repository."
+NO_FAILED_TASK = "the build has no failed task with a log."
+_STATUS_STATES = {  # a commit status's `state`, as the commit-status words `ci_evidence.judge` reads (`notApplicable`: none)
+    "succeeded": "success",
+    "failed": "failure",
+    "error": "error",
+    "pending": "pending",
+    "notSet": "pending",
+}
+
+
+def _int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _definition_of(row: object) -> int | None:
+    """The id of the build definition an evaluation row's policy is configured with."""
+    configuration = row.get("configuration") if isinstance(row, dict) else None
+    settings = configuration.get("settings") if isinstance(configuration, dict) else None
+    context = row.get("context") if isinstance(row, dict) else None
+    found = _int(settings.get("buildDefinitionId")) if isinstance(settings, dict) else None
+    return found if found is not None else _int(context.get("buildDefinitionId")) if isinstance(context, dict) else None
+
+
+def _log_unavailable(reason: str) -> str:
+    return f"(Azure DevOps could not give this log: {reason})"
+
+
+def _failed_tasks(timeline: object) -> list[tuple[str, int, int | None]]:
+    """The first `FAILED_RECORDS_MAX` failed `Task` records of a build's timeline (the leaves: a `Job` or `Stage` is a
+    parent of one) that have an integer log id, as (cleaned name, log id, line count or None), in timeline order."""
+    records = timeline.get("records") if isinstance(timeline, dict) else None
+    found: list[tuple[str, int, int | None]] = []
+    for record in records if isinstance(records, list) else []:
+        if not isinstance(record, dict) or record.get("type") != "Task" or record.get("result") != "failed":
+            continue
+        log = record.get("log")
+        log = log if isinstance(log, dict) else {}
+        log_id = _int(log.get("id"))
+        if log_id is None or not 0 < log_id < 10**10:
+            continue
+        found.append((_text(record.get("name")) or "task", log_id, _int(log.get("lineCount"))))
+        if len(found) == azure_checks.FAILED_RECORDS_MAX:
+            break
+    return found
+
+
+def _long(line_count: int | None) -> bool:
+    """Whether a log's line count says it has more lines than the tail `failed_log` keeps."""
+    return line_count is not None and azure_checks.LOG_LINES_MAX < line_count < 10**10
+
+
+def _log_text(reply: object, token: str) -> str:
+    """The last `LOG_LINES_MAX` lines of a log reply (`{count, value: [line, ...]}`), the token redacted."""
+    lines = reply.get("value") if isinstance(reply, dict) else None
+    if not isinstance(lines, list):
+        raise ado_http.AdoError("refused")
+    kept = [ado_http.redact(line, token) for line in lines if isinstance(line, str)]
+    return "\n".join(kept[-azure_checks.LOG_LINES_MAX :])
 
 
 def _quote(segment: str) -> str:
@@ -547,16 +608,150 @@ class AzureForge:
             return Requeue(verdict, exc.status)
         return Requeue("queued", None)
 
-    # ------------------------------------------------------------------ not built yet (A4 tasks 5 and 6, A5)
+    # ------------------------------------------------------------------ CI evidence of a commit and failed logs (A4)
 
-    def checks_at(self, wt: Path, sha: str) -> CommitChecks:
-        return CommitChecks(None, None)
+    def checks_at(self, wt: Path, sha: str, *, url: str = "") -> CommitChecks:
+        """The builds and commit statuses that prove CI for `sha` on the pull request `url` names, as the row shapes
+        `ci_evidence.judge` reads. A side that cannot be read is None; with no valid `url` or `sha`, both are, and
+        nothing is requested. Never raises."""
+        nothing = CommitChecks(None, None, ())
+        if not isinstance(sha, str) or _SHA.fullmatch(sha) is None:
+            return nothing
+        try:
+            pr_id = self._pr_id(url)
+            remote, conn = self._where()
+            token = ado_auth.token(conn)
+            repo_id = self._repo_id(conn, token, remote)
+        except (HostError, ValueError, OSError):
+            return nothing
+        sha = sha.lower()
+        try:
+            runs: list[dict] | None
+            runs, unproven = self._builds_at(conn, token, remote, repo_id, pr_id, sha)
+        except (HostError, ValueError):
+            runs, unproven = None, ()
+        try:
+            statuses = self._statuses_at(conn, token, repo_id, sha)
+        except (HostError, ValueError):
+            statuses = None
+        return CommitChecks(runs, statuses, unproven)
+
+    def _builds_at(
+        self, conn: Connection, token: str, remote: Remote, repo_id: str, pr_id: int, sha: str
+    ) -> tuple[list[dict], tuple[str, ...]]:
+        """The pull request's builds that name `sha` as check-run rows, and the names of the builds that prove nothing.
+        A build is named by the build policy of its definition (the definition's own name when none does), so both
+        the evaluations and the builds must be read."""
+        project_id = self._project_id(conn, token, remote)
+        artifact = f"vstfs:///CodeReview/CodeReviewId/{project_id}/{pr_id}"
+        evaluations = ado_http.pages(conn, token, ["policy", "evaluations"], query={"artifactId": artifact})
+        named: dict[int, str] = {}
+        for row in evaluations[:_ROWS_MAX]:
+            one = azure_checks.policy(row)
+            definition = _definition_of(row)
+            if one is not None and one.kind == "build" and definition is not None:
+                named.setdefault(definition, one.name)
+        reply = ado_http.request(
+            conn,
+            token,
+            "GET",
+            ["build", "builds"],
+            query={
+                "repositoryId": repo_id,
+                "repositoryType": "TfsGit",
+                "branchName": f"refs/pull/{pr_id}/merge",
+                "queryOrder": "queueTimeDescending",
+                "$top": str(_BUILDS_MAX),
+            },
+        )
+        builds = reply.get("value") if isinstance(reply, dict) else None
+        if not isinstance(builds, list):
+            raise ado_http.AdoError("refused")
+        runs: list[dict] = []
+        unproven: list[str] = []
+        for build in builds[:_BUILDS_MAX]:
+            if not isinstance(build, dict):
+                continue
+            number = build.get("id")
+            definition = build.get("definition")
+            definition = definition if isinstance(definition, dict) else {}
+            ident = definition.get("id")
+            name = named.get(ident) if isinstance(ident, int) and not isinstance(ident, bool) else None
+            name = name or _text(definition.get("name"))
+            if not name or not name.strip():
+                continue
+            proof = azure_checks.source_commit(build.get("parameters"))
+            if proof is None:
+                if name not in unproven and len(unproven) < _UNPROVEN_MAX:
+                    unproven.append(name)
+                continue
+            if proof != sha or not isinstance(number, int) or isinstance(number, bool) or not 0 < number < 10**10:
+                continue
+            status, result = build.get("status"), build.get("result")
+            runs.append(
+                {
+                    "id": number,
+                    "name": name,
+                    "status": _text(status) or "",
+                    "conclusion": "success" if result == "succeeded" else _text(result),
+                    "app": "azure-pipelines",
+                    "url": self._build_url(remote, conn, number),
+                }
+            )
+        return runs, tuple(unproven)
+
+    def _statuses_at(self, conn: Connection, token: str, repo_id: str, sha: str) -> list[dict]:
+        """The statuses posted on the commit `sha` itself (never on a merge commit), as commit-status rows."""
+        rows = ado_http.pages(conn, token, ["git", "repositories", repo_id, "commits", sha, "statuses"])
+        found: list[dict] = []
+        for row in rows[:_ROWS_MAX]:
+            check = azure_checks.status_check(row)  # None for any row that is not a usable status
+            if check is None or check.bucket == "skipping" or not isinstance(row, dict):
+                continue
+            word = row.get("state")
+            state = _STATUS_STATES.get(word) if isinstance(word, str) else None
+            if state is None:
+                continue
+            found.append({"id": row["id"], "context": check.name, "state": state, "url": check.link})
+        return found
 
     def job_of(self, check: Check) -> str | None:
-        return None
+        """The id of the build a check's link names, or None unless the link is exactly this repository's build link.
+        Makes no request and never raises."""
+        ident = azure_checks.build_of(check.link)
+        if ident is None:
+            return None
+        try:
+            remote, conn = self._where()
+        except HostError:
+            return None
+        return ident if check.link == self._build_url(remote, conn, int(ident)) else None
 
     def failed_log(self, wt: Path, check: Check) -> str:
-        raise HostError(NOT_YET_CI)
+        """The tail of the logs of the failed tasks of the build `check` names, each under `## <task name>`. A log that
+        cannot be read is one line, `(Azure DevOps could not give this log: <fixed text>)`; never raises."""
+        ident = self.job_of(check)
+        if ident is None:
+            return _log_unavailable(NO_BUILD)
+        try:
+            conn = self._where()[1]
+            token = ado_auth.token(conn)
+            timeline = ado_http.request(conn, token, "GET", ["build", "builds", ident, "timeline"])
+        except HostError as exc:
+            return _log_unavailable(str(exc))
+        records = _failed_tasks(timeline)
+        if not records:
+            return _log_unavailable(NO_FAILED_TASK)
+        sections = []
+        for name, log_id, line_count in records:
+            query = {"startLine": str(line_count - azure_checks.LOG_LINES_MAX + 1)} if _long(line_count) else None
+            try:
+                reply = ado_http.request(conn, token, "GET", ["build", "builds", ident, "logs", str(log_id)], query=query)
+                body = _log_text(reply, token)
+            except HostError as exc:
+                body = _log_unavailable(str(exc))
+            sections.append(f"## {ado_http.redact(name, token)}\n{body}")
+        return "\n".join(sections)
 
     def rerun(self, wt: Path, checks: Sequence[Check]) -> None:
         raise HostError(RERUN_NEEDS_PR)

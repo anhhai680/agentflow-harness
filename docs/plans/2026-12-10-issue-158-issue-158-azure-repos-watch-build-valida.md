@@ -314,7 +314,7 @@ Expected: FAIL.
   - `ReposState.timeline(build_id, records: list[dict])` and `ReposState.log(build_id, log_id, lines: list[str])`; the logs route honours `startLine`/`endLine` and replies `{count, value}`;
   - `ReposState.commit_status(sha, genre, name, state, target="")` and `GET …/commits/{sha}/statuses`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_checks_at_counts_build_naming_sha`: a build whose `parameters` name `sha` → one `check_runs` row `{"id": n, "name": "ci", "status": "completed", "conclusion": "success", "app": "azure-pipelines", "url": build_link(...)}`. `ci_evidence.judge(found.check_runs, found.statuses, ["ci"]).state == "met"`.
   - `test_checks_at_names_builds_by_definition` (Review Focus 1): two policies with definitions 7 and 8, named `ci` and `lint`. Each build is named by its definition's policy. A build of definition 9, which no policy names, uses the build's `definition.name`.
   - `test_checks_at_other_sha_left_out`: a build naming another sha → no row and nothing in `unproven`.
@@ -333,19 +333,19 @@ Expected: FAIL.
   - `test_failed_log_failure_is_one_line`: a timeline `GET` answering 500 → one line starting `(Azure DevOps could not give this log: `, with no raise. A hostile timeline (`records` not a list, a record without `log`, a `log.id` of `"1/../2"`) never raises and makes no request with a non-integer path segment.
   - Remove `NOT_YET_CI`'s test (`test_forge_azure.py:362`) and assert `not hasattr(forge_azure, "NOT_YET_CI")`.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_azure.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** spec §5 and §6.
+- [x] **Step 3: Implement** spec §5 and §6.
   - The builds query is `repositoryId`, `repositoryType=TfsGit`, `branchName=refs/pull/{id}/merge`, `queryOrder=queueTimeDescending` and `$top=50`, sent with `ado_http.request` (one page, no continuation).
   - `job_of` resolves `self._where()` inside a `try` that turns `HostError` into `None`. It compares `check.link` with `build_link(remote, int(id))` built from `build_of`'s id.
   - `failed_log` reads the token once, catches `ado_http.AdoError` and `HostError` around each request, and builds its text from fixed strings and the redacted log lines.
 
-- [ ] **Step 4: Run and see them pass** — the same command plus `agentflow/tests/test_ci_evidence.py`. Then ruff.
+- [x] **Step 4: Run and see them pass** — the same command plus `agentflow/tests/test_ci_evidence.py`. Then ruff.
 
-- [ ] **Step 5: Commit** — message "Read CI evidence and failed build logs on Azure Repos".
+- [x] **Step 5: Commit** — message "Read CI evidence and failed build logs on Azure Repos".
 
 ---
 

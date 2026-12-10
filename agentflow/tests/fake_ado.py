@@ -32,6 +32,7 @@ PROJECT_ID = "5e2d4a7c-8b1f-4c3d-9e6a-7f0b1c2d3e4f"  # the project's id, which t
 GIT_PREFIX = "/contoso/Fabrikam/_git/repo/"  # where `FakeAdo.serve_git` serves its repository
 DESCRIPTION_UNITS = 4000 # Azure's limit on a pull request description, in UTF-16 code units
 BUILD_FIRST = 1000  # the id of the first build a requeue or a publish starts
+PR_HEAD: Any = object()  # `add_build`'s default `parameters`: the ones Azure Pipelines writes for the pull request's head
 # The policy type ids are written out here on purpose (not read from the engine), so a wrong id in the engine fails.
 _POLICY_TYPES = {
     "build": ("0609b952-1397-4640-95ec-e00a01b2c241", "Build"),
@@ -79,6 +80,9 @@ class ReposState:
         self.policies: list[dict[str, Any]] = []  # the branch policies, in the order `add_policy` was called
         self.builds: dict[int, dict[str, Any]] = {}  # by build id
         self.statuses: dict[int, list[dict[str, Any]]] = {}  # the posted pull request statuses, by pull request id
+        self.commit_statuses: dict[str, list[dict[str, Any]]] = {}  # the statuses posted on a commit, by its sha
+        self.timelines: dict[int, list[dict[str, Any]]] = {}  # a build's timeline records, by build id
+        self.logs: dict[tuple[int, int], list[str]] = {}  # a build's log lines, by (build id, log id)
         self._evals: dict[int, list[dict[str, Any]]] = {}  # each pull request's evaluations, one per policy
         self._seen: dict[int, str] = {}  # the head each pull request was last seen at
         self._live: set[int] = set()  # pull requests made by POST: their head is read from `head` at each GET
@@ -144,6 +148,55 @@ class ReposState:
                 }
             )
 
+    def add_build(
+        self,
+        pr_id: int,
+        *,
+        definition: int = 7,
+        result: str | None = "succeeded",
+        parameters: object = PR_HEAD,
+        name: str = "pipeline",
+    ) -> int:
+        """Add a build of the pull request's merge branch and return its id. With a `result` it is `completed`, with
+        None it is `inProgress`. `parameters` is stored as given (any value, a hostile one included); the default names
+        the pull request's head, as Azure Pipelines does, and None leaves the key out."""
+        with self._lock:
+            number = self._next_build
+            self._next_build += 1
+            build: dict[str, Any] = {
+                "id": number,
+                "status": "completed" if result is not None else "inProgress",
+                "definition": {"id": definition, "name": name},
+                "sourceBranch": f"refs/pull/{pr_id}/merge",
+            }
+            if result is not None:
+                build["result"] = result
+            if parameters is PR_HEAD:
+                parameters = json.dumps({"system.pullRequest.sourceCommitId": self._head_of(pr_id)})
+            if parameters is not None:
+                build["parameters"] = parameters
+            self.builds[number] = build
+            return number
+
+    def timeline(self, build_id: int, records: list[dict[str, Any]]) -> None:
+        """Script the timeline records `GET build/builds/<id>/timeline` answers."""
+        with self._lock:
+            self.timelines[build_id] = records
+
+    def log(self, build_id: int, log_id: int, lines: list[str]) -> None:
+        """Script one build log; its route honours `startLine` and `endLine` (1-based, inclusive)."""
+        with self._lock:
+            self.logs[(build_id, log_id)] = lines
+
+    def commit_status(self, sha: str, genre: str, name: str, state: str, target: str = "") -> None:
+        """Post a status on a commit (not on a pull request), as a service that is not Azure Pipelines does."""
+        with self._lock:
+            rows = self.commit_statuses.setdefault(sha, [])
+            total = sum(len(items) for items in self.commit_statuses.values())
+            rows.append(
+                {"id": total + 1, "state": state, "context": {"genre": genre, "name": name}, "targetUrl": target}
+            )
+
     def handle(self, method: str, path: str, query: str, text: str) -> _Reply | None:
         """The reply for one request, or None when no route here matches (the fake then answers 404)."""
         parts = [unquote(part) for part in path.split("/")]
@@ -159,7 +212,7 @@ class ReposState:
             if parts[4] == "policy":
                 return self._policy_route(method, parts[5:], parse_qs(query))
             if parts[4] == "build":
-                return self._build_route(method, parts[5:])
+                return self._build_route(method, parts[5:], parse_qs(query))
             return None
 
     def _git_route(self, method: str, route: list[str], query: str, text: str) -> _Reply | None:
@@ -173,6 +226,9 @@ class ReposState:
                 return _Reply(200, reply)
             if route[1] == REPO_ID and route[2] == "pullrequests":
                 return self._pulls(method, route[3:], parse_qs(query), text)
+            if route[1] == REPO_ID and route[2] == "commits" and route[4:] == ["statuses"] and method == "GET":
+                rows = self.commit_statuses.get(route[3], [])  # the statuses of that commit, by its own sha
+                return _Reply(200, {"value": rows, "count": len(rows)})
         return None
 
     # ------------------------------------------------------------------ policy evaluations and builds
@@ -197,6 +253,7 @@ class ReposState:
             evaluations = [
                 {
                     "id": self.evaluation_id(policy["prefix"], pr_id),
+                    "pr": pr_id,
                     "policy": policy,
                     "status": "queued" if policy["kind"] == "build" else "running",
                     "build": None,
@@ -220,6 +277,7 @@ class ReposState:
             "id": number,
             "status": "inProgress",
             "definition": {"id": policy["definition"], "name": policy["name"]},
+            "sourceBranch": f"refs/pull/{evaluation['pr']}/merge",
             "parameters": json.dumps({"system.pullRequest.sourceCommitId": head}),
         }
         evaluation.update(status="running", build=number, head=head, shown=False)
@@ -308,10 +366,31 @@ class ReposState:
                 return _Reply(200, self._row(evaluation, head))
         return _Reply(404, {"message": "no such evaluation"})
 
-    def _build_route(self, method: str, route: list[str]) -> _Reply | None:
-        if len(route) == 2 and route[0] == "builds" and route[1].isdigit() and method == "GET":
-            build = self.builds.get(int(route[1]))
-            return _Reply(200, build) if build is not None else _Reply(404, {"message": "no such build"})
+    def _build_route(self, method: str, route: list[str], query: dict[str, list[str]]) -> _Reply | None:
+        if method != "GET" or not route or route[0] != "builds":
+            return None
+        if len(route) == 1:  # the list: the builds of one branch, newest first, `$top` of them
+            branch = (query.get("branchName") or [""])[0]
+            top = (query.get("$top") or ["1000"])[0]
+            found = [b for _, b in sorted(self.builds.items(), reverse=True) if b.get("sourceBranch") == branch]
+            found = found[: int(top) if top.isdigit() else 1000]
+            return _Reply(200, {"value": found, "count": len(found)})
+        if not route[1].isdigit() or int(route[1]) not in self.builds:
+            return _Reply(404, {"message": "no such build"})
+        number = int(route[1])
+        if len(route) == 2:
+            return _Reply(200, self.builds[number])
+        if route[2:] == ["timeline"]:
+            records = self.timelines.get(number)
+            return _Reply(200, {"records": records}) if records is not None else _Reply(404, {"message": "no timeline"})
+        if len(route) == 4 and route[2] == "logs" and route[3].isdigit() and (number, int(route[3])) in self.logs:
+            lines = self.logs[(number, int(route[3]))]
+            start = (query.get("startLine") or ["1"])[0]
+            end = (query.get("endLine") or [str(len(lines))])[0]
+            first = max(int(start), 1) if start.isdigit() else 1
+            last = int(end) if end.isdigit() else len(lines)
+            chosen = lines[first - 1 : last]
+            return _Reply(200, {"count": len(chosen), "value": chosen})
         return None
 
     def _body(self, text: str) -> dict[str, Any] | None:
