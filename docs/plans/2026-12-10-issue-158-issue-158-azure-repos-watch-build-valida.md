@@ -142,7 +142,7 @@ Expected: PASS. Then `uvx ruff@0.17.4 check .` prints `All checks passed!`.
   - `other_rows(policies: Sequence[forge.Policy]) -> list[dict]`
   - `waiting_line(rows: object) -> str`
 
-- [ ] **Step 1: Write the failing tests** (parametrized tables; a helper `ev(status, type_id=BUILD_POLICY, **context)` builds an evaluation row with a GUID `evaluationId`):
+- [x] **Step 1: Write the failing tests** (parametrized tables; a helper `ev(status, type_id=BUILD_POLICY, **context)` builds an evaluation row with a GUID `evaluationId`):
   - `test_type_ids_pinned`: the two ids equal the Global Constraints values.
   - `test_bucket_table`, one parametrize row per D3 row. `approved`+`succeeded` → `pass`. `approved`+`None` (no `buildId`) → `pass`. `approved`/`rejected` + `partiallySucceeded`/`failed`/`canceled` → `fail`. `rejected`/`broken` + any → `fail`. `queued`/`running` → `pending`. `isExpired: True` or `buildIsNotCurrent: True` with `approved` → `pending` and `expired is True`. `notApplicable` (also with `isExpired: True`) → `skipping` and `expired is False`. `approved` + `UNREAD` → `pending`. `approved` + an unknown result word → `pending`.
   - `test_kind_from_type`: `BUILD_POLICY` → `build`, `STATUS_POLICY` → `status`, a reviewer type id or a missing type → `other`.
@@ -172,23 +172,23 @@ Expected: PASS. Then `uvx ruff@0.17.4 check .` prints `All checks passed!`.
   - `test_waiting_line`: rows not in state `pass` joined by `", "`; 7 waiting rows → the first 5 then `" and 2 more"`; all passing → `""`; non-dict rows and non-`str` names skipped; `waiting_line(None) == ""`.
   - `test_imports_no_host_module`: an AST scan of `azure_checks.py` finds no import of `forge_azure`, `ado_http`, `ado_auth`, `forge_github`, `subprocess`, `socket` or `urllib.request`, following `test_forge.py`'s pattern.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_checks.py --import-mode=prepend -q`
 Expected: FAIL (`ModuleNotFoundError: agentflow.azure_checks`).
 
-- [ ] **Step 3: Implement `agentflow/azure_checks.py`.** Bucket order: `notApplicable` → `skipping`. Then expired/not-current → `pending`. Then `queued`/`running` → `pending`. Then `rejected`/`broken` → `fail`. Then `approved`: a `kind == "build"` policy is `fail` for a failing result word, `pass` for `succeeded` or `None`, and otherwise `pending`. A non-build `approved` is `pass`.
+- [x] **Step 3: Implement `agentflow/azure_checks.py`.** Bucket order: `notApplicable` → `skipping`. Then expired/not-current → `pending`. Then `queued`/`running` → `pending`. Then `rejected`/`broken` → `fail`. Then `approved`: a `kind == "build"` policy is `fail` for a failing result word, `pass` for `succeeded` or `None`, and otherwise `pending`. A non-build `approved` is `pass`.
   - `source_commit`: check the length before `json.loads`, catch `ValueError` and `RecursionError`, and measure the depth with an iterative walk that stops past `PARAMETERS_DEPTH`.
   - `build_of`: one `re.fullmatch` per accepted form, decimal `[1-9][0-9]{0,9}`.
   - Quote segments with `urllib.parse.quote(segment, safe="")`, as `ado_http` does. `urllib.parse` is pure.
   - Every function has an outer guard that makes "never raises" true for odd input types.
 
-- [ ] **Step 4: Run and see them pass**
+- [x] **Step 4: Run and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_checks.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
 Expected: PASS. Then ruff.
 
-- [ ] **Step 5: Commit** — `git add agentflow/azure_checks.py agentflow/tests/test_azure_checks.py`, message "Add the pure Azure CI rules module".
+- [x] **Step 5: Commit** — `git add agentflow/azure_checks.py agentflow/tests/test_azure_checks.py`, message "Add the pure Azure CI rules module".
 
 ---
 
