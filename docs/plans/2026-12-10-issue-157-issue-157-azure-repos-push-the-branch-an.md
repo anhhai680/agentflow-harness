@@ -509,11 +509,11 @@ Expected: `All checks passed!`
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Edit the docs** per spec §9: an `Added` line under `## [Unreleased]`; playbook §14's `verify.evidence`, `ci.auto_merge`, `ci.keep_mergeable`, `lanes` (vuln), `vuln.sync` and `vuln.dependency_review` lines note the Azure Repos error; a playbook subsection "Azure Repos runs: the PR, the 4000-character cut and the thread, `git_auth: pat`"; `CLAUDE.md` and `ARCHITECTURES.md` §5 name `forge_azure.py`, `pr_fit.py`, `git_auth.py` and the seam rule's Azure module list (Task 5's `test_only_these_modules_import_the_azure_client`).
+- [x] **Step 1: Edit the docs** per spec §9: an `Added` line under `## [Unreleased]`; playbook §14's `verify.evidence`, `ci.auto_merge`, `ci.keep_mergeable`, `lanes` (vuln), `vuln.sync` and `vuln.dependency_review` lines note the Azure Repos error; a playbook subsection "Azure Repos runs: the PR, the 4000-character cut and the thread, `git_auth: pat`"; `CLAUDE.md` and `ARCHITECTURES.md` §5 name `forge_azure.py`, `pr_fit.py`, `git_auth.py` and the seam rule's Azure module list (Task 5's `test_only_these_modules_import_the_azure_client`).
 
-- [ ] **Step 2: Bump the version** to `3.64` (or past `main`'s) in `pyproject.toml` and `agentflow/pack.py` `ENGINE_VERSION`; rename `## [Unreleased]` to `## [3.64] - <today>` and open a fresh empty `## [Unreleased]` above it.
+- [x] **Step 2: Bump the version** to `3.64` (or past `main`'s) in `pyproject.toml` and `agentflow/pack.py` `ENGINE_VERSION`; rename `## [Unreleased]` to `## [3.64] - <today>` and open a fresh empty `## [Unreleased]` above it.
 
-- [ ] **Step 3: Verify**
+- [x] **Step 3: Verify**
 
 Run: `PYTEST agentflow/tests/test_packaging.py agentflow/tests/test_portability.py` then `git diff --exit-code main -- agentflow/tests/fixtures/explain/` then `bin/agentflow validate` then `uvx ruff@0.17.4 check .`
 Expected: PASS; no diff; `0 warnings`; `All checks passed!`

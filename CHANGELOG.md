@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.64] - 2026-12-10
+
+### Added
+
+- Azure Repos: a run on an Azure Repos repository pushes its branch, opens a draft pull request, marks it ready and links its Azure Boards work item (`AB#N` and `workItemRefs`). The description is cut to Azure's 4000 UTF-16 code units at a whole `## ` section and the full text lives in a runner-owned thread (`pr_fit.py`, `forge_azure.py`); the `ci` step records `ci_not_watched` instead of watching CI until the CI slice; `git_auth: pat` gives each runner-owned git call to `origin` a scoped header that never reaches argv, `.git/config` or an agent's environment (`git_auth.py`); `validate` refuses `verify.evidence: ci`, `ci.auto_merge`, `ci.keep_mergeable`, the `vuln` lane, `vuln.sync` and `vuln.dependency_review` on Azure Repos (#157).
+
 ## [3.63] - 2026-12-10
 
 ### Added
