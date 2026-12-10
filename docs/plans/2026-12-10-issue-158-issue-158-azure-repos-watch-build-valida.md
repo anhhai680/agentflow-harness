@@ -509,7 +509,7 @@ Expected: PASS (`test_ci.py` and `test_ci_evidence_lane.py` unchanged: GitHub is
 **Interfaces:**
 - Consumes: `test_azure_repos_run.to_ship`, `head_of`, `assert_no_leaks`, `only_pr`; `test_ci.PIPE`, `AT_FINISH`; `fake_ado.ReposState.add_policy`, `refuse`, `add_build`, `timeline`, `log`, `post_status`; `azure_fixture.setup`.
 
-- [ ] **Step 1: Write the failing tests**, one per acceptance criterion. Each ends with `assert_no_leaks(flow_repo, ado)`. The fix session's environment must hold no `SENTINEL`.
+- [x] **Step 1: Write the failing tests**, one per acceptance criterion. Each ends with `assert_no_leaks(flow_repo, ado)`. The fix session's environment must hold no `SENTINEL`.
   - `test_draft_build_fails_fixed_and_passes`:
     - `add_policy("ci", results=("failed", "succeeded"))` and a timeline/log for the failing build holding `boom at line 7`;
     - the `ship/ci/fix-1` script writes a file;
@@ -529,16 +529,16 @@ Expected: PASS (`test_ci.py` and `test_ci_evidence_lane.py` unchanged: GitHub is
   - `test_early_draft_queued_once`: with the shipped `ci.early_pr_after`, `ci_queued` with `why: "early"` under `<phase>/early_pr`. When `finish` changes nothing, the `ci` step makes no second requeue for that sha. With `refuse(evaluation, 400)` on the early queue there is `ci_queue_refused` with `early: True`, no `ci_wip_published` before `finish`, and the run is not stopped.
   - In `test_azure_repos_run.py`, each whole-run test calls `state.add_policy("ci")`, and the `ci_not_watched` assertions become `ci_queued` plus `pr_marked_ready`.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_ci_run.py agentflow/tests/test_azure_repos_run.py --import-mode=prepend -q`
 Expected: FAIL first on what Tasks 4–7 left out. Fix the code, not the assertions, unless the spec says otherwise.
 
-- [ ] **Step 3: Make them pass** with the smallest changes in the modules listed above.
+- [x] **Step 3: Make them pass** with the smallest changes in the modules listed above.
 
-- [ ] **Step 4: Run and see them pass** — the same command plus `agentflow/tests/test_forge_azure.py agentflow/tests/test_azure_lane.py`. Then ruff.
+- [x] **Step 4: Run and see them pass** — the same command plus `agentflow/tests/test_forge_azure.py agentflow/tests/test_azure_lane.py`. Then ruff.
 
-- [ ] **Step 5: Commit** — message "Test CI on Azure Repos end to end against the fake server".
+- [x] **Step 5: Commit** — message "Test CI on Azure Repos end to end against the fake server".
 
 ---
 

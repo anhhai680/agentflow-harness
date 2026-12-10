@@ -45,8 +45,8 @@ def head_of(flow):
     return lambda branch: run_git(flow.origin, "rev-parse", branch).strip()
 
 
-def script(flow) -> None:
-    flow.script({
+def script(flow, acts: dict | None = None) -> None:
+    flow.script({**(acts or {}),
         "define/draft": [{"write": {SPEC: "# Spec: `demo`\n\n**Status: approved** 2026-10-01\n\n"
                                           "## Open Questions\n\nNone for this module.\n"},
                           "result": {"status": "done", "summary": "drafted"}}],
@@ -56,11 +56,14 @@ def script(flow) -> None:
     })
 
 
-def to_ship(flow):
+def to_ship(flow, acts: dict | None = None, on_start=None):
     """A feature run started and approved through `define` and `plan`: it stops at the first thing it cannot settle,
-    or ends. Returns `(run, status)`."""
-    script(flow)
+    or ends. Returns `(run, status)`. `acts` adds scripted steps (a CI fix session's); `on_start(run)` is called once
+    the run exists, before it advances."""
+    script(flow, acts)
     run = start(flow.cfg, flow.root, "feature", {"module": "demo"}, RunOptions())
+    if on_start is not None:
+        on_start(run)
     status = go(flow, run)
     while status == "awaiting_approval":
         approve(run, run.state["waiting"]["phase"], by="me")
