@@ -15,10 +15,17 @@ import json
 import threading
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
+from urllib.parse import parse_qs, unquote
 
 SENTINEL = "SENTINELpat0123456789abcdefghij"  # 20 to 256 ASCII letters and digits, like a real PAT
 BODY_MAX = 1024 * 1024
+REPO_ID = "6f1c0d6e-0b7a-4d8e-9a3b-2c1f5e7d9a10"  # the repository id `repos` reports
+USER_ID = "3b2a1c0d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"  # the authenticated user: the author of what the runner posts
+OTHER_USER = (
+    "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"  # someone else, for a test of a PR or a thread that is not the runner's
+)
+DESCRIPTION_UNITS = 4000  # Azure's limit on a pull request description, in UTF-16 code units
 
 
 def env(fake: "FakeAdo") -> dict[str, str]:
@@ -42,9 +49,170 @@ class _Reply:
     headers: dict[str, str] = field(default_factory=dict)
 
 
+def _units(text: str) -> int:
+    """UTF-16 code units, counted here on purpose (not through `pr_fit`): the fake must judge a description by what
+    Azure counts, so a wrong cut in the engine cannot also be wrong in the fake."""
+    return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
+
+
+class ReposState:
+    """The stateful Azure Repos routes of `FakeAdo.repos` (issue-157, slice A3): one repository, its pull requests and
+    their threads, as the real service answers the calls the forge makes. `prs` is by pull request id and `threads`
+    by pull request id, each a list in creation order."""
+
+    def __init__(self, org: str, project: str, name: str, head: Callable[[str], str]) -> None:
+        self.org, self.project, self.name, self.head = org, project, name, head
+        self.prs: dict[int, dict[str, Any]] = {}
+        self.threads: dict[int, list[dict[str, Any]]] = {}
+        self._lock = threading.RLock()
+
+    def handle(self, method: str, path: str, query: str, text: str) -> _Reply | None:
+        """The reply for one request, or None when no route here matches (the fake then answers 404)."""
+        parts = [unquote(part) for part in path.split("/")]
+        if len(parts) < 3 or parts[0] != "" or parts[1] != self.org:
+            return None
+        if parts[2:] == ["_apis", "connectionData"] and method == "GET":
+            return _Reply(200, {"authenticatedUser": {"id": USER_ID}})
+        if len(parts) < 5 or parts[2] != self.project or parts[3] != "_apis" or parts[4] != "git":
+            return None
+        route = parts[5:]
+        if len(route) < 2 or route[0] != "repositories":
+            return None
+        with self._lock:
+            if route[1] == self.name or route[1] == REPO_ID:
+                if len(route) == 2:
+                    return _Reply(200, {"id": REPO_ID, "name": self.name}) if method == "GET" else None
+                if route[1] == REPO_ID and route[2] == "pullrequests":
+                    return self._pulls(method, route[3:], parse_qs(query), text)
+            return None
+
+    def _body(self, text: str) -> dict[str, Any] | None:
+        try:
+            data = json.loads(text) if text else {}
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _pulls(self, method: str, rest: list[str], query: dict[str, list[str]], text: str) -> _Reply | None:
+        if not rest:
+            if method == "POST":
+                return self._create(text)
+            if method == "GET":
+                return self._search(query)
+            return None
+        if not rest[0].isdigit() or int(rest[0]) not in self.prs:
+            return _Reply(404, {"message": "no such pull request"})
+        pr_id = int(rest[0])
+        if len(rest) == 1:
+            if method == "GET":
+                return _Reply(200, self.prs[pr_id])
+            if method == "PATCH":
+                return self._patch(pr_id, text)
+            return None
+        if rest[1] == "threads":
+            if len(rest) == 2 and method == "GET":
+                return _Reply(200, {"value": self.threads.get(pr_id, [])})
+            if len(rest) == 2 and method == "POST":
+                return self._thread(pr_id, text)
+            if len(rest) == 5 and rest[3] == "comments" and method == "PATCH":
+                return self._comment(pr_id, rest[2], rest[4], text)
+        return None
+
+    def _create(self, text: str) -> _Reply:
+        sent = self._body(text)
+        if sent is None:
+            return _Reply(400, {"message": "not JSON"})
+        description = sent.get("description") or ""
+        if not isinstance(description, str) or _units(description) > DESCRIPTION_UNITS:
+            return _Reply(400, {"message": "the description is too long"})
+        refs = (sent.get("sourceRefName"), sent.get("targetRefName"))
+        if any(
+            pr["status"] == "active" and (pr["sourceRefName"], pr["targetRefName"]) == refs for pr in self.prs.values()
+        ):
+            return _Reply(409, {"message": "an active pull request exists for these branches"})
+        pr_id = len(self.prs) + 1
+        branch = str(refs[0] or "").removeprefix("refs/heads/")
+        self.prs[pr_id] = {
+            "pullRequestId": pr_id,
+            "status": "active",
+            "isDraft": bool(sent.get("isDraft")),
+            "title": sent.get("title", ""),
+            "description": description,
+            "sourceRefName": refs[0],
+            "targetRefName": refs[1],
+            "lastMergeSourceCommit": {"commitId": self.head(branch)},
+            "mergeStatus": "succeeded",
+            "createdBy": {"id": USER_ID},
+            "workItemRefs": sent.get("workItemRefs", []),
+        }
+        return _Reply(201, self.prs[pr_id])
+
+    def _search(self, query: dict[str, list[str]]) -> _Reply:
+        want = {key: values[0] for key, values in query.items() if key.startswith("searchCriteria.") and values}
+        status = want.get("searchCriteria.status", "active")
+        found = [
+            pr
+            for pr in self.prs.values()
+            if want.get("searchCriteria.sourceRefName", pr["sourceRefName"]) == pr["sourceRefName"]
+            and want.get("searchCriteria.targetRefName", pr["targetRefName"]) == pr["targetRefName"]
+            and status in ("all", pr["status"])
+        ]
+        return _Reply(200, {"value": found, "count": len(found)})
+
+    def _patch(self, pr_id: int, text: str) -> _Reply:
+        sent = self._body(text)
+        if sent is None:
+            return _Reply(400, {"message": "not JSON"})
+        description = sent.get("description")
+        if description is not None and (not isinstance(description, str) or _units(description) > DESCRIPTION_UNITS):
+            return _Reply(400, {"message": "the description is too long"})
+        for key in ("description", "isDraft", "title"):
+            if key in sent:
+                self.prs[pr_id][key] = sent[key]
+        return _Reply(200, self.prs[pr_id])
+
+    def _thread(self, pr_id: int, text: str) -> _Reply:
+        sent = self._body(text)
+        if sent is None:
+            return _Reply(400, {"message": "not JSON"})
+        threads = self.threads.setdefault(pr_id, [])
+        comments = [
+            {
+                "id": number,
+                "parentCommentId": 0,
+                "commentType": 1,
+                "content": item.get("content", "") if isinstance(item, dict) else "",
+                "author": {"id": USER_ID},
+            }
+            for number, item in enumerate(sent.get("comments") or [], start=1)
+        ]
+        thread = {
+            "id": 10 + len(threads),
+            "status": sent.get("status", "active"),
+            "properties": sent.get("properties", {}),
+            "comments": comments,
+        }
+        threads.append(thread)
+        return _Reply(200, thread)
+
+    def _comment(self, pr_id: int, thread_id: str, comment_id: str, text: str) -> _Reply:
+        sent = self._body(text)
+        if sent is None:
+            return _Reply(400, {"message": "not JSON"})
+        for thread in self.threads.get(pr_id, []):
+            if str(thread["id"]) == thread_id:
+                for comment in thread["comments"]:
+                    if str(comment["id"]) == comment_id:
+                        comment["content"] = sent.get("content", comment["content"])
+                        return _Reply(200, comment)
+        return _Reply(404, {"message": "no such comment"})
+
+
 class FakeAdo:
     def __init__(self) -> None:
         self._replies: dict[tuple[str, str], list[_Reply]] = {}
+        self._once: dict[tuple[str, str], list[_Reply]] = {}
+        self._state: ReposState | None = None
         self._requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
@@ -75,12 +243,33 @@ class FakeAdo:
         with self._lock:
             self._replies.setdefault((method.upper(), path), []).append(_Reply(status, body, dict(headers or {})))
 
+    def once(self, method: str, path: str, status: int, body: object = None) -> None:
+        """Script a reply served exactly once for `(method, path)`; after it the path falls through to the state."""
+        with self._lock:
+            self._once.setdefault((method.upper(), path), []).append(_Reply(status, body))
+
+    def repos(
+        self,
+        org: str = "contoso",
+        project: str = "Fabrikam",
+        name: str = "repo",
+        *,
+        head: Callable[[str], str] = lambda branch: "a" * 40,
+    ) -> ReposState:
+        """Install the stateful Azure Repos routes for `<org>/<project>`'s repository `name`. They answer only what no
+        scripted reply (`reply`, then `once`) matches. `head(branch)` is the commit a new pull request's source is at."""
+        self._state = ReposState(org, project, name, head)
+        return self._state
+
     def _take(self, method: str, path: str) -> _Reply | None:
         with self._lock:
             queue = self._replies.get((method, path))
-            if not queue:
-                return None
-            return queue.pop(0) if len(queue) > 1 else queue[0]
+            if queue:
+                return queue.pop(0) if len(queue) > 1 else queue[0]
+            queue = self._once.get((method, path))
+            if queue:
+                return queue.pop(0)
+            return None
 
     def _record(self, request: dict[str, Any]) -> None:
         with self._lock:
@@ -107,6 +296,8 @@ class FakeAdo:
                 }
                 fake._record(request)
                 scripted = fake._take(self.command, path)
+                if scripted is None and fake._state is not None:
+                    scripted = fake._state.handle(self.command, path, query, text)
                 if scripted is None:
                     scripted = _Reply(404, {"message": "no scripted reply"})
                 body = scripted.body(request) if callable(scripted.body) else scripted.body

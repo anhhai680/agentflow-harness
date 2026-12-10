@@ -125,21 +125,21 @@ Expected: PASS; `All checks passed!`
     - `GET /<org>/_apis/connectionData` → `{"authenticatedUser": {"id": USER_ID}}`.
   - `azure_fixture.AZURE_ORIGIN = "https://dev.azure.com/contoso/Fabrikam/_git/repo"`, `azure_fixture.TOKEN_ENV = "AGENTFLOW_ADO_TEST_PAT"` (dropped from agents and gates by `run_env.TOKEN_PREFIX`), and `azure_fixture.setup(flow, monkeypatch, fake, *, github: bool = True, git_auth: str = "credential_manager", patch: dict | None = None) -> None`: writes the user file (`github.enabled`, `azure_devops.enabled: true`, one connection `url: https://dev.azure.com/contoso/Fabrikam`, `token: env:AGENTFLOW_ADO_TEST_PAT`, `git_auth`), sets the token env var to `SENTINEL` and `fake_ado.env(fake)`, monkeypatches `integrations_run._origin_url` to return `AZURE_ORIGIN` for any path (the real `origin` stays the fixture's bare repo or a `serve_git` URL), clears `forge_azure`'s caches when the module is loaded, and `flow.configure({"forge": {"host": "azure_repos"}, **(patch or {})}, autopilot=True)`.
 
-- [ ] **Step 1: Write the failing tests** in `test_fake_ado.py`:
+- [x] **Step 1: Write the failing tests** in `test_fake_ado.py`:
   - `test_repos_create_then_search_and_conflict` — through `ado_http.request` with the sentinel connection: create a PR, search finds it, a second create with the same refs is `AdoError` kind `conflict`.
   - `test_repos_refuses_a_description_over_4000_units` — `"😀" * 2001` is refused (`refused` kind, 400), `"😀" * 2000` is accepted.
   - `test_threads_post_find_patch` — POST a thread with properties; GET lists it with the properties echoed; PATCH its comment changes `content`.
   - `test_once_fails_one_call_then_falls_through` — `once("POST", <threads path>, 500)`: the first POST is `server`, the second creates.
   - `test_scripted_reply_beats_the_state` — a `reply("GET", <repo path>, 404)` wins over `repos()`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_fake_ado.py`
 Expected: FAIL, `AttributeError: 'FakeAdo' object has no attribute 'repos'`.
 
-- [ ] **Step 3: Implement** `FakeAdo.repos`, `FakeAdo.once` and `ReposState` in `fake_ado.py` (the handler's `_serve` asks `_take` first, then the one-shot list, then the state handler, then 404), and `azure_fixture.py`.
+- [x] **Step 3: Implement** `FakeAdo.repos`, `FakeAdo.once` and `ReposState` in `fake_ado.py` (the handler's `_serve` asks `_take` first, then the one-shot list, then the state handler, then 404), and `azure_fixture.py`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_fake_ado.py agentflow/tests/test_ado_http.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
