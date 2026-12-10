@@ -7,7 +7,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.65] - 2026-12-10
+## [3.66] - 2026-12-10
 
 ### Added
 
@@ -16,6 +16,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Changed
 
 - `verify.evidence: ci` is allowed on Azure Repos, and the Azure Pipelines paths are added to the CI-paths floor there.
+
+## [3.65] - 2026-12-10
+
+### Fixed
+
+- `backlog.yml`: the 29 `spec:` paths that pointed at the old `docs/agentflow-*-proposal.md` location now point at `docs/proposals/`, so `test_this_repos_pack_validates_clean` passes on `main` again.
 
 ## [3.64] - 2026-12-10
 
