@@ -600,22 +600,22 @@ Expected: FAIL.
 - Consumes: `azure_checks.waiting_line(rows: object) -> str`.
 - Produces: `_digest(...)["policies"]`, the `policies` of the last `ci_policies` event (else `None`), and the card key `"waiting_reviewers": str` (`""` when none). `board_table` adds the line `"  waiting on reviewers: <text>"` under the card, as it does for `running_gate`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_card_waiting_line`: two `ci_policies` events. The card's `waiting_reviewers` comes from the last one (`"Reviewers, Work items"`), and `board_table(...)` holds `waiting on reviewers: Reviewers, Work items`.
   - `test_card_no_waiting_line`: a run without `ci_policies`, and one whose last list is all `pass`, both give `""`, and the table has no line.
   - `test_card_waiting_line_from_hostile_rows` (Review Focus 5): rows `[5, {"name": 7}, {"name": "<b>x</b>", "state": "pending"}]` → `"<b>x</b>"` as plain text in the view.
   - In `test_dashboard_js.py`: the board card renders `card.waiting_reviewers` as `el("div", { class: "sub", text: "waiting on reviewers: " + … })`, and the existing no-`innerHTML` scan still passes.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_views.py agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** as the Interfaces block says. No route, tab or reviewer identity is added.
+- [x] **Step 3: Implement** as the Interfaces block says. No route, tab or reviewer identity is added.
 
-- [ ] **Step 4: Run and see them pass** — the same command plus `agentflow/tests/test_dashboard.py`. Then ruff.
+- [x] **Step 4: Run and see them pass** — the same command plus `agentflow/tests/test_dashboard.py`. Then ruff.
 
-- [ ] **Step 5: Commit** — message "Show waiting on reviewers on the run card".
+- [x] **Step 5: Commit** — message "Show waiting on reviewers on the run card".
 
 ---
 

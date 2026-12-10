@@ -800,6 +800,19 @@ def test_running_line_is_text():
     assert js(["board.js"], "gateLine(args)", bare) == "engine_tests · full · 63 / 90 min"
 
 
+def test_board_card_shows_waiting_on_reviewers_as_text():
+    card = {"run_id": "r", "module": "m", "status": "running", "badge": "b", "gates": [], "strip": [], "agent": None,
+            "agents": [], "time_in_phase_s": 1, "wall_s": 1, "running_gate": None,
+            "waiting_reviewers": "<b>x</b>, Work items"}
+    stubs = FAKE_EL + "ui = {}; money = limits = arrow = ago = dur = () => ''; goRun = openPeek = () => {}; cardNode(args)"
+    node = js(["board.js"], stubs, card)
+    lines = [t for t in _gate_texts(node) if t and t.startswith("waiting on reviewers")]
+    assert lines == ["waiting on reviewers: <b>x</b>, Work items"]
+    assert "b" not in set(_gate_tags(node))
+    quiet = js(["board.js"], stubs, {**card, "waiting_reviewers": ""})
+    assert not [t for t in _gate_texts(quiet) if t and t.startswith("waiting on reviewers")]
+
+
 def test_the_agents_table_shows_the_running_line_as_text():
     gate = {"key": "verify/verify", "gate": "lint", "tier": "full", "elapsed_s": 60, "timeout_s": 600,
             "expected_s": None, "last": "<b>x</b>"}

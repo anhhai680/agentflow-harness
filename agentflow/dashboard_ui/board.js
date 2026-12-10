@@ -186,6 +186,7 @@ function cardNode(card) {
       " · " + money(card.spend) + limits(card.soft_budget, card.budget)),
     card.gates.length ? gates : null,
     card.running_gate ? el("div", { class: "sub", text: gateLine(card.running_gate) }) : null,
+    card.waiting_reviewers ? el("div", { class: "sub", text: "waiting on reviewers: " + card.waiting_reviewers }) : null,
     skips.length ? el("div", { class: "sub" }, skips) : null,
     parked.length ? el("div", { class: "sub" }, parked.map((p) => el("span", { class: "badge", text: p.text, title: p.title }))) : null,
     typeof card.slot === "number" ? el("span", { class: "badge lock", text: "slot " + card.slot }) : null,
