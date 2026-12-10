@@ -338,5 +338,5 @@ items:
     plan: docs/plans/2026-12-10-issue-158-issue-158-azure-repos-watch-build-valida.md
     spec: docs/agentflow-issue-158-proposal.md
     title: "GitHub issue #158"
-    status: ready
+    status: done
     issue: 158
