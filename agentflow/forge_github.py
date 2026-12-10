@@ -16,12 +16,13 @@ from pathlib import Path
 from typing import Any
 
 from agentflow.auto_merge import MERGE_METHODS
-from agentflow.forge import Check, CommitChecks, HostError, MergeState, PrRef
+from agentflow.forge import Check, CommitChecks, HostError, MergeState, Policy, PrRef, Requeue
 
 JOB_LINK = re.compile(r"/actions/runs/(\d+)/job/(\d+)")
 PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")  # the dashboard's PR link
 PR_NUMBER = re.compile(r"/pull/(\d{1,9})\Z")
 PR_URL_ANY_HOST = re.compile(r"^https://[A-Za-z0-9.-]+/[A-Za-z0-9_./-]+/pull/\d+$")  # the graph's pr node url
+NOT_ON_GITHUB = "That call is for Azure Repos only, so agentflow does not make it on GitHub."
 
 
 class GhError(HostError):
@@ -293,7 +294,9 @@ class GitHubForge:
     def comment(self, wt: Path, url: str, body: str) -> None:
         pr_comment(wt, url, body)
 
-    def mark_ready(self, wt: Path, url: str) -> None:
+    def mark_ready(self, wt: Path, url: str, *, title: str | None = None) -> None:
+        if title is not None:
+            raise HostError(NOT_ON_GITHUB)
         mark_pr_ready(wt, url)
 
     def checks(self, wt: Path, url: str) -> list[Check] | None:
@@ -302,8 +305,17 @@ class GitHubForge:
             return None
         return [Check(str(row.get("name")), str(row.get("bucket") or ""), str(row.get("link") or "")) for row in rows]
 
-    def checks_at(self, wt: Path, sha: str) -> CommitChecks:
+    def checks_at(self, wt: Path, sha: str, *, url: str = "") -> CommitChecks:
         return CommitChecks(check_runs_at(wt, sha), statuses_at(wt, sha))
+
+    def policies(self, wt: Path, url: str) -> list[Policy] | None:
+        return None
+
+    def requeue(self, wt: Path, url: str, evaluation: str) -> Requeue:
+        raise HostError(NOT_ON_GITHUB)
+
+    def publish_wip(self, wt: Path, url: str, title: str) -> None:
+        raise HostError(NOT_ON_GITHUB)
 
     def job_of(self, check: Check) -> str | None:
         match = JOB_LINK.search(check.link)

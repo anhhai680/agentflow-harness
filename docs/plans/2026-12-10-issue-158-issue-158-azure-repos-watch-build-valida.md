@@ -97,26 +97,26 @@ Test command form (used by every task): `uv run --no-project --with pyyaml --wit
 **Interfaces:**
 - Produces: `forge.Policy(evaluation: str, kind: str, name: str, state: str, blocking: bool = True, expired: bool = False, build: int | None = None)` (frozen dataclass); `forge.CommitChecks(check_runs, statuses, unproven: tuple[str, ...] = ())`; `forge.Requeue(verdict: str, status: int | None = None)` (NamedTuple); protocol methods `checks_at(wt, sha, *, url="")`, `mark_ready(wt, url, *, title=None)`, `policies(wt, url) -> list[Policy] | None`, `requeue(wt, url, evaluation) -> Requeue`, `publish_wip(wt, url, title) -> None`; `forge_github.NOT_ON_GITHUB`.
 
-- [ ] **Step 1: Write the failing tests** in `test_forge.py`:
+- [x] **Step 1: Write the failing tests** in `test_forge.py`:
   - `test_commit_checks_third_field_defaults`: `forge.CommitChecks([], None) == forge.CommitChecks([], None, ())` and `.unproven == ()`.
   - `test_policy_and_requeue_defaults`: `forge.Policy("e", "build", "ci", "pass").blocking is True`, `.expired is False`, `.build is None`; `forge.Requeue("queued") == ("queued", None)`.
   - `test_github_checks_at_ignores_url`: with the fake `gh`, `checks_at(wt, sha, url="https://x")` makes the same argv as `checks_at(wt, sha)`.
   - `test_github_azure_only_calls_refused`: `policies(wt, url) is None` with no `gh` call. `requeue(wt, url, "e")`, `publish_wip(wt, url, "t")` and `mark_ready(wt, url, title="t")` each raise `forge.HostError` whose `str` is `NOT_ON_GITHUB`, with no `gh` call. `mark_ready(wt, url)` keeps today's argv.
   - `test_not_on_github_text`: `forge_github.NOT_ON_GITHUB == "That call is for Azure Repos only, so agentflow does not make it on GitHub."`
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge.py --import-mode=prepend -q`
 Expected: FAIL (`Policy`, `Requeue` and `NOT_ON_GITHUB` are not defined).
 
-- [ ] **Step 3: Implement C1** in `forge.py` and `forge_github.py`, as the Interfaces block gives it. In `ci_lane.py:361`, replace `judge(*self._forge().checks_at(self.worktree, sha), names)` with `found = self._forge().checks_at(self.worktree, sha)` and then `judge(found.check_runs, found.statuses, names)`. `url=` is passed in Task 7. Docstrings: `checks_at` never raises; `policies` is `None` on a host with no policies.
+- [x] **Step 3: Implement C1** in `forge.py` and `forge_github.py`, as the Interfaces block gives it. In `ci_lane.py:361`, replace `judge(*self._forge().checks_at(self.worktree, sha), names)` with `found = self._forge().checks_at(self.worktree, sha)` and then `judge(found.check_runs, found.statuses, names)`. `url=` is passed in Task 7. Docstrings: `checks_at` never raises; `policies` is `None` on a host with no policies.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge.py agentflow/tests/test_ci_evidence_lane.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
-- [ ] **Step 5: Commit** — `git add agentflow/forge.py agentflow/forge_github.py agentflow/ci_lane.py agentflow/tests/test_forge.py` then commit with the message "Add the forge protocol's policy, requeue and publish calls".
+- [x] **Step 5: Commit** — `git add agentflow/forge.py agentflow/forge_github.py agentflow/ci_lane.py agentflow/tests/test_forge.py` then commit with the message "Add the forge protocol's policy, requeue and publish calls".
 
 ---
 

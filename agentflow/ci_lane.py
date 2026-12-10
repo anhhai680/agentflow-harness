@@ -358,7 +358,8 @@ class CILane:
         them: `ci_evidence` when all passed, `ci_evidence_missing` when a name has not reported `appear_min` minutes
         after `waited_s` began. A name still unreported before that is `pending`."""
         names = list(self.cfg.verify.ci_checks)
-        judged = judge(*self._forge().checks_at(self.worktree, sha), names)
+        found = self._forge().checks_at(self.worktree, sha)
+        judged = judge(found.check_runs, found.statuses, names)
         self._judged = judged
         if judged.state == "met":
             self.run.emit("ci_evidence", key=key, sha=sha, checks=[c.as_event() for c in judged.counted])
