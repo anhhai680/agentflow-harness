@@ -28,6 +28,10 @@ under "Decisions"; the decisions this spec adds are D7 onwards. In short:
 - `doctor` warns when a `verify.ci_checks` name matches only classic pipelines; `validate` stays offline (D5).
 - Reviewer and other non-check policies are recorded (names and states only) and shown as one "waiting on reviewers"
   line on the run card (D6).
+- On an Azure Repos repository the CI-paths floor also holds the conventional Azure Pipelines YAML paths, so a run
+  never uses a pipeline it edited as its verify evidence; `doctor` warns about a pipeline file outside them (D15).
+- The early draft (`ci.early_pr_after`) gets its build policies queued once, best effort and with no `[WIP]`
+  fallback (D16).
 
 ## Objective
 
@@ -206,7 +210,7 @@ A new `Executor` mixin, `ci_queue_lane.py` (`CIQueueLane.queue_builds(key, url) 
 3. Read `policies`; `to_queue(policies, <ci_queued for this sha>, sha)` names the due build policies.
 4. `requeue` each one, in order, by the returned `Requeue.verdict`:
    - `queued` → `ci_queued` (`key`, `sha`, `evaluation`, `name`, `why`: `expired` for an `expired` policy, else
-     `draft`).
+     `draft`; `early` is only the early draft's, below).
    - `retry` → nothing recorded; the next poll tries again. If it never succeeds the watch ends under
      `ci.appear_min`/`ci.timeout_min`/`ci.watch_max_h` as today (D2).
    - `refused` → `ci_queue_refused` (`key`, `sha`, `evaluation`, `name`, `status` = `Requeue.status`), then the
@@ -214,14 +218,30 @@ A new `Executor` mixin, `ci_queue_lane.py` (`CIQueueLane.queue_builds(key, url) 
      with `"[WIP] " + <the run's PR title>`, recorded as `ci_wip_published` (`key`, `url`, `sha`), and no further
      requeue for this PR. A `HostError` from `publish_wip` is a `blocked` stop ("could not publish the pull request
      after Azure refused to queue its build"); a retry after an approval finds the `ci_queue_refused` and publishes
-     again. The fallback is chosen from the recorded events, never by the model (proposal §3).
+     again. A `ci_queue_refused` with `early: true` (below) is not a refusal of the final head and never selects the
+     fallback; the `ci` step tries that policy again for its own sha. The fallback is chosen from the recorded events,
+     never by the model (proposal §3).
    - a `HostError` (the `auth` verdict) → a `blocked` stop with `ado_http`'s fixed auth text, as a failed
      `update_pr_body` is today.
 
 Pushes made before the `ci` step (`finish`'s push and its `pr_opened`/`pr_updated`), the fix rounds' pushes
 (`ci_round`), and the syncs' pushes (`ci_synced`, `base_synced`) are all "the sha the runner pushed last", so the
-first poll after each queues for it. The early draft (`ci.early_pr_after`) is the one push this does not cover: see
-Open Question 2.
+first poll after each queues for it. The early draft (`ci.early_pr_after`) is the one push this does not cover: it
+has its own, best-effort queue (D16), below. The `queued` list `to_queue` receives is the `ci_queued` events for the
+sha under **any** key (the early draft's counts) since the `ci` step's last `hitl_approved`, so a head the early draft
+already queued and `finish` did not change is not queued twice.
+
+**The early draft (D16).** `CIQueueLane.queue_early(key, url, sha) -> None` is called by `open_early_pr` right after
+it emits `pr_opened` (and its `link`), on an `azure_repos` forge only, with the early key (`<phase>/early_pr`) and the
+sha it pushed (`pr_opened` carries none, so `_pushed_sha()` is not used). It runs section 4's steps 2 to 4 once, with
+three differences: the sha is the argument; `ci_queued` has `why: early`; and a `refused` verdict records
+`ci_queue_refused` with `early: true` and takes **no** fallback (nothing is published before `finish`'s conformance
+audit), while `retry` records nothing. It never raises and never stops the run: a `HostError` (the `auth` verdict
+included) or any other exception is recorded as `early_pr_failed` (`phase`, `reason` cleaned, `queue: true`), and
+`finish` and the `ci` step go on as if the early draft had not been queued, since the `ci` step's first poll queues
+what is due for its own sha. A PR whose evaluations are not listed yet (Azure creates them after the PR) queues
+nothing, with no retry; that is the same "no build until the `ci` step" outcome. Its checks are still not read before
+`finish` (`_stale_head`).
 
 ### 5. `checks_at` and `verify.evidence: ci` (proposal §3 `checks_at(sha)`; D5, D10)
 
@@ -268,8 +288,12 @@ repository's GUID (or no repository) and the branch `refs/heads/<project.fork_fr
 build/definitions/{buildDefinitionId}` → `process.type` (`2` YAML, `1` classic designer). The row warns, naming each
 `verify.ci_checks` entry that matches (by the policy's display name, else the definition's name) only classic
 definitions: "a classic build carries no source commit, so CI cannot stand in for verify with it". A name that
-matches no build policy is not warned (it may be a status). A failed read is a `warn` row through A2's
-`_ado_refusal`. No write is probed.
+matches no build policy is not warned (it may be a status). The same `definitions` reply also gives the YAML
+definition's `process.yamlFilename`: for each matched YAML definition, the row also warns when that file (cleaned,
+repository-relative, a leading `/` dropped, at most 200 characters, shown as text) is not matched by
+`effective_ci_paths(verify.ci_paths, host)` (section 9), naming it and saying that the pack should add it to
+`verify.ci_paths` (D15). No extra request is made. A failed read is a `warn` row through A2's `_ado_refusal`. No write
+is probed.
 
 ### 8. Run card: waiting on reviewers (D6)
 
@@ -278,14 +302,28 @@ one line from the run's last `ci_policies` event when `waiting_line(event["polic
 `waiting on reviewers: <waiting_line>`, shown as text (never HTML) on the dashboard.
 No route, tab or reviewer identity is added.
 
-### 9. Docs, changelog, version, pack
+### 9. The CI-paths floor on Azure Repos (D15)
 
-- `CHANGELOG.md` (`Added`: CI on Azure Repos; `Changed`: `verify.evidence: ci` allowed on Azure Repos), version
+`ci_evidence.py` keeps `CI_PATHS_FLOOR = (".github/workflows/**",)` and gains
+`AZURE_CI_PATHS_FLOOR = ("azure-pipelines*.yml", ".azure-pipelines/**", ".azuredevops/**")`.
+`effective_ci_paths(pack_paths, host="")` (C7) returns, in order and each once, the GitHub floor, then
+`AZURE_CI_PATHS_FLOOR` when `host == forge.AZURE_REPOS`, then the pack's own `verify.ci_paths`. A pack can add paths
+but never drop either floor. Its two callers pass `cfg.hosts.forge`: `conformance.py`'s check (a change to one of
+these paths makes the verify gates run in full and CI no evidence for it) and `ci_lane.py`'s fix session (its
+`forbid` list, so a CI fix may not edit the pipeline). A GitHub repository's list, and so its behaviour, is
+unchanged. A pipeline file under any other name or folder (`yamlFilename` can name any path) is covered by `doctor`'s
+warning (section 7) and the pack's `verify.ci_paths`, not by the engine: `validate` stays offline (D5).
+
+### 10. Docs, changelog, version, pack
+
+- `CHANGELOG.md` (`Added`: CI on Azure Repos; `Changed`: `verify.evidence: ci` allowed on Azure Repos, and the
+  Azure Pipelines paths added to the CI-paths floor on Azure Repos), version
   `3.65` in `pyproject.toml` and `pack.ENGINE_VERSION`.
 - `CLAUDE.md` and `ARCHITECTURES.md`: the A4 paragraph (the `azure_checks.py` pure module, `ci_queue_lane.py`, the
-  events).
-- `docs/agentflow-playbook.md`: §8 (CI on Azure Repos: the queue, the `[WIP]` fallback, evidence through
-  `parameters`), §12 (troubleshooting `ci_queue_refused`, `unproven`), §14 (no new key; the `verify.evidence` line no
+  events, the Azure floor in `ci_evidence.py`).
+- `docs/agentflow-playbook.md`: §8 (CI on Azure Repos: the queue, the early draft's queue, the `[WIP]` fallback,
+  evidence through `parameters`, the Azure Pipelines paths in the CI-paths floor and the `doctor` warning for a
+  pipeline file outside them), §12 (troubleshooting `ci_queue_refused`, `unproven`), §14 (no new key; the `verify.evidence` line no
   longer says "GitHub only" if it does).
 - `docs/specs/agentflow-azure-devops-proposal.md`: §3's "Kept as a safety net" paragraph, its `checks_at(sha)` row
   and Open Question 3 already record D1, D2 and D5 (edited with this spec); the build adds nothing there.
@@ -359,8 +397,10 @@ when its PR, evaluations or statuses read fails; `requeue` only for the `auth` v
 connection; `publish_wip` and `mark_ready` on any failed `PATCH`). No `HostError` text holds a token, a header or
 reply text.
 
-**C4. `ci_queue_lane.CIQueueLane`** (an `Executor` mixin): `queue_builds(key, url) -> Literal["ok", "stopped"]`,
-section 4. It reads events through `self.run`, calls only `Forge` methods, and imports no host module.
+**C4. `ci_queue_lane.CIQueueLane`** (an `Executor` mixin): `queue_builds(key, url) -> Literal["ok", "stopped"]` and
+`queue_early(key, url, sha) -> None` (never raises; the early draft's, D16), section 4. It reads events through
+`self.run`, calls only `Forge` methods, and imports no host module. `feature_lane.open_early_pr` calls `queue_early`
+after `pr_opened`, only when `cfg.hosts.forge == forge.AZURE_REPOS`.
 
 **C5. Messages** (fixed texts):
 
@@ -371,6 +411,7 @@ section 4. It reads events through `self.run`, calls only `Forge` methods, and i
 | `_report` line, Azure | `Not an Azure Pipelines build, so no log: <link or "no link">` |
 | `ci_round` note, Azure, nothing to requeue | `no code change, and no failed check can be run again on Azure Repos` |
 | `doctor`, `ado ci checks` warn | `<names> match only classic pipelines: a classic build carries no source commit, so CI cannot stand in for verify with it` |
+| `doctor`, `ado ci checks` warn, pipeline file | `<file> is the pipeline of a build that verify.ci_checks names but verify.ci_paths does not cover it, so a run could edit the pipeline that judges it: add it to verify.ci_paths` |
 
 `forge_azure.NOT_YET_CI` and `integrations.AZURE_EVIDENCE_CI` are removed with their assertions.
 
@@ -378,13 +419,27 @@ section 4. It reads events through `self.run`, calls only `Forge` methods, and i
 
 | Event | Fields | When |
 |---|---|---|
-| `ci_queued` | `key`, `sha` (`_pushed_sha()`), `evaluation` (a `Policy.evaluation`), `name` (its `Policy.name`), `why` (`draft`, `expired`, `rerun`); `REQUIRED`: `("key", "sha", "evaluation")` | each successful requeue (section 4, and `_rerun` on Azure) |
-| `ci_queue_refused` | `key`, `sha`, `evaluation`, `name`, `status` (the `int` 400, 403 or 409, from `Requeue.status`); `REQUIRED`: `("key", "sha", "status")` | a definite refusal (D2) |
+| `ci_queued` | `key`, `sha` (`_pushed_sha()`), `evaluation` (a `Policy.evaluation`), `name` (its `Policy.name`), `why` (`draft`, `expired`, `rerun`, `early`); `REQUIRED`: `("key", "sha", "evaluation")` | each successful requeue (section 4, `queue_early` for `early`, and `_rerun` on Azure) |
+| `ci_queue_refused` | `key`, `sha`, `evaluation`, `name`, `status` (the `int` 400, 403 or 409, from `Requeue.status`), `early` (`true`, only on the early draft's; absent otherwise); `REQUIRED`: `("key", "sha", "status")` | a definite refusal (D2, D16) |
+| `early_pr_failed` | today's (`phase`, `reason`), plus `queue: true` only when the failure was `queue_early`'s (the PR is open) | section 4 (D16) |
 | `ci_wip_published` | `key`, `url`, `sha` (`_pushed_sha()`, `""` when none); `REQUIRED`: `("key", "url")` | the fallback published the PR |
 | `ci_policies` | `key`, `sha`, `policies` (`other_rows`: at most 20 `{"name": str, "state": str, "blocking": bool}`); `REQUIRED`: `("key", "policies")` | the `other` policies changed (D6, section 3) |
 | `ci_evidence_missing` | today's, plus `unproven` (a list of at most 20 names) only when `CommitChecks.unproven` is not empty, so GitHub's event is unchanged | section 5 |
 
 A GitHub run's events are byte-identical to today's.
+
+**C7. `ci_evidence.py` changes** (pure; section 9, D15):
+
+```python
+CI_PATHS_FLOOR = (".github/workflows/**",)                                             # unchanged
+AZURE_CI_PATHS_FLOOR = ("azure-pipelines*.yml", ".azure-pipelines/**", ".azuredevops/**")  # new
+def effective_ci_paths(pack_paths: Sequence[str] | None, host: str = "") -> list[str]: ...  # gains host
+```
+
+`host` is a forge name as a plain string (`"azure_repos"`, the value of `forge.AZURE_REPOS`); `ci_evidence.py` imports
+no forge module, and any other value (`""` included) gives today's list, so existing callers and GitHub are
+unchanged. `config.Verify.ci_paths`'s default stays `CI_PATHS_FLOOR` (the Azure paths are added at read time, never
+written to a pack or shown as a pack value), so no config key changes.
 
 ### Contracts this module needs
 
@@ -424,7 +479,10 @@ agentflow/forge_azure.py          → C3: the CI methods; NOT_YET_CI removed; pr
 agentflow/ci_lane.py              → section 3: no _ci_unwatched on new runs, queue in _wait, _ready title, _rerun, _report, evidence url
 agentflow/lanes.py                → Executor gains CIQueueLane
 agentflow/config.py, integrations.py → the verify.evidence error on Azure Repos removed
-agentflow/doctor.py               → section 7's row
+agentflow/ci_evidence.py          → C7: AZURE_CI_PATHS_FLOOR, effective_ci_paths(host)
+agentflow/conformance.py          → section 9: passes cfg.hosts.forge to effective_ci_paths
+agentflow/feature_lane.py         → open_early_pr calls queue_early (section 4, D16)
+agentflow/doctor.py               → section 7's row (classic pipelines, pipeline files outside the floor)
 agentflow/views.py                → section 8's line
 agentflow/state.py                → C6 REQUIRED rows
 agentflow/tests/fake_ado.py       → stateful CI routes (section "Testing strategy")
@@ -460,7 +518,16 @@ sentinel token.
 - **`test_ci_queue_lane.py`**: queued once per (sha, evaluation); nothing while Azure's head lags the pushed sha, while
   `CONFLICTING`, or once `ci_wip_published` exists; a transient error records nothing and the next poll queues; a 401
   stops `blocked`; a refusal records `ci_queue_refused` then `ci_wip_published` with a `[WIP] ` title; a failed
-  publish stops `blocked` and the retry publishes from the recorded refusal.
+  publish stops `blocked` and the retry publishes from the recorded refusal; `queue_early`: queued with `why: early`
+  under the early key, a refusal is `ci_queue_refused` with `early: true` and no `ci_wip_published`, a later `ci`
+  step ignores that refusal when choosing the fallback and tries the policy for its own sha, a `HostError` is
+  `early_pr_failed` with `queue: true` and never a stop, no evaluation listed yet queues nothing, and the same sha is
+  not queued again by the `ci` step.
+- **`test_ci_evidence.py`**: `effective_ci_paths` with `host="azure_repos"` holds both floors first, once each and in
+  order, then the pack's paths; any other `host` (and none) is today's list, so a GitHub list is byte-identical; a
+  pack cannot drop either floor. A conformance case: a run on Azure Repos that changes `azure-pipelines.yml` or a file
+  under `.azuredevops/` is never left to CI evidence, while the same change on GitHub is not matched; the CI fix
+  session's `forbid` holds the Azure paths on Azure only.
 - **End to end** (`fake_agent.py` script on the A3 Azure Repos fixture repository, the loopback remote and the fake
   server), one test per acceptance criterion: (1) draft → `ci_queued` → build fails → fix round from the log (the fix
   prompt holds the log tail) → pushed → `ci_queued` for the new sha → passes → `pr_marked_ready`, the PR still a draft
@@ -474,7 +541,9 @@ sentinel token.
 - **Validate:** `verify.evidence: ci` on an Azure Repos repository gives no message; `ci.auto_merge` and
   `ci.keep_mergeable` still error.
 - **Doctor:** the `ado ci checks` row warns for a name only a classic definition matches, is `ok` for YAML, is absent
-  without `verify.evidence: ci`, and is a `warn` on a failed read.
+  without `verify.evidence: ci`, and is a `warn` on a failed read. It also warns for a matched YAML definition whose
+  `yamlFilename` the effective `verify.ci_paths` does not cover (a hostile name is cleaned and shown as text), and is
+  `ok` once the pack adds it or the file is under the floor (`azure-pipelines.yml`, `.azure-pipelines/ci.yml`).
 - **Views:** the run card shows `waiting on reviewers: …` from the last `ci_policies` and nothing without one.
 - **Unchanged GitHub:** the explain golden files byte-identical; the `gh` argv assertions of `test_forge.py` and the CI
   tests unchanged. Assertion edits allowed: the A3 tests asserting `ci_not_watched` on a new Azure run, `NOT_YET_CI`,
@@ -489,7 +558,8 @@ sentinel token.
   `security-and-hardening` and the `security-auditor` agent (`forge*.py` and `ado_*.py` are in the security overlay's
   paths since A3).
 - **Ask first:** any new config key; any change to `ci_evidence.judge`'s rules; any change to the engine floor or to
-  what `run_env.py` passes to agents and gates; publishing a PR in any way other than D1's fallback.
+  what `run_env.py` passes to agents and gates (D15's Azure paths are the one change to the CI-paths floor this spec
+  makes, and a human approved it); publishing a PR in any way other than D1's fallback.
 - **Never:** mark a PR ready, or drop the `[WIP] ` prefix, before CI is green and the evidence holds; count a build
   as evidence without `parameters` naming the pushed sha; take a URL from a reply to call it; set `bypassPolicy` or
   auto-complete; let an agent or a gate call Azure DevOps; edit `.agentflow/**` in a run.
@@ -509,6 +579,12 @@ sentinel token.
 - [ ] `doctor` warns when a `verify.ci_checks` name matches only classic pipelines; `validate` accepts
       `verify.evidence: ci` on Azure Repos and makes no network call.
 - [ ] The run card shows "waiting on reviewers" from the recorded non-check policies, with no reviewer identity.
+- [ ] On an Azure Repos repository the effective CI-paths floor holds `azure-pipelines*.yml`, `.azure-pipelines/**` and
+      `.azuredevops/**` besides `.github/workflows/**`, and `doctor` warns for a named build's `yamlFilename` that
+      `verify.ci_paths` does not cover; a GitHub repository's floor is unchanged.
+- [ ] With `ci.early_pr_after`, the early draft's build policies are queued once on the fake server (`ci_queued`
+      `why: early`); an early refusal is `ci_queue_refused` with `early: true`, publishes nothing and never stops the
+      run.
 - [ ] GitHub repositories unchanged (explain golden files byte-identical, `gh` argv unchanged); the sentinel token
       appears nowhere; `uvx ruff@0.17.4 check .` passes; version `3.65` and a `CHANGELOG.md` line.
 
@@ -541,25 +617,23 @@ sentinel token.
 | D12 | On Azure a rerun requeues the failed checks' build policies (each a `ci_queued`, `why: rerun`); when only statuses failed, nothing can be requeued and the round is a `ci_round` with `action: fix`, so `ci.fix_rounds` bounds it. `Forge.rerun` is not used on Azure. |
 | D13 | `validate` drops the `verify.evidence: ci` error for Azure Repos; `ci.auto_merge` and `ci.keep_mergeable` stay errors until A5. |
 | D14 | Once the PR is published by the fallback, the runner queues nothing more: Azure evaluates build validation on a published PR's pushes by itself (Assumption 5). |
+| D15 | For an `azure_repos` forge the CI-paths floor also holds `azure-pipelines*.yml`, `.azure-pipelines/**` and `.azuredevops/**` (`ci_evidence.AZURE_CI_PATHS_FLOOR`, added by `effective_ci_paths(…, host)`; a pack adds to it, never drops it), so a run is never judged by a pipeline it edited. A pipeline file under another name is `doctor`'s warning (the `ado ci checks` row: a named YAML build's `yamlFilename` that `verify.ci_paths` does not cover) and the pack's `verify.ci_paths`; `validate` stays offline (D5). (OQ1, A) |
+| D16 | `open_early_pr` queues the early draft's build policies once on Azure, best effort (`CIQueueLane.queue_early`): each queue is `ci_queued` with `why: early`, a refusal is `ci_queue_refused` with `early: true` and takes no `[WIP]` fallback (nothing is published before `finish`'s audit), and any failure is `early_pr_failed` with `queue: true`, never a stop. The `ci` step still queues the final head (D7) and ignores an early refusal when it chooses the fallback. (OQ2, A) |
 
 ## Open Questions
 
-1. **The CI-paths floor on Azure Repos.** `ci_evidence.CI_PATHS_FLOOR` is `.github/workflows/**`: a run that edits
-   the workflows never uses CI as its verify evidence, and a CI fix may not edit them. On Azure Repos the pipeline
-   YAML can live anywhere (each definition's `process.yamlFilename`), so with `verify.evidence: ci` a run could edit
-   the pipeline that judges it. Options:
-   - **A (recommended):** for an `azure_repos` forge the floor also holds `azure-pipelines*.yml`, `.azure-pipelines/**`
-     and `.azuredevops/**`, and `doctor`'s `ado ci checks` row also warns when a build-validation definition's
-     `yamlFilename` is not matched by the effective `verify.ci_paths` (the pack then adds it).
-   - B: leave the floor as it is; a pack that uses CI evidence on Azure names its pipeline files in `verify.ci_paths`
-     (playbook only).
-2. **Queueing on the early draft (`ci.early_pr_after`).** The early draft exists "so CI runs while the later phases
-   do", but on Azure nothing builds it unless the runner queues it, and its checks are never read before `finish`
-   (`_stale_head`). Options:
-   - **A (recommended):** `open_early_pr` queues the build policies once, best effort: each queue is `ci_queued`
-     (`why: early`), a refusal is `ci_queue_refused` with `early: true` and takes **no** fallback (publishing before
-     `finish`'s audit is never done), and any failure is an event, never a stop, as `early_pr_failed` is today.
-   - B: the early draft gets no CI on Azure Repos in A4; the playbook says so.
+None open.
+
+**Resolved (2026-12-10, grilling, each as recommended)**
+
+- **Q1 — The CI-paths floor on Azure Repos.** Option A: the floor also holds `azure-pipelines*.yml`,
+  `.azure-pipelines/**` and `.azuredevops/**` for an `azure_repos` forge, and `doctor` also warns for a named YAML
+  build whose `yamlFilename` `verify.ci_paths` does not cover (D15; section 9, section 7, C5, C7, Testing strategy,
+  Boundaries, Success criteria). The floor's `*` does not cross `/` and `.yaml` is not listed: a pipeline under any
+  other name is `doctor`'s warning and the pack's `verify.ci_paths`.
+- **Q2 — Queueing on the early draft.** Option A: `open_early_pr` queues the build policies once, best effort, with
+  `ci_queued` `why: early`, `ci_queue_refused` with `early: true` and no `[WIP]` fallback, and any failure as
+  `early_pr_failed` with `queue: true`, never a stop (D16; section 4, C4, C6, Testing strategy, Success criteria).
 
 **Resolved (2026-12-10, API review)**
 
@@ -574,7 +648,7 @@ sentinel token.
 
 ## Next step
 
-A human answers the two Open Questions (or accepts the recommendations), approves this spec (`Status: proposed` →
-`approved`), then `writing-plans`. The work touches the security overlay's paths (`forge*.py`, `ado_*.py`; untrusted
+A human approves this spec (`Status: proposed` → `approved`; both Open Questions are resolved), then
+`writing-plans`. The work touches the security overlay's paths (`forge*.py`, `ado_*.py`; untrusted
 `parameters`, logs and status URLs), so the plan adds `security-and-hardening` and the review uses the
 `security-auditor` agent.
