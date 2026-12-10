@@ -404,6 +404,11 @@ def test_every_origin_call_takes_env_for(flow_repo, monkeypatch):
             assert env is not None, (label, argv)
             assert {name: env.get(name) for name in MARKER} == MARKER, (label, argv)
             assert env.get("AGENTFLOW_TEST_KEEP") == "kept", (label, argv)
+            if not label.startswith("claims"):
+                joined = " ".join(argv)
+                for flag in (*gitops.HARDENED[:1], "core.hooksPath=/dev/null", "core.fsmonitor=false",
+                             "credential.helper=", "gc.auto=0", "maintenance.auto=false"):
+                    assert flag in joined, (label, flag, argv)
 
 
 def _verb_functions(path: Path) -> set[str]:

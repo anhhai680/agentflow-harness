@@ -27,6 +27,9 @@ if TYPE_CHECKING:
 # module; every hardened git call here uses it.
 
 # `HARDENED`, and no setting that could hide a change from `status`: every untracked file, every stat, no untracked cache.
+# What every git call that is handed the token header (`_origin_env`) runs with: `HARDENED`, and no credential helper
+# and no gc or maintenance (their hooks and programs) either.
+NETWORK = (*HARDENED, "-c", "credential.helper=", "-c", "gc.auto=0", "-c", "maintenance.auto=false")
 STRICT = (*HARDENED, "-c", "status.showUntrackedFiles=all", "-c", "core.ignoreStat=false", "-c", "core.untrackedCache=false")
 IGNORED_KEPT = 2000  # ignored paths a reconcile baseline records by name; past it, only their digest and count
 
@@ -687,7 +690,7 @@ def pull_base(worktree: Path, target: str, timeout: int = 180) -> PullResult:
     could not start (no network, an unknown branch, local changes the merge would overwrite)."""
     worktree = Path(worktree)
     env = _origin_env(worktree, {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-    args = ["git", "-c", "core.hooksPath=/dev/null", "pull", "-q", "--no-rebase", "--no-ff", "--no-commit",
+    args = ["git", *NETWORK, "pull", "-q", "--no-rebase", "--no-ff", "--no-commit",
             "--no-edit", "origin", target]
     try:
         proc = subprocess.run(args, cwd=worktree, capture_output=True, text=True, encoding="utf-8", timeout=timeout,
@@ -866,7 +869,7 @@ def sync_branch(repo: Path, branch: str, timeout: int = 60) -> str:
         return f"could not update {branch} from origin: {exc}"
 
     def git(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8",
+        return subprocess.run(["git", *NETWORK, *args], cwd=repo, capture_output=True, text=True, encoding="utf-8",
                               timeout=timeout, stdin=subprocess.DEVNULL, env=env, check=False)
 
     try:
@@ -888,7 +891,7 @@ def fetch_remote_branch(repo: Path, branch: str, timeout: int = 60) -> bool:
     try:
         env = _origin_env(Path(repo), {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
         return subprocess.run(
-            ["git", "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], cwd=repo,
+            ["git", *NETWORK, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], cwd=repo,
             capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, env=env, check=False,
         ).returncode == 0
     except (GitError, OSError, subprocess.TimeoutExpired):
@@ -1451,7 +1454,7 @@ def push(worktree: Path, branch: str, sha: str | None = None) -> None:
             else ["--no-verify", "-q", "-u", "origin", f"{ref}:{ref}"])
     env = _origin_env(Path(worktree), os.environ)
     try:
-        _git(Path(worktree), *HARDENED, "push", *args, env=env)
+        _git(Path(worktree), *NETWORK, "push", *args, env=env)
     except subprocess.CalledProcessError as exc:
         output = (exc.stderr or "") + "\n" + (exc.stdout or "")  # git's own words: the argv (a branch name) is not
         detail = output.strip() or f"exit {exc.returncode}"
@@ -1466,7 +1469,7 @@ def delete_remote_branch(worktree: Path, branch: str, protect: str) -> None:
     empty name, one that starts with `-` (it would be read as an option) or `protect` (the base branch)."""
     if not branch or branch.startswith("-") or branch == protect:
         raise GitError(f"refusing to delete the remote branch {branch!r}")
-    _git_or_raise(Path(worktree), *HARDENED, "push", "--no-verify", "-q", "origin", "--delete", f"refs/heads/{branch}",
+    _git_or_raise(Path(worktree), *NETWORK, "push", "--no-verify", "-q", "origin", "--delete", f"refs/heads/{branch}",
                   env=_origin_env(Path(worktree), os.environ))
 
 
