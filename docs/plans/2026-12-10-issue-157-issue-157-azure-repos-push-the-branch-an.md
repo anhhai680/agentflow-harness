@@ -416,20 +416,20 @@ Expected: PASS; `All checks passed!`
 - Consumes: `self._pushed_sha()`, `self._ready(key, url)`, `self.cfg.hosts.forge`.
 - Produces: event `ci_not_watched(key, sha, reason="azure_repos")`, once per pushed sha.
 
-- [ ] **Step 1: Write the failing tests** in `test_azure_lane.py` (same `StubForge`):
+- [x] **Step 1: Write the failing tests** in `test_azure_lane.py` (same `StubForge`):
   - `test_ci_marks_ready_without_watching` — the run ends `done`; events in order: `pr_opened`, `ci_not_watched` (`reason == "azure_repos"`, `sha` == the `pr_opened` sha), `pr_marked_ready`; `StubForge.checks` never called; `update_pr_body` then `mark_ready` called; `step_finished` summary `ready for review: <url>`; no `ci_watching` event.
   - `test_ci_not_watched_once_per_sha` — stop the run after `ci_not_watched` (make `mark_ready` raise `HostError` once): the step stops `blocked` with `could not be marked ready`; after `retry`, the run ends `done` with exactly one `ci_not_watched`.
   - `test_state_requires_ci_not_watched_fields` — an event missing `sha` is rejected/flagged the way `REQUIRED` rows are (mirror an existing `REQUIRED` test).
   - `test_github_ci_unchanged` — `test_ci.py` passes untouched (run it in Step 4).
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_azure_lane.py`
 Expected: FAIL (the step calls `watch_ci` and stops on no checks).
 
-- [ ] **Step 3: Implement** spec §7's first two bullets: in `run_ci`, after the `ready` early return and before the `while` loop, `if self.cfg.hosts.forge == forge.AZURE_REPOS: return self._ci_unwatched(key, url)`; `_ci_unwatched` emits `ci_not_watched` unless one exists for `self._pushed_sha()`, then `_ready`, then `step_finished` as the GitHub path does. No `review_dependencies`, no requeue.
+- [x] **Step 3: Implement** spec §7's first two bullets: in `run_ci`, after the `ready` early return and before the `while` loop, `if self.cfg.hosts.forge == forge.AZURE_REPOS: return self._ci_unwatched(key, url)`; `_ci_unwatched` emits `ci_not_watched` unless one exists for `self._pushed_sha()`, then `_ready`, then `step_finished` as the GitHub path does. No `review_dependencies`, no requeue.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_azure_lane.py agentflow/tests/test_ci.py agentflow/tests/test_state.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`

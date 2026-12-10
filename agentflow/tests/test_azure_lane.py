@@ -14,6 +14,7 @@ from fake_ado import FakeAdo
 from test_ci import AT_FINISH, BIN, EARLY, PASS, URL, go, to_ship
 
 from agentflow import forge, integrations, tracker
+from agentflow.hitl import approve
 
 PR = "https://dev.azure.com/contoso/Fabrikam/_git/repo/pullrequest/7"
 AZURE = {"forge": {"host": "azure_repos"}}
@@ -43,6 +44,16 @@ class StubForge:
     def pr_mergeable(self, wt, url):
         return "MERGEABLE"
 
+    def checks(self, wt, url):
+        self.log.append((id(self), "checks", {"url": url}))
+        raise forge.HostError("Azure Pipelines are not read")
+
+    def mark_ready(self, wt, url):
+        self.log.append((id(self), "ready", {"url": url}))
+        if self.log.ready_failures:
+            self.log.ready_failures -= 1
+            raise forge.HostError("not allowed")
+
     def __getattr__(self, name):
         def refuse(*args, **kwargs):
             raise forge.HostError(f"the stub has no {name}")
@@ -60,6 +71,7 @@ class Log(list):
     def __init__(self, state: dict) -> None:
         super().__init__()
         self.state = state
+        self.ready_failures = 0
 
     def thread_to(self, value: str) -> None:
         self.state["thread"] = value
@@ -102,7 +114,6 @@ def test_finish_passes_work_item_for_a_boards_item(flow_repo, azure, monkeypatch
     flow_repo.script({"build/regression_test": [{"result": {"status": "done", "summary": "red",
                       "signals": {"test_command": "test -f fixed.txt"}}}],
                       "build/fix": [{"write": {"fixed.txt": "ok\n"}, "result": {"status": "done", "summary": "fixed"}}]})
-    from agentflow.hitl import approve
     from agentflow.pipeline import RunOptions, start
 
     run = start(flow_repo.cfg, flow_repo.root, "bug", {"task": "login", "issue": "12"}, RunOptions())
@@ -131,7 +142,36 @@ def test_early_pr_and_finish_update_record_the_thread(flow_repo, azure):
     assert len(opened) == 1 and opened[0]["early"] is True and opened[0]["thread"] == "10"
     updated = flow_repo.events(run, "pr_updated")
     assert len(updated) == 1 and updated[0]["thread"] == "10" and updated[0]["url"] == PR
-    assert len(azure.calls("update")) == 1
+    assert len(azure.calls("update")) == 2  # `finish`'s, then the `ci` step's refresh before it marks ready
+
+
+def test_ci_marks_ready_without_watching(flow_repo, azure):
+    run = to_ship(flow_repo, {**AT_FINISH, **AZURE})
+    assert go(flow_repo, run) == "done"
+    types = [e["type"] for e in run.events.read() if e["type"] in ("pr_opened", "ci_not_watched", "pr_marked_ready",
+                                                                       "ci_watching")]
+    assert types == ["pr_opened", "ci_not_watched", "pr_marked_ready"]
+    opened, unwatched = flow_repo.events(run, "pr_opened")[0], flow_repo.events(run, "ci_not_watched")
+    assert len(unwatched) == 1
+    assert unwatched[0]["reason"] == "azure_repos" and unwatched[0]["sha"] == opened["sha"]
+    assert unwatched[0]["key"] == "ship/ci"
+    assert not azure.calls("checks")
+    methods = [entry[1] for entry in azure if entry[1] in ("update", "ready")]
+    assert methods == ["update", "ready"]  # the body refresh, then ready
+    finished = [e for e in flow_repo.events(run, "step_finished") if e["key"] == "ship/ci"]
+    assert finished[-1]["summary"] == f"ready for review: {PR}"
+
+
+def test_ci_not_watched_once_per_sha(flow_repo, azure):
+    azure.ready_failures = 1
+    run = to_ship(flow_repo, {**AT_FINISH, **AZURE})
+    assert go(flow_repo, run) == "waiting_human"
+    assert "could not be marked ready" in run.state["waiting"]["summary"]
+    assert len(flow_repo.events(run, "ci_not_watched")) == 1
+    approve(run, "ship/ci", by="me")
+    assert go(flow_repo, run) == "done"
+    assert len(flow_repo.events(run, "ci_not_watched")) == 1
+    assert len(flow_repo.events(run, "pr_marked_ready")) == 1
 
 
 @pytest.fixture

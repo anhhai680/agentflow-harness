@@ -1202,6 +1202,7 @@ REQUIRED: dict[str, tuple[Any, ...]] = {
     "gate_timeout_wait": ("key",),
     "early_pr_failed": ("phase",),
     "pr_updated": ("url", "key"),
+    "ci_not_watched": ("key", "sha", "reason"),
     "slot_acquired": ("slot",),
     "findings_queued": ("findings",),
     "finding_issue_opened": ("digest", "url"),
