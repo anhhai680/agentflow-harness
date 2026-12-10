@@ -102,10 +102,14 @@ class ReposState:
         results: Sequence[str] = ("succeeded",),
         process: int = 2,
         yaml: str = "azure-pipelines.yml",
+        repository: str = REPO_ID,
+        branch: str = "main",
+        enabled: bool = True,
     ) -> str:
         """Register a branch policy (`kind`: `build`, `status` or `reviewer`) and return its evaluation id prefix; a
         pull request's evaluation of it is `evaluation_id(prefix, pr_id)`. A build policy's builds end with `results`
-        in turn (the last one repeats). `process` and `yaml` are what its build definition would say."""
+        in turn (the last one repeats). `process` and `yaml` are what its build definition would say; `repository`,
+        `branch` and `enabled` are what its configuration's scope and switch say (the configurations list)."""
         if kind not in _POLICY_TYPES:
             raise ValueError(f"unknown policy kind {kind!r}")
         with self._lock:
@@ -120,6 +124,9 @@ class ReposState:
                     "results": list(results) or ["succeeded"],
                     "process": process,
                     "yaml": yaml,
+                    "repository": repository,
+                    "branch": branch,
+                    "enabled": enabled,
                 }
             )
         return prefix
@@ -333,6 +340,9 @@ class ReposState:
         }
 
     def _policy_route(self, method: str, route: list[str], query: dict[str, list[str]]) -> _Reply | None:
+        if route == ["configurations"] and method == "GET":
+            rows = [self._configuration(policy) for policy in self.policies]
+            return _Reply(200, {"value": rows, "count": len(rows)})
         if route == ["evaluations"] and method == "GET":
             artifact = (query.get("artifactId") or [""])[0]
             prefix = f"vstfs:///CodeReview/CodeReviewId/{PROJECT_ID}/"
@@ -349,6 +359,30 @@ class ReposState:
         if len(route) == 2 and route[0] == "evaluations" and method == "PATCH":
             return self._requeue(route[1])
         return None
+
+    def _configuration(self, policy: dict[str, Any]) -> dict[str, Any]:
+        """One branch policy as the configurations list gives it: its type, switch and scope."""
+        type_id, type_name = _POLICY_TYPES[policy["kind"]]
+        return {
+            "id": int(policy["prefix"], 16),
+            "type": {"id": type_id, "displayName": type_name},
+            "isEnabled": policy["enabled"],
+            "isBlocking": policy["blocking"],
+            "settings": {
+                "displayName": policy["name"],
+                "buildDefinitionId": policy["definition"],
+                "scope": [{"repositoryId": policy["repository"], "refName": f"refs/heads/{policy['branch']}",
+                           "matchKind": "exact"}],
+            },
+        }
+
+    def _definition(self, definition_id: int) -> _Reply:
+        """A build definition as the definitions route gives it, from the build policy that names it."""
+        for policy in self.policies:
+            if policy["kind"] == "build" and policy["definition"] == definition_id:
+                return _Reply(200, {"id": definition_id, "name": policy["name"],
+                                    "process": {"type": policy["process"], "yamlFilename": policy["yaml"]}})
+        return _Reply(404, {"message": "no such definition"})
 
     def _requeue(self, evaluation_id: str) -> _Reply:
         for key in (evaluation_id, evaluation_id[:8]):
@@ -367,6 +401,8 @@ class ReposState:
         return _Reply(404, {"message": "no such evaluation"})
 
     def _build_route(self, method: str, route: list[str], query: dict[str, list[str]]) -> _Reply | None:
+        if method == "GET" and len(route) == 2 and route[0] == "definitions" and route[1].isdigit():
+            return self._definition(int(route[1]))
         if method != "GET" or not route or route[0] != "builds":
             return None
         if len(route) == 1:  # the list: the builds of one branch, newest first, `$top` of them

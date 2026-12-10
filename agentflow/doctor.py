@@ -441,7 +441,80 @@ def _ado_checks(cfg: Config, repo: Path) -> list[Check]:
     rows.extend(ado_scope_rows(conn, token, ado_needed_scopes(cfg.hosts), remote.repo if remote is not None else None))
     if cfg.hosts.forge == "azure_repos":
         rows.append(_git_auth_row(conn, token, repo))
+        ci_row = _ado_ci_row(cfg, conn, token, remote) if remote is not None else None
+        if ci_row is not None:
+            rows.append(ci_row)
     return rows
+
+
+_CLASSIC = 1  # a build definition's `process.type` for a classic (designer) pipeline; 2 is a YAML one
+_CI_NAME = "ado ci checks"
+
+
+def _ado_ci_row(cfg: Config, conn: Connection, token: str, remote: forge.Remote) -> Check | None:
+    """`ado ci checks`: whether the builds `verify.ci_checks` names can stand in for verify. Absent unless the forge is
+    Azure Repos and `verify.evidence` is `ci` with checks named. It warns about a check that only classic pipelines
+    match (a classic build carries no source commit) and about a pipeline file `verify.ci_paths` does not cover. Reads
+    only (the repository, the branch policies, one build definition each); a failed read is a warning."""
+    from agentflow import ado_http, azure_checks, ci_evidence
+
+    if cfg.hosts.forge != "azure_repos" or cfg.verify.evidence != "ci" or not cfg.verify.ci_checks:
+        return None
+    try:
+        reply = ado_http.request(conn, token, "GET", ["git", "repositories", remote.repo])
+        guid = reply.get("id") if isinstance(reply, dict) else None
+        configs = ado_http.pages(conn, token, ["policy", "configurations"])
+        ref = f"refs/heads/{cfg.project.fork_from}"
+        kept: list[tuple[str, int]] = []  # each kept build policy: its display name and build definition id
+        for item in configs:
+            if not isinstance(item, dict) or item.get("isEnabled") is not True:
+                continue
+            kind = item.get("type")
+            settings = item.get("settings")
+            if not isinstance(kind, dict) or kind.get("id") != azure_checks.BUILD_POLICY or not isinstance(settings, dict):
+                continue
+            scopes = settings.get("scope")
+            if not isinstance(scopes, list) or not any(
+                    isinstance(s, dict) and s.get("repositoryId") in (guid, None) and s.get("refName") == ref
+                    for s in scopes):
+                continue
+            definition = settings.get("buildDefinitionId")
+            if isinstance(definition, int) and not isinstance(definition, bool):
+                kept.append((ci_evidence._text(settings.get("displayName")) or "", definition))
+        found: list[tuple[str, int, str]] = []  # name, process type, pipeline file
+        for display, definition in kept:
+            body = ado_http.request(conn, token, "GET", ["build", "definitions", str(definition)])
+            if not isinstance(body, dict):
+                continue
+            process = body.get("process")
+            process = process if isinstance(process, dict) else {}
+            kind_of = process.get("type")
+            yaml_file = (ci_evidence._text(process.get("yamlFilename")) or "").lstrip("/")
+            found.append((display or ci_evidence._text(body.get("name")) or "", kind_of if isinstance(kind_of, int) else 0,
+                          yaml_file))
+    except ado_http.AdoError as exc:
+        return _ado_refusal(_CI_NAME, exc)
+    patterns = ci_evidence.effective_ci_paths(cfg.verify.ci_paths, cfg.hosts.forge)
+    classic: list[str] = []
+    uncovered: list[str] = []
+    for name in cfg.verify.ci_checks:
+        mine = [entry for entry in found if entry[0] == name]
+        if mine and all(entry[1] == _CLASSIC for entry in mine):
+            classic.append(ci_evidence._text(name) or "")
+        for _, kind_of, yaml_file in mine:
+            if kind_of != _CLASSIC and yaml_file and not ci_evidence.ci_paths_changed([yaml_file], patterns):
+                if yaml_file not in uncovered:
+                    uncovered.append(yaml_file)
+    problems = []
+    if classic:
+        problems.append(f"{', '.join(classic)} match only classic pipelines: a classic build carries no source commit, "
+                        "so CI cannot stand in for verify with it")
+    problems.extend(f"{file} is the pipeline of a build that verify.ci_checks names but verify.ci_paths does not cover "
+                    "it, so a run could edit the pipeline that judges it: add it to verify.ci_paths" for file in uncovered)
+    if problems:
+        return Check(_CI_NAME, "warn", "; ".join(problems),
+                     "name YAML pipelines in verify.ci_checks and list their files in verify.ci_paths")
+    return Check(_CI_NAME, "ok", "the CI checks run from YAML pipelines that verify.ci_paths covers")
 
 
 def _owed_checks(repo: Path) -> list[Check]:

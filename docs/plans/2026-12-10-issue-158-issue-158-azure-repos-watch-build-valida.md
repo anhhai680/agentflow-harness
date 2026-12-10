@@ -555,7 +555,7 @@ Expected: FAIL first on what Tasks 4–7 left out. Fix the code, not the asserti
 - Consumes: `azure_checks.BUILD_POLICY`; `ci_evidence.effective_ci_paths(paths, host)`, `ci_paths_changed`; `ci_evidence._text`; `doctor._ado_refusal`.
 - Produces: `doctor._ado_ci_row(cfg: Config, conn: Connection, token: str, remote: forge.Remote) -> Check | None`. The row is named `ado ci checks`. It is `None` (absent) unless the forge is `azure_repos`, `verify.evidence == "ci"` and `verify.ci_checks` is non-empty.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_ado_ci_row_warns_for_classic_only`: `add_policy("legacy", process=1)` with `ci_checks: ["legacy"]` → `warn`, whose detail is `legacy match only classic pipelines: a classic build carries no source commit, so CI cannot stand in for verify with it`.
   - `test_ado_ci_row_ok_for_yaml`: `add_policy("ci", yaml="azure-pipelines.yml")` → `ok`. So is `.azure-pipelines/ci.yml`.
   - `test_ado_ci_row_warns_for_uncovered_pipeline_file`:
@@ -568,12 +568,12 @@ Expected: FAIL first on what Tasks 4–7 left out. Fix the code, not the asserti
   - `test_ado_ci_row_failed_read_warns`: `policy/configurations` answering 500 → `warn` (through `_ado_refusal`), and no `SENTINEL` in the row.
   - `test_ado_ci_row_makes_reads_only`: every recorded request is a `GET`.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py -k ado_ci --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - Read the repository GUID with `GET git/repositories/{remote.repo}`, and the configurations with `ado_http.pages(conn, token, ["policy", "configurations"])`.
   - Keep a configuration whose `type.id` is `BUILD_POLICY`, with `isEnabled is True`, and a scope entry whose `repositoryId` is the GUID or `None`, with `refName == f"refs/heads/{cfg.project.fork_from}"`.
   - Read one `GET build/definitions/{int id}` per kept configuration.
@@ -581,9 +581,9 @@ Expected: FAIL.
   - Join both warnings, when both apply, into one `warn` row with `"; "`.
   - Call it from `_ado_checks` after the scope rows when `cfg.hosts.forge == "azure_repos"`, and append the row when it is not `None`.
 
-- [ ] **Step 4: Run and see them pass** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py --import-mode=prepend -q`. Then ruff.
+- [x] **Step 4: Run and see them pass** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py --import-mode=prepend -q`. Then ruff.
 
-- [ ] **Step 5: Commit** — message "Warn in doctor about classic pipelines and uncovered pipeline files on Azure Repos".
+- [x] **Step 5: Commit** — message "Warn in doctor about classic pipelines and uncovered pipeline files on Azure Repos".
 
 ---
 
