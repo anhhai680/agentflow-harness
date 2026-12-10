@@ -90,8 +90,10 @@ It reads no file, clock, process or network, and imports no host module (`forge_
 `ci_lane.py`, the new mixin and `forge_azure.py` can all use it. It holds:
 
 - `BUILD_POLICY`, `STATUS_POLICY`: the two type ids (Assumption 3).
-- `policy(row) -> Policy | None`: one evaluation reply row as a `forge.Policy` (C1): `kind` `build`, `status` or
-  `other`; `name` (the policy's `configuration.settings.displayName`, else the evaluation context's
+- `policy(row: object, result: object = None) -> Policy | None`: one evaluation reply row as a `forge.Policy` (C1),
+  with `result` the build's `result` word when the forge read the build (else `None`): `kind` `build`, `status` or
+  `other` (by `configuration.type.id`: `BUILD_POLICY`, `STATUS_POLICY`, anything else); `evaluation` the
+  `evaluationId` lower-cased; `name` (the policy's `configuration.settings.displayName`, else the evaluation context's
   `buildDefinitionName`, else `configuration.type.displayName`, else `Build <definition id>`; cleaned as
   `ci_evidence._text` does: printable only, at most 200 characters); `state` (D3, below); `expired`; `blocking`
   (`configuration.isBlocking`, a `bool`, missing → `True`); `build` (the integer `context.buildId`, else `None`).
@@ -108,27 +110,37 @@ It reads no file, clock, process or network, and imports no host module (`forge_
   | `notApplicable` | any | `skipping` (never requeued) |
 
   A build's `result` is read with one `GET build/builds/{buildId}` per build-validation evaluation that names a build
-  and is not `queued`/`running`; it is the only way to see `partiallySucceeded` and `canceled`. Optional (non-blocking)
-  build policies count like blocking ones (D3), as a non-required GitHub check does today.
-- `status_check(row) -> forge.Check | None`: one PR status (the newest by integer `id` of each name). `name` is
-  `genre/name` (just `name` with no genre), cleaned; `succeeded` → `pass`, `failed`/`error` → `fail`,
-  `pending`/`notSet` → `pending`, `notApplicable` → `skipping`. `link` is the status's `targetUrl` only when it is an
-  `https://` URL of at most 500 characters with no control character or whitespace, else `""` (D9).
-- `build_link(remote, build_id) -> str`: `https://dev.azure.com/{org}/{project}/_build/results?buildId={id}` (or the
-  `visualstudio.com` form), each segment quoted as `ado_http` quotes one; `build_of(link) -> str | None` reads the
-  integer back for `job_of`.
+  and is not `queued`/`running`; it is the only way to see `partiallySucceeded` and `canceled`. "None read" in the
+  table means the evaluation names no build; when that build `GET` fails, the forge passes `result="unread"` and the
+  policy is `pending` for that poll (an unreadable side is never a pass, as `checks_at`'s `None` is not). Optional
+  (non-blocking) build policies count like blocking ones (D3), as a non-required GitHub check does today.
+- `status_check(row: object) -> forge.Check | None`: one PR status. `name` is `genre/name` (just `name` with no
+  genre), cleaned; `succeeded` → `pass`, `failed`/`error` → `fail`, `pending`/`notSet` → `pending`, `notApplicable` →
+  `skipping`; a row with no integer `id`, no name or another state is `None`. `link` is the status's `targetUrl` only
+  when it is an `https://` URL of at most 500 characters with no control character or whitespace, else `""` (D9).
+- `status_checks(rows: object) -> list[forge.Check]`: `status_check` over a reply's `value` list, keeping only the
+  newest row (highest integer `id`) of each name, sorted by name. Never raises (a reply that is not a list is `[]`).
+- `build_link(remote: forge.Remote, build_id: int) -> str`:
+  `https://dev.azure.com/{org}/{project}/_build/results?buildId={id}` (or the `https://{org}.visualstudio.com/…` form
+  when `remote.host` is one), each segment quoted as `ado_http` quotes one; `build_of(link: str) -> str | None` reads
+  the decimal build id back for `job_of` (`None` for any other string, including a status's `targetUrl`).
 - `source_commit(parameters: object) -> str | None` (D5, D10): the build's `parameters` value parsed as untrusted
   JSON. Only a `str` of at most `PARAMETERS_MAX` (64 KiB) is parsed; a parse error, `RecursionError`, a nesting deeper
   than `PARAMETERS_DEPTH` (8), a value that is not an object, or a `system.pullRequest.sourceCommitId` that is not 40
   hex characters is `None`. It never raises. The sha is returned lower-cased.
-- `requeue_verdict(kind, status) -> "refused" | "retry" | "auth"` (D2): HTTP `400`, `403` and `409` are `refused`;
-  `401` is `auth`; a network error, a timeout, `429` and any `5xx` are `retry`; anything else is `retry`.
-- `to_queue(policies, queued, sha) -> list[Policy]` (D7): the build policies to requeue now. `queued` is the run's
-  `ci_queued` events for `sha` since the last human approval of the step. A build policy is due when no `ci_queued`
-  names its evaluation for `sha` yet, or when it is `expired` and has fewer than `QUEUE_MAX` (3) `ci_queued` for
-  `sha`. A `notApplicable` policy is never due. Sorted by evaluation id.
-- `waiting_line(policies) -> str`: the run card's "waiting on reviewers" text from the `other` policies whose state is
-  not `pass` (D6), names only, at most 5 then "and N more".
+- `requeue_verdict(kind: str, status: int | None) -> Literal["refused", "retry", "auth"]` (D2), from an
+  `ado_http.AdoError`'s `kind` and `status`, decided by `status` first: `400`, `403` and `409` are `refused`; `401` is
+  `auth`; `429`, any `5xx` and a `None` status (`network`, a timeout) are `retry`; anything else is `retry`.
+- `to_queue(policies: Sequence[Policy], queued: Sequence[str], sha: str) -> list[Policy]` (D7): the build policies
+  to requeue now. `queued` holds the `evaluation` of each `ci_queued` event of the step's `key` for `sha` since the
+  last `hitl_approved` of that key (as `CILane._rounds` cuts), one entry per event, so a repeat counts. A build policy
+  is due when its evaluation is not in `queued`, or when it is `expired` and appears fewer than `QUEUE_MAX` (3) times.
+  A `kind` other than `build` and a `skipping` (`notApplicable`) policy are never due. Sorted by evaluation id.
+- `other_rows(policies: Sequence[Policy]) -> list[dict]`: the `ci_policies` event's `policies` value: one
+  `{"name", "state", "blocking"}` per `other` policy, in `policies`' order, at most `POLICIES_MAX` (20).
+- `waiting_line(rows: object) -> str`: the run card's "waiting on reviewers" text from a `ci_policies` event's
+  `policies` list (D6): the names of the rows whose `state` is not `pass`, in order, joined by `", "`, at most 5 and
+  then ` and N more`; `""` when none. A row that is not a dict or has no `str` name is skipped; never raises.
 
 ### 2. The Azure forge's CI methods (`forge_azure.py`)
 
@@ -137,12 +149,12 @@ as A3 does.
 
 | Method | Azure call | Notes |
 |---|---|---|
-| `policies(wt, url)` | the evaluations `GET`, plus `GET build/builds/{id}` for each settled build evaluation | `[Policy]` in Azure's order, `None` when none is listed. |
-| `checks(wt, url)` | `pr_merge_state`'s `GET`, `policies`, the PR statuses `GET` | `None` while `mergeStatus` is `conflicts` (Azure runs no PR build then, D8), or when there is no build policy and no posted status. Otherwise one `Check` per build policy (`link` = `build_link`) and one per posted status. A status-check **policy** is never a check itself: only its posted status is (D4). `other` policies are not checks. |
+| `policies(wt, url)` | the evaluations `GET`, plus `GET build/builds/{id}` for each settled build evaluation | `[Policy]` in Azure's order, `None` when none is listed. A failed build `GET` is `result="unread"` (section 1), never a raise. |
+| `checks(wt, url)` | `pr_merge_state`'s `GET`, `policies`, the PR statuses `GET` | `None` while `mergeStatus` is `conflicts` (Azure runs no PR build then, D8), or when there is no build policy and no posted status. Otherwise one `Check(name, bucket=state, link)` per build policy (`link` = `build_link`, `""` with no build) in `policies`' order, then `status_checks`' rows. A status-check **policy** is never a check itself: only its posted status is (D4). `other` policies are not checks. Raises `HostError` when the PR, evaluations or statuses read fails (the poll's no-verdict path, as on GitHub). |
 | `checks_at(wt, sha, *, url)` | the commit statuses `GET`; the PR builds `GET` (`branchName=refs/pull/{id}/merge`); the evaluations `GET` | Section 5. Never raises: an unreadable side is `None`, as on GitHub. |
 | `job_of(check)` | none | The build id from `build_link`'s form, else `None` (a status has no log). |
 | `failed_log(wt, check)` | the build's timeline, then each failed record's log | Section 6. Never raises: a failure is one line saying why. |
-| `requeue(wt, url, evaluation)` | `PATCH _apis/policy/evaluations/{id}` | `"queued"`, `"refused"` or `"retry"` by `requeue_verdict`; `auth` raises `HostError` (the token stop). The evaluation id must be a GUID, else `"refused"` with no request. |
+| `requeue(wt, url, evaluation)` | `PATCH _apis/policy/evaluations/{id}` | `Requeue("queued", None)` on success, else `Requeue(verdict, error.status)` by `requeue_verdict`; `auth` raises `HostError` (the token stop), as does a token or connection that cannot be read. The evaluation id must be a GUID, else `Requeue("refused", None)` with no request (the lane only passes a `Policy.evaluation`, always a GUID). |
 | `publish_wip(wt, url, title)` | `PATCH …/pullrequests/{id}` with `isDraft: false` and `title` | The fallback (D1). |
 | `mark_ready(wt, url, *, title=None)` | `PATCH …/pullrequests/{id}` with `isDraft: false`, plus `title` when given | A3's call, plus the title that drops the `[WIP] ` prefix (D1). |
 | `rerun(wt, checks)` | none | Raises `HostError(RERUN_NEEDS_PR)` (C5): the engine reruns through `requeue` on Azure (section 4). |
@@ -173,8 +185,9 @@ already recorded one (a resumed run's `ci` step with a `pr_marked_ready` finishe
   returned names whose builds could not prove the sha (`CommitChecks.unproven`), `ci_evidence_missing` carries them
   as `unproven` (D5). The existing path follows: the verify gates run in full on the pushed tree.
 - **Policies** (D6): at the end of each watch round (with its verdict) and once after `mark_ready`, the step reads
-  `policies` and records `ci_policies` when the `other` policies' names and states differ from the last
-  `ci_policies` of the run. A failed read records nothing.
+  `policies` and records `ci_policies` (`policies` = `other_rows(...)`, `sha` = `_pushed_sha()`) when that list is not
+  equal, row for row, to the `policies` of the run's last `ci_policies` (none counts as `[]`, so an empty first list
+  records nothing). A failed read records nothing.
 - **Conflicts** (D8): unchanged code. `checks` is `None` on a conflicting PR, so after `ci.appear_min` `_wait` asks
   `_mergeable`, which is `CONFLICTING`, and `_conflict_sync` syncs and pushes as on GitHub.
 
@@ -191,11 +204,13 @@ A new `Executor` mixin, `ci_queue_lane.py` (`CIQueueLane.queue_builds(key, url) 
    not a draft, or its `head` is not the sha the runner pushed last (`_pushed_sha()`; Azure has not seen the push
    yet), or its `mergeable` is `CONFLICTING` (no build can start, D8) → return `ok` and try at the next poll.
 3. Read `policies`; `to_queue(policies, <ci_queued for this sha>, sha)` names the due build policies.
-4. `requeue` each one, in order:
-   - `queued` → `ci_queued` (`key`, `sha`, `evaluation`, `name`, `why`: `draft` or `expired`).
+4. `requeue` each one, in order, by the returned `Requeue.verdict`:
+   - `queued` → `ci_queued` (`key`, `sha`, `evaluation`, `name`, `why`: `expired` for an `expired` policy, else
+     `draft`).
    - `retry` → nothing recorded; the next poll tries again. If it never succeeds the watch ends under
      `ci.appear_min`/`ci.timeout_min`/`ci.watch_max_h` as today (D2).
-   - `refused` → `ci_queue_refused` (`key`, `sha`, `evaluation`, `name`, `status`), then the fallback: `publish_wip`
+   - `refused` → `ci_queue_refused` (`key`, `sha`, `evaluation`, `name`, `status` = `Requeue.status`), then the
+     fallback: `publish_wip`
      with `"[WIP] " + <the run's PR title>`, recorded as `ci_wip_published` (`key`, `url`, `sha`), and no further
      requeue for this PR. A `HostError` from `publish_wip` is a `blocked` stop ("could not publish the pull request
      after Azure refused to queue its build"); a retry after an approval finds the `ci_queue_refused` and publishes
@@ -213,21 +228,24 @@ Open Question 2.
 `Forge.checks_at` gains the keyword `url: str = ""` (C1); the GitHub forge ignores it and its `gh` argv are unchanged.
 On Azure, with no valid `url`, both sides are `None` (no request). Otherwise:
 
-- **Builds → `check_runs`.** The PR's builds (`branchName=refs/pull/{id}/merge`, newest first, one page of at most
-  50) are kept only when `source_commit(build["parameters"]) == sha`. Each kept build is one row in the shape
+- **Builds → `check_runs`.** The PR's builds (`branchName=refs/pull/{id}/merge`, `queryOrder=queueTimeDescending`,
+  `$top=50`, one page, no continuation) are kept only when `source_commit(build["parameters"]) == sha`. Each kept build is one row in the shape
   `ci_evidence.judge` reads: `id` (the integer build id), `name` (the name of the build policy whose
   `buildDefinitionId` is the build's `definition.id`, from the evaluations `GET`; the definition's `name` when no
   policy names it), `status` (`completed` when the build's `status` is `completed`, else that status), `conclusion`
   (`success` for `succeeded`, else the build's `result` word, so `partiallySucceeded`, `failed` and `canceled` block,
   D3), `app: "azure-pipelines"` and `url` (`build_link`).
 - **Builds that prove nothing.** A build whose `parameters` names another sha is left out (it is another commit's). A
-  build with no or unparsable `parameters` is left out too, and its name goes into `CommitChecks.unproven` (C1), so a
-  named check that only a classic pipeline runs is reported as `unproven` in `ci_evidence_missing` and never counted.
+  build with no or unparsable `parameters` is left out too, and its name goes into `CommitChecks.unproven` (C1: named
+  as a kept row would be, cleaned, each once, in first-seen order, at most 20), so a named check that only a classic
+  pipeline runs is reported as `unproven` in `ci_evidence_missing` and never counted.
 - **Commit statuses → `statuses`.** `GET commits/{sha}/statuses` (the statuses of that commit, never of the merge
   commit): `id`, `context` (`genre/name`), `state` (`succeeded` → `success`, `failed` → `failure`, `error` → `error`,
   `pending`/`notSet` → `pending`), `url` (the checked `targetUrl`, D9). A `notApplicable` status is left out (not
   reported).
-- A side whose request fails is `None` (the evidence is then `pending`, as on GitHub).
+- A side whose request fails is `None` (the evidence is then `pending`, as on GitHub). The builds side needs both the
+  builds `GET` and the evaluations `GET` (a build is named by its policy), so either failing makes `check_runs` `None`
+  and `unproven` `()`; a build is never named by its definition because the policies could not be read.
 
 `judge` itself does not change.
 
@@ -256,7 +274,8 @@ matches no build policy is not warned (it may be a status). A failed read is a `
 ### 8. Run card: waiting on reviewers (D6)
 
 `views.py`'s run summary (the CLI `status`/`agents` card and the dashboard's run card, which read the same view) gains
-one line from the run's last `ci_policies` event when `waiting_line` is not empty: `waiting on reviewers: <names>`.
+one line from the run's last `ci_policies` event when `waiting_line(event["policies"])` is not empty:
+`waiting on reviewers: <waiting_line>`, shown as text (never HTML) on the dashboard.
 No route, tab or reviewer identity is added.
 
 ### 9. Docs, changelog, version, pack
@@ -283,38 +302,62 @@ No route, dashboard payload or CLI output changes beyond the run card line (sect
 ```python
 @dataclass(frozen=True)
 class Policy:
-    evaluation: str          # the evaluation's GUID
+    evaluation: str          # the evaluation's GUID, lower-cased
     kind: str                # "build" | "status" | "other"
     name: str                # cleaned, at most 200 characters
-    state: str               # a Check bucket: "pass" | "fail" | "pending" | "skipping"
+    state: str               # a Check bucket: "pass" | "fail" | "pending" | "skipping" (never "cancel")
     blocking: bool = True
     expired: bool = False
-    build: int | None = None
+    build: int | None = None # the build the evaluation names (context.buildId), if any
 
 class CommitChecks(NamedTuple):
     check_runs: list[dict] | None
     statuses: list[dict] | None
-    unproven: tuple[str, ...] = ()    # new: names of builds whose parameters proved no sha
+    unproven: tuple[str, ...] = ()    # new: names of builds whose parameters proved no sha (at most 20)
+
+class Requeue(NamedTuple):            # new: what one requeue did
+    verdict: str                      # "queued" | "refused" | "retry"
+    status: int | None = None         # the HTTP status of a "refused" or "retry" reply; None otherwise
 
 class Forge(Protocol):
     def checks_at(self, wt: Path, sha: str, *, url: str = "") -> CommitChecks: ...   # gains url
     def mark_ready(self, wt: Path, url: str, *, title: str | None = None) -> None: ...  # gains title
     def policies(self, wt: Path, url: str) -> list[Policy] | None: ...           # new
-    def requeue(self, wt: Path, url: str, evaluation: str) -> str: ...           # new: "queued" | "refused" | "retry"
+    def requeue(self, wt: Path, url: str, evaluation: str) -> Requeue: ...       # new
     def publish_wip(self, wt: Path, url: str, title: str) -> None: ...           # new
 ```
 
-`GitHubForge`: `checks_at` ignores `url`; `policies` returns `None` with no call; `requeue`, `publish_wip` and
+`CommitChecks(a, b)` still builds (and equals `CommitChecks(a, b, ())`), but the third field breaks unpacking: the one
+caller that unpacks it, `CILane._ci_evidence`'s `judge(*checks_at(...), names)` (`ci_lane.py:361`), becomes
+`judge(found.check_runs, found.statuses, names)`. `GitHubForge`: `checks_at` ignores `url`; `policies` returns `None` with no
+call; `requeue`, `publish_wip` and
 `mark_ready` with a `title` raise `HostError(NOT_ON_GITHUB)` (C5) with no call (the engine never makes them for a
 GitHub forge); `mark_ready` without a title is today's `gh` argv.
 
 **C2. `azure_checks.py`** (pure): section 1's names, `PARAMETERS_MAX = 64 * 1024`, `PARAMETERS_DEPTH = 8`,
-`QUEUE_MAX = 3`, `FAILED_RECORDS_MAX = 5`, `LOG_LINES_MAX = 2000`. `source_commit`, `policy`, `status_check` and
-`requeue_verdict` never raise on any input.
+`QUEUE_MAX = 3`, `POLICIES_MAX = 20`, `FAILED_RECORDS_MAX = 5`, `LOG_LINES_MAX = 2000`, `UNREAD = "unread"` (the
+`result` a failed build read passes to `policy`). Its signatures:
+
+```python
+def policy(row: object, result: object = None) -> forge.Policy | None: ...
+def status_check(row: object) -> forge.Check | None: ...
+def status_checks(rows: object) -> list[forge.Check]: ...
+def build_link(remote: forge.Remote, build_id: int) -> str: ...
+def build_of(link: str) -> str | None: ...
+def source_commit(parameters: object) -> str | None: ...
+def requeue_verdict(kind: str, status: int | None) -> Literal["refused", "retry", "auth"]: ...
+def to_queue(policies: Sequence[forge.Policy], queued: Sequence[str], sha: str) -> list[forge.Policy]: ...
+def other_rows(policies: Sequence[forge.Policy]) -> list[dict]: ...
+def waiting_line(rows: object) -> str: ...
+```
+
+It imports `forge` (the pure protocol module) and nothing that runs a host. Every function never raises on any input.
 
 **C3. `forge_azure.AzureForge`**: section 2's table. `checks_at`, `job_of`, `failed_log` and `policies`' build reads
-never raise (`policies` raises `HostError` only when the evaluations list itself cannot be read). No `HostError` text
-holds a token, a header or reply text.
+never raise (`policies` raises `HostError` only when the evaluations list itself cannot be read; `checks` raises it
+when its PR, evaluations or statuses read fails; `requeue` only for the `auth` verdict or an unreadable token or
+connection; `publish_wip` and `mark_ready` on any failed `PATCH`). No `HostError` text holds a token, a header or
+reply text.
 
 **C4. `ci_queue_lane.CIQueueLane`** (an `Executor` mixin): `queue_builds(key, url) -> Literal["ok", "stopped"]`,
 section 4. It reads events through `self.run`, calls only `Forge` methods, and imports no host module.
@@ -335,11 +378,11 @@ section 4. It reads events through `self.run`, calls only `Forge` methods, and i
 
 | Event | Fields | When |
 |---|---|---|
-| `ci_queued` | `key`, `sha`, `evaluation`, `name`, `why` (`draft`, `expired`, `rerun`); `REQUIRED`: `("key", "sha", "evaluation")` | each successful requeue |
-| `ci_queue_refused` | `key`, `sha`, `evaluation`, `name`, `status` (400, 403 or 409); `REQUIRED`: `("key", "sha", "status")` | a definite refusal (D2) |
-| `ci_wip_published` | `key`, `url`, `sha`; `REQUIRED`: `("key", "url")` | the fallback published the PR |
-| `ci_policies` | `key`, `sha`, `policies` (at most 20 `{name, state, blocking}`); `REQUIRED`: `("key", "policies")` | the `other` policies changed (D6) |
-| `ci_evidence_missing` | today's, plus optional `unproven` (at most 20 names) | section 5 |
+| `ci_queued` | `key`, `sha` (`_pushed_sha()`), `evaluation` (a `Policy.evaluation`), `name` (its `Policy.name`), `why` (`draft`, `expired`, `rerun`); `REQUIRED`: `("key", "sha", "evaluation")` | each successful requeue (section 4, and `_rerun` on Azure) |
+| `ci_queue_refused` | `key`, `sha`, `evaluation`, `name`, `status` (the `int` 400, 403 or 409, from `Requeue.status`); `REQUIRED`: `("key", "sha", "status")` | a definite refusal (D2) |
+| `ci_wip_published` | `key`, `url`, `sha` (`_pushed_sha()`, `""` when none); `REQUIRED`: `("key", "url")` | the fallback published the PR |
+| `ci_policies` | `key`, `sha`, `policies` (`other_rows`: at most 20 `{"name": str, "state": str, "blocking": bool}`); `REQUIRED`: `("key", "policies")` | the `other` policies changed (D6, section 3) |
+| `ci_evidence_missing` | today's, plus `unproven` (a list of at most 20 names) only when `CommitChecks.unproven` is not empty, so GitHub's event is unchanged | section 5 |
 
 A GitHub run's events are byte-identical to today's.
 
@@ -349,6 +392,10 @@ A GitHub run's events are byte-identical to today's.
   keeps the project GUID), `pr_merge_state`, `fake_ado.FakeAdo.repos`.
 - A2's `ado_http.request`/`pages`, `AdoError` (`kind`, `status`), `ado_http.redact`, `doctor._ado_refusal`.
 - `ci_evidence.judge` and the row shapes it reads (unchanged).
+- `forge.Remote` (`host`, `org`, `project`) for `build_link`; `forge.Check` and `forge.HostError` (unchanged).
+- `CILane._pushed_sha()`, the `hitl_approved` cut `CILane._rounds` uses, `_ci_raise`, and `views.py`'s run summary.
+
+No other spec names a contract it needs from issue-158 yet (no "Contracts this module needs" row mentions it).
 
 ## Commands
 
@@ -513,6 +560,17 @@ sentinel token.
      (`why: early`), a refusal is `ci_queue_refused` with `early: true` and takes **no** fallback (publishing before
      `finish`'s audit is never done), and any failure is an event, never a stop, as `early_pr_failed` is today.
    - B: the early draft gets no CI on Azure Repos in A4; the playbook says so.
+
+**Resolved (2026-12-10, API review)**
+
+- Checked section 1–5 and 8 and C1–C6 against `forge.py`, `forge_azure.py`, `ado_http.AdoError`, `ci_lane.py` and
+  `ci_evidence.judge`; no new question. Made exact, with no decision record changed: every `azure_checks` signature
+  (C2), `policy` taking the build's `result` and a failed build read being `pending` (never a pass, as `checks_at`'s
+  unreadable side is), `status_checks` (newest per name), `to_queue`'s `queued` as evaluation ids since the step's
+  last `hitl_approved`, `other_rows`/`waiting_line` over the `ci_policies` rows, `requeue` returning
+  `forge.Requeue(verdict, status)` so `ci_queue_refused.status` has a source, `checks`' raise rule, the builds query
+  and that a failed evaluations read makes `check_runs` `None`, and the `CommitChecks` unpacking at
+  `ci_lane.py:361` that the new `unproven` field breaks. Open Questions 1 and 2 stay for the grilling step.
 
 ## Next step
 
