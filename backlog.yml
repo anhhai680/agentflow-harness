@@ -328,3 +328,7 @@ items:
     title: "GitHub issue #156"
     status: done
     issue: 156
+  - id: issue-157
+    title: "GitHub issue #157"
+    status: ready
+    issue: 157
