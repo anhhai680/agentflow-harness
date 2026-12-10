@@ -823,15 +823,14 @@ def test_start_refuses_a_parked_repository(pipe, monkeypatch):
     nothing_created(pipe)
 
 
-def test_start_refuses_azure_repos_with_not_yet(pipe, monkeypatch):
-    from agentflow.integrations import NOT_YET_FORGE
-    from agentflow.pipeline import StartRefused
+def test_start_accepts_azure_repos_with_a_connection(pipe, monkeypatch):
+    from agentflow.pipeline import start_refusal
 
     azure_pipe(pipe, monkeypatch, AZURE_CONNECTION)
-    with pytest.raises(StartRefused) as refused:
-        begin(pipe)
-    assert refused.value.line == NOT_YET_FORGE
-    nothing_created(pipe)
+    assert pipe.cfg.hosts.forge == "azure_repos"
+    assert start_refusal(pipe.cfg, pipe.root, {"module": "demo"}) is None
+    run = begin(pipe)  # no StartRefused: the run starts
+    assert run.state["status"]
 
 
 def test_start_refuses_issue_on_boards(pipe, monkeypatch, gh):

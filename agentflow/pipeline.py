@@ -167,7 +167,7 @@ def _free_branch(repo: Path, name: str) -> str:
 
 class StartRefused(Exception):
     """A run, dry run or explain was refused before anything existed: `line` is the one fixed sentence to print
-    (`integrations.PARKED_LINE`, `NO_CONNECTION_LINE`, `NOT_YET_FORGE` or `NOT_YET_ISSUE`). The CLI exits 2."""
+    (`integrations.PARKED_LINE`, `NO_CONNECTION_LINE` or `NOT_YET_ISSUE`). The CLI exits 2."""
 
     def __init__(self, line: str) -> None:
         super().__init__(line)
@@ -177,7 +177,7 @@ class StartRefused(Exception):
 def start_refusal(cfg: Config, repo: Path, params: dict) -> str | None:
     """Why a run for `repo` may not start now, or None. A repository whose host is off or has no connection is
     parked (`integrations_run.parked`, read from the user file now); one whose pair this release does not run yet
-    (`integrations.not_yet`: an Azure Repos forge, or `--issue` on an Azure Boards tracker) gets that line. It fails
+    (`integrations.not_yet`: `--issue` on an Azure Boards tracker) gets that line. It fails
     closed: a user file that cannot be read refuses the start with the reason. Pure of side effects."""
     try:
         found = integrations_run.parked(cfg, repo)

@@ -447,14 +447,36 @@ def test_for_repo_github_off_raises_host_off(tmp_path):
     assert isinstance(caught.value, forge.HostError)
 
 
-def test_for_repo_azure_repos_not_yet(tmp_path):
-    from agentflow import integrations
+def test_for_repo_returns_a_new_azure_forge(tmp_path):
+    from agentflow import forge_azure, integrations
 
     on = _cfg(azure=True, forge_key="azure_repos", tracker_key="azure_boards")
-    with pytest.raises(forge.HostError) as caught:
-        forge.for_repo(tmp_path, on)
-    assert not isinstance(caught.value, integrations.HostOff)
-    assert str(caught.value) == integrations.NOT_YET_FORGE
+    first, second = forge.for_repo(tmp_path, on), forge.for_repo(tmp_path, on)
+    assert isinstance(first, forge_azure.AzureForge) and isinstance(second, forge_azure.AzureForge)
+    assert first is not second
+    assert first.name == second.name == "azure_repos"
     with pytest.raises(integrations.HostOff) as off:
         forge.for_repo(tmp_path, _cfg(azure=False, forge_key="azure_repos", tracker_key="azure_boards"))
     assert off.value.host == "azure_devops"
+
+
+def test_for_repo_with_azure_off_imports_nothing():
+    code = (
+        "import sys, tempfile\n"
+        "from pathlib import Path\n"
+        "from types import SimpleNamespace\n"
+        "from agentflow import forge, integrations\n"
+        "cfg = SimpleNamespace(switches=integrations.Switches(True, False), hosts=integrations.Hosts('azure_repos', 'azure_boards'))\n"
+        "try:\n"
+        "    forge.for_repo(Path(tempfile.gettempdir()), cfg)\n"
+        "except integrations.HostOff:\n"
+        "    pass\n"
+        "else:\n"
+        "    raise SystemExit('no HostOff')\n"
+        "loaded = sorted(m for m in ('agentflow.forge_azure', 'agentflow.ado_http', 'agentflow.ado_auth') if m in sys.modules)\n"
+        "print(loaded)\n"
+    )
+    done = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(ENGINE_PARENT)!r})\n" + code],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "[]"

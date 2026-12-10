@@ -67,7 +67,6 @@ PARKED_LINE: dict[str, str] = {
 NO_CONNECTION_LINE = (
     "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
 )
-NOT_YET_FORGE = "Azure Repos runs are not supported yet; they arrive in a later release."
 NOT_YET_ISSUE = "Reading Azure Boards work items arrives in a later release."
 BOTH_OFF = "At least one integration must stay on."
 NOT_YET_FINDINGS = "Filing findings as Azure Boards work items arrives in a later release; use `human` or `carry`."
@@ -119,9 +118,8 @@ def verdict(hosts: Hosts, switches: Switches, connection: Connection | None) -> 
 
 
 def not_yet(hosts: Hosts, issue: bool) -> str | None:
-    """The line for a pair A2 does not run yet; callers ask only after `verdict` is `Usable`."""
-    if hosts.forge == "azure_repos":
-        return NOT_YET_FORGE
+    """The line for a pair this release does not run yet (`--issue` on an Azure Boards tracker); callers ask only
+    after `verdict` is `Usable`."""
     if hosts.tracker == "azure_boards" and issue:
         return NOT_YET_ISSUE
     return None

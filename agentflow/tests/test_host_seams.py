@@ -313,3 +313,45 @@ def test_for_repo_stays_pure(name):
     assert not [m for m in top if m in ("agentflow.forge_github", "agentflow.tracker_github", "subprocess", "os",
                                         "socket")]
     assert "agentflow.integrations" not in top
+
+
+# -- the Azure client is imported only where a host needs it (issue-157) -----------------------------------------------
+
+AZURE_CLIENT = {"ado_http", "ado_auth"}
+AZURE_CLIENT_IMPORTERS = {"doctor.py", "integrations_view.py", "forge_azure.py", "git_auth.py"}
+AZURE_CLIENT_REQUIRED = {"doctor.py", "integrations_view.py", "forge_azure.py"}  # git_auth.py arrives with the push slice
+
+
+def _imports_azure_client(tree: ast.Module) -> bool:
+    """Any `import`/`from ... import` of `ado_http` or `ado_auth`, at the top level or inside a function."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(a.name.split(".")[-1] in AZURE_CLIENT for a in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom):
+            if (node.module or "").split(".")[-1] in AZURE_CLIENT:
+                return True
+            if (node.module or "") in ("agentflow", "") and any(a.name in AZURE_CLIENT for a in node.names):
+                return True
+    return False
+
+
+def test_only_these_modules_import_the_azure_client():
+    found = {
+        path.name
+        for path in _engine_modules()
+        if path.name not in {"ado_http.py", "ado_auth.py"} and _imports_azure_client(ast.parse(path.read_text(encoding="utf-8")))
+    }
+    assert found <= AZURE_CLIENT_IMPORTERS, found - AZURE_CLIENT_IMPORTERS
+    assert AZURE_CLIENT_REQUIRED <= found, AZURE_CLIENT_REQUIRED - found
+
+
+def test_the_azure_import_scan_sees_a_function_level_import():
+    assert _imports_azure_client(ast.parse("def f():\n    from agentflow import ado_http"))
+    assert _imports_azure_client(ast.parse("import agentflow.ado_auth"))
+    assert not _imports_azure_client(ast.parse("from agentflow import forge"))
+
+
+def test_the_azure_forge_runs_no_gh():
+    assert "forge_azure.py" not in ALLOWED
+    path = ENGINE / "forge_azure.py"
+    assert violations(path, path.read_text(encoding="utf-8")) == []

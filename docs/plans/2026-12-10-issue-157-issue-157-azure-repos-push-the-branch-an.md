@@ -265,7 +265,7 @@ Expected: PASS; `All checks passed!`
 - Consumes: `forge_azure.forge_for`.
 - Produces: `forge.for_repo(repo, cfg)` → `forge_azure.forge_for(Path(repo), cfg)` for `azure_repos` with Azure on (a new object per call); `integrations.not_yet(hosts, issue)` → `NOT_YET_ISSUE` for an `azure_boards` tracker with `issue`, else None.
 
-- [ ] **Step 1: Write and edit the tests**
+- [x] **Step 1: Write and edit the tests**
   - `test_forge.py`: replace the `NOT_YET_FORGE` assertion (line 441) with `test_for_repo_returns_a_new_azure_forge` — two calls give two `AzureForge` objects with `name == "azure_repos"`; with Azure off still `HostOff`; `test_for_repo_with_azure_off_imports_nothing` — `forge_azure`, `ado_http`, `ado_auth` not in `sys.modules` after a `HostOff`.
   - `test_integrations.py`: drop the `NOT_YET_FORGE` import and lines 94–95, 110; `not_yet(Hosts("azure_repos","azure_boards"), issue=False) is None`, `issue=True → NOT_YET_ISSUE`; `not hasattr(integrations, "NOT_YET_FORGE")`.
   - `test_pipeline.py:826-834` → `test_start_accepts_azure_repos_with_a_connection`: the run starts (no `StartRefused`); `test_switches.py:274-275` and `test_dashboard.py:4852-4860`: the start is no longer refused with that line (assert the queue/start/dashboard path accepts it, or refuses only with `NOT_YET_ISSUE` where an `--issue` is given — read each test and keep its other assertions).
@@ -273,14 +273,14 @@ Expected: PASS; `All checks passed!`
   - `graph_runs` test: `test_azure_pr_node_keeps_its_url` — a run log with an Azure `pr_opened` URL builds a `pr` node whose url is kept (both forms), a hostile one is `""`.
   - `test_host_seams.py`: `test_only_these_modules_import_the_azure_client` — `ast` scan of engine modules importing `ado_http` or `ado_auth` (top level or inside a function) equals `{"doctor.py", "integrations_view.py", "forge_azure.py", "git_auth.py"}` (plus the two modules themselves if they import each other); `forge_azure.py` runs no `gh` (it is not in `ALLOWED` and the existing gh scan passes).
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_forge.py agentflow/tests/test_integrations.py agentflow/tests/test_host_seams.py`
 Expected: FAIL (`for_repo` still raises `NOT_YET_FORGE`).
 
-- [ ] **Step 3: Implement** spec §1: in `for_repo`, after the `HostOff` check, `from agentflow import forge_azure` and `return forge_azure.forge_for(Path(repo), cfg)`; remove `NOT_YET_FORGE` and its branch in `not_yet`; update the two docstrings. `views.py` and `graph_runs.py` need no change.
+- [x] **Step 3: Implement** spec §1: in `for_repo`, after the `HostOff` check, `from agentflow import forge_azure` and `return forge_azure.forge_for(Path(repo), cfg)`; remove `NOT_YET_FORGE` and its branch in `not_yet`; update the two docstrings. `views.py` and `graph_runs.py` need no change.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_forge.py agentflow/tests/test_integrations.py agentflow/tests/test_host_seams.py agentflow/tests/test_pipeline.py agentflow/tests/test_switches.py <the _pr_link and graph_runs test files>` then `PYTEST agentflow/tests/test_dashboard.py -k "start or azure"` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
