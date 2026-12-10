@@ -554,7 +554,7 @@ class CILane:
         host, sha = self._forge(), self._pushed_sha()
         try:
             due = [p for p in host.policies(self.worktree, url) or []
-                   if p.kind == "build" and p.state != "skipping" and p.name in names]
+                   if p.kind == azure_checks.BUILD_KIND and p.state != "skipping" and p.name in names]
             for one in {p.evaluation: p for p in due}.values():
                 if host.requeue(self.worktree, url, one.evaluation).verdict == "queued":
                     self.run.emit("ci_queued", key=key, sha=sha, evaluation=one.evaluation, name=one.name, why="rerun")

@@ -24,6 +24,7 @@ from typing import Literal
 from agentflow import forge
 from agentflow.ci_evidence import _text
 
+BUILD_KIND = "build"  # a `Policy.kind`: a build validation policy (not a pipeline phase)
 BUILD_POLICY = "0609b952-1397-4640-95ec-e00a01b2c241"
 STATUS_POLICY = "cbdc66da-9728-4af8-aada-9a5a32e4a226"
 PARAMETERS_MAX = 64 * 1024
