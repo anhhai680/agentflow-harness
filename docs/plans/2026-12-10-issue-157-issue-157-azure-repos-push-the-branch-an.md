@@ -71,7 +71,7 @@ C1–C8 are exact and not repeated. Plan-level additions, none a route, model or
 - Consumes: nothing.
 - Produces: C3 exactly. `units(text) = len(text.encode("utf-16-le")) // 2`.
 
-- [ ] **Step 1: Write the failing tests** in `test_pr_fit.py` (a small helper `body(preamble, *sections)` joins `"## S<i>\n" + text` blocks):
+- [x] **Step 1: Write the failing tests** in `test_pr_fit.py` (a small helper `body(preamble, *sections)` joins `"## S<i>\n" + text` blocks):
   - `test_pointer_and_limit_are_the_spec_values` — `DESCRIPTION_MAX == 4000`; `POINTER == "Full description in the first comment."`.
   - `test_units_counts_utf16` — `units("abc") == 3`, `units("é") == 1`, `units("😀") == 2`, `units("") == 0`.
   - `test_a_body_that_fits_is_unchanged` — `fit(b, 4000) == (b, False)` for a 4000-unit body and for `""`.
@@ -86,14 +86,14 @@ C1–C8 are exact and not repeated. Plan-level additions, none a route, model or
   - `test_never_exceeds_the_limit_property` — `random.Random(157)`, 500 generated bodies (random preambles, 0–20 sections, ASCII, `é` and `😀`, lines of 0–300 chars), limits from `units(POINTER)+2` to 5000: `units(fit(b, n)[0]) <= n` and `cut == (text != b)`.
   - `test_module_is_pure` — `ast` over `pr_fit.py`: no import of `os`, `subprocess`, `socket`, `time`, `pathlib`, `urllib`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_pr_fit.py`
 Expected: FAIL, `ModuleNotFoundError: agentflow.pr_fit`.
 
-- [ ] **Step 3: Implement `pr_fit.py`** with spec §3's rule. Split by lines (`splitlines(keepends=True)`): the preamble is every line before the first line starting `## `; a section runs from one such line to the next. `room = limit - units("\n\n" + POINTER)`. Keep the preamble whole if it fits in `room` (else its whole lines that fit; if not even its first line fits, that line cut char by char while the units fit, which never splits a surrogate pair), then whole sections while the next fits, stopping at the first that does not. Return `kept.rstrip("\n") + "\n\n" + POINTER, True`.
+- [x] **Step 3: Implement `pr_fit.py`** with spec §3's rule. Split by lines (`splitlines(keepends=True)`): the preamble is every line before the first line starting `## `; a section runs from one such line to the next. `room = limit - units("\n\n" + POINTER)`. Keep the preamble whole if it fits in `room` (else its whole lines that fit; if not even its first line fits, that line cut char by char while the units fit, which never splits a surrogate pair), then whole sections while the next fits, stopping at the first that does not. Return `kept.rstrip("\n") + "\n\n" + POINTER, True`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_pr_fit.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
