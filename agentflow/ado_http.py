@@ -149,10 +149,14 @@ def _forms(token: str) -> list[str]:
     return [form for form in forms if form]
 
 
-def _redact(text: str, token: str) -> str:
+def redact(text: str, token: str) -> str:
+    """`text` with the token and its base64 forms replaced by `[redacted]`."""
     for form in _forms(token):
         text = text.replace(form, _REDACTED)
     return text
+
+
+_redact = redact  # A2's name
 
 
 def _depth_ok(data: object) -> bool:

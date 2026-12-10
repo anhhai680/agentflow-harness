@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import subprocess
 import threading
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, unquote
 
@@ -25,7 +28,8 @@ USER_ID = "3b2a1c0d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"  # the authenticated user: the 
 OTHER_USER = (
     "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"  # someone else, for a test of a PR or a thread that is not the runner's
 )
-DESCRIPTION_UNITS = 4000  # Azure's limit on a pull request description, in UTF-16 code units
+GIT_PREFIX = "/contoso/Fabrikam/_git/repo/"  # where `FakeAdo.serve_git` serves its repository
+DESCRIPTION_UNITS = 4000 # Azure's limit on a pull request description, in UTF-16 code units
 
 
 def env(fake: "FakeAdo") -> dict[str, str]:
@@ -213,6 +217,7 @@ class FakeAdo:
         self._replies: dict[tuple[str, str], list[_Reply]] = {}
         self._once: dict[tuple[str, str], list[_Reply]] = {}
         self._state: ReposState | None = None
+        self._git: tuple[Path, str | None] | None = None
         self._requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
@@ -261,6 +266,13 @@ class FakeAdo:
         self._state = ReposState(org, project, name, head)
         return self._state
 
+    def serve_git(self, bare: Path, *, auth: str | None) -> str:
+        """Serve the bare repository `bare` over smart HTTP at `/contoso/Fabrikam/_git/repo/` (`git http-backend` as a
+        CGI, receive-pack on). With `auth`, a request whose `Authorization` header is not exactly it gets a 401 with no
+        body. Returns the remote URL. Requests are recorded like the REST ones."""
+        self._git = (Path(bare), auth)
+        return f"http://127.0.0.1:{self.port}/contoso/Fabrikam/_git/repo"
+
     def _take(self, method: str, path: str) -> _Reply | None:
         with self._lock:
             queue = self._replies.get((method, path))
@@ -282,10 +294,63 @@ class FakeAdo:
             def log_message(self, format: str, *args: object) -> None:  # silence the test output
                 return
 
+            def _chunked(self) -> bytes:
+                data = b""
+                while True:
+                    size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    if size == 0:
+                        while self.rfile.readline().strip():  # the trailers, up to the blank line
+                            pass
+                        return data
+                    data += self.rfile.read(size)
+                    self.rfile.readline()
+
+            def _git(self, rest: str, query: str, raw: bytes) -> None:
+                """One smart-HTTP request, answered by `git http-backend` run as a CGI (never by a REST route)."""
+                assert fake._git is not None
+                bare, auth = fake._git
+                if auth is not None and self.headers.get("Authorization") != auth:
+                    self.send_response(401)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                cgi = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+                cgi.update(
+                    GIT_PROJECT_ROOT=str(bare.parent),
+                    GIT_HTTP_EXPORT_ALL="1",
+                    REMOTE_USER="agentflow",
+                    REQUEST_METHOD=self.command,
+                    PATH_INFO=f"/{bare.name}/{rest}",
+                    QUERY_STRING=query,
+                    CONTENT_TYPE=self.headers.get("Content-Type", ""),
+                    CONTENT_LENGTH=str(len(raw)),
+                    HTTP_CONTENT_ENCODING=self.headers.get("Content-Encoding", ""),
+                    GIT_CONFIG_NOSYSTEM="1",
+                )
+                done = subprocess.run(["git", "http-backend"], input=raw, env=cgi, capture_output=True)
+                head, _, body = done.stdout.partition(b"\r\n\r\n")
+                status, headers = 200, []
+                for line in head.decode("utf-8", "replace").splitlines():
+                    name, _, value = line.partition(":")
+                    if name.lower() == "status":
+                        status = int(value.split()[0])
+                    elif name:
+                        headers.append((name, value.strip()))
+                self.send_response(status)
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
             def _serve(self) -> None:
                 path, _, query = self.path.partition("?")
-                length = min(int(self.headers.get("Content-Length") or 0), BODY_MAX)
-                text = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+                if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+                    raw = self._chunked()
+                else:
+                    length = min(int(self.headers.get("Content-Length") or 0), BODY_MAX)
+                    raw = self.rfile.read(length) if length else b""
+                text = raw.decode("utf-8", "replace")
                 request = {
                     "method": self.command,
                     "path": path,
@@ -295,6 +360,9 @@ class FakeAdo:
                     "headers": {name.lower(): value for name, value in self.headers.items()},
                 }
                 fake._record(request)
+                if fake._git is not None and path.startswith(GIT_PREFIX):
+                    self._git(path[len(GIT_PREFIX) :], query, raw)
+                    return
                 scripted = fake._take(self.command, path)
                 if scripted is None and fake._state is not None:
                     scripted = fake._state.handle(self.command, path, query, text)

@@ -303,7 +303,7 @@ Expected: PASS; `All checks passed!`
   - C5: `ado_auth.git_env(conn, token, index: int = 0)`; `ado_http.redact(text: str, token: str) -> str` (`_redact = redact` kept).
   - `FakeAdo.serve_git(bare: Path, *, auth: str | None) -> str`: serves `/<org>/<project>/_git/<name>/…` (`info/refs`, `git-upload-pack`, `git-receive-pack`) by running `git http-backend` as CGI (`GIT_PROJECT_ROOT=bare.parent`, `PATH_INFO=/<bare.name>/<rest>`, `GIT_HTTP_EXPORT_ALL=1`, `REMOTE_USER=agentflow` so receive-pack is on); a request whose `Authorization` header is not exactly `auth` (when `auth` is set) gets 401 with no body; returns the remote URL `http://127.0.0.1:<port>/contoso/Fabrikam/_git/repo`. Requests are recorded like REST ones.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_ado_auth.py`: `test_git_env_index_zero_is_unchanged` — `git_env(conn, t) == git_env(conn, t, 0)` and equals A2's three keys byte for byte; `test_git_env_index` — `index=2` → `GIT_CONFIG_COUNT == "3"`, `GIT_CONFIG_KEY_2`, `GIT_CONFIG_VALUE_2`, no `_0` keys.
   - `test_ado_http.py`: `test_redact_is_public` — `ado_http.redact(f"x {SENTINEL} y", SENTINEL) == "x [redacted] y"`; `ado_http._redact is ado_http.redact`.
   - `test_git_auth.py` (unit; `token` monkeypatched to a recorder returning `SENTINEL`):
@@ -322,14 +322,14 @@ Expected: PASS; `All checks passed!`
     - `test_git_auth_imports_azure_only_inside_env_for` — `ast`: no module-level import of `ado_auth` or `ado_http`.
   - `test_git_auth.py`, **the push acceptance test** `test_push_with_pat_reaches_a_remote_that_requires_the_header` (skip when `git http-backend` is not found under `git --exec-path`): a bare repo served by `fake.serve_git(bare, auth="Basic " + b64(":" + SENTINEL))`; a clone-like work repo whose real `origin` is that URL, `credential.helper` set to `""` locally, `GIT_TERMINAL_PROMPT=0`; `_origin_url` patched to `AZURE_ORIGIN`; user file with `git_auth: pat`. Without the header (`git push` run directly) the push fails; `gitops.push(repo, "main")` succeeds and the bare repo has the commit. `subprocess.run`/`subprocess.Popen` wrapped to record every argv: no recorded argv leaks; `.git/config` of the work repo and the bare repo do not leak; `os.environ` holds no `GIT_CONFIG_*`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_git_auth.py agentflow/tests/test_ado_auth.py agentflow/tests/test_ado_http.py`
 Expected: FAIL, `ModuleNotFoundError: agentflow.git_auth` (and the C5 cases).
 
-- [ ] **Step 3: Implement** C5, `git_auth.py` per spec §8 (checks in the order: switch, origin parse and `urlsplit(url).scheme == "https"`, connection match, `git_auth == "pat"`, `GIT_CONFIG_COUNT` from `os.environ` matching `(0|[1-9][0-9]{0,2})`, then the token), the seam key rewrite, `redact`, and `FakeAdo.serve_git`. `gitops.push` already uses no env; until Task 7 the acceptance test reaches `env_for` only through Task 7's wiring, so write it now and mark it `@pytest.mark.xfail(strict=True, reason="wired in Task 7")`; Task 7 removes the mark.
+- [x] **Step 3: Implement** C5, `git_auth.py` per spec §8 (checks in the order: switch, origin parse and `urlsplit(url).scheme == "https"`, connection match, `git_auth == "pat"`, `GIT_CONFIG_COUNT` from `os.environ` matching `(0|[1-9][0-9]{0,2})`, then the token), the seam key rewrite, `redact`, and `FakeAdo.serve_git`. `gitops.push` already uses no env; until Task 7 the acceptance test reaches `env_for` only through Task 7's wiring, so write it now and mark it `@pytest.mark.xfail(strict=True, reason="wired in Task 7")`; Task 7 removes the mark.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_git_auth.py agentflow/tests/test_ado_auth.py agentflow/tests/test_ado_http.py agentflow/tests/test_doctor.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS (the acceptance test XFAIL); `All checks passed!`
