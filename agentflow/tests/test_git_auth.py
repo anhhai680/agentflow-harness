@@ -15,7 +15,8 @@ from pathlib import Path
 import pytest
 from conftest import user_config_file
 
-from agentflow import ado_auth, git_auth, gitops, integrations, integrations_run
+from agentflow import ado_auth, claims, git_auth, gitops, integrations, integrations_run
+from agentflow.gitops import GitError
 from agentflow.tests import fake_ado
 from agentflow.tests.fake_ado import SENTINEL, FakeAdo, leaks
 
@@ -328,10 +329,150 @@ def test_the_header_env_reaches_a_remote_that_requires_it(served, monkeypatch):
     _leaks_nowhere(served)
 
 
-@pytest.mark.xfail(strict=True, reason="wired in Task 7")
 def test_push_with_pat_reaches_a_remote_that_requires_the_header(served, monkeypatch):
     assert git(served.work, "push", "origin", "main", check=False).returncode != 0
     with _recording(monkeypatch, served.argvs):
         gitops.push(served.work, "main")
     assert git(served.bare, "rev-parse", "refs/heads/main").stdout.strip() == served.sha
     _leaks_nowhere(served)
+
+
+# ---------------------------------------------------------------- every runner-owned origin call (Task 7)
+
+MARKER = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "agentflow.test", "GIT_CONFIG_VALUE_0": "1"}
+NETWORK = {"push", "fetch", "pull", "ls-remote"}
+
+
+class Spy:
+    """`git_auth.env_for` and `subprocess.run` replaced by recorders: the repos `env_for` was asked for, and each
+    `(argv, env)` a git process was started with."""
+
+    def __init__(self, monkeypatch, result):
+        self.asked: list[Path] = []
+        self.runs: list[tuple[list[str], dict[str, str] | None]] = []
+        real_run = subprocess.run
+
+        def env_for(repo):
+            self.asked.append(Path(repo))
+            if isinstance(result, Exception):
+                raise result
+            return dict(result)
+
+        def run(argv, *args, **kwargs):
+            self.runs.append(([str(part) for part in argv], kwargs.get("env")))
+            return real_run(argv, *args, **kwargs)
+
+        monkeypatch.setattr(git_auth, "env_for", env_for)
+        monkeypatch.setattr(subprocess, "run", run)
+
+    def network(self) -> list[tuple[list[str], dict[str, str] | None]]:
+        return [(argv, env) for argv, env in self.runs if NETWORK & set(argv)]
+
+
+def _origin_calls(flow_repo, monkeypatch):
+    """Each runner-owned origin call, as a thunk, against `flow_repo`'s real (local) `origin`."""
+    root = flow_repo.root
+    sha = git(root, "rev-parse", "HEAD").stdout.strip()
+    git(root, "push", "-q", "origin", f"{sha}:refs/heads/gone")  # the branch `delete_remote_branch` removes
+    name = "refs/agentflow/claims/x"
+    return [
+        ("push", lambda: gitops.push(root, "next")),
+        ("push sha", lambda: gitops.push(root, "next", sha)),
+        ("delete", lambda: gitops.delete_remote_branch(root, "gone", "main")),
+        ("pull_base", lambda: gitops.pull_base(root, "main")),
+        ("sync checked out", lambda: gitops.sync_branch(root, "next")),
+        ("sync other", lambda: gitops.sync_branch(root, "main")),
+        ("fetch_remote_branch", lambda: gitops.fetch_remote_branch(root, "main")),
+        ("base_contained", lambda: gitops.base_contained(root, "main", sha)),
+        ("claims push", lambda: claims._push(root, name, "", sha)),
+        ("claims ls-remote", lambda: claims._ls_remote(root, name)),
+        ("claims fetch", lambda: claims._fetch(root, {"x": name})),
+    ]
+
+
+def test_every_origin_call_takes_env_for(flow_repo, monkeypatch):
+    monkeypatch.setenv("AGENTFLOW_TEST_KEEP", "kept")
+    calls = _origin_calls(flow_repo, monkeypatch)
+    for label, call in calls:
+        spy = Spy(monkeypatch, MARKER)
+        call()
+        assert spy.asked, label
+        assert all(path == flow_repo.root for path in spy.asked), label
+        network = spy.network()
+        assert network, label
+        for argv, env in network:
+            assert env is not None, (label, argv)
+            assert {name: env.get(name) for name in MARKER} == MARKER, (label, argv)
+            assert env.get("AGENTFLOW_TEST_KEEP") == "kept", (label, argv)
+
+
+def _verb_functions(path: Path) -> set[str]:
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if any(isinstance(sub, ast.Constant) and sub.value in NETWORK for sub in ast.walk(node)):
+                found.add(node.name)
+    return found
+
+
+def test_origin_calls_are_listed():
+    root = Path(gitops.__file__).parent
+    assert _verb_functions(root / "gitops.py") == {
+        "push", "delete_remote_branch", "pull_base", "sync_branch", "fetch_remote_branch"}
+    assert _verb_functions(root / "claims.py") == {"_push", "_ls_remote", "_fetch"}
+
+
+def test_env_for_failure_keeps_each_contract(flow_repo, monkeypatch):
+    root = flow_repo.root
+    sha = git(root, "rev-parse", "HEAD").stdout.strip()
+    spy = Spy(monkeypatch, GitError("x"))
+    with pytest.raises(GitError):
+        gitops.push(root, "next")
+    with pytest.raises(GitError):
+        gitops.push(root, "next", sha)
+    with pytest.raises(GitError):
+        gitops.pull_base(root, "main")
+    with pytest.raises(GitError):
+        gitops.delete_remote_branch(root, "gone", "main")
+    assert gitops.sync_branch(root, "next").startswith("could not update")
+    assert gitops.sync_branch(root, "main").startswith("could not update")
+    assert gitops.fetch_remote_branch(root, "main") is False
+    assert gitops.base_contained(root, "main", sha) is False
+    with pytest.raises(claims.Unreachable, match="could not reach origin: x"):
+        claims._ls_remote(root, "refs/agentflow/claims/x")
+    with pytest.raises(claims.Unreachable):
+        claims._push(root, "refs/agentflow/claims/x", "", sha)
+    assert claims._fetch(root, {"x": "refs/agentflow/claims/x"}) is None
+    assert spy.runs == []
+
+
+def test_git_error_text_is_redacted(flow_repo, monkeypatch):
+    root = flow_repo.root
+    leaky = f"fatal: Authorization: Basic {B64} and {SENTINEL}"
+    header = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraheader",
+              "GIT_CONFIG_VALUE_0": f"Authorization: Basic {B64}"}
+    Spy(monkeypatch, header)
+    real_run = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        if NETWORK & set(map(str, argv)):
+            if kwargs.get("check"):
+                raise subprocess.CalledProcessError(1, argv, output="", stderr=leaky)
+            return subprocess.CompletedProcess(argv, 1, "", leaky)
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    for raising in (lambda: gitops.push(root, "next"),
+                    lambda: gitops.delete_remote_branch(root, "gone", "main"),
+                    lambda: gitops.pull_base(root, "main")):
+        with pytest.raises(GitError) as caught:
+            raising()
+        assert not leaks(str(caught.value)), caught.value
+    assert not leaks(gitops.sync_branch(root, "next"))
+    assert not leaks(gitops.sync_branch(root, "main"))
+    proc = claims._push(root, "refs/agentflow/claims/x", "", "0" * 40)
+    assert proc.returncode != 0
+    assert not leaks(claims._detail(proc))
+    with pytest.raises(claims.Unreachable) as caught:
+        claims._ls_remote(root, "refs/agentflow/claims/x")
+    assert not leaks(str(caught.value))

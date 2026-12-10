@@ -348,21 +348,21 @@ Expected: PASS (the acceptance test XFAIL); `All checks passed!`
 - Consumes: `git_auth.env_for`, `git_auth.redact`.
 - Produces: no new name. `gitops._origin_env(repo: Path, base: Mapping[str, str]) -> dict[str, str]` (private: `{**base, **git_auth.env_for(repo)}`, imports `git_auth` inside the function) and `claims._origin_env(repo) -> dict[str, str]` (private: `git_auth.env_for(repo)`, a `GitError` becomes `Unreachable(f"could not reach origin: {exc}")`).
 
-- [ ] **Step 1: Write the failing tests** in `test_git_auth.py`:
+- [x] **Step 1: Write the failing tests** in `test_git_auth.py`:
   - `test_every_origin_call_takes_env_for` — `git_auth.env_for` monkeypatched to return `{"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "agentflow.test", "GIT_CONFIG_VALUE_0": "1"}` and record its `repo`; `subprocess.run` wrapped to record `(argv, env)`; call each of `gitops.push` (both forms), `delete_remote_branch`, `pull_base`, `sync_branch` (checked-out and not), `fetch_remote_branch`, `base_contained`, `claims._push`, `claims._ls_remote`, `claims._fetch` against the `flow_repo` origin: every recorded argv that holds `push`, `fetch`, `pull` or `ls-remote` has the marker trio in its env and the developer's own env otherwise intact.
   - `test_origin_calls_are_listed` — `ast` over `gitops.py` and `claims.py`: the functions whose body holds a string literal `"push"`, `"fetch"`, `"pull"` or `"ls-remote"` are exactly `{"push", "delete_remote_branch", "pull_base", "sync_branch", "fetch_remote_branch"}` and `{"_push", "_ls_remote", "_fetch"}` (a new origin call fails here until it is wired and listed).
   - `test_env_for_failure_keeps_each_contract` — `env_for` raising `GitError("x")`: `push`/`pull_base`/`delete_remote_branch` raise `GitError`; `sync_branch` returns a line starting `could not update`; `fetch_remote_branch` and `base_contained` return False; `claims._ls_remote` raises `Unreachable`; no git process started.
   - `test_git_error_text_is_redacted` — a `git push` that fails with stderr echoing the sentinel (a `pre-receive`-free trick: `subprocess.run` wrapper returning a `CalledProcessError` whose stderr holds `SENTINEL`) → the `GitError` text does not leak; the same for `claims._detail`.
   - Remove the `xfail` mark from `test_push_with_pat_reaches_a_remote_that_requires_the_header`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_git_auth.py`
 Expected: FAIL (no env carries the marker).
 
-- [ ] **Step 3: Implement** spec §8 "Which calls": each call's `env` is `{**<the env it uses today, or os.environ>, **git_auth.env_for(repo)}` (merged last); each `GitError`/line built from git's output passes through `git_auth.redact(text, env)`. `os.environ` is never written; `doctor` is unchanged.
+- [x] **Step 3: Implement** spec §8 "Which calls": each call's `env` is `{**<the env it uses today, or os.environ>, **git_auth.env_for(repo)}` (merged last); each `GitError`/line built from git's output passes through `git_auth.redact(text, env)`. `os.environ` is never written; `doctor` is unchanged.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_git_auth.py agentflow/tests/test_gitops.py agentflow/tests/test_claims.py agentflow/tests/test_sync.py` (use `ls agentflow/tests | grep -E "gitops|claims|sync"` for the exact names) then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
