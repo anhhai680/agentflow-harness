@@ -6,12 +6,12 @@ items:
   - id: doubt-review
     title: "Proposal: a doubt review of the spec and the plan before a human approves them"
     status: done
-    spec: docs/agentflow-doubt-review-proposal.md
+    spec: docs/proposals/agentflow-doubt-review-proposal.md
     plan: docs/plans/2026-11-13-doubt-review-pr1.md
   - id: harness
     title: "Proposal: from agentflow (fixed workflow) to an agent harness"
     status: done
-    spec: docs/agentflow-harness-proposal.md
+    spec: docs/proposals/agentflow-harness-proposal.md
     plan: docs/plans/2026-11-12-agentflow-harness-slice-es.md
   - id: backlog-file
     title: "Proposal: one `backlog.yml` for every backlog item, with each item's state on the Board"
@@ -81,7 +81,7 @@ items:
     plan: docs/plans/2026-11-28-knowledge-graph-k1.md
     title: "Proposal: a knowledge graph of the workspace's code and a context graph of its decisions"
     status: done
-    spec: docs/agentflow-knowledge-graph-proposal.md
+    spec: docs/proposals/agentflow-knowledge-graph-proposal.md
     depends_on: [workspace]
   - id: agentflow-knowledge-graph-k1b
     title: "Spec: knowledge graph slice K1b — C#, Java and Go, their manifests, and the coarse fallback"
@@ -114,7 +114,7 @@ items:
     depends_on: [knowledge-graph]
   - id: agentflow-knowledge-graph-k4
     plan: docs/plans/2026-12-02-agentflow-knowledge-graph-k4-issue-74-knowledge-graph-k4-precedents-o.md
-    spec: docs/agentflow-agentflow-knowledge-graph-k4-proposal.md
+    spec: docs/proposals/agentflow-agentflow-knowledge-graph-k4-proposal.md
     title: "Spec: knowledge graph slice K4 — precedents (observe mode)"
     status: done
     depends_on: [agentflow-knowledge-graph-k2]
@@ -122,7 +122,7 @@ items:
     notes: "Proposal §6. Ships autonomy.precedent off|observe only."
   - id: agentflow-knowledge-graph-k5
     plan: docs/plans/2026-12-02-agentflow-knowledge-graph-k5-issue-75-knowledge-graph-k5-precedents-a.md
-    spec: docs/agentflow-agentflow-knowledge-graph-k5-proposal.md
+    spec: docs/proposals/agentflow-agentflow-knowledge-graph-k5-proposal.md
     title: "Spec: knowledge graph slice K5 — precedents, auto mode"
     status: done
     depends_on: [agentflow-knowledge-graph-k4]
@@ -130,7 +130,7 @@ items:
     notes: "Proposal §6. Conditional on K4's observed agreement on real runs."
   - id: agentflow-knowledge-graph-k6
     plan: docs/plans/2026-12-02-agentflow-knowledge-graph-k6-issue-76-knowledge-graph-k6-diagrams-and.md
-    spec: docs/agentflow-agentflow-knowledge-graph-k6-proposal.md
+    spec: docs/proposals/agentflow-agentflow-knowledge-graph-k6-proposal.md
     title: "Spec: knowledge graph slice K6 — diagrams and the Graph tab"
     status: done
     depends_on: [knowledge-graph, agentflow-knowledge-graph-k2, agentflow-knowledge-graph-k3a]
@@ -138,7 +138,7 @@ items:
     notes: "Proposal §7. Also takes the Graph tab's ask box (K7 spec Amendments, q2): K7 ships the CLI only."
   - id: agentflow-knowledge-graph-k7
     plan: docs/plans/2026-12-02-agentflow-knowledge-graph-k7-issue-77-knowledge-graph-k7-agentflow-as.md
-    spec: docs/agentflow-agentflow-knowledge-graph-k7-proposal.md
+    spec: docs/proposals/agentflow-agentflow-knowledge-graph-k7-proposal.md
     title: "Spec: knowledge graph slice K7 — agentflow ask"
     status: done
     depends_on: [agentflow-knowledge-graph-k2]
@@ -174,7 +174,7 @@ items:
     notes: "Spec §8 slice SU4: folders.py and the folders route, repos on /api/user-config (D17), repos_added/repos_dropped in the user preview, path lists, the folder browser, the default select. Security overlay (folders.py)."
   - id: agentflow-knowledge-graph-k8
     plan: docs/plans/2026-12-04-agentflow-knowledge-graph-k8-issue-78-knowledge-graph-k8-the-mcp-serv.md
-    spec: docs/agentflow-agentflow-knowledge-graph-k8-proposal.md
+    spec: docs/proposals/agentflow-agentflow-knowledge-graph-k8-proposal.md
     title: "Spec: knowledge graph slice K8 — the MCP server"
     status: done
     depends_on: [agentflow-knowledge-graph-k2, agentflow-knowledge-graph-k3a, agentflow-knowledge-graph-k6]
@@ -182,37 +182,37 @@ items:
     notes: "Proposal §13. Optional: built when asked for."
   - id: issue-79
     plan: docs/plans/2026-12-01-issue-79-issue-79-ship-auto-merge-the-pr-when-eve.md
-    spec: docs/agentflow-issue-79-proposal.md
+    spec: docs/proposals/agentflow-issue-79-proposal.md
     title: "GitHub issue #79"
     status: done
     issue: 79
   - id: issue-81
     plan: docs/plans/2026-12-02-issue-81-issue-81-review-phase-resolve-medium-hig.md
-    spec: docs/agentflow-issue-81-proposal.md
+    spec: docs/proposals/agentflow-issue-81-proposal.md
     title: "GitHub issue #81"
     status: done
     issue: 81
   - id: issue-84
     plan: docs/plans/2026-12-02-issue-84-issue-84-gates-verify-only-what-changed.md
-    spec: docs/agentflow-issue-84-proposal.md
+    spec: docs/proposals/agentflow-issue-84-proposal.md
     title: "GitHub issue #84"
     status: done
     issue: 84
   - id: issue-91
     plan: docs/plans/2026-12-04-issue-91-issue-91-gates-ci-s-full-suite-as-verify.md
-    spec: docs/agentflow-issue-91-proposal.md
+    spec: docs/proposals/agentflow-issue-91-proposal.md
     title: "GitHub issue #91"
     status: done
     issue: 91
   - id: issue-92
     plan: docs/plans/2026-12-04-issue-92-issue-92-ship-keep-a-run-s-ready-pr-merg.md
-    spec: docs/agentflow-issue-92-proposal.md
+    spec: docs/proposals/agentflow-issue-92-proposal.md
     title: "GitHub issue #92"
     status: done
     issue: 92
   - id: agentflow-knowledge-graph-k9
     plan: docs/plans/2026-12-05-agentflow-knowledge-graph-k9-agentflow-knowledge-graph-k9.md
-    spec: docs/agentflow-agentflow-knowledge-graph-k9-proposal.md
+    spec: docs/proposals/agentflow-agentflow-knowledge-graph-k9-proposal.md
     title: "Spec: knowledge graph slice K9 — follow an entry point through the code"
     status: done
     depends_on: [agentflow-knowledge-graph-k3c, agentflow-knowledge-graph-k6, agentflow-knowledge-graph-k8]
@@ -220,14 +220,14 @@ items:
   - id: agentflow-knowledge-graph-k9a-cs
     title: "Knowledge graph K9a-cs: the model, and its C# facts"
     status: done
-    spec: docs/agentflow-agentflow-knowledge-graph-k9-proposal.md
+    spec: docs/proposals/agentflow-agentflow-knowledge-graph-k9-proposal.md
     plan: docs/plans/2026-12-05-agentflow-knowledge-graph-k9a-cs.md
     depends_on: [agentflow-knowledge-graph-k9]
     notes: "Spec §1, §2, §4 for C#; Decisions 23 and 27 to 32. Security overlay (worker readers)."
   - id: agentflow-knowledge-graph-k9a-node
     title: "Knowledge graph K9a-node: TypeScript and JavaScript facts, and call resolution for them"
     status: done
-    spec: docs/agentflow-agentflow-knowledge-graph-k9-proposal.md
+    spec: docs/proposals/agentflow-agentflow-knowledge-graph-k9-proposal.md
     plan: docs/plans/2026-12-05-agentflow-knowledge-graph-k9a-node.md
     depends_on: [agentflow-knowledge-graph-k9a-cs]
     notes: "Spec §1, §2, §4 for TypeScript and JavaScript; Decisions 23 and 33 to 42. Security overlay (worker readers)."
@@ -247,37 +247,37 @@ items:
     notes: "K9 proposal §7 'In a prompt', Decisions 14 and 26. Card for define/plan, entry-point flows, 'Reached from' for review; 250 + 250 of 800 tokens. Plan with security-and-hardening (prompt boundary)."
   - id: issue-117
     plan: docs/plans/2026-12-06-issue-117-issue-117-knowledge-graph-k9d-flows-acro.md
-    spec: docs/agentflow-issue-117-proposal.md
+    spec: docs/proposals/agentflow-issue-117-proposal.md
     title: "GitHub issue #117"
     status: done
     issue: 117
   - id: issue-118
     plan: docs/plans/2026-12-06-issue-118-issue-118-knowledge-graph-k9v-k9e-the-ma.md
-    spec: docs/agentflow-issue-118-proposal.md
+    spec: docs/proposals/agentflow-issue-118-proposal.md
     title: "GitHub issue #118"
     status: done
     issue: 118
   - id: issue-116
     plan: docs/plans/2026-12-06-issue-116-issue-116-knowledge-graph-k9c-bindings-a.md
-    spec: docs/agentflow-issue-116-proposal.md
+    spec: docs/proposals/agentflow-issue-116-proposal.md
     title: "GitHub issue #116"
     status: done
     issue: 116
   - id: issue-133
     plan: docs/plans/2026-12-08-issue-133-issue-133-dashboard-header-split-it-into.md
-    spec: docs/agentflow-issue-133-proposal.md
+    spec: docs/proposals/agentflow-issue-133-proposal.md
     title: "GitHub issue #133"
     status: done
     issue: 133
   - id: issue-131
     plan: docs/plans/2026-12-08-issue-131-issue-131-knowledge-graph-k9e-the-domain.md
-    spec: docs/agentflow-issue-131-proposal.md
+    spec: docs/proposals/agentflow-issue-131-proposal.md
     title: "GitHub issue #131"
     status: done
     issue: 131
   - id: issue-109
     plan: docs/plans/2026-12-08-issue-109-issue-109-worktrees-remove-a-run-s-git-w.md
-    spec: docs/agentflow-issue-109-proposal.md
+    spec: docs/proposals/agentflow-issue-109-proposal.md
     title: "GitHub issue #109"
     status: done
     issue: 109
@@ -289,19 +289,19 @@ items:
     depends_on: [issue-133]
   - id: issue-149
     plan: docs/plans/2026-12-09-issue-149-issue-149-domain-view-show-each-entity-s.md
-    spec: docs/agentflow-issue-149-proposal.md
+    spec: docs/proposals/agentflow-issue-149-proposal.md
     title: "GitHub issue #149"
     status: done
     issue: 149
   - id: issue-148
     plan: docs/plans/2026-12-09-issue-148-issue-148-graph-tab-workspace-view-count.md
-    spec: docs/agentflow-issue-148-proposal.md
+    spec: docs/proposals/agentflow-issue-148-proposal.md
     title: "GitHub issue #148"
     status: done
     issue: 148
   - id: issue-146
     plan: docs/plans/2026-12-09-issue-146-issue-146-knowledge-graph-k9d-topology-r.md
-    spec: docs/agentflow-issue-146-proposal.md
+    spec: docs/proposals/agentflow-issue-146-proposal.md
     title: "GitHub issue #146"
     status: done
     issue: 146
@@ -314,23 +314,58 @@ items:
     title: "GitHub issue #145"
     status: done
     issue: 145
-    spec: docs/agentflow-issue-145-proposal.md
+    spec: docs/proposals/agentflow-issue-145-proposal.md
     plan: docs/plans/2026-12-09-issue-145-graph-index-c-and-typescript-c.md
   - id: issue-155
     plan: docs/plans/2026-12-09-issue-155-issue-155-host-seams-move-github-pr-ci-a.md
-    spec: docs/agentflow-issue-155-proposal.md
+    spec: docs/proposals/agentflow-issue-155-proposal.md
     title: "GitHub issue #155"
     status: done
     issue: 155
   - id: issue-156
     plan: docs/plans/2026-12-09-issue-156-issue-156-integrations-github-and-azure.md
-    spec: docs/agentflow-issue-156-proposal.md
+    spec: docs/proposals/agentflow-issue-156-proposal.md
     title: "GitHub issue #156"
     status: done
     issue: 156
   - id: issue-157
     plan: docs/plans/2026-12-10-issue-157-issue-157-azure-repos-push-the-branch-an.md
-    spec: docs/agentflow-issue-157-proposal.md
+    spec: docs/proposals/agentflow-issue-157-proposal.md
     title: "GitHub issue #157"
     status: done
     issue: 157
+  - id: invariant-checks
+    title: "Invariant checks: the engine's prose invariants as tests"
+    lane: feature
+    status: ready
+    spec: docs/specs/agentflow-invariant-checks.md
+  - id: feature-map
+    title: "Feature map: docs/feature-map.md of operator-facing capabilities, checked against flow.py's subcommands"
+    lane: feature
+    status: backlog
+    spec: docs/specs/agentflow-feature-map.md
+  - id: verify-proof
+    title: "Verify proof: check verify's evidence against what ran, and a proven obligation"
+    lane: feature
+    status: backlog
+    depends_on: [feature-map]
+  - id: retro-checks
+    title: "Retro checks: each lesson names its enforcement; non-prose ones become backlog items"
+    lane: feature
+    status: backlog
+    depends_on: [invariant-checks]
+  - id: merge-doors
+    title: "Merge doors: a revert-rate signal and path exclusions for ci.auto_merge"
+    lane: feature
+    status: backlog
+    depends_on: [verify-proof]
+  - id: cross-model-review
+    title: "Cross-model review: review on a different agent than build"
+    lane: feature
+    status: backlog
+    notes: "V2 of the slop-prevention map: deferred while Codex stays disabled"
+  - id: settings-gaps
+    title: "Settings gaps: a form field or protection for agents.claude.prices, ci.sync_rounds, checkpoints and lanes"
+    lane: feature
+    status: backlog
+    depends_on: [invariant-checks]
