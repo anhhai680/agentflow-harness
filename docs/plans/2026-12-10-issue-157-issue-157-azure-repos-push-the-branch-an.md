@@ -381,7 +381,7 @@ Expected: PASS; `All checks passed!`
 - Consumes: C1 (`work_item`, `body_thread`), `forge.AZURE_REPOS`, `azure_fixture.setup`.
 - Produces: C8 `issue_line(params, host, *, forge_name=forge.GITHUB)`; `work_item_for(params, cfg)`; `pr_opened` and `finish`'s `pr_updated` carry `thread` only when `body_thread` gave a non-empty id.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_tracker.py`: `test_issue_line_azure_repos_with_boards` — `issue_line({"issue": "12"}, UnbuiltTracker(), forge_name="azure_repos") == "AB#12"`; with `issue_epic: True` also `"AB#12"`; `"012"`, `"0"`, `"12345678901"`, `"x"` → `None`; the existing two-argument cases unchanged; GitHub forge + `UnbuiltTracker` → what it returns today (`""`/None as A2 pinned).
   - `test_azure_lane.py` (with `flow_repo`, `fake = FakeAdo()`, `azure_fixture.setup(...)`, and `forge.for_repo` monkeypatched to return a `StubForge` recording calls: `create_draft_pr` returns `https://dev.azure.com/contoso/Fabrikam/_git/repo/pullrequest/7`, `body_thread → "10"`, `pr_mergeable → "MERGEABLE"`, `update_pr_body`/`mark_ready` record):
     - `test_finish_records_the_thread_on_pr_opened` — a bug run (as `test_ci.to_ship`) driven to the `ci` step: `pr_opened` has `thread == "10"`, `body_thread` called once with the returned URL on the same object `create_draft_pr` ran on.
@@ -390,14 +390,14 @@ Expected: PASS; `All checks passed!`
     - `test_early_pr_and_finish_update_record_the_thread` — `ci.early_pr_after: verify`: the early `pr_opened` and `finish`'s `pr_updated` both carry `thread`.
     - `test_github_events_unchanged` — a GitHub run (fake `gh`) ends with `pr_opened` keys exactly `{"type", "seq", "ts", "url", "key", "sha"}` (use the event-envelope keys the log really has) and `create_draft_pr` argv unchanged.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_tracker.py agentflow/tests/test_azure_lane.py`
 Expected: FAIL (`issue_line` has no `forge_name`; no `thread` on `pr_opened`).
 
-- [ ] **Step 3: Implement** spec §5 and §4's recording: one `host = forge.for_repo(self.run.repo, self.cfg)` per call site, then `host.create_draft_pr(..., work_item=work_item_for(params, self.cfg))` (or `host.update_pr_body(...)`), then `thread = host.body_thread(self.worktree, url)`, and `self.run.emit("pr_opened", ..., **({"thread": thread} if thread else {}))`. `_issue_line_for` passes `forge_name=getattr(getattr(cfg, "hosts", None), "forge", forge.GITHUB)`. `retro.py` is unchanged (passes no `work_item`).
+- [x] **Step 3: Implement** spec §5 and §4's recording: one `host = forge.for_repo(self.run.repo, self.cfg)` per call site, then `host.create_draft_pr(..., work_item=work_item_for(params, self.cfg))` (or `host.update_pr_body(...)`), then `thread = host.body_thread(self.worktree, url)`, and `self.run.emit("pr_opened", ..., **({"thread": thread} if thread else {}))`. `_issue_line_for` passes `forge_name=getattr(getattr(cfg, "hosts", None), "forge", forge.GITHUB)`. `retro.py` is unchanged (passes no `work_item`).
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_tracker.py agentflow/tests/test_azure_lane.py agentflow/tests/test_ci.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`

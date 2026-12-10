@@ -177,6 +177,23 @@ def test_issue_line_uses_the_tracker():
     assert feature_lane.issue_line({"issue": 7, "issue_epic": True}, TRACKER) == "Refs #7"
 
 
+def test_issue_line_azure_repos_with_boards():
+    from agentflow import integrations
+
+    boards = integrations.UnbuiltTracker()
+    assert feature_lane.issue_line({"issue": "12"}, boards, forge_name="azure_repos") == "AB#12"
+    assert feature_lane.issue_line({"issue": "12", "issue_epic": True}, boards, forge_name="azure_repos") == "AB#12"
+    assert feature_lane.issue_line({"issue": 12}, boards, forge_name=forge.AZURE_REPOS) == "AB#12"
+    assert feature_lane.issue_line({"issue": "1234567890"}, boards, forge_name="azure_repos") == "AB#1234567890"
+    for bad in ("012", "0", "12345678901", "x", "12 ", "-1"):
+        assert feature_lane.issue_line({"issue": bad}, boards, forge_name="azure_repos") is None, bad
+    assert feature_lane.issue_line({}, boards, forge_name="azure_repos") is None
+    # every other pair answers as before: GitHub's tracker words its own line, and the unbuilt one has none
+    assert feature_lane.issue_line({"issue": "12"}, TRACKER, forge_name="azure_repos") == "Closes #12"
+    assert feature_lane.issue_line({"issue": "12"}, boards) == ""
+    assert feature_lane.issue_line({"issue": "12"}, boards, forge_name=forge.GITHUB) == ""
+
+
 def test_gather_refuses_a_bad_issue_number_before_the_tracker(tmp_path, gh):
     with pytest.raises(ValueError, match="--issue takes an issue number"):
         intake.gather({"issue": "7 --repo x"}, tmp_path)
