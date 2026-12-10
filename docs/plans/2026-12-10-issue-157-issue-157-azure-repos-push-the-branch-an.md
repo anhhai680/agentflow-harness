@@ -161,7 +161,7 @@ Expected: PASS; `All checks passed!`
   - Module caches `_REPO_IDS: dict[tuple[str, str, str, str], str]` (key `(origin url, org, project, repo name)`) and `_USER_IDS: dict[tuple[str, str], str]` (key `(conn.origin, conn.org)`); tests reset them with `monkeypatch.setattr`.
   - Private helpers later tasks use: `_where(self) -> tuple[Remote, Connection]` (origin then connection; `HostError(NOT_AZURE_ORIGIN)` / `HostError(integrations.NO_CONNECTION_LINE)`; a `layers.LayerError` becomes `HostError(str(exc))`), `_pr_id(self, url: str) -> int` (URL check, `HostError(OTHER_REPO_URL)`), `_repo_id(self, conn, token, remote) -> str`, `_user_id(self, conn, token) -> str`, `_url(self, remote, pr_id: int) -> str`, `_get_pr(self, url) -> tuple[Connection, str, str, int, dict]` (conn, token, repo id, PR id, reply).
 
-- [ ] **Step 1: Write the failing tests** in `test_forge_azure.py` (fixture `azure(fake, tmp_path, monkeypatch)`: a `pack_repo`-style git repo whose `integrations_run._origin_url` returns `AZURE_ORIGIN`, a `cfg` stand-in with `hosts.forge == "azure_repos"` and Azure on, the user file with the sentinel connection, `fake.repos()`; after each test `assert not fake_ado.leaks(<every HostError text raised>, <tmp_path files>)`):
+- [x] **Step 1: Write the failing tests** in `test_forge_azure.py` (fixture `azure(fake, tmp_path, monkeypatch)`: a `pack_repo`-style git repo whose `integrations_run._origin_url` returns `AZURE_ORIGIN`, a `cfg` stand-in with `hosts.forge == "azure_repos"` and Azure on, the user file with the sentinel connection, `fake.repos()`; after each test `assert not fake_ado.leaks(<every HostError text raised>, <tmp_path files>)`):
   - `test_forge_for_does_nothing_at_construction` — with `subprocess.run`, `ado_auth.token` and `ado_http.request` monkeypatched to raise, `forge_for(repo, cfg)` returns an `AzureForge`, and `pr_url_pattern()`/`pr_ref(url)` still answer.
   - `test_pr_url_pattern_accepts_both_forms` — `https://dev.azure.com/contoso/Fabrikam/_git/repo/pullrequest/7`, `https://contoso.visualstudio.com/Fabrikam/_git/repo/pullrequest/7`, `https://contoso.visualstudio.com/DefaultCollection/Fabrikam/_git/repo/pullrequest/7`, `My%20Project` segment: `fullmatch`.
   - `test_pr_url_pattern_refuses_hostile_urls` — parametrised: `http://`, another host, `..` and `.` segments, `%2f`/`%2F`/`%5c` in a segment, a trailing `/x`, `pullrequest/0`, `pullrequest/1234567890`, an upper-case visualstudio org, a 129-char segment: no `fullmatch`.
@@ -181,12 +181,12 @@ Expected: PASS; `All checks passed!`
   - `test_reply_text_never_reaches_an_error` — a 500 whose body holds `SENTINEL` and `"secret reply"`: the `HostError` text is `ado_http.MESSAGES["server"]` only.
   - `test_module_imports` — `ast` over `forge_azure.py`: no `subprocess`, `forge_github`, `tracker_github` import.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_forge_azure.py`
 Expected: FAIL, `ModuleNotFoundError: agentflow.forge_azure`.
 
-- [ ] **Step 3: Implement** per spec §1–§2 and §6. The pattern (compile once, module level):
+- [x] **Step 3: Implement** per spec §1–§2 and §6. The pattern (compile once, module level):
 
 ```python
 _SEG = r"(?!\.\.?/)(?![^/]*(?i:%(?:2f|5c)))[A-Za-z0-9._~%-]{1,128}"
@@ -199,7 +199,7 @@ PR_URL = re.compile(
 
 The URL check compares `urllib.parse.unquote(segment).casefold()` with the origin `Remote`'s fields `.casefold()`, and the host form with the origin's. The built URL quotes each segment with `urllib.parse.quote(seg, safe="")`. Token: `ado_auth.token(conn)` right after the URL check, a local only. Every `ado_http` call uses `project=True` except `connectionData` (`project=False`, path `["connectionData"]`). Repository GUID check: `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`; the user id from `connectionData` uses the same check.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_forge_azure.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`
