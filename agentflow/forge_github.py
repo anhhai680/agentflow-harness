@@ -270,11 +270,16 @@ class GitHubForge:
 
     name = "github"
 
-    def create_draft_pr(self, wt: Path, base: str, branch: str, title: str, body_file: Path) -> str:
+    def create_draft_pr(
+        self, wt: Path, base: str, branch: str, title: str, body_file: Path, *, work_item: str | None = None
+    ) -> str:
         return create_draft_pr(wt, base, branch, title, body_file)
 
     def update_pr_body(self, wt: Path, url: str, body_file: Path) -> None:
         update_pr_body(wt, url, body_file)
+
+    def body_thread(self, wt: Path, url: str) -> str:
+        return ""
 
     def pr_head(self, wt: Path, url: str) -> str:
         return pr_head(wt, url)

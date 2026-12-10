@@ -90,11 +90,19 @@ class Forge(Protocol):
 
     name: str
 
-    def create_draft_pr(self, wt: Path, base: str, branch: str, title: str, body_file: Path) -> str:
-        """Open a draft pull request and return its URL."""
+    def create_draft_pr(
+        self, wt: Path, base: str, branch: str, title: str, body_file: Path, *, work_item: str | None = None
+    ) -> str:
+        """Open a draft pull request and return its URL. `work_item` is a work item number to link (Azure Repos
+        only; the GitHub forge ignores it)."""
         ...
 
     def update_pr_body(self, wt: Path, url: str, body_file: Path) -> None: ...
+
+    def body_thread(self, wt: Path, url: str) -> str:
+        """The id (1 to 10 digits) of the runner's full-description thread on the pull request, `""` when the host
+        keeps none or it cannot be found; never raises."""
+        ...
 
     def pr_head(self, wt: Path, url: str) -> str:
         """The sha the host has for the pull request's head, `""` when it names none."""

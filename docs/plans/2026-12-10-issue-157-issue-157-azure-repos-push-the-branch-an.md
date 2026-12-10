@@ -218,7 +218,7 @@ Expected: PASS; `All checks passed!`
 - Consumes: `pr_fit.fit`; Task 3's helpers.
 - Produces: C1 (`create_draft_pr(..., *, work_item: str | None = None) -> str`, `body_thread(wt, url) -> str` on the protocol, `GitHubForge` and `AzureForge`); `AzureForge.update_pr_body`. Private: `_ensure_thread(self, conn, token, repo_id, pr_id, url, body, *, fresh: bool) -> None` (fresh PR: POST without a find; else find → equal: nothing, found: PATCH the first comment, none: POST), `_find_thread(self, conn, token, repo_id, pr_id) -> tuple[int, int, str] | None` (thread id, first comment id, content), `self._threads: dict[str, str]` (url → thread id).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - In `test_forge.py`: `test_github_forge_takes_and_ignores_work_item` — with the fake `gh`, `FORGE.create_draft_pr(..., work_item="12")` records the same argv as without it; `test_github_body_thread_is_empty` — `FORGE.body_thread(wt, url) == ""` and no `gh` call.
   - In `test_forge_azure.py`:
     - `test_create_draft_pr_request_body` — the POST body has `sourceRefName: "refs/heads/flow/x"`, `targetRefName: "refs/heads/main"`, `title`, `isDraft: true`, `description` equal to the file's text, and no `workItemRefs`; the return value is `https://dev.azure.com/contoso/Fabrikam/_git/repo/pullrequest/1`.
@@ -239,14 +239,14 @@ Expected: PASS; `All checks passed!`
     - `test_body_thread_on_a_new_object_finds_once` — a new `forge_for(...)` object: one `GET …/threads`, answer `"10"`; no thread → `""`; a 500 → `""` (never raises); a URL of another repository → `""`.
     - `test_body_file_is_read_as_utf8` — a body with `đăng nhập` and `😀` arrives unchanged in the thread.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_forge_azure.py agentflow/tests/test_forge.py`
 Expected: FAIL (`create_draft_pr` missing on `AzureForge`; `GitHubForge` has no `body_thread`).
 
-- [ ] **Step 3: Implement** C1 in `forge.py` (protocol only; `for_repo` is Task 5), `GitHubForge.create_draft_pr(..., *, work_item=None)` (ignored) and `body_thread → ""`, and spec §2's two rows plus §4 in `forge_azure.py`. D9's adoption: `ado_http.pages(conn, token, ["git", "repositories", repo_id, "pullrequests"], query={"searchCriteria.sourceRefName": …, "searchCriteria.targetRefName": …, "searchCriteria.status": "active"})`; adopt only for exactly one entry with `isDraft is True` and `createdBy.id == _user_id(...)`, else re-raise the original `AdoError`. `body_thread` catches `HostError`, `ValueError` and `OSError` and answers `""`.
+- [x] **Step 3: Implement** C1 in `forge.py` (protocol only; `for_repo` is Task 5), `GitHubForge.create_draft_pr(..., *, work_item=None)` (ignored) and `body_thread → ""`, and spec §2's two rows plus §4 in `forge_azure.py`. D9's adoption: `ado_http.pages(conn, token, ["git", "repositories", repo_id, "pullrequests"], query={"searchCriteria.sourceRefName": …, "searchCriteria.targetRefName": …, "searchCriteria.status": "active"})`; adopt only for exactly one entry with `isDraft is True` and `createdBy.id == _user_id(...)`, else re-raise the original `AdoError`. `body_thread` catches `HostError`, `ValueError` and `OSError` and answers `""`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_forge_azure.py agentflow/tests/test_forge.py` then `uvx ruff@0.17.4 check .`
 Expected: PASS; `All checks passed!`

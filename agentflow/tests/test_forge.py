@@ -275,6 +275,22 @@ def test_github_forge_runs_todays_argv(tmp_path, gh, monkeypatch):
     ]
 
 
+def test_github_forge_takes_and_ignores_work_item(tmp_path, gh):
+    body = tmp_path / "body.md"
+    body.write_text("body\n", encoding="utf-8")
+    host = forge.for_repo(tmp_path)
+    assert host.create_draft_pr(tmp_path, "main", "flow/x", "A title", body) == URL
+    assert host.create_draft_pr(tmp_path, "main", "flow/x", "A title", body, work_item="12") == URL
+    calls = _argv(gh)
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert not any("12" in call for call in calls)
+
+
+def test_github_body_thread_is_empty(tmp_path, gh):
+    assert forge.for_repo(tmp_path).body_thread(tmp_path, URL) == ""
+    assert not gh.exists()
+
+
 def test_checks_maps_rows_to_checks(tmp_path, monkeypatch):
     rows = [{"name": "lint", "state": "FAILURE", "bucket": "fail", "link": "https://x/actions/runs/1/job/2"}]
     monkeypatch.setattr(forge_github, "pr_checks", lambda wt, url: rows)

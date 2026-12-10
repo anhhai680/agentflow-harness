@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import ado_auth, ado_http, integrations, integrations_run, layers
+from agentflow import ado_auth, ado_http, integrations, integrations_run, layers, pr_fit
 from agentflow.forge import (
     AZURE_REPOS,
     Check,
@@ -38,6 +38,7 @@ NOT_YET_CI = "Watching CI on Azure Repos arrives in a later release."
 NOT_YET_MERGE = "Merging on Azure Repos arrives in a later release."
 NOT_AZURE_ORIGIN = "origin is not an Azure Repos remote, so agentflow will not call Azure Repos for it."
 OTHER_REPO_URL = "That pull request URL is not one of this repository's, so agentflow will not use it."
+BODY_UNREADABLE = "The pull request description file could not be read."
 
 _SEG = r"(?!\.\.?/)(?![^/]*(?i:%(?:2f|5c)))[A-Za-z0-9._~%-]{1,128}"
 _ID = r"[1-9][0-9]{0,8}"
@@ -50,6 +51,10 @@ _TAIL = re.compile(rf"/pullrequest/(?P<id>{_ID})\Z")
 _GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 _DEV_ORIGIN = "https://dev.azure.com"
+
+_WORK_ITEM = re.compile(r"[1-9][0-9]{0,9}")
+_MARKER = "agentflow.prBody"  # the property that marks the runner's full-description thread
+_THREAD_MAX = 10**10  # a thread id is 1 to 10 digits
 
 _STATE = {"active": "OPEN", "completed": "MERGED", "abandoned": "CLOSED"}
 _MERGEABLE = {
@@ -92,6 +97,27 @@ def _commit(pr: dict) -> str | None:
     return sha.lower() if isinstance(sha, str) and _SHA.fullmatch(sha) else None
 
 
+def _pr_number(reply: object) -> int:
+    """The `pullRequestId` of a created or listed pull request (1 to 9 digits, an int), else `AdoError("refused")`."""
+    number = reply.get("pullRequestId") if isinstance(reply, dict) else None
+    if not isinstance(number, int) or isinstance(number, bool) or not 0 < number < 10**9:
+        raise ado_http.AdoError("refused")
+    return number
+
+
+def _marked(properties: object) -> bool:
+    """True when a thread's `properties` hold the body marker in Azure's form: an object whose `$value` is `"1"`."""
+    mark = properties.get(_MARKER) if isinstance(properties, dict) else None
+    return isinstance(mark, dict) and mark.get("$value") == "1"
+
+
+def _read_body(body_file: Path) -> str:
+    try:
+        return Path(body_file).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        raise HostError(BODY_UNREADABLE) from None
+
+
 class AzureForge:
     name = AZURE_REPOS
 
@@ -99,6 +125,7 @@ class AzureForge:
         self._repo = repo
         self._cfg = cfg
         self._resolved: tuple[Remote, Connection] | None = None
+        self._threads: dict[str, str] = {}  # a pull request's built URL -> the runner's body thread id
 
     # ------------------------------------------------------------------ resolution
 
@@ -214,6 +241,163 @@ class AzureForge:
             return self.pr_merge_state(wt, url).mergeable
         except HostError:
             return "UNKNOWN"
+
+    # ------------------------------------------------------------------ the draft PR, its description and thread
+
+    def create_draft_pr(
+        self, wt: Path, base: str, branch: str, title: str, body_file: Path, *, work_item: str | None = None
+    ) -> str:
+        body = _read_body(body_file)
+        remote, conn = self._where()
+        token = ado_auth.token(conn)
+        repo_id = self._repo_id(conn, token, remote)
+        source, target = f"refs/heads/{branch}", f"refs/heads/{base}"
+        sent: dict[str, object] = {
+            "sourceRefName": source,
+            "targetRefName": target,
+            "title": title,
+            "description": pr_fit.fit(body)[0],
+            "isDraft": True,
+        }
+        if isinstance(work_item, str) and _WORK_ITEM.fullmatch(work_item):
+            sent["workItemRefs"] = [{"id": work_item}]
+        try:
+            reply = ado_http.request(conn, token, "POST", ["git", "repositories", repo_id, "pullrequests"], body=sent)
+        except ado_http.AdoError as exc:
+            if exc.kind != "conflict":
+                raise
+            return self._adopt(conn, token, repo_id, remote, source, target, body, exc)
+        pr_id = _pr_number(reply)
+        url = self._url(remote, pr_id)
+        self._ensure_thread(conn, token, repo_id, pr_id, url, body, fresh=True)
+        return url
+
+    def _adopt(
+        self,
+        conn: Connection,
+        token: str,
+        repo_id: str,
+        remote: Remote,
+        source: str,
+        target: str,
+        body: str,
+        conflict: ado_http.AdoError,
+    ) -> str:
+        """D9: a refused create is answered by the runner's own earlier draft, found by its two refs, and only when it is
+        the one active pull request there, a draft the authenticated user opened; anything else is the conflict."""
+        try:
+            found = ado_http.pages(
+                conn,
+                token,
+                ["git", "repositories", repo_id, "pullrequests"],
+                query={
+                    "searchCriteria.sourceRefName": source,
+                    "searchCriteria.targetRefName": target,
+                    "searchCriteria.status": "active",
+                },
+            )
+            mine = self._user_id(conn, token)
+        except ado_http.AdoError:
+            raise conflict from None
+        entry = found[0] if len(found) == 1 else None
+        author = entry.get("createdBy") if isinstance(entry, dict) else None
+        author_id = author.get("id") if isinstance(author, dict) else None
+        if (
+            not isinstance(entry, dict)
+            or entry.get("isDraft") is not True
+            or not isinstance(author_id, str)
+            or author_id.casefold() != mine.casefold()
+        ):
+            raise conflict from None
+        pr_id = _pr_number(entry)
+        url = self._url(remote, pr_id)
+        self._patch_description(conn, token, repo_id, pr_id, body)
+        self._ensure_thread(conn, token, repo_id, pr_id, url, body, fresh=False)
+        return url
+
+    def update_pr_body(self, wt: Path, url: str, body_file: Path) -> None:
+        body = _read_body(body_file)
+        conn, token, repo_id, pr_id = self._open(url)
+        self._patch_description(conn, token, repo_id, pr_id, body)
+        self._ensure_thread(conn, token, repo_id, pr_id, self._url(self._where()[0], pr_id), body, fresh=False)
+
+    def _patch_description(self, conn: Connection, token: str, repo_id: str, pr_id: int, body: str) -> None:
+        ado_http.request(
+            conn,
+            token,
+            "PATCH",
+            ["git", "repositories", repo_id, "pullrequests", str(pr_id)],
+            body={"description": pr_fit.fit(body)[0]},
+        )
+
+    def _find_thread(self, conn: Connection, token: str, repo_id: str, pr_id: int) -> tuple[int, int, str] | None:
+        """The runner's body thread: (thread id, first comment id, content), or None. A thread qualifies by the marker
+        and by its first comment's author being the authenticated user; the lowest id of those wins."""
+        mine = self._user_id(conn, token)
+        threads = ado_http.pages(conn, token, ["git", "repositories", repo_id, "pullrequests", str(pr_id), "threads"])
+        best: tuple[int, int, str] | None = None
+        for thread in threads:
+            if not isinstance(thread, dict) or not _marked(thread.get("properties")):
+                continue
+            thread_id, comments = thread.get("id"), thread.get("comments")
+            first = comments[0] if isinstance(comments, list) and comments else None
+            if not isinstance(first, dict) or not isinstance(thread_id, int) or isinstance(thread_id, bool):
+                continue
+            author = first.get("author")
+            comment_id, author_id = first.get("id"), author.get("id") if isinstance(author, dict) else None
+            if (
+                not isinstance(author_id, str)
+                or author_id.casefold() != mine.casefold()
+                or not isinstance(comment_id, int)
+                or isinstance(comment_id, bool)
+                or not 0 < thread_id < _THREAD_MAX
+            ):
+                continue
+            content = first.get("content")
+            if best is None or thread_id < best[0]:
+                best = (thread_id, comment_id, content if isinstance(content, str) else "")
+        return best
+
+    def _ensure_thread(
+        self, conn: Connection, token: str, repo_id: str, pr_id: int, url: str, body: str, *, fresh: bool
+    ) -> None:
+        """Bring the runner's body thread to `body`: on a fresh PR create it with no find; else find it, change its first
+        comment when the content differs, and create it when there is none (section 4)."""
+        base = ["git", "repositories", repo_id, "pullrequests", str(pr_id), "threads"]
+        found = None if fresh else self._find_thread(conn, token, repo_id, pr_id)
+        if found is None:
+            thread = {
+                "status": "closed",
+                "properties": {_MARKER: {"$type": "System.String", "$value": "1"}},
+                "comments": [{"parentCommentId": 0, "commentType": 1, "content": body}],
+            }
+            reply = ado_http.request(conn, token, "POST", base, body=thread)
+            thread_id = reply.get("id") if isinstance(reply, dict) else None
+            if not isinstance(thread_id, int) or isinstance(thread_id, bool) or not 0 < thread_id < _THREAD_MAX:
+                raise ado_http.AdoError("refused")
+            self._threads[url] = str(thread_id)
+            return
+        thread_id, comment_id, content = found
+        if content != body:
+            ado_http.request(
+                conn, token, "PATCH", [*base, str(thread_id), "comments", str(comment_id)], body={"content": body}
+            )
+        self._threads[url] = str(thread_id)
+
+    def body_thread(self, wt: Path, url: str) -> str:
+        """The runner's body thread id: from memory when this object created or found it, else one find. Never raises."""
+        try:
+            pr_id = self._pr_id(url)
+            key = self._url(self._where()[0], pr_id)
+            if key not in self._threads:
+                conn, token, repo_id, pr_id = self._open(url)
+                found = self._find_thread(conn, token, repo_id, pr_id)
+                if found is None:
+                    return ""
+                self._threads[key] = str(found[0])
+            return self._threads[key]
+        except (HostError, ValueError, OSError):
+            return ""
 
     # ------------------------------------------------------------------ writes
 

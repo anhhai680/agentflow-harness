@@ -10,10 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import user_config_file
-from fake_ado import REPO_ID, SENTINEL, FakeAdo, leaks
+from fake_ado import OTHER_USER, REPO_ID, SENTINEL, USER_ID, FakeAdo, leaks
 from fake_ado import env as ado_env
 
-from agentflow import ado_auth, ado_http, forge_azure, integrations, integrations_run
+from agentflow import ado_auth, ado_http, forge_azure, integrations, integrations_run, pr_fit
 from agentflow.forge import AZURE_REPOS, Check, CommitChecks, HostError, MergeState, PrRef, Remote
 from agentflow.forge_azure import AzureForge, forge_for
 
@@ -413,3 +413,244 @@ def test_built_url_for_each_origin_form(azure):
     assert other._url(Remote.parse(azure.origin), 12) == built
     assert other._pr_id(built) == 12
     assert str(azure.fails(other._pr_id, URL)) == forge_azure.OTHER_REPO_URL
+
+
+# ------------------------------------------------------------------ draft PR, description and the runner's thread
+
+PULLS = f"/contoso/Fabrikam/_apis/git/repositories/{REPO_ID}/pullrequests"
+PR1 = f"{PULLS}/1"
+URL1 = "https://dev.azure.com/contoso/Fabrikam/_git/repo/pullrequest/1"
+MARKER = {"agentflow.prBody": {"$type": "System.String", "$value": "1"}}
+
+
+def body_file(azure: Azure, text: str) -> Path:
+    path = azure.root / "body.md"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def create(azure: Azure, found: AzureForge, text: str = "## Summary\n\nhello\n", **kwargs) -> str:
+    return found.create_draft_pr(azure.root, "main", "flow/x", "A title", body_file(azure, text), **kwargs)
+
+
+def sent(azure: Azure, method: str, path: str) -> list[dict]:
+    return [json.loads(r["body"]) for r in azure.ado.requests if r["method"] == method and r["path"] == path]
+
+
+def seed_thread(azure: Azure, number: int, thread_id: int, author: str, marker: object = MARKER) -> None:
+    azure.state.threads.setdefault(number, []).append(
+        {
+            "id": thread_id,
+            "status": "closed",
+            "properties": marker,
+            "comments": [{"id": 1, "content": "old", "author": {"id": author}}],
+        }
+    )
+
+
+def test_create_draft_pr_request_body(azure):
+    text = "## Summary\n\nhello\n"
+    assert create(azure, azure.forge(), text) == URL1
+    [body] = sent(azure, "POST", PULLS)
+    assert body == {
+        "sourceRefName": "refs/heads/flow/x",
+        "targetRefName": "refs/heads/main",
+        "title": "A title",
+        "description": text,
+        "isDraft": True,
+    }
+    assert azure.state.prs[1]["isDraft"] is True
+
+
+@pytest.mark.parametrize(
+    ("work_item", "refs"),
+    [("12", [{"id": "12"}]), ("0", None), ("012", None), ("12345678901", None), ("12a", None), ("", None)],
+)
+def test_work_item_refs_only_for_a_valid_number(azure, work_item, refs):
+    create(azure, azure.forge(), work_item=work_item)
+    [body] = sent(azure, "POST", PULLS)
+    assert body.get("workItemRefs") == refs
+    assert ("workItemRefs" in body) is (refs is not None)
+
+
+def test_returned_url_is_built_not_taken(azure):
+    azure.add_pr(1, sourceRefName="refs/heads/other")
+    azure.ado.reply(
+        "POST",
+        PULLS,
+        201,
+        {"pullRequestId": 1, "url": "https://evil.example/x", "_links": {"web": {"href": "https://evil.example/y"}}},
+    )
+    assert create(azure, azure.forge()) == URL1
+
+
+def test_thread_is_created_once_with_the_marker(azure):
+    text = "## Summary\n\nhello\n"
+    create(azure, azure.forge(), text)
+    assert azure.paths("POST") == [PULLS, PR1 + "/threads"]
+    [body] = sent(azure, "POST", PR1 + "/threads")
+    assert body == {
+        "status": "closed",
+        "properties": MARKER,
+        "comments": [{"parentCommentId": 0, "commentType": 1, "content": text}],
+    }
+    assert "GET" not in {r["method"] for r in azure.ado.requests if r["path"] == PR1 + "/threads"}
+
+
+def test_long_body_is_cut_and_full_in_thread(azure):
+    text = "intro\n\n" + "".join(f"## Part {n}\n\n{'x' * 2000}\n\n" for n in range(4))
+    assert len(text) > 8000
+    create(azure, azure.forge(), text)
+    cut, was_cut = pr_fit.fit(text)
+    assert was_cut and cut.endswith(pr_fit.POINTER)
+    assert azure.state.prs[1]["description"] == cut
+    assert pr_fit.units(cut) <= pr_fit.DESCRIPTION_MAX
+    assert azure.state.threads[1][0]["comments"][0]["content"] == text
+
+
+def test_update_pr_body_patches_description_and_thread(azure):
+    found = azure.forge()
+    create(azure, found, "first\n")
+    found.update_pr_body(azure.root, URL1, body_file(azure, "second\n"))
+    assert sent(azure, "PATCH", PR1) == [{"description": "second\n"}]
+    assert sent(azure, "PATCH", PR1 + "/threads/10/comments/1") == [{"content": "second\n"}]
+    assert azure.state.prs[1]["description"] == "second\n"
+    assert azure.state.threads[1][0]["comments"][0]["content"] == "second\n"
+
+
+def test_update_with_unchanged_content_sends_no_thread_patch(azure):
+    found = azure.forge()
+    create(azure, found, "same\n")
+    found.update_pr_body(azure.root, URL1, body_file(azure, "same\n"))
+    assert not [p for p in azure.paths("PATCH") if "/comments/" in p]
+    assert len(azure.state.threads[1]) == 1
+
+
+def test_update_creates_a_missing_thread(azure):
+    azure.add_pr()
+    azure.forge().update_pr_body(azure.root, URL, body_file(azure, "body\n"))
+    [thread] = azure.state.threads[7]
+    assert thread["properties"] == MARKER
+    assert thread["comments"][0]["content"] == "body\n"
+    assert azure.paths("POST") == [PR_PATH + "/threads"]
+
+
+def test_marker_thread_by_another_author_is_ignored(azure):
+    azure.add_pr()
+    seed_thread(azure, 7, 5, OTHER_USER)
+    azure.forge().update_pr_body(azure.root, URL, body_file(azure, "mine\n"))
+    assert not [p for p in azure.paths("PATCH") if "/comments/" in p]
+    assert azure.state.threads[7][0]["comments"][0]["content"] == "old"
+    assert [t["comments"][0]["content"] for t in azure.state.threads[7]] == ["old", "mine\n"]
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        {"agentflow.prBody": "1"},
+        {"agentflow.prBody": {"$type": "System.String", "$value": 1}},
+        {"agentflow.prBody": {"$type": "System.String", "$value": "2"}},
+        {"other": {"$type": "System.String", "$value": "1"}},
+        None,
+        "1",
+    ],
+)
+def test_marker_shapes(azure, marker):
+    azure.add_pr()
+    seed_thread(azure, 7, 5, USER_ID, marker)
+    azure.forge().update_pr_body(azure.root, URL, body_file(azure, "mine\n"))
+    assert not [p for p in azure.paths("PATCH") if "/comments/" in p]
+    assert len(azure.state.threads[7]) == 2
+
+
+def test_two_runner_threads_lowest_id_wins(azure):
+    azure.add_pr()
+    seed_thread(azure, 7, 12, USER_ID)
+    seed_thread(azure, 7, 11, USER_ID)
+    azure.forge().update_pr_body(azure.root, URL, body_file(azure, "new\n"))
+    assert [p for p in azure.paths("PATCH") if "/comments/" in p] == [PR_PATH + "/threads/11/comments/1"]
+    by_id = {t["id"]: t["comments"][0]["content"] for t in azure.state.threads[7]}
+    assert by_id == {12: "old", 11: "new\n"}
+
+
+def test_conflict_adopts_own_draft_and_creates_the_missing_thread(azure):
+    azure.add_pr(1, isDraft=True, createdBy={"id": USER_ID})
+    assert create(azure, azure.forge(), "adopted body\n") == URL1
+    assert len(azure.state.prs) == 1
+    assert azure.state.prs[1]["description"] == "adopted body\n"
+    assert sent(azure, "PATCH", PR1) == [{"description": "adopted body\n"}]
+    [thread] = azure.state.threads[1]
+    assert thread["properties"] == MARKER and thread["comments"][0]["content"] == "adopted body\n"
+    [search] = [r for r in azure.ado.requests if r["method"] == "GET" and r["path"] == PULLS]
+    assert "searchCriteria.sourceRefName=refs%2Fheads%2Fflow%2Fx" in search["query"]
+    assert "searchCriteria.status=active" in search["query"]
+
+
+def _two_matching(azure):
+    azure.add_pr(1, isDraft=True, createdBy={"id": USER_ID})
+    azure.add_pr(2, isDraft=True, createdBy={"id": USER_ID})
+
+
+def _not_a_draft(azure):
+    azure.add_pr(1, isDraft=False, createdBy={"id": USER_ID})
+
+
+def _someone_elses(azure):
+    azure.add_pr(1, isDraft=True, createdBy={"id": OTHER_USER})
+
+
+@pytest.mark.parametrize("setup", [_two_matching, _not_a_draft, _someone_elses])
+def test_conflict_not_adopted(azure, setup):
+    setup(azure)
+    error = azure.fails(create, azure, azure.forge())
+    assert str(error) == ado_http.MESSAGES["conflict"]
+    assert not azure.paths("PATCH") and not azure.state.threads
+
+
+def test_thread_failure_is_a_host_error(azure):
+    azure.ado.once("POST", PR1 + "/threads", 500)
+    azure.fails(create, azure, azure.forge())
+    found = azure.forge()
+    azure.state.prs.clear()
+    azure.state.threads.clear()
+    create(azure, found, "first\n")
+    azure.ado.once("PATCH", PR1 + "/threads/10/comments/1", 500)
+    azure.fails(found.update_pr_body, azure.root, URL1, body_file(azure, "second\n"))
+
+
+def test_body_thread_answers_without_a_request(azure):
+    found = azure.forge()
+    create(azure, found)
+    count = len(azure.ado.requests)
+    assert found.body_thread(azure.root, URL1) == "10"
+    assert len(azure.ado.requests) == count
+
+
+def test_body_thread_on_a_new_object_finds_once(azure):
+    create(azure, azure.forge())
+    threads = [r for r in azure.ado.requests if r["method"] == "GET" and r["path"] == PR1 + "/threads"]
+    assert threads == []
+    fresh = azure.forge()
+    assert fresh.body_thread(azure.root, URL1) == "10"
+    assert fresh.body_thread(azure.root, URL1) == "10"
+    assert len([r for r in azure.ado.requests if r["method"] == "GET" and r["path"] == PR1 + "/threads"]) == 1
+
+
+def test_body_thread_never_raises(azure):
+    azure.add_pr()
+    assert azure.forge().body_thread(azure.root, URL) == ""  # no thread
+    seed_thread(azure, 7, 5, USER_ID)
+    azure.ado.once("GET", PR_PATH + "/threads", 500)
+    assert azure.forge().body_thread(azure.root, URL) == ""  # a failure
+    assert azure.forge().body_thread(azure.root, URL) == "5"
+    before = len(azure.ado.requests)
+    other = "https://dev.azure.com/other/Fabrikam/_git/repo/pullrequest/7"
+    assert azure.forge().body_thread(azure.root, other) == ""
+    assert len(azure.ado.requests) == before
+
+
+def test_body_file_is_read_as_utf8(azure):
+    text = "## Tóm tắt\n\nđăng nhập 😀\n"
+    create(azure, azure.forge(), text)
+    assert azure.state.threads[1][0]["comments"][0]["content"] == text
+    assert azure.state.prs[1]["description"] == text
