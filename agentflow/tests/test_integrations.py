@@ -14,7 +14,6 @@ from agentflow.forge import HostError
 from agentflow.integrations import (
     GITHUB_ONLY,
     NO_CONNECTION_LINE,
-    NOT_YET_FORGE,
     NOT_YET_ISSUE,
     PARKED_LINE,
     Connection,
@@ -91,8 +90,8 @@ def test_verdict_rows():
 def test_not_yet():
     azure = Hosts("azure_repos", "azure_boards")
     boards = Hosts("github", "azure_boards")
-    assert not_yet(azure, issue=False) == NOT_YET_FORGE
-    assert not_yet(azure, issue=True) == NOT_YET_FORGE
+    assert not_yet(azure, issue=False) is None
+    assert not_yet(azure, issue=True) == NOT_YET_ISSUE
     assert not_yet(boards, issue=True) == NOT_YET_ISSUE
     assert not_yet(boards, issue=False) is None
     assert not_yet(GITHUB_ONLY, issue=True) is None
@@ -107,7 +106,7 @@ def test_lines_are_the_spec_texts():
     assert NO_CONNECTION_LINE == (
         "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
     )
-    assert NOT_YET_FORGE == "Azure Repos runs are not supported yet; they arrive in a later release."
+    assert not hasattr(integrations, "NOT_YET_FORGE")  # Azure Repos runs are built (issue-157)
     assert NOT_YET_ISSUE == "Reading Azure Boards work items arrives in a later release."
     assert integrations.BOTH_OFF == "At least one integration must stay on."
     assert integrations.NOT_YET_FINDINGS == (

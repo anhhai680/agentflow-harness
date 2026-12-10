@@ -4849,15 +4849,15 @@ def test_backlog_parked(dash, monkeypatch):
 
 
 def test_start_refused_409(idash, monkeypatch):
-    from agentflow.integrations import NOT_YET_FORGE, PARKED_LINE
+    from agentflow.integrations import NOT_YET_ISSUE, PARKED_LINE
     from agentflow.state import list_runs
 
     azure_repos(idash, monkeypatch)  # Azure DevOps stays off
     code, _, body = idash.post("/api/backlog/start", {"item": "issue:12"})
     assert code == 409 and payload(body) == {"error": PARKED_LINE["azure_devops"]}
-    azure_user()  # usable now, but its runs are not built yet
+    azure_user()  # usable now: only reading an Azure Boards work item (`issue:12`) is not built yet
     code, _, body = idash.post("/api/backlog/start", {"item": "issue:12"})
-    assert code == 409 and payload(body) == {"error": NOT_YET_FORGE}
+    assert code == 409 and payload(body) == {"error": NOT_YET_ISSUE}
     settle(idash)
     assert idash.fake.calls == [] and list_runs(idash.flow.root) == []  # nothing started, no card marked
 

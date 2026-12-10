@@ -141,3 +141,44 @@ def test_metrics_table_warns_slow_gate(repo, cfg):
     view = metrics_view(repo, cfg, all_time=True)
     assert [r["gate"] for r in view["slow_gates"]] == [name]
     assert f"gates.{name}.timeout_min" in metrics_table(view)
+
+
+# --- `_pr_link` on an Azure Repos repository (issue-157) --------------------------------------------------------------
+
+AZURE_PR_FORMS = [
+    "https://dev.azure.com/contoso/Fabrikam/_git/repo/pullrequest/12",
+    "https://contoso.visualstudio.com/Fabrikam/_git/repo/pullrequest/12",
+]
+
+
+def _azure_cfg(tmp_path):
+    from types import SimpleNamespace
+
+    from agentflow import integrations
+
+    return SimpleNamespace(
+        switches=integrations.Switches(True, True), hosts=integrations.Hosts("azure_repos", "azure_boards")
+    )
+
+
+def test_pr_link_azure_both_forms(tmp_path):
+    from agentflow.views import _pr_link
+
+    cfg = _azure_cfg(tmp_path)
+    for url in AZURE_PR_FORMS:
+        assert _pr_link({"pr_url": url}, tmp_path, cfg) == url
+
+
+def test_pr_link_azure_hostile(tmp_path):
+    from agentflow.views import _pr_link
+
+    cfg = _azure_cfg(tmp_path)
+    for url in [
+        "https://github.com/o/r/pull/12",
+        "https://evil.example.com/contoso/Fabrikam/_git/repo/pullrequest/12",
+        "https://dev.azure.com/contoso/../_git/repo/pullrequest/12",
+        "https://dev.azure.com/contoso/Fabrikam/_git/re%2Fpo/pullrequest/12",
+        "https://dev.azure.com/contoso/Fabrikam/_git/repo/pullrequest/12/x",
+        "javascript:alert(1)//_git/repo/pullrequest/12",
+    ]:
+        assert _pr_link({"pr_url": url}, tmp_path, cfg) is None, url

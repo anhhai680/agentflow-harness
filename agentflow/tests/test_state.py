@@ -1009,6 +1009,15 @@ def test_a_wave_event_without_its_required_fields_is_refused(run, etype, fields)
         run.emit(etype, **fields)
 
 
+@pytest.mark.parametrize("missing", ["key", "sha", "reason"])
+def test_state_requires_ci_not_watched_fields(run, missing):
+    fields = {"key": "ship/ci", "sha": "a" * 40, "reason": "azure_repos"}
+    del fields[missing]
+    with pytest.raises(EventError, match=missing):
+        run.emit("ci_not_watched", **fields)
+    run.emit("ci_not_watched", key="ship/ci", sha="a" * 40, reason="azure_repos")
+
+
 def test_a_notified_wait_stays_notified_and_another_keys_notice_changes_nothing(run):
     run.emit("hitl_raised", kind="blocked", key=PARKED, phase="build", summary="x", questions=[], notified=False)
     run.emit("hitl_notified", key="build/build/task-2/implement")

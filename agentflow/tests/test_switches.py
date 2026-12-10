@@ -29,7 +29,6 @@ from agentflow.host_lane import HostLane
 from agentflow.integrations import (
     BOTH_OFF,
     GITHUB_ONLY,
-    NOT_YET_FORGE,
     NOT_YET_ISSUE,
     PARKED_LINE,
     Hosts,
@@ -191,7 +190,7 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 server.close()
 err = io.StringIO()
 with contextlib.redirect_stderr(err):
-    out["start_rc"] = flow.main(["run", "feature", "--module", "x", "--config", str(cfg_path)])
+    out["start_rc"] = flow.main(["run", "feature", "--module", "x", "--dry-run", "--config", str(cfg_path)])
 out["start_err"] = err.getvalue()
 out["loaded"] = sorted(m for m in sys.modules if m in ("agentflow.forge_github", "agentflow.tracker_github"))
 print(json.dumps(out))
@@ -247,7 +246,7 @@ def test_github_on_azure_off_parks_azure_repos(idash, monkeypatch, capsys):
 
 
 def test_github_off_azure_on(flow_repo, gh, tmp_path, monkeypatch):
-    """A GitHub repository is parked; an Azure Repos one is usable and its runs are not built yet. Nothing in a
+    """A GitHub repository is parked; an Azure Repos one is usable. Nothing in a
     process that never has GitHub on loads or calls it."""
     monkeypatch.setenv(TOKEN_VAR, SENTINEL)
     user(github=False, azure=True, connection=True)
@@ -271,8 +270,8 @@ def test_github_off_azure_on(flow_repo, gh, tmp_path, monkeypatch):
     assert [status for name, status, _ in found["doctor"] if name.startswith("ado ")] == ["ok"] * 7
     assert "gh" not in rows
     assert found["status_rc"] == 0
-    assert found["queue_rc"] == 0 and NOT_YET_FORGE in found["queue"] and found["started"] == []
-    assert found["start_rc"] == 2 and NOT_YET_FORGE in found["start_err"]
+    assert found["queue_rc"] == 0 and not any("not supported yet" in line for line in found["queue"])
+    assert found["start_rc"] == 0 and "not supported yet" not in found["start_err"]  # Azure Repos runs are accepted
     assert found["loaded"] == []  # neither GitHub module was imported by any of it
     assert gh_calls(gh) == []  # and no `gh` ran
 

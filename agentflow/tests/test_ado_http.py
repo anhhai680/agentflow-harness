@@ -243,6 +243,11 @@ def test_errors_hold_no_token(fake):
     assert any(r["auth"] for r in fake.requests)  # the fake did get the header it echoed
 
 
+def test_redact_is_public():
+    assert ado_http.redact(f"x {SENTINEL} y", SENTINEL) == "x [redacted] y"
+    assert ado_http._redact is ado_http.redact
+
+
 def test_a_reply_is_redacted_before_it_is_returned(fake):
     def echo(request):
         header = request["headers"]["authorization"]

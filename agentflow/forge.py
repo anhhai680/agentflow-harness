@@ -90,11 +90,19 @@ class Forge(Protocol):
 
     name: str
 
-    def create_draft_pr(self, wt: Path, base: str, branch: str, title: str, body_file: Path) -> str:
-        """Open a draft pull request and return its URL."""
+    def create_draft_pr(
+        self, wt: Path, base: str, branch: str, title: str, body_file: Path, *, work_item: str | None = None
+    ) -> str:
+        """Open a draft pull request and return its URL. `work_item` is a work item number to link (Azure Repos
+        only; the GitHub forge ignores it)."""
         ...
 
     def update_pr_body(self, wt: Path, url: str, body_file: Path) -> None: ...
+
+    def body_thread(self, wt: Path, url: str) -> str:
+        """The id (1 to 10 digits) of the runner's full-description thread on the pull request, `""` when the host
+        keeps none or it cannot be found; never raises."""
+        ...
 
     def pr_head(self, wt: Path, url: str) -> str:
         """The sha the host has for the pull request's head, `""` when it names none."""
@@ -148,9 +156,10 @@ class Forge(Protocol):
 def for_repo(repo: Path | str, cfg: Config | None = None) -> Forge:
     """The forge a repository uses, behind the user's host switches (docs/agentflow-issue-156-proposal.md). `cfg` None
     (or a stand-in with no `hosts` or `switches`) means GitHub with the default switches. A host whose switch is off
-    raises `integrations.HostOff`, and Azure Repos with its switch on raises a `HostError` (`NOT_YET_FORGE`) until a
-    later slice builds it. Every refusal comes before any import of a host module, and this runs no process and reads
-    no file. `integrations` is imported here because it imports this module."""
+    raises `integrations.HostOff`; Azure Repos with its switch on gets a new `forge_azure.AzureForge` per call (it holds
+    the repository and the config, and runs nothing until a method is called). Every refusal comes before any import
+    of a host module, and this runs no process and reads no file. `integrations` is imported here because it imports
+    this module."""
     from agentflow import integrations
 
     hosts = getattr(cfg, "hosts", integrations.GITHUB_ONLY)
@@ -158,7 +167,9 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Forge:
     if hosts.forge == "azure_repos":
         if not switches.azure_devops:
             raise integrations.HostOff("azure_devops")
-        raise HostError(integrations.NOT_YET_FORGE)
+        from agentflow import forge_azure
+
+        return forge_azure.forge_for(Path(repo), cfg)
     if not switches.github:
         raise integrations.HostOff("github")
     from agentflow import forge_github

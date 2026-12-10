@@ -124,8 +124,14 @@ def _run(repo: Path, *args: str, input: str | None = None, env: Mapping[str, str
     argv = ["git", *gitops.HARDENED, *args]
     extra = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
     try:
-        return subprocess.run(argv, cwd=Path(repo), capture_output=True, text=True, encoding="utf-8",
+        proc = subprocess.run(argv, cwd=Path(repo), capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=GIT_TIMEOUT_S, env=full, check=False, **extra)
+        if env and "GIT_CONFIG_COUNT" in env:  # a header went out: git's words never carry its token on
+            from agentflow import git_auth
+
+            proc.stdout, proc.stderr = (git_auth.redact(text, full) if isinstance(text, str) else text
+                                        for text in (proc.stdout, proc.stderr))
+        return proc
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(argv, 124, "", f"git {args[0] if args else ''} timed out")
     except OSError as exc:
@@ -302,15 +308,31 @@ def _keep(repo: Path, item_id: str, sha: str) -> None:
 # --------------------------------------------------------------------------- origin
 
 
+def _origin_env(repo: Path) -> dict[str, str]:
+    """The scoped header variables for the one `git` call that talks to `repo`'s `origin`; `Unreachable` when they
+    cannot be made."""
+    from agentflow import git_auth  # here: with Azure off, nothing of Azure DevOps loads
+
+    try:
+        return git_auth.env_for(repo)
+    except gitops.GitError as exc:
+        raise Unreachable(f"could not reach origin: {exc}") from exc
+
+
+# What `gitops.NETWORK` adds to `HARDENED` (no credential helper, no gc or maintenance): the three verbs that are handed the
+# token header run with it.
+_NET = gitops.NETWORK[len(gitops.HARDENED):]
+
+
 def _push(repo: Path, name: str, expected: str, source: str) -> subprocess.CompletedProcess:
     """Push `source` (a sha, or "" to delete) to `name` on `origin`, leased on `expected` ("": must not exist)."""
-    return _run(repo, "push", "--no-verify", "--no-signed", "--recurse-submodules=no",
-                f"--force-with-lease={name}:{expected}", "origin", f"{source}:{name}")
+    return _run(repo, *_NET, "push", "--no-verify", "--no-signed", "--recurse-submodules=no",
+                f"--force-with-lease={name}:{expected}", "origin", f"{source}:{name}", env=_origin_env(repo))
 
 
 def _ls_remote(repo: Path, *patterns: str) -> dict[str, str]:
     """`{ref: sha}` on `origin` of the refs `patterns` match; `Unreachable` when `origin` can't be read."""
-    proc = _run(repo, "ls-remote", "--refs", "origin", *patterns)
+    proc = _run(repo, *_NET, "ls-remote", "--refs", "origin", *patterns, env=_origin_env(repo))
     if proc.returncode != 0:
         raise Unreachable(f"could not reach origin: {_detail(proc)}")
     found: dict[str, str] = {}
@@ -327,8 +349,12 @@ def _fetch(repo: Path, wanted: Mapping[str, str]) -> dict[str, str] | None:
     if not wanted:
         return {}
     specs = [f"+{name}:{_local(item_id)}" for item_id, name in wanted.items()]
-    proc = _run(repo, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "-q", "--no-tags",
-                "--no-write-fetch-head", "--recurse-submodules=no", "origin", *specs)
+    try:
+        env = _origin_env(repo)
+    except Unreachable:
+        return None
+    proc = _run(repo, *_NET, "fetch", "-q", "--no-tags",
+                "--no-write-fetch-head", "--recurse-submodules=no", "origin", *specs, env=env)
     if proc.returncode != 0:
         return None
     listed = _run(repo, "for-each-ref", "--format=%(objectname) %(refname)", LOCAL_PREFIX)

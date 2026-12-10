@@ -1422,19 +1422,25 @@ class FeatureLane:
             url = str(early[-1]["url"])
             try:
                 push(self.worktree, branch, sha=sha)
-                forge.for_repo(self.run.repo, self.cfg).update_pr_body(self.worktree, url, body)
+                host = forge.for_repo(self.run.repo, self.cfg)
+                host.update_pr_body(self.worktree, url, body)
+                thread = host.body_thread(self.worktree, url)
             except (GitError, HostError) as exc:
                 raise_hitl(self.cfg, self.run, "blocked", key, f"Could not push {branch} or update {url}: {exc}")
                 return "stopped"
-            self.run.emit("pr_updated", url=url, key=key, sha=sha)
+            self.run.emit("pr_updated", url=url, key=key, sha=sha, **({"thread": thread} if thread else {}))
         else:
             try:
                 push(self.worktree, branch, sha=sha)
-                url = forge.for_repo(self.run.repo, self.cfg).create_draft_pr(self.worktree, target, branch, self._pr_title(), body)
+                host = forge.for_repo(self.run.repo, self.cfg)
+                url = host.create_draft_pr(self.worktree, target, branch, self._pr_title(), body,
+                                           work_item=work_item_for(self.run.state.get("params") or {}, self.cfg))
+                thread = host.body_thread(self.worktree, url)
             except (GitError, HostError) as exc:
                 raise_hitl(self.cfg, self.run, "blocked", key, f"Could not push {branch} or open the pull request: {exc}")
                 return "stopped"
-            self.run.emit("pr_opened", url=url, key=key, sha=sha)  # the pushed head `ci` watches and reviews
+            # the pushed head `ci` watches and reviews
+            self.run.emit("pr_opened", url=url, key=key, sha=sha, **({"thread": thread} if thread else {}))
         link(self.run, self.cfg)  # as soon as the PR exists, before a conflict or a CI stop can park the run
         if self.confirm_mergeable(phase, step, key, url) != "done":
             return "stopped"
@@ -1470,12 +1476,14 @@ class FeatureLane:
             sha = head(self.worktree)
             body = self.write_pr_body(early=True)  # before the push: a body that cannot be written pushes nothing
             push(self.worktree, branch, sha=sha)
-            url = forge.for_repo(self.run.repo, self.cfg).create_draft_pr(
-                self.worktree, self.cfg.project.fork_from, branch, self._pr_title(), body)
+            host = forge.for_repo(self.run.repo, self.cfg)
+            url = host.create_draft_pr(self.worktree, self.cfg.project.fork_from, branch, self._pr_title(), body,
+                                       work_item=work_item_for(state.get("params") or {}, self.cfg))
+            thread = host.body_thread(self.worktree, url)
         except Exception as exc:  # noqa: BLE001 - not KeyboardInterrupt or SystemExit, which still end the runner
             self.run.emit("early_pr_failed", phase=phase, reason=clean_fact(str(exc) or type(exc).__name__))
             return
-        self.run.emit("pr_opened", url=url, key=key, early=True)
+        self.run.emit("pr_opened", url=url, key=key, early=True, **({"thread": thread} if thread else {}))
         link(self.run, self.cfg)
 
     def _walks_finish(self) -> bool:
@@ -1859,18 +1867,40 @@ def _security_advisory(run: Run) -> str | None:
     return _section("Security advisory", lines) if lines else None
 
 
-def issue_line(params: dict, host: Tracker) -> str | None:
-    """The tracker's closing line (`Refs #N` for an epic, `Closes #N` for any other issue), else None. It depends on
-    `params` and the tracker, which only words the line."""
+_WORK_ITEM = re.compile(r"[1-9][0-9]{0,9}")  # an Azure Boards work item number
+
+
+def _work_item(params: dict) -> str | None:
+    """The run's `params.issue` when it is a work item number, else None."""
+    number = str(params.get("issue") or "")
+    return number if _WORK_ITEM.fullmatch(number) else None
+
+
+def issue_line(params: dict, host: Tracker, *, forge_name: str = forge.GITHUB) -> str | None:
+    """The tracker's closing line (`Refs #N` for an epic, `Closes #N` for any other issue), else None. On Azure Repos
+    with an Azure Boards tracker it is `AB#N` for a work item number (an epic too, and never a closing keyword), else
+    None. It depends on `params`, the tracker and the forge's name, which only word the line."""
     if not params.get("issue"):
         return None
+    if forge_name == forge.AZURE_REPOS and host.name == "azure_boards":
+        number = _work_item(params)
+        return f"AB#{number}" if number else None
     return host.closing_line(str(params["issue"]), bool(params.get("issue_epic")))
+
+
+def work_item_for(params: dict, cfg: Config | None) -> str | None:
+    """The work item number `create_draft_pr` links (`work_item=`): the run's `params.issue` when the tracker is Azure
+    Boards and it is a work item number, else None. GitHub's forge ignores it."""
+    if getattr(getattr(cfg, "hosts", None), "tracker", None) != "azure_boards":
+        return None
+    return _work_item(params)
 
 
 def _issue_line_for(run: Run, params: dict, cfg: Config | None) -> str | None:
     """`issue_line` for the run's tracker; None when that host is off (a PR body never fails on a parked host)."""
+    forge_name = getattr(getattr(cfg, "hosts", None), "forge", forge.GITHUB)
     try:
-        return issue_line(params, tracker.for_repo(run.repo, cfg))
+        return issue_line(params, tracker.for_repo(run.repo, cfg), forge_name=forge_name)
     except HostError:
         return None
 

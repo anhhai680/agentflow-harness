@@ -114,6 +114,8 @@ class CILane:
         ):
             self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
             return "done"
+        if self.cfg.hosts.forge == forge.AZURE_REPOS:  # no checks are read there: ready for review on the push alone
+            return self._ci_unwatched(key, url)
         first = True
 
         def again() -> None:
@@ -137,6 +139,18 @@ class CILane:
             outcome = self._auto_merge(phase, key, url)
             if outcome != "wait":
                 return outcome
+
+    def _ci_unwatched(self, key: str, url: str) -> Outcome:
+        """The step on a host whose CI the runner does not read (Azure Repos): record once per pushed sha that no
+        checks were watched, then refresh the body and mark the pull request ready, as the GitHub path does after a
+        pass. No dependency review, no auto-merge."""
+        sha = self._pushed_sha()
+        if not any(e["type"] == "ci_not_watched" and e.get("sha") == sha for e in self.run.events.read()):
+            self.run.emit("ci_not_watched", key=key, sha=sha, reason=forge.AZURE_REPOS)
+        if self._ready(key, url) != "done":
+            return "stopped"
+        self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
+        return "done"
 
     def watch_ci(self, phase: Phase, step: Step, key: str, url: str, *,
                  each_round: Callable[[], None] | None = None) -> Literal["pass", "stopped"]:

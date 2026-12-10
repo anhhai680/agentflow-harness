@@ -11,7 +11,7 @@ import stat
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -27,6 +27,9 @@ if TYPE_CHECKING:
 # module; every hardened git call here uses it.
 
 # `HARDENED`, and no setting that could hide a change from `status`: every untracked file, every stat, no untracked cache.
+# What every git call that is handed the token header (`_origin_env`) runs with: `HARDENED`, and no credential helper
+# and no gc or maintenance (their hooks and programs) either.
+NETWORK = (*HARDENED, "-c", "credential.helper=", "-c", "gc.auto=0", "-c", "maintenance.auto=false")
 STRICT = (*HARDENED, "-c", "status.showUntrackedFiles=all", "-c", "core.ignoreStat=false", "-c", "core.untrackedCache=false")
 IGNORED_KEPT = 2000  # ignored paths a reconcile baseline records by name; past it, only their digest and count
 
@@ -58,19 +61,38 @@ class PushRejected(GitError):
 _HEAD_SHA = re.compile(r"[0-9a-fA-F]{40}")  # `base_contained` checks the sha it is given (forge_github has its own copy)
 
 
-def _git(repo: Path, *args: str) -> str:
+def _git(repo: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
+    extra = {} if env is None else {"env": dict(env)}
     return subprocess.run(
-        ["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8", check=True
+        ["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8", check=True, **extra
     ).stdout
 
 
-def _git_or_raise(repo: Path, *args: str) -> str:
-    """`_git`, with a failure turned into `GitError` carrying git's own message."""
+def _git_or_raise(repo: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
+    """`_git`, with a failure turned into `GitError` carrying git's own message (with the header token, if `env`
+    carries one, scrubbed from it)."""
     try:
-        return _git(repo, *args)
+        return _git(repo, *args, env=env)
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or exc.stdout or "").strip() or f"exit {exc.returncode}"
-        raise GitError(f"git {' '.join(args)} failed: {detail}") from exc
+        raise GitError(_scrubbed(f"git {' '.join(args)} failed: {detail}", env)) from exc
+
+
+def _origin_env(repo: Path, base: Mapping[str, str]) -> dict[str, str]:
+    """`base` with the scoped header variables (`git_auth.env_for`) added last, for the one `git` subprocess that
+    talks to `repo`'s `origin`. Raises `GitError` when they cannot be made."""
+    from agentflow import git_auth  # here: git_auth imports this module's GitError
+
+    return {**base, **git_auth.env_for(repo)}
+
+
+def _scrubbed(text: str, env: Mapping[str, str] | None) -> str:
+    """`text` with the token `env` carries (a result of `_origin_env`) replaced, for a message built from git's output."""
+    if not env:
+        return text
+    from agentflow import git_auth
+
+    return git_auth.redact(text, env)
 
 
 def changed_files(repo: Path, base_ref: str) -> list[str] | None:
@@ -667,20 +689,21 @@ def pull_base(worktree: Path, target: str, timeout: int = 180) -> PullResult:
     before anything is committed. Never forced, no hooks, no prompts. `GitError` when git could not fetch or
     could not start (no network, an unknown branch, local changes the merge would overwrite)."""
     worktree = Path(worktree)
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    args = ["git", "-c", "core.hooksPath=/dev/null", "pull", "-q", "--no-rebase", "--no-ff", "--no-commit",
+    env = _origin_env(worktree, {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    args = ["git", *NETWORK, "pull", "-q", "--no-rebase", "--no-ff", "--no-commit",
             "--no-edit", "origin", target]
     try:
         proc = subprocess.run(args, cwd=worktree, capture_output=True, text=True, encoding="utf-8", timeout=timeout,
                               stdin=subprocess.DEVNULL, env=env, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise GitError(f"could not bring origin/{target} in: {exc}") from exc
+        raise GitError(_scrubbed(f"could not bring origin/{target} in: {exc}", env)) from exc
     if merge_in_progress(worktree):
         conflicts = unmerged_paths(worktree)
         return PullResult("conflicted" if conflicts else "merged", merge_target(worktree), conflicts)
     if proc.returncode != 0:
         detail = next((ln.strip() for ln in reversed((proc.stderr or proc.stdout).splitlines()) if ln.strip()), "")
-        raise GitError(f"could not bring origin/{target} in: {detail or f'git exited {proc.returncode}'}")
+        raise GitError(_scrubbed(f"could not bring origin/{target} in: {detail or f'git exited {proc.returncode}'}",
+                                 env))
     return PullResult("up_to_date")
 
 
@@ -840,10 +863,13 @@ def sync_branch(repo: Path, branch: str, timeout: int = 60) -> str:
     else one line saying why not. It never raises and never rewrites history: git itself refuses a branch that
     diverged, and a checked-out branch whose local edits the merge would overwrite."""
     repo = Path(repo)
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        env = _origin_env(repo, {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except GitError as exc:
+        return f"could not update {branch} from origin: {exc}"
 
     def git(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8",
+        return subprocess.run(["git", *NETWORK, *args], cwd=repo, capture_output=True, text=True, encoding="utf-8",
                               timeout=timeout, stdin=subprocess.DEVNULL, env=env, check=False)
 
     try:
@@ -853,22 +879,22 @@ def sync_branch(repo: Path, branch: str, timeout: int = 60) -> str:
         else:
             proc = git("fetch", "-q", "origin", f"{branch}:{branch}")
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return f"could not update {branch} from origin: {exc}"
+        return _scrubbed(f"could not update {branch} from origin: {exc}", env)
     if proc.returncode == 0:
         return ""
     detail = next((ln.strip() for ln in reversed((proc.stderr or proc.stdout).splitlines()) if ln.strip()), "")
-    return f"could not update {branch} from origin: {detail or f'git exited {proc.returncode}'}"
+    return _scrubbed(f"could not update {branch} from origin: {detail or f'git exited {proc.returncode}'}", env)
 
 
 def fetch_remote_branch(repo: Path, branch: str, timeout: int = 60) -> bool:
     """Update `origin/<branch>` only (no local branch, no work tree). False when git could not."""
     try:
+        env = _origin_env(Path(repo), {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
         return subprocess.run(
-            ["git", "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], cwd=repo,
-            capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, check=False,
+            ["git", *NETWORK, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], cwd=repo,
+            capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, env=env, check=False,
         ).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
+    except (GitError, OSError, subprocess.TimeoutExpired):
         return False
 
 
@@ -1426,12 +1452,13 @@ def push(worktree: Path, branch: str, sha: str | None = None) -> None:
     ref = f"refs/heads/{branch}"
     args = (["--no-verify", "-q", "origin", f"{sha}:{ref}"] if sha is not None
             else ["--no-verify", "-q", "-u", "origin", f"{ref}:{ref}"])
+    env = _origin_env(Path(worktree), os.environ)
     try:
-        _git(Path(worktree), *HARDENED, "push", *args)
+        _git(Path(worktree), *NETWORK, "push", *args, env=env)
     except subprocess.CalledProcessError as exc:
         output = (exc.stderr or "") + "\n" + (exc.stdout or "")  # git's own words: the argv (a branch name) is not
         detail = output.strip() or f"exit {exc.returncode}"
-        message = f"git push failed: {detail}"
+        message = _scrubbed(f"git push failed: {detail}", env)
         if _PUSH_MOVED.search(output):
             raise PushRejected(message) from exc
         raise GitError(message) from exc
@@ -1442,7 +1469,8 @@ def delete_remote_branch(worktree: Path, branch: str, protect: str) -> None:
     empty name, one that starts with `-` (it would be read as an option) or `protect` (the base branch)."""
     if not branch or branch.startswith("-") or branch == protect:
         raise GitError(f"refusing to delete the remote branch {branch!r}")
-    _git_or_raise(Path(worktree), *HARDENED, "push", "--no-verify", "-q", "origin", "--delete", f"refs/heads/{branch}")
+    _git_or_raise(Path(worktree), *NETWORK, "push", "--no-verify", "-q", "origin", "--delete", f"refs/heads/{branch}",
+                  env=_origin_env(Path(worktree), os.environ))
 
 
 def base_contained(worktree: Path, target: str, sha: str) -> bool:

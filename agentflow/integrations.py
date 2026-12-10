@@ -67,11 +67,17 @@ PARKED_LINE: dict[str, str] = {
 NO_CONNECTION_LINE = (
     "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
 )
-NOT_YET_FORGE = "Azure Repos runs are not supported yet; they arrive in a later release."
 NOT_YET_ISSUE = "Reading Azure Boards work items arrives in a later release."
 BOTH_OFF = "At least one integration must stay on."
 NOT_YET_FINDINGS = "Filing findings as Azure Boards work items arrives in a later release; use `human` or `carry`."
-NOTE_NO_CARDS = "GitHub issue cards are not synced here: this repository's tracker is Azure Boards."
+AZURE_EVIDENCE_CI = "verify.evidence: ci is not supported on Azure Repos yet; it arrives with Azure DevOps A4. Use local."
+AZURE_AUTO_MERGE = "ci.auto_merge is not supported on Azure Repos yet; it arrives with Azure DevOps A5. Leave it empty."
+AZURE_KEEP_MERGEABLE = ("ci.keep_mergeable is not supported on Azure Repos yet; it arrives with Azure DevOps A5. "
+                        "Leave it empty.")
+AZURE_VULN_LANE = "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on Azure Repos."
+AZURE_VULN_SYNC = "vuln.sync needs GitHub's Dependabot alerts; set it to false on Azure Repos."
+AZURE_VULN_REVIEW = "vuln.dependency_review needs GitHub's dependency review; set it to false on Azure Repos."
+NOTE_NO_CARDS ="GitHub issue cards are not synced here: this repository's tracker is Azure Boards."
 
 
 class HostOff(HostError):
@@ -119,9 +125,8 @@ def verdict(hosts: Hosts, switches: Switches, connection: Connection | None) -> 
 
 
 def not_yet(hosts: Hosts, issue: bool) -> str | None:
-    """The line for a pair A2 does not run yet; callers ask only after `verdict` is `Usable`."""
-    if hosts.forge == "azure_repos":
-        return NOT_YET_FORGE
+    """The line for a pair this release does not run yet (`--issue` on an Azure Boards tracker); callers ask only
+    after `verdict` is `Usable`."""
     if hosts.tracker == "azure_boards" and issue:
         return NOT_YET_ISSUE
     return None

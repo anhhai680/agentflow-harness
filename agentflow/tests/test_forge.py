@@ -275,6 +275,22 @@ def test_github_forge_runs_todays_argv(tmp_path, gh, monkeypatch):
     ]
 
 
+def test_github_forge_takes_and_ignores_work_item(tmp_path, gh):
+    body = tmp_path / "body.md"
+    body.write_text("body\n", encoding="utf-8")
+    host = forge.for_repo(tmp_path)
+    assert host.create_draft_pr(tmp_path, "main", "flow/x", "A title", body) == URL
+    assert host.create_draft_pr(tmp_path, "main", "flow/x", "A title", body, work_item="12") == URL
+    calls = _argv(gh)
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert not any("12" in call for call in calls)
+
+
+def test_github_body_thread_is_empty(tmp_path, gh):
+    assert forge.for_repo(tmp_path).body_thread(tmp_path, URL) == ""
+    assert not gh.exists()
+
+
 def test_checks_maps_rows_to_checks(tmp_path, monkeypatch):
     rows = [{"name": "lint", "state": "FAILURE", "bucket": "fail", "link": "https://x/actions/runs/1/job/2"}]
     monkeypatch.setattr(forge_github, "pr_checks", lambda wt, url: rows)
@@ -431,14 +447,36 @@ def test_for_repo_github_off_raises_host_off(tmp_path):
     assert isinstance(caught.value, forge.HostError)
 
 
-def test_for_repo_azure_repos_not_yet(tmp_path):
-    from agentflow import integrations
+def test_for_repo_returns_a_new_azure_forge(tmp_path):
+    from agentflow import forge_azure, integrations
 
     on = _cfg(azure=True, forge_key="azure_repos", tracker_key="azure_boards")
-    with pytest.raises(forge.HostError) as caught:
-        forge.for_repo(tmp_path, on)
-    assert not isinstance(caught.value, integrations.HostOff)
-    assert str(caught.value) == integrations.NOT_YET_FORGE
+    first, second = forge.for_repo(tmp_path, on), forge.for_repo(tmp_path, on)
+    assert isinstance(first, forge_azure.AzureForge) and isinstance(second, forge_azure.AzureForge)
+    assert first is not second
+    assert first.name == second.name == "azure_repos"
     with pytest.raises(integrations.HostOff) as off:
         forge.for_repo(tmp_path, _cfg(azure=False, forge_key="azure_repos", tracker_key="azure_boards"))
     assert off.value.host == "azure_devops"
+
+
+def test_for_repo_with_azure_off_imports_nothing():
+    code = (
+        "import sys, tempfile\n"
+        "from pathlib import Path\n"
+        "from types import SimpleNamespace\n"
+        "from agentflow import forge, integrations\n"
+        "cfg = SimpleNamespace(switches=integrations.Switches(True, False), hosts=integrations.Hosts('azure_repos', 'azure_boards'))\n"
+        "try:\n"
+        "    forge.for_repo(Path(tempfile.gettempdir()), cfg)\n"
+        "except integrations.HostOff:\n"
+        "    pass\n"
+        "else:\n"
+        "    raise SystemExit('no HostOff')\n"
+        "loaded = sorted(m for m in ('agentflow.forge_azure', 'agentflow.ado_http', 'agentflow.ado_auth') if m in sys.modules)\n"
+        "print(loaded)\n"
+    )
+    done = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(ENGINE_PARENT)!r})\n" + code],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "[]"

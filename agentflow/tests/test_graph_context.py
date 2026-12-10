@@ -915,3 +915,20 @@ def test_precedent_answer_is_not_a_human_answer_node():
     nodes, _edges, _notes = run_graph(RUN, events, touched=[], item_docs=[])
     trust = {n.name: n.trust for n in nodes if n.kind == "answer"}
     assert trust == {"Q1": "model", "Q2": "human"}
+
+
+def test_azure_pr_node_keeps_its_url():
+    from types import SimpleNamespace
+
+    from agentflow import integrations
+
+    cfg = SimpleNamespace(switches=integrations.Switches(True, True), hosts=integrations.Hosts("azure_repos", "azure_boards"))
+    for url in ("https://dev.azure.com/contoso/Fabrikam/_git/repo/pullrequest/12",
+                "https://contoso.visualstudio.com/Fabrikam/_git/repo/pullrequest/12"):
+        nodes, _, _ = run_graph(RUN, fake_run_events(pr=url), touched=[], item_docs=[], cfg=cfg)
+        (pr,) = [n for n in nodes if n.kind == "pr"]
+        assert (pr.name, pr.signature) == ("#12", url)
+    hostile = "https://evil.example.com/o/p/_git/r/pullrequest/12"
+    nodes, _, _ = run_graph(RUN, fake_run_events(pr=hostile), touched=[], item_docs=[], cfg=cfg)
+    (pr,) = [n for n in nodes if n.kind == "pr"]
+    assert (pr.name, pr.signature) == ("#12", "")

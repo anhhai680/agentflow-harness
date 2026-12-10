@@ -328,3 +328,9 @@ items:
     title: "GitHub issue #156"
     status: done
     issue: 156
+  - id: issue-157
+    plan: docs/plans/2026-12-10-issue-157-issue-157-azure-repos-push-the-branch-an.md
+    spec: docs/agentflow-issue-157-proposal.md
+    title: "GitHub issue #157"
+    status: done
+    issue: 157

@@ -299,13 +299,14 @@ def forget(conn: Connection, remaining: Sequence[Connection]) -> bool:
     return True
 
 
-def git_env(conn: Connection, token: str) -> dict[str, str]:
+def git_env(conn: Connection, token: str, index: int = 0) -> dict[str, str]:
     """The three variables that give one `git` subprocess the PAT for the organization's URL, through git's
-    environment configuration: never argv (where `ps` shows it) and never `.git/config`. Pure."""
+    environment configuration: never argv (where `ps` shows it) and never `.git/config`. The entry sits at `index`
+    (after the caller's own `GIT_CONFIG_*` entries), and the count is `index + 1`. Pure."""
     scope = conn.origin + (f"/{conn.org}" if conn.origin == "https://dev.azure.com" else "")
     header = base64.b64encode(f":{token}".encode()).decode("ascii")
     return {
-        "GIT_CONFIG_COUNT": "1",
-        "GIT_CONFIG_KEY_0": f"http.{scope}/.extraheader",
-        "GIT_CONFIG_VALUE_0": f"Authorization: Basic {header}",
+        "GIT_CONFIG_COUNT": str(index + 1),
+        f"GIT_CONFIG_KEY_{index}": f"http.{scope}/.extraheader",
+        f"GIT_CONFIG_VALUE_{index}": f"Authorization: Basic {header}",
     }

@@ -375,6 +375,25 @@ def test_git_env():
     assert set(env) == {"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"}
 
 
+def test_git_env_index_zero_is_unchanged():
+    assert ado_auth.git_env(conn(), "t") == ado_auth.git_env(conn(), "t", 0)
+    assert ado_auth.git_env(conn(), "t") == {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://dev.azure.com/contoso/.extraheader",
+        "GIT_CONFIG_VALUE_0": "Authorization: Basic " + base64.b64encode(b":t").decode(),
+    }
+
+
+def test_git_env_index():
+    env = ado_auth.git_env(conn(), "t", 2)
+    assert env == {
+        "GIT_CONFIG_COUNT": "3",
+        "GIT_CONFIG_KEY_2": "http.https://dev.azure.com/contoso/.extraheader",
+        "GIT_CONFIG_VALUE_2": "Authorization: Basic " + base64.b64encode(b":t").decode(),
+    }
+    assert "GIT_CONFIG_KEY_0" not in env and "GIT_CONFIG_VALUE_0" not in env
+
+
 def test_errors_hold_no_token(home, monkeypatch):
     """Every way `token` and `store` refuse, with the PAT put where the error could echo it."""
     raised: list[AdoAuthError] = []
