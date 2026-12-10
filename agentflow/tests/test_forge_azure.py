@@ -7,14 +7,15 @@ import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qs
 
 import pytest
 from conftest import user_config_file
-from fake_ado import OTHER_USER, REPO_ID, SENTINEL, USER_ID, FakeAdo, leaks
+from fake_ado import BUILD_FIRST, OTHER_USER, PROJECT_ID, REPO_ID, SENTINEL, USER_ID, FakeAdo, leaks
 from fake_ado import env as ado_env
 
 from agentflow import ado_auth, ado_http, forge_azure, integrations, integrations_run, pr_fit
-from agentflow.forge import AZURE_REPOS, Check, CommitChecks, HostError, MergeState, PrRef, Remote
+from agentflow.forge import AZURE_REPOS, Check, CommitChecks, HostError, MergeState, PrRef, Remote, Requeue
 from agentflow.forge_azure import AzureForge, forge_for
 
 TOKEN_ENV = "AGENTFLOW_ADO_TEST_PAT"
@@ -22,6 +23,14 @@ ORIGIN = "https://dev.azure.com/contoso/Fabrikam/_git/repo"
 URL = "https://dev.azure.com/contoso/Fabrikam/_git/repo/pullrequest/7"
 PR_PATH = f"/contoso/Fabrikam/_apis/git/repositories/{REPO_ID}/pullrequests/7"
 REPO_PATH = "/contoso/Fabrikam/_apis/git/repositories/repo"
+EVALUATIONS = "/contoso/Fabrikam/_apis/policy/evaluations"
+STATUSES = PR_PATH + "/statuses"
+BUILD_URL = "https://dev.azure.com/contoso/Fabrikam/_build/results?buildId=%d"
+OTHER_URL = "https://dev.azure.com/other/Fabrikam/_git/repo/pullrequest/7"
+
+
+def build_path(number: int) -> str:
+    return f"/contoso/Fabrikam/_apis/build/builds/{number}"
 CONNECTION = f"  connections:\n    - url: https://dev.azure.com/contoso/Fabrikam\n      token: env:{TOKEN_ENV}\n      git_auth: pat\n"
 
 
@@ -81,6 +90,7 @@ def azure(tmp_path, monkeypatch):
         monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: found.origin)
         monkeypatch.setattr(forge_azure, "_REPO_IDS", {})
         monkeypatch.setattr(forge_azure, "_USER_IDS", {})
+        monkeypatch.setattr(forge_azure, "_PROJECT_IDS", {})
         real = ado_auth.token
 
         def spy(conn):
@@ -335,18 +345,198 @@ def test_comment_posts_a_plain_thread(azure):
     assert [c["content"] for c in azure.state.threads[7][0]["comments"]] == ["merged by hand"]
 
 
+# ------------------------------------------------------------------ CI: policies, checks, requeue, publish (A4)
+
+
+def test_project_id_comes_from_the_repository_get(azure):
+    azure.add_pr()
+    found = azure.forge()
+    assert found.policies(azure.root, URL) is None
+    assert found.policies(azure.root, URL) is None
+    assert azure.paths("GET").count(REPO_PATH) == 1
+    assert forge_azure._PROJECT_IDS == {next(iter(forge_azure._REPO_IDS)): PROJECT_ID}
+    # a reply with no project id is refused for a CI read, but A3's calls do not need it
+    forge_azure._REPO_IDS.clear()
+    forge_azure._PROJECT_IDS.clear()
+    azure.ado.reply("GET", REPO_PATH, 200, {"id": REPO_ID})
+    assert found.pr_head(azure.root, URL) == "a" * 40
+    assert str(azure.fails(found.policies, azure.root, URL)) == ado_http.MESSAGES["refused"]
+
+
+def test_policies_maps_evaluations(azure):
+    azure.add_pr()
+    build = azure.state.add_policy("ci", kind="build")
+    azure.state.add_policy("lint", kind="status", blocking=False)
+    azure.state.add_policy("reviewers", kind="reviewer")
+    rows = azure.forge().policies(azure.root, URL)
+    assert [(p.name, p.kind, p.state, p.blocking) for p in rows] == [
+        ("ci", "build", "pending", True),
+        ("lint", "status", "pending", False),
+        ("reviewers", "other", "pending", True),
+    ]
+    assert rows[0].evaluation == azure.state.evaluation_id(build, 7)
+    assert rows[0].build == BUILD_FIRST and rows[1].build is None
+    asked = [r for r in azure.ado.requests if r["path"] == EVALUATIONS]
+    assert len(asked) == 1
+    assert parse_qs(asked[0]["query"])["artifactId"] == [f"vstfs:///CodeReview/CodeReviewId/{PROJECT_ID}/7"]
+
+
+def test_policies_reads_settled_builds_only(azure):
+    azure.add_pr(isDraft=True)
+    azure.state.add_policy("ci")
+    found = azure.forge()
+    first = found.policies(azure.root, URL)  # a draft's build policy is queued, with no build
+    assert (first[0].state, first[0].build) == ("pending", None)
+    found.mark_ready(azure.root, URL)  # publishing starts its build
+    running = found.policies(azure.root, URL)
+    assert (running[0].state, running[0].build) == ("pending", BUILD_FIRST)
+    assert not [p for p in azure.paths("GET") if p.startswith("/contoso/Fabrikam/_apis/build/")]
+    settled = found.policies(azure.root, URL)  # the build ended: its `result` is read, once
+    assert settled[0].state == "pass"
+    assert azure.paths("GET").count(build_path(BUILD_FIRST)) == 1
+
+
+def test_policies_a_failed_build_read_is_pending_not_a_raise(azure):
+    azure.add_pr()
+    azure.state.add_policy("ci")
+    found = azure.forge()
+    found.policies(azure.root, URL)  # running
+    azure.ado.reply("GET", build_path(BUILD_FIRST), 500, {"message": f"down {SENTINEL}"})
+    rows = found.policies(azure.root, URL)  # the evaluation is approved, but its build cannot be read
+    assert [(p.state, p.build) for p in rows] == [("pending", BUILD_FIRST)]
+    assert azure.paths("GET").count(build_path(BUILD_FIRST)) == 1
+
+
+def test_policies_none_when_none_listed(azure):
+    azure.add_pr()
+    assert azure.forge().policies(azure.root, URL) is None
+
+
+def test_checks_none_without_policies_or_statuses(azure):
+    azure.add_pr()
+    assert azure.forge().checks(azure.root, URL) is None
+
+
+def test_checks_none_with_only_reviewer_and_unposted_status_policies(azure):
+    azure.add_pr()
+    azure.state.add_policy("reviewers", kind="reviewer")  # not a check
+    azure.state.add_policy("lint", kind="status")  # a status-check policy with no posted status is not one either
+    assert azure.forge().checks(azure.root, URL) is None
+
+
+def test_checks_none_on_conflicts(azure):
+    azure.add_pr(mergeStatus="conflicts")
+    azure.state.add_policy("ci")
+    azure.state.post_status(7, "ext", "scan", "succeeded")
+    assert azure.forge().checks(azure.root, URL) is None
+    assert EVALUATIONS not in azure.paths("GET") and STATUSES not in azure.paths("GET")
+
+
+def test_checks_maps_builds_and_statuses(azure):
+    azure.add_pr()
+    azure.state.add_policy("ci", results=("failed",))
+    azure.state.add_policy("lint", kind="status")
+    azure.state.add_policy("reviewers", kind="reviewer")
+    azure.state.post_status(7, "ext", "scan", "succeeded", "https://scan.example/1")
+    found = azure.forge()
+    scan = Check("ext/scan", "pass", "https://scan.example/1")
+    assert found.checks(azure.root, URL) == [Check("ci", "pending", BUILD_URL % BUILD_FIRST), scan]
+    assert found.checks(azure.root, URL) == [Check("ci", "fail", BUILD_URL % BUILD_FIRST), scan]
+    # one PR read, one evaluations read, one statuses read and (the build had ended) one build read, per poll at most
+    gets = azure.paths("GET")
+    assert gets.count(PR_PATH) == 2 and gets.count(EVALUATIONS) == 2 and gets.count(STATUSES) == 2
+    assert gets.count(build_path(BUILD_FIRST)) == 1
+
+
+@pytest.mark.parametrize("path", [PR_PATH, EVALUATIONS, STATUSES])
+def test_checks_raises_on_failed_reads(azure, path):
+    azure.add_pr()
+    azure.state.add_policy("ci")
+    azure.ado.reply("GET", path, 500, {"message": f"secret reply {SENTINEL}"})
+    error = azure.fails(azure.forge().checks, azure.root, URL)
+    assert str(error) == ado_http.MESSAGES["server"]
+    assert "secret reply" not in str(error)
+
+
+def test_requeue_verdicts(azure):
+    azure.add_pr()
+    prefix = azure.state.add_policy("ci")
+    found = azure.forge()
+    found.policies(azure.root, URL)  # the evaluation exists, with its first build
+    evaluation = azure.state.evaluation_id(prefix, 7)
+    azure.state.refuse(evaluation, 400, 403, 409, 429, 503, 0)
+    got = [found.requeue(azure.root, URL, evaluation) for _ in range(6)]
+    assert got == [
+        Requeue("refused", 400),
+        Requeue("refused", 403),
+        Requeue("refused", 409),
+        Requeue("retry", 429),
+        Requeue("retry", 503),
+        Requeue("retry", None),
+    ]
+    assert len(azure.state.builds) == 1
+    assert found.requeue(azure.root, URL, evaluation) == Requeue("queued", None)
+    assert sorted(azure.state.builds) == [BUILD_FIRST, BUILD_FIRST + 1]
+    patches = [r for r in azure.ado.requests if r["method"] == "PATCH" and r["path"].endswith(evaluation)]
+    assert {r["path"] for r in patches} == {f"{EVALUATIONS}/{evaluation}"} and patches[-1]["body"] == ""
+    azure.state.refuse(evaluation, 401)
+    azure.fails(found.requeue, azure.root, URL, evaluation)
+
+
+def test_requeue_non_guid_sends_nothing(azure):
+    azure.add_pr()
+    for bad in ("../x", "", "7", "a" * 36):
+        assert azure.forge().requeue(azure.root, URL, bad) == Requeue("refused", None)
+    assert azure.ado.requests == [] and azure.token_calls == 0
+
+
+def test_publish_wip_and_mark_ready_bodies(azure):
+    azure.add_pr(isDraft=True)
+    found = azure.forge()
+    found.publish_wip(azure.root, URL, "[WIP] feature: demo")
+    assert (azure.state.prs[7]["isDraft"], azure.state.prs[7]["title"]) == (False, "[WIP] feature: demo")
+    found.mark_ready(azure.root, URL, title="feature: demo")
+    found.mark_ready(azure.root, URL)
+    bodies = [json.loads(r["body"]) for r in azure.ado.requests if r["method"] == "PATCH"]
+    assert bodies == [
+        {"isDraft": False, "title": "[WIP] feature: demo"},
+        {"isDraft": False, "title": "feature: demo"},
+        {"isDraft": False},
+    ]
+    azure.ado.reply("PATCH", PR_PATH, 500, {"message": f"down {SENTINEL}"})
+    azure.fails(found.publish_wip, azure.root, URL, "[WIP] x")
+    azure.fails(found.mark_ready, azure.root, URL)
+
+
+def test_rerun_needs_pr(azure):
+    assert forge_azure.RERUN_NEEDS_PR == "On Azure Repos a build is run again through its pull request's policy, not by its check."
+    error = azure.fails(azure.forge().rerun, azure.root, [Check("ci", "fail")])
+    assert str(error) == forge_azure.RERUN_NEEDS_PR
+    assert azure.ado.requests == [] and azure.token_calls == 0
+
+
+def test_ci_calls_refuse_other_repo_url(azure):
+    azure.add_pr()
+    found = azure.forge()
+    evaluation = azure.state.evaluation_id("00000001", 7)
+    for call in (
+        lambda: found.checks(azure.root, OTHER_URL),
+        lambda: found.policies(azure.root, OTHER_URL),
+        lambda: found.requeue(azure.root, OTHER_URL, evaluation),
+        lambda: found.publish_wip(azure.root, OTHER_URL, "[WIP] x"),
+        lambda: found.mark_ready(azure.root, OTHER_URL, title="x"),
+    ):
+        assert str(azure.fails(call)) == forge_azure.OTHER_REPO_URL
+    assert azure.ado.requests == [] and azure.token_calls == 0
+
+
 # ------------------------------------------------------------------ unbuilt methods and messages
 
 
 def test_unbuilt_methods(azure):
     found, wt = azure.forge(), azure.root
     check = Check("x", "fail")
-    for call in (
-        lambda: found.checks(wt, URL),
-        lambda: found.failed_log(wt, check),
-        lambda: found.rerun(wt, [check]),
-    ):
-        assert str(azure.fails(call)) == forge_azure.NOT_YET_CI
+    assert str(azure.fails(lambda: found.failed_log(wt, check))) == forge_azure.NOT_YET_CI
     for call in (
         lambda: found.merge(wt, URL, "a" * 40, "squash", "t", 7, "trailer"),
         lambda: found.merged_branches(wt, 5),
@@ -413,6 +603,15 @@ def test_built_url_for_each_origin_form(azure):
     assert other._url(Remote.parse(azure.origin), 12) == built
     assert other._pr_id(built) == 12
     assert str(azure.fails(other._pr_id, URL)) == forge_azure.OTHER_REPO_URL
+
+
+def test_build_link_follows_the_connection_origin(azure):
+    remote = Remote.parse(azure.origin)
+    dev = azure.forge()
+    conn = dev._where()[1]
+    assert dev._build_url(remote, conn, 42) == "https://dev.azure.com/contoso/Fabrikam/_build/results?buildId=42"
+    old = type(conn)(index=0, org="contoso", project="Fabrikam", origin="https://contoso.visualstudio.com", token="x", git_auth="pat")
+    assert dev._build_url(remote, old, 42) == "https://contoso.visualstudio.com/Fabrikam/_build/results?buildId=42"
 
 
 # ------------------------------------------------------------------ draft PR, description and the runner's thread

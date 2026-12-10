@@ -18,7 +18,7 @@ import threading
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import parse_qs, unquote
 
 SENTINEL = "SENTINELpat0123456789abcdefghij"  # 20 to 256 ASCII letters and digits, like a real PAT
@@ -28,8 +28,16 @@ USER_ID = "3b2a1c0d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"  # the authenticated user: the 
 OTHER_USER = (
     "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"  # someone else, for a test of a PR or a thread that is not the runner's
 )
+PROJECT_ID = "5e2d4a7c-8b1f-4c3d-9e6a-7f0b1c2d3e4f"  # the project's id, which the repository `GET` reports
 GIT_PREFIX = "/contoso/Fabrikam/_git/repo/"  # where `FakeAdo.serve_git` serves its repository
 DESCRIPTION_UNITS = 4000 # Azure's limit on a pull request description, in UTF-16 code units
+BUILD_FIRST = 1000  # the id of the first build a requeue or a publish starts
+# The policy type ids are written out here on purpose (not read from the engine), so a wrong id in the engine fails.
+_POLICY_TYPES = {
+    "build": ("0609b952-1397-4640-95ec-e00a01b2c241", "Build"),
+    "status": ("cbdc66da-9728-4af8-aada-9a5a32e4a226", "Status"),
+    "reviewer": ("fa4e907d-c16b-4a4c-9dfa-4906e5d171dd", "Minimum number of reviewers"),
+}
 
 
 def env(fake: "FakeAdo") -> dict[str, str]:
@@ -68,7 +76,73 @@ class ReposState:
         self.org, self.project, self.name, self.head = org, project, name, head
         self.prs: dict[int, dict[str, Any]] = {}
         self.threads: dict[int, list[dict[str, Any]]] = {}
+        self.policies: list[dict[str, Any]] = []  # the branch policies, in the order `add_policy` was called
+        self.builds: dict[int, dict[str, Any]] = {}  # by build id
+        self.statuses: dict[int, list[dict[str, Any]]] = {}  # the posted pull request statuses, by pull request id
+        self._evals: dict[int, list[dict[str, Any]]] = {}  # each pull request's evaluations, one per policy
+        self._seen: dict[int, str] = {}  # the head each pull request was last seen at
+        self._live: set[int] = set()  # pull requests made by POST: their head is read from `head` at each GET
+        self._refusals: dict[str, list[int]] = {}
+        self._next_build = BUILD_FIRST
         self._lock = threading.RLock()
+
+    # ------------------------------------------------------------------ policies, for a test to script
+
+    def add_policy(
+        self,
+        name: str = "ci",
+        *,
+        kind: str = "build",
+        definition: int = 7,
+        blocking: bool = True,
+        results: Sequence[str] = ("succeeded",),
+        process: int = 2,
+        yaml: str = "azure-pipelines.yml",
+    ) -> str:
+        """Register a branch policy (`kind`: `build`, `status` or `reviewer`) and return its evaluation id prefix; a
+        pull request's evaluation of it is `evaluation_id(prefix, pr_id)`. A build policy's builds end with `results`
+        in turn (the last one repeats). `process` and `yaml` are what its build definition would say."""
+        if kind not in _POLICY_TYPES:
+            raise ValueError(f"unknown policy kind {kind!r}")
+        with self._lock:
+            prefix = f"{len(self.policies) + 1:08x}"
+            self.policies.append(
+                {
+                    "prefix": prefix,
+                    "name": name,
+                    "kind": kind,
+                    "definition": definition,
+                    "blocking": blocking,
+                    "results": list(results) or ["succeeded"],
+                    "process": process,
+                    "yaml": yaml,
+                }
+            )
+        return prefix
+
+    @staticmethod
+    def evaluation_id(prefix: str, pr_id: int) -> str:
+        return f"{prefix}-0000-4000-8000-{pr_id:012x}"
+
+    def refuse(self, evaluation: str, *statuses: int) -> None:
+        """The next requeues of `evaluation` (its full id, or its policy's prefix) answer `statuses` in turn; `0` drops
+        the connection."""
+        with self._lock:
+            self._refusals.setdefault(evaluation, []).extend(statuses)
+
+    def post_status(self, pr_id: int, genre: str, name: str, state: str, target: str = "") -> None:
+        """Post a pull request status, as a service that is not Azure Pipelines does."""
+        with self._lock:
+            rows = self.statuses.setdefault(pr_id, [])
+            total = sum(len(items) for items in self.statuses.values())
+            rows.append(
+                {
+                    "id": total + 1,
+                    "state": state,
+                    "context": {"genre": genre, "name": name},
+                    "targetUrl": target,
+                }
+            )
 
     def handle(self, method: str, path: str, query: str, text: str) -> _Reply | None:
         """The reply for one request, or None when no route here matches (the fake then answers 404)."""
@@ -77,18 +151,168 @@ class ReposState:
             return None
         if parts[2:] == ["_apis", "connectionData"] and method == "GET":
             return _Reply(200, {"authenticatedUser": {"id": USER_ID}})
-        if len(parts) < 5 or parts[2] != self.project or parts[3] != "_apis" or parts[4] != "git":
-            return None
-        route = parts[5:]
-        if len(route) < 2 or route[0] != "repositories":
+        if len(parts) < 5 or parts[2] != self.project or parts[3] != "_apis":
             return None
         with self._lock:
-            if route[1] == self.name or route[1] == REPO_ID:
-                if len(route) == 2:
-                    return _Reply(200, {"id": REPO_ID, "name": self.name}) if method == "GET" else None
-                if route[1] == REPO_ID and route[2] == "pullrequests":
-                    return self._pulls(method, route[3:], parse_qs(query), text)
+            if parts[4] == "git":
+                return self._git_route(method, parts[5:], query, text)
+            if parts[4] == "policy":
+                return self._policy_route(method, parts[5:], parse_qs(query))
+            if parts[4] == "build":
+                return self._build_route(method, parts[5:])
             return None
+
+    def _git_route(self, method: str, route: list[str], query: str, text: str) -> _Reply | None:
+        if len(route) < 2 or route[0] != "repositories":
+            return None
+        if route[1] == self.name or route[1] == REPO_ID:
+            if len(route) == 2:
+                if method != "GET":
+                    return None
+                reply = {"id": REPO_ID, "name": self.name, "project": {"id": PROJECT_ID, "name": self.project}}
+                return _Reply(200, reply)
+            if route[1] == REPO_ID and route[2] == "pullrequests":
+                return self._pulls(method, route[3:], parse_qs(query), text)
+        return None
+
+    # ------------------------------------------------------------------ policy evaluations and builds
+
+    def _head_of(self, pr_id: int) -> str:
+        """The pull request's source commit now. A pull request made by POST follows `head(branch)`; one a test put in
+        `prs` keeps what its `lastMergeSourceCommit` says."""
+        pr = self.prs[pr_id]
+        if pr_id in self._live:
+            branch = str(pr.get("sourceRefName") or "").removeprefix("refs/heads/")
+            pr["lastMergeSourceCommit"] = {"commitId": self.head(branch)}
+        commit = pr.get("lastMergeSourceCommit")
+        sha = commit.get("commitId") if isinstance(commit, dict) else None
+        return sha if isinstance(sha, str) else ""
+
+    def _evaluations_of(self, pr_id: int) -> list[dict[str, Any]]:
+        """The pull request's evaluations, made on first use from the policies there are then: a build policy of a draft
+        is `queued` with no build, one of a published pull request starts its build."""
+        if pr_id not in self._evals:
+            head = self._head_of(pr_id)
+            self._seen.setdefault(pr_id, head)
+            evaluations = [
+                {
+                    "id": self.evaluation_id(policy["prefix"], pr_id),
+                    "policy": policy,
+                    "status": "queued" if policy["kind"] == "build" else "running",
+                    "build": None,
+                    "head": None,
+                    "shown": False,
+                    "used": 0,
+                }
+                for policy in self.policies
+            ]
+            self._evals[pr_id] = evaluations
+            if not self.prs[pr_id].get("isDraft"):
+                self._publish(evaluations, head)
+        return self._evals[pr_id]
+
+    def _start(self, evaluation: dict[str, Any], head: str) -> None:
+        """Start a build of the evaluation's policy for `head`: it stays `inProgress` until the evaluation is read twice."""
+        number = self._next_build
+        self._next_build += 1
+        policy = evaluation["policy"]
+        self.builds[number] = {
+            "id": number,
+            "status": "inProgress",
+            "definition": {"id": policy["definition"], "name": policy["name"]},
+            "parameters": json.dumps({"system.pullRequest.sourceCommitId": head}),
+        }
+        evaluation.update(status="running", build=number, head=head, shown=False)
+
+    def _publish(self, evaluations: list[dict[str, Any]], head: str) -> None:
+        """A published pull request builds each build policy whose build is not for `head`."""
+        for evaluation in evaluations:
+            if evaluation["policy"]["kind"] == "build" and (evaluation["build"] is None or evaluation["head"] != head):
+                self._start(evaluation, head)
+
+    def _sync(self, pr_id: int) -> list[dict[str, Any]]:
+        """Bring the pull request's evaluations up to its head: a head that moved while it is published starts builds."""
+        evaluations = self._evaluations_of(pr_id)
+        head = self._head_of(pr_id)
+        if head != self._seen.setdefault(pr_id, head):
+            self._seen[pr_id] = head
+            if not self.prs[pr_id].get("isDraft"):
+                self._publish(evaluations, head)
+        return evaluations
+
+    def _advance(self, evaluation: dict[str, Any]) -> None:
+        """A running build is shown running once, then it ends with the policy's next scripted result."""
+        if evaluation["status"] != "running" or evaluation["build"] is None:
+            return
+        if not evaluation["shown"]:
+            evaluation["shown"] = True
+            return
+        results = evaluation["policy"]["results"]
+        result = results[min(evaluation["used"], len(results) - 1)]
+        evaluation["used"] += 1
+        self.builds[evaluation["build"]].update(status="completed", result=result)
+        evaluation["status"] = "approved" if result == "succeeded" else "rejected"
+
+    def _row(self, evaluation: dict[str, Any], head: str) -> dict[str, Any]:
+        policy = evaluation["policy"]
+        type_id, type_name = _POLICY_TYPES[policy["kind"]]
+        context: dict[str, Any] = {}
+        if policy["kind"] == "build":
+            context["buildDefinitionId"] = policy["definition"]
+            if evaluation["build"] is not None:
+                context["buildId"] = evaluation["build"]
+                if evaluation["head"] != head:
+                    context["buildIsNotCurrent"] = True
+        return {
+            "evaluationId": evaluation["id"],
+            "status": evaluation["status"],
+            "configuration": {
+                "type": {"id": type_id, "displayName": type_name},
+                "isBlocking": policy["blocking"],
+                "settings": {"displayName": policy["name"], "buildDefinitionId": policy["definition"]},
+            },
+            "context": context,
+        }
+
+    def _policy_route(self, method: str, route: list[str], query: dict[str, list[str]]) -> _Reply | None:
+        if route == ["evaluations"] and method == "GET":
+            artifact = (query.get("artifactId") or [""])[0]
+            prefix = f"vstfs:///CodeReview/CodeReviewId/{PROJECT_ID}/"
+            tail = artifact[len(prefix) :] if artifact.startswith(prefix) else ""
+            if not tail.isdigit() or int(tail) not in self.prs:
+                return _Reply(200, {"value": [], "count": 0})
+            pr_id = int(tail)
+            evaluations = self._sync(pr_id)
+            for evaluation in evaluations:
+                self._advance(evaluation)
+            head = self._head_of(pr_id)
+            rows = [self._row(evaluation, head) for evaluation in evaluations]
+            return _Reply(200, {"value": rows, "count": len(rows)})
+        if len(route) == 2 and route[0] == "evaluations" and method == "PATCH":
+            return self._requeue(route[1])
+        return None
+
+    def _requeue(self, evaluation_id: str) -> _Reply:
+        for key in (evaluation_id, evaluation_id[:8]):
+            if self._refusals.get(key):
+                status = self._refusals[key].pop(0)
+                return _Reply(status, None if status == 0 else {"message": "the build was not queued"})
+        for pr_id in self._evals:
+            for evaluation in self._evals[pr_id]:
+                if evaluation["id"] != evaluation_id:
+                    continue
+                if evaluation["policy"]["kind"] != "build":
+                    return _Reply(400, {"message": "only a build can be queued again"})
+                head = self._head_of(pr_id)
+                self._start(evaluation, head)
+                return _Reply(200, self._row(evaluation, head))
+        return _Reply(404, {"message": "no such evaluation"})
+
+    def _build_route(self, method: str, route: list[str]) -> _Reply | None:
+        if len(route) == 2 and route[0] == "builds" and route[1].isdigit() and method == "GET":
+            build = self.builds.get(int(route[1]))
+            return _Reply(200, build) if build is not None else _Reply(404, {"message": "no such build"})
+        return None
 
     def _body(self, text: str) -> dict[str, Any] | None:
         try:
@@ -109,10 +333,14 @@ class ReposState:
         pr_id = int(rest[0])
         if len(rest) == 1:
             if method == "GET":
+                self._sync(pr_id)  # reads the head now, and a published pull request builds a head that moved
                 return _Reply(200, self.prs[pr_id])
             if method == "PATCH":
                 return self._patch(pr_id, text)
             return None
+        if rest[1] == "statuses" and len(rest) == 2 and method == "GET":
+            rows = self.statuses.get(pr_id, [])
+            return _Reply(200, {"value": rows, "count": len(rows)})
         if rest[1] == "threads":
             if len(rest) == 2 and method == "GET":
                 return _Reply(200, {"value": self.threads.get(pr_id, [])})
@@ -149,6 +377,8 @@ class ReposState:
             "createdBy": {"id": USER_ID},
             "workItemRefs": sent.get("workItemRefs", []),
         }
+        self._live.add(pr_id)
+        self._evaluations_of(pr_id)  # the policies of the moment evaluate the new pull request
         return _Reply(201, self.prs[pr_id])
 
     def _search(self, query: dict[str, list[str]]) -> _Reply:
@@ -170,9 +400,13 @@ class ReposState:
         description = sent.get("description")
         if description is not None and (not isinstance(description, str) or _units(description) > DESCRIPTION_UNITS):
             return _Reply(400, {"message": "the description is too long"})
+        evaluations = self._sync(pr_id)
+        was_draft = bool(self.prs[pr_id].get("isDraft"))
         for key in ("description", "isDraft", "title"):
             if key in sent:
                 self.prs[pr_id][key] = sent[key]
+        if was_draft and sent.get("isDraft") is False:
+            self._publish(evaluations, self._head_of(pr_id))  # publishing starts what a draft never did
         return _Reply(200, self.prs[pr_id])
 
     def _thread(self, pr_id: int, text: str) -> _Reply:
@@ -368,6 +602,9 @@ class FakeAdo:
                     scripted = fake._state.handle(self.command, path, query, text)
                 if scripted is None:
                     scripted = _Reply(404, {"message": "no scripted reply"})
+                if scripted.status == 0:  # a dropped connection: no reply is written at all
+                    self.close_connection = True
+                    return
                 body = scripted.body(request) if callable(scripted.body) else scripted.body
                 headers = dict(scripted.headers)
                 if body is None:

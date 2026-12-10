@@ -19,15 +19,17 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import ado_auth, ado_http, integrations, integrations_run, layers, pr_fit
+from agentflow import ado_auth, ado_http, azure_checks, integrations, integrations_run, layers, pr_fit
 from agentflow.forge import (
     AZURE_REPOS,
     Check,
     CommitChecks,
     HostError,
     MergeState,
+    Policy,
     PrRef,
     Remote,
+    Requeue,
 )
 from agentflow.integrations import Connection
 
@@ -39,6 +41,7 @@ NOT_YET_MERGE = "Merging on Azure Repos arrives in a later release."
 NOT_AZURE_ORIGIN = "origin is not an Azure Repos remote, so agentflow will not call Azure Repos for it."
 OTHER_REPO_URL = "That pull request URL is not one of this repository's, so agentflow will not use it."
 BODY_UNREADABLE = "The pull request description file could not be read."
+RERUN_NEEDS_PR = "On Azure Repos a build is run again through its pull request's policy, not by its check."
 
 _SEG = r"(?!\.\.?/)(?![^/]*(?i:%(?:2f|5c)))[A-Za-z0-9._~%-]{1,128}"
 _ID = r"[1-9][0-9]{0,8}"
@@ -66,10 +69,12 @@ _MERGEABLE = {
     "failure": "UNKNOWN",
 }
 
-# Process-lifetime caches, never written to disk: the repository's GUID by (origin url, org, project, repo name),
-# and the authenticated user's id by (connection origin, organization).
+# Process-lifetime caches, never written to disk: the repository's GUID and its project's GUID by (origin url, org,
+# project, repo name), and the authenticated user's id by (connection origin, organization).
 _REPO_IDS: dict[tuple[str, str, str, str], str] = {}
+_PROJECT_IDS: dict[tuple[str, str, str, str], str] = {}
 _USER_IDS: dict[tuple[str, str], str] = {}
+_ROWS_MAX = 100  # the evaluations read from one reply: a hostile reply cannot make the forge read a build for each of thousands
 
 
 def _quote(segment: str) -> str:
@@ -163,12 +168,33 @@ class AzureForge:
             raise HostError(OTHER_REPO_URL)
         return int(number)
 
+    def _key(self, remote: Remote) -> tuple[str, str, str, str]:
+        return (str(integrations_run._origin_url(self._repo)), remote.org, remote.project, remote.repo)
+
+    def _read_repository(self, conn: Connection, token: str, remote: Remote) -> None:
+        """The repository `GET`: its GUID is cached (a reply without one is refused and caches nothing), and so is its
+        project's GUID when the reply has a valid one."""
+        key = self._key(remote)
+        reply = ado_http.request(conn, token, "GET", ["git", "repositories", remote.repo])
+        _REPO_IDS[key] = _guid(reply, "id")
+        try:
+            _PROJECT_IDS[key] = _guid(reply, "project", "id")
+        except ado_http.AdoError:
+            _PROJECT_IDS.pop(key, None)
+
     def _repo_id(self, conn: Connection, token: str, remote: Remote) -> str:
-        key = (str(integrations_run._origin_url(self._repo)), remote.org, remote.project, remote.repo)
-        if key not in _REPO_IDS:
-            reply = ado_http.request(conn, token, "GET", ["git", "repositories", remote.repo])
-            _REPO_IDS[key] = _guid(reply, "id")
-        return _REPO_IDS[key]
+        if self._key(remote) not in _REPO_IDS:
+            self._read_repository(conn, token, remote)
+        return _REPO_IDS[self._key(remote)]
+
+    def _project_id(self, conn: Connection, token: str, remote: Remote) -> str:
+        """The project's GUID, from the same repository `GET` as `_repo_id` (one request serves both)."""
+        key = self._key(remote)
+        if key not in _PROJECT_IDS:
+            self._read_repository(conn, token, remote)
+        if key not in _PROJECT_IDS:
+            raise ado_http.AdoError("refused")
+        return _PROJECT_IDS[key]
 
     def _user_id(self, conn: Connection, token: str) -> str:
         key = (conn.origin, conn.org)
@@ -192,12 +218,15 @@ class AzureForge:
         token = ado_auth.token(conn)
         return conn, token, self._repo_id(conn, token, remote), pr_id
 
-    def _get_pr(self, url: str) -> tuple[Connection, str, str, int, dict]:
-        conn, token, repo_id, pr_id = self._open(url)
+    def _read_pr(self, conn: Connection, token: str, repo_id: str, pr_id: int) -> dict:
         reply = ado_http.request(conn, token, "GET", ["git", "repositories", repo_id, "pullrequests", str(pr_id)])
         if not isinstance(reply, dict):
             raise ado_http.AdoError("refused")
-        return conn, token, repo_id, pr_id, reply
+        return reply
+
+    def _get_pr(self, url: str) -> tuple[Connection, str, str, int, dict]:
+        conn, token, repo_id, pr_id = self._open(url)
+        return conn, token, repo_id, pr_id, self._read_pr(conn, token, repo_id, pr_id)
 
     # ------------------------------------------------------------------ reads
 
@@ -206,6 +235,9 @@ class AzureForge:
 
     def pr_merge_state(self, wt: Path, url: str) -> MergeState:
         _, _, _, pr_id, pr = self._get_pr(url)
+        return self._merge_state_of(pr, pr_id)
+
+    def _merge_state_of(self, pr: dict, pr_id: int) -> MergeState:
         number = pr.get("pullRequestId")
         head, title = _commit(pr), pr.get("title")
         status, merge = pr.get("status"), pr.get("mergeStatus")
@@ -401,10 +433,21 @@ class AzureForge:
 
     # ------------------------------------------------------------------ writes
 
-    def mark_ready(self, wt: Path, url: str) -> None:
+    def mark_ready(self, wt: Path, url: str, *, title: str | None = None) -> None:
+        """Publish the draft; with `title`, in the same request (the run's own title, with no `[WIP] ` prefix)."""
+        self._publish(url, title)
+
+    def publish_wip(self, wt: Path, url: str, title: str) -> None:
+        """The fallback of a build Azure would not queue: publish the draft under `title`, so Azure builds it itself."""
+        self._publish(url, title)
+
+    def _publish(self, url: str, title: str | None) -> None:
         conn, token, repo_id, pr_id = self._open(url)
+        sent: dict[str, object] = {"isDraft": False}
+        if title is not None:
+            sent["title"] = title
         ado_http.request(
-            conn, token, "PATCH", ["git", "repositories", repo_id, "pullrequests", str(pr_id)], body={"isDraft": False}
+            conn, token, "PATCH", ["git", "repositories", repo_id, "pullrequests", str(pr_id)], body=sent
         )
 
     def comment(self, wt: Path, url: str, body: str) -> None:
@@ -425,10 +468,86 @@ class AzureForge:
             return None
         return PrRef(match["id"], url if PR_URL.fullmatch(url) else "")
 
-    # ------------------------------------------------------------------ not built yet (A4, A5)
+    # ------------------------------------------------------------------ CI: branch policies, builds and statuses (A4)
+
+    def _build_url(self, remote: Remote, conn: Connection, number: int) -> str:
+        """A build's web link, from `origin` and the integer id; a `visualstudio.com` connection gets its own form."""
+        if conn.origin != _DEV_ORIGIN:
+            remote = dataclasses.replace(remote, host=urllib.parse.urlsplit(conn.origin).hostname or "")
+        return azure_checks.build_link(remote, number)
+
+    def _policies(self, conn: Connection, token: str, remote: Remote, pr_id: int) -> list[Policy]:
+        """The pull request's policy evaluations in Azure's order, each build evaluation that has ended with the
+        `result` of its build (one `GET` each; a build that cannot be read is `UNREAD`, never a raise)."""
+        project_id = self._project_id(conn, token, remote)
+        artifact = f"vstfs:///CodeReview/CodeReviewId/{project_id}/{pr_id}"
+        rows = ado_http.pages(conn, token, ["policy", "evaluations"], query={"artifactId": artifact})
+        found: list[Policy] = []
+        for row in rows[:_ROWS_MAX]:
+            one = azure_checks.policy(row)
+            if one is None:
+                continue
+            number = one.build
+            if (
+                one.kind == "build"
+                and number is not None
+                and isinstance(row, dict)
+                and row.get("status") in ("approved", "rejected", "broken")
+            ):
+                one = azure_checks.policy(row, self._build_result(conn, token, number))
+                if one is None:
+                    continue
+            found.append(one)
+        return found
+
+    def _build_result(self, conn: Connection, token: str, number: int) -> str:
+        """The `result` word of build `number`, or `UNREAD` when it cannot be read as one."""
+        if not 0 < number < 10**10:
+            return azure_checks.UNREAD
+        try:
+            reply = ado_http.request(conn, token, "GET", ["build", "builds", str(number)])
+        except ado_http.AdoError:
+            return azure_checks.UNREAD
+        result = reply.get("result") if isinstance(reply, dict) else None
+        return result if isinstance(result, str) else azure_checks.UNREAD
+
+    def policies(self, wt: Path, url: str) -> list[Policy] | None:
+        conn, token, _, pr_id = self._open(url)
+        found = self._policies(conn, token, self._where()[0], pr_id)
+        return found or None
 
     def checks(self, wt: Path, url: str) -> list[Check] | None:
-        raise HostError(NOT_YET_CI)
+        conn, token, repo_id, pr_id = self._open(url)
+        remote = self._where()[0]
+        if self._merge_state_of(self._read_pr(conn, token, repo_id, pr_id), pr_id).mergeable == "CONFLICTING":
+            return None  # Azure runs no pull request build while the merge conflicts
+        found = self._policies(conn, token, remote, pr_id)
+        rows = ado_http.pages(conn, token, ["git", "repositories", repo_id, "pullrequests", str(pr_id), "statuses"])
+        built = [
+            Check(one.name, one.state, self._build_url(remote, conn, one.build) if one.build is not None else "")
+            for one in found
+            if one.kind == "build"
+        ]
+        posted = azure_checks.status_checks(rows)
+        return built + posted or None
+
+    def requeue(self, wt: Path, url: str, evaluation: str) -> Requeue:
+        """Ask Azure to run a build policy's build again. An evaluation id that is not a GUID sends nothing."""
+        self._pr_id(url)
+        if not isinstance(evaluation, str) or _GUID.fullmatch(evaluation) is None:
+            return Requeue("refused", None)
+        conn = self._where()[1]
+        token = ado_auth.token(conn)
+        try:
+            ado_http.request(conn, token, "PATCH", ["policy", "evaluations", evaluation])
+        except ado_http.AdoError as exc:
+            verdict = azure_checks.requeue_verdict(exc.kind, exc.status)
+            if verdict == "auth":
+                raise HostError(str(exc)) from None
+            return Requeue(verdict, exc.status)
+        return Requeue("queued", None)
+
+    # ------------------------------------------------------------------ not built yet (A4 tasks 5 and 6, A5)
 
     def checks_at(self, wt: Path, sha: str) -> CommitChecks:
         return CommitChecks(None, None)
@@ -440,7 +559,7 @@ class AzureForge:
         raise HostError(NOT_YET_CI)
 
     def rerun(self, wt: Path, checks: Sequence[Check]) -> None:
-        raise HostError(NOT_YET_CI)
+        raise HostError(RERUN_NEEDS_PR)
 
     def merge(self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str) -> None:
         raise HostError(NOT_YET_MERGE)

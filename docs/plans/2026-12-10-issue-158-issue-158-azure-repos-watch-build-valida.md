@@ -253,7 +253,7 @@ Expected: FAIL.
   - `prs[n]["mergeStatus"]` can be set by a test.
   - A PATCH with `isDraft: false`, and a later head move while published, starts a build for each build policy (Assumption 5). A draft never starts one by itself.
 
-- [ ] **Step 1: Write the failing tests** in `test_forge_azure.py` (with the existing `azure`/`FakeAdo` fixtures):
+- [x] **Step 1: Write the failing tests** in `test_forge_azure.py` (with the existing `azure`/`FakeAdo` fixtures):
   - `test_policies_maps_evaluations`: one build, one status-check and one reviewer policy → three `Policy` rows in Azure's order, kinds `build`, `status`, `other`. The evaluations request carries `artifactId=vstfs:///CodeReview/CodeReviewId/<PROJECT_ID>/1`.
   - `test_policies_reads_settled_builds_only`: a `queued` evaluation makes no build `GET`. A settled one makes one. A build `GET` that answers 500 gives `pending` (`UNREAD`) with no raise.
   - `test_policies_none_when_none_listed`.
@@ -276,20 +276,20 @@ Expected: FAIL.
   - `test_ci_calls_refuse_other_repo_url`: `checks`, `policies`, `requeue` and `publish_wip` with another repository's PR URL raise `HostError(OTHER_REPO_URL)` before any request.
   - Update the A3 assertions for `checks`, `rerun` and `failed_log` at `test_forge_azure.py:349`. The `NOT_YET_CI` constant and its test go in Task 5.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_azure.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement the fake routes and the forge methods** (spec §2's table; at most one PR `GET`, one evaluations `GET`, one statuses `GET` and one build `GET` per settled build policy, per poll):
+- [x] **Step 3: Implement the fake routes and the forge methods** (spec §2's table; at most one PR `GET`, one evaluations `GET`, one statuses `GET` and one build `GET` per settled build policy, per poll):
   - Use `ado_http.pages` for the evaluations and statuses lists and `ado_http.request` for the rest.
   - A build id taken from a reply goes into a path only as `str(int)` after `policy()` checked it.
   - `requeue` checks the evaluation against `forge_azure._GUID` first, and catches `ado_http.AdoError` to map it with `requeue_verdict(exc.kind, exc.status)`. `auth` raises `HostError(str(exc))`.
   - `checks` reads `pr_merge_state` and returns `None` when `mergeable == "CONFLICTING"`.
 
-- [ ] **Step 4: Run and see them pass** — the same command plus `agentflow/tests/test_azure_repos_run.py agentflow/tests/test_azure_lane.py`. Those two still pass: the `ci` step does not watch on Azure until Task 7. Then ruff.
+- [x] **Step 4: Run and see them pass** — the same command plus `agentflow/tests/test_azure_repos_run.py agentflow/tests/test_azure_lane.py`. Those two still pass: the `ci` step does not watch on Azure until Task 7. Then ruff.
 
-- [ ] **Step 5: Commit** — message "Read build-validation policies and statuses, and requeue and publish, on Azure Repos".
+- [x] **Step 5: Commit** — message "Read build-validation policies and statuses, and requeue and publish, on Azure Repos".
 
 ---
 
