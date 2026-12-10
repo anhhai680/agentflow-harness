@@ -1291,6 +1291,25 @@ def test_empty_ci_paths_keeps_workflow_floor(flow_repo, gh, git):
     assert verify_results(flow_repo, run)
 
 
+@pytest.mark.parametrize("rel", ["azure-pipelines.yml", ".azuredevops/x.yml", ".azure-pipelines/build/x.yml"])
+def test_conformance_azure_pipeline_change_not_left_to_ci(flow_repo, gh, git, rel):
+    from agentflow.conformance import ci_scope_fallback
+    from agentflow.integrations import Hosts
+
+    run = begin_finish(flow_repo)
+    flow_repo.configure(CI_PACK, edit=with_ci_step())
+    commit_in_worktree(git, run, rel)
+    tree, lane = Path(run.state["worktree"]), run.state["pipeline"]
+    executor = flow_repo.executor(run)
+    # a GitHub pack leaves a pipeline file to CI: it is no CI path there
+    assert ci_scope_fallback(flow_repo.cfg, run, tree, executor, lane) is None
+    flow_repo.cfg.hosts = Hosts("azure_repos", "github")
+    assert ci_scope_fallback(flow_repo.cfg, run, tree, executor, lane) == {"reason": "ci_paths", "paths": [rel]}
+    commit_in_worktree(git, run, ".github/workflows/ci.yml")  # the GitHub floor holds on Azure Repos too
+    fallback = ci_scope_fallback(flow_repo.cfg, run, tree, executor, lane)
+    assert fallback is not None and sorted(fallback["paths"]) == sorted([rel, ".github/workflows/ci.yml"])
+
+
 def test_pack_ci_paths_add_to_floor(flow_repo, gh, git):
     run = begin_finish(flow_repo)
     flow_repo.configure({**CI_PACK, "verify": {**CI_PACK["verify"], "ci_paths": ["ci/**"]}}, edit=with_ci_step())

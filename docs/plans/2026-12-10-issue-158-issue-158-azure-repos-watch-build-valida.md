@@ -204,22 +204,22 @@ Expected: PASS. Then ruff.
 **Interfaces:**
 - Produces: `ci_evidence.AZURE_CI_PATHS_FLOOR = ("azure-pipelines*.yml", ".azure-pipelines/**", ".azuredevops/**")`; `effective_ci_paths(pack_paths: Sequence[str] | None, host: str = "") -> list[str]`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_effective_ci_paths_azure_floor`: `effective_ci_paths(["ci/**"], "azure_repos") == [".github/workflows/**", "azure-pipelines*.yml", ".azure-pipelines/**", ".azuredevops/**", "ci/**"]`. A pack that repeats a floor path gets it only once, in its floor position.
   - `test_effective_ci_paths_other_hosts_unchanged`: for `host` in `("", "github", "gitlab")` the result equals `effective_ci_paths(paths)` and today's values (`test_config.py:4099` stays as it is).
   - `test_conformance_azure_pipeline_change_not_left_to_ci`: an Azure Repos pack (`forge: {host: azure_repos}`) with `verify.evidence: ci` and a run that changed `azure-pipelines.yml`, and another that changed `.azuredevops/x.yml`. The verify gates run in full there, as a `.github/workflows` change does today. The same change in a GitHub pack is still left to CI. Model the case on the existing conformance test of `.github/workflows/**`.
   - `test_ci_fix_forbids_azure_paths_on_azure_only`: the CI fix step's `forbid` holds `azure-pipelines*.yml` on Azure Repos and not on GitHub.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ci_evidence.py agentflow/tests/test_conformance.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.** `host == "azure_repos"` is compared as a plain string: `ci_evidence.py` imports no forge module. Both callers pass `cfg.hosts.forge`.
+- [x] **Step 3: Implement.** `host == "azure_repos"` is compared as a plain string: `ci_evidence.py` imports no forge module. Both callers pass `cfg.hosts.forge`.
 
-- [ ] **Step 4: Run and see them pass** (the same command plus the file holding the forbid test, and `agentflow/tests/test_config.py -k effective_ci_paths`). Then ruff.
+- [x] **Step 4: Run and see them pass** (the same command plus the file holding the forbid test, and `agentflow/tests/test_config.py -k effective_ci_paths`). Then ruff.
 
-- [ ] **Step 5: Commit** — message "Add the Azure Pipelines paths to the CI-paths floor on Azure Repos".
+- [x] **Step 5: Commit** — message "Add the Azure Pipelines paths to the CI-paths floor on Azure Repos".
 
 ---
 

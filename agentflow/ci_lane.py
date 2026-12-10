@@ -472,7 +472,7 @@ class CILane:
         if self.cfg.verify.evidence == "ci":
             # CI is the evidence: a fix may not edit what CI runs on, and its gates run at the affected tier over what
             # the run changed and the files the failed output names (`lanes._gate_tier`)
-            fix = replace(fix, forbid=[*fix.forbid, *effective_ci_paths(self.cfg.verify.ci_paths)])
+            fix = replace(fix, forbid=[*fix.forbid, *effective_ci_paths(self.cfg.verify.ci_paths, self.cfg.hosts.forge)])
             paths = self._ci_fix_paths(fix, self._ci_report)
             if paths:
                 extra["ci_fix_paths"] = "\n".join(paths)
