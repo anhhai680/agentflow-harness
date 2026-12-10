@@ -384,7 +384,7 @@ Expected: FAIL.
     - `pr_merge_state`, `policies`, `requeue`, `publish_wip`, `mark_ready(wt, url, *, title=None)`, `update_pr_body`, `checks`, `checks_at(…, *, url="")`, `job_of`, `failed_log`, `body_thread`, `pr_head`, `pr_mergeable`;
     - any other attribute raises `HostError`, as `test_azure_lane.StubForge` does.
 
-- [ ] **Step 1: Write the failing tests** in `test_ci_queue_lane.py`. Use the `flow_repo` fixture and `azure_fixture.setup`, and monkeypatch `forge.for_repo` to return one `ScriptedForge`. Build an `Executor` for a run already at `ship/ci` with a `pr_updated` event naming sha `S`, following how `test_azure_lane.py` reaches the step.
+- [x] **Step 1: Write the failing tests** in `test_ci_queue_lane.py`. Use the `flow_repo` fixture and `azure_fixture.setup`, and monkeypatch `forge.for_repo` to return one `ScriptedForge`. Build an `Executor` for a run already at `ship/ci` with a `pr_updated` event naming sha `S`, following how `test_azure_lane.py` reaches the step.
   - `test_queues_each_due_policy_once`: a draft at head `S` with two build policies. The first `queue_builds` → `"ok"` and two `ci_queued` events (`why: "draft"`, `sha: S`, `evaluation`, `name`). A second call queues nothing.
   - `test_expired_policy_requeued_up_to_max`: an expired policy is requeued with `why: "expired"` at most 3 times for `S`.
   - `test_nothing_while_head_lags_or_conflicting_or_published`:
@@ -408,21 +408,21 @@ Expected: FAIL.
   - `test_open_early_pr_queues_on_azure_only`: on Azure, `open_early_pr` calls `queue_early` after `pr_opened`, with the pushed sha. On GitHub (the fake `gh`) it is not called.
   - In `test_state.py`, parametrized like `test_state_requires_ci_not_watched_fields`: each new `REQUIRED` row refuses an event missing one of its fields.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ci_queue_lane.py agentflow/tests/test_state.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `ci_queue_lane.py`.** `queue_builds` runs in this order:
+- [x] **Step 3: Implement `ci_queue_lane.py`.** `queue_builds` runs in this order:
   1. Any `ci_wip_published` → `"ok"`.
   2. Any `ci_queue_refused` without `early` and no `ci_wip_published` → the fallback publish (the retry path).
   3. Spec §4's steps 2–4. A `refused` verdict records `ci_queue_refused`, publishes and stops queueing for this PR.
 
   `queue_early` wraps steps 2–4 in `try/except Exception` → `early_pr_failed`, with phase `key.split("/")[0]`, `reason=clean_fact(str(exc) or type(exc).__name__)` and `queue=True`. The fallback is chosen only from recorded events (proposal §3). The module imports `forge` and `azure_checks` only, plus typing.
 
-- [ ] **Step 4: Run and see them pass** — the same command plus `agentflow/tests/test_azure_lane.py agentflow/tests/test_host_seams.py`. Then ruff.
+- [x] **Step 4: Run and see them pass** — the same command plus `agentflow/tests/test_azure_lane.py agentflow/tests/test_host_seams.py`. Then ruff.
 
-- [ ] **Step 5: Commit** — message "Queue Azure build policies for the draft pull request, with the WIP fallback".
+- [x] **Step 5: Commit** — message "Queue Azure build policies for the draft pull request, with the WIP fallback".
 
 ---
 

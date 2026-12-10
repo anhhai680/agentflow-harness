@@ -1018,6 +1018,23 @@ def test_state_requires_ci_not_watched_fields(run, missing):
     run.emit("ci_not_watched", key="ship/ci", sha="a" * 40, reason="azure_repos")
 
 
+AZURE_CI_EVENTS = {
+    "ci_queued": {"key": "ship/ci", "sha": "a" * 40, "evaluation": "e1"},
+    "ci_queue_refused": {"key": "ship/ci", "sha": "a" * 40, "status": 403},
+    "ci_wip_published": {"key": "ship/ci", "url": "https://dev.azure.com/o/p/_git/r/pullrequest/7"},
+    "ci_policies": {"key": "ship/ci", "policies": []},
+}
+
+
+@pytest.mark.parametrize("etype, missing", [(etype, name) for etype, fields in AZURE_CI_EVENTS.items()
+                                            for name in fields])
+def test_state_requires_azure_ci_event_fields(run, etype, missing):
+    fields = {name: value for name, value in AZURE_CI_EVENTS[etype].items() if name != missing}
+    with pytest.raises(EventError, match=missing):
+        run.emit(etype, **fields)
+    run.emit(etype, **AZURE_CI_EVENTS[etype])
+
+
 def test_a_notified_wait_stays_notified_and_another_keys_notice_changes_nothing(run):
     run.emit("hitl_raised", kind="blocked", key=PARKED, phase="build", summary="x", questions=[], notified=False)
     run.emit("hitl_notified", key="build/build/task-2/implement")

@@ -1485,6 +1485,8 @@ class FeatureLane:
             return
         self.run.emit("pr_opened", url=url, key=key, early=True, **({"thread": thread} if thread else {}))
         link(self.run, self.cfg)
+        if self.cfg.hosts.forge == forge.AZURE_REPOS:  # Azure builds nothing for a draft until asked (best effort)
+            self.queue_early(key, url, sha)
 
     def _walks_finish(self) -> bool:
         """Whether this run reaches a `finish` step: its lane walks one, in a phase at or before any `--to`."""
