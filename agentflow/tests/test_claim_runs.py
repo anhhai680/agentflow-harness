@@ -383,6 +383,15 @@ def _count_pushes(monkeypatch) -> list[tuple[str, ...]]:
     return calls
 
 
+def _verb(call: tuple[str, ...]) -> str:
+    """The git verb of a `claims._run` call, past the leading `-c key=value` pairs (an origin call carries
+    `gitops.NETWORK`'s)."""
+    at = 0
+    while at + 1 < len(call) and call[at] == "-c":
+        at += 2
+    return call[at] if at < len(call) else ""
+
+
 def test_the_claim_follows_the_run(cflow, monkeypatch):
     run = _defined(cflow)
     assert _on_origin(cflow) == (run.id, "define", "waiting")
@@ -472,8 +481,8 @@ def test_a_deleted_claim_stops_the_run(cflow, tmp_path, monkeypatch):
     assert waiting["kind"] == "claim_lost" and "gone" in waiting["summary"] and "b" in waiting["summary"]
     assert "claim_lost" in _types(run) and state["claim"]["lost"] is True
     assert claims.read(cfg, cflow.repo.root, "b") is None  # nothing was pushed over it
-    assert [c for c in calls if c[0] == "push"] and all("--force-with-lease" in " ".join(c) for c in calls
-                                                        if c[0] == "push")
+    assert [c for c in calls if _verb(c) == "push"] and all("--force-with-lease" in " ".join(c) for c in calls
+                                                            if _verb(c) == "push")
     assert "phase_started" not in [e["type"] for e in run.events.read() if e.get("phase") == "plan"]
     assert advance(run, cfg, RunOptions(to_phase="plan")) == "waiting_human"  # still stopped: nothing re-claimed
     assert _types(run).count("item_claimed") == 1
@@ -689,7 +698,7 @@ def test_a_lost_claim_found_on_origin_is_a_stop_even_when_raising_it_fails(cflow
         claim_sync.sync(cfg, run)
     state = run.refresh()
     assert state["claim"]["lost"] and "claim_sync_failed" not in _types(run)
-    assert not [c for c in calls if c[0] == "push"]
+    assert not [c for c in calls if _verb(c) == "push"]
     monkeypatch.setattr(claim_sync, "raise_hitl", hitl.raise_hitl)
     assert claim_sync.sync(cfg, run) is False
     waiting = run.refresh()["waiting"]
