@@ -448,21 +448,21 @@ Expected: PASS; `All checks passed!`
 - Consumes: `cfg.hosts.forge`, `cfg.switches.github`, `self.error(path, message)`.
 - Produces: the six constants (C6 texts).
 
-- [ ] **Step 1: Write the failing tests** in `test_config.py` (an Azure Repos pack: `forge.host: azure_repos`, Azure on with a connection, as the existing A2 validate tests set it up):
+- [x] **Step 1: Write the failing tests** in `test_config.py` (an Azure Repos pack: `forge.host: azure_repos`, Azure on with a connection, as the existing A2 validate tests set it up):
   - `test_azure_repos_errors_with_github_on` — `verify.evidence: ci`, `ci.auto_merge: [feature]`, `ci.keep_mergeable: [feature]`, `lanes` with `vuln`, `vuln.sync: true`, `vuln.dependency_review: true`: exactly six errors at paths `verify.evidence`, `ci.auto_merge`, `ci.keep_mergeable`, `lanes`, `vuln.sync`, `vuln.dependency_review`, each with its C6 text (copy the six texts into the test); none is a warning.
   - `test_azure_repos_errors_with_github_off` — the same pack with `github.enabled: false`: only the first three errors, plus A2's `github.enabled` note.
   - `test_github_repo_gets_none_of_them` — the same keys on a GitHub repository: none of the six texts appears.
   - `test_merge_method_is_fine_on_azure` — `ci.merge_method: squash` gives no issue.
   - `test_texts_are_the_spec_texts` — each constant equals C6.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `PYTEST agentflow/tests/test_config.py -k azure`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** spec §7's last three bullets. Each check runs only when `cfg.hosts.forge == "azure_repos"`; `ci.auto_merge`/`ci.keep_mergeable` error when non-empty; `verify.evidence` when it is `ci`.
+- [x] **Step 3: Implement** spec §7's last three bullets. Each check runs only when `cfg.hosts.forge == "azure_repos"`; `ci.auto_merge`/`ci.keep_mergeable` error when non-empty; `verify.evidence` when it is `ci`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_config.py` then `bin/agentflow validate` then `uvx ruff@0.17.4 check .`
 Expected: PASS; validate prints `0 warnings`; `All checks passed!`

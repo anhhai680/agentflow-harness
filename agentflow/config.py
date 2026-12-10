@@ -2894,6 +2894,8 @@ class _Validator:
         `expect: advisory_present` (the probe before the patch) and one that says `expect: advisory_cleared` (after)."""
         if "vuln" not in self.cfg.lanes:
             return
+        if self.cfg.hosts.forge == "azure_repos":
+            self.error("lanes", integrations.AZURE_VULN_LANE)
         found: set[str | None] = set()
 
         def walk(steps: list[Step]) -> None:
@@ -3311,8 +3313,13 @@ class _Validator:
             self.error("vuln.min_severity", f"must be one of {', '.join(VULN_SEVERITIES)}")
         if pol.probe and pol.probe not in self.cfg.gates:
             self.error("vuln.probe", f"{pol.probe!r} is not a gate; known: {', '.join(self.cfg.gates) or 'none'}")
+        if self.cfg.hosts.forge == "azure_repos":
+            if pol.sync:
+                self.error("vuln.sync", integrations.AZURE_VULN_SYNC)
+            if pol.dependency_review:
+                self.error("vuln.dependency_review", integrations.AZURE_VULN_REVIEW)
         if pol.sync:
-            missing = [what for what, absent in (("vuln.source `dependabot`", pol.source != "dependabot"),
+            missing =[what for what, absent in (("vuln.source `dependabot`", pol.source != "dependabot"),
                                                  ("`vuln` in lanes", "vuln" not in self.cfg.lanes),
                                                  ("a vuln.probe gate", not pol.probe)) if absent]
             if missing:
@@ -3867,6 +3874,13 @@ class _Validator:
                 self.error("autonomy.residual_findings", integrations.NOT_YET_FINDINGS)
             if cfg.issues.sync_label:
                 self.add("note", "issues.sync_label", integrations.NOTE_NO_CARDS)
+        if cfg.hosts.forge == "azure_repos":  # what A4 and A5 own; the vuln keys are checked beside `vuln` itself
+            if cfg.verify.evidence == "ci":
+                self.error("verify.evidence", integrations.AZURE_EVIDENCE_CI)
+            if cfg.ci.get("auto_merge"):
+                self.error("ci.auto_merge", integrations.AZURE_AUTO_MERGE)
+            if cfg.ci.get("keep_mergeable"):
+                self.error("ci.keep_mergeable", integrations.AZURE_KEEP_MERGEABLE)
 
     def host_keys(self) -> None:
         merged = self.cfg.merged
