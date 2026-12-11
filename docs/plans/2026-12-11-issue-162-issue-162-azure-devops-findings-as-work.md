@@ -281,21 +281,21 @@ No new package. Every change extends an existing module.
 **Interfaces:**
 - Produces: `_ado_boards_row(cfg, conn, token, repo) -> tuple[Check, list[str] | None]`, whose second value is the type names read (`None` when the `workitemtypes` read failed or was never made). `_FINDING_TYPE_NAME = "ado finding type"`. `_ado_finding_type_row(cfg: Config, names: list[str] | None) -> Check | None` returns None unless `cfg.hosts.tracker == "azure_boards"`, Azure DevOps is on, `cfg.autonomy.get("residual_findings") == "issue"` and `names is not None`. It returns `Check(_FINDING_TYPE_NAME, "ok", f"type '{t}' exists")` when `boards_sync.fold(finding_type)` is in the folded names, else `Check(_FINDING_TYPE_NAME, "warn", f"project {shown} has no work item type '{t}'", "findings would stop as finding_untracked: add the type or set azure_boards.finding_type")`. Each value goes through `ci_evidence._text`.
 
-- [ ] **Step 1: Write the failing tests** in `test_doctor.py`, next to the existing `ado boards` cases:
+- [x] **Step 1: Write the failing tests** in `test_doctor.py`, next to the existing `ado boards` cases:
   - `test_ado_finding_type_ok`: the fake types include `Task` (add it to `BoardsState.states` in the test), so the row is `ok`.
   - `test_ado_finding_type_warns_when_missing`: `finding_type: Chore` gives `warn` with the exact fix text above.
   - `test_ado_finding_type_absent`: no row with `residual_findings: carry`, with a GitHub tracker, with Azure DevOps off, or when the `workitemtypes` read fails. In the last case the `ado boards` row is the one failure.
   - `test_ado_finding_type_reads_types_once`: exactly one `GET …/wit/workitemtypes` request in `ado.requests`.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py -k "ado_finding_type or ado_boards" --import-mode=prepend -q`
   Expected: FAIL.
 
-- [ ] **Step 3: Implement** the tuple return (every early `return Check(...)` before the read returns `(check, None)`; after the read, `(check, found)`), the new row, and the caller at `:465`, which appends the finding row after the Boards row when it is not None.
+- [x] **Step 3: Implement** the tuple return (every early `return Check(...)` before the read returns `(check, None)`; after the read, `(check, found)`), the new row, and the caller at `:465`, which appends the finding row after the Boards row when it is not None.
 
-- [ ] **Step 4: Run the tests and see them pass** (the same command, without `-k`). Expected: PASS.
+- [x] **Step 4: Run the tests and see them pass** (the same command, without `-k`). Expected: PASS.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
   ```bash
   git add agentflow/doctor.py agentflow/tests/test_doctor.py
   git commit -m "Warn in doctor when the finding work item type is missing"
