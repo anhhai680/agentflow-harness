@@ -20,9 +20,12 @@ from agentflow.claims_boards import (
     Confirmed,
     Progress,
     Taken,
+    age_s,
     clean_name,
     confirm,
     final_line,
+    held_text,
+    is_stale,
     newest_progress,
     parse_progress,
     position,
@@ -730,3 +733,45 @@ def test_forged_comment_never_reaches_argv_or_paths(rig):
     assert str(caught.value) == UNKNOWN_OWNER
     assert release_item(rig.cfg, rig.repo, "42") == ["AB#42: released a claim with no agentflow progress comment"]
     assert all("etc" not in r["path"] and "etc" not in r["query"] for r in rig.ado.requests)
+
+
+# -- issue-161 (A7): a claim's age, staleness and refusal text from its cached fields -------------------------------------
+
+NOW = datetime(2026, 12, 11, 15, 20, tzinfo=UTC)
+
+
+def test_age_s():
+    assert age_s("2026-12-11 14:20 UTC", NOW) == 3600.0
+
+
+def test_age_s_naive_now_is_utc():
+    assert age_s("2026-12-11 14:20 UTC", NOW.replace(tzinfo=None)) == 3600.0
+
+
+def test_age_s_aware_now_in_another_zone():
+    assert age_s("2026-12-11 14:20 UTC", NOW.astimezone(timezone(timedelta(hours=7)))) == 3600.0
+
+
+@pytest.mark.parametrize("bad", [UNKNOWN, "", None, 5, "2026-12-11T14:20Z", "2026-13-40 99:99 UTC", "2026-12-11 14:20 UTC\n"])
+def test_age_s_none(bad):
+    assert age_s(bad, NOW) is None
+
+
+def test_is_stale_boundary():
+    assert not is_stale("2026-12-11 14:20 UTC", 1, NOW) and is_stale("2026-12-11 14:19 UTC", 1, NOW)
+    assert not is_stale(UNKNOWN, 0, NOW) and not is_stale("2026-12-12 14:20 UTC", 1, NOW)  # future: negative age
+    assert not is_stale(None, 1, NOW)
+
+
+def test_held_text_names_the_holder():
+    claim = {"by": "Lee Dana", "run": OTHER_RUN, "phase": "build", "updated": "2026-12-11 14:20 UTC"}
+    assert held_text("42", claim) == HELD.format(run=OTHER_RUN)
+
+
+def test_held_text_unknown_owner():
+    assert held_text("42", {"by": "unknown", "run": "", "phase": "unknown", "updated": ""}) == UNKNOWN_OWNER
+
+
+def test_held_text_a_named_holder_with_no_run_is_not_the_unknown_owner():
+    text = held_text("42", {"by": "unknown", "run": OTHER_RUN, "phase": "unknown", "updated": "unknown"})
+    assert text.startswith("AB#42 is taken by unknown: run " + OTHER_RUN)

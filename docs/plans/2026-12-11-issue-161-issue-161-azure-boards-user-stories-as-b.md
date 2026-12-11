@@ -420,7 +420,7 @@ holds them equal); `phase` `unknown` or `[a-z][a-z0-9_-]{0,39}`; `updated` `""`,
   `held_text(number: str, claim: Mapping[str, str]) -> str` — A6's two start-refusal texts from a claim dict
   (`by == "unknown"` and `run == ""` → the unknown-owner text, else the held text with `by`, `run`, `phase`, `updated`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 NOW = datetime(2026, 12, 11, 15, 20, tzinfo=UTC)
@@ -435,10 +435,10 @@ def test_held_text_matches_take_refusal():  # the same text take() raises for th
     ...
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_claims_boards.py` → FAIL.
-- [ ] **Step 3: Implement** (pure; `datetime.strptime(updated, "%Y-%m-%d %H:%M UTC")` in a `try`; `_held_text(tr, number)` becomes `held_text(number, {...})` from the `Progress`, or `UNKNOWN_CLAIM`-shaped dict when none).
-- [ ] **Step 4: Run to verify they pass** — same command, plus `PYTEST agentflow/tests/test_azure_boards_run.py -k refuse` → PASS. Ruff.
-- [ ] **Step 5: Commit** — `git commit -m "Read a Boards claim's age and staleness from its updated text"`
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_claims_boards.py` → FAIL.
+- [x] **Step 3: Implement** (pure; `datetime.strptime(updated, "%Y-%m-%d %H:%M UTC")` in a `try`; `_held_text(tr, number)` becomes `held_text(number, {...})` from the `Progress`, or `UNKNOWN_CLAIM`-shaped dict when none).
+- [x] **Step 4: Run to verify they pass** — same command, plus `PYTEST agentflow/tests/test_azure_boards_run.py -k refuse` → PASS. Ruff.
+- [x] **Step 5: Commit** — `git commit -m "Read a Boards claim's age and staleness from its updated text"`
 
 **Depends on:** none
 
