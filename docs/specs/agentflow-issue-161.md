@@ -255,7 +255,7 @@ before or is added by this import, whatever its id. A predecessor no item holds 
 `AB#N: its predecessor AB#M is not in backlog.yml, so depends_on leaves it out`. A dependency on an item that is
 skipped above is left out the same way. Epic types are imported like any other entry.
 
-**The write (D13, Open Question Q1).** All new items are appended to the **work tree's** `backlog.yml` in one edit:
+**The write (D13, resolved Q1).** All new items are appended to the **work tree's** `backlog.yml` in one edit:
 the file is read once, `backlog_file.append_item_text` adds each item, and the result is written only if the file's
 sha-256 is still the one read (`backlog_file.Stale` otherwise, and nothing is written). With no file, it is created
 with `backlog_file.render` through `safeio.write_new`. Nothing is committed and `.agentflow/config.yaml` is not
@@ -768,8 +768,8 @@ sentinel token.
 | D9 | The query builder, grammars, entry parsing and import plan live in a new pure module, `boards_sync.py`; `tracker_azure.py` stays the only Boards module that calls Azure. |
 | D10 | The WIQL excludes the closed (`Completed`/`Removed` category) states of the synced types, read once per type, so its first 100 ids are open items; the batch reply is filtered by category again. |
 | D11 | On a Boards tracker, a card's derived module is `ab-<N>` (GitHub keeps `issue-<N>`), so a Board start, `backlog import` and A6's claim item agree on the id. |
-| D12 | Import adds only items in the module lane; other lanes stay Backlog cards, as `add_issue_item` (the Board's "Add to backlog") already refuses them, because a file item outside the module lane can't start from the Board. (Open Question Q2) |
-| D13 | Import appends to the work tree's `backlog.yml` in one sha-checked edit and commits nothing, as `backlog add`, the Board's "Add to backlog" and today's import do; `backlog_writes` is the runner's in-run commit path and needs a run. (Open Question Q1) |
+| D12 | Import adds only items in the module lane; other lanes stay Backlog cards, as `add_issue_item` (the Board's "Add to backlog") already refuses them, because a file item outside the module lane can't start from the Board. (Resolved Q2) |
+| D13 | Import appends to the work tree's `backlog.yml` in one sha-checked edit and commits nothing, as `backlog add`, the Board's "Add to backlog" and today's import do; `backlog_writes` is the runner's in-run commit path and needs a run. (Resolved Q1) |
 | D14 | `_taken_now` on Boards reads the item itself (`AzureTracker.status`); with claims on, a tagged item is left to A6's `take`, which refuses with the holder's name and handles a race. |
 | D15 | The seven new keys are `_PROTECTED_KEYS` entries, edited by hand like A6's (A6 D15). |
 | D16 | `boards_keys` runs only with Azure DevOps on (proposal D24), for A6's keys and the new ones alike. |
@@ -778,23 +778,20 @@ sentinel token.
 
 ## Open Questions
 
-**Q1 — Where does `backlog import --from azure-boards` write?** The issue and proposal §4b say "through the same
-`backlog_writes` path the other imports use", but no import uses it: `backlog_writes` is the runner's in-run commit
-path (it needs a run, its worktree and `runner_head`), while today's `backlog import`, `backlog add` and the Board's
-"Add to backlog" all edit the work tree's file and commit nothing.
-- A: Append to the work tree's `backlog.yml` in one sha-checked edit, commit nothing, and correct §4b (recommended;
-  section 6 and D13 are written this way)
-- B: Commit the new items as one runner commit on the base branch (new machinery outside a run)
+None open.
 
-**Q2 — Does import add work items outside the module lane?**
-- A: No: they stay Backlog cards, and each is named in a note, because a `backlog.yml` item outside the module lane
-  can't start from the Board and would hide its card (recommended; D12)
-- B: Yes: write every synced item with its lane, and accept that the bug-lane ones start only from `agentflow run
-  bug --issue N`
+**Resolved (2026-12-11, grilling, each as recommended)**
+
+- **Q1 — Where `backlog import --from azure-boards` writes.** Append to the work tree's `backlog.yml` in one
+  sha-checked edit and commit nothing, as `backlog add`, the Board's "Add to backlog" and today's import do. The
+  proposal §4b's "through the same `backlog_writes` path" is corrected (section 6's write, D13, section 11);
+  `backlog_writes` is the runner's in-run commit path and needs a run.
+- **Q2 — Work items outside the module lane.** Import adds only module-lane items; the others stay Backlog cards and
+  each is named in a skip note (section 6, D12), as the Board's "Add to backlog" already refuses them.
 
 **Resolved (2026-12-11, API review)**
 
-The API review added no question; Q1 and Q2 above are the draft's and stay open. It checked C1–C10 against the
+The API review added no question; the grilling's Q1 and Q2 are resolved above. It checked C1–C10 against the
 design sections, A6's provided contracts (`docs/specs/agentflow-issue-160.md` C2–C9) and the code they name
 (`backlog._parse_issues`/`_synced`/`_taken_now`/`_refuse_taken`/`_issue_blocker`/`_claim_fields`/`snapshot`,
 `tracker_azure`, `claims_boards`, `module_queue.issue_of_module`/`issue_is_closed`, `doctor._scope_holds`,
@@ -828,7 +825,7 @@ No decision record covers these contracts, and none is changed.
 
 ## Next step
 
-A human answers Q1 and Q2 and approves this spec (`Status: proposed` → `approved`), then `writing-plans`.
+A human approves this spec (`Status: proposed` → `approved`), then `writing-plans`.
 The work touches the security overlay's paths (`detect.py`, `init.py`), builds a query from pack values and reads
 hostile replies and pipeline files, so the plan adds `security-and-hardening` and the review uses the
 `security-auditor` agent.
