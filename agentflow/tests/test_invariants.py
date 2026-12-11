@@ -5,14 +5,18 @@ and tree-sitter only. Reachability is computed from the AST of every engine file
 inside a function or an `if TYPE_CHECKING:` block counts like a module-level one.
 """
 import ast
+import io
 import json
+import re
 import sys
+import tokenize
 import tomllib
 from pathlib import Path
 from typing import NamedTuple
 
 REPO = Path(__file__).resolve().parents[2]
 ENGINE = REPO / "agentflow"
+BASELINE = ENGINE / "tests" / "fixtures" / "invariants" / "baseline.json"
 WORKER = "graph_worker.py"
 STDLIB = set(sys.stdlib_module_names)
 
@@ -170,6 +174,94 @@ def _rule4_hits(sources, worker_reached) -> list[str]:
     return hits
 
 
+FIXES = {
+    "E402": "move the import to the top of the module, or into the function that needs it",
+    "E731": "write a `def`",
+    "BLE001": "catch the exceptions the call can raise",
+    "attr-defined": "check the attribute exists, or narrow the type with an isinstance check",
+    "arg-type": "pass the type the function declares, or convert the value first",
+}
+GENERIC_FIX = "change the code so the rule holds"
+
+_NOQA = re.compile(r"#\s*noqa(?::\s*([A-Za-z0-9,\s]+))?", re.IGNORECASE)
+_TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore(?:\[([^\]]*)\])?")
+_PRAGMA = re.compile(r"#\s*pragma:\s*no cover")
+_CODE = re.compile(r"[A-Za-z]+\d+")
+
+
+def _markers(text: str) -> list[tuple[int, str]]:
+    """(line, kind) of each suppression marker, read from COMMENT tokens only."""
+    found: list[tuple[int, str]] = []
+    for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+        if tok.type != tokenize.COMMENT:
+            continue
+        line = tok.start[0]
+        for m in _NOQA.finditer(tok.string):
+            codes = _CODE.findall(m.group(1) or "")
+            found += [(line, f"noqa:{c.upper()}") for c in codes] or [(line, "noqa:*")]
+        for m in _TYPE_IGNORE.finditer(tok.string):
+            codes = [c.strip() for c in (m.group(1) or "").split(",") if c.strip()]
+            found += [(line, f"type-ignore:{c}") for c in codes] or [(line, "type-ignore:*")]
+        if _PRAGMA.search(tok.string):
+            found.append((line, "pragma-no-cover"))
+    return found
+
+
+def _marker_files(engine: Path, repo: Path) -> dict[str, str]:
+    skip = engine.relative_to(repo).as_posix() + "/tests/fixtures/"
+    files = {}
+    for p in sorted(engine.rglob("*.py")):
+        rel = p.relative_to(repo).as_posix()
+        if not rel.startswith(skip):
+            files[rel] = p.read_text(encoding="utf-8")
+    return files
+
+
+def _marker_counts(files: dict[str, str]) -> dict[str, dict[str, int]]:
+    counts: dict[str, dict[str, int]] = {}
+    for path, text in files.items():
+        for _, kind in _markers(text):
+            counts.setdefault(path, {}).setdefault(kind, 0)
+            counts[path][kind] += 1
+    return counts
+
+
+def _load_baseline(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _spelling(kind: str) -> str:
+    if kind == "pragma-no-cover":
+        return "# pragma: no cover"
+    family, code = kind.split(":", 1)
+    if family == "noqa":
+        return "# noqa" if code == "*" else f"# noqa: {code}"
+    return "# type: ignore" if code == "*" else f"# type: ignore[{code}]"
+
+
+def _fix_clause(kind: str) -> str:
+    if kind == "pragma-no-cover":
+        return "for pragma: no cover, test the line"
+    family, code = kind.split(":", 1)
+    label = code if code != "*" else ("noqa" if family == "noqa" else "type: ignore")
+    return f"for {label}, {FIXES.get(code, GENERIC_FIX)}"
+
+
+def _suppression_hits(files: dict[str, str], baseline: dict[str, dict[str, int]]) -> list[str]:
+    hits = []
+    for path in sorted(files):
+        marks = _markers(files[path])
+        for kind in sorted({k for _, k in marks}):
+            lines = [line for line, k in marks if k == kind]
+            allowed = baseline.get(path, {}).get(kind, 0)
+            if len(lines) > allowed:
+                hits.append(
+                    f"{path}:{lines[-1]} adds `{_spelling(kind)}`; {path.rsplit('/', 1)[-1]} may hold {allowed} of "
+                    f"those and now holds {len(lines)}. Fix the code instead\n"
+                    f"of suppressing the rule (CLAUDE.md, \"Lint is required\"): {_fix_clause(kind)}.")
+    return hits
+
+
 def _tree(tmp_path, files):
     for name, text in files.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
@@ -242,6 +334,44 @@ def test_a_second_dependency_fails_rule_3():
     assert _rule3_hits("[project]\ndependencies = [\"pyyaml>=6\"]\n", ok) == []
 
 
+def test_marker_kinds():
+    text = ("x = 1  # noqa\ny = 2  # noqa: E731, F401\nz = 3  # type: ignore[attr-defined]\n"
+            "w = 4  # type: ignore\nif v:  # pragma: no cover\n")
+    assert _markers(text) == [(1, "noqa:*"), (2, "noqa:E731"), (2, "noqa:F401"), (3, "type-ignore:attr-defined"),
+                              (4, "type-ignore:*"), (5, "pragma-no-cover")]
+
+
+def test_a_marker_in_a_string_is_not_counted():
+    assert _markers('s = "# noqa: E731"\n"""# type: ignore"""\n') == []
+
+
+def test_a_new_noqa_fails():
+    text = "a = lambda: 1  # noqa: E731\nb = 2\nc = 3\nd = 4\ne = lambda: 5  # noqa: E731\n"
+    hits = _suppression_hits({"agentflow/a.py": text}, {"agentflow/a.py": {"noqa:E731": 1}})
+    assert hits == ["agentflow/a.py:5 adds `# noqa: E731`; a.py may hold 1 of those and now holds 2. Fix the code instead\n"
+                    "of suppressing the rule (CLAUDE.md, \"Lint is required\"): for E731, write a `def`."]
+
+
+def test_a_lowered_count_passes():
+    files = {"agentflow/a.py": "a = lambda: 1  # noqa: E731\n"}
+    assert _suppression_hits(files, {"agentflow/a.py": {"noqa:E731": 3}}) == []
+
+
+def test_a_new_file_with_a_marker_fails():
+    files = {"agentflow/tests/test_new.py": "x = f()  # type: ignore[arg-type]\n"}
+    hits = _suppression_hits(files, {})
+    assert len(hits) == 1
+    assert "agentflow/tests/test_new.py:1" in hits[0] and "may hold 0 of those and now holds 1" in hits[0]
+    assert "pass the type the function declares" in hits[0]
+
+
+def test_fixtures_are_not_counted(tmp_path):
+    for rel in ("agentflow/tests/fixtures/repos/x.py", "agentflow/a.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x = 1  # noqa\n", encoding="utf-8")
+    assert list(_marker_files(tmp_path / "agentflow", tmp_path)) == ["agentflow/a.py"]
+
+
 # --------------------------------------------------------------------------- the real tree
 
 def test_the_engine_process_imports_only_the_stdlib_and_yaml():
@@ -261,6 +391,11 @@ def test_every_engine_module_is_reached_by_an_entry():
 def test_the_engine_declares_only_pyyaml():
     hits = _rule3_hits((REPO / "pyproject.toml").read_text(encoding="utf-8"),
                        (ENGINE / "flow.py").read_text(encoding="utf-8"))
+    assert not hits, "\n\n".join(hits)
+
+
+def test_suppression_markers_never_increase():
+    hits = _suppression_hits(_marker_files(ENGINE, REPO), _load_baseline(BASELINE)["suppressions"])
     assert not hits, "\n\n".join(hits)
 
 

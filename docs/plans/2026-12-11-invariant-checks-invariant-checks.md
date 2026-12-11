@@ -141,19 +141,19 @@ Rules (spec A): Rule 1 allows `sys.stdlib_module_names`, `yaml`, `agentflow`, an
   - `FIXES: dict[str, str]` — `"E402": "move the import to the top of the module, or into the function that needs it"`, `"E731": "write a `def`"`, `"BLE001": "catch the exceptions the call can raise"`, `"attr-defined": "check the attribute exists, or narrow the type with an isinstance check"`, `"arg-type": "pass the type the function declares, or convert the value first"`. Any other code: `"change the code so the rule holds"`.
   - `_suppression_hits(files: dict[str, str], baseline: dict[str, dict[str, int]]) -> list[str]` — one hit per (file, kind) whose count exceeds its baseline (missing = 0), naming the **last** line holding that kind. Message (the spec's form): ``agentflow/lanes.py:812 adds `# noqa: E731`; lanes.py may hold 3 of those and now holds 4. Fix the code instead\nof suppressing the rule (CLAUDE.md, "Lint is required"): for E731, write a `def`.`` The marker is written back as the source spelling of its kind (`# noqa: <CODE>`, `# noqa`, `# type: ignore[<code>]`, `# type: ignore`, `# pragma: no cover`); for `pragma-no-cover` the fix clause is `for pragma: no cover, test the line`; for a code not in `FIXES`, `for <CODE>, <generic>`.
 
-- [ ] **Step 1: Write the failing synthetic tests:**
+- [x] **Step 1: Write the failing synthetic tests:**
   - `test_marker_kinds` — `_markers` of `x = 1  # noqa\ny = 2  # noqa: E731, F401\nz = 3  # type: ignore[attr-defined]\nw = 4  # type: ignore\nif v:  # pragma: no cover\n` equals `[(1, "noqa:*"), (2, "noqa:E731"), (2, "noqa:F401"), (3, "type-ignore:attr-defined"), (4, "type-ignore:*"), (5, "pragma-no-cover")]`.
   - `test_a_marker_in_a_string_is_not_counted` — `_markers('s = "# noqa: E731"\n"""# type: ignore"""\n') == []`.
   - `test_a_new_noqa_fails` — baseline `{"agentflow/a.py": {"noqa:E731": 1}}`, file with two `# noqa: E731` lines (2 and 5): one hit equal to ``agentflow/a.py:5 adds `# noqa: E731`; a.py may hold 1 of those and now holds 2. Fix the code instead\nof suppressing the rule (CLAUDE.md, "Lint is required"): for E731, write a `def`.``
   - `test_a_lowered_count_passes` — baseline 3, file holds 1: no hit.
   - `test_a_new_file_with_a_marker_fails` — empty baseline, `agentflow/tests/test_new.py` with `# type: ignore[arg-type]` on line 1: one hit naming `agentflow/tests/test_new.py:1`, `may hold 0 of those and now holds 1`, and `pass the type the function declares`.
   - `test_fixtures_are_not_counted` — `_marker_files(tmp_engine, tmp_repo)` over a tree holding `agentflow/tests/fixtures/repos/x.py` and `agentflow/a.py` returns only `agentflow/a.py`.
-- [ ] **Step 2: Run them to see them fail** — `PYTEST agentflow/tests/test_invariants.py -k "marker or noqa or count or fixtures"`. Expected: FAIL (`_markers` not defined).
-- [ ] **Step 3: Implement the helpers** in Interfaces.
-- [ ] **Step 4: Write the baseline** — `baseline.json` = `json.dumps({"settings_gaps": ["agents.claude.prices", "checkpoints", "ci.sync_rounds", "lanes"], "suppressions": _marker_counts(_marker_files(ENGINE, REPO))}, indent=2, sort_keys=True) + "\n"`, computed on the tree after Task 1 (produce it with a one-off `uv run --no-project --with pyyaml python -c ...` that imports the helper, or by hand from its output; the file is data, nothing generates it at test time). The four gaps are the spec's exact list (Task 4 checks them).
-- [ ] **Step 5: Add the real test** `test_suppression_markers_never_increase` — `_suppression_hits(_marker_files(ENGINE, REPO), _load_baseline(BASELINE)["suppressions"])` is empty. Confirm `test_invariants.py` itself has no entry in the baseline (its marker text lives in strings only).
-- [ ] **Step 6: Run** — `PYTEST agentflow/tests/test_invariants.py`. Expected: all pass. `uvx ruff@0.17.4 check .` → `All checks passed!`.
-- [ ] **Step 7: Commit** (the runner commits: "Test that suppression markers never increase past the baseline").
+- [x] **Step 2: Run them to see them fail** — `PYTEST agentflow/tests/test_invariants.py -k "marker or noqa or count or fixtures"`. Expected: FAIL (`_markers` not defined).
+- [x] **Step 3: Implement the helpers** in Interfaces.
+- [x] **Step 4: Write the baseline** — `baseline.json` = `json.dumps({"settings_gaps": ["agents.claude.prices", "checkpoints", "ci.sync_rounds", "lanes"], "suppressions": _marker_counts(_marker_files(ENGINE, REPO))}, indent=2, sort_keys=True) + "\n"`, computed on the tree after Task 1 (produce it with a one-off `uv run --no-project --with pyyaml python -c ...` that imports the helper, or by hand from its output; the file is data, nothing generates it at test time). The four gaps are the spec's exact list (Task 4 checks them).
+- [x] **Step 5: Add the real test** `test_suppression_markers_never_increase` — `_suppression_hits(_marker_files(ENGINE, REPO), _load_baseline(BASELINE)["suppressions"])` is empty. Confirm `test_invariants.py` itself has no entry in the baseline (its marker text lives in strings only).
+- [x] **Step 6: Run** — `PYTEST agentflow/tests/test_invariants.py`. Expected: all pass. `uvx ruff@0.17.4 check .` → `All checks passed!`.
+- [x] **Step 7: Commit** (the runner commits: "Test that suppression markers never increase past the baseline").
 
 ---
 
