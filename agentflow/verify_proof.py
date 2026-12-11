@@ -12,9 +12,12 @@ absent). The model's claim is never a source: only the stream is.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import BinaryIO
+
+from agentflow.verification import NUMBER_MAX, Story
 
 BACKED = "backed"
 UNPROVEN = "unproven"
@@ -31,6 +34,22 @@ RESULT_DIFFERS = "the command's result differs from the claim"
 TRANSCRIPT_TOO_LARGE = "transcript too large to check"
 CMD_TOO_LONG = "command too long to check"
 NOT_READ = "the runner does not read this agent's commands"
+NO_GATE_OR_CMD = "names no gate or command"
+NO_GATE_RESULT = "no result for this gate on the verified tree"
+GATE_PASSED = "the gate passed on the verified tree"
+GATE_FAILED = "the gate failed on the verified tree"
+REASONS = frozenset({NO_SUCH_COMMAND, EDITED_AFTER, RESULT_DIFFERS, TRANSCRIPT_TOO_LARGE, CMD_TOO_LONG, NOT_READ,
+                     NO_GATE_OR_CMD, NO_GATE_RESULT, GATE_PASSED, GATE_FAILED})
+
+PASSED = "passed"
+FAILED = "failed"
+SKIPPED = "skipped"
+
+SPEC_MAX = 1 << 20  # bytes of the spec the lane reads
+VERIFY_STEP = "verify/verify"
+_CRITERIA_HEADING = re.compile(r"##\s+success criteria\s*", re.IGNORECASE)
+_ANY_HEADING = re.compile(r"#{1,2}\s")
+_NUMBERED = re.compile(r"[0-9]+\.\s")
 
 
 @dataclass(frozen=True)
@@ -143,3 +162,166 @@ def step_sessions(events: Sequence[dict], key: str) -> list[tuple[int, str]]:
             attempt += 1
             found.append((attempt, str(ev.get("agent") or "")))
     return found
+
+
+@dataclass(frozen=True)
+class Verdict:
+    list: str  # "gates" or "criteria"
+    index: int  # the claim's place in that list of the story
+    verdict: str
+    reason: str  # "" for a backed claim, else one of REASONS
+
+
+@dataclass(frozen=True)
+class Proof:
+    claims: tuple[Verdict, ...]
+    numbered: int  # the spec's numbered success criteria
+    missing_numbers: tuple[int, ...]
+    touched: tuple[str, ...]
+    missing_features: tuple[str, ...]
+
+
+def verified_tree(events: Sequence[dict], key: str) -> str | None:
+    """The tree of the last gate result of step `key` since its last `step_started`: the tree its gates judged."""
+    tree: str | None = None
+    for ev in events:
+        kind = ev.get("type")
+        if kind == "step_started" and ev.get("key") == key:
+            tree = None
+        elif kind in ("gate_result", "gates_reused") and ev.get("key") == key and isinstance(ev.get("tree"), str):
+            tree = ev["tree"]
+    return tree
+
+
+def gate_outcomes(events: Sequence[dict], tree: str | None) -> dict[str, str]:
+    """Each gate's latest outcome on `tree`, from any step's results and reuses."""
+    if tree is None:
+        return {}
+    found: dict[str, tuple[int, int, str]] = {}  # gate -> (seq, position, outcome)
+    for pos, ev in enumerate(events):
+        kind = ev.get("type")
+        if ev.get("tree") != tree or kind not in ("gate_result", "gates_reused"):
+            continue
+        seq = ev.get("seq") if isinstance(ev.get("seq"), int) else pos
+        if kind == "gate_result":
+            names = [ev.get("gate")]
+            outcome = SKIPPED if ev.get("skipped") else PASSED if ev.get("passed") else FAILED
+        else:
+            names = ev.get("gates") if isinstance(ev.get("gates"), list) else []
+            outcome = PASSED
+        for name in names:
+            if isinstance(name, str) and name and (name not in found or (seq, pos) >= found[name][:2]):
+                found[name] = (seq, pos, outcome)
+    return {name: outcome for name, (_, _, outcome) in found.items()}
+
+
+def numbered_criteria(spec_text: str) -> int:
+    """How many `1.`-style lines the spec's `## Success criteria` section holds, at most `NUMBER_MAX` (the story keeps
+    no higher number, and a spec is untrusted). Fenced lines and deeper headings do not count; the section ends at
+    the next `#` or `##` heading."""
+    inside = False
+    fenced = False
+    count = 0
+    for line in spec_text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        if inside and _ANY_HEADING.match(line):
+            inside = False
+        if not inside:
+            inside = _CRITERIA_HEADING.fullmatch(line) is not None
+        elif _NUMBERED.match(line):
+            count += 1
+            if count >= NUMBER_MAX:
+                break
+    return count
+
+
+def _by_gate(passed: bool, outcome: str | None) -> tuple[str, str]:
+    if outcome not in (PASSED, FAILED):
+        return UNPROVEN, NO_GATE_RESULT
+    if passed:
+        return (BACKED, "") if outcome == PASSED else (UNPROVEN, GATE_FAILED)
+    return (BACKED, "") if outcome == FAILED else (UNPROVEN, GATE_PASSED)
+
+
+def _criterion_verdict(c, outcomes: Mapping[str, str], commands: Commands | None) -> tuple[str, str]:
+    if c.gate:
+        return _by_gate(c.passed, outcomes.get(c.gate))
+    if c.cmd or c.cmd_too_long:
+        if commands is None:
+            return UNCHECKED, NOT_READ
+        if c.cmd_too_long:
+            return UNPROVEN, CMD_TOO_LONG
+        return judge_command(c.cmd, c.passed, commands)
+    return UNPROVEN, NO_GATE_OR_CMD
+
+
+def check(story: Story | None, outcomes: Mapping[str, str], commands: Commands | None, numbered: int,
+          touched: Sequence[str]) -> Proof:
+    """Judge each claim of the story, and find the spec's numbers and the touched features nothing accounts for.
+    `commands` is None when the step ran on an agent whose commands the runner does not read."""
+    numbered = max(0, min(numbered, NUMBER_MAX))
+    claims: list[Verdict] = []
+    numbers: set[int] = set()
+    features: set[str] = set()
+    if story is not None:
+        for i, line in enumerate(story.gates):
+            verdict, reason = _by_gate(line.passed, outcomes.get(line.gate))
+            claims.append(Verdict("gates", i, verdict, reason))
+        for i, c in enumerate(story.criteria):
+            if not c.ran:
+                continue
+            verdict, reason = _criterion_verdict(c, outcomes, commands)
+            claims.append(Verdict("criteria", i, verdict, reason))
+            if c.passed and verdict in (BACKED, UNCHECKED):
+                if c.number is not None:
+                    numbers.add(c.number)
+                if c.feature:
+                    features.add(c.feature)
+        for gap in story.not_verified:
+            if gap.why.strip():
+                if gap.number is not None:
+                    numbers.add(gap.number)
+                if gap.feature:
+                    features.add(gap.feature)
+    missing = tuple(n for n in range(1, numbered + 1) if n not in numbers)
+    return Proof(tuple(claims), numbered, missing, tuple(touched), tuple(f for f in touched if f not in features))
+
+
+def unbacked(proof: Proof) -> bool:
+    return bool(proof.missing_numbers or proof.missing_features or any(v.verdict == UNPROVEN for v in proof.claims))
+
+
+def reminder(proof: Proof) -> str:
+    """The one reminder turn's text. Only fixed words, the claims' places and feature ids from the pack's own file:
+    nothing the model wrote."""
+    lines: list[str] = []
+    bad = [v for v in proof.claims if v.verdict == UNPROVEN]
+    if bad:
+        lines.append("The runner checked your verification against this run's gate results and this step's own "
+                     "commands, and could not back these claims:")
+        lines.extend(f"- {v.list}[{v.index}]: {v.reason}" for v in bad)
+    if proof.missing_numbers:
+        lines.append("These numbered success criteria of the spec are not accounted for: "
+                     + ", ".join(str(n) for n in proof.missing_numbers) + ".")
+    if proof.missing_features:
+        lines.append("These features the branch touches are not accounted for: "
+                     + ", ".join(f"`{f}`" for f in proof.missing_features) + ".")
+    lines.append("For each one, run the command now and keep the claim, or move it to `not_verified` with its "
+                 "`number` or `feature` and the reason. Then write the result file again.")
+    return "\n".join(lines)
+
+
+def event_fields(proof: Proof, *, tree: str | None, agent: str, reminded: bool) -> dict:
+    return {
+        "tree": tree,
+        "agent": agent,
+        "claims": [{"list": v.list, "index": v.index, "verdict": v.verdict, "reason": v.reason}
+                   for v in proof.claims],
+        "criteria": {"numbered": proof.numbered, "missing": list(proof.missing_numbers)},
+        "features": {"touched": list(proof.touched), "missing": list(proof.missing_features)},
+        "reminded": reminded,
+    }

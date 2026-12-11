@@ -186,7 +186,7 @@ git commit -m "Read the Bash calls of a verify step's transcripts"
 
 **Depends on:** Task 1, Task 2
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_verified_tree`: the `tree` of the last `gate_result` or `gates_reused` with `key == "verify/verify"` after its last `step_started`; another key's results and results before the `step_started` don't count; none → `None`.
   - `test_gate_outcomes`: the latest (by `seq`) of `gate_result` (any key, any tier; `skipped` → `SKIPPED`) and `gates_reused` entries (→ `PASSED`) whose `tree` equals `tree`; another tree ignored; `tree=None` → `{}`.
   - `test_gate_line_verdicts`: line `passed=True` with outcome `PASSED` → `BACKED`; with `FAILED` → `(UNPROVEN, GATE_FAILED)`; line `passed=False` with `PASSED` → `(UNPROVEN, GATE_PASSED)`; no outcome or `SKIPPED` → `(UNPROVEN, NO_GATE_RESULT)`; same with `commands=None` (gate lines are checked on any agent).
@@ -200,12 +200,12 @@ git commit -m "Read the Bash calls of a verify step's transcripts"
   - `test_event_fields`: exact dict `{"tree": "t", "agent": "claude", "claims": [{"list": "criteria", "index": 0, "verdict": "unproven", "reason": NO_SUCH_COMMAND}], "criteria": {"numbered": 5, "missing": [5]}, "features": {"touched": ["board"], "missing": []}, "reminded": True}`.
   - `test_unbacked`: true for any `UNPROVEN` claim or any missing number or feature; false for only `UNCHECKED`.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_verify_proof.py --import-mode=prepend -q`
 Expected: FAIL (`AttributeError`/`ImportError` on the new names).
 
-- [ ] **Step 3: Implement.** `numbered_criteria`: the section starts at a line matching `^##\s+success criteria\s*$` (`re.IGNORECASE`) and ends at the next line matching `^#{1,2}\s`; inside it, lines toggled by a ```` ``` ```` fence are skipped, and the count is the lines matching `^\d+\.\s`. A number `n` is accounted for by a criterion with `number == n`, `ran`, `passed` and a verdict in `(BACKED, UNCHECKED)`, or by a gap with `number == n` and a non-empty `why`; features the same by `feature`. `missing_numbers` is every `1..numbered` not accounted for, ascending; `missing_features` keeps `touched` order. The reminder text is exactly:
+- [x] **Step 3: Implement.** `numbered_criteria`: the section starts at a line matching `^##\s+success criteria\s*$` (`re.IGNORECASE`) and ends at the next line matching `^#{1,2}\s`; inside it, lines toggled by a ```` ``` ```` fence are skipped, and the count is the lines matching `^\d+\.\s`. A number `n` is accounted for by a criterion with `number == n`, `ran`, `passed` and a verdict in `(BACKED, UNCHECKED)`, or by a gap with `number == n` and a non-empty `why`; features the same by `feature`. `missing_numbers` is every `1..numbered` not accounted for, ascending; `missing_features` keeps `touched` order. The reminder text is exactly:
 
 ```text
 The runner checked your verification against this run's gate results and this step's own commands, and could not back these claims:
@@ -217,12 +217,12 @@ For each one, run the command now and keep the claim, or move it to `not_verifie
 
 (the parentheses above are notes for the implementer, not copy).
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_verify_proof.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/verify_proof.py agentflow/tests/test_verify_proof.py
