@@ -46,14 +46,14 @@ import stat
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import forge, pack, safeio, views, workspace
+from . import backlog_file, forge, pack, safeio, views, workspace
 from .agents import ADAPTERS, make_agents
 from .conditions import fmt, make_ctx
 from .config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, worktrees_root
@@ -403,6 +403,9 @@ PR_TITLE = "Lessons from {n} runs ({date})"
 DEFAULT_HEADER = ("# Lessons\n\nThis project's lessons from earlier agentflow runs, read into the prompt of every step "
                   "after the engine's own. Only a merged retro pull request or a human edits this file.\n")
 LAST_LINE = (f"This PR changes only `{pack.LESSONS_FILE}`. Merge it to teach future runs; the runner never merges.")
+LAST_LINE_CHECKS = (f"This PR changes only `{pack.LESSONS_FILE}` and `{{backlog}}`. Merge it to teach future runs and "
+                    "add the checks to the backlog; the runner never merges.")
+NO_BACKLOG = "the pack has no `backlog` work source"
 _TARGET_PARAM = re.compile(r"[A-Za-z0-9_.:/-]{1,80}\Z")  # a gate, phase, tool or kind: no space, `#` or markup
 _PACK_ID = re.compile(r"L-(\d{4})\Z", re.ASCII)
 _ENGINE_ID = re.compile(rf"{ENGINE_PREFIX}-\d{{4}}\Z", re.ASCII)
@@ -433,6 +436,28 @@ class Note:
     sources: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class BacklogBase:
+    """The backlog file as the retro forked from it, read from git (never the work tree)."""
+
+    path: str | None  # `config.backlog_path(cfg.work_source)`; None: no backlog work source
+    text: str | None  # the file's text when items may be appended to it, else None
+    why_not: str  # "" when `text` is usable; else the reason each check is not written
+    run_id: str = ""  # the retro run, named in each item's notes
+
+
+@dataclass(frozen=True)
+class Check:
+    """One non-prose add and what became of its backlog item."""
+
+    lesson: Lesson  # as kept: `check` is set only when `item` is
+    enforcement: str  # test | lint | validate
+    text: str  # the cleaned check text, at most `CHECK_MAX`
+    sources: tuple[str, ...]
+    item: str | None  # the item id written, or None
+    why_not: str  # "" when written
+
+
 @dataclass
 class Checked:
     """What the runner keeps of a retro's proposals (`check_proposals`)."""
@@ -444,6 +469,9 @@ class Checked:
     config_notes: list[Note]
     engine_issues: list[Note]
     dropped: list[str]  # one Markdown list line per proposal left out, saying why
+    checks: list[Check] = dataclasses.field(default_factory=list)  # one per kept non-prose add
+    backlog_path: str | None = None
+    backlog_text: str | None = None  # the backlog file's text to commit; None when no item was written
 
 
 @dataclass(frozen=True)
@@ -679,11 +707,43 @@ def _reads_back(lesson: Lesson) -> bool:
     return parse(render("", [lesson]), "L") == ([lesson], [])
 
 
+def _check_item(lesson: Lesson, enforcement: str, text: str, run_id: str,
+                lanes: Sequence[str]) -> backlog_file.BacklogItem:
+    """The backlog item that builds a non-prose lesson's check: `check-l-NNNN`, status `backlog`, the `feature` lane
+    when the pack has one (else none: the dashboard's module lane decides)."""
+    notes = (f"Lesson {lesson.id}: {lesson.title}. Enforcement: {enforcement}. Retro run: {run_id or 'unknown'}. "
+             f"Sources: {', '.join(lesson.sources)}. Expire {lesson.id} once this item is done.")
+    return backlog_file.BacklogItem(
+        id=f"check-{lesson.id.lower()}", deps=[],
+        title=f"{enforcement.capitalize()} for {lesson.id}: {text}"[:backlog_file.TITLE_MAX],
+        lane="feature" if "feature" in lanes else "", status="backlog", notes=notes[:backlog_file.NOTES_MAX])
+
+
+def _append_check(text: str, path: str, item: backlog_file.BacklogItem) -> tuple[str | None, str]:
+    """`text` with `item` appended, and "" - or None and why the item cannot be written."""
+    items, _problems = backlog_file.parse(text)
+    if any(other.id == item.id for other in items):
+        return None, f"an item `{item.id}` is already in `{path}`"
+    if len(items) + 1 > backlog_file.ITEMS_MAX:
+        return None, f"`{path}` would hold more than {backlog_file.ITEMS_MAX} items"
+    try:
+        candidate = backlog_file.append_item_text(text, item, name=path)
+    except backlog_file.EditRefused as exc:
+        return None, f"the backlog edit was refused: {_shown(exc)}"
+    if len(candidate.encode("utf-8", "replace")) > backlog_file.FILE_MAX:
+        return None, f"`{path}` would pass {backlog_file.FILE_MAX} bytes"
+    return candidate, ""
+
+
 def check_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config, digest: Digest,
-                    today: date) -> Checked:
+                    today: date, backlog: BacklogBase | None = None) -> Checked:
     """What the runner keeps of `p`, checked against the run logs; see `apply_proposals` for the rules."""
     repo = Path(repo)
     dropped: list[str] = []
+    backlog = backlog or BacklogBase(None, None, NO_BACKLOG)
+    text = backlog.text
+    checks: list[Check] = []
+    wrote = False
 
     def over(items: list[dict], what: str) -> list[dict]:
         if len(items) > PROPOSALS_MAX:
@@ -736,26 +796,43 @@ def check_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config
         if enforcement not in ENFORCEMENTS:
             dropped.append(f"{label}: enforcement {_shown(enforcement)} is not one of {', '.join(ENFORCEMENTS)}")
             continue
-        why = ""
+        why = check_text = ""
         if enforcement == "prose":
             why = _clean(add.get("why_prose") or "", REASON_MAX)
             if not why:
                 dropped.append(f"{label}: a prose lesson must say why it cannot be a check (`why_prose`)")
                 continue
-        elif not _clean(add.get("check") or "", CHECK_MAX):
-            dropped.append(f"{label}: a {enforcement} lesson must say what check to build (`check`)")
-            continue
+        else:
+            check_text = _clean(add.get("check") or "", CHECK_MAX)
+            if not check_text:
+                dropped.append(f"{label}: a {enforcement} lesson must say what check to build (`check`)")
+                continue
         if per_run is None:
             per_run = _digest_signals(repo, digest, today, full_suite=tuple(cfg.gate_sets.get("verify") or ()))
         lesson = Lesson(f"L-{number:04d}", title, body, tuple(applies), tuple(good),
                         today + timedelta(days=REVIEW_DEFAULT_DAYS), target, _baseline(target, per_run, today),
                         enforcement)
+        candidate: str | None = None  # the backlog text with this lesson's item, when it can be written
+        item_id, why_not = None, ""
+        if check_text:
+            item = _check_item(lesson, enforcement, check_text, backlog.run_id, cfg.lanes)
+            if backlog.why_not or text is None or backlog.path is None:
+                why_not = backlog.why_not or NO_BACKLOG
+            else:
+                candidate, why_not = _append_check(text, backlog.path, item)
+            if candidate is not None:
+                item_id = item.id
+                lesson = dataclasses.replace(lesson, check=item_id)
         if not _reads_back(lesson):
             dropped.append(f"{label}: it would not read back the same from the lessons file")
             continue
         number += 1
         titles.add(title.casefold())
         added.append((lesson, add.get("engine_candidate") is True, why))
+        if check_text:
+            checks.append(Check(lesson, enforcement, check_text, tuple(good), item_id, why_not))
+        if candidate is not None:
+            text, wrote = candidate, True
 
     gone: dict[str, str] = {}
     for item in over(p.expires, "lessons to expire"):
@@ -823,11 +900,14 @@ def check_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config
         config_notes=config_notes,
         engine_issues=engine_issues,
         dropped=dropped,
+        checks=checks,
+        backlog_path=backlog.path,
+        backlog_text=text if wrote else None,
     )
 
 
 def apply_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config, digest: Digest,
-                    today: date) -> tuple[list[Lesson], list[str]]:
+                    today: date, *, backlog: BacklogBase | None = None) -> tuple[list[Lesson], list[str]]:
     """The pack's lessons after `p`, and one `Dropped` line per proposal left out. The rules:
 
     - An add cites 1 to `SOURCES_MAX` sources, and every one must resolve (`resolve_source`) to an event of a run the
@@ -836,11 +916,14 @@ def apply_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config
       `BODY_MAX`; one that is empty then, or a title a lesson already has (either layer, any case), is dropped. The
       first `MAX_ADDS` adds that pass are kept. New ids go on from the highest `L-` number the file or any run has
       used; `review_by` is today plus `REVIEW_DEFAULT_DAYS`; the runner writes `baseline` from the digest's runs.
-      An add that would not read back the same from the rendered file is dropped.
+      An add that would not read back the same from the rendered file is dropped. An add names its `enforcement`
+      (`lessons.ENFORCEMENTS`, exactly): `prose` needs a `why_prose`, any other needs a `check` (the text of the
+      backlog item that builds it, cut to `CHECK_MAX`), and an add without them is dropped. A kept non-prose add
+      also becomes a backlog item in `backlog` when it can (`Checked.checks` says why not, and the lesson is kept).
     - An expire names an existing `L-` lesson, never an `E-` one; the lesson leaves the file.
     - A renew names an existing `L-` lesson and a date after today, at most `REVIEW_MAX_DAYS` ahead.
     - A config note or an engine issue keeps the sources that resolve, and is dropped with none."""
-    checked = check_proposals(current, p, repo, cfg, digest, today)
+    checked = check_proposals(current, p, repo, cfg, digest, today, backlog)
     return checked.lessons, checked.dropped
 
 
@@ -856,6 +939,7 @@ def _fenced(text: str) -> list[str]:
 def _lesson_line(lesson: Lesson, candidate: bool, why_prose: str) -> str:
     applies = ", ".join(lesson.applies) or "every phase"
     because = f", prose because {_code(why_prose)}" if lesson.enforcement == "prose" else ""
+    because += f", check {_code(lesson.check)}" if lesson.check else ""
     return (f"- Added {_code(lesson.id)} {_code(lesson.title)}: {_code(lesson.body)} Target {_code(lesson.target)}, "
             f"baseline {lesson.baseline or 'none'}, applies to {applies}, review by "
             f"{lesson.review_by.isoformat() if lesson.review_by else '-'}. Sources: {_refs(list(lesson.sources))}. "
@@ -889,12 +973,19 @@ def pr_body(repo: Path, cfg: Config, digest: Digest, checked: Checked, today: da
     def advice(notes: list[Note]) -> list[str]:
         return [f"- {_code(note.text)} Sources: {_refs(list(note.sources))}." for note in notes] or ["(none)"]
 
+    to_build = []
+    for check in checked.checks:
+        fate = (f"written as `{check.item}` in `{checked.backlog_path}` (status `backlog`)" if check.item
+                else f"not written: {check.why_not}")
+        to_build.append(f"- {_code(check.lesson.id)} {check.enforcement} {_code(check.text)}: {fate}")
+    last = LAST_LINE_CHECKS.format(backlog=checked.backlog_path) if checked.backlog_text is not None else LAST_LINE
     lines += ["", "## Effect of previous lessons", "", *_fenced(table),
               "", "## Lessons", "", *(changes or ["(none)"]),
+              "", "## Checks to build", "", *(to_build or ["(none)"]),
               "", "## Config notes", "", *advice(checked.config_notes),
               "", "## Engine issues seen", "", *advice(checked.engine_issues),
               "", "## Dropped", "", *(checked.dropped or ["(none)"]),
-              "", LAST_LINE]
+              "", last]
     return "\n".join(lines) + "\n"
 
 

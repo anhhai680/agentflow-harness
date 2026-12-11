@@ -221,7 +221,7 @@ class Check:
   - `_check_item(lesson: Lesson, enforcement: str, text: str, run_id: str, lanes: Sequence[str]) -> BacklogItem`
   - `LAST_LINE` stays the lessons-only line. Add `LAST_LINE_CHECKS = f"This PR changes only `{pack.LESSONS_FILE}` and `{{backlog}}`. Merge it to teach future runs and add the checks to the backlog; the runner never merges."` (formatted with the path).
 
-- [ ] **Step 1: Write the failing tests** (unit tests through `check_proposals` with a `BacklogBase` built in the test; the sources come from `tmp_git` runs as the existing `_apply` cases do):
+- [x] **Step 1: Write the failing tests** (unit tests through `check_proposals` with a `BacklogBase` built in the test; the sources come from `tmp_git` runs as the existing `_apply` cases do):
   - `test_a_test_add_writes_its_item`: a base text `"items:\n  - id: a\n    title: A\n"` and a `test` add whose check is `"a test that greps the denylist"` give:
     - one `Check` with `item == "check-l-0001"`;
     - a lesson with `check == "check-l-0001"`;
@@ -248,11 +248,11 @@ class Check:
     - the Added line gains `check check-l-0001` (in a code span);
     - the last line is `LAST_LINE_CHECKS` with `backlog.yml` when `backlog_text` is set, else `LAST_LINE`.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_retro.py --import-mode=prepend -q`
   Expected: FAIL (`BacklogBase` doesn't exist).
 
-- [ ] **Step 3: Implement.** In `check_proposals`, keep a working copy `text = backlog.text`. For each non-prose add, once its `Lesson` is built:
+- [x] **Step 3: Implement.** In `check_proposals`, keep a working copy `text = backlog.text`. For each non-prose add, once its `Lesson` is built:
   1. When `backlog.why_not` is set, the reason is that text.
   2. Otherwise, when the id is already among `backlog_file.parse(text)[0]`, the reason is `"an item `check-l-NNNN` is already in `<path>`"`.
   3. Otherwise, build `candidate = append_item_text(text, _check_item(...), name=path)`. `EditRefused` gives the reason `"the backlog edit was refused: <_shown(exc)>"`. More than `ITEMS_MAX` items gives `"`<path>` would hold more than 2000 items"`, and more than `FILE_MAX` UTF-8 bytes gives `"`<path>` would pass 1000000 bytes"`.
@@ -261,9 +261,9 @@ class Check:
   6. Set `backlog_text = text` only when at least one item was written.
   7. In `pr_body`, add the D2 section after `## Lessons`, the D1 check part on Added lines, and the D3 last line.
 
-- [ ] **Step 4: Run them to see them pass** (same command). Expected: PASS.
+- [x] **Step 4: Run them to see them pass** (same command). Expected: PASS.
 
-- [ ] **Step 5: Lint**, then **commit:** "Turn each non-prose retro lesson into a backlog item."
+- [x] **Step 5: Lint**, then **commit:** "Turn each non-prose retro lesson into a backlog item."
 
 ---
 
