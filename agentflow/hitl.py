@@ -911,7 +911,7 @@ def _way_on(run: Run, kind: str, key: str, has_questions: bool, cfg: Config, tim
                 f"look, runs the gates again and commits the task, with any finding still open listed in the commit body; "
                 f"{reject}")
     if kind == "finding_untracked":
-        return (f"Some findings could not be filed as GitHub issues. `agentflow approve {run.id} {key}` ships them as "
+        return (f"Some findings could not be filed as issues or work items.`agentflow approve {run.id} {key}` ships them as "
                 f"text in the pull request; `agentflow retry {run.id} {key}` files the ones still unfiled; {reject}")
     if kind == "dirty_tree":
         return f"Commit or remove the changes yourself, then `agentflow approve {run.id} {key}` runs the step again; {reject}"
