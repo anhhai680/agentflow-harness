@@ -102,7 +102,7 @@ Messages (paths always written `agentflow/<file>`, chains joined with ` -> `):
 
 Rules (spec A): Rule 1 allows `sys.stdlib_module_names`, `yaml`, `agentflow`, and a top that is a sibling stem; a relative import is a sibling. Rule 4 allows the stdlib, a top starting with `tree_sitter`, `agentflow` and siblings, and checks `graph_worker.py` itself too. Rule 2 skips `__init__.py` and `graph_worker.py`. Rule 3 reads `[project] dependencies` with `tomllib`, and the flow header as the lines between `# /// script` and `# ///`, each stripped of its leading `# ` and parsed with `tomllib`.
 
-- [ ] **Step 1: Write the failing synthetic tests.** Each builds files under `tmp_path` with a helper `_tree(tmp_path, files: dict[str, str]) -> dict[str, str]` (writes them, returns `_sources(tmp_path)`):
+- [x] **Step 1: Write the failing synthetic tests.** Each builds files under `tmp_path` with a helper `_tree(tmp_path, files: dict[str, str]) -> dict[str, str]` (writes them, returns `_sources(tmp_path)`):
   - `test_reach_follows_a_lazy_import_to_a_third_party_import` — `flow.py`: `def f():\n    from agentflow import a\n`; `a.py`: `import requests\n`. `_rule1_hits` has one hit that starts ``agentflow/a.py:1 imports `requests`, and a.py is loaded by the engine process (flow.py -> a.py).`` and contains `graph_worker.py, the separate uv script`.
   - `test_reach_follows_every_sibling_import_form` — `flow.py` uses `import agentflow.a`, `from agentflow import b, VERSION`, `from agentflow.c import x`, `from . import d`, `from .e import y`, `importlib.import_module("agentflow.f")`; files `a.py`…`f.py` exist (empty). `set(_reach(...)) == {"flow.py", "a.py", "b.py", "c.py", "d.py", "e.py", "f.py"}`.
   - `test_a_guarded_import_still_counts` — reached `a.py` holds `if TYPE_CHECKING:\n    import requests\n` and `try:\n    import numpy\nexcept ImportError:\n    pass\n`; `_rule1_hits` names both `requests` and `numpy`.
@@ -111,15 +111,15 @@ Rules (spec A): Rule 1 allows `sys.stdlib_module_names`, `yaml`, `agentflow`, an
   - `test_a_module_neither_entry_reaches_is_dead` — `flow.py`, `graph_worker.py`, `__init__.py`, `orphan.py` (all empty). `_rule2_hits` is exactly one hit starting `agentflow/orphan.py is loaded by neither flow.py nor graph_worker.py.`
   - `test_a_non_constant_import_module_fails` — reached `a.py`: `import importlib\ndef f(n):\n    return importlib.import_module(n)\n`. One dynamic hit starting `agentflow/a.py:3 imports a module whose name is not a constant`.
   - `test_a_second_dependency_fails_rule_3` — pyproject text `[project]\ndependencies = ["pyyaml>=6", "requests"]\n` and a flow text with header `dependencies = ["pyyaml>=6", "rich"]`: two hits, one naming `pyproject.toml`, one naming `flow.py`; with both lists `["pyyaml>=6"]`, no hit.
-- [ ] **Step 2: Run them to see them fail** — Run: `PYTEST agentflow/tests/test_invariants.py`. Expected: FAIL (`_sources` not defined).
-- [ ] **Step 3: Implement the helpers** listed in Interfaces, with the messages above.
-- [ ] **Step 4: Add the real tests**, each passing `_sources(ENGINE)`:
+- [x] **Step 2: Run them to see them fail** — Run: `PYTEST agentflow/tests/test_invariants.py`. Expected: FAIL (`_sources` not defined).
+- [x] **Step 3: Implement the helpers** listed in Interfaces, with the messages above.
+- [x] **Step 4: Add the real tests**, each passing `_sources(ENGINE)`:
   - `test_the_engine_process_imports_only_the_stdlib_and_yaml` — Rule 1 hits plus dynamic hits over `_reach(sources, "flow.py")`; also asserts `"lanes.py"` is reached and `"graph_syntax.py"` is not (sanity that reach works on the real tree).
   - `test_every_engine_module_is_reached_by_an_entry` — Rule 2.
   - `test_the_engine_declares_only_pyyaml` — Rule 3 over `REPO / "pyproject.toml"` and `ENGINE / "flow.py"`.
   - `test_the_parser_worker_imports_only_the_stdlib_and_tree_sitter` — Rule 4 over `_reach(sources, "graph_worker.py")`; also asserts `"graph_syntax.py"` is worker-reached.
-- [ ] **Step 5: Run** — `PYTEST agentflow/tests/test_invariants.py`. Expected: all pass. If a real test fails on the untouched tree, stop as `blocked` with its message (the spec says `main` passes). Then `uvx ruff@0.17.4 check .` → `All checks passed!`.
-- [ ] **Step 6: Commit** (the runner commits: "Test that the engine process imports only the stdlib and pyyaml").
+- [x] **Step 5: Run** — `PYTEST agentflow/tests/test_invariants.py`. Expected: all pass. If a real test fails on the untouched tree, stop as `blocked` with its message (the spec says `main` passes). Then `uvx ruff@0.17.4 check .` → `All checks passed!`.
+- [x] **Step 6: Commit** (the runner commits: "Test that the engine process imports only the stdlib and pyyaml").
 
 ---
 
