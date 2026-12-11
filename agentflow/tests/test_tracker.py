@@ -178,9 +178,11 @@ def test_issue_line_uses_the_tracker():
 
 
 def test_issue_line_azure_repos_with_boards():
-    from agentflow import integrations
+    from types import SimpleNamespace
 
-    boards = integrations.UnbuiltTracker()
+    from agentflow import config, tracker_azure
+
+    boards = tracker_azure.for_config(Path("."), SimpleNamespace(azure_boards=config.AzureBoardsPolicy()))
     assert feature_lane.issue_line({"issue": "12"}, boards, forge_name="azure_repos") == "AB#12"
     assert feature_lane.issue_line({"issue": "12", "issue_epic": True}, boards, forge_name="azure_repos") == "AB#12"
     assert feature_lane.issue_line({"issue": 12}, boards, forge_name=forge.AZURE_REPOS) == "AB#12"
@@ -188,10 +190,10 @@ def test_issue_line_azure_repos_with_boards():
     for bad in ("012", "0", "12345678901", "x", "12 ", "-1"):
         assert feature_lane.issue_line({"issue": bad}, boards, forge_name="azure_repos") is None, bad
     assert feature_lane.issue_line({}, boards, forge_name="azure_repos") is None
-    # every other pair answers as before: GitHub's tracker words its own line, and the unbuilt one has none
+    # every other pair answers as before: GitHub's tracker words its own line, and a GitHub forge with Boards asks the tracker
     assert feature_lane.issue_line({"issue": "12"}, TRACKER, forge_name="azure_repos") == "Closes #12"
-    assert feature_lane.issue_line({"issue": "12"}, boards) == ""
-    assert feature_lane.issue_line({"issue": "12"}, boards, forge_name=forge.GITHUB) == ""
+    assert feature_lane.issue_line({"issue": "12"}, boards) == "Fixes AB#12"
+    assert feature_lane.issue_line({"issue": "12", "issue_epic": True}, boards, forge_name=forge.GITHUB) == "AB#12"
 
 
 def test_gather_refuses_a_bad_issue_number_before_the_tracker(tmp_path, gh):
@@ -231,11 +233,10 @@ def _hosts_cfg(*, github=True, azure=False, tracker_key="github"):
 
 
 def test_for_repo_azure_boards(tmp_path):
-    from agentflow import integrations
+    from agentflow import integrations, tracker_azure
 
     on = tracker.for_repo(tmp_path, _hosts_cfg(azure=True, tracker_key="azure_boards"))
-    assert isinstance(on, integrations.UnbuiltTracker)
-    assert on is tracker.for_repo(tmp_path, _hosts_cfg(azure=True, tracker_key="azure_boards"))
+    assert isinstance(on, tracker_azure.AzureTracker)
     with pytest.raises(integrations.HostOff) as caught:
         tracker.for_repo(tmp_path, _hosts_cfg(azure=False, tracker_key="azure_boards"))
     assert caught.value.host == "azure_devops"

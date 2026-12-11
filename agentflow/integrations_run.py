@@ -86,6 +86,21 @@ def connection_for(repo: Path, cfg: Config) -> Connection | None:
         return None
 
 
+def boards_project(repo: Path, cfg: Config) -> str:
+    """The Azure DevOps project a run's work items live in: `origin`'s project on an `azure_repos` forge, else
+    `azure_boards.project` for an `azure_boards` tracker, else `""` (also when the value is not a non-empty string).
+    It reads no token."""
+    hosts = cfg.hosts
+    if hosts.forge == "azure_repos":
+        remote = forge.Remote.parse(_origin_url(repo))
+        return remote.project if remote is not None and remote.host == forge.AZURE_REPOS else ""
+    if hosts.tracker == "azure_boards":
+        block = cfg.merged.get("azure_boards")
+        project = block.get("project") if isinstance(block, dict) else None
+        return project if isinstance(project, str) else ""
+    return ""
+
+
 def parked(cfg: Config, repo: Path) -> Parked | None:
     """Why `repo` is parked (`integrations.verdict` of its pair, the user file's switches now and its connection), or
     None when it is usable. It fails closed: a `LayerError` from `switches()` propagates."""
@@ -120,6 +135,18 @@ def github_off(cfg: Config, run: Run | None = None) -> bool:
     else:
         hosts = getattr(cfg, "hosts", integrations.GITHUB_ONLY)
     return hosts.forge == "github" and not getattr(cfg, "switches", integrations.DEFAULT_SWITCHES).github
+
+
+def azure_off(cfg: Config, run: Run | None = None) -> bool:
+    """An Azure Boards tracker's writes are owed: the tracker is `azure_boards` (the `run`'s recorded pair, else `cfg`'s)
+    and `cfg`'s switch for Azure DevOps is off. As `github_off`, it reads the loaded switches."""
+    if run is not None:
+        from agentflow import config_trust  # here: it imports config, which imports this module
+
+        hosts = config_trust.run_hosts(run)
+    else:
+        hosts = getattr(cfg, "hosts", integrations.GITHUB_ONLY)
+    return hosts.tracker == "azure_boards" and not getattr(cfg, "switches", integrations.DEFAULT_SWITCHES).azure_devops
 
 
 def owe(run: Run, host: str, what: str, target: str, **extra: str) -> None:

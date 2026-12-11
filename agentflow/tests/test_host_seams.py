@@ -318,8 +318,11 @@ def test_for_repo_stays_pure(name):
 # -- the Azure client is imported only where a host needs it (issue-157) -----------------------------------------------
 
 AZURE_CLIENT = {"ado_http", "ado_auth"}
-AZURE_CLIENT_IMPORTERS = {"doctor.py", "integrations_view.py", "forge_azure.py", "git_auth.py"}
-AZURE_CLIENT_REQUIRED = {"doctor.py", "integrations_view.py", "forge_azure.py"}  # git_auth.py arrives with the push slice
+AZURE_CLIENT_IMPORTERS = {
+    "doctor.py", "integrations_view.py", "forge_azure.py", "git_auth.py", "tracker_azure.py", "claims_boards.py",
+}
+# git_auth.py arrives with the push slice; claims_boards.py joins this set with its own task (issue-160, Task 7)
+AZURE_CLIENT_REQUIRED = {"doctor.py", "integrations_view.py", "forge_azure.py", "tracker_azure.py"}
 
 
 def _imports_azure_client(tree: ast.Module) -> bool:

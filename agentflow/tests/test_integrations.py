@@ -141,22 +141,13 @@ def test_unbuilt_tracker(monkeypatch):
     repo = Path("/nonexistent")
     assert t.name == "azure_boards"
     with pytest.raises(HostError) as err:
-        t.issue(repo, "7")
-    assert str(err.value) == NOT_YET_ISSUE
-    with pytest.raises(HostError) as err:
         t.create_issue(repo, "title", repo / "body.md", ["a"])
     assert str(err.value) == integrations.NOT_YET_FINDINGS
     assert t.issue_state(repo, "7") is None
     assert t.issue_status_facts(repo, "7") == (None, False)
     assert t.open_issues(repo, "label", 10) == ([], False)
-    assert t.add_label(repo, "7", "x") is None
-    assert t.remove_label(repo, "7", "x") is None
-    assert t.create_label(repo, "x") is None
-    assert t.create_label(repo, "x", "desc") is None
-    assert t.comment(repo, "7", repo / "body.md") is None
-    assert t.link_pr(repo, "7", "https://example.invalid/pr/1") == ""
-    assert t.closing_line("7", False) == ""
-    assert t.closing_line("7", True) == ""
+    for gone in ("issue", "add_label", "remove_label", "create_label", "comment", "link_pr", "closing_line"):
+        assert not hasattr(UnbuiltTracker, gone), gone  # the Boards tracker (tracker_azure) implements these
 
 
 def test_integrations_module_is_pure():

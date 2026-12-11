@@ -313,7 +313,7 @@ claims it on the work item". `config_trust` needs no change (a resumed run's con
 - Consumes: Task 1 `ado_html.to_text`; Task 2 `ado_http.request(patch=, api_version=)`, `COMMENTS_API_VERSION`, `BoardsState`; Task 3 `cfg.azure_boards`.
 - Produces: spec C2 exactly (`RELATIONS_MAX = 200`, `COMMENT_MAX = 64_000`, `for_config`, `Item`, `Move`, `AzureTracker` with every method listed), plus `integrations_run.boards_project` and `azure_off` (signatures above). `class AzureTracker(integrations.UnbuiltTracker)` inherits the four unbuilt methods.
 
-- [ ] **Step 1: Write the failing tests** (`test_tracker_azure.py`, every test against `FakeAdo().boards()` with `azure_fixture.setup`, then `assert_no_leaks`-style `fake_ado.leaks` over requests)
+- [x] **Step 1: Write the failing tests** (`test_tracker_azure.py`, every test against `FakeAdo().boards()` with `azure_fixture.setup`, then `assert_no_leaks`-style `fake_ado.leaks` over requests)
 
 ```python
 def test_for_config_calls_nothing(ado, flow_repo, monkeypatch): ...  # no request recorded after for_config
@@ -363,9 +363,9 @@ def test_inherited_unbuilt_replies(...): ...  # open_issues → ([], False); cre
 the purity check stays. `test_integrations.py`: drop `test_not_yet`'s and `NOT_YET_ISSUE`'s Boards assertions only after
 Task 5 (leave them here); assert `not hasattr(UnbuiltTracker, "add_label")`.
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_tracker_azure.py agentflow/tests/test_tracker.py agentflow/tests/test_host_seams.py` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_tracker_azure.py agentflow/tests/test_tracker.py agentflow/tests/test_host_seams.py` → FAIL.
 
-- [ ] **Step 3: Implement `agentflow/tracker_azure.py`**
+- [x] **Step 3: Implement `agentflow/tracker_azure.py`**
 
 - `_open()` (first call only): `integrations_run.connection_for(repo, cfg)` (None → `AdoError("auth")`), project
   `integrations_run.boards_project(repo, cfg)` (empty → `AdoError("auth")`), `dataclasses.replace(conn, project=project)`,
@@ -383,9 +383,9 @@ Task 5 (leave them here); assert `not hasattr(UnbuiltTracker, "add_label")`.
 - `integrations_run.boards_project`: on `azure_repos`, `forge.Remote.parse(_origin_url(repo)).project`; else
   `azure_boards.project` from `cfg.merged`; `""` otherwise. `azure_off` mirrors `github_off` (:113) for the tracker.
 
-- [ ] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_integrations.py agentflow/tests/test_issue_status.py agentflow/tests/test_switches.py` → PASS (the `tracker_unsupported` tests still pass until Task 10). Ruff.
+- [x] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_integrations.py agentflow/tests/test_issue_status.py agentflow/tests/test_switches.py` → PASS (the `tracker_unsupported` tests still pass until Task 10). Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Add the Azure Boards tracker"`
+- [x] **Step 5: Commit** — `git commit -m "Add the Azure Boards tracker"`
 
 **Depends on:** Task 1, Task 2, Task 3
 
