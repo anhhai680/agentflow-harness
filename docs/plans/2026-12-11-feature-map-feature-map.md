@@ -223,21 +223,21 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 - Consumes: Task 2's map and real-tree tests
 - Produces: the full map, with 40 features
 
-- [ ] **Step 1: Add the 15 entries** of the spec's second table (`ship-pr`, `ci-watch`, `auto-merge`, `worktree-cleanup`, `finding-issues`, `issue-cards`, `vuln-lane`, `doubt-review`, `autonomy`, `precedents`, `notifications`, `azure-repos`, `claims`, `machine-sharing`, `gates`) to the groups Task 2 made.
+- [x] **Step 1: Add the 15 entries** of the spec's second table (`ship-pr`, `ci-watch`, `auto-merge`, `worktree-cleanup`, `finding-issues`, `issue-cards`, `vuln-lane`, `doubt-review`, `autonomy`, `precedents`, `notifications`, `azure-repos`, `claims`, `machine-sharing`, `gates`) to the groups Task 2 made.
 
 - Each one's surface line is **GitHub:** or **Files:** (or **Dashboard:** with no tab token where that fits, such as the bell for `notifications`). It has no **Commands:** line, and it owns no tab.
 - See it work names the event in `agentflow status <run>`, the PR section, or the dashboard view, or a safe command from another feature (for example `bin/agentflow sync-prs --dry-run` for `ci-watch`, or `bin/agentflow config show --effective ci` for `auto-merge`). A command it names still has to pass F2.
 - Suggested Code links: `ship-pr` → `feature_lane.py`, `verification.py`; `ci-watch` → `ci_lane.py`, `ci_evidence.py`; `auto-merge` → `auto_merge.py`, `ci_lane.py`; `worktree-cleanup` → `worktree_cleanup.py`, `worktree_cleanup_run.py`; `finding-issues` → `finding_issues.py`, `finding_issue_lane.py`; `issue-cards` → `issue_status.py`, `intake.py`, `backlog.py`; `vuln-lane` → `vuln.py`; `doubt-review` → `doubt.py`; `autonomy` → `autonomy.py`; `precedents` → `precedent.py`, `precedent_lane.py`; `notifications` → `hitl.py`; `azure-repos` → `forge_azure.py`, `pr_fit.py`, `git_auth.py`; `claims` → `claims.py`, `claim_sync.py`; `machine-sharing` → `governor.py`, `run_cap.py`, `slots.py`; `gates` → `gates.py`, `gate_report.py`, `gate_registry.py`. Check each one before linking it.
 - Keep it to engine wording: no organization, company or person names (for example, no Azure DevOps organization in the `azure-repos` entry).
 
-- [ ] **Step 2: Check every See it work line, and record it** in "See it work record", as in Task 2 Step 4.
+- [x] **Step 2: Check every See it work line, and record it** in "See it work record", as in Task 2 Step 4.
 
-- [ ] **Step 3: Run the tests**
+- [x] **Step 3: Run the tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_portability.py --import-mode=prepend -q` → all pass.
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 4: Commit** ("Add the runner features to the feature map")
+- [x] **Step 4: Commit** ("Add the runner features to the feature map")
 
 ---
 
@@ -313,6 +313,17 @@ Success criterion 8. Tasks 2 and 3 fill in these tables, and Task 4 checks that 
 | `graph-impact` | `bin/agentflow graph impact --path agentflow/hitl.py` | `Impact of 1 changed path (index at <sha>)` and `Used here:` with `imports` and `references` rows. |
 | `graph-flow` | `bin/agentflow graph flow agentflow/flow.py --depth 1` | `flow out from file agentflow/flow.py` and a tree of `contains` and `calls` lines with `path:line` and `(exact)`. |
 | `graph-mcp` | `bin/agentflow graph status` | The counts that the `graph_status` tool returns as JSON (`graph status --json` printed `commit`, `built_at`, `files`, `nodes`, ...). |
+| `issue-cards` | `bin/agentflow config show --effective issues` | `issues.in_progress_label: "agentflow:in-progress"`, `issues.comment: true`, `issues.sync_label: "*"` and `issues.lane_labels.bug: "bug"`. |
+| `ci-watch` | `bin/agentflow config show --effective ci` | `ci.poll_s: 60`, `ci.appear_min: 5`, `ci.timeout_min: 120`, `ci.fix_rounds: 3`, `ci.rerun_rounds: 1`, `ci.sync_rounds: 2`, `ci.merge_method: "squash"`. |
+| `auto-merge` | `bin/agentflow config show --effective ci.auto_merge` | `ci.auto_merge: ["bug"]  [project]`. |
+| `worktree-cleanup` | `bin/agentflow config show --effective project.cleanup_worktree_on_merge` | `project.cleanup_worktree_on_merge: true  [engine]`. |
+| `finding-issues` | `bin/agentflow config show --effective autonomy.residual_findings` | `autonomy.residual_findings: "issue"  [project]`. |
+| `autonomy` | `bin/agentflow config show --effective autonomy` | `autonomy.finding_rounds: 2`, `autonomy.residual_findings: "issue"`, `autonomy.answer_recommended: true` and the `autonomy.resolve_kinds.*` counts. |
+| `gates` | `bin/agentflow status` | The run table (`RUN LANE PHASE ...`), with a running-gate line under a run that has one (`views.py:1096`); this tree has no running gate. |
+| `machine-sharing` | `bin/agentflow config show --effective slots` | `slots.count: 1  [engine]`, which is off. The `held (...)` text is checked below. |
+| `claims` | `bin/agentflow doctor` | `ok    claims                 3 claims on origin`. |
+| `azure-repos` | `bin/agentflow doctor` | `ok    integrations           forge github, tracker github`; no `ado merge method` row, because Azure is off here. |
+| `vuln-lane` | `bin/agentflow config show --effective vuln` | `vuln.source: "dependabot"`, `vuln.min_severity: "medium"`, `vuln.probe: ""`, `vuln.sync: false`, `vuln.dependency_review: false`, ... |
 
 **Marked commands and view-only lines, checked against the code** (the line, then the `file:line` that produces it):
 
@@ -344,3 +355,18 @@ Success criterion 8. Tasks 2 and 3 fill in these tables, and Task 4 checks that 
 | `graph-links` | `agentflow graph links confirm <id>` writes the picked lines to the user file | `agentflow/flow.py:2318-2323` (`config_edit.append_calls`, `added:` lines) |
 | `graph-ask` | `agentflow ask "<question>"` (calls a model) | `agentflow/ask.py:157-170` (`render_text`: claims with `path:line` cites, dropped count, cost line), `:142-147` (`cost: $... · ... tokens · N turns`) |
 | `graph-mcp` | `agentflow graph mcp` serves eight read-only tools | `agentflow/graph_mcp.py:97-140` (`_build_tools`: `graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact`, `graph_diagram`, `graph_flow`, `graph_card`; each `annotations: READ_ONLY`) |
+| `issue-cards` | The issue gets the in-progress label and a comment, its PR is linked, and the label is removed at the end | `agentflow/issue_status.py:80-104` (`mark`, `release`), `:29` (`issue_status_failed`, never a stop) |
+| `ship-pr` | The PR holds Gates, Verification, Refine rounds, CI and Findings left open | `agentflow/feature_lane.py:1947-1961` (`_section(...)` calls), `agentflow/verification.py` (`render_pr`) |
+| `ci-watch` | The PR's CI section lists one `round N` line per fix round | `agentflow/feature_lane.py:1712-1713` (`_ci_lines` from `ci_round` events), `agentflow/ci_lane.py` module docstring (poll, fix, sync, mark ready) |
+| `auto-merge` | A run that did not merge records `auto_merge_skipped` with its reason | `agentflow/ci_lane.py:843` (`run.emit("auto_merge_skipped", ...)`), `agentflow/auto_merge.py` (the pure rules) |
+| `worktree-cleanup` | `worktree_removed` or `worktree_kept`; `attach` refuses a removed tree | `agentflow/worktree_cleanup_run.py:186,89` (the two events), `agentflow/run_control.py:471-474` (the refusal text) |
+| `finding-issues` | One issue per finding with `agentflow:review-finding`, linked on the PR; unfiled stops as `finding_untracked` | `agentflow/finding_issues.py:15` (`LABEL`), `agentflow/feature_lane.py:1716-1736` (`_issue_link`, the link on the findings line), `agentflow/finding_issue_lane.py:77` (`finding_untracked`) |
+| `doubt-review` | The PR line `Doubt review: N reconcile round(s)`; findings numbered `R<round>-F<n>` | `agentflow/feature_lane.py:1936`, `agentflow/doubt.py:4` (numbering) and `:251-264` (the approval page's finding lines) |
+| `autonomy` | The PR sections Decisions the runner took, Stops the runner settled, Refine rounds | `agentflow/feature_lane.py:1955-1958` |
+| `precedents` | `precedent_found`, `precedent_applied`, the question's precedent lines in the inbox file and Inbox view, the PR's Precedents applied | `agentflow/precedent_lane.py:225` (`precedent_found`), `agentflow/precedent.py:407` (`precedent_applied` events read), `agentflow/hitl.py:277-292` (the inbox file lines), `agentflow/inbox_view.py:175-198`, `agentflow/feature_lane.py:1957` |
+| `notifications` | The title `agentflow: <run> needs you` on each channel; `notify_failed` for a channel that failed | `agentflow/hitl.py:58` (`DEFAULT_TITLE`), `:400` (`terminal_bell`), `:389` (`notify_failed`) |
+| `gates` | The running-gate line, the Gates tab's mark and log tail, `gate_timeout` after a second full-tier timeout | `agentflow/gates.py:406-417` (`gate_started`), `agentflow/views.py:151,1096` (`running_gate` and its line), `agentflow/dashboard_ui/run.js:291` (`gateNode`), `agentflow/lanes.py:1525` (`gate_timeout`) |
+| `machine-sharing` | A waiting run shows `held (<reason>)` or `held until HH:MM (<reason>)` | `agentflow/views.py:392-394` |
+| `claims` | `backlog list --json` shows `claim`, `doctor` counts claims on `origin` | `agentflow/doctor.py:634-637` (the `claims` row); `backlog list --json` and `claim` were run in Task 2 |
+| `azure-repos` | `doctor` shows an `ado merge method` row when Azure is on; an over-long description ends with `Full description in the first comment.` | `agentflow/doctor.py:461,504` (`ado merge method`), `agentflow/pr_fit.py:9,51-75` (`POINTER`, `fit`); the row is absent here because Azure is off |
+| `vuln-lane` | The PR's Security advisory section with the probe's verdict | `agentflow/feature_lane.py:1856-1869` (`_section("Security advisory", ...)`), `agentflow/vuln.py` (`pr_lines`) |

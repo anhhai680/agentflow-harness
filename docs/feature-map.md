@@ -111,13 +111,107 @@ Merge the target branch into a finished run's ready PR when GitHub reports a con
 - **See it work:** `bin/agentflow sync-prs --dry-run` prints one line per ready PR with the verdict it would reach and why, or `ci.keep_mergeable lists no lane: nothing to keep mergeable` when the pack lists none, and it writes nothing.
 - **Code:** [pr_sync.py](../agentflow/pr_sync.py), [pr_sync_run.py](../agentflow/pr_sync_run.py)
 
+### `issue-cards`: Start from an issue and keep it in step
+A run started from an issue marks that issue in progress, links its PR into the issue, and releases the issue when the run ends; labelled open issues can become Backlog cards.
+- **GitHub:** the in-progress label (`issues.in_progress_label`, `agentflow:in-progress` by default) and a comment on the issue, the PR in the issue's Development section, and the label removed when the run ends
+- **See it work:** `bin/agentflow config show --effective issues` prints the labels and the lane mapping the pack uses, and the run's events hold `issue_status_failed` for a tracker call that failed, which never stops a run (`issue_status.py` records it and goes on).
+- **Code:** [issue_status.py](../agentflow/issue_status.py), [intake.py](../agentflow/intake.py), [backlog.py](../agentflow/backlog.py)
+
 ## Shipping
+
+### `ship-pr`: Open a PR with the evidence in it
+`finish` pushes the branch and opens a draft PR whose body is written by the runner from the run's own record, so a reviewer reads what ran instead of what an agent said.
+- **GitHub:** the draft PR, with the sections Gates, Verification, Skipped steps, Refine rounds, CI and Findings left open when the run has something to say under them
+- **See it work:** open the PR of any finished run: the Gates section lists each gate's result and the Verification section lists what the verify step proved, both written by the runner (`feature_lane.py` assembles them; `verification.py` renders the evidence).
+- **Code:** [feature_lane.py](../agentflow/feature_lane.py), [verification.py](../agentflow/verification.py)
+
+### `ci-watch`: Wait for CI and fix it
+After the PR is open the `ci` step polls the PR's checks, gives failures to a fix session, syncs a PR GitHub calls conflicting, and marks the PR ready when the checks pass.
+- **GitHub:** the checks on the PR, a fix commit per CI round, a sync commit for a conflict, and the PR marked ready for review
+- **See it work:** `bin/agentflow config show --effective ci` prints the polling, timeout and round limits the step uses, and the PR's CI section lists one `round N` line per fix round.
+- **Code:** [ci_lane.py](../agentflow/ci_lane.py), [ci_evidence.py](../agentflow/ci_evidence.py)
+
+### `auto-merge`: Merge a ready PR by itself
+For the lanes `ci.auto_merge` lists, the `ci` step merges the PR when every check passed and every obligation holds, pinned to the pushed commit; a refusal stops the run as `merge_failed`.
+- **GitHub:** the merge of the PR, never with `--admin` or `--auto`
+- **See it work:** `bin/agentflow config show --effective ci.auto_merge` prints the lanes allowed to merge (this repository's pack lists `bug`), and a run that did not merge records an `auto_merge_skipped` event with its reason.
+- **Code:** [auto_merge.py](../agentflow/auto_merge.py), [ci_lane.py](../agentflow/ci_lane.py)
+
+### `worktree-cleanup`: Remove a merged run's worktree
+Once a done run's PR has merged, the runner removes the run's git worktree, keeping the branch, the state and the events.
+- **Files:** the run's worktree under the state directory, gone after the merge
+- **See it work:** `bin/agentflow config show --effective project.cleanup_worktree_on_merge` prints the switch (on by default). A removed tree ends in a `worktree_removed` event, a kept one in `worktree_kept` with its reason, and `attach` on a removed tree refuses and says the worktree was removed after its pull request merged (`run_control.py`).
+- **Code:** [worktree_cleanup.py](../agentflow/worktree_cleanup.py), [worktree_cleanup_run.py](../agentflow/worktree_cleanup_run.py)
+
+### `finding-issues`: File the findings a run leaves open
+With `autonomy.residual_findings: issue`, each medium or high review finding the run did not settle becomes one GitHub issue once the PR is open, linked from the PR description.
+- **GitHub:** one issue per finding with the label `agentflow:review-finding`, and a link to it on the PR's Findings left open line
+- **See it work:** `bin/agentflow config show --effective autonomy.residual_findings` prints the setting, and a finding that could not be filed stops the run as `finding_untracked`.
+- **Code:** [finding_issues.py](../agentflow/finding_issues.py), [finding_issue_lane.py](../agentflow/finding_issue_lane.py)
 
 ## Review and autonomy
 
+### `doubt-review`: Review a spec or plan before a human does
+Before a human approves a spec or a plan, a fresh review session reads it, and its critical, high and medium findings open a reconcile round in which a session may change only that document.
+- **GitHub:** the PR's Refine rounds section, with a line `Doubt review: N reconcile round(s)` for the phase
+- **Files:** the spec or plan the round changed, committed by the runner
+- **See it work:** the approval page of a spec or plan lists each finding as `R<round>-F<n>` with its disposition, and the finished run's PR shows the reconcile rounds (`doubt.py` numbers and checks them).
+- **Code:** [doubt.py](../agentflow/doubt.py)
+
+### `autonomy`: Let the runner settle what it can
+After `plan`, the runner answers questions with the recommended option, runs resolver sessions for stops it can fix, and refines blocking findings, leaving boundary questions to a human.
+- **GitHub:** the PR's Decisions the runner took, Stops the runner settled and Refine rounds sections
+- **See it work:** `bin/agentflow config show --effective autonomy` prints the answer, resolver and finding-round settings, and the PR sections above name each decision with the session that took it.
+- **Code:** [autonomy.py](../agentflow/autonomy.py)
+
+### `precedents`: Reuse an earlier human answer
+With `autonomy.precedent` set to `observe` or `auto`, the runner looks for an earlier human answer to a question like this one, records whether a person agrees, and in `auto` applies it.
+- **Dashboard:** the Inbox shows the precedent found beside each question
+- **GitHub:** the PR's Precedents applied section lists each one used
+- **See it work:** the run's events hold `precedent_found` for each match and `precedent_applied` when `auto` used one, and a question that has an accepted precedent carries its lines in the inbox file and the Inbox view (`hitl.py` writes them, `inbox_view.py` serves them).
+- **Code:** [precedent.py](../agentflow/precedent.py), [precedent_lane.py](../agentflow/precedent_lane.py)
+
+### `notifications`: Be told when a run needs you
+When a run stops for a person, the runner rings the terminal bell, shows a macOS notification or posts to a webhook, as the user's `hitl.notify` list says; a failed channel is recorded and never stops the run.
+- **Files:** the user config's `hitl.notify` list, with `terminal_bell`, `macos` and `webhook` entries
+- **See it work:** a run that needs an answer shows the title `agentflow: <run> needs you` on each enabled channel, and a channel that failed leaves a `notify_failed` event (`hitl.py` sends both).
+- **Code:** [hitl.py](../agentflow/hitl.py)
+
 ## Gates and machines
 
+### `gates`: Run and read the gates
+A gate runs at the full, affected or skipped tier with a live log, a timeout and a JUnit report, and the failed tests it names run first in the next fix round.
+- **Files:** each gate's `<gate>.log`, filling as the command prints, and its result in the run's state
+- **See it work:** `bin/agentflow status` shows the gate a run is running now as its running-gate line, the dashboard's run page shows each gate's mark and log tail, and a second full-tier timeout stops the run as `gate_timeout` with no fix attempt spent.
+- **Code:** [gates.py](../agentflow/gates.py), [gate_report.py](../agentflow/gate_report.py), [gate_registry.py](../agentflow/gate_registry.py)
+
+### `machine-sharing`: Share one machine between runs
+A run waits for a free slot when `workspace.max_active_runs` runs are already live, takes its own `{slot}` number for ports and names, and is held when Claude's usage windows run low.
+- **Files:** the user config's `workspace.max_active_runs`, and the machine-wide usage window file in the state directory
+- **See it work:** `bin/agentflow status` shows a waiting run as `held (<reason>)` or `held until HH:MM (<reason>)`, and `bin/agentflow config show --effective slots` prints `slots.count`, which is 1 (off) by default.
+- **Code:** [governor.py](../agentflow/governor.py), [run_cap.py](../agentflow/run_cap.py), [slots.py](../agentflow/slots.py)
+
+### `claims`: Stop two runners taking one card
+A run claims its backlog card with a ref on `origin`, so a second start on the same card is refused before any run exists, and a lost claim stops the run as `claim_lost`.
+- **GitHub:** the claim ref `refs/agentflow/claims/<id>` on `origin`, holding one `claim.json` per card
+- **See it work:** `bin/agentflow backlog list --json` shows a held card's `claim`, and `bin/agentflow doctor` has a claims row that counts the claims on `origin`.
+- **Code:** [claims.py](../agentflow/claims.py), [claim_sync.py](../agentflow/claim_sync.py)
+
 ## Hosts and lanes
+
+### `azure-repos`: Run on Azure Repos
+With Azure DevOps switched on and a connection for the repository, runs open their PR on Azure Repos, link work items as `AB#N`, watch the build policies and complete the PR, all without `gh`.
+- **Files:** the user config's `azure_devops` switch and connections, and `git_auth: pat` for HTTPS pushes
+- **GitHub:** none: the PR, its thread and its builds live on Azure Repos, and the description is cut to 4000 UTF-16 code units at a whole `## ` section with a pointer to the full text
+- **See it work:** `bin/agentflow doctor` has an integrations row that names the repository's forge and tracker, and an `ado merge method` row when Azure is on; a PR description over the limit ends with `Full description in the first comment.` (`pr_fit.py`), the comment that holds it whole.
+- **Code:** [forge_azure.py](../agentflow/forge_azure.py), [pr_fit.py](../agentflow/pr_fit.py), [git_auth.py](../agentflow/git_auth.py)
+
+### `vuln-lane`: Fix a vulnerable dependency
+The `vuln` lane takes a Dependabot alert or an advisory, proves the dependency is affected with a probe, fixes it, and puts a Security advisory section in the PR.
+- **GitHub:** the Dependabot alert or advisory the run started from, and the PR's Security advisory section
+- **Dashboard:** open alert groups appear as Backlog cards when `vuln.sync` is on
+- **See it work:** `bin/agentflow config show --effective vuln` prints the lane's source, probe and review settings, and a finished run's PR shows the Security advisory section with the probe's verdict (`vuln.py` writes it).
+- **Code:** [vuln.py](../agentflow/vuln.py)
 
 ## Learning
 
