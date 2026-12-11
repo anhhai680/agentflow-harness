@@ -797,14 +797,15 @@ class AzureForge:
     # ------------------------------------------------------------------ completing a pull request (A5)
 
     @staticmethod
-    def _complete_body(sha: str, method: str, title: str, number: int, trailer: str) -> dict:
+    def _complete_body(sha: str, method: str, title: str, number: int, trailer: str, transition: bool = False) -> dict:
         """The one completion `PATCH` body: pinned to `sha`, no auto-complete, no policy bypass, no source branch
-        deletion; the commit message only when `azure_checks.merge_message` gives one."""
+        deletion; the commit message only when `azure_checks.merge_message` gives one. `transition` completes the
+        linked work items (issue-160)."""
         options: dict[str, object] = {
             "mergeStrategy": azure_checks.STRATEGIES[method],
             "deleteSourceBranch": False,
             "bypassPolicy": False,
-            "transitionWorkItems": False,
+            "transitionWorkItems": transition,
         }
         message = azure_checks.merge_message(title, number, trailer, method)
         if message is not None:
@@ -856,8 +857,11 @@ class AzureForge:
             return False
         return True
 
-    def merge(self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str) -> None:
-        """Complete the pull request, pinned to `sha`, and return when Azure says `completed`. Bad input is a
+    def merge(
+        self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str, *, transition: bool = False
+    ) -> None:
+        """Complete the pull request, pinned to `sha`, and return when Azure says `completed`; with `transition` Azure also
+        completes the work items linked to it. Bad input is a
         `ValueError` before any request. A refusal, a failed completion or a moved head is a `HostError` with a fixed
         text; a completion still queued at `ci.timeout_min` is withdrawn and raises `MergeTimeout`."""
         if method not in auto_merge.MERGE_METHODS:
@@ -868,10 +872,12 @@ class AzureForge:
             raise ValueError("number is not a pull request number")
         if not isinstance(title, str) or not isinstance(trailer, str):
             raise ValueError("title and trailer must be text")
+        if not isinstance(transition, bool):
+            raise ValueError("transition must be true or false")
         conn, token, repo_id, pr_id = self._open(url)
         path = ["git", "repositories", repo_id, "pullrequests", str(pr_id)]
         try:
-            ado_http.request(conn, token, "PATCH", path, body=self._complete_body(sha, method, title, number, trailer))
+            ado_http.request(conn, token, "PATCH", path, body=self._complete_body(sha, method, title, number, trailer, transition))
         except ado_http.AdoError:
             raise HostError(REFUSED_TO_COMPLETE.format(word="refused")) from None
         if self._await_completion(conn, token, repo_id, pr_id, sha):

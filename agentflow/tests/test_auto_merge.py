@@ -751,3 +751,15 @@ def test_sync_keeps_its_own_tier_when_the_audit_left_verify_to_ci(monkeypatch, f
 ])
 def test_sync_stays_at_the_full_tier_unless_ci_stands_in(monkeypatch, evidence, events):
     assert tier_of_sync(monkeypatch, evidence, events) == "full"
+
+
+def test_transition_rule():
+    assert auto_merge.transition("azure_boards", True, "42", False) is True
+    for args in (
+        ("github", True, "42", False),
+        ("azure_boards", False, "42", False),
+        ("azure_boards", True, None, False),
+        ("azure_boards", True, "", False),
+        ("azure_boards", True, "42", True),
+    ):
+        assert auto_merge.transition(*args) is False

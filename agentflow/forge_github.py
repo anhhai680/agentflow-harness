@@ -331,7 +331,10 @@ class GitHubForge:
         for run_id in sorted({m.group(1) for c in checks if (m := JOB_LINK.search(c.link))}):
             rerun_failed(wt, run_id)
 
-    def merge(self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str) -> None:
+    def merge(
+        self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str, *, transition: bool = False
+    ) -> None:
+        del transition  # GitHub closes an issue by its own keyword, never by the merge call
         pr_merge(wt, merge_args(method, url, sha, title, number, trailer))
 
     def merged_branches(self, wt: Path, limit: int) -> set[str]:

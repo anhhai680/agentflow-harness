@@ -1,0 +1,469 @@
+"""The Azure Boards `Tracker` (issue-160, slice A6; the issue-160 spec, C2). It reads a work item, writes
+it under a revision test (JSON Patch whose first operation is `test /rev`), moves its state, edits its tags, links a pull
+request and posts and edits its comments, all through `ado_http`.
+
+`for_config` reads nothing and calls nothing: the connection (`integrations_run.connection_for`) and the token
+(`ado_auth.token`) are resolved at the first call, and a missing one is `AdoError("auth")`. The token is a local of each
+call, never an attribute. Everything read from Azure is untrusted text: it is cleaned (NFC, printable, one line, cut)
+before it is kept, and nothing parsed from a reply becomes a path, a query value, an argv element or a URL the engine
+follows; the work item's web URL is built from the connection and the checked number.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import html
+import re
+import unicodedata
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import quote
+
+from agentflow import ado_auth, ado_html, ado_http, integrations, integrations_run
+from agentflow.ado_http import AdoError
+
+if TYPE_CHECKING:
+    from agentflow.config import AzureBoardsPolicy, Config
+
+RELATIONS_MAX = 200  # relations of an item kept in Item.links; more is AdoError("refused")
+COMMENT_MAX = 64_000  # characters of a plain comment (`comment`) sent; a longer body is cut with "(cut)"
+COMMENTS_TOP = 20  # how many of an item's newest comments `comments` asks for
+FALLBACK_NAME = "agentflow user"  # the name shown when Azure's cannot be read or is an email address
+
+_TITLE_MAX = 256
+_LINE_MAX = 256
+_NAME_MAX = 100
+_URL_MAX = 2048
+_NUMBER_MAX = 2_147_483_647
+_NUMBER = re.compile(r"[1-9][0-9]{0,9}")
+_COMMENT_ID = re.compile(r"[0-9]{1,10}")
+_PR_ID = re.compile(r"/pullrequest/([0-9]{1,10})/?", re.IGNORECASE)
+_LINK_URL = re.compile(r"https?://[^\s\x00-\x1f\x7f]{1,%d}" % _URL_MAX)
+_CUT = "(cut)"
+_PARTIAL_TAIL = re.compile(r"(?:&[#A-Za-z0-9]*|<b?r?)$")  # an entity or a `<br>` that a cut left half written
+_RELATION_KINDS = ("ArtifactLink", "Hyperlink")
+_TAGS = "/fields/System.Tags"
+_STATE = "/fields/System.State"
+
+# Per process: a work item type's states (the type's workflow does not change under a run) and the user's display name.
+_STATES: dict[tuple[str, str, str, str], list[tuple[str, str]]] = {}
+_NAMES: dict[tuple[str, str], str] = {}
+
+
+@dataclass(frozen=True)
+class Item:
+    number: str  # "123"
+    rev: int  # System.Rev
+    title: str  # cleaned
+    kind: str  # System.WorkItemType, cleaned
+    state: str  # System.State, cleaned
+    tags: tuple[str, ...]  # System.Tags split on ";", each stripped, empty ones dropped, Azure's order
+    links: tuple[tuple[str, str], ...]  # (rel, url) of each ArtifactLink and Hyperlink relation
+
+
+@dataclass(frozen=True)
+class Move:
+    ops: tuple[dict, ...]  # the JSON Patch ops of the state move, () when nothing moves
+    from_state: str  # "" when nothing moves
+    to_state: str  # "" when nothing moves
+    reason: str  # "" | "unknown_state" | "no_in_progress_state": a work_item_not_moved is due
+
+
+NO_MOVE = Move((), "", "", "")
+
+
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+def _clean(text: object, limit: int) -> str:
+    """`text` as one printable line (NFC; non-printable characters dropped; a run of whitespace one space) of at most
+    `limit` characters. A non-string is empty."""
+    if not isinstance(text, str):
+        return ""
+    out: list[str] = []
+    gap = False
+    for char in unicodedata.normalize("NFC", text[: limit * 8 + 64]):
+        if char.isspace():
+            gap = bool(out)
+        elif char.isprintable():
+            if gap:
+                out.append(" ")
+                gap = False
+            out.append(char)
+    return "".join(out)[:limit].rstrip()
+
+
+def _number(number: object) -> str:
+    """A work item number: 1 to 2147483647, written without a sign or leading zero. Anything else is refused, before any
+    call is made."""
+    if not isinstance(number, str) or _NUMBER.fullmatch(number) is None or int(number) > _NUMBER_MAX:
+        raise AdoError("refused")
+    return number
+
+
+def _dict(value: object) -> dict:
+    if not isinstance(value, dict):
+        raise AdoError("refused")
+    return value
+
+
+def _rev(fields: dict) -> int:
+    rev = fields.get("System.Rev")
+    if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
+        raise AdoError("refused")
+    return rev
+
+
+def _tags(raw: object) -> tuple[str, ...]:
+    if not isinstance(raw, str):
+        return ()
+    return tuple(tag for tag in (_clean(part, _LINE_MAX) for part in raw.split(";")) if tag)
+
+
+def _links(raw: object) -> tuple[tuple[str, str], ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or len(raw) > RELATIONS_MAX:
+        raise AdoError("refused")
+    found = []
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        rel, url = row.get("rel"), row.get("url")
+        if rel in _RELATION_KINDS and isinstance(url, str) and 0 < len(url) <= _URL_MAX:
+            found.append((rel, url))
+    return tuple(found)
+
+
+def _item(number: str, reply: object) -> Item:
+    """The `Item` of one work item reply; an odd reply is `AdoError("refused")`."""
+    data = _dict(reply)
+    fields = _dict(data.get("fields"))
+    kind = _clean(fields.get("System.WorkItemType"), _LINE_MAX)
+    state = _clean(fields.get("System.State"), _LINE_MAX)
+    if not kind or not state:
+        raise AdoError("refused")
+    return Item(
+        number,
+        _rev(fields),
+        _clean(fields.get("System.Title"), _TITLE_MAX),
+        kind,
+        state,
+        _tags(fields.get("System.Tags")),
+        _links(data.get("relations")),
+    )
+
+
+def _tag(label: object) -> str:
+    tag = _clean(label, _LINE_MAX)
+    if not tag or ";" in tag:
+        raise ValueError("a tag is one non-empty name with no ';'")
+    return tag
+
+
+def _cut(text: str) -> str:
+    if len(text) <= COMMENT_MAX:
+        return text
+    return _PARTIAL_TAIL.sub("", text[: COMMENT_MAX - len(_CUT)]) + _CUT
+
+
+class AzureTracker(integrations.UnbuiltTracker):
+    """Implements `tracker.Tracker` for Azure Boards. `open_issues`, `issue_state` and `issue_status_facts` are the
+    unbuilt replies (slice A7), and `create_issue` raises `HostError(NOT_YET_FINDINGS)` (slice A8). Every `number` is the
+    bare work item number."""
+
+    name = "azure_boards"
+
+    def __init__(self, repo: Path, cfg: Config) -> None:
+        self._repo = repo
+        self._cfg = cfg
+        self._conn: integrations.Connection | None = None
+
+    # ------------------------------------------------------------------ the connection
+
+    def _connection(self) -> integrations.Connection:
+        if self._conn is None:
+            conn = integrations_run.connection_for(self._repo, self._cfg)
+            project = integrations_run.boards_project(self._repo, self._cfg)
+            if conn is None or not project:
+                raise AdoError("auth")
+            self._conn = dataclasses.replace(conn, project=project)
+        return self._conn
+
+    def _call(
+        self,
+        method: str,
+        path: Sequence[str],
+        *,
+        query: Mapping[str, str] | None = None,
+        body: object | None = None,
+        project: bool = True,
+        patch: bool = False,
+        api_version: str | None = None,
+    ) -> object:
+        conn = self._connection()
+        token = ado_auth.token(conn)  # a local of this call, never kept
+        return ado_http.request(
+            conn, token, method, path, query=query, body=body, project=project, patch=patch, api_version=api_version
+        )
+
+    def _policy(self) -> AzureBoardsPolicy:
+        policy = getattr(self._cfg, "azure_boards", None)
+        if policy is None:
+            from agentflow.config import AzureBoardsPolicy  # here: config imports integrations_run
+
+            policy = AzureBoardsPolicy()
+        return policy
+
+    def web_url(self, number: str) -> str:
+        """`<base_url>/<project>/_workitems/edit/<N>`, built from the connection and the checked number."""
+        conn = self._connection()
+        return f"{ado_http.base_url(conn)}{quote(conn.project or '', safe='')}/_workitems/edit/{_number(number)}"
+
+    # ------------------------------------------------------------------ reading
+
+    def _get(self, number: str) -> object:
+        return self._call("GET", ["wit", "workitems", _number(number)], query={"$expand": "relations"})
+
+    def read_item(self, number: str) -> Item:
+        return _item(_number(number), self._get(number))
+
+    def issue(self, repo: Path, number: str) -> dict:
+        """The dict `intake` reads: `title`, `url`, `body`, `kind` and `labels` (always empty). Raises `AdoError`."""
+        reply = self._get(number)
+        item = _item(number, reply)
+        fields = _dict(_dict(reply).get("fields"))
+        head = [("Type", item.kind), ("State", item.state)]
+        head.append(("Area", _clean(fields.get("System.AreaPath"), _LINE_MAX)))
+        head.append(("Iteration", _clean(fields.get("System.IterationPath"), _LINE_MAX)))
+        head.append(("Tags", _clean("; ".join(item.tags), _LINE_MAX)))
+        lines = [f"{label}: {value}" for label, value in head if value]
+        sections = []
+        for heading, field in (
+            ("Description", "System.Description"),
+            ("Acceptance criteria", "Microsoft.VSTS.Common.AcceptanceCriteria"),
+            ("Repro steps", "Microsoft.VSTS.TCM.ReproSteps"),
+        ):
+            text = ado_html.to_text(fields.get(field))
+            if text:
+                sections.append(f"## {heading}\n\n{text}")
+        body = "\n".join(lines) + ("\n\n" + "\n\n".join(sections) if sections else "")
+        return {"title": item.title, "url": self.web_url(number), "body": body, "kind": item.kind, "labels": []}
+
+    # ------------------------------------------------------------------ writing
+
+    def patch_item(self, number: str, rev: int, ops: Sequence[dict]) -> Item:
+        """Send `ops` under a `test /rev` guard and return the item as Azure now reports it (its `links` are whatever
+        the reply holds: read the item again when they matter). A failed test is `AdoError("conflict")`."""
+        number = _number(number)
+        if not isinstance(rev, int) or isinstance(rev, bool):
+            raise ValueError("rev is an integer")
+        body = [{"op": "test", "path": "/rev", "value": rev}, *ops]
+        try:
+            reply = self._call("PATCH", ["wit", "workitems", number], body=body, patch=True)
+        except AdoError as exc:
+            # Azure has answered a failed `test` with a 400 (and a TF code): a 400 is a conflict only when the item moved on
+            if exc.kind == "refused" and exc.status == 400 and self._moved_on(number, rev):
+                raise AdoError("conflict", 400) from None
+            raise
+        return _item(number, reply)
+
+    def _moved_on(self, number: str, rev: int) -> bool:
+        try:
+            return self.read_item(number).rev != rev
+        except AdoError:
+            return False
+
+    def tags_op(self, item: Item, *, add: str = "", remove: str = "") -> dict | None:
+        """The `replace /fields/System.Tags` op that removes `remove` and adds `add`, or None when nothing changes.
+        Tags compare NFC and case folded."""
+        tags = list(item.tags)
+        if remove:
+            gone = _fold(remove)
+            tags = [tag for tag in tags if _fold(tag) != gone]
+        if add:
+            new = _tag(add)
+            if not any(_fold(tag) == _fold(new) for tag in tags):
+                tags.append(new)
+        if tags == list(item.tags):
+            return None
+        return {"op": "replace", "path": _TAGS, "value": "; ".join(tags)}
+
+    def _edit_tags(self, number: str, *, add: str = "", remove: str = "") -> None:
+        for attempt in range(2):
+            item = self.read_item(number)
+            op = self.tags_op(item, add=add, remove=remove)
+            if op is None:
+                return
+            try:
+                self.patch_item(number, item.rev, [op])
+                return
+            except AdoError as exc:
+                if exc.kind != "conflict" or attempt:
+                    raise
+
+    def add_label(self, repo: Path, number: str, label: str) -> None:
+        self._edit_tags(number, add=label)
+
+    def remove_label(self, repo: Path, number: str, label: str) -> None:
+        self._edit_tags(number, remove=label)
+
+    def create_label(self, repo: Path, label: str, description: str | None = None) -> None:
+        return None  # an Azure tag needs no creation
+
+    # ------------------------------------------------------------------ the state move
+
+    def _states(self, kind: str) -> list[tuple[str, str]]:
+        conn = self._connection()
+        key = (conn.origin, conn.org, conn.project or "", kind)
+        if key not in _STATES:
+            reply = _dict(self._call("GET", ["wit", "workitemtypes", kind, "states"]))
+            rows = reply.get("value")
+            if not isinstance(rows, list):
+                raise AdoError("refused")
+            states = []
+            for row in rows[:200]:
+                if isinstance(row, dict):
+                    name, category = _clean(row.get("name"), _LINE_MAX), _clean(row.get("category"), _LINE_MAX)
+                    if name and category:
+                        states.append((name, category))
+            _STATES[key] = states
+        return _STATES[key]
+
+    def move(self, item: Item) -> Move:
+        """The state move a run's start makes (spec section 6): only an item of a non-epic type in a `Proposed`-category
+        state moves, to `azure_boards.state_on_start` or else the type's first `InProgress` state."""
+        policy = self._policy()
+        kind = _fold(item.kind)
+        if any(_fold(epic) == kind for epic in policy.epic_types):
+            return NO_MOVE
+        states = self._states(item.kind)
+        current = _fold(item.state)
+        if not any(_fold(name) == current and category == "Proposed" for name, category in states):
+            return NO_MOVE
+        if policy.state_on_start:
+            wanted = _fold(policy.state_on_start)
+            target = next((name for name, _ in states if _fold(name) == wanted), "")
+            reason = "unknown_state"
+        else:
+            target = next((name for name, category in states if category == "InProgress"), "")
+            reason = "no_in_progress_state"
+        if not target:
+            return Move((), "", "", reason)
+        return Move(({"op": "add", "path": _STATE, "value": target},), item.state, target, "")
+
+    # ------------------------------------------------------------------ the claim's helpers
+
+    def display_name(self) -> str:
+        """The user's Azure display name, cleaned; `FALLBACK_NAME` when it is unreadable or holds `@` (never an email
+        address). Never raises."""
+        try:
+            conn = self._connection()
+            key = (conn.origin, conn.org)
+            if key in _NAMES:
+                return _NAMES[key]
+            reply = self._call("GET", ["connectionData"], project=False)
+            user = reply.get("authenticatedUser") if isinstance(reply, dict) else None
+            raw = user.get("providerDisplayName") if isinstance(user, dict) else None
+        except (integrations.HostError, ValueError, OSError):
+            return FALLBACK_NAME
+        name = _clean(raw, _NAME_MAX)
+        if not name or "@" in str(raw):
+            return FALLBACK_NAME
+        _NAMES[key] = name
+        return name
+
+    def comments(self, number: str) -> list[dict]:
+        """The newest `COMMENTS_TOP` comment objects, newest first."""
+        reply = _dict(
+            self._call(
+                "GET",
+                ["wit", "workItems", _number(number), "comments"],
+                query={"$top": str(COMMENTS_TOP), "order": "desc"},
+                api_version=ado_http.COMMENTS_API_VERSION,
+            )
+        )
+        rows = reply.get("comments")
+        if not isinstance(rows, list):
+            raise AdoError("refused")
+        return [row for row in rows[:COMMENTS_TOP] if isinstance(row, dict)]
+
+    def post_comment(self, number: str, text: str) -> str:
+        """Post `text` (HTML) as a comment and return its id."""
+        reply = _dict(
+            self._call(
+                "POST",
+                ["wit", "workItems", _number(number), "comments"],
+                body={"text": text},
+                api_version=ado_http.COMMENTS_API_VERSION,
+            )
+        )
+        found = reply.get("id")
+        if isinstance(found, bool) or not isinstance(found, (int, str)) or _COMMENT_ID.fullmatch(str(found)) is None:
+            raise AdoError("refused")
+        return str(found)
+
+    def edit_comment(self, number: str, comment: str, text: str) -> None:
+        if not isinstance(comment, str) or _COMMENT_ID.fullmatch(comment) is None:
+            raise AdoError("refused")
+        self._call(
+            "PATCH",
+            ["wit", "workItems", _number(number), "comments", comment],
+            body={"text": text},
+            api_version=ado_http.COMMENTS_API_VERSION,
+        )
+
+    def comment(self, repo: Path, number: str, body_file: Path) -> None:
+        """One plain comment from a file: its text escaped, newlines as `<br>`, cut to `COMMENT_MAX`."""
+        with open(body_file, encoding="utf-8", errors="replace") as handle:
+            text = handle.read(COMMENT_MAX * 4)
+        escaped = html.escape(text.replace("\r\n", "\n").replace("\r", "\n"), quote=True).replace("\n", "<br>")
+        self.post_comment(number, _cut(escaped))
+
+    # ------------------------------------------------------------------ the pull request
+
+    def closing_line(self, number: str, epic: bool) -> str:
+        """The line of a pull request's body that names the work item (on a GitHub forge); it calls nothing."""
+        if self._policy().complete_on_merge and not epic:
+            return f"Fixes AB#{number}"
+        return f"AB#{number}"
+
+    @staticmethod
+    def _links_to(item: Item, url: str) -> bool:
+        """The item has a relation to the pull request at `url`: a `Hyperlink` to that URL, or an `ArtifactLink` whose
+        `vstfs:///Git/PullRequestId/` id ends in the PR's id."""
+        pr = _PR_ID.search(url)
+        ends = pr is not None and pr.end() == len(url)
+        for rel, link in item.links:
+            if rel == "Hyperlink" and link == url:
+                return True
+            if rel == "ArtifactLink" and pr is not None and ends:
+                if re.fullmatch(rf"vstfs:///Git/PullRequestId/.+%2F{pr.group(1)}", link, re.IGNORECASE):
+                    return True
+        return False
+
+    def link_pr(self, repo: Path, number: str, url: str) -> str:
+        """Add one `Hyperlink` relation to the pull request unless the item already links it: `relation` or `present`.
+        A conflict is re-read once. Besides `AdoError` it raises `ValueError` for a URL that is not one http(s) line."""
+        if not isinstance(url, str) or _LINK_URL.fullmatch(url) is None:
+            raise ValueError("a pull request URL is one http(s) URL")
+        for attempt in range(2):
+            item = self.read_item(number)
+            if self._links_to(item, url):
+                return "present"
+            op = {"op": "add", "path": "/relations/-", "value": {"rel": "Hyperlink", "url": url}}
+            try:
+                self.patch_item(number, item.rev, [op])
+                return "relation"
+            except AdoError as exc:
+                if exc.kind != "conflict" or attempt:
+                    raise
+        raise AdoError("conflict")  # unreachable: the second attempt always returns or raises
+
+
+def for_config(repo: Path, cfg: Config) -> AzureTracker:
+    """The Azure Boards tracker for `repo`. It reads nothing and calls nothing; see the module docstring."""
+    return AzureTracker(Path(repo), cfg)

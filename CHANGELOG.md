@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.68] - 2026-12-11
+
+### Added
+
+- Azure Boards: `agentflow run <lane> --issue N` (or `--work-item N`) reads work item N, claims it on the item (the `azure_boards.in_progress_tag` tag and its in-progress state, under a revision test), keeps one progress comment current at every phase, links the PR, completes it on an Azure Repos auto-merge (`azure_boards.complete_on_merge`), and releases it at the end or at the PR's merge; `agentflow backlog release --work-item N` frees one by hand (#160).
+
 ## [3.67] - 2026-12-11
 
 ### Added

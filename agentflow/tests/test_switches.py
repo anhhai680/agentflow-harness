@@ -29,12 +29,11 @@ from agentflow.host_lane import HostLane
 from agentflow.integrations import (
     BOTH_OFF,
     GITHUB_ONLY,
-    NOT_YET_ISSUE,
     PARKED_LINE,
     Hosts,
     Switches,
 )
-from agentflow.pipeline import RunOptions, StartRefused, advance, start
+from agentflow.pipeline import RunOptions, advance, start, start_refusal
 from agentflow.state import runs_root
 
 # Fixtures the tests of other files define, under their own names.
@@ -286,7 +285,7 @@ def boards_patch() -> dict:
 
 def boards_lane(flow_repo, patch: dict | None = None):
     """A GitHub repository with an Azure Boards tracker, both switches on, and a run that carries issue 7: it begins
-    as the GitHub-tracker run `--issue 7` makes today (the Boards pair refuses that start), and goes on under the Boards
+    as the GitHub-tracker run `--issue 7` makes (the fake `gh` serves the issue), and goes on under the Boards
     config, as a run does when the pack's tracker changed. Returns `(run, boards config)`."""
     user(github=True, azure=True, connection=True)
     cfg = lane(flow_repo, {**boards_patch(), **(patch or {})})
@@ -305,20 +304,18 @@ def test_both_on_boards_tracker(flow_repo, issue_gh, monkeypatch):
     checks.write_text(json.dumps([PASS]), encoding="utf-8")
     monkeypatch.setenv("FAKE_GH_CHECKS", str(checks))
     assert integrations_run.parked(cfg, flow_repo.root) is None  # the connection matches `azure_boards.project`
-    with pytest.raises(StartRefused) as refused:  # a new issue run on this pair is refused (D2)
-        start(cfg, flow_repo.root, "feature", {"module": "other", "issue": "7"}, RunOptions())
-    assert refused.value.line == NOT_YET_ISSUE
+    assert start_refusal(cfg, flow_repo.root, {"module": "other", "issue": "7"}) is None  # an `--issue` is a work item now
     before = len(gh_calls(log))
     assert finish_lane(run, cfg) == ("done", ["define", "plan"])
-    unsupported = flow_repo.events(run, "tracker_unsupported")
-    assert [e["tracker"] for e in unsupported] == ["azure_boards"]  # once, however many writes it would have made
+    assert not flow_repo.events(run, "tracker_unsupported")  # Boards writes are built (issue-160)
     assert run.state["params"]["issue"] == "7"
     body = (run.dir / "pr.md").read_text(encoding="utf-8")
     assert "Closes" not in body and "Refs" not in body
     after = gh_calls(log)[before:]
     assert any(call[:2] == ["pr", "create"] for call in after)
     assert not [call for call in after if "--remove-label" in call or call[:2] == ["issue", "comment"]]
-    assert not flow_repo.events(run, "issue_status_failed")
+    # no Azure server answers here, so the Boards writes are recorded failures, and the run went on to `done`
+    assert {e["action"] for e in flow_repo.events(run, "issue_status_failed")} <= {"mark", "move", "link", "release"}
     assert flow_repo.cfg.autonomy["residual_findings"] == "carry"
 
 

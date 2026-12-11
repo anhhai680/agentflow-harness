@@ -75,7 +75,7 @@ slots:
 
 backlog:
   ignore_specs: []     # with work_source kind backlog: globs, relative to project.docs.specs, of spec files that are not backlog items
-  claims: true         # with work_source kind backlog and an origin: starting an item claims it on origin, so a teammate's start is refused
+  claims: true         # with work_source kind backlog and an origin: starting an item claims it on origin, so a teammate's start is refused (on an Azure Boards tracker, a run from a work item claims it on the work item)
   claim_ref: refs      # refs: refs/agentflow/claims/<id> (no branch listing); branch: refs/heads/agentflow/claims/<id> (visible in a branch list)
                        # switch it only while no run holds a claim: a held claim stays on the old ref, and its run stops with claim_lost
                        # (switch back and `agentflow backlog release <id>` frees it)
@@ -162,6 +162,10 @@ tracker:
   kind: auto                   # auto (github for a GitHub forge, azure_boards for Azure Repos) | github | azure_boards
 azure_boards:
   project: ""                  # for a GitHub repository with an azure_boards tracker: the project whose connection serves it
+  in_progress_tag: agentflow:in-progress  # the tag a run puts on its work item; on Azure Boards the tag is the claim ("" only with backlog.claims off)
+  epic_types: [Epic, Feature]  # a work item of one of these types gets a mention in the PR, never a close
+  state_on_start: ""           # the state a work item moves to when a run starts ("" leaves it alone)
+  complete_on_merge: true      # a merged PR also completes the work item
 
 policy:                        # what a finished run must show before it counts as conformant; a pack's own entries merge by id
   enforce: report              # report | block (`block` stops `finish` with `conformance_failed` when an obligation is missing)

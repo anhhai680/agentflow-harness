@@ -973,8 +973,10 @@ def _on_backlog_updated(state: dict, ev: dict) -> None:
 
 def _on_item_claimed(state: dict, ev: dict) -> None:
     """A claim made (or made again after a `claim_lost` was approved) replaces the whole row and clears `lost`."""
-    state["claim"] = {"item": ev["item"], "ref": ev.get("ref"), "sha": ev["sha"], "phase": ev.get("phase"),
-                      "status": ev.get("status"), "released": False, "lost": False}
+    state["claim"] = {"item": ev["item"], "ref": ev.get("ref"), "sha": ev.get("sha") or "", "phase": ev.get("phase"),
+                      "status": ev.get("status"), "where": ev.get("where") or "git",
+                      "work_item": ev.get("work_item") or "", "comment": ev.get("comment") or "",
+                      "tag": ev.get("tag") or "", "released": False, "lost": False}
 
 
 def _on_graph_pinned(state: dict, ev: dict) -> None:
@@ -1004,7 +1006,15 @@ def _claim_row(state: dict) -> dict | None:
 def _on_claim_advanced(state: dict, ev: dict) -> None:
     row = _claim_row(state)
     if row is not None:
-        row.update(sha=ev["sha"], phase=ev.get("phase"), status=ev.get("status"))
+        row.update(sha=ev.get("sha") or "", phase=ev.get("phase"), status=ev.get("status"))
+        if "comment" in ev:  # a Boards claim's confirm may have posted a new progress comment
+            row["comment"] = ev["comment"] or ""
+
+
+def _on_claim_comment_posted(state: dict, ev: dict) -> None:
+    row = _claim_row(state)
+    if row is not None:
+        row["comment"] = ev["comment"]
 
 
 def _on_claim_released(state: dict, ev: dict) -> None:
@@ -1053,6 +1063,7 @@ HANDLERS: dict[str, Callable[[dict, dict], None]] = {
     "graph_pinned": _on_graph_pinned,
     "item_claimed": _on_item_claimed,
     "claim_advanced": _on_claim_advanced,
+    "claim_comment_posted": _on_claim_comment_posted,
     "claim_released": _on_claim_released,
     "claim_lost": _on_claim_lost,
     "phase_started": _on_phase_started,
@@ -1152,8 +1163,12 @@ REQUIRED: dict[str, tuple[Any, ...]] = {
     "hitl_raised": ("kind", "key"),
     "module_added": ("module", "sha"),
     "backlog_updated": ("item", "change", "sha"),
-    "item_claimed": ("item", "ref", "sha", "phase", "status"),
-    "claim_advanced": ("item", "sha", "phase", "status"),
+    # a Boards claim has no commit: its `sha` is "" and its `where` stands in for it
+    "item_claimed": ("item", "ref", ("sha", "where"), "phase", "status"),
+    "claim_advanced": ("item", ("sha", "where"), "phase", "status"),
+    "claim_comment_posted": ("item", "comment"),
+    "work_item_moved": ("issue", "to"),
+    "work_item_not_moved": ("issue", "reason"),
     "claim_released": ("item", "reason"),
     "claim_lost": ("item", "why"),
     "claim_sync_failed": ("item", "action", "error"),

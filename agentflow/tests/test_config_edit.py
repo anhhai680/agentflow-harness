@@ -367,6 +367,30 @@ def test_dependency_review_is_protected(shipped):
         config_edit.propose(shipped, sha, text=SHIPPED + "vuln: {dependency_review: true}\n", repo=REPO)
 
 
+AZURE_BOARDS_KEYS = ("in_progress_tag", "epic_types", "state_on_start", "complete_on_merge")
+
+
+@pytest.mark.parametrize("key", AZURE_BOARDS_KEYS)
+def test_azure_boards_keys_are_protected(shipped, key):
+    path = f"azure_boards.{key}"
+    assert path in config_edit.PROTECTED
+    assert path in config_edit.form_fields(shipped)["protected"]
+    with pytest.raises(Refused):  # the form has no field for it
+        form(shipped, (["azure_boards", key], "x"))
+    _, sha = config_edit.read(shipped)
+    with pytest.raises(Refused, match="protected"):
+        config_edit.propose(shipped, sha, text=SHIPPED + f"azure_boards: {{{key}: x}}\n", repo=REPO)
+
+
+def test_playbook_lists_the_azure_boards_keys():
+    text = (REPO / "docs" / "agentflow-playbook.md").read_text(encoding="utf-8")
+    start = text.index("## 14.")
+    end = text.index("\n## 15.", start)
+    section = text[start:end]
+    for key in AZURE_BOARDS_KEYS:
+        assert f"`azure_boards.{key}`" in section
+
+
 def test_retro_step_is_protected(shipped):
     assert "retro_step" in config_edit.PROTECTED
     with pytest.raises(Refused):  # the form has no field for it

@@ -981,7 +981,7 @@ def cmd_backlog(args: argparse.Namespace) -> int:
             for note in notes:
                 print(note, file=sys.stderr)
         elif verb == "release":
-            lines = backlog.release_item(cfg, repo, args.id)
+            lines = backlog.release_item(cfg, repo, args.id, work_item=args.work_item)
         elif verb == "add":
             lines = backlog.add_item(
                 cfg, repo, args.id, spec=args.spec, title=args.title, lane=args.lane or "", status=args.status,
@@ -1421,6 +1421,11 @@ def build_parser() -> argparse.ArgumentParser:
                  "package": "with --advisory: the package the run upgrades", "manifest": "with --advisory: the "
                  "manifest that pins the package, a file at project.fork_from"}
     for flag in PARAM_FLAGS:
+        if flag == "issue":  # `--work-item` is the same parameter; giving both is an argument error
+            issue_flags = run.add_mutually_exclusive_group()
+            issue_flags.add_argument("--issue", help="the run's issue (an Azure Boards work item number or AB#N, on a Boards tracker)")
+            issue_flags.add_argument("--work-item", dest="issue", help="an Azure Boards work item number: an alias of --issue")
+            continue
         run.add_argument(f"--{flag}", help=flag_help.get(flag, f"the run's {flag}"))
     run.add_argument("--from", dest="from_phase", help="start at this phase instead of the first")
     run.add_argument("--to", dest="to_phase", help="end the run once this phase is approved")
@@ -1501,7 +1506,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     rel = blg_sub.add_parser("release", help="free the claim on an item on origin, whoever holds it (a stale or "
                                              "unreadable one too)")
-    rel.add_argument("id", help="the item id")
+    which = rel.add_mutually_exclusive_group(required=True)
+    which.add_argument("id", nargs="?", help="the item id")
+    which.add_argument("--work-item", help="an Azure Boards work item number or AB#N: free its claim (azure_boards "
+                                           "tracker only)")
     _config_arg(rel)
 
     que = sub.add_parser("queue", help="start modules in capability-map order as their dependencies merge")

@@ -697,7 +697,7 @@ def test_link_with_github_off_is_a_recorded_failure(flow_repo, gh):
     assert len(calls(gh)) == before
 
 
-# --------------------------------------------------------------------------- Azure Boards is not built yet (issue 156)
+# --------------------------------------------------------------------------- Azure Boards tracker (issue 156, 160)
 
 
 def boards(cfg):
@@ -706,15 +706,15 @@ def boards(cfg):
                                switches=integrations.Switches(github=True, azure_devops=True))
 
 
-def test_tracker_unsupported_once(flow_repo, gh):
+def test_boards_claims_off_without_a_connection_is_recorded_failures(flow_repo, gh):
     run = begin(flow_repo)
     run.emit("pr_opened", url=PR_URL, key="ship/finish")
     cfg, before = boards(flow_repo.cfg), len(calls(gh))
     issue_status.mark(cfg, run)
     issue_status.link(run, cfg)
     issue_status.release(run, cfg)
-    unsupported = flow_repo.events(run, "tracker_unsupported")
-    assert [(e["tracker"], e["what"]) for e in unsupported] == [("azure_boards", "add_label")]
+    failed = flow_repo.events(run, "issue_status_failed")
+    assert {e["action"] for e in failed} >= {"mark", "link"}  # no Azure connection: every write is a recorded failure
     assert len(calls(gh)) == before  # no call reached GitHub
-    assert not flow_repo.events(run, "issue_status_failed") and not flow_repo.events(run, "issue_linked")
+    assert not flow_repo.events(run, "issue_linked")
     assert len(flow_repo.events(run, "issue_marked")) == 1  # only the first, GitHub-tracker mark
