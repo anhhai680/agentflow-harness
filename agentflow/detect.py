@@ -32,6 +32,8 @@ MAX_ENV = 200  # variables in one `env:` mapping
 MAX_NOTES = 200  # notes kept per run; the rest are counted in one last note
 GIT_TIMEOUT_S = 30
 WORKFLOWS = ".github/workflows"
+PIPELINES = ("azure-pipelines.yml", "azure-pipelines.yaml")
+PIPELINES_DIR = ".azure-pipelines"
 GUESSED = "guessed the base branch from the current branch: check `project.base_branch`"
 _BRANCH = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._/+@-]*")  # a name that can't be read as an option or a path escape
 _INSTALL = re.compile(
@@ -47,6 +49,10 @@ _AUDIT_REWRITES = re.compile(r"\b(audit|osv-scanner)\s+fix\b", re.IGNORECASE)  #
 _ALIASES_ON = re.compile(r"--aliases(\s+|=)on\b")
 AUDIT = "audit"  # the gate a CI audit step becomes: in no gate set, and the vuln lane's `vuln.probe`
 _GITHUB_REFERENCE = re.compile(r"\$\{\{|\$\{?GITHUB_")
+_AZURE_REFERENCE = re.compile(r"\$\{\{|\$\[|\$\(")  # Azure's template, runtime and macro syntax
+_AZURE_SCRIPTS = ("script", "bash", "pwsh", "powershell")  # the step keys that run a command
+_AZURE_NO_GATE = frozenset({"checkout", "download", "downloadBuild", "getPackage", "publish", "reviewApp"})
+_AZURE_EXPRESSION = "uses an Azure Pipelines expression or macro"
 _REWRITES = re.compile(r"(?<![\w-])--(write|fix)\b")
 _SHELL_SYNTAX = re.compile(r"[|$><`(;&]")
 _ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -578,12 +584,158 @@ def _workflow_gates(name: str, text: str, notes: list[str], gates: _Gates) -> No
             notes.append(f"{name}/{job_id}: skipped, {skip}")
 
 
+def _expression_key(mapping: Any) -> bool:
+    """Whether a mapping has a key that is an Azure Pipelines expression (`${{ if ... }}:`)."""
+    return isinstance(mapping, dict) and any(isinstance(k, str) and _AZURE_REFERENCE.search(k) for k in mapping)
+
+
+def _pipeline_step(step: Any) -> tuple[str, str, str | None] | None:
+    """(name, command, cwd) when an Azure Pipelines step is a gate, None when it is no gate; `_Skip` otherwise. The
+    step becomes a GitHub-shaped one and goes through `_one_step`."""
+    if not isinstance(step, dict):
+        raise _Skip("the step is not a mapping")
+    if "template" in step:
+        raise _Skip("templates are not followed")
+    if "task" in step:
+        raise _Skip("it runs a task, which can't run as a gate")
+    kind = next((k for k in _AZURE_SCRIPTS if k in step), None)
+    if kind is None:
+        if any(k in step for k in _AZURE_NO_GATE):
+            return None
+        raise _Skip("it is not a script, bash, pwsh, powershell, task or template step")
+    for key in ("condition", "continueOnError"):
+        if key in step:
+            raise _Skip(f"it has `{key}`")
+    run = step[kind]
+    if not isinstance(run, str):
+        raise _Skip(f"`{kind}` is not text")
+    name = _text_or_absent(step, "displayName", "displayName")
+    working_dir = _text_or_absent(step, "workingDirectory", "workingDirectory")
+    env = _env_of(step, "env")
+    if _AZURE_REFERENCE.search(" ".join([run, working_dir or "", *env.values()])):
+        raise _Skip(_AZURE_EXPRESSION)
+    github: dict[str, Any] = {"run": run}
+    if name is not None:
+        github["name"] = name
+    if working_dir is not None:
+        github["working-directory"] = working_dir
+    if "env" in step:
+        github["env"] = step["env"]
+    if kind in ("pwsh", "powershell"):
+        github["shell"] = "pwsh"
+    return _one_step(github, {}, {}, {}, {})
+
+
+def _pipeline_job(name: str, job_id: str, job: Any, notes: list[str], gates: _Gates) -> None:
+    where = f"{name}/{job_id}"
+    if not isinstance(job, dict):
+        raise _Skip("is not a mapping")
+    if "template" in job:
+        raise _Skip("templates are not followed")
+    steps = job.get("steps", [])
+    if _expression_key(job) or (isinstance(steps, list) and any(_expression_key(s) for s in steps)):
+        raise _Skip(_AZURE_EXPRESSION)
+    if "deployment" in job:
+        raise _Skip("is a deployment job")
+    for key in ("condition", "container", "services"):
+        if key in job:
+            raise _Skip(f"has `{key}:`, so its steps can't run as gates")
+    strategy = job.get("strategy")
+    if isinstance(strategy, dict) and "matrix" in strategy:
+        raise _Skip("is a matrix job: a gate runs its steps once, not once per matrix value")
+    if not isinstance(steps, list):
+        raise _Skip("`steps` is not a list")
+    job_label = job["displayName"] if isinstance(job.get("displayName"), str) else job_id
+    for number, step in enumerate(steps, 1):
+        shown = step.get("displayName") if isinstance(step, dict) else None
+        label = f"{where}/{shown if isinstance(shown, str) else number}"
+        try:
+            found = _pipeline_step(step)
+        except _Skip as skip:
+            notes.append(f"{label}: skipped, {skip}")
+            continue
+        if found:
+            gates.add(*found, job=job_label)
+
+
+def _pipeline_jobs(pipeline: dict) -> list[tuple[str, Any]]:
+    """The (job id, job) pairs of a pipeline file: its `stages:`, its `jobs:`, or its top-level `steps:` as one job."""
+    if "stages" in pipeline:
+        stages = pipeline["stages"]
+        if not isinstance(stages, list):
+            raise _Skip("`stages` is not a list")
+        found: list[tuple[str, Any]] = []
+        for number, stage in enumerate(stages, 1):
+            inner = stage.get("jobs") if isinstance(stage, dict) and "template" not in stage else None
+            if not isinstance(inner, list):
+                _jobs_room(len(found) + 1)
+                found.append((f"Stage{number}", stage))  # a template stage, or one the job reader will name a note
+                continue
+            _jobs_room(len(found) + len(inner))  # aliases repeat a stage's jobs: stop before building them
+            found.extend(_job_entries(inner))
+        return found
+    if "jobs" in pipeline:
+        jobs = pipeline["jobs"]
+        if not isinstance(jobs, list):
+            raise _Skip("`jobs` is not a list")
+        _jobs_room(len(jobs))
+        return _job_entries(jobs)
+    if "steps" in pipeline:
+        return [("Job", {"steps": pipeline["steps"]})]
+    raise _Skip("it has no `steps`, `jobs` or `stages`")
+
+
+def _jobs_room(count: int) -> None:
+    """Stop (`_Skip`) once a pipeline file would hold more than `MAX_JOBS` jobs, before they are all listed."""
+    if count > MAX_JOBS:
+        raise _Skip(f"too many steps (more than {MAX_JOBS} jobs; at most {MAX_JOBS} and {MAX_STEPS}): not read")
+
+
+def _job_entries(jobs: list) -> list[tuple[str, Any]]:
+    return [(str(j["job"]) if isinstance(j, dict) and isinstance(j.get("job"), (str, int)) else f"Job{n}", j)
+            for n, j in enumerate(jobs, 1)]
+
+
+def _pipeline_gates(name: str, text: str, notes: list[str], gates: _Gates) -> None:
+    try:
+        pipeline = yaml.safe_load(text)
+    except (yaml.YAMLError, RecursionError, ValueError) as exc:
+        notes.append(f"{name}: skipped, not valid YAML ({str(exc).splitlines()[0] if str(exc) else 'unreadable'})")
+        return
+    try:
+        if not isinstance(pipeline, dict):
+            raise _Skip("it is empty or not a mapping")
+        if "extends" in pipeline:
+            raise _Skip("it extends a template, which is not followed")
+        if _expression_key(pipeline):
+            raise _Skip(_AZURE_EXPRESSION)
+        jobs = _pipeline_jobs(pipeline)
+        steps = sum(len(j["steps"]) for _, j in jobs if isinstance(j, dict) and isinstance(j.get("steps"), list))
+        if len(jobs) > MAX_JOBS or steps > MAX_STEPS:
+            raise _Skip(f"too many steps ({len(jobs)} jobs, {steps} steps; at most {MAX_JOBS} and {MAX_STEPS}): not read")
+    except _Skip as skip:
+        notes.append(f"{name}: skipped, {skip}")
+        return
+    if pipeline.get("trigger") == "none" and pipeline.get("pr") == "none":
+        return  # started by nothing: not CI (`trigger: none` alone is a build validation pipeline, which counts)
+    for job_id, job in jobs:
+        try:
+            _pipeline_job(name, job_id, job, notes, gates)
+        except _Skip as skip:
+            notes.append(f"{name}/{job_id}: skipped, {skip}")
+
+
 def _ci_gates(src: _Source, notes: list[str], gates: _Gates) -> None:
     files = [n for n in src.ls(WORKFLOWS) if n.endswith((".yml", ".yaml"))]
     for name in files:
         text = src.read(f"{WORKFLOWS}/{name}")
         if text is not None:
             _workflow_gates(name, text, notes, gates)
+    pipelines = [*PIPELINES, *(f"{PIPELINES_DIR}/{n}" for n in src.ls(PIPELINES_DIR) if n.endswith((".yml", ".yaml")))]
+    for path in pipelines:
+        text = src.read(path)
+        if text is not None:
+            _pipeline_gates(path, text, notes, gates)
 
 
 def _script_gates(src: _Source, notes: list[str], propose) -> None:

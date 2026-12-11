@@ -751,17 +751,17 @@ not followed`; `<label>: skipped, it runs a task, which can't run as a gate`; `�
 task or template step`. Job ids: `job:` value, else `Job<n>` (1-based); top-level `steps:` is job `Job`; label
 `<file>/<job>`. Counts: unless `trigger` and `pr` are both `none`. Caps as workflows.
 
-- [ ] **Step 1: Write the failing tests** — one table test `test_pipeline_gates(text, gates, notes)` over: top-level
+- [x] **Step 1: Write the failing tests** — one table test `test_pipeline_gates(text, gates, notes)` over: top-level
   steps; `jobs:`; `stages:`→`jobs:`; `script`, `bash`, `pwsh`, `task`, `template`, `checkout`; `condition`,
   `continueOnError`, matrix, deployment job; `${{ }}`, `$[ ]`, `$(var)` in script, workingDirectory and env, and a
   `${{ if … }}:` mapping key; `trigger: none` alone (gates kept) and with `pr: none` (nothing, no note); `extends:`;
   501 steps; an alias bomb (anchors of anchors: the step cap stops it); invalid YAML; plus
   `test_ci_gates_reads_both_sources_in_order` (a workflow and `azure-pipelines.yml` and `.azure-pipelines/ci.yml`, one
   `_Gates`, `gate_source == "ci"`, a repeated name suffixed) and `test_no_pipeline_file_unchanged`.
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_detect.py -k pipeline` → FAIL.
-- [ ] **Step 3: Implement**; nothing read is run; `template:` never followed; `variables:` never read.
-- [ ] **Step 4: Run to verify they pass** — `PYTEST agentflow/tests/test_detect.py` → PASS. Ruff.
-- [ ] **Step 5: Commit** — `git commit -m "Propose gates from Azure Pipelines files"`
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_detect.py -k pipeline` → FAIL.
+- [x] **Step 3: Implement**; nothing read is run; `template:` never followed; `variables:` never read.
+- [x] **Step 4: Run to verify they pass** — `PYTEST agentflow/tests/test_detect.py` → PASS. Ruff.
+- [x] **Step 5: Commit** — `git commit -m "Propose gates from Azure Pipelines files"`
 
 **Depends on:** none
 

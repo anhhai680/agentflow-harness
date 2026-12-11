@@ -759,3 +759,216 @@ def test_detect_ci_test_job_skips_fast_gates_and_ignores_script_gates(make):
     assert mixed.ci_test_job == "Both"
     scripts = detect.detect(make({"package.json": json.dumps({"scripts": {"test": "vitest"}})}))
     assert scripts.gate_source == "scripts" and scripts.ci_test_job is None
+
+
+# --- Azure Pipelines ----------------------------------------------------------------------------------------------------
+
+AP = "azure-pipelines.yml"
+
+
+def _pipeline(text: str) -> tuple[dict[str, str], list[str]]:
+    """(gate name -> command, notes) from `detect._pipeline_gates` on one pipeline file."""
+    notes: list[str] = []
+    gates = detect._Gates(set())
+    detect._pipeline_gates(AP, textwrap.dedent(text).strip("\n") + "\n", notes, gates)
+    return {name: gate["run"] for name, gate in gates.items.items()}, notes
+
+
+PIPELINE_CASES = [
+    pytest.param("""
+        steps:
+        - checkout: self
+        - script: pip install -r requirements.txt
+        - script: pytest -q
+          displayName: Unit tests
+        - bash: ruff check .
+          displayName: Lint
+          workingDirectory: app
+    """, {"unit_tests": "pytest -q", "lint": "ruff check ."}, [], id="top-level steps are one job"),
+    pytest.param("""
+        jobs:
+        - job: build
+          steps:
+          - script: npm test
+            displayName: Test
+        - steps:
+          - script: npm run lint
+            displayName: Lint
+    """, {"test": "npm test", "lint": "npm run lint"}, [], id="jobs"),
+    pytest.param("""
+        stages:
+        - stage: ci
+          jobs:
+          - job: build
+            steps:
+            - script: pytest
+              displayName: Tests
+    """, {"tests": "pytest"}, [], id="stages then jobs"),
+    pytest.param("""
+        steps:
+        - pwsh: Invoke-Pester
+          displayName: Pester
+        - powershell: ./test.ps1
+          displayName: Windows tests
+    """, {}, [f"{AP}/Job/Pester: skipped, it uses `shell: pwsh`",
+              f"{AP}/Job/Windows tests: skipped, it uses `shell: pwsh`"], id="pwsh and powershell use the shell note"),
+    pytest.param("""
+        steps:
+        - task: DotNetCoreCLI@2
+          displayName: Test
+        - template: steps/test.yml
+        - download: current
+        - publish: out
+        - getPackage: p
+        - frobnicate: x
+    """, {}, [f"{AP}/Job/Test: skipped, it runs a task, which can't run as a gate",
+              f"{AP}/Job/2: skipped, templates are not followed",
+              f"{AP}/Job/6: skipped, it is not a script, bash, pwsh, powershell, task or template step"],
+        id="task, template, no-gate steps and an unknown step"),
+    pytest.param("""
+        steps:
+        - script: pytest
+          displayName: A
+          condition: succeededOrFailed()
+        - script: pytest
+          displayName: B
+          continueOnError: true
+    """, {}, [f"{AP}/Job/A: skipped, it has `condition`", f"{AP}/Job/B: skipped, it has `continueOnError`"],
+        id="step condition and continueOnError"),
+    pytest.param("""
+        jobs:
+        - job: a
+          condition: eq(1, 1)
+          steps: [{script: pytest}]
+        - job: b
+          container: python:3
+          steps: [{script: pytest}]
+        - job: c
+          services: {db: postgres}
+          steps: [{script: pytest}]
+        - job: d
+          strategy: {matrix: {x: {v: 1}}}
+          steps: [{script: pytest}]
+        - deployment: e
+          environment: prod
+          strategy: {runOnce: {deploy: {steps: [{script: pytest}]}}}
+        - template: jobs/t.yml
+        - job: ok
+          steps: [{script: pytest, displayName: T}]
+    """, {"t": "pytest"}, [
+        f"{AP}/a: skipped, has `condition:`, so its steps can't run as gates",
+        f"{AP}/b: skipped, has `container:`, so its steps can't run as gates",
+        f"{AP}/c: skipped, has `services:`, so its steps can't run as gates",
+        f"{AP}/d: skipped, is a matrix job: a gate runs its steps once, not once per matrix value",
+        f"{AP}/Job5: skipped, is a deployment job",
+        f"{AP}/Job6: skipped, templates are not followed"], id="skipped jobs"),
+    pytest.param("""
+        steps:
+        - script: pytest ${{ parameters.x }}
+          displayName: A
+        - script: pytest
+          displayName: B
+          workingDirectory: $[ variables.dir ]
+        - script: pytest
+          displayName: C
+          env:
+            X: $(token)
+        - script: echo $(date) && pytest
+          displayName: D
+        - script: pytest -q
+          displayName: E
+    """, {"e": "pytest -q"}, [f"{AP}/Job/{x}: skipped, uses an Azure Pipelines expression or macro" for x in "ABCD"],
+        id="expressions and macros"),
+    pytest.param("""
+        jobs:
+        - job: a
+          steps:
+          - ${{ if eq(parameters.x, true) }}:
+            - script: pytest
+          - script: pytest
+        - job: b
+          steps: [{script: pytest, displayName: T}]
+    """, {"t": "pytest"}, [f"{AP}/a: skipped, uses an Azure Pipelines expression or macro"],
+        id="a template expression key skips its job"),
+    pytest.param("""
+        ${{ if eq(parameters.x, true) }}:
+          steps: [{script: pytest}]
+    """, {}, [f"{AP}: skipped, uses an Azure Pipelines expression or macro"], id="a template expression key skips the file"),
+    pytest.param("""
+        trigger: none
+        steps: [{script: pytest, displayName: T}]
+    """, {"t": "pytest"}, [], id="trigger none alone still counts"),
+    pytest.param("""
+        trigger: none
+        pr: none
+        steps: [{script: pytest, displayName: T}]
+    """, {}, [], id="trigger and pr none: not CI, no note"),
+    pytest.param("""
+        extends:
+          template: base.yml
+        steps: [{script: pytest}]
+    """, {}, [f"{AP}: skipped, it extends a template, which is not followed"], id="extends"),
+    pytest.param("""
+        pool: x
+    """, {}, [f"{AP}: skipped, it has no `steps`, `jobs` or `stages`"], id="nothing to read"),
+    pytest.param("steps:\n" + "\n".join("- script: echo hi" for _ in range(501)), {},
+                 [f"{AP}: skipped, too many steps (1 jobs, 501 steps; at most 200 and 500): not read"], id="501 steps"),
+]
+
+
+@pytest.mark.parametrize("text,gates,notes", PIPELINE_CASES)
+def test_pipeline_gates(text, gates, notes):
+    assert _pipeline(text) == (gates, notes)
+
+
+def test_a_pipeline_alias_bomb_is_one_note_and_quick():
+    steps = "\n".join("    - {checkout: self}" for _ in range(2000))
+    jobs = "\n".join("- *j" for _ in range(2000))
+    text = f"jobs:\n- &j\n  job: first\n  steps:\n{steps}\n{jobs}\n"
+    assert len(text) < detect.MAX_BYTES
+    import time
+    started = time.monotonic()
+    gates, notes = _pipeline(text)
+    assert time.monotonic() - started < 10
+    assert gates == {} and len(notes) == 1 and "too many" in notes[0]
+
+
+def test_a_nested_pipeline_alias_bomb_is_stopped_before_it_multiplies():
+    jobs = "\n".join("    - *j" for _ in range(3000))
+    stages = "\n".join("- *s" for _ in range(3000))
+    text = f"stages:\n- &s\n  stage: first\n  jobs:\n    - &j {{job: a, steps: []}}\n{jobs}\n{stages}\n"
+    assert len(text) < detect.MAX_BYTES
+    import time
+    started = time.monotonic()
+    gates, notes = _pipeline(text)
+    assert time.monotonic() - started < 5
+    assert gates == {} and len(notes) == 1 and "too many" in notes[0]
+    assert "more than 200 jobs" in notes[0]  # stopped at the cap, not after listing the 9,000,000 job entries
+
+
+def test_an_invalid_pipeline_file_is_one_note():
+    gates, notes = _pipeline("steps: [unclosed\n")
+    assert gates == {} and len(notes) == 1 and notes[0].startswith(f"{AP}: skipped, not valid YAML (")
+
+
+def test_ci_gates_reads_both_sources_in_order(make):
+    files = {**ci("- name: Tests\n  run: pytest -q"),
+             AP: "steps:\n- script: ruff check .\n  displayName: Lint\n",
+             ".azure-pipelines/ci.yml": "steps:\n- script: mypy .\n  displayName: Types\n",
+             ".azure-pipelines/notes.txt": "steps:\n- script: eslint .\n"}
+    found = detect.detect(make(files))
+    assert found.gate_source == "ci"
+    assert gate_runs(found) == {"tests": "pytest -q", "lint": "ruff check .", "types": "mypy ."}
+    assert list(found.gates) == ["tests", "lint", "types"]
+
+
+def test_ci_gates_suffixes_a_repeated_name_from_the_second_source(make):
+    files = {**ci("- name: Tests\n  run: pytest -q"), AP: "steps:\n- script: pytest\n  displayName: Tests\n"}
+    found = detect.detect(make(files))
+    assert gate_runs(found) == {"tests": "pytest -q", "tests_2": "pytest"}
+
+
+def test_no_pipeline_file_unchanged(make):
+    found = detect.detect(make(ci("- name: Tests\n  run: pytest")))
+    assert gate_runs(found) == {"tests": "pytest"}
+    assert not any("azure" in n.lower() for n in found.notes)
