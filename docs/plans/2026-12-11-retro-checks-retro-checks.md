@@ -380,15 +380,15 @@ class Check:
 
 **Depends on:** Task 2, Task 6
 
-- [ ] **Step 1: Write the docs.** Run `grep -n '^## \|^### '` on each file first and edit only the named sections.
-- [ ] **Step 2: Add the changelog line** under `## [Unreleased]`, `Added`. It names the enforcement key, the check items, and that older engines read the new keys as unknown (spec "Risks").
-- [ ] **Step 3: Bump the version.** Set `pyproject.toml` and `ENGINE_VERSION` to the next minor above `main`'s (3.68 gives 3.69; if `main` has moved, go past it). Make `pack_fix`'s `retired_in` (Task 6) equal. Rename `[Unreleased]` to `## [3.69] - 2026-12-11` and add a fresh empty `## [Unreleased]`.
-- [ ] **Step 4: Run the gates:**
+- [x] **Step 1: Write the docs.** Run `grep -n '^## \|^### '` on each file first and edit only the named sections.
+- [x] **Step 2: Add the changelog line** under `## [Unreleased]`, `Added`. It names the enforcement key, the check items, and that older engines read the new keys as unknown (spec "Risks").
+- [x] **Step 3: Bump the version.** Set `pyproject.toml` and `ENGINE_VERSION` to the next minor above `main`'s (3.68 gives 3.69; if `main` has moved, go past it). Make `pack_fix`'s `retired_in` (Task 6) equal. Rename `[Unreleased]` to `## [3.69] - 2026-12-11` and add a fresh empty `## [Unreleased]`.
+- [x] **Step 4: Run the gates:**
   - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_pack_fix.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q` (expect PASS);
   - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q` (expect PASS);
   - `uvx ruff@0.17.4 check .` (expect `All checks passed!`);
   - `bin/agentflow validate` (expect `0 warnings`).
-- [ ] **Step 5: Commit:** "Document retro checks and release 3.69."
+- [x] **Step 5: Commit:** "Document retro checks and release 3.69."
 
 ---
 
