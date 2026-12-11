@@ -76,6 +76,8 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples", "autonomy.precedent",
     "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "workspace", "graph.share",
     "ci.auto_merge", "ci.keep_mergeable", "verify", "forge.host", "tracker.kind", "azure_boards.project",
+    "azure_boards.in_progress_tag", "azure_boards.epic_types", "azure_boards.state_on_start",
+    "azure_boards.complete_on_merge",
 )
 PROTECTED = (
     *_PROTECTED_KEYS,
@@ -286,7 +288,8 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("dashboard", "backlog", "lane_labels"), "Lane labels", {"kind": "map", "value_kind": "text"}),
         (("backlog", "ignore_specs"), "Spec files that are not backlog items (globs under the specs folder)",
          {"kind": "list"}),
-        (("backlog", "claims"), "Claim an item on origin when a run starts it", {"kind": "bool"}),
+        (("backlog", "claims"), "Claim an item on origin when a run starts it (on an Azure Boards tracker, a run "
+         "from a work item claims it on the work item)", {"kind": "bool"}),
         (("backlog", "claim_ref"), "Where a claim lives on origin", {"kind": "enum", "options": list(CLAIM_REFS)}),
         (("backlog", "claim_stale_h"), "Show a claim as stale after (h)", {"kind": "int", "min": 1, "max": CLAIM_STALE_H_MAX}),
     ]),

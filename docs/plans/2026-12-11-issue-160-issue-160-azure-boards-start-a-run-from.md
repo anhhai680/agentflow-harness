@@ -250,7 +250,7 @@ differs from the item's rev answers `conflict_status` with `{"message": "TF26071
 - Consumes: none.
 - Produces: `config.AzureBoardsPolicy` (fields above), `cfg.azure_boards`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_config.py` (use the existing `_validated(tmp_cfg, patch)` and `_integration_issues` helpers; a Boards tracker is
 `{"tracker": {"kind": "azure_boards"}, "azure_boards": {"project": "Fabrikam"}}` merged into each patch):
@@ -279,9 +279,9 @@ Exact messages (pin them in the tests):
 (:360), one assertion per key; and `test_playbook_lists_the_azure_boards_keys` asserting each of the four key names
 appears in playbook §14.
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_config.py agentflow/tests/test_config_edit.py -k "boards or azure"` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_config.py agentflow/tests/test_config_edit.py -k "boards or azure"` → FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Load leniently from `merged["azure_boards"]` (a wrong type keeps the default, so a GitHub pack never fails to load); the
 `validate` method reads the raw merged values and runs only when `cfg.hosts.tracker == "azure_boards"`; case folding
@@ -290,9 +290,9 @@ a trailing comment: `in_progress_tag: agentflow:in-progress`, `epic_types: [Epic
 `complete_on_merge: true`. `backlog.claims` help/§14 text gains: "on an Azure Boards tracker, a run from a work item
 claims it on the work item". `config_trust` needs no change (a resumed run's config is pinned whole).
 
-- [ ] **Step 4: Run to verify they pass** — same command → PASS; `bin/agentflow validate` → `0 warnings`. Ruff.
+- [x] **Step 4: Run to verify they pass** — same command → PASS; `bin/agentflow validate` → `0 warnings`. Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Add the four azure_boards keys with their checks"`
+- [x] **Step 5: Commit** — `git commit -m "Add the four azure_boards keys with their checks"`
 
 **Depends on:** none
 
