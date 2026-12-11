@@ -95,9 +95,10 @@ def test_the_runner_never_names_a_phase(path):
 
 
 # The runner merges only for a lane in `ci.auto_merge` (off by default), and only through these modules: the argv
-# builder, the ci step that calls it, the guarded `gh pr merge` wrapper, and `doctor`'s read of the repository's
-# merge-method settings. Nothing else in the engine, no prompt and no pack config may name a merge.
-MERGE_MODULES = {"auto_merge.py", "ci_lane.py", "doctor.py", "forge_github.py"}
+# builder, the ci step that calls it, the guarded `gh pr merge` wrapper, `doctor`'s read of the repository's
+# merge-method settings, and `azure_checks.py`'s pure table from `ci.merge_method` to Azure's completion strategy.
+# Nothing else in the engine, no prompt and no pack config may name a merge.
+MERGE_MODULES = {"auto_merge.py", "azure_checks.py", "ci_lane.py", "doctor.py", "forge_github.py"}
 
 
 def test_nothing_in_agentflow_can_merge():
