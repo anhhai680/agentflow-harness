@@ -46,25 +46,26 @@ import stat
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import forge, pack, safeio, views, workspace
+from . import backlog_file, forge, pack, safeio, views, workspace
 from .agents import ADAPTERS, make_agents
 from .conditions import fmt, make_ctx
-from .config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, worktrees_root
+from .config import (ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, backlog_path,
+                     worktrees_root)
 from .events import EventLog, nfc, parse_iso
 from .forge import HostError
 from .gitops import (CommitRejected, GitError, NothingToCommit, add_worktree, blob_at, branch_exists,
-                     commit_lessons, git_state, head, push, tree_state)
+                     commit_backlog, commit_lessons, git_state, head, push, tree_state)
 from .hitl import FACT_MAX, ResultError, clean_fact, raise_hitl
 from .lanes import READ_ONLY_NOTE, Executor, build_prompt
-from .lessons import (_LEADING, BODY_MAX, CORRELATION_NOTE, ENGINE_PREFIX, FILE_MAX, RUN_ERRORS, SOURCE, Lesson, effects,
-                      load, parse, read, render, run_logs, split_header)
+from .lessons import (_LEADING, BODY_MAX, CORRELATION_NOTE, ENFORCEMENTS, ENGINE_PREFIX, FILE_MAX, RUN_ERRORS, SOURCE,
+                      Lesson, effects, enforcement_of, load, parse, read, render, run_logs, split_header)
 from .metrics import run_metrics
 from .pipeline import _ctx, _free_branch
 from .signals import COUNT_FAMILIES, RUNNER, aggregate_signals, parse_target, run_signals
@@ -319,20 +320,45 @@ def _signals_table(per_run: list[dict[str, float]]) -> list[str]:
         f"| {_cell(key)} | {row['runs']} | {_number(row['mean'])} |" for key, row in rows.items()]
 
 
-def _lessons_table(repo: Path, now: datetime, *, full_suite: Collection[str] = ()) -> list[str]:
+def _backlog_statuses(repo: Path, cfg: Config) -> dict[str, str]:
+    """Item id to status of the backlog file at the fork commit, read from git (never the work tree). `{}` for a pack
+    with no backlog and for any read or parse failure: the digest only shows less."""
+    try:
+        path = backlog_path(cfg.work_source)
+        if path is None:
+            return {}
+        data = blob_at(repo, cfg.project.fork_from, path, backlog_file.FILE_MAX)
+        if data is None:
+            return {}
+        items, _problems = backlog_file.parse(data.decode("utf-8"))
+        return {item.id: item.status for item in items}
+    except (GitError, ValueError, subprocess.CalledProcessError, OSError, RecursionError):
+        return {}
+
+
+def _check_cell(check: str | None, statuses: dict[str, str]) -> str:
+    if not check:
+        return "-"
+    return f"{_cell(check)} ({statuses.get(check, 'missing')})"
+
+
+def _lessons_table(repo: Path, now: datetime, *, full_suite: Collection[str] = (),
+                   statuses: dict[str, str] | None = None) -> list[str]:
     lessons = load(repo)
     if not lessons:
         return ["(none)"]
+    statuses = statuses or {}
     today = now.date()
     expired = {lesson.id for lesson in lessons if lesson.review_by is not None and lesson.review_by < today}
-    lines = ["| id | title | target | review_by | cited | baseline | after | verdict | expired |",
-             "|---|---|---|---|---|---|---|---|---|"]
-    for eff in effects(repo, lessons, now, full_suite=full_suite):
+    lines = ["| id | title | target | review_by | cited | baseline | after | verdict | expired | enforcement | check |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for lesson, eff in zip(lessons, effects(repo, lessons, now, full_suite=full_suite), strict=True):
         lines.append(" | ".join([
             f"| {_cell(eff.id)}", _cell(eff.title), _cell(eff.target),
             eff.review_by.isoformat() if eff.review_by else "-", str(eff.cited),
             f"{_number(eff.baseline)} ({eff.baseline_runs} runs)", f"{_number(eff.after)} ({eff.after_runs} runs)",
-            eff.verdict, "expired |" if eff.id in expired else "- |"]))
+            eff.verdict, "expired" if eff.id in expired else "-", enforcement_of(lesson),
+            _check_cell(lesson.check, statuses) + " |"]))
     return lines + ["", CORRELATION_NOTE]
 
 
@@ -378,7 +404,7 @@ def build_digest(repo: Path, cfg: Config, since: datetime | None, now: datetime)
         entries += _entries(run.id, events)
     head = [TITLE, "", LEAD, "", "## Runs", "", *(run_lines or ["(none)"]), "", "## Evidence", ""]
     tail = ["", "## Signals", "", *_signals_table(per_run), "", "## Lessons", "",
-            *_lessons_table(repo, now, full_suite=full_suite)]
+            *_lessons_table(repo, now, full_suite=full_suite, statuses=_backlog_statuses(repo, cfg))]
     evidence, truncated = _cut(head, entries, tail, cfg.memory.digest_tokens)
     return Digest("\n".join(head + evidence + tail) + "\n", tuple(run.id for run, _events in runs), truncated)
 
@@ -394,14 +420,19 @@ PROPOSALS_MAX = 50  # entries of one proposal list that are looked at; the rest 
 SOURCES_MAX = 10  # sources of one proposal
 APPLIES_MAX = 20  # phases of one lesson's `applies`
 REF_MAX = 120  # characters of a source reference: a run id and a seq are far shorter
-REASON_MAX = 200  # characters of an expire's or a renew's reason
+REASON_MAX = 200  # characters of an expire's or a renew's reason, and of a prose add's `why_prose`
+CHECK_MAX = 160  # characters of a non-prose add's `check`: the backlog item's title holds it and fits `TITLE_MAX`
 SHOWN_MAX = 120  # characters of model text a `Dropped` line quotes
 PR_FILE = "pr.md"  # the pull request body, beside the digest in `runs/<run>/retro/`
 COMMIT_MESSAGE = "Update lessons from the retro of {n} runs."
+CHECKS_MESSAGE = "Add checks for lessons {ids} from the retro."
 PR_TITLE = "Lessons from {n} runs ({date})"
 DEFAULT_HEADER = ("# Lessons\n\nThis project's lessons from earlier agentflow runs, read into the prompt of every step "
                   "after the engine's own. Only a merged retro pull request or a human edits this file.\n")
 LAST_LINE = (f"This PR changes only `{pack.LESSONS_FILE}`. Merge it to teach future runs; the runner never merges.")
+LAST_LINE_CHECKS = (f"This PR changes only `{pack.LESSONS_FILE}` and `{{backlog}}`. Merge it to teach future runs and "
+                    "add the checks to the backlog; the runner never merges.")
+NO_BACKLOG = "the pack has no `backlog` work source"
 _TARGET_PARAM = re.compile(r"[A-Za-z0-9_.:/-]{1,80}\Z")  # a gate, phase, tool or kind: no space, `#` or markup
 _PACK_ID = re.compile(r"L-(\d{4})\Z", re.ASCII)
 _ENGINE_ID = re.compile(rf"{ENGINE_PREFIX}-\d{{4}}\Z", re.ASCII)
@@ -410,7 +441,8 @@ _SCAN = 64 * 1024  # characters of one model string looked at before it is clean
 _INVISIBLE = ("Cc", "Cf")
 _LESSONS_KEYS = ("add", "expire", "renew")
 _ADD_FIELDS = {"title": (str, True), "body": (str, True), "sources": (list, True), "applies": (list, False),
-               "target": (str, False), "engine_candidate": (bool, False)}
+               "target": (str, False), "engine_candidate": (bool, False), "enforcement": (str, False),
+               "check": (str, False), "why_prose": (str, False)}
 _EXPIRE_FIELDS = {"id": (str, True), "reason": (str, False)}
 _RENEW_FIELDS = {"id": (str, True), "review_by": (str, True), "reason": (str, False)}
 _NOTE_FIELDS = {"text": (str, True), "sources": (list, True)}
@@ -431,17 +463,42 @@ class Note:
     sources: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class BacklogBase:
+    """The backlog file as the retro forked from it, read from git (never the work tree)."""
+
+    path: str | None  # `config.backlog_path(cfg.work_source)`; None: no backlog work source
+    text: str | None  # the file's text when items may be appended to it, else None
+    why_not: str  # "" when `text` is usable; else the reason each check is not written
+    run_id: str = ""  # the retro run, named in each item's notes
+
+
+@dataclass(frozen=True)
+class Check:
+    """One non-prose add and what became of its backlog item."""
+
+    lesson: Lesson  # as kept: `check` is set only when `item` is
+    enforcement: str  # test | lint | validate
+    text: str  # the cleaned check text, at most `CHECK_MAX`
+    sources: tuple[str, ...]
+    item: str | None  # the item id written, or None
+    why_not: str  # "" when written
+
+
 @dataclass
 class Checked:
     """What the runner keeps of a retro's proposals (`check_proposals`)."""
 
     lessons: list[Lesson]  # the pack's lessons after the change
-    added: list[tuple[Lesson, bool]]  # each new lesson, with its engine-candidate flag
+    added: list[tuple[Lesson, bool, str]]  # each new lesson, its engine-candidate flag and its `why_prose` ("" if not prose)
     expired: list[tuple[Lesson, str]]  # each removed lesson, with the reason given
     renewed: list[tuple[Lesson, str]]  # each lesson with its new `review_by`, with the reason given
     config_notes: list[Note]
     engine_issues: list[Note]
     dropped: list[str]  # one Markdown list line per proposal left out, saying why
+    checks: list[Check] = dataclasses.field(default_factory=list)  # one per kept non-prose add
+    backlog_path: str | None = None
+    backlog_text: str | None = None  # the backlog file's text to commit; None when no item was written
 
 
 @dataclass(frozen=True)
@@ -677,11 +734,43 @@ def _reads_back(lesson: Lesson) -> bool:
     return parse(render("", [lesson]), "L") == ([lesson], [])
 
 
+def _check_item(lesson: Lesson, enforcement: str, text: str, run_id: str,
+                lanes: Sequence[str]) -> backlog_file.BacklogItem:
+    """The backlog item that builds a non-prose lesson's check: `check-l-NNNN`, status `backlog`, the `feature` lane
+    when the pack has one (else none: the dashboard's module lane decides)."""
+    notes = (f"Lesson {lesson.id}: {lesson.title}. Enforcement: {enforcement}. Retro run: {run_id or 'unknown'}. "
+             f"Sources: {', '.join(lesson.sources)}. Expire {lesson.id} once this item is done.")
+    return backlog_file.BacklogItem(
+        id=f"check-{lesson.id.lower()}", deps=[],
+        title=f"{enforcement.capitalize()} for {lesson.id}: {text}"[:backlog_file.TITLE_MAX],
+        lane="feature" if "feature" in lanes else "", status="backlog", notes=notes[:backlog_file.NOTES_MAX])
+
+
+def _append_check(text: str, path: str, item: backlog_file.BacklogItem) -> tuple[str | None, str]:
+    """`text` with `item` appended, and "" - or None and why the item cannot be written."""
+    items, _problems = backlog_file.parse(text)
+    if any(other.id == item.id for other in items):
+        return None, f"an item `{item.id}` is already in `{path}`"
+    if len(items) + 1 > backlog_file.ITEMS_MAX:
+        return None, f"`{path}` would hold more than {backlog_file.ITEMS_MAX} items"
+    try:
+        candidate = backlog_file.append_item_text(text, item, name=path)
+    except backlog_file.EditRefused as exc:
+        return None, f"the backlog edit was refused: {_shown(exc)}"
+    if len(candidate.encode("utf-8", "replace")) > backlog_file.FILE_MAX:
+        return None, f"`{path}` would pass {backlog_file.FILE_MAX} bytes"
+    return candidate, ""
+
+
 def check_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config, digest: Digest,
-                    today: date) -> Checked:
+                    today: date, backlog: BacklogBase | None = None) -> Checked:
     """What the runner keeps of `p`, checked against the run logs; see `apply_proposals` for the rules."""
     repo = Path(repo)
     dropped: list[str] = []
+    backlog = backlog or BacklogBase(None, None, NO_BACKLOG)
+    text = backlog.text
+    checks: list[Check] = []
+    wrote = False
 
     def over(items: list[dict], what: str) -> list[dict]:
         if len(items) > PROPOSALS_MAX:
@@ -694,7 +783,7 @@ def check_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config
     number = _next_number(repo, current)
     cache: dict[str, list[dict] | None] = {}
     per_run: list[dict[str, float]] | None = None
-    added: list[tuple[Lesson, bool]] = []
+    added: list[tuple[Lesson, bool, str]] = []
     for add in over(p.adds, "lessons to add"):
         label = f"- add {_shown(add.get('title'))}"
         if len(added) >= MAX_ADDS:
@@ -730,16 +819,47 @@ def check_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config
         if number > 9999:
             dropped.append(f"{label}: no lesson id is left (L-9999 is taken)")
             continue
+        enforcement = add.get("enforcement")
+        if enforcement not in ENFORCEMENTS:
+            dropped.append(f"{label}: enforcement {_shown(enforcement)} is not one of {', '.join(ENFORCEMENTS)}")
+            continue
+        why = check_text = ""
+        if enforcement == "prose":
+            why = _clean(add.get("why_prose") or "", REASON_MAX)
+            if not why:
+                dropped.append(f"{label}: a prose lesson must say why it cannot be a check (`why_prose`)")
+                continue
+        else:
+            check_text = _clean(add.get("check") or "", CHECK_MAX)
+            if not check_text:
+                dropped.append(f"{label}: a {enforcement} lesson must say what check to build (`check`)")
+                continue
         if per_run is None:
             per_run = _digest_signals(repo, digest, today, full_suite=tuple(cfg.gate_sets.get("verify") or ()))
         lesson = Lesson(f"L-{number:04d}", title, body, tuple(applies), tuple(good),
-                        today + timedelta(days=REVIEW_DEFAULT_DAYS), target, _baseline(target, per_run, today))
+                        today + timedelta(days=REVIEW_DEFAULT_DAYS), target, _baseline(target, per_run, today),
+                        enforcement)
+        candidate: str | None = None  # the backlog text with this lesson's item, when it can be written
+        item_id, why_not = None, ""
+        if check_text:
+            item = _check_item(lesson, enforcement, check_text, backlog.run_id, cfg.lanes)
+            if backlog.why_not or text is None or backlog.path is None:
+                why_not = backlog.why_not or NO_BACKLOG
+            else:
+                candidate, why_not = _append_check(text, backlog.path, item)
+            if candidate is not None:
+                item_id = item.id
+                lesson = dataclasses.replace(lesson, check=item_id)
         if not _reads_back(lesson):
             dropped.append(f"{label}: it would not read back the same from the lessons file")
             continue
         number += 1
         titles.add(title.casefold())
-        added.append((lesson, add.get("engine_candidate") is True))
+        added.append((lesson, add.get("engine_candidate") is True, why))
+        if check_text:
+            checks.append(Check(lesson, enforcement, check_text, tuple(good), item_id, why_not))
+        if candidate is not None:
+            text, wrote = candidate, True
 
     gone: dict[str, str] = {}
     for item in over(p.expires, "lessons to expire"):
@@ -798,7 +918,7 @@ def check_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config
     config_notes = notes(p.config_notes, "config note")
     engine_issues = notes(p.engine_issues, "engine issue")
     lessons = [dataclasses.replace(lesson, review_by=renewed[lesson.id][0]) if lesson.id in renewed else lesson
-               for lesson in current if lesson.id not in gone] + [lesson for lesson, _flag in added]
+               for lesson in current if lesson.id not in gone] + [lesson for lesson, _flag, _why in added]
     return Checked(
         lessons=lessons,
         added=added,
@@ -807,11 +927,14 @@ def check_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config
         config_notes=config_notes,
         engine_issues=engine_issues,
         dropped=dropped,
+        checks=checks,
+        backlog_path=backlog.path,
+        backlog_text=text if wrote else None,
     )
 
 
 def apply_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config, digest: Digest,
-                    today: date) -> tuple[list[Lesson], list[str]]:
+                    today: date, *, backlog: BacklogBase | None = None) -> tuple[list[Lesson], list[str]]:
     """The pack's lessons after `p`, and one `Dropped` line per proposal left out. The rules:
 
     - An add cites 1 to `SOURCES_MAX` sources, and every one must resolve (`resolve_source`) to an event of a run the
@@ -820,11 +943,14 @@ def apply_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config
       `BODY_MAX`; one that is empty then, or a title a lesson already has (either layer, any case), is dropped. The
       first `MAX_ADDS` adds that pass are kept. New ids go on from the highest `L-` number the file or any run has
       used; `review_by` is today plus `REVIEW_DEFAULT_DAYS`; the runner writes `baseline` from the digest's runs.
-      An add that would not read back the same from the rendered file is dropped.
+      An add that would not read back the same from the rendered file is dropped. An add names its `enforcement`
+      (`lessons.ENFORCEMENTS`, exactly): `prose` needs a `why_prose`, any other needs a `check` (the text of the
+      backlog item that builds it, cut to `CHECK_MAX`), and an add without them is dropped. A kept non-prose add
+      also becomes a backlog item in `backlog` when it can (`Checked.checks` says why not, and the lesson is kept).
     - An expire names an existing `L-` lesson, never an `E-` one; the lesson leaves the file.
     - A renew names an existing `L-` lesson and a date after today, at most `REVIEW_MAX_DAYS` ahead.
     - A config note or an engine issue keeps the sources that resolve, and is dropped with none."""
-    checked = check_proposals(current, p, repo, cfg, digest, today)
+    checked = check_proposals(current, p, repo, cfg, digest, today, backlog)
     return checked.lessons, checked.dropped
 
 
@@ -837,12 +963,14 @@ def _fenced(text: str) -> list[str]:
     return [fence, text.rstrip("\n"), fence]
 
 
-def _lesson_line(lesson: Lesson, candidate: bool) -> str:
+def _lesson_line(lesson: Lesson, candidate: bool, why_prose: str) -> str:
     applies = ", ".join(lesson.applies) or "every phase"
+    because = f", prose because {_code(why_prose)}" if lesson.enforcement == "prose" else ""
+    because += f", check {_code(lesson.check)}" if lesson.check else ""
     return (f"- Added {_code(lesson.id)} {_code(lesson.title)}: {_code(lesson.body)} Target {_code(lesson.target)}, "
             f"baseline {lesson.baseline or 'none'}, applies to {applies}, review by "
             f"{lesson.review_by.isoformat() if lesson.review_by else '-'}. Sources: {_refs(list(lesson.sources))}. "
-            f"engine candidate: {'yes' if candidate else 'no'}")
+            f"engine candidate: {'yes' if candidate else 'no'}, enforcement {lesson.enforcement}{because}")
 
 
 def _because(reason: str) -> str:
@@ -860,7 +988,7 @@ def pr_body(repo: Path, cfg: Config, digest: Digest, checked: Checked, today: da
     if digest.truncated:
         lines += ["", f"The digest left out {digest.truncated} evidence entries to fit `memory.digest_tokens`."]
     table = views.lessons_table(views.lessons_view(repo, cfg, today))
-    changes = [_lesson_line(lesson, flag) for lesson, flag in checked.added]
+    changes = [_lesson_line(lesson, flag, why) for lesson, flag, why in checked.added]
     for lesson, reason in checked.expired:
         sources = f" Sources: {_refs(list(lesson.sources))}." if lesson.sources else ""
         changes.append(f"- Expired {_code(lesson.id)} {_code(lesson.title)}: {_because(reason)}.{sources}")
@@ -872,12 +1000,19 @@ def pr_body(repo: Path, cfg: Config, digest: Digest, checked: Checked, today: da
     def advice(notes: list[Note]) -> list[str]:
         return [f"- {_code(note.text)} Sources: {_refs(list(note.sources))}." for note in notes] or ["(none)"]
 
+    to_build = []
+    for check in checked.checks:
+        fate = (f"written as `{check.item}` in `{checked.backlog_path}` (status `backlog`)" if check.item
+                else f"not written: {check.why_not}")
+        to_build.append(f"- {_code(check.lesson.id)} {check.enforcement} {_code(check.text)}: {fate}")
+    last = LAST_LINE_CHECKS.format(backlog=checked.backlog_path) if checked.backlog_text is not None else LAST_LINE
     lines += ["", "## Effect of previous lessons", "", *_fenced(table),
               "", "## Lessons", "", *(changes or ["(none)"]),
+              "", "## Checks to build", "", *(to_build or ["(none)"]),
               "", "## Config notes", "", *advice(checked.config_notes),
               "", "## Engine issues seen", "", *advice(checked.engine_issues),
               "", "## Dropped", "", *(checked.dropped or ["(none)"]),
-              "", LAST_LINE]
+              "", last]
     return "\n".join(lines) + "\n"
 
 
@@ -1072,6 +1207,10 @@ class _Retro:
         if isinstance(found, str):
             return self.stop(found)
         header, current, base_bytes = found
+        backlog, backlog_guard = self.base_backlog(worktree, base)
+        guarded = [(pack.LESSONS_FILE, base_bytes, FILE_MAX)]
+        if backlog_guard is not None:
+            guarded.append((backlog_guard[0], backlog_guard[1], backlog_file.FILE_MAX))
         shared, tree = git_state(worktree, branch), tree_state(worktree)
 
         executor = Executor(cfg, run, make_agents(cfg), _ctx(cfg, run, worktree), {}, briefs=False)  # no run brief
@@ -1080,24 +1219,26 @@ class _Retro:
                                    size=False) != "done":
             return RetroOutcome(run.id, None, f"the retro session stopped: see `agentflow inbox` ({run.id})")
 
-        why = self.untouched(worktree, branch, shared, tree, base_bytes)
+        why = self.untouched(worktree, branch, shared, tree, guarded)
         if why:
             return self.stop(why)
         try:
             proposals = parse_proposals(self.result())
         except ResultError as exc:
             return self.stop(f"the retro result cannot be read: {exc}")
-        checked = check_proposals(current, proposals, self.repo, cfg, self.digest, self.today)
+        checked = check_proposals(current, proposals, self.repo, cfg, self.digest, self.today, backlog)
         if checked.lessons == current:
             run.emit("run_finished", summary="nothing to learn")
             return RetroOutcome(run.id, None, f"nothing to learn: the retro of {len(self.digest.run_ids)} runs "
                                 f"changes no lesson ({len(checked.dropped)} proposals dropped)")
         return self.publish(worktree, branch, header, checked, shared)
 
-    def untouched(self, worktree: Path, branch: str, shared: dict, tree: dict, base_bytes: bytes | None) -> str:
+    def untouched(self, worktree: Path, branch: str, shared: dict, tree: dict,
+                  guarded: list[tuple[str, bytes | None, int]]) -> str:
         """Why the checkout is not as it was before the session, or "": the shared git state first (its config and
         hooks decide what every later git call does, so nothing else runs git before it is checked), then what git
-        sees in the tree, then the lessons path itself (a FIFO or a device is invisible to git)."""
+        sees in the tree, then each guarded path itself (`(path, bytes at the fork, size limit)`: the lessons file,
+        and the backlog file when the pack has one; a FIFO or a device is invisible to git)."""
         if git_state(worktree, branch) != shared:
             return ("the git configuration, hooks or control files of the checkout changed (by the session or another "
                     "process) while the retro session ran; nothing was committed or pushed. A retro session changes "
@@ -1112,18 +1253,19 @@ class _Retro:
                 paths = [f"HEAD (now {clean_fact(now['symbolic_head']) or 'detached'} at {now['head'][:12]})"]
             shown = ", ".join(paths[:10]) + (f" and {len(paths) - 10} more" if len(paths) > 10 else "")
             return f"the retro session changed files: {shown or 'tracked files'}. A retro session changes no file."
-        path = worktree / pack.LESSONS_FILE
-        if base_bytes is None:
-            if os.path.lexists(path) or path.parent.is_symlink():
-                return f"the retro session left something at {pack.LESSONS_FILE}, which the branch does not have"
-            return ""
-        try:
-            info = os.lstat(path)
-            data = safeio.read_bytes(path, FILE_MAX) if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 else None
-        except (OSError, ValueError):
-            data = None
-        if path.parent.is_symlink() or data != base_bytes:
-            return f"{pack.LESSONS_FILE} in the worktree is not what the branch holds: the retro session changed it"
+        for rel, base_bytes, limit in guarded:
+            path = worktree / rel
+            if base_bytes is None:
+                if os.path.lexists(path) or path.parent.is_symlink():
+                    return f"the retro session left something at {rel}, which the branch does not have"
+                continue
+            try:
+                info = os.lstat(path)
+                data = safeio.read_bytes(path, limit) if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 else None
+            except (OSError, ValueError):
+                data = None
+            if path.parent.is_symlink() or data != base_bytes:
+                return f"{rel} in the worktree is not what the branch holds: the retro session changed it"
         return ""
 
     def result(self) -> dict:
@@ -1171,6 +1313,32 @@ class _Retro:
                     f"{problems[0]}{more}. Fix it (`agentflow validate` lists them), then run the retro again.")
         return split_header(text), current, data
 
+    def base_backlog(self, worktree: Path, base: str) -> tuple[BacklogBase, tuple[str, bytes | None] | None]:
+        """The backlog file at `base`, read from git (never the work tree), as a `BacklogBase`, and the `(path, bytes)`
+        `untouched` guards (None when the file could not be read at all). A file that cannot be used never stops the
+        run: it only means no check item is written, and `why_not` says why."""
+        path = backlog_path(self.cfg.work_source)
+        run_id = self.run.id
+        if path is None:
+            return BacklogBase(None, None, NO_BACKLOG, run_id), None
+        fork = self.cfg.project.fork_from
+        try:
+            data = blob_at(worktree, base, path, backlog_file.FILE_MAX)
+        except (GitError, ValueError, subprocess.CalledProcessError) as exc:
+            return BacklogBase(path, None, f"`{path}` on {fork} cannot be read: {exc}", run_id), None
+        if data is None:
+            return BacklogBase(path, None, f"`{path}` is not on {fork}", run_id), (path, None)
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return BacklogBase(path, None, f"`{path}` on {fork} is not UTF-8 text", run_id), (path, data)
+        _items, problems = backlog_file.parse(text)
+        for problem in problems:
+            if problem.level == "error":
+                why = f"`{path}` on {fork} has an error: {problem.where}: {problem.message}"
+                return BacklogBase(path, None, why, run_id), (path, data)
+        return BacklogBase(path, text, "", run_id), (path, data)
+
     def publish(self, worktree: Path, branch: str, header: str, checked: Checked, shared: dict) -> RetroOutcome:
         cfg, run, n = self.cfg, self.run, len(self.digest.run_ids)
         text = render(header, checked.lessons)
@@ -1196,9 +1364,32 @@ class _Retro:
                              "(`.gitignore`) on the branch the retro forked from?")
         except GitError as exc:
             return self.stop(f"{pack.LESSONS_FILE} could not be committed: {exc}")
-        run.emit("lessons_committed", key=KEY, sha=sha, added=[lesson.id for lesson, _flag in checked.added],
+        run.emit("lessons_committed", key=KEY, sha=sha, added=[lesson.id for lesson, _flag, _why in checked.added],
                  expired=[lesson.id for lesson, _reason in checked.expired],
                  renewed=[lesson.id for lesson, _reason in checked.renewed])
+        if checked.backlog_text is not None and checked.backlog_path is not None:
+            written = [check for check in checked.checks if check.item]
+            moved = self.head_moved(worktree, branch, sha)
+            if moved:
+                return self.stop(f"committed {sha[:12]}, but {moved}, so the checks were not committed and nothing "
+                                 "was pushed")
+            rel = checked.backlog_path
+            try:
+                safeio.write_text(worktree / rel, checked.backlog_text)
+            except (OSError, ValueError) as exc:
+                return self.stop(f"{rel} could not be written: {exc}")
+            ids = ", ".join(check.lesson.id for check in written)
+            try:
+                sha = commit_backlog(worktree, CHECKS_MESSAGE.format(ids=ids), cfg, rel, checked.backlog_text,
+                                     expected_head=sha)
+            except CommitRejected as exc:  # terminal: nothing is pushed after a refused commit
+                return self.stop(f"the backlog commit was refused: {exc}")
+            except NothingToCommit:
+                return self.stop(f"{rel} was written but git has nothing to commit: is it ignored "
+                                 "(`.gitignore`) on the branch the retro forked from?")
+            except GitError as exc:
+                return self.stop(f"{rel} could not be committed: {exc}")
+            run.emit("checks_committed", key=KEY, sha=sha, path=rel, items=[check.item for check in written])
         if git_state(worktree, branch) != shared:
             return self.stop(f"committed {sha[:12]} on {branch}, but the git configuration or hooks of the checkout "
                              "changed (by the session or another process) since the session ended, so nothing was "

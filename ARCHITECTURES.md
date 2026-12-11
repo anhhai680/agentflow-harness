@@ -698,7 +698,7 @@ flowchart LR
     Runs["finished runs<br/>events.jsonl"] --> Sig["signals.py<br/>gate_first_pass:{gate}, fix_attempts:{phase}, ci_rounds, …"]
     Sig --> Retro["agentflow retro<br/>deterministic digest → 1 read-only session"]
     Retro --> Check["every proposal checked<br/>against the run logs"]
-    Check --> PR["commit only .agentflow/lessons.md<br/>→ draft PR (human merges)"]
+    Check --> PR["commit .agentflow/lessons.md, then backlog.yml<br/>(check items) → draft PR (human merges)"]
     PR --> Lessons[(".agentflow/lessons.md (L-NNNN)<br/>agentflow/lessons.md (E-NNNN)")]
     Lessons -->|"{lessons} slot, capped by<br/>memory.lessons_max_tokens"| Prompts["step prompts"]
     Prompts --> Runs

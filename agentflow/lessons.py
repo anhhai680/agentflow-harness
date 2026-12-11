@@ -6,7 +6,7 @@ request or a human changes it: it sits under the engine floor, and only the main
 (`pack.lessons_paths`).
 
 An entry is a `## <ID> <title>` heading, then `- key: value` lines (`applies`, `source`, `review_by`, `target`,
-`baseline`; a ` #` starts a comment), then exactly one body line of at most `BODY_MAX` characters:
+`baseline`, `enforcement`, `check`; a ` #` starts a comment), then exactly one body line of at most `BODY_MAX` characters:
 
     ## L-0007 Run the portability test before finishing a build task
     - applies: build, verify
@@ -42,12 +42,13 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
-from . import pack, safeio
+from . import backlog_file, pack, safeio
 from .config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE
 from .events import EventError, EventLog, parse_iso
 from .hitl import FACT_MAX, clean_fact
 from .metrics import run_metrics
 from .signals import COUNT_FAMILIES, FAMILIES, parse_target, run_signals
+from .sources import MODULE_ID
 from .state import TERMINAL, replay, runs_root
 
 LESSONS_HEADING = "## Lessons from earlier runs"
@@ -58,7 +59,8 @@ FILE_MAX = 256 * 1024  # bytes of a lessons file; a bigger one is not read
 # `<run id>#<event seq>`: a run id is `YYYYMMDD-HHMM-<slug>`, and its slug never holds `..` or a `/`. `\Z`, not `$`,
 # so a trailing newline never matches either, whether a caller uses `match` or `fullmatch`.
 SOURCE = re.compile(r"^(\d{8}-\d{4}-(?!.*\.\.)[A-Za-z0-9._-]+)#(\d+)\Z")
-KEYS = ("applies", "source", "review_by", "target", "baseline")
+KEYS = ("applies", "source", "review_by", "target", "baseline", "enforcement", "check")
+ENFORCEMENTS = ("test", "lint", "validate", "prose")  # how a lesson is enforced; a lesson with no key is prose
 ENGINE_PREFIX = "E"
 
 _KEY_LINE = re.compile(r"^-\s+([A-Za-z_]+)\s*:(.*)$")
@@ -79,6 +81,13 @@ class Lesson:
     review_by: date | None
     target: str | None
     baseline: str | None
+    enforcement: str | None = None
+    check: str | None = None  # the backlog item id of the check that enforces it
+
+
+def enforcement_of(lesson: Lesson) -> str:
+    """A lesson's enforcement; a lesson that names none is prose."""
+    return lesson.enforcement or "prose"
 
 
 @dataclass(frozen=True)
@@ -174,11 +183,21 @@ def _lesson(entry: _Entry, prefix: str) -> Lesson | None:
             review_by = None
         if review_by is None:
             entry.problem(where, f"{entry.id} review_by {raw!r} is not a date (YYYY-MM-DD)")
+    enforcement = entry.values.get("enforcement") or None
+    if enforcement is not None and enforcement not in ENFORCEMENTS:
+        entry.problem(where, f"{entry.id} enforcement {enforcement!r} is not one of {', '.join(ENFORCEMENTS)}")
+    check = entry.values.get("check") or None
+    if check is not None:
+        if len(check) > backlog_file.ID_MAX or MODULE_ID.fullmatch(check) is None:
+            entry.problem(where, f"{entry.id} check {check!r} is not a backlog item id")
+        elif enforcement in (None, "prose"):
+            entry.problem(where, f"{entry.id} has a check but its enforcement is prose")
     if entry.problems:
         return None
     return Lesson(entry.id, title, _clean_text(entry.body or ""), applies, sources, review_by,
                   _clean_value(entry.values["target"]) if entry.values.get("target") else None,
-                  _clean_value(entry.values["baseline"]) if entry.values.get("baseline") else None)
+                  _clean_value(entry.values["baseline"]) if entry.values.get("baseline") else None,
+                  enforcement, check)
 
 
 def parse(text: str, prefix: str) -> tuple[list[Lesson], list[str]]:
@@ -255,7 +274,8 @@ def render(header: str, lessons: list[Lesson]) -> str:
             lines.append(f"- source: {', '.join(_clean_value(s) for s in lesson.sources)}")
         if lesson.review_by is not None:
             lines.append(f"- review_by: {lesson.review_by.isoformat()}")
-        for name, value in (("target", lesson.target), ("baseline", lesson.baseline)):
+        for name, value in (("target", lesson.target), ("baseline", lesson.baseline),
+                            ("enforcement", lesson.enforcement), ("check", lesson.check)):
             if value and _clean_value(value):
                 lines.append(f"- {name}: {_clean_value(value)}")
         lines.append(_clean_text(lesson.body))

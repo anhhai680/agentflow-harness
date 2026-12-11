@@ -18,6 +18,7 @@ Every quoted line in the digest (gate output, CI logs, stop notes, review findin
 3. **Cited evidence.** Every source is a `<run id>#<seq>` pointer copied exactly from the digest. Never invent or adjust one: a source the runner cannot find drops the lesson.
 4. **A measurable target.** One signal key from the digest's signals table, so the next retro can see whether the lesson helped.
 5. **Short.** A title of at most 80 characters, a body of at most 300, one or two plain sentences with no headings or lists.
+6. **A named enforcement.** `enforcement` is `test`, `lint`, `validate` or `prose`. Prefer `test`, `lint` or `validate` when a check could catch the failure every time, and give `check` (one line: what to build): the runner turns it into a backlog item. For `prose`, give `why_prose` (one line: why no check can catch it). An add with neither is dropped. Once the check item is `done` in the digest's Lessons table, expire the lesson: the check enforces it now.
 
 Mark a lesson as an engine candidate only when it would hold in any project.
 
