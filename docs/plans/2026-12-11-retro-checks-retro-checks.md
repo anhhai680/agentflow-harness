@@ -157,9 +157,9 @@ There is no new file. Each change stays in the module that owns it:
   - `Checked.added: list[tuple[Lesson, bool, str]]`: (lesson, engine candidate, `why_prose`), with `""` for a non-prose add. Every added lesson has `enforcement` set.
   - `_lesson_line(lesson: Lesson, candidate: bool, why_prose: str) -> str`
 
-- [ ] **Step 1: Update the existing helper first.** `_add(...)` in test_retro.py (:475) gains `enforcement="prose"` and `why_prose="It is a habit of reading the gate's output; no check can see it."` as defaults, put in the dict. Otherwise every existing add would be dropped. Also update `test_parse_proposals_reads_every_field_and_defaults_to_none` (:911) for the three new fields.
+- [x] **Step 1: Update the existing helper first.** `_add(...)` in test_retro.py (:475) gains `enforcement="prose"` and `why_prose="It is a habit of reading the gate's output; no check can see it."` as defaults, put in the dict. Otherwise every existing add would be dropped. Also update `test_parse_proposals_reads_every_field_and_defaults_to_none` (:911) for the three new fields.
 
-- [ ] **Step 2: Write the failing tests** (unit tests through the `_apply` helper, :935, unless noted):
+- [x] **Step 2: Write the failing tests** (unit tests through the `_apply` helper, :935, unless noted):
   - `test_an_add_without_a_known_enforcement_is_dropped` (parametrised `None`, `"guard"`): each is dropped with the line `"<label>: enforcement <shown> is not one of test, lint, validate, prose"`, and an add after it in the same result is still kept.
   - `test_enforcement_is_matched_exactly` (parametrised `"Test"`, `" lint "`): dropped as above.
   - `test_a_prose_add_needs_why_prose` (parametrised missing, `""`, `"​ "`): dropped with `"<label>: a prose lesson must say why it cannot be a check (`why_prose`)"`.
@@ -168,18 +168,18 @@ There is no new file. Each change stays in the module that owns it:
   - `test_a_prose_add_is_kept_and_the_pr_shows_why` (a flow_repo run, like the happy path :552): the committed lessons file has `- enforcement: prose`, and the PR body's Added line holds `enforcement prose` and `prose because` followed by `_code(why_prose)`.
   - `test_why_prose_is_cleaned_and_cut`: a 300-character `why_prose` with a bidi override appears cut to `REASON_MAX` with the override gone.
 
-- [ ] **Step 3: Run them to see them fail**
+- [x] **Step 3: Run them to see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_retro.py --import-mode=prepend -q`
   Expected: the new tests FAIL; the old ones pass with the updated `_add`.
 
-- [ ] **Step 4: Implement:**
+- [x] **Step 4: Implement:**
   - In `check_proposals`, add the B2 rules after the `number > 9999` check, following the spec's "Code style" block (one `label`, one `Dropped` line, `continue`). For a non-prose add, compute the check text as `_clean(add.get("check") or "", CHECK_MAX)` and keep it for Task 4. The new `Lesson` carries `enforcement=`.
   - `_lesson_line` appends `, enforcement <value>`, plus either ` prose because <_code(why)>` or nothing; Task 4 adds the check id.
   - Update the two `checked.added` unpackings (`pr_body`, `publish`).
 
-- [ ] **Step 5: Run them to see them pass** (same command). Expected: PASS.
+- [x] **Step 5: Run them to see them pass** (same command). Expected: PASS.
 
-- [ ] **Step 6: Lint**, then **commit:** "Make every retro lesson name its enforcement."
+- [x] **Step 6: Lint**, then **commit:** "Make every retro lesson name its enforcement."
 
 ---
 

@@ -413,8 +413,9 @@ from pathlib import Path  # noqa: E402
 from agentflow import pack, views  # noqa: E402
 from agentflow.hitl import ResultError  # noqa: E402
 from agentflow.lessons import Lesson, parse, render  # noqa: E402
-from agentflow.retro import (MAX_ADDS, REVIEW_DEFAULT_DAYS, REVIEW_MAX_DAYS, TITLE_MAX, Proposals,  # noqa: E402
-                             RetroOutcome, apply_proposals, parse_proposals, resolve_source, run_retro)
+from agentflow.retro import (MAX_ADDS, REASON_MAX, REVIEW_DEFAULT_DAYS, REVIEW_MAX_DAYS, TITLE_MAX,  # noqa: E402
+                             Proposals, RetroOutcome, _code, apply_proposals, parse_proposals, resolve_source,
+                             run_retro)
 from agentflow.state import Run  # noqa: E402
 
 from conftest import run_git  # noqa: E402
@@ -474,9 +475,10 @@ def _two_runs_failing(flow_repo, gate: str) -> tuple[str, str]:
 
 def _add(sources, target="gate_first_pass:unit", title="Run the unit tests before finishing a build task",
          body="The unit gate failed on the first pass; run it before writing the result.", applies=("build",),
-         engine_candidate=False) -> dict:
+         engine_candidate=False, enforcement="prose",
+         why_prose="It is a habit of reading the gate's output; no check can see it.") -> dict:
     return {"title": title, "body": body, "applies": list(applies), "target": target, "sources": list(sources),
-            "engine_candidate": engine_candidate}
+            "engine_candidate": engine_candidate, "enforcement": enforcement, "why_prose": why_prose}
 
 
 def _retro_result(add=(), expire=(), renew=(), notes=(), issues=(), **act) -> dict:
@@ -916,6 +918,12 @@ def test_parse_proposals_reads_every_field_and_defaults_to_none():
            "config_notes": [{"text": "t", "sources": []}], "engine_issues": [{"text": "u", "sources": ["x#1"]}]}
     p = parse_proposals(raw)
     assert len(p.adds) == len(p.expires) == len(p.renews) == len(p.config_notes) == len(p.engine_issues) == 1
+    (add,) = p.adds
+    assert (add["enforcement"], add["why_prose"]) == ("prose", _add([])["why_prose"])
+    bare = parse_proposals({"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"]}]}})
+    assert [a.get(k) for a in bare.adds for k in ("enforcement", "check", "why_prose")] == [None, None, None]
+    full = parse_proposals({"lessons": {"add": [_add(["a#1"], enforcement="test") | {"check": "a test that x"}]}})
+    assert full.adds[0]["check"] == "a test that x"
 
 
 @pytest.mark.parametrize("raw", [
@@ -924,6 +932,9 @@ def test_parse_proposals_reads_every_field_and_defaults_to_none():
     {"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"], "applies": "build"}]}},
     {"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"], "engine_candidate": "yes"}]}},
     {"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"], "target": 3}]}},
+    {"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"], "enforcement": 3}]}},
+    {"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"], "check": ["x"]}]}},
+    {"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"], "why_prose": 1.5}]}},
     {"lessons": {"expire": [{"reason": "no id"}]}}, {"lessons": {"renew": [{"id": "L-0001", "review_by": 20270101}]}},
     {"config_notes": "x"}, {"config_notes": [{"text": 1, "sources": []}]}, {"engine_issues": [{"text": "t"}]},
 ])
@@ -985,6 +996,88 @@ def test_apply_checks_target_and_applies(tmp_git, cfg):
     found, dropped = _apply(tmp_git, cfg, adds=adds)
     assert [x.title for x in found] == ["Kept"] and found[0].applies == () and len(dropped) == 4
     assert found[0].baseline == f"0.00 over 1 runs to {TODAY.isoformat()}"  # a count is 0 in a run without it
+
+
+ENFORCEMENT_LINE = "- add ` Kept? `: enforcement {shown} is not one of test, lint, validate, prose"
+
+
+def _checked(repo, cfg, adds):
+    from agentflow.retro import check_proposals
+
+    return check_proposals([], Proposals(list(adds), [], [], [], []), repo, cfg, _digest_of(repo, cfg), TODAY)
+
+
+@pytest.mark.parametrize("enforcement, shown", [(None, "` None `"), ("guard", "` guard `")])
+def test_an_add_without_a_known_enforcement_is_dropped(tmp_git, cfg, enforcement, shown):
+    a = _finished(tmp_git, gate_fail="unit")
+    bad = _add([f"{a}#{SEQ}"], title="Kept?", enforcement=enforcement)
+    good = _add([f"{a}#{SEQ}"], title="Kept after it")
+    found, dropped = _apply(tmp_git, cfg, adds=[bad, good])
+    assert [x.title for x in found] == ["Kept after it"]
+    assert dropped == [ENFORCEMENT_LINE.format(shown=shown)]
+
+
+@pytest.mark.parametrize("enforcement, shown", [("Test", "` Test `"), (" lint ", "` lint `")])
+def test_enforcement_is_matched_exactly(tmp_git, cfg, enforcement, shown):
+    a = _finished(tmp_git, gate_fail="unit")
+    found, dropped = _apply(tmp_git, cfg, adds=[_add([f"{a}#{SEQ}"], title="Kept?", enforcement=enforcement,
+                                                    why_prose="x") | {"check": "a check"}])
+    assert found == []
+    assert dropped == [ENFORCEMENT_LINE.format(shown=shown)]
+
+
+@pytest.mark.parametrize("why", [None, "", "​ "])
+def test_a_prose_add_needs_why_prose(tmp_git, cfg, why):
+    a = _finished(tmp_git, gate_fail="unit")
+    add = _add([f"{a}#{SEQ}"], title="Kept?", why_prose=why)
+    if why is None:
+        del add["why_prose"]
+    found, dropped = _apply(tmp_git, cfg, adds=[add, _add([f"{a}#{SEQ}"], title="Next")])
+    assert [x.title for x in found] == ["Next"]
+    assert dropped == ["- add ` Kept? `: a prose lesson must say why it cannot be a check (`why_prose`)"]
+
+
+@pytest.mark.parametrize("enforcement", ["test", "lint", "validate"])
+@pytest.mark.parametrize("check", [None, "", " ​ "])
+def test_a_non_prose_add_needs_check(tmp_git, cfg, enforcement, check):
+    a = _finished(tmp_git, gate_fail="unit")
+    add = _add([f"{a}#{SEQ}"], title="Kept?", enforcement=enforcement)
+    if check is not None:
+        add["check"] = check
+    found, dropped = _apply(tmp_git, cfg, adds=[add])
+    assert found == []
+    assert dropped == [f"- add ` Kept? `: a {enforcement} lesson must say what check to build (`check`)"]
+
+
+def test_fields_that_do_not_apply_are_ignored(tmp_git, cfg):
+    a = _finished(tmp_git, gate_fail="unit")
+    prose = _add([f"{a}#{SEQ}"], title="Prose one") | {"check": "SECRET-CHECK-TEXT"}
+    test = _add([f"{a}#{SEQ}"], title="Test one", enforcement="test") | {"check": "a test that x"}
+    checked = _checked(tmp_git, cfg, [prose, test])
+    assert checked.dropped == []
+    (first, _flag1, first_why), (second, _flag2, second_why) = checked.added
+    assert (first.enforcement, first.check, first_why) == ("prose", None, _add([])["why_prose"])
+    assert (second.enforcement, second.check, second_why) == ("test", None, "")
+
+
+def test_a_prose_add_is_kept_and_the_pr_shows_why(flow_repo, gh_log):
+    a, b = _two_runs_failing(flow_repo, "unit")
+    add = _add(sources=[f"{a}#{SEQ}", f"{b}#{SEQ}"]) | {"check": "SECRET-CHECK-TEXT"}
+    flow_repo.fake.script({KEY: [_retro_result(add=[add])]})
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert out.pr_url == PR_URL
+    assert "- enforcement: prose" in _branch_lessons(flow_repo, out)
+    body = _pr_body(flow_repo, out)
+    line = next(x for x in body.splitlines() if x.startswith("- Added "))
+    assert "enforcement prose" in line and f"prose because {_code(_add([])['why_prose'])}" in line
+    assert "SECRET-CHECK-TEXT" not in body
+
+
+def test_why_prose_is_cleaned_and_cut(tmp_git, cfg):
+    a = _finished(tmp_git, gate_fail="unit")
+    why = "## ‮" + "W" * 300
+    checked = _checked(tmp_git, cfg, [_add([f"{a}#{SEQ}"], why_prose=why)])
+    assert checked.dropped == [] and checked.added[0][2] == "W" * REASON_MAX
 
 
 def test_apply_needs_every_source_to_resolve(tmp_git, cfg):

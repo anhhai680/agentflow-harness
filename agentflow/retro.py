@@ -63,8 +63,8 @@ from .gitops import (CommitRejected, GitError, NothingToCommit, add_worktree, bl
                      commit_lessons, git_state, head, push, tree_state)
 from .hitl import FACT_MAX, ResultError, clean_fact, raise_hitl
 from .lanes import READ_ONLY_NOTE, Executor, build_prompt
-from .lessons import (_LEADING, BODY_MAX, CORRELATION_NOTE, ENGINE_PREFIX, FILE_MAX, RUN_ERRORS, SOURCE, Lesson, effects,
-                      load, parse, read, render, run_logs, split_header)
+from .lessons import (_LEADING, BODY_MAX, CORRELATION_NOTE, ENFORCEMENTS, ENGINE_PREFIX, FILE_MAX, RUN_ERRORS, SOURCE,
+                      Lesson, effects, load, parse, read, render, run_logs, split_header)
 from .metrics import run_metrics
 from .pipeline import _ctx, _free_branch
 from .signals import COUNT_FAMILIES, RUNNER, aggregate_signals, parse_target, run_signals
@@ -394,7 +394,8 @@ PROPOSALS_MAX = 50  # entries of one proposal list that are looked at; the rest 
 SOURCES_MAX = 10  # sources of one proposal
 APPLIES_MAX = 20  # phases of one lesson's `applies`
 REF_MAX = 120  # characters of a source reference: a run id and a seq are far shorter
-REASON_MAX = 200  # characters of an expire's or a renew's reason
+REASON_MAX = 200  # characters of an expire's or a renew's reason, and of a prose add's `why_prose`
+CHECK_MAX = 160  # characters of a non-prose add's `check`: the backlog item's title holds it and fits `TITLE_MAX`
 SHOWN_MAX = 120  # characters of model text a `Dropped` line quotes
 PR_FILE = "pr.md"  # the pull request body, beside the digest in `runs/<run>/retro/`
 COMMIT_MESSAGE = "Update lessons from the retro of {n} runs."
@@ -410,7 +411,8 @@ _SCAN = 64 * 1024  # characters of one model string looked at before it is clean
 _INVISIBLE = ("Cc", "Cf")
 _LESSONS_KEYS = ("add", "expire", "renew")
 _ADD_FIELDS = {"title": (str, True), "body": (str, True), "sources": (list, True), "applies": (list, False),
-               "target": (str, False), "engine_candidate": (bool, False)}
+               "target": (str, False), "engine_candidate": (bool, False), "enforcement": (str, False),
+               "check": (str, False), "why_prose": (str, False)}
 _EXPIRE_FIELDS = {"id": (str, True), "reason": (str, False)}
 _RENEW_FIELDS = {"id": (str, True), "review_by": (str, True), "reason": (str, False)}
 _NOTE_FIELDS = {"text": (str, True), "sources": (list, True)}
@@ -436,7 +438,7 @@ class Checked:
     """What the runner keeps of a retro's proposals (`check_proposals`)."""
 
     lessons: list[Lesson]  # the pack's lessons after the change
-    added: list[tuple[Lesson, bool]]  # each new lesson, with its engine-candidate flag
+    added: list[tuple[Lesson, bool, str]]  # each new lesson, its engine-candidate flag and its `why_prose` ("" if not prose)
     expired: list[tuple[Lesson, str]]  # each removed lesson, with the reason given
     renewed: list[tuple[Lesson, str]]  # each lesson with its new `review_by`, with the reason given
     config_notes: list[Note]
@@ -694,7 +696,7 @@ def check_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config
     number = _next_number(repo, current)
     cache: dict[str, list[dict] | None] = {}
     per_run: list[dict[str, float]] | None = None
-    added: list[tuple[Lesson, bool]] = []
+    added: list[tuple[Lesson, bool, str]] = []
     for add in over(p.adds, "lessons to add"):
         label = f"- add {_shown(add.get('title'))}"
         if len(added) >= MAX_ADDS:
@@ -730,16 +732,30 @@ def check_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config
         if number > 9999:
             dropped.append(f"{label}: no lesson id is left (L-9999 is taken)")
             continue
+        enforcement = add.get("enforcement")
+        if enforcement not in ENFORCEMENTS:
+            dropped.append(f"{label}: enforcement {_shown(enforcement)} is not one of {', '.join(ENFORCEMENTS)}")
+            continue
+        why = ""
+        if enforcement == "prose":
+            why = _clean(add.get("why_prose") or "", REASON_MAX)
+            if not why:
+                dropped.append(f"{label}: a prose lesson must say why it cannot be a check (`why_prose`)")
+                continue
+        elif not _clean(add.get("check") or "", CHECK_MAX):
+            dropped.append(f"{label}: a {enforcement} lesson must say what check to build (`check`)")
+            continue
         if per_run is None:
             per_run = _digest_signals(repo, digest, today, full_suite=tuple(cfg.gate_sets.get("verify") or ()))
         lesson = Lesson(f"L-{number:04d}", title, body, tuple(applies), tuple(good),
-                        today + timedelta(days=REVIEW_DEFAULT_DAYS), target, _baseline(target, per_run, today))
+                        today + timedelta(days=REVIEW_DEFAULT_DAYS), target, _baseline(target, per_run, today),
+                        enforcement)
         if not _reads_back(lesson):
             dropped.append(f"{label}: it would not read back the same from the lessons file")
             continue
         number += 1
         titles.add(title.casefold())
-        added.append((lesson, add.get("engine_candidate") is True))
+        added.append((lesson, add.get("engine_candidate") is True, why))
 
     gone: dict[str, str] = {}
     for item in over(p.expires, "lessons to expire"):
@@ -798,7 +814,7 @@ def check_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config
     config_notes = notes(p.config_notes, "config note")
     engine_issues = notes(p.engine_issues, "engine issue")
     lessons = [dataclasses.replace(lesson, review_by=renewed[lesson.id][0]) if lesson.id in renewed else lesson
-               for lesson in current if lesson.id not in gone] + [lesson for lesson, _flag in added]
+               for lesson in current if lesson.id not in gone] + [lesson for lesson, _flag, _why in added]
     return Checked(
         lessons=lessons,
         added=added,
@@ -837,12 +853,13 @@ def _fenced(text: str) -> list[str]:
     return [fence, text.rstrip("\n"), fence]
 
 
-def _lesson_line(lesson: Lesson, candidate: bool) -> str:
+def _lesson_line(lesson: Lesson, candidate: bool, why_prose: str) -> str:
     applies = ", ".join(lesson.applies) or "every phase"
+    because = f", prose because {_code(why_prose)}" if lesson.enforcement == "prose" else ""
     return (f"- Added {_code(lesson.id)} {_code(lesson.title)}: {_code(lesson.body)} Target {_code(lesson.target)}, "
             f"baseline {lesson.baseline or 'none'}, applies to {applies}, review by "
             f"{lesson.review_by.isoformat() if lesson.review_by else '-'}. Sources: {_refs(list(lesson.sources))}. "
-            f"engine candidate: {'yes' if candidate else 'no'}")
+            f"engine candidate: {'yes' if candidate else 'no'}, enforcement {lesson.enforcement}{because}")
 
 
 def _because(reason: str) -> str:
@@ -860,7 +877,7 @@ def pr_body(repo: Path, cfg: Config, digest: Digest, checked: Checked, today: da
     if digest.truncated:
         lines += ["", f"The digest left out {digest.truncated} evidence entries to fit `memory.digest_tokens`."]
     table = views.lessons_table(views.lessons_view(repo, cfg, today))
-    changes = [_lesson_line(lesson, flag) for lesson, flag in checked.added]
+    changes = [_lesson_line(lesson, flag, why) for lesson, flag, why in checked.added]
     for lesson, reason in checked.expired:
         sources = f" Sources: {_refs(list(lesson.sources))}." if lesson.sources else ""
         changes.append(f"- Expired {_code(lesson.id)} {_code(lesson.title)}: {_because(reason)}.{sources}")
@@ -1196,7 +1213,7 @@ class _Retro:
                              "(`.gitignore`) on the branch the retro forked from?")
         except GitError as exc:
             return self.stop(f"{pack.LESSONS_FILE} could not be committed: {exc}")
-        run.emit("lessons_committed", key=KEY, sha=sha, added=[lesson.id for lesson, _flag in checked.added],
+        run.emit("lessons_committed", key=KEY, sha=sha, added=[lesson.id for lesson, _flag, _why in checked.added],
                  expired=[lesson.id for lesson, _reason in checked.expired],
                  renewed=[lesson.id for lesson, _reason in checked.renewed])
         if git_state(worktree, branch) != shared:
