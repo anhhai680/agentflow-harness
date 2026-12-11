@@ -14,6 +14,7 @@ import pytest
 from azure_fixture import setup
 from conftest import run_git
 from fake_ado import FakeAdo
+from test_azure_boards_run import boards_ship
 from test_azure_ci_run import FAILED_TASK, FIX, FIXED, QUICK, kinds, patches, pushed, seq
 from test_azure_repos_run import PULL, assert_no_leaks, head_of, only_pr, to_ship
 from test_ci import go
@@ -83,7 +84,7 @@ def test_person_pushes_after_state_read(flow_repo, ado, monkeypatch, tmp_path):
     real = AzureForge.merge
     moved = []
 
-    def pushing(self, wt, url, sha, method, title, number, trailer):
+    def pushing(self, wt, url, sha, method, title, number, trailer, **options):
         clone = tmp_path / "person"
         run_git(tmp_path, "clone", "-q", str(flow_repo.origin), str(clone))
         for name, value in (("user.name", "Person"), ("user.email", "person@example.com"), ("commit.gpgsign", "false")):
@@ -94,7 +95,7 @@ def test_person_pushes_after_state_read(flow_repo, ado, monkeypatch, tmp_path):
         run_git(clone, "commit", "-q", "-m", "a person pushes")
         run_git(clone, "push", "-q", "origin", moved_branch[0])
         moved.append(run_git(clone, "rev-parse", "HEAD").strip())
-        return real(self, wt, url, sha, method, title, number, trailer)
+        return real(self, wt, url, sha, method, title, number, trailer, **options)
 
     moved_branch: list[str] = []
     monkeypatch.setattr(AzureForge, "merge", pushing)
@@ -216,7 +217,7 @@ def test_resume_after_completion_counts_as_merged(flow_repo, ado, monkeypatch):
     monkeypatch.setattr(ci_lane.claim_sync, "release_merged",
                         lambda cfg, repo, fetch=False: released.append((fetch, run.refresh()["status"])))
 
-    def crashing(self, wt, url, sha, method, title, number, trailer):
+    def crashing(self, wt, url, sha, method, title, number, trailer, **options):
         conn, token, repo_id, pr_id = self._open(url)
         forge_azure.ado_http.request(
             conn, token, "PATCH", ["git", "repositories", repo_id, "pullrequests", str(pr_id)],
@@ -324,3 +325,44 @@ def test_pending_past_timeout_is_ci_failed(flow_repo, ado, monkeypatch):
         f"CI did not settle within 0.05 minutes: Azure's policies are still evaluating {pushed(run)[:12]}.")
     assert state.completions == [] and not kinds(run, "merge_requested", "auto_merge_waiting")
     assert_no_leaks(flow_repo, ado)
+
+
+# ------------------------------------------------------------------ linked work items (issue-160, slice A6)
+
+
+def completed_with_item(flow_repo, ado, monkeypatch, *, kind="User Story", boards_patch=None, backlog_claims=False):
+    """A feature run from work item 42 whose lane merges on Azure Repos; returns the completion bodies sent."""
+    patch = {**merging(), "tracker": {"kind": "azure_boards"}, "backlog": {"claims": backlog_claims}}
+    if boards_patch is not None:
+        patch["azure_boards"] = boards_patch
+    setup(flow_repo, monkeypatch, ado, patch=patch)
+    repos = ado.repos(head=head_of(flow_repo))
+    repos.publish_rebuilds = True
+    repos.add_policy("ci", results=("succeeded",))
+    ado.boards().add_item(42, kind=kind, state="New")
+    run, status = boards_ship(flow_repo, {"module": "demo", "issue": "AB#42"})
+    assert status == "done", stop(run)
+    assert kinds(run, "pr_merged")
+    return repos.completions
+
+
+def test_auto_merge_completes_work_items(flow_repo, ado, monkeypatch):
+    bodies = completed_with_item(flow_repo, ado, monkeypatch)
+    assert [b["completionOptions"]["transitionWorkItems"] for b in bodies] == [True]
+
+
+def test_auto_merge_leaves_work_items_when_complete_on_merge_is_off(flow_repo, ado, monkeypatch):
+    bodies = completed_with_item(flow_repo, ado, monkeypatch, boards_patch={"complete_on_merge": False})
+    assert [b["completionOptions"]["transitionWorkItems"] for b in bodies] == [False]
+
+
+def test_auto_merge_leaves_an_epic_alone(flow_repo, ado, monkeypatch):
+    bodies = completed_with_item(flow_repo, ado, monkeypatch, kind="Epic")
+    assert [b["completionOptions"]["transitionWorkItems"] for b in bodies] == [False]
+
+
+def test_auto_merge_without_boards_leaves_work_items_alone(flow_repo, ado, monkeypatch):
+    state = prepare(flow_repo, ado, monkeypatch)
+    run, status = to_ship(flow_repo)
+    assert status == "done", stop(run)
+    assert [b["completionOptions"]["transitionWorkItems"] for b in state.completions] == [False]

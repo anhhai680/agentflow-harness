@@ -4253,6 +4253,102 @@ def test_validate_boards_on_github(tmp_cfg):
     assert len([i for i in found if i.level == "warning"]) == warned
 
 
+_BOARDS = {"tracker": {"kind": "azure_boards"}, "azure_boards": {"project": "Fabrikam"},
+           "autonomy": {"residual_findings": "carry"}}
+_TAG_MESSAGE = ("must be text of at most 100 characters with no ';', no control character and no leading or "
+                "trailing space")
+_TAG_EMPTY_MESSAGE = "must not be empty while backlog.claims is on: on Azure Boards the tag is the claim"
+_EPIC_MESSAGE = ("must be a list of at most 20 distinct names, each 1 to 128 characters with no control character")
+_STATE_MESSAGE = 'must be "" or 1 to 128 characters with no control character'
+_BOARDS_BAD = {
+    "in_progress_tag": ["a;b", " lead", "trail ", "x" * 101, "tab\there", 3],
+    "epic_types": [["Epic"] * 2, ["epic", "EPIC"], [""], ["x" * 129], [f"t{i}" for i in range(21)], "Epic", [3],
+                   ["bad\nname"]],
+    "state_on_start": ["x" * 129, "a\nb", 5],
+    "complete_on_merge": ["yes", 1, "false"],
+}
+
+
+def _boards_issues(tmp_cfg, key: str, value, tracker: bool = True, extra: dict | None = None) -> list[Issue]:
+    patch = {**(_BOARDS if tracker else {}), **(extra or {})}
+    patch["azure_boards"] = {**patch.get("azure_boards", {}), key: value}
+    return _integration_issues(_validated(tmp_cfg, patch), f"azure_boards.{key}", "error")
+
+
+def test_boards_defaults_load(tmp_cfg):
+    from agentflow.config import AzureBoardsPolicy
+
+    cfg = load_config(tmp_cfg())
+    assert cfg.azure_boards == AzureBoardsPolicy("agentflow:in-progress", ("Epic", "Feature"), "", True)
+
+
+@pytest.mark.parametrize("bad", _BOARDS_BAD["in_progress_tag"])
+def test_in_progress_tag_invalid(tmp_cfg, bad):
+    found = _boards_issues(tmp_cfg, "in_progress_tag", bad)
+    assert [i.message for i in found] == [_TAG_MESSAGE]
+
+
+def test_empty_tag_is_an_error_with_claims_on_and_fine_with_claims_off(tmp_cfg):
+    found = _boards_issues(tmp_cfg, "in_progress_tag", "")
+    assert [i.message for i in found] == [_TAG_EMPTY_MESSAGE]
+    off = _boards_issues(tmp_cfg, "in_progress_tag", "", extra={"backlog": {"claims": False}})
+    assert off == []
+
+
+def test_valid_boards_values_pass(tmp_cfg):
+    boards = {"in_progress_tag": "t" * 100, "epic_types": ["Epic", "Initiative", "Épic"], "state_on_start": "Active",
+              "complete_on_merge": False}
+    found = _validated(tmp_cfg, {**_BOARDS, "azure_boards": {"project": "Fabrikam", **boards}})
+    assert [i for i in found if i.path.startswith("azure_boards.") and i.path != "azure_boards.project"] == []
+    assert _integration_issues(_validated(tmp_cfg, {**_BOARDS, "azure_boards": {"project": "Fabrikam", "epic_types": []}}),
+                               "azure_boards.epic_types") == []
+
+
+@pytest.mark.parametrize("bad", _BOARDS_BAD["epic_types"])
+def test_epic_types_invalid(tmp_cfg, bad):
+    assert [i.message for i in _boards_issues(tmp_cfg, "epic_types", bad)] == [_EPIC_MESSAGE]
+
+
+def test_epic_types_distinct_by_unicode_case_folding(tmp_cfg):
+    # "ß" casefolds to "ss", and a precomposed and a decomposed "é" are the same name
+    for pair in (["Straße", "STRASSE"], ["é", "é"]):
+        assert [i.message for i in _boards_issues(tmp_cfg, "epic_types", pair)] == [_EPIC_MESSAGE]
+
+
+@pytest.mark.parametrize("bad", _BOARDS_BAD["state_on_start"])
+def test_state_on_start_invalid(tmp_cfg, bad):
+    assert [i.message for i in _boards_issues(tmp_cfg, "state_on_start", bad)] == [_STATE_MESSAGE]
+
+
+def test_complete_on_merge_must_be_bool(tmp_cfg):
+    for bad in _BOARDS_BAD["complete_on_merge"]:
+        assert [i.message for i in _boards_issues(tmp_cfg, "complete_on_merge", bad)] == ["must be true or false"]
+
+
+def test_boards_keys_not_checked_on_a_github_tracker(tmp_cfg):
+    for key, values in _BOARDS_BAD.items():
+        for bad in values:
+            found = _validated(tmp_cfg, {"azure_boards": {key: bad}})
+            assert [i for i in found if i.path == f"azure_boards.{key}"] == [], (key, bad)
+    assert _boards_issues(tmp_cfg, "in_progress_tag", "", tracker=False) == []
+
+
+def test_bad_boards_value_loads_as_default(tmp_cfg):
+    cfg = load_config(tmp_cfg({"azure_boards": {"complete_on_merge": "yes", "in_progress_tag": 3,
+                                                  "epic_types": "Epic", "state_on_start": 5}}))
+    assert cfg.azure_boards.complete_on_merge is True
+    assert cfg.azure_boards.in_progress_tag == "agentflow:in-progress"
+    assert cfg.azure_boards.epic_types == ("Epic", "Feature")
+    assert cfg.azure_boards.state_on_start == ""
+
+
+def test_boards_values_load(tmp_cfg):
+    cfg = load_config(tmp_cfg({"azure_boards": {"in_progress_tag": "wip", "epic_types": ["Epic"],
+                                                  "state_on_start": "Active", "complete_on_merge": False}}))
+    assert (cfg.azure_boards.in_progress_tag, cfg.azure_boards.epic_types, cfg.azure_boards.state_on_start,
+            cfg.azure_boards.complete_on_merge) == ("wip", ("Epic",), "Active", False)
+
+
 def test_validate_keychain_tool_missing(tmp_cfg, monkeypatch, tmp_path):
     _user(azure=True, connections=[{"url": "https://dev.azure.com/acme", "token": "keychain"},
                                    {"url": "https://dev.azure.com/other", "token": "env:AZ_TOKEN"}])

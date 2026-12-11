@@ -302,6 +302,18 @@ def test_sweep_settles_after_switch_on(cflow, gh):
     assert len(calls(gh)) == before and len(kinds(run, "host_write_done")) == 2
 
 
+@pytest.mark.parametrize("kind, want", [
+    ("network", integrations_run.REASON_UNREACHABLE),
+    ("server", integrations_run.REASON_UNREACHABLE),
+    ("throttled", integrations_run.REASON_UNREACHABLE),
+    ("auth", integrations_run.REASON_REFUSED),
+])
+def test_reason_for_ado_errors(kind, want):
+    from agentflow.ado_http import AdoError
+
+    assert integrations_run.reason_for(AdoError(kind)) == want
+
+
 def test_sweep_failure_is_recorded_hourly(cflow, gh, monkeypatch):
     cfg, root, run = owing(cflow)
     github(True)

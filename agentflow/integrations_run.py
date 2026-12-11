@@ -86,6 +86,21 @@ def connection_for(repo: Path, cfg: Config) -> Connection | None:
         return None
 
 
+def boards_project(repo: Path, cfg: Config) -> str:
+    """The Azure DevOps project a run's work items live in: `origin`'s project on an `azure_repos` forge, else
+    `azure_boards.project` for an `azure_boards` tracker, else `""` (also when the value is not a non-empty string).
+    It reads no token."""
+    hosts = cfg.hosts
+    if hosts.forge == "azure_repos":
+        remote = forge.Remote.parse(_origin_url(repo))
+        return remote.project if remote is not None and remote.host == forge.AZURE_REPOS else ""
+    if hosts.tracker == "azure_boards":
+        block = cfg.merged.get("azure_boards")
+        project = block.get("project") if isinstance(block, dict) else None
+        return project if isinstance(project, str) else ""
+    return ""
+
+
 def parked(cfg: Config, repo: Path) -> Parked | None:
     """Why `repo` is parked (`integrations.verdict` of its pair, the user file's switches now and its connection), or
     None when it is usable. It fails closed: a `LayerError` from `switches()` propagates."""
@@ -120,6 +135,18 @@ def github_off(cfg: Config, run: Run | None = None) -> bool:
     else:
         hosts = getattr(cfg, "hosts", integrations.GITHUB_ONLY)
     return hosts.forge == "github" and not getattr(cfg, "switches", integrations.DEFAULT_SWITCHES).github
+
+
+def azure_off(cfg: Config, run: Run | None = None) -> bool:
+    """An Azure Boards tracker's writes are owed: the tracker is `azure_boards` (the `run`'s recorded pair, else `cfg`'s)
+    and `cfg`'s switch for Azure DevOps is off. As `github_off`, it reads the loaded switches."""
+    if run is not None:
+        from agentflow import config_trust  # here: it imports config, which imports this module
+
+        hosts = config_trust.run_hosts(run)
+    else:
+        hosts = getattr(cfg, "hosts", integrations.GITHUB_ONLY)
+    return hosts.tracker == "azure_boards" and not getattr(cfg, "switches", integrations.DEFAULT_SWITCHES).azure_devops
 
 
 def owe(run: Run, host: str, what: str, target: str, **extra: str) -> None:
@@ -170,6 +197,8 @@ def reason_for(exc: BaseException) -> str:
         return REASON_UNREACHABLE
     if isinstance(exc, claims.Lost):
         return REASON_MOVED
+    if isinstance(exc, forge.HostError) and getattr(exc, "kind", None) in ("network", "server", "throttled"):
+        return REASON_UNREACHABLE  # an Azure call that may work later (`ado_http.AdoError.kind`)
     if isinstance(exc, claims.ClaimError | forge.HostError):
         return REASON_REFUSED
     return REASON_OTHER
@@ -188,7 +217,7 @@ def _failure_due(events: list[dict], key: tuple, now: datetime) -> bool:
 def _do(cfg: Config, run: Run, event: dict) -> None:
     """Make one owed write. Raises what the write raises."""
     what, target = event.get("what"), str(event.get("target"))
-    if what == "claim_release":
+    if what in ("claim_release", "boards_claim_release"):
         from agentflow import claim_sync
 
         claim_sync.release_owed(cfg, run, str(event.get("reason") or "released"))

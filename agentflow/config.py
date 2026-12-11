@@ -498,6 +498,16 @@ class IssuePolicy:
     lane_labels: dict[str, str] = field(default_factory=lambda: {"bug": "bug"})  # issue label: lane, first match wins
 
 
+@dataclass(frozen=True)
+class AzureBoardsPolicy:
+    """What a run started from an Azure Boards work item does there (issue-160). A wrong-typed value loads as its
+    default, so a pack that never uses Boards cannot fail to load; `validate` names the wrong value."""
+    in_progress_tag: str = "agentflow:in-progress"  # the tag a run puts on its work item; it is the claim on Boards
+    epic_types: tuple[str, ...] = ("Epic", "Feature")  # a work item of one of these types gets a mention, never a close
+    state_on_start: str = ""  # "" leaves the work item's state alone when a run starts
+    complete_on_merge: bool = True  # a merged PR also completes the work item (Azure Repos completion)
+
+
 VULN_SOURCES = ("dependabot", "")
 SHELL_FAILURE_EXITS = (126, 127)  # the shell's "found but cannot run" and "not found": never a scanner's own answer
 DEPENDENCY_FILES = (
@@ -812,6 +822,7 @@ class Config:
     merged: dict = field(default_factory=dict)  # the layers merged, before `@` resolution (`raw` is after it)
     layer_origins: dict[tuple[str, ...], str] = field(default_factory=dict)  # each leaf of `merged`: its layer's name
     issues: IssuePolicy = field(default_factory=IssuePolicy)  # what a run started from an issue does on GitHub
+    azure_boards: AzureBoardsPolicy = field(default_factory=AzureBoardsPolicy)  # what a run from a work item does on Azure Boards
     vuln: VulnPolicy = field(default_factory=VulnPolicy)  # the vuln lane: where its alerts come from and what it may touch
     policy: Policy = field(default_factory=Policy)  # the obligations a finished run must show evidence for
     route: Route = field(default_factory=Route)  # how much ceremony a run's route gets (`route.py` reads it)
@@ -1802,6 +1813,52 @@ def _build_policy(policy: dict, disabled: tuple[str, ...]) -> Policy:
     return Policy(enforce=_optional(policy, "enforce", "policy", str, "report"), obligations=out, disabled=disabled)
 
 
+BOARDS_TAG_MAX = 100
+BOARDS_NAME_MAX = 128
+BOARDS_EPIC_TYPES_MAX = 20
+
+
+def _has_control(text: str) -> bool:
+    return any(unicodedata.category(char) == "Cc" for char in text)
+
+
+def boards_tag_ok(value: object) -> bool:
+    """`azure_boards.in_progress_tag` apart from the claims rule: text of at most 100 characters with no ';' (Azure's
+    tag separator), no control character and no leading or trailing space. "" passes here."""
+    return (isinstance(value, str) and len(value) <= BOARDS_TAG_MAX and ";" not in value and not _has_control(value)
+            and value == value.strip(" "))
+
+
+def boards_epic_types_ok(value: object) -> bool:
+    """`azure_boards.epic_types`: at most 20 names, each 1 to 128 characters with no control character, distinct once
+    normalised (NFC) and case-folded."""
+    if not isinstance(value, list) or len(value) > BOARDS_EPIC_TYPES_MAX:
+        return False
+    if not all(isinstance(name, str) and 1 <= len(name) <= BOARDS_NAME_MAX and not _has_control(name) for name in value):
+        return False
+    return len({unicodedata.normalize("NFC", name).casefold() for name in value}) == len(value)
+
+
+def boards_state_ok(value: object) -> bool:
+    """`azure_boards.state_on_start`: "" or 1 to 128 characters with no control character."""
+    return isinstance(value, str) and len(value) <= BOARDS_NAME_MAX and not _has_control(value)
+
+
+def _boards_policy(block: object) -> AzureBoardsPolicy:
+    """The `azure_boards` block, leniently: a value of the wrong type or shape keeps its default (`validate` names it)."""
+    default = AzureBoardsPolicy()
+    if not isinstance(block, dict):
+        return default
+    tag, types = block.get("in_progress_tag"), block.get("epic_types")
+    state, complete = block.get("state_on_start"), block.get("complete_on_merge")
+    return AzureBoardsPolicy(
+        in_progress_tag=tag if boards_tag_ok(tag) else default.in_progress_tag,
+        epic_types=tuple(types) if boards_epic_types_ok(types) else default.epic_types,
+        state_on_start=state if boards_state_ok(state) else default.state_on_start,
+        complete_on_merge=complete if isinstance(complete, bool) else default.complete_on_merge,
+    )
+
+
 def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, ...] = ()) -> Config:
     origins: dict[str, str] = {}
     raw = _resolve(merged, "", merged, (), origins)
@@ -1901,6 +1958,7 @@ def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, .
             sync_lane=_optional(issues, "sync_lane", "issues", str, "feature"),
             lane_labels=_string_map(issues.get("lane_labels", {"bug": "bug"}), "issues.lane_labels"),
         ),
+        azure_boards=_boards_policy(raw.get("azure_boards")),
         vuln=VulnPolicy(
             source=_optional(vuln, "source", "vuln", str, "dependabot"),
             min_severity=_optional(vuln, "min_severity", "vuln", str, "low"),
@@ -3874,6 +3932,7 @@ class _Validator:
                 self.error("autonomy.residual_findings", integrations.NOT_YET_FINDINGS)
             if cfg.issues.sync_label:
                 self.add("note", "issues.sync_label", integrations.NOTE_NO_CARDS)
+            self.boards_keys()
         # ci.auto_merge and ci.keep_mergeable are allowed on Azure Repos (A5); the vuln keys are checked beside `vuln`
 
     def host_keys(self) -> None:
@@ -3891,6 +3950,28 @@ class _Validator:
                           or ".." in project):
             self.error("azure_boards.project", "must be 1 to 64 characters with no control character, slash, "
                        "backslash or '..'")
+
+    def boards_keys(self) -> None:
+        """The four `azure_boards` policy keys (issue-160), read raw from the merged layers and checked only for an
+        Azure Boards tracker; the loader keeps a bad value's default so a GitHub pack never fails to load."""
+        block = self.cfg.merged.get("azure_boards")
+        if not isinstance(block, dict):
+            return
+        tag = block.get("in_progress_tag")
+        if tag is not None and not boards_tag_ok(tag):
+            self.error("azure_boards.in_progress_tag", "must be text of at most 100 characters with no ';', no "
+                       "control character and no leading or trailing space")
+        elif tag == "" and self.cfg.backlog.claims:
+            self.error("azure_boards.in_progress_tag", "must not be empty while backlog.claims is on: on Azure "
+                       "Boards the tag is the claim")
+        if block.get("epic_types") is not None and not boards_epic_types_ok(block["epic_types"]):
+            self.error("azure_boards.epic_types", "must be a list of at most 20 distinct names, each 1 to 128 "
+                       "characters with no control character")
+        if block.get("state_on_start") is not None and not boards_state_ok(block["state_on_start"]):
+            self.error("azure_boards.state_on_start", 'must be "" or 1 to 128 characters with no control character')
+        complete = block.get("complete_on_merge")
+        if complete is not None and not isinstance(complete, bool):
+            self.error("azure_boards.complete_on_merge", "must be true or false")
 
     def user_connections(self) -> list:
         """The user file's valid connections, the ones a run would use; none when the user file cannot be read (the

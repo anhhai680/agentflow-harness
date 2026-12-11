@@ -52,6 +52,12 @@ def method(cfg: Config) -> str:
     return cfg.ci.get("merge_method") or DEFAULT_METHOD
 
 
+def transition(tracker: str, complete_on_merge: bool, work_item: str | None, epic: bool) -> bool:
+    """True when the completion should also complete the linked work item: the tracker is Azure Boards, the pack lets a
+    merge complete it, the run has a work item, and it is not an epic (a relation never completes one)."""
+    return tracker == "azure_boards" and complete_on_merge is True and bool(work_item) and not epic
+
+
 def eligibility(
     cfg: Config, events: list[dict], lane: str, security: bool, vuln_paths: list[str]
 ) -> str | None:

@@ -7,11 +7,17 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.68] - 2026-12-11
+## [3.69] - 2026-12-11
 
 ### Added
 
 - `docs/feature-map.md`: the 40 operator-facing features, each with its commands, tabs, how to see it work and its code, checked against the real parser, the dashboard tabs and the repository by `test_feature_map.py`.
+
+## [3.68] - 2026-12-11
+
+### Added
+
+- Azure Boards: `agentflow run <lane> --issue N` (or `--work-item N`) reads work item N, claims it on the item (the `azure_boards.in_progress_tag` tag and its in-progress state, under a revision test), keeps one progress comment current at every phase, links the PR, completes it on an Azure Repos auto-merge (`azure_boards.complete_on_merge`), and releases it at the end or at the PR's merge; `agentflow backlog release --work-item N` frees one by hand (#160).
 
 ## [3.67] - 2026-12-11
 

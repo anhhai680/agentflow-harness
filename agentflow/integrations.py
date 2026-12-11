@@ -67,7 +67,6 @@ PARKED_LINE: dict[str, str] = {
 NO_CONNECTION_LINE = (
     "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
 )
-NOT_YET_ISSUE = "Reading Azure Boards work items arrives in a later release."
 BOTH_OFF = "At least one integration must stay on."
 NOT_YET_FINDINGS = "Filing findings as Azure Boards work items arrives in a later release; use `human` or `carry`."
 AZURE_VULN_LANE = "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on Azure Repos."
@@ -110,7 +109,7 @@ def needs(hosts: Hosts) -> frozenset[str]:
 
 
 def verdict(hosts: Hosts, switches: Switches, connection: Connection | None) -> Usable | Parked:
-    """Usable, or the parked line that says why not. Never looks at `not_yet`."""
+    """Usable, or the parked line that says why not."""
     wanted = needs(hosts)
     for host in HOSTS:
         if host in wanted and not getattr(switches, host):
@@ -118,14 +117,6 @@ def verdict(hosts: Hosts, switches: Switches, connection: Connection | None) -> 
     if "azure_devops" in wanted and connection is None:
         return Parked("azure_devops", NO_CONNECTION_LINE)
     return Usable()
-
-
-def not_yet(hosts: Hosts, issue: bool) -> str | None:
-    """The line for a pair this release does not run yet (`--issue` on an Azure Boards tracker); callers ask only
-    after `verdict` is `Usable`."""
-    if hosts.tracker == "azure_boards" and issue:
-        return NOT_YET_ISSUE
-    return None
 
 
 class Tie(ValueError):
@@ -350,14 +341,13 @@ def pending(events: Sequence[dict]) -> list[dict]:
 
 
 class UnbuiltTracker:
-    """The `tracker.Tracker` for `azure_boards` until a later slice builds it. It touches nothing.
+    """The part of `tracker.Tracker` for `azure_boards` that no slice has built yet: the issue listing and status reads
+    (slice A7) and filing findings (slice A8). It touches nothing. `tracker_azure.AzureTracker` inherits it and adds the
+    rest (issue-160).
 
     A caller that writes checks `isinstance(tracker, UnbuiltTracker)` first and records `tracker_unsupported`."""
 
     name = "azure_boards"
-
-    def issue(self, repo: Path, number: str) -> dict:
-        raise HostError(NOT_YET_ISSUE)
 
     def issue_state(self, repo: Path, number: str) -> Any:
         return None
@@ -368,23 +358,5 @@ class UnbuiltTracker:
     def open_issues(self, repo: Path, label: str | None, limit: int) -> tuple[Any, bool]:
         return [], False
 
-    def add_label(self, repo: Path, number: str, label: str) -> None:
-        return None
-
-    def remove_label(self, repo: Path, number: str, label: str) -> None:
-        return None
-
-    def create_label(self, repo: Path, label: str, description: str | None = None) -> None:
-        return None
-
-    def comment(self, repo: Path, number: str, body_file: Path) -> None:
-        return None
-
-    def link_pr(self, repo: Path, number: str, url: str) -> str:
-        return ""
-
     def create_issue(self, repo: Path, title: str, body_file: Path, labels: Sequence[str]) -> str:
         raise HostError(NOT_YET_FINDINGS)
-
-    def closing_line(self, number: str, epic: bool) -> str:
-        return ""

@@ -28,6 +28,7 @@ USER_ID = "3b2a1c0d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"  # the authenticated user: the 
 OTHER_USER = (
     "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"  # someone else, for a test of a PR or a thread that is not the runner's
 )
+DISPLAY_NAME = "Dana Lee"  # the authenticated user's `providerDisplayName`: the author of the runner's Boards comments
 PROJECT_ID = "5e2d4a7c-8b1f-4c3d-9e6a-7f0b1c2d3e4f"  # the project's id, which the repository `GET` reports
 GIT_PREFIX = "/contoso/Fabrikam/_git/repo/"  # where `FakeAdo.serve_git` serves its repository
 DESCRIPTION_UNITS = 4000 # Azure's limit on a pull request description, in UTF-16 code units
@@ -255,7 +256,7 @@ class ReposState:
         if len(parts) < 3 or parts[0] != "" or parts[1] != self.org:
             return None
         if parts[2:] == ["_apis", "connectionData"] and method == "GET":
-            return _Reply(200, {"authenticatedUser": {"id": USER_ID}})
+            return _Reply(200, {"authenticatedUser": {"id": USER_ID, "providerDisplayName": DISPLAY_NAME}})
         if len(parts) < 5 or parts[2] != self.project or parts[3] != "_apis":
             return None
         with self._lock:
@@ -683,11 +684,208 @@ class ReposState:
         return _Reply(404, {"message": "no such comment"})
 
 
+_STATES = [("New", "Proposed"), ("Active", "InProgress"), ("Resolved", "Resolved"), ("Closed", "Completed")]
+COMMENT_DATE = "2026-12-11T14:20:00Z"
+
+
+class BoardsState:
+    """The stateful Azure Boards routes of `FakeAdo.boards` (issue-160, slice A6; spec C9): work items with a `rev`,
+    JSON Patch under a `test /rev` guard, a type's states, and the comments of an item. A test reads `items`,
+    `comments`, `patches`, `posts` and `edits` back, and scripts a person's edit (`remove_tag`, `delete_comment`), a
+    failure (`fail`) and a race (`before_patch`)."""
+
+    def __init__(self, org: str, project: str) -> None:
+        self.org, self.project = org, project
+        self.items: dict[int, dict[str, Any]] = {}  # by number; each has `rev`, `fields` and `relations`
+        self.states: dict[str, list[tuple[str, str]]] = {kind: list(_STATES) for kind in ("User Story", "Bug", "Epic", "Feature")}
+        self.comments: dict[int, list[dict[str, Any]]] = {}  # by number, in creation order
+        self.patches: list[tuple[int, list]] = []  # each item patch body, as sent, applied or refused
+        self.posts: list[tuple[int, str]] = []  # (number, text) of each comment posted
+        self.edits: list[tuple[int, int, str]] = []  # (number, comment id, text) of each comment edited
+        self.before_patch: Callable[[int], None] | None = None  # called under no lock just before a patch is applied
+        self.conflict_status = 412  # the reply to a failed `test /rev`
+        self._fails: list[list[Any]] = []  # [method, lower-cased route prefix, status, times left]
+        self._next_comment = 1
+        self._lock = threading.RLock()
+
+    # ------------------------------------------------------------------ for a test to script
+
+    def add_item(
+        self,
+        number: int,
+        *,
+        kind: str = "User Story",
+        state: str = "New",
+        tags: str = "",
+        title: str = "Login with SSO",
+        fields: dict[str, Any] | None = None,
+        relations: list | None = None,
+    ) -> dict[str, Any]:
+        """Add work item `number` at revision 1; `fields` are added over the standard ones."""
+        with self._lock:
+            standard = {
+                "System.WorkItemType": kind,
+                "System.State": state,
+                "System.Tags": tags,
+                "System.Title": title,
+                "System.TeamProject": self.project,
+            }
+            item = {"rev": 1, "fields": {**standard, **(fields or {})}, "relations": list(relations or [])}
+            self.items[number] = item
+            return item
+
+    def fail(self, method: str, route_prefix: str, status: int, times: int = 1) -> None:
+        """Answer the next `times` `method` calls whose route (the path after `/_apis/`, compared case-insensitively)
+        starts with `route_prefix` with `status` (a 5xx, a 401, or 0 for a dropped connection)."""
+        with self._lock:
+            self._fails.append([method.upper(), route_prefix.lower(), status, times])
+
+    def delete_comment(self, number: int, comment_id: int) -> None:
+        """A person deletes a comment: it stays in the list with `isDeleted` true."""
+        with self._lock:
+            for comment in self.comments.get(number, []):
+                if comment["id"] == comment_id:
+                    comment["isDeleted"] = True
+
+    def remove_tag(self, number: int, tag: str) -> None:
+        """A person removes `tag` from the item's tags in the web UI: the revision goes up."""
+        with self._lock:
+            item = self.items[number]
+            kept = [part.strip() for part in item["fields"].get("System.Tags", "").split(";") if part.strip() != tag]
+            item["fields"]["System.Tags"] = "; ".join(kept)
+            item["rev"] += 1
+
+    # ------------------------------------------------------------------ the routes
+
+    def handle(self, method: str, path: str, query: str, text: str) -> _Reply | None:
+        """The reply for one request, or None when no route here matches (the fake then answers 404)."""
+        parts = [unquote(part) for part in path.split("/")]
+        if len(parts) < 3 or parts[0] != "" or parts[1] != self.org:
+            return None
+        if parts[2:] == ["_apis", "connectionData"] and method == "GET":
+            return _Reply(200, {"authenticatedUser": {"id": USER_ID, "providerDisplayName": DISPLAY_NAME}})
+        if len(parts) < 6 or parts[2] != self.project or parts[3] != "_apis" or parts[4] != "wit":
+            return None
+        route = parts[5:]
+        failed = self._failure(method, "wit/" + "/".join(route))
+        if failed is not None:
+            return failed
+        kind = route[0].lower()
+        if kind == "workitems" and len(route) == 2 and route[1].isdecimal():
+            return self._item(method, int(route[1]), text)
+        if kind == "workitems" and len(route) >= 3 and route[1].isdecimal() and route[2] == "comments":
+            return self._comments(method, int(route[1]), route[3:], parse_qs(query), text)
+        if kind == "workitemtypes" and len(route) == 3 and route[2] == "states" and method == "GET":
+            if route[1] not in self.states:
+                return _Reply(404, {"message": "no such work item type"})
+            rows = [{"name": name, "category": category} for name, category in self.states[route[1]]]
+            return _Reply(200, {"count": len(rows), "value": rows})
+        return None
+
+    def _failure(self, method: str, route: str) -> _Reply | None:
+        with self._lock:
+            for failure in self._fails:
+                if failure[0] == method and failure[3] > 0 and route.lower().startswith(failure[1]):
+                    failure[3] -= 1
+                    return _Reply(failure[2], {"message": "scripted failure"})
+        return None
+
+    def _reply_for(self, number: int) -> dict[str, Any]:
+        item = self.items[number]
+        fields = {**item["fields"], "System.Rev": item["rev"]}
+        url = f"http://127.0.0.1/{self.org}/{self.project}/_apis/wit/workItems/{number}"
+        return {"id": number, "rev": item["rev"], "fields": fields, "relations": list(item["relations"]), "url": url}
+
+    def _item(self, method: str, number: int, text: str) -> _Reply:
+        if method == "GET":
+            with self._lock:
+                return _Reply(200, self._reply_for(number)) if number in self.items else _Reply(404, {"message": "gone"})
+        if method != "PATCH":
+            return _Reply(404, {"message": "no scripted reply"})
+        try:
+            ops = json.loads(text)
+        except ValueError:
+            ops = None
+        if not isinstance(ops, list) or not all(isinstance(op, dict) for op in ops):
+            return _Reply(400, {"message": "a JSON Patch is a list of operations"})
+        with self._lock:
+            self.patches.append((number, ops))
+        if self.before_patch is not None:
+            self.before_patch(number)  # outside the lock: the hook edits the item through the public methods
+        with self._lock:
+            if number not in self.items:
+                return _Reply(404, {"message": "gone"})
+            item = self.items[number]
+            fields, relations = dict(item["fields"]), list(item["relations"])
+            for op in ops:
+                path, name = op.get("path"), op.get("op")
+                if not isinstance(path, str) or name not in ("test", "add", "replace", "remove"):
+                    return _Reply(400, {"message": "bad operation"})
+                if path == "/rev":
+                    if name != "test":
+                        return _Reply(400, {"message": "/rev is only tested"})
+                    if op.get("value") != item["rev"]:
+                        return _Reply(self.conflict_status, {"message": "TF26071: this work item has been changed by someone else"})
+                elif path.startswith("/fields/"):
+                    field_name = path[len("/fields/") :]
+                    if name == "remove":
+                        fields.pop(field_name, None)
+                    elif name in ("add", "replace"):
+                        fields[field_name] = op.get("value")
+                    else:
+                        return _Reply(400, {"message": "only /rev is tested"})
+                elif path == "/relations/-" and name == "add":
+                    relations.append(op.get("value"))
+                else:
+                    return _Reply(400, {"message": "unsupported path"})
+            item["fields"], item["relations"], item["rev"] = fields, relations, item["rev"] + 1
+            return _Reply(200, self._reply_for(number))
+
+    def _comments(self, method: str, number: int, rest: list[str], query: dict[str, list[str]], text: str) -> _Reply:
+        with self._lock:
+            if number not in self.items:
+                return _Reply(404, {"message": "gone"})
+            thread = self.comments.setdefault(number, [])
+            if not rest and method == "GET":
+                rows = sorted(thread, key=lambda comment: comment["id"], reverse=query.get("order") == ["desc"])
+                top = query.get("$top", [""])[0]
+                if top.isdecimal():
+                    rows = rows[: int(top)]
+                return _Reply(200, {"totalCount": len(thread), "count": len(rows), "comments": [dict(row) for row in rows]})
+            try:
+                body = json.loads(text) if text else None
+            except ValueError:
+                body = None
+            if not isinstance(body, dict) or not isinstance(body.get("text"), str):
+                return _Reply(400, {"message": "a comment has text"})
+            if not rest and method == "POST":
+                comment = {
+                    "id": self._next_comment,
+                    "text": body["text"],
+                    "createdBy": {"displayName": DISPLAY_NAME},
+                    "modifiedDate": COMMENT_DATE,
+                    "isDeleted": False,
+                }
+                self._next_comment += 1
+                thread.append(comment)
+                self.posts.append((number, body["text"]))
+                return _Reply(200, dict(comment))
+            if len(rest) == 1 and rest[0].isdecimal() and method == "PATCH":
+                for comment in thread:
+                    if comment["id"] == int(rest[0]):
+                        comment["text"] = body["text"]
+                        self.edits.append((number, comment["id"], body["text"]))
+                        return _Reply(200, dict(comment))
+                return _Reply(404, {"message": "no such comment"})
+            return _Reply(404, {"message": "no scripted reply"})
+
+
 class FakeAdo:
     def __init__(self) -> None:
         self._replies: dict[tuple[str, str], list[_Reply]] = {}
         self._once: dict[tuple[str, str], list[_Reply]] = {}
         self._state: ReposState | None = None
+        self._boards: BoardsState | None = None
         self._git: tuple[Path, str | None] | None = None
         self._requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()
@@ -736,6 +934,12 @@ class FakeAdo:
         scripted reply (`reply`, then `once`) matches. `head(branch)` is the commit a new pull request's source is at."""
         self._state = ReposState(org, project, name, head)
         return self._state
+
+    def boards(self, org: str = "contoso", project: str = "Fabrikam") -> BoardsState:
+        """Install the stateful Azure Boards routes for `<org>/<project>` (work items, their comments and states). They
+        answer only what no scripted reply and no Azure Repos route matches."""
+        self._boards = BoardsState(org, project)
+        return self._boards
 
     def serve_git(self, bare: Path, *, auth: str | None) -> str:
         """Serve the bare repository `bare` over smart HTTP at `/contoso/Fabrikam/_git/repo/` (`git http-backend` as a
@@ -837,6 +1041,8 @@ class FakeAdo:
                 scripted = fake._take(self.command, path)
                 if scripted is None and fake._state is not None:
                     scripted = fake._state.handle(self.command, path, query, text)
+                if scripted is None and fake._boards is not None:
+                    scripted = fake._boards.handle(self.command, path, query, text)
                 if scripted is None:
                     scripted = _Reply(404, {"message": "no scripted reply"})
                 if scripted.status == 0:  # a dropped connection: no reply is written at all

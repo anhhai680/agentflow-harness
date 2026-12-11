@@ -1059,6 +1059,28 @@ def test_merge_sends_exactly_the_completion_body(azure, method):
     assert "autoCompleteSetBy" not in json.dumps(sent(azure, "PATCH", PR_PATH))
 
 
+@pytest.mark.parametrize("transition", [True, False])
+def test_merge_transition_sets_transition_work_items(azure, transition):
+    azure.add_pr()
+    azure.forge().merge(azure.root, URL, "a" * 40, "squash", "t", 7, "trailer", transition=transition)
+    [body] = azure.state.completions
+    assert body["completionOptions"]["transitionWorkItems"] is transition
+    assert body["completionOptions"]["bypassPolicy"] is False
+
+
+def test_merge_without_transition_keeps_work_items_alone(azure):
+    azure.add_pr()
+    merge(azure)
+    assert azure.state.completions[-1]["completionOptions"]["transitionWorkItems"] is False
+
+
+@pytest.mark.parametrize("bad", ["yes", 1, None])
+def test_merge_transition_must_be_a_bool(azure, bad):
+    with pytest.raises(ValueError):
+        azure.forge().merge(azure.root, URL, "a" * 40, "squash", "t", 7, "trailer", transition=bad)
+    assert azure.state.completions == []
+
+
 @pytest.mark.parametrize(
     "override",
     [
