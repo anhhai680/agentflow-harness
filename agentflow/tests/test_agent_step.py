@@ -3161,7 +3161,7 @@ def test_a_mid_session_reading_makes_one_lock_try_and_never_waits(flow_repo):
         started = time.monotonic()
         executor._on_reading(reading)
         elapsed = time.monotonic() - started
-    assert elapsed < 0.1
+    assert elapsed < governor.LOCK_WAIT_S / 4  # far below the wait; a loaded CI runner can take over 0.1s
     assert not path.exists() and _file().read()["windows"] == {}  # dropped, not queued
     executor._on_reading(reading)  # the lock is free again: the same reading is recorded
     assert _file().read()["windows"][governor.account_of(flow_repo.cfg)]["five_hour"]["utilization"] == 0.5

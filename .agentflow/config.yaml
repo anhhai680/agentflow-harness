@@ -10,8 +10,8 @@ project:
   fork_from: main              # the branch a run is cut from and its pull request goes to; `finish` brings it in first
   branch: "flow/{lane}/{slug}"
   docs:
-    specs: docs
-    spec_file: "agentflow-{module}-proposal.md"   # the `harness` module is docs/agentflow-harness-proposal.md
+    specs: docs/specs
+    spec_file: "agentflow-{module}.md"   # a new module's spec; older items name theirs with `spec:` in backlog.yml
     plans: docs/plans
   commit_trailer: "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
