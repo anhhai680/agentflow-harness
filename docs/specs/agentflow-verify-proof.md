@@ -66,6 +66,13 @@ marked unproven in the PR and fails `proven`; with `policy.enforce: block` the r
 - **q9 — Codex.** Gate lines are still checked. Command claims of a verify step that ran on an agent whose stream the
   runner doesn't read for commands (Codex) are `unchecked`, not `unproven`; the PR says so and `proven` doesn't fail
   on them.
+- **10 — The feature map entry.** `docs/feature-map.md` gains a new `verify-proof` feature under `## Shipping`, next to
+  `ship-pr`. The id is fixed now, because a feature's id never changes once it is on `main`. `ship-pr` and `gates` are
+  not edited, and `test_feature_map.py` holds the owner of `verify.feature_map`.
+- **11 — Spec criteria that aren't numbered.** The runner's accounting stays deterministic and form-blind (§D:
+  `numbered: 0`), and a bullet-list or missing criteria section is caught at `define`: the doubt review's
+  `spec_review` prompt line is reworded to ask for a numbered list under `## Success criteria`. A run with no spec (the
+  `bug` lane) is never blocked by it, and `proof:verify` doesn't depend on the spec's form.
 
 ## Behaviour
 
@@ -156,7 +163,9 @@ finishes, and only for the verify step (`verification.VERIFY_KEY`).
 - **The spec's numbered criteria** are the top-level ordered-list items (`^\d+\. `) directly under the spec's
   `## Success criteria` heading (matched case-insensitively), read from the run's spec at the commit the verify step
   started from (`gitops.read_blob`). A run with no spec (the `bug` lane) or a spec with no such heading has no
-  numbered criteria; the event records `numbered: 0`.
+  numbered criteria; the event records `numbered: 0`. The runner doesn't fail a spec for that (decision 11): the doubt
+  review's `spec_review` prompt asks for a numbered list under `## Success criteria`, so a spec that lists its
+  criteria as bullets gets a finding at `define`.
 - A number `n` is **accounted for** when the story has a criterion with `number: n`, `ran: true`, `passed: true` and
   verdict `backed` or `unchecked`, or a gap with `number: n` and a non-empty `why`.
 - A touched feature is accounted for the same way, by `feature: <id>`.
@@ -231,10 +240,11 @@ agentflow/conformance.py          the proof:verify item
 agentflow/config.py               EVIDENCE_KINDS, parse_evidence, verify.feature_map, its validate checks
 agentflow/conditions.py           the {features} placeholder
 agentflow/prompts/verify.md       the contract line and {features}
-agentflow/pack_fix.py             the Retired entry for the old contract line
+agentflow/prompts/spec_review.md  line 21: "success criteria that are missing or not a numbered list under ## Success criteria"
+agentflow/pack_fix.py             the Retired entries for the old verify contract line and the old spec_review line
 agentflow/defaults/config.yaml    verify.feature_map: "" and the proven obligation
 agentflow/tests/test_verify_proof.py, test_feature_map_reader.py   new; and cases in the existing test files above
-docs/feature-map.md               the change's own entry (see Open Questions)
+docs/feature-map.md               a new `verify-proof` entry under `## Shipping`, next to `ship-pr` (decision 10)
 docs/agentflow-playbook.md        §14 line for verify.feature_map and proven; §8 a "Verify proof" subsection
 ARCHITECTURES.md, CLAUDE.md       the new modules in the module map and the architecture notes
 CHANGELOG.md, pyproject.toml, agentflow/pack.py   the changelog line and the version bump
@@ -281,7 +291,7 @@ def judge_command(cmd: str, passed: bool, calls: Sequence[BashCall], last_edit: 
   not failing it; `test_config.py` or its equivalent: `parse_evidence("proof:verify")` and a refused `proof:other`.
 - `test_verification.py`: the new fields parsed and dropped as untrusted text; `render_pr` with each verdict.
 - `test_config_edit.py`: `verify.feature_map` is refused by the Settings page as protected. `validate` cases for the
-  key. `test_pack_fix.py` covers the Retired entry. `test_explain_golden.py` passes byte for byte.
+  key. `test_pack_fix.py` covers the Retired entries (the verify contract line and the reworded `spec_review` line). `test_explain_golden.py` passes byte for byte.
 - No test calls a model, `gh` or the network.
 
 ## Boundaries
@@ -315,6 +325,9 @@ def judge_command(cmd: str, passed: bool, calls: Sequence[BashCall], last_edit: 
    this pack before and after a human sets the key.
 10. `agentflow explain` output for the `python` fixture pack is byte-identical, `ruff` passes, and the portability gate
     passes.
+11. `agentflow/prompts/spec_review.md` asks for success criteria as a numbered list under `## Success criteria`,
+    `pack_fix.py` has a `Retired` entry for the old line (covered by `test_pack_fix.py`), and `docs/feature-map.md`
+    has a `verify-proof` entry that `test_feature_map.py` accepts.
 
 ## Out of scope (deferred)
 
@@ -330,10 +343,15 @@ def judge_command(cmd: str, passed: bool, calls: Sequence[BashCall], last_edit: 
 
 ## Open Questions
 
-1. **Feature map entry.** The map must stay current (CLAUDE.md, "Invariants"). Should this behaviour be a new feature
-   `verify-proof` (surfaces: GitHub, the Verification section's marks; Files, `verify.feature_map`), or lines added to
-   the existing `ship-pr` and `gates` entries? Recommended: a new `verify-proof` feature, since it has its own key and
-   its own obligation.
-2. **Where in `define` the spec's criteria come from for a run started from an issue or a task with no `## Success
-   criteria` heading.** V1 records `numbered: 0` and accounts for none. Recommended: keep that, and let the doubt
-   review (`spec_review`) flag a spec with no numbered success criteria.
+None.
+
+**Resolved (2026-12-11, each as recommended)**
+
+- **Q1 — Feature map entry.** A new `verify-proof` feature under `## Shipping`, next to `ship-pr`, with no pointer line
+  added to `ship-pr` (decision 10; Project structure). Its surfaces are GitHub (the Verification section's
+  proven/unproven marks) and Files (`verify.feature_map`); it is seen working through the `verify_proof` event and
+  `proven`'s note; its Code links are `feature_map.py`, `verification.py` and `conformance.py`.
+- **Q2 — A spec with no numbered success criteria.** §D stays as written (`numbered: 0`, nothing to account for), and
+  the doubt review closes the gap: `agentflow/prompts/spec_review.md:21` is reworded to "success criteria that are
+  missing or not a numbered list under `## Success criteria`", with a `Retired` entry in `agentflow/pack_fix.py`
+  (decision 11; §D; Success criterion 11).
