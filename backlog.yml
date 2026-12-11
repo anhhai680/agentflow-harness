@@ -352,9 +352,11 @@ items:
     status: backlog
     depends_on: [feature-map]
   - id: retro-checks
+    plan: docs/plans/2026-12-11-retro-checks-retro-checks.md
+    spec: docs/specs/agentflow-retro-checks.md
     title: "Retro checks: each lesson names its enforcement; non-prose ones become backlog items"
     lane: feature
-    status: backlog
+    status: done
     depends_on: [invariant-checks]
   - id: merge-doors
     title: "Merge doors: a revert-rate signal and path exclusions for ci.auto_merge"

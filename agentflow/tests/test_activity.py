@@ -115,6 +115,10 @@ def test_kinds_and_in_kind():
     assert not in_kind(ev(1, "brand_new_thing"), "agents") and not in_kind({}, "gates")
 
 
+def test_checks_committed_is_a_commit_activity():
+    assert in_kind(ev(1, "checks_committed"), "commits") and not in_kind(ev(1, "checks_committed"), "stops")
+
+
 def test_an_unknown_type_shows_only_under_all():
     events = [ev(1, "brand_new_thing"), ev(2, "gate_result", gate="g", passed=True)]
     assert [e["seq"] for e in activity_page(events, None, (), 10, turns=False)["entries"]] == [2, 1]

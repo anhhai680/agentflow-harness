@@ -3626,6 +3626,23 @@ class _Validator:
                     self.add("warning", "lessons", f"{where}: {lesson.id} applies to {phase!r}, which is not a phase")
             if lesson.target is not None and signals.parse_target(lesson.target) is None:
                 self.add("warning", "lessons", f"{where}: {lesson.id} target {lesson.target!r} is not a signal key")
+        self.lesson_checks(found, where)
+
+    def lesson_checks(self, found: list, where: str) -> None:
+        """A lesson's `check` names an item of the backlog file. Only a `backlog` pack has one, and a file that
+        could not be read adds nothing here: `backlog_source` reports it."""
+        path = backlog_path(self.cfg.work_source)
+        if path is None or not any(lesson.check for lesson in found):
+            return
+        from agentflow import backlog_file
+
+        items, problems = backlog_file.read(Path(self.repo) / path)
+        if any(p.level == "error" and p.where == backlog_file.FILE for p in problems):
+            return
+        ids = {item.id for item in items}
+        for lesson in found:
+            if lesson.check and lesson.check not in ids:
+                self.add("warning", "lessons", f"{where}: {lesson.id} check {lesson.check!r} names no item of {path}")
 
     def approval(self) -> None:
         cfg = self.cfg
