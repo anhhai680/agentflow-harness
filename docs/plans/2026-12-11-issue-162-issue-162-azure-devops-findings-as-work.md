@@ -228,7 +228,7 @@ No new package. Every change extends an existing module.
 - Produces: `Item.area: str = ""` (the last field). `AzureTracker.finding_format = "html"`, `AzureTracker.ref_prefix = "AB#"`, and `AzureTracker.file_finding(repo: Path, filing: Filing) -> Filed`. `repo` is unused.
 - Produces (fake): `BoardsState.refuse_relation(rel: str, status: int = 400, times: int = 1)`. It answers the next `times` item `PATCH`es whose `/relations/-` op has that `rel` with `status`. `POST wit/workitems/$<type>` records `(type, ops)` in `BoardsState.created`, adds the item under the next free number from 1000 up (at `rev` 1, the fields from the `add /fields/*` ops plus `System.WorkItemType` and `System.State` `New`, and the relations from `add /relations/-`), and answers `_reply_for(number)`. `BoardsState.fail("POST", "wit/workitems/$", status)` scripts a failure. `create_reply: Callable[[dict], object] | None` lets a test replace the reply, for example an `id` that is `"7"` or `True`.
 
-- [ ] **Step 1: Write the failing tests** in `test_tracker_azure.py`. Use the module's existing rig with work item 42 (`User Story`, `System.AreaPath: "P\\Team A"`), `finding_type` default `Task`, and a body file whose text is `"<ul><li>x</li></ul>"`. Each test asserts the spec section 3 values:
+- [x] **Step 1: Write the failing tests** in `test_tracker_azure.py`. Use the module's existing rig with work item 42 (`User Story`, `System.AreaPath: "P\\Team A"`), `finding_type` default `Task`, and a body file whose text is `"<ul><li>x</li></ul>"`. Each test asserts the spec section 3 values:
   - `test_file_finding_with_a_parent`: returns `Filed(1000, web_url("1000"), "parent", "")`. The create request's raw path ends with `/wit/workitems/%24Task` (read from `ado.requests`). The create ops are `add` ops for `/fields/System.Title`, `/fields/System.Description` (the file text), `/fields/System.Tags` (`"agentflow:review-finding; severity:medium"`) and `/fields/System.AreaPath` (`"P\\Team A"`), plus `/relations/-` `{"rel": "Hyperlink", "url": pr_url}`. No op path contains `Iteration`, `Severity`, `Priority` or `ReproSteps`. The one link `PATCH` targets 1000 (never 42) with ops `[test /rev 1, add /relations/- {"rel": "System.LinkTypes.Hierarchy-Reverse", "url": f"{base_url}_apis/wit/workItems/42"}]`. `BoardsState.patches` has no entry for 42.
   - `test_file_finding_with_an_epic_parent_is_related`: the parent has kind `"epic"` (lower case, while `epic_types` holds `Epic`), so there is one `Related` write and `link == "related"`.
   - `test_file_finding_refused_parent_falls_back_to_related`: `refuse_relation("System.LinkTypes.Hierarchy-Reverse")` gives a `Related` write after it and `link == "related"`.
@@ -247,11 +247,11 @@ No new package. Every change extends an existing module.
   - Remove `test_tracker_azure.py:~400-407`, which checks `create_issue` raising `NOT_YET_FINDINGS`, and the matching tests at `test_integrations.py:103` and `:136`. Add `test_integrations.py::test_unbuilt_tracker_has_no_create_issue`: `not hasattr(integrations.UnbuiltTracker, "create_issue")` and `not hasattr(integrations, "NOT_YET_FINDINGS")`.
   - `test_fake_ado.py`: the create route records `(type, ops)` and answers a new id, and `refuse_relation` answers its status once.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_tracker_azure.py agentflow/tests/test_fake_ado.py agentflow/tests/test_integrations.py agentflow/tests/test_config.py --import-mode=prepend -q`
   Expected: FAIL.
 
-- [ ] **Step 3: Implement** the fake routes, then `file_finding` exactly as spec section 3, steps 1–4.
+- [x] **Step 3: Implement** the fake routes, then `file_finding` exactly as spec section 3, steps 1–4.
   - The parent's area is used only when `area and boards_sync.path_problem(area) is None`. Otherwise use `self._policy().area_path` when not `""`.
   - Epic is decided by `boards_sync.fold(parent.kind) in {boards_sync.fold(k) for k in self._policy().epic_types}`.
   - Write a private `_relate(number: str, rel: str, url: str) -> None` for the one-re-read-on-`conflict` pattern of `link_pr`: `read_item` of the new item, `patch_item` with its `rev`.
@@ -260,9 +260,9 @@ No new package. Every change extends an existing module.
 
   Remove `NOT_YET_FINDINGS` and `UnbuiltTracker.create_issue`.
 
-- [ ] **Step 4: Run the tests and see them pass** (the same command, plus `agentflow/tests/test_host_seams.py`). Expected: PASS.
+- [x] **Step 4: Run the tests and see them pass** (the same command, plus `agentflow/tests/test_host_seams.py`). Expected: PASS.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
   ```bash
   git add agentflow/tracker_azure.py agentflow/integrations.py agentflow/tests/fake_ado.py agentflow/tests/test_tracker_azure.py agentflow/tests/test_fake_ado.py agentflow/tests/test_integrations.py agentflow/tests/test_config.py
   git commit -m "File review findings as Azure Boards work items linked to their parent"

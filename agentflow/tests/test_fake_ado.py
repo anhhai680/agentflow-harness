@@ -620,3 +620,54 @@ def test_permission_evaluation_answers_a_scripted_status(ado, status, kind):
     with pytest.raises(AdoError) as caught:
         call("POST", ["security", "permissionevaluationbatch"], body=PERMISSION, project=False)
     assert caught.value.kind == kind
+
+
+# ---------------------------------------------------------------------- creating a work item (issue-162, slice A8)
+
+
+def create_item(kind, ops):
+    return ado_http.request(CONN, TOKEN, "POST", [*WIT, "$" + kind], body=ops, patch=True)
+
+
+def test_boards_create_records_the_ops_and_answers_a_new_item(ado):
+    boards = ado.boards()
+    boards.add_item(42)
+    ops = [
+        {"op": "add", "path": "/fields/System.Title", "value": "a finding"},
+        {"op": "add", "path": "/fields/System.Tags", "value": "agentflow:review-finding"},
+        {"op": "add", "path": "/relations/-", "value": {"rel": "Hyperlink", "url": "https://x/pr/1"}},
+    ]
+    made = create_item("Task", ops)
+    assert made["id"] == 1000 and made["rev"] == 1
+    assert boards.created == [("Task", ops)]
+    assert boards.items[1000]["fields"]["System.Title"] == "a finding"
+    assert boards.items[1000]["fields"]["System.WorkItemType"] == "Task" and boards.items[1000]["fields"]["System.State"] == "New"
+    assert boards.items[1000]["relations"] == [{"rel": "Hyperlink", "url": "https://x/pr/1"}]
+    assert create_item("User Story", ops[:1])["id"] == 1001  # the next free number, a type with a space is one segment
+    assert boards.created[-1][0] == "User Story"
+    assert 42 in boards.items and len(boards.patches) == 0
+
+
+def test_boards_create_can_fail_and_reply_oddly(ado):
+    boards = ado.boards()
+    boards.fail("POST", "wit/workitems/$", 500)
+    with pytest.raises(AdoError) as caught:
+        create_item("Task", [])
+    assert caught.value.kind == "server" and 1000 not in boards.items
+    boards.create_reply = lambda reply: {**reply, "id": "7"}
+    assert create_item("Task", [])["id"] == "7"
+
+
+def test_boards_refuse_relation_answers_its_status_once_per_time(ado):
+    boards = ado.boards()
+    boards.add_item(5)
+    boards.refuse_relation("System.LinkTypes.Related", 400)
+    link = {"op": "add", "path": "/relations/-", "value": {"rel": "System.LinkTypes.Related", "url": "https://x/1"}}
+    other = {"op": "add", "path": "/relations/-", "value": {"rel": "Hyperlink", "url": "https://x/2"}}
+    test = {"op": "test", "path": "/rev", "value": 1}
+    with pytest.raises(AdoError) as caught:
+        patch_item(5, [test, link])
+    assert caught.value.kind == "refused" and boards.items[5]["relations"] == []
+    assert patch_item(5, [test, other])["rev"] == 2  # another relation is not refused
+    assert patch_item(5, [{**test, "value": 2}, link])["rev"] == 3  # the refusal was for one write
+    assert len(boards.patches) == 3
