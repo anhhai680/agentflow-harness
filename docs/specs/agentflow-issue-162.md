@@ -96,21 +96,34 @@ the person turning Azure DevOps on for the first time.
 changes is the one host call:
 
 - The `Tracker` protocol replaces `create_issue(repo, title, body_file, labels) -> str` with
-  `file_finding(repo, filing) -> Filed` and a class attribute `finding_format: Literal["markdown", "html"]`.
-  `create_issue` has no other caller, so it leaves the protocol; `tracker_github.create_issue` stays as the function
-  GitHub's `file_finding` wraps. `UnbuiltTracker.create_issue` and `integrations.NOT_YET_FINDINGS` are removed.
-- The lane writes the body with the renderer the tracker's `finding_format` names (`finding_issues.body`, Markdown, or
-  the new `finding_issues.html_body`, section 2) to `run.dir / "finding-issues" / f"{digest}.{md|html}"` through
-  `safeio`, and passes a `Filing` (C1): the title, the body file, the labels (those `_labels` made usable), the parent
-  (the run's `params.issue` on a Boards tracker, else `""`) and the PR URL.
-- `Filed` carries the item's `number`, its `url` (the issue URL, or `AzureTracker.web_url`, never a URL from a reply)
-  and `link` (`""` on GitHub; on Boards `parent`, `related`, `none` or `failed`, section 3).
-- The lane emits `finding_issue_opened` with its fields as today plus `link`, and, for `link == "failed"`, one
-  `finding_link_failed` event (`digest`, `error`, cut to `ERROR_CAP`). Neither stops the run (D3).
-- `finding_issue_failed` and the `finding_untracked` stop are unchanged; the stop's summary loses "GitHub" ("…could
-  not be filed as issues or work items") and its text names the tracker through `tracker.name`.
-- `finding_issues.issue_number(url)` is replaced in the lane by `Filed.number`; the GitHub implementation still
-  parses the printed URL with `ISSUE_URL` and raises `ValueError` for anything else.
+  `file_finding(repo, filing) -> Filed` and two class attributes, `finding_format: Literal["markdown", "html"]` and
+  `ref_prefix: Literal["#", "AB#"]` (how a person writes one of the tracker's item numbers). `create_issue` has no
+  caller outside the lane and the tests, so it leaves the protocol; `tracker_github.GitHubTracker.create_issue` stays
+  as the method GitHub's `file_finding` wraps. `UnbuiltTracker.create_issue` and `integrations.NOT_YET_FINDINGS` are
+  removed (and the `AzureTracker` docstring's line about them).
+- The lane writes the body with the renderer the tracker's `finding_format` names (`"markdown"`: `finding_issues.body`
+  to `run.dir / "finding-issues" / f"{digest}.md"`; `"html"`: the new `finding_issues.html_body`, section 2, to
+  `… / f"{digest}.html"`) through `safeio.write_text`, and passes a `Filing` (C1): the title, the body file, the
+  labels (those `_labels` made usable, in `finding_issues.labels` order, as a tuple), the parent and the PR URL
+  (`state["pr_url"]`, or `""`).
+- **The lane never names a host (D8).** The parent is `str(params["issue"])` when the run's `params.issue` is set,
+  else `""`, on every tracker: GitHub's `file_finding` ignores it, and on Boards an `issue` that is not a work item
+  number is refused by `read_item` (section 3, step 1: `link: "failed"`). The body's `ctx["source"]` is
+  `f"{host.ref_prefix}{params['issue']}"` when `params.issue` is set, else `f"Backlog item {params['module']}"` when
+  `params.module` is set, else `""` (GitHub's text is unchanged: `#N`).
+- `Filed` carries the item's `number` (an `int`, so `finding_issue_opened.issue` keeps its type), its `url` (the issue
+  URL, or `AzureTracker.web_url`, never a URL from a reply), `link` (`""` on GitHub; on Boards `parent`, `related`,
+  `none` or `failed`, section 3) and `error` (`""` unless `link == "failed"`: `str()` of the `AdoError` or `ValueError`
+  that failed the link, whose text `ado_http` has already redacted).
+- The lane emits `finding_issue_opened` with its fields as today (`digest`, `issue`, `url`, `key`, `severity`) plus
+  `link`, and, when `link == "failed"`, one `finding_link_failed` event (`digest`, `error[:ERROR_CAP]`) after it.
+  Neither stops the run (D3).
+- `finding_issue_failed` and the `finding_untracked` stop are unchanged; the stop's summary loses "GitHub":
+  `f"{n} finding(s) could not be filed as issues or work items."`, and the security/vuln summary reads "…they are not
+  filed as issues or work items here." Neither names a host.
+- `finding_issues.issue_number(url)` is no longer called by the lane (it reads `Filed.number`); `GitHubTracker
+  .file_finding` calls it on the URL `gh` printed, so anything but an `ISSUE_URL` stays a `ValueError` (a failed
+  filing).
 
 `GitHubTracker.file_finding` ignores the parent and the PR URL (the PR body links the issue, as today), so GitHub's
 `gh` argv, body bytes and events are unchanged apart from the additive `link: ""` field.
@@ -134,9 +147,10 @@ changes is the one host call:
   - `ctx["source"]` is `AB#N` on a Boards tracker (`#N` on GitHub, `Backlog item <id>`, or none), set by the lane.
   The result has no `<a`, `<script`, `<img`, `style=` or `on…=` and no unescaped `<`, `>`, `&` or `"` from a value; a
   test checks this over hostile texts.
-- **Area Path.** The run's work item's `System.AreaPath` when it passes `boards_sync.path_problem`, else
-  `azure_boards.area_path` when not `""`, else no `/fields/System.AreaPath` op (the project default). The parent's
-  value is reply text, so it is checked before it is sent and never used in a query, path or URL (D4).
+- **Area Path.** The run's work item's `Item.area` when it is not `""` and `boards_sync.path_problem` finds nothing,
+  else `azure_boards.area_path` when not `""`, else no `/fields/System.AreaPath` op (the project default). With no
+  parent, or a parent whose read failed, the parent's value is `""`. The parent's value is reply text, so it is
+  checked before it is sent and never used in a query, path or URL (D4).
 - **Iteration.** Never written (D4).
 - **Type.** `azure_boards.finding_type` (D6).
 
@@ -144,21 +158,31 @@ changes is the one host call:
 
 `AzureTracker.file_finding(repo, filing)`:
 
-1. **The parent's facts.** With a parent, `read_item(parent)` once (type, rev, area path; `Item` gains a cleaned
-   `area` field). A failed read is not a failed filing: the item is created with no parent link and `link: "failed"`.
-2. **Create.** `POST wit/workitems/${finding_type}` with `add` ops for `/fields/System.Title`,
-   `/fields/System.Description` (the HTML file's text, at most `COMMENT_MAX` characters, cut with `_cut`),
-   `/fields/System.Tags`, the area path when section 2 gives one, and one `/relations/-` `Hyperlink` to the PR URL
-   when it passes `_LINK_URL` (none when there is no PR URL). Any `AdoError` here is a failed filing: the lane emits
-   `finding_issue_failed`, and the run stops as `finding_untracked` (D3: only the create decides that). The new item's
-   number is the reply's `id`, checked with `_number`; a reply with no valid id is `ValueError` (a failed filing).
-3. **Link.** With a parent whose type is in `azure_boards.epic_types`, add a `Related` relation (`link: related`).
-   Otherwise add a `Hierarchy-Reverse` relation to the parent (`link: parent`); if Azure refuses it (`AdoError`
-   `refused`, or a `conflict` after A6's one re-read), add a `Related` relation instead (`link: related`); if that is
-   refused too, `link: failed` with the error. Both writes go through `patch_item` on the **new** item, under its own
-   `/rev` test; nothing is written to the run's work item (proposal Boundaries: only the run's own item and its
-   findings are written). With no parent, `link: none`.
-4. **Return** `Filed(number, web_url(number), link)`.
+1. **The parent's facts.** With a parent, `read_item(parent)` once (type, area path; `Item` gains `area: str = ""`,
+   the last field, read by `_item` as `_clean(fields.get("System.AreaPath"), _LINE_MAX)`). A failed read (`AdoError`,
+   including `_number`'s `refused` for a parent that is not a work item number) is not a failed filing: the item is
+   created with no parent link and returns `link: "failed"` with that error.
+2. **Create.** `self._call("POST", ["wit", "workitems", "$" + finding_type], body=ops, patch=True)` (the type is one
+   segment, so `$` is sent as `%24` and no `/` or `?` of a type name can start another part of the URL), where `ops` is
+   `add` ops for `/fields/System.Title`, `/fields/System.Description` (the HTML file's text through `_cut`),
+   `/fields/System.Tags` (`"; ".join(_tag(label) for label in filing.labels)`, the op left out when there is no
+   label), `/fields/System.AreaPath` when section 2 gives one, and one `/relations/-` op
+   `{"rel": "Hyperlink", "url": pr_url}` when `filing.pr_url` passes `_LINK_URL` (none otherwise). Any `AdoError`
+   here is a failed filing: the lane emits `finding_issue_failed`, and the run stops as `finding_untracked` (D3: only
+   the create decides that). The new item's number is the reply's `id`: an `id` that is not an `int` (a `bool` is not)
+   is `ValueError`, and `_number(str(id))` refuses one out of range with its `AdoError("refused")`; either is a failed
+   filing. The reply is then read with `_item(number, reply, host)`, whose `rev` is the link's `/rev` test.
+3. **Link.** The relation's `url` is the parent's API URL, `f"{ado_http.base_url(conn)}_apis/wit/workItems/{N}"`
+   (`N` the parent's checked number; the form `boards_sync.RELATION_URL` reads). With a parent whose type is in
+   `azure_boards.epic_types`, add `{"rel": "System.LinkTypes.Related", "url": …}` (`link: related`). Otherwise add
+   `{"rel": "System.LinkTypes.Hierarchy-Reverse", "url": …}` (the parent becomes the finding's parent; `link:
+   parent`). A `conflict` on either write re-reads the new item once and retries with its `rev`, as `link_pr` does.
+   If the `Hierarchy-Reverse` write still fails with `AdoError` `refused` or `conflict`, add the `Related` relation
+   instead (`link: related`); any other `AdoError` (`auth`, `network`, `throttled`, …) or a `ValueError`, or a failed
+   `Related` write, is `link: failed` with its error, and no further write is tried. Every write goes through
+   `patch_item` on the **new** item; nothing is written to the run's work item (proposal Boundaries: only the run's
+   own item and its findings are written). With no parent, `link: none` and no link write.
+4. **Return** `Filed(int(number), self.web_url(number), link, error)`.
 
 The PR is linked by `Hyperlink`, never `ArtifactLink` or `workItemRefs`, so completing the PR (A5) never completes a
 finding (Assumption 4, D10). `create_label` stays a no-op on Boards (a tag needs no creation), so
@@ -170,23 +194,38 @@ run does not know about, and `retry` files it again (the same accepted risk as `
 ### 4. The PR body's link (`feature_lane._issue_link`, `finding_issues.py`)
 
 `_issue_link` writes ` ([#N](url))` for a URL matching `ISSUE_URL` today. It also accepts the new
-`finding_issues.WORK_ITEM_URL` (a full match of `https://dev.azure.com/<org>/<project>/_workitems/edit/<N>` or
-`https://<org>.visualstudio.com/<project>/_workitems/edit/<N>`, org by A2's organization grammar, project
-percent-encoded with no `/`, `?` or `#`) and writes ` (filed as [AB#N](url))` for it. "filed as" keeps a `Fixes`
-written by a model just before the link from forming a GitHub-forge closing keyword next to `AB#N` (D12). Any other
-URL writes nothing, as today.
+`finding_issues.WORK_ITEM_URL` and writes ` (filed as [AB#N](url))` for it, `N` its group 1. "filed as" keeps a
+`Fixes` written by a model just before the link from forming a GitHub-forge closing keyword next to `AB#N` (D12). Any
+other URL writes nothing, as today. `WORK_ITEM_URL` is used with `fullmatch` only:
+
+```python
+WORK_ITEM_URL = re.compile(
+    r"https://(?:dev\.azure\.com/[A-Za-z0-9][A-Za-z0-9-]{0,49}|[a-z0-9][a-z0-9-]{0,49}\.visualstudio\.com)"
+    r"/[A-Za-z0-9._~%-]{1,768}/_workitems/edit/([1-9][0-9]{0,9})")
+```
+
+The organization parts are `ado_http._ORIGINS`' and `integrations._ORG`'s grammars (a test holds them equal); the
+project is the segment `web_url` writes (`quote(project, safe="")`, so no `/`, `?`, `#` or space). It is deliberately
+narrower than `boards_sync.WEB_URL`: no other host and no `http://127.0.0.1` test-seam URL is written into a PR body,
+so a test of the link passes an `https` URL to `_issue_link` directly.
 
 ### 5. `azure_boards.finding_type` and `validate` (D6, D13, D16)
 
 - New pack key `azure_boards.finding_type`, default `Task`, in `defaults/config.yaml`'s `azure_boards` block and in
-  `AzureBoardsPolicy`. Its value passes `boards_sync.type_problem` (A7's type grammar), else a `validate` error. It is
-  checked where A6's and A7's Boards keys are (`boards_keys`, only with Azure DevOps on, A7 D16). It is a
+  `AzureBoardsPolicy` (a value that is not a non-empty string loads as `"Task"`, like the other Boards keys). The raw
+  value from the merged layers must be a non-empty string that `boards_sync.type_problem` accepts, else the
+  `validate` error `azure_boards.finding_type: must be a work item type name of 1 to 128 characters with no control
+  character`. It is checked only with an `azure_boards` tracker and Azure DevOps on, in the
+  `cfg.switches.azure_devops` branch beside `boards_sync_keys` (A7 D16), whatever `autonomy.residual_findings` is. It is a
   `_PROTECTED_KEYS` entry, edited in YAML like A6's and A7's Boards keys (A7 D15), with a `test_config_edit.py` case
   and a §14 line.
 - The `integrations.NOT_YET_FINDINGS` error on `autonomy.residual_findings: issue` with an `azure_boards` tracker is
   removed: `issue` is valid there now (D16). The `github.enabled: false` note keeps its wording about GitHub issues.
 - The engine's default `azure_boards.tag_lanes` becomes `{"agentflow:review-finding": bug}` (D5), so a finding that
-  the Board syncs becomes a `bug` card, as `issues.lane_labels` does on GitHub. `types` is unchanged: to see findings
+  the Board syncs becomes a `bug` card, as `issues.lane_labels` does on GitHub. Both the YAML default and
+  `AzureBoardsPolicy.tag_lanes`' default factory change. The layers merge a mapping by key, so a pack's own
+  `tag_lanes` entries sit beside the engine's, and a pack drops it with `agentflow:review-finding: null`; a pack whose
+  lanes have no `bug` gets A7's existing warning for it (only with `sync_tag` set). `types` is unchanged: to see findings
   as cards a pack adds its `finding_type` to `azure_boards.types` (and the sync tag); the playbook says so.
 
 ### 6. Doctor (proposal §8; D6)
@@ -207,8 +246,10 @@ Boards row's failure, not a second one. No write is probed.
 - **Picker.** Each row of `chipModel` gains `hosts: hostBadges(r.hosts)`, drawn beside the name; A2's `parked` badge
   ("needs Azure DevOps (off)", "needs GitHub (off)", "needs an Azure DevOps connection") is unchanged and shown after
   them.
-- **Backlog and run page.** `/api/info` (and its scoped `/api/repos/<id>/info` form, where it exists) gains `hosts`:
-  the serving repository's `{forge, tracker}` from `cfg.hosts`, or `null` with no live pack. The Board's header and
+- **Backlog and run page.** `/api/info` and its scoped `/api/repos/<id>/info` form gain `hosts`: the serving
+  context's `{"forge": cfg.hosts.forge, "tracker": cfg.hosts.tracker}` (values from `integrations.FORGES` and
+  `TRACKERS`), the same object `/api/repos` gives a live row, or `null` when the request has no context or its context
+  has no `cfg` (the user-settings answer). Every other `/api/info` key is unchanged. The Board's header and
   the run page's header draw `hostBadges(info.hosts)`; the Board keeps A2's parked note. The plan pins the two header
   elements.
 - **Work item cards.** A Boards issue card's `AB#N` (A7's label) is drawn as a link to the card's `url` when it is a
@@ -219,11 +260,14 @@ Boards row's failure, not a second one. No write is probed.
 
 ### 8. The host in `--all` (`flow._run_all`, `repo_context.py`; proposal §9; D14)
 
-`_run_all` prints, under each live repository's `== name (-C path) ==` header, one line
-`host: <forge label> · <tracker label>` (the badge words; the tracker part dropped when it repeats the forge), plus
-`(parked: <A2's parked line>)` when the repository is parked. It comes from a pure `repo_context.host_line(cfg,
-parked)` over the repository's loaded config; a pack that fails to load prints no host line (the command's own run
-prints its error, as today). A repository that is not set up keeps its line. This applies to every `--all` command
+`_run_all` prints, under each live repository's `== name (-C path) ==` header and before the command's own output,
+one line `host: <forge label> · <tracker label>` (the badge words; ` · <tracker label>` dropped when it repeats the
+forge's), followed on the same line by ` (parked: <A2's parked line>)` when the repository is parked. It comes from the
+pure `repo_context.host_line(hosts, parked)` (C6): `hosts` is the repository's loaded `cfg.hosts` and `parked` is
+`repo_context.parked_line(cfg, repo)`; a pack that fails to load prints no host line (the command's own run prints
+its error, as today). The labels are `repo_context.HOST_LABELS` (`github` → `GitHub`, `azure_repos` → `Azure Repos`,
+`azure_boards` → `Azure Boards`), and a test holds `repos.js`' `hostBadges` table equal to it. A repository that is
+not set up keeps its line. This applies to every `--all` command
 (`status`, `inbox`, `agents`, `next`, `doctor`); a single repository's output is unchanged. `/api/repos` already
 returns `hosts` and `parked` per row (A2) and is unchanged.
 
@@ -260,8 +304,9 @@ any that lacks one (`test_invariants.py` already checks the field-or-protected k
 
 - `test_host_seams.py`: `finding_issue_lane.py` still runs no `gh` and imports no Azure module; `tracker_azure.py`
   stays the only Boards caller.
-- `state.py`: `finding_link_failed` gains its required-fields entry (`("digest",)`); `finding_issue_opened`'s reducer
-  keeps `link`.
+- `state.py`: `finding_link_failed` gains its required-fields entry (`("digest",)`); `finding_issue_opened`'s required
+  fields stay `("digest", "url")`, and its reducer's `state["finding_issues"][digest]` gains `"link": ev.get("link",
+  "")` (an event written before this release reads as `""`).
 - `docs/feature-map.md`: the residual findings entry covers Boards; a "Host badges" entry for the picker, Board and
   run page; the `--all` entry mentions the host line.
 - `CLAUDE.md`, `ARCHITECTURES.md`: the A8 sentences (the `file_findings` seam, the badges, §19).
@@ -277,68 +322,106 @@ any that lacks one (`test_invariants.py` already checks the field-or-protected k
 
 ```python
 # C1 — tracker.py (pure records; the protocol change)
+FindingFormat = Literal["markdown", "html"]
+FindingLink = Literal["", "parent", "related", "none", "failed"]
+
 @dataclass(frozen=True)
 class Filing:
-    title: str            # finding_issues.title(...)
-    body_file: Path       # the rendered body, in the tracker's finding_format
-    labels: tuple[str, ...]
-    parent: str = ""      # the run's work item number on a Boards tracker, else ""
-    pr_url: str = ""
+    title: str              # finding_issues.title(...): one line, at most TITLE_CAP characters
+    body_file: Path         # run.dir / "finding-issues" / f"{digest}.md|.html", in the tracker's finding_format
+    labels: tuple[str, ...] # the usable labels, in finding_issues.labels order
+    parent: str = ""        # str(params["issue"]) when set, else "" (every tracker; GitHub ignores it)
+    pr_url: str = ""        # state["pr_url"] or ""; Boards links it only when it passes _LINK_URL
 
 @dataclass(frozen=True)
 class Filed:
-    number: int
-    url: str              # an issue URL (ISSUE_URL) or a work item web URL (WORK_ITEM_URL), engine-built on Boards
-    link: str = ""        # "" (GitHub) | "parent" | "related" | "none" | "failed"
-    error: str = ""       # with link == "failed": the redacted reason, cut by the lane
+    number: int             # the item's number (finding_issue_opened.issue stays an int)
+    url: str                # an ISSUE_URL (GitHub) or AzureTracker.web_url(number) (Boards): never reply text
+    link: FindingLink = ""  # "" on GitHub; on Boards "parent" | "related" | "none" | "failed"
+    error: str = ""         # "" unless link == "failed": str() of the redacted AdoError/ValueError; the lane cuts it
 
 class Tracker(Protocol):
-    finding_format: str   # "markdown" | "html"
+    name: str                          # unchanged: "github" | "azure_boards"
+    finding_format: FindingFormat      # new: the body renderer the lane uses
+    ref_prefix: Literal["#", "AB#"]    # new: how a person writes an item number (ctx["source"])
     def file_finding(self, repo: Path, filing: Filing) -> Filed:
-        """Create one item for a finding. Raises HostError (incl. AdoError), OSError or ValueError when the item
-        could not be created; a link failure after the create is never raised."""
-    # create_issue leaves the protocol
+        """Create one item for a finding. Raises HostError (an AdoError on Boards), OSError or ValueError when the
+        item was not created; a failed link after the create is never raised (Filed.link == "failed")."""
+    # create_issue(repo, title, body_file, labels) -> str leaves the protocol; every other member is unchanged
 
-# C2 — finding_issues.py (pure)
-WORK_ITEM_URL: re.Pattern       # the two web URL forms, group 1 the number
-def html_body(finding: dict, ctx: dict) -> str: ...   # section 2; same ctx keys as body()
+# C2 — finding_issues.py (pure; reads no file, calls nothing)
+WORK_ITEM_URL: re.Pattern    # section 4's pattern, used with fullmatch; group 1 the number
+def html_body(finding: dict, ctx: dict) -> str: ...
+    # section 2; ctx keys as body(): run_id, pr_url, source, attempts. Never raises for any finding dict.
+# unchanged: LABEL, TITLE_CAP, TEXT_CAP, ISSUE_URL, title, body, labels, issue_number, pending, digest
 
 # C3 — tracker_azure.py
-class AzureTracker:
+@dataclass(frozen=True)
+class Item:
+    ...                      # every existing field, in order, unchanged
+    area: str = ""           # new, last: _clean(fields["System.AreaPath"], _LINE_MAX), "" when absent
+
+class AzureTracker(integrations.UnbuiltTracker):
     finding_format = "html"
-    def file_finding(self, repo: Path, filing: Filing) -> Filed: ...   # section 3
-# Item gains `area: str = ""` (cleaned, one line)
+    ref_prefix = "AB#"
+    def file_finding(self, repo: Path, filing: Filing) -> Filed: ...   # section 3; `repo` is unused, as in link_pr
 
 # C4 — tracker_github.py
 class GitHubTracker:
     finding_format = "markdown"
-    def file_finding(self, repo: Path, filing: Filing) -> Filed: ...   # create_issue + ISSUE_URL; link ""
+    ref_prefix = "#"
+    def file_finding(self, repo: Path, filing: Filing) -> Filed: ...
+        # url = self.create_issue(repo, filing.title, filing.body_file, filing.labels) (argv as today);
+        # Filed(finding_issues.issue_number(url), url): a URL that is not an ISSUE_URL is ValueError
+
+# integrations.py: UnbuiltTracker.create_issue and NOT_YET_FINDINGS are removed; UnbuiltTracker gains neither
+# attribute (AzureTracker sets both)
 
 # C5 — config.py / defaults
 AzureBoardsPolicy.finding_type: str = "Task"
-# defaults: azure_boards.finding_type: Task; azure_boards.tag_lanes: {"agentflow:review-finding": bug}
+AzureBoardsPolicy.tag_lanes default: {"agentflow:review-finding": "bug"}
+# defaults/config.yaml azure_boards: finding_type: Task; tag_lanes: {agentflow:review-finding: bug}
+# validate: azure_boards.finding_type error (section 5); the autonomy.residual_findings NOT_YET_FINDINGS error is gone
 
-# C6 — repo_context.py (pure)
-def host_line(hosts: Hosts | None, parked: str | None) -> str | None: ...   # section 8
+# C6 — repo_context.py (pure; reads no file)
+HOST_LABELS: Mapping[str, str]  # {"github": "GitHub", "azure_repos": "Azure Repos", "azure_boards": "Azure Boards"}
+def host_line(hosts: integrations.Hosts, parked: str | None) -> str: ...
+    # "host: GitHub" | "host: GitHub · Azure Boards" | "host: Azure Repos · Azure Boards", then
+    # f" (parked: {parked})" when parked; a value missing from HOST_LABELS is printed as itself (cannot happen for
+    # a loaded cfg); _run_all passes the line through doctor.printable, as it does the header
 
-# C7 — /api/info gains "hosts": {"forge": str, "tracker": str} | null
+# C7 — GET /api/info and GET /api/repos/<id>/info: one key added
+#   "hosts": {"forge": "github" | "azure_repos", "tracker": "github" | "azure_boards"} | null
+#   (null when the request has no context or its context has no cfg); every other key unchanged
 
-# C8 — events
-# finding_issue_opened: + link (str)
-# finding_link_failed: digest, error
+# C8 — events (events.jsonl; state.py required fields)
+# finding_issue_opened: digest, issue (int), url, key, severity, + link (FindingLink)   required: ("digest", "url")
+# finding_link_failed:  digest, error (<= ERROR_CAP)                                    required: ("digest",)
+# state["finding_issues"][digest] gains "link" (ev.get("link", ""))
 
-# C9 — dashboard_ui
-// repos.js: hostBadges(hosts) -> string[]; chipModel rows gain `hosts`
+# C9 — dashboard_ui (plain scripts, no modules)
+// repos.js: hostBadges(hosts: {forge, tracker} | null | undefined) -> string[]  (pure; section 7's rules, the
+//   HOST_LABELS words; [] for null, a non-object or unknown values)
+// chipModel(view, selected) rows gain `hosts: hostBadges(r.hosts)`; every other row key unchanged
+// board.js and run.js headers draw hostBadges(info.hosts) as text only
 ```
 
 ### Contracts this module needs
 
-- A2's `ado_http.request`/`AdoError`/`redact`, `integrations_run.parked`, `repo_context.parked_line`/`repos_view`,
-  `repos.js`' `parkedBadge` and `chipModel`, the switches.
-- A6's `AzureTracker.patch_item`/`read_item`/`web_url`/`_tag`/`_number`/`_cut`/`_LINK_URL`, `Item`.
-- A7's `boards_sync.type_problem`/`path_problem`, `doctor._ado_boards_row`/`_type_names`, `config_edit`'s Boards
-  `_PROTECTED_KEYS`, `backlog.py`'s Boards card `url`.
-- `finding_issues.title`/`body`/`labels`/`pending`/`digest`, `feature_lane._issue_link`, `finding_issue_lane`.
+- A2's `ado_http.request`/`base_url`/`AdoError` (its `KINDS`)/`redact`, `ado_http._ORIGINS` and `integrations._ORG`
+  (the grammars `WORK_ITEM_URL` repeats), `integrations.Hosts`/`FORGES`/`TRACKERS`, `integrations_run.parked`,
+  `repo_context.parked_line`/`repos_view` (whose row `hosts` object C7 repeats), `repos.js`' `parkedBadge` and
+  `chipModel`, the switches.
+- A6's `AzureTracker._call`/`patch_item(number: str, rev: int, ops) -> Item`/`read_item(number: str) -> Item`/
+  `web_url(number: str) -> str`/`link_pr` (the one-re-read conflict pattern), and `_item`/`_clean`/`_LINE_MAX`/`_tag`/
+  `_number` (takes a `str`, raises `AdoError("refused")`)/`_cut`/`_LINK_URL`, `Item`.
+- A7's `boards_sync.type_problem`/`path_problem` (each `str | None`)/`RELATION_URL`, `doctor._ado_boards_row`/
+  `_type_names`, `config_edit`'s Boards `_PROTECTED_KEYS`, `backlog.py`'s Boards card `url`.
+- `finding_issues.title`/`body`/`labels`/`issue_number`/`pending`/`digest`, `feature_lane._issue_link`,
+  `finding_issue_lane.ERROR_CAP`, `tracker.Tracker.name`, `doctor.printable`, `layers`' merge (a mapping merges by
+  key; `null` deletes one).
+
+No other spec's "Contracts this module needs" names issue-162 (checked over `docs/specs/` and `docs/`).
 
 ## Commands
 
@@ -393,9 +476,14 @@ sentinel token; every GitHub test uses `tests/bin/gh`.
   userinfo, `..`, encoded slashes, a query, a trailing path).
 - **`test_tracker_azure.py`**: `file_finding` with a parent (Parent link, area copied), an epic-type parent (Related),
   a refused parent (Related, `link: related`), both refused (`link: failed`, item still returned), an unreadable
-  parent (no link, `link: failed`), no parent (`link: none`, the pack's or no area path), a parent area that fails
-  `path_problem` (the pack's area path), a failed create (raises), a reply without an id (`ValueError`), no PR URL (no
-  Hyperlink op). The recorded create body has no Iteration op, no process severity field, and only the run's new
+  parent (no link, `link: failed`), a parent that is not a work item number (no read, no link, `link: failed`), no
+  parent (`link: none`, the pack's or no area path), a parent area that fails `path_problem` (the pack's area path), a
+  failed create (raises), a reply without an int id or with a `bool` id (`ValueError`), no PR URL (no Hyperlink op), a
+  `network` error on the parent link (`link: failed`, no `Related` try). The recorded create URL's last segment is
+  `%24<type>`, and each relation's `rel` and `url` are section 3's.
+- **Contracts**: `HOST_LABELS` equals `hostBadges`' table; `host_line` over each `Hosts` pair, with and without a
+  parked line; `/api/info` and `/api/repos/<id>/info` carry `hosts` (and `null` with no config); `WORK_ITEM_URL`'s
+  organization parts equal `ado_http._ORIGINS`' and `integrations._ORG`'s; GitHub's `ctx["source"]` stays `#N`. The recorded create body has no Iteration op, no process severity field, and only the run's new
   item is ever patched.
 - **Findings lane (fake server, one test per acceptance criterion)**: (1) a feature run with
   `residual_findings: issue` on a Boards tracker, started with `--issue N`, files each owed finding as a work item
@@ -481,7 +569,7 @@ sentinel token; every GitHub test uses `tests/bin/gh`.
 | D5 | The engine's default `azure_boards.tag_lanes` gains `agentflow:review-finding: bug`; `types` is unchanged, and the playbook says how to see findings as cards. (idea q5) |
 | D6 | `azure_boards.finding_type` is any name passing `boards_sync.type_problem`; `validate` stays offline; `doctor` warns when the type does not exist. (idea q6) |
 | D7 | §12's two Azure troubleshooting subsections stay; §19's troubleshooting part points to them and to `doctor`. (idea q7) |
-| D8 | The tracker seam gets `file_finding(repo, Filing) -> Filed` and `finding_format`; `create_issue` leaves the protocol, and the lane never names a host. |
+| D8 | The tracker seam gets `file_finding(repo, Filing) -> Filed`, `finding_format` and `ref_prefix`; `create_issue` leaves the protocol, and the lane never names a host. |
 | D9 | A finding is created first (fields and the PR `Hyperlink` in one request), then linked to its parent in a second write on the new item, so a refused link can fall back to `Related` without risking a lost or doubled item. |
 | D10 | The PR is linked by `Hyperlink`, never `ArtifactLink`/`workItemRefs`, so completing the PR never completes a finding. |
 | D11 | Epic types are `azure_boards.epic_types`, as for a run's own item (A6). |
@@ -503,6 +591,29 @@ sentinel token; every GitHub test uses `tests/bin/gh`.
      Bug without the field) retries once without it.
    - C: read the type's fields (`GET wit/workitemtypes/{type}/fields`) and write ReproSteps when the type has it.
    Evidence: proposal §4e names `Task` or `Bug`; nothing settles the field. Kind: spec_gap.
+
+**Resolved (2026-12-11, API review)**
+
+- Checked every interface section 1 to 10 names against the code it extends (`tracker.Tracker`,
+  `finding_issue_lane`, `tracker_azure` `Item`/`_item`/`_number`/`patch_item`/`link_pr`/`web_url`, `ado_http`
+  `base_url`/`_segment`/`KINDS`, `boards_sync`, `state.py`'s reducer, `config.py`'s Boards checks, `layers`' merge,
+  `dashboard.py`'s `/api/info`, `repo_context.repos_view`, `flow._run_all`). This module has no new route; `/api/info`
+  and `/api/repos/<id>/info` gain one additive key whose object is the one `/api/repos` rows already carry. No other
+  spec names a contract it needs from issue-162. No decision record is changed. What was made exact, with no new
+  decision for a human:
+  - C6 had `host_line(hosts, parked)` while section 8 had `host_line(cfg, parked)`: it is
+    `host_line(hosts: Hosts, parked: str | None) -> str` with `HOST_LABELS`, the line's exact form, and the caller
+    giving `cfg.hosts` and `parked_line(cfg, repo)`.
+  - Section 1 had the lane choose the parent and `AB#N` "on a Boards tracker", which D8 forbids it to know: the parent
+    is `params.issue` on every tracker (GitHub ignores it), and the tracker gains `ref_prefix` (`#`, `AB#`) for
+    `ctx["source"]`. D8's row now names `ref_prefix`.
+  - Section 3 named a `ValueError` for a bad reply id that `_number` reports as `AdoError("refused")`, and left the
+    create's path segment, the relation `rel` names and URL, the `rev` of the link write and the non-refusal link
+    errors open: all are now stated (any non-`refused`/`conflict` link error is `link: failed` with no `Related` try).
+  - `Filed.error`, the `Literal` types, `finding_issue_opened`'s fields and required fields, and the reducer's `link`
+    are stated; `WORK_ITEM_URL` is written out, narrower than `boards_sync.WEB_URL` on purpose.
+  - `azure_boards.finding_type`'s check is placed beside `boards_sync_keys` (Azure DevOps on), with its message and
+    load default; `tag_lanes`' default merges by key with a pack's (`null` drops it).
 
 ## Next step
 
