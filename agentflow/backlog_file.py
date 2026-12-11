@@ -12,6 +12,7 @@ import json
 import posixpath
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -490,6 +491,16 @@ def append_item(path: Path, item: BacklogItem, expect_sha: str | None = None) ->
     `append_item_text` refuses."""
     text, _ = _load(path, expect_sha)
     return _store(path, append_item_text(text, item, name=path.name))
+
+
+def append_items(path: Path, items: Sequence[BacklogItem], expect_sha: str | None = None) -> str:
+    """Add every item of `items`, in order, after the last item of the file at `path` in one write, and return the new
+    file's sha-256 hex. `Stale` as `set_fields` says; `EditRefused`, with the file untouched, when any item would be
+    refused by `append_item_text` (a duplicate of the file's or an earlier one's id included)."""
+    text, _ = _load(path, expect_sha)
+    for item in items:
+        text = append_item_text(text, item, name=path.name)
+    return _store(path, text)
 
 
 def append_item_text(text: str, item: BacklogItem, *, name: str = FILE) -> str:

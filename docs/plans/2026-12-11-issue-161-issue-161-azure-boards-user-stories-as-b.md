@@ -706,7 +706,7 @@ the A2 parked line (`integrations.PARKED_LINE["azure_devops"]`) when Azure DevOp
 `set dashboard.backlog.module_lane to the lane imported items run in`; D2's sync_tag text. Read failure:
 `could not read Azure Boards: <kind>`. Output per spec section 6.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_first_run_appends_and_counts(boards_flow): ...   # stdout[0] == "wrote backlog.yml (2 items added, 1 skipped; not committed)"; git status shows backlog.yml modified, no commit
@@ -722,10 +722,10 @@ def test_cli_from_choices(flow_cli): ...                  # `backlog import --fr
 
 `test_backlog_file.py`: `test_append_items_one_write_sha_checked`.
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_backlog_import.py agentflow/tests/test_backlog_file.py` → FAIL.
-- [ ] **Step 3: Implement**; `tracker_azure` imported inside `run_boards`; an `AdoError` re-raised as `ValueError(f"could not read Azure Boards: {exc.kind}")`; no write before the read and the plan succeed; with no file, `safeio.write_new(path, backlog_file.render(items))`.
-- [ ] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_backlog_cli.py` → PASS. Ruff.
-- [ ] **Step 5: Commit** — `git commit -m "Import Azure Boards work items into backlog.yml"`
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_backlog_import.py agentflow/tests/test_backlog_file.py` → FAIL.
+- [x] **Step 3: Implement**; `tracker_azure` imported inside `run_boards`; an `AdoError` re-raised as `ValueError(f"could not read Azure Boards: {exc.kind}")`; no write before the read and the plan succeed; with no file, `safeio.write_new(path, backlog_file.render(items))`.
+- [x] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_backlog_cli.py` → PASS. Ruff.
+- [x] **Step 5: Commit** — `git commit -m "Import Azure Boards work items into backlog.yml"`
 
 **Depends on:** Task 6, Task 10
 

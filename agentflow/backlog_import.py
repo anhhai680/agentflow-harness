@@ -19,8 +19,20 @@ import stat
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from agentflow import backlog, backlog_file, finished, module_queue, safeio, sources, work_source
+from agentflow import (
+    backlog,
+    backlog_file,
+    boards_sync,
+    finished,
+    integrations,
+    integrations_run,
+    module_queue,
+    safeio,
+    sources,
+    work_source,
+)
 from agentflow.backlog_file import BacklogItem
+from agentflow.forge import HostError
 from agentflow.state import runs_root
 
 if TYPE_CHECKING:
@@ -392,3 +404,71 @@ def run(cfg: Config, repo: Path, dry_run: bool) -> tuple[list[str], list[str], i
                 "hand, nothing is left to do", switch], [], 1
     done = [f"moved runs/{finished.MARKS} to runs/{IMPORTED}"] if moved else []
     return [f"wrote {path} ({len(items)} items; not committed)", *notes, *done, switch], [], 0
+
+
+# --------------------------------------------------------------------------- from Azure Boards (issue-161, slice A7)
+
+NOTHING_TO_ADD = "nothing to add: every synced work item is already in backlog.yml or skipped"
+NEEDS_BOARDS = "backlog import --from azure-boards needs tracker.kind azure_boards"
+NEEDS_MODULE_LANE = "set dashboard.backlog.module_lane to the lane imported items run in"
+
+
+def _boards_refusal(cfg: Config) -> None:
+    """Refuse (`ValueError`), before any request, a repository whose tracker is not Azure Boards or whose Azure DevOps
+    switch is off. The work source, the module lane and `azure_boards.sync_tag` are checked by `run_boards` after."""
+    if cfg.hosts.tracker != "azure_boards":
+        raise ValueError(NEEDS_BOARDS)
+    if integrations_run.azure_off(cfg):
+        raise ValueError(integrations.PARKED_LINE["azure_devops"])
+
+
+def _boards_file(cfg: Config, repo: Path) -> tuple[Path, list[BacklogItem], str | None]:
+    """`(the backlog file, its items, the sha-256 of the bytes read)`; the sha is None when the file does not exist yet.
+    `ValueError` when the work source is not a backlog file or the file cannot be read (a symlink, say)."""
+    if work_source.kind(cfg) != "backlog":
+        raise ValueError(backlog.NEEDS_BACKLOG.format(noun=work_source.noun(cfg)))
+    path = work_source.file(cfg, repo)
+    if path is None:
+        raise ValueError("work_source.path must name a file inside the repository")
+    if not os.path.lexists(path):
+        return path, [], None
+    found, problems, digest = backlog_file.read_digest(path)
+    if digest == "":
+        raise ValueError(f"{path.name} {problems[0].message}" if problems else f"{path.name} cannot be read")
+    return path, [item for _, item in found], digest
+
+
+def run_boards(cfg: Config, repo: Path, dry_run: bool) -> tuple[list[str], list[str], int]:
+    """`(stdout lines, stderr lines, 0)` of `agentflow backlog import --from azure-boards`: one fresh read of the
+    work items the card sync would show (`tracker_azure.read_cards`), the items `boards_sync.import_plan` adds, and, unless
+    `dry_run`, one sha-checked append of them to the work tree's backlog file (created, from `render`, when there is
+    none). A dry run prints the YAML of the items it would add and the notes apart and writes nothing. Nothing is
+    committed and the pack's config is not edited. Raises `ValueError` for a refusal or a failed read (`could not read
+    Azure Boards: <kind>`, never the reply's text) and `backlog_file.Stale` when the file changed after it was read."""
+    repo = Path(repo)
+    _boards_refusal(cfg)
+    path, items, digest = _boards_file(cfg, repo)
+    lane = module_queue.module_lane(cfg)
+    if lane is None:
+        raise ValueError(NEEDS_MODULE_LANE)
+    from agentflow import tracker_azure  # here: a repository with Azure DevOps off never loads the client
+
+    try:
+        entries, _, _ = tracker_azure.for_config(repo, cfg).read_cards()
+    except (HostError, OSError, TypeError, RecursionError) as exc:  # ValueError (a grammar's text) goes on as it is
+        kind = getattr(exc, "kind", None)
+        shown = kind if isinstance(exc, HostError) and isinstance(kind, str) else "refused"
+        raise ValueError(f"could not read Azure Boards: {shown}") from None
+    added, notes = boards_sync.import_plan(entries, items, lane)
+    if dry_run:
+        return backlog_file.render(added).splitlines(), notes, 0
+    if not added:
+        return [NOTHING_TO_ADD, *notes], [], 0
+    if digest is None:
+        try:
+            safeio.write_new(path, backlog_file.render(added))
+        except FileExistsError:
+            raise backlog_file.Stale(f"{path.name} appeared since it was read: run the import again") from None
+    else:
+        backlog_file.append_items(path, added, expect_sha=digest)
+    return [f"wrote {path.name} ({len(added)} items added, {len(entries) - len(added)} skipped; not committed)", *notes], [], 0

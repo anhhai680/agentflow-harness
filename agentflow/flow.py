@@ -977,7 +977,10 @@ def cmd_backlog(args: argparse.Namespace) -> int:
         elif verb == "import":
             from agentflow import backlog_import
 
-            lines, notes, code = backlog_import.run(cfg, repo, args.dry_run)
+            if args.source == "azure-boards":
+                lines, notes, code = backlog_import.run_boards(cfg, repo, args.dry_run)
+            else:
+                lines, notes, code = backlog_import.run(cfg, repo, args.dry_run)
             for note in notes:
                 print(note, file=sys.stderr)
         elif verb == "release":
@@ -1496,6 +1499,9 @@ def build_parser() -> argparse.ArgumentParser:
     _config_arg(add)
     imp = blg_sub.add_parser("import", help="write backlog.yml from the capability map or spec files, the form cards and "
                                             "the done marks (nothing is committed; the config is not edited)")
+    imp.add_argument("--from", dest="source", choices=["azure-boards"], default=None,
+                     help="import the Azure Boards work items the Backlog syncs, as items appended to backlog.yml "
+                          "(without it: the capability map or spec files)")
     imp.add_argument("--dry-run", action="store_true", help="print the file (stdout) and the notes (stderr); write nothing")
     _config_arg(imp)
     st = blg_sub.add_parser("set", help="edit an item of the backlog file: set <id> key=value... (nothing is committed)")

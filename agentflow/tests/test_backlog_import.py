@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,9 @@ from agentflow import backlog, backlog_file, backlog_import, finished, module_qu
 from agentflow.flow import main
 from agentflow.state import runs_root
 
-from conftest import ENGINE, land_on_origin
+from conftest import ENGINE, land_on_origin, run_git
+from fake_ado import FakeAdo, relation
+from test_backlog_boards import PRED, rig
 
 GH_BIN = ENGINE / "tests" / "bin"
 MAP = """# Capability map
@@ -426,3 +429,181 @@ def test_a_move_that_fails_after_the_write_names_the_file_the_notes_the_switch_l
 def test_the_moved_line_is_printed_only_when_the_marks_were_moved(cm, capsys):
     assert main(["backlog", "import"]) == 0  # no marks file: nothing to move
     assert "moved runs/" not in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- from Azure Boards (issue-161, task 11)
+
+BOARDS_BACKLOG = "version: 1\nitems:\n  - id: other\n    title: Other\n    status: ready\n"
+NOTHING = "nothing to add: every synced work item is already in backlog.yml or skipped"
+
+
+def boards_setup(flow_repo, monkeypatch, ado, extra=None, file=True):
+    """An Azure Boards repository with a backlog work source, a bug (5), a story (7) that runs after the bug and an epic
+    (9); `backlog.yml` is committed with one item unless `file` is false."""
+    state = rig(flow_repo, ado, monkeypatch, {"work_source": {"kind": "backlog", "path": None}, **(extra or {})})
+    state.add_item(5, kind="Bug", title="Crash on login")
+    state.add_item(7, kind="User Story", title="Login with SSO", relations=[relation(PRED, 5)])
+    state.add_item(9, kind="Epic", title="Single sign-on")
+    if file:
+        (flow_repo.root / "backlog.yml").write_text(BOARDS_BACKLOG, encoding="utf-8")
+        run_git(flow_repo.root, "add", "backlog.yml")
+        run_git(flow_repo.root, "commit", "-q", "-m", "backlog")
+    return state
+
+
+@pytest.fixture
+def ado():
+    with FakeAdo() as fake:
+        yield fake
+
+
+@pytest.fixture
+def boards_flow(flow_repo, ado, monkeypatch):
+    boards_setup(flow_repo, monkeypatch, ado)
+    flow_repo.ado = ado
+    return flow_repo
+
+
+def sha_of(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_first_run_appends_and_counts(boards_flow):
+    head = run_git(boards_flow.root, "rev-parse", "HEAD")
+    out, err, code = backlog_import.run_boards(boards_flow.cfg, boards_flow.root, False)
+    assert (code, err) == (0, [])
+    assert out == [
+        "wrote backlog.yml (2 items added, 1 skipped; not committed)",
+        "AB#5 runs in bug: it stays a Backlog card",
+        "AB#7: its predecessor AB#5 is not in backlog.yml, so depends_on leaves it out",
+    ]
+    items = {i.id: i for i in read(boards_flow.root)}
+    assert list(items) == ["other", "ab-7", "ab-9"]
+    assert (items["ab-7"].title, items["ab-7"].issue, items["ab-7"].lane, items["ab-7"].status, items["ab-7"].deps) == (
+        "Login with SSO", 7, "feature", "backlog", [])
+    assert (items["ab-9"].issue, items["ab-9"].status) == (9, "backlog")
+    assert run_git(boards_flow.root, "status", "--porcelain", "--", "backlog.yml") == " M backlog.yml\n"
+    assert run_git(boards_flow.root, "rev-parse", "HEAD") == head  # nothing is committed
+
+
+def test_second_run_adds_nothing_bytes_unchanged(boards_flow):
+    backlog_import.run_boards(boards_flow.cfg, boards_flow.root, False)
+    path = boards_flow.root / "backlog.yml"
+    before = path.read_bytes()
+    out, err, code = backlog_import.run_boards(boards_flow.cfg, boards_flow.root, False)
+    assert (code, err) == (0, [])
+    assert out == [NOTHING, "AB#5 runs in bug: it stays a Backlog card", "AB#7 is already item ab-7",
+                   "AB#9 is already item ab-9"]
+    assert path.read_bytes() == before
+
+
+def test_a_predecessor_added_by_the_same_import_is_a_dependency(flow_repo, ado, monkeypatch):
+    state = boards_setup(flow_repo, monkeypatch, ado)
+    state.add_item(11, kind="User Story", title="After SSO", relations=[relation(PRED, 7)])
+    out, _, _ = backlog_import.run_boards(flow_repo.cfg, flow_repo.root, False)
+    assert out[0] == "wrote backlog.yml (3 items added, 1 skipped; not committed)"
+    assert {i.id: i.deps for i in read(flow_repo.root)}["ab-11"] == ["ab-7"]
+
+
+def test_dry_run_writes_nothing(boards_flow):
+    path = boards_flow.root / "backlog.yml"
+    before = sha_of(path)
+    out, err, code = backlog_import.run_boards(boards_flow.cfg, boards_flow.root, True)
+    assert code == 0
+    assert [i.id for i in backlog_file.parse("\n".join(out) + "\n")[0]] == ["ab-7", "ab-9"]
+    assert err == ["AB#5 runs in bug: it stays a Backlog card",
+                   "AB#7: its predecessor AB#5 is not in backlog.yml, so depends_on leaves it out"]
+    assert sha_of(path) == before
+
+
+def test_no_file_creates_it(flow_repo, ado, monkeypatch):
+    boards_setup(flow_repo, monkeypatch, ado, file=False)
+    assert not (flow_repo.root / "backlog.yml").exists()
+    out, _, code = backlog_import.run_boards(flow_repo.cfg, flow_repo.root, False)
+    assert code == 0 and out[0] == "wrote backlog.yml (2 items added, 1 skipped; not committed)"
+    assert [i.id for i in read(flow_repo.root)] == ["ab-7", "ab-9"]
+
+
+@pytest.mark.parametrize("extra, text", [
+    ({"tracker": {"kind": "github"}}, "backlog import --from azure-boards needs tracker.kind azure_boards"),
+    ({"work_source": {"kind": "specs", "path": None}}, "this needs work_source kind backlog (it is spec files here)"),
+    ({"dashboard": {"backlog": {"module_lane": None}}},
+     "set dashboard.backlog.module_lane to the lane imported items run in"),
+    ({"azure_boards": {"sync_tag": ""}}, 'set azure_boards.sync_tag to a tag, or "*", to choose what to import'),
+], ids=["tracker", "work_source", "module_lane", "sync_tag"])
+def test_refusals(flow_repo, ado, monkeypatch, extra, text):
+    boards_setup(flow_repo, monkeypatch, ado, extra)
+    before, requests = sha_of(flow_repo.root / "backlog.yml"), len(ado.requests)
+    with pytest.raises(ValueError) as caught:
+        backlog_import.run_boards(flow_repo.cfg, flow_repo.root, False)
+    assert str(caught.value) == text
+    assert len(ado.requests) == requests
+    assert sha_of(flow_repo.root / "backlog.yml") == before
+
+
+def test_azure_off_is_the_parked_line(boards_flow):
+    from agentflow.integrations import PARKED_LINE, Switches
+
+    off = dataclasses.replace(boards_flow.cfg, switches=Switches(github=True, azure_devops=False))
+    requests = len(boards_flow.ado.requests)
+    with pytest.raises(ValueError) as caught:
+        backlog_import.run_boards(off, boards_flow.root, False)
+    assert str(caught.value) == PARKED_LINE["azure_devops"]
+    assert len(boards_flow.ado.requests) == requests
+
+
+def test_changed_between_read_and_write_is_stale(boards_flow, monkeypatch):
+    from agentflow import tracker_azure
+
+    path = boards_flow.root / "backlog.yml"
+    edited = BOARDS_BACKLOG.replace("title: Other", "title: Edited by hand")
+    real = tracker_azure.AzureTracker.read_cards
+
+    def read_then_edit(self):
+        found = real(self)
+        path.write_text(edited, encoding="utf-8")  # an editor saves while the work items are being read
+        return found
+
+    monkeypatch.setattr(tracker_azure.AzureTracker, "read_cards", read_then_edit)
+    with pytest.raises(backlog_file.Stale):
+        backlog_import.run_boards(boards_flow.cfg, boards_flow.root, False)
+    assert path.read_text(encoding="utf-8") == edited
+
+
+def test_read_failure_is_kind_only(boards_flow):
+    path = boards_flow.root / "backlog.yml"
+    before = sha_of(path)
+    state = boards_flow.ado.boards()
+    state.fail("POST", "wit/wiql", 503)
+    with pytest.raises(ValueError) as caught:
+        backlog_import.run_boards(boards_flow.cfg, boards_flow.root, False)
+    assert str(caught.value) == "could not read Azure Boards: server"
+    assert sha_of(path) == before
+
+
+def test_import_from_boards_refuses_a_symlinked_backlog_file(boards_flow):
+    path = boards_flow.root / "backlog.yml"
+    path.unlink()
+    (boards_flow.root / "elsewhere.yml").write_text(BOARDS_BACKLOG, encoding="utf-8")
+    path.symlink_to("elsewhere.yml")
+    with pytest.raises(ValueError, match="symlink"):
+        backlog_import.run_boards(boards_flow.cfg, boards_flow.root, False)
+    assert (boards_flow.root / "elsewhere.yml").read_text(encoding="utf-8") == BOARDS_BACKLOG
+
+
+def test_cli_from_choices(boards_flow, capsys):
+    boards_flow.install_pack()
+    with pytest.raises(SystemExit) as caught:
+        main(["backlog", "import", "--from", "jira"])
+    assert caught.value.code == 2
+    capsys.readouterr()
+    assert main(["backlog", "import", "--from", "azure-boards", "--dry-run"]) == 0
+    out, err = capsys.readouterr()
+    assert [i.id for i in backlog_file.parse(out)[0]] == ["ab-7", "ab-9"]
+    assert "AB#5 runs in bug" in err
+    assert main(["backlog", "import", "--from", "azure-boards"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "wrote backlog.yml (2 items added, 1 skipped; not committed)"
+    assert main(["backlog", "import", "--from", "azure-boards"]) == 0  # a second run has nothing to add
+    assert capsys.readouterr().out.splitlines()[0] == NOTHING
