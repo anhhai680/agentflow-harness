@@ -9,7 +9,7 @@ function except `read_story`."""
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
@@ -24,6 +24,7 @@ REVIEW_FIX_KEY = "review/fix_findings"
 NO_EVIDENCE = "verify reported no evidence"
 NOT_RUN = "verify did not run"
 UNTESTED_LINE = "Changed files with no local tests: "
+UNACCOUNTED = "- not accounted for: "
 MAX_ITEMS = 40  # items kept of each list
 MAX_TEXT = 300  # characters of one text
 CMD_MAX = 2000  # characters of a bound command, kept whole or not at all
@@ -181,14 +182,16 @@ def _span(text: str) -> str:
     return f"`{text.replace('`', "'")}`" if text else "(none)"
 
 
-def _lines(story: Story, with_gates: bool, suffix: str, show=str) -> list[str]:
+def _lines(story: Story, with_gates: bool, suffix: str, show=str, marks: Mapping[int, str] | None = None) -> list[str]:
     """One line per gate (when `with_gates`), criterion and gap. `show` renders each prose text; the gate name and the
-    evidence are always a code span."""
+    evidence are always a code span. `marks` is a verdict suffix per criterion index."""
+    marks = marks or {}
     lines = []
     if with_gates:
         lines += [f"- gate {_span(g.gate)}: {show(g.result)} {_mark(True, g.passed)}" for g in story.gates]
-    lines += [f"- {show(c.criterion)}: {_span(c.evidence)} {_mark(c.ran, c.passed)}{suffix if c.ran else ''}"
-              for c in story.criteria]
+    lines += [f"- {show(c.criterion)}: {_span(c.evidence)} {_mark(c.ran, c.passed)}"
+              f"{(suffix + marks.get(i, '')) if c.ran else ''}"
+              for i, c in enumerate(story.criteria)]
     lines += [f"- not verified: {show(g.what)}: {show(g.why)}" for g in story.not_verified]
     if story.more:
         lines.append(f"- … and {story.more} more")
@@ -202,17 +205,62 @@ def render_prompt(found: bool, story: Story | None) -> str:
     return "\n".join(_lines(story, True, "")) if story else NO_EVIDENCE
 
 
-def render_pr(found: bool, story: Story | None, stale: str | None, untested: Sequence[str] = ()) -> list[str]:
+def _claims(proof: Mapping | None) -> list[tuple[str, int, str, str]]:
+    """The well-formed claims of a `verify_proof` event: (list, index, verdict, reason). The event is read from the
+    log, so anything off (a wrong type, a verdict or reason outside the fixed sets) is dropped."""
+    from agentflow.verify_proof import REASONS, UNCHECKED, UNPROVEN
+
+    raw = proof.get("claims") if isinstance(proof, Mapping) else None
+    found = []
+    for claim in raw if isinstance(raw, list) else []:
+        if not isinstance(claim, Mapping):
+            continue
+        which, index, verdict, reason = (claim.get(k) for k in ("list", "index", "verdict", "reason"))
+        if (which in ("gates", "criteria") and isinstance(index, int) and not isinstance(index, bool)
+                and verdict in (UNPROVEN, UNCHECKED) and isinstance(reason, str) and reason in REASONS):
+            found.append((which, index, verdict, reason))
+    return found
+
+
+def _missing(proof: Mapping | None, section: str, key: str) -> list:
+    part = proof.get(section) if isinstance(proof, Mapping) else None
+    values = part.get(key) if isinstance(part, Mapping) else None
+    return list(values) if isinstance(values, list) else []
+
+
+def _unaccounted(proof: Mapping | None) -> str | None:
+    numbers = [n for n in _missing(proof, "criteria", "missing") if isinstance(n, int) and not isinstance(n, bool)]
+    features = [f for f in _missing(proof, "features", "missing") if isinstance(f, str) and f.strip()]
+    parts = []
+    if numbers:
+        parts.append(("criterion " if len(numbers) == 1 else "criteria ") + ", ".join(str(n) for n in numbers))
+    if features:
+        parts.append(("feature " if len(features) == 1 else "features ") + ", ".join(_span(f) for f in features))
+    return UNACCOUNTED + "; ".join(parts) if parts else None
+
+
+def render_pr(found: bool, story: Story | None, stale: str | None, untested: Sequence[str] = (),
+              proof: Mapping | None = None) -> list[str]:
     """The story for the pull request body, without the gates (its own section has them). Every model text is a code
     span, so nothing in it renders or links. `stale` is the sha of a review fix made after verify, which every
     criterion that ran is marked with. `untested` (verify with CI as the evidence) are the changed paths no local
-    test covers: one more line names each in a code span."""
+    test covers: one more line names each in a code span. `proof` is the latest `verify_proof` event: a criterion
+    the runner could not back or check is marked, a gate line it could not back and the numbers and features nothing
+    accounts for get a line each. Only fixed text is shown from it."""
     if not found:
         lines = [NOT_RUN]
     elif story is None:
         lines = [NO_EVIDENCE]
     else:
-        lines = _lines(story, False, f" (before review fix {stale})" if stale else "", _span)
+        claims = _claims(proof)
+        marks = {i: f" ({verdict}: {reason})" for which, i, verdict, reason in claims if which == "criteria"}
+        lines = _lines(story, False, f" (before review fix {stale})" if stale else "", _span, marks)
+        lines += [f"- verify's line for gate {_span(story.gates[i].gate)} is unproven: {reason}"
+                  for which, i, verdict, reason in claims
+                  if which == "gates" and verdict == "unproven" and 0 <= i < len(story.gates)]
+        unaccounted = _unaccounted(proof)
+        if unaccounted:
+            lines.append(unaccounted)
     if untested:
         lines.append(UNTESTED_LINE + ", ".join(_span(p) for p in untested))
     return lines

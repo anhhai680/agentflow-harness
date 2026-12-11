@@ -204,3 +204,60 @@ def test_an_empty_text_is_never_an_empty_code_span():
 def test_the_prompt_keeps_model_prose_plain():
     story = v.parse({"verification": {"criteria": [{"criterion": "C 1", "evidence": "t", "ran": True, "passed": True}]}})
     assert v.render_prompt(True, story) == "- C 1: `t` ✓"
+
+
+def _claim(lst, index, verdict, reason=""):
+    return {"list": lst, "index": index, "verdict": verdict, "reason": reason}
+
+
+def _proof(claims=(), missing=(), features=()):
+    return {"claims": list(claims), "criteria": {"missing": list(missing)}, "features": {"missing": list(features)}}
+
+
+def test_render_pr_marks_verdicts():
+    from agentflow import verify_proof as vp
+
+    story = v.parse({"verification": {"criteria": [
+        {"criterion": "A", "evidence": "a", "ran": True, "passed": True},
+        {"criterion": "B", "evidence": "b", "ran": True, "passed": True},
+        {"criterion": "C", "evidence": "c", "ran": True, "passed": True}]}})
+    proof = _proof([_claim("criteria", 0, "unproven", vp.NO_SUCH_COMMAND),
+                    _claim("criteria", 1, "unchecked", vp.NOT_READ), _claim("criteria", 2, "backed")])
+    assert v.render_pr(True, story, None, proof=proof) == [
+        "- `A`: `a` ✓ (unproven: no Bash call in this step ran this command)",
+        "- `B`: `b` ✓ (unchecked: the runner does not read this agent's commands)",
+        "- `C`: `c` ✓"]
+    assert v.render_pr(True, story, "abc", proof=proof)[0] == (
+        "- `A`: `a` ✓ (before review fix abc) (unproven: no Bash call in this step ran this command)")
+
+
+def test_render_pr_gate_line_unproven():
+    from agentflow import verify_proof as vp
+
+    story = v.parse(GOOD | {"verification": {**GOOD["verification"], "gates": [
+        {"gate": "tests", "cmd": "pytest", "result": "ok", "passed": True}]}})
+    proof = _proof([_claim("gates", 0, "unproven", vp.GATE_FAILED)])
+    lines = v.render_pr(True, story, None, proof=proof)
+    assert lines[-1] == "- verify's line for gate `tests` is unproven: the gate failed on the verified tree"
+    assert lines[-2] == "- not verified: `Criterion 3`: `needs a browser`"
+
+
+def test_render_pr_unaccounted():
+    story = v.parse(GOOD)
+    assert v.render_pr(True, story, None, proof=_proof(missing=[5], features=["board"]))[-1] == (
+        "- not accounted for: criterion 5; feature `board`")
+    assert v.render_pr(True, story, None, proof=_proof(missing=[4, 5], features=["a", "b"]))[-1] == (
+        "- not accounted for: criteria 4, 5; features `a`, `b`")
+    assert v.render_pr(True, story, None, proof=_proof()) == v.render_pr(True, story, None)
+
+
+def test_render_pr_ignores_bad_proof():
+    story = v.parse(GOOD)
+    plain = v.render_pr(True, story, None)
+    bad = [_claim("criteria", 9, "unproven", "no Bash call in this step ran this command"),
+           _claim("criteria", 0, "unproven", "model made this up"),
+           _claim("criteria", 1, "maybe", "the gate failed on the verified tree"), "junk", None,
+           _claim("criteria", 0, "unproven", ["the gate failed on the verified tree"]),
+           _claim("criteria", 0, "unproven", {"a": 1})]
+    assert v.render_pr(True, story, None, proof={"claims": bad, "criteria": "x", "features": []}) == plain
+    assert v.render_pr(True, story, None, proof=None) == plain

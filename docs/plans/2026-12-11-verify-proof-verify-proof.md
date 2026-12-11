@@ -448,26 +448,26 @@ git commit -m "Check verify's evidence against what ran, with one reminder"
 
 **Depends on:** Task 1, Task 3
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_render_pr_marks_verdicts`: a criterion with an `unproven` claim at its index → the line ends `✓ (unproven: no Bash call in this step ran this command)`; `unchecked` → `(unchecked: the runner does not read this agent's commands)`; `backed` → no suffix; a stale suffix and a verdict both show, stale first.
   - `test_render_pr_gate_line_unproven`: an `unproven` `gates` claim at index 0 for a gate line `tests` → a line ``- verify's line for gate `tests` is unproven: the gate failed on the verified tree`` after the story lines.
   - `test_render_pr_unaccounted`: `criteria.missing [5]`, `features.missing ["board"]` → `` - not accounted for: criterion 5; feature `board` ``; two of each → `criteria 4, 5` and `` features `a`, `b` ``; nothing missing → no line.
   - `test_render_pr_ignores_bad_proof`: an index out of range, a reason not in `REASONS`, a verdict not one of the three, a non-dict claim → no suffix and no exception; `proof=None` → today's output exactly.
   - `test_feature_lane.py::test_pr_body_shows_unproven`: a run with a verify result and a `verify_proof` event with an unproven claim → its Verification section line carries `(unproven: ...)` (SC2).
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_verification.py agentflow/tests/test_feature_lane.py -k "render_pr or unproven" --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.** A reason is shown only if it is in `REASONS` (fixed text, so no code span); model text stays a code span as today. The gate line's name is `_span(gate.gate)`. Singular/plural: one number → `criterion N`, more → `criteria N, M`; features the same with each id in a code span. `render_pr_body` reads the last `verify_proof` event from the run's events and passes `set(cfg.gates)` to `read_story` when `cfg` is given.
+- [x] **Step 3: Implement.** A reason is shown only if it is in `REASONS` (fixed text, so no code span); model text stays a code span as today. The gate line's name is `_span(gate.gate)`. Singular/plural: one number → `criterion N`, more → `criteria N, M`; features the same with each id in a code span. `render_pr_body` reads the last `verify_proof` event from the run's events and passes `set(cfg.gates)` to `read_story` when `cfg` is given.
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_verification.py agentflow/tests/test_feature_lane.py agentflow/tests/test_verify_ci.py agentflow/tests/test_issue_status.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/verification.py agentflow/feature_lane.py agentflow/tests/test_verification.py agentflow/tests/test_feature_lane.py

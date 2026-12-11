@@ -1928,7 +1928,8 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False, cf
     footers = [f"- after `{m.get('phase')}`: the skill footer named `{m.get('got')}`, the route went to "
                f"`{m.get('expected')}`" for m in state.get("footer_mismatches", [])]
     events = run.events.read()
-    found, story = verification.read_story(run)
+    found, story = verification.read_story(run, set(cfg.gates) if cfg is not None else None)
+    proofs = [e for e in events if e.get("type") == "verify_proof"]
     rejected = [e for e in events if e["type"] == "phase_rejected"]
     refines = [f"- `{e.get('phase')}` round {e.get('round')} ({'the runner' if e.get('by') == AUTO_BY else e.get('by')}): "
                f"{' '.join(str(e.get('note', '')).split())}" for e in rejected if e.get("kind") != RECONCILE]
@@ -1946,7 +1947,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False, cf
         spend_line,
         _section("Gates", _gate_lines(state)),
         _section("Verification", verification.render_pr(found, story, verification.stale_sha(events),
-                                                        _untested_paths(events))),
+                                                        _untested_paths(events), proofs[-1] if proofs else None)),
         _conformance(run, events),
         (_IMPACT_HELD[run.id] if run.id in _IMPACT_HELD else _impact_section(run))[0],
         _section("Skipped steps", _skipped_lines(state)),
