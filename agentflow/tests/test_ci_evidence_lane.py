@@ -163,6 +163,24 @@ def test_fix_runs_affected_and_forbids_ci_paths(flow_repo, gh, api, monkeypatch)
     assert not gh.did("pr", "ready", URL)
 
 
+@pytest.mark.parametrize("host, forbids", [("github", False), ("azure_repos", True)])
+def test_ci_fix_forbids_azure_paths_on_azure_only(flow_repo, gh, host, forbids):
+    from agentflow.integrations import Hosts
+
+    cfg = flow_repo.configure(CI, autopilot=True)
+    cfg.hosts = Hosts(host, "github")
+    executor, seen = flow_repo.executor(), []
+    executor._report = lambda key, checks: ""  # the failed-job report reads the forge, which is not this test's business
+    executor.run_agent_step = lambda phase, step, key, **kw: seen.append(step.forbid) or "done"
+    phase = cfg.phases["ship"]
+    step = next(s for s in phase.steps if s.type == "ci")
+    executor._fix(phase, step, "ship/ci", 1, [])
+    [forbid] = seen
+    assert (".github/workflows/**" in forbid) is True
+    assert ("azure-pipelines*.yml" in forbid) is forbids
+    assert (".azure-pipelines/**" in forbid) is forbids and (".azuredevops/**" in forbid) is forbids
+
+
 def test_fix_gates_run_at_the_affected_tier_over_the_failed_paths(flow_repo, gh, api, monkeypatch):
     gh.play(PASS)
     api.runs(check(conclusion="failure"))

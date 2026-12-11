@@ -1112,3 +1112,102 @@ def test_doctor_never_prints_the_token(tmp_cfg, repo, ado):
     assert [c for c in checks if c.name == "ado scopes" and c.status == "fail"]
     assert fake_ado.leaks([], [render(checks)]) is False
     assert fake_ado.leaks([c.fix for c in checks], [c.detail for c in checks]) is False
+
+
+# ---------------------------------------------------------------- `ado ci checks` (issue-158, Task 9)
+
+REPO_PATH = "/contoso/Fabrikam/_apis/git/repositories/r"
+CLASSIC_DETAIL = ("legacy match only classic pipelines: a classic build carries no source commit, "
+                  "so CI cannot stand in for verify with it")
+
+
+def _ci_state(ado):
+    """The fake's stateful routes for repository `r`: its id comes from them, not from the fixture's scripted reply."""
+    ado._replies.pop(("GET", REPO_PATH), None)
+    return ado.repos(name="r")
+
+
+def _ci_row(tmp_cfg, repo, *, checks=("ci",), evidence="ci", paths=None):
+    verify = {"evidence": evidence, "ci_checks": list(checks)}
+    if paths is not None:
+        verify["ci_paths"] = paths
+    rows = [c for c in run_checks(load_config(tmp_cfg(_patch(verify=verify))), repo) if c.name == "ado ci checks"]
+    assert len(rows) <= 1
+    return rows[0] if rows else None
+
+
+def test_ado_ci_row_warns_for_classic_only(tmp_cfg, repo, ado):
+    _ci_state(ado).add_policy("legacy", process=1)
+    row = _ci_row(tmp_cfg, repo, checks=["legacy"])
+    assert row.status == "warn" and row.detail == CLASSIC_DETAIL
+
+
+@pytest.mark.parametrize("yaml", ["azure-pipelines.yml", ".azure-pipelines/ci.yml"])
+def test_ado_ci_row_ok_for_yaml(tmp_cfg, repo, ado, yaml):
+    _ci_state(ado).add_policy("ci", yaml=yaml)
+    row = _ci_row(tmp_cfg, repo)
+    assert row.status == "ok", row
+
+
+def test_ado_ci_row_warns_for_uncovered_pipeline_file(tmp_cfg, repo, ado):
+    _ci_state(ado).add_policy("ci", yaml="/build/pipe.yml")
+    row = _ci_row(tmp_cfg, repo)
+    assert row.status == "warn"
+    assert row.detail == ("build/pipe.yml is the pipeline of a build that verify.ci_checks names but verify.ci_paths "
+                          "does not cover it, so a run could edit the pipeline that judges it: add it to verify.ci_paths")
+    assert _ci_row(tmp_cfg, repo, paths=["build/**"]).status == "ok"
+
+
+def test_ado_ci_row_cleans_a_hostile_pipeline_file(tmp_cfg, repo, ado):
+    _ci_state(ado).add_policy("ci", yaml="\x1b[2J" + "a" * 500)
+    row = _ci_row(tmp_cfg, repo)
+    assert row.status == "warn" and "\x1b" not in row.detail
+    shown = row.detail.split(" is the pipeline")[0]  # `[2J` survives (printable), the control byte and the tail do not
+    assert shown == "[2J" + "a" * 197
+
+
+def test_ado_ci_row_joins_both_warnings(tmp_cfg, repo, ado):
+    state = _ci_state(ado)
+    state.add_policy("legacy", definition=7, process=1)
+    state.add_policy("ci", definition=8, yaml="build/pipe.yml")
+    row = _ci_row(tmp_cfg, repo, checks=["legacy", "ci"])
+    assert row.status == "warn" and row.detail.startswith(CLASSIC_DETAIL + "; build/pipe.yml is the pipeline")
+
+
+def test_ado_ci_row_unmatched_name_not_warned(tmp_cfg, repo, ado):
+    _ci_state(ado).add_policy("ci")
+    row = _ci_row(tmp_cfg, repo, checks=["ci", "nothing"])
+    assert row.status == "ok" and "nothing" not in row.detail
+
+
+def test_ado_ci_row_scope(tmp_cfg, repo, ado):
+    state = _ci_state(ado)
+    state.add_policy("legacy", definition=7, process=1, repository="11111111-0000-4000-8000-000000000000")
+    state.add_policy("legacy", definition=8, process=1, branch="release")
+    state.add_policy("legacy", definition=9, process=1, enabled=False)
+    assert _ci_row(tmp_cfg, repo, checks=["legacy"]).status == "ok"  # none of the three is in scope
+    state.add_policy("legacy", definition=10, process=1)
+    assert _ci_row(tmp_cfg, repo, checks=["legacy"]).detail == CLASSIC_DETAIL
+
+
+def test_ado_ci_row_absent_without_evidence_ci(tmp_cfg, repo, ado):
+    _ci_state(ado).add_policy("legacy", process=1)
+    assert _ci_row(tmp_cfg, repo, checks=["legacy"], evidence="local") is None
+    assert _ci_row(tmp_cfg, repo, checks=[]) is None
+    assert not [r for r in ado.requests if "policy" in r["path"]]
+
+
+def test_ado_ci_row_failed_read_warns(tmp_cfg, repo, ado):
+    _ci_state(ado)
+    ado.reply("GET", "/contoso/Fabrikam/_apis/policy/configurations", 500, {"message": fake_ado.SENTINEL})
+    row = _ci_row(tmp_cfg, repo)
+    assert row.status == "warn" and not fake_ado.leaks(row.detail, row.fix)
+
+
+def test_ado_ci_row_makes_reads_only(tmp_cfg, repo, ado):
+    _ci_state(ado).add_policy("ci")
+    assert _ci_row(tmp_cfg, repo).status == "ok"
+    assert {r["method"] for r in ado.requests if "policy" in r["path"] or "definitions" in r["path"]} == {"GET"}
+    assert any("definitions" in r["path"] for r in ado.requests)
+    assert {r["method"] for r in ado.requests} <= {"GET", "POST"}
+    assert [r["path"] for r in ado.requests if r["method"] == "POST"] == ["/contoso/Fabrikam/_apis/wit/wiql"]

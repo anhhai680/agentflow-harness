@@ -4330,13 +4330,12 @@ def test_validate_this_repository_still_clean(tmp_path):
 
 # ---- issue-157 (A3): what A4, A5 and GitHub own is an error on Azure Repos
 
-_AZ_VERIFY = "verify.evidence: ci is not supported on Azure Repos yet; it arrives with Azure DevOps A4. Use local."
 _AZ_MERGE = "ci.auto_merge is not supported on Azure Repos yet; it arrives with Azure DevOps A5. Leave it empty."
 _AZ_KEEP = "ci.keep_mergeable is not supported on Azure Repos yet; it arrives with Azure DevOps A5. Leave it empty."
 _AZ_LANES = "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on Azure Repos."
 _AZ_SYNC = "vuln.sync needs GitHub's Dependabot alerts; set it to false on Azure Repos."
 _AZ_REVIEW = "vuln.dependency_review needs GitHub's dependency review; set it to false on Azure Repos."
-_AZ_TEXTS = {"verify.evidence": _AZ_VERIFY, "ci.auto_merge": _AZ_MERGE, "ci.keep_mergeable": _AZ_KEEP,
+_AZ_TEXTS = {"ci.auto_merge": _AZ_MERGE, "ci.keep_mergeable": _AZ_KEEP,
              "lanes": _AZ_LANES, "vuln.sync": _AZ_SYNC, "vuln.dependency_review": _AZ_REVIEW}
 
 
@@ -4364,9 +4363,21 @@ def test_azure_repos_errors_with_github_on(tmp_cfg):
 def test_azure_repos_errors_with_github_off(tmp_cfg):
     _user(github=False, azure=True, connections=[{"url": "https://dev.azure.com/acme", "token": "env:AZ_TOKEN"}])
     found = _validated(tmp_cfg, _azure_owned_patch(), origin=_ACME)
-    first_three = {path: _AZ_TEXTS[path] for path in ("verify.evidence", "ci.auto_merge", "ci.keep_mergeable")}
-    assert _azure_hits(found) == sorted((path, "error", text) for path, text in first_three.items())
+    owned_by_a5 = {path: _AZ_TEXTS[path] for path in ("ci.auto_merge", "ci.keep_mergeable")}
+    assert _azure_hits(found) == sorted((path, "error", text) for path, text in owned_by_a5.items())
     assert [i.path for i in found if i.level == "note"] == ["github.enabled"]
+
+
+def test_validate_azure_allows_evidence_ci(tmp_cfg):
+    _user(azure=True, connections=[{"url": "https://dev.azure.com/acme", "token": "env:AZ_TOKEN"}])
+    found = _validated(tmp_cfg, {"forge": {"host": "azure_repos"}, "verify": {"evidence": "ci", "ci_checks": ["build"]}},
+                       origin=_ACME)
+    assert [i for i in found if i.path == "verify.evidence"] == []
+    owned = _validated(tmp_cfg, {"forge": {"host": "azure_repos"}, "verify": {"evidence": "ci", "ci_checks": ["build"]},
+                                 "ci": {"auto_merge": ["feature"], "keep_mergeable": ["feature"],
+                                        "merge_method": "squash"}}, origin=_ACME)
+    assert [(i.path, i.level) for i in owned if i.path in ("ci.auto_merge", "ci.keep_mergeable")] == [
+        ("ci.auto_merge", "error"), ("ci.keep_mergeable", "error")]
 
 
 def test_github_repo_gets_none_of_them(tmp_cfg):
@@ -4383,7 +4394,6 @@ def test_merge_method_is_fine_on_azure(tmp_cfg):
 def test_texts_are_the_spec_texts():
     from agentflow import integrations
 
-    assert integrations.AZURE_EVIDENCE_CI == _AZ_VERIFY
     assert integrations.AZURE_AUTO_MERGE == _AZ_MERGE
     assert integrations.AZURE_KEEP_MERGEABLE == _AZ_KEEP
     assert integrations.AZURE_VULN_LANE == _AZ_LANES

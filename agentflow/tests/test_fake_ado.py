@@ -54,6 +54,7 @@ def test_repos_create_then_search_and_conflict(ado):
     assert call("GET", ["git", "repositories", "repo"]) == {
         "id": REPO_ID,
         "name": "repo",
+        "project": {"id": fake_ado.PROJECT_ID, "name": "Fabrikam"},
     }
     made = create(workItemRefs=[{"id": "7"}])
     assert made["pullRequestId"] == 1

@@ -390,7 +390,7 @@ Branch work stays `git`. Everything else maps one-to-one:
 | `comment` | `POST .../pullrequests/{id}/threads` with one comment | |
 | `merge` | `PATCH .../pullrequests/{id}` `status: completed`, `lastMergeSourceCommit: {commitId: <pushed sha>}`, `completionOptions: {mergeStrategy, deleteSourceBranch: false, bypassPolicy: false, transitionWorkItems: <azure_boards.complete_on_merge and not an epic>}` | `lastMergeSourceCommit` is Azure's version of `--match-head-commit`: a moved head is refused. Completion is asynchronous: the runner polls the PR until `status: completed` (merged) or a `mergeStatus` failure, bounded by `ci.poll_s`/`ci.timeout_min`; a failure is `merge_failed`, as today. `ci.merge_method`: `merge` → `noFastForward`, `squash` → `squash`, `rebase` → `rebase`. Auto-complete (`autoCompleteSetBy`) is never set: it is Azure's `--auto`. |
 | `checks` | `GET .../pullrequests/{id}/statuses` **and** `GET _apis/policy/evaluations?artifactId=vstfs:///CodeReview/CodeReviewId/{projectId}/{prId}` | Each blocking or optional **build validation** policy and each **status check** policy becomes a `Check` (`name` = the policy's display name or the status's `genre/name`; `bucket` pass/fail/pending/skipping from the evaluation status and the build result; `link` = the build's web URL). Reviewer and comment policies are **not** checks (a human approves), but they appear in the run card so "waiting on reviewers" is visible. No policy and no status → `None`, the same as "no checks reported". |
-| `checks_at(sha)` | `GET git/repositories/{repo}/commits/{sha}/statuses` plus `GET build/builds?repositoryId=..&branchName=refs/pull/{id}/merge`, keeping each build whose `parameters` JSON names `system.pullRequest.sourceCommitId == sha` | A PR build runs on Azure's **merge commit** (`sourceVersion` = the PR's `lastMergeCommit`), not the head. Azure Repos builds carry **no** `triggerInfo.pr.sourceSha` (only `pr.number`, `pr.isFork`, `pr.triggerRepository`); the build's `parameters` string holds `system.pullRequest.sourceCommitId`, which equals the PR's `lastMergeSourceCommit`, the pushed sha `ci_evidence.judge` needs. `parameters` is parsed as untrusted JSON (size and depth capped), and a build without it is never evidence. Confirmed on Azure Pipelines YAML builds, which is what build validation runs (A0 check 3, resolved); a classic build without the parameter is never evidence, and `validate` warns about it. `verify.ci_checks` names match the check names above. |
+| `checks_at(sha)` | `GET git/repositories/{repo}/commits/{sha}/statuses` plus `GET build/builds?repositoryId=..&branchName=refs/pull/{id}/merge`, keeping each build whose `parameters` JSON names `system.pullRequest.sourceCommitId == sha` | A PR build runs on Azure's **merge commit** (`sourceVersion` = the PR's `lastMergeCommit`), not the head. Azure Repos builds carry **no** `triggerInfo.pr.sourceSha` (only `pr.number`, `pr.isFork`, `pr.triggerRepository`); the build's `parameters` string holds `system.pullRequest.sourceCommitId`, which equals the PR's `lastMergeSourceCommit`, the pushed sha `ci_evidence.judge` needs. `parameters` is parsed as untrusted JSON (size and depth capped), and a build without it is never evidence. Confirmed on Azure Pipelines YAML builds, which is what build validation runs (A0 check 3, resolved); a classic build without the parameter is never evidence, and `doctor` warns about it (A4's D5). `verify.ci_checks` names match the check names above. |
 | `failed_log` | `GET build/builds/{id}/timeline` → failed records → `GET build/builds/{id}/logs/{logId}` | Cut to the same tail length `job_log` uses today. |
 | `rerun` | `PATCH _apis/policy/evaluations/{evaluationId}` (requeue) | Requeues the policy's build. For a non-policy status, rerun is unsupported and the round counts as a fix round. |
 | `merged_branches` | `GET .../pullrequests?searchCriteria.status=completed&$top=200` → `sourceRefName` | |
@@ -410,9 +410,11 @@ blocking build-validation evaluation is `approved` for the same pushed sha. The 
 `lastMergeSourceCommit` with `bypassPolicy: false`, so Azure itself refuses a merge while a policy is pending.
 
 Kept as a safety net: if Azure ever refuses the requeue on a draft, `forge_azure.py` records `ci_queue_refused` and
-falls back. A pack that sets `ci.early_pr_after` reopens the PR as published with a `[WIP] ` title prefix, which
-`mark_ready` removes; every other pack keeps the draft and starts watching CI only after `mark_ready` publishes it. The
-fallback is chosen from the recorded event, never by the model.
+falls back: every pack publishes the PR with a `[WIP] ` title prefix, watches CI as usual, and `mark_ready` removes
+the prefix only once CI is green (and, with `verify.evidence: ci`, the evidence holds), so "ready once green" is never
+relaxed (A4's D1, `docs/agentflow-issue-158-proposal.md`; this replaces "every other pack keeps the draft", which could
+deadlock). Only a definite refusal (HTTP 400, 403, 409) counts (A4's D2). The fallback is chosen from the recorded
+event, never by the model.
 
 **Conflicts and "no checks".** Azure runs no PR build while `mergeStatus` is `conflicts`, which is the same situation
 `ci.appear_min` and `_conflict_sync` already handle on GitHub. The sync loop needs no change: it sees `CONFLICTING`.
@@ -810,8 +812,8 @@ fallback.
    (`docs/plans/2026-11-25-agentflow-harness-backlog-b3.md`, Task 1). *If not:* D13 stands for good.
 3. **Classic pipelines. Resolved.** Build validation runs on Azure Pipelines YAML builds, whose `parameters` carry
    `system.pullRequest.sourceCommitId` (confirmed from recorded dev.azure.com builds). A classic build without it is
-   never `ci_evidence`, and `validate` warns when a `verify.ci_checks` name matches only classic definitions, so another
-   team's classic pipeline fails loudly rather than silently.
+   never `ci_evidence`, and `doctor` warns when a `verify.ci_checks` name matches only classic definitions (A4's D5:
+   `validate` stays offline), so another team's classic pipeline fails loudly rather than silently.
 
 ## Next step
 

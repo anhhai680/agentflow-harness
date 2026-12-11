@@ -94,6 +94,39 @@ def test_an_unreadable_log_gives_an_empty_last(run):
     assert running_gate(run, [_started()], START)["last"] == ""
 
 
+def _card_of(run, repo, cfg) -> dict:
+    return next(c for c in board(repo, cfg)["cards"] if c["run_id"] == run.id)
+
+
+def test_card_waiting_line(run, repo, cfg):
+    run.emit("ci_policies", key="ship/ci", policies=[{"name": "Reviewers", "state": "pending", "blocking": True}])
+    run.emit("ci_policies", key="ship/ci", policies=[{"name": "Reviewers", "state": "pending", "blocking": True},
+                                                     {"name": "Work items", "state": "queued", "blocking": True},
+                                                     {"name": "Comments", "state": "pass", "blocking": True}])
+    data = board(repo, cfg)
+    card = next(c for c in data["cards"] if c["run_id"] == run.id)
+    assert card["waiting_reviewers"] == "Reviewers, Work items"
+    assert "  waiting on reviewers: Reviewers, Work items" in board_table(data).splitlines()
+
+
+def test_card_no_waiting_line(run, repo, cfg):
+    assert _card_of(run, repo, cfg)["waiting_reviewers"] == ""
+    run.emit("ci_policies", key="ship/ci", policies=[{"name": "Reviewers", "state": "pending", "blocking": True}])
+    run.emit("ci_policies", key="ship/ci", policies=[{"name": "Reviewers", "state": "pass", "blocking": True}])
+    data = board(repo, cfg)
+    assert next(c for c in data["cards"] if c["run_id"] == run.id)["waiting_reviewers"] == ""
+    assert "waiting on reviewers" not in board_table(data)
+
+
+def test_card_waiting_line_from_hostile_rows(run, repo, cfg):
+    run.emit("ci_policies", key="ship/ci",
+             policies=[5, {"name": 7}, {"name": "<b>x</b>", "state": "pending"}])
+    data = board(repo, cfg)
+    assert next(c for c in data["cards"] if c["run_id"] == run.id)["waiting_reviewers"] == "<b>x</b>"
+    run.emit("ci_policies", key="ship/ci", policies="not a list")
+    assert _card_of(run, repo, cfg)["waiting_reviewers"] == ""
+
+
 def test_board_and_agents_tables_show_running_gate(run, repo, cfg):
     _runner(run, os.getpid())
     _log(run, "[ 91%]\n")

@@ -35,6 +35,7 @@ from typing import Any
 
 from agentflow.activity import activity_page
 from agentflow.artifacts import artifact_tabs
+from agentflow.azure_checks import waiting_line
 from agentflow.config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, check_lane, for_lane, resolve_model
 from agentflow import forge, safeio
 from agentflow.events import lock_state, parse_iso
@@ -206,11 +207,14 @@ def _digest(run: Run, today: datetime, events: list[dict] | None = None) -> dict
     spend_today = 0.0
     last_ts = None
     local_item = None
+    policies = None
     events = run.events.read() if events is None else events
     for event in events:
         etype, key = event.get("type"), event.get("key")
         if event.get("ts"):
             last_ts = str(event["ts"])
+        if etype == "ci_policies":
+            policies = event.get("policies")
         if etype == "backlog_updated" and event.get("change") == "added" and event.get("local") is True:
             local_item = (str(event.get("item") or ""), str(event.get("path") or "") or "backlog.yml")
         if etype == "phase_started" and event.get("phase"):
@@ -225,7 +229,7 @@ def _digest(run: Run, today: datetime, events: list[dict] | None = None) -> dict
             if ts is not None and ts.astimezone().date() == today.astimezone().date():
                 spend_today += added
     return {"phase_started": started, "fixes": fixes, "spend_today": round(spend_today, 6), "last_ts": last_ts,
-            "local_item": local_item, "gate_open": _open_gate(events)}
+            "local_item": local_item, "gate_open": _open_gate(events), "policies": policies}
 
 
 def _backlog_note(digest: dict) -> str:
@@ -471,6 +475,7 @@ def _card(run: Run, status: str, cfg: Config, now: datetime, digest: dict, metri
         "soft_budget": state.get("soft_budget_usd"),  # None: a run started before the soft budget
         "gates": _last_gates(state),
         "running_gate": _gate_info(run, digest.get("gate_open"), now),
+        "waiting_reviewers": waiting_line(digest.get("policies")),
         "review_skipped": _review_skips(state),
         "slot": slot if isinstance(slot, int) and not isinstance(slot, bool) else None,
         "parked": _card_parked(state),
@@ -1084,7 +1089,9 @@ def board_table(data: dict) -> str:
             budget = f"/${card['soft_budget']:.0f}·${card['budget']:.0f}"
         rows.append([card["run_id"], *cells, f"${card['spend']:.2f}{budget}"])
     lines = _table(rows)
-    for i in reversed(range(len(data["cards"]))):  # a running gate goes under its run's row
+    for i in reversed(range(len(data["cards"]))):  # a running gate and the reviewers it waits on go under its run's row
+        if data["cards"][i].get("waiting_reviewers"):
+            lines.insert(i + 2, "  waiting on reviewers: " + data["cards"][i]["waiting_reviewers"])
         if data["cards"][i].get("running_gate"):
             lines.insert(i + 2, "  " + gate_line(data["cards"][i]["running_gate"]))
     if data["backlog"]:

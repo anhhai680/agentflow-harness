@@ -3,7 +3,22 @@ from __future__ import annotations
 
 import pytest
 
-from agentflow.ci_evidence import judge
+from agentflow.ci_evidence import effective_ci_paths, judge
+
+
+def test_effective_ci_paths_azure_floor():
+    assert effective_ci_paths(["ci/**"], "azure_repos") == [
+        ".github/workflows/**", "azure-pipelines*.yml", ".azure-pipelines/**", ".azuredevops/**", "ci/**"]
+    # a pack that repeats a floor path gets it once, in its floor position
+    assert effective_ci_paths(["ci/**", ".azuredevops/**", ".github/workflows/**"], "azure_repos") == [
+        ".github/workflows/**", "azure-pipelines*.yml", ".azure-pipelines/**", ".azuredevops/**", "ci/**"]
+    assert effective_ci_paths(None, "azure_repos")[-3:] == ["azure-pipelines*.yml", ".azure-pipelines/**", ".azuredevops/**"]
+
+
+@pytest.mark.parametrize("host", ["", "github", "gitlab"])
+def test_effective_ci_paths_other_hosts_unchanged(host):
+    assert effective_ci_paths(["ci/**"], host) == effective_ci_paths(["ci/**"]) == [".github/workflows/**", "ci/**"]
+    assert effective_ci_paths(None, host) == [".github/workflows/**"]
 
 
 def run(name, app="github-actions", status="completed", conclusion="success", id=1, url=""):
