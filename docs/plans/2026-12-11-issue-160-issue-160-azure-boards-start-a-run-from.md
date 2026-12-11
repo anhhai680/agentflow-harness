@@ -529,7 +529,7 @@ parsing: `datetime.fromisoformat` after `Z` → `+00:00`, converted to UTC; any 
   `row` is a `state["claim"]` dict: `item`, `where`, `work_item`, `comment`, `tag`, `phase`, `status`. `release_item`
   removes `cfg.azure_boards.in_progress_tag` and edits the newest progress comment to `final_line("released:<caller name>")`.
 
-- [ ] **Step 1: Write the failing tests** (FakeAdo boards; `cfg` from `flow_repo` with `azure_fixture.setup` and `tracker.kind: azure_boards`)
+- [x] **Step 1: Write the failing tests** (FakeAdo boards; `cfg` from `flow_repo` with `azure_fixture.setup` and `tracker.kind: azure_boards`)
 
 ```python
 def test_take_claims_untagged_item_in_one_patch(...):
@@ -577,18 +577,18 @@ def test_forged_comment_never_reaches_argv_or_paths(...):  # spec test (7) at un
     # comment text "agentflow-claim: v1 run=../../etc phase=x<br><script>" → unknown-owner refusal; no request path or query contains "etc"
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_claims_boards.py` → FAIL on the new tests.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_claims_boards.py` → FAIL on the new tests.
 
-- [ ] **Step 3: Implement** per spec §3, §4, §8, §10 and C3/C8. Refusal texts are built only from the cleaned name, the
+- [x] **Step 3: Implement** per spec §3, §4, §8, §10 and C3/C8. Refusal texts are built only from the cleaned name, the
 regex-checked run, phase and the parsed time. `take` posts the comment with `progress_text(by=display_name, run=run,
 phase=phase, position=position(cfg, phase), when=now(UTC), pr=None, final=None)`. `confirm` checks in C3's order:
 `not_found` → lost; tag (row's `tag`, case folded) gone → best-effort edit then lost; newest progress names another run →
 lost; else edit the recorded comment (`not_found` on edit, or row comment `""` → one post, `"reposted"`). Every other
 `AdoError` or `OSError` propagates.
 
-- [ ] **Step 4: Run to verify they pass** — `PYTEST agentflow/tests/test_claims_boards.py agentflow/tests/test_host_seams.py` → PASS. Ruff.
+- [x] **Step 4: Run to verify they pass** — `PYTEST agentflow/tests/test_claims_boards.py agentflow/tests/test_host_seams.py` → PASS. Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Claim, confirm and release a work item on Azure Boards"`
+- [x] **Step 5: Commit** — `git commit -m "Claim, confirm and release a work item on Azure Boards"`
 
 **Depends on:** Task 4, Task 6
 

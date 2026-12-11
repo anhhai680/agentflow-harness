@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import azure_fixture
 import pytest
+from fake_ado import FakeAdo
 
+from agentflow import ado_http
 from agentflow.claims_boards import (
     CLAIM_LINE,
     TEXT_READ_MAX,
     UNKNOWN,
+    BoardsClaimed,
+    Confirmed,
     Progress,
+    Taken,
     clean_name,
+    confirm,
     final_line,
     newest_progress,
     parse_progress,
@@ -21,6 +29,9 @@ from agentflow.claims_boards import (
     pr_ref,
     progress_of,
     progress_text,
+    release,
+    release_item,
+    take,
 )
 
 RUN = "20261211-1138-feature-ab-123-login-sso"
@@ -295,3 +306,427 @@ def test_the_fallback_name_is_the_trackers():
     from agentflow import tracker_azure
 
     assert clean_name("a@b") == tracker_azure.FALLBACK_NAME
+
+
+# -- the actors: take, confirm and release against the fake Boards server (issue-160, task 7) ---------------------------
+
+TAG = "agentflow:in-progress"
+OTHER_RUN = "20261211-1200-feature-x"
+HELD = (
+    "AB#42 is taken by Lee Dana: run {run}, phase build, updated 2026-12-11 14:20 UTC "
+    "(agentflow backlog release --work-item 42 frees it)"
+)
+UNKNOWN_OWNER = (
+    "AB#42 is taken by unknown owner (no agentflow progress comment); agentflow backlog release --work-item 42 frees it"
+)
+
+
+@pytest.fixture
+def rig(flow_repo, monkeypatch):
+    with FakeAdo() as ado:
+        boards = ado.boards()
+        patch = {"tracker": {"kind": "azure_boards"}, "azure_boards": {"project": "Fabrikam"}, "forge": {"host": "github"}}
+        azure_fixture.setup(flow_repo, monkeypatch, ado, patch=patch)
+        yield SimpleNamespace(cfg=flow_repo.cfg, repo=flow_repo.root, boards=boards, ado=ado)
+
+
+def claim_text(run=RUN, phase="build"):
+    return progress_text(by="Lee Dana", run=run, phase=phase, position=None, when=WHEN, pr=None, final=None)
+
+
+def add_comment(boards, number, text, *, by="Lee Dana"):
+    """A comment a person (or another machine) posted: it has an id above every one the runner posts so far."""
+    with boards._lock:
+        cid = boards._next_comment
+        boards._next_comment += 1
+        thread = boards.comments.setdefault(number, [])
+        thread.append(
+            {"id": cid, "text": text, "createdBy": {"displayName": by}, "modifiedDate": "2026-12-11T14:20:00Z",
+             "isDeleted": False}
+        )
+    return cid
+
+
+def do_take(rig, number="42", **kw):
+    args = {"item_id": f"ab-{number}", "run": RUN, "phase": "define", "status": "running", **kw}
+    return take(rig.cfg, rig.repo, number, **args)
+
+
+def row_of(comment="", tag=TAG, number="42"):
+    return {"item": f"ab-{number}", "where": "boards", "work_item": number, "comment": str(comment), "tag": tag,
+            "phase": "define", "status": "running"}
+
+
+def tags_of(rig, number=42):
+    return rig.boards.items[number]["fields"]["System.Tags"]
+
+
+def bump_once(rig, *, tag=False):
+    """A person edits the item just before our patch lands, once (and tags it too when `tag`)."""
+    state = {"left": 1}
+
+    def hook(number):
+        if state["left"]:
+            state["left"] -= 1
+            item = rig.boards.items[number]
+            if tag:
+                item["fields"]["System.Tags"] = TAG
+            item["rev"] += 1
+
+    rig.boards.before_patch = hook
+
+
+def bump_always(rig):
+    """A person edits the item just before every patch lands, so each of our patches conflicts."""
+
+    def hook(number):
+        rig.boards.items[number]["rev"] += 1
+
+    rig.boards.before_patch = hook
+
+
+def test_take_claims_untagged_item_in_one_patch(rig):
+    rig.boards.add_item(42, state="New", tags="ux")
+    taken = do_take(rig)
+    [(_, ops)] = rig.boards.patches
+    assert ops == [
+        {"op": "test", "path": "/rev", "value": 1},
+        {"op": "replace", "path": "/fields/System.Tags", "value": "ux; agentflow:in-progress"},
+        {"op": "add", "path": "/fields/System.State", "value": "Active"},
+    ]
+    assert isinstance(taken, Taken)
+    assert taken.comment == "1" and taken.by == "Dana Lee" and taken.tag == TAG and taken.move.to_state == "Active"
+    assert taken.item == "ab-42" and taken.work_item == "42" and taken.phase == "define" and taken.status == "running"
+    assert taken.rev == 2 and taken.comment_error == ""
+    assert len(rig.boards.posts) == 1 and "phase=define" in rig.boards.posts[0][1]
+    assert f"run={RUN}" in rig.boards.posts[0][1]
+
+
+def test_take_refuses_held_item_naming_holder(rig):
+    rig.boards.add_item(42, tags=f"ux; {TAG}")
+    add_comment(rig.boards, 42, claim_text(OTHER_RUN))
+    with pytest.raises(BoardsClaimed) as caught:
+        do_take(rig)
+    assert str(caught.value) == HELD.format(run=OTHER_RUN)
+    assert rig.boards.patches == [] and rig.boards.posts == []
+
+
+def test_take_refuses_tag_in_other_case(rig):
+    rig.boards.add_item(42, tags="AGENTFLOW:IN-PROGRESS")
+    with pytest.raises(BoardsClaimed):
+        do_take(rig)
+    assert rig.boards.patches == []
+
+
+@pytest.mark.parametrize("how", ["none", "forged", "deleted"])
+def test_take_refuses_unknown_owner(rig, how):
+    rig.boards.add_item(42, tags=TAG)
+    if how == "forged":
+        add_comment(rig.boards, 42, "agentflow-claim: v1 run=../../etc phase=x<br><script>")
+    if how == "deleted":
+        rig.boards.delete_comment(42, add_comment(rig.boards, 42, claim_text(OTHER_RUN)))
+    with pytest.raises(BoardsClaimed) as caught:
+        do_take(rig)
+    assert str(caught.value) == UNKNOWN_OWNER
+    assert rig.boards.patches == []
+
+
+def test_take_race_one_wins(rig):
+    rig.boards.add_item(42, tags="ux")
+    bump_once(rig, tag=True)  # a rival's claim lands between our read and our patch
+    with pytest.raises(BoardsClaimed) as caught:
+        do_take(rig)
+    assert str(caught.value) == UNKNOWN_OWNER
+    assert len(rig.boards.patches) == 1  # no second patch on a tagged item
+    assert tags_of(rig) == TAG and rig.boards.posts == []
+
+
+def test_take_race_untagged_retry_then_twice(rig):
+    rig.boards.add_item(42, tags="ux")
+    bump_once(rig)  # an unrelated edit: the second patch, on the new revision, wins
+    taken = do_take(rig)
+    assert len(rig.boards.patches) == 2 and taken.rev == 3
+    assert rig.boards.patches[1][1][0] == {"op": "test", "path": "/rev", "value": 2}
+    assert tags_of(rig) == f"ux; {TAG}"
+    rig.boards.add_item(43)
+    bump_always(rig)
+    with pytest.raises(BoardsClaimed) as caught:
+        do_take(rig, "43")
+    assert str(caught.value) == "AB#43 changed while agentflow claimed it; start again"
+    assert tags_of(rig, 43) == "" and len(rig.boards.posts) == 1
+
+
+def test_take_unreachable_and_auth(rig):
+    rig.boards.add_item(42)
+    rig.boards.fail("GET", "wit/workitems/42", 500)
+    with pytest.raises(ValueError) as caught:
+        do_take(rig)
+    assert not isinstance(caught.value, BoardsClaimed)
+    assert str(caught.value) == (
+        "could not reach Azure Boards to claim AB#42: server; start again when it is reachable, or set backlog.claims: false"
+    )
+    assert rig.boards.patches == [] and rig.boards.posts == []
+    rig.boards.fail("GET", "wit/workitems/42", 401)
+    with pytest.raises(ValueError) as caught:
+        do_take(rig)
+    assert str(caught.value) == ado_http.MESSAGES["auth"]
+    with pytest.raises(ValueError) as caught:
+        do_take(rig, "99")
+    assert str(caught.value) == "work item AB#99 was not found in Fabrikam"
+    assert rig.boards.patches == []
+
+
+def test_take_unreachable_on_the_patch_leaves_no_comment(rig):
+    rig.boards.add_item(42)
+    rig.boards.fail("PATCH", "wit/workitems/42", 500)
+    with pytest.raises(ValueError, match="could not reach Azure Boards to claim AB#42: server"):
+        do_take(rig)
+    assert rig.boards.posts == [] and tags_of(rig) == ""
+
+
+def test_take_comment_failure_keeps_claim(rig):
+    rig.boards.add_item(42)
+    rig.boards.fail("POST", "wit/workitems/42/comments", 500)
+    taken = do_take(rig)
+    assert taken.comment == "" and taken.comment_error
+    assert ado_http.MESSAGES["server"] == taken.comment_error
+    assert tags_of(rig) == TAG  # the claim stands: the next confirm posts the comment
+
+
+def test_take_epic_tags_but_never_moves(rig):
+    rig.boards.add_item(50, kind="Epic", state="New")
+    taken = do_take(rig, "50")
+    assert taken.move.ops == () and taken.move.to_state == "" and taken.move.reason == ""
+    [(_, ops)] = rig.boards.patches
+    assert [op["path"] for op in ops] == ["/rev", "/fields/System.Tags"]
+    assert rig.boards.items[50]["fields"]["System.State"] == "New" and tags_of(rig, 50) == TAG
+
+
+def test_take_in_progress_item_is_tagged_but_not_moved(rig):
+    rig.boards.add_item(42, state="Active")
+    taken = do_take(rig)
+    assert taken.move.to_state == "" and rig.boards.items[42]["fields"]["System.State"] == "Active"
+
+
+def test_two_threads_take_exactly_one(rig):
+    rig.boards.add_item(42, tags="ux")
+    results, gate = [], threading.Barrier(2)
+
+    def go():
+        gate.wait()
+        try:
+            results.append(do_take(rig))
+        except BoardsClaimed as exc:
+            results.append(exc)
+
+    threads = [threading.Thread(target=go) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert sorted(type(result).__name__ for result in results) == ["BoardsClaimed", "Taken"]
+    assert tags_of(rig) == f"ux; {TAG}"
+
+
+def case_confirm(rig, case):
+    rig.boards.add_item(42, tags=TAG)
+    comment = add_comment(rig.boards, 42, claim_text(RUN))
+    if case == "deleted":
+        rig.boards.delete_comment(42, comment)
+    if case == "other_run":
+        add_comment(rig.boards, 42, claim_text(OTHER_RUN))
+    if case == "untagged":
+        rig.boards.remove_tag(42, TAG)
+    if case == "item_gone":
+        del rig.boards.items[42]
+    return row_of(comment)
+
+
+@pytest.mark.parametrize(
+    "case,kind,why",
+    [
+        ("ours", "ok", ""),
+        ("deleted", "reposted", ""),
+        ("other_run", "lost", f"AB#42 is claimed by run {OTHER_RUN}"),
+        ("untagged", "lost", "the in-progress tag was removed from AB#42"),
+        ("item_gone", "lost", "AB#42 no longer exists"),
+    ],
+)
+def test_confirm_table(rig, case, kind, why):
+    row = case_confirm(rig, case)
+    got = confirm(rig.cfg, rig.repo, row, run=RUN, phase="build", status="running", pr=None)
+    assert isinstance(got, Confirmed)
+    assert (got.kind, got.why) == (kind, why)
+    if kind == "ok":
+        assert got.comment == row["comment"]
+        assert [(n, c) for n, c, _ in rig.boards.edits] == [(42, int(row["comment"]))] and rig.boards.posts == []
+        assert "phase build" in rig.boards.edits[0][2] and f"run={RUN} phase=build" in rig.boards.edits[0][2]
+    if kind == "reposted":
+        assert len(rig.boards.posts) == 1 and rig.boards.edits == []
+        assert got.comment == "2" and got.comment != row["comment"]
+    if kind == "lost":
+        assert rig.boards.posts == []
+
+
+def test_confirm_edits_in_place_with_the_new_phase_position_and_pr(rig):
+    rig.boards.add_item(42, tags=TAG)
+    comment = add_comment(rig.boards, 42, claim_text(RUN, "define"))
+    got = confirm(rig.cfg, rig.repo, row_of(comment), run=RUN, phase="build", status="running", pr="!412")
+    assert got.kind == "ok" and rig.boards.posts == []
+    text = rig.boards.edits[-1][2]
+    assert "phase build (" in text and "PR !412" in text and "Dana Lee" in text and f"run={RUN} phase=build" in text
+
+
+def test_confirm_untagged_edits_comment_to_claim_removed(rig):
+    row = case_confirm(rig, "untagged")
+    got = confirm(rig.cfg, rig.repo, row, run=RUN, phase="build", status="running", pr=None)
+    assert got.kind == "lost"
+    [(_, _, text)] = rig.boards.edits
+    assert "stopped: claim removed" in text and f"run={RUN}" in text.split("<br>")[1]
+
+
+def test_confirm_untagged_survives_a_failing_comment_edit(rig):
+    row = case_confirm(rig, "untagged")
+    rig.boards.fail("PATCH", "wit/workitems/42/comments", 500)
+    got = confirm(rig.cfg, rig.repo, row, run=RUN, phase="build", status="running", pr=None)
+    assert got.kind == "lost" and got.why == "the in-progress tag was removed from AB#42"
+
+
+def test_confirm_tag_is_compared_case_folded(rig):
+    rig.boards.add_item(42, tags="Agentflow:In-Progress")
+    comment = add_comment(rig.boards, 42, claim_text(RUN))
+    got = confirm(rig.cfg, rig.repo, row_of(comment), run=RUN, phase="build", status="running", pr=None)
+    assert got.kind == "ok"
+
+
+def test_confirm_5xx_raises_adoerror(rig):
+    rig.boards.add_item(42, tags=TAG)
+    rig.boards.fail("GET", "wit/workitems/42", 500)
+    with pytest.raises(ado_http.AdoError) as caught:
+        confirm(rig.cfg, rig.repo, row_of(1), run=RUN, phase="build", status="running", pr=None)
+    assert caught.value.kind == "server"
+    assert rig.boards.posts == [] and rig.boards.edits == []
+
+
+def test_confirm_comment_5xx_raises_adoerror(rig):
+    rig.boards.add_item(42, tags=TAG)
+    comment = add_comment(rig.boards, 42, claim_text(RUN))
+    rig.boards.fail("PATCH", "wit/workitems/42/comments", 500)
+    with pytest.raises(ado_http.AdoError):
+        confirm(rig.cfg, rig.repo, row_of(comment), run=RUN, phase="build", status="running", pr=None)
+    assert rig.boards.posts == []  # a server error is not a missing comment: nothing is posted
+
+
+def test_confirm_posts_owed_comment_once(rig):
+    rig.boards.add_item(42, tags=TAG)
+    got = confirm(rig.cfg, rig.repo, row_of(""), run=RUN, phase="build", status="running", pr=None)
+    assert got.kind == "reposted" and got.why == "" and got.comment == "1"
+    assert len(rig.boards.posts) == 1 and rig.boards.edits == []
+    again = confirm(rig.cfg, rig.repo, row_of(got.comment), run=RUN, phase="build", status="running", pr=None)
+    assert again.kind == "ok" and len(rig.boards.posts) == 1
+
+
+def test_confirm_reposts_a_comment_that_is_gone(rig):
+    rig.boards.add_item(42, tags=TAG)
+    got = confirm(rig.cfg, rig.repo, row_of("77"), run=RUN, phase="build", status="running", pr=None)
+    assert got.kind == "reposted" and got.comment != "77" and len(rig.boards.posts) == 1
+
+
+def test_release_removes_recorded_tag_and_finalises(rig):
+    rig.boards.add_item(42, tags="ux; agentflow:old")
+    comment = add_comment(rig.boards, 42, claim_text(RUN))
+    why = release(rig.cfg, rig.repo, row_of(comment, tag="agentflow:old"), final="done: PR !412 merged")
+    assert why == ""
+    assert tags_of(rig) == "ux"
+    [(_, ops)] = rig.boards.patches
+    assert ops == [
+        {"op": "test", "path": "/rev", "value": 1},
+        {"op": "replace", "path": "/fields/System.Tags", "value": "ux"},
+    ]
+    [(_, edited, text)] = rig.boards.edits
+    assert edited == comment and "done: PR !412 merged" in text and "phase build" not in text
+    assert text.split("<br>")[1] == f"agentflow-claim: v1 run={RUN} phase=build"
+
+
+def test_release_conflict_retried_once_then_raises(rig):
+    rig.boards.add_item(42, tags=TAG)
+    bump_once(rig)
+    assert release(rig.cfg, rig.repo, row_of(""), final="cancelled") == ""
+    assert len(rig.boards.patches) == 2 and tags_of(rig) == ""
+    rig.boards.add_item(43, tags=TAG)
+    bump_always(rig)
+    before = len(rig.boards.patches)
+    with pytest.raises(ado_http.AdoError) as caught:
+        release(rig.cfg, rig.repo, row_of("", number="43"), final="cancelled")
+    assert caught.value.kind == "conflict" and len(rig.boards.patches) == before + 2
+
+
+def test_release_untagged_item_still_edits_comment(rig):
+    rig.boards.add_item(42, tags="ux")
+    comment = add_comment(rig.boards, 42, claim_text(RUN))
+    assert release(rig.cfg, rig.repo, row_of(comment), final="stopped: failed") == ""
+    assert rig.boards.patches == [] and tags_of(rig) == "ux"
+    assert "stopped: failed" in rig.boards.edits[-1][2]
+
+
+def test_release_comment_failure_returns_why(rig):
+    rig.boards.add_item(42, tags=TAG)
+    comment = add_comment(rig.boards, 42, claim_text(RUN))
+    rig.boards.fail("PATCH", "wit/workitems/42/comments", 500)
+    why = release(rig.cfg, rig.repo, row_of(comment), final="cancelled")
+    assert why and tags_of(rig) == ""
+
+
+def test_release_tag_failure_raises_and_leaves_the_comment(rig):
+    rig.boards.add_item(42, tags=TAG)
+    comment = add_comment(rig.boards, 42, claim_text(RUN))
+    rig.boards.fail("PATCH", "wit/workitems/42", 500)
+    with pytest.raises(ado_http.AdoError):
+        release(rig.cfg, rig.repo, row_of(comment), final="cancelled")
+    assert rig.boards.edits == [] and tags_of(rig) == TAG
+
+
+def test_release_with_the_item_deleted_is_nothing_to_do(rig):
+    assert release(rig.cfg, rig.repo, row_of("5"), final="cancelled") == ""
+    assert rig.boards.patches == []
+
+
+def test_release_item_lines(rig):
+    rig.boards.add_item(42, tags=f"ux; {TAG}")
+    add_comment(rig.boards, 42, claim_text(RUN))
+    assert release_item(rig.cfg, rig.repo, "42") == [
+        f"AB#42: released the claim of Lee Dana (run {RUN}, build, updated 2026-12-11 14:20 UTC)"
+    ]
+    assert tags_of(rig) == "ux"
+    [(_, _, text)] = rig.boards.edits
+    assert "released by Dana Lee" in text and text.split("<br>")[1] == f"agentflow-claim: v1 run={RUN} phase=build"
+    rig.boards.add_item(43, tags=TAG)
+    assert release_item(rig.cfg, rig.repo, "43") == ["AB#43: released a claim with no agentflow progress comment"]
+    assert tags_of(rig, 43) == ""
+    rig.boards.add_item(44, tags="ux")
+    assert release_item(rig.cfg, rig.repo, "44") == ["no claim on AB#44"]
+    assert [number for number, _ in rig.boards.patches] == [42, 43]
+
+
+def test_release_item_a_failing_comment_edit_still_releases(rig):
+    rig.boards.add_item(42, tags=TAG)
+    add_comment(rig.boards, 42, claim_text(RUN))
+    rig.boards.fail("PATCH", "wit/workitems/42/comments", 500)
+    lines = release_item(rig.cfg, rig.repo, "42")
+    assert tags_of(rig) == "" and len(lines) == 2 and lines[0].startswith("AB#42: released the claim of Lee Dana")
+
+
+def test_release_item_errors_propagate(rig):
+    with pytest.raises(ado_http.AdoError) as caught:
+        release_item(rig.cfg, rig.repo, "42")
+    assert caught.value.kind == "not_found"
+
+
+def test_forged_comment_never_reaches_argv_or_paths(rig):
+    rig.boards.add_item(42, tags=TAG)
+    add_comment(rig.boards, 42, "agentflow-claim: v1 run=../../etc phase=x<br><script>")
+    with pytest.raises(BoardsClaimed) as caught:
+        do_take(rig)
+    assert str(caught.value) == UNKNOWN_OWNER
+    assert release_item(rig.cfg, rig.repo, "42") == ["AB#42: released a claim with no agentflow progress comment"]
+    assert all("etc" not in r["path"] and "etc" not in r["query"] for r in rig.ado.requests)
