@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.67] - 2026-12-11
+
+### Added
+
+- Azure DevOps slice A5: `ci.auto_merge` and `ci.keep_mergeable` work on Azure Repos. The runner completes a PR as an asynchronous, commit-pinned completion (polled, withdrawn on a timeout, `merge_failed` on a refusal), derives a merge state from the PR's status and policy evaluations (`FAILING` and `PENDING` make the `ci` step wait), and `sync-prs`, the worktree cleanup, `merged_branches` and `doctor`'s merge-strategy row follow.
+
+### Changed
+
+- `validate` no longer refuses `ci.auto_merge` and `ci.keep_mergeable` on an Azure Repos repository.
+
 ## [3.66] - 2026-12-10
 
 ### Added

@@ -694,7 +694,7 @@ The changed and new modules touch `agents.py`-adjacent environment handling (`ru
 | **A2** switches, settings, tokens, doctor | `github.enabled` and `azure_devops.enabled` (section 0: parking, the both-off refusal, lazy imports, `host_disabled`, `host_write_pending`), the Integrations panel, `azure_devops.connections`, `forge.host`, `tracker.kind`, `ado_http.py`, `ado_auth.py`, the env drop list, doctor checks | All four switch combinations behave as section 0's table says; with defaults, the suite and the explain golden files are unchanged; `doctor` green against the fake server; token never in any written file |
 | **A3** Azure Repos: open the PR | push with `git_auth`, `create_draft_pr`, body (with the 4000 cap), `mark_ready`, `comment`, PR links in views | A feature run on the fake server ends with a ready draft-then-ready PR |
 | **A4** Azure Repos: CI | `checks`, `checks_at` (`ci_evidence`), `failed_log`, `rerun`, the conflict path | The CI fix loop and `verify.evidence: ci` pass on the fake server |
-| **A5** Azure Repos: merge and keep mergeable | `merge` (async completion), `sync-prs`, worktree cleanup, `merged_branches` | `ci.auto_merge` and `keep_mergeable` work on the fake server |
+| **A5** Azure Repos: merge and keep mergeable | `merge` (async completion), `sync-prs`, worktree cleanup, `merged_branches` | `ci.auto_merge` and `keep_mergeable` work on the fake server (shipped, 3.67) |
 | **A6** Azure Boards: one work item | `--issue N` intake, `mark`/`link`/`release`, `AB#N`, the work item claim and its progress comment (`claims_boards.py`, `claim_sync.py` choosing the place) | A run from a user story claims it, moves it to Active, keeps one progress comment current through every phase and links the PR; a second Start is refused; removing the tag stops the run as `claim_lost` |
 | **A7** Azure Boards: the Backlog | card sync, lanes, epics, predecessors, taken-elsewhere with owner/phase/stale from the progress comment, `backlog release --work-item N`, `backlog import --from azure-boards`, `init`/`detect` for `azure-pipelines.yml` | Stories appear as cards and start runs; import writes `backlog.yml` |
 | **A8** findings and polish | residual findings as work items, repository badges, playbook §19 "Azure DevOps" | Playbook and doctor cover a mixed workspace end to end |
@@ -776,7 +776,8 @@ responses in an open-source project's test fixtures.
 | D10 | `git_auth: credential_manager` by default; `doctor` suggests `pat` when `ls-remote` fails. |
 | D11 | Build order A1 → A2 → Repos (A3–A5) → Boards (A6–A7) → A8 → A9. |
 | D12 | Draft PRs stay drafts; the runner queues build validation itself after each push (section 3, "Drafts get no CI on Azure"). |
-| D13 | `backlog.claim_ref: branch` is required on Azure until A0 proves custom refs over plain `git` (section 7b); hand-written items only (D21). |
+| D13 | (A5) A PR completion on Azure Repos is asynchronous: the runner pins it to the pushed commit, polls it within `ci.timeout_min` and withdraws it on a timeout (`docs/agentflow-issue-159-proposal.md`). |
+| D13 (earlier) | `backlog.claim_ref: branch` is required on Azure until A0 proves custom refs over plain `git` (section 7b); hand-written items only (D21). |
 | D14 | The PR description is cut at the last whole section under 4000 characters; the full body lives in one runner-owned PR thread. |
 | D15 | `Fixes AB#N` on a GitHub forge when the item should complete; plain `AB#N` on Azure Repos, where `transitionWorkItems` does the move. |
 | D16 | PAT-only stands because the target organization allows PATs; `doctor` names a policy refusal; A9 (`az_cli`) is committed as the next slice. |

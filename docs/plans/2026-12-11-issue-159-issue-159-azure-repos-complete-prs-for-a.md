@@ -579,13 +579,13 @@ Run: the Step 2 command. Expected: PASS. `uvx ruff@0.17.4 check .`.
 - Modify: `CHANGELOG.md` (`Added` under `[Unreleased]`, then the release rename), `pyproject.toml:7`, `agentflow/pack.py:27` (`3.67`), `CLAUDE.md` (host-seams paragraph: A5's merge, the derived merge state, the two keys no longer refused on Azure), `ARCHITECTURES.md` (the forge row), `docs/agentflow-playbook.md` §8 (auto-merge and `sync-prs` on Azure Repos, `FAILING`/`PENDING`, the withdrawal) and §12 (`merge_failed` on Azure), `docs/specs/agentflow-azure-devops-proposal.md` (Rollout row A5 shipped; D13 in §3)
 - Test: `agentflow/tests/test_packaging.py`, `agentflow/tests/test_portability.py`
 
-- [ ] **Step 1: Edit the docs and bump** to `3.67` (past `main` if it moved), renaming `## [Unreleased]` to `## [3.67] - <date>` with a fresh `## [Unreleased]` above.
+- [x] **Step 1: Edit the docs and bump** to `3.67` (past `main` if it moved), renaming `## [Unreleased]` to `## [3.67] - <date>` with a fresh `## [Unreleased]` above.
 
-- [ ] **Step 2: Verify**
+- [x] **Step 2: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py --import-mode=prepend -q` → PASS; `bin/agentflow validate` → `0 warnings`; `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 3: Commit** ("Document Azure Repos auto-merge and release 3.67")
+- [x] **Step 3: Commit** ("Document Azure Repos auto-merge and release 3.67")
 
 **Depends on:** Task 8, Task 9, Task 10, Task 11
 
