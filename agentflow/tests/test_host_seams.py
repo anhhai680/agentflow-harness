@@ -359,3 +359,16 @@ def test_the_azure_forge_runs_no_gh():
     assert "forge_azure.py" not in ALLOWED
     path = ENGINE / "forge_azure.py"
     assert violations(path, path.read_text(encoding="utf-8")) == []
+
+
+def test_the_finding_lane_is_host_neutral():
+    path = ENGINE / "finding_issue_lane.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    assert "finding_issue_lane.py" not in ALLOWED and violations(path, path.read_text(encoding="utf-8")) == []
+    assert not _imports_azure_client(tree)
+    imported = {a.name.split(".")[-1] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            imported.add((node.module or "").split(".")[-1])
+            imported.update(a.name for a in node.names)
+    assert not imported & {"tracker_azure", "tracker_github", "forge_github", "forge_azure"}

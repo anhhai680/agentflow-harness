@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from test_feature_lane import begin_finish, gh_calls
+from test_feature_lane import SMALL, begin_finish, gh_calls
 
-from agentflow import finding_issues, overlays, run_control
+from agentflow import finding_issues, overlays, run_control, tracker, tracker_github
 from agentflow.autonomy import finding_line
 from agentflow.config import NEVER_RESOLVED
 from agentflow.hitl import approve, inbox_items
-from agentflow.pipeline import RunOptions, advance
+from agentflow.finding_issue_lane import ERROR_CAP
+from agentflow.pipeline import RunOptions, advance, start
 
 KEY = "review/review"
 MEDIUM = {"severity": "medium", "file": "src/one.py", "line": 3, "text": "Mật khẩu mặc định còn trong tệp"}
@@ -66,6 +67,62 @@ def test_finish_files_one_issue_per_queued_finding_and_links_it(flow_repo, gh):
     assert [c[:2] for c in gh_calls(gh)].count(["pr", "edit"]) == 1  # the body written again with the links
     issue_text = (run.dir / "finding-issues" / f"{queued[0]['digest']}.md").read_text(encoding="utf-8")
     assert MEDIUM["text"] in issue_text and "Backlog item demo" in issue_text and run.state["pr_url"] in issue_text
+    assert [e["link"] for e in opened] == ["", ""]
+    assert not flow_repo.events(run, "finding_link_failed")
+
+
+class _StubHost:
+    """A tracker that files work items: HTML bodies, `AB#` references, and one link that failed."""
+
+    name = "stub"
+    finding_format = "html"
+    ref_prefix = "AB#"
+
+    def __init__(self):
+        self.filings = []
+
+    def create_label(self, repo, label, description=None):
+        return None
+
+    def __getattr__(self, name):  # everything else is GitHub's
+        return getattr(tracker_github.TRACKER, name)
+
+    def file_finding(self, repo, filing):
+        self.filings.append(filing)
+        return tracker.Filed(7, "https://dev.azure.com/c/P/_workitems/edit/7", "failed", "x" * 500)
+
+
+def test_a_link_failure_is_an_event_not_a_stop(flow_repo, gh, monkeypatch):
+    stub = _StubHost()
+    flow_repo.configure(SMALL)
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"module": "demo", "issue": "42"}, RunOptions(from_phase="ship"))
+    queue(run, MEDIUM)
+    monkeypatch.setattr(tracker, "for_repo", lambda repo, cfg=None: stub)
+    assert advance(run, flow_repo.cfg, RunOptions()) == "done"
+    (opened,) = flow_repo.events(run, "finding_issue_opened")
+    (failed,) = flow_repo.events(run, "finding_link_failed")
+    assert opened["link"] == "failed" and opened["issue"] == 7
+    assert failed["digest"] == opened["digest"] and failed["error"] == "x" * ERROR_CAP
+    assert not flow_repo.events(run, "finding_issue_failed")
+    (filing,) = stub.filings
+    assert filing.body_file.suffix == ".html" and filing.parent == "42"
+    assert filing.pr_url == run.state["pr_url"]
+    assert filing.labels == ("agentflow:review-finding", "severity:medium")
+    assert "Source: AB#42" in filing.body_file.read_text(encoding="utf-8")
+
+
+def test_untracked_summary_names_no_host(flow_repo, gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_FAIL_ONCE", "issue create")
+    run, _ = finish(flow_repo, MEDIUM)
+    assert advance(run, flow_repo.cfg, RunOptions()) == "waiting_human"
+    assert run.refresh()["waiting"]["summary"] == "1 finding(s) could not be filed as issues or work items."
+
+
+def test_the_security_summary_names_no_host(flow_repo, gh, monkeypatch):
+    monkeypatch.setattr(overlays, "security_path", lambda cfg, ctx: True)
+    run, _ = finish(flow_repo, MEDIUM)
+    assert advance(run, flow_repo.cfg, RunOptions()) == "waiting_human"
+    assert run.refresh()["waiting"]["summary"].endswith("they are not filed as issues or work items here.")
 
 
 def test_a_re_entry_files_nothing_new(flow_repo, gh):

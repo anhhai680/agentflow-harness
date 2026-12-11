@@ -139,7 +139,7 @@ No new package. Every change extends an existing module.
 - Produces: `GitHubTracker.file_finding(repo, filing) -> Filed`: `url = self.create_issue(repo, filing.title, filing.body_file, filing.labels)`, then `Filed(finding_issues.issue_number(url), url)`.
 - Produces: the event fields `finding_issue_opened.link` and `finding_link_failed{digest, error}` (C8).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_tracker.py::test_file_finding_wraps_create_issue`: with the fake `gh`, `TRACKER.file_finding(tmp_path, Filing("T", body, ("a",), parent="42", pr_url="https://x"))` returns `Filed(101, url)` with `link == ""`. The recorded argv equals what `create_issue(tmp_path, "T", body, ["a"])` records, so `parent` and `pr_url` never reach `gh`. Also `TRACKER.finding_format == "markdown"` and `TRACKER.ref_prefix == "#"`.
   - `test_tracker.py::test_file_finding_refuses_a_non_issue_url`: a `gh` that prints `https://example.com/x` raises `ValueError`.
   - `test_tracker.py::test_tracker_module_stays_pure`: the existing AST check passes after the change, so no new forbidden import.
@@ -149,11 +149,11 @@ No new package. Every change extends an existing module.
   - `test_state.py::test_finding_issue_opened_link_defaults_for_an_old_event`: an event without `link` reduces to `"link": ""`, and one with `link: "parent"` reduces to `"parent"`. `finding_link_failed` without `digest` is refused like the other required-field cases in that file.
   - `test_host_seams.py`: assert that `finding_issue_lane.py` has no `"gh"` argv and imports no `ado_http`, `ado_auth`, `tracker_azure` or `tracker_github`, if the file does not already cover it.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_tracker.py agentflow/tests/test_finding_issue_lane.py agentflow/tests/test_state.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
   Expected: FAIL (`Filing` is not defined; `link` is missing).
 
-- [ ] **Step 3: Implement** the records and protocol, GitHub's attributes and `file_finding`, and in the lane:
+- [x] **Step 3: Implement** the records and protocol, GitHub's attributes and `file_finding`, and in the lane:
   - `host = tracker.for_repo(...)`, resolved once per `file_findings` call and passed into `_file`.
   - `source`: `f"{host.ref_prefix}{params['issue']}"` when `params.issue` is set, else `f"Backlog item {params['module']}"`, else `""`.
   - The body is `finding_issues.html_body` to `f"{digest}.html"` when `host.finding_format == "html"`, else `body` to `f"{digest}.md"`.
@@ -163,9 +163,9 @@ No new package. Every change extends an existing module.
 
   Leave `UnbuiltTracker.create_issue` and `NOT_YET_FINDINGS` in place until Task 4, because `validate` still refuses `issue` on Boards.
 
-- [ ] **Step 4: Run the tests and see them pass** (the same command). Expected: PASS.
+- [x] **Step 4: Run the tests and see them pass** (the same command). Expected: PASS.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
   ```bash
   git add agentflow/tracker.py agentflow/tracker_github.py agentflow/finding_issue_lane.py agentflow/state.py agentflow/tests/test_tracker.py agentflow/tests/test_finding_issue_lane.py agentflow/tests/test_state.py agentflow/tests/test_host_seams.py
   git commit -m "File findings through the host-neutral Tracker.file_finding seam"

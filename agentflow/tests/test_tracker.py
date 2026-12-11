@@ -152,6 +152,34 @@ def test_create_issue_failure_carries_gh_s_message(tmp_path, gh, monkeypatch):
         TRACKER.create_issue(tmp_path, "T", tmp_path / "b.md", [])
 
 
+def test_file_finding_wraps_create_issue(tmp_path, gh):
+    body = tmp_path / "body.md"
+    body.write_text("hello", encoding="utf-8")
+    filed = TRACKER.file_finding(tmp_path, tracker.Filing("T", body, ("a",), parent="42", pr_url="https://x"))
+    assert filed == tracker.Filed(101, "https://github.com/acme/repo/issues/101")
+    assert filed.link == "" and filed.error == ""
+    TRACKER.create_issue(tmp_path, "T", body, ["a"])
+    first, second = _argv(gh)
+    assert first == second == create_argv("T", str(body), ["a"])  # parent and pr_url never reach gh
+    assert TRACKER.finding_format == "markdown" and TRACKER.ref_prefix == "#"
+
+
+def test_file_finding_refuses_a_non_issue_url(tmp_path, gh, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_ISSUE_REPLY", "https://example.com/x")
+    with pytest.raises(ValueError, match="not an issue URL"):
+        TRACKER.file_finding(tmp_path, tracker.Filing("T", tmp_path / "b.md", ()))
+
+
+def test_the_filing_records_are_frozen_and_the_protocol_names_file_finding():
+    filing = tracker.Filing("T", Path("b"), ("a",))
+    assert (filing.parent, filing.pr_url) == ("", "")
+    for field in dataclasses.fields(filing):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(filing, field.name, "x")
+    assert {"Filing", "Filed", "FindingFormat", "FindingLink"} <= set(tracker.__all__)
+    assert hasattr(tracker.Tracker, "file_finding") and not hasattr(tracker.Tracker, "create_issue")
+
+
 def test_link_pr_is_the_api_link(tmp_path, gh, monkeypatch):
     monkeypatch.setenv("FAKE_GH_CLOSING", "7")
     assert TRACKER.link_pr(tmp_path, "7", "https://github.com/acme/repo/pull/42") == "keyword"
