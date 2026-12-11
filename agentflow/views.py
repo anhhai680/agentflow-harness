@@ -1289,6 +1289,8 @@ def lessons_view(repo: Path, cfg: Config, today: date | None = None) -> dict:
             "review_by": lesson.review_by.isoformat() if lesson.review_by else None,
             "expired": lesson.review_by is not None and lesson.review_by < today,
             "target": lesson.target,
+            "enforcement": lessons_mod.enforcement_of(lesson),
+            "check": lesson.check,
             "recorded_baseline": lesson.baseline,
             "baseline_runs": effect.baseline_runs,
             "baseline": effect.baseline,
@@ -1317,10 +1319,13 @@ def lessons_table(view: dict) -> str:
         lines += ["Lessons are off (memory.lessons_max_tokens is 0): no step carries them.", ""]
     rows = view["lessons"]
     if rows:
-        table = [["ID", "VERDICT", "TARGET", "BASELINE", "AFTER", "CITED", "TITLE"]]
+        table = [["ID", "VERDICT", "TARGET", "ENFORCEMENT", "BASELINE", "AFTER", "CITED", "TITLE"]]
         for r in rows:
             title = r["title"] + (" (past review_by)" if r.get("expired") else "")
-            table.append([r["id"], r["verdict"], r["target"] or "-", _measure(r["baseline"], r["baseline_runs"]),
+            enforcement = r.get("enforcement") or "prose"
+            if r.get("check"):
+                enforcement += f" → {r['check']}"
+            table.append([r["id"], r["verdict"], r["target"] or "-", enforcement, _measure(r["baseline"], r["baseline_runs"]),
                           _measure(r["after"], r["after_runs"]), str(r["cited"]), title])
         lines += _table(table)
     else:

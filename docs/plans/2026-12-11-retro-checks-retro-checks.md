@@ -112,7 +112,7 @@ There is no new file. Each change stays in the module that owns it:
   - `lessons_table` gains an `ENFORCEMENT` column after `TARGET`, holding `"<enforcement>"` or `"<enforcement> → <check>"`
   - lessons.js gains a pure `enforcementText(l)` that returns the same string
 
-- [ ] **Step 1: Write the failing tests**:
+- [x] **Step 1: Write the failing tests**:
   - `test_lessons_view_and_table_show_enforcement` (beside `test_lessons_view_lists_every_lesson_with_its_effect_and_sources`):
     - a pack lesson with `enforcement: test` and `check: check-l-0004` gives the row values `"test"` and `"check-l-0004"`;
     - a lesson with neither key gives `"prose"` and None;
@@ -124,20 +124,20 @@ There is no new file. Each change stays in the module that owns it:
     - a lesson with no `enforcement` key gives no warning.
   - `test_enforcement_text_names_the_check` in `test_dashboard_js.py`, loading `lessons.js` with the harness the file already uses: `{enforcement: "lint", check: "check-l-0002"}` gives `"lint → check-l-0002"`, and `{enforcement: "prose", check: null}` gives `"prose"`.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_lessons.py agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`
   Expected: FAIL.
 
-- [ ] **Step 3: Implement:**
+- [x] **Step 3: Implement:**
   - In views, add the two row keys and the column.
   - In lessons.js, add an "Enforcement" column after "Target", using `enforcementText`. The numeric-column index list `[3, 4, 5]` becomes `[4, 5, 6]`. Set every value as text, never `innerHTML`.
   - In `Validator.lessons`, when `config.backlog_path(cfg.work_source)` is set, read `backlog_file.read(Path(self.repo) / path)` once. When it read, warn for each lesson whose `check` is not an item id. When it didn't, add nothing: `backlog_source` already reports an unreadable file.
 
-- [ ] **Step 4: Run them to see them pass** (same command). Expected: PASS.
+- [x] **Step 4: Run them to see them pass** (same command). Expected: PASS.
 
-- [ ] **Step 5: Validate.** Run `uvx ruff@0.17.4 check .` and `bin/agentflow validate`. Expected: `All checks passed!` and `0 warnings`.
+- [x] **Step 5: Validate.** Run `uvx ruff@0.17.4 check .` and `bin/agentflow validate`. Expected: `All checks passed!` and `0 warnings`.
 
-- [ ] **Step 6: Commit:** "Show each lesson's enforcement in lessons, the dashboard and validate."
+- [x] **Step 6: Commit:** "Show each lesson's enforcement in lessons, the dashboard and validate."
 
 ---
 
