@@ -284,7 +284,7 @@ class Check:
   - `_Retro.untouched(self, worktree, branch, shared, tree, guarded: list[tuple[str, bytes | None, int]]) -> str`. The lessons-path check becomes a loop over `guarded` (path, base bytes, size limit). Keep its current message for the lessons path, and use the same wording with the backlog path.
   - the event `checks_committed` with `key=KEY`, `sha`, `path` and `items` (a list of ids)
 
-- [ ] **Step 1: Write the failing tests** (flow_repo runs, as at :552; switch to a backlog pack with `flow_repo.configure({"work_source": {"kind": "backlog", "path": None}})`, then `_commit_on_base(flow_repo, {"backlog.yml": "items:\n  - id: a\n    title: A\n"})` and push the base as the existing base-file tests do):
+- [x] **Step 1: Write the failing tests** (flow_repo runs, as at :552; switch to a backlog pack with `flow_repo.configure({"work_source": {"kind": "backlog", "path": None}})`, then `_commit_on_base(flow_repo, {"backlog.yml": "items:\n  - id: a\n    title: A\n"})` and push the base as the existing base-file tests do):
   - `test_a_test_add_in_a_backlog_pack_makes_two_commits`:
     - `_pr_files == [pack.LESSONS_FILE, "backlog.yml"]` (sorted);
     - `git log --format=%s base..branch` lists `Update lessons from the retro of 2 runs.` and then `Add checks for lessons L-0001 from the retro.`;
@@ -302,11 +302,11 @@ class Check:
   - `test_a_refused_backlog_commit_stops_with_nothing_pushed`: monkeypatch `retro.commit_backlog` to raise `CommitRejected("x")`. The run is `blocked` with `the backlog commit was refused`, `origin` has no retro branch, and no PR is created (`_blocked_without_push`, :1137).
   - `test_checks_committed_is_a_commit_activity` in `agentflow/tests/test_activity.py`: `checks_committed` is in the `"commits"` kind's event list.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_retro.py agentflow/tests/test_activity.py --import-mode=prepend -q`
   Expected: FAIL.
 
-- [ ] **Step 3: Implement:**
+- [x] **Step 3: Implement:**
   - **`base_backlog`.** Path is None: `(BacklogBase(None, None, NO_BACKLOG, run.id), None)`. Then `blob_at(worktree, base, path, backlog_file.FILE_MAX)`:
     - `GitError`, `ValueError` or `CalledProcessError`: the reason `"`<path>` on <fork> cannot be read: <exc>"`, guard None;
     - None (no file): the reason `"`<path>` is not on <fork>"`, guard `(path, None)`;
@@ -326,9 +326,9 @@ class Check:
     The existing `git_state` and `head_moved(sha)` checks and `push(sha=sha)` then run on the final sha unchanged.
   - **`activity.py`.** Add `"checks_committed"` to `"commits"`.
 
-- [ ] **Step 4: Run them to see them pass** (same command), together with the whole of `test_retro.py`. Expected: PASS.
+- [x] **Step 4: Run them to see them pass** (same command), together with the whole of `test_retro.py`. Expected: PASS.
 
-- [ ] **Step 5: Lint**, then **commit:** "Commit a retro's check items to the backlog in a second runner commit."
+- [x] **Step 5: Lint**, then **commit:** "Commit a retro's check items to the backlog in a second runner commit."
 
 ---
 

@@ -56,11 +56,12 @@ from typing import Any, TextIO
 from . import backlog_file, forge, pack, safeio, views, workspace
 from .agents import ADAPTERS, make_agents
 from .conditions import fmt, make_ctx
-from .config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, worktrees_root
+from .config import (ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, backlog_path,
+                     worktrees_root)
 from .events import EventLog, nfc, parse_iso
 from .forge import HostError
 from .gitops import (CommitRejected, GitError, NothingToCommit, add_worktree, blob_at, branch_exists,
-                     commit_lessons, git_state, head, push, tree_state)
+                     commit_backlog, commit_lessons, git_state, head, push, tree_state)
 from .hitl import FACT_MAX, ResultError, clean_fact, raise_hitl
 from .lanes import READ_ONLY_NOTE, Executor, build_prompt
 from .lessons import (_LEADING, BODY_MAX, CORRELATION_NOTE, ENFORCEMENTS, ENGINE_PREFIX, FILE_MAX, RUN_ERRORS, SOURCE,
@@ -399,6 +400,7 @@ CHECK_MAX = 160  # characters of a non-prose add's `check`: the backlog item's t
 SHOWN_MAX = 120  # characters of model text a `Dropped` line quotes
 PR_FILE = "pr.md"  # the pull request body, beside the digest in `runs/<run>/retro/`
 COMMIT_MESSAGE = "Update lessons from the retro of {n} runs."
+CHECKS_MESSAGE = "Add checks for lessons {ids} from the retro."
 PR_TITLE = "Lessons from {n} runs ({date})"
 DEFAULT_HEADER = ("# Lessons\n\nThis project's lessons from earlier agentflow runs, read into the prompt of every step "
                   "after the engine's own. Only a merged retro pull request or a human edits this file.\n")
@@ -1180,6 +1182,10 @@ class _Retro:
         if isinstance(found, str):
             return self.stop(found)
         header, current, base_bytes = found
+        backlog, backlog_guard = self.base_backlog(worktree, base)
+        guarded = [(pack.LESSONS_FILE, base_bytes, FILE_MAX)]
+        if backlog_guard is not None:
+            guarded.append((backlog_guard[0], backlog_guard[1], backlog_file.FILE_MAX))
         shared, tree = git_state(worktree, branch), tree_state(worktree)
 
         executor = Executor(cfg, run, make_agents(cfg), _ctx(cfg, run, worktree), {}, briefs=False)  # no run brief
@@ -1188,24 +1194,26 @@ class _Retro:
                                    size=False) != "done":
             return RetroOutcome(run.id, None, f"the retro session stopped: see `agentflow inbox` ({run.id})")
 
-        why = self.untouched(worktree, branch, shared, tree, base_bytes)
+        why = self.untouched(worktree, branch, shared, tree, guarded)
         if why:
             return self.stop(why)
         try:
             proposals = parse_proposals(self.result())
         except ResultError as exc:
             return self.stop(f"the retro result cannot be read: {exc}")
-        checked = check_proposals(current, proposals, self.repo, cfg, self.digest, self.today)
+        checked = check_proposals(current, proposals, self.repo, cfg, self.digest, self.today, backlog)
         if checked.lessons == current:
             run.emit("run_finished", summary="nothing to learn")
             return RetroOutcome(run.id, None, f"nothing to learn: the retro of {len(self.digest.run_ids)} runs "
                                 f"changes no lesson ({len(checked.dropped)} proposals dropped)")
         return self.publish(worktree, branch, header, checked, shared)
 
-    def untouched(self, worktree: Path, branch: str, shared: dict, tree: dict, base_bytes: bytes | None) -> str:
+    def untouched(self, worktree: Path, branch: str, shared: dict, tree: dict,
+                  guarded: list[tuple[str, bytes | None, int]]) -> str:
         """Why the checkout is not as it was before the session, or "": the shared git state first (its config and
         hooks decide what every later git call does, so nothing else runs git before it is checked), then what git
-        sees in the tree, then the lessons path itself (a FIFO or a device is invisible to git)."""
+        sees in the tree, then each guarded path itself (`(path, bytes at the fork, size limit)`: the lessons file,
+        and the backlog file when the pack has one; a FIFO or a device is invisible to git)."""
         if git_state(worktree, branch) != shared:
             return ("the git configuration, hooks or control files of the checkout changed (by the session or another "
                     "process) while the retro session ran; nothing was committed or pushed. A retro session changes "
@@ -1220,18 +1228,19 @@ class _Retro:
                 paths = [f"HEAD (now {clean_fact(now['symbolic_head']) or 'detached'} at {now['head'][:12]})"]
             shown = ", ".join(paths[:10]) + (f" and {len(paths) - 10} more" if len(paths) > 10 else "")
             return f"the retro session changed files: {shown or 'tracked files'}. A retro session changes no file."
-        path = worktree / pack.LESSONS_FILE
-        if base_bytes is None:
-            if os.path.lexists(path) or path.parent.is_symlink():
-                return f"the retro session left something at {pack.LESSONS_FILE}, which the branch does not have"
-            return ""
-        try:
-            info = os.lstat(path)
-            data = safeio.read_bytes(path, FILE_MAX) if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 else None
-        except (OSError, ValueError):
-            data = None
-        if path.parent.is_symlink() or data != base_bytes:
-            return f"{pack.LESSONS_FILE} in the worktree is not what the branch holds: the retro session changed it"
+        for rel, base_bytes, limit in guarded:
+            path = worktree / rel
+            if base_bytes is None:
+                if os.path.lexists(path) or path.parent.is_symlink():
+                    return f"the retro session left something at {rel}, which the branch does not have"
+                continue
+            try:
+                info = os.lstat(path)
+                data = safeio.read_bytes(path, limit) if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 else None
+            except (OSError, ValueError):
+                data = None
+            if path.parent.is_symlink() or data != base_bytes:
+                return f"{rel} in the worktree is not what the branch holds: the retro session changed it"
         return ""
 
     def result(self) -> dict:
@@ -1279,6 +1288,32 @@ class _Retro:
                     f"{problems[0]}{more}. Fix it (`agentflow validate` lists them), then run the retro again.")
         return split_header(text), current, data
 
+    def base_backlog(self, worktree: Path, base: str) -> tuple[BacklogBase, tuple[str, bytes | None] | None]:
+        """The backlog file at `base`, read from git (never the work tree), as a `BacklogBase`, and the `(path, bytes)`
+        `untouched` guards (None when the file could not be read at all). A file that cannot be used never stops the
+        run: it only means no check item is written, and `why_not` says why."""
+        path = backlog_path(self.cfg.work_source)
+        run_id = self.run.id
+        if path is None:
+            return BacklogBase(None, None, NO_BACKLOG, run_id), None
+        fork = self.cfg.project.fork_from
+        try:
+            data = blob_at(worktree, base, path, backlog_file.FILE_MAX)
+        except (GitError, ValueError, subprocess.CalledProcessError) as exc:
+            return BacklogBase(path, None, f"`{path}` on {fork} cannot be read: {exc}", run_id), None
+        if data is None:
+            return BacklogBase(path, None, f"`{path}` is not on {fork}", run_id), (path, None)
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return BacklogBase(path, None, f"`{path}` on {fork} is not UTF-8 text", run_id), (path, data)
+        _items, problems = backlog_file.parse(text)
+        for problem in problems:
+            if problem.level == "error":
+                why = f"`{path}` on {fork} has an error: {problem.where}: {problem.message}"
+                return BacklogBase(path, None, why, run_id), (path, data)
+        return BacklogBase(path, text, "", run_id), (path, data)
+
     def publish(self, worktree: Path, branch: str, header: str, checked: Checked, shared: dict) -> RetroOutcome:
         cfg, run, n = self.cfg, self.run, len(self.digest.run_ids)
         text = render(header, checked.lessons)
@@ -1307,6 +1342,29 @@ class _Retro:
         run.emit("lessons_committed", key=KEY, sha=sha, added=[lesson.id for lesson, _flag, _why in checked.added],
                  expired=[lesson.id for lesson, _reason in checked.expired],
                  renewed=[lesson.id for lesson, _reason in checked.renewed])
+        if checked.backlog_text is not None and checked.backlog_path is not None:
+            written = [check for check in checked.checks if check.item]
+            moved = self.head_moved(worktree, branch, sha)
+            if moved:
+                return self.stop(f"committed {sha[:12]}, but {moved}, so the checks were not committed and nothing "
+                                 "was pushed")
+            rel = checked.backlog_path
+            try:
+                safeio.write_text(worktree / rel, checked.backlog_text)
+            except (OSError, ValueError) as exc:
+                return self.stop(f"{rel} could not be written: {exc}")
+            ids = ", ".join(check.lesson.id for check in written)
+            try:
+                sha = commit_backlog(worktree, CHECKS_MESSAGE.format(ids=ids), cfg, rel, checked.backlog_text,
+                                     expected_head=sha)
+            except CommitRejected as exc:  # terminal: nothing is pushed after a refused commit
+                return self.stop(f"the backlog commit was refused: {exc}")
+            except NothingToCommit:
+                return self.stop(f"{rel} was written but git has nothing to commit: is it ignored "
+                                 "(`.gitignore`) on the branch the retro forked from?")
+            except GitError as exc:
+                return self.stop(f"{rel} could not be committed: {exc}")
+            run.emit("checks_committed", key=KEY, sha=sha, path=rel, items=[check.item for check in written])
         if git_state(worktree, branch) != shared:
             return self.stop(f"committed {sha[:12]} on {branch}, but the git configuration or hooks of the checkout "
                              "changed (by the session or another process) since the session ended, so nothing was "

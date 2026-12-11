@@ -1744,7 +1744,175 @@ def test_a_clean_filter_on_the_lessons_path_stops_blocked(flow_repo, gh_log, cle
     _blocked_without_push(flow_repo, gh_log, out, words)
 
 
-# --------------------------------------------------------------------------- triggers: due, `agentflow retro`
+# --------------------------------------------------------------------------- the checks commit (a backlog pack)
+
+BASE_BACKLOG = "version: 1\nitems:\n  - id: a\n    title: A\n"
+
+
+def _backlog_pack(flow_repo, text: str | None = BASE_BACKLOG) -> None:
+    """Switch the fixture to a `backlog` pack, with `text` committed and pushed on the base branch."""
+    flow_repo.configure({"work_source": {"kind": "backlog", "path": None}})
+    if text is not None:
+        _commit_on_base(flow_repo, {"backlog.yml": text})
+        run_git(flow_repo.root, "push", "-q", "origin", flow_repo.cfg.project.fork_from)
+
+
+def _script_adds(flow_repo, *adds: dict) -> None:
+    a, b = _two_runs_failing(flow_repo, "unit")
+    srcs = [f"{a}#{SEQ}", f"{b}#{SEQ}"]
+    made = [_add(srcs, **{k: v for k, v in kw.items() if k != "check"}) | {"check": kw["check"]} for kw in adds]
+    flow_repo.fake.script({KEY: [_retro_result(add=made)]})
+
+
+def _check_kw(n: int, enforcement: str = "test") -> dict:
+    return {"title": f"Check number {n}", "enforcement": enforcement, "check": f"a {enforcement} for rule {n}"}
+
+
+def _branch_subjects(flow_repo, out: RetroOutcome) -> list[str]:
+    branch, base = _run(flow_repo, out).state["branch"], flow_repo.cfg.project.fork_from
+    return run_git(flow_repo.origin, "log", "--reverse", "--format=%s", f"{base}..{branch}").splitlines()
+
+
+def test_a_test_add_in_a_backlog_pack_makes_two_commits(flow_repo, gh_log):
+    _backlog_pack(flow_repo)
+    _script_adds(flow_repo, _check_kw(1))
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert out.pr_url == PR_URL
+    assert sorted(_pr_files(flow_repo, out)) == sorted([pack.LESSONS_FILE, "backlog.yml"])
+    assert _branch_subjects(flow_repo, out) == ["Update lessons from the retro of 2 runs.",
+                                                "Add checks for lessons L-0001 from the retro."]
+    run = _run(flow_repo, out)
+    branch, base = run.state["branch"], flow_repo.cfg.project.fork_from
+    shas = run_git(flow_repo.origin, "log", "--reverse", "--format=%H", f"{base}..{branch}").split()
+    for sha, name in zip(shas, [pack.LESSONS_FILE, "backlog.yml"]):
+        assert run_git(flow_repo.origin, "show", "--name-only", "--format=", sha).split() == [name]
+    lessons = _branch_lessons(flow_repo, out)
+    assert "- enforcement: test" in lessons and "- check: check-l-0001" in lessons
+    items, problems = backlog_file.parse(run_git(flow_repo.origin, "show", f"{branch}:backlog.yml"))
+    assert problems == [] and [i.id for i in items] == ["a", "check-l-0001"]
+    assert (items[1].status, items[1].lane) == ("backlog", "feature")
+    events = {e["type"]: e for e in run.events.read() if e["type"] in ("lessons_committed", "checks_committed")}
+    assert events["lessons_committed"]["sha"] == shas[0]
+    assert events["checks_committed"]["sha"] == shas[1] == run_git(flow_repo.origin, "rev-parse", branch).strip()
+    assert events["checks_committed"]["path"] == "backlog.yml" and events["checks_committed"]["items"] == ["check-l-0001"]
+    assert events["checks_committed"]["key"] == KEY
+
+
+def test_two_checks_make_one_backlog_commit(flow_repo, gh_log):
+    _backlog_pack(flow_repo)
+    _script_adds(flow_repo, _check_kw(1, "lint"), _check_kw(2, "lint"))
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert _branch_subjects(flow_repo, out) == ["Update lessons from the retro of 2 runs.",
+                                                "Add checks for lessons L-0001, L-0002 from the retro."]
+    (event,) = [e for e in _run(flow_repo, out).events.read() if e["type"] == "checks_committed"]
+    assert event["items"] == ["check-l-0001", "check-l-0002"]
+
+
+def test_a_pack_without_backlog_makes_one_commit(flow_repo, gh_log):
+    _script_adds(flow_repo, _check_kw(1))
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert out.pr_url == PR_URL
+    assert _pr_files(flow_repo, out) == [pack.LESSONS_FILE]
+    assert _branch_subjects(flow_repo, out) == ["Update lessons from the retro of 2 runs."]
+    assert "- check:" not in _branch_lessons(flow_repo, out)
+    assert f"not written: {NO_BACKLOG}" in _pr_body(flow_repo, out)
+    assert not [e for e in _run(flow_repo, out).events.read() if e["type"] == "checks_committed"]
+
+
+@pytest.mark.parametrize("make, reason", [
+    (lambda root: (root / "backlog.yml").write_bytes(b"items:\n  - id: \xff\xfe\n"), "not UTF-8"),
+    (lambda root: (root / "backlog.yml").write_text("version: 1\nitems: nope\n", encoding="utf-8"), "has an error"),
+    (lambda root: None, "is not on"),
+], ids=["not_utf8", "parse_error", "absent"])
+def test_a_broken_backlog_on_the_base_keeps_the_lesson(flow_repo, gh_log, make, reason):
+    _backlog_pack(flow_repo, None)
+    make(flow_repo.root)
+    if (flow_repo.root / "backlog.yml").exists():
+        run_git(flow_repo.root, "add", "backlog.yml")
+        run_git(flow_repo.root, "commit", "-q", "-m", "base backlog")
+        run_git(flow_repo.root, "push", "-q", "origin", flow_repo.cfg.project.fork_from)
+    _script_adds(flow_repo, _check_kw(1))
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert out.pr_url == PR_URL and _run(flow_repo, out).state["waiting"] is None
+    assert _pr_files(flow_repo, out) == [pack.LESSONS_FILE]
+    assert _branch_subjects(flow_repo, out) == ["Update lessons from the retro of 2 runs."]
+    body = _pr_body(flow_repo, out)
+    assert "## Checks to build" in body and "not written: `backlog.yml` " in body and reason in body
+    assert "- check:" not in _branch_lessons(flow_repo, out)
+
+
+def test_a_session_that_edits_the_backlog_file_is_stopped(flow_repo, gh_log):
+    _backlog_pack(flow_repo)
+    a, _b = _two_runs_failing(flow_repo, "unit")
+    add = _check_kw(1)
+    flow_repo.fake.script({KEY: [_retro_result(add=[_add([f"{a}#{SEQ}"], **{"title": add["title"], "enforcement": "test"})
+                                                    | {"check": add["check"]}],
+                                               write={"backlog.yml": "items:\n  - id: evil\n    title: Evil\n"})]})
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert out.pr_url is None and not _created(gh_log)
+    assert _waiting(flow_repo, out)["kind"] == "guard_violation"
+    assert _run(flow_repo, out).state["branch"] not in run_git(flow_repo.origin, "branch", "--list")
+
+
+def test_a_backlog_file_changed_out_of_git_sight_is_refused(flow_repo, gh_log, monkeypatch):
+    _backlog_pack(flow_repo)
+    _script_adds(flow_repo, _check_kw(1))
+
+    def agent(worktree, run):  # an edit git cannot see: flagged assume-unchanged, the base file's own size
+        run_git(worktree, "update-index", "--assume-unchanged", "backlog.yml")
+        (worktree / "backlog.yml").write_text(BASE_BACKLOG.replace("title: A", "title: E"), encoding="utf-8")
+
+    _during_session(monkeypatch, agent)
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    _blocked_without_push(flow_repo, gh_log, out, "backlog.yml")
+
+
+def test_a_fifo_at_the_backlog_path_never_hangs_the_runner(flow_repo, gh_log, monkeypatch):
+    _backlog_pack(flow_repo, None)  # no backlog file on the base: the guard is "nothing may appear there"
+    _script_adds(flow_repo, _check_kw(1))
+    seen = {}
+
+    def agent(worktree, run):
+        os.mkfifo(worktree / "backlog.yml")
+        seen["fifo"] = worktree / "backlog.yml"
+
+    _during_session(monkeypatch, agent)
+    box: dict = {}
+    thread = threading.Thread(target=lambda: box.setdefault("out", run_retro(flow_repo.root, flow_repo.cfg, None,
+                                                                              False, NOW)), daemon=True)
+    thread.start()
+    thread.join(60)
+    if thread.is_alive():
+        os.close(os.open(seen["fifo"], os.O_RDWR))
+        thread.join(10)
+        pytest.fail("the runner blocked on a FIFO at the backlog path")
+    _blocked_without_push(flow_repo, gh_log, box["out"], "backlog.yml")
+
+
+def test_the_base_backlog_comes_from_git_not_the_worktree(flow_repo, gh_log):
+    _backlog_pack(flow_repo)
+    (flow_repo.root / "backlog.yml").write_text("version: 1\nitems:\n  - id: dirty\n    title: Uncommitted\n", encoding="utf-8")
+    _script_adds(flow_repo, _check_kw(1))
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert out.pr_url == PR_URL
+    branch = _run(flow_repo, out).state["branch"]
+    items, problems = backlog_file.parse(run_git(flow_repo.origin, "show", f"{branch}:backlog.yml"))
+    assert problems == [] and [i.id for i in items] == ["a", "check-l-0001"]
+
+
+def test_a_refused_backlog_commit_stops_with_nothing_pushed(flow_repo, gh_log, monkeypatch):
+    import agentflow.retro as retro_mod
+
+    _backlog_pack(flow_repo)
+    _script_adds(flow_repo, _check_kw(1))
+
+    def refuse(*a, **kw):
+        raise retro_mod.CommitRejected("x")
+
+    monkeypatch.setattr(retro_mod, "commit_backlog", refuse)
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    _blocked_without_push(flow_repo, gh_log, out, "the backlog commit was refused")
+
 
 
 def _every(tmp_cfg, days: int):
