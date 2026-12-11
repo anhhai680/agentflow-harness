@@ -199,6 +199,25 @@ def test_eligible_bug_run_merges(flow_repo, gh, notified):
     assert not skips(flow_repo, run)
 
 
+def test_github_run_events_unchanged_by_a5(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    real = forge_github.GitHubForge.pr_merge_state
+    calls = []
+
+    def read(self, worktree, url):  # exactly two arguments: a keyword the GitHub path passed would fail here
+        calls.append((worktree, url))
+        return real(self, worktree, url)
+
+    monkeypatch.setattr(forge_github.GitHubForge, "pr_merge_state", read)
+    assert go(flow_repo, run) == "done"
+    types = {e["type"] for e in run.events.read()}
+    assert not types & {"auto_merge_waiting", "merge_requested", "merge_cancelled"}
+    assert "pr_merged" in types
+    [opened] = flow_repo.events(run, "pr_opened")
+    assert calls and {(str(worktree), url) for worktree, url in calls} == {(run.state["worktree"], opened["url"])}
+
+
 def _assert_merged_despite(flow_repo, run, failure: str) -> None:
     [failed] = flow_repo.events(run, failure)
     assert failed["error"]

@@ -83,6 +83,7 @@ STOP = "ci_failed"
 HOLD_REASON = "ci_pending"  # checks still pending after `ci.timeout_min`, watched for up to `ci.watch_max_h`
 UNPROVEN_MAX = 20  # the names an `ci_evidence_missing` event lists as unproven
 NO_REQUEUE_NOTE = "no code change, and no failed check can be run again on Azure Repos"
+POLICIES_SAY = "Azure's policies say a check of"  # the start of the `blocked` stop of a policy that fails with no failed check
 
 
 def failed_checks(checks: list[Check]) -> list[Check]:
@@ -626,9 +627,12 @@ class CILane:
         if reason:
             return self._merge_skip(key, reason)
         try:
-            state = self._merge_state(url)
+            state = self._settled_state(key, url)
         except HostError as exc:
-            return self._merge_skip(key, "unknown", f"GitHub's merge state could not be read: {exc}")
+            host = "Azure Repos'" if self._on_azure() else "GitHub's"
+            return self._merge_skip(key, "unknown", f"{host} merge state could not be read: {exc}")
+        if state is None:  # Azure's policies were still evaluating at `ci.timeout_min`: the stop is raised
+            return "stopped"
         action = auto_merge.pre_merge(state, base_contained(self.worktree, self.cfg.project.fork_from, sha))
         if action.kind == "skip" and action.reason == "closed":  # merged or closed by a person: no merge, no sync
             if state.state == "MERGED":  # the item it carried is done: its claim goes, as for a merge made here
@@ -638,24 +642,61 @@ class CILane:
             return self._merge_skip(key, "head_moved", state.head)
         if action.kind == "sync":
             return self._merge_sync(phase, key, url, action.reason)
+        if action.kind == "wait":  # Azure Repos: a policy failed (a fix round can help) or none has settled for this sha
+            return self._merge_wait(key, sha, action.reason)
         if action.kind == "skip":
             return self._merge_skip(key, action.reason, action.detail)
         self.run.refresh()
         if halted(self.run.state["status"]):  # a pause or a cancel since the wait: the merge waits for a person
             return "stopped"
+        method = auto_merge.method(self.cfg)
+        if self._on_azure():  # a completion may be in flight even if the runner dies while it is polled
+            self.run.emit("merge_requested", key=key, url=url, sha=sha, method=method)
         try:
-            self._forge().merge(self.worktree, url, sha, auto_merge.method(self.cfg), state.title, state.number,
+            self._forge().merge(self.worktree, url, sha, method, state.title, state.number,
                                 self.cfg.project.commit_trailer)
         except HostError as exc:
             return self._merge_refused(key, url, sha, exc)
         self._after_merge(key, url, sha)
         return "done"
 
+    def _merge_wait(self, key: str, sha: str, reason: str) -> MergeOutcome:
+        """The policies are not passing for `sha`: "wait" (the watch reads CI again and fixes a failed build), unless the
+        watch already ran for this very `sha` with no round since and the policies still failed (D8), which is a
+        `blocked` stop: no second `auto_merge_waiting` is recorded."""
+        if self._wait_guard(key, sha):
+            self._ci_raise("blocked", key, f"{POLICIES_SAY} {sha[:12]} failed or is still running, but the CI watch "
+                                           "finds none.")
+            return "stopped"
+        self.run.emit("auto_merge_waiting", key=key, sha=sha, reason=reason)
+        return "wait"
+
+    def _wait_guard(self, key: str, sha: str) -> bool:
+        """True when this step already waited on `sha` since a human last approved a stop on it, and no CI round of it
+        came after: another pass through the watch would change nothing."""
+        events = self.run.events.read()
+        for index in range(len(events) - 1, -1, -1):
+            if events[index]["type"] == "hitl_approved" and events[index].get("key") == key:
+                events = events[index + 1 :]
+                break
+        for event in reversed(events):
+            if event.get("key") != key:
+                continue
+            if event["type"] == "ci_round":
+                return False
+            if event["type"] == "auto_merge_waiting":
+                return event.get("sha") == sha
+        return False
+
     def _merge_refused(self, key: str, url: str, sha: str, error: HostError) -> MergeOutcome:
-        """`gh pr merge` failed. A head GitHub now has other than the pushed one means a person pushed since the
-        merge state was read (`--match-head-commit` refused it): the pull request stays ready, never merged, never
-        watched again. Any other failure is a `merge_failed` stop; an approve re-enters the wait loop for one more
-        try, and a second failure is a new stop."""
+        """The merge failed. A head the host now has other than the pushed one means a person pushed since the merge
+        state was read (`--match-head-commit` on GitHub, `lastMergeSourceCommit` on Azure Repos refused it): the pull
+        request stays ready, never merged, never watched again. Any other failure is a `merge_failed` stop; an approve
+        re-enters the wait loop for one more try, and a second failure is a new stop. A completion Azure accepted and
+        never finished is withdrawn first (`merge_cancelled`)."""
+        timeout = error if isinstance(error, forge.MergeTimeout) else None
+        if timeout is not None:
+            self.run.emit("merge_cancelled", key=key, url=url, sha=sha, cancelled=timeout.cancelled)
         try:
             head = self._forge().pr_merge_state(self.worktree, url).head
         except HostError:
@@ -663,23 +704,56 @@ class CILane:
         if head != sha:
             self.run.emit("auto_merge_refused", key=key, head=head)
             return self._merge_skip(key, "head_moved", head)
+        if timeout is not None:
+            late = f"{url} did not complete within {self.cfg.ci['timeout_min']} minutes"
+            self._ci_raise("merge_failed", key, f"{late}; the completion was withdrawn." if timeout.cancelled
+                           else f"{late}, and the completion could not be withdrawn: Azure may still complete it.")
+            return "stopped"
         method = auto_merge.method(self.cfg)
         self._ci_raise("merge_failed", key, f"{url} could not be merged ({method}): {str(error)[:EVENT_EXTRA_MAX]}")
         return "stopped"
 
-    def _merge_state(self, url: str) -> MergeState:
-        """GitHub's merge state of the pull request; an `UNKNOWN` verdict (GitHub is still working it out) is read
+    def _merge_state(self, url: str, *, policies: bool = False) -> MergeState:
+        """The host's merge state of the pull request; an `UNKNOWN` verdict (the host is still working it out) is read
         again, as `SyncLane._mergeable` does, and is left for `pre_merge` to turn into a skip once the tries run out.
+        `policies` (Azure Repos only) also reads the policy evaluations; GitHub is always read with two arguments.
         Raises `HostError` when it cannot be read."""
         pause = min(float(self.cfg.ci.get("poll_s", 0) or 0), 3.0)
         host = self._forge()
-        state = host.pr_merge_state(self.worktree, url)
+
+        def read() -> MergeState:
+            if policies and self._on_azure():
+                return host.pr_merge_state(self.worktree, url, policies=True)
+            return host.pr_merge_state(self.worktree, url)
+
+        state = read()
         for _ in range(MERGEABLE_TRIES - 1):
             if state.mergeable != "UNKNOWN" or state.state != "OPEN":
                 break
             time.sleep(pause)
-            state = host.pr_merge_state(self.worktree, url)
+            state = read()
         return state
+
+    def _settled_state(self, key: str, url: str) -> MergeState | None:
+        """The merge state to decide on. On Azure Repos the policies are read again every `ci.poll_s` seconds while the
+        pull request is open and some evaluation is still `PENDING`, for at most `ci.timeout_min` minutes; still pending
+        then is the `ci_failed` stop and `None`. On GitHub it is one `_merge_state` read. Raises `HostError`."""
+        if not self._on_azure():
+            return self._merge_state(url)
+        poll, limit = float(self.cfg.ci["poll_s"]), float(self.cfg.ci["timeout_min"]) * 60
+        started = time.monotonic()
+        while True:
+            state = self._merge_state(url, policies=True)
+            if state.state != "OPEN" or state.merge_state != "PENDING":
+                return state
+            if time.monotonic() - started >= limit:
+                self._ci_stop(key, f"CI did not settle within {self.cfg.ci['timeout_min']} minutes: Azure's policies are "
+                                   f"still evaluating {self._pushed_sha()[:12]}.")
+                return None
+            time.sleep(poll)
+            self.run.refresh()
+            if halted(self.run.state["status"]):  # a pause or a cancel while waiting
+                return None
 
     def _merge_syncs(self, key: str) -> int:
         """The syncs the auto-merge made since a human last approved a stop on this step."""

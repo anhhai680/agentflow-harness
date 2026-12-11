@@ -437,7 +437,7 @@ Run: the Step 2 command, then `bin/agentflow validate` → `0 warnings`. `uvx ru
   - Events: `auto_merge_waiting(key, sha, reason)`, `merge_requested(key, url, sha, method)` (Azure only, just before `merge`), `merge_cancelled(key, url, sha, cancelled)`.
   - Stop texts (C7): D8 `blocked`: `f"Azure's policies say a check of {sha[:12]} failed or is still running, but the CI watch finds none."`; `merge_failed` for `MergeTimeout`: `f"{url} did not complete within {N} minutes; the completion was withdrawn."` or `f"{url} did not complete within {N} minutes, and the completion could not be withdrawn: Azure may still complete it."`; any other `HostError` keeps today's text.
 
-- [ ] **Step 1: Write the failing end-to-end tests** in `test_azure_merge_run.py` (one per acceptance criterion, spec Testing strategy)
+- [x] **Step 1: Write the failing end-to-end tests** in `test_azure_merge_run.py` (one per acceptance criterion, spec Testing strategy)
 
 1. `test_completes_after_policies_approve_for_pushed_sha`: `publish_rebuilds = True`; after `mark_ready` the run sees `PENDING`, then completes: `merge_requested` before `pr_merged`, `completions[-1]["lastMergeSourceCommit"]["commitId"] == pushed(run)`, the PR `completed`, the branch gone from the bare origin, no `auto_merge_waiting`.
 2. `test_person_pushes_after_state_read`: wrap `AzureForge.merge` so it first pushes a new commit to the run's branch on the bare origin (the fake reads a live PR's head from it), then calls the real `merge`; the fake's default 409 for a stale `lastMergeSourceCommit` refuses it → `auto_merge_refused` and `auto_merge_skipped` `head_moved`, PR `active`, step `done`.
@@ -451,19 +451,19 @@ Run: the Step 2 command, then `bin/agentflow validate` → `0 warnings`. `uvx ru
 
 Each ends with `assert_no_leaks(flow_repo, ado)`. Add to `test_auto_merge.py`: `test_github_run_events_unchanged_by_a5` — a GitHub auto-merge run's event types contain none of `auto_merge_waiting`, `merge_requested`, `merge_cancelled`, and the `pr_merge_state` double is called with exactly `(wt, url)`.
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_merge_run.py --import-mode=prepend -q`
 Expected: FAIL (the run stops on today's `merge` or skips `unknown`).
 
-- [ ] **Step 3: Implement C5** as sections 2–4 say. `_auto_merge` reads `state = self._settled_state(key, url)` (`None` → `"stopped"`) inside the existing `HostError` handler; after `pre_merge`, the `closed` skip and the head check as today, a `wait` action runs `_wait_guard(key, sha)` (events since the last `hitl_approved` of `key`: the latest `auto_merge_waiting` with this `sha` and no later `ci_round` of `key` → the D8 `blocked` stop, `"stopped"`), else records `auto_merge_waiting` and returns `"wait"`. `merge_requested` is emitted only when `self._on_azure()`. `_merge_refused` checks `isinstance(error, MergeTimeout)` first and emits `merge_cancelled`, then the existing head re-read; the `merge_failed` text follows C7.
+- [x] **Step 3: Implement C5** as sections 2–4 say. `_auto_merge` reads `state = self._settled_state(key, url)` (`None` → `"stopped"`) inside the existing `HostError` handler; after `pre_merge`, the `closed` skip and the head check as today, a `wait` action runs `_wait_guard(key, sha)` (events since the last `hitl_approved` of `key`: the latest `auto_merge_waiting` with this `sha` and no later `ci_round` of `key` → the D8 `blocked` stop, `"stopped"`), else records `auto_merge_waiting` and returns `"wait"`. `merge_requested` is emitted only when `self._on_azure()`. `_merge_refused` checks `isinstance(error, MergeTimeout)` first and emits `merge_cancelled`, then the existing head re-read; the `merge_failed` text follows C7.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_merge_run.py agentflow/tests/test_auto_merge.py agentflow/tests/test_azure_ci_run.py agentflow/tests/test_pr_sync.py --import-mode=prepend -q`
 Expected: PASS. `uvx ruff@0.17.4 check .`.
 
-- [ ] **Step 5: Commit** ("Complete Azure pull requests for auto-merge lanes once their policies pass")
+- [x] **Step 5: Commit** ("Complete Azure pull requests for auto-merge lanes once their policies pass")
 
 **Depends on:** Task 2, Task 3, Task 4, Task 5, Task 7
 
