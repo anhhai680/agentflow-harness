@@ -112,7 +112,7 @@ def transition(tracker: str, complete_on_merge: bool, work_item: str | None, epi
 - Consumes: none.
 - Produces: `TEXT_MAX = 16_000`, `HTML_MAX = 1_048_576`, `CUT_LINE = "(cut)"`, `to_text(html: object, limit: int = TEXT_MAX) -> str`.
 
-- [ ] **Step 1: Write the failing tests** (table-driven where possible)
+- [x] **Step 1: Write the failing tests** (table-driven where possible)
 
 ```python
 def test_blocks_become_lines():
@@ -146,9 +146,9 @@ def test_deep_nesting_bomb_never_raises():  # no recursion: a counter, never a s
 
 (`<p>` and `<div>` each start a new line, so `"<div><p>a<b>b<i>c"` is the one line `abc`: leading blank lines are stripped.)
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_ado_html.py` → FAIL (`ModuleNotFoundError: agentflow.ado_html`).
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_ado_html.py` → FAIL (`ModuleNotFoundError: agentflow.ado_html`).
 
-- [ ] **Step 3: Implement `to_text` in `agentflow/ado_html.py`**
+- [x] **Step 3: Implement `to_text` in `agentflow/ado_html.py`**
 
 An `html.parser.HTMLParser` subclass with `convert_charrefs=True`; block tags `p div br li h1-h6 tr` emit `\n` (`li`
 emits `\n- `); `script`/`style` set a skip depth (counter, never recursion); comments ignored; `handle_data` appends text
@@ -157,9 +157,9 @@ collected. Post-process: per line, collapse whitespace runs to one space and str
 the whole; cut to `limit` and append `"\n" + CUT_LINE` when cut. Module docstring states: pure, never raises, never keeps
 an attribute.
 
-- [ ] **Step 4: Run to verify they pass** — same command → PASS. Then `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 4: Run to verify they pass** — same command → PASS. Then `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit** — `git commit -m "Add the pure work item HTML reader"`
+- [x] **Step 5: Commit** — `git commit -m "Add the pure work item HTML reader"`
 
 **Depends on:** none
 
