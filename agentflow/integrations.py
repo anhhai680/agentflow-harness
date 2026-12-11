@@ -67,7 +67,6 @@ PARKED_LINE: dict[str, str] = {
 NO_CONNECTION_LINE = (
     "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
 )
-NOT_YET_ISSUE = "Reading Azure Boards work items arrives in a later release."
 BOTH_OFF = "At least one integration must stay on."
 NOT_YET_FINDINGS = "Filing findings as Azure Boards work items arrives in a later release; use `human` or `carry`."
 AZURE_VULN_LANE = "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on Azure Repos."
@@ -110,7 +109,7 @@ def needs(hosts: Hosts) -> frozenset[str]:
 
 
 def verdict(hosts: Hosts, switches: Switches, connection: Connection | None) -> Usable | Parked:
-    """Usable, or the parked line that says why not. Never looks at `not_yet`."""
+    """Usable, or the parked line that says why not."""
     wanted = needs(hosts)
     for host in HOSTS:
         if host in wanted and not getattr(switches, host):
@@ -118,14 +117,6 @@ def verdict(hosts: Hosts, switches: Switches, connection: Connection | None) -> 
     if "azure_devops" in wanted and connection is None:
         return Parked("azure_devops", NO_CONNECTION_LINE)
     return Usable()
-
-
-def not_yet(hosts: Hosts, issue: bool) -> str | None:
-    """The line for a pair this release does not run yet (`--issue` on an Azure Boards tracker); callers ask only
-    after `verdict` is `Usable`."""
-    if hosts.tracker == "azure_boards" and issue:
-        return NOT_YET_ISSUE
-    return None
 
 
 class Tie(ValueError):

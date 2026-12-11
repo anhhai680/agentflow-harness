@@ -404,7 +404,7 @@ Task 5 (leave them here); assert `not hasattr(UnbuiltTracker, "add_label")`.
 - Consumes: Task 4 `AzureTracker.issue`, `integrations_run.boards_project`.
 - Produces: `intake.issue_number(ref: object, *, boards: bool = False) -> str`; `params["issue"]` always the bare number.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 @pytest.mark.parametrize("ref,boards,out", [("42", True, "42"), ("#42", True, "42"), ("AB#42", True, "42"), ("ab#42", True, "42"),
@@ -425,9 +425,9 @@ def test_run_work_item_alias_and_exclusion(...):  # in test_pipeline.py via flow
     # `run feature --work-item 42` → params issue "42"; `--issue 1 --work-item 2` → SystemExit(2)
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_tracker.py agentflow/tests/test_pipeline.py -k "issue_number or gather_boards or work_item"` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_tracker.py agentflow/tests/test_pipeline.py -k "issue_number or gather_boards or work_item"` → FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `gather` passes `boards = getattr(getattr(cfg, "hosts", None), "tracker", "") == "azure_boards"`; on Boards it catches
 `ado_http.AdoError` around `.issue()` and raises the two fixed texts (`<project>` from `boards_project`; import `ado_http`
@@ -435,9 +435,9 @@ inside the branch, so a GitHub run never imports it), sets `issue_epic` from `da
 `cfg.azure_boards.epic_types` (NFC case folded), and writes the heading `# Work item AB#N: <title>`. Boards grammar:
 `^(?:#|AB#)?([1-9][0-9]{0,9})$` case-insensitive on `AB`, then `int(n) <= 2147483647`.
 
-- [ ] **Step 4: Run to verify they pass** — same command, then `PYTEST agentflow/tests/test_integrations.py agentflow/tests/test_switches.py agentflow/tests/test_azure_lane.py agentflow/tests/test_explain_golden.py` → PASS; the dashboard test: `PYTEST agentflow/tests/test_dashboard.py -k "parked or not_yet or refus"` → PASS. Ruff.
+- [x] **Step 4: Run to verify they pass** — same command, then `PYTEST agentflow/tests/test_integrations.py agentflow/tests/test_switches.py agentflow/tests/test_azure_lane.py agentflow/tests/test_explain_golden.py` → PASS; the dashboard test: `PYTEST agentflow/tests/test_dashboard.py -k "parked or not_yet or refus"` → PASS. Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Read an Azure Boards work item as a run's issue"`
+- [x] **Step 5: Commit** — `git commit -m "Read an Azure Boards work item as a run's issue"`
 
 **Depends on:** Task 4
 

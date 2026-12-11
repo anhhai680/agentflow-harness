@@ -63,7 +63,7 @@ from agentflow.autonomy import (
     runner_settles,
 )
 from agentflow import (
-    auto_merge, backlog_writes, claim_sync, constraint, doubt, finding_issues, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
+    auto_merge, backlog_writes, claim_sync, constraint, doubt, finding_issues, governor, graph_pin, integrations_run, layers, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source, worktree_cleanup_run,
 )
 from agentflow.commit_checks import runner_head
@@ -167,7 +167,7 @@ def _free_branch(repo: Path, name: str) -> str:
 
 class StartRefused(Exception):
     """A run, dry run or explain was refused before anything existed: `line` is the one fixed sentence to print
-    (`integrations.PARKED_LINE`, `NO_CONNECTION_LINE` or `NOT_YET_ISSUE`). The CLI exits 2."""
+    (`integrations.PARKED_LINE` or `NO_CONNECTION_LINE`). The CLI exits 2."""
 
     def __init__(self, line: str) -> None:
         super().__init__(line)
@@ -176,16 +176,16 @@ class StartRefused(Exception):
 
 def start_refusal(cfg: Config, repo: Path, params: dict) -> str | None:
     """Why a run for `repo` may not start now, or None. A repository whose host is off or has no connection is
-    parked (`integrations_run.parked`, read from the user file now); one whose pair this release does not run yet
-    (`integrations.not_yet`: `--issue` on an Azure Boards tracker) gets that line. It fails
-    closed: a user file that cannot be read refuses the start with the reason. Pure of side effects."""
+    parked (`integrations_run.parked`, read from the user file now). It fails closed: a user file that cannot be
+    read refuses the start with the reason. Pure of side effects. `params` is kept for the callers: no pair is
+    refused by its parameters any more (an `--issue` on an Azure Boards tracker is a work item, issue-160)."""
     try:
         found = integrations_run.parked(cfg, repo)
     except layers.LayerError as exc:
         return str(exc)
     if found is not None:
         return found.line
-    return integrations.not_yet(cfg.hosts, params.get("issue") not in (None, ""))
+    return None
 
 
 def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions) -> Run:

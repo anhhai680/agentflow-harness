@@ -1421,6 +1421,11 @@ def build_parser() -> argparse.ArgumentParser:
                  "package": "with --advisory: the package the run upgrades", "manifest": "with --advisory: the "
                  "manifest that pins the package, a file at project.fork_from"}
     for flag in PARAM_FLAGS:
+        if flag == "issue":  # `--work-item` is the same parameter; giving both is an argument error
+            issue_flags = run.add_mutually_exclusive_group()
+            issue_flags.add_argument("--issue", help="the run's issue (an Azure Boards work item number or AB#N, on a Boards tracker)")
+            issue_flags.add_argument("--work-item", dest="issue", help="an Azure Boards work item number: an alias of --issue")
+            continue
         run.add_argument(f"--{flag}", help=flag_help.get(flag, f"the run's {flag}"))
     run.add_argument("--from", dest="from_phase", help="start at this phase instead of the first")
     run.add_argument("--to", dest="to_phase", help="end the run once this phase is approved")

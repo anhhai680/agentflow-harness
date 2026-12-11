@@ -833,15 +833,12 @@ def test_start_accepts_azure_repos_with_a_connection(pipe, monkeypatch):
     assert run.state["status"]
 
 
-def test_start_refuses_issue_on_boards(pipe, monkeypatch, gh):
-    from agentflow.integrations import NOT_YET_ISSUE
-    from agentflow.pipeline import StartRefused
+def test_start_accepts_issue_on_boards(pipe, monkeypatch, gh):
+    from agentflow.pipeline import start_refusal
 
     azure_pipe(pipe, monkeypatch, AZURE_CONNECTION, BOARDS)
     assert pipe.cfg.hosts.forge == "github" and pipe.cfg.hosts.tracker == "azure_boards"
-    with pytest.raises(StartRefused) as refused:
-        begin(pipe, params={"issue": "7"})
-    assert refused.value.line == NOT_YET_ISSUE
+    assert start_refusal(pipe.cfg, pipe.root, {"issue": "7"}) is None  # a work item (issue-160), no longer refused
     assert not gh.exists() or gh.read_text(encoding="utf-8") == ""
     nothing_created(pipe)
     run = begin(pipe)  # the same pair with no `--issue` is a GitHub-forge run, as today
@@ -894,9 +891,34 @@ def test_dry_run_raises_the_refusal_before_printing(pipe, monkeypatch):
     assert out.getvalue() == ""
 
 
-def test_explain_refuses_an_issue_on_boards(pipe, monkeypatch, capsys):
-    from agentflow.integrations import NOT_YET_ISSUE
-
+def test_explain_accepts_an_issue_on_boards(pipe, monkeypatch, capsys):
     azure_pipe(pipe, monkeypatch, AZURE_CONNECTION, BOARDS)
-    assert main(["explain", "feature", "--issue", "7", "--config", str(pipe.cfg.path)]) == 2
-    assert NOT_YET_ISSUE in capsys.readouterr().err
+    assert main(["explain", "feature", "--issue", "7", "--config", str(pipe.cfg.path)]) == 0
+    assert "later release" not in capsys.readouterr().err
+
+
+def _run_params(monkeypatch, argv):
+    """The params `agentflow run ... --dry-run` hands to `dry_run`, with nothing started."""
+    from agentflow import pipeline
+
+    seen = {}
+
+    def fake_dry_run(cfg, repo, lane, params, opts, *rest):
+        seen.update(params)
+
+    monkeypatch.setattr(pipeline, "dry_run", fake_dry_run)
+    assert main([*argv, "--dry-run"]) == 0
+    return seen
+
+
+def test_run_work_item_is_an_alias_of_issue(pipe, monkeypatch):
+    cfg = ["--config", str(pipe.cfg.path)]
+    assert _run_params(monkeypatch, ["run", "feature", "--work-item", "42", *cfg])["issue"] == "42"
+    assert _run_params(monkeypatch, ["run", "feature", "--issue", "AB#7", *cfg])["issue"] == "AB#7"
+
+
+def test_run_issue_and_work_item_are_mutually_exclusive(pipe, monkeypatch, capsys):
+    with pytest.raises(SystemExit) as caught:
+        main(["run", "feature", "--issue", "1", "--work-item", "2", "--config", str(pipe.cfg.path)])
+    assert caught.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
