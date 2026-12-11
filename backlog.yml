@@ -398,6 +398,7 @@ items:
     status: done
     issue: 161
   - id: issue-162
+    plan: docs/plans/2026-12-11-issue-162-issue-162-azure-devops-findings-as-work.md
     spec: docs/specs/agentflow-issue-162.md
     title: "GitHub issue #162"
     status: ready
