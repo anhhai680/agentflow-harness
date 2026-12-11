@@ -401,22 +401,22 @@ Run: the Step 2 command. Expected: PASS. `uvx ruff@0.17.4 check .`.
 
 **Interfaces:** none produced; Task 8–10's runs load a pack with `ci.auto_merge: [feature]` on Azure Repos.
 
-- [ ] **Step 1: Change the tests first**
+- [x] **Step 1: Change the tests first**
 
 Drop `_AZ_MERGE`/`_AZ_KEEP` from `_AZ_TEXTS`; `test_azure_repos_errors_with_github_off` expects no hits; `test_validate_azure_allows_evidence_ci`'s second half asserts `[i for i in owned if i.path in ("ci.auto_merge", "ci.keep_mergeable")] == []`; `test_texts_are_the_spec_texts` asserts `not hasattr(integrations, "AZURE_AUTO_MERGE")` and `not hasattr(integrations, "AZURE_KEEP_MERGEABLE")`. New `test_azure_auto_merge_validates_without_network`: monkeypatch `ado_http.request` and `ado_http.pages` to raise, validate the Azure pack with both keys → no message on either path.
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py -k "azure or texts" --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Remove the two `self.error` calls and the two constants.**
+- [x] **Step 3: Remove the two `self.error` calls and the two constants.**
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run: the Step 2 command, then `bin/agentflow validate` → `0 warnings`. `uvx ruff@0.17.4 check .`.
 
-- [ ] **Step 5: Commit** ("Accept ci.auto_merge and ci.keep_mergeable on Azure Repos")
+- [x] **Step 5: Commit** ("Accept ci.auto_merge and ci.keep_mergeable on Azure Repos")
 
 **Depends on:** none
 

@@ -3874,11 +3874,7 @@ class _Validator:
                 self.error("autonomy.residual_findings", integrations.NOT_YET_FINDINGS)
             if cfg.issues.sync_label:
                 self.add("note", "issues.sync_label", integrations.NOTE_NO_CARDS)
-        if cfg.hosts.forge == "azure_repos":  # what A5 owns; the vuln keys are checked beside `vuln` itself
-            if cfg.ci.get("auto_merge"):
-                self.error("ci.auto_merge", integrations.AZURE_AUTO_MERGE)
-            if cfg.ci.get("keep_mergeable"):
-                self.error("ci.keep_mergeable", integrations.AZURE_KEEP_MERGEABLE)
+        # ci.auto_merge and ci.keep_mergeable are allowed on Azure Repos (A5); the vuln keys are checked beside `vuln`
 
     def host_keys(self) -> None:
         merged = self.cfg.merged
