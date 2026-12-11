@@ -638,14 +638,14 @@ def test_issue_is_closed_boards_texts(...): ...    # odd reply -> (None, "Azure 
 - Consumes: Task 7's card keys (`epic`, `by`, `run`, `phase`, `updated`, `age_s`, `stale`).
 - Produces: none.
 
-- [ ] **Step 1: Write the failing tests** (the module's node harness): a card with `epic: true` has a badge with text
+- [x] **Step 1: Write the failing tests** (the module's node harness): a card with `epic: true` has a badge with text
   `Epic`; a taken card with `stale: true` has the `stale-mark` badge and the `stale` class; a card with `epic` in it
   links its `url` as `Work item ↗` (GitHub cards keep `Issue ↗`); a `by` of `<img src=x onerror=…>` appears as text (no
   element created); a card without `epic` renders byte-identical markup to today's.
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_dashboard_js.py -k "epic or boards"` → FAIL.
-- [ ] **Step 3: Implement** with `el(...)` text nodes only (no `innerHTML`); the age reuses `claimAge(item.age_s)` in a `sub` line after the note when `item.by` is set.
-- [ ] **Step 4: Run to verify they pass** — `PYTEST agentflow/tests/test_dashboard_js.py` → PASS. Ruff.
-- [ ] **Step 5: Commit** — `git commit -m "Show the Epic badge and a taken work item's claim on the Board"`
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_dashboard_js.py -k "epic or boards"` → FAIL.
+- [x] **Step 3: Implement** with `el(...)` text nodes only (no `innerHTML`); the age reuses `claimAge(item.age_s)` in a `sub` line after the note when `item.by` is set.
+- [x] **Step 4: Run to verify they pass** — `PYTEST agentflow/tests/test_dashboard_js.py` → PASS. Ruff.
+- [x] **Step 5: Commit** — `git commit -m "Show the Epic badge and a taken work item's claim on the Board"`
 
 **Depends on:** Task 7
 

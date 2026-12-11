@@ -319,18 +319,24 @@ function backlogNode(item) {
   if (item.kind === "issue" && item.addable) buttons.push(el("button", { type: "button", text: "Add to backlog", onclick: (ev) => { ev.stopPropagation(); addIssue(item); } }));
   const isAlert = item.kind === "alert";
   const sev = isAlert ? severityClass(item.severity) : null;
-  const node = el("article", { class: "card backlog " + item.status + (item.failure ? " failed-start" : ""), draggable: canStart ? "true" : null },
+  const boards = item.kind === "issue" && "epic" in item;  // only an Azure Boards card carries the `epic` key
+  const stale = boards && item.status === "taken" && item.stale === true;
+  const node = el("article", { class: "card backlog " + item.status + (stale ? " stale" : "") + (item.failure ? " failed-start" : ""), draggable: canStart ? "true" : null },
     el("div", { class: "title", text: item.label }),
     sev ? el("span", { class: "pill " + sev, text: item.severity }) : null,
     backlogMark(item),
+    boards && item.epic === true ? el("span", { class: "badge", text: "Epic" }) : null,
+    stale ? el("span", { class: "badge stale-mark", text: "stale", title: "No phase or status change for a while: the claimant may have stopped" }) : null,
     item.planning === "backlog" ? el("span", { class: "badge", text: "idea", title: "status: backlog. Start asks for a second click." }) : null,
     item.item && item.local === true ? el("span", { class: "badge", text: LOCAL_BADGE, title: LOCAL_TITLE }) : null,
     isAlert ? alertLines(item).map((line) => el("div", { class: "sub", text: line })) : null,
-    item.url ? linkNode(item.url, isAlert ? "Alert ↗" : "Issue ↗") : null,
+    item.url ? linkNode(item.url, isAlert ? "Alert ↗" : boards ? "Work item ↗" : "Issue ↗") : null,
     item.blocked_by.length ? el("div", { class: "sub", text: "Runs after: " + item.blocked_by.map((b) => b.text).join(", ") }) : null,
     item.blocks && item.blocks.length ? el("div", { class: "sub", text: "Blocks: " + names(item.blocks) }) : null,
     item.parallel_with.length ? el("div", { class: "sub", text: "Parallel with: " + names(item.parallel_with) }) : null,
     item.note ? el("div", { class: "sub", text: item.note }) : null,
+    boards && item.by ? el("div", { class: "sub", title: item.updated ? String(item.updated) : null,
+      text: [("by " + item.by), item.phase, claimAge(item.age_s)].filter(Boolean).join(" · ") }) : null,
     item.failure ? el("div", { class: "sub gate-bad", text: "Could not start: " + item.failure + (canStart ? " — Start tries again" : "") }) : null,
     buttons.length ? el("div", { class: "moves" }, buttons) : null);
   if (canStart) dragFrom(node, { start: item }, item.key);

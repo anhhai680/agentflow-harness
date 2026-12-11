@@ -549,6 +549,55 @@ def test_an_armed_idea_card_says_confirm_start():
     assert [b["p"]["text"] for k in node["c"] if k["p"].get("class") == "moves" for b in k["c"]] == ["Confirm start"]
 
 
+BOARDS_CARD = {**ALERT, "kind": "issue", "key": "issue:7", "label": "AB#7 · A story", "epic": False, "status": "ready",
+               "url": "https://dev.azure.com/acme/proj/_workitems/edit/7"}
+
+
+def _texts(node: dict) -> list:
+    return [k["p"].get("text") for k in node["c"]]
+
+
+def test_a_boards_epic_card_has_an_epic_badge_and_a_non_epic_one_has_none():
+    epic = js(["board.js"], FAKE_EL + "backlogNode(args)", {**BOARDS_CARD, "epic": True})
+    plain = js(["board.js"], FAKE_EL + "backlogNode(args)", BOARDS_CARD)
+    assert {"tag": "span", "p": {"class": "badge", "text": "Epic"}} == {k: v for k, v in
+        next(c for c in epic["c"] if c["p"].get("text") == "Epic").items() if k in ("tag", "p")}
+    assert "Epic" not in _texts(plain)
+
+
+def test_a_card_with_an_epic_key_links_the_work_item_and_a_github_card_keeps_its_issue_link():
+    boards = js(["board.js"], FAKE_EL + "backlogNode(args)", BOARDS_CARD)
+    links = [k["c"][0]["p"] for k in boards["c"] if k["c"] and k["c"][0]["tag"] == "a"]
+    assert links == [{"href": BOARDS_CARD["url"], "target": "_blank", "rel": "noopener noreferrer", "text": "Work item ↗"}]
+    github = {k: v for k, v in BOARDS_CARD.items() if k != "epic"}
+    gh = js(["board.js"], FAKE_EL + "backlogNode(args)", github)
+    assert [k["c"][0]["p"]["text"] for k in gh["c"] if k["c"] and k["c"][0]["tag"] == "a"] == ["Issue ↗"]
+
+
+def test_a_card_without_epic_draws_what_it_drew_before():
+    github = {k: v for k, v in BOARDS_CARD.items() if k != "epic"}
+    node = js(["board.js"], FAKE_EL + "backlogNode(args)", github)
+    assert node["p"]["class"] == "card backlog ready"
+    assert [k["p"].get("class") for k in node["c"]] == ["title", "badge ready-mark", None, "moves"]
+
+
+def test_a_taken_boards_card_shows_its_claim_as_text_and_a_stale_one_is_marked():
+    taken = {**BOARDS_CARD, "status": "taken", "note": "Taken elsewhere", "by": "<img src=x onerror=alert(1)>",
+             "run": "r1", "phase": "build", "updated": "2026-12-01T00:00:00Z", "age_s": 7200, "stale": False}
+    node = js(["board.js"], FAKE_EL + "backlogNode(args)", taken)
+    assert node["p"]["class"] == "card backlog taken"
+    claim = [k for k in node["c"] if k["p"].get("class") == "sub" and "onerror" in k["p"]["text"]]
+    assert [k["p"]["text"] for k in claim] == ["by <img src=x onerror=alert(1)> · build · 2 h"]
+    assert claim[0]["c"] == [] and not [k for k in node["c"] if k["tag"] == "img"]
+    notes = [k["p"]["text"] for k in node["c"] if k["p"].get("class") == "sub"]
+    assert notes.index("Taken elsewhere") < notes.index(claim[0]["p"]["text"])
+    assert "stale" not in _texts(node)
+    stale = js(["board.js"], FAKE_EL + "backlogNode(args)", {**taken, "stale": True})
+    assert stale["p"]["class"] == "card backlog taken stale"
+    mark = next(k for k in stale["c"] if k["p"].get("text") == "stale")
+    assert mark["p"]["class"] == "badge stale-mark"
+
+
 ARM_STUBS = ("ui = {board: null, backlogArm: null, backlogArmAt: 0}; var sent = [], timers = [], now = 1000;"
              "setTimeout = (fn, ms) => { timers.push(ms); return 1; }; clearTimeout = () => {}; Date.now = () => now;"
              "toast = () => {}; refreshAfter = () => {}; api = async (url, body) => { sent.push([url, body]); return {}; };")
