@@ -68,7 +68,7 @@ The placeholder set lives in `config.PROMPT_PLACEHOLDERS` (that is where `condit
 
 **Depends on:** none
 
-- [ ] **Step 1: Write the failing tests** in `test_verification.py`:
+- [x] **Step 1: Write the failing tests** in `test_verification.py`:
   - `test_criterion_binding_fields_parsed`: `{"criterion": "C", "evidence": "e", "ran": True, "passed": True, "number": 3, "feature": "board", "gate": "tests"}` with `gate_names={"tests"}` → `number == 3`, `feature == "board"`, `gate == "tests"`, `cmd == ""`.
   - `test_cmd_kept_whole`: `cmd: "bin/agentflow  backlog list\t--json"` is kept byte for byte (no cleaning, no cut) and `cmd_too_long is False`; a `cmd` of `"x" * 2001` gives `cmd == ""`, `cmd_too_long is True`; a whitespace-only `cmd` is dropped.
   - `test_bad_binding_fields_dropped_item_kept` (parametrized): `number` of `True`, `0`, `1000`, `"3"`, `3.0` → `None`; `feature` of `"Board"`, `"b"`, `"a" * 41`, `5` → `""`; `gate` not in `gate_names` → `""`; each item still parsed.
@@ -78,14 +78,14 @@ The placeholder set lives in `config.PROMPT_PLACEHOLDERS` (that is where `condit
   - `test_read_story_passes_gate_names`: a result file with an undeclared gate → `read_story(run, {"tests"})` drops it.
   - In `test_pack_fix.py`: `test_verify_contract_retired` — an override holding the old line is found by `validate` and `--fix` rewrites it to the new line (copy the shape of the existing `retro-example-enforcement` case).
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_verification.py agentflow/tests/test_pack_fix.py --import-mode=prepend -q`
 Expected: FAIL (`TypeError` on the new keyword fields; the retired id is unknown).
 
-- [ ] **Step 3: Implement the parse rules in `verification.py`.** New fields default so every existing constructor call keeps working. `number` must be `int`, not `bool`, `1 <= n <= NUMBER_MAX`; `feature` must `fullmatch` `FEATURE_ID`; `gate` must be a `str` whose `_text(gate, True)` is in `gate_names` (when `gate_names` is not None); `cmd` must be a `str` with `cmd.strip()` non-empty, kept as given if `len(cmd) <= CMD_MAX`, else `cmd=""`, `cmd_too_long=True`. When both a valid `gate` and a `cmd` (or `cmd_too_long`) survive, all three are cleared. A failing field never drops the item. `read_story` forwards `gate_names` to `parse`.
+- [x] **Step 3: Implement the parse rules in `verification.py`.** New fields default so every existing constructor call keeps working. `number` must be `int`, not `bool`, `1 <= n <= NUMBER_MAX`; `feature` must `fullmatch` `FEATURE_ID`; `gate` must be a `str` whose `_text(gate, True)` is in `gate_names` (when `gate_names` is not None); `cmd` must be a `str` with `cmd.strip()` non-empty, kept as given if `len(cmd) <= CMD_MAX`, else `cmd=""`, `cmd_too_long=True`. When both a valid `gate` and a `cmd` (or `cmd_too_long`) survive, all three are cleared. A failing field never drops the item. `read_story` forwards `gate_names` to `parse`.
 
-- [ ] **Step 4: Reword the contract line `agentflow/prompts/verify.md:10`** to exactly:
+- [x] **Step 4: Reword the contract line `agentflow/prompts/verify.md:10`** to exactly:
 
 ```text
 Put that account in the result's `signals` as `{"verification": {"gates": [{"gate": "name", "cmd": "command", "result": "result line", "passed": true}], "criteria": [{"criterion": "Success Criterion 3", "number": 3, "gate": "name", "evidence": "the test that proves it", "ran": true, "passed": true}, {"criterion": "the board lists the card", "feature": "board", "cmd": "the exact command you ran", "evidence": "what its output showed", "ran": true, "passed": true}], "not_verified": [{"what": "Success Criterion 7", "number": 7, "why": "needs a browser"}]}}`. Bind each criterion that ran to exactly one `gate` (a gate of this run whose result proves it) or `cmd` (a command you ran in this session, copied exactly as you ran it): the runner checks each claim against the gate results and this session's commands, and marks a claim it cannot find as unproven. Give `number` for a numbered success criterion of the spec and `feature` for a feature id the runner lists.
@@ -93,12 +93,12 @@ Put that account in the result's `signals` as `{"verification": {"gates": [{"gat
 
 Add the `Retired` entry: `id="verify-contract-binding"`, `file="verify.md"`, `retired_in="3.70"`, `detect='"criteria": [{"criterion": "Success Criterion 3", "evidence"'`, `old` = the current line 10 text exactly (without its newline), `new` = the line above.
 
-- [ ] **Step 5: Run the tests to see them pass**
+- [x] **Step 5: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_verification.py agentflow/tests/test_pack_fix.py agentflow/tests/test_verify_ci.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add agentflow/verification.py agentflow/prompts/verify.md agentflow/pack_fix.py agentflow/tests/test_verification.py agentflow/tests/test_pack_fix.py

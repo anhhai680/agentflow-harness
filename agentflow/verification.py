@@ -8,8 +8,10 @@ function except `read_story`."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
 from agentflow.hitl import ResultError, clean_fact, read_result
@@ -24,6 +26,9 @@ NOT_RUN = "verify did not run"
 UNTESTED_LINE = "Changed files with no local tests: "
 MAX_ITEMS = 40  # items kept of each list
 MAX_TEXT = 300  # characters of one text
+CMD_MAX = 2000  # characters of a bound command, kept whole or not at all
+NUMBER_MAX = 999  # the highest success criterion number kept
+FEATURE_ID = re.compile(r"[a-z][a-z0-9-]{1,39}")
 
 
 @dataclass(frozen=True)
@@ -40,12 +45,19 @@ class Criterion:
     evidence: str
     ran: bool
     passed: bool
+    number: int | None = None  # the spec's success criterion this one proves
+    feature: str = ""  # a feature id the criterion is about
+    gate: str = ""  # the gate whose result proves it (one of `gate` or `cmd`)
+    cmd: str = ""  # a command run in the session, the model's string kept whole: never cleaned, shown or emitted
+    cmd_too_long: bool = False  # `cmd` was over CMD_MAX and was dropped
 
 
 @dataclass(frozen=True)
 class Gap:
     what: str
     why: str
+    number: int | None = None
+    feature: str = ""
 
 
 @dataclass(frozen=True)
@@ -88,12 +100,37 @@ def _gate(entry: dict) -> GateLine | None:
     return GateLine(gate, cmd, result, passed) if gate else None
 
 
-def _criterion(entry: dict) -> Criterion | None:
+def _number(raw: object) -> int | None:
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= NUMBER_MAX else None
+
+
+def _feature(raw: object) -> str:
+    return raw if isinstance(raw, str) and FEATURE_ID.fullmatch(raw) else ""
+
+
+def _bound(entry: dict, gate_names: Collection[str] | None) -> tuple[str, str, bool]:
+    """The `gate`, `cmd` and `cmd_too_long` of a criterion. A field that fails its rule is dropped, never the item; a
+    gate and a command together bind nothing."""
+    raw_gate, raw_cmd = entry.get("gate"), entry.get("cmd")
+    gate = _text(raw_gate, True) if isinstance(raw_gate, str) else ""
+    if gate and gate_names is not None and gate not in gate_names:
+        gate = ""
+    cmd, too_long = "", False
+    if isinstance(raw_cmd, str) and raw_cmd.strip():
+        cmd, too_long = (raw_cmd, False) if len(raw_cmd) <= CMD_MAX else ("", True)
+    return ("", "", False) if gate and (cmd or too_long) else (gate, cmd, too_long)
+
+
+def _criterion(entry: dict, gate_names: Collection[str] | None = None) -> Criterion | None:
     texts, ran, passed = _strings(entry, "criterion", "evidence"), entry.get("ran"), entry.get("passed")
     if texts is None or not isinstance(ran, bool) or not isinstance(passed, bool):
         return None
     criterion = _text(texts[0])
-    return Criterion(criterion, _text(texts[1], True), ran, passed) if criterion else None
+    if not criterion:
+        return None
+    gate, cmd, too_long = _bound(entry, gate_names)
+    return Criterion(criterion, _text(texts[1], True), ran, passed, _number(entry.get("number")),
+                     _feature(entry.get("feature")), gate, cmd, too_long)
 
 
 def _gap(entry: dict) -> Gap | None:
@@ -101,18 +138,19 @@ def _gap(entry: dict) -> Gap | None:
     if texts is None:
         return None
     what = _text(texts[0])
-    return Gap(what, _text(texts[1])) if what else None
+    return Gap(what, _text(texts[1]), _number(entry.get("number")), _feature(entry.get("feature"))) if what else None
 
 
-def parse(signals: object) -> Story | None:
+def parse(signals: object, gate_names: Collection[str] | None = None) -> Story | None:
     """The story in a result's `signals`, or None when it holds none: not a mapping, `verification` not a mapping,
-    a list that is not a list, or nothing valid left in any of the three."""
+    a list that is not a list, or nothing valid left in any of the three. `gate_names` are the run's declared gates:
+    a criterion's `gate` outside them is dropped (None keeps any)."""
     if not isinstance(signals, dict) or not isinstance(signals.get("verification"), dict):
         return None
     raw = signals["verification"]
     try:
         gates, cut_gates = _items(raw.get("gates"), _gate)
-        criteria, cut_criteria = _items(raw.get("criteria"), _criterion)
+        criteria, cut_criteria = _items(raw.get("criteria"), partial(_criterion, gate_names=gate_names))
         gaps, cut_gaps = _items(raw.get("not_verified"), _gap)
     except ValueError:
         return None
@@ -180,8 +218,9 @@ def render_pr(found: bool, story: Story | None, stale: str | None, untested: Seq
     return lines
 
 
-def read_story(run: Run) -> tuple[bool, Story | None]:
-    """Whether verify left a result and the story in it. `found` is False only when there is no result file."""
+def read_story(run: Run, gate_names: Collection[str] | None = None) -> tuple[bool, Story | None]:
+    """Whether verify left a result and the story in it. `found` is False only when there is no result file.
+    `gate_names` are passed on to `parse`."""
     path = run.result_path(VERIFY_KEY)
     if not path.exists():  # `read_result` reports a missing file as a `ResultError`, so it is told apart here
         return False, None
@@ -191,4 +230,4 @@ def read_story(run: Run) -> tuple[bool, Story | None]:
         return False, None
     except (ResultError, OSError, ValueError):
         return True, None
-    return True, parse(result.signals)
+    return True, parse(result.signals, gate_names)

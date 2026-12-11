@@ -84,6 +84,75 @@ def test_a_criterion_that_did_not_run_is_marked_not_run():
     story = v.parse({"verification": {"criteria": [{"criterion": "C", "evidence": "e", "ran": False, "passed": False}]}})
     assert v.render_pr(True, story, None) == ["- `C`: `e` – not run"]
 
+def _story(criterion=None, gap=None, **kw):
+    raw = {"criteria": [{"criterion": "C", "evidence": "e", "ran": True, "passed": True, **(criterion or {})}]}
+    if gap is not None:
+        raw["not_verified"] = [{"what": "W", "why": "y", **gap}]
+    return v.parse({"verification": raw}, **kw)
+
+def test_criterion_binding_fields_parsed():
+    story = _story({"number": 3, "feature": "board", "gate": "tests"}, gate_names={"tests"})
+    c = story.criteria[0]
+    assert (c.number, c.feature, c.gate, c.cmd, c.cmd_too_long) == (3, "board", "tests", "", False)
+
+def test_cmd_kept_whole():
+    raw = "bin/agentflow  backlog list\t--json"
+    c = _story({"cmd": raw}, gate_names=set()).criteria[0]
+    assert c.cmd == raw and c.cmd_too_long is False
+    long = _story({"cmd": "x" * (v.CMD_MAX + 1)}, gate_names=set()).criteria[0]
+    assert long.cmd == "" and long.cmd_too_long is True
+    exact = _story({"cmd": "x" * v.CMD_MAX}, gate_names=set()).criteria[0]
+    assert exact.cmd == "x" * v.CMD_MAX and exact.cmd_too_long is False
+    blank = _story({"cmd": " \t\n"}, gate_names=set()).criteria[0]
+    assert blank.cmd == "" and blank.cmd_too_long is False
+
+@pytest.mark.parametrize("number", [True, 0, 1000, -1, "3", 3.0])
+def test_bad_number_dropped_item_kept(number):
+    story = _story({"number": number})
+    assert [c.criterion for c in story.criteria] == ["C"] and story.criteria[0].number is None
+
+@pytest.mark.parametrize("feature", ["Board", "b", "a" * 41, 5, "1abc", "bo ard"])
+def test_bad_feature_dropped_item_kept(feature):
+    story = _story({"feature": feature})
+    assert [c.criterion for c in story.criteria] == ["C"] and story.criteria[0].feature == ""
+
+def test_number_bounds_kept():
+    assert _story({"number": 1}).criteria[0].number == 1
+    assert _story({"number": v.NUMBER_MAX}).criteria[0].number == v.NUMBER_MAX
+
+def test_undeclared_gate_dropped_item_kept():
+    story = _story({"gate": "nope"}, gate_names={"tests"})
+    assert [c.criterion for c in story.criteria] == ["C"] and story.criteria[0].gate == ""
+    assert _story({"gate": 5}, gate_names={"tests"}).criteria[0].gate == ""
+
+def test_gate_and_cmd_together_unbinds():
+    c = _story({"gate": "tests", "cmd": "pytest"}, gate_names={"tests"}).criteria[0]
+    assert (c.gate, c.cmd, c.cmd_too_long) == ("", "", False)
+    c = _story({"gate": "tests", "cmd": "x" * (v.CMD_MAX + 1)}, gate_names={"tests"}).criteria[0]
+    assert (c.gate, c.cmd, c.cmd_too_long) == ("", "", False)
+
+def test_gate_names_none_keeps_gate():
+    assert _story({"gate": "tests"}).criteria[0].gate == "tests"
+
+def test_gap_binding_fields():
+    gap = _story(gap={"number": 7, "feature": "board"}).not_verified[0]
+    assert (gap.number, gap.feature) == (7, "board")
+    bad = _story(gap={"number": True, "feature": "Board"}).not_verified[0]
+    assert (bad.what, bad.number, bad.feature) == ("W", None, "")
+    assert _story(gap={"number": 1000}).not_verified[0].number is None
+
+def test_read_story_passes_gate_names(tmp_path):
+    import json
+
+    class FakeRun:
+        def result_path(self, key):
+            return tmp_path / "verify.json"
+    signals = {"verification": {"criteria": [
+        {"criterion": "C", "evidence": "e", "ran": True, "passed": True, "gate": "undeclared"}]}}
+    FakeRun().result_path(v.VERIFY_KEY).write_text(json.dumps({"status": "done", "summary": "s", "signals": signals}))
+    assert v.read_story(FakeRun(), {"tests"})[1].criteria[0].gate == ""
+    assert v.read_story(FakeRun())[1].criteria[0].gate == "undeclared"
+
 def test_read_story(tmp_path):
     class FakeRun:
         def result_path(self, key):

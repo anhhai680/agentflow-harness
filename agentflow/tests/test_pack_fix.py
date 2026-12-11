@@ -110,6 +110,22 @@ def test_old_verify_findings_line_is_fixable(pack_repo_python):
     assert drift_issues(pack_repo_python) == got.issues
 
 
+def test_verify_contract_retired(pack_repo_python):
+    entry = next(e for e in pack_fix.RETIRED if e.id == "verify-contract-binding")
+    assert (entry.file, entry.retired_in) == ("verify.md", "3.70")
+    assert entry.old not in engine("verify.md") and entry.new in engine("verify.md")
+    old = engine("verify.md").replace(entry.new, entry.old)
+    assert entry.detect in old
+    put(pack_repo_python, "verify.md", old + "\nPack wording.\n")
+    got = found(pack_repo_python)
+    assert len(got.issues) == 1
+    issue = got.issues[0]
+    assert (issue.level, issue.path, issue.fixable) == ("warning", "prompts/verify.md", True)
+    assert "verify-contract-binding" in issue.message and "3.70" in issue.message
+    assert len(got.fixes) == 1
+    assert got.fixes[0].after.decode("utf-8") == engine("verify.md") + "\nPack wording.\n"
+
+
 def test_a_whole_old_verify_prompt_fixes_to_the_engines(pack_repo_python):
     old = engine("verify.md")
     for entry in pack_fix.RETIRED:

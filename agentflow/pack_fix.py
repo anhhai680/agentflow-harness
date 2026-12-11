@@ -35,6 +35,19 @@ class Retired:
     new: str  # what replaces `old`
 
 
+_VERIFY_CONTRACT_NOW = (
+    "Put that account in the result's `signals` as `{\"verification\": {\"gates\": [{\"gate\": \"name\", \"cmd\": "
+    "\"command\", \"result\": \"result line\", \"passed\": true}], \"criteria\": [{\"criterion\": \"Success Criterion "
+    "3\", \"number\": 3, \"gate\": \"name\", \"evidence\": \"the test that proves it\", \"ran\": true, \"passed\": "
+    "true}, {\"criterion\": \"the board lists the card\", \"feature\": \"board\", \"cmd\": \"the exact command you "
+    "ran\", \"evidence\": \"what its output showed\", \"ran\": true, \"passed\": true}], \"not_verified\": [{\"what\": "
+    "\"Success Criterion 7\", \"number\": 7, \"why\": \"needs a browser\"}]}}`. Bind each criterion that ran to "
+    "exactly one `gate` (a gate of this run whose result proves it) or `cmd` (a command you ran in this "
+    "session, copied exactly as you ran it): the runner checks each claim against the gate results and "
+    "this session's commands, and marks a claim it cannot find as unproven. Give `number` for a numbered "
+    "success criterion of the spec and `feature` for a feature id the runner lists."
+)
+
 RETIRED: tuple[Retired, ...] = (
     Retired(
         id="verify-fix-only-the-cause",
@@ -53,11 +66,7 @@ RETIRED: tuple[Retired, ...] = (
             "Do not judge the code by reading it against the spec: the review phase does that. For each acceptance "
             "criterion in the spec and each verification command in the plan, name the test or command that ran and "
             "its result. A criterion nothing ran for is not verified: list it with the reason, never as met.\n"
-            "Put that account in the result's `signals` as `{\"verification\": {\"gates\": [{\"gate\": \"name\", "
-            "\"cmd\": \"command\", \"result\": \"result line\", \"passed\": true}], \"criteria\": "
-            "[{\"criterion\": \"Success Criterion 3\", \"evidence\": \"the test or command\", \"ran\": true, "
-            "\"passed\": true}], \"not_verified\": [{\"what\": \"Success Criterion 7\", \"why\": \"needs a "
-            "browser\"}]}}`.\n"
+            + _VERIFY_CONTRACT_NOW + "\n"
             "When you write the result again after a fix, keep `signals.verification` and update it for the fixed tree."
         ),
     ),
@@ -244,6 +253,19 @@ RETIRED: tuple[Retired, ...] = (
         old='"sources": ["<run id>#<seq>"], "engine_candidate": false}],',
         new=('"sources": ["<run id>#<seq>"], "engine_candidate": false,\n'
              '                         "enforcement": "test", "check": "a test that ...", "why_prose": null}],'),
+    ),
+    Retired(
+        id="verify-contract-binding",
+        file="verify.md",
+        retired_in="3.70",
+        detect='"criteria": [{"criterion": "Success Criterion 3", "evidence"',
+        old=(
+            "Put that account in the result's `signals` as `{\"verification\": {\"gates\": [{\"gate\": \"name\", \"cmd\": "
+            "\"command\", \"result\": \"result line\", \"passed\": true}], \"criteria\": [{\"criterion\": \"Success Criterion "
+            "3\", \"evidence\": \"the test or command\", \"ran\": true, \"passed\": true}], \"not_verified\": [{\"what\": "
+            "\"Success Criterion 7\", \"why\": \"needs a browser\"}]}}`."
+        ),
+        new=_VERIFY_CONTRACT_NOW,
     ),
 )
 
