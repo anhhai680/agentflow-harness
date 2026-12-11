@@ -39,7 +39,6 @@ from agentflow.integrations import Connection
 if TYPE_CHECKING:
     from agentflow.config import Config
 
-NOT_YET_MERGE = "Merging on Azure Repos arrives in a later release."
 NOT_AZURE_ORIGIN = "origin is not an Azure Repos remote, so agentflow will not call Azure Repos for it."
 OTHER_REPO_URL = "That pull request URL is not one of this repository's, so agentflow will not use it."
 BODY_UNREADABLE = "The pull request description file could not be read."
@@ -59,6 +58,11 @@ _TAIL = re.compile(rf"/pullrequest/(?P<id>{_ID})\Z")
 _GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 _DEV_ORIGIN = "https://dev.azure.com"
+# A branch name safe to push and to ask Azure about: git's ref-format rules as one pattern (1 to 250 characters, no
+# `..`, `//`, leading or trailing `/` or `.`, no leading `-`, no component starting with `.` or ending `.lock`).
+_BRANCH = re.compile(
+    r"(?!.*\.\.)(?!.*//)(?!.*/\.)(?!.*\.lock(?:/|\Z))(?![-/.])(?!.*[/.]\Z)[A-Za-z0-9._/-]{1,250}"
+)
 
 _WORK_ITEM = re.compile(r"[1-9][0-9]{0,9}")
 _MARKER = "agentflow.prBody"  # the property that marks the runner's full-description thread
@@ -166,6 +170,11 @@ def _commit(pr: dict) -> str | None:
     commit = pr.get("lastMergeSourceCommit")
     sha = commit.get("commitId") if isinstance(commit, dict) else None
     return sha.lower() if isinstance(sha, str) and _SHA.fullmatch(sha) else None
+
+
+def _branch_ok(name: object) -> bool:
+    """True for a plain branch name (see `_BRANCH`); no process runs."""
+    return isinstance(name, str) and _BRANCH.fullmatch(name) is not None
 
 
 def _pr_number(reply: object) -> int:
@@ -869,11 +878,44 @@ class AzureForge:
             return
         raise MergeTimeout(MERGE_TIMEOUT, self._withdraw(conn, token, repo_id, pr_id))
 
+    # ------------------------------------------------------------------ merged pull requests (A5)
+
+    def _completed(self, query: dict[str, str]) -> list[object]:
+        """One page of the completed pull requests into `project.fork_from`, narrowed by `query`: the rows of the
+        reply's `value`. A failed read or a reply with no list raises."""
+        remote, conn = self._where()
+        token = ado_auth.token(conn)
+        repo_id = self._repo_id(conn, token, remote)
+        criteria = {
+            "searchCriteria.status": "completed",
+            "searchCriteria.targetRefName": f"refs/heads/{self._cfg.project.fork_from}",
+            **query,
+        }
+        reply = ado_http.request(conn, token, "GET", ["git", "repositories", repo_id, "pullrequests"], query=criteria)
+        rows = reply.get("value") if isinstance(reply, dict) else None
+        if not isinstance(rows, list):
+            raise ado_http.AdoError("refused")
+        return rows
+
     def merged_branches(self, wt: Path, limit: int) -> set[str]:
-        raise HostError(NOT_YET_MERGE)
+        """The source branch names of the most recent completed pull requests into the base branch (one page, at most
+        `limit` and never more than 200). A row whose source is not a plain branch name is dropped."""
+        top = str(min(max(limit, 1), 200))
+        found: set[str] = set()
+        for row in self._completed({"$top": top})[:200]:
+            source = row.get("sourceRefName") if isinstance(row, dict) else None
+            if isinstance(source, str) and source.startswith("refs/heads/") and _branch_ok(source[len("refs/heads/") :]):
+                found.add(source[len("refs/heads/") :])
+        return found
 
     def branch_merged(self, wt: Path, branch: str) -> bool:
-        raise HostError(NOT_YET_MERGE)
+        """Whether a completed pull request from `branch` into the base branch exists. A name that is not a plain branch
+        name is False, with no request."""
+        if not _branch_ok(branch):
+            return False
+        want = f"refs/heads/{branch}"
+        rows = self._completed({"searchCriteria.sourceRefName": want, "$top": "1"})
+        return any(isinstance(row, dict) and row.get("sourceRefName") == want for row in rows[:1])
 
 
 def forge_for(repo: Path, cfg: Config) -> AzureForge:

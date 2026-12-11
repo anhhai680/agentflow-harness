@@ -367,7 +367,7 @@ Run: the Step 2 command. Expected: PASS. `uvx ruff@0.17.4 check .`.
   - `_branch_ok(name: object) -> bool` (module function, pure): `gitops.delete_remote_branch`'s push rule (non-empty, no leading `-`) plus git's ref-format rules as one regex: 1–250 chars of `[A-Za-z0-9._/-]`, no `..`, `//`, `@{`, leading or trailing `/` or `.`, no component starting with `.` or ending with `.lock`. No process runs.
   - Query: `searchCriteria.status=completed`, `searchCriteria.targetRefName=refs/heads/{fork_from}`, `$top=str(min(max(limit, 1), 200))`; `branch_merged` adds `searchCriteria.sourceRefName=refs/heads/{branch}` and `$top=1`. One `ado_http.request` `GET` (one page, no continuation).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - `test_merged_branches_lists_completed_into_fork_from`: two completed PRs into `main`, one active, one completed into `dev` → `{"a", "b"}`.
 - `test_merged_branches_caps_top` (parametrized `limit` 0 → `1`, 5 → `5`, 500 → `200`): the request's `$top`.
@@ -376,18 +376,18 @@ Run: the Step 2 command. Expected: PASS. `uvx ruff@0.17.4 check .`.
 - `test_branch_merged_true_false`; `test_branch_merged_bad_name_sends_nothing` (`"-x"`, `"a..b"`, `""`): `False`, `ado.requests == []`.
 - `test_branch_merged_read_failure_raises`.
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_azure.py --import-mode=prepend -q`
 Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement** section 5; `branch_merged` compares the reply's `sourceRefName` with `f"refs/heads/{branch}"` exactly.
+- [x] **Step 3: Implement** section 5; `branch_merged` compares the reply's `sourceRefName` with `f"refs/heads/{branch}"` exactly.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run: the Step 2 command. Expected: PASS. `uvx ruff@0.17.4 check .`.
 
-- [ ] **Step 5: Commit** ("List merged Azure pull requests for the conditions")
+- [x] **Step 5: Commit** ("List merged Azure pull requests for the conditions")
 
 **Depends on:** Task 5
 

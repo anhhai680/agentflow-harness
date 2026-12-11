@@ -47,7 +47,10 @@ class Azure:
         self.token_calls = 0
         self.texts: list[str] = []
         self.cfg = SimpleNamespace(
-            hosts=integrations.Hosts(AZURE_REPOS, "github"), merged={}, ci={"poll_s": 0, "timeout_min": 1}
+            hosts=integrations.Hosts(AZURE_REPOS, "github"),
+            merged={},
+            ci={"poll_s": 0, "timeout_min": 1},
+            project=SimpleNamespace(fork_from="main"),
         )
 
     def forge(self) -> AzureForge:
@@ -957,14 +960,68 @@ def test_failed_log_never_raises_without_a_connection(azure):
 # ------------------------------------------------------------------ unbuilt methods and messages
 
 
-def test_unbuilt_methods(azure):
-    found, wt = azure.forge(), azure.root
-    for call in (
-        lambda: found.merged_branches(wt, 5),
-        lambda: found.branch_merged(wt, "flow/x"),
-    ):
-        assert str(azure.fails(call)) == forge_azure.NOT_YET_MERGE
-    assert azure.ado.requests == [] and azure.token_calls == 0
+def completed(azure, number, source, target="main"):
+    azure.add_pr(number, status="completed", sourceRefName=f"refs/heads/{source}", targetRefName=f"refs/heads/{target}")
+
+
+def search_queries(azure):
+    return [parse_qs(r["query"]) for r in azure.ado.requests if r["path"].endswith("/pullrequests")]
+
+
+def test_merged_branches_lists_completed_into_fork_from(azure):
+    completed(azure, 1, "a")
+    completed(azure, 2, "b")
+    azure.add_pr(3, sourceRefName="refs/heads/c")
+    completed(azure, 4, "d", target="dev")
+    assert azure.forge().merged_branches(azure.root, 10) == {"a", "b"}
+
+
+@pytest.mark.parametrize(("limit", "top"), [(0, "1"), (5, "5"), (500, "200")])
+def test_merged_branches_caps_top(azure, limit, top):
+    azure.forge().merged_branches(azure.root, limit)
+    asked = search_queries(azure)[0]
+    assert asked["$top"] == [top]
+    assert asked["searchCriteria.status"] == ["completed"]
+    assert asked["searchCriteria.targetRefName"] == ["refs/heads/main"]
+
+
+def test_merged_branches_drops_hostile_refs(azure):
+    refs = ["refs/heads/../x", "refs/heads/-x", "refs/tags/v1", 7, "refs/heads/" + "a" * 10000, "refs/heads/a//b"]
+    rows = [{"sourceRefName": ref} for ref in refs] + ["not a dict", {"sourceRefName": "refs/heads/good/one"}]
+    azure.ado.once("GET", f"/contoso/Fabrikam/_apis/git/repositories/{REPO_ID}/pullrequests", 200, {"value": rows})
+    assert azure.forge().merged_branches(azure.root, 100) == {"good/one"}
+
+
+def test_merged_branches_read_failure_raises(azure):
+    azure.ado.once("GET", "/contoso/Fabrikam/_apis/git/repositories/" + REPO_ID + "/pullrequests", 500, {"message": SENTINEL})
+    azure.fails(azure.forge().merged_branches, azure.root, 5)
+    azure.ado.once(
+        "GET", "/contoso/Fabrikam/_apis/git/repositories/" + REPO_ID + "/pullrequests", 200, {"value": "nope"}
+    )
+    azure.fails(azure.forge().merged_branches, azure.root, 5)
+
+
+def test_branch_merged_true_false(azure):
+    completed(azure, 1, "flow/x")
+    azure.add_pr(2, sourceRefName="refs/heads/flow/y")
+    found = azure.forge()
+    assert found.branch_merged(azure.root, "flow/x") is True
+    assert found.branch_merged(azure.root, "flow/y") is False
+    assert found.branch_merged(azure.root, "flow/z") is False
+    asked = search_queries(azure)[0]
+    assert asked["searchCriteria.sourceRefName"] == ["refs/heads/flow/x"]
+    assert asked["$top"] == ["1"]
+
+
+@pytest.mark.parametrize("name", ["-x", "a..b", ""])
+def test_branch_merged_bad_name_sends_nothing(azure, name):
+    assert azure.forge().branch_merged(azure.root, name) is False
+    assert azure.ado.requests == []
+
+
+def test_branch_merged_read_failure_raises(azure):
+    azure.ado.once("GET", "/contoso/Fabrikam/_apis/git/repositories/" + REPO_ID + "/pullrequests", 500, {"message": SENTINEL})
+    azure.fails(azure.forge().branch_merged, azure.root, "flow/x")
 
 
 # ------------------------------------------------------------------ merge (A5)
@@ -1128,7 +1185,7 @@ def test_merge_texts_hold_no_token_or_reply(azure):
 
 def test_messages_are_the_spec_texts():
     assert not hasattr(forge_azure, "NOT_YET_CI")
-    assert forge_azure.NOT_YET_MERGE == "Merging on Azure Repos arrives in a later release."
+    assert not hasattr(forge_azure, "NOT_YET_MERGE")
     assert (
         forge_azure.NOT_AZURE_ORIGIN
         == "origin is not an Azure Repos remote, so agentflow will not call Azure Repos for it."
