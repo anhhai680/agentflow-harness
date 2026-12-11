@@ -342,7 +342,7 @@ items:
   - id: feature-map
     title: "Feature map: docs/feature-map.md of operator-facing capabilities, checked against flow.py's subcommands"
     lane: feature
-    status: backlog
+    status: ready
     spec: docs/specs/agentflow-feature-map.md
   - id: verify-proof
     title: "Verify proof: check verify's evidence against what ran, and a proven obligation"
