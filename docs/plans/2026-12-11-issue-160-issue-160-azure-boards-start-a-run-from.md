@@ -670,7 +670,7 @@ calls `claims_boards.release(..., final=final_line("start"))`, recording `claim_
   merging is `closed` (no git trigger exists for it). `claim_comment_posted.reposted` is `bool(row["comment"])`.
   Re-claim stop text: `could not claim AB#N on Azure Boards again (<error>); approve once it is reachable to try again`.
 
-- [ ] **Step 1: Write the failing tests** (end to end on `fake_agent.py` with `boards_ship`; each ends with `assert_no_leaks`)
+- [x] **Step 1: Write the failing tests** (end to end on `fake_agent.py` with `boards_ship`; each ends with `assert_no_leaks`)
 
 ```python
 def test_one_comment_edited_at_every_phase(...):  # spec test (1), rest
@@ -699,9 +699,9 @@ def test_git_release_merged_unchanged(...): ...  # existing git claim tests pass
 ```
 `test_integrations_run.py`: `test_reason_for_ado_errors` (`network`/`server`/`throttled` → unreachable, `auth` → refused).
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_azure_boards_run.py agentflow/tests/test_integrations_run.py` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_azure_boards_run.py agentflow/tests/test_integrations_run.py` → FAIL.
 
-- [ ] **Step 3: Implement** per spec §4 and §8. In `_sync`, after the existing `RELEASED_BY`/archived, `lost` and
+- [x] **Step 3: Implement** per spec §4 and §8. In `_sync`, after the existing `RELEASED_BY`/archived, `lost` and
 `released` handling and the `(phase, want)` check, a `where == "boards"` row calls `claims_boards.confirm(cfg, repo, row,
 run=run.id, phase=phase, status=want, pr=<pr_ref of the last pr_opened>)`: `AdoError`/`OSError` → `claim_sync_failed`
 (`action: "confirm"`, error redacted and cut), `True`; `lost` → `_lose`; `reposted` → `claim_comment_posted` then
@@ -712,9 +712,9 @@ keeps its `backlog_path`/`github_off` guards; the Boards branch releases ended r
 reads `pr_merge_state` (at most `BOARDS_MERGE_READS_MAX` per pass; a `HostError` skips the run this pass) and releases on
 `MERGED` (`merged`) or `CLOSED` (`closed`). Every Boards event carries `where: "boards"`.
 
-- [ ] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_claim_runs.py agentflow/tests/test_claims.py agentflow/tests/test_backlog_runs.py` → PASS. Ruff.
+- [x] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_claim_runs.py agentflow/tests/test_claims.py agentflow/tests/test_backlog_runs.py` → PASS. Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Keep a Boards claim with its run and release it at the end"`
+- [x] **Step 5: Commit** — `git commit -m "Keep a Boards claim with its run and release it at the end"`
 
 **Depends on:** Task 8
 

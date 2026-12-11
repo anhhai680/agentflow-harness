@@ -10,7 +10,8 @@ the caller creates exactly that run once the claim is made. A refused claim is a
 refusal, with nothing created: no run, no worktree, no branch, no claim.
 
 Once the run exists, `sync` moves the claim with the run's phase and status (`CLAIM_STATUS`), and releases it when
-the run fails, is cancelled or is archived; a done run keeps its claim, `waiting`, until its PR merges. A claim another
+the run fails, is cancelled or is archived; a done run keeps its claim, `waiting`, until its PR merges (a claim on a
+work item also frees when the PR is closed without merging, `release_merged`). A claim another
 clone deleted or replaced is never pushed over: the run stops with `claim_lost` (a person's stop, `NEVER_RESOLVED`),
 and once that stop is approved the next `sync` claims the item again, or stops again naming whoever holds it. A run
 that holds no claim (`state["claim"]` is None) makes no git call here. `origin` that can't be reached is not a lost
@@ -33,6 +34,7 @@ from typing import TYPE_CHECKING
 from agentflow import backlog_writes, claims, claims_boards, gitops, integrations_run, pack, work_source
 from agentflow.backlog_file import BacklogItem
 from agentflow.config import CLAIM_STEP_ID, Config, backlog_path
+from agentflow.forge import HostError
 from agentflow.hitl import raise_hitl
 from agentflow.state import TERMINAL, Run, list_runs
 
@@ -255,7 +257,9 @@ def _phase(state: dict, row: dict) -> str:
     return str(state.get("phase") or row.get("phase"))
 
 
-def _summary(item: str, why: str) -> str:
+def _summary(item: str, why: str, row: dict | None = None) -> str:
+    if (row or {}).get("where") == "boards":
+        return f"Stopped before changing the claim on {item} on Azure Boards: {why}. Nothing was changed over it."
     return f"Stopped before changing the claim on {item} on origin: {why}. Nothing was pushed over it."
 
 
@@ -263,8 +267,9 @@ def _lose(cfg: Config, run: Run, item: str, phase: str, why: str) -> bool:
     """Record that the run no longer holds its claim (`claim_lost`, naming its stop's key) and stop the run for a
     person (`claim_lost`, never resolved by the runner); False, the value `sync` returns."""
     why, key = _cut(why), f"{phase}/{CLAIM_STEP}"
-    run.emit("claim_lost", item=item, why=why, key=key)
-    raise_hitl(cfg, run, "claim_lost", key, _summary(item, why))
+    row = _row(run.state)
+    run.emit("claim_lost", item=item, **_where(row or {}), why=why, key=key)
+    raise_hitl(cfg, run, "claim_lost", key, _summary(item, why, row))
     return False
 
 
@@ -315,7 +320,7 @@ def _sync(cfg: Config, run: Run) -> bool:
             return False
         lost, key, approved = _last_lost(run, phase)
         if not approved:  # its stop is not open and no person approved it: raise it again, never claim by itself
-            raise_hitl(cfg, run, "claim_lost", key, _summary(item, _cut(lost.get("why") or "the claim was lost")))
+            raise_hitl(cfg, run, "claim_lost", key, _summary(item, _cut(lost.get("why") or "the claim was lost"), row))
             return False
         return _claim_again(cfg, run, state, item, phase, key)
     if row["released"]:
@@ -326,6 +331,8 @@ def _sync(cfg: Config, run: Run) -> bool:
     want = CLAIM_STATUS.get(status)
     if want is None or (phase, want) == (row["phase"], row["status"]):
         return True
+    if row.get("where") == "boards":
+        return _sync_boards(cfg, run, row, item, phase, want)
     repo = Path(run.repo)
     try:
         held = _held(cfg, repo, run, item, str(row["sha"]))
@@ -341,6 +348,34 @@ def _sync(cfg: Config, run: Run) -> bool:
     if moved is None:  # `origin` says the claim is lost: a stop, outside the `try`, as one a push found
         return _lose(cfg, run, item, phase, str(held))
     run.emit("claim_advanced", item=item, sha=moved.sha, phase=moved.phase, status=moved.status)
+    return True
+
+
+def _pr_text(cfg: Config, run: Run) -> str | None:
+    """How the progress comment names the run's pull request (`claims_boards.pr_ref`), None before one is opened."""
+    from agentflow import config_trust  # here: it imports config, which imports this module's callers
+
+    return claims_boards.pr_ref(run.state.get("pr_url"), config_trust.run_hosts(run).forge)
+
+
+def _sync_boards(cfg: Config, run: Run, row: dict, item: str, phase: str, want: str) -> bool:
+    """`sync` for a claim on a work item: the heartbeat (`claims_boards.confirm`). A tag taken off, a work item that is
+    gone, or another run's progress comment is a lost claim (a stop); any other Azure failure is `claim_sync_failed`
+    and the run goes on, the next `sync` trying again."""
+    where = _where(row)
+    try:
+        found = claims_boards.confirm(cfg, Path(run.repo), row, run=run.id, phase=phase, status=want,
+                                      pr=_pr_text(cfg, run))
+    except (HostError, OSError) as exc:  # `AdoError` is a `HostError`
+        run.emit("claim_sync_failed", item=item, **where, action="confirm", error=_error(exc))
+        return True
+    if found.kind == "lost":
+        return _lose(cfg, run, item, phase, found.why)
+    extra: dict[str, str] = {}
+    if found.kind == "reposted":
+        run.emit("claim_comment_posted", item=item, **where, comment=found.comment, reposted=bool(row.get("comment")))
+        extra = {"comment": found.comment}
+    run.emit("claim_advanced", item=item, **where, sha="", phase=phase, status=want, **extra)
     return True
 
 
@@ -366,6 +401,9 @@ def _claim_again(cfg: Config, run: Run, state: dict, item: str, phase: str, key:
     way stops the run again, naming it; so does an `origin` that can't be reached, since the run must not go on
     unclaimed. Each new stop needs its own approval."""
     status = CLAIM_STATUS.get(state["status"], "running")
+    row = _row(state) or {}
+    if row.get("where") == "boards":
+        return _claim_again_boards(cfg, run, row, item, phase, status, key)
     try:
         held = claims.create(cfg, Path(run.repo), item, run=run.id, lane=str(state["pipeline"]), phase=phase,
                              status=status)
@@ -379,10 +417,32 @@ def _claim_again(cfg: Config, run: Run, state: dict, item: str, phase: str, key:
         return _lose(cfg, run, item, phase, f"could not claim {item} on origin again ({error}); approve once origin "
                                             "is reachable to try again")
     record(cfg, run, held)
-    row = run.state["steps"].get(key)
-    if row is not None and row.get("status") != "done":  # the approved stop's own row, as preflight settles its own
+    return _settle_stop(run, item, key)
+
+
+def _settle_stop(run: Run, item: str, key: str) -> bool:
+    step = run.state["steps"].get(key)
+    if step is not None and step.get("status") != "done":  # the approved stop's own row, as preflight settles its own
         run.emit("step_finished", key=key, status="done", summary=f"claimed {item} again")
     return True
+
+
+def _claim_again_boards(cfg: Config, run: Run, row: dict, item: str, phase: str, status: str, key: str) -> bool:
+    """`_claim_again` for a work item: the tag is added again (and a new progress comment posted) when the item is
+    untagged; a tagged one stops the run again, naming its holder, and so does an Azure Boards that can't be reached."""
+    where = _where(row)
+    number = str(row.get("work_item") or "")
+    try:
+        taken = claims_boards.take(cfg, Path(run.repo), number, item_id=item, run=run.id, phase=phase, status=status)
+    except claims_boards.BoardsClaimed as exc:
+        return _lose(cfg, run, item, phase, str(exc))
+    except (ValueError, HostError, OSError) as exc:  # a refusal that is Azure's: not reachable, not allowed, not found
+        error = _error(exc)
+        run.emit("claim_sync_failed", item=item, **where, action="claim", error=error)
+        return _lose(cfg, run, item, phase, f"could not claim AB#{number} on Azure Boards again ({error}); approve once "
+                                            "it is reachable to try again")
+    record(cfg, run, taken)
+    return _settle_stop(run, item, key)
 
 
 def _run_claim(run: Run, row: dict) -> claims.Claim:
@@ -401,6 +461,9 @@ def release_run(cfg: Config, run: Run, reason: str) -> None:
     if row is None or row.get("released"):
         return
     item = str(row["item"])
+    if row.get("where") == "boards":
+        _release_boards(cfg, run, row, reason)
+        return
     if integrations_run.github_off(cfg, run):
         integrations_run.owe(run, "github", "claim_release", item, reason=reason)
         return
@@ -420,6 +483,34 @@ def release_run(cfg: Config, run: Run, reason: str) -> None:
     run.emit("claim_released", item=item, reason=reason)
 
 
+def _final(cfg: Config, run: Run, reason: str) -> str:
+    """The progress comment's last line for a release with `reason` (`claims_boards.final_line`); a PR's name only for
+    the two reasons that say what became of it."""
+    return claims_boards.final_line(reason, _pr_text(cfg, run) if reason in ("merged", "closed") else None)
+
+
+def _free_boards(cfg: Config, run: Run, row: dict, reason: str) -> None:
+    """Free the work item's claim now (tag off, the comment's final line) and record `claim_released`; a comment that
+    could not be finished is only `claim_sync_failed`. Raises what the tag's removal raises."""
+    item, where = str(row["item"]), _where(row)
+    why = claims_boards.release(cfg, Path(run.repo), row, final=_final(cfg, run, reason))
+    if why:  # the claim is released; only the comment's last line could not be written
+        run.emit("claim_sync_failed", item=item, **where, action="comment", error=_cut(why))
+    run.emit("claim_released", item=item, **where, reason=reason)
+
+
+def _release_boards(cfg: Config, run: Run, row: dict, reason: str) -> None:
+    """`release_run` for a claim on a work item. With Azure DevOps off the release is owed (the sweep does it); any
+    failure is `claim_release_failed`, tried again by `release_merged`. Never raises."""
+    if integrations_run.azure_off(cfg, run):
+        integrations_run.owe(run, "azure_devops", "boards_claim_release", f"AB#{row.get('work_item')}", reason=reason)
+        return
+    try:
+        _free_boards(cfg, run, row, reason)
+    except Exception as exc:  # Azure can't be reached, or anything else: the run's own end goes on
+        run.emit("claim_release_failed", item=str(row["item"]), **_where(row), error=_error(exc))
+
+
 def release_owed(cfg: Config, run: Run, reason: str) -> None:
     """The sweep's half of an owed `claim_release` (`integrations_run.settle_pending`): release the run's claim under
     its claim lock and record `claim_released`. A claim that is gone, already released or lost is nothing owed. A
@@ -429,6 +520,9 @@ def release_owed(cfg: Config, run: Run, reason: str) -> None:
     with _serial(run):
         row = _row(run.refresh())
         if row is None or row.get("released") or row.get("lost"):
+            return
+        if row.get("where") == "boards":
+            _free_boards(cfg, run, row, reason)  # an Azure failure is raised for the sweep to record
             return
         held, repo = _run_claim(run, row), Path(run.repo)
         try:
@@ -496,11 +590,13 @@ def release_merged(cfg: Config, repo: Path, fetch: bool = False) -> list[str]:
     released: list[str] = []
     try:
         repo = Path(repo)
-        if backlog_path(cfg.work_source) is None:
-            return released
-        if integrations_run.github_off(cfg):  # a GitHub `origin` is not pushed to while GitHub is off
+        git_on = backlog_path(cfg.work_source) is not None and not integrations_run.github_off(cfg)  # no push while off
+        if not git_on and cfg.hosts.tracker != "azure_boards":
             return released
         runs = _candidates(repo)
+        boards = [run for run in runs if (_row(run.state) or {}).get("where") == "boards"]
+        released += _release_boards_merged(cfg, boards)
+        runs = [run for run in runs if run not in boards] if git_on else []
         if not runs:
             return released
         waiting = [run for run in runs if not _ended(run.state)]
@@ -516,15 +612,54 @@ def release_merged(cfg: Config, repo: Path, fetch: bool = False) -> list[str]:
     return released
 
 
-def _release_merged(cfg: Config, run: Run, item: str) -> bool:
+BOARDS_MERGE_READS_MAX = 10  # pull request reads one `release_merged` pass makes for the claims on work items
+
+
+def _pr_outcome(cfg: Config, run: Run) -> str:
+    """What became of a `done` Boards run's pull request: `merged`, `closed` (abandoned), or "" (still open, never
+    opened, or the forge could not be read: the run is looked at again next pass). Never raises."""
+    from agentflow import config_trust, forge  # here: they import config, which imports this module's callers
+
+    url = run.state.get("pr_url")
+    if not isinstance(url, str) or not url:
+        return ""
+    try:
+        found = forge.for_repo(run.repo, config_trust.pin_hosts(run, cfg)).pr_merge_state(Path(run.repo), url)
+    except Exception:  # a host error, or a host that is off: not an answer
+        return ""
+    return {"MERGED": "merged", "CLOSED": "closed"}.get(found.state, "")
+
+
+def _release_boards_merged(cfg: Config, runs: list[Run]) -> list[str]:
+    """Release the claims on work items of the candidate `runs` (`where: boards`): an ended run's, with its own reason,
+    and a `done` run's once its pull request is merged (`merged`) or was closed without merging (`closed`). At most
+    `BOARDS_MERGE_READS_MAX` pull request reads, taken in the runs' order: one beyond them waits until an earlier one is
+    released."""
+    released: list[str] = []
+    reads = 0
+    for run in runs:
+        item = str((_row(run.state) or {}).get("item"))
+        reason = _ended(run.state)
+        if not reason:
+            if reads >= BOARDS_MERGE_READS_MAX:
+                continue
+            reads += 1
+            reason = _pr_outcome(cfg, run)
+        if reason and _release_merged(cfg, run, item, reason):
+            released.append(item)
+    return released
+
+
+def _release_merged(cfg: Config, run: Run, item: str, reason: str | None = None) -> bool:
     """Release the claim of the candidate `run` (`_holds`) under its claim lock: an ended run's with its own reason,
-    a `done` run's (its item merged) with `merged`. True when it was released."""
+    a `done` run's (its item merged) with `merged`, or with the `reason` a Boards claim's pull request gave. True when
+    it was released."""
     try:
         with _serial(run):
             state = run.refresh()  # again, under the lock: the runner may have moved or released it meanwhile
             if not _holds(state):
                 return False
-            release_run(cfg, run, _ended(state) or "merged")
+            release_run(cfg, run, _ended(state) or reason or "merged")
             row = _row(run.refresh())
             return bool(row and row.get("released"))
     except Exception as exc:

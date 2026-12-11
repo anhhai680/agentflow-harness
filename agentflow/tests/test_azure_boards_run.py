@@ -4,21 +4,25 @@ start leaves behind. Every claim here is on the work item: no claim ref is ever 
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import os
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import azure_fixture
 import pytest
 from conftest import run_git
 from fake_ado import FakeAdo
-from test_azure_repos_run import head_of, script
+from test_azure_repos_run import WATCH_PIPE, assert_no_leaks, head_of, script
 from test_ci import go
 from test_claims import remote_refs
 
-from agentflow import pipeline
+from agentflow import claim_sync, forge, integrations_run, pipeline, run_control
 from agentflow.hitl import approve
+from agentflow.integrations import Switches
 from agentflow.pipeline import RunOptions, start
 from agentflow.state import Run, list_runs, runs_root
 
@@ -214,3 +218,201 @@ def test_refused_start_leaves_nothing(flow_repo, ado, monkeypatch, verb, route):
     assert tags_of(boards) == "" and boards.posts == [] and not claims_on_origin(flow_repo)
     if verb == "PATCH":
         assert boards.items[42]["rev"] == 1  # nothing was applied
+
+
+# --------------------------------------------------------------------------- the claim follows the run (Task 9)
+
+
+def shipped(flow_repo, ado, monkeypatch, *, patch=None, params=None, acts=None, on_start=None):
+    """A whole feature run from work item 42 on Azure Repos with a build policy (`WATCH_PIPE`), approved through
+    `define` and `plan`. `on_start(run, boards)` runs once the run exists. Returns `(boards, repos, run, status)`."""
+    azure_fixture.setup(flow_repo, monkeypatch, ado, patch={**BOARDS_PACK, **WATCH_PIPE, **(patch or {})})
+    repos = ado.repos(head=head_of(flow_repo))
+    repos.add_policy()
+    boards = ado.boards()
+    boards.add_item(42, kind="User Story", state="New")
+    hook = (lambda run: on_start(run, boards)) if on_start is not None else None
+    run, status = boards_ship(flow_repo, params or {"module": "demo", "issue": "AB#42"}, acts, hook)
+    return boards, repos, run, status
+
+
+def finish_approvals(flow, run, status: str) -> str:
+    while status == "awaiting_approval":
+        approve(run, run.state["waiting"]["phase"], by="me")
+        status = go(flow, run)
+    return status
+
+
+def test_one_comment_edited_at_every_phase(flow_repo, ado, monkeypatch):
+    boards, repos, run, status = shipped(flow_repo, ado, monkeypatch)
+    assert status == "done", run.state["waiting"]
+    advanced = kinds(run, "claim_advanced")
+    assert len(boards.posts) == 1  # one comment is posted, then only edited
+    assert len(advanced) >= 4 and len(boards.edits) == len(advanced)
+    assert {comment for _, comment, _ in boards.edits} == {1}
+    assert all(e["where"] == "boards" and e["sha"] == "" for e in advanced)
+    last = boards.edits[-1][2]
+    assert "phase ship" in last and "PR !1" in last
+    pull = repos.prs[1]
+    assert "AB#42" in pull["description"] and pull["workItemRefs"] == [{"id": "42"}]
+    assert tags_of(boards) == TAG and not kinds(run, "claim_released")  # a done run keeps its tag until the merge
+    assert not claims_on_origin(flow_repo)
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_tag_removed_mid_run_stops_claim_lost_then_reclaims(flow_repo, ado, monkeypatch):
+    boards, repos, run, status = shipped(flow_repo, ado, monkeypatch,
+                                         on_start=lambda run, boards: boards.remove_tag(42, TAG))
+    assert status != "done" and run.state["waiting"]["kind"] == "claim_lost"
+    [lost] = kinds(run, "claim_lost")
+    assert (lost["where"], lost["why"]) == ("boards", "the in-progress tag was removed from AB#42")
+    assert "stopped: claim removed" in boards.edits[-1][2]
+    assert run_git(flow_repo.root, "branch", "--list", run.state["branch"]).strip()  # the branch stays
+    assert run.state["claim"]["lost"] is True
+    approve(run, run.state["waiting"]["key"], by="me")
+    status = finish_approvals(flow_repo, run, go(flow_repo, run))
+    assert status == "done", run.state["waiting"]
+    assert tags_of(boards) == TAG and len(boards.posts) == 2  # tagged again, with a new progress comment
+    again = kinds(run, "item_claimed")[1]
+    assert (again["where"], again["comment"], again["work_item"]) == ("boards", "2", "42")
+    assert run.state["claim"]["comment"] == "2" and run.state["claim"]["lost"] is False
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_reclaim_after_lost_refused_when_tagged_by_hand(flow_repo, ado, monkeypatch):
+    boards, repos, run, status = shipped(flow_repo, ado, monkeypatch,
+                                         on_start=lambda run, boards: boards.remove_tag(42, TAG))
+    assert run.state["waiting"]["kind"] == "claim_lost"
+    boards.delete_comment(42, 1)  # a person tags the item again, with no progress comment of ours
+    boards.items[42]["fields"]["System.Tags"] = TAG
+    approve(run, run.state["waiting"]["key"], by="me")
+    go(flow_repo, run)
+    lost = kinds(run, "claim_lost")
+    assert len(lost) == 2 and lost[1]["where"] == "boards" and "unknown owner" in lost[1]["why"]
+    assert run.state["waiting"]["kind"] == "claim_lost" and len(kinds(run, "item_claimed")) == 1
+    assert len(boards.posts) == 1  # nothing was claimed again
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_5xx_on_confirm_is_claim_sync_failed_and_run_goes_on(flow_repo, ado, monkeypatch):
+    boards, repos, run, status = shipped(
+        flow_repo, ado, monkeypatch, on_start=lambda run, boards: boards.fail("GET", "wit/workitems/42", 500))
+    assert status == "done", run.state["waiting"]
+    [failed] = [e for e in kinds(run, "claim_sync_failed") if e["action"] == "confirm"]
+    assert failed["where"] == "boards" and failed["item"] == "demo" and failed["error"]
+    assert boards.edits and "phase ship" in boards.edits[-1][2]  # the next confirm edited the comment
+    assert not kinds(run, "claim_lost")
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_cancel_and_fail_release_at_once(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch)
+    cfg, root = flow_repo.cfg, flow_repo.root
+    cancelled = start(cfg, root, "feature", {"issue": "42"}, RunOptions())
+    run_control.cancel(cancelled, "me", cfg=cfg, grace_s=0)
+    assert tags_of(boards) == "" and "cancelled" in boards.edits[-1][2]
+    failed = start(cfg, root, "feature", {"issue": "42"}, RunOptions())
+    assert tags_of(boards) == TAG
+    failed.emit("run_failed", reason="a step failed")
+    assert go(flow_repo, failed) == "failed"
+    assert tags_of(boards) == "" and "stopped: failed" in boards.edits[-1][2]
+    for run, reason in ((cancelled, "cancelled"), (failed, "failed")):
+        [released] = kinds(run, "claim_released")
+        assert (released["where"], released["item"], released["reason"]) == ("boards", "ab-42", reason)
+        assert run.refresh()["claim"]["released"] is True
+        assert claim_sync.sync(cfg, run) is True and len(kinds(run, "claim_released")) == 1
+    assert not claims_on_origin(flow_repo)
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_done_run_keeps_tag_until_merge_then_releases(flow_repo, ado, monkeypatch):
+    boards, repos, run, status = shipped(flow_repo, ado, monkeypatch)
+    assert status == "done", run.state["waiting"]
+    cfg, root = flow_repo.cfg, flow_repo.root
+    assert claim_sync.release_merged(cfg, root) == [] and tags_of(boards) == TAG  # the PR is still open
+    repos.prs[1].update(status="completed", mergeStatus="succeeded")
+    assert claim_sync.release_merged(cfg, root) == ["demo"]
+    assert tags_of(boards) == "" and "done: PR !1 merged" in boards.edits[-1][2]
+    [released] = kinds(run, "claim_released")
+    assert (released["where"], released["reason"]) == ("boards", "merged")
+    assert run.refresh()["claim"]["released"] is True
+    assert claim_sync.release_merged(cfg, root) == []  # released once, never twice
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_abandoned_pr_releases_with_closed(flow_repo, ado, monkeypatch):
+    boards, repos, run, status = shipped(flow_repo, ado, monkeypatch)
+    assert status == "done", run.state["waiting"]
+    repos.prs[1]["status"] = "abandoned"
+    assert claim_sync.release_merged(flow_repo.cfg, flow_repo.root) == ["demo"]
+    assert tags_of(boards) == "" and "stopped: PR !1 closed without merging" in boards.edits[-1][2]
+    [released] = kinds(run, "claim_released")
+    assert (released["where"], released["reason"]) == ("boards", "closed")
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_release_merged_reads_at_most_ten_prs(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch)
+    cfg, root = flow_repo.cfg, flow_repo.root
+    runs = []
+    for number in range(100, 112):
+        boards.add_item(number, kind="User Story", state="New")
+        run = start(cfg, root, "feature", {"issue": str(number)}, RunOptions())
+        run.emit("pr_opened", url=f"https://dev.azure.com/contoso/Fabrikam/_git/repo/pullrequest/{number}")
+        run.emit("run_finished")
+        runs.append(run)
+    reads: list[str] = []
+
+    class Counting:
+        def pr_merge_state(self, wt, url):
+            reads.append(url)
+            return SimpleNamespace(state="OPEN")
+
+    monkeypatch.setattr(forge, "for_repo", lambda repo, cfg=None: Counting())
+    assert claim_sync.release_merged(cfg, root) == []
+    assert len(reads) == 10 and len(set(reads)) == 10
+    assert all(run.refresh()["claim"]["released"] is False for run in runs)
+
+
+def test_release_removes_recorded_tag_after_rename(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch)
+    cfg, root = flow_repo.cfg, flow_repo.root
+    run = start(cfg, root, "feature", {"issue": "42"}, RunOptions())
+    renamed = copy.copy(cfg)
+    renamed.azure_boards = dataclasses.replace(cfg.azure_boards, in_progress_tag="other")
+    run_control.cancel(run, "me", cfg=renamed, grace_s=0)
+    assert tags_of(boards) == ""  # the tag the claim recorded was removed
+    assert "other" not in repr(boards.patches)
+    assert kinds(run, "claim_released")[0]["reason"] == "cancelled"
+
+
+def test_archive_releases_with_stopped_archived(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch)
+    cfg = flow_repo.cfg
+    run = start(cfg, flow_repo.root, "feature", {"issue": "42"}, RunOptions())
+    run.emit("run_finished")
+    assert claim_sync.sync(cfg, run) is True and tags_of(boards) == TAG  # a done run keeps its claim
+    run_control.archive(run, "me", cfg=cfg)
+    assert tags_of(boards) == "" and "stopped: archived" in boards.edits[-1][2]
+    [released] = kinds(run, "claim_released")
+    assert (released["where"], released["reason"]) == ("boards", "archived")
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_azure_off_cancel_owes_then_sweep_releases(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch)
+    cfg, root = flow_repo.cfg, flow_repo.root
+    run = start(cfg, root, "feature", {"issue": "42"}, RunOptions())
+    off = dataclasses.replace(cfg, switches=Switches(github=True, azure_devops=False))
+    before = len(ado.requests)
+    run_control.cancel(run, "me", cfg=off, grace_s=0)
+    [pending] = [e for e in run.events.read() if e["type"] == "host_write_pending" and e["what"] == "boards_claim_release"]
+    assert (pending["host"], pending["target"], pending["reason"]) == ("azure_devops", "AB#42", "cancelled")
+    assert len(ado.requests) == before and tags_of(boards) == TAG  # Azure DevOps is off: nothing was sent
+    assert run.refresh()["claim"]["released"] is False
+    assert integrations_run.settle_pending(cfg, root) >= 1  # the user file has Azure DevOps on
+    assert tags_of(boards) == "" and "cancelled" in boards.edits[-1][2]
+    [released] = kinds(run, "claim_released")
+    assert (released["where"], released["reason"]) == ("boards", "cancelled")
+    assert [e["what"] for e in run.events.read() if e["type"] == "host_write_done"][:1] == ["boards_claim_release"]
+    assert_no_leaks(flow_repo, ado)

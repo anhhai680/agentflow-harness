@@ -197,6 +197,8 @@ def reason_for(exc: BaseException) -> str:
         return REASON_UNREACHABLE
     if isinstance(exc, claims.Lost):
         return REASON_MOVED
+    if isinstance(exc, forge.HostError) and getattr(exc, "kind", None) in ("network", "server", "throttled"):
+        return REASON_UNREACHABLE  # an Azure call that may work later (`ado_http.AdoError.kind`)
     if isinstance(exc, claims.ClaimError | forge.HostError):
         return REASON_REFUSED
     return REASON_OTHER
@@ -215,7 +217,7 @@ def _failure_due(events: list[dict], key: tuple, now: datetime) -> bool:
 def _do(cfg: Config, run: Run, event: dict) -> None:
     """Make one owed write. Raises what the write raises."""
     what, target = event.get("what"), str(event.get("target"))
-    if what == "claim_release":
+    if what in ("claim_release", "boards_claim_release"):
         from agentflow import claim_sync
 
         claim_sync.release_owed(cfg, run, str(event.get("reason") or "released"))
