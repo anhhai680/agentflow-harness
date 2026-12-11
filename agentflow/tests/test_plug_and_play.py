@@ -427,3 +427,38 @@ def test_lessons_loop_end_to_end(tmp_path: Path, fakebin: Path, fake, monkeypatc
     assert "**L-0001**" not in prompt and LESSON_BODY not in prompt
     assert all("L-0001" not in e["ids"] for e in events if e["type"] == "lessons_injected")
     assert _lesson_of(repo, "L-0001")["expired"] is True
+
+
+AZURE_ORIGIN = "https://dev.azure.com/contoso/Fabrikam/_git/repo"
+
+
+def test_init_azure_toy_repo_proposes_pipeline_gates(tmp_path: Path, fakebin: Path) -> None:
+    repo = toy("azure", tmp_path)
+    init = agentflow(repo, "init")
+    assert init.returncode == 0, _shown(init)
+    commands = verify_commands(repo)
+    assert "pytest" in commands and "ruff check ." in commands, f"{commands}\n{init.stdout}"
+    assert "python3 -m unittest -q" in commands, f"{commands}\n{init.stdout}"
+    add_bug_lane_rule(repo, init.stdout)
+    confirm_gates(repo)
+    validate = agentflow(repo, "validate")
+    assert validate.returncode == 0, _shown(validate)
+
+
+def test_init_azure_origin_proposes_claim_ref_branch(tmp_path: Path, fakebin: Path) -> None:
+    from agentflow import layers
+
+    user = layers.user_config_path()
+    user.parent.mkdir(parents=True, exist_ok=True)
+    user.write_text("azure_devops:\n  enabled: true\n  connections:\n    - url: https://dev.azure.com/contoso\n",
+                    encoding="utf-8")
+    repo = toy("azure", tmp_path)
+    run_git(repo, "remote", "set-url", "origin", AZURE_ORIGIN)
+    init = agentflow(repo, "init")
+    assert init.returncode == 0, _shown(init)
+    text = (repo / ".agentflow" / "config.yaml").read_text(encoding="utf-8")
+    assert "backlog:\n  claim_ref: branch\n" in text
+    add_bug_lane_rule(repo, init.stdout)
+    confirm_gates(repo)
+    validate = agentflow(repo, "validate")
+    assert "backlog.claim_ref" not in validate.stdout, _shown(validate)

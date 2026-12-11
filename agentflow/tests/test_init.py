@@ -936,3 +936,37 @@ def test_init_writes_the_pack_when_the_host_is_on(toy_repo):
     code, out = run_init(toy_repo)
     assert code == 0, out
     assert pack_file(toy_repo).is_file()
+
+
+GITHUB_PACK = (
+    "# agentflow pack, written by `agentflow init`. A setting not written here comes from the engine defaults or the\n"
+    "# starter: `agentflow config show --effective` lists every value and the layer it comes from.\n"
+    "# The gates are a proposal read from the repository: check `gates` and `gate_sets`, then set `gates_confirmed: true`.\n"
+    "version: 2\nengine: '>=3,<4'\nstarter: python-uv\ngates_confirmed: false\n\n"
+    "# runs are headless: this lets the agent use its tools; deny rules, hooks and agentflow's guards still bind. "
+    "Without it, each gate and the bug lane's test command need a Bash allow rule in .claude/settings.json "
+    "(validate lists them).\n"
+    "agents:\n  claude:\n    permission_mode: bypassPermissions\n\n"
+    "# the Backlog: backlog.yml lists every item; `agentflow backlog add` appends one, and `agentflow backlog import` "
+    "builds it from spec files\n"
+    "work_source:\n  kind: backlog\n  path: backlog.yml\n"
+    "dashboard:\n  backlog:\n    module_lane: feature\n    new_task:\n      feature:\n      - new_module\n"
+    "      - issue\n      - after\n      bug:\n      - issue\n      - task\n      - after\n"
+)
+AZURE_BLOCK = ("# Azure Repos is not known to keep refs/agentflow/claims over git, so a hand-written item's claim is a "
+               "branch\nbacklog:\n  claim_ref: branch\n")
+
+
+def test_render_pack_github_unchanged():
+    d = detect.Detected(base_branch="main", base_ref=None, starter="python-uv", ci_test_job=None)
+    base = init.base_of("python-uv")
+    assert init.render_pack(d, base=base) == GITHUB_PACK
+    assert init.render_pack(d, base=base, azure_repos=False) == GITHUB_PACK
+
+
+def test_render_pack_azure_repos_claim_ref():
+    d = detect.Detected(base_branch="main", base_ref=None, starter="python-uv", ci_test_job=None)
+    text = init.render_pack(d, base=init.base_of("python-uv"), azure_repos=True)
+    assert text == GITHUB_PACK + "\n" + AZURE_BLOCK
+    assert init.pack_data(d, base=init.base_of("python-uv"), azure_repos=True)["backlog"] == {"claim_ref": "branch"}
+    assert "backlog" not in init.pack_data(d, base=init.base_of("python-uv"))

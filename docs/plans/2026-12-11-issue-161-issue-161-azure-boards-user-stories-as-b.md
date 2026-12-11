@@ -783,16 +783,16 @@ task or template step`. Job ids: `job:` value, else `Job<n>` (1-based); top-leve
 The block, after the work source block: `# Azure Repos is not known to keep refs/agentflow/claims over git, so a
 hand-written item's claim is a branch\n` + `backlog:\n  claim_ref: branch\n`.
 
-- [ ] **Step 1: Write the failing tests** — `test_init.py`: `test_render_pack_azure_repos_claim_ref` (exact block),
+- [x] **Step 1: Write the failing tests** — `test_init.py`: `test_render_pack_azure_repos_claim_ref` (exact block),
   `test_render_pack_github_unchanged` (`azure_repos=False` output byte-identical to today's, captured before the change).
   `test_plug_and_play.py`: `test_init_azure_toy_repo_proposes_pipeline_gates` (copy `fixtures/repos/azure`, `init` →
   the pack's `gates` hold the pipeline's test and lint commands; `validate` passes) and
   `test_init_azure_origin_proposes_claim_ref_branch` (origin `https://dev.azure.com/contoso/Fabrikam/_git/repo`, Azure
   switch on in the user file, a connection; the pack has `claim_ref: branch`; `validate` gives no `backlog.claim_ref` error).
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_init.py agentflow/tests/test_plug_and_play.py -k "azure"` → FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run to verify they pass** — `PYTEST agentflow/tests/test_init.py agentflow/tests/test_plug_and_play.py` → PASS. Ruff.
-- [ ] **Step 5: Commit** — `git commit -m "Propose claim_ref branch and pipeline gates when init meets Azure Repos"`
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_init.py agentflow/tests/test_plug_and_play.py -k "azure"` → FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run to verify they pass** — `PYTEST agentflow/tests/test_init.py agentflow/tests/test_plug_and_play.py` → PASS. Ruff.
+- [x] **Step 5: Commit** — `git commit -m "Propose claim_ref branch and pipeline gates when init meets Azure Repos"`
 
 **Depends on:** Task 12
 
