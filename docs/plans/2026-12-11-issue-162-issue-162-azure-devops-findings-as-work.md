@@ -458,12 +458,12 @@ No new package. Every change extends an existing module.
 - Modify: `pyproject.toml` and `agentflow/pack.py` (`ENGINE_VERSION`) to `3.70`, or past `main`'s version.
 - Test: `agentflow/tests/test_packaging.py`, `test_feature_map.py`, `test_invariants.py`, `test_portability.py`
 
-- [ ] **Step 1: Write the docs and the version bump** listed above.
-- [ ] **Step 2: Run the doc and packaging checks**
+- [x] **Step 1: Write the docs and the version bump** listed above.
+- [x] **Step 2: Run the doc and packaging checks**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py --import-mode=prepend -q`
   Expected: PASS.
   Run: `bin/agentflow validate` → `0 warnings`. Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
   ```bash
   git add docs/agentflow-playbook.md docs/feature-map.md CLAUDE.md ARCHITECTURES.md docs/specs/agentflow-azure-devops-proposal.md CHANGELOG.md pyproject.toml agentflow/pack.py
   git commit -m "Add playbook chapter 19 on Azure DevOps and release 3.70"

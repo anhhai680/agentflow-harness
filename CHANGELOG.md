@@ -7,6 +7,23 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.70] - 2026-12-12
+
+### Added
+
+- Residual review findings as Azure Boards work items: with `autonomy.residual_findings: issue` on an `azure_boards` tracker, each `medium` or `high` finding is filed once the PR is open as one work item of the type `azure_boards.finding_type` (default `Task`), tagged `agentflow:review-finding` and `severity:<level>`, with its text in Description, the PR as a hyperlink and a link to the run's own work item (a child, or "Related" for an epic); a link that cannot be written is a `finding_link_failed` event, never a stop (#162).
+- `azure_boards.finding_type`, a protected pack key checked by `validate`, and the `ado finding type` doctor row, which warns when the project lacks that work item type.
+- Host badges: the repository picker, the Board header and the run page show each repository's forge and tracker (`GitHub`, `Azure Repos`, `Azure Boards`), and a Boards work item card's `AB#N` links to the item. `/api/info` and `/api/repos/<id>/info` carry `hosts`.
+- The `host: <forge> · <tracker>` line under each repository's header in `status`, `inbox`, `agents`, `next` and `doctor` with `--all`, with its parked reason when parked.
+- Playbook §19 "Azure DevOps": the integration switches, the PAT, connections, `git_auth`, claims on work items, CI on drafts, findings as work items, the vuln lane, a mixed workspace and `doctor`'s Azure rows.
+
+### Changed
+
+- The engine's default `azure_boards.tag_lanes` is `{"agentflow:review-finding": bug}`, so a finding the Board syncs becomes a `bug` card, as it does on GitHub.
+- `autonomy.residual_findings: issue` is no longer refused on an `azure_boards` tracker.
+- The `finding_untracked` summary says "issues or work items" instead of "GitHub issues".
+- The `Tracker` protocol files a finding with `file_finding` (returning its number, URL and link result) instead of `create_issue`.
+
 ## [3.69] - 2026-12-11
 
 ### Added
