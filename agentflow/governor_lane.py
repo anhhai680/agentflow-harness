@@ -129,7 +129,7 @@ class GovernorLane:
             account = governor.account_of(self.cfg)  # type: ignore[attr-defined]
             window_file = governor.WindowFile()
             ticket = window_file.enter_session(str(self.run.id), account, time.time())  # type: ignore[attr-defined]
-        except Exception:  # noqa: BLE001
+        except Exception:
             ticket = None
         outcome = None
         try:
@@ -142,7 +142,7 @@ class GovernorLane:
                     last = getattr(outcome, "last_readings", None)
                     window_file.exit_session(ticket, first if isinstance(first, dict) else {},
                                              last if isinstance(last, dict) else {}, time.time())
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
 
     def _on_reading(self, readings: dict) -> None:
@@ -150,5 +150,5 @@ class GovernorLane:
         try:
             account = governor.account_of(self.cfg)  # type: ignore[attr-defined]
             governor.WindowFile().record(account, readings, time.time(), wait_s=0)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass

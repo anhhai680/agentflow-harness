@@ -90,7 +90,7 @@ def limit() -> int | None:
     """The user file's `workspace.max_active_runs`; None with no key or on any error reading it."""
     try:
         cap = layers.load_user_settings().workspace.max_active_runs
-    except Exception:  # noqa: BLE001 - a user file that can't be read caps nothing
+    except Exception:
         return None
     if isinstance(cap, bool) or not isinstance(cap, int) or not 1 <= cap <= layers.MAX_ACTIVE_RUNS:
         return None
@@ -185,7 +185,7 @@ def take(cap: int, root: Path | None = None) -> Slot | None:
                 if fd is not None:
                     os.close(fd)  # locked by a holder that takes no mutex: not ours
         return None
-    except Exception as exc:  # noqa: BLE001 - the cap fails open; every descriptor it took is closed
+    except Exception as exc:
         return _fail_open(str(exc) or type(exc).__name__)
     finally:
         if mutex is not None:
@@ -239,7 +239,7 @@ def _notify(t: Turn, key: str, cap: int) -> None:
         runs = f"{cap} run{'s' if cap != 1 else ''}"
         notify_run(t.cfg, t.run, f"{key} is held: {runs} already working on this machine "
                                  "(workspace.max_active_runs); it carries on by itself.")
-    except Exception:  # noqa: BLE001 - telling a person never stops the run
+    except Exception:
         pass
 
 
@@ -272,13 +272,13 @@ def _hold(t: Turn, key: str, stop_on_halt: bool) -> bool:
             if slot is not None:
                 t.slot = slot
                 return True
-    except Exception:  # noqa: BLE001 - the cap fails open: never a runner_error
+    except Exception:
         return True
     finally:
         if held:
             try:
                 run.emit("run_hold_ended", key=key)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
 

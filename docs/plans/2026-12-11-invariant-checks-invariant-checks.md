@@ -68,11 +68,11 @@ Constants in `test_invariants.py`: `ENGINE = Path(__file__).resolve().parents[1]
 - Consumes: nothing.
 - Produces: a tree where `uvx ruff@0.17.4 check .` passes with RUF100 selected, so Task 3's baseline records only markers that suppress something.
 
-- [ ] **Step 1: Confirm the report** — Run: `uvx ruff@0.17.4 check . --select RUF100 --output-format concise --quiet`. Expected: 94 `RUF100` lines, none under `agentflow/tests/fixtures/` or `.claude/`. If any line names a path under `.claude/` or `agentflow/tests/fixtures/explain/`, stop as `blocked` (forbidden paths).
-- [ ] **Step 2: Add `"RUF100"` to `[tool.ruff.lint] select` in `pyproject.toml`.**
-- [ ] **Step 3: Remove the markers** — Run: `uvx ruff@0.17.4 check . --select RUF100 --fix`. Then `git diff --stat` must list only `pyproject.toml` and `.py` files from Step 1, and `git diff` must change only trailing comment text (no other token on any line). Leave every marker RUF100 does not report.
-- [ ] **Step 4: Verify** — Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`. Run: `PYTEST agentflow/tests/test_portability.py`. Expected: pass.
-- [ ] **Step 5: Commit** (the runner commits: "Select RUF100 and remove the unused noqa markers").
+- [x] **Step 1: Confirm the report** — Run: `uvx ruff@0.17.4 check . --select RUF100 --output-format concise --quiet`. Expected: 94 `RUF100` lines, none under `agentflow/tests/fixtures/` or `.claude/`. If any line names a path under `.claude/` or `agentflow/tests/fixtures/explain/`, stop as `blocked` (forbidden paths).
+- [x] **Step 2: Add `"RUF100"` to `[tool.ruff.lint] select` in `pyproject.toml`.**
+- [x] **Step 3: Remove the markers** — Run: `uvx ruff@0.17.4 check . --select RUF100 --fix`. Then `git diff --stat` must list only `pyproject.toml` and `.py` files from Step 1, and `git diff` must change only trailing comment text (no other token on any line). Leave every marker RUF100 does not report.
+- [x] **Step 4: Verify** — Run: `uvx ruff@0.17.4 check .` Expected: `All checks passed!`. Run: `PYTEST agentflow/tests/test_portability.py`. Expected: pass.
+- [x] **Step 5: Commit** (the runner commits: "Select RUF100 and remove the unused noqa markers").
 
 ---
 

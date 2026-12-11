@@ -985,7 +985,7 @@ class _CliAgent(abc.ABC):
                         reported = {window: dict(reading) for window, reading in acc.last_readings.items()}
                         try:  # a failure here never reaches the session: the readings are a scheduling aid
                             call.on_reading({window: dict(reading) for window, reading in reported.items()})
-                        except Exception:  # noqa: BLE001
+                        except Exception:
                             pass
                     if acc.line_type == "result":
                         end_stream()

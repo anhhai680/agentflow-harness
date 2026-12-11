@@ -1480,7 +1480,7 @@ class FeatureLane:
             url = host.create_draft_pr(self.worktree, self.cfg.project.fork_from, branch, self._pr_title(), body,
                                        work_item=work_item_for(state.get("params") or {}, self.cfg))
             thread = host.body_thread(self.worktree, url)
-        except Exception as exc:  # noqa: BLE001 - not KeyboardInterrupt or SystemExit, which still end the runner
+        except Exception as exc:
             self.run.emit("early_pr_failed", phase=phase, reason=clean_fact(str(exc) or type(exc).__name__))
             return
         self.run.emit("pr_opened", url=url, key=key, early=True, **({"thread": thread} if thread else {}))

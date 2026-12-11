@@ -1080,14 +1080,14 @@ def _retro_if_due(cfg: Config, repo: Path, say: Callable[[str], None],
             if retro.due_reason(repo, cfg, now) is not None:
                 say(f"retro: {retro.already_open(live)}")
             return False
-    except Exception:  # noqa: BLE001 - a reminder is never worth an error
+    except Exception:
         return False
     reason = retro.due_or_none(repo, cfg, now)
     if reason is None:
         return False
     try:
         first = retro.last_finished_retro(repo) is None
-    except Exception:  # noqa: BLE001 - a retro history that cannot be read starts nothing
+    except Exception:
         first = True
     if first:
         (say_first or say)(f"retro due ({reason}): run `agentflow retro` for the first one; the queue starts later ones")
@@ -1099,9 +1099,9 @@ def _retro_if_due(cfg: Config, repo: Path, say: Callable[[str], None],
             return False
         try:
             return not (outcome.run_id and Run.load(repo, outcome.run_id).state["status"] == "done")
-        except Exception:  # noqa: BLE001 - a run that cannot be read did not settle
+        except Exception:
             return True
-    except Exception as exc:  # noqa: BLE001 - whatever went wrong, the queue goes on with its modules
+    except Exception as exc:
         say(f"retro failed: {type(exc).__name__}: {_first_line(str(exc))}")
         return True
 
@@ -1125,7 +1125,7 @@ def _pr_sync_if_due(cfg: Config, repo: Path, say: Callable[[str], None]) -> None
             return
         spawn_pr_sync(repo)
         say("sync-prs: started a pass in the background")
-    except Exception as exc:  # noqa: BLE001 - whatever went wrong, the queue goes on with its modules
+    except Exception as exc:
         say(f"sync-prs: could not start a pass: {type(exc).__name__}: {_first_line(str(exc))}")
 
 
@@ -1138,7 +1138,7 @@ def _graph_refresh_if_due(cfg: Config, repo: Path, say: Callable[[str], None]) -
     try:
         if graph_refresh_run.start([repo] if cfg.graph.enabled else []):
             say("graph: started a refresh pass in the background")
-    except Exception as exc:  # noqa: BLE001 - whatever went wrong, the queue goes on with its modules
+    except Exception as exc:
         say(f"graph: could not start a refresh pass: {type(exc).__name__}: {_first_line(str(exc))}")
 
 
@@ -1150,7 +1150,7 @@ def _sweep_worktrees(cfg: Config, repo: Path, say: Callable[[str], None]) -> Non
     try:
         for run_id in worktree_cleanup_run.sweep(cfg, repo):
             say(f"{run_id}: worktree removed after its pull request merged")
-    except Exception as exc:  # noqa: BLE001 - the queue goes on with its modules
+    except Exception as exc:
         say(f"worktrees: the sweep failed: {type(exc).__name__}: {_first_line(str(exc))}")
 
 
@@ -1163,7 +1163,7 @@ def _settle_owed(cfg: Config, repo: Path, say: Callable[[str], None]) -> None:
         done = integrations_run.settle_pending(cfg, repo)
         if done > 0:
             say(f"host writes: {done} owed write{'s' if done != 1 else ''} done now that the host is on")
-    except Exception as exc:  # noqa: BLE001 - the queue goes on with its modules
+    except Exception as exc:
         say(f"host writes: the sweep failed: {type(exc).__name__}: {_first_line(str(exc))}")
 
 
@@ -1173,7 +1173,7 @@ def usage_hold(cfg: Config) -> str | None:
     that cannot answer holds nothing."""
     try:
         return governor.start_gate(governor.current_usage(cfg), governor.account_of(cfg))
-    except Exception:  # noqa: BLE001 - a scheduling aid never stops the queue
+    except Exception:
         return None
 
 
