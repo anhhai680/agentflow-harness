@@ -361,7 +361,7 @@ category not in `CLOSED_CATEGORIES`, else it is dropped. Relations: a `PREDECESS
 `REFS_MAX` kept); a linked number in the list takes its state from that item's category, else from `others`, else the
 entry is `UNKNOWN_BAD`. `deps_complete` is `deps_note == ""`. `url` is `web_url(number)`, `""` when it raises.
 
-- [ ] **Step 1: Write the failing tests** (a helper `item(n, kind="User Story", state="New", tags="", title="T", rel=())`
+- [x] **Step 1: Write the failing tests** (a helper `item(n, kind="User Story", state="New", tags="", title="T", rel=())`
   builds one reply row; `CATS = {"user story": {"new": "Proposed", "closed": "Completed", "removed": "Removed"}, "bug": {...}, "epic": {...}}`)
 
 ```python
@@ -396,13 +396,13 @@ def test_mirrored_constants_match_backlog():
 holds them equal); `phase` `unknown` or `[a-z][a-z0-9_-]{0,39}`; `updated` `""`, `unknown` or `\d{4}-\d{2}-\d{2}
 \d{2}:\d{2} UTC`; `by` 1 to 100 printable characters with no `@`, or `unknown`.
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_boards_sync.py` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_boards_sync.py` → FAIL.
 
-- [ ] **Step 3: Implement** per spec section 3 and the rules above; never raise (every reply access guarded by type checks).
+- [x] **Step 3: Implement** per spec section 3 and the rules above; never raise (every reply access guarded by type checks).
 
-- [ ] **Step 4: Run to verify they pass** — same command → PASS. Ruff.
+- [x] **Step 4: Run to verify they pass** — same command → PASS. Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Parse Azure Boards work items into Backlog entries"`
+- [x] **Step 5: Commit** — `git commit -m "Parse Azure Boards work items into Backlog entries"`
 
 **Depends on:** Task 3
 

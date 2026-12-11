@@ -8,8 +8,10 @@ a caller raises). Every `*_problem` function returns `None` for a good value or 
 from __future__ import annotations
 
 import hashlib
+import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # config imports this module, so the policy types are for the checker only
@@ -30,6 +32,27 @@ ALL_ITEMS = "*"
 WIQL_TOP = 101  # the query's `$top`: one past the Backlog's 100 synced items, so "more than 100" can be told
 KEY_PROJECT = "project"  # the project stand-in of the cache key, so the key follows the filter and not the project
 CURRENT_ITERATION = "@CurrentIteration"
+
+# Mirrors of `backlog`'s limits and reasons (a test holds them equal), so this module imports nothing of the Backlog.
+ISSUES_MAX = 100
+REFS_MAX = 100
+TITLE_MAX = 200
+UNKNOWN_TRUNCATED = "the list is longer than GitHub returned"
+UNKNOWN_BAD = "a blocker could not be read"
+PREDECESSOR = "System.LinkTypes.Dependency-Reverse"
+SUCCESSOR = "System.LinkTypes.Dependency-Forward"
+CLOSED_CATEGORIES = ("Completed", "Removed")
+TAGS_READ_MAX = 4096  # characters of an item's `System.Tags` read
+REPLY_ITEMS_MAX = 1000  # the most items of a reply read: a batch holds at most 101, so more is hostile
+
+WEB_URL = re.compile(r"(?:https://[A-Za-z0-9.-]{1,253}|http://127\.0\.0\.1:[0-9]{1,5})/(?:[^/\s?#]{1,255}/){1,2}"
+                     r"_workitems/edit/([1-9][0-9]{0,9})")
+RELATION_URL = re.compile(r"https://([A-Za-z0-9.-]{1,253})/(?:[^/\s?#]{1,255}/){0,3}_apis/wit/(?i:workitems)/"
+                          r"([1-9][0-9]{0,9})")
+URL_MAX = 2048
+# The run id grammar of `claims_boards.CLAIM_LINE` (a test holds them equal).
+RUN_GRAMMAR = r"[0-9]{8}-[0-9]{4}-[a-z0-9]+(?:-[a-z0-9]+)*"
+UNKNOWN_CLAIM: Mapping[str, str] = MappingProxyType({"by": "unknown", "run": "", "phase": "unknown", "updated": ""})
 
 _TAG_TEXT = (f"must be text of at most {TAG_MAX} characters with no ';', no control character and no leading or "
              "trailing space")
@@ -191,3 +214,142 @@ def lane_of(policy: AzureBoardsPolicy, issues_policy: IssuePolicy, lanes: Sequen
         if fold(name) == fold(kind) and lane in lanes:
             return lane
     return issues_policy.sync_lane if issues_policy.sync_lane in lanes else None
+
+
+def relation_number(url: object, host: str) -> str | None:
+    """The work item number a relation's `url` names, when it is a work item URL on `host` (compared without case)."""
+    if not isinstance(url, str) or len(url) > URL_MAX:
+        return None
+    found = RELATION_URL.fullmatch(url)
+    if found is None or found.group(1).casefold() != str(host).casefold():
+        return None
+    return found.group(2)
+
+
+def _items(reply: object) -> list:
+    """The items of a `workitemsbatch` reply (`None` items kept: the reply omits an unreadable one), never raising."""
+    value = reply.get("value") if isinstance(reply, dict) else None
+    return value[:REPLY_ITEMS_MAX] if isinstance(value, list) else []
+
+
+def _dependencies(row: dict) -> tuple[list[tuple[str, object]], bool]:
+    """A row's Predecessor and Successor relations as `(relation, url)`, at most `REFS_MAX` of them, and whether
+    there were more."""
+    relations = row.get("relations")
+    found = [(rel["rel"], rel.get("url")) for rel in (relations[:REPLY_ITEMS_MAX] if isinstance(relations, list) else [])
+             if isinstance(rel, dict) and rel.get("rel") in (PREDECESSOR, SUCCESSOR)]
+    return found[:REFS_MAX], len(found) > REFS_MAX
+
+
+def linked_outside(reply: object, wanted: Sequence[str], host: str) -> list[str]:
+    """The numbers the reply's items name as a Predecessor or Successor that are not in `wanted`: first-seen order,
+    deduplicated, uncut (the caller reads the first `PREDECESSORS_MAX`). Never raises."""
+    inside = set(wanted)
+    out: dict[str, None] = {}
+    for row in _items(reply):
+        if not isinstance(row, dict):
+            continue
+        for _, url in _dependencies(row)[0]:
+            number = relation_number(url, host)
+            if number is not None and number not in inside:
+                out.setdefault(number)
+    return list(out)
+
+
+def _title(value: object) -> str:
+    """A title fit to show: printable, one line, at most `TITLE_MAX` characters. It is only ever shown."""
+    if not isinstance(value, str):
+        return ""
+    line = " ".join("".join(ch if ch.isprintable() else " " for ch in unicodedata.normalize("NFC", value)).split())
+    return line if len(line) <= TITLE_MAX else line[: TITLE_MAX - 1] + "…"
+
+
+def _tags(fields: dict) -> list[str]:
+    text = fields.get("System.Tags")
+    return [tag.strip() for tag in text[:TAGS_READ_MAX].split(";") if tag.strip()] if isinstance(text, str) else []
+
+
+def _readable(row: object, wanted: set[str], categories: Mapping[str, Mapping[str, str]], seen: set[str]) -> tuple | None:
+    """`(number, fields, type, category)` of one reply row, or `None` when the row cannot be a card."""
+    if not isinstance(row, dict):
+        return None
+    ident, fields = row.get("id"), row.get("fields")
+    if isinstance(ident, bool) or not isinstance(ident, int) or not isinstance(fields, dict):
+        return None
+    number = str(ident)
+    kind, state = fields.get("System.WorkItemType"), fields.get("System.State")
+    if number not in wanted or number in seen or not isinstance(kind, str) or fold(kind) not in categories:
+        return None
+    seen.add(number)
+    states = categories[fold(kind)]
+    return number, fields, kind, states.get(fold(state)) if isinstance(state, str) else None
+
+
+def entries(policy: AzureBoardsPolicy, issues_policy: IssuePolicy, lanes: Sequence[str], reply: object,
+            wanted: Sequence[str], categories: Mapping[str, Mapping[str, str]], others: Mapping[str, str], host: str,
+            web_url: Callable[[str], str]) -> list[dict]:
+    """The Backlog's entries for a `workitemsbatch` reply, in `wanted`'s order. A row that is not a readable, open
+    item of a known type with a lane is dropped. `categories` maps a folded type to `{folded state: category}` and
+    `others` a linked number outside the list to "open" or "closed". Never raises on a malformed reply."""
+    ask, seen = set(wanted), set()
+    readable = {}
+    for row in _items(reply):
+        found = _readable(row, ask, categories, seen)
+        if found is not None:
+            readable[found[0]] = (row, *found[1:])
+    closed = {number: category in CLOSED_CATEGORIES for number, (_, _, _, category) in readable.items()}
+    epics = {fold(kind) for kind in policy.epic_types}
+    marker = fold(policy.in_progress_tag) if policy.in_progress_tag else None
+    out = []
+    for number in wanted:
+        if number not in readable or closed[number]:
+            continue
+        row, fields, kind, _ = readable[number]
+        tags = _tags(fields)
+        lane = lane_of(policy, issues_policy, lanes, kind, tags)
+        if lane is None:
+            continue
+        blocked_by: list[dict] = []
+        blocks: list[dict] = []
+        dependencies, cut = _dependencies(row)
+        note = ""
+        for rel, url in dependencies:
+            linked = relation_number(url, host)
+            if linked in closed:
+                state = "closed" if closed[linked] else "open"
+            else:
+                state = others.get(linked) if linked is not None else None
+            if state not in ("open", "closed"):
+                note = UNKNOWN_BAD
+                continue
+            (blocked_by if rel == PREDECESSOR else blocks).append({"number": linked, "state": state, "repo": None})
+        if cut and not note:
+            note = UNKNOWN_TRUNCATED
+        try:
+            url = web_url(number)
+        except Exception:
+            url = ""
+        out.append({
+            "number": number, "title": _title(fields.get("System.Title")), "lane": lane,
+            "in_progress": marker is not None and marker in {fold(tag) for tag in tags},
+            "url": url if isinstance(url, str) else "", "blocked_by": blocked_by, "blocks": blocks,
+            "deps_complete": note == "", "deps_note": note, "epic": fold(kind) in epics, "claim": None})
+    return out
+
+
+_CLAIM_KEYS = {"by", "run", "phase", "updated"}
+_PHASE = re.compile(r"[a-z][a-z0-9_-]{0,39}", re.ASCII)
+_UPDATED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC", re.ASCII)
+_RUN = re.compile(RUN_GRAMMAR, re.ASCII)
+
+
+def cached_claim(value: object) -> dict:
+    """A cached claim, checked again as untrusted input (the cache file can be edited): a dict of exactly `by`, `run`,
+    `phase` and `updated` that each pass the grammar `claims_boards` writes, else a copy of `UNKNOWN_CLAIM`."""
+    if isinstance(value, dict) and set(value) == _CLAIM_KEYS and all(isinstance(v, str) for v in value.values()):
+        by, run, phase, updated = value["by"], value["run"], value["phase"], value["updated"]
+        if (1 <= len(by) <= 100 and by.isprintable() and "@" not in by
+                and (run == "" or _RUN.fullmatch(run)) and _PHASE.fullmatch(phase)
+                and (updated in ("", "unknown") or _UPDATED.fullmatch(updated))):
+            return {"by": by, "run": run, "phase": phase, "updated": updated}
+    return dict(UNKNOWN_CLAIM)
