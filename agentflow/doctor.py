@@ -441,29 +441,108 @@ def _ado_checks(cfg: Config, repo: Path) -> list[Check]:
     rows.extend(ado_scope_rows(conn, token, ado_needed_scopes(cfg.hosts), remote.repo if remote is not None else None))
     if cfg.hosts.forge == "azure_repos":
         rows.append(_git_auth_row(conn, token, repo))
-        ci_row = _ado_ci_row(cfg, conn, token, remote) if remote is not None else None
-        if ci_row is not None:
-            rows.append(ci_row)
+        names = [name for name, due in ((_CI_NAME, _ado_ci_due(cfg)), (_MERGE_NAME, _ado_merge_due(cfg))) if due]
+        if names and remote is not None:
+            from agentflow import ado_http
+
+            try:
+                guid, configs = _ado_configs(conn, token, remote)
+            except ado_http.AdoError as exc:
+                rows.extend(_ado_refusal(name, exc) for name in names)
+                return rows
+            for row in (_ado_ci_row(cfg, conn, token, guid, configs), _ado_merge_row(cfg, guid, configs)):
+                if row is not None:
+                    rows.append(row)
     return rows
 
 
 _CLASSIC = 1  # a build definition's `process.type` for a classic (designer) pipeline; 2 is a YAML one
 _CI_NAME = "ado ci checks"
+_MERGE_NAME = "ado merge method"
 
 
-def _ado_ci_row(cfg: Config, conn: Connection, token: str, remote: forge.Remote) -> Check | None:
+def _ado_ci_due(cfg: Config) -> bool:
+    return cfg.hosts.forge == "azure_repos" and cfg.verify.evidence == "ci" and bool(cfg.verify.ci_checks)
+
+
+def _ado_merge_due(cfg: Config) -> bool:
+    return cfg.hosts.forge == "azure_repos" and bool(cfg.ci.get("auto_merge"))
+
+
+def _ado_configs(conn: Connection, token: str, remote: forge.Remote) -> tuple[str | None, list[object]]:
+    """The repository's GUID and the project's branch policy configurations, read once for every row that needs them.
+    Raises `AdoError`."""
+    from agentflow import ado_http
+
+    reply = ado_http.request(conn, token, "GET", ["git", "repositories", remote.repo])
+    guid = reply.get("id") if isinstance(reply, dict) else None
+    return (guid if isinstance(guid, str) else None), list(ado_http.pages(conn, token, ["policy", "configurations"]))
+
+
+def _scope_holds(scopes: object, guid: str | None, ref: str) -> bool:
+    """Whether a configuration's scope covers `ref` on this repository: an exact (or unstated) match kind names the
+    branch itself, `prefix` a leading part of it; the repository is this one or unstated."""
+    if not isinstance(scopes, list):
+        return False
+    for scope in scopes:
+        if not isinstance(scope, dict) or scope.get("repositoryId") not in (guid, None):
+            continue
+        name = scope.get("refName")
+        if not isinstance(name, str):
+            continue
+        kind = scope.get("matchKind")
+        kind = kind.lower() if isinstance(kind, str) else "exact"  # Azure writes `Exact` and `Prefix`
+        if kind == "prefix":
+            if ref.lower().startswith(name.lower()):
+                return True
+        elif kind == "exact" and name.lower() == ref.lower():
+            return True
+    return False
+
+
+def _ado_merge_row(cfg: Config, guid: str | None, configs: list[object]) -> Check | None:
+    """`ado merge method`: whether the branch's merge-strategy policy lets a completion use `ci.merge_method`. Absent
+    unless the forge is Azure Repos and `ci.auto_merge` lists a lane. Pure over the configurations reply."""
+    from agentflow import auto_merge, azure_checks, ci_evidence
+
+    if not _ado_merge_due(cfg):
+        return None
+    base, method = cfg.project.fork_from, auto_merge.method(cfg)
+    ref = f"refs/heads/{base}"
+    for item in configs:
+        if not isinstance(item, dict) or item.get("isEnabled") is not True or item.get("isBlocking") is not True:
+            continue
+        kind, settings = item.get("type"), item.get("settings")
+        type_id = kind.get("id") if isinstance(kind, dict) else None
+        if not isinstance(type_id, str) or type_id.lower() != azure_checks.MERGE_STRATEGY_TYPE:
+            continue
+        if not isinstance(settings, dict) or not _scope_holds(settings.get("scope"), guid, ref):
+            continue
+        name = (ci_evidence._text(settings.get("displayName"))
+                or ci_evidence._text(kind.get("displayName")) or "Require a merge strategy")
+        allowed = azure_checks.allowed_methods(settings)
+        if allowed is None:
+            return Check(_MERGE_NAME, "warn", f"{name} on {base} could not be read",
+                         "check the branch policy in Azure DevOps")
+        if method in allowed:
+            return Check(_MERGE_NAME, "ok", f"{name} allows {method}")
+        return Check(_MERGE_NAME, "warn",
+                     f"{name} on {base} allows only {', '.join(sorted(allowed)) or 'none'}, so completing with "
+                     f"ci.merge_method {method} would be refused",
+                     f"set ci.merge_method to one of them, or allow {method} in the branch policy")
+    return Check(_MERGE_NAME, "ok", f"no merge strategy policy on {base}: every method is allowed")
+
+
+def _ado_ci_row(cfg: Config, conn: Connection, token: str, guid: str | None, configs: list[object]) -> Check | None:
     """`ado ci checks`: whether the builds `verify.ci_checks` names can stand in for verify. Absent unless the forge is
     Azure Repos and `verify.evidence` is `ci` with checks named. It warns about a check that only classic pipelines
     match (a classic build carries no source commit) and about a pipeline file `verify.ci_paths` does not cover. Reads
-    only (the repository, the branch policies, one build definition each); a failed read is a warning."""
+    only (one build definition each, on top of the shared policy read); a failed read is a warning."""
     from agentflow import ado_http, azure_checks, ci_evidence
 
-    if cfg.hosts.forge != "azure_repos" or cfg.verify.evidence != "ci" or not cfg.verify.ci_checks:
+    if not _ado_ci_due(cfg):
         return None
     try:
-        reply = ado_http.request(conn, token, "GET", ["git", "repositories", remote.repo])
-        guid = reply.get("id") if isinstance(reply, dict) else None
-        configs = ado_http.pages(conn, token, ["policy", "configurations"])
         ref = f"refs/heads/{cfg.project.fork_from}"
         kept: list[tuple[str, int]] = []  # each kept build policy: its display name and build definition id
         for item in configs:

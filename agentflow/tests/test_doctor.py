@@ -1211,3 +1211,116 @@ def test_ado_ci_row_makes_reads_only(tmp_cfg, repo, ado):
     assert any("definitions" in r["path"] for r in ado.requests)
     assert {r["method"] for r in ado.requests} <= {"GET", "POST"}
     assert [r["path"] for r in ado.requests if r["method"] == "POST"] == ["/contoso/Fabrikam/_apis/wit/wiql"]
+
+
+# ---------------------------------------------------------------- `ado merge method` (issue-159, Task 11)
+
+CONFIGS = "/contoso/Fabrikam/_apis/policy/configurations"
+STRATEGY = "Require a merge strategy"
+
+
+def _merge_row(tmp_cfg, repo, *, method="squash", auto_merge=("feature",), extra=None):
+    ci = {"merge_method": method, "auto_merge": list(auto_merge)}
+    patch = _patch(ci=ci, **(extra or {}))
+    cfg = load_config(tmp_cfg(patch))
+    rows = [c for c in run_checks(cfg, repo) if c.name == "ado merge method"]
+    assert len(rows) <= 1
+    return rows[0] if rows else None, cfg.project.fork_from
+
+
+def _strategy(ado, tmp_cfg, name=STRATEGY, **kw):
+    """Register a strategy policy on the pack's base branch (`kw` overrides `add_policy`'s arguments)."""
+    state = _ci_state(ado)
+    branch = load_config(tmp_cfg(_patch())).project.fork_from
+    state.add_policy(name, kind="strategy", **{"branch": branch, **kw})
+    return state
+
+
+def test_ado_merge_row_ok_without_policy(tmp_cfg, repo, ado):
+    _ci_state(ado)
+    row, base = _merge_row(tmp_cfg, repo)
+    assert row.status == "ok" and row.detail == f"no merge strategy policy on {base}: every method is allowed"
+
+
+def test_ado_merge_row_ok_when_allowed(tmp_cfg, repo, ado):
+    _strategy(ado, tmp_cfg, settings={"allowSquash": True, "allowNoFastForward": False})
+    row, _ = _merge_row(tmp_cfg, repo)
+    assert row.status == "ok" and row.detail == f"{STRATEGY} allows squash"
+
+
+def test_ado_merge_row_warns_naming_policy_and_methods(tmp_cfg, repo, ado):
+    _strategy(ado, tmp_cfg, settings={"allowSquash": False, "allowNoFastForward": True, "allowRebase": True})
+    row, base = _merge_row(tmp_cfg, repo)
+    assert row.status == "warn"
+    assert row.detail == (f"{STRATEGY} on {base} allows only merge, rebase, so completing with ci.merge_method squash "
+                          "would be refused")
+    assert row.fix == "set ci.merge_method to one of them, or allow squash in the branch policy"
+
+
+def test_ado_merge_row_names_none_when_nothing_is_allowed(tmp_cfg, repo, ado):
+    _strategy(ado, tmp_cfg, settings={"allowSquash": False, "allowNoFastForward": False})
+    row, base = _merge_row(tmp_cfg, repo)
+    assert row.status == "warn" and f"on {base} allows only none, so" in row.detail
+
+
+def test_ado_merge_row_unreadable_settings_warn(tmp_cfg, repo, ado):
+    _strategy(ado, tmp_cfg, settings={"weird": 1})
+    row, base = _merge_row(tmp_cfg, repo)
+    assert row.status == "warn" and row.detail == f"{STRATEGY} on {base} could not be read"
+
+
+@pytest.mark.parametrize("kw", [
+    {"branch": "release"},
+    {"repository": "11111111-0000-4000-8000-000000000000"},
+    {"enabled": False},
+    {"blocking": False},
+])
+def test_ado_merge_row_ignores_other_branch_repo_disabled_nonblocking(tmp_cfg, repo, ado, kw):
+    _strategy(ado, tmp_cfg, settings={"allowSquash": False, "allowNoFastForward": True}, **kw)
+    row, base = _merge_row(tmp_cfg, repo)
+    assert row.status == "ok" and row.detail == f"no merge strategy policy on {base}: every method is allowed"
+
+
+def test_ado_merge_row_prefix_scope_matches(tmp_cfg, repo, ado):
+    scope = [{"repositoryId": fake_ado.REPO_ID, "refName": "refs/heads/", "matchKind": "prefix"}]
+    _strategy(ado, tmp_cfg, settings={"allowSquash": False, "allowNoFastForward": True, "scope": scope})
+    row, _ = _merge_row(tmp_cfg, repo)
+    assert row.status == "warn" and "allows only merge" in row.detail
+
+
+@pytest.mark.parametrize("kind, ref", [("Exact", None), ("Prefix", "refs/heads/"), ("EXACT", None)])
+def test_ado_merge_row_match_kind_is_case_blind(tmp_cfg, repo, ado, kind, ref):
+    base = load_config(tmp_cfg(_patch())).project.fork_from
+    scope = [{"repositoryId": fake_ado.REPO_ID, "refName": ref or f"refs/heads/{base}", "matchKind": kind}]
+    _strategy(ado, tmp_cfg, settings={"allowSquash": False, "allowNoFastForward": True, "scope": scope})
+    row, _ = _merge_row(tmp_cfg, repo)
+    assert row.status == "warn" and "allows only merge" in row.detail
+
+
+def test_ado_merge_row_absent_without_auto_merge(tmp_cfg, repo, ado):
+    _strategy(ado, tmp_cfg, settings={"allowSquash": False, "allowNoFastForward": True})
+    row, _ = _merge_row(tmp_cfg, repo, auto_merge=())
+    assert row is None
+    assert not [r for r in ado.requests if "policy" in r["path"]]
+
+
+def test_ado_merge_row_failed_read_warns(tmp_cfg, repo, ado):
+    _ci_state(ado)
+    ado.reply("GET", CONFIGS, 500, {"message": fake_ado.SENTINEL})
+    row, _ = _merge_row(tmp_cfg, repo)
+    assert row.status == "warn" and not fake_ado.leaks(row.detail, row.fix)
+
+
+def test_ado_merge_row_cleans_hostile_name(tmp_cfg, repo, ado):
+    _strategy(ado, tmp_cfg, name="evil\x1b[31m\nred", settings={"allowSquash": False, "allowNoFastForward": True})
+    row, _ = _merge_row(tmp_cfg, repo)
+    assert row.status == "warn" and "\x1b" not in row.detail and "\n" not in row.detail and "evil" in row.detail
+
+
+def test_ado_rows_share_one_configurations_read(tmp_cfg, repo, ado):
+    _ci_state(ado).add_policy("ci")
+    patch = _patch(ci={"auto_merge": ["feature"]}, verify={"evidence": "ci", "ci_checks": ["ci"]})
+    rows = {c.name: c for c in run_checks(load_config(tmp_cfg(patch)), repo)}
+    assert rows["ado ci checks"].status == "ok" and rows["ado merge method"].status == "ok"
+    reads = [r for r in ado.requests if r["method"] == "GET" and r["path"] == CONFIGS]
+    assert len(reads) == 1

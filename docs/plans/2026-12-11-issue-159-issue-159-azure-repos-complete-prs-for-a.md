@@ -552,22 +552,22 @@ Expected: PASS (D11). If one fails, fix the engine module it names, rerun, and r
   - `_ado_merge_row(cfg, guid, configs) -> Check | None` — pure over the reply; absent unless the forge is `azure_repos` and `ci.auto_merge` is non-empty. A policy counts when `isEnabled is True`, `isBlocking is True`, `type.id.lower() == MERGE_STRATEGY_TYPE`, and a scope with `repositoryId` in `(guid, None)` and a `refName` equal to `refs/heads/{fork_from}` (`matchKind` `exact`, case-blind, or missing) or a prefix of it (`matchKind` `prefix`).
   - Texts (section 7): `ok` `f"no merge strategy policy on {fork_from}: every method is allowed"` or `f"{name} allows {method}"`; `warn` `f"{name} on {fork_from} allows only {', '.join(sorted(allowed)) or 'none'}, so completing with ci.merge_method {method} would be refused"`, fix `f"set ci.merge_method to one of them, or allow {method} in the branch policy"`; a policy whose `allowed_methods` is `None` → `warn` `f"{name} on {fork_from} could not be read"`; a failed read → `_ado_refusal(_MERGE_NAME, exc)`. `name` is `ci_evidence._text(settings.get("displayName")) or _text(type.displayName) or "Require a merge strategy"`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_ado_merge_row_ok_without_policy`, `test_ado_merge_row_ok_when_allowed`, `test_ado_merge_row_warns_naming_policy_and_methods`, `test_ado_merge_row_ignores_other_branch_repo_disabled_nonblocking` (parametrized), `test_ado_merge_row_prefix_scope_matches`, `test_ado_merge_row_absent_without_auto_merge`, `test_ado_merge_row_failed_read_warns`, `test_ado_merge_row_cleans_hostile_name` (a name with `\x1b[31m` and a newline), `test_ado_rows_share_one_configurations_read` (with `verify.evidence: ci` and `ci.auto_merge` both set, exactly one `GET policy/configurations`), and the existing `ado ci` tests unchanged.
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py -k ado --import-mode=prepend -q`
 Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement** the Interfaces above; `_ado_checks` calls `_ado_configs` only when at least one of the two rows is due, and on `AdoError` appends `_ado_refusal(name, exc)` for each due row.
+- [x] **Step 3: Implement** the Interfaces above; `_ado_checks` calls `_ado_configs` only when at least one of the two rows is due, and on `AdoError` appends `_ado_refusal(name, exc)` for each due row.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run: the Step 2 command. Expected: PASS. `uvx ruff@0.17.4 check .`.
 
-- [ ] **Step 5: Commit** ("Warn in doctor when Azure's merge strategy policy forbids ci.merge_method")
+- [x] **Step 5: Commit** ("Warn in doctor when Azure's merge strategy policy forbids ci.merge_method")
 
 **Depends on:** Task 1, Task 3
 
