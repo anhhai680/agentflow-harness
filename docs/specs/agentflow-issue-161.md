@@ -103,10 +103,13 @@ whether the claim went stale; the person setting agentflow up in an Azure Repos 
 Every reader that checks `cfg.issues.sync_label` today (`_synced`, `_taken_now`, `snapshot`'s `issues_note`,
 `dashboard.py`'s Backlog filtering) asks it instead, so a GitHub pack reads exactly the same key.
 
-**The fingerprint.** `issues_label` holds, for Boards, `boards:` plus the first 16 hex digits of the sha-256 of the
-WIQL text (C1 `fingerprint`). `_synced` shows the cache only while the fingerprint equals the current one, so a
-changed filter (types, area, iteration, team, tag) drops the old list at once, as a changed `sync_label` does on
-GitHub.
+**The fingerprint.** `issues_label` holds, for Boards, the cache key: `fingerprint(wiql(policy, "project", ()))`, that
+is `boards:` plus the first 16 hex digits of the sha-256 of the pack's filter written with a fixed project stand-in
+(`"project"`) and no closed states (C1). It is not the fingerprint of the query that was sent, because that one needs
+the project from `origin` and the closed states from a reply, which `_synced(cfg, state)` (no repository, no network)
+cannot rebuild. `read_cards` returns this cache key, and `_synced` recomputes it from `cfg` alone and shows the cache
+only while the two are equal, so a changed filter (types, area, iteration, team, tag) drops the old list at once, as a
+changed `sync_label` does on GitHub.
 
 A failure (an `AdoError`, `OSError`, `ValueError`, a refused grammar) keeps the last list and sets the note
 `Azure Boards not updated: <reason>` (`<reason>` is an `AdoError` kind or C8's fixed text, never a reply body). It
@@ -396,6 +399,7 @@ def wiql(policy: AzureBoardsPolicy, project: str, closed_states: Sequence[str]) 
     # reply: a name that fails type_problem is left out of NOT IN (no error; the batch's category filter still drops
     # its items), the rest are deduplicated (folded) and kept in the order given
 def fingerprint(query: str) -> str: ...                                # "boards:" + the first 16 hex digits of sha-256(query, UTF-8)
+def cache_key(policy: AzureBoardsPolicy) -> str: ...                   # fingerprint(wiql(policy, "project", ())); cfg alone, no network; ValueError as wiql
 def lane_of(policy, issues_policy, lanes: Sequence[str], kind: str, tags: Sequence[str]) -> str | None: ...
     # section 3's order: tag_lanes, then type_lanes, then issues.sync_lane; a target lane not in `lanes` is skipped
 def linked_outside(reply: object, wanted: Sequence[str], host: str) -> list[str]: ...
@@ -442,7 +446,7 @@ class AzureTracker:
         # (C9) of at most backlog.REFS_MAX ids (more is deps_note UNKNOWN_TRUNCATED); raises AdoError for the item
         # or its states, while a failed linked-items batch is deps_note UNKNOWN_BAD
     def read_cards(self) -> tuple[list[dict], str, str]: ...
-        # sections 2-3 without the comment read: (entries, fingerprint, note), every claim None; ValueError (C8's
+        # sections 2-3 without the comment read: (entries, cache_key(policy), note), every claim None; ValueError (C8's
         # grammar text, or D2's text when sync_tag is "") before any request; raises AdoError
 
 def sync(cfg, repo) -> tuple[list[dict], str, str]: ...
@@ -774,7 +778,7 @@ sentinel token.
 | D15 | The seven new keys are `_PROTECTED_KEYS` entries, edited by hand like A6's (A6 D15). |
 | D16 | `boards_keys` runs only with Azure DevOps on (proposal D24), for A6's keys and the new ones alike. |
 | D17 | The progress comments are read only with `backlog.claims` on; with claims off the tag is a marker and the card says so. |
-| D18 | The Boards cache is keyed by a fingerprint of the WIQL text, so a changed filter drops the old list at the next read. |
+| D18 | The Boards cache is keyed by `cache_key(policy)`, the fingerprint of the pack's WIQL filter with a fixed project stand-in and no closed states, so a changed filter drops the old list at the next read and `_synced` can recompute the key from `cfg` alone. (Resolved Q3) |
 
 ## Open Questions
 
@@ -788,6 +792,13 @@ None open.
   `backlog_writes` is the runner's in-run commit path and needs a run.
 - **Q2 — Work items outside the module lane.** Import adds only module-lane items; the others stay Backlog cards and
   each is named in a skip note (section 6, D12), as the Board's "Add to backlog" already refuses them.
+
+**Resolved (2026-12-11, human answer while planning, as recommended)**
+
+- **Q3 — What the Boards cache key covers.** `cache_key(policy) = fingerprint(wiql(policy, "project", ()))`: the pack's
+  filter with a fixed project stand-in and no closed states. `read_cards` returns it and `_synced` recomputes it from
+  `cfg` alone (it has no repository and no network), so a changed type, area, iteration, team or tag still drops the
+  list at once (section 1, C1, C2, D18). Reading the project from `origin` and caching the closed states was refused.
 
 **Resolved (2026-12-11, API review)**
 
