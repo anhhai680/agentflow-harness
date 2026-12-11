@@ -340,6 +340,7 @@ items:
     status: ready
     spec: docs/specs/agentflow-invariant-checks.md
   - id: feature-map
+    plan: docs/plans/2026-12-11-feature-map-feature-map.md
     title: "Feature map: docs/feature-map.md of operator-facing capabilities, checked against flow.py's subcommands"
     lane: feature
     status: ready
