@@ -486,6 +486,33 @@ With `autonomy.residual_findings: issue` (the engine's default for a pack with n
 
 **Conformance and auto-merge.** A filed finding was never approved by a person, so the conformance audit reports the obligations it touches as missed (as it does for a carried finding), and `ci.auto_merge` skips the merge with `findings_filed`: you read the issues and merge the PR yourself.
 
+### Verify proof
+
+The verify step's `signals.verification` is the model's own account, so the runner checks it before the step finishes (`verify_proof.py` holds the pure checks, `proof_lane.py` runs them; the spec is `docs/specs/agentflow-verify-proof.md`). It runs only for the verify step, once its result is `done` and its gates passed, and it never stops the step: blocking is the `proven` obligation's job at `finish`.
+
+**What is checked against what.** Each claim ends as `backed`, `unproven` (with a fixed reason) or `unchecked`:
+
+- A gate line (`gates[i]`) is `backed` when the run's latest result for that gate on the verified tree (the tree its last gate run passed on, a reused result included) has the same pass/fail as the line.
+- A criterion with `gate` is `backed` when that gate passed (not skipped) on the verified tree and the criterion says `passed: true`.
+- A criterion with `cmd` is `backed` when a Bash call in this step's own transcript has exactly that command (whitespace runs collapsed, nothing else rewritten), a result with no error, and no `Edit`, `Write`, `MultiEdit` or `NotebookEdit` call after it. A criterion that says `passed: false` is `backed` when the matching result is an error. Sub-agent calls count. The transcript is untrusted input: an oversized line or a non-object line is skipped, and one over 64 MiB is cut off, after which a claim not yet backed is `unproven` ("transcript too large to check").
+- A criterion with `ran: false` is not checked, and is not "ran and passed" either.
+
+**The binding rule.** A criterion that ran names exactly one `gate` or `cmd`; `number` ties it to a numbered success criterion of the spec (the top-level `1.` items under `## Success criteria`, read at the run's fork commit) and `feature` to a feature id the runner listed. A numbered criterion or a touched feature is accounted for by a backed (or unchecked) criterion that ran and passed, or by a `not_verified` gap with a reason. A spec with no numbered list has no numbered criteria (the event says `numbered: 0`); the doubt review's `spec_review` prompt asks for a numbered list at `define`.
+
+**The feature map.** With `verify.feature_map` set (a repository-relative path, such as `docs/feature-map.md`; off by default), the verify prompt's `{features}` line lists each feature whose Code links the branch touched, with its "See it work" text, and each must be accounted for. It is read at the fork commit, never from a work tree, and an unreadable map gives no block and a `feature_map_unread` event. `validate` errors on an absolute path or a `..` segment and warns when the file is missing from the base branch or holds no feature.
+
+**One reminder.** When a claim is `unproven`, or a number or touched feature is unaccounted for, the runner resumes the verify session once per step run (`result_reminded`, `kind: "proof"`) with a fixed prompt naming each claim by list and index and each missing number and id: run the command now and keep the claim, or move it to `not_verified` with the reason. No model text goes back in the prompt. If the tree changes in that turn, the gates run again and the check runs again on the new result.
+
+**The `verify_proof` event.** After the reminder (or when nothing was unbacked) the runner records one `verify_proof` event: `key`, `tree`, `agent`, `claims` (each `list`, `index`, `verdict`, `reason`), `criteria` (`numbered` and `missing`), `features` (`touched` and `missing`) and `reminded`. It holds no model text, and `agentflow status <run>` shows it.
+
+**`proven` and `policy.enforce`.** The engine's `proven` obligation (lanes `feature` and `bug`, `require: ["proof:verify"]`) is met when the latest `verify_proof` event has no `unproven` claim, nothing unaccounted for, and no code change since (the same staleness rule as `step:verify`); no event is `missing` ("verify left no proof check"). `unchecked` claims never fail it. It shows in the PR's Conformance section; under `policy.enforce: block` a miss stops `finish` with `conformance_failed`. A pack switches it off with `proven: null` under `policy.obligations`. With `verify.evidence: ci` the gate lines and `gate:` criteria are checked against the local results verify has (the affected tier); `gates:verify` keeps its `waiting_ci` rule.
+
+**The PR body.** A criterion line keeps its mark and gains `(unproven: <reason>)` or `(unchecked: <reason>)`; a gate line verify got wrong gets its own line; one line names the numbers and features still unaccounted for. Every model text stays a code span.
+
+**Codex.** When any session of the step ran on an agent other than Claude, the runner does not read that agent's commands, so every `cmd` claim is `unchecked`. Gate lines and `gate` criteria are still checked.
+
+**An accepted gap (V1).** A Bash command that edits files (`sed -i`, a redirect) is not seen by the edit-order rule, so a command run before such an edit still counts as run on the verified tree. The runner does not run smoke commands or read screenshots either.
+
 ## 9. Unattended runs and the module queue
 
 ```bash

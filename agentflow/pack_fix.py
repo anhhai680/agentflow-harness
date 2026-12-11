@@ -67,6 +67,7 @@ RETIRED: tuple[Retired, ...] = (
             "criterion in the spec and each verification command in the plan, name the test or command that ran and "
             "its result. A criterion nothing ran for is not verified: list it with the reason, never as met.\n"
             + _VERIFY_CONTRACT_NOW + "\n"
+            "{features}\n"
             "When you write the result again after a fix, keep `signals.verification` and update it for the fixed tree."
         ),
     ),
@@ -266,6 +267,14 @@ RETIRED: tuple[Retired, ...] = (
             "\"Success Criterion 7\", \"why\": \"needs a browser\"}]}}`."
         ),
         new=_VERIFY_CONTRACT_NOW,
+    ),
+    Retired(
+        id="spec_review-numbered-criteria",
+        file="spec_review.md",
+        retired_in="3.70",
+        detect="success criteria that are missing\n",
+        old="- success criteria that are missing\n",
+        new="- success criteria that are missing or not a numbered list under `## Success criteria`\n",
     ),
 )
 

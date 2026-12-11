@@ -494,25 +494,25 @@ git commit -m "Show proven and unproven marks in the PR's Verification section"
 
 **Depends on:** Task 5, Task 7, Task 8
 
-- [ ] **Step 1: Write the failing test** in `test_pack_fix.py`: `test_spec_review_numbered_criteria_retired` — an override of `spec_review.md` holding `- success criteria that are missing\n` is found and fixed to the new line.
+- [x] **Step 1: Write the failing test** in `test_pack_fix.py`: `test_spec_review_numbered_criteria_retired` — an override of `spec_review.md` holding `- success criteria that are missing\n` is found and fixed to the new line.
 
-- [ ] **Step 2: Run it to see it fail**
+- [x] **Step 2: Run it to see it fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pack_fix.py --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Make the changes.**
+- [x] **Step 3: Make the changes.**
   - `spec_review.md:21` becomes ``- success criteria that are missing or not a numbered list under `## Success criteria` ``. `Retired(id="spec_review-numbered-criteria", file="spec_review.md", retired_in=<the bumped version>, detect="success criteria that are missing\n", old="- success criteria that are missing\n", new="- success criteria that are missing or not a numbered list under `## Success criteria`\n")`.
   - Feature map entry (decision 10 and Resolved Q1 of the spec): id `verify-proof`, title "Check verify's evidence against what ran"; GitHub: the Verification section's `(unproven: …)`/`(unchecked: …)` marks and the not-accounted line; Files: `.agentflow/config.yaml` (`verify.feature_map`); See it work: the `verify_proof` event in `agentflow status <run>` and the `proven` line of the PR's Conformance section (needs a run), plus `bin/agentflow config show --effective verify` showing `feature_map`; Code: `feature_map.py`, `verification.py`, `conformance.py` (and `verify_proof.py`, `proof_lane.py`). `ship-pr` and `gates` are not edited.
   - Playbook §8 "Verify proof": what is checked against what, the binding rule, the one reminder, the `verify_proof` event fields, `proven` and `policy.enforce`, Codex claims `unchecked`, and the accepted V1 gap (a Bash command that edits files is not seen by the edit-order rule).
   - Version: raise `pyproject.toml` `version` and `pack.ENGINE_VERSION` to the next minor past `main` (`3.70` unless `main` moved on), rename `## [Unreleased]` to `## [<version>] - <today>` after adding under it, in `Added`: the proof check, the `proven` obligation, `verify.feature_map`; in `Changed`: the verify contract and spec review lines. Open a fresh empty `## [Unreleased]`. Set both `Retired` entries' `retired_in` to that version.
 
-- [ ] **Step 4: Run the tests and checks**
+- [x] **Step 4: Run the tests and checks**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pack_fix.py agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`
 Expected: PASS. Then `bin/agentflow validate` → `0 warnings`; `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/prompts/spec_review.md agentflow/pack_fix.py docs/feature-map.md docs/agentflow-playbook.md ARCHITECTURES.md CLAUDE.md CHANGELOG.md pyproject.toml agentflow/pack.py agentflow/tests/test_pack_fix.py

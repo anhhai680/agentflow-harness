@@ -126,6 +126,23 @@ def test_verify_contract_retired(pack_repo_python):
     assert got.fixes[0].after.decode("utf-8") == engine("verify.md") + "\nPack wording.\n"
 
 
+def test_spec_review_numbered_criteria_retired(pack_repo_python):
+    entry = next(e for e in pack_fix.RETIRED if e.id == "spec_review-numbered-criteria")
+    assert (entry.file, entry.retired_in) == ("spec_review.md", "3.70")
+    assert "- success criteria that are missing or not a numbered list under `## Success criteria`\n" in engine("spec_review.md")
+    assert entry.old not in engine("spec_review.md")
+    old = engine("spec_review.md").replace(entry.new, entry.old)
+    assert "- success criteria that are missing\n" in old
+    put(pack_repo_python, "spec_review.md", old + "\nPack wording.\n")
+    got = found(pack_repo_python)
+    assert len(got.issues) == 1
+    issue = got.issues[0]
+    assert (issue.level, issue.path, issue.fixable) == ("warning", "prompts/spec_review.md", True)
+    assert "spec_review-numbered-criteria" in issue.message and "3.70" in issue.message
+    assert len(got.fixes) == 1
+    assert got.fixes[0].after.decode("utf-8") == engine("spec_review.md") + "\nPack wording.\n"
+
+
 def test_a_whole_old_verify_prompt_fixes_to_the_engines(pack_repo_python):
     old = engine("verify.md")
     for entry in pack_fix.RETIRED:
