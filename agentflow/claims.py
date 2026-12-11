@@ -438,7 +438,7 @@ def survey(cfg: Config, repo: Path, seen: Mapping[str, Claim] | None = None) -> 
         if not enabled(cfg, repo):
             return {}, OFF.format(why="this clone has no origin remote")
         return list_remote(cfg, repo, seen), ""
-    except Exception as exc:  # noqa: BLE001 - a Board refresh or a queue tick must not die on origin
+    except Exception as exc:
         return None, one_line(UNREAD.format(error=one_line(exc) or type(exc).__name__))
 
 

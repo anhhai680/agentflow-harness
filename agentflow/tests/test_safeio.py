@@ -67,7 +67,7 @@ def _in_time(fn, seconds: float = 5.0):
     def go():
         try:
             box["value"] = fn()
-        except BaseException as exc:  # noqa: BLE001 - the test inspects it
+        except BaseException as exc:
             box["value"] = exc
 
     thread = threading.Thread(target=go, daemon=True)

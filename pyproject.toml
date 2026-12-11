@@ -23,4 +23,4 @@ cache-keys = [{ file = "pyproject.toml" }, { file = "agentflow/**/*" }]
 
 # Lint: `ruff check .` (CI runs it). Correctness rules only; formatting is not enforced.
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = ["E4", "E7", "E9", "F", "RUF100"]

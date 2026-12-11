@@ -1,0 +1,609 @@
+"""The engine's prose invariants (CLAUDE.md, "Invariants") as tests.
+
+Check A: the engine process imports the stdlib and pyyaml only; the parser worker imports the stdlib
+and tree-sitter only. Reachability is computed from the AST of every engine file, so a lazy import
+inside a function or an `if TYPE_CHECKING:` block counts like a module-level one.
+"""
+import ast
+import copy
+import io
+import json
+import re
+import sys
+import tokenize
+import tomllib
+from pathlib import Path
+from typing import NamedTuple
+
+from agentflow import config_edit, layers
+
+REPO = Path(__file__).resolve().parents[2]
+ENGINE = REPO / "agentflow"
+BASELINE = ENGINE / "tests" / "fixtures" / "invariants" / "baseline.json"
+WORKER = "graph_worker.py"
+STDLIB = set(sys.stdlib_module_names)
+
+
+class Import(NamedTuple):
+    line: int
+    top: str  # the absolute import's top-level name; "" for a relative import
+    siblings: tuple[str, ...]  # the sibling files it loads ("lanes.py")
+
+
+def _sources(engine: Path) -> dict[str, str]:
+    return {p.name: p.read_text(encoding="utf-8") for p in sorted(engine.glob("*.py"))}
+
+
+def _from_agentflow(parts: list[str], aliases: list[str], names: set[str]) -> tuple[str, ...]:
+    """The siblings of `agentflow.<parts>` (a dotted path) or of `from agentflow import <aliases>`."""
+    if parts:
+        return (f"{parts[0]}.py",) if f"{parts[0]}.py" in names else ()
+    return tuple(f"{a}.py" for a in aliases if f"{a}.py" in names)
+
+
+def _is_dynamic_import(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    f = node.func
+    return (isinstance(f, ast.Attribute) and f.attr == "import_module"
+            and isinstance(f.value, ast.Name) and f.value.id == "importlib") or (
+        isinstance(f, ast.Name) and f.id in ("__import__", "import_module"))
+
+
+def _imports(text: str, names: set[str]) -> list[Import]:
+    found: list[Import] = []
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                parts = alias.name.split(".")
+                if parts[0] == "agentflow":
+                    sib = _from_agentflow(parts[1:2], [], names)
+                else:
+                    sib = (f"{parts[0]}.py",) if f"{parts[0]}.py" in names else ()
+                found.append(Import(node.lineno, parts[0], sib))
+        elif isinstance(node, ast.ImportFrom):
+            aliases = [a.name for a in node.names]
+            module = (node.module or "").split(".") if node.module else []
+            if node.level:
+                sib = _from_agentflow(module[:1], aliases, names)
+                found.append(Import(node.lineno, "", sib))
+            elif module and module[0] == "agentflow":
+                found.append(Import(node.lineno, "agentflow", _from_agentflow(module[1:2], aliases, names)))
+            elif module:
+                sib = (f"{module[0]}.py",) if f"{module[0]}.py" in names else ()
+                found.append(Import(node.lineno, module[0], sib))
+        elif _is_dynamic_import(node) and node.args and isinstance(node.args[0], ast.Constant) \
+                and isinstance(node.args[0].value, str):
+            parts = node.args[0].value.split(".")
+            if parts[0] == "agentflow":
+                sib = _from_agentflow(parts[1:2], [], names)
+            else:
+                sib = (f"{parts[0]}.py",) if f"{parts[0]}.py" in names else ()
+            found.append(Import(node.lineno, parts[0], sib))
+    return found
+
+
+def _dynamic_imports(text: str) -> list[int]:
+    return sorted(n.lineno for n in ast.walk(ast.parse(text)) if _is_dynamic_import(n)
+                  and not (n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str)))
+
+
+def _reach(sources: dict[str, str], entry: str) -> dict[str, tuple[str, ...]]:
+    names = set(sources)
+    chains: dict[str, tuple[str, ...]] = {entry: (entry,)}
+    queue = [entry]
+    while queue:
+        current = queue.pop(0)
+        sibs = sorted({s for imp in _imports(sources[current], names) for s in imp.siblings})
+        for sib in sibs:
+            if sib in chains or sib not in sources or (sib == WORKER and sib != entry):
+                continue
+            chains[sib] = chains[current] + (sib,)
+            queue.append(sib)
+    return chains
+
+
+def _chain(chain: tuple[str, ...]) -> str:
+    return " -> ".join(chain)
+
+
+def _rule1_hits(sources, reached) -> list[str]:
+    names = set(sources)
+    stems = {n[:-3] for n in names}
+    hits = []
+    for name in sorted(reached):
+        for imp in _imports(sources[name], names):
+            if imp.top == "" or imp.top in STDLIB or imp.top in ("yaml", "agentflow") or imp.top in stems:
+                continue
+            hits.append(
+                f"agentflow/{name}:{imp.line} imports `{imp.top}`, and {name} is loaded by the engine process "
+                f"({_chain(reached[name])}).\n"
+                "The engine runs on the stdlib and pyyaml only (CLAUDE.md, \"Invariants\"). Use the stdlib instead "
+                "(urllib.request,\njson, sqlite3). Code that needs a parser package belongs behind graph_worker.py, "
+                "the separate uv script.")
+    return hits
+
+
+def _dynamic_hits(sources, reached) -> list[str]:
+    return [f"agentflow/{name}:{line} imports a module whose name is not a constant, and {name} is loaded by the "
+            f"engine process ({_chain(reached[name])}). The engine runs on the stdlib and pyyaml only (CLAUDE.md, "
+            "\"Invariants\"), and this test can't see what that call loads: import the module by name."
+            for name in sorted(reached) for line in _dynamic_imports(sources[name])]
+
+
+def _rule2_hits(sources, engine_reached, worker_reached) -> list[str]:
+    return [f"agentflow/{name} is loaded by neither flow.py nor graph_worker.py. Every engine module is reached from "
+            "one of the two entries, so its imports can be checked (CLAUDE.md, \"Invariants\"): import it where it "
+            "is used, or delete it if nothing uses it."
+            for name in sorted(sources)
+            if name not in ("__init__.py", WORKER) and name not in engine_reached and name not in worker_reached]
+
+
+def _flow_header_dependencies(flow: str) -> list[str]:
+    lines, inside = [], False
+    for line in flow.splitlines():
+        if line.strip() == "# /// script":
+            inside = True
+        elif inside and line.strip() == "# ///":
+            break
+        elif inside:
+            lines.append(line[2:] if line.startswith("# ") else line.lstrip("#"))
+    return tomllib.loads("\n".join(lines)).get("dependencies", [])
+
+
+def _rule3_hits(pyproject: str, flow: str) -> list[str]:
+    declared = [("pyproject.toml's [project] dependencies", tomllib.loads(pyproject)["project"]["dependencies"]),
+                ("flow.py's script header dependencies", _flow_header_dependencies(flow))]
+    return [f"{what} are {json.dumps(deps)}, and the engine's must be exactly [\"pyyaml>=6\"] (CLAUDE.md, "
+            "\"Invariants\"). Remove the new entry and use the stdlib instead; code that needs a parser package "
+            "belongs behind graph_worker.py."
+            for what, deps in declared if deps != ["pyyaml>=6"]]
+
+
+def _rule4_hits(sources, worker_reached) -> list[str]:
+    names = set(sources)
+    stems = {n[:-3] for n in names}
+    hits = []
+    for name in sorted(worker_reached):
+        for imp in _imports(sources[name], names):
+            if (imp.top == "" or imp.top in STDLIB or imp.top.startswith("tree_sitter")
+                    or imp.top == "agentflow" or imp.top in stems):
+                continue
+            hits.append(
+                f"agentflow/{name}:{imp.line} imports `{imp.top}`, and {name} is loaded by the parser worker "
+                f"({_chain(worker_reached[name])}). The worker's script header declares only the tree-sitter "
+                "packages, so this import fails at run time (CLAUDE.md, \"Invariants\"). Use the stdlib here, or "
+                "move the code to a module only the engine process loads.")
+    return hits
+
+
+FIXES = {
+    "E402": "move the import to the top of the module, or into the function that needs it",
+    "E731": "write a `def`",
+    "BLE001": "catch the exceptions the call can raise",
+    "attr-defined": "check the attribute exists, or narrow the type with an isinstance check",
+    "arg-type": "pass the type the function declares, or convert the value first",
+}
+GENERIC_FIX = "change the code so the rule holds"
+
+_NOQA = re.compile(r"#\s*noqa(?::\s*([A-Za-z0-9,\s]+))?", re.IGNORECASE)
+_TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore(?:\[([^\]]*)\])?")
+_PRAGMA = re.compile(r"#\s*pragma:\s*no cover")
+_CODE = re.compile(r"[A-Za-z]+\d+")
+
+
+def _markers(text: str) -> list[tuple[int, str]]:
+    """(line, kind) of each suppression marker, read from COMMENT tokens only."""
+    found: list[tuple[int, str]] = []
+    for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+        if tok.type != tokenize.COMMENT:
+            continue
+        line = tok.start[0]
+        for m in _NOQA.finditer(tok.string):
+            codes = _CODE.findall(m.group(1) or "")
+            found += [(line, f"noqa:{c.upper()}") for c in codes] or [(line, "noqa:*")]
+        for m in _TYPE_IGNORE.finditer(tok.string):
+            codes = [c.strip() for c in (m.group(1) or "").split(",") if c.strip()]
+            found += [(line, f"type-ignore:{c}") for c in codes] or [(line, "type-ignore:*")]
+        if _PRAGMA.search(tok.string):
+            found.append((line, "pragma-no-cover"))
+    return found
+
+
+def _marker_files(engine: Path, repo: Path) -> dict[str, str]:
+    skip = engine.relative_to(repo).as_posix() + "/tests/fixtures/"
+    files = {}
+    for p in sorted(engine.rglob("*.py")):
+        rel = p.relative_to(repo).as_posix()
+        if not rel.startswith(skip):
+            files[rel] = p.read_text(encoding="utf-8")
+    return files
+
+
+def _marker_counts(files: dict[str, str]) -> dict[str, dict[str, int]]:
+    counts: dict[str, dict[str, int]] = {}
+    for path, text in files.items():
+        for _, kind in _markers(text):
+            counts.setdefault(path, {}).setdefault(kind, 0)
+            counts[path][kind] += 1
+    return counts
+
+
+def _load_baseline(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _spelling(kind: str) -> str:
+    if kind == "pragma-no-cover":
+        return "# pragma: no cover"
+    family, code = kind.split(":", 1)
+    if family == "noqa":
+        return "# noqa" if code == "*" else f"# noqa: {code}"
+    return "# type: ignore" if code == "*" else f"# type: ignore[{code}]"
+
+
+def _fix_clause(kind: str) -> str:
+    if kind == "pragma-no-cover":
+        return "for pragma: no cover, test the line"
+    family, code = kind.split(":", 1)
+    label = code if code != "*" else ("noqa" if family == "noqa" else "type: ignore")
+    return f"for {label}, {FIXES.get(code, GENERIC_FIX)}"
+
+
+def _suppression_hits(files: dict[str, str], baseline: dict[str, dict[str, int]]) -> list[str]:
+    hits = []
+    for path in sorted(files):
+        marks = _markers(files[path])
+        for kind in sorted({k for _, k in marks}):
+            lines = [line for line, k in marks if k == kind]
+            allowed = baseline.get(path, {}).get(kind, 0)
+            if len(lines) > allowed:
+                hits.append(
+                    f"{path}:{lines[-1]} adds `{_spelling(kind)}`; {path.rsplit('/', 1)[-1]} may hold {allowed} of "
+                    f"those and now holds {len(lines)}. Fix the code instead\n"
+                    f"of suppressing the rule (CLAUDE.md, \"Lint is required\"): {_fix_clause(kind)}.")
+    return hits
+
+
+def _tree(tmp_path, files):
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    return _sources(tmp_path)
+
+
+# --------------------------------------------------------------------------- synthetic trees
+
+def test_reach_follows_a_lazy_import_to_a_third_party_import(tmp_path):
+    sources = _tree(tmp_path, {"flow.py": "def f():\n    from agentflow import a\n", "a.py": "import requests\n"})
+    hits = _rule1_hits(sources, _reach(sources, "flow.py"))
+    assert len(hits) == 1
+    assert hits[0].startswith("agentflow/a.py:1 imports `requests`, and a.py is loaded by the engine process (flow.py -> a.py).")
+    assert "graph_worker.py, the separate uv script" in hits[0]
+
+
+def test_reach_follows_every_sibling_import_form(tmp_path):
+    flow = ("import agentflow.a\nfrom agentflow import b, VERSION\nfrom agentflow.c import x\n"
+            "from . import d\nfrom .e import y\nimport importlib\nimportlib.import_module(\"agentflow.f\")\n")
+    files = {"flow.py": flow} | {f"{n}.py": "" for n in "abcdef"}
+    sources = _tree(tmp_path, files)
+    assert set(_reach(sources, "flow.py")) == {"flow.py", "a.py", "b.py", "c.py", "d.py", "e.py", "f.py"}
+
+
+def test_a_guarded_import_still_counts(tmp_path):
+    guarded = "if TYPE_CHECKING:\n    import requests\ntry:\n    import numpy\nexcept ImportError:\n    pass\n"
+    sources = _tree(tmp_path, {"flow.py": "from agentflow import a\n", "a.py": guarded})
+    hits = _rule1_hits(sources, _reach(sources, "flow.py"))
+    assert len(hits) == 2
+    assert "`requests`" in hits[0] and "`numpy`" in hits[1]
+
+
+def test_a_worker_only_module_imported_by_flow_fails_rule_1(tmp_path):
+    sources = _tree(tmp_path, {"w.py": "import tree_sitter\n", WORKER: "from agentflow import w\n",
+                               "flow.py": "from agentflow import w\n"})
+    hits = _rule1_hits(sources, _reach(sources, "flow.py"))
+    assert len(hits) == 1
+    assert "agentflow/w.py:1 imports `tree_sitter`" in hits[0] and "graph_worker.py" in hits[0]
+
+
+def test_a_worker_only_module_importing_yaml_fails_rule_4(tmp_path):
+    sources = _tree(tmp_path, {WORKER: "from agentflow import w\n", "w.py": "import yaml\nimport tree_sitter_go\n",
+                               "flow.py": ""})
+    hits = _rule4_hits(sources, _reach(sources, WORKER))
+    assert len(hits) == 1
+    assert hits[0].startswith("agentflow/w.py:1 imports `yaml`, and w.py is loaded by the parser worker (graph_worker.py -> w.py).")
+
+
+def test_a_module_neither_entry_reaches_is_dead(tmp_path):
+    sources = _tree(tmp_path, {"flow.py": "", WORKER: "", "__init__.py": "", "orphan.py": ""})
+    hits = _rule2_hits(sources, _reach(sources, "flow.py"), _reach(sources, WORKER))
+    assert len(hits) == 1
+    assert hits[0].startswith("agentflow/orphan.py is loaded by neither flow.py nor graph_worker.py.")
+
+
+def test_a_non_constant_import_module_fails(tmp_path):
+    body = "import importlib\ndef f(n):\n    return importlib.import_module(n)\n"
+    sources = _tree(tmp_path, {"flow.py": "from agentflow import a\n", "a.py": body})
+    hits = _dynamic_hits(sources, _reach(sources, "flow.py"))
+    assert len(hits) == 1
+    assert hits[0].startswith("agentflow/a.py:3 imports a module whose name is not a constant")
+
+
+def test_a_second_dependency_fails_rule_3():
+    flow = "# /// script\n# dependencies = [\"pyyaml>=6\", \"rich\"]\n# ///\n"
+    hits = _rule3_hits("[project]\ndependencies = [\"pyyaml>=6\", \"requests\"]\n", flow)
+    assert len(hits) == 2
+    assert "pyproject.toml" in hits[0] and "flow.py" in hits[1]
+    ok = "# /// script\n# dependencies = [\"pyyaml>=6\"]\n# ///\n"
+    assert _rule3_hits("[project]\ndependencies = [\"pyyaml>=6\"]\n", ok) == []
+
+
+def test_marker_kinds():
+    text = ("x = 1  # noqa\ny = 2  # noqa: E731, F401\nz = 3  # type: ignore[attr-defined]\n"
+            "w = 4  # type: ignore\nif v:  # pragma: no cover\n")
+    assert _markers(text) == [(1, "noqa:*"), (2, "noqa:E731"), (2, "noqa:F401"), (3, "type-ignore:attr-defined"),
+                              (4, "type-ignore:*"), (5, "pragma-no-cover")]
+
+
+def test_a_marker_in_a_string_is_not_counted():
+    assert _markers('s = "# noqa: E731"\n"""# type: ignore"""\n') == []
+
+
+def test_a_new_noqa_fails():
+    text = "a = lambda: 1  # noqa: E731\nb = 2\nc = 3\nd = 4\ne = lambda: 5  # noqa: E731\n"
+    hits = _suppression_hits({"agentflow/a.py": text}, {"agentflow/a.py": {"noqa:E731": 1}})
+    assert hits == ["agentflow/a.py:5 adds `# noqa: E731`; a.py may hold 1 of those and now holds 2. Fix the code instead\n"
+                    "of suppressing the rule (CLAUDE.md, \"Lint is required\"): for E731, write a `def`."]
+
+
+def test_a_lowered_count_passes():
+    files = {"agentflow/a.py": "a = lambda: 1  # noqa: E731\n"}
+    assert _suppression_hits(files, {"agentflow/a.py": {"noqa:E731": 3}}) == []
+
+
+def test_a_new_file_with_a_marker_fails():
+    files = {"agentflow/tests/test_new.py": "x = f()  # type: ignore[arg-type]\n"}
+    hits = _suppression_hits(files, {})
+    assert len(hits) == 1
+    assert "agentflow/tests/test_new.py:1" in hits[0] and "may hold 0 of those and now holds 1" in hits[0]
+    assert "pass the type the function declares" in hits[0]
+
+
+def test_fixtures_are_not_counted(tmp_path):
+    for rel in ("agentflow/tests/fixtures/repos/x.py", "agentflow/a.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x = 1  # noqa\n", encoding="utf-8")
+    assert list(_marker_files(tmp_path / "agentflow", tmp_path)) == ["agentflow/a.py"]
+
+
+# --------------------------------------------------------------------------- the real tree
+
+def test_the_engine_process_imports_only_the_stdlib_and_yaml():
+    sources = _sources(ENGINE)
+    reached = _reach(sources, "flow.py")
+    assert "lanes.py" in reached and "graph_syntax.py" not in reached
+    hits = _rule1_hits(sources, reached) + _dynamic_hits(sources, reached)
+    assert not hits, "\n\n".join(hits)
+
+
+def test_every_engine_module_is_reached_by_an_entry():
+    sources = _sources(ENGINE)
+    hits = _rule2_hits(sources, _reach(sources, "flow.py"), _reach(sources, WORKER))
+    assert not hits, "\n\n".join(hits)
+
+
+def test_the_engine_declares_only_pyyaml():
+    hits = _rule3_hits((REPO / "pyproject.toml").read_text(encoding="utf-8"),
+                       (ENGINE / "flow.py").read_text(encoding="utf-8"))
+    assert not hits, "\n\n".join(hits)
+
+
+def test_suppression_markers_never_increase():
+    hits = _suppression_hits(_marker_files(ENGINE, REPO), _load_baseline(BASELINE)["suppressions"])
+    assert not hits, "\n\n".join(hits)
+
+
+def test_the_parser_worker_imports_only_the_stdlib_and_tree_sitter():
+    sources = _sources(ENGINE)
+    reached = _reach(sources, WORKER)
+    assert "graph_syntax.py" in reached
+    hits = _rule4_hits(sources, reached)
+    assert not hits, "\n\n".join(hits)
+
+
+# --------------------------------------------------------------------------- check B: config keys
+
+# Maps whose entries are named by the pack, so each one counts as a single key.
+OPEN_MAPS = frozenset({"gates", "gate_sets", "conditions", "phases", "record_step", "resolve_step", "retro_step",
+                       "prices", "models", "skills", "checkpoints", "route", "policy.obligations", "lanes"})
+Key = tuple[str, ...]
+SENTINEL = "<invariant-checks sentinel>"
+
+
+def _is_open(key: Key) -> bool:
+    return ".".join(key) in OPEN_MAPS or key[-1] in OPEN_MAPS
+
+
+def _config_keys(defaults: dict) -> dict[Key, bool]:
+    """Every key of the defaults in pre-order, mapped to whether it is walked (a non-empty mapping that is not open)."""
+    keys: dict[Key, bool] = {}
+
+    def walk(node: dict, prefix: Key) -> None:
+        for name, value in node.items():
+            key = prefix + (str(name),)
+            walked = isinstance(value, dict) and bool(value) and not _is_open(key)
+            keys[key] = walked
+            if walked:
+                walk(value, key)
+
+    walk(defaults, ())
+    return keys
+
+
+def _section_14(playbook: str) -> str:
+    lines, inside = [], False
+    for line in playbook.splitlines():
+        if line.startswith("## 14."):
+            inside = True
+        elif line.startswith("## 15."):
+            break
+        if inside:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+_BULLET = re.compile(r"^- `([^`]+)`")
+
+
+def _bullets(section: str) -> dict[str, str]:
+    """Each bullet's first backticked name -> the bullet's whole text (its line and continuation lines)."""
+    found: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for line in section.splitlines():
+        m = _BULLET.match(line)
+        if m:
+            current = found.setdefault(m.group(1), [])
+            current.append(line)
+        elif not line.strip() or line.startswith("#") or line.startswith("- "):
+            current = None
+        elif current is not None:
+            current.append(line)
+    return {name: "\n".join(parts) for name, parts in found.items()}
+
+
+def _undocumented(keys: dict[Key, bool], section: str) -> list[Key]:
+    bullets = _bullets(section)
+    documented: dict[Key, bool] = {}
+    children: dict[Key, list[Key]] = {}
+    for key in keys:
+        if len(key) > 1:
+            children.setdefault(key[:-1], []).append(key)
+
+    def own(key: Key) -> bool:
+        if f"`{'.'.join(key)}`" in section:
+            return True
+        for n in range(len(key) - 1, 0, -1):
+            text = bullets.get(".".join(key[:n]))
+            if text is not None:
+                return f"`{key[-1]}`" in text
+        return False
+
+    def ok(key: Key) -> bool:
+        if key not in documented:
+            documented[key] = own(key) or (keys[key] and ".".join(key) not in bullets
+                                           and all(ok(c) for c in children.get(key, [])))
+        return documented[key]
+
+    return [key for key in keys if not ok(key)]
+
+
+def _b1_message(key: Key) -> str:
+    name = ".".join(key)
+    return (f"config key `{name}` has no line in docs/agentflow-playbook.md §14 \"Pack reference\". Every config key\n"
+            f"ships with one (CLAUDE.md, \"Invariants\"): add `- \\`{name}\\`: <meaning>. <Protected. | The Settings\n"
+            "page may change it.>` in §14.")
+
+
+def _is_protected(defaults: dict, key: Key) -> bool:
+    copy_ = copy.deepcopy(defaults)
+    node = copy_
+    for part in key[:-1]:
+        node = node[part]
+    node[key[-1]] = SENTINEL
+    return bool(config_edit._protected_changes(defaults, copy_))
+
+
+def _settings_gaps(defaults: dict, keys: dict[Key, bool], form_keys: set[Key], user_keys: set[Key]) -> list[Key]:
+    def under(key: Key, held: set[Key]) -> bool:
+        return any(key[:n] in held for n in range(1, len(key) + 1))
+
+    return [key for key, walked in keys.items()
+            if not walked and not under(key, form_keys) and not under(key, user_keys)
+            and not _is_protected(defaults, key)]
+
+
+def _b2_message(key: Key) -> str:
+    name = ".".join(key)
+    return (f"config key `{name}` has no Settings field and is not protected. Every config key ships with a Settings "
+            "Form field or a `_PROTECTED_KEYS` entry (CLAUDE.md, \"Invariants\"): add a field for it in "
+            f"agentflow/config_edit.py's form sections, or add `{name}` to `_PROTECTED_KEYS` if only git may change it.")
+
+
+def test_open_maps_are_one_key():
+    keys = _config_keys({"gates": {"a": {"run": "x"}}, "agents": {"claude": {"prices": {"m": 1}, "cmd": "c"}},
+                         "policy": {"obligations": {"x": {}}, "enforce": "report"}})
+    assert list(keys) == [("gates",), ("agents",), ("agents", "claude"), ("agents", "claude", "prices"),
+                          ("agents", "claude", "cmd"), ("policy",), ("policy", "obligations"), ("policy", "enforce")]
+    assert keys[("gates",)] is False and keys[("agents", "claude")] is True
+
+
+def test_a_key_with_no_reference_line_fails():
+    keys = _config_keys({"queue": {"max_parallel": 2}})
+    hits = _undocumented(keys, "- `queue`: the queue.\n")
+    assert hits == [("queue", "max_parallel")]
+    assert _b1_message(hits[0]) == (
+        "config key `queue.max_parallel` has no line in docs/agentflow-playbook.md §14 \"Pack reference\". Every config key\n"
+        "ships with one (CLAUDE.md, \"Invariants\"): add `- \\`queue.max_parallel\\`: <meaning>. <Protected. | The Settings\n"
+        "page may change it.>` in §14.")
+
+
+def test_a_key_documented_only_in_its_ancestors_bullet_passes():
+    keys = _config_keys({"ci": {"fix_rounds": 1, "poll_s": 2}})
+    assert _undocumented(keys, "- `ci`: `fix_rounds` and `poll_s`.\n") == []
+
+
+def test_a_key_named_in_a_continuation_line_of_its_ancestors_bullet_passes():
+    keys = _config_keys({"ci": {"fix_rounds": 1, "poll_s": 2}})
+    assert _undocumented(keys, "- `ci`: `fix_rounds` and\n  `poll_s`.\n") == []
+    other = "- `ci`: `fix_rounds`.\n- `other`: `poll_s`.\n"
+    assert _undocumented(keys, other) == [("ci", "poll_s")]
+
+
+def test_only_the_nearest_ancestor_with_a_bullet_counts():
+    keys = _config_keys({"a": {"b": {"c": 1}}})
+    assert _undocumented(keys, "- `a`: `b` and `c`.\n- `a.b`: the b map.\n") == [("a", "b", "c")]
+
+
+def test_a_map_key_documented_through_its_children_passes():
+    keys = _config_keys({"slots": {"base": 1, "size": 2}})
+    assert _undocumented(keys, "- `slots.base`: x.\n- `slots.size`: y.\n") == []
+
+
+def test_a_key_protected_only_through_agents_name_passes():
+    defaults = {"agents": {"claude": {"command": "claude", "prices": {}}}}
+    keys = _config_keys(defaults)
+    assert _settings_gaps(defaults, keys, set(), set()) == [("agents", "claude", "prices")]
+
+
+def test_a_key_with_no_field_that_is_not_protected_fails():
+    defaults = {"ci": {"fix_rounds": 2, "sync_rounds": 3}}
+    keys = _config_keys(defaults)
+    gaps = _settings_gaps(defaults, keys, {("ci", "fix_rounds")}, set())
+    assert gaps == [("ci", "sync_rounds")]
+    assert "`ci.sync_rounds`" in _b2_message(gaps[0])
+    assert _settings_gaps(defaults, keys, {("ci",)}, set()) == []
+
+
+def test_a_user_key_passes():
+    defaults = {"dashboard": {"port": 1}}
+    assert _settings_gaps(defaults, _config_keys(defaults), set(), {("dashboard", "port")}) == []
+
+
+def _defaults() -> dict:
+    return layers.parse_config(layers.ENGINE_DEFAULTS.read_text(encoding="utf-8"))
+
+
+def test_every_config_key_has_a_pack_reference_line():
+    playbook = (REPO / "docs" / "agentflow-playbook.md").read_text(encoding="utf-8")
+    hits = [_b1_message(k) for k in _undocumented(_config_keys(_defaults()), _section_14(playbook))]
+    assert not hits, "\n\n".join(hits)
+
+
+def test_every_config_key_is_editable_or_protected(tmp_cfg):
+    form_keys = {tuple(f["key"]) for s in config_edit.form_fields(tmp_cfg())["sections"] for f in s["fields"]}
+    assert ("ci", "fix_rounds") in form_keys and ("agents", "claude", "models") in form_keys
+    user_keys = set(config_edit.USER_FIELD_KEYS)
+    defaults = _defaults()
+    allowed = set(_load_baseline(BASELINE)["settings_gaps"])
+    hits = [_b2_message(k) for k in _settings_gaps(defaults, _config_keys(defaults), form_keys, user_keys)
+            if ".".join(k) not in allowed]
+    assert not hits, "\n\n".join(hits)

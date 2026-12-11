@@ -144,7 +144,7 @@ class SizingLane:
                           reason=" ".join(sizing.reason_text(raw.get("reason")).split()), sizer_model=model,
                           files=files, security=security)
             return level
-        except Exception:  # noqa: BLE001 - a sizing failure never stops a run; only a sizer's edit does
+        except Exception:
             if stopping:
                 return None
             if not orphan_checked:  # never fall back past a sizer that may have changed the repository
@@ -158,7 +158,7 @@ class SizingLane:
             try:
                 if halted(self.run.refresh()["status"]):
                     return None
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             return level
 
@@ -175,7 +175,7 @@ class SizingLane:
             if to is None:
                 return
             self.run.emit("effort_escalated", key=sr.key, trigger=trigger, **{"from": sr.effort, "to": to})
-        except Exception:  # noqa: BLE001 - e.g. a level `effort.allowed` does not hold
+        except Exception:
             return
         sr.effort = to
 
@@ -295,7 +295,7 @@ class SizingLane:
             if not fell_back:  # a fallback is tried again on the next entry; its decisions still settle a cleared stop
                 self.run.emit("plan_sized", key=prefix, digest=digest, tasks=[t.n for t in todo])
             return "done"
-        except Exception:  # noqa: BLE001 - a sizing failure never stops a run; only a sizer's edit does
+        except Exception:
             if stopping or self._new_trip(prefix, entry_trip):
                 return "stopped"
             self._plan_fallback(phase, step, prefix, todo, facts, answered, decided, model, small, resized)
@@ -327,7 +327,7 @@ class SizingLane:
         `sizer_edit` stop it recorded, even one whose inbox write then failed), so no fallback may clear it."""
         try:
             now = self._sizer_trip(prefix)
-        except Exception:  # noqa: BLE001 - the events cannot be read: neither can a fallback be recorded
+        except Exception:
             return False
         return now is not None and (entry_trip is None or now.get("seq") != entry_trip.get("seq"))
 
@@ -362,7 +362,7 @@ class SizingLane:
                     decided.add(key)
             if resized and not decided:  # settle the cleared stop, so later work is never read as the sizer's edit
                 self.run.emit("plan_sized", key=prefix, digest=None, tasks=[])
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     def _plan_chunk(self, phase: Phase, prefix: str, size_key: str, cards: list[str],
@@ -399,7 +399,7 @@ class SizingLane:
                 return None, True, model
             replies = parsed.get("tasks") if isinstance(parsed, dict) else None
             return (replies if isinstance(replies, dict) else None), False, model
-        except Exception:  # noqa: BLE001 - a sizing failure never stops a run; only a sizer's edit does
+        except Exception:
             if stopping:
                 return None, True, model
             if not orphan_checked:  # never fall back past a sizer that may have changed the repository
@@ -407,13 +407,13 @@ class SizingLane:
                 if left:
                     try:
                         self._sizer_stop(prefix, left, self._last_sizer_started(size_key) or {})
-                    except Exception:  # noqa: BLE001 - fail closed: the next entry finds the edit again and stops
+                    except Exception:
                         pass
                     return None, True, model
             try:
                 if halted(self.run.refresh()["status"]):
                     return None, True, model
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             return None, False, model
 
@@ -452,7 +452,7 @@ class SizingLane:
         if now["tree"] != before.get("tree"):
             try:
                 out += changed_paths(self.worktree, str(before.get("tree")), now["tree"])
-            except Exception:  # noqa: BLE001 - a tree object that is gone: the tree still differs
+            except Exception:
                 pass
             out = out or ["work tree"]
         if now["head"] != before.get("head"):
@@ -504,12 +504,12 @@ class SizingLane:
             changed = ["unknown"]
             try:
                 outcome = self._metered(lambda: self._run_sizer(agent, call, on_event))
-            except Exception:  # noqa: BLE001 - no answer; what it changed is still checked below
+            except Exception:
                 outcome = None
             finally:
                 try:
                     changed = self._changes_since(before)
-                except Exception:  # noqa: BLE001 - what cannot be compared cannot be vouched for
+                except Exception:
                     changed = ["unknown"]
             if not changed and started == "sizer_started":  # accounted for now: a pause or a crash before its decision never leaves it open
                 self._settle(key)
@@ -517,7 +517,7 @@ class SizingLane:
                 return None, changed
             try:
                 return sizing.parse_result(outcome.final_text or ""), changed
-            except Exception:  # noqa: BLE001 - e.g. JSON nested too deep
+            except Exception:
                 return None, changed
 
     def _run_sizer(self, agent: Agent, call: AgentCall, on_event: EventCallback) -> AgentOutcome:
@@ -579,7 +579,7 @@ class SizingLane:
             return []
         try:
             return self._changes_since(trip["before"])
-        except Exception:  # noqa: BLE001
+        except Exception:
             return ["unknown"]
 
     def _last_sizer_started(self, size_key: str) -> dict | None:
@@ -610,7 +610,7 @@ class SizingLane:
             if started is None:
                 return []
             left = self._changes_since(started)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return ["unknown"]
         if not left:
             self._settle(size_key)
@@ -621,7 +621,7 @@ class SizingLane:
         compared again, from the same start, on the next entry."""
         try:
             self.run.emit(FINISHED, key=size_key)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     def check_open_sizers(self, owner: str) -> bool:
@@ -638,18 +638,18 @@ class SizingLane:
             try:
                 if self._open_start(size_key) is None:
                     continue
-            except Exception:  # noqa: BLE001 - compared below, which fails closed
+            except Exception:
                 pass
             timeout = sizing.SIZE_TIMEOUT_S if size_key == owner + sizing.SIZE_MARK else sizing.PLAN_SIZE_TIMEOUT_S
             try:
                 wait_for_agents(self.run, self.cfg, size_key, timeout)
-            except Exception:  # noqa: BLE001 - compared all the same
+            except Exception:
                 pass
             left = self._orphan_check(size_key)
             if left:
                 try:
                     self._sizer_stop(owner, left, self._last_sizer_started(size_key) or {})
-                except Exception:  # noqa: BLE001 - fail closed: the next entry finds it again and stops
+                except Exception:
                     pass
                 return False
         return True
