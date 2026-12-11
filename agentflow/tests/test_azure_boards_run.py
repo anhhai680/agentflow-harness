@@ -20,7 +20,7 @@ from test_azure_repos_run import WATCH_PIPE, assert_no_leaks, head_of, script
 from test_ci import go
 from test_claims import remote_refs
 
-from agentflow import claim_sync, forge, integrations_run, pipeline, run_control
+from agentflow import claim_sync, forge, integrations_run, issue_status, pipeline, run_control
 from agentflow.hitl import approve
 from agentflow.integrations import Switches
 from agentflow.pipeline import RunOptions, start
@@ -416,3 +416,115 @@ def test_azure_off_cancel_owes_then_sweep_releases(flow_repo, ado, monkeypatch):
     assert (released["where"], released["reason"]) == ("boards", "cancelled")
     assert [e["what"] for e in run.events.read() if e["type"] == "host_write_done"][:1] == ["boards_claim_release"]
     assert_no_leaks(flow_repo, ado)
+
+
+# --------------------------------------------------------------------------- issue_status on Azure Boards (task 10)
+
+PR = "https://dev.azure.com/contoso/Fabrikam/_git/repo/pullrequest/7"
+CLAIMS_OFF = {"backlog": {"claims": False}}
+
+
+def sent(boards, number=42) -> list[list]:
+    return [ops for n, ops in boards.patches if n == number]
+
+
+def test_mark_claims_on_writes_nothing(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch)
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"issue": "AB#42"}, RunOptions())
+    [marked] = kinds(run, "issue_marked")
+    assert (marked["issue"], marked["label"], marked["commented"]) == ("42", TAG, True)
+    assert len(boards.patches) == 1 and len(boards.posts) == 1 and tags_of(boards) == TAG  # the claim wrote it all
+    before = len(ado.requests)
+    issue_status.mark(flow_repo.cfg, run)
+    assert len(ado.requests) == before
+
+
+def test_release_claims_on_does_nothing(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch)
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"issue": "AB#42"}, RunOptions())
+    run_control.cancel(run, "me", cfg=flow_repo.cfg, grace_s=0)
+    assert tags_of(boards) == ""  # the claim release took it off
+    before = len(ado.requests)
+    issue_status.release(run, flow_repo.cfg)
+    assert len(ado.requests) == before and not kinds(run, "issue_released")
+
+
+def test_claims_off_marker_move_and_one_comment(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch, patch=CLAIMS_OFF)
+    boards.items[42]["fields"]["System.Tags"] = TAG  # already there: no refusal when claims are off
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"issue": "AB#42"}, RunOptions())
+    assert not kinds(run, "item_claimed") and not kinds(run, "issue_status_failed")
+    fields = boards.items[42]["fields"]
+    assert fields["System.State"] == "Active" and fields["System.Tags"] == TAG  # tag kept once
+    [moved] = kinds(run, "work_item_moved")
+    assert (moved["issue"], moved["from"], moved["to"]) == ("42", "New", "Active")
+    [only] = sent(boards)  # the tag was already there, so only the state move is a patch
+    assert only[0]["op"] == "test" and only[0]["path"] == "/rev" and only[1]["path"] == "/fields/System.State"
+    [(number, text)] = boards.posts
+    assert number == 42 and TAG in text and "comes off when the run ends" in text and "agentflow-claim" not in text
+    [marked] = kinds(run, "issue_marked")
+    assert (marked["label"], marked["commented"]) == (TAG, True)
+    run_control.cancel(run, "me", cfg=flow_repo.cfg, grace_s=0)
+    assert tags_of(boards) == "" and not boards.edits  # the comment is never edited
+    assert len(kinds(run, "issue_released")) == 1
+
+
+def test_claims_off_tag_is_its_own_patch(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch, patch=CLAIMS_OFF)
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"issue": "42"}, RunOptions())
+    first, second = sent(boards)
+    assert [op["path"] for op in first] == ["/rev", "/fields/System.Tags"]
+    assert [op["path"] for op in second] == ["/rev", "/fields/System.State"]
+    assert second[0]["value"] == first[0]["value"] + 1
+    assert kinds(run, "issue_marked")
+
+
+def test_claims_off_empty_tag(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch, patch={**CLAIMS_OFF, "azure_boards": {"in_progress_tag": ""}})
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"issue": "42"}, RunOptions())
+    assert tags_of(boards) == "" and not boards.posts and not kinds(run, "issue_marked")
+    assert boards.items[42]["fields"]["System.State"] == "Active" and kinds(run, "work_item_moved")
+    run.emit("pr_opened", url=PR, key="ship/finish")
+    issue_status.link(run, flow_repo.cfg)
+    assert [e["how"] for e in kinds(run, "issue_linked")] == ["relation"]
+
+
+def test_link_adds_relation_once(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch, patch=CLAIMS_OFF)
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"issue": "42"}, RunOptions())
+    run.emit("pr_opened", url=PR, key="ship/finish")
+    issue_status.link(run, flow_repo.cfg)
+    issue_status.link(run, flow_repo.cfg)
+    adds = [op for ops in sent(boards) for op in ops if op["path"] == "/relations/-"]
+    assert [op["value"] for op in adds] == [{"rel": "Hyperlink", "url": PR}]
+    assert [e["how"] for e in kinds(run, "issue_linked")] == ["relation"]
+
+
+def test_link_present_relation_is_not_added(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch, patch=CLAIMS_OFF)
+    boards.items[42]["relations"].append({"rel": "Hyperlink", "url": PR})
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"issue": "42"}, RunOptions())
+    run.emit("pr_opened", url=PR, key="ship/finish")
+    issue_status.link(run, flow_repo.cfg)
+    assert [e["how"] for e in kinds(run, "issue_linked")] == ["present"]
+    assert not [op for ops in sent(boards) for op in ops if op["path"] == "/relations/-"]
+
+
+def test_link_epic_on_boards_uses_relation(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch, patch=CLAIMS_OFF)
+    boards.add_item(43, kind="Epic", state="New")
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"issue": "43"}, RunOptions())
+    posts = len(boards.posts)
+    run.emit("pr_opened", url=PR, key="ship/finish")
+    issue_status.link(run, flow_repo.cfg)
+    assert [e["how"] for e in kinds(run, "issue_linked")] == ["relation"]
+    assert len(boards.posts) == posts  # no "not linked as closing" comment: a relation never completes an item
+
+
+def test_boards_failures_are_issue_status_failed(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch, patch=CLAIMS_OFF)
+    boards.fail("PATCH", "wit/workitems", 500, times=50)
+    boards.fail("POST", "wit/workitems", 500, times=50)
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"issue": "42"}, RunOptions())
+    assert {e["action"] for e in kinds(run, "issue_status_failed")} >= {"mark", "move"}
+    assert run.refresh()["status"] not in ("failed", "blocked", "cancelled")

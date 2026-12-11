@@ -731,7 +731,7 @@ reads `pr_merge_state` (at most `BOARDS_MERGE_READS_MAX` per pass; a `HostError`
 - Consumes: Task 4 `AzureTracker` (`add_label`, `remove_label`, `comment`, `link_pr`, `read_item`, `move`, `patch_item`); Task 8 `state["claim"]["where"]`; Task 3 `cfg.azure_boards.in_progress_tag`.
 - Produces: `issue_marked` (`label` = the tag), `work_item_moved`/`work_item_not_moved` from `mark` with claims off, `issue_linked` (`how` = `relation`|`present`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_mark_claims_on_writes_nothing(...):  # row where boards → issue_marked(label=tag, commented=True); no new request
@@ -746,16 +746,16 @@ def test_link_epic_on_boards_uses_relation(...): ...  # an epic still gets the r
 def test_boards_failures_are_issue_status_failed(...): ...  # 500 on every call → issue_status_failed events, run not stopped
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_issue_status.py agentflow/tests/test_azure_boards_run.py -k "mark or release or link or claims_off"` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_issue_status.py agentflow/tests/test_azure_boards_run.py -k "mark or release or link or claims_off"` → FAIL.
 
-- [ ] **Step 3: Implement** per spec §9. On Boards `mark` uses `cfg.azure_boards.in_progress_tag` (not
+- [x] **Step 3: Implement** per spec §9. On Boards `mark` uses `cfg.azure_boards.in_progress_tag` (not
 `issues.in_progress_label`); the start comment is the GitHub text with `tag` for `label`. The claims-off move: `read_item`,
 `move`, `patch_item(n, item.rev, move.ops)` with one re-read on `conflict`, then `issue_status_failed`. `release` skips
 when the run's claim row is `where: boards`. `link` on Boards always calls `link_pr`.
 
-- [ ] **Step 4: Run to verify they pass** — same command, plus `PYTEST agentflow/tests/test_switches.py agentflow/tests/test_issue_status.py` → PASS. Ruff.
+- [x] **Step 4: Run to verify they pass** — same command, plus `PYTEST agentflow/tests/test_switches.py agentflow/tests/test_issue_status.py` → PASS. Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Mark, link and release a work item from issue_status"`
+- [x] **Step 5: Commit** — `git commit -m "Mark, link and release a work item from issue_status"`
 
 **Depends on:** Task 8
 

@@ -307,15 +307,15 @@ def test_both_on_boards_tracker(flow_repo, issue_gh, monkeypatch):
     assert start_refusal(cfg, flow_repo.root, {"module": "other", "issue": "7"}) is None  # an `--issue` is a work item now
     before = len(gh_calls(log))
     assert finish_lane(run, cfg) == ("done", ["define", "plan"])
-    unsupported = flow_repo.events(run, "tracker_unsupported")
-    assert [e["tracker"] for e in unsupported] == ["azure_boards"]  # once, however many writes it would have made
+    assert not flow_repo.events(run, "tracker_unsupported")  # Boards writes are built (issue-160)
     assert run.state["params"]["issue"] == "7"
     body = (run.dir / "pr.md").read_text(encoding="utf-8")
     assert "Closes" not in body and "Refs" not in body
     after = gh_calls(log)[before:]
     assert any(call[:2] == ["pr", "create"] for call in after)
     assert not [call for call in after if "--remove-label" in call or call[:2] == ["issue", "comment"]]
-    assert not flow_repo.events(run, "issue_status_failed")
+    # no Azure server answers here, so the Boards writes are recorded failures, and the run went on to `done`
+    assert {e["action"] for e in flow_repo.events(run, "issue_status_failed")} <= {"mark", "move", "link", "release"}
     assert flow_repo.cfg.autonomy["residual_findings"] == "carry"
 
 

@@ -29,33 +29,34 @@ def _failed(run: Run, action: str, exc: BaseException) -> None:
     run.emit("issue_status_failed", action=action, error=(str(exc) or type(exc).__name__)[:300])  # a retry per CI round
 
 
-def _host(run: Run, cfg: Config | None, what: str) -> tracker.Tracker | None:
-    """The run's tracker, or None for Azure Boards (not built yet): the first write it would have made, `what`, is
-    recorded once per run as `tracker_unsupported` and nothing is called. A tracker whose switch is off raises
-    `integrations.HostOff`, as `tracker.for_repo` does."""
+def _host(run: Run, cfg: Config | None) -> tracker.Tracker:
+    """The run's tracker. A tracker whose switch is off raises `integrations.HostOff`, as `tracker.for_repo` does."""
     if cfg is None:  # no config could be loaded: the live switches decide, and an unreadable user file fails closed
         try:
             if not integrations_run.switches().github:
                 raise integrations.HostOff("github")
         except layers.LayerError as exc:
             raise integrations.HostOff("github") from exc
-    host = tracker.for_repo(run.repo, cfg)
-    if not isinstance(host, integrations.UnbuiltTracker):
-        return host
-    if not any(e["type"] == "tracker_unsupported" for e in run.events.read()):
-        run.emit("tracker_unsupported", tracker=host.name, what=what)
-    return None
+    return tracker.for_repo(run.repo, cfg)
+
+
+def _boards(cfg: Config | None) -> bool:
+    return getattr(cfg, "hosts", integrations.GITHUB_ONLY).tracker == "azure_boards"
+
+
+def _boards_claim(run: Run) -> dict | None:
+    """The run's claim row when the claim lives on the work item (`where: boards`): it did the tag, the move and the
+    comment, so `mark` and `release` write nothing."""
+    row = run.state.get("claim")
+    return row if isinstance(row, dict) and row.get("where") == "boards" else None
 
 
 def _add_label(run: Run, number: str, label: str, cfg: Config | None = None) -> bool:
-    """Add `label` to the issue, creating it first when GitHub does not have it. False after a failure was recorded,
-    or when the tracker does not write (Azure Boards)."""
+    """Add `label` to the issue, creating it first when GitHub does not have it. False after a failure was recorded."""
     try:
-        host = _host(run, cfg, "add_label")  # a host whose switch is off raises `HostOff`: a recorded failure
+        host = _host(run, cfg)  # a host whose switch is off raises `HostOff`: a recorded failure
     except HostError as exc:
         _failed(run, "mark", exc)
-        return False
-    if host is None:
         return False
     try:
         host.add_label(run.repo, number, label)
@@ -77,14 +78,53 @@ def _add_label(run: Run, number: str, label: str, cfg: Config | None = None) -> 
     return True
 
 
+def _move(run: Run, host: tracker.Tracker, number: str) -> None:
+    """The state move of a Boards run that holds no claim (the claim makes it in its own patch): its own patch under the
+    revision test, one re-read after a conflict. `work_item_moved`, or `work_item_not_moved` with the reason."""
+    try:
+        for attempt in range(2):
+            item = host.read_item(number)
+            move = host.move(item)
+            if not move.ops:
+                if move.reason:
+                    run.emit("work_item_not_moved", issue=number, reason=move.reason)
+                return
+            try:
+                host.patch_item(number, item.rev, move.ops)
+            except HostError as exc:
+                if getattr(exc, "kind", "") != "conflict" or attempt:
+                    raise
+                continue
+            run.emit("work_item_moved", issue=number, to=move.to_state, **{"from": move.from_state})
+            return
+    except (HostError, OSError, ValueError) as exc:
+        _failed(run, "move", exc)
+
+
 def mark(cfg: Config, run: Run) -> None:
     """Label the run's issue and say on it that the run has begun. Nothing happens without an issue or a label."""
     number = (run.state.get("params") or {}).get("issue")
-    label = cfg.issues.in_progress_label
-    if not number or not label:
+    boards = _boards(cfg)
+    label = cfg.azure_boards.in_progress_tag if boards else cfg.issues.in_progress_label
+    if not number:
         return
     number = str(number)
-    if not _add_label(run, number, label, cfg):
+    if boards:
+        run.refresh()
+        claim = _boards_claim(run)
+        if claim is not None:  # the claim did the tag, the move and the comment
+            run.emit("issue_marked", issue=number, label=str(claim.get("tag") or label), commented=bool(claim.get("comment")))
+            return
+        try:
+            host = _host(run, cfg)
+        except HostError as exc:
+            _failed(run, "mark", exc)
+            return
+        marked = bool(label) and _add_label(run, number, label, cfg)
+        _move(run, host, number)
+        if not marked:
+            return
+    elif not label or not _add_label(run, number, label, cfg):
         return
     commented = False
     if cfg.issues.comment:
@@ -110,11 +150,11 @@ def release(run: Run, cfg: Config | None = None) -> None:
     marked = next((e for e in events if e["type"] == "issue_marked"), None)
     if marked is None or any(e["type"] == "issue_released" for e in events):
         return
+    if _boards_claim(run) is not None:  # the claim's release took the tag off
+        return
     number, label = str(marked["issue"]), str(marked["label"])
     try:
-        host = _host(run, cfg, "remove_label")
-        if host is None:
-            return
+        host = _host(run, cfg)
         host.remove_label(run.repo, number, label)
     except integrations.HostOff as exc:
         if exc.host == "github":  # GitHub is off: the label stays, and the sweep takes it off once GitHub is on
@@ -154,11 +194,9 @@ def link(run: Run, cfg: Config | None = None) -> None:
     if not opened or any(e["type"] == "issue_linked" for e in events):
         return
     number, url = str(params["issue"]), str(opened[-1]["url"])
-    epic = bool(params.get("issue_epic"))
+    epic = bool(params.get("issue_epic")) and not _boards(cfg)  # a relation never completes a work item
     try:
-        host = _host(run, cfg, "comment" if epic else "link_pr")
-        if host is None:
-            return
+        host = _host(run, cfg)
         how = _comment_link(run, number, url, host) if epic else host.link_pr(run.repo, number, url)
     except (HostError, OSError, ValueError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
         _failed(run, "link", exc)
