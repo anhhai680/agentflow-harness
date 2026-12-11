@@ -379,5 +379,5 @@ items:
     plan: docs/plans/2026-12-11-issue-159-issue-159-azure-repos-complete-prs-for-a.md
     spec: docs/agentflow-issue-159-proposal.md
     title: "GitHub issue #159"
-    status: ready
+    status: done
     issue: 159
