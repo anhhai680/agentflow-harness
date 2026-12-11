@@ -65,7 +65,7 @@ from .gitops import (CommitRejected, GitError, NothingToCommit, add_worktree, bl
 from .hitl import FACT_MAX, ResultError, clean_fact, raise_hitl
 from .lanes import READ_ONLY_NOTE, Executor, build_prompt
 from .lessons import (_LEADING, BODY_MAX, CORRELATION_NOTE, ENFORCEMENTS, ENGINE_PREFIX, FILE_MAX, RUN_ERRORS, SOURCE,
-                      Lesson, effects, load, parse, read, render, run_logs, split_header)
+                      Lesson, effects, enforcement_of, load, parse, read, render, run_logs, split_header)
 from .metrics import run_metrics
 from .pipeline import _ctx, _free_branch
 from .signals import COUNT_FAMILIES, RUNNER, aggregate_signals, parse_target, run_signals
@@ -320,20 +320,45 @@ def _signals_table(per_run: list[dict[str, float]]) -> list[str]:
         f"| {_cell(key)} | {row['runs']} | {_number(row['mean'])} |" for key, row in rows.items()]
 
 
-def _lessons_table(repo: Path, now: datetime, *, full_suite: Collection[str] = ()) -> list[str]:
+def _backlog_statuses(repo: Path, cfg: Config) -> dict[str, str]:
+    """Item id to status of the backlog file at the fork commit, read from git (never the work tree). `{}` for a pack
+    with no backlog and for any read or parse failure: the digest only shows less."""
+    try:
+        path = backlog_path(cfg.work_source)
+        if path is None:
+            return {}
+        data = blob_at(repo, cfg.project.fork_from, path, backlog_file.FILE_MAX)
+        if data is None:
+            return {}
+        items, _problems = backlog_file.parse(data.decode("utf-8"))
+        return {item.id: item.status for item in items}
+    except (GitError, ValueError, subprocess.CalledProcessError, OSError, RecursionError):
+        return {}
+
+
+def _check_cell(check: str | None, statuses: dict[str, str]) -> str:
+    if not check:
+        return "-"
+    return f"{_cell(check)} ({statuses.get(check, 'missing')})"
+
+
+def _lessons_table(repo: Path, now: datetime, *, full_suite: Collection[str] = (),
+                   statuses: dict[str, str] | None = None) -> list[str]:
     lessons = load(repo)
     if not lessons:
         return ["(none)"]
+    statuses = statuses or {}
     today = now.date()
     expired = {lesson.id for lesson in lessons if lesson.review_by is not None and lesson.review_by < today}
-    lines = ["| id | title | target | review_by | cited | baseline | after | verdict | expired |",
-             "|---|---|---|---|---|---|---|---|---|"]
-    for eff in effects(repo, lessons, now, full_suite=full_suite):
+    lines = ["| id | title | target | review_by | cited | baseline | after | verdict | expired | enforcement | check |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for lesson, eff in zip(lessons, effects(repo, lessons, now, full_suite=full_suite), strict=True):
         lines.append(" | ".join([
             f"| {_cell(eff.id)}", _cell(eff.title), _cell(eff.target),
             eff.review_by.isoformat() if eff.review_by else "-", str(eff.cited),
             f"{_number(eff.baseline)} ({eff.baseline_runs} runs)", f"{_number(eff.after)} ({eff.after_runs} runs)",
-            eff.verdict, "expired |" if eff.id in expired else "- |"]))
+            eff.verdict, "expired" if eff.id in expired else "-", enforcement_of(lesson),
+            _check_cell(lesson.check, statuses) + " |"]))
     return lines + ["", CORRELATION_NOTE]
 
 
@@ -379,7 +404,7 @@ def build_digest(repo: Path, cfg: Config, since: datetime | None, now: datetime)
         entries += _entries(run.id, events)
     head = [TITLE, "", LEAD, "", "## Runs", "", *(run_lines or ["(none)"]), "", "## Evidence", ""]
     tail = ["", "## Signals", "", *_signals_table(per_run), "", "## Lessons", "",
-            *_lessons_table(repo, now, full_suite=full_suite)]
+            *_lessons_table(repo, now, full_suite=full_suite, statuses=_backlog_statuses(repo, cfg))]
     evidence, truncated = _cut(head, entries, tail, cfg.memory.digest_tokens)
     return Digest("\n".join(head + evidence + tail) + "\n", tuple(run.id for run, _events in runs), truncated)
 

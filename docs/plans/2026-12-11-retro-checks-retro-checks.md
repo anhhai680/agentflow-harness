@@ -348,25 +348,25 @@ class Check:
   - `_backlog_statuses(repo: Path, cfg: Config) -> dict[str, str]`: item id to status, read from git at `cfg.project.fork_from`, and `{}` for a pack without a backlog or any read or parse failure (it never raises)
   - `_lessons_table(repo, now, *, full_suite=(), statuses: dict[str, str] | None = None)`: appends the columns `enforcement | check` after `expired`. `check` is `"<id> (<status>)"`, `"<id> (missing)"`, or `-`.
 
-- [ ] **Step 1: Write the failing tests**:
+- [x] **Step 1: Write the failing tests**:
   - `test_the_digest_shows_enforcement_and_the_check_status` (beside `test_signals_and_lessons_tables`, :257): a backlog pack whose base `backlog.yml` holds `check-l-0001` with `status: done`, and a lessons file with L-0001 (`test`, `check-l-0001`), L-0002 (`lint`, `check-l-0009`) and L-0003 (no key). The lessons table's header ends with `| enforcement | check |`, and the rows end with `test | check-l-0001 (done) |`, `lint | check-l-0009 (missing) |` and `prose | - |`.
   - `test_the_prompt_asks_for_enforcement_and_expiry`: the rendered dry-run prompt contains `enforcement`, `why_prose`, `"check":`, the sentence about `test`, `lint` or `validate`, and `whose CHECK item is done`.
   - `test_the_retro_example_entry_is_retired` in `test_pack_fix.py`: the entry `retro-example-enforcement` has `file == "retro.md"`, `retired_in == "3.69"` (Task 7 raises both if `main` has moved past 3.68), `old` not in `engine("retro.md")`, and `new` in it.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_retro.py agentflow/tests/test_pack_fix.py --import-mode=prepend -q`
   Expected: FAIL.
 
-- [ ] **Step 3: Implement:**
+- [x] **Step 3: Implement:**
   - **The digest.** `build_digest` passes `statuses=_backlog_statuses(repo, cfg)`. `_lessons_table` zips `load(repo)` with `effects(...)` as `views.lessons_view` does.
   - **`prompts/retro.md`.** Keep the existing bullets' text. Add a bullet after the lesson bullet: every add names `enforcement` (one of `test`, `lint`, `validate`, `prose`). Prefer `test`, `lint` or `validate` when a check could catch the failure every time: a gate that fails the same way, a pattern a review keeps blocking, or a boundary an agent keeps crossing. Give `check` (one line: what to build) for those, and `why_prose` (one line: why no check can catch it) for `prose`. The runner drops an add without them. Add one bullet after the Expire bullet: also expire a lesson whose `CHECK` item is `done` in the digest's Lessons table.
   - **The JSON example.** Change only its `add` line `"sources": ["<run id>#<seq>"], "engine_candidate": false}],`, which gains `"enforcement": "test", "check": "a test that ...", "why_prose": null`.
   - **`pack_fix.RETIRED`.** Add `Retired(id="retro-example-enforcement", file="retro.md", retired_in="3.69", detect='"engine_candidate": false}],', old=<that exact old line>, new=<the new line(s)>)`.
   - **`SKILL.md`.** Add the same rule (enforcement, `check` or `why_prose`, expiring once the item is `done`) under "What makes a lesson".
 
-- [ ] **Step 4: Run them to see them pass** (same command). Expected: PASS. Also run `bin/agentflow validate` (expect `0 warnings`) and `bin/agentflow retro --dry-run` (the digest shows the new columns and nothing is created).
+- [x] **Step 4: Run them to see them pass** (same command). Expected: PASS. Also run `bin/agentflow validate` (expect `0 warnings`) and `bin/agentflow retro --dry-run` (the digest shows the new columns and nothing is created).
 
-- [ ] **Step 5: Lint**, then **commit:** "Ask the retro for each lesson's enforcement and show check status in the digest."
+- [x] **Step 5: Lint**, then **commit:** "Ask the retro for each lesson's enforcement and show check status in the digest."
 
 ---
 

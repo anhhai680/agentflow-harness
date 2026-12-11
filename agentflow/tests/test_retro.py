@@ -272,6 +272,23 @@ def test_signals_and_lessons_tables(tmp_git, cfg):
     assert "E-0001" in lessons
 
 
+def test_the_digest_shows_enforcement_and_the_check_status(flow_repo):
+    done = "version: 1\nitems:\n  - id: check-l-0001\n    title: A test for rule 1\n    status: done\n"
+    flow_repo.configure({"work_source": {"kind": "backlog", "path": None}})
+    _commit_on_base(flow_repo, {
+        "backlog.yml": done,
+        ".agentflow/lessons.md": (
+            "## L-0001 Has a test\n- review_by: 2027-01-01\n- enforcement: test\n- check: check-l-0001\nRule one.\n\n"
+            "## L-0002 Has a lint\n- review_by: 2027-01-01\n- enforcement: lint\n- check: check-l-0009\nRule two.\n\n"
+            "## L-0003 Has no key\n- review_by: 2027-01-01\nRule three.\n")})
+    lessons = build_digest(flow_repo.root, flow_repo.cfg, None, NOW).text.split("\n## Lessons\n", 1)[1]
+    rows = {ln.split(" | ")[0]: ln for ln in lessons.splitlines() if ln.startswith("| L-")}
+    assert next(ln for ln in lessons.splitlines() if ln.startswith("| id")).endswith("| enforcement | check |")
+    assert rows["| L-0001"].endswith("test | check-l-0001 (done) |")
+    assert rows["| L-0002"].endswith("lint | check-l-0009 (missing) |")
+    assert rows["| L-0003"].endswith("prose | - |")
+
+
 def test_the_digest_counts_full_suite_runs_with_the_pack_verify_set(tmp_git, cfg):
     batch = [{"type": "gate_result", "key": "verify/verify", "gate": gate, "passed": True, "skipped": False,
               "duration_s": 0.0} for gate in cfg.gate_sets["verify"]]
@@ -1999,6 +2016,15 @@ def test_retro_dry_run_prompt_matches_the_sessions_prompt(flow_repo, gh_log, cap
     flow_repo.configure({"agents": {"claude": {"read_only_roles": []}}})
     assert run_retro(flow_repo.root, flow_repo.cfg, None, True, NOW, out=sys.stdout).run_id is None
     assert "## This session is read-only" not in capsys.readouterr().out
+
+
+def test_the_prompt_asks_for_enforcement_and_expiry(flow_repo, capsys):
+    _two_runs_failing(flow_repo, "unit")
+    assert run_retro(flow_repo.root, flow_repo.cfg, None, True, NOW, out=sys.stdout).run_id is None
+    prompt = capsys.readouterr().out
+    for text in ("enforcement", "why_prose", '"check":', "Prefer `test`, `lint` or `validate`",
+                 "whose `CHECK` item is `done`"):
+        assert text in prompt, text
 
 
 def test_cli_retro_prints_the_outcome_and_the_pr(flow_repo, gh_log, capsys):
