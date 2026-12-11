@@ -131,6 +131,7 @@ verify:                                        # where the verify step's full-su
   evidence: local                              # local: the verify step runs the full suite; ci: the pull request's CI stands in for it (needs a ci step in the lane and ci_checks)
   ci_checks: []                                # with evidence: ci, the CI check names that must pass on the pushed head before the PR is marked ready
   ci_paths: [".github/workflows/**"]           # a change to one of these runs the full local suite whatever evidence says; the workflow path is always kept
+  feature_map: ""                              # a repository-relative feature map (docs/feature-map.md); "" is off. On: verify's prompt lists the features a change touches, and proven needs each accounted for
 
 issues:
   in_progress_label: "agentflow:in-progress"  # "" turns off the label and the start comment (never the PR link)

@@ -346,25 +346,25 @@ git commit -m "Add the proven obligation and its proof:verify evidence"
 
 **Depends on:** Task 4
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_config.py::test_verify_feature_map_loads`: unset → `""`; `docs/feature-map.md` → kept.
   - `test_config.py::test_verify_feature_map_validate` (parametrized over a temp pack repo with a committed map): `/abs/map.md` → error on `verify.feature_map`; `docs/../map.md` and `../map.md` → error; a path not committed on the base branch → warning `"... is not a file on <fork_from>"`; a committed file with no valid feature → warning `"... has no feature in it"`; a committed valid map → no message; unset → no message.
   - `test_config_edit.py`: add `["verify", "feature_map"]` to the parametrize list of `test_null_on_a_protected_key_is_refused_first`, and a case that proposing `(["verify", "feature_map"], "docs/feature-map.md")` is refused with `"is not a setting this page can change"`.
   - The repo's own pack: `bin/agentflow validate` still prints `0 warnings`.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_config_edit.py -k "feature_map" --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement.** Load with the existing `_optional(verify, "feature_map", "verify", str, "")`. In `_Validator.verify`, after the current checks: an absolute `PurePosixPath`, a leading `/` or `\`, a drive (`re.match(r"[A-Za-z]:", value)`) or any `..` segment → `self.error("verify.feature_map", ...)` and return. Otherwise import `feature_map` and `gitops` inside the method (as `agent_rules` does); `root = pack.checkout_root(self.repo)`; `commit = gitops.commit_at(root, self.cfg.project.fork_from) or gitops.commit_at(root, "HEAD")`; no commit → no message; `gitops.read_blob(root, commit, value, feature_map.MAP_MAX)` None → the "not a file" warning; `feature_map.parse(text, value)` empty → the "no feature" warning. Defaults line: `feature_map: ""   # a repository-relative feature map (docs/feature-map.md); "" is off. On: verify's prompt lists the features a change touches, and proven needs each accounted for`. §14 line: the key, default, what it does, validate's error and warnings, "Protected with the rest of `verify`".
+- [x] **Step 3: Implement.** Load with the existing `_optional(verify, "feature_map", "verify", str, "")`. In `_Validator.verify`, after the current checks: an absolute `PurePosixPath`, a leading `/` or `\`, a drive (`re.match(r"[A-Za-z]:", value)`) or any `..` segment → `self.error("verify.feature_map", ...)` and return. Otherwise import `feature_map` and `gitops` inside the method (as `agent_rules` does); `root = pack.checkout_root(self.repo)`; `commit = gitops.commit_at(root, self.cfg.project.fork_from) or gitops.commit_at(root, "HEAD")`; no commit → no message; `gitops.read_blob(root, commit, value, feature_map.MAP_MAX)` None → the "not a file" warning; `feature_map.parse(text, value)` empty → the "no feature" warning. Defaults line: `feature_map: ""   # a repository-relative feature map (docs/feature-map.md); "" is off. On: verify's prompt lists the features a change touches, and proven needs each accounted for`. §14 line: the key, default, what it does, validate's error and warnings, "Protected with the rest of `verify`".
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_config_edit.py agentflow/tests/test_invariants.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`
 Expected: PASS. Then `bin/agentflow validate` → `0 warnings`; `uvx ruff@0.17.4 check .`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/config.py agentflow/defaults/config.yaml docs/agentflow-playbook.md agentflow/tests/test_config.py agentflow/tests/test_config_edit.py
