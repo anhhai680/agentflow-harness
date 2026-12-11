@@ -811,7 +811,7 @@ work_item_for(params, self.cfg), bool(params.get("issue_epic")))` from the run's
 - Consumes: Task 7 `claims_boards.release_item`; Task 5 `intake.issue_number(..., boards=True)`; Task 8 row fields.
 - Produces: spec C10's `backlog.release_item(cfg, repo, item_id, *, work_item=None) -> list[str]`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_release_work_item_needs_boards(...): ...  # GitHub tracker → Refused("--work-item needs an azure_boards tracker"), exit 1 "error: …"
@@ -824,16 +824,16 @@ def test_release_work_item_frees_held_item_and_run_stops(...):  # spec test (6)
 def test_release_work_item_without_backlog_pack(...): ...  # a `specs` work source still releases (whatever the kind)
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_backlog_cli.py agentflow/tests/test_azure_boards_run.py -k release` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_backlog_cli.py agentflow/tests/test_azure_boards_run.py -k release` → FAIL.
 
-- [ ] **Step 3: Implement**: with `work_item`, or an `item_id` whose item has `issue:` on a Boards tracker, skip
+- [x] **Step 3: Implement**: with `work_item`, or an `item_id` whose item has `issue:` on a Boards tracker, skip
 `_backlog_path`, call `claims_boards.release_item`, turn `AdoError`/`ValueError` into `Refused(f"could not free the claim on
 AB#{n}: {kind}")` (`kind` = `AdoError.kind`, or the `ValueError`'s text for a bad number), then append the existing local-run
 lines for runs whose row is `where: boards`, `work_item == n`, unreleased and not lost.
 
-- [ ] **Step 4: Run to verify they pass** — same command, plus `PYTEST agentflow/tests/test_backlog_cli.py` → PASS (git release unchanged). Ruff.
+- [x] **Step 4: Run to verify they pass** — same command, plus `PYTEST agentflow/tests/test_backlog_cli.py` → PASS (git release unchanged). Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Free a work item's claim by hand with backlog release --work-item"`
+- [x] **Step 5: Commit** — `git commit -m "Free a work item's claim by hand with backlog release --work-item"`
 
 **Depends on:** Task 9
 

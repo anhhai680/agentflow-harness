@@ -981,7 +981,7 @@ def cmd_backlog(args: argparse.Namespace) -> int:
             for note in notes:
                 print(note, file=sys.stderr)
         elif verb == "release":
-            lines = backlog.release_item(cfg, repo, args.id)
+            lines = backlog.release_item(cfg, repo, args.id, work_item=args.work_item)
         elif verb == "add":
             lines = backlog.add_item(
                 cfg, repo, args.id, spec=args.spec, title=args.title, lane=args.lane or "", status=args.status,
@@ -1506,7 +1506,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     rel = blg_sub.add_parser("release", help="free the claim on an item on origin, whoever holds it (a stale or "
                                              "unreadable one too)")
-    rel.add_argument("id", help="the item id")
+    which = rel.add_mutually_exclusive_group(required=True)
+    which.add_argument("id", nargs="?", help="the item id")
+    which.add_argument("--work-item", help="an Azure Boards work item number or AB#N: free its claim (azure_boards "
+                                           "tracker only)")
     _config_arg(rel)
 
     que = sub.add_parser("queue", help="start modules in capability-map order as their dependencies merge")

@@ -44,6 +44,7 @@ from agentflow import (
     backlog_file,
     claim_sync,
     claims,
+    claims_boards,
     finished,
     intake,
     module_queue,
@@ -1423,14 +1424,68 @@ def _by(held: claims.Claim) -> str:
     return claim_sync._cut(f"{held.by} ({held.phase}, {held.status})")
 
 
-def release_item(cfg: Config, repo: Path, item_id: str) -> list[str]:
-    """`backlog release <id>`: free the claim on `item_id` on `origin`, whoever holds it and however old it is (an
-    unreadable one too). The lines to print: the claimant, and, when a run of this clone holds that claim (its
-    `state["claim"]` names the item, is unreleased and not lost, and is this run's or this sha's), that a live run's
-    next change to the claim stops it with `claim_lost` (a finished run makes none);
-    `no claim on <id>` when there was none. `Invalid` outside a `backlog` pack, `ValueError` for a bad id and
-    `Refused` when `origin` can't be reached or another claim took the ref meanwhile."""
+def _local_runs(repo: Path, held) -> list[str]:
+    """The lines about this clone's runs whose claim row `held` accepts (unreleased, not lost): a live run's next
+    change to the claim stops it with `claim_lost`, a finished run makes none."""
+    lines: list[str] = []
+    for run in list_runs(repo):
+        try:
+            row = run.refresh().get("claim")
+        except Exception:  # one unreadable run is not a reason to look at no other
+            continue
+        if not isinstance(row, dict) or row.get("released") or row.get("lost") or not held(run, row):
+            continue  # not this claim, or one the run already lost or let go
+        if run.state["status"] in TERMINAL:
+            lines.append(f"run {run.id} ({run.state['status']}) holds this claim here but makes no more changes "
+                         "to it")
+        else:
+            lines.append(f"run {run.id} holds this claim here: its next change stops it with claim_lost")
+    return lines
+
+
+def _boards_number(cfg: Config, repo: Path, item_id: str | None, work_item: str | None) -> str | None:
+    """The work item to free: `work_item` as given, or the `issue:` of backlog item `item_id` on an Azure Boards
+    tracker, else None (a git claim). Refused when `work_item` is given on any other tracker."""
+    boards = cfg.hosts.tracker == "azure_boards"
+    if work_item is not None:
+        if not boards:
+            raise Refused("--work-item needs an azure_boards tracker")
+        return str(work_item)
+    if not boards or not item_id:
+        return None
+    try:
+        found = work_source.item(cfg, Path(repo), item_id)
+    except Exception:  # the git path says what is wrong with the file
+        return None
+    return str(found.issue) if found is not None and found.issue else None
+
+
+def _release_work_item(cfg: Config, repo: Path, raw: str) -> list[str]:
+    try:
+        number = intake.issue_number(raw, boards=True)
+    except ValueError as exc:
+        raise Refused(f"could not free the claim on AB#{raw}: {claim_sync._cut(exc)}") from exc
+    try:
+        lines = claims_boards.release_item(cfg, repo, number)
+    except HostError as exc:  # an `AdoError`: its `kind` is a fixed word
+        raise Refused(f"could not free the claim on AB#{number}: {getattr(exc, 'kind', 'failed')}") from exc
+    return lines + _local_runs(
+        repo, lambda run, row: row.get("where") == "boards" and str(row.get("work_item")) == number)
+
+
+def release_item(cfg: Config, repo: Path, item_id: str | None, *, work_item: str | None = None) -> list[str]:
+    """`backlog release <id>` or `backlog release --work-item N`: free the claim on `item_id` on `origin`, whoever
+    holds it and however old it is (an unreadable one too). The lines to print: the claimant, and, when a run of this
+    clone holds that claim (its `state["claim"]` names the item, is unreleased and not lost, and is this run's or this
+    sha's), that a live run's next change to the claim stops it with `claim_lost` (a finished run makes none);
+    `no claim on <id>` when there was none. On an Azure Boards tracker, `work_item` (or an `item_id` whose item has an
+    `issue:`) frees the work item's claim instead (`claims_boards.release_item`), in any work source. `Invalid`
+    outside a `backlog` pack (git claims), `ValueError` for a bad id and `Refused` when `origin` or Azure Boards can't
+    be reached or another claim took the ref meanwhile."""
     repo = Path(repo)
+    number = _boards_number(cfg, repo, item_id, work_item)
+    if number is not None:
+        return _release_work_item(cfg, repo, number)
     _backlog_path(cfg, repo)
     try:
         freed = claims.release_item(cfg, repo, item_id)
@@ -1444,20 +1499,8 @@ def release_item(cfg: Config, repo: Path, item_id: str) -> list[str]:
         by, run_id, phase, status, updated = (claim_sync._cut(getattr(freed, key))
                                               for key in ("by", "run", "phase", "status", "updated"))
         lines = [f"{item_id}: released the claim of {by} (run {run_id}, {phase}, {status}, updated {updated})"]
-    for run in list_runs(repo):
-        try:
-            row = run.refresh().get("claim")
-        except Exception:  # one unreadable run is not a reason to look at no other
-            continue
-        if (not isinstance(row, dict) or row.get("item") != item_id or row.get("released") or row.get("lost")
-                or not (run.id == freed.run or row.get("sha") == freed.sha)):
-            continue  # not this claim, or one the run already lost or let go
-        if run.state["status"] in TERMINAL:
-            lines.append(f"run {run.id} ({run.state['status']}) holds this claim here but makes no more changes "
-                         "to it")
-        else:
-            lines.append(f"run {run.id} holds this claim here: its next change stops it with claim_lost")
-    return lines
+    return lines + _local_runs(
+        repo, lambda run, row: row.get("item") == item_id and (run.id == freed.run or row.get("sha") == freed.sha))
 
 
 def release_on_reopen(cfg: Config, repo: Path, item_id: str, was: str) -> list[str]:

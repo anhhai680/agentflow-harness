@@ -485,3 +485,20 @@ def test_a_remote_text_in_a_reopen_line_is_one_short_line(bf, tmp_path, monkeypa
     monkeypatch.setattr(claims, "read", lambda *a, **k: (_ for _ in ()).throw(claims.Unreachable("x\ny" + "z" * 900)))
     [line] = backlog.release_on_reopen(bf.cfg, bf.root, "a", "done")
     assert "\n" not in line and len(line) <= 420 and "could not read the claim" in line
+
+
+# --------------------------------------------------------------------------- release --work-item
+
+
+def test_release_work_item_needs_boards(bf, capsys):
+    with pytest.raises(backlog.Refused, match="--work-item needs an azure_boards tracker"):
+        backlog.release_item(bf.cfg, bf.root, None, work_item="42")
+    assert main(["backlog", "release", "--work-item", "42"]) == 1
+    assert capsys.readouterr().out.startswith("error: --work-item needs an azure_boards tracker")
+
+
+@pytest.mark.parametrize("argv", [["release", "b", "--work-item", "42"], ["release"]])
+def test_release_id_and_work_item_exclusive(bf, argv):
+    with pytest.raises(SystemExit) as caught:
+        main(["backlog", *argv])
+    assert caught.value.code == 2
