@@ -181,6 +181,7 @@ policy:                        # what a finished run must show before it counts 
     reviewed:       {lanes: [feature, bug], require: ["step:branch_review"]}
     plan_approved:  {lanes: [feature], require: ["approval:plan"]}
     red_then_green: {lanes: [bug], require: ["expect:red_then_green"]}
+    proven:         {lanes: [feature, bug], require: ["proof:verify"]}   # the runner checked verify's claims against what ran
     vuln_reviewed:  {lanes: [vuln], require: ["step:vuln_review"]}
 
 hitl:

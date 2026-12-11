@@ -300,7 +300,7 @@ git commit -m "Read the feature map and find the features a change touches"
 
 **Depends on:** Task 3
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_config.py::test_parse_proof_evidence`: `parse_evidence("proof:verify") == Evidence("proof", "verify")`; `parse_evidence("proof:other") is None`; `parse_evidence("proof:")` is None.
   - `test_config.py::test_proven_is_a_default_obligation`: the loaded fixture pack has `proven` with `lanes == ("feature", "bug")` and `require == (Evidence("proof", "verify"),)`; `"proven" not in FLOOR_IDS`; a pack with `proven: null` drops it and lists it in `policy.disabled`.
   - In `test_conformance.py` (events built as the file's existing helpers do; `ob("proven", "proof:verify")`):
@@ -311,19 +311,19 @@ git commit -m "Read the feature map and find the features a change touches"
     - `test_proof_block_stops_finish`: with `policy.enforce: block` and an unproven `verify_proof`, the existing finish-audit harness in this file stops with `conformance_failed` (Success criterion 6).
   - Run the files below once before implementing to know the baseline; after implementing, update only tests that assert the whole default set: `test_config.py:2098-2099` (the pack that nulls every default also nulls `proven`, and `disabled` gains `"proven"` in its place in the order).
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_conformance.py agentflow/tests/test_config.py --import-mode=prepend -q`
 Expected: FAIL on the new tests only.
 
-- [ ] **Step 3: Implement.** `parse_evidence` refuses a `proof:` arg not in `PROOF_EVIDENCE`. Defaults: `proven: {lanes: [feature, bug], require: ["proof:verify"]}` after `red_then_green`, with a comment. `conformance._proof(cfg, events, changes) -> _Item`: the latest `verify_proof` event; `phase=step_phase(cfg, "verify")` on every unmet item so a mark-done can waive it; staleness through `_stale_by(changes, event)`; counts read defensively (`claims` not a list, an entry not a dict, a non-int number → ignored); `unchecked` never fails it. `_item` dispatches `evidence.kind == "proof"` to it. With `verify.evidence: ci` nothing changes here (the lane checks the local results the step has).
+- [x] **Step 3: Implement.** `parse_evidence` refuses a `proof:` arg not in `PROOF_EVIDENCE`. Defaults: `proven: {lanes: [feature, bug], require: ["proof:verify"]}` after `red_then_green`, with a comment. `conformance._proof(cfg, events, changes) -> _Item`: the latest `verify_proof` event; `phase=step_phase(cfg, "verify")` on every unmet item so a mark-done can waive it; staleness through `_stale_by(changes, event)`; counts read defensively (`claims` not a list, an entry not a dict, a non-int number → ignored); `unchecked` never fails it. `_item` dispatches `evidence.kind == "proof"` to it. With `verify.evidence: ci` nothing changes here (the lane checks the local results the step has).
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_conformance.py agentflow/tests/test_config.py agentflow/tests/test_feature_lane.py agentflow/tests/test_approval_ramp.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: PASS. A failure in an end-to-end test that asserts every obligation is `satisfied` and isn't about proof: give that test's pack `policy: {obligations: {proven: null}}` through its existing configure patch, never by editing the fixture pack. Then `uvx ruff@0.17.4 check .`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/config.py agentflow/defaults/config.yaml agentflow/conformance.py docs/agentflow-playbook.md agentflow/tests/test_conformance.py agentflow/tests/test_config.py

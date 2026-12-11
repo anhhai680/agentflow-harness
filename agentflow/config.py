@@ -538,26 +538,30 @@ class VulnPolicy:
 FLOOR_ID = "engine_floor"  # the obligation code adds after the layers merge: no layer can remove or replace it
 ADVISORY_FLOOR_ID = "advisory_cleared"  # the vuln lane's floor, added the same way, just before FLOOR_ID
 FLOOR_IDS = (ADVISORY_FLOOR_ID, FLOOR_ID)
-EVIDENCE_KINDS = ("gates", "step", "approval", "expect")
+EVIDENCE_KINDS = ("gates", "step", "approval", "expect", "proof")
 ENFORCE_MODES = ("report", "block")
 EXPECT_EVIDENCE = ("red_then_green", ADVISORY_CLEARED)
+PROOF_EVIDENCE = ("verify",)
 
 
 @dataclass(frozen=True)
 class Evidence:
     kind: str  # one of EVIDENCE_KINDS
-    arg: str  # a gate set, a step id, a phase name, or an `EXPECT_EVIDENCE` value
+    arg: str  # a gate set, a step id, a phase name, an `EXPECT_EVIDENCE` value or a `PROOF_EVIDENCE` value
 
     def __str__(self) -> str:
         return f"{self.kind}:{self.arg}"
 
 
 def parse_evidence(text: str) -> Evidence | None:
-    """`kind:arg` as an `Evidence`; None for an unknown kind, an empty arg, or an `expect:` that is not in `EXPECT_EVIDENCE`."""
+    """`kind:arg` as an `Evidence`; None for an unknown kind, an empty arg, an `expect:` that is not in
+    `EXPECT_EVIDENCE` or a `proof:` that is not in `PROOF_EVIDENCE`."""
     kind, sep, arg = text.partition(":")
     if not sep or kind not in EVIDENCE_KINDS or not arg.strip() or arg != arg.strip():
         return None
     if kind == "expect" and arg not in EXPECT_EVIDENCE:
+        return None
+    if kind == "proof" and arg not in PROOF_EVIDENCE:
         return None
     return Evidence(kind, arg)
 
