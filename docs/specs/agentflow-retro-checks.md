@@ -89,7 +89,8 @@ The portability gate fails on project strings in engine files; grep its denylist
   neither key renders byte-for-byte as it does today. `parse(render(h, ls)) == ls` still holds.
 - **A4. `select`** is unchanged: what a prompt carries does not depend on enforcement.
 - **A5. The engine's lessons.** `agentflow/lessons.md` gets `- enforcement: prose` on each `E-` lesson, by hand, in
-  this change (q6). See Open Question 2.
+  this change (q6, OQ2). E-0006 is enforced by `guards.py` too, but that guard is a separate engine floor, and the
+  vocabulary has no `guard` value, so it is `prose` like the others.
 
 ### B. The retro's proposals and checks
 
@@ -113,15 +114,18 @@ The portability gate fails on project strings in engine files; grep its denylist
     never reuses a lesson number, including those of unmerged retros, so the id is new.
   - `title`: `"<Enforcement> for L-NNNN: <check>"`, for example `Test for L-0004: a test that …`, at most
     `backlog_file.TITLE_MAX`.
-  - `lane: feature` and `status: backlog` (q7). See Open Question 1 for a pack without a `feature` lane.
+  - `status: backlog` (q7), and `lane: feature` when `feature` is one of the pack's lanes (q7). A pack without a
+    `feature` lane gets no `lane` key, so `dashboard.backlog.module_lane` decides, and the runner never commits an
+    item whose `lane` `validate` would call an error (OQ1).
   - `notes`: the lesson's id and title, the enforcement, the retro run's id, the sources, and the sentence "Expire
     L-NNNN once this item is done." It is at most `backlog_file.NOTES_MAX`.
   - No `spec`, `plan`, `depends_on` or `issue`.
 - **B5. When the item is not written.** The runner writes no item, and lists the check under "Checks to build" with
   the reason, when any of these holds. The lesson is kept without a `check` line in each case:
   - the pack has no `backlog` work source (`config.backlog_path` is None) (q4);
-  - the backlog file on the fork commit can't be read, isn't UTF-8, or `backlog_file.parse` reports an error (see
-    Open Question 3);
+  - the backlog file on the fork commit can't be read, isn't UTF-8, or `backlog_file.parse` reports an error. The
+    retro does not stop `blocked` here, unlike a malformed lessons file, because the file is not rewritten when no
+    item is appended, so skipping the write loses nothing (OQ3);
   - an item with that id already exists;
   - `backlog_file.append_item_text` refuses the edit (`EditRefused`), or the file would pass `FILE_MAX` or
     `ITEMS_MAX`.
@@ -239,7 +243,9 @@ if enforcement == "prose":
   - a prose add with `why_prose` is kept, and the PR shows the reason;
   - a `test` add in a `backlog` pack gives two commits, the second changing only the backlog file, with an item
     `check-l-NNNN` that has status `backlog` and lane `feature`, and the lesson carries `check`;
-  - each B5 case keeps the lesson, writes no item and lists the reason under "Checks to build";
+  - in a `backlog` pack whose `lanes` has no `feature`, the item has no `lane` key (OQ1);
+  - each B5 case keeps the lesson, writes no item and lists the reason under "Checks to build", including a backlog
+    file that is not UTF-8 or that `parse` reports an error in (OQ3);
   - a session that edits the backlog file is stopped (C1);
   - a refused backlog commit stops with nothing pushed;
   - the pushed sha is the second commit's;
@@ -314,16 +320,16 @@ if enforcement == "prose":
 
 ## Open Questions
 
-1. **A pack without a `feature` lane.** q7 says lane `feature`, but a pack can narrow `lanes`. Options:
-   - **A (recommended):** write `lane: feature` only when `feature` is one of the pack's lanes, and otherwise leave
-     `lane` out, so the Board's `dashboard.backlog.module_lane` decides.
-   - **B:** always write `lane: feature`, and let `validate` flag it.
-2. **The engine lessons backfill.** Should all six `E-` lessons get `enforcement: prose`? E-0006 ("leave every
-   commit and push to the runner") is already enforced by `guards.py`, but the vocabulary has no `guard` value.
-   Options:
-   - **A (recommended):** all six get `prose`, since they are judgement rules for the session, and the guard is a
-     separate floor.
-   - **B:** mark E-0006 `validate`.
-3. **A backlog file with errors on the fork commit.** Options:
-   - **A (recommended):** fall back to "Checks to build" with the reason, and keep the lesson, as in B5.
-   - **B:** stop the retro as `blocked`, as a malformed lessons file does today.
+None.
+
+**Resolved (2026-12-11, spec grilling, each as recommended)**
+
+- **OQ1 — A pack without a `feature` lane.** Option A: the runner writes `lane: feature` only when `feature` is one
+  of the pack's lanes, and otherwise leaves `lane` out, so `dashboard.backlog.module_lane` decides. It never commits
+  an item that `validate` would call an error (B4, Decided q7).
+- **OQ2 — The engine lessons backfill.** Option A: all six `E-` lessons get `enforcement: prose`. The guard behind
+  E-0006 is a separate engine floor, and the vocabulary stays `test|lint|validate|prose`, so `validate` keeps its
+  exact meaning (A5).
+- **OQ3 — A backlog file with errors on the fork commit.** Option A: the runner writes no item, lists the check under
+  "Checks to build" with the reason and keeps the lesson without a `check` line. The retro does not stop `blocked`,
+  because nothing is lost by skipping the write (B5).
