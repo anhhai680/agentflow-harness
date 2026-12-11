@@ -10,7 +10,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+from agentflow.flow import build_parser
+
+ROOT =Path(__file__).resolve().parents[2]
 
 MAP = ROOT / "docs" / "feature-map.md"
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
@@ -725,3 +727,35 @@ def test_misses_are_collected_not_first_only(tmp_path):
     text = text.replace("commands.\n", "commands. Then `agentflow graph frobnicate`.\n", 1)
     assert len(_feature_misses(text, root)) == 2
     assert len(_command_misses(text, _toy_parser())) == 1
+
+
+# ---- the real tree -----------------------------------------------------------------------
+
+
+def _map_text() -> str:
+    return MAP.read_text(encoding="utf-8")
+
+
+def test_every_command_has_exactly_one_owner():
+    parser = build_parser()
+    assert len(_leaf_commands(parser)) >= 51  # the walk still sees flow.py's commands
+    misses = _owner_misses(_features(_map_text()), parser)
+    assert not misses, "\n\n".join(misses)
+
+
+def test_every_command_the_map_names_exists():
+    misses = _command_misses(_map_text(), build_parser())
+    assert not misses, "\n\n".join(misses)
+
+
+def test_every_tab_has_exactly_one_owner():
+    text = _map_text()
+    html = (ROOT / "agentflow" / "dashboard.html").read_text(encoding="utf-8")
+    js = (ROOT / "agentflow" / "dashboard_ui" / "run.js").read_text(encoding="utf-8")
+    misses = _tab_misses(_features(text), text, _header_tabs(html), _run_tabs(js))
+    assert not misses, "\n\n".join(misses)
+
+
+def test_every_feature_is_whole():
+    misses = _feature_misses(_map_text(), ROOT)
+    assert not misses, "\n\n".join(misses)

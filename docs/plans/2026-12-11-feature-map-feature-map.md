@@ -172,7 +172,7 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 - Consumes: Task 1's helpers; `agentflow.flow.build_parser`
 - Produces: `docs/feature-map.md`, with the 25 ids of the spec's first table, which Task 3 adds to
 
-- [ ] **Step 1: Write the four real-tree tests** (they fail: the map doesn't exist yet)
+- [x] **Step 1: Write the four real-tree tests** (they fail: the map doesn't exist yet)
 
 ```python
 def test_every_command_has_exactly_one_owner():
@@ -185,12 +185,12 @@ def test_every_tab_has_exactly_one_owner():           # _tab_misses(features, te
 def test_every_feature_is_whole():                    # _bad_headings(text) + _feature_misses(text, ROOT) == []
 ```
 
-- [ ] **Step 2: Run them to make sure they fail**
+- [x] **Step 2: Run them to make sure they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py --import-mode=prepend -q`
 Expected: the 4 real-tree tests FAIL (`FileNotFoundError`), and Task 1's tests pass.
 
-- [ ] **Step 3: Write `docs/feature-map.md`**
+- [x] **Step 3: Write `docs/feature-map.md`**
 
 - The preamble (4 to 6 sentences) says what the file is (one entry per operator-facing feature of the engine, including features this repository's pack doesn't use) and that ids never change once on `main`. It says that `agentflow/tests/test_feature_map.py` checks it (each command and each tab has one owner, every named command exists, every Code link resolves). And it gives the See it work rule with its two markers, `(needs a run)` and `(calls a model)`.
 - The `##` groups, in this order: Setup and config, Runs, Board and backlog, Shipping, Review and autonomy, Gates and machines, Hosts and lanes, Learning, Knowledge graph. Task 3's features go into these groups too.
@@ -198,16 +198,16 @@ Expected: the 4 real-tree tests FAIL (`FileNotFoundError`), and Task 1's tests p
 - Code links (relative to `docs/`, so `../agentflow/...`): pick the files that implement the feature, at least one under `agentflow/`, from CLAUDE.md's architecture section, for example `setup` → `init.py`, `detect.py`, `doctor.py`; `pack-check` → `config.py`, `layers.py`, `pack_fix.py`; `settings` → `config_edit.py`, `dashboard_ui/settings_page.js`; `workspace` → `repo_set.py`, `workspace_view.py`; `run-control` → `run_control.py`; `run-watch` → `views.py`, `activity.py`, `sessions.py`, `dashboard_ui/run.js`; `run-artifacts` → `artifacts.py`, `plan_view.py`, `run_files.py`, `gates.py`; `human-decisions` → `hitl.py`, `inbox_view.py`; `board` → `dashboard.py`, `backlog.py`, `dashboard_ui/board.js`; `workflow-view` → `dashboard_ui/workflow.js`; `queue` → `module_queue.py`, `work_source.py`; `backlog` → `backlog_file.py`, `backlog_import.py`; `backlog-marks` → `finished.py`, `claims.py`; `pr-sync` → `pr_sync.py`, `pr_sync_run.py`; `metrics` → `metrics.py`, `scorecard.py`; `lessons` → `lessons.py`, `retro.py`; `graph-index` → `graph_build.py`; `graph-lookup` → `graph_report.py`, `graph_card.py`; `graph-impact` → `graph_impact.py`; `graph-flow` → `graph_walk.py`; `graph-map` → `graph_diagram.py`, `graph_view.py`, `dashboard_ui/graph_map.js`; `graph-links` → `graph_topology.py`; `graph-ask` → `ask.py`, `ask_run.py`; `graph-mcp` → `graph_mcp.py`. Read a file before linking it, and link `hitl.py` from `human-decisions` (success criterion 10).
 - See it work: give each command one span, so a span never holds `&&` or a pipe. Commands safe to run unattended include `validate`, `config show --effective`, `explain`, `run ... --dry-run`, `next`, `status`, `agents`, `inbox`, `doctor`, `workspace list --json`, `backlog list --json`, `backlog import --dry-run`, `metrics`, `scorecard`, `lessons`, `retro --dry-run`, `sync-prs --dry-run`, `graph build` (it writes under the state dir) and the other `graph` reads, `graph diagram ...` and `graph links propose`. These aren't safe: `init`, `backlog add`, `backlog set`, `backlog done`, `backlog undone`, `backlog release`, `graph links confirm` and `queue` (all write or create something), `dashboard` and `graph mcp` (they keep running), and `answer`, `approve`, `reject`, `resume`, `retry`, `pause`, `cancel`, `archive` and `attach` (each takes `(needs a run)`). For `ask`, use `(calls a model)`. A feature whose commands are all unsafe describes the result instead, or shows a safe command from another feature.
 
-- [ ] **Step 4: Check every See it work line, and record it**
+- [x] **Step 4: Check every See it work line, and record it**
 
 Run each safe command from the worktree (`bin/agentflow ...`) and compare its output with what the line says. Fix the line, never the command. For each marked command and each view-only line, open the linked code and note the `file:line` that produces what the line describes. Add one row per feature to "See it work record" below.
 
-- [ ] **Step 5: Run the tests**
+- [x] **Step 5: Run the tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_portability.py --import-mode=prepend -q` → all pass.
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 6: Commit** ("Add docs/feature-map.md with the command and tab features")
+- [x] **Step 6: Commit** ("Add docs/feature-map.md with the command and tab features")
 
 ---
 
@@ -286,8 +286,61 @@ Success criterion 8. Tasks 2 and 3 fill in these tables, and Task 4 checks that 
 
 | Feature | Command | What the output showed |
 |---|---|---|
+| `setup` | `bin/agentflow doctor` | One row per check starting `ok`: integrations, `agent:claude` logged in, `gh`, merge method, `origin`, `claims` (3 claims on origin). |
+| `pack-check` | `bin/agentflow validate` | `ok: config.yaml is valid (0 warnings)`. |
+| `pack-check` | `bin/agentflow config show --effective ci` | `ci.poll_s: 60  [project]`, `ci.timeout_min: 120  [project]` and the other `ci.*` values with their layer. |
+| `workspace` | `bin/agentflow workspace list --json` | A `repos` list whose rows have `id`, `name`, `path` and `state` (`live`). |
+| `workspace` | `bin/agentflow status --all` | `== agentflow-harness (-C <path>) ==` and then that repository's run table. |
+| `run-start` | `bin/agentflow run feature --module feature-map --dry-run` | `dry run: feature {...} (no run, no worktree, no agent calls)`, then each phase: the skipped steps with their conditions and the `claude -p ...` command of each agent step. |
+| `run-start` | `bin/agentflow explain feature --module feature-map` | Each step as `✓ run` or `– skip` with the condition behind it. |
+| `run-start` | `bin/agentflow next` | `Lane: ... · Stage: ...`, `Evidence: ...`, `Next: ...`. |
+| `run-watch` | `bin/agentflow status` | Header `RUN LANE PHASE STEP STATUS SPEND`, one row per run. |
+| `run-watch` | `bin/agentflow agents` | `Agents running: N` and a table with ROLE, AGENT, MODEL, EFFORT, STATUS, CTX, SPEND, FOR, LAST ACTIVITY. |
+| `human-decisions` | `bin/agentflow inbox` | `Nothing is waiting on you.` |
+| `queue` | `bin/agentflow backlog list` | `<id>  <state>  <title>` rows with states such as `done`, `backlog`, `blocked` and a phase name for an item with a run (`ready` is the state of a ready item nothing else holds, `backlog.py:1298`); none was `ready` on this tree, so `agentflow queue` was not run. |
+| `backlog` | `bin/agentflow backlog list` | Same rows. |
+| `backlog` | `bin/agentflow backlog list --json` | A JSON list of `{id, title, lane, status, state, detail, claim}`. |
+| `backlog-marks` | `bin/agentflow backlog list --json` | Done items read `"status": "done"`, `"detail": "backlog says done"`, `"claim": null`. |
+| `metrics` | `bin/agentflow metrics` | `all lanes · <range> · N runs`, then per run the wall-time split, cost and a phase table with REWORK. |
+| `metrics` | `bin/agentflow scorecard` | `No baseline yet: run `agentflow scorecard --freeze` first.` |
+| `lessons` | `bin/agentflow lessons` | Header `ID VERDICT TARGET BASELINE AFTER CITED TITLE`, one row per lesson. |
+| `lessons` | `bin/agentflow retro --dry-run` | `# Retro digest` with Runs, Evidence, Signals, Lessons and then the step's prompt; no session started. |
+| `graph-index` | `bin/agentflow graph status` | The indexed commit and age, `files ... nodes ... edges ... routes`, languages, `left out`, `context`. |
+| `graph-lookup` | `bin/agentflow graph query "feature map"` | `# index at <sha>` then `item`, `doc`, `requirement`, `symbol`, `section` rows with `path:line`. |
+| `graph-lookup` | `bin/agentflow graph show agentflow/hitl.py` | The file node and `<- imports [exact]` rows for its importers. |
+| `graph-lookup` | `bin/agentflow graph why agentflow/hitl.py` | `runs (6): runs that touched it` and `items (6)` lists. |
+| `graph-lookup` | `bin/agentflow graph card` | `card this repository`, `entry points: 71 (http 35, ...)` and the entry points by owner. |
+| `graph-impact` | `bin/agentflow graph impact --path agentflow/hitl.py` | `Impact of 1 changed path (index at <sha>)` and `Used here:` with `imports` and `references` rows. |
+| `graph-flow` | `bin/agentflow graph flow agentflow/flow.py --depth 1` | `flow out from file agentflow/flow.py` and a tree of `contains` and `calls` lines with `path:line` and `(exact)`. |
+| `graph-mcp` | `bin/agentflow graph status` | The counts that the `graph_status` tool returns as JSON (`graph status --json` printed `commit`, `built_at`, `files`, `nodes`, ...). |
 
 **Marked commands and view-only lines, checked against the code** (the line, then the `file:line` that produces it):
 
 | Feature | Line | Checked against |
 |---|---|---|
+| `setup` | `agentflow init` writes a sparse `.agentflow/config.yaml` that names the starter and marks its gates unconfirmed | `agentflow/init.py:189` (`"gates_confirmed": False`), `agentflow/init.py:58` (the comment that tells you to confirm them) |
+| `settings` | Settings saves a field into `config.yaml` and keeps its comments; a protected key is not a field | `agentflow/config_edit.py:1` (docstring: keeps the file's comments and layout), `agentflow/dashboard_ui/settings_page.js:121` (`protectedRows`), `:106` (Your settings scope) |
+| `run-control` | `agentflow pause <run>` (needs a run) | `agentflow/flow.py:1120` prints `<run> paused: a live agent finishes its step, then the run stops.` |
+| `run-control` | `agentflow resume <run>` (needs a run) | `agentflow/flow.py:754` (`cmd_resume`) continues the run through `_continue` |
+| `run-control` | `agentflow retry <run>` (needs a run) | `agentflow/flow.py:1175` prints `retrying <key> for <run>.` |
+| `run-control` | `agentflow cancel <run>` (needs a run) | `agentflow/flow.py:1135` prints `<run> cancelled` |
+| `run-control` | `agentflow archive <run>` (needs a run) | `agentflow/flow.py:1164` prints `<run> archived; its card moves to Done.` |
+| `run-control` | `agentflow attach <run>` (needs a run) | `agentflow/run_control.py:468` runs `claude --resume <session>` interactively in the run's worktree |
+| `run-control` | the Pause, Resume, Retry failed step and Cancel run buttons | `agentflow/dashboard_ui/run.js:170-184` |
+| `run-artifacts` | Spec, Plan, Files and Gates tabs of a run | `agentflow/plan_view.py:1` (a task's status, review, cost), `agentflow/dashboard_ui/files.js:5` (documents and `/changes` diff per file), `agentflow/dashboard_ui/run.js:291` (`gateNode`: `✓`, `✗`, `–` mark and the log tail) |
+| `human-decisions` | `agentflow answer <run>` (needs a run) | `agentflow/flow.py:477` prints `Answers recorded for <run> <step>.` |
+| `human-decisions` | `agentflow approve <run> <target>` (needs a run) | `agentflow/flow.py:550` prints `approved <target> for <run>.` |
+| `human-decisions` | `agentflow reject <run> <target> --note <text>` (needs a run) | `agentflow/flow.py:568` prints `rejected <target> for <run>: refine round N recorded.` |
+| `human-decisions` | Inbox icon with a count badge and the Approve, Answer and Reject actions | `agentflow/dashboard.html:564-566` (`tab-inbox`, `inbox-count`), `agentflow/dashboard_ui/run.js:12` (`DECISION_ACTIONS`) |
+| `board` | `agentflow dashboard` keeps running and prints a local URL with a token; the Board has Backlog, phase and Done columns | `agentflow/dashboard.py:6` (the printed URL), `agentflow/dashboard_ui/board.js:370-374` (Backlog and phase columns, Done) |
+| `workflow-view` | The Workflow tab: steps with skill, model, gates and the condition; step statuses | `agentflow/dashboard_ui/workflow.js:24` (`step.model`, `gates`, `runs_when`), `:7` (`stepSkills`), `:5` (`STATUS_CLASS`) |
+| `queue` | `agentflow queue` starts the items a backlog file marks `ready` | `agentflow/flow.py:853` (the note that a backlog pack starts the items its file marks `ready`), `agentflow/backlog.py:1298` (state `ready`) |
+| `backlog` | `agentflow backlog import` refuses with `there is nothing to import` in a backlog pack | `agentflow/backlog_import.py:204`; also run: it printed `error: work_source is already backlog: there is nothing to import` on this tree |
+| `pr-sync` | `bin/agentflow sync-prs --dry-run` (safe, but refused inside this agent session, exit 2) | `agentflow/flow.py:941` (the refusal), `agentflow/pr_sync_run.py:131` (`ci.keep_mergeable lists no lane: nothing to keep mergeable`), `:196` (no ready PR) and `:199` (`<url> <verdict> <reason>`) |
+| `graph-index` | `bin/agentflow graph build` (safe, writes under the state dir; refused inside this session) | `agentflow/graph_report.py:235` (`graph: <sha12>: parsed N, from cache N, re-resolved N, removed N`), `agentflow/flow.py:2358-2364` (the refusal) |
+| `graph-map` | `bin/agentflow graph diagram module` (safe; refused inside this session) | `agentflow/graph_diagram.py:289-299` (`%% agentflow graph diagram module`, `%% indexed: ...`, `flowchart LR`), `agentflow/flow.py:2358-2364` (the refusal) |
+| `graph-map` | Graph tab (hidden unless `graph.enabled`) and a run's Trace tab | `agentflow/dashboard.html:560` (`tab-graph ... hidden`), `agentflow/dashboard_ui/run.js:11` (`trace` in `RUN_TAB_LABEL`) |
+| `graph-links` | `bin/agentflow graph links propose` (safe; refused inside this session) | `agentflow/flow.py:2279-2280` (the refusal inside a run), `agentflow/graph_report.py:428` (`no proposals (the workspace graph is off)`), `:456` (`<n>  <consumer> -> <provider>` and evidence lines); the six-digit id is `agentflow/flow.py:2262` (`PROPOSAL_ID`) |
+| `graph-links` | `agentflow graph links confirm <id>` writes the picked lines to the user file | `agentflow/flow.py:2318-2323` (`config_edit.append_calls`, `added:` lines) |
+| `graph-ask` | `agentflow ask "<question>"` (calls a model) | `agentflow/ask.py:157-170` (`render_text`: claims with `path:line` cites, dropped count, cost line), `:142-147` (`cost: $... · ... tokens · N turns`) |
+| `graph-mcp` | `agentflow graph mcp` serves eight read-only tools | `agentflow/graph_mcp.py:97-140` (`_build_tools`: `graph_status`, `graph_query`, `graph_show`, `graph_why`, `graph_impact`, `graph_diagram`, `graph_flow`, `graph_card`; each `annotations: READ_ONLY`) |
