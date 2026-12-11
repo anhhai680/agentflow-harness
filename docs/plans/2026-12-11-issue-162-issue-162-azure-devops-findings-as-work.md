@@ -187,25 +187,25 @@ No new package. Every change extends an existing module.
 **Interfaces:**
 - Produces: `AzureBoardsPolicy.finding_type: str`. `_Validator.boards_finding_type() -> None` reads `cfg.merged["azure_boards"]["finding_type"]` raw. When it is present and is not a non-empty `str`, or `boards_sync.type_problem(value)` is not None, it calls `self.error("azure_boards.finding_type", "must be a work item type name of 1 to 128 characters with no control character")`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_config.py::test_boards_finding_type_default_and_load`: a Boards pack loads `finding_type == "Task"`, the pack's `finding_type: Bug` loads `"Bug"`, and `finding_type: 3` loads `"Task"`.
   - `test_config.py::test_boards_finding_type_validate`: parametrize over A7's type grammar table, the same values `test_boards_sync.py` uses for `type_problem`. Add `""`, `3`, `"a\x07"` and `"x" * 129`, each giving exactly the spec's error once, and `"User Story"`, `"Tâche"` giving none. With `azure_devops.enabled: false`, there is no `finding_type` error for a bad value.
   - `test_config.py::test_boards_tag_lanes_default_maps_findings_to_bug`: the default policy's `tag_lanes == {"agentflow:review-finding": "bug"}`. A pack's `tag_lanes: {ops: feature}` gives both entries, and `tag_lanes: {agentflow:review-finding: null}` drops the engine's.
   - Change the existing test at `test_config.py:4236`: on a Boards tracker with `residual_findings: issue`, validate gives no `autonomy.residual_findings` error. Keep the `NOTE_NO_CARDS` assertion. The `NOT_YET_FINDINGS` import goes in Task 4, so for now only assert that the issue is absent.
   - `test_config_edit.py::test_finding_type_is_protected`: the Settings save of `azure_boards.finding_type` is refused as protected, the same way as the existing `azure_boards.types` case.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_config_edit.py -k "finding_type or tag_lanes or residual" --import-mode=prepend -q`
   Expected: FAIL.
 
-- [ ] **Step 3: Implement** the default, the load, `boards_finding_type`, the protected key and the §14 lines. In the same step, delete the `NOT_YET_FINDINGS` error branch at `config.py:3990-3991`: Boards with `issue` becomes valid now (D16). The constant goes in Task 4.
+- [x] **Step 3: Implement** the default, the load, `boards_finding_type`, the protected key and the §14 lines. In the same step, delete the `NOT_YET_FINDINGS` error branch at `config.py:3990-3991`: Boards with `issue` becomes valid now (D16). The constant goes in Task 4.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_config_edit.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
   Expected: PASS. `test_invariants` finds the §14 line and the protected key.
   Run: `bin/agentflow validate` → `0 warnings`.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
   ```bash
   git add agentflow/defaults/config.yaml agentflow/config.py agentflow/config_edit.py docs/agentflow-playbook.md agentflow/tests/test_config.py agentflow/tests/test_config_edit.py
   git commit -m "Add azure_boards.finding_type and route synced findings to the bug lane"

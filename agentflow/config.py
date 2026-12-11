@@ -513,7 +513,9 @@ class AzureBoardsPolicy:
     types: tuple[str, ...] = ("User Story", "Product Backlog Item", "Requirement", "Issue", "Bug")  # work item types shown
     sync_tag: str = ""  # work items with this tag become Backlog cards; "*" syncs every matching item, "" is off
     type_lanes: dict[str, str] = field(default_factory=lambda: {"Bug": "bug"}, hash=False)  # type name: lane
-    tag_lanes: dict[str, str] = field(default_factory=dict, hash=False)  # tag: lane, which beats the type's
+    tag_lanes: dict[str, str] = field(default_factory=lambda: {"agentflow:review-finding": "bug"}, hash=False)  # tag: lane, which beats the type's
+    # issue-162 (A8): the work item type a residual review finding is filed as
+    finding_type: str = "Task"
 
 
 VULN_SOURCES = ("dependabot", "")
@@ -1874,7 +1876,7 @@ def _boards_policy(block: object) -> AzureBoardsPolicy:
     tag, types = block.get("in_progress_tag"), block.get("epic_types")
     state, complete = block.get("state_on_start"), block.get("complete_on_merge")
     kinds, tags = block.get("type_lanes"), block.get("tag_lanes")
-    sync_types = block.get("types")
+    sync_types, finding_type = block.get("types"), block.get("finding_type")
 
     def text(key: str) -> str:
         found = block.get(key)
@@ -1893,6 +1895,7 @@ def _boards_policy(block: object) -> AzureBoardsPolicy:
         sync_tag=text("sync_tag"),
         type_lanes=dict(kinds) if _all_text(kinds) else dict(default.type_lanes),
         tag_lanes=dict(tags) if _all_text(tags) else dict(default.tag_lanes),
+        finding_type=finding_type if isinstance(finding_type, str) and finding_type else default.finding_type,
     )
 
 
@@ -3987,13 +3990,12 @@ class _Validator:
             self.keychain_tool(user)
         self.pat_values()
         if cfg.hosts.tracker == "azure_boards":
-            if cfg.autonomy.get("residual_findings") == "issue":
-                self.error("autonomy.residual_findings", integrations.NOT_YET_FINDINGS)
             if cfg.issues.sync_label:
                 self.add("note", "issues.sync_label", integrations.NOTE_NO_CARDS)
             self.boards_keys()
             if cfg.switches.azure_devops:  # D16: the sync keys are not checked while Azure DevOps is off
                 self.boards_sync_keys()
+                self.boards_finding_type()
         self.claim_ref_on_azure_repos()
         # ci.auto_merge and ci.keep_mergeable are allowed on Azure Repos (A5); the vuln keys are checked beside `vuln`
 
@@ -4034,6 +4036,17 @@ class _Validator:
         complete = block.get("complete_on_merge")
         if complete is not None and not isinstance(complete, bool):
             self.error("azure_boards.complete_on_merge", "must be true or false")
+
+    def boards_finding_type(self) -> None:
+        """`azure_boards.finding_type` (issue-162), read raw from the merged layers: the work item type a residual
+        finding is filed as. The loader keeps the default for a bad value; no network call is made here."""
+        block = self.cfg.merged.get("azure_boards")
+        if not isinstance(block, dict) or "finding_type" not in block:
+            return
+        value = block["finding_type"]
+        if not isinstance(value, str) or not value or boards_sync.type_problem(value):
+            self.error("azure_boards.finding_type", "must be a work item type name of 1 to 128 characters with no "
+                       "control character")
 
     def claim_ref_on_azure_repos(self) -> None:
         """D4 (issue-161): backlog claims on an Azure Repos forge live on a branch, since Azure Repos is not known to
