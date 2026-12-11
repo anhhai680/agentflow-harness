@@ -757,3 +757,13 @@ def test_a_repos_row_is_not_parked_when_the_user_file_cannot_be_read(tmp_path):
     user_config_file().write_text("github: [unclosed", encoding="utf-8")
     (row,) = repo_context.repos_view([ctx], [], None, "unreadable")["repos"]
     assert row["parked"] is None and row["hosts"] == {"forge": "github", "tracker": "github"}
+
+
+def test_host_line():
+    from agentflow.integrations import Hosts
+
+    assert repo_context.host_line(Hosts("github", "github"), None) == "host: GitHub"
+    assert repo_context.host_line(Hosts("github", "azure_boards"), None) == "host: GitHub · Azure Boards"
+    assert (repo_context.host_line(Hosts("azure_repos", "azure_boards"), "needs Azure DevOps (off)")
+            == "host: Azure Repos · Azure Boards (parked: needs Azure DevOps (off))")
+    assert repo_context.host_line(Hosts("gitlab", "github"), None) == "host: gitlab · GitHub"  # no label: the raw value

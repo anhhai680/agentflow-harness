@@ -348,20 +348,20 @@ No new package. Every change extends an existing module.
 - Produces (C7): `/api/info` → `"hosts": {"forge": cfg.hosts.forge, "tracker": cfg.hosts.tracker}` or `None`.
 - Produces: `flow._host_line(path: Path) -> str | None`. It loads `load_config(pack.pack_config(path))` and returns `host_line(cfg.hosts, parked_line(cfg, path))`, or None on any `Exception`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_repo_context.py::test_host_line`: `Hosts("github", "github")` gives `"host: GitHub"`. `("github", "azure_boards")` gives `"host: GitHub · Azure Boards"`. `("azure_repos", "azure_boards")` with parked `"needs Azure DevOps (off)"` gives `"host: Azure Repos · Azure Boards (parked: needs Azure DevOps (off))"`.
   - `test_workspace_cli.py::test_all_prints_the_host_line_under_each_header`: the line directly after each live `== … ==` header is `host: GitHub` (the `ws` fixture repos have GitHub origins). A not-set-up repository keeps only its "not set up" line. A broken pack prints no host line, and its error as before. `status` without `--all` prints no `host:` line.
   - `test_workspace_view.py::test_api_info_carries_hosts`: on both `/api/info` and `/api/repos/<id>/info`, `hosts == {"forge": "github", "tracker": "github"}`. A served start with no config gives `hosts is None`. Every other key is unchanged.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_repo_context.py agentflow/tests/test_workspace_cli.py agentflow/tests/test_workspace_view.py --import-mode=prepend -q`
   Expected: FAIL.
 
-- [ ] **Step 3: Implement.** In `_run_all`, after `os.chdir(repo.path)` and before `args.func(...)`, print `printable(line)` when `_host_line(repo.path)` gives one, inside the existing `try`.
+- [x] **Step 3: Implement.** In `_run_all`, after `os.chdir(repo.path)` and before `args.func(...)`, print `printable(line)` when `_host_line(repo.path)` gives one, inside the existing `try`.
 
-- [ ] **Step 4: Run the tests and see them pass** (the same command). Expected: PASS.
+- [x] **Step 4: Run the tests and see them pass** (the same command). Expected: PASS.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
   ```bash
   git add agentflow/repo_context.py agentflow/flow.py agentflow/dashboard.py agentflow/tests/test_repo_context.py agentflow/tests/test_workspace_cli.py agentflow/tests/test_workspace_view.py
   git commit -m "Print each repository's host under --all and serve it in /api/info"

@@ -125,3 +125,49 @@ def test_tagging_leaves_the_view_otherwise_unchanged():
     assert shown == kept and out["live"][0]["repo"] == "b" and out["exited"][0]["repo"] == "b"
     assert {k: v for k, v in out.items() if k not in ("live", "exited")} == {
         k: v for k, v in shown.items() if k not in ("live", "exited")}
+
+
+def test_api_info_carries_hosts(tmp_path):
+    import dataclasses
+    import http.client
+    import json
+    import threading
+
+    from agentflow import dashboard, pack
+    from agentflow.config import load_config
+    from agentflow.tests.test_workspace_cli import make_repo
+
+    token = "k3y-" + "x" * 40
+
+    def serve(contexts):
+        server = dashboard.make_workspace_server(contexts, repo_context.engine_user_settings(), "127.0.0.1", 0, token)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return server, thread
+
+    def get(server, path):
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+        try:
+            conn.request("GET", path, headers={"X-Agentflow-Token": token})
+            response = conn.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            conn.close()
+
+    repo = make_repo(tmp_path, "hub").resolve()
+    ctx = repo_context.single_context(repo, load_config(pack.pack_config(repo)))
+    ctx = dataclasses.replace(ctx, repo=repo, runs=repo_context.runs_dir(ctx))
+    server, thread = serve([ctx])
+    empty, empty_thread = serve([])
+    try:
+        for path in ("/api/info", f"/api/repos/{ctx.id}/info"):
+            status, body = get(server, path)
+            assert status == 200 and body["hosts"] == {"forge": "github", "tracker": "github"}
+            assert body["graph"]["enabled"] is False and body["name"] == "agentflow-harness"
+            assert body["integrations"] == {"github": True, "azure_devops": False}
+        status, body = get(empty, "/api/info")
+        assert status == 200 and body["hosts"] is None and body["graph"] == {"enabled": False, "repos": False}
+    finally:
+        for s, t in ((server, thread), (empty, empty_thread)):
+            s.close()
+            t.join(timeout=5)
