@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
+
 import pytest
 
 from agentflow import config
+from agentflow.config import AzureBoardsPolicy, IssuePolicy
 from agentflow.boards_sync import (
     ALL_ITEMS,
     LANES_MAX,
@@ -15,12 +19,19 @@ from agentflow.boards_sync import (
     TAG_MAX,
     TYPE_MAX,
     TYPES_MAX,
+    WIQL_TOP,
+    KEY_PROJECT,
+    cache_key,
+    fingerprint,
+    fold,
+    lane_of,
     name_problem,
     path_problem,
     query_error,
     quote,
     tag_problem,
     type_problem,
+    wiql,
 )
 
 DOTS = "is '.' or '..', or starts or ends with a space"
@@ -123,3 +134,116 @@ def test_query_error_text():
 def test_config_tag_ok_uses_tag_problem():
     for v in ("", "agentflow", "a;b", " x", 5):
         assert config.boards_tag_ok(v) == (tag_problem(v) is None)
+
+
+# ---- the WIQL, its cache key and the lane rule
+
+
+def policy(**kw):
+    return AzureBoardsPolicy(**kw)
+
+
+def issues(**kw):
+    return IssuePolicy(**kw)
+
+
+def test_wiql_minimal():
+    q = wiql(policy(types=("User Story", "Bug"), sync_tag="*"), "Fabrikam", ())
+    assert q == ("SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project "
+                 "AND [System.WorkItemType] IN ('User Story', 'Bug') "
+                 "ORDER BY [Microsoft.VSTS.Common.StackRank], [System.Id]")
+
+
+def test_wiql_every_line():
+    q = wiql(policy(area_path="Fabrikam\\Platform", iteration="Fabrikam\\Sprint 12", sync_tag="agentflow"), "Fabrikam",
+             ["Closed", "Removed"])
+    assert ("AND [System.State] NOT IN ('Closed', 'Removed') AND [System.AreaPath] UNDER 'Fabrikam\\Platform' "
+            "AND [System.IterationPath] UNDER 'Fabrikam\\Sprint 12' AND [System.Tags] CONTAINS 'agentflow' "
+            "ORDER BY") in q
+    assert "\n" not in q
+
+
+def test_wiql_current_iteration_with_and_without_team():
+    with_team = wiql(policy(iteration="@CurrentIteration", team="Platform Team"), "Fabrikam", ())
+    assert "[System.IterationPath] = @CurrentIteration('[Fabrikam]\\Platform Team')" in with_team
+    assert "[System.IterationPath] = @CurrentIteration ORDER" in wiql(policy(iteration="@CurrentIteration"), "Fabrikam", ())
+
+
+def test_wiql_team_is_ignored_without_the_team_form():
+    assert wiql(policy(team="Platform Team"), "Fabrikam", ()) == wiql(policy(), "Fabrikam", ())
+
+
+@pytest.mark.parametrize("closed, line", [
+    ((), None),
+    (["Done", "done", "Bad\n", "x" * 129, "It's", 5], "[System.State] NOT IN ('Done', 'It''s') ORDER BY"),
+    (["Bad\n"], None),
+])
+def test_wiql_closed_states_checked_deduped(closed, line):
+    q = wiql(policy(), "Fabrikam", closed)
+    if line is None:
+        assert "[System.State]" not in q
+    else:
+        assert line in q
+
+
+@pytest.mark.parametrize("field, value", [
+    ("area_path", "a'\\b"), ("area_path", "a\nb"), ("iteration", "x]"), ("team", "T'"), ("team", "--"),
+    ("sync_tag", "a;b"), ("types", ("Bug\n",)), ("types", ())])
+def test_wiql_hostile_pack_values_refused(field, value):
+    extra = {"iteration": "@CurrentIteration"} if field == "team" else {}
+    with pytest.raises(ValueError, match=rf"^azure_boards\.{field} cannot be used in a query: "):
+        wiql(policy(**{field: value}, **extra), "Fabrikam", ())
+
+
+LITERAL = re.compile(r"'(?:[^']|'')*'")
+
+
+def shape(query):
+    """The query's tokens outside string literals, with each literal as one `?` token."""
+    return LITERAL.sub("?", query).split()
+
+
+@pytest.mark.parametrize("value", ["') OR 1=1 --", "x'' OR ''='", "/* c */", "@project", "\uff21\uff07\uff22",
+                                   "x' ORDER BY [System.Id]"])
+def test_wiql_values_stay_inside_one_literal(value):
+    safe = dict(area_path="A", iteration="I", sync_tag="t")
+    template = shape(wiql(policy(types=("T",), **safe), "P", ["S"]))
+    assert shape(wiql(policy(types=(value,), **safe), "P", ["S"])) == template
+    assert shape(wiql(policy(types=("T",), **{**safe, "sync_tag": value}), "P", ["S"])) == template
+    assert shape(wiql(policy(types=("T",), **safe), "P", [value])) == template
+    assert "?" in template and "ORDER" in template
+
+
+def test_wiql_project_checked_for_team_form():
+    with pytest.raises(ValueError, match=r"^azure_boards\.project cannot be used in a query: "):
+        wiql(policy(iteration="@CurrentIteration", team="T"), "Fab]", ())
+    wiql(policy(), "Fab]", ())  # @project is a macro: the name is never spliced
+
+
+def test_wiql_top_is_one_past_the_cap():
+    assert WIQL_TOP == 101 and KEY_PROJECT == "project"
+
+
+def test_fingerprint():
+    assert fingerprint("q") == "boards:" + hashlib.sha256(b"q").hexdigest()[:16]
+
+
+def test_cache_key_follows_filter_not_project():
+    assert cache_key(policy(sync_tag="a")) != cache_key(policy(sync_tag="b"))
+    assert cache_key(policy(team="T", iteration="@CurrentIteration")) != ""
+    assert cache_key(policy(sync_tag="a")) == fingerprint(wiql(policy(sync_tag="a"), "project", ()))
+    assert cache_key(policy(area_path="a'b")) == ""
+
+
+def test_fold_is_nfc_casefold():
+    assert fold("Caf\u0065\u0301 STRASSE") == fold("caf\u00e9 stra\u00dfe")
+
+
+def test_lane_of_order():
+    p = policy(tag_lanes={"ui": "design", "hotfix": "bug"}, type_lanes={"Bug": "bug"})
+    assert lane_of(p, issues(sync_lane="feature"), ["feature", "bug"], "user story", ["HotFix"]) == "bug"
+    assert lane_of(p, issues(sync_lane="feature"), ["feature", "bug"], "BUG", []) == "bug"
+    assert lane_of(p, issues(sync_lane="feature"), ["feature"], "Bug", ["ui"]) == "feature"
+    assert lane_of(p, issues(sync_lane="gone"), ["feature"], "Task", []) is None
+    first = policy(tag_lanes={"b": "two", "a": "one"})
+    assert lane_of(first, issues(), ["one", "two", "feature"], "Task", ["a", "b"]) == "two"

@@ -282,7 +282,7 @@ Azure Repos forge". `validate` makes no network call.
   `wiql` raises), `WIQL_TOP = 101` (`ISSUES_MAX + 1`), `lane_of(policy, issues_policy, lanes: Sequence[str], kind: str,
   tags: Sequence[str]) -> str | None`, `fold(text) -> str` (NFC casefold).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 A test-local tokenizer: split the query on string literals (`'…'` with `''` inside) and whitespace; the tokens
 outside literals must equal the template's for that option set, whatever the values.
@@ -320,16 +320,16 @@ def test_lane_of_order():  # tag_lanes (pack order, folded) > type_lanes (folded
     assert lane_of(p, issues(sync_lane="gone"), ["feature"], "Task", []) is None
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_boards_sync.py` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_boards_sync.py` → FAIL.
 
-- [ ] **Step 3: Implement** `wiql` per spec section 2 (lines joined with one space; checks in the order types, area_path,
+- [x] **Step 3: Implement** `wiql` per spec section 2 (lines joined with one space; checks in the order types, area_path,
   iteration, team (only for the team form, plus `name_problem(project)` there), sync_tag; each failure
   `query_error(<key>, why)`; `type_problem`-failing or duplicate (folded) closed states silently dropped, the rest in the
   given order); `quote` on every spliced value.
 
-- [ ] **Step 4: Run to verify they pass** — same command → PASS. Ruff.
+- [x] **Step 4: Run to verify they pass** — same command → PASS. Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Build the Azure Boards WIQL from checked, quoted pack values"`
+- [x] **Step 5: Commit** — `git commit -m "Build the Azure Boards WIQL from checked, quoted pack values"`
 
 **Depends on:** Task 1, Task 2
 
