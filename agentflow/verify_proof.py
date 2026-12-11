@@ -110,7 +110,7 @@ def read_commands(streams: Iterable[BinaryIO]) -> Commands:
                 skipping = not chunk.endswith(b"\n")
                 continue
             if len(chunk) > LINE_MAX:
-                skipping = True
+                skipping = not chunk.endswith(b"\n")  # a chunk that ends its line leaves nothing to skip
                 continue
             line = _json_object(chunk)
             if line is None:

@@ -107,6 +107,16 @@ def test_oversized_line_skipped_whole():
     assert commands.truncated is False
 
 
+def test_oversized_line_that_ends_in_its_newline_does_not_hide_the_next_line():
+    # LINE_MAX content bytes plus the newline: the first read returns exactly LINE_MAX + 1 bytes, ending the line
+    oversized = b" " * vp.LINE_MAX + b"\n"
+    assert len(oversized) == vp.LINE_MAX + 1
+    commands = read(oversized + bash("t1", "make test") + use("t2", "Edit", {"file_path": "a.py"}) + result("t2"))
+    assert [c.command for c in commands.calls] == ["make test"]
+    assert commands.last_edit == 2
+    assert vp.judge_command("make test", True, commands) == (vp.UNPROVEN, vp.EDITED_AFTER)
+
+
 def test_transcript_cap(monkeypatch):
     first = bash("t1", "make test")
     monkeypatch.setattr(vp, "TRANSCRIPT_MAX", len(first) + 10)

@@ -248,7 +248,7 @@ git commit -m "Judge verify's claims and account for the spec's criteria"
 
 **Depends on:** Task 1
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_parses_the_real_map`: `parse(Path("docs/feature-map.md").read_text(), "docs/feature-map.md")` finds `ship-pr` with `code == ("agentflow/feature_lane.py", "agentflow/verification.py")`, a non-empty `see`, and at least 40 features.
   - `test_multiline_bullets`: a See it work and a Code bullet continued on indented lines (the format's `run-start` example) are joined; all Code links are kept.
   - `test_malformed_entries_skipped` (parametrized): bad id (`` ### `Bad`: x ``), a duplicate id (the second skipped), no See it work, no Code link → the entry is absent and the others are kept; no exception.
@@ -256,12 +256,12 @@ git commit -m "Judge verify's claims and account for the spec's criteria"
   - `test_touched`: a feature is touched when one of its `code` paths is in `changed`; order follows the map.
   - `test_block_caps_and_cleans`: 25 touched features → 20 lines with title and See it work, one line naming the other 5 by id only; a title with a newline and a 400-character See it work are one line each, cut to `MAX_TEXT`; `block(())` is `""`.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map_reader.py --import-mode=prepend -q`
 Expected: FAIL (`ModuleNotFoundError`).
 
-- [ ] **Step 3: Implement.** The format is `docs/specs/agentflow-feature-map.md` "The format": an entry is a `` ### `<id>`: <title> `` heading up to the next `##`/`###` heading; bullets start with `- **See it work:**` and `- **Code:**`; a line indented by two or more spaces continues the bullet above. Code links are `](target)`; a target with a scheme, an absolute path, or one whose `posixpath.normpath(posixpath.join(dirname(map_path), target))` starts with `../` or is `..` is dropped; a `#fragment` is cut. An entry needs a valid id, a See it work text and at least one kept Code link. The block is exactly:
+- [x] **Step 3: Implement.** The format is `docs/specs/agentflow-feature-map.md` "The format": an entry is a `` ### `<id>`: <title> `` heading up to the next `##`/`###` heading; bullets start with `- **See it work:**` and `- **Code:**`; a line indented by two or more spaces continues the bullet above. Code links are `](target)`; a target with a scheme, an absolute path, or one whose `posixpath.normpath(posixpath.join(dirname(map_path), target))` starts with `../` or is `..` is dropped; a `#fragment` is cut. An entry needs a valid id, a See it work text and at least one kept Code link. The block is exactly:
 
 ```text
 This branch changes code of these features of the feature map. Account for each one: run its See it work check and bind the criterion with `feature`, or list it in `not_verified` with `feature` and the reason.
@@ -271,12 +271,12 @@ This branch changes code of these features of the feature map. Account for each 
 
 with `<title>` and `<see>` each `clean_fact` and cut to `MAX_TEXT` (as `verification._text` does), and the `also touched` line only past `FEATURES_MAX`.
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map_reader.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/feature_map.py agentflow/tests/test_feature_map_reader.py
