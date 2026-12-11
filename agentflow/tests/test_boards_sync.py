@@ -8,9 +8,11 @@ import re
 import pytest
 
 from agentflow import backlog, claims_boards, config
+from agentflow.backlog_file import BacklogItem
 from agentflow.config import AzureBoardsPolicy, IssuePolicy
 from agentflow.boards_sync import (
     ALL_ITEMS,
+    IMPORT_TITLE,
     CLOSED_CATEGORIES,
     ISSUES_MAX,
     PREDECESSOR,
@@ -24,6 +26,7 @@ from agentflow.boards_sync import (
     WEB_URL,
     cached_claim,
     entries,
+    import_plan,
     linked_outside,
     relation_number,
     LANES_MAX,
@@ -439,3 +442,111 @@ def test_mirrored_constants_match_backlog():
     assert (ISSUES_MAX, REFS_MAX, TITLE_MAX, UNKNOWN_TRUNCATED, UNKNOWN_BAD) == (
         backlog.ISSUES_MAX, backlog.REFS_MAX, backlog.TITLE_MAX, backlog.UNKNOWN_TRUNCATED, backlog.UNKNOWN_BAD)
     assert CLOSED_CATEGORIES == ("Completed", "Removed")
+
+
+# ------------------------------------------------------------------ import_plan
+
+
+def card(n, *, lane="feature", title=None, blocked_by=(), deps_note="", epic=False):
+    return {"number": str(n), "title": f"Story {n}" if title is None else title, "lane": lane, "in_progress": False,
+            "url": "", "blocked_by": [{"number": str(m), "state": "open", "repo": None} for m in blocked_by],
+            "blocks": [], "deps_complete": deps_note == "", "deps_note": deps_note, "epic": epic, "claim": None}
+
+
+def filed(id_, issue=None, deps=()):
+    return BacklogItem(id=id_, deps=list(deps), title=id_, lane="feature", status="backlog", issue=issue)
+
+
+def test_an_entry_becomes_one_backlog_item():
+    items, notes = import_plan([card(7)], [], "feature")
+    assert items == [BacklogItem(id="ab-7", deps=[], title="Story 7", lane="feature", status="backlog", issue=7)]
+    assert notes == []
+
+
+def test_an_entry_an_item_already_holds_is_skipped_whatever_its_status_or_id():
+    held = BacklogItem(id="login", deps=[], title="Login", lane="feature", status="done", issue=7)
+    assert import_plan([card(7)], [held], "feature") == ([], ["AB#7 is already item login"])
+
+
+def test_an_entry_in_another_lane_is_skipped_and_named():
+    assert import_plan([card(7, lane="bug")], [], "feature") == (
+        [], ["AB#7 runs in bug: it stays a Backlog card"])
+
+
+def test_an_item_with_the_ab_id_and_another_or_no_issue_blocks_the_entry():
+    for taker in (filed("ab-7"), filed("ab-7", issue=99)):
+        assert import_plan([card(7)], [taker], "feature") == (
+            [], ["ab-7 is taken by an item for another work item"])
+
+
+def test_skips_are_checked_in_the_tables_order():
+    held = filed("ab-7", issue=7)  # holds the issue and the id: the issue row wins
+    assert import_plan([card(7, lane="bug")], [held], "feature")[1] == ["AB#7 is already item ab-7"]
+    assert import_plan([card(7, lane="bug")], [filed("ab-7")], "feature")[1] == [
+        "AB#7 runs in bug: it stays a Backlog card"]
+
+
+def test_depends_on_maps_to_existing_item_with_other_id():
+    login = filed("login", issue=5)
+    items, notes = import_plan([card(7, blocked_by=[5])], [login], "feature")
+    assert [(i.id, i.deps) for i in items] == [("ab-7", ["login"])] and notes == []
+
+
+def test_depends_on_maps_to_new_item():
+    items, notes = import_plan([card(5), card(7, blocked_by=[5])], [], "feature")
+    assert [(i.id, i.deps) for i in items] == [("ab-5", []), ("ab-7", ["ab-5"])] and notes == []
+
+
+def test_a_predecessor_listed_after_its_dependant_still_maps():
+    items, _ = import_plan([card(7, blocked_by=[5]), card(5)], [], "feature")
+    assert [(i.id, i.deps) for i in items] == [("ab-7", ["ab-5"]), ("ab-5", [])]
+
+
+def test_predecessor_not_in_file_named():
+    items, notes = import_plan([card(7, blocked_by=[5, 6]), card(6)], [], "feature")
+    assert [(i.id, i.deps) for i in items] == [("ab-7", ["ab-6"]), ("ab-6", [])]
+    assert notes == ["AB#7: its predecessor AB#5 is not in backlog.yml, so depends_on leaves it out"]
+
+
+def test_skipped_predecessor_left_out():
+    items, notes = import_plan([card(5, lane="bug"), card(7, blocked_by=[5])], [], "feature")
+    assert [(i.id, i.deps) for i in items] == [("ab-7", [])]
+    assert notes == ["AB#5 runs in bug: it stays a Backlog card",
+                     "AB#7: its predecessor AB#5 is not in backlog.yml, so depends_on leaves it out"]
+
+
+def test_a_repeated_predecessor_is_listed_once():
+    items, _ = import_plan([card(5), card(7, blocked_by=[5, 5])], [], "feature")
+    assert items[1].deps == ["ab-5"]
+
+
+def test_unknown_deps_get_empty_depends_on():
+    from agentflow.boards_sync import UNKNOWN_BAD
+    items, notes = import_plan([card(5), card(7, blocked_by=[5], deps_note=UNKNOWN_BAD)], [], "feature")
+    assert [(i.id, i.deps) for i in items] == [("ab-5", []), ("ab-7", [])]
+    assert notes == ["AB#7: its predecessors could not be read, so depends_on is empty"]
+
+
+def test_title_cleaned_and_empty_fallback():
+    items, _ = import_plan([card(7, title=""), card(8, title="a\x00b\nc"), card(9, title="x" * 300)], [], "feature")
+    assert items[0].title == "Azure Boards work item AB#7" == IMPORT_TITLE.format(number="7")
+    assert items[1].title == "a b c"
+    assert len(items[2].title) == 200 and items[2].title.endswith("…")
+
+
+def test_epic_imported_like_any_entry():
+    items, notes = import_plan([card(3, epic=True)], [], "feature")
+    assert [i.id for i in items] == ["ab-3"] and notes == []
+
+
+def test_notes_follow_entry_order():
+    held = filed("x", issue=1)
+    _, notes = import_plan([card(1), card(2, lane="bug"), card(3, blocked_by=[9])], [held], "feature")
+    assert [n.split(" ")[0] for n in notes] == ["AB#1", "AB#2", "AB#3:"]
+
+
+def test_idempotent():
+    entries_ = [card(5), card(7, blocked_by=[5])]
+    items, _ = import_plan(entries_, [], "feature")
+    again, notes = import_plan(entries_, items, "feature")
+    assert again == [] and notes == ["AB#5 is already item ab-5", "AB#7 is already item ab-7"]

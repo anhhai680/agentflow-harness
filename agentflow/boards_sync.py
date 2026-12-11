@@ -14,6 +14,8 @@ from collections.abc import Callable, Mapping, Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from .backlog_file import BacklogItem
+
 if TYPE_CHECKING:  # config imports this module, so the policy types are for the checker only
     from agentflow.config import AzureBoardsPolicy, IssuePolicy
 
@@ -39,6 +41,7 @@ REFS_MAX = 100
 TITLE_MAX = 200
 UNKNOWN_TRUNCATED = "the list is longer than GitHub returned"
 UNKNOWN_BAD = "a blocker could not be read"
+IMPORT_TITLE = "Azure Boards work item AB#{number}"
 PREDECESSOR = "System.LinkTypes.Dependency-Reverse"
 SUCCESSOR = "System.LinkTypes.Dependency-Forward"
 CLOSED_CATEGORIES = ("Completed", "Removed")
@@ -353,3 +356,52 @@ def cached_claim(value: object) -> dict:
                 and (updated in ("", "unknown") or _UPDATED.fullmatch(updated))):
             return {"by": by, "run": run, "phase": phase, "updated": updated}
     return dict(UNKNOWN_CLAIM)
+
+
+def import_plan(entries: Sequence[dict], items: Sequence[BacklogItem], module_lane: str) -> tuple[list[BacklogItem], list[str]]:
+    """The `backlog.yml` items `backlog import --from azure-boards` adds, in entry order, and the notes, in entry order.
+    An entry is skipped when an item already holds its work item, when its lane is not `module_lane`, or when another
+    item has its `ab-<N>` id. `depends_on` maps each predecessor to the id of the item holding that work item (a file
+    item of any id, or one this plan adds); one that no item holds is left out and named. Pure, and never raises."""
+    held = {}
+    for item in items:
+        if item.issue is not None:
+            held.setdefault(item.issue, item.id)
+    taken = {item.id for item in items}
+    notes: dict[str, list[str]] = {}
+    added: list[tuple[dict, int]] = []
+    for entry in entries:
+        number = int(entry["number"])
+        mark = f"AB#{number}"
+        if number in held:
+            notes[mark] = [f"{mark} is already item {held[number]}"]
+        elif entry["lane"] != module_lane:
+            notes[mark] = [f"{mark} runs in {entry['lane']}: it stays a Backlog card"]
+        elif f"ab-{number}" in taken:
+            notes[mark] = [f"ab-{number} is taken by an item for another work item"]
+        else:
+            held[number] = f"ab-{number}"
+            taken.add(f"ab-{number}")
+            notes[mark] = []
+            added.append((entry, number))
+    planned = {number for _, number in added}
+    out: list[BacklogItem] = []
+    for entry in entries:
+        number = int(entry["number"])
+        mark = f"AB#{number}"
+        if number not in planned:
+            continue
+        deps: list[str] = []
+        if entry["deps_note"]:
+            notes[mark].append(f"{mark}: its predecessors could not be read, so depends_on is empty")
+        else:
+            for ref in entry["blocked_by"]:
+                found = held.get(int(ref["number"]))
+                if found is None:
+                    notes[mark].append(f"{mark}: its predecessor AB#{ref['number']} is not in backlog.yml, "
+                                       "so depends_on leaves it out")
+                elif found != f"ab-{number}" and found not in deps:
+                    deps.append(found)
+        out.append(BacklogItem(id=f"ab-{number}", deps=deps, title=_title(entry["title"]) or IMPORT_TITLE.format(number=number),
+                               lane=module_lane, status="backlog", issue=number))
+    return out, [line for entry in entries for line in notes[f"AB#{int(entry['number'])}"]]

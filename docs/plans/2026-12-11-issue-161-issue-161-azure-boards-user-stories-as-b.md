@@ -666,7 +666,7 @@ Notes (exact, in entry order): `AB#N is already item <id>`; `AB#N runs in <lane>
 `ab-<N> is taken by an item for another work item`; `AB#N: its predecessor AB#M is not in backlog.yml, so depends_on
 leaves it out`; `AB#N: its predecessors could not be read, so depends_on is empty`.
 
-- [ ] **Step 1: Write the failing tests** (section 6's table, one test per row, plus):
+- [x] **Step 1: Write the failing tests** (section 6's table, one test per row, plus):
 
 ```python
 def test_depends_on_maps_to_existing_item_with_other_id(): ...  # file item "login" issue 5; entry 7 <- 5 -> depends_on ["login"]
@@ -679,10 +679,10 @@ def test_epic_imported_like_any_entry(): ...
 def test_idempotent(): items, _ = import_plan(E, [], "feature"); assert import_plan(E, items, "feature")[0] == []
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_boards_sync.py -k import` → FAIL.
-- [ ] **Step 3: Implement** (two passes: first decide each entry's item id or skip, then map `blocked_by` numbers to the ids of items holding `issue: M`; `status="backlog"`, `lane=module_lane`, `issue=int(N)`).
-- [ ] **Step 4: Run to verify they pass** — same command → PASS. Ruff.
-- [ ] **Step 5: Commit** — `git commit -m "Plan the backlog.yml items an Azure Boards import adds"`
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_boards_sync.py -k import` → FAIL.
+- [x] **Step 3: Implement** (two passes: first decide each entry's item id or skip, then map `blocked_by` numbers to the ids of items holding `issue: M`; `status="backlog"`, `lane=module_lane`, `issue=int(N)`).
+- [x] **Step 4: Run to verify they pass** — same command → PASS. Ruff.
+- [x] **Step 5: Commit** — `git commit -m "Plan the backlog.yml items an Azure Boards import adds"`
 
 **Depends on:** Task 4
 
