@@ -1,0 +1,293 @@
+# Feature map Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development (recommended) or executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Add `docs/feature-map.md`, one entry per operator-facing feature, and `agentflow/tests/test_feature_map.py`, which fails when a command, a dashboard tab or a Code link drifts from the map.
+
+**Architecture:** The map is plain Markdown in the spec's format. The test reads three files as text (`docs/feature-map.md`, `agentflow/dashboard.html`, `agentflow/dashboard_ui/run.js`), imports only `agentflow.flow.build_parser`, and checks rules F1 to F4 with module-level helpers that take the texts, the parser and the tab lists as arguments. Each rule is tested twice: on a synthetic map and a toy `argparse` parser (Task 1), and on the real tree (Task 2). The engine itself does not change.
+
+**Tech Stack:** Python 3.12 stdlib (`argparse`, `re`, `pathlib`, `dataclasses`), pytest.
+
+**Spec:** `docs/specs/agentflow-feature-map.md` ("The format", "The features", "The checks", "Wiring", "Testing strategy", "Success criteria").
+
+## Global Constraints
+
+- No engine code changes and no config key. The only changes under `agentflow/` are the new test and `pack.py`'s version (success criterion 9). So no Settings field, `validate` check, `test_config_edit.py` case or playbook §14 line is owed.
+- The test imports only `agentflow.flow` (for `build_parser`), plus stdlib and pytest. It runs no command and calls no model, `gh` or network. It computes `ROOT = Path(__file__).resolve().parents[2]` itself (no `conftest` import).
+- Feature ids match `^[a-z][a-z0-9-]{1,39}$`, are unique, and are the spec's ids exactly ("The features", both tables). Renaming one is "Ask first".
+- Each of the 51 leaf commands and each of the 16 tabs (8 `tab:<id>`, 8 `run-tab:<key>`) has exactly one owner, as the spec's table assigns.
+- Surface kinds are only **Commands:**, **Dashboard:**, **Files:** and **GitHub:**. **See it work:** and **Code:** are required.
+- A See it work command is safe unattended (no git or GitHub write, no run created, no model call; writing under the state dir is allowed), or is followed by `(needs a run)` or `(calls a model)`, or the line describes the dashboard view, the event in `agentflow status <run>` or the GitHub result instead. Every line is checked against the real command's output or the cited code (Task 2, Task 3 record it).
+- The map names no company, person or Azure DevOps organization.
+- Every failure message has the form "what, where, the rule, the fix", and each check reports all misses in one assert (`"\n\n".join(misses)`).
+- `agentflow/tests/fixtures/explain/*.txt` stay byte-identical.
+- Version `3.68` in `pyproject.toml` and `pack.ENGINE_VERSION` (or past `main` if it moved), with one `CHANGELOG.md` `Added` line.
+- Lint: `uvx ruff@0.17.4 check .` prints `All checks passed!` after every task (no assigned `lambda`, no `noqa`).
+
+## Review Focus
+
+1. **A `###` heading that isn't in the id form** (`### Run start`, or `### run-start: Start a run` without backticks): it must be an F4 miss naming the line. If the parser skipped it, its bullets would be read as the previous feature's, and that feature would own its commands silently. Tested in Task 1 (`test_heading_not_in_id_form_fails`).
+2. **A backtick span broken across a wrapped bullet line** (`` `agentflow graph `` at a line's end, then `` frobnicate` `` on the indented next line): F2 still checks it, and on a Commands line it still counts as ownership. Tested in Task 1 (`test_span_across_line_break_is_checked`).
+3. **A Code link that leaves the repository, names a directory, or carries a `#fragment`** (`../../etc/hosts`, `../agentflow/`, `../agentflow/hitl.py#L10`): the first two fail F4, and the fragment is dropped before the file is checked. Tested in Task 1 (`test_code_link_outside_repo_or_directory_fails`, `test_code_link_fragment_is_ignored`).
+4. **A group command with no subcommand, or a flag or placeholder before it** (`agentflow graph`, `agentflow graph --json build`, `agentflow graph <x>`): F2 fails it with "needs a subcommand", and it never counts as owning `graph build`. Tested in Task 1 (`test_group_without_subcommand_fails`).
+5. **`RUN_TAB_LABEL` reformatted over several lines, or renamed or deleted** (and the same for the `id="tab-` buttons): the reader still finds the keys of a multi-line literal, and when it finds no tab at all it fails loudly. F3 must never pass with zero tabs. Tested in Task 1 (`test_run_tabs_read_multiline_literal`, `test_no_tabs_found_fails_loudly`).
+
+---
+
+## File Structure
+
+No new package. The spec's `feature_map` module is a document plus an engine test, so there's no package seam to design.
+
+| File | Responsibility | Interface | Read or imported by |
+|---|---|---|---|
+| `docs/feature-map.md` (new) | the map: preamble, `##` groups, one `###` entry per feature | the spec's format | `test_feature_map.py`, the knowledge graph (`mentions` edges), people, later `verify-proof` |
+| `agentflow/tests/test_feature_map.py` (new) | checks F1 to F4, plus the synthetic tests of each rule | the helpers below (module-private) | pytest; the pack's `portability` gate (Task 5) |
+| `CLAUDE.md`, `docs/agentflow-playbook.md` §1 | the invariant bullet, the design-docs line, a pointer sentence | — | people and agents |
+| `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` | the `Added` line and the `3.68` bump | — | `test_packaging.py` |
+| `.agentflow/config.yaml` | the `portability` gate also runs `test_feature_map.py` | a human edit in the main checkout (Task 5, deferred) | the runner |
+
+Helpers in `test_feature_map.py` (Task 1 defines them all, and Task 2 uses them unchanged):
+
+```python
+ROOT = Path(__file__).resolve().parents[2]
+MAP = ROOT / "docs" / "feature-map.md"
+ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
+SURFACES = ("Commands", "Dashboard", "Files", "GitHub")
+
+@dataclass(frozen=True)
+class Feature:
+    id: str                               # the text in the heading's backticks, unchecked
+    title: str
+    line: int                             # 1-based line of the ### heading
+    bullets: dict[str, tuple[int, str]]   # "Commands" -> (line, text with its indented continuation lines joined by one space)
+
+def _features(text: str) -> list[Feature]                         # only headings matching r"^### `([^`]+)`: (.+)$"
+def _bad_headings(text: str) -> list[str]                         # F4 misses: "### " lines not of that form
+def _spans(text: str) -> list[tuple[int, str]]                    # every backtick span (it may cross one newline), whitespace collapsed, with its start line
+def _leaf_commands(parser: argparse.ArgumentParser) -> list[str]  # "graph diagram trace", in parser order
+def _parse_command(span: str, parser: argparse.ArgumentParser) -> tuple[str, str | None]  # (command path, reason it fails or None)
+def _command_owners(features: list[Feature], parser: argparse.ArgumentParser) -> dict[str, list[str]]  # path -> owning ids, from Commands spans
+def _unowned(path: str, owners: dict[str, list[str]]) -> str      # the F1 message for 0 or 2+ owners
+def _owner_misses(features, parser) -> list[str]                  # F1
+def _command_misses(text: str, parser) -> list[str]               # F2
+def _header_tabs(html: str) -> list[str]                          # ids of id="tab-<id>"
+def _run_tabs(js: str) -> list[str]                               # keys of `const RUN_TAB_LABEL = { ... };`
+def _tab_misses(features, text: str, header: list[str], run: list[str]) -> list[str]  # F3
+def _feature_misses(text: str, root: Path) -> list[str]           # F4; links resolve against root / "docs"
+```
+
+---
+
+### Task 1: The checks F1 to F4, tested on a synthetic map
+
+**Depends on:** none
+
+**Files:**
+- Create: `agentflow/tests/test_feature_map.py` (the helpers and the synthetic tests only; the four real-tree tests come in Task 2)
+
+**Interfaces:**
+- Consumes: `agentflow.flow.build_parser` (not called in this task)
+- Produces: every helper in "File Structure", with those exact names and signatures
+
+The synthetic fixtures in the test file:
+- `_toy_parser()`: an `argparse.ArgumentParser` with `-C PATH` and required subcommands `run` (it takes `--dry-run` and a positional), `status`, and `graph` → {`build`, `flow`, `diagram` → {`trace`, `flow`}, `links` → {`propose`, `confirm`}}. Its 8 leaves are `run`, `status`, `graph build`, `graph flow`, `graph diagram trace`, `graph diagram flow`, `graph links propose`, `graph links confirm`.
+- `_toy_map()`: a map string with 3 features that own all 8 leaves and both toy tabs (header `board`, run-page `gates`): `run-start` (`agentflow run`, `agentflow status`, the Board tab `tab:board`), `graph-tools` (`graph build`, `graph flow`, `graph links propose`, `graph links confirm`, the Gates tab `run-tab:gates`) and `graph-map` (both `graph diagram` commands). Each has a See it work line with one `bin/agentflow -C <path> run feature --dry-run` style span and a Code line linking `../agentflow/x.py`. Tests break it with `str.replace`.
+- `_toy_root(tmp_path)`: writes `tmp_path/docs/` and `tmp_path/agentflow/x.py`, and returns `tmp_path`.
+
+The messages (tests assert on the quoted parts):
+- F1, no owner, as the spec gives it: `` `agentflow {path}` is a command (flow.py's build_parser) that no feature in docs/feature-map.md owns.\nEvery operator-facing command has exactly one owner (CLAUDE.md, "Invariants"): add it to the **Commands:** line of the feature it belongs to{hint}, or add a feature. ``, where `{hint}` is `` (`{owner}` owns the other `{prefix}` commands)``. `{prefix}` is the longest non-empty proper prefix of the path that other owned leaves share, and `{owner}` is the owner of the first of those leaves in sorted order. A top-level command gets no hint.
+- F1, two or more owners: `` `agentflow {path}` is owned by {n} features in docs/feature-map.md: `{a}`, `{b}`.\nEvery operator-facing command has exactly one owner (CLAUDE.md, "Invariants"): keep it on one feature's **Commands:** line, and name it in the others' **See it work:** line if they need it. ``
+- F2: `` `{span}` in docs/feature-map.md (line {n}) names no command: {reason}.\nEvery `agentflow ...` span must parse with flow.py's build_parser: write an existing command path, or remove the span. `` `{reason}` is either `` `{word}` is not a command of `agentflow{prefix}` (it has: {sorted choices}) `` or `` `agentflow{prefix}` needs a subcommand (it has: {sorted choices}) ``, or for a bad `-C`, `` -C needs a path ``.
+- F3, no owner or several: `` The {header|run-page} tab `{token}` ({dashboard.html's id="tab-{id}" | run.js's RUN_TAB_LABEL}) is owned by {no feature | n features: `a`, `b`} in docs/feature-map.md.\nEvery dashboard tab has exactly one owner (CLAUDE.md, "Invariants"): write its token after its visible label on one feature's **Dashboard:** line, for example "the Gates tab (`run-tab:gates`)". ``
+- F3, stale token: `` `{token}` in docs/feature-map.md (line {n}) names no tab: the header tabs are {ids} (dashboard.html) and the run-page tabs are {keys} (run.js's RUN_TAB_LABEL).\nRename the token to an existing tab, or remove it. ``
+- F3, no tabs found: `` Found no {header tabs (id="tab-<id>" in dashboard.html) | run-page tabs (const RUN_TAB_LABEL in run.js)}: the reader in test_feature_map.py no longer matches the code. Update _header_tabs/_run_tabs. ``
+- F4: `` Feature `{id}` (docs/feature-map.md line {n}) {problem}.\n{rule and fix}. ``, where `{problem}` is one of: `has an id that doesn't match ^[a-z][a-z0-9-]{1,39}$`, `repeats the id of line {m}`, `has no **See it work:** line`, `has no **Code:** line`, `has no surface line (Commands, Dashboard, Files or GitHub)`, `links {target}, which is not a file in the repository`, `links {target}, which is not a relative path inside the repository`, `has no Code link under agentflow/`. A bad heading is `` docs/feature-map.md line {n} is a ### heading that isn't a feature: write it as ### `<id>`: <title>. ``
+
+- [ ] **Step 1: Write the failing tests**
+
+One test per rule and case, on the toy fixtures (each one fails or passes with its message):
+
+```python
+def test_toy_map_passes():                      # all four *_misses helpers return [] on _toy_map()
+def test_leaf_commands_walks_nested_subparsers(): assert _leaf_commands(_toy_parser()) == ["run", "status", "graph build", "graph flow", "graph diagram trace", "graph diagram flow", "graph links propose", "graph links confirm"]
+def test_unowned_command_names_nearest_sibling_owner():   # drop `agentflow graph links confirm` from the Commands line ->
+    # one miss containing "`agentflow graph links confirm` is a command" and "(`graph-tools` owns the other `graph links` commands)"
+def test_unowned_top_level_command_has_no_hint():         # drop `agentflow status` -> miss without "owns the other"
+def test_command_owned_twice_fails():                     # add `agentflow graph flow` to graph-map -> "is owned by 2 features" with "`graph-map`, `graph-tools`" (sorted)
+def test_stale_command_fails():                           # `agentflow graph frobnicate` anywhere -> "`frobnicate` is not a command of `agentflow graph`"; `agentflow sync` -> "`sync` is not a command of `agentflow`"
+def test_nested_subcommand_without_parent_fails():        # `agentflow diagram trace` -> "`diagram` is not a command of `agentflow`"
+def test_chdir_prefix_is_accepted():                      # `bin/agentflow -C <path> graph build --json` -> no miss; `agentflow -C` alone -> "-C needs a path"
+def test_group_without_subcommand_fails():                # `agentflow graph`, `agentflow graph --json build`, `agentflow graph <x>` -> "`agentflow graph` needs a subcommand"; on a Commands line none counts as owning `graph build`
+def test_span_across_line_break_is_checked():             # a Commands span split over a wrapped bullet line still owns its command, and a split `agentflow graph\n  frobnicate` still fails F2
+def test_stale_tab_token_fails():                         # `run-tab:nope` -> "names no tab"
+def test_tab_owned_twice_fails():                         # `tab:board` on two Dashboard lines -> "is owned by 2 features"
+def test_unowned_tab_fails():                             # header tabs ["board", "graph"] with no `tab:graph` -> "The header tab `tab:graph`" and "is owned by no feature"
+def test_run_tabs_read_multiline_literal():               # _run_tabs on 'const RUN_TAB_LABEL = {\n  overview: "Overview",\n  gates: "Gates",\n};' == ["overview", "gates"]
+def test_no_tabs_found_fails_loudly():                    # _tab_misses with header=[] (or run=[]) -> one miss starting "Found no header tabs"
+def test_duplicate_id_fails():                            # two `run-start` headings -> "repeats the id of line"
+def test_bad_id_fails():                                  # ### `Run_Start`: x -> "doesn't match ^[a-z][a-z0-9-]{1,39}$"
+def test_heading_not_in_id_form_fails():                  # "### Run start" -> "is a ### heading that isn't a feature"; its Commands bullet owns nothing
+def test_feature_without_see_it_work_fails():             # -> "has no **See it work:** line"
+def test_feature_without_surface_fails():                 # strip Commands and Dashboard from one feature -> "has no surface line"
+def test_dead_code_link_fails():                          # [y.py](../agentflow/y.py) -> "links ../agentflow/y.py, which is not a file in the repository", naming the feature id
+def test_code_links_outside_agentflow_fail():             # only [r](../README.md) (file created) -> "has no Code link under agentflow/"
+def test_code_link_outside_repo_or_directory_fails():     # ../../etc/hosts and ../agentflow/ -> "not a relative path inside the repository" / "not a file in the repository"; an http:// link also fails
+def test_code_link_fragment_is_ignored():                 # [x](../agentflow/x.py#L3) -> no miss
+def test_misses_are_collected_not_first_only():           # two dead links and one stale span -> _feature_misses has 2, _command_misses has 1
+```
+
+- [ ] **Step 2: Run the tests to make sure they fail**
+
+Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py --import-mode=prepend -q`
+Expected: FAIL (`NameError` on the helpers).
+
+- [ ] **Step 3: Implement the helpers** in `agentflow/tests/test_feature_map.py` with the signatures in "File Structure"
+
+- `_features`: a bullet is a line matching `^- \*\*(Commands|Dashboard|Files|GitHub|See it work|Code):\*\* ?(.*)$`. Lines after it that start with two spaces are its continuation and are joined with one space. A `##` or `###` line ends the feature.
+- `_spans`: `` re.finditer(r"`([^`\n]+(?:\n[^`\n]+)?)`", text) ``, collapsing whitespace with `" ".join(s.split())`. F2 takes the spans that start with `agentflow ` or `bin/agentflow `, and F3 the spans matching `^(tab|run-tab):[a-z0-9-]+$`. Ownership reads the spans of the Commands or Dashboard bullet text with the same regex.
+- `_leaf_commands`: walk `argparse._SubParsersAction` actions, depth-first in `choices` order, and skip a parser object already seen (aliases).
+- `_parse_command`: drop the first word (`agentflow` or `bin/agentflow`). If the next word is `-C`, drop it and its path (a missing path, or one that starts with `-`, gives `-C needs a path`). Then at each parser that has subparsers, the next word must be one of its `choices`. A missing word, or a word that starts with `-`, `<` or `[`, gives "needs a subcommand". Stop at the first parser with no subparsers, and return the joined path.
+- `_header_tabs`: `re.findall(r'id="tab-([a-z0-9-]+)"', html)`. `_run_tabs`: `re.search(r"const RUN_TAB_LABEL\s*=\s*\{(.*?)\}", js, re.S)`, then `re.findall(r"([A-Za-z_][\w-]*)\s*:", body)`. Each returns `[]` when nothing matches.
+- `_feature_misses`: resolve each Code link with `(root / "docs" / target.split("#")[0]).resolve()`. A target with a scheme (`://`) or one starting with `/` fails as "not a relative path inside the repository", and so does a resolved path that isn't under `root.resolve()`. A path that isn't a file fails as "not a file in the repository". Read nothing from outside `root`.
+
+- [ ] **Step 4: Run the tests to make sure they pass**
+
+Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py --import-mode=prepend -q` → all pass.
+Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
+
+- [ ] **Step 5: Commit** ("Add the feature map checks F1 to F4 with synthetic tests")
+
+---
+
+### Task 2: The map's preamble and the 25 features that own a command or tab, checked on the real tree
+
+**Depends on:** Task 1
+
+**Files:**
+- Create: `docs/feature-map.md`
+- Modify: `agentflow/tests/test_feature_map.py` (the four real-tree tests)
+- Modify: `docs/plans/2026-12-11-feature-map-feature-map.md` ("See it work record" at the end: this task's rows)
+
+**Interfaces:**
+- Consumes: Task 1's helpers; `agentflow.flow.build_parser`
+- Produces: `docs/feature-map.md`, with the 25 ids of the spec's first table, which Task 3 adds to
+
+- [ ] **Step 1: Write the four real-tree tests** (they fail: the map doesn't exist yet)
+
+```python
+def test_every_command_has_exactly_one_owner():
+    misses = _owner_misses(_features(MAP.read_text()), build_parser())
+    assert len(_leaf_commands(build_parser())) >= 51          # the walk still sees flow.py's commands
+    assert not misses, "\n\n".join(misses)
+
+def test_every_command_the_map_names_exists():        # _command_misses(MAP.read_text(), build_parser()) == []
+def test_every_tab_has_exactly_one_owner():           # _tab_misses(features, text, _header_tabs(dashboard.html), _run_tabs(run.js)) == []
+def test_every_feature_is_whole():                    # _bad_headings(text) + _feature_misses(text, ROOT) == []
+```
+
+- [ ] **Step 2: Run them to make sure they fail**
+
+Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py --import-mode=prepend -q`
+Expected: the 4 real-tree tests FAIL (`FileNotFoundError`), and Task 1's tests pass.
+
+- [ ] **Step 3: Write `docs/feature-map.md`**
+
+- The preamble (4 to 6 sentences) says what the file is (one entry per operator-facing feature of the engine, including features this repository's pack doesn't use) and that ids never change once on `main`. It says that `agentflow/tests/test_feature_map.py` checks it (each command and each tab has one owner, every named command exists, every Code link resolves). And it gives the See it work rule with its two markers, `(needs a run)` and `(calls a model)`.
+- The `##` groups, in this order: Setup and config, Runs, Board and backlog, Shipping, Review and autonomy, Gates and machines, Hosts and lanes, Learning, Knowledge graph. Task 3's features go into these groups too.
+- The 25 entries of the spec's first table, with exactly its owners. Write each tab token after its visible label (Board, Workflow, Agents, Metrics, Lessons, Graph, Inbox, Settings; Overview, Spec, Plan, Agents, Activity, Gates, Files, Trace).
+- Code links (relative to `docs/`, so `../agentflow/...`): pick the files that implement the feature, at least one under `agentflow/`, from CLAUDE.md's architecture section, for example `setup` → `init.py`, `detect.py`, `doctor.py`; `pack-check` → `config.py`, `layers.py`, `pack_fix.py`; `settings` → `config_edit.py`, `dashboard_ui/settings_page.js`; `workspace` → `repo_set.py`, `workspace_view.py`; `run-control` → `run_control.py`; `run-watch` → `views.py`, `activity.py`, `sessions.py`, `dashboard_ui/run.js`; `run-artifacts` → `artifacts.py`, `plan_view.py`, `run_files.py`, `gates.py`; `human-decisions` → `hitl.py`, `inbox_view.py`; `board` → `dashboard.py`, `backlog.py`, `dashboard_ui/board.js`; `workflow-view` → `dashboard_ui/workflow.js`; `queue` → `module_queue.py`, `work_source.py`; `backlog` → `backlog_file.py`, `backlog_import.py`; `backlog-marks` → `finished.py`, `claims.py`; `pr-sync` → `pr_sync.py`, `pr_sync_run.py`; `metrics` → `metrics.py`, `scorecard.py`; `lessons` → `lessons.py`, `retro.py`; `graph-index` → `graph_build.py`; `graph-lookup` → `graph_report.py`, `graph_card.py`; `graph-impact` → `graph_impact.py`; `graph-flow` → `graph_walk.py`; `graph-map` → `graph_diagram.py`, `graph_view.py`, `dashboard_ui/graph_map.js`; `graph-links` → `graph_topology.py`; `graph-ask` → `ask.py`, `ask_run.py`; `graph-mcp` → `graph_mcp.py`. Read a file before linking it, and link `hitl.py` from `human-decisions` (success criterion 10).
+- See it work: give each command one span, so a span never holds `&&` or a pipe. Commands safe to run unattended include `validate`, `config show --effective`, `explain`, `run ... --dry-run`, `next`, `status`, `agents`, `inbox`, `doctor`, `workspace list --json`, `backlog list --json`, `backlog import --dry-run`, `metrics`, `scorecard`, `lessons`, `retro --dry-run`, `sync-prs --dry-run`, `graph build` (it writes under the state dir) and the other `graph` reads, `graph diagram ...` and `graph links propose`. These aren't safe: `init`, `backlog add`, `backlog set`, `backlog done`, `backlog undone`, `backlog release`, `graph links confirm` and `queue` (all write or create something), `dashboard` and `graph mcp` (they keep running), and `answer`, `approve`, `reject`, `resume`, `retry`, `pause`, `cancel`, `archive` and `attach` (each takes `(needs a run)`). For `ask`, use `(calls a model)`. A feature whose commands are all unsafe describes the result instead, or shows a safe command from another feature.
+
+- [ ] **Step 4: Check every See it work line, and record it**
+
+Run each safe command from the worktree (`bin/agentflow ...`) and compare its output with what the line says. Fix the line, never the command. For each marked command and each view-only line, open the linked code and note the `file:line` that produces what the line describes. Add one row per feature to "See it work record" below.
+
+- [ ] **Step 5: Run the tests**
+
+Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_portability.py --import-mode=prepend -q` → all pass.
+Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
+
+- [ ] **Step 6: Commit** ("Add docs/feature-map.md with the command and tab features")
+
+---
+
+### Task 3: The 15 runner features with no command or tab
+
+**Depends on:** Task 2
+
+**Files:**
+- Modify: `docs/feature-map.md`
+- Modify: `docs/plans/2026-12-11-feature-map-feature-map.md` ("See it work record": this task's rows)
+
+**Interfaces:**
+- Consumes: Task 2's map and real-tree tests
+- Produces: the full map, with 40 features
+
+- [ ] **Step 1: Add the 15 entries** of the spec's second table (`ship-pr`, `ci-watch`, `auto-merge`, `worktree-cleanup`, `finding-issues`, `issue-cards`, `vuln-lane`, `doubt-review`, `autonomy`, `precedents`, `notifications`, `azure-repos`, `claims`, `machine-sharing`, `gates`) to the groups Task 2 made.
+
+- Each one's surface line is **GitHub:** or **Files:** (or **Dashboard:** with no tab token where that fits, such as the bell for `notifications`). It has no **Commands:** line, and it owns no tab.
+- See it work names the event in `agentflow status <run>`, the PR section, or the dashboard view, or a safe command from another feature (for example `bin/agentflow sync-prs --dry-run` for `ci-watch`, or `bin/agentflow config show --effective ci` for `auto-merge`). A command it names still has to pass F2.
+- Suggested Code links: `ship-pr` → `feature_lane.py`, `verification.py`; `ci-watch` → `ci_lane.py`, `ci_evidence.py`; `auto-merge` → `auto_merge.py`, `ci_lane.py`; `worktree-cleanup` → `worktree_cleanup.py`, `worktree_cleanup_run.py`; `finding-issues` → `finding_issues.py`, `finding_issue_lane.py`; `issue-cards` → `issue_status.py`, `intake.py`, `backlog.py`; `vuln-lane` → `vuln.py`; `doubt-review` → `doubt.py`; `autonomy` → `autonomy.py`; `precedents` → `precedent.py`, `precedent_lane.py`; `notifications` → `hitl.py`; `azure-repos` → `forge_azure.py`, `pr_fit.py`, `git_auth.py`; `claims` → `claims.py`, `claim_sync.py`; `machine-sharing` → `governor.py`, `run_cap.py`, `slots.py`; `gates` → `gates.py`, `gate_report.py`, `gate_registry.py`. Check each one before linking it.
+- Keep it to engine wording: no organization, company or person names (for example, no Azure DevOps organization in the `azure-repos` entry).
+
+- [ ] **Step 2: Check every See it work line, and record it** in "See it work record", as in Task 2 Step 4.
+
+- [ ] **Step 3: Run the tests**
+
+Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_portability.py --import-mode=prepend -q` → all pass.
+Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
+
+- [ ] **Step 4: Commit** ("Add the runner features to the feature map")
+
+---
+
+### Task 4: Wiring, changelog and version
+
+**Depends on:** Task 3
+
+**Files:**
+- Modify: `CLAUDE.md`: a bullet under "Invariants that changes must keep" saying that a new or renamed command, dashboard tab or operator-facing behaviour updates `docs/feature-map.md` in the same change, and that feature ids never change. Also a line in the design-docs list: "`docs/feature-map.md`: what an operator can do, one entry per feature with its commands, tabs, how to see it work and its code; `test_feature_map.py` checks it."
+- Modify: `docs/agentflow-playbook.md` §1 ("What agentflow does for you"): one sentence pointing to `docs/feature-map.md` as the list of what agentflow does.
+- Modify: `CHANGELOG.md` (one `Added` line under `[Unreleased]`, then rename it to `## [3.68] - <today>` with a fresh empty `## [Unreleased]` above), `pyproject.toml` (`version = "3.68"`), `agentflow/pack.py:27` (`ENGINE_VERSION = "3.68"`). If `main` has moved past 3.67, use the next minor past it.
+- Test: `agentflow/tests/test_packaging.py`, `agentflow/tests/test_explain_golden.py`
+
+- [ ] **Step 1: Check that "See it work record" has a row for each of the 40 features.** Every safe command is in the first list, and every marked or view-only line is in the second, with its `file:line` (success criterion 8).
+
+- [ ] **Step 2: Make the edits above.**
+
+- [ ] **Step 3: Verify**
+
+Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_portability.py agentflow/tests/test_packaging.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q` → all pass.
+Run: `bin/agentflow validate` → `0 warnings`.
+Run: `git diff --stat main -- agentflow` → only `agentflow/tests/test_feature_map.py` and `agentflow/pack.py` (success criterion 9).
+Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
+
+- [ ] **Step 4: Commit** ("Wire the feature map into CLAUDE.md and the playbook, and release 3.68")
+
+---
+
+### Task 5: The pack's portability gate runs the map's checks
+
+**Depends on:** Task 4
+
+> **Deferred (a human's edit in the main checkout: `.agentflow/**` is forbidden in a run, and the pack is always read from the main checkout).** After the PR merges, a human changes the `portability` gate in `.agentflow/config.yaml` from `pytest agentflow/tests/test_portability.py` to `pytest agentflow/tests/test_portability.py agentflow/tests/test_feature_map.py`. If `test_invariants.py` has landed by then, it stays in the same command. The full line: `portability:  {run: "uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_feature_map.py --import-mode=prepend -q", agent_check: true}`. Then `bin/agentflow validate` prints `0 warnings` (success criterion 7). Then run `bin/agentflow graph build` and then `bin/agentflow graph why agentflow/hitl.py`, which lists `docs/feature-map.md` (success criterion 10).
+
+---
+
+## Before the PR
+
+`uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-mode=prepend -q` (the runner's verify gate), and `git diff --stat main -- agentflow/tests/fixtures/explain` is empty.
+
+## See it work record
+
+Success criterion 8. Tasks 2 and 3 fill in these tables, and Task 4 checks that they cover all 40 features.
+
+**Safe commands run on the change's tree** (the command as written in the map, and what its output showed):
+
+| Feature | Command | What the output showed |
+|---|---|---|
+
+**Marked commands and view-only lines, checked against the code** (the line, then the `file:line` that produces it):
+
+| Feature | Line | Checked against |
+|---|---|---|
