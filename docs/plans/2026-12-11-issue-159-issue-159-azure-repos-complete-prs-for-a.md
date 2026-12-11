@@ -72,7 +72,7 @@ No new package. Changes by file:
   - `allowed_methods(settings: object) -> frozenset[str] | None`
   - `merge_message(title: str, number: int, trailer: str, method: str) -> str | None`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def _p(kind, state, *, blocking=True, build=None):
@@ -138,21 +138,21 @@ def test_merge_message_never_raises():  # title=None, number="7", trailer=3 -> N
 
 (`_units(s) = len(s.encode("utf-16-le")) // 2`, a test helper.)
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_checks.py --import-mode=prepend -q`
 Expected: FAIL (`ImportError`/`AttributeError` on `merge_state`).
 
-- [ ] **Step 3: Implement the three functions and constants in `agentflow/azure_checks.py`**
+- [x] **Step 3: Implement the three functions and constants in `agentflow/azure_checks.py`**
 
 Each is wrapped by `@_never_raises` (`merge_state` → `"UNKNOWN"`, the other two → `None`). `merge_state` walks section 1's table in row order (`kind in ("build", "status")` for rows 1–2; row 3 is `kind == "other" and blocking and state != "pass"`). `allowed_methods`: when any of `allowNoFastForward`/`allowSquash`/`allowRebase`/`allowRebaseMerge` is a `bool`, use those four (only `True` ones map: `merge`, `squash`, `rebase`, none); else a `bool` `useSquashMerge` gives `{"squash"}`/`{"merge"}`; else `None`. `merge_message` returns `None` unless `method in ("merge", "squash")`, `title`/`trailer` are `str` and `number` a positive non-bool `int`; the suffix is `f" (!{number})"`; the body is `"\n\n" + trailer` when `trailer` is non-empty; the title is cut, one code point at a time from the end, until the whole fits `MERGE_MESSAGE_MAX` UTF-16 units; `None` when even an empty title does not fit.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_checks.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit** (the runner commits: "Add the Azure merge-state, merge-message and merge-strategy rules")
+- [x] **Step 5: Commit** (the runner commits: "Add the Azure merge-state, merge-message and merge-strategy rules")
 
 **Depends on:** none
 

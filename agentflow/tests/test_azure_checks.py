@@ -403,3 +403,99 @@ def test_imports_no_host_module():
     assert not imported & banned, imported & banned
     assert not {name.split(".")[0] for name in imported} & {"subprocess", "socket"}
     assert ast.get_docstring(tree)
+
+
+def _mp(kind, state, *, blocking=True, build=None):
+    return forge.Policy(evaluation="e", kind=kind, name="n", state=state, blocking=blocking, build=build)
+
+
+def _units(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+@pytest.mark.parametrize(
+    "policies, proven, mergeable, want",
+    [
+        ([_mp("build", "fail", build=1)], {1}, "MERGEABLE", "FAILING"),
+        ([_mp("status", "fail", blocking=False)], set(), "MERGEABLE", "FAILING"),
+        ([_mp("build", "pending")], set(), "MERGEABLE", "PENDING"),
+        ([_mp("status", "pending")], set(), "MERGEABLE", "PENDING"),
+        ([_mp("build", "pass", build=1)], set(), "MERGEABLE", "PENDING"),
+        ([_mp("build", "pass", build=None)], set(), "MERGEABLE", "PENDING"),
+        ([_mp("other", "pending")], set(), "MERGEABLE", "BLOCKED"),
+        ([_mp("other", "pending", blocking=False)], set(), "MERGEABLE", "CLEAN"),
+        ([_mp("build", "skipping")], set(), "MERGEABLE", "CLEAN"),
+        ([_mp("status", "pass")], set(), "MERGEABLE", "CLEAN"),
+        ([_mp("build", "pass", build=1)], {1}, "MERGEABLE", "CLEAN"),
+        ([], set(), "MERGEABLE", "CLEAN"),
+        ([], set(), "CONFLICTING", "UNKNOWN"),
+        ([], set(), "UNKNOWN", "UNKNOWN"),
+        ([_mp("build", "fail", build=1), _mp("build", "pending"), _mp("other", "pending")], set(), "MERGEABLE", "FAILING"),
+        ([_mp("build", "pending"), _mp("other", "pending")], set(), "MERGEABLE", "PENDING"),
+    ],
+)
+def test_merge_state_rows(policies, proven, mergeable, want):
+    assert ac.merge_state(policies, proven, mergeable) == want
+
+
+def test_merge_state_never_raises():
+    assert ac.merge_state(None, set(), "MERGEABLE") == "UNKNOWN"
+    assert ac.merge_state("abc", set(), "MERGEABLE") == "UNKNOWN"
+    assert ac.merge_state([object()], set(), "MERGEABLE") == "UNKNOWN"
+    assert ac.merge_state([_mp("build", "pass", build=1)], None, "MERGEABLE") == "UNKNOWN"
+    assert ac.merge_state([], set(), 5) == "UNKNOWN"
+
+
+@pytest.mark.parametrize(
+    "settings, want",
+    [
+        (
+            {"allowNoFastForward": True, "allowSquash": False, "allowRebase": True, "allowRebaseMerge": True},
+            frozenset({"merge", "rebase"}),
+        ),
+        ({"allowSquash": True}, frozenset({"squash"})),
+        ({"allowRebaseMerge": True}, frozenset()),
+        ({"allowNoFastForward": False, "allowSquash": False, "allowRebase": False}, frozenset()),
+        ({"useSquashMerge": True}, frozenset({"squash"})),
+        ({"useSquashMerge": False}, frozenset({"merge"})),
+        ({}, None),
+        ({"allowSquash": "yes"}, None),
+        ("x", None),
+        (None, None),
+        ([True], None),
+    ],
+)
+def test_allowed_methods(settings, want):
+    assert ac.allowed_methods(settings) == want
+
+
+def test_merge_message_shapes():
+    assert ac.merge_message("Add x", 7, "Co-Authored-By: A <a@b>", "squash") == "Add x (!7)\n\nCo-Authored-By: A <a@b>"
+    assert ac.merge_message("Add x", 7, "T", "merge") == "Add x (!7)\n\nT"
+    assert ac.merge_message("Add x", 7, "", "squash") == "Add x (!7)"
+    assert ac.merge_message("Add x", 7, "T", "rebase") is None
+    assert ac.merge_message("Add x", 7, "T", "octopus") is None
+    assert "(#7)" not in ac.merge_message("Add x", 7, "T", "squash")
+
+
+def test_merge_message_cuts_the_title_keeps_suffix_and_trailer():
+    out = ac.merge_message("t" * 5000, 12, "TRAILER", "squash")
+    assert out.endswith(" (!12)\n\nTRAILER") and _units(out) == ac.MERGE_MESSAGE_MAX
+
+
+def test_merge_message_cuts_at_a_code_point():
+    out = ac.merge_message("\U0001f600" * 3000, 1, "T", "squash")
+    assert out.endswith(" (!1)\n\nT") and _units(out) <= ac.MERGE_MESSAGE_MAX
+    assert _units(out) >= ac.MERGE_MESSAGE_MAX - 1
+    out.encode("utf-8")
+
+
+def test_merge_message_trailer_too_long_is_none():
+    assert ac.merge_message("t", 1, "x" * ac.MERGE_MESSAGE_MAX, "squash") is None
+
+
+def test_merge_message_never_raises():
+    assert ac.merge_message(None, 7, "T", "squash") is None
+    assert ac.merge_message("t", "7", "T", "squash") is None
+    assert ac.merge_message("t", 7, 3, "squash") is None
+    assert ac.merge_message("t", True, "T", "squash") is None
