@@ -347,6 +347,7 @@ items:
     status: done
     spec: docs/specs/agentflow-feature-map.md
   - id: verify-proof
+    spec: docs/specs/agentflow-verify-proof.md
     title: "Verify proof: check verify's evidence against what ran, and a proven obligation"
     lane: feature
     status: ready
