@@ -70,10 +70,36 @@ class Check:
 
 
 class CommitChecks(NamedTuple):
-    """The checks of one commit as the row shapes `ci_evidence.judge` reads; a side that cannot be read is None."""
+    """The checks of one commit as the row shapes `ci_evidence.judge` reads; a side that cannot be read is None.
+    `unproven` names the required checks the host could not prove for the commit (empty on GitHub)."""
 
     check_runs: list[dict] | None
     statuses: list[dict] | None
+    unproven: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Policy:
+    """One policy evaluation of a pull request (Azure Repos branch policies). `evaluation` is the host's id of the
+    evaluation, `kind` is `build` or `status`, `state` is the host's word for where it stands, `blocking` says whether
+    the policy blocks completion, `expired` whether its build no longer matches the head and `build` is the id of
+    the build it points at, if any."""
+
+    evaluation: str
+    kind: str
+    name: str
+    state: str
+    blocking: bool = True
+    expired: bool = False
+    build: int | None = None
+
+
+class Requeue(NamedTuple):
+    """What asking the host to run a policy's build again came to: `verdict` is `queued`, `refused`, `retry` or
+    `none` (the host's words are mapped by the host module) and `status` is the HTTP status behind it, if any."""
+
+    verdict: str
+    status: int | None = None
 
 
 @dataclass(frozen=True)
@@ -118,14 +144,30 @@ class Forge(Protocol):
 
     def comment(self, wt: Path, url: str, body: str) -> None: ...
 
-    def mark_ready(self, wt: Path, url: str) -> None: ...
+    def mark_ready(self, wt: Path, url: str, *, title: str | None = None) -> None:
+        """Mark the draft pull request ready. `title` is the title to set with it (Azure Repos only, after a `[WIP]`
+        publish; GitHub refuses it)."""
+        ...
 
     def checks(self, wt: Path, url: str) -> list[Check] | None:
         """The pull request's checks, in the host's order; None when none are reported yet."""
         ...
 
-    def checks_at(self, wt: Path, sha: str) -> CommitChecks:
-        """The checks of one commit; never raises (an unreadable side is None)."""
+    def checks_at(self, wt: Path, sha: str, *, url: str = "") -> CommitChecks:
+        """The checks of one commit; never raises (an unreadable side is None). `url` is the pull request's URL, for
+        a host that reads a commit's checks through the pull request (GitHub ignores it)."""
+        ...
+
+    def policies(self, wt: Path, url: str) -> list[Policy] | None:
+        """The pull request's policy evaluations; None on a host with no policies."""
+        ...
+
+    def requeue(self, wt: Path, url: str, evaluation: str) -> Requeue:
+        """Ask the host to run one policy evaluation's build again (Azure Repos only)."""
+        ...
+
+    def publish_wip(self, wt: Path, url: str, title: str) -> None:
+        """Publish the draft with `title` so the host's policies run on it (Azure Repos only)."""
         ...
 
     def job_of(self, check: Check) -> str | None:

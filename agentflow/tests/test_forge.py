@@ -275,6 +275,50 @@ def test_github_forge_runs_todays_argv(tmp_path, gh, monkeypatch):
     ]
 
 
+def test_commit_checks_third_field_defaults():
+    assert forge.CommitChecks([], None) == forge.CommitChecks([], None, ())
+    assert forge.CommitChecks([], None).unproven == ()
+    assert forge.CommitChecks([], None, ("ci",)).unproven == ("ci",)
+
+
+def test_policy_and_requeue_defaults():
+    policy = forge.Policy("e", "build", "ci", "pass")
+    assert policy.blocking is True
+    assert policy.expired is False
+    assert policy.build is None
+    assert forge.Requeue("queued") == ("queued", None)
+    assert forge.Requeue("refused", 403).status == 403
+
+
+def test_github_checks_at_ignores_url(tmp_path, gh):
+    host = forge.for_repo(tmp_path)
+    host.checks_at(tmp_path, SHA)
+    host.checks_at(tmp_path, SHA, url="https://x")
+    calls = _argv(gh)
+    assert len(calls) == 4
+    assert calls[:2] == calls[2:]
+
+
+def test_github_azure_only_calls_refused(tmp_path, gh):
+    host = forge.for_repo(tmp_path)
+    assert host.policies(tmp_path, URL) is None
+    for call in (
+        lambda: host.requeue(tmp_path, URL, "e"),
+        lambda: host.publish_wip(tmp_path, URL, "t"),
+        lambda: host.mark_ready(tmp_path, URL, title="t"),
+    ):
+        with pytest.raises(forge.HostError) as raised:
+            call()
+        assert str(raised.value) == forge_github.NOT_ON_GITHUB
+    assert not gh.exists()
+    host.mark_ready(tmp_path, URL)
+    assert _argv(gh) == [["pr", "ready", URL]]
+
+
+def test_not_on_github_text():
+    assert forge_github.NOT_ON_GITHUB == "That call is for Azure Repos only, so agentflow does not make it on GitHub."
+
+
 def test_github_forge_takes_and_ignores_work_item(tmp_path, gh):
     body = tmp_path / "body.md"
     body.write_text("body\n", encoding="utf-8")

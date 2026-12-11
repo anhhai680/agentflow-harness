@@ -3874,9 +3874,7 @@ class _Validator:
                 self.error("autonomy.residual_findings", integrations.NOT_YET_FINDINGS)
             if cfg.issues.sync_label:
                 self.add("note", "issues.sync_label", integrations.NOTE_NO_CARDS)
-        if cfg.hosts.forge == "azure_repos":  # what A4 and A5 own; the vuln keys are checked beside `vuln` itself
-            if cfg.verify.evidence == "ci":
-                self.error("verify.evidence", integrations.AZURE_EVIDENCE_CI)
+        if cfg.hosts.forge == "azure_repos":  # what A5 owns; the vuln keys are checked beside `vuln` itself
             if cfg.ci.get("auto_merge"):
                 self.error("ci.auto_merge", integrations.AZURE_AUTO_MERGE)
             if cfg.ci.get("keep_mergeable"):

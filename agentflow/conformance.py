@@ -419,7 +419,7 @@ def ci_scope_fallback(cfg: Config, run: Run, worktree: Path, executor: Any, lane
         changed = None
     if changed is None:
         return {"reason": "base_unknown"}
-    hit = ci_paths_changed(changed, effective_ci_paths(cfg.verify.ci_paths))
+    hit = ci_paths_changed(changed, effective_ci_paths(cfg.verify.ci_paths, cfg.hosts.forge))
     if hit:
         return {"reason": "ci_paths", "paths": hit[:20]}
     return None

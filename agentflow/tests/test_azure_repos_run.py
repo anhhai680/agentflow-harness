@@ -1,6 +1,6 @@
 """A whole `feature` run on Azure Repos, against `fake_ado` and the real `forge_azure` (issue-157, slice A3, tests of the
 proposal's sections 5 to 8): the draft pull request, its description and the one thread that holds the full body,
-marking it ready with no CI to watch, a thread that fails and the retry that finishes it, a GitHub-off machine, and a
+the `ci` step watching the policy's build before it marks it ready, a thread that fails and the retry that finishes it, a GitHub-off machine, and a
 `git_auth: pat` push to a remote that checks the header. Every test ends by proving the token reached no file, argv,
 request body or agent environment."""
 
@@ -28,6 +28,11 @@ SPEC, PLAN = "docs/specs/SPEC-demo.md", "docs/plans/2026-10-29-demo.md"
 THREADS = f"/contoso/Fabrikam/_apis/git/repositories/{REPO_ID}/pullrequests/1/threads"
 PULL = f"/contoso/Fabrikam/_apis/git/repositories/{REPO_ID}/pullrequests/1"
 
+# the `ci` step now watches the policy's build: it needs the minute it may take to appear and to settle
+PATIENT = {"ci": {"appear_min": 1, "timeout_min": 1}}
+WATCH_PIPE = {**PIPE, "ci": {**PIPE["ci"], **PATIENT["ci"]}}
+WATCH_AT_FINISH = {**AT_FINISH, "ci": {**AT_FINISH["ci"], **PATIENT["ci"]}}
+
 
 @pytest.fixture
 def ado():
@@ -40,8 +45,8 @@ def head_of(flow):
     return lambda branch: run_git(flow.origin, "rev-parse", branch).strip()
 
 
-def script(flow) -> None:
-    flow.script({
+def script(flow, acts: dict | None = None) -> None:
+    flow.script({**(acts or {}),
         "define/draft": [{"write": {SPEC: "# Spec: `demo`\n\n**Status: approved** 2026-10-01\n\n"
                                           "## Open Questions\n\nNone for this module.\n"},
                           "result": {"status": "done", "summary": "drafted"}}],
@@ -51,11 +56,14 @@ def script(flow) -> None:
     })
 
 
-def to_ship(flow):
+def to_ship(flow, acts: dict | None = None, on_start=None):
     """A feature run started and approved through `define` and `plan`: it stops at the first thing it cannot settle,
-    or ends. Returns `(run, status)`."""
-    script(flow)
+    or ends. Returns `(run, status)`. `acts` adds scripted steps (a CI fix session's); `on_start(run)` is called once
+    the run exists, before it advances."""
+    script(flow, acts)
     run = start(flow.cfg, flow.root, "feature", {"module": "demo"}, RunOptions())
+    if on_start is not None:
+        on_start(run)
     status = go(flow, run)
     while status == "awaiting_approval":
         approve(run, run.state["waiting"]["phase"], by="me")
@@ -83,8 +91,9 @@ def only_pr(state) -> dict:
 
 
 def test_feature_run_opens_updates_and_readies_a_draft(flow_repo, ado, monkeypatch):
-    setup(flow_repo, monkeypatch, ado, patch=PIPE)
+    setup(flow_repo, monkeypatch, ado, patch=WATCH_PIPE)
     state = ado.repos(head=head_of(flow_repo))
+    state.add_policy()  # the branch policy whose build the `ci` step queues and watches
     run, status = to_ship(flow_repo)
     assert status == "done", run.state["waiting"]
     opened = flow_repo.events(run, "pr_opened")
@@ -93,8 +102,8 @@ def test_feature_run_opens_updates_and_readies_a_draft(flow_repo, ado, monkeypat
     assert opened[0]["early"] is True  # the shipped workflow opens the draft after verify; `finish` then updates it
     [updated] = flow_repo.events(run, "pr_updated")
     assert updated["thread"] == "10" and updated["url"] == opened[0]["url"]
-    unwatched = flow_repo.events(run, "ci_not_watched")
-    assert len(unwatched) == 1 and unwatched[0]["reason"] == "azure_repos" and unwatched[0]["sha"] == updated["sha"]
+    assert not flow_repo.events(run, "ci_not_watched")  # the `ci` step watches the policy's build now
+    assert flow_repo.events(run, "ci_watching") and flow_repo.events(run, "ci_queued")
     assert len(flow_repo.events(run, "pr_marked_ready")) == 1
     pull = only_pr(state)
     assert pull["isDraft"] is False and pull["status"] == "active"
@@ -117,8 +126,9 @@ def test_feature_run_opens_updates_and_readies_a_draft(flow_repo, ado, monkeypat
 
 
 def test_long_body_is_cut_and_full_in_the_thread(flow_repo, ado, monkeypatch):
-    setup(flow_repo, monkeypatch, ado, patch=PIPE)
+    setup(flow_repo, monkeypatch, ado, patch=WATCH_PIPE)
     state = ado.repos(head=head_of(flow_repo))
+    state.add_policy()  # the branch policy whose build the `ci` step queues and watches
     real = feature_lane.render_pr_body
     padding = "\n\n## Notes\n\n" + "".join(f"- note {n}: kéo dài mô tả 🚀 để vượt quá bốn nghìn ký tự\n" for n in range(120))
 
@@ -144,8 +154,9 @@ def test_long_body_is_cut_and_full_in_the_thread(flow_repo, ado, monkeypatch):
 
 
 def test_thread_failure_stops_finish_and_the_retry_completes_once(flow_repo, ado, monkeypatch):
-    setup(flow_repo, monkeypatch, ado, patch=AT_FINISH)  # no early draft: the thread must fail inside `finish`
+    setup(flow_repo, monkeypatch, ado, patch=WATCH_AT_FINISH)  # no early draft: the thread must fail inside `finish`
     state = ado.repos(head=head_of(flow_repo))
+    state.add_policy()  # the branch policy whose build the `ci` step queues and watches
     ado.once("POST", THREADS, 500)
     run, status = to_ship(flow_repo)
     assert status == "waiting_human"
@@ -168,8 +179,9 @@ def test_github_off_full_lane(flow_repo, ado, monkeypatch, tmp_path):
     log.touch()
     monkeypatch.setenv("PATH", f"{BIN}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_GH_LOG", str(log))
-    setup(flow_repo, monkeypatch, ado, github=False, patch=PIPE)
+    setup(flow_repo, monkeypatch, ado, github=False, patch=WATCH_PIPE)
     state = ado.repos(head=head_of(flow_repo))
+    state.add_policy()  # the branch policy whose build the `ci` step queues and watches
     for name in ("agentflow.forge_github", "agentflow.tracker_github"):
         monkeypatch.delitem(sys.modules, name, raising=False)
         monkeypatch.delattr(sys.modules["agentflow"], name.rpartition(".")[2], raising=False)
@@ -186,9 +198,10 @@ def test_git_auth_pat_run(flow_repo, ado, monkeypatch, tmp_path):
     header = "Basic " + base64.b64encode(f":{SENTINEL}".encode()).decode("ascii")
     remote = ado.serve_git(flow_repo.origin, auth=header)
     setup(flow_repo, monkeypatch, ado, git_auth="pat",
-          patch={**PIPE, "gates": {"envprint": {"run": "env"}},
+          patch={**WATCH_PIPE, "gates": {"envprint": {"run": "env"}},
                  "gate_sets": {**PIPE["gate_sets"], "build": ["ok", "envprint"]}})
     state = ado.repos(head=head_of(flow_repo))
+    state.add_policy()  # the branch policy whose build the `ci` step queues and watches
     run_git(flow_repo.root, "remote", "set-url", "origin", remote)
     run_git(flow_repo.root, "config", "credential.helper", "")
     monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")

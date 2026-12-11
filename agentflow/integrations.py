@@ -70,7 +70,6 @@ NO_CONNECTION_LINE = (
 NOT_YET_ISSUE = "Reading Azure Boards work items arrives in a later release."
 BOTH_OFF = "At least one integration must stay on."
 NOT_YET_FINDINGS = "Filing findings as Azure Boards work items arrives in a later release; use `human` or `carry`."
-AZURE_EVIDENCE_CI = "verify.evidence: ci is not supported on Azure Repos yet; it arrives with Azure DevOps A4. Use local."
 AZURE_AUTO_MERGE = "ci.auto_merge is not supported on Azure Repos yet; it arrives with Azure DevOps A5. Leave it empty."
 AZURE_KEEP_MERGEABLE = ("ci.keep_mergeable is not supported on Azure Repos yet; it arrives with Azure DevOps A5. "
                         "Leave it empty.")

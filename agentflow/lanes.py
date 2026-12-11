@@ -42,6 +42,7 @@ from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, A
 from agentflow.autonomy import AUTO_BY, PRECEDENT_BY
 from agentflow.bug_eval import BugEvalLane, exhausted_kind
 from agentflow.ci_lane import CILane
+from agentflow.ci_queue_lane import CIQueueLane
 from agentflow.commit_checks import RUNNER_COMMITS, runner_head
 from agentflow.conditions import Ctx, fmt, skill_text
 from agentflow.context_pack import Pack
@@ -720,8 +721,8 @@ def _violation_text(violations: list[Violation]) -> str:
 # --------------------------------------------------------------------------- executor
 
 
-class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, FindingIssueLane, SizingLane, RouteLane,
-               GovernorLane, HostLane, GraphLane, PrecedentLane):
+class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, CIQueueLane, FindingIssueLane, SizingLane,
+               RouteLane, GovernorLane, HostLane, GraphLane, PrecedentLane):
     """Runs a run's steps: `run_steps`/`run_step` (control flow, in `flow_control`), plan tasks and
     `finish` (in `feature_lane`), test expectations and fix-looping gate steps (in `bug_eval`) and the
     agent step lifecycle here. `dry_run` prints each agent's command line and calls nothing."""

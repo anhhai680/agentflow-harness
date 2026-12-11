@@ -369,3 +369,9 @@ items:
     lane: feature
     status: backlog
     depends_on: [invariant-checks]
+  - id: issue-158
+    plan: docs/plans/2026-12-10-issue-158-issue-158-azure-repos-watch-build-valida.md
+    spec: docs/agentflow-issue-158-proposal.md
+    title: "GitHub issue #158"
+    status: done
+    issue: 158

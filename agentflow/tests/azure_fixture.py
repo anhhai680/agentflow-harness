@@ -15,7 +15,7 @@ from agentflow import integrations_run
 AZURE_ORIGIN = "https://dev.azure.com/contoso/Fabrikam/_git/repo"
 TOKEN_ENV = "AGENTFLOW_ADO_TEST_PAT"  # run_env.TOKEN_PREFIX keeps a variable of this name from agents and gates
 CONNECTION_URL = "https://dev.azure.com/contoso/Fabrikam"
-_CACHES = ("_REPO_IDS", "_USER_IDS")
+_CACHES = ("_REPO_IDS", "_USER_IDS", "_PROJECT_IDS")
 
 
 def setup(

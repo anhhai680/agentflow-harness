@@ -12,6 +12,8 @@ from typing import Literal
 # The paths whose change always makes the verify step run its full local suite, whatever `verify.ci_paths` says: a run
 # that edits the workflows cannot trust the CI those workflows describe.
 CI_PATHS_FLOOR = (".github/workflows/**",)
+# What an Azure Repos repository adds to that floor: the files its build pipelines are defined in.
+AZURE_CI_PATHS_FLOOR = ("azure-pipelines*.yml", ".azure-pipelines/**", ".azuredevops/**")
 # The gate set the engine floor requires (`gate_sets.verify`), which a `ci_evidence` stands in for: named here so the
 # ci step's module names no phase.
 EVIDENCE_GATE_SET = "verify"
@@ -30,11 +32,14 @@ def left_to_ci(events: Sequence[dict]) -> bool:
                for e in events if e.get("type") == "conformance_checked" for f in e.get("obligations") or [])
 
 
-def effective_ci_paths(pack_paths: Sequence[str] | None) -> list[str]:
+def effective_ci_paths(pack_paths: Sequence[str] | None, host: str = "") -> list[str]:
     """The floor first, then the pack's own `verify.ci_paths`, each pattern once and in order. A pack can add
-    paths but never drop the floor, and `None` or an empty list leaves the floor alone."""
+    paths but never drop the floor, and `None` or an empty list leaves the floor alone. On `host` `azure_repos` (the
+    forge key, compared as a plain string) the floor also holds `AZURE_CI_PATHS_FLOOR`; any other host gets the
+    floor it always had."""
+    floor = (*CI_PATHS_FLOOR, *AZURE_CI_PATHS_FLOOR) if host == "azure_repos" else CI_PATHS_FLOOR
     out: list[str] = []
-    for path in (*CI_PATHS_FLOOR, *(pack_paths or ())):
+    for path in (*floor, *(pack_paths or ())):
         if path not in out:
             out.append(path)
     return out
