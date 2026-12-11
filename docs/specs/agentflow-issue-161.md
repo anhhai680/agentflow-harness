@@ -134,7 +134,8 @@ ORDER BY [Microsoft.VSTS.Common.StackRank], [System.Id]
 - `quote(value)` is `"'" + value.replace("'", "''") + "'"`, applied only after the grammar (C1) refused control
   characters and line breaks.
 - **Closed states (D10).** Before the query, the sync reads each type's states once (A6's per-process cache) and
-  lists the names of those in category `Completed` or `Removed`. They go into `NOT IN (...)`, so the query's first
+  lists the names of those in category `Completed` or `Removed`. These names come from a reply, so each passes
+  `type_problem` (a failing one is left out) before `quote()`. They go into `NOT IN (...)`, so the query's first
   100 ids are open items and the "only the first 100" note is true. With no closed state at all, the line is left
   out. The batch reply is filtered by category again (an item whose state is closed, or whose type's states can't be
   read, is dropped).
@@ -142,7 +143,7 @@ ORDER BY [Microsoft.VSTS.Common.StackRank], [System.Id]
   rule). For the `@CurrentIteration('[P]\T')` form, the project and team are checked against the name grammar (no `[`,
   `]`, `\` or `'` can appear) and joined into one literal.
 - The query is sent with `$top` `ISSUES_MAX + 1`; more than `ISSUES_MAX` ids keeps the first `ISSUES_MAX` and sets the
-  note `only the first 100 work items<words> are shown` (`<words>` is ` tagged '<tag>'`, or nothing for `*`), the
+  note `only the first 100 work items<words> are shown` (`<words>` is ` tagged ` and the tag's `repr`, or nothing for `*`), the
   wording GitHub's note uses.
 
 ### 3. The items and the cards (`tracker_azure.sync`, `boards_sync.entries`; proposal §4a)
@@ -170,7 +171,7 @@ the shape `backlog._parse_issues` writes, plus two keys:
   `{"number": "M", "state": "open"|"closed", "repo": None}`, the exact shape `backlog._cached_refs` accepts. `state` is
   `closed` when M's state is in a `Completed` or `Removed` category. M's state comes from the same batch when M is in
   the list, else from **one** more `workitemsbatch` (`fields` `System.Id`, `System.WorkItemType`, `System.State`) of
-  at most `PREDECESSORS_MAX` (200) such ids across all entries. A relation that does not parse, an M the token can't
+  at most `PREDECESSORS_MAX` (200) such ids across all entries (`boards_sync.linked_outside`, C1). A relation that does not parse, an M the token can't
   read, a type whose states can't be read, more than `REFS_MAX` relations, or an M past the 200 cap makes that
   entry's list unknown (`deps_note` one of `backlog.UNKNOWN_REASONS`), exactly as an unreadable GitHub node does.
 - **claim:** section 4; `None` when the item is not `in_progress`.
@@ -194,8 +195,8 @@ The rule is today's: a card is **taken** when its item carries `in_progress_tag`
 each tagged item (`AzureTracker.comments`, A6's newest 20) and keeps `claims_boards.newest_progress`:
 
 - **A progress comment parses:** `claim` is `{by, run, phase, updated}` from `Progress`. The card shows
-  `taken by <by>: run <run>, phase <phase>, updated <updated>` and, when `claims_boards.is_stale(progress,
-  backlog.claim_stale_h, now)`, `stale`. `age_s` and `stale` are computed in `snapshot` from `updated`, never cached.
+  `taken by <by>: run <run>, phase <phase>, updated <updated>` and, when `claims_boards.is_stale(updated,
+  backlog.claim_stale_h, now)` (C3), `stale`. `age_s` and `stale` are computed in `snapshot` from `updated`, never cached.
 - **None parses** (tag added by hand, comment deleted, a line that does not parse) **(D7):** `claim` is the unknown
   owner: `by` and `phase` `unknown`, `run` and `updated` `""`. The card is taken, its Start is refused, and it is
   **never** stale (there is no comment time). Freeing it stays `agentflow backlog release --work-item N`.
@@ -204,8 +205,8 @@ each tagged item (`AzureTracker.comments`, A6's newest 20) and keeps `claims_boa
 - **The comment names a run of this machine** that is no longer live (failed, cancelled or archived here): the item
   is shown taken as above, because the tag is still the claim; A6's release removes the tag.
 
-With `backlog.claims` off, the tag is a plain marker (A6 D3): no comment is read, and the card shows the Boards
-wording of today's `TAKEN` note (C8).
+With `backlog.claims` off, the tag is a plain marker (A6 D3): no comment is read, `claim` stays `None`, and the card
+shows `TAKEN_BOARDS`, the Boards wording of today's `TAKEN` note (C4, C8).
 
 Staleness is display only. Taking a stale item over stays a person's `backlog release --work-item N` (D20).
 
@@ -224,7 +225,8 @@ A Boards card starts as a GitHub issue card does: `begin_start` → `_issue_run_
 - **The derived module (D11).** In the module lane, a Boards card's derived module is `ab-<N>` (`backlog.issue_module
   (cfg, number)`; GitHub keeps `issue-<N>`), with the responsibility text `Azure Boards work item AB#N`. So a card
   started from the Board and an item `backlog import` wrote have the same id, and `claim_sync.place`'s `ab-<N>`
-  claim item matches.
+  claim item matches. `module_queue.issue_of_module(module, boards=True)` reads `ab-<N>` back, so a closed work item
+  is done evidence for its module as a closed issue is on GitHub (C4b).
 
 ### 6. `agentflow backlog import --from azure-boards [--dry-run]` (proposal §4b; D2, D3, D5, D6)
 
@@ -287,7 +289,7 @@ Three rows join `_ado_checks`, after the scope rows and only once the token is v
 | Row | When | How | Result |
 |---|---|---|---|
 | `ado claims branch` | forge `azure_repos`, `backlog.claims` on, work source `backlog` | one read-only `POST permissionevaluationbatch` for Create branch on the repository | `ok`; `fail` when the evaluation says no (`claims will be refused: this account cannot create branches in <repo>`); `warn` `not checked: the token cannot read permissions` on an `auth` or `refused` reply (no fourth scope is asked for, D6) |
-| `ado claims policy` | the same | the policy configurations `_ado_configs` already reads (one read shared with the CI and merge rows) | `fail` when an enabled configuration's scope covers `refs/heads/agentflow/claims/` on this repository (`_scope_holds`); else `ok` |
+| `ado claims policy` | the same | the policy configurations `_ado_configs` already reads (one read shared with the CI and merge rows) | `fail` when an enabled configuration's scope on this repository covers a claim branch under `refs/heads/agentflow/claims/` (`_scope_touches`, C7); else `ok` |
 | `ado boards` | tracker `azure_boards` | `GET wit/workitemtypes` once; for a set `state_on_start`, each non-epic type's states (A6's call); with `sync_tag` set, the sync's own WIQL with `$top` 1 | `fail` naming the first missing type, the first type without `state_on_start`, or the refused query's kind (a `not_found` on the types read is `project <project> not found`) |
 
 The rows use A2's `_ado_refusal` for an `AdoError`. No row writes anything; the WIQL probe and the permission
@@ -372,31 +374,52 @@ default). `validate` makes no network call.
 **C1. `boards_sync.py`** (pure, new; never reads a file, the clock or the network):
 
 ```python
-PREDECESSORS_MAX = 200          # ids read in the one predecessor batch
+PREDECESSORS_MAX = 200          # ids read in the one batch of linked items outside the list (section 3)
 LANES_MAX = 50                  # entries of type_lanes and tag_lanes
 TYPES_MAX = 20
+TYPE_MAX = 128                  # characters of a type or state name
 PATH_LEVELS_MAX = 14
 NAME_FORBIDDEN = frozenset('\\/:*?"\'<>;#${},+=[]|')   # plus control characters
 WEB_URL: re.Pattern             # https://<host>/<path>/_workitems/edit/<N>, fullmatch
 RELATION_URL: re.Pattern        # https://<host>/<path>/_apis/wit/workItems/<N>, fullmatch, workItems case-insensitive
+UNKNOWN_CLAIM: Mapping[str, str]   # {"by": "unknown", "run": "", "phase": "unknown", "updated": ""} (D7), read-only
 
-def name_problem(value: object, *, limit: int = 64) -> str | None: ...   # a team or project name; None when fine
+# grammars: None when fine, else the <why> of C8's "cannot be used in a query" text; never raise
+def name_problem(value: object, *, limit: int = 64) -> str | None: ...   # a team or project name
 def path_problem(value: object) -> str | None: ...                     # an area or iteration path (segments split on "\")
 def tag_problem(value: object) -> str | None: ...                      # A6's in_progress_tag grammar, shared
+def type_problem(value: object) -> str | None: ...                     # a type or state name: a str of 1 to TYPE_MAX characters, no control character
+
 def quote(value: str) -> str: ...                                      # "'" + doubled "'" + "'"; ValueError on a control char
 def wiql(policy: AzureBoardsPolicy, project: str, closed_states: Sequence[str]) -> str: ...
-    # section 2's template; ValueError (C8's text) when a value fails its grammar
-def fingerprint(query: str) -> str: ...                                # "boards:" + 16 hex digits
+    # section 2's template; ValueError (C8's text) when a pack value fails its grammar. `closed_states` come from a
+    # reply: a name that fails type_problem is left out of NOT IN (no error; the batch's category filter still drops
+    # its items), the rest are deduplicated (folded) and kept in the order given
+def fingerprint(query: str) -> str: ...                                # "boards:" + the first 16 hex digits of sha-256(query, UTF-8)
 def lane_of(policy, issues_policy, lanes: Sequence[str], kind: str, tags: Sequence[str]) -> str | None: ...
+    # section 3's order: tag_lanes, then type_lanes, then issues.sync_lane; a target lane not in `lanes` is skipped
+def linked_outside(reply: object, wanted: Sequence[str], host: str) -> list[str]: ...
+    # the Predecessor and Successor numbers of the reply's items that are not in `wanted`: first-seen order,
+    # deduplicated, uncut (the caller reads the first PREDECESSORS_MAX); never raises
 def entries(policy, issues_policy, lanes, reply: object, wanted: Sequence[str], categories: Mapping[str, Mapping[str, str]],
             others: Mapping[str, str], host: str, web_url: Callable[[str], str]) -> list[dict]: ...
-    # section 3; `categories` maps a folded type to {folded state: category}, `others` maps a predecessor number not
-    # in the list to "open" | "closed" (absent: unknown); never raises on a malformed reply (bad items are dropped)
-def predecessors(reply: object, host: str) -> list[str]: ...           # the numbers to read in the second batch
-def cached_claim(value: object) -> dict: ...                           # a cached claim checked again, else the unknown owner
+    # section 3, in `wanted`'s order (the query's), each with exactly section 3's eleven keys and `claim` None (the
+    # sync fills it, section 4); `categories` maps a folded type to {folded state: category}, `others` maps a linked
+    # number not in the list to "open" | "closed" (absent: unknown); never raises on a malformed reply (bad items are
+    # dropped)
+def cached_claim(value: object) -> dict: ...
+    # a cached claim checked again: a dict with exactly the keys by, run, phase, updated, each a str that passes the
+    # grammar claims_boards.progress_of applies (run "" and updated "" too); anything else is a copy of UNKNOWN_CLAIM
 def import_plan(entries: Sequence[dict], items: Sequence[BacklogItem], module_lane: str) -> tuple[list[BacklogItem], list[str]]: ...
-    # section 6: (the items to append, in order; the notes)
+    # section 6: (the items to append, in entry order; the notes, in entry order). depends_on is read from each
+    # entry's blocked_by; an entry whose deps_note is set gets no depends_on and the note
+    # `AB#N: its predecessors could not be read, so depends_on is empty`
 ```
+
+An entry's value types: `number` str (the bare number), `title` str, `lane` str, `in_progress` bool, `url` str (`""`
+when `web_url` raised), `blocked_by`/`blocks` lists of `{"number": str, "state": "open"|"closed", "repo": None}`,
+`deps_complete` bool, `deps_note` `""` or one of `backlog.UNKNOWN_REASONS`, `epic` bool, `claim` `None` or
+`cached_claim`'s dict.
 
 **C2. `tracker_azure.py`** (additions):
 
@@ -406,46 +429,101 @@ SYNC_REPLY_MAX = 8 * 1024 * 1024    # bytes of a workitemsbatch reply
 @dataclass(frozen=True)
 class Status:                        # what a start asks of one item (section 5)
     closed: bool                     # its state is in a Completed or Removed category
-    tags: tuple[str, ...]
-    blocked_by: tuple[dict, ...]     # refs as in section 3
+    tags: tuple[str, ...]            # Item.tags
+    blocked_by: tuple[dict, ...]     # refs as in section 3 (Predecessors only)
     deps_note: str                   # "" or one of backlog.UNKNOWN_REASONS
 
 class AzureTracker:
-    def issue_state(self, repo, number) -> dict: ...        # {"state": "OPEN"|"CLOSED"}; raises AdoError
-    def status(self, number: str) -> Status: ...            # raises AdoError
-    def read_cards(self) -> tuple[list[dict], str]: ...     # sections 2-3 without the comment read: (entries, note)
+    def issue_state(self, repo, number) -> dict: ...
+        # {"state": "OPEN"|"CLOSED"} (CLOSED: a Completed or Removed category), for module_queue.issue_is_closed;
+        # raises AdoError (a type whose states can't be read too)
+    def status(self, number: str) -> Status: ...
+        # read_item, the type's states (A6's cache) and, when the item has Predecessors, one linked-items batch
+        # (C9) of at most backlog.REFS_MAX ids (more is deps_note UNKNOWN_TRUNCATED); raises AdoError for the item
+        # or its states, while a failed linked-items batch is deps_note UNKNOWN_BAD
+    def read_cards(self) -> tuple[list[dict], str, str]: ...
+        # sections 2-3 without the comment read: (entries, fingerprint, note), every claim None; ValueError (C8's
+        # grammar text, or D2's text when sync_tag is "") before any request; raises AdoError
 
 def sync(cfg, repo) -> tuple[list[dict], str, str]: ...
-    # (entries, fingerprint, note): read_cards plus section 4's comment reads; raises AdoError, OSError or ValueError
-    # for backlog.sync_issues to turn into its note
+    # (entries, fingerprint, note): read_cards plus section 4's comment reads (claims on only); raises AdoError,
+    # OSError or ValueError for backlog.sync_issues to turn into its note; a failed comment read is never raised
 ```
 
-A6's `Item` gains `predecessors: tuple[str, ...]` (the parsed Predecessor numbers); its other fields are unchanged.
+A6's `Item` gains `predecessors: tuple[str, ...]` (the Predecessor numbers that match `RELATION_URL` on the
+connection's host, in reply order, deduplicated) and `predecessor_bad: bool` (a Predecessor relation whose `url` does
+not match, which `status` reports as `deps_note` `UNKNOWN_BAD`), both last and with the defaults `()` and `False`, so
+A6's constructions are unchanged; `links` keeps only `ArtifactLink` and `Hyperlink` relations, and A6's
+`RELATIONS_MAX` refusal still counts every relation.
 
 **C3. `claims_boards.py`** (additions, pure):
 
 ```python
-def age_s(progress: Progress, now: datetime) -> float | None: ...   # from Progress.updated; None for UNKNOWN
-def is_stale(progress: Progress, stale_h: int, now: datetime) -> bool: ...   # False when age_s is None
+def age_s(updated: object, now: datetime) -> float | None: ...
+    # seconds since a "YYYY-MM-DD HH:MM UTC" text (Progress.updated, or a cached claim's `updated`); None for any
+    # other value (UNKNOWN, "", not a str); a naive `now` is read as UTC, as claims.age_s does
+def is_stale(updated: object, stale_h: int, now: datetime) -> bool: ...   # age_s > stale_h * 3600; False when None
 ```
+
+They take the `updated` text, not a `Progress`, because `snapshot` has only the cached claim dict.
 
 **C4. `backlog.py`**:
 
 ```python
+TAKEN_BOARDS = ("carries the in-progress tag, but no run on this machine is working on it: someone else may be. "
+                "Remove the tag on Azure Boards to free it")         # TAKEN's Boards wording (claims off)
+ISSUE_RESPONSIBILITY_BOARDS = "Azure Boards work item AB#{number}"  # ISSUE_RESPONSIBILITY's Boards wording
+
 def sync_on(cfg) -> bool: ...
-def ref_text(cfg, number: str) -> str: ...          # "AB#N" on an azure_boards tracker, else "issue #N"
-def issue_module(cfg, number: str) -> str: ...      # "ab-N" on an azure_boards tracker, else ISSUE_MODULE
+    # pure over cfg: cfg.issues.sync_label != "" unless cfg.hosts.tracker == "azure_boards", then
+    # cfg.azure_boards.sync_tag != ""; the Azure switch is sync_issues' check, not this one's
+def ref_text(cfg, number: str) -> str: ...          # "AB#N" when cfg.hosts.tracker == "azure_boards", else "issue #N"
+def issue_module(cfg, number: str) -> str: ...      # "ab-N" there, else ISSUE_MODULE.format(number=N)
 ```
 
 `sync_issues`, `_synced`, `_taken_now`, `_refuse_taken`, `_issue_blocker`, `_issue_run_params` and `snapshot` keep
-their signatures. A Boards card is an `issue:<N>` card with the extra keys `epic` (bool) and, when taken, `by`, `run`,
-`phase`, `updated`, `age_s`, `stale`.
+their signatures. The helpers that take `pic` and no `cfg` (`_issue_blocker`, `_refuse_taken`) read two new keys of
+`_picture(cfg, repo)`: `boards` (bool, `cfg.hosts.tracker == "azure_boards"`) and `claims` (bool,
+`cfg.backlog.claims`). Every derived-module lookup that formats `ISSUE_MODULE` today (the card's `module`,
+`add_issue_item`'s id, the module-to-issue reverse lookup) calls `issue_module` instead.
+
+A Boards card is an `issue:<N>` card with the GitHub card's keys and values (its label `AB#N · <title>`) plus:
+
+| Key | Type | When |
+|---|---|---|
+| `epic` | bool | always on a Boards card |
+| `by`, `run`, `phase`, `updated` | str | a taken card whose entry has a `claim`: its four values |
+| `age_s` | int or `None` | the same: `claims_boards.age_s(updated, now)`, rounded, as `_claim_fields` does |
+| `stale` | bool | the same: `claims_boards.is_stale(updated, cfg.backlog.claim_stale_h, now)` |
+
+The four claim keys, `age_s` and `stale` are the names and types the remote-claim card (`_claim_fields`) already uses,
+so `board.js` reads one shape. A taken card's `status` is `taken` and its `note` is C8's text; a GitHub card gains no
+key.
+
+**C4b. `module_queue.py`**:
+
+```python
+def issue_of_module(module: str, *, boards: bool = False) -> str | None: ...
+    # "ab-<N>" when boards, else "issue-<N>" (today's); the other form is None
+def issue_is_closed(cfg, repo, number) -> tuple[bool | None, str]: ...   # signature unchanged
+```
+
+`done_reason` passes `boards=cfg.hosts.tracker == "azure_boards"`, so a module `ab-<N>` whose work item is
+closed is `finished.ISSUE_CLOSED`, as `issue-<N>` is on GitHub; this is what `AzureTracker.issue_state` (C2) serves.
+On Boards, `issue_is_closed`'s `(None, why)` text is `Azure Boards gave no state for AB#N`, and an `AdoError` is
+`(None, <kind>)`.
 
 **C5. `backlog_import.py`**:
 
 ```python
 def run_boards(cfg, repo, dry_run: bool) -> tuple[list[str], list[str], int]: ...   # section 6: (stdout, stderr, exit)
 ```
+
+Like `run`, it returns `(stdout lines, stderr lines, 0)` when it wrote, had nothing to add, or ran dry, and raises
+for a refusal, which `flow.py`'s `backlog` handler prints as `error: …` with exit 1: section 6's refusals and the
+grammar text are `ValueError`, a changed file is `backlog_file.Stale`, and an `AdoError` from the read is re-raised
+as `ValueError("could not read Azure Boards: <kind>")` (`<kind>` from `ado_http.KINDS`, never the error's own text).
+Nothing is written before the read and the plan both succeed.
 
 **C6. `detect.py`**:
 
@@ -457,7 +535,16 @@ def _pipeline_gates(name: str, text: str, notes: list[str], gates: _Gates) -> No
 
 `Detected` is unchanged. `init` gains the `backlog: {claim_ref: branch}` lines (section 7).
 
-**C7. Doctor rows:** `ado claims branch`, `ado claims policy`, `ado boards` (section 8).
+**C7. Doctor rows:** `ado claims branch`, `ado claims policy`, `ado boards` (section 8), each a `doctor.Check`
+with those exact names. The claim prefix is `claims._PREFIX["branch"]` (`refs/heads/agentflow/claims/`).
+`ado claims policy` fails when an enabled configuration has a scope on this repository (its `repositoryId` is the GUID
+or unstated) that covers some claim branch: `_scope_holds(scopes, guid, prefix)` (a prefix scope above the claim
+prefix), or a scope whose `refName` starts with the prefix (case-insensitive; an exact or prefix scope inside it),
+through one new pure helper beside `_scope_holds`:
+
+```python
+def _scope_touches(scopes: object, guid: str | None, prefix: str) -> bool: ...   # never raises
+```
 
 **C8. Messages** (fixed texts; `<name>` cleaned as in A6):
 
@@ -466,16 +553,23 @@ def _pipeline_gates(name: str, text: str, notes: list[str], gates: _Gates) -> No
 | card label | `AB#N · <title>` |
 | taken card, held | `taken by <by>: run <run>, phase <phase>, updated <updated>` (`, stale` appended when stale) |
 | taken card, unknown owner | `taken by unknown owner (no agentflow progress comment)` |
-| taken card, claims off | `carries the in-progress tag, but no run on this machine is working on it: someone else may be` |
-| Start refused, taken | A6's C8 "start refused, held" and "start refused, no comment" texts |
+| taken card, claims off (`note`) | `TAKEN_BOARDS` (C4) |
+| Start refused, taken, claims on | A6's C8 "start refused, held" (from the cached `claim`; `<time>` is its `updated`) and "start refused, no comment" (`claim` is the unknown owner) texts |
+| Start refused, taken, claims off | `AB#N ` + `TAKEN_BOARDS` |
 | Start refused, closed | `AB#N is closed on Azure Boards` |
 | Start refused, blocked | `AB#N is blocked: runs after AB#M (open)[, AB#K (open)]` |
+| Start refused, dependencies unread | `AB#N: its dependencies could not be read: <note>` (`<note>` one of `backlog.UNKNOWN_REASONS`) |
+| every other text of `backlog.py` that names an issue | today's text with `ref_text(cfg, N)` (or `pic["boards"]`'s) for `issue #N`, the rest unchanged |
 | sync note, failed | `Azure Boards not updated: <reason>` |
-| sync note, capped | `only the first 100 work items[ tagged '<tag>'] are shown` |
+| sync note, capped | `only the first 100 work items[ tagged <tag>] are shown` (`<tag>` as `repr`, as GitHub's `labelled <label>`) |
 | sync note, comments | `the progress of <k> taken work items could not be read` |
-| a refused grammar (sync note, `doctor`) | `azure_boards.<key> cannot be used in a query: <why>` |
+| sync notes, joined | `"; "`-joined in this order: capped, comments (GitHub's join) |
+| a refused grammar (sync note, `doctor`, import) | `azure_boards.<key> cannot be used in a query: <why>` |
+| `module_queue.issue_is_closed`, no state | `Azure Boards gave no state for AB#N` |
 | `validate`, `claim_ref` | `must be branch on an Azure Repos forge: Azure Repos is not known to keep refs/agentflow/claims over git (proposal §7b)` |
-| import refusals and notes | section 6's texts |
+| import, read failed | `could not read Azure Boards: <kind>` (C5) |
+| import, unreadable predecessors | `AB#N: its predecessors could not be read, so depends_on is empty` (C1 `import_plan`) |
+| import refusals and other notes | section 6's texts |
 
 `<reason>` is an `AdoError` kind (`ado_http.KINDS`) or a fixed text. No message carries a token, an email address,
 a reply body or a WIQL string.
@@ -486,22 +580,39 @@ a reply body or a WIQL string.
 |---|---|---|---|
 | the ids | `POST wit/wiql` | `7.1` | `{"query": <wiql>}`, `$top` |
 | the items | `POST wit/workitemsbatch` | `7.1` | `{"ids", "$expand": "Relations", "errorPolicy": "Omit"}` (Assumption 2) |
-| the predecessors | `POST wit/workitemsbatch` | `7.1` | `{"ids", "fields": ["System.Id", "System.WorkItemType", "System.State"], "errorPolicy": "Omit"}` |
+| the linked items outside the list (sync, import; `status`'s predecessors) | `POST wit/workitemsbatch` | `7.1` | `{"ids", "fields": ["System.Id", "System.WorkItemType", "System.State"], "errorPolicy": "Omit"}`, at most `PREDECESSORS_MAX` ids (`REFS_MAX` for `status`) |
+| a start's fresh check (`status`) | `GET wit/workitems/{N}` | `7.1` | A6's `read_item` |
 | a type's states | `GET wit/workitemtypes/{type}/states` | `7.1` | A6's call and cache |
 | the types (doctor) | `GET wit/workitemtypes` | `7.1` | — |
 | a tagged item's progress | `GET wit/workItems/{N}/comments` | `7.1-preview.4` | A6's call |
 | Create branch (doctor) | `POST _apis/security/permissionevaluationbatch` (organization, `project=False`) | `7.1` | Assumption 2 |
 | claim branch policies (doctor) | `GET policy/configurations` | `7.1` | A5's read, shared |
 
-Nothing parsed from a reply becomes a path, an argv element, a URL the engine follows or a WIQL value.
+Nothing parsed from a reply becomes a path, an argv element or a URL the engine follows. The one reply value that
+enters a WIQL is a closed state name (section 2), and only after `type_problem` and `quote()` (C1 `wiql`); a work
+item id from the WIQL reply enters only a batch's `ids` list, as an int checked by A6's number grammar.
 
 **C10. Command line.**
 
 | Command | Contract |
 |---|---|
-| `agentflow backlog import --from azure-boards [--dry-run]` | `--from` takes only `azure-boards` (argparse `choices`, exit 2 otherwise); without `--from`, today's import |
+| `agentflow backlog import --from azure-boards [--dry-run]` | `--from` (`dest="source"`, default `None`) takes only `azure-boards` (argparse `choices`, exit 2 otherwise); without `--from`, today's import, unchanged; with it, `backlog_import.run_boards` (C5), its stderr lines printed to stderr as today's notes are |
 
 No dashboard route is added: the cards come through the existing Backlog snapshot and Start.
+
+**C11. `config.AzureBoardsPolicy`** (the seven fields after A6's four; a wrong-typed value loads as its default):
+
+```python
+area_path: str = ""
+team: str = ""
+iteration: str = ""                    # "", "@CurrentIteration" or a path
+types: tuple[str, ...] = ("User Story", "Product Backlog Item", "Requirement", "Issue", "Bug")
+sync_tag: str = ""                     # "" off, "*" every matching item, else a tag
+type_lanes: dict[str, str] = field(default_factory=lambda: {"Bug": "bug"})   # as IssuePolicy.lane_labels
+tag_lanes: dict[str, str] = field(default_factory=dict)
+```
+
+`validate` keeps section 10's rules, and names a key as `azure_boards.<key>`.
 
 ### Contracts this module needs
 
@@ -680,6 +791,40 @@ path (it needs a run, its worktree and `runner_head`), while today's `backlog im
   can't start from the Board and would hide its card (recommended; D12)
 - B: Yes: write every synced item with its lane, and accept that the bug-lane ones start only from `agentflow run
   bug --issue N`
+
+**Resolved (2026-12-11, API review)**
+
+The API review added no question; Q1 and Q2 above are the draft's and stay open. It checked C1–C10 against the
+design sections, A6's provided contracts (`docs/specs/agentflow-issue-160.md` C2–C9) and the code they name
+(`backlog._parse_issues`/`_synced`/`_taken_now`/`_refuse_taken`/`_issue_blocker`/`_claim_fields`/`snapshot`,
+`tracker_azure`, `claims_boards`, `module_queue.issue_of_module`/`issue_is_closed`, `doctor._scope_holds`,
+`backlog_import.run` and `flow.py`'s `backlog` handler). No other spec names `issue-161` in its "Contracts this module
+needs". No route is added, and the Backlog snapshot keeps its one audience. What it made exact, without changing a
+decision:
+
+1. A WIQL took reply values the old C9 sentence said it never takes: the closed state names. They now pass
+   `boards_sync.type_problem` before `quote()` (C1, C9, section 2).
+2. `boards_sync.predecessors(reply, host)` could not tell "outside the list" without the list, and the second batch
+   also serves Successors. It is now `linked_outside(reply, wanted, host)` (C1, C9).
+3. `entries`' order, keys and value types, `claim` filled by the sync, `cached_claim`'s shape and `UNKNOWN_CLAIM`
+   (C1), and `import_plan`'s rule for an entry whose predecessors are unknown (C1, C8).
+4. `read_cards` returns the fingerprint too, so `sync` and import build the WIQL once (C2). `status` names its
+   reads and how they fail. `Item` gains `predecessors` and `predecessor_bad`, with defaults (C2).
+5. `claims_boards.age_s`/`is_stale` take the `updated` text, because `snapshot` has only the cached claim (C3).
+6. `sync_on` is pure over `cfg`; `_refuse_taken`/`_issue_blocker` keep their signatures and read
+   `pic["boards"]`/`pic["claims"]`; `TAKEN_BOARDS` and `ISSUE_RESPONSIBILITY_BOARDS` are named. A Boards card's
+   extra keys reuse `_claim_fields`' names and types (C4).
+7. `AzureTracker.issue_state`'s only caller, `module_queue.issue_is_closed`, is reached through `issue_of_module`,
+   which matches only `issue-<N>`. With D11's `ab-<N>` it gains `boards=` (C4b), so a closed work item is done
+   evidence for its module, as on GitHub.
+8. Import errors: `ValueError`/`Stale` raised for `flow.py`'s `error: …` exit 1, and an `AdoError` reduced to its
+   kind (C5, C8). `--from` is `dest="source"` (C10).
+9. `ado claims policy` also fails for a scope inside the claim prefix, which `_scope_holds` alone misses
+   (`_scope_touches`, C7, section 8).
+10. The start refusals for claims on and off, the unreadable-dependencies text, the capped note's `repr` and the
+    note join order (C8). The seven `AzureBoardsPolicy` fields and their types (C11).
+
+No decision record covers these contracts, and none is changed.
 
 ## Next step
 
