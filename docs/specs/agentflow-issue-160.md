@@ -191,15 +191,20 @@ its position, a UTC time, the PR):
 
 ```
 🤖 agentflow — Dana Lee · run 20261211-1138-feature-ab-123-login-sso · phase build (3/6) · updated 2026-12-11 14:20 UTC · PR !412
-agentflow-claim: v1 run=20261211-1138-feature-ab-123-login-sso
+agentflow-claim: v1 run=20261211-1138-feature-ab-123-login-sso phase=build
 ```
+
+The two lines are sent as HTML joined by `<br>` (D16); the block above is how they read.
 
 - `(3/6)` is the phase's 1-based position in the pack's `phases` and their count.
 - The PR part appears once `pr_opened` exists: `PR !<N>` on Azure Repos; on a GitHub forge the PR's URL (a `#N` in
   an Azure comment would mention work item N).
 - Ended states replace the phase part with the final line (section 8): `done: PR !412 merged`, `cancelled`,
   `stopped: <reason>`, `released by <name>`. The fixed last line stays.
-- The text is sent so that no value can add markup or a link (its format is Open Question 4; C9 holds the calls).
+- **Format (D16).** The text is sent as HTML with no `format` query (Azure's default): the two lines joined by `<br>`,
+  every value `html.escape(value, quote=True)`d, and no other markup (no bold, code or link), so no value can add
+  markup or a link and the PR shows as text. Post and edit send the same format (a comment keeps its format for
+  life). C9 holds the calls.
 - **The parser** (`parse_progress(text) -> (run, phase) | None` on a comment's text, and `progress_of(comment) ->
   Progress | None` on one comment object of Azure's reply; both pure, C3): the comment's `text` goes through `ado_html.to_text`,
   is cut to 4 KiB, and each of its last 3 non-empty lines is matched against one anchored pattern
@@ -209,7 +214,10 @@ agentflow-claim: v1 run=20261211-1138-feature-ab-123-login-sso
   `YYYY-MM-DD HH:MM UTC`, else `unknown`); the phase from the fixed line's `phase=` when present, else `unknown`.
   Nothing parsed is ever used as a path, an argv element, a URL or WIQL; a forged line can at worst make the item
   look taken, the power its author already has by adding the tag.
-- The runner writes the fixed line as `agentflow-claim: v1 run=<id> phase=<phase>` (Open Question 1).
+- The runner writes the fixed line as `agentflow-claim: v1 run=<id> phase=<phase>` (D13). The phase sits on the
+  machine-checked line the parser already trusts, under the strict grammar above; the human first line (a display
+  name and free text) is never parsed. A hand-written or older line without `phase=` still parses and reads as
+  phase `unknown`. An ended comment's fixed line keeps its last phase.
 
 ### 6. The state move (`tracker_azure.py`; proposal §4d, D3 of the proposal)
 
@@ -244,11 +252,15 @@ At the claim (or at `mark` with claims off, section 9), when the item's type is 
 | the run is archived | `stopped: archived` (a `done` run archived before its merge too) | `sync`, `run_control.archive` |
 | a start fails after the claim | `stopped: the start failed` | `release_start` |
 | a `done` run's PR merged | `done: PR !N merged` (GitHub forge: `done: PR <url> merged`) | `release_merged` (D1) |
+| a `done` run's PR closed without merging | `stopped: PR !N closed without merging` (GitHub forge: `stopped: PR <url> closed without merging`) | `release_merged` (D14) |
 | `backlog release --work-item N` | `released by <name>` | section 10 |
 
 A `done` run keeps its tag while its PR is in review (D1). `release_merged` gains a Boards branch that does not need
 a backlog file: for each local `done` run whose row is `where: boards` and unreleased, it asks the forge
-(`forge.for_repo(...).pr_merge_state(repo, url)` of the run's last `pr_opened`) and releases on `MERGED`, at most
+(`forge.for_repo(...).pr_merge_state(repo, url)` of the run's last `pr_opened`) and releases on `MERGED` and on
+`CLOSED` (D14: the PR was abandoned, so the item must not stay blocked for other people and machines; the same read
+serves both, `OPEN` keeps the tag). This differs from the git claim, which frees a `done` run only when its backlog
+item is `done` at `origin/<fork_from>`. At most
 `BOARDS_MERGE_READS_MAX` (10) forge reads per pass. Its triggers are today's (the end of a turn of a run that merged
 itself, the CI watch, the dashboard refresh, `archive`).
 
@@ -298,8 +310,11 @@ release.
 | `azure_boards.complete_on_merge` | `true` | true or false |
 
 `azure_boards.project` is A2's key and is unchanged. The proposal's `azure_boards.comment` was never built, so nothing
-is retired. Each new key ships its four obligations: a `_PROTECTED_KEYS` entry in `config_edit.py` (Open Question 2),
-the `validate` checks above, a `test_config_edit.py` case, a playbook §14 line. `backlog.claims`'s §14 line and
+is retired. Each new key ships its four obligations: a `_PROTECTED_KEYS` entry in `config_edit.py` (D15),
+the `validate` checks above, a `test_config_edit.py` case, a playbook §14 line. All four are `_PROTECTED_KEYS`
+entries (D15: edited in `config.yaml` by hand, like `azure_boards.project`; the form has no rule yet for hiding an
+off host's fields, and renaming `in_progress_tag` while other machines hold claims would orphan them, since D12
+protects only the run's own release); Settings form fields can come with that rule. `backlog.claims`'s §14 line and
 Settings help text gain "on an Azure Boards tracker, a run from a work item claims it on the work item". `validate`
 makes no network call. `config_trust` treats the four keys as config a resumed run keeps from its start.
 
@@ -409,8 +424,9 @@ def progress_of(comment: object) -> Progress | None: ...         # one comment o
 def newest_progress(comments: object) -> Progress | None: ...    # the first that parses of a newest-first list
 def progress_text(*, by: str, run: str, phase: str, position: tuple[int, int] | None, when: datetime,
                   pr: str | None, final: str | None) -> str: ...
-    # the comment's text as sent (section 5; Open Question 4); `position` None drops "(i/n)", `final` replaces the
-    # phase part, `pr` is "!N" on Azure Repos and the PR URL on a GitHub forge (D10)
+    # the comment's text as sent (section 5; D16): HTML, the two lines joined by "<br>", every value html.escape'd
+    # (quote=True), no other markup; `position` None drops "(i/n)", `final` replaces the phase part (the fixed
+    # line keeps `phase=`, D13), `pr` is "!N" on Azure Repos and the PR URL on a GitHub forge (D10)
 
 @dataclass(frozen=True)
 class Taken:
@@ -463,7 +479,7 @@ def release_start(cfg, repo, run, held: claims.Claim | claims_boards.Taken, reas
 ```
 
 `release_merged(cfg, repo, fetch=False) -> list[str]` keeps its signature; the ids it returns include the Boards
-claims it released (`MergeState.state == "MERGED"`).
+claims it released (`MergeState.state` `MERGED` or `CLOSED`, D14).
 
 **C5. `forge.Forge.merge`**:
 
@@ -546,7 +562,7 @@ path segments `ado_http` quotes):
 | claim, release, tag, move, relation | `PATCH wit/workitems/{N}` | `7.1` | JSON Patch (`patch=True`), first op `test /rev` |
 | a type's states | `GET wit/workitemtypes/{type}/states` | `7.1` | — (`name`, `category` of each) |
 | newest comments | `GET wit/workItems/{N}/comments` | `7.1-preview.4` | `$top=20`, `order=desc` |
-| post a comment | `POST wit/workItems/{N}/comments` | `7.1-preview.4` | `{"text": …}` (format: Open Question 4) |
+| post a comment | `POST wit/workItems/{N}/comments` | `7.1-preview.4` | `{"text": …}` (HTML, no `format` query, D16) |
 | edit a comment | `PATCH wit/workItems/{N}/comments/{id}` | `7.1-preview.4` | `{"text": …}` |
 | display name | `GET connectionData` (organization, `project=False`) | `7.1` | — (`authenticatedUser.providerDisplayName`) |
 
@@ -628,7 +644,8 @@ sentinel token.
 - **`test_claims_boards.py`**: `parse_progress` over a table (the good line, with and without `phase=`, a line in the
   middle of the text, a run id with `/`, `..`, spaces, a newline, 200 characters, unicode look-alikes, markup around
   it, an empty and a non-str text: each `None` or the exact run, never an exception); `progress_text` for every
-  phase and final state, a name with `@`, markup in a name escaped; `take` (untagged → claimed with exact patch ops;
+  phase and final state (the fixed line carries `phase=`), a name with `@`, markup, quotes and `&` in a name
+  escaped (no `<`, `>` or link survives), no `format` key sent; `take` (untagged → claimed with exact patch ops;
   tagged with a progress comment → refusal naming the holder; tagged with none → the unknown-owner refusal; the race:
   exactly one of two takes wins and the other is refused; a 5xx → the unreachable refusal and no patch);
   `confirm` (each row of section 4's table); `release` (tag removed with the revision test, one conflict retried, a
@@ -644,7 +661,8 @@ sentinel token.
   kept, comment says `stopped: claim removed`; an approve with the item untagged claims it again; (4) a 5xx on
   confirm: `claim_sync_failed`, the run goes on, the next phase edits the comment; (5) a cancelled run and a failed
   run release at once; a `done` run keeps the tag until the fake marks its PR completed, then `release_merged`
-  removes it with `done: PR !N merged`; (6) `backlog release --work-item N` frees a held item and the holding run
+  removes it with `done: PR !N merged`, and one whose PR the fake marks abandoned releases with `stopped: PR !N
+  closed without merging` while an open PR keeps the tag; (6) `backlog release --work-item N` frees a held item and the holding run
   stops `claim_lost` at its next phase; (7) a forged progress comment (bad run id, markup, a path) refuses a start
   as unknown owner and never appears in argv, a path or an event beyond its cut text; (8) a GitHub-forge repository
   with a Boards tracker: `Fixes AB#N` in the body, a `Hyperlink` relation added once; (9) `backlog.claims: false`:
@@ -702,7 +720,7 @@ sentinel token.
 
 | # | Decision |
 |---|---|
-| D1 | A `done` run keeps its tag until its PR merges, as the git claim waits for `release_merged`; the merge releases it with `done: PR !N merged`. A failed, cancelled or archived run releases at once. (idea q1) |
+| D1 | A `done` run keeps its tag until its PR merges, as the git claim waits for `release_merged`; the merge releases it with `done: PR !N merged`. A failed, cancelled or archived run releases at once; a PR closed without merging releases too (D14). (idea q1) |
 | D2 | A tagged item with no readable progress comment refuses the start ("taken by unknown owner …"); the tag alone is the claim. (idea q2) |
 | D3 | With `backlog.claims: false`, a Boards run mirrors the GitHub label path: the tag as a plain marker (no refusal, removed at the end), the state move, one start comment never edited, the PR link; `in_progress_tag: ""` adds no tag and no comment. (idea q3) |
 | D4 | `agentflow backlog release --work-item N` is built in A6 (moved from A7's Rollout row). (idea q4) |
@@ -714,31 +732,29 @@ sentinel token.
 | D10 | The PR in a progress comment is `PR !N` on Azure Repos and the PR's URL on a GitHub forge (`#N` would mention a work item). |
 | D11 | `transitionWorkItems` is `true` only for a Boards tracker, `complete_on_merge: true`, a work item and no epic. |
 | D12 | The tag removed at release is the one recorded at the claim, never the pack's current value. |
+| D13 | The fixed claim line is `agentflow-claim: v1 run=<id> phase=<phase>` (`phase` under `[a-z][a-z0-9_-]{0,39}`); the one anchored pattern accepts it with or without `phase=`, and a line without reads as phase `unknown`. The human first line is never parsed. (Q1; section 5, C3) |
+| D14 | `release_merged`'s Boards branch releases a `done` run's claim on `CLOSED` as well as `MERGED`, with the final line `stopped: PR !N closed without merging` (GitHub forge: the PR URL), from the same `pr_merge_state` read. This differs from the git claim, which waits for the backlog item to be `done`. (Q3; sections 8, C4, test 5) |
+| D15 | The four new keys (`in_progress_tag`, `epic_types`, `state_on_start`, `complete_on_merge`) are `_PROTECTED_KEYS` entries, edited by hand like `azure_boards.project`; Settings form fields wait for a rule that hides an off host's fields. (Q2; section 11) |
+| D16 | The progress comment is HTML with no `format` query: the two lines joined by `<br>`, every value `html.escape(quote=True)`d, no other markup; post and edit use the same format. The parser (`ado_html.to_text`) is unchanged. (Q4, API review; section 5, C3, C9) |
 
 ## Open Questions
 
-1. **The phase in the fixed claim line.** The refusal must show the holder's phase, but the documented fixed line
-   (`agentflow-claim: v1 run=<id>`) carries none, and the comment is parsed with one anchored pattern.
-   - A (recommended): write `agentflow-claim: v1 run=<id> phase=<phase>`; the one pattern accepts the line with or
-     without `phase=` (a hand-written or older line reads as phase `unknown`).
-   - B: keep the documented line and read the phase from the first, human line with a second anchored pattern.
-   - C: keep the documented line and show `phase unknown` in every refusal.
-2. **Settings page for the four new keys.** The Settings form has no rule yet that hides an off host's fields (D24
-   of the proposal), and changing `in_progress_tag` while claims are held orphans them on other machines.
-   - A (recommended): make all four `_PROTECTED_KEYS` (edited in `config.yaml` by hand), like `azure_boards.project`.
-   - B: Settings form fields (text, list, text, bool), shown whatever the switches say.
-3. **A `done` run whose PR is abandoned or closed without merging.** D1 releases on the merge only; such a run
-   would keep its tag until archived.
-   - A (recommended): `release_merged` releases it too, with the final line `stopped: PR !N closed without merging`.
-   - B: keep the tag until a person archives the run or runs `backlog release --work-item N`.
-4. **The progress comment's format (API review).** Section 5 left the format to the plan, but `progress_text`, C9's
-   comment calls and the parser need one. Azure's comments API takes HTML by default and Markdown only with a
-   `format=markdown` query (a comment keeps its format for life); the proposal's §7a sketch shows bold and code
-   spans.
-   - A (recommended): HTML, no `format` query: the two lines joined by `<br>`, every value `html.escape`d
-     (`quote=True`), and no other markup (no bold, code or link), so the PR shows as text. The parser is unchanged.
-   - B: Markdown (`format=markdown` on post and edit): the proposal's bold and code spans, every value passed through
-     a Markdown escaper that also neutralises `[`, `]`, `(`, `)`, `<`, `>`, `` ` `` and `#`.
+None.
+
+### Resolved
+
+**Resolved (2026-12-11, grill, each as recommended)**
+
+- **Q1 — The phase in the fixed claim line.** The fixed line is `agentflow-claim: v1 run=<id> phase=<phase>`; the one
+  pattern accepts it with or without `phase=` (D13; sections 5, C3).
+- **Q2 — Settings page for the four new keys.** All four are `_PROTECTED_KEYS` entries, edited by hand (D15; section 11).
+- **Q3 — A `done` run whose PR is closed without merging.** `release_merged` releases it on `CLOSED` with `stopped: PR
+  !N closed without merging` (D14; sections 8, C4, test 5).
+
+**Resolved (2026-12-11, API review, each as recommended)**
+
+- **Q4 — The progress comment's format.** HTML with no `format` query, values `html.escape`d, no other markup (D16;
+  sections 5, C3, C9).
 
 ## Next step
 
