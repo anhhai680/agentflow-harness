@@ -19,9 +19,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
-from agentflow import ado_auth, ado_html, ado_http, integrations, integrations_run
+from agentflow import ado_auth, ado_html, ado_http, boards_sync, claims_boards, integrations, integrations_run
 from agentflow.ado_http import AdoError
 
 if TYPE_CHECKING:
@@ -46,6 +46,9 @@ _PARTIAL_TAIL = re.compile(r"(?:&[#A-Za-z0-9]*|<b?r?)$")  # an entity or a `<br>
 _RELATION_KINDS = ("ArtifactLink", "Hyperlink")
 _TAGS = "/fields/System.Tags"
 _STATE = "/fields/System.State"
+SYNC_REPLY_MAX = 8 * 1024 * 1024  # bytes of a workitemsbatch reply (a reply with every field of up to 101 items)
+_LINKED_FIELDS = ["System.Id", "System.WorkItemType", "System.State"]
+_NOT_READABLE = ("not_found", "refused")  # the AdoError kinds that leave one work item type out of a read
 
 # Per process: a work item type's states (the type's workflow does not change under a run) and the user's display name.
 _STATES: dict[tuple[str, str, str, str], list[tuple[str, str]]] = {}
@@ -61,6 +64,8 @@ class Item:
     state: str  # System.State, cleaned
     tags: tuple[str, ...]  # System.Tags split on ";", each stripped, empty ones dropped, Azure's order
     links: tuple[tuple[str, str], ...]  # (rel, url) of each ArtifactLink and Hyperlink relation
+    predecessors: tuple[str, ...] = ()  # Predecessor numbers on the connection's host, reply order, deduplicated
+    predecessor_bad: bool = False  # a Predecessor relation whose url is not a work item url on that host
 
 
 @dataclass(frozen=True)
@@ -138,14 +143,42 @@ def _links(raw: object) -> tuple[tuple[str, str], ...]:
     return tuple(found)
 
 
-def _item(number: str, reply: object) -> Item:
-    """The `Item` of one work item reply; an odd reply is `AdoError("refused")`."""
+def _predecessors(raw: object, host: str) -> tuple[tuple[str, ...], bool]:
+    """The Predecessor numbers of a reply's relations (those whose url names a work item on `host`) and whether one
+    relation's url did not. `_links` has already refused an absurd list."""
+    found: dict[str, None] = {}
+    bad = False
+    for row in raw if isinstance(raw, list) else []:
+        if isinstance(row, dict) and row.get("rel") == boards_sync.PREDECESSOR:
+            number = boards_sync.relation_number(row.get("url"), host)
+            if number is None:
+                bad = True
+            else:
+                found.setdefault(number)
+    return tuple(found), bad
+
+
+@dataclass(frozen=True)
+class Status:
+    """What a start asks of one work item (spec section 5)."""
+
+    closed: bool  # its state is in a Completed or Removed category
+    tags: tuple[str, ...]  # Item.tags
+    blocked_by: tuple[dict, ...]  # refs `{"number", "state", "repo"}` of its Predecessors
+    deps_note: str  # "" or one of backlog.UNKNOWN_REASONS
+
+
+def _item(number: str, reply: object, host: str = "") -> Item:
+    """The `Item` of one work item reply; an odd reply is `AdoError("refused")`. `host` is the connection's host, which
+    the Predecessor relations are read against."""
     data = _dict(reply)
     fields = _dict(data.get("fields"))
     kind = _clean(fields.get("System.WorkItemType"), _LINE_MAX)
     state = _clean(fields.get("System.State"), _LINE_MAX)
     if not kind or not state:
         raise AdoError("refused")
+    links = _links(data.get("relations"))
+    predecessors, bad = _predecessors(data.get("relations"), host)
     return Item(
         number,
         _rev(fields),
@@ -153,7 +186,9 @@ def _item(number: str, reply: object) -> Item:
         kind,
         state,
         _tags(fields.get("System.Tags")),
-        _links(data.get("relations")),
+        links,
+        predecessors,
+        bad,
     )
 
 
@@ -171,9 +206,9 @@ def _cut(text: str) -> str:
 
 
 class AzureTracker(integrations.UnbuiltTracker):
-    """Implements `tracker.Tracker` for Azure Boards. `open_issues`, `issue_state` and `issue_status_facts` are the
-    unbuilt replies (slice A7), and `create_issue` raises `HostError(NOT_YET_FINDINGS)` (slice A8). Every `number` is the
-    bare work item number."""
+    """Implements `tracker.Tracker` for Azure Boards. `open_issues` and `issue_status_facts` are the empty replies of
+    `UnbuiltTracker` (no Boards caller reaches them: `read_cards` and `status` are the Boards reads), and `create_issue`
+    raises `HostError(NOT_YET_FINDINGS)` (slice A8). Every `number` is the bare work item number."""
 
     name = "azure_boards"
 
@@ -203,12 +238,26 @@ class AzureTracker(integrations.UnbuiltTracker):
         project: bool = True,
         patch: bool = False,
         api_version: str | None = None,
+        limit: int = ado_http.REPLY_MAX,
     ) -> object:
         conn = self._connection()
         token = ado_auth.token(conn)  # a local of this call, never kept
         return ado_http.request(
-            conn, token, method, path, query=query, body=body, project=project, patch=patch, api_version=api_version
+            conn,
+            token,
+            method,
+            path,
+            query=query,
+            body=body,
+            project=project,
+            patch=patch,
+            api_version=api_version,
+            limit=limit,
         )
+
+    def _host(self) -> str:
+        """The connection's host name, which a relation's url must carry (`dev.azure.com`, or a server's)."""
+        return urlsplit(self._connection().origin).hostname or ""
 
     def _policy(self) -> AzureBoardsPolicy:
         policy = getattr(self._cfg, "azure_boards", None)
@@ -229,12 +278,12 @@ class AzureTracker(integrations.UnbuiltTracker):
         return self._call("GET", ["wit", "workitems", _number(number)], query={"$expand": "relations"})
 
     def read_item(self, number: str) -> Item:
-        return _item(_number(number), self._get(number))
+        return _item(_number(number), self._get(number), self._host())
 
     def issue(self, repo: Path, number: str) -> dict:
         """The dict `intake` reads: `title`, `url`, `body`, `kind` and `labels` (always empty). Raises `AdoError`."""
         reply = self._get(number)
-        item = _item(number, reply)
+        item = _item(number, reply, self._host())
         fields = _dict(_dict(reply).get("fields"))
         head = [("Type", item.kind), ("State", item.state)]
         head.append(("Area", _clean(fields.get("System.AreaPath"), _LINE_MAX)))
@@ -269,7 +318,7 @@ class AzureTracker(integrations.UnbuiltTracker):
             if exc.kind == "refused" and exc.status == 400 and self._moved_on(number, rev):
                 raise AdoError("conflict", 400) from None
             raise
-        return _item(number, reply)
+        return _item(number, reply, self._host())
 
     def _moved_on(self, number: str, rev: int) -> bool:
         try:
@@ -354,6 +403,138 @@ class AzureTracker(integrations.UnbuiltTracker):
         if not target:
             return Move((), "", "", reason)
         return Move(({"op": "add", "path": _STATE, "value": target},), item.state, target, "")
+
+    # ------------------------------------------------------------------ the Backlog's reads (issue-161, slice A7)
+
+    def _categories(self, kind: str) -> dict[str, str]:
+        """`{folded state: category}` of a type; `AdoError` when its states cannot be read."""
+        return {boards_sync.fold(name): category for name, category in self._states(kind)}
+
+    def _closed(self, item: Item) -> bool:
+        """The item's state is in a `Completed` or `Removed` category. A type whose states are not served is
+        `AdoError("refused")`; a state its type does not list counts as open."""
+        try:
+            categories = self._categories(item.kind)
+        except AdoError as exc:
+            if exc.kind in _NOT_READABLE:
+                raise AdoError("refused") from None
+            raise
+        return categories.get(boards_sync.fold(item.state)) in boards_sync.CLOSED_CATEGORIES
+
+    def issue_state(self, repo: Path, number: str) -> dict:
+        """`{"state": "CLOSED"|"OPEN"}` for `module_queue.issue_is_closed`; raises `AdoError`."""
+        return {"state": "CLOSED" if self._closed(self.read_item(number)) else "OPEN"}
+
+    def _linked(self, numbers: Sequence[str]) -> dict[str, str]:
+        """`{number: "open"|"closed"}` for work items read in one `fields` batch. An item the token cannot read, or whose
+        type's states cannot be read, is left out, and a failed batch leaves every one out: never raises `AdoError`."""
+        if not numbers:
+            return {}
+        try:
+            reply = self._call(
+                "POST",
+                ["wit", "workitemsbatch"],
+                body={"ids": [int(n) for n in numbers], "fields": list(_LINKED_FIELDS), "errorPolicy": "Omit"},
+                limit=SYNC_REPLY_MAX,
+            )
+        except AdoError:
+            return {}
+        rows = reply.get("value") if isinstance(reply, dict) else None
+        asked = set(numbers)
+        known: dict[str, dict[str, str] | None] = {}
+        out: dict[str, str] = {}
+        for row in rows[: boards_sync.REPLY_ITEMS_MAX] if isinstance(rows, list) else []:
+            fields = row.get("fields") if isinstance(row, dict) else None
+            ident = row.get("id") if isinstance(row, dict) else None
+            if isinstance(ident, bool) or not isinstance(ident, int) or not isinstance(fields, dict):
+                continue
+            kind, state = fields.get("System.WorkItemType"), fields.get("System.State")
+            if str(ident) not in asked or not isinstance(kind, str) or not isinstance(state, str):
+                continue
+            folded = boards_sync.fold(kind)
+            if folded not in known:
+                try:
+                    known[folded] = self._categories(_clean(kind, _LINE_MAX))
+                except AdoError:
+                    known[folded] = None
+            categories = known[folded]
+            if categories is not None:
+                closed = categories.get(boards_sync.fold(state)) in boards_sync.CLOSED_CATEGORIES
+                out.setdefault(str(ident), "closed" if closed else "open")
+        return out
+
+    def status(self, number: str) -> Status:
+        """What a start asks of the item: closed, its tags and its Predecessors' states. Raises `AdoError` for the item or
+        its type's states; a Predecessor read that fails is `deps_note` `UNKNOWN_BAD`, never a raise."""
+        item = self.read_item(number)
+        closed = self._closed(item)
+        read = item.predecessors[: boards_sync.REFS_MAX]
+        states = self._linked(read)
+        blocked_by = tuple({"number": n, "state": states[n], "repo": None} for n in read if n in states)
+        if item.predecessor_bad or len(blocked_by) < len(read):
+            note = boards_sync.UNKNOWN_BAD
+        elif len(item.predecessors) > boards_sync.REFS_MAX:
+            note = boards_sync.UNKNOWN_TRUNCATED
+        else:
+            note = ""
+        return Status(closed, item.tags, blocked_by, note)
+
+    def read_cards(self) -> tuple[list[dict], str, str]:
+        """The Backlog's entries: one WIQL query, one batch of its first `ISSUES_MAX` ids and at most one batch of the
+        linked items outside them. `(entries, cache_key, note)`; every claim is `None`. `ValueError` (a grammar's text, or
+        an empty `sync_tag`) before any request; raises `AdoError`."""
+        policy = self._policy()
+        if policy.sync_tag == "":
+            raise ValueError('set azure_boards.sync_tag to a tag, or "*", to choose what to import')
+        project = self._connection().project or ""
+        boards_sync.wiql(policy, project, ())  # the grammar of every value, before any request
+        categories: dict[str, dict[str, str]] = {}
+        closed: list[str] = []
+        for kind in policy.types:
+            try:
+                states = self._states(kind)
+            except AdoError as exc:
+                if exc.kind in _NOT_READABLE:
+                    continue
+                raise
+            categories[boards_sync.fold(kind)] = {boards_sync.fold(name): category for name, category in states}
+            closed.extend(name for name, category in states if category in boards_sync.CLOSED_CATEGORIES)
+        query = boards_sync.wiql(policy, project, closed)
+        reply = _dict(
+            self._call("POST", ["wit", "wiql"], body={"query": query}, query={"$top": str(boards_sync.WIQL_TOP)})
+        )
+        rows = reply.get("workItems")
+        if not isinstance(rows, list):
+            raise AdoError("refused")
+        ids: dict[str, None] = {}
+        for row in rows[: boards_sync.REPLY_ITEMS_MAX]:
+            found = row.get("id") if isinstance(row, dict) else None
+            if isinstance(found, int) and not isinstance(found, bool) and found > 0:
+                try:
+                    ids.setdefault(_number(str(found)))
+                except AdoError:
+                    continue
+        wanted = list(ids)[: boards_sync.ISSUES_MAX]
+        key = boards_sync.cache_key(policy)
+        if not wanted:
+            return [], key, ""
+        batch = self._call(
+            "POST",
+            ["wit", "workitemsbatch"],
+            body={"ids": [int(n) for n in wanted], "$expand": "Relations", "errorPolicy": "Omit"},
+            limit=SYNC_REPLY_MAX,
+        )
+        host = self._host()
+        outside = boards_sync.linked_outside(batch, wanted, host)[: boards_sync.PREDECESSORS_MAX]
+        entries = boards_sync.entries(
+            policy, self._cfg.issues, list(self._cfg.lanes), batch, wanted, categories, self._linked(outside), host,
+            self.web_url,
+        )
+        note = ""
+        if len(ids) > boards_sync.ISSUES_MAX:
+            words = "" if policy.sync_tag == boards_sync.ALL_ITEMS else f" tagged {policy.sync_tag!r}"
+            note = f"only the first {boards_sync.ISSUES_MAX} work items{words} are shown"
+        return entries, key, note
 
     # ------------------------------------------------------------------ the claim's helpers
 
@@ -467,3 +648,27 @@ class AzureTracker(integrations.UnbuiltTracker):
 def for_config(repo: Path, cfg: Config) -> AzureTracker:
     """The Azure Boards tracker for `repo`. It reads nothing and calls nothing; see the module docstring."""
     return AzureTracker(Path(repo), cfg)
+
+
+def sync(cfg: Config, repo: Path) -> tuple[list[dict], str, str]:
+    """`(entries, cache key, note)` for the Backlog: `read_cards` and, with `backlog.claims` on, the claim of each entry
+    carrying the in-progress tag, read from its newest progress comment. A comment that cannot be read is the unknown
+    owner and counted in the note, never raised. Raises what `read_cards` raises (`AdoError`, `ValueError`)."""
+    tracker = for_config(repo, cfg)
+    entries, key, note = tracker.read_cards()
+    notes = [note] if note else []
+    if cfg.backlog.claims:
+        failed = 0
+        for entry in entries:
+            if not entry["in_progress"]:
+                continue
+            try:
+                found = claims_boards.newest_progress(tracker.comments(entry["number"]))
+            except AdoError:
+                failed += 1
+                found = None
+            claim = {"by": found.by, "run": found.run, "phase": found.phase, "updated": found.updated} if found else None
+            entry["claim"] = boards_sync.cached_claim(claim)
+        if failed:
+            notes.append(f"the progress of {failed} taken work items could not be read")
+    return entries, key, "; ".join(notes)

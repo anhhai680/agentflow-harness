@@ -342,16 +342,14 @@ def pending(events: Sequence[dict]) -> list[dict]:
 
 
 class UnbuiltTracker:
-    """The part of `tracker.Tracker` for `azure_boards` that no slice has built yet: the issue listing and status reads
-    (slice A7) and filing findings (slice A8). It touches nothing. `tracker_azure.AzureTracker` inherits it and adds the
-    rest (issue-160).
+    """The part of `tracker.Tracker` for `azure_boards` that has no Boards reply: the GitHub-shaped issue listing and
+    status facts, which no Boards caller reaches (slice A7's `AzureTracker.read_cards` and `status` are the Boards reads,
+    and `issue_state` is `AzureTracker`'s), and filing findings (slice A8). It touches nothing.
+    `tracker_azure.AzureTracker` inherits it and adds the rest (issue-160, issue-161).
 
     A caller that writes checks `isinstance(tracker, UnbuiltTracker)` first and records `tracker_unsupported`."""
 
     name = "azure_boards"
-
-    def issue_state(self, repo: Path, number: str) -> Any:
-        return None
 
     def issue_status_facts(self, repo: Path, number: str) -> tuple[Any, bool]:
         return None, False

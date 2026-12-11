@@ -135,10 +135,9 @@ def test_unbuilt_tracker(monkeypatch):
     with pytest.raises(HostError) as err:
         t.create_issue(repo, "title", repo / "body.md", ["a"])
     assert str(err.value) == integrations.NOT_YET_FINDINGS
-    assert t.issue_state(repo, "7") is None
     assert t.issue_status_facts(repo, "7") == (None, False)
     assert t.open_issues(repo, "label", 10) == ([], False)
-    for gone in ("issue", "add_label", "remove_label", "create_label", "comment", "link_pr", "closing_line"):
+    for gone in ("issue", "issue_state", "add_label", "remove_label", "create_label", "comment", "link_pr", "closing_line"):
         assert not hasattr(UnbuiltTracker, gone), gone  # the Boards tracker (tracker_azure) implements these
 
 

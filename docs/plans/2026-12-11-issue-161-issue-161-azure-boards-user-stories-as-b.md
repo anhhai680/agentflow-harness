@@ -477,7 +477,7 @@ note)`. `host` is `urlsplit(conn.origin).hostname`. `sync` adds section 4's clai
 `status` follows C2 (`blocked_by` from `Item.predecessors`, `REFS_MAX` read, `UNKNOWN_TRUNCATED`/`UNKNOWN_BAD`).
 `issue_state` is `{"state": "CLOSED"|"OPEN"}`; a type whose states can't be read raises `AdoError("refused")`.
 
-- [ ] **Step 1: Write the failing tests** (the existing `test_tracker_azure.py` fixtures: a `FakeAdo`, `azure_fixture.setup`, a Boards pack with `sync_tag: "*"`)
+- [x] **Step 1: Write the failing tests** (the existing `test_tracker_azure.py` fixtures: a `FakeAdo`, `azure_fixture.setup`, a Boards pack with `sync_tag: "*"`)
 
 ```python
 def test_read_cards_one_query_one_batch(tr, boards):
@@ -507,10 +507,10 @@ def test_no_sentinel_in_state_after_sync(flow, boards): ... # fake_ado.leaks ove
 `test_fake_ado.py`: `test_wiql_records_query_and_honours_top`, `test_batch_refuses_fields_with_expand`,
 `test_batch_null_for_unknown_id`, `test_batch_fields_only`.
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_tracker_azure.py agentflow/tests/test_fake_ado.py agentflow/tests/test_integrations.py` → FAIL.
-- [ ] **Step 3: Implement** per the rules above; `boards_sync` is imported at module top (pure). No new Azure call beyond C9.
-- [ ] **Step 4: Run to verify they pass** — same command, plus `PYTEST agentflow/tests/test_azure_boards_run.py agentflow/tests/test_host_seams.py` → PASS. Ruff.
-- [ ] **Step 5: Commit** — `git commit -m "Read Azure Boards work items for the Backlog and a start's fresh check"`
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_tracker_azure.py agentflow/tests/test_fake_ado.py agentflow/tests/test_integrations.py` → FAIL.
+- [x] **Step 3: Implement** per the rules above; `boards_sync` is imported at module top (pure). No new Azure call beyond C9.
+- [x] **Step 4: Run to verify they pass** — same command, plus `PYTEST agentflow/tests/test_azure_boards_run.py agentflow/tests/test_host_seams.py` → PASS. Ruff.
+- [x] **Step 5: Commit** — `git commit -m "Read Azure Boards work items for the Backlog and a start's fresh check"`
 
 **Depends on:** Task 4, Task 5
 
