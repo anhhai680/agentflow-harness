@@ -75,7 +75,7 @@ No new package. Every change extends an existing module.
 - Produces: `finding_issues.WORK_ITEM_URL: re.Pattern` (spec section 4, verbatim, `fullmatch` only, group 1 the number).
 - Produces: `finding_issues.html_body(finding: dict, ctx: dict) -> str`. Its `ctx` keys are those of `body()`: `run_id`, `pr_url`, `source`, `attempts`. It never raises for any `finding` dict.
 
-- [ ] **Step 1: Write the failing tests** in `test_finding_issues.py`:
+- [x] **Step 1: Write the failing tests** in `test_finding_issues.py`:
   - `test_html_body_holds_only_runner_tags`: parametrize over hostile texts (`<script>alert(1)</script>`, `</pre><img src=x onerror=1>`, `--><b>x</b><!--`, `a & b "q" 'q'`, `javascript:alert(1)`, `@alice`, `https://evil.example/x`, `"a\x00b\x07c"`, `"x" * 10_000`) and the same strings as the `ctx` values `run_id`, `pr_url` and `source`, and as the finding's `file` and `key`. Assert that `re.findall(r"<[^>]*>", out)` minus the one marker comment is a subset of `{"<ul>", "</ul>", "<li>", "</li>", "<pre>", "</pre>"}`, and that `out.count("<pre>") == 1`. For each value, assert that `"<a" not in out.lower()`, that `"<script" not in out.lower()`, and that `"onerror=" not in out`, `"style=" not in out` and `"javascript:" not in` any tag.
   - `test_html_body_marker_cannot_be_closed`: with `run_id = "r--> <b>"`, exactly one `<!--` and one `-->` appear, the `-->` is the last one, and the text between them matches `r"<!-- agentflow-finding: [A-Za-z0-9_.:-]+ [A-Za-z0-9_.:-]+ -->"` with no `--` inside the ids.
   - `test_html_body_cut_note_only_when_cut`: a text of `TEXT_CAP` characters has no `(cut at` note, and a text of `TEXT_CAP + 1` characters has `(cut at 4000 characters)` once.
@@ -94,15 +94,15 @@ No new package. Every change extends an existing module.
 
   In `test_feature_lane.py`, `test_issue_link_writes_filed_as_for_a_work_item_url`: a state whose `finding_issues[digest]["url"]` is `https://dev.azure.com/contoso/P/_workitems/edit/9` gives ` (filed as [AB#9](https://dev.azure.com/contoso/P/_workitems/edit/9))`. A GitHub issue URL still gives ` ([#5](url))`. The test-seam `http://127.0.0.1:…/_workitems/edit/9` gives `""`.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_finding_issues.py agentflow/tests/test_feature_lane.py -k "html_body or work_item_url or issue_link" --import-mode=prepend -q`
   Expected: FAIL (`html_body`/`WORK_ITEM_URL` are not defined).
 
-- [ ] **Step 3: Implement** `WORK_ITEM_URL` (the spec's regex, verbatim) and `html_body`. Write the `<li>` lines that `body()` writes, in the same order, each value `html.escape(_inline(...), quote=True)`. The pull request goes through `_inline` like every other value, never an `<a>`. The text gets `@` → `@`+`_ZWSP` as in `body()`, is cut at `TEXT_CAP`, and is escaped inside one `<pre>…</pre>`. The cut note follows in its own line. The marker is `<!-- agentflow-finding: {id(run_id)} {id(digest)} -->`, where `_marker_id(value: str) -> str` replaces each character outside `[A-Za-z0-9_.:-]` with `_`, collapses each run of `-` to one and strips `-` from both ends (an empty result is `_`). In `_issue_link`, try `ISSUE_URL` first, then `WORK_ITEM_URL` → `f" (filed as [AB#{m.group(1)}]({url}))"`, else `""`. Update its docstring.
+- [x] **Step 3: Implement** `WORK_ITEM_URL` (the spec's regex, verbatim) and `html_body`. Write the `<li>` lines that `body()` writes, in the same order, each value `html.escape(_inline(...), quote=True)`. The pull request goes through `_inline` like every other value, never an `<a>`. The text gets `@` → `@`+`_ZWSP` as in `body()`, is cut at `TEXT_CAP`, and is escaped inside one `<pre>…</pre>`. The cut note follows in its own line. The marker is `<!-- agentflow-finding: {id(run_id)} {id(digest)} -->`, where `_marker_id(value: str) -> str` replaces each character outside `[A-Za-z0-9_.:-]` with `_`, collapses each run of `-` to one and strips `-` from both ends (an empty result is `_`). In `_issue_link`, try `ISSUE_URL` first, then `WORK_ITEM_URL` → `f" (filed as [AB#{m.group(1)}]({url}))"`, else `""`. Update its docstring.
 
-- [ ] **Step 4: Run the tests and see them pass** (the same command). Expected: PASS.
+- [x] **Step 4: Run the tests and see them pass** (the same command). Expected: PASS.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
   Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
   ```bash
   git add agentflow/finding_issues.py agentflow/feature_lane.py agentflow/tests/test_finding_issues.py agentflow/tests/test_feature_lane.py
