@@ -1,10 +1,13 @@
 """A run's side of the claims (`claims`): the claim a start makes on its backlog item, before the run exists.
 
-A start claims its item when `backlog_writes` would write to it (a `module` param in the item's lane, or in
-`module_lane` when the item names none), in a `backlog` pack with `backlog.claims` on and an `origin` remote
-(`claims.enabled`); any other start claims nothing (`target` is None). The claim names the run, so `start` reserves the
-run's id first (`Run.next_id`) and the caller creates exactly that run once the claim is made. A refused claim is a
-`ValueError` whose text is the refusal, with nothing created: no run, no worktree, no branch, no claim.
+A start claims its item where `place` says. On a pack whose tracker is Azure Boards (`backlog.claims` on) a run from a
+work item (`params.issue`) claims the work item itself (`Place("boards", ...)`: a tag and a progress comment,
+`claims_boards`), never also a git ref. Any other start claims its backlog item when `backlog_writes` would write to
+it (a `module` param in the item's lane, or in `module_lane` when the item names none), in a `backlog` pack with
+`backlog.claims` on and an `origin` remote (`claims.enabled`): a ref on `origin` (`Place("git", ...)`); anything else
+claims nothing (`place` is None). The claim names the run, so `start` reserves the run's id first (`Run.next_id`) and
+the caller creates exactly that run once the claim is made. A refused claim is a `ValueError` whose text is the
+refusal, with nothing created: no run, no worktree, no branch, no claim.
 
 Once the run exists, `sync` moves the claim with the run's phase and status (`CLAIM_STATUS`), and releases it when
 the run fails, is cancelled or is archived; a done run keeps its claim, `waiting`, until its PR merges. A claim another
@@ -23,10 +26,11 @@ import fcntl
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import backlog_writes, claims, gitops, integrations_run, pack, work_source
+from agentflow import backlog_writes, claims, claims_boards, gitops, integrations_run, pack, work_source
 from agentflow.backlog_file import BacklogItem
 from agentflow.config import CLAIM_STEP_ID, Config, backlog_path
 from agentflow.hitl import raise_hitl
@@ -46,8 +50,8 @@ CLAIM_STATUS = {"running": "running", "refining": "running", "waiting_human": "w
                 "done": "waiting"}
 RELEASED_BY = ("failed", "cancelled")
 
-__all__ = ["CLAIM_STATUS", "record", "release_merged", "release_owed", "release_run", "release_start", "start", "sync", "sync_quietly",
-           "target"]
+__all__ = ["CLAIM_STATUS", "Place", "place", "record", "release_merged", "release_owed", "release_run", "release_start",
+           "start", "sync", "sync_quietly"]
 
 
 def _cut(text: object) -> str:
@@ -63,15 +67,31 @@ def _item(cfg: Config, repo: Path, item_id: str) -> BacklogItem | None:
     return found if found is not None else work_source.item(cfg, pack.checkout_root(repo), item_id)
 
 
-def target(cfg: Config, repo: Path, pipeline: str, params: dict, new_module: dict | None) -> str | None:
-    """The item id a start of `pipeline` with `params` claims, or None when it claims nothing. A `--new-module` item
-    is claimed by its id, though it exists only in the run's first commit: its lane is the run's (`plan_start`)."""
+@dataclass(frozen=True)
+class Place:
+    """Where a start's claim lives."""
+
+    where: str  # "git" | "boards"
+    item: str  # the claim's item id: the backlog item, or "ab-<N>" (a run from a work item that names no module)
+    work_item: str = ""  # "N" when `where` is "boards", else ""
+
+
+def place(cfg: Config, repo: Path, pipeline: str, params: dict, new_module: dict | None) -> Place | None:
+    """Where a start of `pipeline` with `params` claims its item, or None when it claims nothing. A run from a work item
+    on an Azure Boards tracker (`params.issue`, bare digits after intake) claims the work item, whatever the work
+    source kind and with or without an `origin`; its item id is `params.module` when set, else `ab-<N>`. Every other
+    start is today's git rule: a `--new-module` item is claimed by its id, though it exists only in the run's first
+    commit (its lane is the run's, `plan_start`), and any other item when `backlog_writes` would write to it."""
+    issue = str(params.get("issue") or "")
+    if issue and cfg.hosts.tracker == "azure_boards" and cfg.backlog.claims:
+        return Place("boards", str(params.get("module") or "") or f"ab-{issue}", issue)
     item_id = str(params.get("module") or "")
     if not item_id or backlog_path(cfg.work_source) is None or not claims.enabled(cfg, Path(repo)):
         return None
     if new_module is not None:
-        return item_id
-    return item_id if backlog_writes.applies_to(cfg, pipeline, params, _item(cfg, Path(repo), item_id)) else None
+        return Place("git", item_id)
+    applies = backlog_writes.applies_to(cfg, pipeline, params, _item(cfg, Path(repo), item_id))
+    return Place("git", item_id) if applies else None
 
 
 def _first_phase(cfg: Config, pipeline: str, opts: RunOptions) -> str:
@@ -99,18 +119,23 @@ def _refused(cfg: Config, exc: claims.HostRefused) -> str:
 
 
 def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions,
-          new_module: dict | None) -> tuple[str, claims.Claim] | None:
-    """Claim the item of a start that claims one (`target`), for the run id `Run.next_id` reserves; the id and the
-    claim, or None when the start claims nothing. A claim that can't be made raises `ValueError` with the refusal:
-    the item is claimed (by whom, or that the claim can't be read), `origin` refused the ref, or `origin` can't be
-    reached. Nothing is left behind by a refusal."""
-    item_id = target(cfg, repo, pipeline, params, new_module)
-    if item_id is None:
+          new_module: dict | None) -> tuple[str, claims.Claim | claims_boards.Taken] | None:
+    """Claim the item of a start that claims one (`place`), for the run id `Run.next_id` reserves; the id and the
+    claim, or None when the start claims nothing. A claim that can't be made raises `ValueError` with the refusal: the
+    item is claimed (by whom, or that the claim can't be read), `origin` refused the ref, or `origin` or Azure Boards
+    can't be reached. Nothing is left behind by a refusal."""
+    found = place(cfg, repo, pipeline, params, new_module)
+    if found is None:
         return None
     repo = Path(repo)
     run_id = Run.next_id(cfg, repo, pipeline, params)
+    phase = _first_phase(cfg, pipeline, opts)
+    if found.where == "boards":  # `BoardsClaimed` and the refusal texts are `ValueError`s
+        return run_id, claims_boards.take(cfg, repo, found.work_item, item_id=found.item, run=run_id, phase=phase,
+                                          status="running")
+    item_id = found.item
     try:
-        held = claims.create(cfg, repo, item_id, run=run_id, lane=pipeline, phase=_first_phase(cfg, pipeline, opts))
+        held = claims.create(cfg, repo, item_id, run=run_id, lane=pipeline, phase=phase)
     except claims.Claimed as exc:
         raise ValueError(_claimed(item_id, exc.claim)) from exc
     except claims.HostRefused as exc:
@@ -123,30 +148,59 @@ def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions
     return run_id, held
 
 
-def record(cfg: Config, run: Run, held: claims.Claim) -> None:
-    """Record the claim `held` as the run's: `item_claimed`, with its ref."""
-    run.emit("item_claimed", item=held.item, ref=claims.ref(cfg, held.item), sha=held.sha, phase=held.phase,
-             status=held.status)
+def _where(row: dict) -> dict:
+    """The `where` field every claim event of a Boards claim carries; a git claim's events carry none, so a git run's
+    log is byte-identical to what it was before Boards claims."""
+    return {"where": "boards"} if row.get("where") == "boards" else {}
 
 
-def release_start(cfg: Config, repo: Path, run: Run | None, held: claims.Claim, reason: str = "failed") -> str:
+def record(cfg: Config, run: Run, held: claims.Claim | claims_boards.Taken) -> None:
+    """Record the claim `held` as the run's: `item_claimed`, with its ref. A Boards claim also records the state move
+    it made (`work_item_moved`) or why it made none (`work_item_not_moved`), and `claim_sync_failed` when its progress
+    comment could not be posted (the next confirm posts it)."""
+    if not isinstance(held, claims_boards.Taken):
+        run.emit("item_claimed", item=held.item, ref=claims.ref(cfg, held.item), sha=held.sha, phase=held.phase,
+                 status=held.status)
+        return
+    row = {"where": "boards"}
+    run.emit("item_claimed", item=held.item, **row, work_item=held.work_item, ref=f"AB#{held.work_item}", sha="",
+             phase=held.phase, status=held.status, rev=held.rev, comment=held.comment, by=held.by, tag=held.tag)
+    if held.move.to_state:
+        run.emit("work_item_moved", issue=held.work_item, to=held.move.to_state, **{"from": held.move.from_state})
+    elif held.move.reason:
+        run.emit("work_item_not_moved", issue=held.work_item, reason=held.move.reason)
+    if held.comment_error:
+        run.emit("claim_sync_failed", item=held.item, **row, action="comment", error=_cut(held.comment_error))
+
+
+def release_start(cfg: Config, repo: Path, run: Run | None, held: claims.Claim | claims_boards.Taken,
+                  reason: str = "failed") -> str:
     """Release the claim of a start that failed (`reason: failed`) or was interrupted (`interrupted`) after it was
-    made (a leased delete), recording `claim_released` or `claim_release_failed` on `run` when the run exists. Never
-    raises: returns "" when the claim was released, else why not. A run interrupted before it recorded the claim
-    records it first, so the release marks it and the run's next `sync` stops it rather than run unclaimed; a failure
-    to record it (or to log the outcome) never skips the release."""
+    made (a leased delete; for a work item, the tag removed and the progress comment finished), recording
+    `claim_released` or `claim_release_failed` on `run` when the run exists. Never raises: returns "" when the claim
+    was released, else why not. A run interrupted before it recorded the claim records it first, so the release marks
+    it and the run's next `sync` stops it rather than run unclaimed; a failure to record it (or to log the outcome)
+    never skips the release."""
     try:
         if run is not None and _row(run.refresh()) is None:
             record(cfg, run, held)
     except Exception:  # never hide the failure of the start itself, and release all the same
         pass
+    row = ({"where": "boards", "work_item": held.work_item, "comment": held.comment, "tag": held.tag}
+           if isinstance(held, claims_boards.Taken) else {})
+    where = _where(row)
     try:
-        claims.release(cfg, Path(repo), held)
+        if isinstance(held, claims_boards.Taken):
+            comment_why = claims_boards.release(cfg, Path(repo), row, final=claims_boards.final_line("start", None))
+            if comment_why:  # the claim is released; only the comment's last line could not be written
+                _log(run, "claim_sync_failed", item=held.item, **where, action="comment", error=_cut(comment_why))
+        else:
+            claims.release(cfg, Path(repo), held)
     except Exception as exc:  # never hide the failure of the start itself
         why = _error(exc)
-        _log(run, "claim_release_failed", item=held.item, error=why)
+        _log(run, "claim_release_failed", item=held.item, **where, error=why)
         return why
-    _log(run, "claim_released", item=held.item, reason=reason)
+    _log(run, "claim_released", item=held.item, **where, reason=reason)
     return ""
 
 

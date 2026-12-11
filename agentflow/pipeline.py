@@ -63,7 +63,7 @@ from agentflow.autonomy import (
     runner_settles,
 )
 from agentflow import (
-    auto_merge, backlog_writes, claim_sync, constraint, doubt, finding_issues, governor, graph_pin, integrations_run, layers, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
+    auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, governor, graph_pin, integrations_run, layers, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source, worktree_cleanup_run,
 )
 from agentflow.commit_checks import runner_head
@@ -194,9 +194,10 @@ def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions
     The run's inputs (`--issue`, `--log`, `--task`, `--alert`, `--advisory`; `intake`) are read before anything is created, so a
     bad one leaves no run, and saved in the run directory once it exists. Intake's warnings (an open Dependabot PR)
     are recorded as `intake_warning` events, which the CLI prints.
-    A start that claims its backlog item (`claim_sync.target`) claims it on `origin` next, for the run id it reserves,
-    so a refused claim leaves no run, worktree or branch; the run records the claim (`item_claimed`) as soon as it
-    exists, and any failure after the claim releases it (`claim_sync.release_start`).
+    A start that claims (`claim_sync.place`: its backlog item on `origin`, or, on an Azure Boards tracker, the work item
+    itself) claims next, for the run id it reserves, so a refused claim leaves no run, worktree or branch; the run
+    records the claim (`item_claimed`) as soon as it exists, and any failure after the claim releases it
+    (`claim_sync.release_start`).
     """
     refusal = start_refusal(cfg, repo, params)  # first: nothing below may run for a parked repository
     if refusal is not None:
@@ -257,8 +258,13 @@ def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions
             why = claim_sync.release_start(cfg, repo, run, claimed[1],
                                            "failed" if isinstance(exc, Exception) else "interrupted")
             if why and run is None:  # no run to record it in: the start's own error says so, which the CLI prints
-                _tell(exc, f"The claim on {claimed[1].item} is still on origin ({why}): "
-                           f"agentflow backlog release {claimed[1].item} frees it.")
+                held = claimed[1]
+                if isinstance(held, claims_boards.Taken):
+                    _tell(exc, f"The claim on AB#{held.work_item} is still on the work item ({why}): "
+                               f"agentflow backlog release --work-item {held.work_item} frees it.")
+                else:
+                    _tell(exc, f"The claim on {held.item} is still on origin ({why}): "
+                               f"agentflow backlog release {held.item} frees it.")
         raise
     mark(cfg, run)
     return run

@@ -611,7 +611,7 @@ lost; else edit the recorded comment (`not_found` on edit, or row comment `""` �
   (like `test_azure_repos_run.to_ship`, with the given params) and `boards_repo(flow_repo, ado, monkeypatch, patch=None) -> BoardsState`
   (`azure_fixture.setup` plus `ado.repos(...)` and `ado.boards()` with item 42 `New`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_state.py
@@ -640,18 +640,18 @@ def test_start_failure_after_claim_releases_it(...):  # _set_up raises → tag r
 def test_refused_start_leaves_nothing(...): ...  # 500 on read → no run, no branch, no patch
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_state.py agentflow/tests/test_claim_runs.py agentflow/tests/test_azure_boards_run.py` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_state.py agentflow/tests/test_claim_runs.py agentflow/tests/test_azure_boards_run.py` → FAIL.
 
-- [ ] **Step 3: Implement** per spec §2–3 and C4/C7. `place` reads `cfg.hosts.tracker`, `cfg.backlog.claims` and
+- [x] **Step 3: Implement** per spec §2–3 and C4/C7. `place` reads `cfg.hosts.tracker`, `cfg.backlog.claims` and
 `params.get("issue")`; the git branch is today's `target` body unchanged. `record(cfg, run, Taken)` emits `item_claimed`
 (C7 fields), then `work_item_moved` (`issue`, `from`, `to`) or `work_item_not_moved` (`issue`, `reason`), then
 `claim_sync_failed` (`action: "comment"`) when `comment_error`. `release_start` with a `Taken` builds the row from it and
 calls `claims_boards.release(..., final=final_line("start"))`, recording `claim_released`/`claim_release_failed` with
 `where`. `item_claimed`'s existing `REQUIRED` row is unchanged.
 
-- [ ] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_claims.py agentflow/tests/test_pipeline.py agentflow/tests/test_azure_lane.py` → PASS (git claims unchanged). Ruff.
+- [x] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_claims.py agentflow/tests/test_pipeline.py agentflow/tests/test_azure_lane.py` → PASS (git claims unchanged). Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Claim a run's work item at its start"`
+- [x] **Step 5: Commit** — `git commit -m "Claim a run's work item at its start"`
 
 **Depends on:** Task 5, Task 7
 
