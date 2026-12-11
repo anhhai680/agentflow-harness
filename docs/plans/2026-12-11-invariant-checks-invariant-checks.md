@@ -178,7 +178,7 @@ Rules (spec A): Rule 1 allows `sys.stdlib_module_names`, `yaml`, `agentflow`, an
   - `_settings_gaps(defaults: dict, keys: dict[Key, bool], form_keys: set[Key], user_keys: set[Key]) -> list[Key]` — leaves that are at or under no form key, at or under no user key, and not protected.
   - `_b2_message(key: Key) -> str`: ``config key `ci.sync_rounds` has no Settings field and is not protected. Every config key ships with a Settings Form field or a `_PROTECTED_KEYS` entry (CLAUDE.md, "Invariants"): add a field for it in agentflow/config_edit.py's form sections, or add `ci.sync_rounds` to `_PROTECTED_KEYS` if only git may change it.``
 
-- [ ] **Step 1: Write the failing synthetic tests** (defaults and §14 given as literals):
+- [x] **Step 1: Write the failing synthetic tests** (defaults and §14 given as literals):
   - `test_open_maps_are_one_key` — `_config_keys({"gates": {"a": {"run": "x"}}, "agents": {"claude": {"prices": {"m": 1}, "cmd": "c"}}, "policy": {"obligations": {"x": {}}, "enforce": "report"}})` has keys `gates`, `agents`, `agents.claude`, `agents.claude.prices`, `agents.claude.cmd`, `policy`, `policy.obligations`, `policy.enforce` and no others; `gates` is a leaf.
   - `test_a_key_with_no_reference_line_fails` — defaults `{"queue": {"max_parallel": 2}}`, section `` - `queue`: the queue.\n ``: `_undocumented` is `[("queue", "max_parallel")]`, and `_b1_message` of it equals the spec's message above.
   - `test_a_key_documented_only_in_its_ancestors_bullet_passes` — section `` - `ci`: `fix_rounds` and `poll_s`.\n ``, defaults `{"ci": {"fix_rounds": 1, "poll_s": 2}}`: nothing undocumented.
@@ -188,15 +188,15 @@ Rules (spec A): Rule 1 allows `sys.stdlib_module_names`, `yaml`, `agentflow`, an
   - `test_a_key_protected_only_through_agents_name_passes` — defaults `{"agents": {"claude": {"command": "claude", "prices": {}}}}`, no form or user keys: `_settings_gaps` is `[("agents", "claude", "prices")]` (`command` is protected through `agents.<name>`, `prices` is in `AGENT_FREE_KEYS`).
   - `test_a_key_with_no_field_that_is_not_protected_fails` — defaults `{"ci": {"fix_rounds": 2, "sync_rounds": 3}}`, form keys `{("ci", "fix_rounds")}`: `_settings_gaps` is `[("ci", "sync_rounds")]`, and `_b2_message` names `` `ci.sync_rounds` ``; with `("ci",)` as a form key, no gap.
   - `test_a_user_key_passes` — `{"dashboard": {"port": 1}}` with user key `("dashboard", "port")`: no gap.
-- [ ] **Step 2: Run them to see them fail** — `PYTEST agentflow/tests/test_invariants.py -k "key or open_maps or ancestor"`. Expected: FAIL (`_config_keys` not defined).
-- [ ] **Step 3: Implement the helpers** in Interfaces.
-- [ ] **Step 4: Add the real tests:**
+- [x] **Step 2: Run them to see them fail** — `PYTEST agentflow/tests/test_invariants.py -k "key or open_maps or ancestor"`. Expected: FAIL (`_config_keys` not defined).
+- [x] **Step 3: Implement the helpers** in Interfaces.
+- [x] **Step 4: Add the real tests:**
   - `test_every_config_key_has_a_pack_reference_line` — `keys = _config_keys(layers.parse_config(layers.ENGINE_DEFAULTS.read_text(encoding="utf-8")))`; `hits = [_b1_message(k) for k in _undocumented(keys, _section_14(playbook))]`; assert empty.
   - `test_every_config_key_is_editable_or_protected(tmp_cfg)` — `form_keys = {tuple(f["key"]) for s in config_edit.form_fields(tmp_cfg())["sections"] for f in s["fields"]}`; sanity: `("ci", "fix_rounds") in form_keys and ("agents", "claude", "models") in form_keys` (a form that lost its fields fails here, not as 190 gaps); `user_keys = set(config_edit.USER_FIELD_KEYS)`; hits are `_b2_message(k)` for each gap whose dotted name is not in the baseline's `settings_gaps`; assert empty.
-- [ ] **Step 5: Run** — `PYTEST agentflow/tests/test_invariants.py`. Expected: B1 fails, naming at least the spec's ten keys (`parallel`, `slots`, `queue`, `graph`, `issues.lane_labels.agentflow:review-finding`, `azure_devops`, `forge`, `tracker`, `phase_approval.refine_prompt`, `phase_approval.show`). B2 passes with exactly the baseline's four gaps. If B2 finds a gap beyond the four, stop with `needs_human` (`spec_gap`; recommended option: record nothing, ask which Settings decision applies) — never add it to the baseline.
-- [ ] **Step 6: Write §14 lines** for every key B1 reports, in §14's existing style (`` - `<key>`: <meaning>. Protected. `` or `` … The Settings page may change it. ``), placed beside related keys. A map key gets a parent bullet that names each child's last segment in backticks. Take each meaning from `agentflow/defaults/config.yaml`'s comments and the code that reads the key; decide "Protected." by `_is_protected` and "may change it" by the form. Change no other §14 line.
-- [ ] **Step 7: Run** — `PYTEST agentflow/tests/test_invariants.py agentflow/tests/test_portability.py`. Expected: all pass. `uvx ruff@0.17.4 check .` → `All checks passed!`.
-- [ ] **Step 8: Commit** (the runner commits: "Test that every config key has a pack reference line and a Settings field or protection").
+- [x] **Step 5: Run** — `PYTEST agentflow/tests/test_invariants.py`. Expected: B1 fails, naming at least the spec's ten keys (`parallel`, `slots`, `queue`, `graph`, `issues.lane_labels.agentflow:review-finding`, `azure_devops`, `forge`, `tracker`, `phase_approval.refine_prompt`, `phase_approval.show`). B2 passes with exactly the baseline's four gaps. If B2 finds a gap beyond the four, stop with `needs_human` (`spec_gap`; recommended option: record nothing, ask which Settings decision applies) — never add it to the baseline.
+- [x] **Step 6: Write §14 lines** for every key B1 reports, in §14's existing style (`` - `<key>`: <meaning>. Protected. `` or `` … The Settings page may change it. ``), placed beside related keys. A map key gets a parent bullet that names each child's last segment in backticks. Take each meaning from `agentflow/defaults/config.yaml`'s comments and the code that reads the key; decide "Protected." by `_is_protected` and "may change it" by the form. Change no other §14 line.
+- [x] **Step 7: Run** — `PYTEST agentflow/tests/test_invariants.py agentflow/tests/test_portability.py`. Expected: all pass. `uvx ruff@0.17.4 check .` → `All checks passed!`.
+- [x] **Step 8: Commit** (the runner commits: "Test that every config key has a pack reference line and a Settings field or protection").
 
 ---
 

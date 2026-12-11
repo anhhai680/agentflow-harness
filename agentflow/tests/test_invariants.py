@@ -5,6 +5,7 @@ and tree-sitter only. Reachability is computed from the AST of every engine file
 inside a function or an `if TYPE_CHECKING:` block counts like a module-level one.
 """
 import ast
+import copy
 import io
 import json
 import re
@@ -13,6 +14,8 @@ import tokenize
 import tomllib
 from pathlib import Path
 from typing import NamedTuple
+
+from agentflow import config_edit, layers
 
 REPO = Path(__file__).resolve().parents[2]
 ENGINE = REPO / "agentflow"
@@ -404,4 +407,203 @@ def test_the_parser_worker_imports_only_the_stdlib_and_tree_sitter():
     reached = _reach(sources, WORKER)
     assert "graph_syntax.py" in reached
     hits = _rule4_hits(sources, reached)
+    assert not hits, "\n\n".join(hits)
+
+
+# --------------------------------------------------------------------------- check B: config keys
+
+# Maps whose entries are named by the pack, so each one counts as a single key.
+OPEN_MAPS = frozenset({"gates", "gate_sets", "conditions", "phases", "record_step", "resolve_step", "retro_step",
+                       "prices", "models", "skills", "checkpoints", "route", "policy.obligations", "lanes"})
+Key = tuple[str, ...]
+SENTINEL = "<invariant-checks sentinel>"
+
+
+def _is_open(key: Key) -> bool:
+    return ".".join(key) in OPEN_MAPS or key[-1] in OPEN_MAPS
+
+
+def _config_keys(defaults: dict) -> dict[Key, bool]:
+    """Every key of the defaults in pre-order, mapped to whether it is walked (a non-empty mapping that is not open)."""
+    keys: dict[Key, bool] = {}
+
+    def walk(node: dict, prefix: Key) -> None:
+        for name, value in node.items():
+            key = prefix + (str(name),)
+            walked = isinstance(value, dict) and bool(value) and not _is_open(key)
+            keys[key] = walked
+            if walked:
+                walk(value, key)
+
+    walk(defaults, ())
+    return keys
+
+
+def _section_14(playbook: str) -> str:
+    lines, inside = [], False
+    for line in playbook.splitlines():
+        if line.startswith("## 14."):
+            inside = True
+        elif line.startswith("## 15."):
+            break
+        if inside:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+_BULLET = re.compile(r"^- `([^`]+)`")
+
+
+def _bullets(section: str) -> dict[str, str]:
+    """Each bullet's first backticked name -> the bullet's whole text (its line and continuation lines)."""
+    found: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for line in section.splitlines():
+        m = _BULLET.match(line)
+        if m:
+            current = found.setdefault(m.group(1), [])
+            current.append(line)
+        elif not line.strip() or line.startswith("#") or line.startswith("- "):
+            current = None
+        elif current is not None:
+            current.append(line)
+    return {name: "\n".join(parts) for name, parts in found.items()}
+
+
+def _undocumented(keys: dict[Key, bool], section: str) -> list[Key]:
+    bullets = _bullets(section)
+    documented: dict[Key, bool] = {}
+    children: dict[Key, list[Key]] = {}
+    for key in keys:
+        if len(key) > 1:
+            children.setdefault(key[:-1], []).append(key)
+
+    def own(key: Key) -> bool:
+        if f"`{'.'.join(key)}`" in section:
+            return True
+        for n in range(len(key) - 1, 0, -1):
+            text = bullets.get(".".join(key[:n]))
+            if text is not None:
+                return f"`{key[-1]}`" in text
+        return False
+
+    def ok(key: Key) -> bool:
+        if key not in documented:
+            documented[key] = own(key) or (keys[key] and ".".join(key) not in bullets
+                                           and all(ok(c) for c in children.get(key, [])))
+        return documented[key]
+
+    return [key for key in keys if not ok(key)]
+
+
+def _b1_message(key: Key) -> str:
+    name = ".".join(key)
+    return (f"config key `{name}` has no line in docs/agentflow-playbook.md §14 \"Pack reference\". Every config key\n"
+            f"ships with one (CLAUDE.md, \"Invariants\"): add `- \\`{name}\\`: <meaning>. <Protected. | The Settings\n"
+            "page may change it.>` in §14.")
+
+
+def _is_protected(defaults: dict, key: Key) -> bool:
+    copy_ = copy.deepcopy(defaults)
+    node = copy_
+    for part in key[:-1]:
+        node = node[part]
+    node[key[-1]] = SENTINEL
+    return bool(config_edit._protected_changes(defaults, copy_))
+
+
+def _settings_gaps(defaults: dict, keys: dict[Key, bool], form_keys: set[Key], user_keys: set[Key]) -> list[Key]:
+    def under(key: Key, held: set[Key]) -> bool:
+        return any(key[:n] in held for n in range(1, len(key) + 1))
+
+    return [key for key, walked in keys.items()
+            if not walked and not under(key, form_keys) and not under(key, user_keys)
+            and not _is_protected(defaults, key)]
+
+
+def _b2_message(key: Key) -> str:
+    name = ".".join(key)
+    return (f"config key `{name}` has no Settings field and is not protected. Every config key ships with a Settings "
+            "Form field or a `_PROTECTED_KEYS` entry (CLAUDE.md, \"Invariants\"): add a field for it in "
+            f"agentflow/config_edit.py's form sections, or add `{name}` to `_PROTECTED_KEYS` if only git may change it.")
+
+
+def test_open_maps_are_one_key():
+    keys = _config_keys({"gates": {"a": {"run": "x"}}, "agents": {"claude": {"prices": {"m": 1}, "cmd": "c"}},
+                         "policy": {"obligations": {"x": {}}, "enforce": "report"}})
+    assert list(keys) == [("gates",), ("agents",), ("agents", "claude"), ("agents", "claude", "prices"),
+                          ("agents", "claude", "cmd"), ("policy",), ("policy", "obligations"), ("policy", "enforce")]
+    assert keys[("gates",)] is False and keys[("agents", "claude")] is True
+
+
+def test_a_key_with_no_reference_line_fails():
+    keys = _config_keys({"queue": {"max_parallel": 2}})
+    hits = _undocumented(keys, "- `queue`: the queue.\n")
+    assert hits == [("queue", "max_parallel")]
+    assert _b1_message(hits[0]) == (
+        "config key `queue.max_parallel` has no line in docs/agentflow-playbook.md §14 \"Pack reference\". Every config key\n"
+        "ships with one (CLAUDE.md, \"Invariants\"): add `- \\`queue.max_parallel\\`: <meaning>. <Protected. | The Settings\n"
+        "page may change it.>` in §14.")
+
+
+def test_a_key_documented_only_in_its_ancestors_bullet_passes():
+    keys = _config_keys({"ci": {"fix_rounds": 1, "poll_s": 2}})
+    assert _undocumented(keys, "- `ci`: `fix_rounds` and `poll_s`.\n") == []
+
+
+def test_a_key_named_in_a_continuation_line_of_its_ancestors_bullet_passes():
+    keys = _config_keys({"ci": {"fix_rounds": 1, "poll_s": 2}})
+    assert _undocumented(keys, "- `ci`: `fix_rounds` and\n  `poll_s`.\n") == []
+    other = "- `ci`: `fix_rounds`.\n- `other`: `poll_s`.\n"
+    assert _undocumented(keys, other) == [("ci", "poll_s")]
+
+
+def test_only_the_nearest_ancestor_with_a_bullet_counts():
+    keys = _config_keys({"a": {"b": {"c": 1}}})
+    assert _undocumented(keys, "- `a`: `b` and `c`.\n- `a.b`: the b map.\n") == [("a", "b", "c")]
+
+
+def test_a_map_key_documented_through_its_children_passes():
+    keys = _config_keys({"slots": {"base": 1, "size": 2}})
+    assert _undocumented(keys, "- `slots.base`: x.\n- `slots.size`: y.\n") == []
+
+
+def test_a_key_protected_only_through_agents_name_passes():
+    defaults = {"agents": {"claude": {"command": "claude", "prices": {}}}}
+    keys = _config_keys(defaults)
+    assert _settings_gaps(defaults, keys, set(), set()) == [("agents", "claude", "prices")]
+
+
+def test_a_key_with_no_field_that_is_not_protected_fails():
+    defaults = {"ci": {"fix_rounds": 2, "sync_rounds": 3}}
+    keys = _config_keys(defaults)
+    gaps = _settings_gaps(defaults, keys, {("ci", "fix_rounds")}, set())
+    assert gaps == [("ci", "sync_rounds")]
+    assert "`ci.sync_rounds`" in _b2_message(gaps[0])
+    assert _settings_gaps(defaults, keys, {("ci",)}, set()) == []
+
+
+def test_a_user_key_passes():
+    defaults = {"dashboard": {"port": 1}}
+    assert _settings_gaps(defaults, _config_keys(defaults), set(), {("dashboard", "port")}) == []
+
+
+def _defaults() -> dict:
+    return layers.parse_config(layers.ENGINE_DEFAULTS.read_text(encoding="utf-8"))
+
+
+def test_every_config_key_has_a_pack_reference_line():
+    playbook = (REPO / "docs" / "agentflow-playbook.md").read_text(encoding="utf-8")
+    hits = [_b1_message(k) for k in _undocumented(_config_keys(_defaults()), _section_14(playbook))]
+    assert not hits, "\n\n".join(hits)
+
+
+def test_every_config_key_is_editable_or_protected(tmp_cfg):
+    form_keys = {tuple(f["key"]) for s in config_edit.form_fields(tmp_cfg())["sections"] for f in s["fields"]}
+    assert ("ci", "fix_rounds") in form_keys and ("agents", "claude", "models") in form_keys
+    user_keys = set(config_edit.USER_FIELD_KEYS)
+    defaults = _defaults()
+    allowed = set(_load_baseline(BASELINE)["settings_gaps"])
+    hits = [_b2_message(k) for k in _settings_gaps(defaults, _config_keys(defaults), form_keys, user_keys)
+            if ".".join(k) not in allowed]
     assert not hits, "\n\n".join(hits)
