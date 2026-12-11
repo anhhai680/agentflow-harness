@@ -70,6 +70,7 @@ from agentflow.guards import HARDENED, Violation, changed_paths, check_step, pat
 from agentflow.hitl import ResultError, StepResult, clean_fact, notify_run, raise_hitl, read_result
 from agentflow.precedent_lane import STOPPED as PRECEDENT_STOPPED
 from agentflow.precedent_lane import PrecedentLane
+from agentflow.proof_lane import ProofLane
 from agentflow.route_lane import RouteLane
 from agentflow.run_control import wait_for_agents
 from agentflow.sizing_lane import SizingLane
@@ -406,6 +407,8 @@ def build_prompt(cfg: Config, step: Step, ctx: Ctx, rec: dict, extra: dict, mode
         body = f"{body}\n\n{extra_skills}"
     if extra.get("gate_evidence") and "{gate_evidence}" not in body:  # a `gates_first` template that has no slot
         body = f"{body}\n\n{{gate_evidence}}"
+    if extra.get("features") and "{features}" not in body:  # a pack's own verify prompt that has no slot for it
+        body = f"{body}\n\n{{features}}"
     if extra.get("read_only_note") and "{read_only_note}" not in body:  # a template that has no slot for it
         body = f"{body}\n\n{{read_only_note}}"
     values["brief"] = "\n\n".join([pointer, *briefs] if pointer else briefs)
@@ -413,6 +416,7 @@ def build_prompt(cfg: Config, step: Step, ctx: Ctx, rec: dict, extra: dict, mode
     values["base_ref"] = ctx.base_ref
     values["earlier_findings"] = ""
     values["gate_evidence"] = ""
+    values["features"] = ""
     values["read_only_note"] = ""
     # The result file is read only when the template asks for it.
     values["verification"] = (verification.render_prompt(*verification.read_story(ctx.run))
@@ -621,6 +625,8 @@ class _StepRun:
     rollovers: int = 0
     reminded: bool = False
     cite_reminded: bool = False  # the one reminder for a precedent citation missing from the spec (K5)
+    proof_reminded: bool = False  # the one reminder for verify's claims nothing backs (`proof_lane.check_proof`)
+    features: tuple[str, ...] | None = None  # the verify step's touched feature ids, computed once (`set_features`)
     holds: int = 0  # since the last result; these three reset once the agent can work again
     agent_failures: int = 0
     down_since: float | None = None
@@ -722,7 +728,7 @@ def _violation_text(violations: list[Violation]) -> str:
 
 
 class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, CIQueueLane, FindingIssueLane, SizingLane,
-               RouteLane, GovernorLane, HostLane, GraphLane, PrecedentLane):
+               RouteLane, GovernorLane, HostLane, GraphLane, PrecedentLane, ProofLane):
     """Runs a run's steps: `run_steps`/`run_step` (control flow, in `flow_control`), plan tasks and
     `finish` (in `feature_lane`), test expectations and fix-looping gate steps (in `bug_eval`) and the
     agent step lifecycle here. `dry_run` prints each agent's command line and calls nothing."""
@@ -1159,6 +1165,11 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                     sr, exhausted_kind(sr.step),
                     f"Gates still failing after {sr.fixes} fix attempt(s): {names}.", extra=self._gate_report(failed),
                 )
+            if sr.key == verification.VERIFY_KEY and not (self.dry_run or sr.dry):
+                text = self.check_proof(sr)
+                if text is not None:  # one reminder: verify runs what it claimed, or moves the claim to `not_verified`
+                    turn = _Turn(f"{text}\n\n{self._result_partial(sr)}", sr.session)
+                    continue
             return self._finish(sr, result)
 
     # -- one call
@@ -1906,6 +1917,8 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             self._decide_read_only(sr)
             self._decide_brief(sr)
             self._set_read_only_note(sr)
+            if not (self.dry_run or sr.dry):
+                self.set_features(sr)
         # The one builder of a step's whole prompt: a fix, continue, reminder or refine turn never gets a new pack.
         sr.context_pack = (self.context_for(sr) if not (self.dry_run or sr.dry) and sr.role != "mechanical"
                            and graph_lane.takes_context(self.cfg, sr.step, sr.key, sr.mode) else None)

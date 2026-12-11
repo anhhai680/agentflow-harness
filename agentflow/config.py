@@ -175,6 +175,7 @@ PROMPT_PLACEHOLDERS = frozenset(
         "task_start_sha",
         "earlier_findings",
         "gate_evidence",
+        "features",  # the touched features of `verify.feature_map` (`proof_lane.set_features`); "" when it is off
         "read_only_note",  # a read-only session's note and gate table (`lanes.READ_ONLY_NOTE`); "" for any other
         "verification",
         "brief",

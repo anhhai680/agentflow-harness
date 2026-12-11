@@ -391,7 +391,7 @@ git commit -m "Add verify.feature_map with its validate checks"
 
 **Depends on:** Task 1, Task 3, Task 4, Task 6
 
-- [ ] **Step 1: Write the failing lane tests** in `test_proof_lane.py`, built like `test_ci.to_ship` (a `bug` run with `flow.configure(..., autopilot=True)`, scripted acts, `advance`), with the verify step's acts scripted under `"verify/verify"`; a verify act writes its result with `signals.verification` and uses `tool_calls: [{"name": "Bash", "input": {"command": ...}}]`:
+- [x] **Step 1: Write the failing lane tests** in `test_proof_lane.py`, built like `test_ci.to_ship` (a `bug` run with `flow.configure(..., autopilot=True)`, scripted acts, `advance`), with the verify step's acts scripted under `"verify/verify"`; a verify act writes its result with `signals.verification` and uses `tool_calls: [{"name": "Bash", "input": {"command": ...}}]`:
   - `test_unbacked_command_gets_one_reminder_then_backed` (SC1): act 1 claims `cmd: "python -m pytest -q"` with no tool call; act 2 runs it as a tool call and writes the same result → one `result_reminded` with `kind == "proof"`, the second call's prompt contains `criteria[0]` and `NO_SUCH_COMMAND` and not the claim's text; the `verify_proof` event has `claims == [{"list": "criteria", "index": 0, "verdict": "backed", "reason": ""}]` and `reminded is True`.
   - `test_still_unbacked_after_reminder_finishes_done` (SC2): both acts claim without running → exactly one `result_reminded` of kind `proof`, the step finishes `done`, the event marks the claim `unproven`.
   - `test_clean_story_no_reminder`: a gate line for a gate that passed and a criterion `gate:` bound to it → no `result_reminded`, `verify_proof` with `reminded is False`.
@@ -401,12 +401,12 @@ git commit -m "Add verify.feature_map with its validate checks"
   - `test_unreadable_map_event`: key set to a path not committed → one `feature_map_unread` with `reason == "not a file at the fork commit"`, no block.
   - `test_not_run_in_dry_run`: `run --dry-run` path emits no `verify_proof` (or skip the check when `self.dry_run or sr.dry`).
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_proof_lane.py --import-mode=prepend -q`
 Expected: FAIL (no `verify_proof` event).
 
-- [ ] **Step 3: Implement `proof_lane.py`** (module docstring: what it reads, at which commit, and that it never stops the step).
+- [x] **Step 3: Implement `proof_lane.py`** (module docstring: what it reads, at which commit, and that it never stops the step).
   - `set_features(sr)`: only for `sr.key == VERIFY_KEY` and a non-empty `cfg.verify.feature_map`; reads the map with `gitops.read_blob(self.worktree, run.state["base_sha"], path, feature_map.MAP_MAX)`; None or no feature → one `feature_map_unread` and `sr.features = ()`; else `changed = gitops.changed_since(self.worktree, base_sha)` (a `GitError` → `sr.features = ()`), `hit = feature_map.touched(...)`, `sr.features = ids`, `sr.extra["features"] = feature_map.block(hit)`. Runs once per step run (`sr.features is not None` → return).
   - `check_proof(sr)`: `events = self.run.events.read()`; `sessions = verify_proof.step_sessions(events, sr.key)`; `commands` is `None` when any session's agent is not `CLAUDE_AGENT`, else `read_commands` over the files `run.transcript_path(sr.key, n)` that exist, each opened `"rb"` in a `contextlib.ExitStack` (an `OSError` on one is skipped); `tree = verified_tree(events, sr.key)`; `outcomes = gate_outcomes(events, tree)`; `found, story = read_story(self.run, set(self.cfg.gates))`; `numbered = numbered_criteria(text)` with the spec at `self.ctx.values["spec"]` read by `gitops.read_blob(self.worktree, sr.start_head, spec, SPEC_MAX)` (no spec, no start head or None → 0); `touched = sr.features or ()` (call `set_features` first if it is None). If `unbacked(proof)` and not `sr.proof_reminded`: set it, emit `result_reminded`, return `reminder(proof)`. Else emit `verify_proof` (`key=sr.key`, `**event_fields(proof, tree=tree, agent=<last session's agent or sr.agent_name>, reminded=sr.proof_reminded)`) and return None.
   - `lanes.py`: `ProofLane` joins the `Executor` bases; `_StepRun` gains the two fields; `build_prompt` sets `values["features"] = ""` beside `gate_evidence` (an extra overrides it); `_prompt` calls `self.set_features(sr)` when `resume is None` and not `(self.dry_run or sr.dry)`, before `build_prompt`; before `return self._finish(sr, result)`:
@@ -421,12 +421,12 @@ if sr.key == verification.VERIFY_KEY and not (self.dry_run or sr.dry):
 
   - `verify.md`: add a line `{features}` directly after the contract line. `PROMPT_PLACEHOLDERS` gains `"features"` with a comment (`proof_lane.set_features`: the touched features of `verify.feature_map`; "" when off).
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_proof_lane.py agentflow/tests/test_verify_proof.py agentflow/tests/test_agent_step.py agentflow/tests/test_explain_golden.py agentflow/tests/test_ci_evidence_lane.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS, explain goldens byte-identical. Then `bin/agentflow explain feature --module verify-proof` runs clean, `bin/agentflow validate` prints `0 warnings`, `uvx ruff@0.17.4 check .`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/proof_lane.py agentflow/lanes.py agentflow/config.py agentflow/prompts/verify.md agentflow/tests/test_proof_lane.py
