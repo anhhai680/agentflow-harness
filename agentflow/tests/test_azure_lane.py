@@ -15,7 +15,7 @@ from azure_fixture import setup
 from fake_ado import FakeAdo
 from test_ci import AT_FINISH, BIN, EARLY, PASS, URL, conflicting_while_watched, go, to_ship
 
-from agentflow import forge, integrations, tracker
+from agentflow import forge
 from agentflow.forge import Check, CommitChecks, HostError, MergeState, Policy, Requeue
 from agentflow.gitops import head
 from agentflow.hitl import approve
@@ -109,15 +109,9 @@ def test_finish_records_the_thread_on_pr_opened(flow_repo, azure):
     assert asked[0][0] == created[0][0]  # on the same object `create_draft_pr` ran on
 
 
-def test_finish_passes_work_item_for_a_boards_item(flow_repo, azure, monkeypatch):
-    monkeypatch.setattr(integrations, "not_yet", lambda hosts, issue: None)  # `--issue` on Boards is refused until A6
-
-    class Boards(integrations.UnbuiltTracker):
-        def issue(self, repo, number):
-            return {"title": "Login fails", "body": "see the log", "url": "", "labels": []}
-
-    monkeypatch.setattr(tracker, "for_repo", lambda repo, cfg: Boards())
-    flow_repo.configure({**AT_FINISH, **AZURE}, autopilot=True)
+def test_finish_passes_work_item_for_a_boards_item(flow_repo, azure, ado):
+    ado.boards().add_item(12, kind="Bug", title="Login fails", fields={"System.Description": "<p>see the log</p>"})
+    flow_repo.configure({**AT_FINISH, **AZURE, "backlog": {"claims": False}}, autopilot=True)
     flow_repo.script({"build/regression_test": [{"result": {"status": "done", "summary": "red",
                       "signals": {"test_command": "test -f fixed.txt"}}}],
                       "build/fix": [{"write": {"fixed.txt": "ok\n"}, "result": {"status": "done", "summary": "fixed"}}]})

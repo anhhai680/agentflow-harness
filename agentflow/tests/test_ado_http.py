@@ -329,3 +329,43 @@ def test_a_bad_call_raises_before_any_request(fake):
         with pytest.raises(ValueError):
             bad()
     assert fake.requests == []
+
+
+def test_patch_sends_json_patch_content_type(fake):
+    fake.reply("PATCH", "/contoso/Fabrikam/_apis/wit/workitems/1", 200, {"id": 1})
+    body = [{"op": "test", "path": "/rev", "value": 1}]
+    ado_http.request(conn(), TOKEN, "PATCH", ["wit", "workitems", "1"], body=body, patch=True)
+    sent = fake.requests[-1]
+    assert sent["headers"]["content-type"] == "application/json-patch+json"
+    assert json.loads(sent["body"]) == body
+
+
+def test_patch_needs_patch_method_and_list_body(fake):
+    for method, body in (("POST", []), ("PATCH", {"a": 1}), ("PATCH", None)):
+        with pytest.raises(ValueError):
+            ado_http.request(conn(), TOKEN, method, ["x"], body=body, patch=True)
+    assert fake.requests == []
+
+
+def test_api_version_override_and_refusal(fake):
+    fake.reply("GET", "/contoso/Fabrikam/_apis/wit/workItems/1/comments", 200, {"comments": []})
+    ado_http.request(
+        conn(),
+        TOKEN,
+        "GET",
+        ["wit", "workItems", "1", "comments"],
+        api_version=ado_http.COMMENTS_API_VERSION,
+        query={"api-version": "9.9"},
+    )
+    assert fake.requests[-1]["query"] == "api-version=7.1-preview.4"
+    with pytest.raises(ValueError):
+        ado_http.request(conn(), TOKEN, "GET", ["x"], api_version="6.0")
+    assert len(fake.requests) == 1
+
+
+def test_default_content_type_unchanged(fake):
+    fake.reply("POST", "/contoso/Fabrikam/_apis/x", 200, {"ok": True})
+    ado_http.request(conn(), TOKEN, "POST", ["x"], body={"a": 1})
+    sent = fake.requests[-1]
+    assert sent["headers"]["content-type"] == "application/json"
+    assert sent["query"] == "api-version=7.1"

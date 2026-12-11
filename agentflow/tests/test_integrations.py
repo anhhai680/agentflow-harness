@@ -14,7 +14,6 @@ from agentflow.forge import HostError
 from agentflow.integrations import (
     GITHUB_ONLY,
     NO_CONNECTION_LINE,
-    NOT_YET_ISSUE,
     PARKED_LINE,
     Connection,
     Hosts,
@@ -24,7 +23,6 @@ from agentflow.integrations import (
     UnbuiltTracker,
     Usable,
     needs,
-    not_yet,
     resolve_hosts,
     verdict,
 )
@@ -87,15 +85,9 @@ def test_verdict_rows():
     assert verdict(both, Switches(True, False), CONN) == Parked("azure_devops", PARKED_LINE["azure_devops"])
 
 
-def test_not_yet():
-    azure = Hosts("azure_repos", "azure_boards")
-    boards = Hosts("github", "azure_boards")
-    assert not_yet(azure, issue=False) is None
-    assert not_yet(azure, issue=True) == NOT_YET_ISSUE
-    assert not_yet(boards, issue=True) == NOT_YET_ISSUE
-    assert not_yet(boards, issue=False) is None
-    assert not_yet(GITHUB_ONLY, issue=True) is None
-    assert not_yet(GITHUB_ONLY, issue=False) is None
+def test_not_yet_is_gone():
+    assert not hasattr(integrations, "not_yet")  # reading a work item is built (issue-160)
+    assert not hasattr(integrations, "NOT_YET_ISSUE")
 
 
 def test_lines_are_the_spec_texts():
@@ -107,7 +99,6 @@ def test_lines_are_the_spec_texts():
         "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
     )
     assert not hasattr(integrations, "NOT_YET_FORGE")  # Azure Repos runs are built (issue-157)
-    assert NOT_YET_ISSUE == "Reading Azure Boards work items arrives in a later release."
     assert integrations.BOTH_OFF == "At least one integration must stay on."
     assert integrations.NOT_YET_FINDINGS == (
         "Filing findings as Azure Boards work items arrives in a later release; use `human` or `carry`."
@@ -141,22 +132,13 @@ def test_unbuilt_tracker(monkeypatch):
     repo = Path("/nonexistent")
     assert t.name == "azure_boards"
     with pytest.raises(HostError) as err:
-        t.issue(repo, "7")
-    assert str(err.value) == NOT_YET_ISSUE
-    with pytest.raises(HostError) as err:
         t.create_issue(repo, "title", repo / "body.md", ["a"])
     assert str(err.value) == integrations.NOT_YET_FINDINGS
     assert t.issue_state(repo, "7") is None
     assert t.issue_status_facts(repo, "7") == (None, False)
     assert t.open_issues(repo, "label", 10) == ([], False)
-    assert t.add_label(repo, "7", "x") is None
-    assert t.remove_label(repo, "7", "x") is None
-    assert t.create_label(repo, "x") is None
-    assert t.create_label(repo, "x", "desc") is None
-    assert t.comment(repo, "7", repo / "body.md") is None
-    assert t.link_pr(repo, "7", "https://example.invalid/pr/1") == ""
-    assert t.closing_line("7", False) == ""
-    assert t.closing_line("7", True) == ""
+    for gone in ("issue", "add_label", "remove_label", "create_label", "comment", "link_pr", "closing_line"):
+        assert not hasattr(UnbuiltTracker, gone), gone  # the Boards tracker (tracker_azure) implements these
 
 
 def test_integrations_module_is_pure():

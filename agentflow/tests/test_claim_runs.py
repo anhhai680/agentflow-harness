@@ -99,6 +99,36 @@ def test_a_start_claims_before_any_worktree(cflow):
     assert types[:2] == ["run_started", "item_claimed"] and worktree_at > 1
 
 
+def test_git_claim_events_have_no_where_key(cflow):
+    run = start(cflow.cfg, cflow.repo.root, "feature", {"module": "b"}, RunOptions())
+    [claimed] = [e for e in run.events.read() if e["type"] == "item_claimed"]
+    assert set(claimed) - {"seq", "ts", "type", "by"} == {"item", "ref", "sha", "phase", "status"}
+    run_control.cancel(run, "me", cfg=cflow.cfg)
+    [released] = [e for e in run.events.read() if e["type"] == "claim_released"]
+    assert set(released) - {"seq", "ts", "type", "by"} == {"item", "reason"}
+    assert run.refresh()["claim"]["where"] == "git"
+
+
+BOARDS_PACK = {"tracker": {"kind": "azure_boards"}, "azure_boards": {"project": "Fabrikam"}}
+
+
+@pytest.mark.parametrize("patch, params, want", [
+    (BOARDS_PACK, {"issue": "42"}, claim_sync.Place("boards", "ab-42", "42")),
+    (BOARDS_PACK, {"issue": "42", "module": "demo"}, claim_sync.Place("boards", "demo", "42")),
+    ({**BOARDS_PACK, "backlog": {"claims": False}}, {"issue": "42"}, None),  # claims off: the git rule, which is off too
+    ({**BOARDS_PACK, "backlog": {"claims": False}}, {"issue": "42", "module": "b"}, None),
+    ({}, {"issue": "42"}, None),  # a GitHub tracker: an issue is not a claim; with no module, nothing is claimed
+    ({}, {"issue": "42", "module": "b"}, claim_sync.Place("git", "b")),
+    ({}, {"module": "b"}, claim_sync.Place("git", "b")),
+    (BOARDS_PACK, {"module": "b"}, claim_sync.Place("git", "b")),  # Boards tracker, no work item: today's rule
+    (BOARDS_PACK, {}, None),
+    ({}, {}, None),
+])
+def test_place_table(cflow, patch, params, want):
+    cflow.configure(patch)
+    assert claim_sync.place(cflow.cfg, cflow.repo.root, "feature", params, None) == want
+
+
 def test_two_starts_from_two_clones_make_one_run(cflow, tmp_path):
     cfg, clones = cflow.cfg, [cflow.repo.root, cflow.clone(tmp_path)]
     barrier = threading.Barrier(2)

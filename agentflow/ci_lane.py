@@ -60,6 +60,7 @@ from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, effective_ci_pat
 from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
+from agentflow.feature_lane import work_item_for
 from agentflow.forge import Check, HostError, MergeState
 from agentflow.gate_report import failed_paths
 from agentflow.gates import failure_report, gates_ok, record_results, run_gates
@@ -573,6 +574,13 @@ class CILane:
     def _on_azure(self) -> bool:
         return self.cfg.hosts.forge == forge.AZURE_REPOS
 
+    def _transition(self) -> bool:
+        """Whether the completion also completes the run's linked work item (`auto_merge.transition`)."""
+        params = self.run.state.get("params") or {}
+        return auto_merge.transition(
+            self.cfg.hosts.tracker, self.cfg.azure_boards.complete_on_merge, work_item_for(params, self.cfg),
+            bool(params.get("issue_epic")))
+
     def _record_policies(self, key: str, url: str) -> None:
         """Azure Repos only: record the non-check policies (`ci_policies`, no reviewer identity) when their list differs
         from the last one recorded (none counts as empty, so an empty first list records nothing). A failed read
@@ -654,7 +662,7 @@ class CILane:
             self.run.emit("merge_requested", key=key, url=url, sha=sha, method=method)
         try:
             self._forge().merge(self.worktree, url, sha, method, state.title, state.number,
-                                self.cfg.project.commit_trailer)
+                                self.cfg.project.commit_trailer, transition=self._transition())
         except HostError as exc:
             return self._merge_refused(key, url, sha, exc)
         self._after_merge(key, url, sha)

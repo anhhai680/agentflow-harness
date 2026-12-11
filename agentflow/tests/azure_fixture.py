@@ -16,6 +16,7 @@ AZURE_ORIGIN = "https://dev.azure.com/contoso/Fabrikam/_git/repo"
 TOKEN_ENV = "AGENTFLOW_ADO_TEST_PAT"  # run_env.TOKEN_PREFIX keeps a variable of this name from agents and gates
 CONNECTION_URL = "https://dev.azure.com/contoso/Fabrikam"
 _CACHES = ("_REPO_IDS", "_USER_IDS", "_PROJECT_IDS")
+_BOARDS_CACHES = ("_STATES", "_NAMES")  # tracker_azure's per-process caches
 
 
 def setup(
@@ -40,9 +41,10 @@ def setup(
     for name, value in ado_env(fake).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: AZURE_ORIGIN)
-    module = sys.modules.get("agentflow.forge_azure")
-    if module is not None:
-        for name in _CACHES:
-            if hasattr(module, name):
-                monkeypatch.setattr(module, name, {})
+    for module_name, names in (("agentflow.forge_azure", _CACHES), ("agentflow.tracker_azure", _BOARDS_CACHES)):
+        module = sys.modules.get(module_name)
+        if module is not None:
+            for name in names:
+                if hasattr(module, name):
+                    monkeypatch.setattr(module, name, {})
     flow.configure({"forge": {"host": "azure_repos"}, **(patch or {})}, autopilot=True)

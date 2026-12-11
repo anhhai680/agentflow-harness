@@ -1311,14 +1311,19 @@ def _claim_event(seq: int, etype: str, **fields) -> dict:
     return {"seq": seq, "ts": "2026-11-25T10:00:00.000+00:00", "type": etype, **fields}
 
 
+GIT_ROW = {"where": "git", "work_item": "", "comment": "", "tag": ""}  # what a git claim's row holds besides CLAIM's keys
+BOARDS = {"item": "ab-42", "where": "boards", "work_item": "42", "ref": "AB#42", "sha": "", "phase": "define",
+          "status": "running", "rev": 3, "comment": "7", "by": "Dana Lee", "tag": "agentflow:in-progress"}
+
+
 def test_claim_events_fold_into_state_claim():
     state = initial_state()
     assert state["claim"] is None
     state = reduce(state, _claim_event(1, "item_claimed", **CLAIM))
-    assert state["claim"] == {**CLAIM, "released": False, "lost": False}
+    assert state["claim"] == {**CLAIM, **GIT_ROW, "released": False, "lost": False}
     state = reduce(state, _claim_event(2, "claim_advanced", item="crm", sha="b" * 40, phase="build", status="waiting"))
-    assert state["claim"] == {**CLAIM, "sha": "b" * 40, "phase": "build", "status": "waiting", "released": False,
-                              "lost": False}
+    assert state["claim"] == {**CLAIM, **GIT_ROW, "sha": "b" * 40, "phase": "build", "status": "waiting",
+                              "released": False, "lost": False}
     before = copy.deepcopy(state["claim"])
     for failed in (_claim_event(3, "claim_sync_failed", item="crm", action="advance", error="no route"),
                    _claim_event(4, "claim_release_failed", item="crm", error="no route")):
@@ -1327,9 +1332,56 @@ def test_claim_events_fold_into_state_claim():
     state = reduce(state, _claim_event(5, "claim_lost", item="crm", why="held by another run"))
     assert state["claim"]["lost"] is True and state["claim"]["released"] is False
     state = reduce(state, _claim_event(6, "item_claimed", **{**CLAIM, "sha": "c" * 40}))  # approved: claimed again
-    assert state["claim"] == {**CLAIM, "sha": "c" * 40, "released": False, "lost": False}
+    assert state["claim"] == {**CLAIM, **GIT_ROW, "sha": "c" * 40, "released": False, "lost": False}
     state = reduce(state, _claim_event(7, "claim_released", item="crm", reason="finished"))
     assert state["claim"]["released"] is True and state["claim"]["lost"] is False
+
+
+def test_item_claimed_boards_row():
+    state = reduce(initial_state(), _claim_event(1, "item_claimed", **BOARDS))
+    assert state["claim"] == {"item": "ab-42", "where": "boards", "work_item": "42", "ref": "AB#42", "sha": "",
+                              "phase": "define", "status": "running", "comment": "7", "tag": "agentflow:in-progress",
+                              "released": False, "lost": False}
+    assert state["malformed_events"] == []
+    # an event of a git claim names no `where`: it reads as git and has no work item, comment or tag
+    git = reduce(initial_state(), _claim_event(1, "item_claimed", **CLAIM))
+    assert {key: git["claim"][key] for key in GIT_ROW} == GIT_ROW
+
+
+def test_claim_advanced_updates_comment_only_when_present():
+    state = reduce(initial_state(), _claim_event(1, "item_claimed", **BOARDS))
+    state = reduce(state, _claim_event(2, "claim_advanced", item="ab-42", where="boards", sha="", phase="build",
+                                       status="waiting"))
+    assert state["claim"]["comment"] == "7" and state["claim"]["phase"] == "build"  # no comment on the event: kept
+    state = reduce(state, _claim_event(3, "claim_advanced", item="ab-42", where="boards", sha="", phase="build",
+                                       status="running", comment="9"))
+    assert state["claim"]["comment"] == "9" and state["claim"]["status"] == "running"
+    assert state["claim"]["where"] == "boards" and state["claim"]["work_item"] == "42"
+
+
+def test_claim_comment_posted_sets_comment():
+    state = reduce(initial_state(), _claim_event(1, "item_claimed", **{**BOARDS, "comment": ""}))
+    state = reduce(state, _claim_event(2, "claim_comment_posted", item="ab-42", where="boards", comment="12",
+                                       reposted=False))
+    assert state["claim"]["comment"] == "12" and state["malformed_events"] == []
+    alone = reduce(initial_state(), _claim_event(1, "claim_comment_posted", item="ab-42", comment="12"))
+    assert alone["claim"] is None  # no claim to give a comment to: nothing is invented
+
+
+@pytest.mark.parametrize("etype, fields, missing", [
+    ("claim_comment_posted", {"item": "ab-42"}, "comment"),
+    ("claim_comment_posted", {"comment": "7"}, "item"),
+    ("work_item_moved", {"to": "Active"}, "issue"),
+    ("work_item_moved", {"issue": "42"}, "to"),
+    ("work_item_not_moved", {"reason": "unknown_state"}, "issue"),
+    ("work_item_not_moved", {"issue": "42"}, "reason"),
+])
+def test_new_events_required_fields(etype, fields, missing):
+    [bad] = reduce(initial_state(), _claim_event(1, etype, **fields))["malformed_events"]
+    assert bad["type"] == etype and repr(missing) in bad["error"]
+    ok = {"claim_comment_posted": {"item": "i", "comment": "1"}, "work_item_moved": {"issue": "42", "to": "Active"},
+          "work_item_not_moved": {"issue": "42", "reason": "unknown_state"}}[etype]
+    assert reduce(initial_state(), _claim_event(1, etype, **ok))["malformed_events"] == []
 
 
 def test_claim_events_without_a_claim_do_not_invent_one():

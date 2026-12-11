@@ -28,6 +28,8 @@ REPLY_MAX = 8 * 1024 * 1024
 DEPTH_MAX = 64
 PAGES_MAX = 10
 API_VERSION = "7.1"
+COMMENTS_API_VERSION = "7.1-preview.4"  # the work item comments API (issue-160, C9)
+API_VERSIONS = (API_VERSION, COMMENTS_API_VERSION)
 RETRY_AFTER_MAX_S = 60
 ERROR_BODY_MAX = 64 * 1024  # an error reply is read only to look for a policy, never returned
 CONTINUATION_MAX = 4096
@@ -116,14 +118,16 @@ def _segment(text: object) -> str:
     return quote(text, safe="").replace(".", "%2E") if text in (".", "..") else quote(text, safe="")
 
 
-def _url(conn: Connection, path: Sequence[str], query: Mapping[str, str] | None, project: bool) -> str:
+def _url(
+    conn: Connection, path: Sequence[str], query: Mapping[str, str] | None, project: bool, api_version: str = API_VERSION
+) -> str:
     if isinstance(path, str):
         raise ValueError("path is a list of segments")
     parts = [_segment(item) for item in path]
     head = base_url(conn)
     if project and conn.project:
         head += _segment(conn.project) + "/"
-    items = [("api-version", API_VERSION)] + [(key, value) for key, value in (query or {}).items() if key != "api-version"]
+    items = [("api-version", api_version)] + [(key, value) for key, value in (query or {}).items() if key != "api-version"]
     return head + "_apis/" + "/".join(parts) + "?" + urlencode(items, quote_via=quote)
 
 
@@ -238,12 +242,18 @@ def _call(
     body: object | None,
     project: bool,
     limit: int,
+    patch: bool = False,
+    api_version: str | None = None,
 ) -> tuple[object, http.client.HTTPMessage]:
     if method not in _METHODS:
         raise ValueError(f"unsupported method {method!r}")
     if body is not None and method not in ("POST", "PATCH"):
         raise ValueError("only POST and PATCH carry a body")
-    url = _url(conn, path, query, project)
+    if patch and not (method == "PATCH" and isinstance(body, list)):
+        raise ValueError("a JSON Patch is a PATCH with a list body")
+    if api_version is not None and api_version not in API_VERSIONS:
+        raise ValueError(f"unsupported api-version {api_version!r}")
+    url = _url(conn, path, query, project, api_version or API_VERSION)
     data = None
     if body is not None:
         try:
@@ -253,7 +263,7 @@ def _call(
     auth = base64.b64encode(f":{token}".encode()).decode("ascii")
     headers = {"Authorization": f"Basic {auth}", "Accept": "application/json", "User-Agent": "agentflow"}
     if data is not None:
-        headers["Content-Type"] = "application/json"
+        headers["Content-Type"] = "application/json-patch+json" if patch else "application/json"
     for attempt in range(2):
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         status, reply_headers, raw = _exchange(request, limit)
@@ -296,10 +306,14 @@ def request(
     body: object | None = None,
     project: bool = True,
     limit: int = REPLY_MAX,
+    patch: bool = False,
+    api_version: str | None = None,
 ) -> object:
-    """One call: the parsed JSON reply, or None for an empty 2xx. `body` (POST and PATCH only) is sent as JSON.
-    Raises `AdoError`; a call that is wrong in itself (a bad method, a body on a GET) raises `ValueError` first."""
-    return _call(conn, token, method, path, query, body, project, limit)[0]
+    """One call: the parsed JSON reply, or None for an empty 2xx. `body` (POST and PATCH only) is sent as JSON, or
+    with `patch=True` (a PATCH with a list body) as a JSON Patch. `api_version` is one of `API_VERSIONS` (None is
+    `API_VERSION`). Raises `AdoError`; a call that is wrong in itself (a bad method, a body on a GET, a patch that is
+    not a PATCH with a list, an api-version outside `API_VERSIONS`) raises `ValueError` first."""
+    return _call(conn, token, method, path, query, body, project, limit, patch, api_version)[0]
 
 
 def pages(

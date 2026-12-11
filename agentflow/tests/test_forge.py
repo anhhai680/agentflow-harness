@@ -444,6 +444,11 @@ def test_merge_runs_todays_argv(tmp_path, gh):
                           "--subject=T (#7)", "--body=Co-Authored-By: x"]]
 
 
+def test_github_merge_ignores_transition(tmp_path, gh):
+    forge.for_repo(tmp_path).merge(tmp_path, URL, "a" * 40, "squash", "T", 7, "Co-Authored-By: x", transition=True)
+    assert _argv(gh) == [forge_github.merge_args("squash", URL, "a" * 40, "T", 7, "Co-Authored-By: x")]
+
+
 def test_checks_keeps_todays_reads_of_odd_rows(tmp_path, monkeypatch):
     from agentflow import ci_lane
 
