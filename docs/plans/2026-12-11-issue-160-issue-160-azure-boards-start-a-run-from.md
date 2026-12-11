@@ -458,7 +458,7 @@ inside the branch, so a GitHub run never imports it), sets `issue_epic` from `da
   `interrupted` → `stopped: the start failed`, `start` → `stopped: the start failed`, `merged` → `done: PR <pr> merged`,
   `closed` → `stopped: PR <pr> closed without merging`, `lost` → `stopped: claim removed`, `released:<name>` → `released by <name>`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 RUN = "20261211-1138-feature-ab-123-login-sso"
@@ -500,17 +500,17 @@ def test_final_line_table(): ...  # every reason above
 def test_position(cfg): ...  # first phase → (1, n); unknown → None
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_claims_boards.py` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_claims_boards.py` → FAIL.
 
-- [ ] **Step 3: Implement** the pure functions per spec §5 and C3. `CLAIM_LINE` is exactly
+- [x] **Step 3: Implement** the pure functions per spec §5 and C3. `CLAIM_LINE` is exactly
 `^agentflow-claim: v1 run=(?P<run>[0-9]{8}-[0-9]{4}-[a-z0-9]+(?:-[a-z0-9]+)*)(?: phase=(?P<phase>[a-z][a-z0-9_-]{0,39}))?$`
 (`re.ASCII`); the parser runs `ado_html.to_text(text)[:TEXT_READ_MAX]` and matches only the last 3 non-empty lines. The
 progress lines are built first, then each line is `html.escape(line, quote=True)` and joined with `<br>`. `modifiedDate`
 parsing: `datetime.fromisoformat` after `Z` → `+00:00`, converted to UTC; any failure → `UNKNOWN`. No module-level I/O.
 
-- [ ] **Step 4: Run to verify they pass** — same command → PASS. Ruff.
+- [x] **Step 4: Run to verify they pass** — same command → PASS. Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Add the Boards progress comment text and its parser"`
+- [x] **Step 5: Commit** — `git commit -m "Add the Boards progress comment text and its parser"`
 
 **Depends on:** Task 1
 
