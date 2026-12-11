@@ -251,18 +251,18 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 - Modify: `CHANGELOG.md` (one `Added` line under `[Unreleased]`, then rename it to `## [3.68] - <today>` with a fresh empty `## [Unreleased]` above), `pyproject.toml` (`version = "3.68"`), `agentflow/pack.py:27` (`ENGINE_VERSION = "3.68"`). If `main` has moved past 3.67, use the next minor past it.
 - Test: `agentflow/tests/test_packaging.py`, `agentflow/tests/test_explain_golden.py`
 
-- [ ] **Step 1: Check that "See it work record" has a row for each of the 40 features.** Every safe command is in the first list, and every marked or view-only line is in the second, with its `file:line` (success criterion 8).
+- [x] **Step 1: Check that "See it work record" has a row for each of the 40 features.** Every safe command is in the first list, and every marked or view-only line is in the second, with its `file:line` (success criterion 8).
 
-- [ ] **Step 2: Make the edits above.**
+- [x] **Step 2: Make the edits above.**
 
-- [ ] **Step 3: Verify**
+- [x] **Step 3: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_portability.py agentflow/tests/test_packaging.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q` → all pass.
 Run: `bin/agentflow validate` → `0 warnings`.
 Run: `git diff --stat main -- agentflow` → only `agentflow/tests/test_feature_map.py` and `agentflow/pack.py` (success criterion 9).
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 4: Commit** ("Wire the feature map into CLAUDE.md and the playbook, and release 3.68")
+- [x] **Step 4: Commit** ("Wire the feature map into CLAUDE.md and the playbook, and release 3.68")
 
 ---
 

@@ -14,6 +14,7 @@ Design docs (read them by section, using `grep -n '^## '`):
 - `ARCHITECTURES.md`: the contributor's map: module map and reference table (§5), run lifecycle (§6), HITL (§7), state (§8), with Mermaid diagrams. Read it before a change that spans modules.
 - `docs/agentflow-harness-proposal.md`: **the overall design**, status `approved`. §1b covers the engine/pack split, §1c plug and play, §1d the team backlog, §3 each piece, and §5 the rollout slices. Slices P (engine/pack), PnP (plug and play) and LR (lessons and retros) have shipped.
 - `docs/specs/agentflow-<module>-proposal.md`: one proposal per module, each with a `Status:` line (Azure DevOps, backlog file, conformance, cost, dashboard UX, issue status/sync/dependencies, throughput, validate fix, verify review, vuln fix, workspace). The doubt review's proposal is `docs/agentflow-doubt-review-proposal.md`. Shipped slice families: backlog B1–B4, throughput T0–T7, cost C0–C6, dashboard U0–U5, vuln V1–V3, workspace W1–W5.
+- `docs/feature-map.md`: what an operator can do, one entry per feature with its commands, tabs, how to see it work and its code; `test_feature_map.py` checks it.
 - `docs/agentflow-playbook.md`: how to operate runs. §10 is the cheat sheet, §12 troubleshooting, §13 using agentflow in another repository, §14 the pack reference (one line per config key), §15 lessons and retros, §16 the backlog (`backlog.yml`, claims, migrating from the deprecated `capability_map` and `specs` kinds), and §17 several repositories (the workspace).
 - `docs/plans/`: implementation plans (`YYYY-MM-DD-agentflow-harness-<slice>.md`). Completed plans are records and aren't edited afterwards.
 - `SETUP.md`: a guided install script for an agent to follow ("Follow SETUP.md and set up agentflow"), including updating an existing install.
@@ -187,6 +188,7 @@ Tests (`agentflow/tests/`):
 
 ## Invariants that changes must keep
 
+- **The feature map stays current.** A new or renamed command, dashboard tab or operator-facing behaviour updates `docs/feature-map.md` in the same change. A feature's id never changes once it is on `main`. `test_feature_map.py` fails when a command or tab has no owner.
 - **Engine dependencies stay stdlib + `pyyaml>=6`.** Don't add a third-party import. `graph_worker.py` is a separate `uv` script: its six pinned tree-sitter packages are never imported by the engine process (only the worker imports `graph_syntax.py` and the per-language walkers), and its pins and `graph_worker.py.lock` change only in a reviewed change.
 - **No project strings in the engine.** `test_portability.py` has a `DENYLIST` of project-specific names and paths. It fails if one appears in any engine file: the `.py` modules, `dashboard.html`, the default prompts, or the bundled skills and data. Project wording belongs in `.agentflow/prompts/`. `agentflow/tests/` is exempt.
 - **The golden files `agentflow/tests/fixtures/explain/*.txt` never change.** They pin `agentflow explain` for every lane of the `python` fixture pack, so a refactor must leave them byte-identical. They are also a forbidden path in runs.

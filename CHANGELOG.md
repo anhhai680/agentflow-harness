@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.68] - 2026-12-11
+
+### Added
+
+- `docs/feature-map.md`: the 40 operator-facing features, each with its commands, tabs, how to see it work and its code, checked against the real parser, the dashboard tabs and the repository by `test_feature_map.py`.
+
 ## [3.67] - 2026-12-11
 
 ### Added
