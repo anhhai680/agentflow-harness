@@ -227,6 +227,10 @@ so a test of the link passes an `https` URL to `_issue_link` directly.
   `tag_lanes` entries sit beside the engine's, and a pack drops it with `agentflow:review-finding: null`; a pack whose
   lanes have no `bug` gets A7's existing warning for it (only with `sync_tag` set). `types` is unchanged: to see findings
   as cards a pack adds its `finding_type` to `azure_boards.types` (and the sync tag); the playbook says so.
+- The finding's HTML goes to `System.Description` for every type, `Bug` included (D17). The Bug form of the Agile,
+  Scrum and CMMI processes shows `Microsoft.VSTS.TCM.ReproSteps` instead, so a `Bug` finding looks empty on its form
+  (the text is still on the item, in its history and the API); the default `Task` shows Description on every process.
+  `validate` and `doctor` say nothing about this; the playbook's §19 does (section 9, item 8).
 
 ### 6. Doctor (proposal §8; D6)
 
@@ -288,8 +292,10 @@ A new chapter after §18, `## 19. Azure DevOps`, end to end for a workspace that
    `claim_ref: branch` for hand-written items on Azure Repos.
 7. **CI on drafts**: the runner queues build validation, `ci_queue_refused` and the `[WIP]` fallback,
    `verify.evidence: ci` on Azure.
-8. **Findings as work items**: section 3's behaviour, `finding_type`, parent and related links, the tags and how to
-   see findings as Backlog cards.
+8. **Findings as work items**: section 3's behaviour, `finding_type` (recommend `Task`; say that the finding's text is
+   written to Description only, so the Bug form of Agile, Scrum and CMMI, which shows Repro Steps, looks empty while
+   the text is on the item, in its history and the API; D17), parent and related links, the tags and how to see
+   findings as Backlog cards.
 9. **The vuln lane is GitHub-only**: the `validate` errors on an Azure Repos forge.
 10. **A mixed workspace**: the badges, the `host:` lines of `--all`, each switch combination.
 11. **Troubleshooting with `doctor`**: each Azure row and its fix, and pointers to §12's two Azure subsections, which
@@ -552,8 +558,8 @@ sentinel token; every GitHub test uses `tests/bin/gh`.
   issue's own out of scope.
 - Entra tokens (`token: az_cli`): **A9**.
 - A comment on the run's own work item listing its findings (proposal Boundaries: ask first).
-- Writing the finding into a process field (Severity, Priority, Repro Steps) or the Iteration (D2, D4; see Open
-  Questions Q1 for Repro Steps).
+- Writing the finding into a process field (Severity, Priority, Repro Steps) or the Iteration (D2, D4, D17), and
+  reading a type's fields to decide where the text goes.
 - Deduplicating a finding whose create reply was lost (same accepted risk as GitHub).
 - A Settings form field for `azure_boards.finding_type` (protected, like A6's and A7's Boards keys).
 - Host badges on each Board card or Inbox row (the picker, the Board header and the run page carry them).
@@ -578,19 +584,18 @@ sentinel token; every GitHub test uses `tests/bin/gh`.
 | D14 | The host is printed under each repository's header in `--all` only; a single repository's output is unchanged. |
 | D15 | The Board and the run page get the serving repository's hosts from `/api/info`'s new `hosts` field; the picker uses `/api/repos`' existing one. |
 | D16 | `residual_findings: issue` is no longer a `validate` error on an `azure_boards` tracker; `NOT_YET_FINDINGS` is removed. |
+| D17 | A finding's HTML is written to `System.Description` only, for every `finding_type`; no `ReproSteps` write, no retry branch and no field read. The playbook's §19 says that the Bug form of Agile, Scrum and CMMI does not show Description and recommends `Task` (the default). (Q1, option A) |
 
 ## Open Questions
 
-1. **Q1 — `finding_type: Bug` and Repro Steps.** In the Agile, Scrum and CMMI processes the Bug form shows
-   `Microsoft.VSTS.TCM.ReproSteps`, not `System.Description`, so a finding filed as a `Bug` would look empty on its
-   form (the text is still on the item). Options:
-   - **A (recommended):** write `System.Description` only, for every type; the playbook's §19 says that the Bug form
-     of those processes does not show that field (the text is on the item, in its history and the API) and
-     recommends `Task`. One write path, no field read.
-   - B: when `finding_type` is `Bug`, also write the same HTML to `Microsoft.VSTS.TCM.ReproSteps`; a refusal (a custom
-     Bug without the field) retries once without it.
-   - C: read the type's fields (`GET wit/workitemtypes/{type}/fields`) and write ReproSteps when the type has it.
-   Evidence: proposal §4e names `Task` or `Bug`; nothing settles the field. Kind: spec_gap.
+None open.
+
+**Resolved (2026-12-11, grill, each as recommended)**
+
+- **Q1 — `finding_type: Bug` and Repro Steps.** Option A: write `System.Description` only, for every type (D17;
+  section 5, section 9 item 8, Out of scope). Playbook §19 says that the Bug form of Agile, Scrum and CMMI shows
+  Repro Steps, so a `Bug` finding looks empty there (the text is on the item, in its history and the API), and it
+  recommends `Task`, the default. No ReproSteps write, no retry branch, no field read.
 
 **Resolved (2026-12-11, API review)**
 
