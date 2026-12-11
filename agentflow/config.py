@@ -25,7 +25,7 @@ from typing import Any, Literal
 
 import yaml
 
-from agentflow import layers, pack
+from agentflow import boards_sync, layers, pack
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.ci_evidence import CI_PATHS_FLOOR
 from agentflow import integrations
@@ -1813,7 +1813,6 @@ def _build_policy(policy: dict, disabled: tuple[str, ...]) -> Policy:
     return Policy(enforce=_optional(policy, "enforce", "policy", str, "report"), obligations=out, disabled=disabled)
 
 
-BOARDS_TAG_MAX = 100
 BOARDS_NAME_MAX = 128
 BOARDS_EPIC_TYPES_MAX = 20
 
@@ -1825,8 +1824,7 @@ def _has_control(text: str) -> bool:
 def boards_tag_ok(value: object) -> bool:
     """`azure_boards.in_progress_tag` apart from the claims rule: text of at most 100 characters with no ';' (Azure's
     tag separator), no control character and no leading or trailing space. "" passes here."""
-    return (isinstance(value, str) and len(value) <= BOARDS_TAG_MAX and ";" not in value and not _has_control(value)
-            and value == value.strip(" "))
+    return boards_sync.tag_problem(value) is None
 
 
 def boards_epic_types_ok(value: object) -> bool:

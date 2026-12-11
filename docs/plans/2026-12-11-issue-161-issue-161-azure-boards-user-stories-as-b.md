@@ -137,7 +137,7 @@ character`; `holds {char!r}, which Azure does not allow in a name`; `is '.' or '
 `has an empty level`; `has more than 14 levels`; for a tag, `must be text of at most 100 characters with no ';', no
 control character and no leading or trailing space` (A6's text).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 @pytest.mark.parametrize("bad, why", [
@@ -167,9 +167,9 @@ def test_config_tag_ok_uses_tag_problem():  # one grammar: config.boards_tag_ok(
     for v in ("", "agentflow", "a;b", " x", 5): assert config.boards_tag_ok(v) == (tag_problem(v) is None)
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_boards_sync.py` → FAIL (`ModuleNotFoundError`).
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_boards_sync.py` → FAIL (`ModuleNotFoundError`).
 
-- [ ] **Step 3: Implement in `agentflow/boards_sync.py`**
+- [x] **Step 3: Implement in `agentflow/boards_sync.py`**
 
 Module docstring: pure; reads no file, clock or network; never raises except `quote`/`wiql`'s `ValueError`. A control
 character is any `unicodedata.category(c)` starting with `C` or a ` `/` ` line separator. `name_problem` checks
@@ -177,9 +177,9 @@ in the order of the `<why>` list above. `path_problem` splits on `\`, checks the
 `name_problem(segment, limit=SEGMENT_MAX)` (an empty segment is `has an empty level`). `tag_problem` moves A6's rule
 from `config.boards_tag_ok` (which becomes `return boards_sync.tag_problem(value) is None`, keeping its name and callers).
 
-- [ ] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_config.py -k boards` → PASS. Ruff.
+- [x] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_config.py -k boards` → PASS. Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Add the pure Azure Boards query grammars"`
+- [x] **Step 5: Commit** — `git commit -m "Add the pure Azure Boards query grammars"`
 
 **Depends on:** none
 
