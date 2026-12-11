@@ -8,6 +8,10 @@ function measure(value, runs) {
   return value === null || value === undefined ? "-" : (+value.toPrecision(4)) + " (" + runs + " run" + (runs === 1 ? "" : "s") + ")";
 }
 
+function enforcementText(l) {
+  return (l.enforcement || "prose") + (l.check ? " → " + l.check : "");
+}
+
 function sourceNodes(sources) {
   if (!sources.length) return [el("span", { class: "muted", text: "-" })];
   return sources.map((src) => src.run_id
@@ -23,16 +27,17 @@ function renderLessons() {
   if (!data.lessons.length) {
     body.push(el("p", { class: "muted", text: "No lessons." }));
   } else {
-    body.push(table(["Lesson", "Verdict", "Target", "Baseline", "After", "Cited", "Applies", "Review by", "Evidence"], data.lessons.map((l) => el("tr", {},
+    body.push(table(["Lesson", "Verdict", "Target", "Enforcement", "Baseline", "After", "Cited", "Applies", "Review by", "Evidence"], data.lessons.map((l) => el("tr", {},
       el("td", { class: "wrap" }, el("div", { text: l.id + " " + l.title }), el("div", { class: "muted", text: l.body })),
       el("td", { class: l.verdict === "improved" ? "verdict-improved" : l.verdict === "worse" ? "verdict-worse" : l.verdict === "no change" ? null : "verdict-muted", text: l.verdict }),
       el("td", { text: l.target || "-", title: l.recorded_baseline ? "recorded baseline: " + l.recorded_baseline : null }),
+      el("td", { text: enforcementText(l) }),
       el("td", { class: "num", text: measure(l.baseline, l.baseline_runs) }),
       el("td", { class: "num", text: measure(l.after, l.after_runs) }),
       el("td", { class: "num", text: l.cited }),
       el("td", { text: l.applies.length ? l.applies.join(", ") : "every phase" }),
       el("td", { class: l.expired ? "verdict-worse" : null, text: (l.review_by || "-") + (l.expired ? " (past)" : "") }),
-      el("td", { class: "wrap" }, sourceNodes(l.sources)))), [3, 4, 5]));
+      el("td", { class: "wrap" }, sourceNodes(l.sources)))), [4, 5, 6]));
   }
   body.push(el("p", { class: "muted", text: data.note }));
   $("les-body").replaceChildren(...body);

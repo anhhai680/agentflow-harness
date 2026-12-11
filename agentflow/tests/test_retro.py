@@ -272,6 +272,23 @@ def test_signals_and_lessons_tables(tmp_git, cfg):
     assert "E-0001" in lessons
 
 
+def test_the_digest_shows_enforcement_and_the_check_status(flow_repo):
+    done = "version: 1\nitems:\n  - id: check-l-0001\n    title: A test for rule 1\n    status: done\n"
+    flow_repo.configure({"work_source": {"kind": "backlog", "path": None}})
+    _commit_on_base(flow_repo, {
+        "backlog.yml": done,
+        ".agentflow/lessons.md": (
+            "## L-0001 Has a test\n- review_by: 2027-01-01\n- enforcement: test\n- check: check-l-0001\nRule one.\n\n"
+            "## L-0002 Has a lint\n- review_by: 2027-01-01\n- enforcement: lint\n- check: check-l-0009\nRule two.\n\n"
+            "## L-0003 Has no key\n- review_by: 2027-01-01\nRule three.\n")})
+    lessons = build_digest(flow_repo.root, flow_repo.cfg, None, NOW).text.split("\n## Lessons\n", 1)[1]
+    rows = {ln.split(" | ")[0]: ln for ln in lessons.splitlines() if ln.startswith("| L-")}
+    assert next(ln for ln in lessons.splitlines() if ln.startswith("| id")).endswith("| enforcement | check |")
+    assert rows["| L-0001"].endswith("test | check-l-0001 (done) |")
+    assert rows["| L-0002"].endswith("lint | check-l-0009 (missing) |")
+    assert rows["| L-0003"].endswith("prose | - |")
+
+
 def test_the_digest_counts_full_suite_runs_with_the_pack_verify_set(tmp_git, cfg):
     batch = [{"type": "gate_result", "key": "verify/verify", "gate": gate, "passed": True, "skipped": False,
               "duration_s": 0.0} for gate in cfg.gate_sets["verify"]]
@@ -410,11 +427,12 @@ import os  # noqa: E402
 from datetime import date  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from agentflow import pack, views  # noqa: E402
+from agentflow import backlog_file, pack, views  # noqa: E402
 from agentflow.hitl import ResultError  # noqa: E402
 from agentflow.lessons import Lesson, parse, render  # noqa: E402
-from agentflow.retro import (MAX_ADDS, REVIEW_DEFAULT_DAYS, REVIEW_MAX_DAYS, TITLE_MAX, Proposals,  # noqa: E402
-                             RetroOutcome, apply_proposals, parse_proposals, resolve_source, run_retro)
+from agentflow.retro import (MAX_ADDS, NO_BACKLOG, REASON_MAX, REVIEW_DEFAULT_DAYS, REVIEW_MAX_DAYS,  # noqa: E402
+                             TITLE_MAX, BacklogBase, Proposals, RetroOutcome, _code, apply_proposals, parse_proposals,
+                             pr_body, resolve_source, run_retro)
 from agentflow.state import Run  # noqa: E402
 
 from conftest import run_git  # noqa: E402
@@ -474,9 +492,10 @@ def _two_runs_failing(flow_repo, gate: str) -> tuple[str, str]:
 
 def _add(sources, target="gate_first_pass:unit", title="Run the unit tests before finishing a build task",
          body="The unit gate failed on the first pass; run it before writing the result.", applies=("build",),
-         engine_candidate=False) -> dict:
+         engine_candidate=False, enforcement="prose",
+         why_prose="It is a habit of reading the gate's output; no check can see it.") -> dict:
     return {"title": title, "body": body, "applies": list(applies), "target": target, "sources": list(sources),
-            "engine_candidate": engine_candidate}
+            "engine_candidate": engine_candidate, "enforcement": enforcement, "why_prose": why_prose}
 
 
 def _retro_result(add=(), expire=(), renew=(), notes=(), issues=(), **act) -> dict:
@@ -916,6 +935,12 @@ def test_parse_proposals_reads_every_field_and_defaults_to_none():
            "config_notes": [{"text": "t", "sources": []}], "engine_issues": [{"text": "u", "sources": ["x#1"]}]}
     p = parse_proposals(raw)
     assert len(p.adds) == len(p.expires) == len(p.renews) == len(p.config_notes) == len(p.engine_issues) == 1
+    (add,) = p.adds
+    assert (add["enforcement"], add["why_prose"]) == ("prose", _add([])["why_prose"])
+    bare = parse_proposals({"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"]}]}})
+    assert [a.get(k) for a in bare.adds for k in ("enforcement", "check", "why_prose")] == [None, None, None]
+    full = parse_proposals({"lessons": {"add": [_add(["a#1"], enforcement="test") | {"check": "a test that x"}]}})
+    assert full.adds[0]["check"] == "a test that x"
 
 
 @pytest.mark.parametrize("raw", [
@@ -924,6 +949,9 @@ def test_parse_proposals_reads_every_field_and_defaults_to_none():
     {"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"], "applies": "build"}]}},
     {"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"], "engine_candidate": "yes"}]}},
     {"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"], "target": 3}]}},
+    {"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"], "enforcement": 3}]}},
+    {"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"], "check": ["x"]}]}},
+    {"lessons": {"add": [{"title": "t", "body": "b", "sources": ["a#1"], "why_prose": 1.5}]}},
     {"lessons": {"expire": [{"reason": "no id"}]}}, {"lessons": {"renew": [{"id": "L-0001", "review_by": 20270101}]}},
     {"config_notes": "x"}, {"config_notes": [{"text": 1, "sources": []}]}, {"engine_issues": [{"text": "t"}]},
 ])
@@ -985,6 +1013,228 @@ def test_apply_checks_target_and_applies(tmp_git, cfg):
     found, dropped = _apply(tmp_git, cfg, adds=adds)
     assert [x.title for x in found] == ["Kept"] and found[0].applies == () and len(dropped) == 4
     assert found[0].baseline == f"0.00 over 1 runs to {TODAY.isoformat()}"  # a count is 0 in a run without it
+
+
+ENFORCEMENT_LINE = "- add ` Kept? `: enforcement {shown} is not one of test, lint, validate, prose"
+
+
+def _checked(repo, cfg, adds, backlog=None):
+    from agentflow.retro import check_proposals
+
+    return check_proposals([], Proposals(list(adds), [], [], [], []), repo, cfg, _digest_of(repo, cfg), TODAY,
+                           backlog=backlog)
+
+
+@pytest.mark.parametrize("enforcement, shown", [(None, "` None `"), ("guard", "` guard `")])
+def test_an_add_without_a_known_enforcement_is_dropped(tmp_git, cfg, enforcement, shown):
+    a = _finished(tmp_git, gate_fail="unit")
+    bad = _add([f"{a}#{SEQ}"], title="Kept?", enforcement=enforcement)
+    good = _add([f"{a}#{SEQ}"], title="Kept after it")
+    found, dropped = _apply(tmp_git, cfg, adds=[bad, good])
+    assert [x.title for x in found] == ["Kept after it"]
+    assert dropped == [ENFORCEMENT_LINE.format(shown=shown)]
+
+
+@pytest.mark.parametrize("enforcement, shown", [("Test", "` Test `"), (" lint ", "` lint `")])
+def test_enforcement_is_matched_exactly(tmp_git, cfg, enforcement, shown):
+    a = _finished(tmp_git, gate_fail="unit")
+    found, dropped = _apply(tmp_git, cfg, adds=[_add([f"{a}#{SEQ}"], title="Kept?", enforcement=enforcement,
+                                                    why_prose="x") | {"check": "a check"}])
+    assert found == []
+    assert dropped == [ENFORCEMENT_LINE.format(shown=shown)]
+
+
+@pytest.mark.parametrize("why", [None, "", "​ "])
+def test_a_prose_add_needs_why_prose(tmp_git, cfg, why):
+    a = _finished(tmp_git, gate_fail="unit")
+    add = _add([f"{a}#{SEQ}"], title="Kept?", why_prose=why)
+    if why is None:
+        del add["why_prose"]
+    found, dropped = _apply(tmp_git, cfg, adds=[add, _add([f"{a}#{SEQ}"], title="Next")])
+    assert [x.title for x in found] == ["Next"]
+    assert dropped == ["- add ` Kept? `: a prose lesson must say why it cannot be a check (`why_prose`)"]
+
+
+@pytest.mark.parametrize("enforcement", ["test", "lint", "validate"])
+@pytest.mark.parametrize("check", [None, "", " ​ "])
+def test_a_non_prose_add_needs_check(tmp_git, cfg, enforcement, check):
+    a = _finished(tmp_git, gate_fail="unit")
+    add = _add([f"{a}#{SEQ}"], title="Kept?", enforcement=enforcement)
+    if check is not None:
+        add["check"] = check
+    found, dropped = _apply(tmp_git, cfg, adds=[add])
+    assert found == []
+    assert dropped == [f"- add ` Kept? `: a {enforcement} lesson must say what check to build (`check`)"]
+
+
+def test_fields_that_do_not_apply_are_ignored(tmp_git, cfg):
+    a = _finished(tmp_git, gate_fail="unit")
+    prose = _add([f"{a}#{SEQ}"], title="Prose one") | {"check": "SECRET-CHECK-TEXT"}
+    test = _add([f"{a}#{SEQ}"], title="Test one", enforcement="test") | {"check": "a test that x"}
+    checked = _checked(tmp_git, cfg, [prose, test])
+    assert checked.dropped == []
+    (first, _flag1, first_why), (second, _flag2, second_why) = checked.added
+    assert (first.enforcement, first.check, first_why) == ("prose", None, _add([])["why_prose"])
+    assert (second.enforcement, second.check, second_why) == ("test", None, "")
+
+
+def test_a_prose_add_is_kept_and_the_pr_shows_why(flow_repo, gh_log):
+    a, b = _two_runs_failing(flow_repo, "unit")
+    add = _add(sources=[f"{a}#{SEQ}", f"{b}#{SEQ}"]) | {"check": "SECRET-CHECK-TEXT"}
+    flow_repo.fake.script({KEY: [_retro_result(add=[add])]})
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert out.pr_url == PR_URL
+    assert "- enforcement: prose" in _branch_lessons(flow_repo, out)
+    body = _pr_body(flow_repo, out)
+    line = next(x for x in body.splitlines() if x.startswith("- Added "))
+    assert "enforcement prose" in line and f"prose because {_code(_add([])['why_prose'])}" in line
+    assert "SECRET-CHECK-TEXT" not in body
+
+
+def test_why_prose_is_cleaned_and_cut(tmp_git, cfg):
+    a = _finished(tmp_git, gate_fail="unit")
+    why = "## ‮" + "W" * 300
+    checked = _checked(tmp_git, cfg, [_add([f"{a}#{SEQ}"], why_prose=why)])
+    assert checked.dropped == [] and checked.added[0][2] == "W" * REASON_MAX
+
+
+BACKLOG_TEXT = "version: 1\nitems:\n  - id: a\n    title: A\n"
+RETRO_RUN = "20261109-1200-retro-x"
+
+
+def _base(text=BACKLOG_TEXT, path="backlog.yml", why_not="") -> BacklogBase:
+    return BacklogBase(path, text, why_not, RETRO_RUN)
+
+
+def _check_add(a, title="Check one", check="a test that greps the denylist", enforcement="test") -> dict:
+    return _add([f"{a}#{SEQ}"], title=title, enforcement=enforcement) | {"check": check}
+
+
+def test_a_test_add_writes_its_item(tmp_git, cfg):
+    a = _finished(tmp_git, gate_fail="unit")
+    checked = _checked(tmp_git, cfg, [_check_add(a)], _base())
+    assert checked.dropped == []
+    (check,) = checked.checks
+    assert check.item == "check-l-0001" and check.why_not == "" and check.enforcement == "test"
+    assert check.text == "a test that greps the denylist" and check.lesson.check == "check-l-0001"
+    (lesson,) = checked.lessons
+    assert lesson.check == "check-l-0001" and checked.added[0][0] == lesson
+    assert checked.backlog_path == "backlog.yml"
+    items, problems = backlog_file.parse(checked.backlog_text)
+    assert problems == [] and [i.id for i in items] == ["a", "check-l-0001"]
+    new = items[1]
+    assert (new.status, new.lane, new.spec, new.plan, new.deps, new.issue) == ("backlog", "feature", "", "", [], None)
+    assert new.title == "Test for L-0001: a test that greps the denylist"
+    for part in ("L-0001", "Check one", "test", RETRO_RUN, f"{a}#{SEQ}", "Expire L-0001 once this item is done."):
+        assert part in new.notes
+    assert checked.backlog_text.startswith(BACKLOG_TEXT)  # the old lines stay as they were
+
+
+def test_no_feature_lane_gives_no_lane_key(tmp_git, cfg):
+    import dataclasses
+
+    a = _finished(tmp_git, gate_fail="unit")
+    checked = _checked(tmp_git, dataclasses.replace(cfg, lanes=["bug"]), [_check_add(a)], _base())
+    items, problems = backlog_file.parse(checked.backlog_text)
+    assert problems == [] and items[1].lane == ""
+    assert "lane:" not in checked.backlog_text
+
+
+def _full_items() -> str:
+    return "version: 1\nitems:\n" + "".join(f"  - id: i{n}\n    title: T\n" for n in range(backlog_file.ITEMS_MAX))
+
+
+def _nearly_full() -> str:
+    pad = "# " + "p" * 98 + "\n"
+    text = BACKLOG_TEXT
+    return text + pad * ((backlog_file.FILE_MAX - 60 - len(text)) // len(pad))
+
+
+@pytest.mark.parametrize("base, shown", [
+    (None, "no `backlog` work source"),
+    (BacklogBase("backlog.yml", None, "`backlog.yml` on main is not UTF-8 text", RETRO_RUN), "not UTF-8"),
+    (BacklogBase("backlog.yml", None, "`backlog.yml` on main has an error: items must be a list", RETRO_RUN),
+     "items must be a list"),
+    (_base(BACKLOG_TEXT + "  - id: check-l-0001\n    title: Old\n"), "already in"),
+    (_base("items: [{id: a}]\n"), "flow style"),
+    (_base(_full_items()), "more than 2000 items"),
+    (_base(_nearly_full()), "would pass"),
+], ids=["no_backlog", "not_utf8", "parse_error", "duplicate", "flow", "items_max", "file_max"])
+def test_each_reason_keeps_the_lesson_and_writes_nothing(tmp_git, cfg, base, shown):
+    a = _finished(tmp_git, gate_fail="unit")
+    checked = _checked(tmp_git, cfg, [_check_add(a)], base)
+    assert checked.dropped == []
+    (check,) = checked.checks
+    assert check.item is None and check.lesson.check is None and shown in check.why_not
+    assert [x.id for x in checked.lessons] == ["L-0001"] and checked.lessons[0].check is None
+    assert checked.backlog_text is None
+
+
+@pytest.mark.parametrize("text", ["a: b # c", "- [x] 'q' \"d\"", "x\ny", "x\ud800y"])
+def test_hostile_check_text_is_written_safely_or_refused(tmp_git, cfg, text):
+    a = _finished(tmp_git, gate_fail="unit")
+    checked = _checked(tmp_git, cfg, [_check_add(a, check=text)], _base())
+    (check,) = checked.checks
+    if check.item is None:
+        assert check.why_not and checked.backlog_text is None
+        return
+    items, problems = backlog_file.parse(checked.backlog_text)
+    assert problems == [] and [i.id for i in items] == ["a", check.item]
+    assert items[0] == backlog_file.parse(BACKLOG_TEXT)[0][0]
+    assert items[1].title == f"Test for L-0001: {check.text}"
+
+
+@pytest.mark.parametrize("base", ["version: 1\n# the list\nitems: []\n",
+                                  "version: 1\r\nitems:\r\n  - id: a\r\n    title: A\r\n  # after the last\r\n"],
+                         ids=["empty", "crlf"])
+def test_append_keeps_an_empty_or_crlf_backlog_intact(tmp_git, cfg, base):
+    a = _finished(tmp_git, gate_fail="unit")
+    checked = _checked(tmp_git, cfg, [_check_add(a)], _base(base))
+    text = checked.backlog_text
+    assert [c.item for c in checked.checks] == ["check-l-0001"]
+    items, problems = backlog_file.parse(text)
+    assert problems == [] and items[-1].id == "check-l-0001"
+    for line in base.splitlines(keepends=True):
+        assert line in text or line == "items: []\n"
+    if "\r\n" in base:
+        assert "\n" not in text.replace("\r\n", "")
+
+
+def test_a_dropped_add_leaves_no_item(tmp_git, cfg):
+    a = _finished(tmp_git, gate_fail="unit")
+    adds = [_check_add(a, title=f"Check {n}", check=f"a test {n}") for n in range(MAX_ADDS + 1)]
+    checked = _checked(tmp_git, cfg, adds, _base())
+    assert len(checked.dropped) == 1 and "over the limit" in checked.dropped[0]
+    assert [c.item for c in checked.checks] == [f"check-l-{n:04d}" for n in range(1, MAX_ADDS + 1)]
+    items, problems = backlog_file.parse(checked.backlog_text)
+    assert problems == [] and [i.id for i in items] == ["a", *(c.item for c in checked.checks)]
+    assert [i.title for i in items[1:]] == [f"Test for L-{n:04d}: a test {n - 1}" for n in range(1, MAX_ADDS + 1)]
+
+
+def test_the_pr_body_lists_checks_to_build(tmp_git, cfg):
+    a = _finished(tmp_git, gate_fail="unit")
+    adds = [_check_add(a), _add([f"{a}#{SEQ}"], title="Prose one"),
+            _check_add(a, title="Lint one", check="a ruff rule", enforcement="lint")]
+    digest = _digest_of(tmp_git, cfg)
+    written = _checked(tmp_git, cfg, adds, _base())
+    body = pr_body(tmp_git, cfg, digest, written, TODAY)
+    headings = [line for line in body.splitlines() if line.startswith("## ")]
+    assert headings[1:3] == ["## Lessons", "## Checks to build"]
+    section = body.split("\n## Checks to build\n", 1)[1].split("\n## ", 1)[0]
+    assert "written as `check-l-0001` in `backlog.yml` (status `backlog`)" in section
+    assert "` a test that greps the denylist `" in section and "` a ruff rule `" in section
+    assert "(none)" not in section and "Prose one" not in section and "L-0002" not in section
+    added = [line for line in body.splitlines() if line.startswith("- Added ")]
+    assert "check ` check-l-0001 `" in added[0] and "check ` check-l-" not in added[1]
+    assert body.rstrip().endswith(
+        "This PR changes only `.agentflow/lessons.md` and `backlog.yml`. Merge it to teach future runs and add the "
+        "checks to the backlog; the runner never merges.")
+    unwritten = pr_body(tmp_git, cfg, digest, _checked(tmp_git, cfg, adds[:1]), TODAY)
+    assert f"not written: {NO_BACKLOG}" in unwritten and "check ` check-l-" not in unwritten
+    assert unwritten.rstrip().endswith(LAST_LINE)
+    prose = pr_body(tmp_git, cfg, digest, _checked(tmp_git, cfg, adds[1:2], _base()), TODAY)
+    assert prose.split("\n## Checks to build\n", 1)[1].startswith("\n(none)\n")
+    assert prose.rstrip().endswith(LAST_LINE)
 
 
 def test_apply_needs_every_source_to_resolve(tmp_git, cfg):
@@ -1511,7 +1761,175 @@ def test_a_clean_filter_on_the_lessons_path_stops_blocked(flow_repo, gh_log, cle
     _blocked_without_push(flow_repo, gh_log, out, words)
 
 
-# --------------------------------------------------------------------------- triggers: due, `agentflow retro`
+# --------------------------------------------------------------------------- the checks commit (a backlog pack)
+
+BASE_BACKLOG = "version: 1\nitems:\n  - id: a\n    title: A\n"
+
+
+def _backlog_pack(flow_repo, text: str | None = BASE_BACKLOG) -> None:
+    """Switch the fixture to a `backlog` pack, with `text` committed and pushed on the base branch."""
+    flow_repo.configure({"work_source": {"kind": "backlog", "path": None}})
+    if text is not None:
+        _commit_on_base(flow_repo, {"backlog.yml": text})
+        run_git(flow_repo.root, "push", "-q", "origin", flow_repo.cfg.project.fork_from)
+
+
+def _script_adds(flow_repo, *adds: dict) -> None:
+    a, b = _two_runs_failing(flow_repo, "unit")
+    srcs = [f"{a}#{SEQ}", f"{b}#{SEQ}"]
+    made = [_add(srcs, **{k: v for k, v in kw.items() if k != "check"}) | {"check": kw["check"]} for kw in adds]
+    flow_repo.fake.script({KEY: [_retro_result(add=made)]})
+
+
+def _check_kw(n: int, enforcement: str = "test") -> dict:
+    return {"title": f"Check number {n}", "enforcement": enforcement, "check": f"a {enforcement} for rule {n}"}
+
+
+def _branch_subjects(flow_repo, out: RetroOutcome) -> list[str]:
+    branch, base = _run(flow_repo, out).state["branch"], flow_repo.cfg.project.fork_from
+    return run_git(flow_repo.origin, "log", "--reverse", "--format=%s", f"{base}..{branch}").splitlines()
+
+
+def test_a_test_add_in_a_backlog_pack_makes_two_commits(flow_repo, gh_log):
+    _backlog_pack(flow_repo)
+    _script_adds(flow_repo, _check_kw(1))
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert out.pr_url == PR_URL
+    assert sorted(_pr_files(flow_repo, out)) == sorted([pack.LESSONS_FILE, "backlog.yml"])
+    assert _branch_subjects(flow_repo, out) == ["Update lessons from the retro of 2 runs.",
+                                                "Add checks for lessons L-0001 from the retro."]
+    run = _run(flow_repo, out)
+    branch, base = run.state["branch"], flow_repo.cfg.project.fork_from
+    shas = run_git(flow_repo.origin, "log", "--reverse", "--format=%H", f"{base}..{branch}").split()
+    for sha, name in zip(shas, [pack.LESSONS_FILE, "backlog.yml"]):
+        assert run_git(flow_repo.origin, "show", "--name-only", "--format=", sha).split() == [name]
+    lessons = _branch_lessons(flow_repo, out)
+    assert "- enforcement: test" in lessons and "- check: check-l-0001" in lessons
+    items, problems = backlog_file.parse(run_git(flow_repo.origin, "show", f"{branch}:backlog.yml"))
+    assert problems == [] and [i.id for i in items] == ["a", "check-l-0001"]
+    assert (items[1].status, items[1].lane) == ("backlog", "feature")
+    events = {e["type"]: e for e in run.events.read() if e["type"] in ("lessons_committed", "checks_committed")}
+    assert events["lessons_committed"]["sha"] == shas[0]
+    assert events["checks_committed"]["sha"] == shas[1] == run_git(flow_repo.origin, "rev-parse", branch).strip()
+    assert events["checks_committed"]["path"] == "backlog.yml" and events["checks_committed"]["items"] == ["check-l-0001"]
+    assert events["checks_committed"]["key"] == KEY
+
+
+def test_two_checks_make_one_backlog_commit(flow_repo, gh_log):
+    _backlog_pack(flow_repo)
+    _script_adds(flow_repo, _check_kw(1, "lint"), _check_kw(2, "lint"))
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert _branch_subjects(flow_repo, out) == ["Update lessons from the retro of 2 runs.",
+                                                "Add checks for lessons L-0001, L-0002 from the retro."]
+    (event,) = [e for e in _run(flow_repo, out).events.read() if e["type"] == "checks_committed"]
+    assert event["items"] == ["check-l-0001", "check-l-0002"]
+
+
+def test_a_pack_without_backlog_makes_one_commit(flow_repo, gh_log):
+    _script_adds(flow_repo, _check_kw(1))
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert out.pr_url == PR_URL
+    assert _pr_files(flow_repo, out) == [pack.LESSONS_FILE]
+    assert _branch_subjects(flow_repo, out) == ["Update lessons from the retro of 2 runs."]
+    assert "- check:" not in _branch_lessons(flow_repo, out)
+    assert f"not written: {NO_BACKLOG}" in _pr_body(flow_repo, out)
+    assert not [e for e in _run(flow_repo, out).events.read() if e["type"] == "checks_committed"]
+
+
+@pytest.mark.parametrize("make, reason", [
+    (lambda root: (root / "backlog.yml").write_bytes(b"items:\n  - id: \xff\xfe\n"), "not UTF-8"),
+    (lambda root: (root / "backlog.yml").write_text("version: 1\nitems: nope\n", encoding="utf-8"), "has an error"),
+    (lambda root: None, "is not on"),
+], ids=["not_utf8", "parse_error", "absent"])
+def test_a_broken_backlog_on_the_base_keeps_the_lesson(flow_repo, gh_log, make, reason):
+    _backlog_pack(flow_repo, None)
+    make(flow_repo.root)
+    if (flow_repo.root / "backlog.yml").exists():
+        run_git(flow_repo.root, "add", "backlog.yml")
+        run_git(flow_repo.root, "commit", "-q", "-m", "base backlog")
+        run_git(flow_repo.root, "push", "-q", "origin", flow_repo.cfg.project.fork_from)
+    _script_adds(flow_repo, _check_kw(1))
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert out.pr_url == PR_URL and _run(flow_repo, out).state["waiting"] is None
+    assert _pr_files(flow_repo, out) == [pack.LESSONS_FILE]
+    assert _branch_subjects(flow_repo, out) == ["Update lessons from the retro of 2 runs."]
+    body = _pr_body(flow_repo, out)
+    assert "## Checks to build" in body and "not written: `backlog.yml` " in body and reason in body
+    assert "- check:" not in _branch_lessons(flow_repo, out)
+
+
+def test_a_session_that_edits_the_backlog_file_is_stopped(flow_repo, gh_log):
+    _backlog_pack(flow_repo)
+    a, _b = _two_runs_failing(flow_repo, "unit")
+    add = _check_kw(1)
+    flow_repo.fake.script({KEY: [_retro_result(add=[_add([f"{a}#{SEQ}"], **{"title": add["title"], "enforcement": "test"})
+                                                    | {"check": add["check"]}],
+                                               write={"backlog.yml": "items:\n  - id: evil\n    title: Evil\n"})]})
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert out.pr_url is None and not _created(gh_log)
+    assert _waiting(flow_repo, out)["kind"] == "guard_violation"
+    assert _run(flow_repo, out).state["branch"] not in run_git(flow_repo.origin, "branch", "--list")
+
+
+def test_a_backlog_file_changed_out_of_git_sight_is_refused(flow_repo, gh_log, monkeypatch):
+    _backlog_pack(flow_repo)
+    _script_adds(flow_repo, _check_kw(1))
+
+    def agent(worktree, run):  # an edit git cannot see: flagged assume-unchanged, the base file's own size
+        run_git(worktree, "update-index", "--assume-unchanged", "backlog.yml")
+        (worktree / "backlog.yml").write_text(BASE_BACKLOG.replace("title: A", "title: E"), encoding="utf-8")
+
+    _during_session(monkeypatch, agent)
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    _blocked_without_push(flow_repo, gh_log, out, "backlog.yml")
+
+
+def test_a_fifo_at_the_backlog_path_never_hangs_the_runner(flow_repo, gh_log, monkeypatch):
+    _backlog_pack(flow_repo, None)  # no backlog file on the base: the guard is "nothing may appear there"
+    _script_adds(flow_repo, _check_kw(1))
+    seen = {}
+
+    def agent(worktree, run):
+        os.mkfifo(worktree / "backlog.yml")
+        seen["fifo"] = worktree / "backlog.yml"
+
+    _during_session(monkeypatch, agent)
+    box: dict = {}
+    thread = threading.Thread(target=lambda: box.setdefault("out", run_retro(flow_repo.root, flow_repo.cfg, None,
+                                                                              False, NOW)), daemon=True)
+    thread.start()
+    thread.join(60)
+    if thread.is_alive():
+        os.close(os.open(seen["fifo"], os.O_RDWR))
+        thread.join(10)
+        pytest.fail("the runner blocked on a FIFO at the backlog path")
+    _blocked_without_push(flow_repo, gh_log, box["out"], "backlog.yml")
+
+
+def test_the_base_backlog_comes_from_git_not_the_worktree(flow_repo, gh_log):
+    _backlog_pack(flow_repo)
+    (flow_repo.root / "backlog.yml").write_text("version: 1\nitems:\n  - id: dirty\n    title: Uncommitted\n", encoding="utf-8")
+    _script_adds(flow_repo, _check_kw(1))
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    assert out.pr_url == PR_URL
+    branch = _run(flow_repo, out).state["branch"]
+    items, problems = backlog_file.parse(run_git(flow_repo.origin, "show", f"{branch}:backlog.yml"))
+    assert problems == [] and [i.id for i in items] == ["a", "check-l-0001"]
+
+
+def test_a_refused_backlog_commit_stops_with_nothing_pushed(flow_repo, gh_log, monkeypatch):
+    import agentflow.retro as retro_mod
+
+    _backlog_pack(flow_repo)
+    _script_adds(flow_repo, _check_kw(1))
+
+    def refuse(*a, **kw):
+        raise retro_mod.CommitRejected("x")
+
+    monkeypatch.setattr(retro_mod, "commit_backlog", refuse)
+    out = run_retro(flow_repo.root, flow_repo.cfg, None, False, NOW)
+    _blocked_without_push(flow_repo, gh_log, out, "the backlog commit was refused")
+
 
 
 def _every(tmp_cfg, days: int):
@@ -1598,6 +2016,15 @@ def test_retro_dry_run_prompt_matches_the_sessions_prompt(flow_repo, gh_log, cap
     flow_repo.configure({"agents": {"claude": {"read_only_roles": []}}})
     assert run_retro(flow_repo.root, flow_repo.cfg, None, True, NOW, out=sys.stdout).run_id is None
     assert "## This session is read-only" not in capsys.readouterr().out
+
+
+def test_the_prompt_asks_for_enforcement_and_expiry(flow_repo, capsys):
+    _two_runs_failing(flow_repo, "unit")
+    assert run_retro(flow_repo.root, flow_repo.cfg, None, True, NOW, out=sys.stdout).run_id is None
+    prompt = capsys.readouterr().out
+    for text in ("enforcement", "why_prose", '"check":', "Prefer `test`, `lint` or `validate`",
+                 "whose `CHECK` item is `done`"):
+        assert text in prompt, text
 
 
 def test_cli_retro_prints_the_outcome_and_the_pr(flow_repo, gh_log, capsys):

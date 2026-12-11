@@ -378,7 +378,8 @@ def test_lessons_loop_end_to_end(tmp_path: Path, fakebin: Path, fake, monkeypatc
 
     # 2. The retro opens a draft PR that changes only the lessons file.
     add = {"title": LESSON_TITLE, "body": LESSON_BODY, "applies": ["build"], "target": "gate_first_pass:unit",
-           "sources": sources, "engine_candidate": False}
+           "sources": sources, "engine_candidate": False, "enforcement": "prose",
+           "why_prose": "It is a habit of reading the gate's output; no check can see it."}
     body, branch = _retro(repo, fake, _proposal(add=[add]))
     created = [json.loads(line) for line in gh_log.read_text(encoding="utf-8").splitlines()]
     assert [c[:2] for c in created if c[:2] == ["pr", "create"]] == [["pr", "create"]]

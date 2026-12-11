@@ -236,6 +236,15 @@ RETIRED: tuple[Retired, ...] = (
         old="\nRun the verify gates before you finish.\n",
         new="\nRun only the tests that cover the files you merged: the runner runs the verify gates after you.\n",
     ),
+    Retired(
+        id="retro-example-enforcement",
+        file="retro.md",
+        retired_in="3.69",
+        detect='"engine_candidate": false}],',
+        old='"sources": ["<run id>#<seq>"], "engine_candidate": false}],',
+        new=('"sources": ["<run id>#<seq>"], "engine_candidate": false,\n'
+             '                         "enforcement": "test", "check": "a test that ...", "why_prose": null}],'),
+    ),
 )
 
 

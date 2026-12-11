@@ -241,6 +241,13 @@ def test_c4_retired_entries_fix_old_overrides(pack_repo_python):
         (prompts(pack_repo_python) / name).unlink()
 
 
+def test_the_retro_example_entry_is_retired():
+    entry = next(e for e in pack_fix.RETIRED if e.id == "retro-example-enforcement")
+    assert (entry.file, entry.retired_in) == ("retro.md", "3.69")
+    assert entry.old not in engine("retro.md")
+    assert entry.new in engine("retro.md")
+
+
 def test_shared_sentence_gets_each_files_own_fix(pack_repo_python):
     names = ("ci_fix.md", "fix_findings.md", "sync_conflicts.md")
     for name in names:

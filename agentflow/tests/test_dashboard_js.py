@@ -3992,6 +3992,11 @@ def test_board_pr_node_survives_run_js_loaded_after_it():
     assert got == ["div", [["a", url]]]
 
 
+def test_enforcement_text_names_the_check():
+    assert js(["lessons.js"], "enforcementText(args)", {"enforcement": "lint", "check": "check-l-0002"}) == "lint → check-l-0002"
+    assert js(["lessons.js"], "enforcementText(args)", {"enforcement": "prose", "check": None}) == "prose"
+
+
 def test_no_top_level_function_is_declared_in_two_page_scripts():
     seen: dict[str, str] = {}
     for path in sorted((ENGINE / "dashboard_ui").glob("*.js")):

@@ -310,7 +310,7 @@ flowchart TB
 | | `conditions.py`, `sources.py` | Named condition checks, prompt placeholders, `explain`, and reading plans and specs. |
 | | `config_edit.py`, `pack_fix.py` | Dashboard Settings editing that keeps comments and anchors, and `validate --fix` for retired prompt text. |
 | **Work intake** | `work_source.py`, `module_queue.py`, `backlog.py`, `finished.py` | `next`, `queue`, the dashboard Backlog, and which modules are done. |
-| **Learning** | `signals.py`, `lessons.py`, `scorecard.py`, `retro.py`, `metrics.py` | Signals per run, lessons injected into prompts, before/after effects, baseline scorecard, retro PRs. |
+| **Learning** | `signals.py`, `lessons.py`, `scorecard.py`, `retro.py`, `metrics.py` | Signals per run, lessons injected into prompts (each with an `enforcement` and, when non-prose, a `check` backlog item), before/after effects, baseline scorecard, retro PRs (a lessons commit, then a `backlog.yml` commit of `check-l-NNNN` items). |
 | **Views** | `views.py`, `activity.py`, `sessions.py`, `transcripts.py`, `artifacts.py`, `plan_view.py`, `inbox_view.py`, `run_files.py`, `verification.py` | Pure or read-only passes over events and git for the CLI and dashboard. |
 | **Setup** | `detect.py`, `init.py`, `doctor.py` | Read a repo from its base branch, write a sparse pack, check the machine. |
 | **Folder browser** | `folders.py` | The Settings page's folder listing: one level of folder names under the user's home folder, each with what it finds (repository, pack), and never a walk into a repository. |
@@ -698,7 +698,7 @@ flowchart LR
     Runs["finished runs<br/>events.jsonl"] --> Sig["signals.py<br/>gate_first_pass:{gate}, fix_attempts:{phase}, ci_rounds, …"]
     Sig --> Retro["agentflow retro<br/>deterministic digest → 1 read-only session"]
     Retro --> Check["every proposal checked<br/>against the run logs"]
-    Check --> PR["commit only .agentflow/lessons.md<br/>→ draft PR (human merges)"]
+    Check --> PR["commit .agentflow/lessons.md, then backlog.yml<br/>(check items) → draft PR (human merges)"]
     PR --> Lessons[(".agentflow/lessons.md (L-NNNN)<br/>agentflow/lessons.md (E-NNNN)")]
     Lessons -->|"{lessons} slot, capped by<br/>memory.lessons_max_tokens"| Prompts["step prompts"]
     Prompts --> Runs
