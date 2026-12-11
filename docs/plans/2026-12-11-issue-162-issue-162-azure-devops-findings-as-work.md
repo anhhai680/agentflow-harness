@@ -427,17 +427,17 @@ No new package. Every change extends an existing module.
 **Interfaces:**
 - Consumes: `test_workspace_cli.make_repo`, `write_user_file`, `cli` and `served`; `azure_fixture.setup`; `fake_ado.FakeAdo` and `env`; the fake `gh` log; `repo_context.host_line` (Task 7).
 
-- [ ] **Step 1: Write the tests.** There are two repositories under one workspace root. `gh-repo` has origin `https://github.com/acme/gh-repo.git`. `az-repo` has origin `https://dev.azure.com/contoso/P/_git/az-repo`, `tracker.kind: azure_boards`, and a connection to the fake. The switches are set in the user file.
+- [x] **Step 1: Write the tests.** There are two repositories under one workspace root. `gh-repo` has origin `https://github.com/acme/gh-repo.git`. `az-repo` has origin `https://dev.azure.com/contoso/P/_git/az-repo`, `tracker.kind: azure_boards`, and a connection to the fake. The switches are set in the user file.
   - `test_both_on`: `status --all` and `doctor --all` print `host: GitHub` under gh-repo's header and `host: Azure Repos · Azure Boards` under az-repo's. `/api/repos` rows have those `hosts`, and `parked` is null.
   - `test_github_only`: az-repo's line is `host: Azure Repos · Azure Boards (parked: …)`, its picker row's `parked` holds `Azure DevOps (off)`, and `ado.requests == []`.
   - `test_azure_only`: the reverse, and the fake `gh` call log is empty.
   - `test_both_off`: `validate` is refused, as A2's test does.
   - `test_single_repository_status_unchanged`: `status` in gh-repo without `--all` prints exactly what it did before. Compare with the output captured with the workspace unset.
 
-- [ ] **Step 2: Run the tests.** Expected: PASS on top of Task 7. If one fails, fix the code from Task 7.
+- [x] **Step 2: Run the tests.** Expected: PASS on top of Task 7. If one fails, fix the code from Task 7.
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_mixed_workspace.py --import-mode=prepend -q`
 
-- [ ] **Step 3: Lint and commit**
+- [x] **Step 3: Lint and commit**
   ```bash
   git add agentflow/tests/test_mixed_workspace.py
   git commit -m "Test a mixed GitHub and Azure DevOps workspace under each switch"
