@@ -537,7 +537,7 @@ unknown-owner text; with claims off, `note` `TAKEN_BOARDS`. `issues_note` is sho
 `cfg.hosts.tracker != "azure_boards"`; the remove refusal on Boards reads `AB#N leaves Backlog when it is closed on
 Azure Boards` (`*`) or `AB#N leaves Backlog when it is closed or loses the '<tag>' tag on Azure Boards`.
 
-- [ ] **Step 1: Write the failing tests** (`test_backlog_boards.py`: reuse `test_azure_boards_run.boards_repo`; a pack
+- [x] **Step 1: Write the failing tests** (`test_backlog_boards.py`: reuse `test_azure_boards_run.boards_repo`; a pack
   patch `{"azure_boards": {"sync_tag": "*", "epic_types": ["Epic"]}}`, the fake's `add_item` and `relation`)
 
 ```python
@@ -561,16 +561,16 @@ def test_no_sentinel_after_sync(flow_repo, ado, monkeypatch): ...
 
 `test_backlog.py`: no edit; it must pass unchanged (acceptance 6).
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_backlog_boards.py` → FAIL.
-- [ ] **Step 3: Implement** spec sections 1, 3 and 4 with the rules above. `sync_issues`' Boards branch: `if
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_backlog_boards.py` → FAIL.
+- [x] **Step 3: Implement** spec sections 1, 3 and 4 with the rules above. `sync_issues`' Boards branch: `if
   integrations_run.azure_off(cfg): return ""`; `if not cfg.azure_boards.sync_tag:` clear as today; else
   `from agentflow import tracker_azure` and `tracker_azure.sync(cfg, repo)`; an `HostError`, `OSError`, `ValueError`,
   `TypeError` or `RecursionError` keeps the list with `Azure Boards not updated: <reason>` (`<reason>`: an `AdoError`'s
   `kind`, a `ValueError`'s own text only when it starts with `azure_boards.`, else `refused`). `_synced` on Boards
   compares `issues_label` to `boards_sync.cache_key(cfg.azure_boards)` and checks `url` with `WEB_URL` (group 1 equal
   to the number), `epic` (`is True`), `claim` (`cached_claim` when not None).
-- [ ] **Step 4: Run to verify they pass** — `PYTEST agentflow/tests/test_backlog_boards.py agentflow/tests/test_backlog.py agentflow/tests/test_dashboard.py agentflow/tests/test_explain_golden.py` → PASS. Ruff.
-- [ ] **Step 5: Commit** — `git commit -m "Show Azure Boards work items as Backlog cards"`
+- [x] **Step 4: Run to verify they pass** — `PYTEST agentflow/tests/test_backlog_boards.py agentflow/tests/test_backlog.py agentflow/tests/test_dashboard.py agentflow/tests/test_explain_golden.py` → PASS. Ruff.
+- [x] **Step 5: Commit** — `git commit -m "Show Azure Boards work items as Backlog cards"`
 
 **Depends on:** Task 6
 

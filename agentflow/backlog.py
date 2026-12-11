@@ -18,6 +18,10 @@ Open GitHub issues that carry `issues.sync_label` (every open issue, when it is 
 Nothing from an issue's text reaches an argv, a module id, a map row or a refusal: an issue-backed run in the
 module lane works on the derived module `issue-<N>`, and the issue is named only by its number.
 
+On an Azure Boards tracker the same cards are work items: `azure_boards.sync_tag` is the gate (`sync_on`), `refresh`
+reads them through `tracker_azure.sync`, a card is labelled `AB#<N> · <title>`, and the in-progress tag is the claim
+(`_taken_card`: its owner, phase and age, from the cached progress comment).
+
 Open Dependabot alerts are a fourth kind, when `vuln.sync` is on: `refresh` reads them with one `gh api` call (and
 one `gh pr list`) into `backlog_state.json`, grouped by package and manifest. Only `vuln.py`'s validators let an
 alert's package, manifest or advisory ids into the cache; its titles and summaries never reach the board.
@@ -42,10 +46,12 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow import (
     backlog_file,
+    boards_sync,
     claim_sync,
     claims,
     claims_boards,
     finished,
+    integrations_run,
     intake,
     module_queue,
     sources,
@@ -96,6 +102,11 @@ UNKNOWN_BAD = "a blocker could not be read"
 UNKNOWN_REASONS = (UNKNOWN_OLD_GH, UNKNOWN_CACHE, UNKNOWN_TRUNCATED, UNKNOWN_BAD)
 TAKEN = ("carries the in-progress label, but no run on this machine is working on it: someone else may be. "
          "Remove the label on GitHub to free it")
+TAKEN_BOARDS = ("carries the in-progress tag, but no run on this machine is working on it: someone else may be. "
+                "Remove the tag on Azure Boards to free it")  # TAKEN's Boards wording (claims off)
+ISSUE_RESPONSIBILITY_BOARDS = "Azure Boards work item AB#{number}"  # ISSUE_RESPONSIBILITY's Boards wording
+BOARDS = "azure_boards"  # `cfg.hosts.tracker` of a repository whose work items come from Azure Boards
+ISSUE_MODULE_BOARDS = "ab-{number}"  # ISSUE_MODULE's Boards form: the number alone, never the work item's text
 
 _SPAWN_LOCK = threading.Lock()  # one start at a time: also closes the check-then-create race on a branch name
 _STATE_LOCK = threading.Lock()  # backlog_state.json is read, changed and written by the refresh thread and by starts
@@ -596,11 +607,91 @@ def _synced_words(label: str) -> str:
     return "" if label == ALL_ISSUES else f" labelled {label!r}"
 
 
+def _boards(cfg: Any) -> bool:
+    """Whether the repository's work items come from Azure Boards (`hosts.tracker`)."""
+    return getattr(getattr(cfg, "hosts", None), "tracker", None) == BOARDS
+
+
+def sync_on(cfg: Config) -> bool:
+    """Whether the Backlog syncs issues: `issues.sync_label` on GitHub, `azure_boards.sync_tag` on Azure Boards. Pure
+    over `cfg`: the Azure switch is `sync_issues`' check, not this one's."""
+    return bool(cfg.azure_boards.sync_tag if _boards(cfg) else cfg.issues.sync_label)
+
+
+def _ref(number: str, pic: dict) -> str:
+    """How a text names synced issue `number`: `AB#N` on Azure Boards (`pic["boards"]`), else `issue #N`."""
+    return f"AB#{number}" if pic.get("boards") else f"issue #{number}"
+
+
+def _module_of(number: str, pic: dict) -> str:
+    """The module derived from synced issue `number`: `ab-<N>` on Azure Boards, else `issue-<N>`; never from its text."""
+    return (ISSUE_MODULE_BOARDS if pic.get("boards") else ISSUE_MODULE).format(number=number)
+
+
+def ref_text(cfg: Config, number: str) -> str:
+    """`_ref` for a caller that has `cfg` and no picture."""
+    return _ref(number, {"boards": _boards(cfg)})
+
+
+def issue_module(cfg: Config, number: str) -> str:
+    """`_module_of` for a caller that has `cfg` and no picture."""
+    return _module_of(number, {"boards": _boards(cfg)})
+
+
+def leaves_text(cfg: Config, number: str) -> str:
+    """Why a synced issue's card cannot be removed from the page: it leaves when the host stops listing it."""
+    if _boards(cfg):
+        tag = cfg.azure_boards.sync_tag
+        if tag == boards_sync.ALL_ITEMS:
+            return f"AB#{number} leaves Backlog when it is closed on Azure Boards"
+        return f"AB#{number} leaves Backlog when it is closed or loses the {tag!r} tag on Azure Boards"
+    label = cfg.issues.sync_label
+    if label == ALL_ISSUES:
+        return f"issue #{number} leaves Backlog when it is closed on GitHub"
+    return f"issue #{number} leaves Backlog when it is closed or loses the {label!r} label on GitHub"
+
+
+def _boards_reason(exc: BaseException) -> str:
+    """Why a Boards sync failed, as the board may say it: an `AdoError`'s kind, a query-grammar text (the pack's own
+    config, fixed words), else `refused`. Never a reply body."""
+    kind = getattr(exc, "kind", None)
+    if isinstance(exc, HostError) and isinstance(kind, str):
+        return kind
+    if isinstance(exc, ValueError) and str(exc).startswith("azure_boards."):
+        return _reason(exc)
+    return "refused"
+
+
+def _sync_boards(cfg: Config, repo: Path) -> str:
+    """`sync_issues` for an Azure Boards tracker: `tracker_azure.sync` into `backlog_state.json`, the cache key as the
+    label. With Azure DevOps off it writes nothing (the repository is parked, and the client is never loaded)."""
+    if integrations_run.azure_off(cfg):
+        return ""
+    if not cfg.azure_boards.sync_tag:
+        if _load_state(repo).get("issues_label"):
+            _save_state(repo, issues=[], issues_label="", issues_note="")
+        return ""
+    from agentflow import tracker_azure  # here: a repository with Azure DevOps off never loads the client
+
+    try:
+        entries, key, note = tracker_azure.sync(cfg, repo)
+    except (HostError, OSError, ValueError, TypeError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
+        failed = f"Azure Boards not updated: {_boards_reason(exc)}"
+        _save_state(repo, issues_note=failed)
+        return failed
+    _save_state(repo, issues=entries, issues_label=key, issues_note=note,
+                issues_at=datetime.now(UTC).isoformat(timespec="seconds"))
+    return note
+
+
 def sync_issues(cfg: Config, repo: Path) -> str:
     """Read the open issues that carry `issues.sync_label` (every open issue for `*`) into `backlog_state.json`;
     returns the note the board shows ("" when all is well). It never raises: when `gh` fails, the last list stays
-    and the note says why."""
+    and the note says why. On an Azure Boards tracker it reads the work items `azure_boards.sync_tag` selects instead
+    (`_sync_boards`)."""
     repo = Path(repo)
+    if _boards(cfg):
+        return _sync_boards(cfg, repo)
     label = cfg.issues.sync_label
     if not label:
         if _load_state(repo).get("issues_label"):
@@ -623,8 +714,13 @@ def sync_issues(cfg: Config, repo: Path) -> str:
 
 
 def _synced(cfg: Config, state: dict) -> list[dict]:
-    """The cached issues, while they were read for the current `issues.sync_label` and their lane still exists."""
-    label = cfg.issues.sync_label
+    """The cached issues, while they were read for the current `issues.sync_label` (on Azure Boards, for the current
+    filter: `boards_sync.cache_key`) and their lane still exists. Every field is checked again as untrusted input."""
+    boards = _boards(cfg)
+    if boards:
+        label = boards_sync.cache_key(cfg.azure_boards) if cfg.azure_boards.sync_tag else ""
+    else:
+        label = cfg.issues.sync_label
     if not label or state.get("issues_label") != label or not isinstance(state.get("issues"), list):
         return []
     out = []
@@ -632,14 +728,22 @@ def _synced(cfg: Config, state: dict) -> list[dict]:
         if not (isinstance(entry, dict) and isinstance(entry.get("number"), str) and entry.get("lane") in cfg.lanes):
             continue
         url = entry.get("url")
-        match = ISSUE_URL.fullmatch(url) if isinstance(url, str) else None
+        if boards:
+            match = boards_sync.WEB_URL.fullmatch(url) if isinstance(url, str) and len(url) <= boards_sync.URL_MAX else None
+        else:
+            match = ISSUE_URL.fullmatch(url) if isinstance(url, str) else None
         blocked_by, blocks = _cached_refs(entry.get("blocked_by")), _cached_refs(entry.get("blocks"))
         complete = blocked_by is not None and blocks is not None and entry.get("deps_complete") is True
         cached_note = entry.get("deps_note")
-        out.append({**entry, "url": url if match and match.group(1) == entry["number"] else "",
-                    "title": _clean_title(entry.get("title")), "blocked_by": blocked_by or [], "blocks": blocks or [],
-                    "deps_complete": complete,
-                    "deps_note": "" if complete else cached_note if cached_note in UNKNOWN_REASONS else UNKNOWN_CACHE})
+        checked = {**entry, "url": url if match and match.group(1) == entry["number"] else "",
+                   "title": _clean_title(entry.get("title")), "blocked_by": blocked_by or [], "blocks": blocks or [],
+                   "deps_complete": complete,
+                   "deps_note": "" if complete else cached_note if cached_note in UNKNOWN_REASONS else UNKNOWN_CACHE}
+        if boards:
+            claim = entry.get("claim")
+            checked["epic"] = entry.get("epic") is True
+            checked["claim"] = None if claim is None else boards_sync.cached_claim(claim)
+        out.append(checked)
     return out
 
 
@@ -756,21 +860,21 @@ def _issue_blocker(number: str, pic: dict) -> str | None:
     item = _issue_item(number, pic)
     if item is not None:
         if item.status == "dropped":
-            return f"issue #{number} is the dropped item {item.id}"
-        return f"issue #{number} is item {item.id}: start module:{item.id} instead"
+            return f"{_ref(number, pic)} is the dropped item {item.id}"
+        return f"{_ref(number, pic)} is item {item.id}: start module:{item.id} instead"
     for run in pic["runs"]:
         if str((run.state.get("params") or {}).get("issue") or "") != number:
             continue
         if run.state["status"] not in TERMINAL:
-            return f"issue #{number} already has a live run ({run.id})"
+            return f"{_ref(number, pic)} already has a live run ({run.id})"
         if run.state["status"] == "done":
-            return f"issue #{number} already has a run ({run.id}) whose pull request is open"
+            return f"{_ref(number, pic)} already has a run ({run.id}) whose pull request is open"
     for item in pic["book"].cards():
         if item.status in LIVE and item.params.get("issue") == number:
-            return f"issue #{number} is already card:{item.id}"
-    module = ISSUE_MODULE.format(number=number)
+            return f"{_ref(number, pic)} is already card:{item.id}"
+    module = _module_of(number, pic)
     if any(n.id == module for n in pic["nodes"]):
-        return f"issue #{number} is module {module}: start module:{module} instead"
+        return f"{_ref(number, pic)} is module {module}: start module:{module} instead"
     return None
 
 
@@ -962,6 +1066,27 @@ def _claim_detail(fields: dict) -> str:
     return f"claimed by {fields['by']} ({fields['status']}, run {fields['run']}{stale})"
 
 
+def _taken_card(cfg: Config, entry: dict | None, now: datetime) -> tuple[str, dict]:
+    """`(note, extra keys)` of a synced issue's card that someone else holds. GitHub: `TAKEN`. Azure Boards with
+    claims off: `TAKEN_BOARDS` (the tag is a plain marker). With claims on, the tag is a claim: the cached progress
+    comment's owner, run, phase and update time, its age and whether it is stale (never, with no readable time),
+    or the unknown owner when the entry has no claim. `age_s` and `stale` are computed here, never cached."""
+    if not _boards(cfg):
+        return TAKEN, {}
+    if not cfg.backlog.claims:
+        return TAKEN_BOARDS, {}
+    claim = (entry or {}).get("claim") or boards_sync.UNKNOWN_CLAIM
+    by, run, phase, updated = claim["by"], claim["run"], claim["phase"], claim["updated"]
+    age = claims_boards.age_s(updated, now)
+    stale = claims_boards.is_stale(updated, cfg.backlog.claim_stale_h, now)
+    if by == claims_boards.UNKNOWN and run == "":
+        note = "taken by unknown owner (no agentflow progress comment)"
+    else:
+        note = f"taken by {by}: run {run}, phase {phase}, updated {updated}" + (", stale" if stale else "")
+    return note, {"by": by, "run": run, "phase": phase, "updated": updated,
+                  "age_s": None if age is None else round(age), "stale": stale}
+
+
 def _startable(item: BacklogItem | None, lane: str | None) -> bool:
     """Whether a backlog item belongs to the module lane (an item with no `lane:` does)."""
     return item is None or not item.lane or item.lane == lane
@@ -992,7 +1117,7 @@ def _picture(cfg: Config, repo: Path) -> dict:
     state = _load_state(repo)
     merged = {k: v for k, v in (state.get("merged") or {}).items() if isinstance(k, str)}
     pic = {"runs": runs, "nodes": nodes, "entries": entries, "book": book, "state": state,
-           "claims": _cached_claims(cfg, state),
+           "claims": _cached_claims(cfg, state), "boards": _boards(cfg), "claims_on": bool(cfg.backlog.claims),
            "issues": _synced(cfg, state), "file_items": {i.id: i for i in file_items},
            "dropped": [{"id": i.id, "title": i.title} for i in file_items if i.status == "dropped"],
            "file_note": _file_note(problems), "backlog_sha256": digest}
@@ -1010,7 +1135,7 @@ def _picture(cfg: Config, repo: Path) -> dict:
         issues.append({"number": entry["number"], "blocked_by": entry["blocked_by"],
                        "deps_complete": entry["deps_complete"], "on_board": _issue_blocker(entry["number"], pic) is None,
                        "starting": record is not None and record.status == "starting",
-                       "module": item.id if item is not None else ISSUE_MODULE.format(number=entry["number"])})
+                       "module": item.id if item is not None else _module_of(entry["number"], pic)})
     pic["view"] = module_queue.dependency_view(
         nodes, entries, book.cards(), merged=merged, runs={r.id: r for r in runs}, noun=work_source.noun(cfg),
         issues=issues,
@@ -1020,11 +1145,11 @@ def _picture(cfg: Config, repo: Path) -> dict:
 
 def _module_issue(module: str, pic: dict) -> str | None:
     """The synced issue that item `module` of `backlog.yml` names, else the synced issue whose derived module
-    (`ISSUE_MODULE`) is `module`, or None."""
+    (`ISSUE_MODULE`, `ab-<N>` on Azure Boards) is `module`, or None."""
     item = pic["file_items"].get(module)
     if item is not None and item.issue is not None and any(i["number"] == str(item.issue) for i in pic["issues"]):
         return str(item.issue)
-    return next((i["number"] for i in pic["issues"] if ISSUE_MODULE.format(number=i["number"]) == module), None)
+    return next((i["number"] for i in pic["issues"] if _module_of(i["number"], pic) == module), None)
 
 
 def _deps_unknown(key: str, params: dict, pic: dict) -> str | None:
@@ -1139,6 +1264,7 @@ def snapshot(cfg: Config, repo: Path, now: datetime | None = None) -> dict:
     by_entry = {e["id"]: e for e in pic["entries"]}
     committed = pic["state"].get("committed_items")
     live_issues = {str((r.state.get("params") or {}).get("issue") or "") for r in _live_runs(pic["runs"])}
+    by_number = {i["number"]: i for i in pic["issues"]}
     taken = {i["number"] for i in pic["issues"] if i.get("in_progress") and i["number"] not in live_issues}
     for node in pic["nodes"]:
         entry = by_entry[node.id]
@@ -1158,7 +1284,7 @@ def snapshot(cfg: Config, repo: Path, now: datetime | None = None) -> dict:
         if not startable:
             card["note"] = NOT_STARTABLE.format(lane=file_item.lane)
         if "url" in card and str(file_item.issue) in taken and card["status"] != "starting":
-            card["status"], card["note"] = "taken", TAKEN
+            card["status"], card["note"] = "taken", _taken_card(cfg, by_number.get(str(file_item.issue)), now)[0]
         cards.append(card)
     for item in book.cards():
         if item.status in ("started", "removed"):
@@ -1166,21 +1292,25 @@ def snapshot(cfg: Config, repo: Path, now: datetime | None = None) -> dict:
         card = make(f"card:{item.id}", "card", item.id, item.label, item.lane, item,
                     deps=[*item.after, *item.deps], new=item.new_module is not None)
         if item.params.get("issue") in taken and card["status"] != "starting":
-            card["status"], card["note"] = "taken", TAKEN
+            card["status"], card["note"] = "taken", _taken_card(cfg, by_number.get(item.params["issue"]), now)[0]
         cards.append(card)
     for entry in pic["issues"]:
         number = entry["number"]
         if _issue_blocker(number, pic) is not None:
             continue
-        module = ISSUE_MODULE.format(number=number) if entry["lane"] == lane else None
+        module = _module_of(number, pic) if entry["lane"] == lane else None
         blockers = list(dict.fromkeys(module_queue.issue_key(r) for r in entry["blocked_by"]))
-        blocks = [{"key": module_queue.issue_key(r), "label": f"{r['repo']}#{r['number']}" if r["repo"] else f"#{r['number']}"}
-                  for r in entry["blocks"]]
-        card = make(f"issue:{number}", "issue", number, f"#{number} · {entry.get('title') or ''}".rstrip(" ·"),
-                    entry["lane"], book.issue_overlay(number), module=module, deps=blockers, issue=number,
-                    url=entry.get("url") or "", blocks=blocks)
+        blocks = [{"key": module_queue.issue_key(r),
+                   "label": f"AB#{r['number']}" if pic["boards"]
+                   else f"{r['repo']}#{r['number']}" if r["repo"] else f"#{r['number']}"} for r in entry["blocks"]]
+        label = f"{'AB' if pic['boards'] else ''}#{number} · {entry.get('title') or ''}".rstrip(" ·")
+        card = make(f"issue:{number}", "issue", number, label, entry["lane"], book.issue_overlay(number), module=module,
+                    deps=blockers, issue=number, url=entry.get("url") or "", blocks=blocks,
+                    **({"epic": entry.get("epic") is True} if pic["boards"] else {}))
         if number in taken and card["status"] != "starting":
-            card["status"], card["note"] = "taken", TAKEN
+            card["status"] = "taken"
+            card["note"], fields = _taken_card(cfg, entry, now)
+            card.update(fields)
         if work_source.kind(cfg) == "backlog":
             # not while a start here is in flight, someone else works on it (the label, or a claim on `issue-<N>`):
             # that run appends `issue-<N>` itself; nor when an item already has that id
@@ -1224,7 +1354,7 @@ def snapshot(cfg: Config, repo: Path, now: datetime | None = None) -> dict:
         "backlog_note": pic["file_note"],
         "backlog_sha256": pic["backlog_sha256"],
         "sync_note": pic["state"].get("sync_note") or "",
-        "issues_note": pic["state"].get("issues_note") or "" if cfg.issues.sync_label else "",
+        "issues_note": pic["state"].get("issues_note") or "" if sync_on(cfg) else "",
         "alerts_note": pic["state"].get("alerts_note") or "" if _alerts_on(cfg) else "",
         "remote_claims": [_remote_card(cfg, i, c, pic, lane, now) for i, c in remote.items()],
         "claims_note": _claims_note(cfg, pic["state"]),
