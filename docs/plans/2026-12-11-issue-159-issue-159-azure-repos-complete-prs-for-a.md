@@ -325,7 +325,7 @@ Run: the Step 2 command plus `agentflow/tests/test_azure_ci_run.py`. Expected: P
   - `REFUSED_TO_COMPLETE = "Azure Repos refused to complete the pull request: {word}."` (C7), `word` in `conflicts`, `rejectedByPolicy`, `failure`, `abandoned`, `head moved`, `refused`.
   - `MergeTimeout` text: `"The pull request did not complete in time."` (the lane writes the stop text, C7).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - `test_merge_sends_exactly_the_completion_body` (parametrized `merge`/`squash`/`rebase`): `ado_state.completions[-1] == {"status": "completed", "lastMergeSourceCommit": {"commitId": sha.lower()}, "completionOptions": {"mergeStrategy": STRATEGIES[m], "deleteSourceBranch": False, "bypassPolicy": False, "transitionWorkItems": False, **({"mergeCommitMessage": "t (!7)\n\ntrailer"} if m != "rebase" else {})}}`; no `autoCompleteSetBy` key anywhere.
 - `test_merge_refuses_bad_input_before_any_request` (parametrized: method `"octopus"`, sha `"abc"`, number `0`/`True`/`"7"`, title `None`, trailer `3`): `ValueError`, `ado.requests == []`, `token_calls == 0`.
@@ -338,18 +338,18 @@ Run: the Step 2 command plus `agentflow/tests/test_azure_ci_run.py`. Expected: P
 - `test_merge_poll_read_failures_are_still_queued` (D17): `ado.once` 500, a dropped connection and a 401 on the PR GET after the `PATCH`, then `completed` → returns; reads failing until the end → the cancel and `MergeTimeout`.
 - `test_merge_texts_hold_no_token_or_reply`: every raised text is one of the fixed ones; `fake_ado.leaks(str(exc))` is false.
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_azure.py --import-mode=prepend -q`
 Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement** section 3 and 4. Validation order: method, sha (`_SHA`), number (positive non-bool `int`), title/trailer (`str`) — all before `_open`. The `PATCH` path is `["git", "repositories", repo_id, "pullrequests", str(pr_id)]`; any `AdoError` → `HostError(REFUSED_TO_COMPLETE.format(word="refused"))`. Poll: `poll = float(self._cfg.ci.get("poll_s", 0) or 0)`, `limit = float(self._cfg.ci["timeout_min"]) * 60`, `start = time.monotonic()` after the accepted `PATCH`; each loop sleeps `poll` then reads (`AdoError` → continue); a reply that fails `_merge_state_of`'s checks raises as today (`AdoError("refused")`). Order of checks per section 3. The withdrawal catches `AdoError` and returns `False`.
+- [x] **Step 3: Implement** section 3 and 4. Validation order: method, sha (`_SHA`), number (positive non-bool `int`), title/trailer (`str`) — all before `_open`. The `PATCH` path is `["git", "repositories", repo_id, "pullrequests", str(pr_id)]`; any `AdoError` → `HostError(REFUSED_TO_COMPLETE.format(word="refused"))`. Poll: `poll = float(self._cfg.ci.get("poll_s", 0) or 0)`, `limit = float(self._cfg.ci["timeout_min"]) * 60`, `start = time.monotonic()` after the accepted `PATCH`; each loop sleeps `poll` then reads (`AdoError` → continue); a reply that fails `_merge_state_of`'s checks raises as today (`AdoError("refused")`). Order of checks per section 3. The withdrawal catches `AdoError` and returns `False`.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run: the Step 2 command. Expected: PASS. `uvx ruff@0.17.4 check .`.
 
-- [ ] **Step 5: Commit** ("Complete Azure pull requests pinned to the pushed commit, and withdraw a late completion")
+- [x] **Step 5: Commit** ("Complete Azure pull requests pinned to the pushed commit, and withdraw a late completion")
 
 **Depends on:** Task 4
 

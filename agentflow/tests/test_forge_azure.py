@@ -15,7 +15,7 @@ from fake_ado import BUILD_FIRST, OTHER_USER, PROJECT_ID, REPO_ID, SENTINEL, USE
 from fake_ado import env as ado_env
 
 from agentflow import ado_auth, ado_http, azure_checks, ci_evidence, forge_azure, integrations, integrations_run, pr_fit
-from agentflow.forge import AZURE_REPOS, Check, CommitChecks, HostError, MergeState, PrRef, Remote, Requeue
+from agentflow.forge import AZURE_REPOS, Check, CommitChecks, HostError, MergeState, MergeTimeout, PrRef, Remote, Requeue
 from agentflow.forge_azure import AzureForge, forge_for
 
 TOKEN_ENV = "AGENTFLOW_ADO_TEST_PAT"
@@ -46,7 +46,9 @@ class Azure:
         self.origin = ORIGIN
         self.token_calls = 0
         self.texts: list[str] = []
-        self.cfg = SimpleNamespace(hosts=integrations.Hosts(AZURE_REPOS, "github"), merged={})
+        self.cfg = SimpleNamespace(
+            hosts=integrations.Hosts(AZURE_REPOS, "github"), merged={}, ci={"poll_s": 0, "timeout_min": 1}
+        )
 
     def forge(self) -> AzureForge:
         return forge_for(self.root, self.cfg)
@@ -958,12 +960,170 @@ def test_failed_log_never_raises_without_a_connection(azure):
 def test_unbuilt_methods(azure):
     found, wt = azure.forge(), azure.root
     for call in (
-        lambda: found.merge(wt, URL, "a" * 40, "squash", "t", 7, "trailer"),
         lambda: found.merged_branches(wt, 5),
         lambda: found.branch_merged(wt, "flow/x"),
     ):
         assert str(azure.fails(call)) == forge_azure.NOT_YET_MERGE
     assert azure.ado.requests == [] and azure.token_calls == 0
+
+
+# ------------------------------------------------------------------ merge (A5)
+
+REFUSED = forge_azure.REFUSED_TO_COMPLETE
+SHA_UP = "A" * 40
+
+
+def merge(azure: Azure, **override) -> None:
+    args = {"sha": "a" * 40, "method": "squash", "title": "t", "number": 7, "trailer": "trailer"}
+    args.update(override)
+    azure.forge().merge(azure.root, URL, args["sha"], args["method"], args["title"], args["number"], args["trailer"])
+
+
+def other_pr(azure: Azure, **fields) -> dict:
+    """The pull request as Azure would reply to a poll, with `fields` changed."""
+    return {**azure.state.prs[7], **fields}
+
+
+@pytest.mark.parametrize("method", ["merge", "squash", "rebase"])
+def test_merge_sends_exactly_the_completion_body(azure, method):
+    azure.add_pr()
+    merge(azure, sha=SHA_UP, method=method)
+    options = {
+        "mergeStrategy": azure_checks.STRATEGIES[method],
+        "deleteSourceBranch": False,
+        "bypassPolicy": False,
+        "transitionWorkItems": False,
+    }
+    if method != "rebase":
+        options["mergeCommitMessage"] = "t (!7)\n\ntrailer"
+    assert azure.state.completions == [
+        {"status": "completed", "lastMergeSourceCommit": {"commitId": "a" * 40}, "completionOptions": options}
+    ]
+    assert "autoCompleteSetBy" not in json.dumps(sent(azure, "PATCH", PR_PATH))
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"method": "octopus"},
+        {"sha": "abc"},
+        {"sha": "g" * 40},
+        {"sha": None},
+        {"number": 0},
+        {"number": True},
+        {"number": "7"},
+        {"title": None},
+        {"trailer": 3},
+    ],
+)
+def test_merge_refuses_bad_input_before_any_request(azure, override):
+    azure.add_pr()
+    with pytest.raises(ValueError):
+        merge(azure, **override)
+    assert azure.ado.requests == [] and azure.token_calls == 0
+
+
+def test_merge_other_repo_url_sends_nothing(azure):
+    azure.add_pr()
+    error = azure.fails(azure.forge().merge, azure.root, OTHER_URL, "a" * 40, "squash", "t", 7, "trailer")
+    assert str(error) == forge_azure.OTHER_REPO_URL
+    assert azure.ado.requests == [] and azure.token_calls == 0
+
+
+def test_merge_returns_on_completed(azure):
+    azure.add_pr()
+    azure.state.script_completion(7, reads=2)
+    merge(azure)
+    assert azure.paths("GET").count(PR_PATH) == 3
+    assert azure.state.prs[7]["status"] == "completed"
+
+
+@pytest.mark.parametrize("word", ["conflicts", "rejectedByPolicy", "failure"])
+def test_merge_raises_on_each_failure_word(azure, word):
+    azure.add_pr()
+    azure.state.script_completion(7, reads=1, end=word)
+    assert str(azure.fails(merge, azure)) == REFUSED.format(word=word)
+
+
+def test_merge_raises_on_an_abandoned_pull_request(azure):
+    azure.add_pr()
+    azure.ado.once("GET", PR_PATH, 200, other_pr(azure, status="abandoned"))
+    assert str(azure.fails(merge, azure)) == REFUSED.format(word="abandoned")
+
+
+def test_merge_raises_when_the_head_moved(azure):
+    azure.add_pr()
+    azure.ado.once("GET", PR_PATH, 200, other_pr(azure, lastMergeSourceCommit={"commitId": "b" * 40}))
+    assert str(azure.fails(merge, azure)) == REFUSED.format(word="head moved")
+
+
+def test_merge_checks_completed_before_the_head(azure):
+    azure.add_pr()
+    done = other_pr(azure, status="completed", lastMergeSourceCommit={"commitId": "b" * 40})
+    azure.ado.once("GET", PR_PATH, 200, done)
+    merge(azure)
+
+
+def test_merge_head_compare_is_case_blind(azure):
+    azure.add_pr()
+    queued = other_pr(azure, lastMergeSourceCommit={"commitId": SHA_UP}, mergeStatus="queued")
+    azure.ado.once("GET", PR_PATH, 200, queued)
+    merge(azure, sha="a" * 40)
+    assert azure.state.prs[7]["status"] == "completed"
+
+
+def test_merge_refused_patch_is_host_error(azure):
+    azure.add_pr()
+    azure.state.script_completion(7, refuse=409)
+    assert str(azure.fails(merge, azure)) == REFUSED.format(word="refused")
+    assert azure.paths("GET").count(PR_PATH) == 0
+
+
+@pytest.mark.parametrize("cancel", [None, 403])
+def test_merge_timeout_withdraws(azure, cancel):
+    azure.add_pr()
+    azure.cfg.ci["timeout_min"] = 0.001
+    azure.state.script_completion(7, end=None, cancel=cancel)
+    error = azure.fails(merge, azure)
+    assert isinstance(error, MergeTimeout) and str(error) == forge_azure.MERGE_TIMEOUT
+    assert error.cancelled is (cancel is None)
+    last = azure.ado.requests[-1]
+    assert (last["method"], last["path"]) == ("PATCH", PR_PATH)
+    assert json.loads(last["body"]) == {"status": "active"}
+    assert azure.state.prs[7]["status"] == "active"
+
+
+def test_merge_poll_read_failures_are_still_queued(azure):
+    azure.add_pr()
+    azure.state.script_completion(7, reads=0)
+    for status in (500, 0, 401):
+        azure.ado.once("GET", PR_PATH, status, {"message": f"down {SENTINEL}"})
+    merge(azure)  # three failed reads, then the completion is read as done
+    assert azure.paths("GET").count(PR_PATH) == 4
+
+
+def test_merge_reads_failing_to_the_end_withdraw(azure):
+    azure.add_pr()
+    azure.cfg.ci["timeout_min"] = 0.001
+    azure.ado.reply("GET", PR_PATH, 500, {"message": f"down {SENTINEL}"})
+    error = azure.fails(merge, azure)
+    assert isinstance(error, MergeTimeout) and error.cancelled is True
+    assert json.loads(azure.ado.requests[-1]["body"]) == {"status": "active"}
+
+
+def test_merge_texts_hold_no_token_or_reply(azure):
+    azure.add_pr()
+    fixed = {
+        REFUSED.format(word=word)
+        for word in ("conflicts", "rejectedByPolicy", "failure", "abandoned", "head moved", "refused")
+    } | {forge_azure.MERGE_TIMEOUT}
+    azure.state.script_completion(7, refuse=403)
+    azure.ado.once("GET", PR_PATH, 500, {"message": SENTINEL})
+    texts = [str(azure.fails(merge, azure))]
+    azure.state.script_completion(7, end="conflicts")
+    texts.append(str(azure.fails(merge, azure)))
+    assert set(texts) <= fixed
+    assert not leaks(texts)
 
 
 def test_messages_are_the_spec_texts():

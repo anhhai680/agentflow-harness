@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import time
 import urllib.parse
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import ado_auth, ado_http, azure_checks, integrations, integrations_run, layers, pr_fit
+from agentflow import ado_auth, ado_http, auto_merge, azure_checks, integrations, integrations_run, layers, pr_fit
 from agentflow.ci_evidence import _text
 from agentflow.forge import (
     AZURE_REPOS,
@@ -27,6 +28,7 @@ from agentflow.forge import (
     CommitChecks,
     HostError,
     MergeState,
+    MergeTimeout,
     Policy,
     PrRef,
     Remote,
@@ -42,6 +44,9 @@ NOT_AZURE_ORIGIN = "origin is not an Azure Repos remote, so agentflow will not c
 OTHER_REPO_URL = "That pull request URL is not one of this repository's, so agentflow will not use it."
 BODY_UNREADABLE = "The pull request description file could not be read."
 RERUN_NEEDS_PR = "On Azure Repos a build is run again through its pull request's policy, not by its check."
+REFUSED_TO_COMPLETE = "Azure Repos refused to complete the pull request: {word}."
+MERGE_TIMEOUT = "The pull request did not complete in time."
+_COMPLETION_FAILURES = ("conflicts", "rejectedByPolicy", "failure")  # a `mergeStatus` that ends a completion
 
 _SEG = r"(?!\.\.?/)(?![^/]*(?i:%(?:2f|5c)))[A-Za-z0-9._~%-]{1,128}"
 _ID = r"[1-9][0-9]{0,8}"
@@ -780,8 +785,89 @@ class AzureForge:
     def rerun(self, wt: Path, checks: Sequence[Check]) -> None:
         raise HostError(RERUN_NEEDS_PR)
 
+    # ------------------------------------------------------------------ completing a pull request (A5)
+
+    @staticmethod
+    def _complete_body(sha: str, method: str, title: str, number: int, trailer: str) -> dict:
+        """The one completion `PATCH` body: pinned to `sha`, no auto-complete, no policy bypass, no source branch
+        deletion; the commit message only when `azure_checks.merge_message` gives one."""
+        options: dict[str, object] = {
+            "mergeStrategy": azure_checks.STRATEGIES[method],
+            "deleteSourceBranch": False,
+            "bypassPolicy": False,
+            "transitionWorkItems": False,
+        }
+        message = azure_checks.merge_message(title, number, trailer, method)
+        if message is not None:
+            options["mergeCommitMessage"] = message
+        return {
+            "status": "completed",
+            "lastMergeSourceCommit": {"commitId": sha.lower()},
+            "completionOptions": options,
+        }
+
+    def _await_completion(self, conn: Connection, token: str, repo_id: str, pr_id: int, sha: str) -> bool:
+        """Poll the pull request until Azure ends the completion: True when it is `completed`, False when
+        `ci.timeout_min` passes with it still queued (a read that fails counts as still queued). A pull request that
+        is abandoned, whose head is not `sha`, or whose `mergeStatus` is a failure word raises."""
+        poll = float(self._cfg.ci.get("poll_s", 0) or 0)
+        limit = float(self._cfg.ci.get("timeout_min", 0) or 0) * 60
+        start = time.monotonic()
+        while True:
+            time.sleep(poll)
+            try:
+                pr = self._read_pr(conn, token, repo_id, pr_id)
+            except ado_http.AdoError:
+                pr = None
+            if pr is not None:
+                state = self._merge_state_of(pr, pr_id)
+                if state.state == "MERGED":
+                    return True
+                word = pr.get("mergeStatus")
+                if state.state == "CLOSED":
+                    raise HostError(REFUSED_TO_COMPLETE.format(word="abandoned"))
+                if state.head != sha.lower():
+                    raise HostError(REFUSED_TO_COMPLETE.format(word="head moved"))
+                if word in _COMPLETION_FAILURES:
+                    raise HostError(REFUSED_TO_COMPLETE.format(word=word))
+            if time.monotonic() - start >= limit:
+                return False
+
+    def _withdraw(self, conn: Connection, token: str, repo_id: str, pr_id: int) -> bool:
+        """Ask Azure to drop a completion it has not finished; True when it accepted, False when it refused."""
+        try:
+            ado_http.request(
+                conn,
+                token,
+                "PATCH",
+                ["git", "repositories", repo_id, "pullrequests", str(pr_id)],
+                body={"status": "active"},
+            )
+        except ado_http.AdoError:
+            return False
+        return True
+
     def merge(self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str) -> None:
-        raise HostError(NOT_YET_MERGE)
+        """Complete the pull request, pinned to `sha`, and return when Azure says `completed`. Bad input is a
+        `ValueError` before any request. A refusal, a failed completion or a moved head is a `HostError` with a fixed
+        text; a completion still queued at `ci.timeout_min` is withdrawn and raises `MergeTimeout`."""
+        if method not in auto_merge.MERGE_METHODS:
+            raise ValueError("unknown merge method")
+        if not isinstance(sha, str) or _SHA.fullmatch(sha) is None:
+            raise ValueError("sha is not a commit")
+        if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+            raise ValueError("number is not a pull request number")
+        if not isinstance(title, str) or not isinstance(trailer, str):
+            raise ValueError("title and trailer must be text")
+        conn, token, repo_id, pr_id = self._open(url)
+        path = ["git", "repositories", repo_id, "pullrequests", str(pr_id)]
+        try:
+            ado_http.request(conn, token, "PATCH", path, body=self._complete_body(sha, method, title, number, trailer))
+        except ado_http.AdoError:
+            raise HostError(REFUSED_TO_COMPLETE.format(word="refused")) from None
+        if self._await_completion(conn, token, repo_id, pr_id, sha):
+            return
+        raise MergeTimeout(MERGE_TIMEOUT, self._withdraw(conn, token, repo_id, pr_id))
 
     def merged_branches(self, wt: Path, limit: int) -> set[str]:
         raise HostError(NOT_YET_MERGE)
