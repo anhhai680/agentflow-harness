@@ -452,7 +452,7 @@ WHERE [System.TeamProject] = @project
 ORDER BY [Microsoft.VSTS.Common.StackRank], [System.Id]
 ```
 
-then one batch `POST wit/workitemsbatch` (at most 200 ids, the same `ISSUES_MAX`) for `System.Title`,
+then one batch `POST wit/workitemsbatch` (at most 100 ids, the same `ISSUES_MAX`) for `System.Title`,
 `System.WorkItemType`, `System.State`, `System.Tags`, `System.AssignedTo`, `System.Parent`, with
 `$expand=relations` for predecessors. Items whose state is in category `Completed` or `Removed` are dropped, as closed
 issues are today. Each item becomes a card:
@@ -469,8 +469,9 @@ A failure leaves the last list and sets the note ("Azure Boards not updated: …
 #### 4b. Importing into `backlog.yml`
 
 For a `backlog` pack, `agentflow backlog import --from azure-boards [--dry-run]` writes one item per synced work item
-(`id: ab-<n>`, `title`, `lane`, `issue: <n>`, `depends_on` from predecessors that are also imported), through the same
-`backlog_writes` path the other imports use. `issue:` keeps its name: in a pack, it means "the item number in this
+(`id: ab-<n>`, `title`, `lane`, `issue: <n>`, `depends_on` from predecessors that are also imported), in one
+sha-checked write to the work tree's `backlog.yml` (`backlog_file.append_items`), which never commits, like the other
+imports and `add_issue_item` (not `backlog_writes`, which commits a run's own edits). `issue:` keeps its name: in a pack, it means "the item number in this
 pack's tracker". An item whose number already appears is skipped. Import is one-shot; the cards above are the live view.
 
 #### 4c. `--issue N` (intake)
@@ -696,7 +697,7 @@ The changed and new modules touch `agents.py`-adjacent environment handling (`ru
 | **A4** Azure Repos: CI | `checks`, `checks_at` (`ci_evidence`), `failed_log`, `rerun`, the conflict path | The CI fix loop and `verify.evidence: ci` pass on the fake server |
 | **A5** Azure Repos: merge and keep mergeable | `merge` (async completion), `sync-prs`, worktree cleanup, `merged_branches` | `ci.auto_merge` and `keep_mergeable` work on the fake server (shipped, 3.67) |
 | **A6** Azure Boards: one work item | `--issue N` intake, `mark`/`link`/`release`, `AB#N`, the work item claim and its progress comment (`claims_boards.py`, `claim_sync.py` choosing the place), `backlog release --work-item N` | A run from a user story claims it, moves it to Active, keeps one progress comment current through every phase and links the PR; a second Start is refused; removing the tag stops the run as `claim_lost` (shipped, 3.68) |
-| **A7** Azure Boards: the Backlog | card sync, lanes, epics, predecessors, taken-elsewhere with owner/phase/stale from the progress comment, `backlog import --from azure-boards`, `init`/`detect` for `azure-pipelines.yml` | Stories appear as cards and start runs; import writes `backlog.yml` |
+| **A7** Azure Boards: the Backlog | card sync, lanes, epics, predecessors, taken-elsewhere with owner/phase/stale from the progress comment, `backlog import --from azure-boards`, `init`/`detect` for `azure-pipelines.yml` | Stories appear as cards and start runs; import writes `backlog.yml` (shipped, 3.69) |
 | **A8** findings and polish | residual findings as work items, repository badges, playbook §19 "Azure DevOps" | Playbook and doctor cover a mixed workspace end to end |
 | **A9** Entra tokens | `token: az_cli`: a short-lived Microsoft Entra token from `az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798`, fetched per call batch, never cached on disk; `git_auth: pat` uses it too | A connection works in an organization that restricts PAT creation |
 
@@ -820,4 +821,6 @@ fallback.
 
 Check 2 doesn't block approval: it concerns only hand-written items (D21), D13 already gives them branch claims, and the probe can only relax that later.
 Approved 2026-12-09. Plan A1 (the seams, GitHub only) with `writing-plans`. Run check 2 by hand any time before
-A7 (the Backlog, where claims start to matter) and record the result here.
+A7 (the Backlog, where claims start to matter) and record the result here. A7 has shipped (3.69) with check 2 still
+open: hand-written items keep branch claims, `validate` errors on a non-`branch` `claim_ref` on Azure Repos, and
+`doctor`'s `ado claims branch` and `ado claims policy` rows show whether those pushes can work.

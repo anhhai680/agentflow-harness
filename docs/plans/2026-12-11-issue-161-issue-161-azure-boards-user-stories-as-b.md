@@ -865,12 +865,12 @@ def test_scope_touches_pure(): ...                         # None/str/list of ju
 
 **Interfaces:** none.
 
-- [ ] **Step 1:** `CHANGELOG.md` `## [Unreleased]`: `Added` — Azure Boards work items as Backlog cards
+- [x] **Step 1:** `CHANGELOG.md` `## [Unreleased]`: `Added` — Azure Boards work items as Backlog cards
   (`azure_boards.sync_tag` and six more keys), `backlog import --from azure-boards`, Azure Pipelines gate proposals,
   the `ado claims branch`/`ado claims policy`/`ado boards` doctor rows; `Changed` — `validate` errors when
   `backlog.claim_ref` is not `branch` on an Azure Repos forge with claims on and a `backlog` work source.
-- [ ] **Step 2:** Bump `pyproject.toml` and `pack.ENGINE_VERSION` to the next minor past `main`, rename `[Unreleased]` to `## [<version>] - <today>` and open a fresh `## [Unreleased]`.
-- [ ] **Step 3: Run** — `PYTEST agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_explain_golden.py` → PASS; `bin/agentflow validate` → `0 warnings`; `uvx ruff@0.17.4 check .` → `All checks passed!`
-- [ ] **Step 4: Commit** — `git commit -m "Document Azure Boards cards and import, and release them"`
+- [x] **Step 2:** Bump `pyproject.toml` and `pack.ENGINE_VERSION` to the next minor past `main`, rename `[Unreleased]` to `## [<version>] - <today>` and open a fresh `## [Unreleased]`.
+- [x] **Step 3: Run** — `PYTEST agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_explain_golden.py` → PASS; `bin/agentflow validate` → `0 warnings`; `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 4: Commit** — `git commit -m "Document Azure Boards cards and import, and release them"`
 
 **Depends on:** Task 1, Task 2, Task 3, Task 4, Task 5, Task 6, Task 7, Task 8, Task 9, Task 10, Task 11, Task 12, Task 13, Task 14

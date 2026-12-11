@@ -7,6 +7,19 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.69] - 2026-12-11
+
+### Added
+
+- Azure Boards work items as Backlog cards: with `azure_boards.sync_tag` set (and six more keys: `types`, `type_lanes`, `tag_lanes`, `area_path`, `team`, `iteration`), the Backlog refresh reads the tagged work items and shows each as a card, with its claim state, that a Start takes like any issue (#161).
+- `agentflow backlog import --from azure-boards` writes the tagged work items into `backlog.yml` as items, with their predecessors as dependencies, through one sha-checked write that never commits (#161).
+- Azure Pipelines gate proposals: `agentflow init` and `detect` read `azure-pipelines.yml` and propose its script steps as gates, as they do a GitHub workflow's (#161).
+- `doctor` rows `ado claims branch`, `ado claims policy` and `ado boards`: whether claim branches can be pushed, whether a branch policy blocks them, and whether the Boards queries and permissions the cards need work (#161).
+
+### Changed
+
+- `validate` errors when `backlog.claim_ref` is not `branch` on an Azure Repos forge with claims on and a `backlog` work source; `agentflow init` on Azure Repos writes `claim_ref: branch` (#161).
+
 ## [3.68] - 2026-12-11
 
 ### Changed
