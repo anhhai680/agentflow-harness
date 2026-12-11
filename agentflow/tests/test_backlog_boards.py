@@ -274,3 +274,134 @@ def test_no_sentinel_after_sync(flow_repo, ado, monkeypatch):
     root = Path(os.environ["XDG_STATE_HOME"])
     files = [p.read_bytes().decode("utf-8", "replace") for p in root.rglob("*") if p.is_file()]
     assert not leaks(snap, *files)
+
+
+# ---------------------------------------------------------------------------------- starting a Boards card (task 8)
+
+
+def started(flow_repo, key="issue:7"):
+    """`begin_start` then `run_start` with a spawn that starts the run through `pipeline.start`, as the real one does."""
+    from agentflow.pipeline import RunOptions, start
+
+    job = backlog.begin_start(flow_repo.cfg, flow_repo.root, key)
+    seen = []
+
+    def spawn(repo, lane, params, **kw):
+        seen.append((lane, dict(params)))
+        return start(flow_repo.cfg, repo, lane, params, RunOptions()).id
+
+    return job, backlog.run_start(flow_repo.cfg, flow_repo.root, job, spawn=spawn), seen
+
+
+def fresh(flow_repo, ado, monkeypatch, extra=None, **items):
+    state = rig(flow_repo, ado, monkeypatch, extra)
+    for number, kw in items.items():
+        state.add_item(int(number.lstrip("n")), **kw)
+    backlog.sync_issues(flow_repo.cfg, flow_repo.root)
+    return state
+
+
+def test_card_start_runs_a6_flow(flow_repo, ado, monkeypatch):  # acceptance 1
+    state = fresh(flow_repo, ado, monkeypatch, n7={})
+    job, run_id, seen = started(flow_repo)
+    assert job.label == "AB#7" and job.params == {"issue": "7", "module": "ab-7"}
+    assert seen == [("feature", {"issue": "7", "module": "ab-7"})]
+    assert run_id is not None
+    assert state.items[7]["fields"]["System.Tags"] == tag_of(flow_repo)
+    assert len(state.posts) == 1 and state.posts[0][0] == 7
+    assert job.new_module is None or job.new_module["responsibility"] == "Azure Boards work item AB#7"
+
+
+def test_taken_card_start_refused_with_a6_text(flow_repo, ado, monkeypatch):
+    state = fresh(flow_repo, ado, monkeypatch, n7={})
+    state.items[7]["fields"]["System.Tags"] = tag_of(flow_repo)
+    note_progress(state, 7)
+    backlog.sync_issues(flow_repo.cfg, flow_repo.root)
+    with pytest.raises(backlog.Refused) as refused:
+        backlog.begin_start(flow_repo.cfg, flow_repo.root, "issue:7")
+    assert str(refused.value) == (f"AB#7 is taken by Lee Dana: run {RUN_ID}, phase build, updated 2026-12-11 14:20 UTC "
+                                  "(agentflow backlog release --work-item 7 frees it)")
+    assert state.patches == [] and state.posts == []
+
+
+def test_unknown_owner_start_refused(flow_repo, ado, monkeypatch):
+    state = fresh(flow_repo, ado, monkeypatch, n7={})
+    state.items[7]["fields"]["System.Tags"] = tag_of(flow_repo)
+    backlog.sync_issues(flow_repo.cfg, flow_repo.root)
+    with pytest.raises(backlog.Refused) as refused:
+        backlog.begin_start(flow_repo.cfg, flow_repo.root, "issue:7")
+    assert str(refused.value) == ("AB#7 is taken by unknown owner (no agentflow progress comment); "
+                                  "agentflow backlog release --work-item 7 frees it")
+
+
+def test_claims_off_taken_start_refused_with_the_tag_text(flow_repo, ado, monkeypatch):
+    state = fresh(flow_repo, ado, monkeypatch, CLAIMS_OFF, n7={})
+    state.items[7]["fields"]["System.Tags"] = tag_of(flow_repo)
+    backlog.sync_issues(flow_repo.cfg, flow_repo.root)
+    with pytest.raises(backlog.Refused) as refused:
+        backlog.begin_start(flow_repo.cfg, flow_repo.root, "issue:7")
+    assert str(refused.value) == f"AB#7 {backlog.TAKEN_BOARDS}"
+
+
+def test_taken_now_refuses_closed_and_blocked(flow_repo, ado, monkeypatch):  # acceptance 4
+    state = fresh(flow_repo, ado, monkeypatch, n7={}, n8={})
+    cfg, root = flow_repo.cfg, flow_repo.root
+    assert backlog._taken_now(cfg, root, "7") is None
+    state.items[7]["fields"]["System.State"] = "Closed"
+    assert backlog._taken_now(cfg, root, "7") == "AB#7 is closed on Azure Boards"
+    state.add_item(5)
+    state.add_item(6, state="Closed")
+    state.add_item(4)
+    state.items[8]["relations"] = [relation(PRED, 5), relation(PRED, 6), relation(PRED, 4)]
+    assert backlog._taken_now(cfg, root, "8") == "AB#8 is blocked: runs after AB#5 (open), AB#4 (open)"
+
+
+def test_taken_now_leaves_tagged_to_take_with_claims_on(flow_repo, ado, monkeypatch):
+    state = fresh(flow_repo, ado, monkeypatch, n7={})
+    state.items[7]["fields"]["System.Tags"] = f"Other; {tag_of(flow_repo).upper()}"
+    assert backlog._taken_now(flow_repo.cfg, flow_repo.root, "7") is None
+
+
+def test_taken_now_tag_folded_claims_off(flow_repo, ado, monkeypatch):  # review focus 5
+    state = fresh(flow_repo, ado, monkeypatch, CLAIMS_OFF, n7={})
+    state.items[7]["fields"]["System.Tags"] = f"Other; {tag_of(flow_repo).upper()}"
+    assert backlog._taken_now(flow_repo.cfg, flow_repo.root, "7") == f"AB#7 {backlog.TAKEN_BOARDS}"
+
+
+def test_taken_now_failed_read_is_none(flow_repo, ado, monkeypatch):
+    state = fresh(flow_repo, ado, monkeypatch, n7={})
+    state.items[7]["fields"]["System.State"] = "Closed"
+    state.fail("GET", "wit/workitems", 503, times=3)
+    assert backlog._taken_now(flow_repo.cfg, flow_repo.root, "7") is None
+
+
+def test_add_issue_item_writes_ab_id(flow_repo, ado, monkeypatch):
+    import hashlib
+
+    from conftest import run_git
+
+    fresh(flow_repo, ado, monkeypatch, {"work_source": {"kind": "backlog", "path": None}}, n7={"title": "Login with SSO"})
+    (flow_repo.root / "backlog.yml").write_text("version: 1\nitems:\n  - {id: other, title: Other, status: ready}\n",
+                                                encoding="utf-8")
+    run_git(flow_repo.root, "add", "-A")
+    run_git(flow_repo.root, "commit", "-q", "-m", "backlog")
+    sha = hashlib.sha256((flow_repo.root / "backlog.yml").read_bytes()).hexdigest()
+    backlog.add_issue_item(flow_repo.cfg, flow_repo.root, "7", sha)
+    text = (flow_repo.root / "backlog.yml").read_text(encoding="utf-8")
+    assert "id: ab-7" in text and "issue: 7" in text and "issue-7" not in text
+    item = next(i for i in backlog.backlog_file.read(flow_repo.root / "backlog.yml")[0] if i.id == "ab-7")
+    assert (item.title, item.issue) == ("Login with SSO", 7)
+
+
+def test_issue_blocker_texts_say_ab(flow_repo, ado, monkeypatch):
+    fresh(flow_repo, ado, monkeypatch, n7={})
+    pic = backlog._picture(flow_repo.cfg, flow_repo.root)
+    assert pic["boards"] is True
+    assert backlog._issue_blocker("7", pic) is None
+    pic["file_items"]["ab-7"] = backlog.BacklogItem(id="ab-7", deps=[], title="t", lane="", status="ready", spec="",
+                                                    issue=7, notes="")
+    assert backlog._issue_blocker("7", pic) == "AB#7 is item ab-7: start module:ab-7 instead"
+    assert backlog.ref_text(flow_repo.cfg, "7") == "AB#7"
+    with pytest.raises(backlog.Refused) as refused:
+        backlog.begin_start(flow_repo.cfg, flow_repo.root, "issue:99")
+    assert str(refused.value).startswith("AB#99 is not open")

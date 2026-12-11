@@ -275,7 +275,7 @@ def _label_of_run(run: Run) -> str:
     if params.get("module"):
         return str(params["module"])
     if params.get("issue"):
-        return f"issue #{params['issue']}"
+        return _ref(str(params["issue"]), {"boards": run.state.get("tracker") == BOARDS})
     if params.get("alert"):
         return f"alert #{params['alert']}"
     return _one_line(str(params.get("task") or params.get("topic") or run.id), 40)
@@ -402,15 +402,16 @@ def add(cfg: Config, repo: Path, lane: str, fields: dict, after: Any = (), to_ph
                                                 finished.recorded(repo, hand_marks=work_source.hand_marks(cfg)))
                 params["module"], kind = new_module["module"], "module"
         refs = _check_after(cfg, repo, after, nodes, book)
+        ref = ref_text(cfg, str(params.get("issue") or ""))
         if "issue" in params:
-            _refuse_duplicate_issue(params["issue"], book, list_runs(repo))
+            _refuse_duplicate_issue(params["issue"], ref, book, list_runs(repo))
         if new_module is not None:
             clash = [r for r in _live_runs(list_runs(repo)) if (r.state.get("params") or {}).get("module") == params["module"]]
             if clash:
                 raise Refused(f"module {params['module']} already has a live run ({clash[0].id})")
         label = (f"{new_module['module']} — {_one_line(new_module['responsibility'], 50)}"
-                 + (f" · issue #{params['issue']}" if "issue" in params else "") if new_module
-                 else f"issue #{params['issue']}" if "issue" in params
+                 + (f" · {ref}" if "issue" in params else "") if new_module
+                 else ref if "issue" in params
                  else _one_line(params.get("task") or params.get("topic") or ""))
         ident = uuid.uuid4().hex[:8]
         log.append("item_added", by=BY, id=ident, lane=lane, kind=kind, source="form", params=params,
@@ -418,14 +419,14 @@ def add(cfg: Config, repo: Path, lane: str, fields: dict, after: Any = (), to_ph
     return Backlog.load(repo).items[ident]
 
 
-def _refuse_duplicate_issue(issue: str, book: Backlog, runs: list[Run]) -> None:
+def _refuse_duplicate_issue(issue: str, ref: str, book: Backlog, runs: list[Run]) -> None:
     for item in book.items.values():
         if item.status in LIVE and item.source == "form" and item.params.get("issue") == issue:
-            raise Refused(f"issue #{issue} is already in Backlog")
-    _refuse_starting_issue(issue, book)
+            raise Refused(f"{ref} is already in Backlog")
+    _refuse_starting_issue(issue, ref, book)
     for run in _live_runs(runs):
         if str((run.state.get("params") or {}).get("issue")) == issue:
-            raise Refused(f"issue #{issue} already has a live run ({run.id})")
+            raise Refused(f"{ref} already has a live run ({run.id})")
 
 
 def remove(cfg: Config, repo: Path, item_id: str) -> None:
@@ -885,29 +886,69 @@ def _issue_run_params(cfg: Config, lane: str, number: str, pic: dict) -> tuple[d
     params: dict = {"issue": number}
     if lane != module_queue.module_lane(cfg):
         return params, None
-    module = ISSUE_MODULE.format(number=number)
+    module = _module_of(number, pic)
     params["module"] = module
     if any(n.id == module for n in pic["nodes"]):
         if {e["id"]: e for e in pic["entries"]}[module]["status"] != "backlog":
             raise Refused(f"module {module} already has a run or is done")
         return params, None
     if work_source.kind(cfg) in ("capability_map", "backlog"):
-        return params, {"module": module, "responsibility": ISSUE_RESPONSIBILITY.format(number=number), "deps": []}
+        text = ISSUE_RESPONSIBILITY_BOARDS if pic.get("boards") else ISSUE_RESPONSIBILITY
+        return params, {"module": module, "responsibility": text.format(number=number), "deps": []}
     return params, None
 
 
-def _refuse_starting_issue(number: str, book: Backlog) -> None:
+def _refuse_starting_issue(number: str, ref: str, book: Backlog) -> None:
     """A synced issue whose start is in flight has no run yet, so only its record says it is taken here."""
     record = book.issue_overlay(number)
     if record is not None and record.status == "starting":
-        raise Refused(f"issue #{number} is starting from its synced card")
+        raise Refused(f"{ref} is starting from its synced card")
+
+
+def _waiting_on(repo: Path, refs: list[dict]) -> list[dict]:
+    """The `refs` (a blocker's `{"number", "state", "repo"}`) that are not done: still open, or closed with a run here
+    whose pull request is not merged."""
+    state = _load_state(repo)
+    runs = {r.id: r for r in list_runs(repo)}
+    merged = {k: v for k, v in (state.get("merged") or {}).items() if isinstance(k, str)}
+    return [ref for ref in refs if not module_queue.issue_ref_done(ref, runs, merged)]
+
+
+def _taken_now_boards(cfg: Config, repo: Path, number: str) -> str | None:
+    """`_taken_now` on Azure Boards (D14): the work item itself, read at the moment of starting. Closed; tagged with
+    the in-progress tag while claims are off (with claims on, A6's `take` refuses a tagged item with the holder's name
+    and handles a race); its Predecessors unreadable; or a Predecessor not done. None when it is free or Azure Boards
+    can't say (a failed read: the cached decision stands)."""
+    if not cfg.azure_boards.sync_tag or integrations_run.azure_off(cfg):
+        return None
+    from agentflow import tracker_azure  # here: a repository with Azure DevOps off never loads the client
+
+    ref = f"AB#{number}"
+    try:
+        status = tracker_azure.for_config(repo, cfg).status(number)
+    except (HostError, OSError, ValueError, RecursionError):
+        return None  # the run's own start asks again and stops on a real failure
+    if status.closed:
+        return f"{ref} is closed on Azure Boards"
+    tag = boards_sync.fold(cfg.azure_boards.in_progress_tag)
+    if not cfg.backlog.claims and tag and any(boards_sync.fold(found) == tag for found in status.tags):
+        return f"{ref} {TAKEN_BOARDS}"
+    if status.deps_note:
+        return f"{ref}: its dependencies could not be read: {status.deps_note}"
+    waiting = _waiting_on(repo, list(status.blocked_by))
+    if waiting:  # numbers and a state word only: never a title
+        return f"{ref} is blocked: runs after " + ", ".join(f"AB#{blocker['number']} (open)" for blocker in waiting)
+    return None
 
 
 def _taken_now(cfg: Config, repo: Path, number: str) -> str | None:
     """Why issue `number` can't start, asked of GitHub at the moment of starting (the board's list can be a minute
     old): it was closed, someone put the in-progress label on it, or an issue it runs after is not done. None when
     it is free or GitHub can't say (a failed call: the cached decision stands). An old `gh` with no `blockedBy` is
-    asked once more for the state and labels alone, and the cached decision on the blockers stands."""
+    asked once more for the state and labels alone, and the cached decision on the blockers stands. On Azure Boards
+    it asks the work item itself (`_taken_now_boards`)."""
+    if _boards(cfg):
+        return _taken_now_boards(cfg, repo, number)
     if not cfg.issues.sync_label:
         return None
     try:
@@ -934,9 +975,7 @@ def _taken_now(cfg: Config, repo: Path, number: str) -> str | None:
     refs, note = _parse_refs(reply.get("blockedBy"), here)
     if note:
         return f"issue #{number}: its dependencies could not be read: {note}"
-    runs = {r.id: r for r in list_runs(repo)}
-    merged = {k: v for k, v in (state.get("merged") or {}).items() if isinstance(k, str)}
-    waiting = [ref for ref in refs if not module_queue.issue_ref_done(ref, runs, merged)]
+    waiting = _waiting_on(repo, refs)
     if waiting:  # a number, a repository name and a state word only: never a title
         names = ", ".join(f"{ref['repo']}#{ref['number']} (open)" if ref["repo"] else f"issue #{ref['number']} (open)"
                           for ref in waiting)
@@ -945,10 +984,16 @@ def _taken_now(cfg: Config, repo: Path, number: str) -> str | None:
 
 
 def _refuse_taken(number: str, pic: dict) -> None:
+    """Refuse a synced issue that carries the in-progress marker with no live run here. On Azure Boards, with claims
+    on, the refusal is A6's: the holder from the cached progress comment (or the unknown owner)."""
     entry = next((i for i in pic["issues"] if i["number"] == number), None)
     if entry is not None and entry.get("in_progress") and not any(
             str((r.state.get("params") or {}).get("issue") or "") == number for r in _live_runs(pic["runs"])):
-        raise Refused(f"issue #{number} {TAKEN}")
+        if not pic.get("boards"):
+            raise Refused(f"issue #{number} {TAKEN}")
+        if pic.get("claims_on"):
+            raise Refused(claims_boards.held_text(number, entry.get("claim") or boards_sync.UNKNOWN_CLAIM))
+        raise Refused(f"AB#{number} {TAKEN_BOARDS}")
 
 
 NOTE_MAX = 300
@@ -1178,7 +1223,7 @@ def _label_of(key: str, pic: dict) -> str:
         run = next((r for r in pic["runs"] if r.id == name), None)
         return _label_of_run(run) if run else name
     if kind == "issue":
-        return f"issue #{name}"
+        return _ref(name, pic)
     if kind == "alert":
         return f"alert #{name}"
     return name
@@ -1871,30 +1916,32 @@ def add_issue_item(cfg: Config, repo: Path, number: str, sha: str) -> str:
         raise Refused(NEEDS_BACKLOG.format(noun=work_source.noun(cfg)))
     path = _backlog_path(cfg, repo)
     number = str(int(number))
-    item_id = ISSUE_MODULE.format(number=number)
+    item_id = issue_module(cfg, number)
+    ref = ref_text(cfg, number)
     with _FILE_LOCK:
         pic = _picture(cfg, repo)
         entry = next((i for i in pic["issues"] if i["number"] == number), None)
         if entry is None:
-            raise Refused(f"issue #{number} is not a synced issue")
+            raise Refused(f"{ref} is not a synced issue")
         if entry["lane"] != module_queue.module_lane(cfg):
-            raise Refused(f"issue #{number} is not in the module lane ({entry['lane']}): only a module-lane issue "
+            raise Refused(f"{ref} is not in the module lane ({entry['lane']}): only a module-lane issue "
                           "becomes an item")
         named = _issue_item(number, pic)
         if named is not None:
-            raise Refused(f"issue #{number} is already the item {named.id}")
+            raise Refused(f"{ref} is already the item {named.id}")
         if item_id in pic["file_items"]:
             raise Refused(f"an item has the id {item_id} already: it names another issue")
         blocker = _issue_blocker(number, pic)
         if blocker is not None:
             raise Refused(blocker)
-        _refuse_starting_issue(number, pic["book"])
+        _refuse_starting_issue(number, _ref(number, pic), pic["book"])
         _refuse_taken(number, pic)
         claim = _shown_claims(pic, pic["claims"]).get(item_id)
         if claim is not None:
             raise Refused(f"{item_id} is claimed by {claim.by or 'another machine'}: its run appends the item")
         title = _clean_title(entry.get("title"))[: backlog_file.TITLE_MAX].strip()
-        item = BacklogItem(id=item_id, deps=[], title=title or ISSUE_RESPONSIBILITY.format(number=number),
+        responsibility = (ISSUE_RESPONSIBILITY_BOARDS if pic["boards"] else ISSUE_RESPONSIBILITY).format(number=number)
+        item = BacklogItem(id=item_id, deps=[], title=title or responsibility,
                            lane=entry["lane"], status="backlog", spec="", issue=int(number), notes="")
         return backlog_file.append_item(path, item, expect_sha=sha)
 
@@ -1999,22 +2046,24 @@ def begin_start(cfg: Config, repo: Path, key: str, confirm: bool = False) -> Sta
             if number is not None:
                 unknown = _deps_unknown(f"module:{name}", {}, pic)
                 if unknown:
-                    raise Refused(f"issue #{number}: its dependencies could not be read: {unknown}")
+                    raise Refused(f"{_ref(number, pic)}: its dependencies could not be read: {unknown}")
                 _refuse_taken(number, pic)
                 params["issue"] = number  # so the run marks the issue and its PR closes it
         elif kind == "issue":
             entry = next((i for i in pic["issues"] if i["number"] == name), None)
             if entry is None:
-                label = cfg.issues.sync_label
+                label = cfg.azure_boards.sync_tag if pic["boards"] else cfg.issues.sync_label
+                word = "tag" if pic["boards"] else "label"
+                everything = boards_sync.ALL_ITEMS if pic["boards"] else ALL_ISSUES
                 raise Refused(("issue sync is off" if not label else
-                               f"issue #{name} is not open as of the last refresh" if label == ALL_ISSUES else
-                               f"issue #{name} is not open with the {label!r} label as of the last refresh"))
+                               f"{_ref(name, pic)} is not open as of the last refresh" if label == everything else
+                               f"{_ref(name, pic)} is not open with the {label!r} {word} as of the last refresh"))
             blocker = _issue_blocker(name, pic)
             if blocker is not None:
                 raise Refused(blocker)
             unknown = _deps_unknown(key, {}, pic)
             if unknown:
-                raise Refused(f"issue #{name}: its dependencies could not be read: {unknown}")
+                raise Refused(f"{_ref(name, pic)}: its dependencies could not be read: {unknown}")
             _refuse_taken(name, pic)
             item_lane = entry["lane"]
             item = book.issue_overlay(name)
@@ -2053,9 +2102,9 @@ def begin_start(cfg: Config, repo: Path, key: str, confirm: bool = False) -> Sta
         if kind == "card" and params.get("issue"):
             unknown = _deps_unknown(key, params, pic)
             if unknown:
-                raise Refused(f"issue #{params['issue']}: its dependencies could not be read: {unknown}")
+                raise Refused(f"{_ref(str(params['issue']), pic)}: its dependencies could not be read: {unknown}")
             _refuse_taken(str(params["issue"]), pic)
-            _refuse_starting_issue(str(params["issue"]), book)
+            _refuse_starting_issue(str(params["issue"]), _ref(str(params["issue"]), pic), book)
             if item_lane == lane and "module" not in params:  # an issue-only card in the module lane
                 extra, new_module = _issue_run_params(cfg, item_lane, str(params["issue"]), pic)
                 params.update(extra)
@@ -2077,7 +2126,7 @@ def begin_start(cfg: Config, repo: Path, key: str, confirm: bool = False) -> Sta
             ident = uuid.uuid4().hex[:8]
             if kind == "issue":
                 log.append("item_added", by=BY, id=ident, lane=item_lane, kind="issue", source="issue",
-                           params={"issue": name}, new_module=None, after=[], to_phase=None, label=f"issue #{name}")
+                           params={"issue": name}, new_module=None, after=[], to_phase=None, label=_ref(name, pic))
             elif kind == "alert":
                 log.append("item_added", by=BY, id=ident, lane=item_lane, kind="alert", source="alert",
                            params={"alert": name}, new_module=None, after=[], to_phase=None, label=f"alert #{name}")

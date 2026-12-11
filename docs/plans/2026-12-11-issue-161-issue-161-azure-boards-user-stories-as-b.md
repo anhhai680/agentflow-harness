@@ -596,7 +596,7 @@ A6's `take`; `deps_note` → `AB#N: its dependencies could not be read: <note>`;
 (`module_queue.issue_ref_done`) → `AB#N is blocked: runs after AB#M (open)[, AB#K (open)]`. Derived module `ab-<N>` and
 responsibility `ISSUE_RESPONSIBILITY_BOARDS` on Boards everywhere `ISSUE_MODULE` was formatted.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_card_start_runs_a6_flow(flow_repo, ado, monkeypatch):  # acceptance 1: begin_start("issue:7") + run_start -> run params {"issue": "7", "module": "ab-7"}, item 7 tagged, one progress comment
@@ -619,10 +619,10 @@ def test_done_reason_closed_work_item(...): ...    # Boards pack, module ab-42, 
 def test_issue_is_closed_boards_texts(...): ...    # odd reply -> (None, "Azure Boards gave no state for AB#42"); 503 -> (None, "server")
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_backlog_boards.py agentflow/tests/test_module_queue.py` → FAIL.
-- [ ] **Step 3: Implement** the rules above; `tracker_azure` imported only inside the Boards branches.
-- [ ] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_backlog.py agentflow/tests/test_next_queue.py agentflow/tests/test_claim_runs.py` → PASS. Ruff.
-- [ ] **Step 5: Commit** — `git commit -m "Start Azure Boards cards through A6's claim, on module ab-N"`
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_backlog_boards.py agentflow/tests/test_module_queue.py` → FAIL.
+- [x] **Step 3: Implement** the rules above; `tracker_azure` imported only inside the Boards branches.
+- [x] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_backlog.py agentflow/tests/test_next_queue.py agentflow/tests/test_claim_runs.py` → PASS. Ruff.
+- [x] **Step 5: Commit** — `git commit -m "Start Azure Boards cards through A6's claim, on module ab-N"`
 
 **Depends on:** Task 7
 
