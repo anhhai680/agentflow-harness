@@ -968,9 +968,15 @@ def _lookup(root: dict, dotted: str, at: str) -> Any:
     return node
 
 
+# Exact values that are data at one path, never a reference (the Boards macro for the team's current iteration).
+_LITERAL_AT: dict[str, frozenset[str]] = {"azure_boards.iteration": frozenset({boards_sync.CURRENT_ITERATION})}
+
+
 def _resolve(node: Any, path: str, root: dict, stack: tuple[str, ...], origins: dict[str, str],
              budget: list[int] | None = None, depth: int = 0) -> Any:
     """Return `node` with every `"@a.b.c"` string replaced by a copy of what it names.
+
+    The one exception is a value in `_LITERAL_AT` at its own path, which stays as written.
 
     `origins` maps the path of each reference to the path it finally points at, so steps
     pulled in through a reference keep the YAML path of where they are defined. Each reference is a fresh copy, so
@@ -984,7 +990,7 @@ def _resolve(node: Any, path: str, root: dict, stack: tuple[str, ...], origins: 
         raise ConfigError("", f"the config expands to more than {layers.MAX_EXPANDED_NODES} values through @ references")
     if depth > layers.MAX_DEPTH:
         raise ConfigError(path, f"is nested more than {layers.MAX_DEPTH} levels deep through @ references")
-    if isinstance(node, str) and node.startswith("@"):
+    if isinstance(node, str) and node.startswith("@") and node not in _LITERAL_AT.get(path, ()):
         target = node[1:]
         if target in stack:
             chain = " -> ".join((*stack, target))
@@ -4033,7 +4039,7 @@ class _Validator:
         for key, check in (("area_path", boards_sync.path_problem), ("team", boards_sync.name_problem),
                            ("iteration", boards_sync.path_problem)):
             value = block.get(key)
-            if value is None or value == "" or (key == "iteration" and value == "@CurrentIteration"):
+            if value is None or value == "" or (key == "iteration" and value == boards_sync.CURRENT_ITERATION):
                 continue
             problem = check(value)
             if problem:

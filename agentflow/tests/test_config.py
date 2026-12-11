@@ -4396,6 +4396,18 @@ def test_boards_new_values_load(tmp_cfg):
     assert p.type_lanes == {"Bug": "bug", "Task": "feature"} and p.tag_lanes == {"urgent": "bug"}
 
 
+def test_boards_current_iteration_macro_loads_and_validates(tmp_cfg):
+    p = load_config(tmp_cfg({"azure_boards": {"iteration": "@CurrentIteration", "team": "Core"}})).azure_boards
+    assert p.iteration == "@CurrentIteration"
+    found = _boards_on(tmp_cfg, iteration="@CurrentIteration", team="Core")
+    assert [i for i in found if i.path == "azure_boards.iteration"] == []
+
+
+def test_current_iteration_macro_is_a_reference_elsewhere(tmp_cfg):
+    with pytest.raises(ConfigError, match="unresolved reference @CurrentIteration"):
+        load_config(tmp_cfg({"azure_boards": {"area_path": "@CurrentIteration"}}))
+
+
 def test_boards_wrong_types_load_as_defaults(tmp_cfg):
     p = load_config(tmp_cfg({"azure_boards": {"area_path": 3, "team": ["x"], "iteration": 1.5, "types": "Bug",
                                                 "sync_tag": 4, "type_lanes": [1], "tag_lanes": {"a": 1}}})).azure_boards
