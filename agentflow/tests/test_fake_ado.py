@@ -340,7 +340,9 @@ def test_threads_post_find_patch(ado):
 
 def test_connection_data_names_the_user(ado):
     ado.repos()
-    assert call("GET", ["connectionData"], project=False) == {"authenticatedUser": {"id": USER_ID}}
+    assert call("GET", ["connectionData"], project=False) == {
+        "authenticatedUser": {"id": USER_ID, "providerDisplayName": fake_ado.DISPLAY_NAME}
+    }
 
 
 def test_once_fails_one_call_then_falls_through(ado):
@@ -382,3 +384,166 @@ def test_the_flow_fixture_makes_an_azure_repository(flow_repo, monkeypatch, ado)
     assert (conn.org, conn.project, conn.git_auth) == ("contoso", "Fabrikam", "pat")
     assert integrations_run._origin_url(flow_repo.root) == azure_fixture.AZURE_ORIGIN
     assert os.environ[azure_fixture.TOKEN_ENV] == fake_ado.SENTINEL
+
+
+# ---------------------------------------------------------------------- Azure Boards (issue-160, slice A6)
+
+WIT = ["wit", "workitems"]
+
+
+def patch_item(number, ops):
+    return ado_http.request(CONN, TOKEN, "PATCH", [*WIT, str(number)], body=ops, patch=True)
+
+
+def comments(number, **query):
+    return ado_http.request(
+        CONN,
+        TOKEN,
+        "GET",
+        ["wit", "workItems", str(number), "comments"],
+        query=query or None,
+        api_version=ado_http.COMMENTS_API_VERSION,
+    )
+
+
+def post_comment(number, text):
+    return ado_http.request(
+        CONN,
+        TOKEN,
+        "POST",
+        ["wit", "workItems", str(number), "comments"],
+        body={"text": text},
+        api_version=ado_http.COMMENTS_API_VERSION,
+    )
+
+
+def test_boards_patch_with_stale_rev_conflicts(ado):
+    boards = ado.boards()
+    boards.add_item(42, tags="a")
+    with pytest.raises(AdoError) as caught:
+        patch_item(
+            42,
+            [
+                {"op": "test", "path": "/rev", "value": 7},
+                {"op": "replace", "path": "/fields/System.Tags", "value": "b"},
+            ],
+        )
+    assert caught.value.kind == "conflict" and caught.value.status == 412
+    assert boards.items[42]["fields"]["System.Tags"] == "a"
+    assert boards.items[42]["rev"] == 1
+    assert len(boards.patches) == 1 and boards.patches[0][0] == 42
+    boards.conflict_status = 409
+    with pytest.raises(AdoError) as caught:
+        patch_item(42, [{"op": "test", "path": "/rev", "value": 7}])
+    assert caught.value.status == 409
+
+
+def test_boards_patch_applies_ops_and_bumps_rev(ado):
+    boards = ado.boards()
+    boards.add_item(42, tags="a")
+    done = patch_item(
+        42,
+        [
+            {"op": "test", "path": "/rev", "value": 1},
+            {"op": "replace", "path": "/fields/System.Tags", "value": "a; agentflow"},
+            {"op": "add", "path": "/fields/System.State", "value": "Active"},
+            {"op": "add", "path": "/relations/-", "value": {"rel": "Hyperlink", "url": "https://x/pr/1"}},
+        ],
+    )
+    assert done["rev"] == 2 and done["fields"]["System.Rev"] == 2
+    assert done["fields"]["System.Tags"] == "a; agentflow" and done["fields"]["System.State"] == "Active"
+    assert done["relations"] == [{"rel": "Hyperlink", "url": "https://x/pr/1"}]
+    read = ado_http.request(CONN, TOKEN, "GET", [*WIT, "42"], query={"$expand": "relations"})
+    assert read["rev"] == 2 and read["fields"]["System.WorkItemType"] == "User Story"
+    assert read["fields"]["System.Title"] == "Login with SSO"
+    assert boards.items[42]["rev"] == 2
+    with pytest.raises(AdoError) as missing:
+        patch_item(43, [{"op": "test", "path": "/rev", "value": 1}])
+    assert missing.value.kind == "not_found"
+
+
+def test_boards_states_come_from_the_type(ado):
+    ado.boards()
+    got = ado_http.request(CONN, TOKEN, "GET", ["wit", "workitemtypes", "User Story", "states"])
+    assert [(row["name"], row["category"]) for row in got["value"]] == [
+        ("New", "Proposed"),
+        ("Active", "InProgress"),
+        ("Resolved", "Resolved"),
+        ("Closed", "Completed"),
+    ]
+
+
+def test_boards_comments_newest_first_and_top(ado):
+    boards = ado.boards()
+    boards.add_item(42)
+    first = post_comment(42, "one")
+    post_comment(42, "two")
+    third = post_comment(42, "three")
+    assert (first["id"], third["id"]) == (1, 3)
+    assert first["createdBy"]["displayName"] == fake_ado.DISPLAY_NAME
+    boards.delete_comment(42, 2)
+    got = comments(42, **{"$top": "2", "order": "desc"})
+    assert [(row["id"], row["text"], row["isDeleted"]) for row in got["comments"]] == [
+        (3, "three", False),
+        (2, "two", True),
+    ]
+    assert got["comments"][0]["createdBy"]["displayName"] == fake_ado.DISPLAY_NAME and got["comments"][0]["modifiedDate"]
+    assert boards.posts == [(42, "one"), (42, "two"), (42, "three")]
+    assert [row["id"] for row in comments(42)["comments"]] == [1, 2, 3]
+    assert all("api-version=7.1-preview.4" in r["query"] for r in ado.requests if "/comments" in r["path"])
+
+
+def test_boards_edit_comment_and_unknown_comment_is_404(ado):
+    boards = ado.boards()
+    boards.add_item(42)
+    post_comment(42, "one")
+    path = ["wit", "workItems", "42", "comments", "1"]
+    edited = ado_http.request(
+        CONN, TOKEN, "PATCH", path, body={"text": "uno"}, api_version=ado_http.COMMENTS_API_VERSION
+    )
+    assert edited["text"] == "uno" and comments(42)["comments"][0]["text"] == "uno"
+    assert boards.edits == [(42, 1, "uno")]
+    path[-1] = "9"
+    with pytest.raises(AdoError) as caught:
+        ado_http.request(CONN, TOKEN, "PATCH", path, body={"text": "x"}, api_version=ado_http.COMMENTS_API_VERSION)
+    assert caught.value.kind == "not_found"
+
+
+def test_boards_connection_data_has_display_name(ado):
+    ado.boards()
+    got = ado_http.request(CONN, TOKEN, "GET", ["connectionData"], project=False)
+    assert got["authenticatedUser"] == {"id": USER_ID, "providerDisplayName": "Dana Lee"}
+    ado.repos()
+    got = ado_http.request(CONN, TOKEN, "GET", ["connectionData"], project=False)
+    assert got["authenticatedUser"]["providerDisplayName"] == fake_ado.DISPLAY_NAME
+
+
+def test_boards_before_patch_hook_runs(ado):
+    boards = ado.boards()
+    boards.add_item(42, tags="a")
+    seen = []
+
+    def race(number):
+        seen.append(number)
+        boards.remove_tag(number, "a")  # a person edits the item just before the runner's patch lands
+
+    boards.before_patch = race
+    with pytest.raises(AdoError) as caught:
+        patch_item(42, [{"op": "test", "path": "/rev", "value": 1}])
+    assert seen == [42] and caught.value.kind == "conflict"
+    assert boards.items[42]["rev"] == 2 and boards.items[42]["fields"]["System.Tags"] == ""
+
+
+def test_boards_fail_once(ado):
+    boards = ado.boards()
+    boards.add_item(42)
+    boards.fail("GET", "wit/workitems/42", 503)
+    with pytest.raises(AdoError) as caught:
+        ado_http.request(CONN, TOKEN, "GET", [*WIT, "42"])
+    assert caught.value.kind == "server"
+    assert ado_http.request(CONN, TOKEN, "GET", [*WIT, "42"])["id"] == 42
+    boards.fail("POST", "wit/workItems/42/comments", 0)
+    with pytest.raises(AdoError) as dropped:
+        post_comment(42, "x")
+    assert dropped.value.kind == "network"
+    assert post_comment(42, "x")["id"] == 1

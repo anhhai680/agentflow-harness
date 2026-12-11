@@ -186,7 +186,7 @@ an attribute.
   `BoardsState.conflict_status: int = 412` (the reply to a failed `test /rev`); `BoardsState.fail(method, route_prefix, status, times=1)` (5xx, 401, or `0` for a dropped connection);
   `BoardsState.delete_comment(number, comment_id)`; `BoardsState.remove_tag(number, tag)` (a person's edit: bumps `rev`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_ado_http.py`:
 ```python
@@ -213,9 +213,9 @@ def test_default_content_type_unchanged(fake, conn):  # A2–A5 requests byte-id
 (`$top=20&order=desc`, an `isDeleted` comment listed with the flag); `test_boards_edit_unknown_comment_is_404`;
 `test_boards_connection_data_has_display_name`; `test_boards_before_patch_hook_runs`; `test_boards_fail_once`.
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_ado_http.py agentflow/tests/test_fake_ado.py` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_ado_http.py agentflow/tests/test_fake_ado.py` → FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `ado_http`: `_url(..., api_version: str)` puts that value first; `request` checks `api_version in API_VERSIONS` (None →
 `API_VERSION`) and `patch` (`method == "PATCH"` and `isinstance(body, list)`) before any call, and `_call` takes a
@@ -229,9 +229,9 @@ differs from the item's rev answers `conflict_status` with `{"message": "TF26071
 `{"id": <next int from 1>, "text": …, "createdBy": {"displayName": DISPLAY_NAME}, "modifiedDate": "2026-12-11T14:20:00Z"}`.
 `FakeAdo._serve` asks `_state.handle`, then `_boards.handle`. All under the existing lock except `before_patch`.
 
-- [ ] **Step 4: Run to verify they pass** — same command → PASS; also `PYTEST agentflow/tests/test_forge_azure.py agentflow/tests/test_azure_repos_run.py` → PASS (A3–A5 unchanged). Ruff → `All checks passed!`
+- [x] **Step 4: Run to verify they pass** — same command → PASS; also `PYTEST agentflow/tests/test_forge_azure.py agentflow/tests/test_azure_repos_run.py` → PASS (A3–A5 unchanged). Ruff → `All checks passed!`
 
-- [ ] **Step 5: Commit** — `git commit -m "Send JSON Patch and the comments api-version through ado_http, and serve work items in the fake"`
+- [x] **Step 5: Commit** — `git commit -m "Send JSON Patch and the comments api-version through ado_http, and serve work items in the fake"`
 
 **Depends on:** none
 
