@@ -133,8 +133,9 @@ hand-written item keeps its git claim (D21). The Boards claim does not need a `b
 
 `claim_sync`'s hook points stay where they are (`start`/`record`/`release_start` in `pipeline.start`, `sync` at each
 phase and status change and at the end of a turn, `release_run`, `release_owed`, `release_merged`), and each
-dispatches on the row's `where` to `claims` (git) or `claims_boards` (Boards). Every claim event gains
-`where: "git" | "boards"`; a row or event without it reads as `git`, so every existing run and test is unchanged.
+dispatches on the row's `where` to `claims` (git) or `claims_boards` (Boards). A Boards claim's events carry
+`where: "boards"`; a git claim's events are written as today, with no `where`, and a row or event without it reads
+as `git`, so every existing run and test is unchanged (C7).
 
 ### 3. Taking the claim (`claims_boards.take`; proposal §7a, D17)
 
@@ -198,8 +199,9 @@ agentflow-claim: v1 run=20261211-1138-feature-ab-123-login-sso
   an Azure comment would mention work item N).
 - Ended states replace the phase part with the final line (section 8): `done: PR !412 merged`, `cancelled`,
   `stopped: <reason>`, `released by <name>`. The fixed last line stays.
-- The text is sent HTML-escaped (or as markdown, as the plan confirms), so no value can add markup or a link.
-- **The parser** (`parse_progress(text) -> Progress | None`, pure): the comment's `text` goes through `ado_html.to_text`,
+- The text is sent so that no value can add markup or a link (its format is Open Question 4; C9 holds the calls).
+- **The parser** (`parse_progress(text) -> (run, phase) | None` on a comment's text, and `progress_of(comment) ->
+  Progress | None` on one comment object of Azure's reply; both pure, C3): the comment's `text` goes through `ado_html.to_text`,
   is cut to 4 KiB, and each of its last 3 non-empty lines is matched against one anchored pattern
   `^agentflow-claim: v1 run=(?P<run>[0-9]{8}-[0-9]{4}-[a-z0-9]+(?:-[a-z0-9]+)*)(?: phase=(?P<phase>[a-z][a-z0-9_-]{0,39}))?$`
   (the run-id grammar `dashboard.RUN_ID` uses). The name and time a refusal shows come from Azure's own
@@ -281,8 +283,10 @@ does not build: `open_issues` and the status facts (A7), `create_issue` (A8)).
 `azure_boards` tracker whatever the work source kind; `<id>` of a `backlog.yml` item with `issue:` on a Boards
 tracker releases that work item's claim. It reads the item, removes the tag under the revision test (one re-read on a
 conflict), and edits the newest progress comment (section 5's parser) to `released by <name>` (the caller's display
-name). Output: `released AB#N (was run <run>, phase <phase>)`, `AB#N carries no claim`, or the error. A local run that
-held it sees the tag gone at its next phase and stops as `claim_lost`, as with a git release.
+name). Output: the lines of C8, in the git release's shape (`AB#N: released the claim of <by> (run <run>, <phase>,
+updated <updated>)`, `no claim on AB#N`, plus the git release's line for a local run that held it), or `error: …`
+with exit 1. A local run that held it sees the tag gone at its next phase and stops as `claim_lost`, as with a git
+release.
 
 ### 11. Pack keys and `validate`
 
@@ -301,8 +305,8 @@ makes no network call. `config_trust` treats the four keys as config a resumed r
 
 ### 12. Seams, docs, changelog, version
 
-- `tracker.for_repo` returns `tracker_azure.TRACKER_FOR(cfg)` (an `AzureTracker` holding the connection and the
-  Boards keys) for an `azure_boards` tracker whose switch is on; it still imports nothing before the switch check.
+- `tracker.for_repo` returns `tracker_azure.for_config(repo, cfg)` (an `AzureTracker` holding the connection and the
+  Boards keys, C2) for an `azure_boards` tracker whose switch is on; it still imports nothing before the switch check.
 - `tracker_azure.py` and `claims_boards.py` join the modules `test_only_these_modules_import_the_azure_client` allows;
   neither runs `gh` (`test_host_seams.py`). `claims_boards.py` imports no GitHub module.
 - `CHANGELOG.md` `Added` line; `pyproject.toml` and `pack.ENGINE_VERSION` to `3.68`.
@@ -324,59 +328,190 @@ HTML_MAX = 1_048_576
 def to_text(html: object, limit: int = TEXT_MAX) -> str: ...   # never raises; "" for a non-str
 ```
 
-**C2. `tracker_azure.py`** (actor, new): `class AzureTracker` implementing `tracker.Tracker` (`name = "azure_boards"`):
-`issue` (section 1), `closing_line` (section 7), `link_pr` (section 7's relation; returns `relation` or `present`),
-`comment` (a plain comment), `add_label`/`remove_label` (the tag under the revision test, section 9),
-`create_label` (a no-op: Azure tags need no creation); `open_issues`, `issue_state`, `issue_status_facts` keep
-`UnbuiltTracker`'s replies (A7), `create_issue` raises `HostError(NOT_YET_FINDINGS)` (A8). Plus:
+**C2. `tracker_azure.py`** (actor, new). Every `number` is the bare work item number (`"123"`, never `"AB#123"`);
+every Azure call is one of C9's.
 
 ```python
-def read_item(self, number: str) -> Item: ...            # rev, tags, state, kind, relations; raises AdoError
-def patch_item(self, number: str, rev: int, ops: list[dict]) -> Item: ...  # prepends test /rev; raises AdoError
-def move_ops(self, item: Item) -> tuple[list[dict], str]: ...  # section 6; ([], reason) when nothing moves
-def display_name(self) -> str: ...                       # connectionData, cleaned (section 3)
+RELATIONS_MAX = 200        # relations of an item kept in Item.links; more is AdoError("refused")
+COMMENT_MAX = 64_000       # characters of a plain comment (`comment`) sent; a longer body is cut with "(cut)"
+
+def for_config(repo: Path, cfg: Config) -> AzureTracker: ...
+    # reads nothing and calls nothing (tracker.for_repo's rule); the connection (integrations_run.connection_for)
+    # and the token (ado_auth.token) are resolved at the first call, and a missing one is AdoError("auth")
+
+@dataclass(frozen=True)
+class Item:
+    number: str                          # "123"
+    rev: int                             # System.Rev
+    title: str                           # cleaned as in section 1
+    kind: str                            # System.WorkItemType, cleaned
+    state: str                           # System.State, cleaned
+    tags: tuple[str, ...]                # System.Tags split on ";", each stripped, empty ones dropped, Azure's order
+    links: tuple[tuple[str, str], ...]   # (rel, url) of each ArtifactLink and Hyperlink relation
+
+@dataclass(frozen=True)
+class Move:
+    ops: tuple[dict, ...]    # the JSON Patch ops of the state move, () when nothing moves
+    from_state: str          # "" when nothing moves
+    to_state: str            # "" when nothing moves
+    reason: str              # "" | "unknown_state" | "no_in_progress_state": a work_item_not_moved is due
+
+class AzureTracker:          # implements tracker.Tracker
+    name = "azure_boards"
+    # tracker.Tracker, same signatures:
+    def issue(self, repo, number) -> dict: ...          # section 1's dict; raises AdoError
+    def closing_line(self, number, epic) -> str: ...    # section 7; calls nothing
+    def link_pr(self, repo, number, url) -> str: ...    # section 7: "relation" | "present"; AdoError or ValueError
+    def comment(self, repo, number, body_file) -> None: ...  # one plain comment (D3's start comment), never edited
+    def add_label(self, repo, number, label) -> None: ...    # the tag under the revision test, no refusal when present
+    def remove_label(self, repo, number, label) -> None: ... # the tag under the revision test; absent is no error
+    def create_label(self, repo, label, description=None) -> None: ...  # a no-op: an Azure tag needs no creation
+    # open_issues, issue_state, issue_status_facts: UnbuiltTracker's replies (A7);
+    # create_issue: raises HostError(integrations.NOT_YET_FINDINGS) (A8)
+    # Boards only:
+    def read_item(self, number: str) -> Item: ...       # raises AdoError
+    def patch_item(self, number: str, rev: int, ops: Sequence[dict]) -> Item: ...
+        # sends [{"op": "test", "path": "/rev", "value": rev}, *ops]; a failed test is AdoError("conflict")
+    def tags_op(self, item: Item, *, add: str = "", remove: str = "") -> dict | None: ...
+        # the `replace /fields/System.Tags` op ("; ".join), or None when nothing changes; tags compare NFC case folded
+    def move(self, item: Item) -> Move: ...             # section 6; the type's states read once per process
+    def display_name(self) -> str: ...                  # section 3's cleaned name; "agentflow user" when unreadable
+    def comments(self, number: str) -> list[dict]: ...  # the newest 20 comment objects, newest first; raises AdoError
+    def post_comment(self, number: str, text: str) -> str: ...        # the new comment's id; raises AdoError
+    def edit_comment(self, number: str, comment: str, text: str) -> None: ...  # raises AdoError
+    def web_url(self, number: str) -> str: ...          # section 1's URL, built from the connection
 ```
+
+`add_label` and `remove_label` re-read once on a conflict and then raise `AdoError("conflict")`. A comment id is
+1 to 10 digits; any other id in a reply is `AdoError("refused")`. `display_name` never raises: the claim does not
+depend on the name.
 
 **C3. `claims_boards.py`** (actor, new):
 
 ```python
+TEXT_READ_MAX = 4096       # a comment's text is cut to this after ado_html.to_text, before parsing
+CLAIM_LINE: re.Pattern     # section 5's one anchored pattern
+UNKNOWN = "unknown"
+
 @dataclass(frozen=True)
-class Progress: run: str; phase: str; by: str; updated: str; comment: str   # comment: the comment id
-class BoardsClaimed(ValueError): ...    # its text is the refusal of section 3
-def parse_progress(text: object) -> tuple[str, str] | None: ...   # (run, phase or ""); pure, never raises
-def progress_text(*, by: str, run: str, phase: str, position: tuple[int, int], when: datetime,
-                  pr: str | None, final: str | None) -> str: ...  # pure
-def take(cfg, repo, number: str, *, item_id: str, run: str, phase: str) -> Taken: ...  # section 3
-def confirm(cfg, repo, row: dict, *, run: str, phase: str, status: str, pr: str | None) -> Confirmed: ...  # section 4
-def release(cfg, repo, row: dict, *, final: str) -> None: ...   # section 8; raises AdoError on a failure
-def release_item(cfg, repo, number: str) -> str: ...            # section 10; the output line
+class Progress:            # one progress comment as read back (A7 reuses it for the Backlog cards)
+    run: str               # matched by the run-id grammar
+    phase: str             # the fixed line's phase=, else UNKNOWN
+    by: str                # createdBy.displayName, cleaned as in section 3, else UNKNOWN
+    updated: str           # modifiedDate as "YYYY-MM-DD HH:MM UTC", else UNKNOWN
+    comment: str           # the comment's id
+
+class BoardsClaimed(ValueError): ...   # str(exc) is one of C8's "start refused" texts
+
+# pure, never raise
+def parse_progress(text: object) -> tuple[str, str] | None: ...  # (run, phase or "") from a comment's text
+def progress_of(comment: object) -> Progress | None: ...         # one comment object of C9's comments reply
+def newest_progress(comments: object) -> Progress | None: ...    # the first that parses of a newest-first list
+def progress_text(*, by: str, run: str, phase: str, position: tuple[int, int] | None, when: datetime,
+                  pr: str | None, final: str | None) -> str: ...
+    # the comment's text as sent (section 5; Open Question 4); `position` None drops "(i/n)", `final` replaces the
+    # phase part, `pr` is "!N" on Azure Repos and the PR URL on a GitHub forge (D10)
+
+@dataclass(frozen=True)
+class Taken:
+    item: str              # the claim's item id (Place.item)
+    work_item: str         # "N"
+    rev: int               # the item's revision after the claim's patch
+    comment: str           # the progress comment's id, "" when it could not be posted
+    comment_error: str     # "" or why not (recorded as claim_sync_failed, action "comment")
+    by: str; tag: str; phase: str; status: str
+    move: Move             # C2's record: work_item_moved when to_state, work_item_not_moved when reason
+
+@dataclass(frozen=True)
+class Confirmed:
+    kind: str              # "ok" | "reposted" | "lost"
+    why: str               # section 4's claim_lost why when "lost", else ""
+    comment: str           # the progress comment's id after the confirm, "" when none
+
+def take(cfg, repo, number: str, *, item_id: str, run: str, phase: str, status: str) -> Taken: ...
+    # section 3; raises BoardsClaimed (held, unknown owner, raced twice) or ValueError (C8's other start refusals)
+def confirm(cfg, repo, row: dict, *, run: str, phase: str, status: str, pr: str | None) -> Confirmed: ...
+    # section 4, checked in this order: item not_found, tag gone, newest progress comment names another run
+    # (each "lost"; the comment edit to "stopped: claim removed" is best effort), then edit ("ok") or post
+    # ("reposted"); any other AdoError, or OSError, is raised for claim_sync_failed (action "confirm")
+def release(cfg, repo, row: dict, *, final: str) -> str: ...
+    # section 8: raises AdoError or OSError when the tag can't be removed (claim_release_failed); returns "" or why
+    # the comment edit failed (claim_sync_failed, action "comment"); `final` is one of section 8's final lines
+def release_item(cfg, repo, number: str) -> list[str]: ...
+    # section 10: C8's lines; raises AdoError or ValueError, which backlog.release_item turns into Refused
 ```
 
-`Taken` holds `rev`, `comment` (id or `""`), `by`, `tag`, `moved` (`from`, `to` or empty); `Confirmed` is
-`kind: "ok" | "reposted" | "lost"` with `why` and `comment`.
+The phase position `(i, n)` comes from `cfg.phases`; a phase it does not hold gives `None`.
 
-**C4. `claim_sync.py`**: `place(...) -> Place | None` replaces `target` (section 2); `start` returns
-`(run_id, Claim | Taken)`; `record`, `release_start`, `sync`, `release_run`, `release_owed`, `release_merged`
-dispatch on `where`. `__all__` swaps `target` for `place`.
+**C4. `claim_sync.py`** (`__all__` swaps `target` for `place`; the other hooks keep their signatures and dispatch on
+the row's `where`):
 
-**C5. `forge.Forge.merge`** gains `transition: bool = False`; `GitHubForge` ignores it; `AzureForge._complete_body`
-takes it.
+```python
+@dataclass(frozen=True)
+class Place:
+    where: str             # "git" | "boards"
+    item: str              # the claim's item id: the backlog item, or "ab-<N>" (section 2)
+    work_item: str = ""    # "N" when where is "boards", else ""
 
-**C6. `ado_http.request`** gains `patch: bool = False` (JSON Patch content type, list body only; `ValueError`
-otherwise) and `api_version: str | None = None` (an allow-listed preview version for the comments API only).
+def place(cfg, repo, pipeline: str, params: dict, new_module: dict | None) -> Place | None: ...
+def start(cfg, repo, pipeline, params, opts, new_module) -> tuple[str, claims.Claim | claims_boards.Taken] | None: ...
+    # refusals stay ValueError (BoardsClaimed is one); nothing is left behind by a refusal
+def record(cfg, run, held: claims.Claim | claims_boards.Taken) -> None: ...
+    # item_claimed; from a Taken also work_item_moved or work_item_not_moved, and claim_sync_failed
+    # (action "comment") when comment_error is set
+def release_start(cfg, repo, run, held: claims.Claim | claims_boards.Taken, reason: str = "failed") -> str: ...
+```
 
-**C7. Events** (`state.py`; a GitHub run's events are byte-identical):
+`release_merged(cfg, repo, fetch=False) -> list[str]` keeps its signature; the ids it returns include the Boards
+claims it released (`MergeState.state == "MERGED"`).
 
-| Event | Change |
+**C5. `forge.Forge.merge`**:
+
+```python
+def merge(self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str,
+          *, transition: bool = False) -> None: ...
+```
+
+`GitHubForge.merge` accepts and ignores `transition`; `AzureForge.merge` passes it to
+`_complete_body(..., transition)`, which sends `transitionWorkItems: transition`. Every existing caller is
+unchanged (the default is A5's `false`).
+
+**C6. `ado_http`**:
+
+```python
+COMMENTS_API_VERSION = "7.1-preview.4"           # the work item comments API (C9)
+API_VERSIONS = (API_VERSION, COMMENTS_API_VERSION)
+def request(conn, token, method, path, *, query=None, body=None, project=True, limit=REPLY_MAX,
+            patch: bool = False, api_version: str | None = None) -> object: ...
+```
+
+`patch=True` sends `Content-Type: application/json-patch+json` and needs `method == "PATCH"` and a list `body`;
+otherwise it is a `ValueError` before any call. `api_version` `None` is `API_VERSION`; a value outside
+`API_VERSIONS` is a `ValueError`; an `api-version` key in `query` is still dropped. `pages` is unchanged.
+
+**C7. Events** (`state.py`). A git claim's events are written exactly as today, with no `where` key, so a GitHub
+run's events are byte-identical; a Boards claim's events carry `where: "boards"`, and a missing `where` reads as
+`git`. Every `REQUIRED` row of an existing event is unchanged.
+
+| Event | Boards fields |
 |---|---|
-| `item_claimed` | gains `where` (default `git`); Boards adds `work_item`, `rev`, `comment`, `by`, `tag`, and records `ref: "AB#N"`, `sha: ""`; `REQUIRED` unchanged |
-| `claim_advanced` | gains `where`; Boards adds `comment`, `sha: ""` |
-| `claim_released`, `claim_lost`, `claim_release_failed`, `claim_sync_failed` | gain `where` |
-| `claim_comment_posted` (new) | `item`, `comment`, `reposted` (bool); `REQUIRED`: `("item", "comment")`; updates the row's `comment` |
-| `work_item_moved` (new) | `issue`, `from`, `to`; `REQUIRED`: `("issue", "to")` |
-| `work_item_not_moved` (new) | `issue`, `reason`; `REQUIRED`: `("issue", "reason")` |
+| `item_claimed` | `item`, `where`, `work_item` (`"N"`), `ref: "AB#N"`, `sha: ""`, `phase`, `status`, `rev` (int), `comment` (id or `""`), `by`, `tag` |
+| `claim_advanced` | `item`, `where`, `sha: ""`, `phase`, `status`, `comment` |
+| `claim_released` | `item`, `where`, `reason` (the git claim's values for the same trigger) |
+| `claim_lost` | `item`, `where`, `why` (section 4), `key` |
+| `claim_release_failed` | `item`, `where`, `error` |
+| `claim_sync_failed` | `item`, `where`, `action` (`confirm`, `comment`, `claim`, `sync`), `error` |
+| `claim_comment_posted` (new) | `item`, `where`, `comment`, `reposted` (bool: `false` for the post the claim owed, `true` for a deleted comment); `REQUIRED`: `("item", "comment")` |
+| `work_item_moved` (new) | `issue` (`"N"`), `from`, `to`; `REQUIRED`: `("issue", "to")`; from `record` (claims on) or `issue_status.mark` (claims off) |
+| `work_item_not_moved` (new) | `issue`, `reason` (`unknown_state`, `no_in_progress_state`); `REQUIRED`: `("issue", "reason")` |
+| `issue_marked` | unchanged fields; on Boards `label` is the tag (`""` when none) |
+| `issue_linked` | unchanged fields; on Boards `how` is `relation` or `present` |
+| `host_write_pending` | `what: "boards_claim_release"`, `target: "AB#N"`, `reason` (A2's fields) |
 
-`state["claim"]` gains `where`, `work_item`, `comment` and `tag` (absent: `git`).
+`state["claim"]` gains `where` (`"git"` when the event has none), `work_item`, `comment` and `tag` (each `""` when
+absent). `claim_advanced` updates `comment` when the event carries one, and `claim_comment_posted` sets it.
+
+`error` and `why` texts pass `ado_http.redact` and `claim_sync._cut` (300 characters), as today.
 
 **C8. Messages** (fixed texts; `<name>` cleaned as in section 3):
 
@@ -386,8 +521,47 @@ otherwise) and `api_version: str | None = None` (an allow-listed preview version
 | start refused, no comment | `AB#N is taken by unknown owner (no agentflow progress comment); agentflow backlog release --work-item N frees it` |
 | start refused, raced twice | `AB#N changed while agentflow claimed it; start again` |
 | start refused, unreachable | `could not reach Azure Boards to claim AB#N: <kind>; start again when it is reachable, or set backlog.claims: false` |
+| start refused, `auth` or `policy` | A2's fixed auth texts, unchanged |
+| intake, `not_found` (and a start's claim read) | `work item AB#N was not found in <project>` |
+| intake, any other `AdoError` | `Azure Boards refused to read AB#N: <kind>` |
+| a bad number on a Boards tracker | `--issue takes a work item number such as 42 or AB#42, not '<ref>'` (`<ref>` as `repr`, as today) |
 | `claim_lost` whys | section 4's table |
-| `backlog release` | section 10's three lines |
+| `backlog release`, held | `AB#N: released the claim of <by> (run <run>, <phase>, updated <updated>)` |
+| `backlog release`, tag but no readable progress comment | `AB#N: released a claim with no agentflow progress comment` |
+| `backlog release`, untagged | `no claim on AB#N` |
+| `backlog release`, a local run held it | the git release's two lines (`run <id> holds this claim here: …`), unchanged |
+| `backlog release`, failed | `could not free the claim on AB#N: <kind>` (printed as `error: …`, exit 1) |
+| `backlog release --work-item N`, not a Boards tracker | `--work-item needs an azure_boards tracker` (`error: …`, exit 1) |
+| progress comment final lines | section 8's table, and `stopped: claim removed` (section 4) |
+
+`<kind>` is an `AdoError` kind (`ado_http.KINDS`); `<project>` is `azure_boards.project`. No message carries a
+token, an email address or a reply body.
+
+**C9. Azure REST calls** (all through `ado_http.request`, project-scoped unless marked; `{type}` and every id are
+path segments `ado_http` quotes):
+
+| Purpose | Call | api-version | Body / query |
+|---|---|---|---|
+| read an item | `GET wit/workitems/{N}` | `7.1` | `$expand=relations` |
+| claim, release, tag, move, relation | `PATCH wit/workitems/{N}` | `7.1` | JSON Patch (`patch=True`), first op `test /rev` |
+| a type's states | `GET wit/workitemtypes/{type}/states` | `7.1` | — (`name`, `category` of each) |
+| newest comments | `GET wit/workItems/{N}/comments` | `7.1-preview.4` | `$top=20`, `order=desc` |
+| post a comment | `POST wit/workItems/{N}/comments` | `7.1-preview.4` | `{"text": …}` (format: Open Question 4) |
+| edit a comment | `PATCH wit/workItems/{N}/comments/{id}` | `7.1-preview.4` | `{"text": …}` |
+| display name | `GET connectionData` (organization, `project=False`) | `7.1` | — (`authenticatedUser.providerDisplayName`) |
+
+The relation op is `add /relations/-` with `{"rel": "Hyperlink", "url": <PR URL>}`. The web URL is
+`<base_url>/<project>/_workitems/edit/<N>`. Nothing else is called; nothing parsed from a reply becomes a path, a
+query value, an argv element or a URL the engine follows.
+
+**C10. Command line.** No dashboard route is added or changed: a Backlog Start of an item with `issue:` reaches
+`pipeline.start` as today and shows its refusal as today.
+
+| Command | Contract |
+|---|---|
+| `agentflow run <lane> --issue N` | on an `azure_boards` tracker `N` may be `N`, `#N` or `AB#N` (`intake.issue_number(ref, *, boards=False)`); `params.issue` is always the bare number |
+| `agentflow run <lane> --work-item N` | the same option (`dest="issue"`); `--issue` with `--work-item` is argparse's mutual-exclusion error, exit 2 |
+| `agentflow backlog release (<id> \| --work-item N)` | exactly one (argparse's mutual-exclusion error, exit 2, otherwise); `backlog.release_item(cfg, repo, item_id, *, work_item=None) -> list[str]`; the lines of C8 |
 
 ### Contracts this module needs
 
@@ -397,7 +571,7 @@ otherwise) and `api_version: str | None = None` (an allow-listed preview version
 - A5's `AzureForge.merge` and `_complete_body` (`transitionWorkItems`), `pr_merge_state`'s `MERGED`.
 - `claim_sync`'s hook points and `raise_hitl`'s `claim_lost` stop; `claims` (git) unchanged.
 
-A7 will need `claims_boards.parse_progress`, `Progress` and the comments read for the Backlog cards, and
+A7 will need `claims_boards.newest_progress`, `Progress` and `AzureTracker.comments` for the Backlog cards, and
 `backlog.claim_stale_h` applied to `Progress.updated`.
 
 ## Commands
@@ -461,7 +635,7 @@ sentinel token.
   second → raises; the comment's final line; an untagged item).
 - **`test_tracker_azure.py`**: `issue` builds the exact `issue.md` body (hostile HTML, missing fields, an epic type),
   `closing_line` for each `complete_on_merge`/epic pair, `link_pr` adds a relation once and never doubles one,
-  `move_ops` for each state category, a named state, an unknown state, an epic.
+  `move` for each state category, a named state, an unknown state, an epic.
 - **End to end** (`fake_agent.py` on the A3–A5 Azure fixture repository, one test per acceptance criterion):
   (1) `run feature --work-item N` claims the story (tag and `Active` in one patch), posts one comment, edits that
   same comment at every phase (one comment id across the run, the fake sees no second post), and the PR carries
@@ -533,7 +707,7 @@ sentinel token.
 | D3 | With `backlog.claims: false`, a Boards run mirrors the GitHub label path: the tag as a plain marker (no refusal, removed at the end), the state move, one start comment never edited, the PR link; `in_progress_tag: ""` adds no tag and no comment. (idea q3) |
 | D4 | `agentflow backlog release --work-item N` is built in A6 (moved from A7's Rollout row). (idea q4) |
 | D5 | The claim's place is chosen per start by `claim_sync.place`: on a Boards tracker with claims on, any run with `params.issue` claims on the work item, never also on a git ref; everything else keeps today's git rule. |
-| D6 | The claim events keep their names (`item_claimed`, `claim_advanced`, `claim_released`, `claim_lost`) and gain `where`; the proposal's `claim_taken`/`claim_synced` names are the existing ones. A row with no `where` is `git`. |
+| D6 | The claim events keep their names (`item_claimed`, `claim_advanced`, `claim_released`, `claim_lost`); a Boards claim's events carry `where: "boards"`, a git claim's carry none (byte-identical, C7); the proposal's `claim_taken`/`claim_synced` names are the existing ones. A row with no `where` is `git`. |
 | D7 | The confirm runs only when `(phase, status)` changes, as the git `sync` does, so the comment edit is the heartbeat and a turn with no change calls nothing. |
 | D8 | A comment that cannot be posted at the claim does not undo the claim: the next confirm posts it; a deleted comment is posted again at most once per confirm. |
 | D9 | The name shown is Azure's display name, cleaned; one holding `@` is shown as `agentflow user`, so no email address appears. |
@@ -557,6 +731,14 @@ sentinel token.
    would keep its tag until archived.
    - A (recommended): `release_merged` releases it too, with the final line `stopped: PR !N closed without merging`.
    - B: keep the tag until a person archives the run or runs `backlog release --work-item N`.
+4. **The progress comment's format (API review).** Section 5 left the format to the plan, but `progress_text`, C9's
+   comment calls and the parser need one. Azure's comments API takes HTML by default and Markdown only with a
+   `format=markdown` query (a comment keeps its format for life); the proposal's §7a sketch shows bold and code
+   spans.
+   - A (recommended): HTML, no `format` query: the two lines joined by `<br>`, every value `html.escape`d
+     (`quote=True`), and no other markup (no bold, code or link), so the PR shows as text. The parser is unchanged.
+   - B: Markdown (`format=markdown` on post and edit): the proposal's bold and code spans, every value passed through
+     a Markdown escaper that also neutralises `[`, `]`, `(`, `)`, `<`, `>`, `` ` `` and `#`.
 
 ## Next step
 
