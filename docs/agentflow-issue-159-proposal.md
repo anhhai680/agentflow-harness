@@ -136,7 +136,17 @@ GitHub never yields either word, so its table is unchanged.
 `OPEN` and `merge_state == "PENDING"`, for at most `ci.timeout_min` minutes (`time.monotonic`, measured from the first
 read). Still `PENDING` at the end is the existing CI timeout stop (`ci_failed`, "CI did not settle within N minutes:
 Azure's policies are still evaluating <sha>"), and `_settled_state` returns `None`. A `HostError` from any read
-propagates to `_auto_merge`'s existing handler (the `unknown` skip). So `pre_merge` never sees `PENDING` from
+propagates to `_auto_merge`'s existing handler (the `unknown` skip).
+
+On each of those polls that still reads `PENDING` (D14), the lane also requeues an **expired** blocking build
+evaluation for the pushed sha, with A4's rule: `azure_checks.to_queue(policies, queued, sha)` over `Forge.policies`,
+at most `azure_checks.QUEUE_MAX` (3) per sha, each recorded as `ci_queued` with `why: expired`, through
+`ci_queue_lane`'s `_queued_for`/`_requeue` helpers (the plan names the exact seam). It is a lane that already chose to
+merge unattended that does this, and only after `mark_ready`: A4's draft-only queueing (A4's D7) is unchanged, and a
+lane not in `ci.auto_merge` queues nothing after publish. A refused requeue records `ci_queue_refused` and is **not**
+`_publish`'s `[WIP]` fallback (the pull request is already ready); the polling goes on and the CI timeout stop above is
+the end of it. A failure to read the policies for the requeue is no verdict: the next poll asks again. So `pre_merge`
+never sees `PENDING` from
 `_auto_merge`; its `pending` row keeps the pure rule total. Then `pre_merge` decides as today, with one new branch: a
 `wait` action records `auto_merge_waiting` (`key`, `sha`, `reason`) and returns `"wait"`, so `run_ci`'s loop goes back
 into `watch_ci`. There a rejected build is a failed check: a fix round from its log, bounded by `ci.fix_rounds`, then
@@ -170,21 +180,26 @@ the PR for a person.
     "lastMergeSourceCommit": {"commitId": "<sha>"},
     "completionOptions": {"mergeStrategy": "<noFastForward|squash|rebase>",
                           "deleteSourceBranch": false, "bypassPolicy": false, "transitionWorkItems": false,
-                          "mergeCommitMessage": "<title> (#<number>)\n\n<trailer>"}}
+                          "mergeCommitMessage": "<title> (!<number>)\n\n<trailer>"}}
    ```
 
    `mergeStrategy` is `azure_checks.STRATEGIES[method]` (`merge` → `noFastForward`, `squash` → `squash`, `rebase` →
-   `rebase`). `mergeCommitMessage` is `azure_checks.merge_message(title, number, trailer, method)`: GitHub's subject
-   and body (D5; see Open Questions 2 and 4), and the key is left out when it returns `None` (`rebase`, as GitHub sets
-   none there). `sha` is sent lower-cased. `autoCompleteSetBy` is never sent, and no other key is.
+   `rebase`). `mergeCommitMessage` is `azure_checks.merge_message(title, number, trailer, method)`: GitHub's shape
+   with Azure's pull request mention, `!N`, not `#N` (a work item mention in Azure; D5, D15), and the key is left out
+   when it returns `None` (`rebase`, as GitHub sets none there). The message is fitted to
+   `azure_checks.MERGE_MESSAGE_MAX` by keeping the trailer whole and cutting the title, at a character and never inside
+   the ` (!<number>)` suffix; a trailer that alone (with the suffix and an empty title) does not fit leaves the key out,
+   so Azure writes its default message, and a message is never sent without the trailer (D16). `sha` is sent lower-cased. `autoCompleteSetBy` is never sent, and no other key is.
 3. Polls the PR with A3's `_read_pr` every `ci.poll_s` seconds for at most `ci.timeout_min` minutes (both read from
    the forge's own `cfg.ci` at call time, `time.monotonic` from the accepted `PATCH`), checking each reply as
    `_merge_state_of` does (a reply that fails its checks raises, as today). In this order: `status: completed` returns
    (merged); `status: abandoned` raises; a head (`lastMergeSourceCommit.commitId`, lower-cased) other than `sha` raises;
    `mergeStatus` `conflicts`, `rejectedByPolicy` or `failure` raises; anything else (`queued`, `notSet`, `succeeded`
    while `active`) polls again. Each raise is `HostError` with section 3's fixed text naming the word (never reply
-   text). What a failed poll read (`AdoError` after the `PATCH` was accepted) does is Open Question 5. Still `active`
-   at the end is section 4.
+   text). A failed poll read (`AdoError` after the `PATCH` was accepted: a network error, a 5xx, a refused token) counts
+   as "still queued" (D17): the poll goes on every `ci.poll_s` seconds until `ci.timeout_min`, because the completion
+   may still be in flight, and a read that succeeds again is checked as above. Still `active` (or unreadable) at the
+   end is section 4.
 
 A refused `PATCH` (any `AdoError`) raises `HostError`. `CILane._merge_refused` is unchanged in what it decides: it
 reads the head again, a moved head is `auto_merge_refused` plus the `head_moved` skip, anything else is the
@@ -200,7 +215,7 @@ After a merge, `_after_merge` runs as on GitHub: `pr_merged`, the claim release,
 
 ### 4. A completion still queued at the timeout (D3)
 
-When the poll of section 3 ends with the PR still `active`, `merge` sends `PATCH .../pullrequests/{id}`
+When the poll of section 3 ends with the PR still `active` (or with its last reads failed, D17), `merge` sends `PATCH .../pullrequests/{id}`
 `{"status": "active"}` (no `completionOptions`) to withdraw the completion, then raises `forge.MergeTimeout`, a
 `HostError` subclass carrying `cancelled: bool` (whether that `PATCH` was accepted; a refused one is `False`, never a
 raise). For a `MergeTimeout`, `_merge_refused` first records `merge_cancelled` (`key`, `url`, `sha`, `cancelled`),
@@ -230,8 +245,9 @@ wording is left as is (Out of scope).
 Both already use only `pr_merge_state` (`policies=False`), pushes and git, and A3 already maps `completed` → `MERGED`,
 `abandoned` → `CLOSED`, `conflicts` → `CONFLICTING`. So:
 
-- `pr_sync.candidates` keeps reading the finished runs' logs (it lists nothing from the host, on GitHub either; see
-  Open Question 1); `pr_sync.verdict` sees `draft`, `branch`, `head_moved` and `CONFLICTING` from Azure's state and
+- `pr_sync.candidates` keeps reading the finished runs' logs (`pr_marked_ready`, the last `pr_opened` URL) on both
+  hosts: A5 adds no `Forge.ready_prs`, since nothing on the host can add a PR the runner did not open (D13);
+  `pr_sync.verdict` sees `draft`, `branch`, `head_moved` and `CONFLICTING` from Azure's state and
   syncs. The record's `watch_ci` watches a published PR, whose builds Azure starts on the push by itself (A4's
   Assumption 5); nothing is queued (A4's D7: only drafts).
 - The worktree cleanup's `pr_merge_state` read sees `MERGED` and removes the tree under its existing checks.
@@ -266,7 +282,8 @@ call.
 - `CLAUDE.md` (the host-seams paragraph: A5's merge, the derived merge state, `ci.auto_merge` and
   `ci.keep_mergeable` no longer refused on Azure), `ARCHITECTURES.md` (the forge row), playbook §8 (auto-merge and
   `sync-prs` on Azure Repos, the derived merge-state words, the withdrawal) and §12 (troubleshooting `merge_failed` on
-  Azure), and the proposal's Rollout row A5 marked shipped, with Open Question 1's answer recorded in its §3.
+  Azure), and the proposal's Rollout row A5 marked shipped, with D13 recorded in its §3 (`pr_sync.candidates` reads the run logs
+  on both hosts, so there is no `Forge.ready_prs`).
 - This repository's pack is unchanged (it lists no auto-merge lane and is on GitHub).
 
 ## Contracts
@@ -309,8 +326,10 @@ def allowed_methods(settings: object) -> frozenset[str] | None: ...
     # Assumption 5). None: `settings` is not an object or names none of
     # these keys as a bool (the row then says the policy could not be read, a warn). An empty set is possible.
 def merge_message(title: str, number: int, trailer: str, method: str) -> str | None: ...
-    # None for "rebase" or a method outside STRATEGIES; else the subject (Open Question 2), "\n\n", the trailer
-    # ("" trailer: the subject alone), fitted to MERGE_MESSAGE_MAX as Open Question 4 settles
+    # None for "rebase" or a method outside STRATEGIES; else the subject "<title> (!<number>)" (D15), "\n\n", the
+    # trailer ("" trailer: the subject alone). Fitted to MERGE_MESSAGE_MAX (D16): the trailer is kept whole and the
+    # title is cut at a character, never inside the " (!<number>)" suffix; None too when the trailer alone (with the
+    # suffix and an empty title) does not fit, so the caller leaves `mergeCommitMessage` out
 ```
 
 Every function never raises on any input. `MERGE_STRATEGY_TYPE` is a lower-case GUID compared with the reply's
@@ -434,7 +453,8 @@ sentinel token.
 - **`test_azure_checks.py`** (pure, tables): every row of section 1's table and their precedence (failing over pending
   over blocked); optional `other` policies never block; `skipping` never blocks; a `pass` build not in `proven` is
   `PENDING`; `allowed_methods` with each settings key, the old `useSquashMerge`, all false, missing, hostile types;
-  `merge_message` for each method, a long title cut at a line, `rebase` → None.
+  `merge_message` for each method, the `(!N)` subject (never `(#N)`), a long title cut at a character with the trailer
+  whole and the suffix intact, a trailer too long to fit → None, `rebase` → None.
 - **`test_auto_merge.py`**: the two new rows, their place in the order, and GitHub's table unchanged (every existing
   case still passes).
 - **`test_forge_azure.py`** (fake server): `pr_merge_state` with `policies=False` sends one request; with `True`, each
@@ -442,7 +462,8 @@ sentinel token.
   method (no `autoCompleteSetBy`, `bypassPolicy` and `deleteSourceBranch` false, `transitionWorkItems` false, no
   message for `rebase`), refuses a bad method or sha with no request, returns on `completed`, raises on each failure
   word, a moved head and a refused `PATCH`, and on timeout sends the cancel and raises `MergeTimeout` with `cancelled`
-  true or false; `merged_branches` (limit capped at 200, hostile `sourceRefName` dropped, read failure raises);
+  true or false; a poll read that fails (a 5xx, a network error, a refused token) is polled past, a later good read
+  that says `completed` returns, and reads that fail until the timeout end in the cancel and `MergeTimeout` (D17); `merged_branches` (limit capped at 200, hostile `sourceRefName` dropped, read failure raises);
   `branch_merged` (a bad name sends nothing).
 - **End to end** (`fake_agent.py` on the A3/A4 Azure fixture repository, `ci.auto_merge: [feature]`), one test per
   acceptance criterion: (1) after `mark_ready` the fake re-queues the build: the run polls (`PENDING`), completes only
@@ -451,7 +472,10 @@ sentinel token.
   `head_moved` skip, the PR stays active; (3) the re-evaluated build is rejected: `auto_merge_waiting` `failing`, a
   fix round, the merge after the next pass; (4) a reviewer policy unapproved: the `blocked` skip, nothing sent;
   (5) `rejectedByPolicy` after the `PATCH`: `merge_failed`; (6) never completes: the cancel, `merge_cancelled`,
-  `merge_failed`, then an approve after the fake completes it ends as merged; (7) the loop guard of section 2.
+  `merge_failed`, then an approve after the fake completes it ends as merged; (7) the loop guard of section 2; (8) after `mark_ready` the fake leaves the build evaluation expired: an auto-merge
+  lane requeues it (`ci_queued` `why: expired`, at most `QUEUE_MAX` per sha) and merges once it is approved, a lane
+  not in `ci.auto_merge` queues nothing after publish, and a refused requeue records `ci_queue_refused` with no `[WIP]`
+  publish (D14).
 - **`sync-prs`** (fake server): a finished Azure run's ready PR that the fake marks `conflicts` gets a `pr_sync`
   record, which syncs, pushes and watches the build Azure starts; a draft, a moved head and an `UNKNOWN` are skips.
 - **Worktree cleanup** (fake server): a run whose PR the fake completes has its tree removed by the `sweep` and by
@@ -501,7 +525,7 @@ sentinel token.
 - Any change to which lanes may merge; this repository's pack lists none.
 - Waiting for reviewer approvals before completing: a reviewer policy is a `blocked` skip, and a person completes
   the PR (D1).
-- `Forge.ready_prs`, unless Open Question 1 is answered B.
+- `Forge.ready_prs` (D13): `pr_sync.candidates` reads the run logs on both hosts.
 - Host-neutral wording of `conditions.py`'s "gh failed:" messages.
 - The semi-linear merge strategy (`rebaseMerge`): `ci.merge_method` has no value for it.
 
@@ -513,7 +537,7 @@ sentinel token.
 | D2 | After `mark_ready`, a pending re-evaluation is polled within `ci.timeout_min` (the existing CI timeout stop at the end); a rejected one goes back into the CI watch as a failed check (a fix round, bounded by `ci.fix_rounds`), then the merge is tried again. (idea q2) |
 | D3 | A completion still queued when the poll reaches `ci.timeout_min` is withdrawn (`PATCH` back to active) before the run stops as `merge_failed`, recording whether the withdrawal worked; an approve tries again from a fresh state read. (idea q3) |
 | D4 | A5 always sends `transitionWorkItems: false`; `azure_boards.complete_on_merge`, its four obligations and the epic check are A6's. (idea q4) |
-| D5 | `mergeCommitMessage` is GitHub's: `<title> (#<N>)`, a blank line, the pack's `commit_trailer`, for `noFastForward` and `squash`; none for `rebase`. (idea q5; see Open Question 2) |
+| D5 | `mergeCommitMessage` is GitHub's: `<title> (#<N>)`, a blank line, the pack's `commit_trailer`, for `noFastForward` and `squash`; none for `rebase`. (idea q5; the subject's number is amended by D15) |
 | D6 | The derived merge state is read only when asked (`pr_merge_state(policies=True)`, the auto-merge alone), so `sync-prs`, the cleanup and `pr_sync_run`'s record keep one `GET` and today's failure modes; a failed evaluations read is `UNKNOWN`, which `pre_merge` turns into the `unknown` skip. |
 | D7 | `FAILING` and `PENDING` are new `merge_state` words only Azure gives, mapped by two `pre_merge` rows to a `wait` action; failing is judged before pending and both before `BLOCKED`, so a fix round or a wait comes first and a reviewer has the build's time to approve. A build counts as approved only when its `parameters` name the head (A4's proof). |
 | D8 | A `wait` records `auto_merge_waiting`; a second one for the same sha with no `ci_round` or push between them stops `blocked`, so the watch and the policies can never disagree in a loop. |
@@ -521,51 +545,31 @@ sentinel token.
 | D10 | `merged_branches` lists completed PRs into `fork_from` (`$top` at most 200); `branch_merged` searches by `sourceRefName`; both accept only `refs/heads/<valid name>` from a reply. |
 | D11 | `sync-prs` and the worktree cleanup need no code change beyond `validate` letting the keys in: they already use `pr_merge_state`, and A3 maps `status` and `mergeStatus`. |
 | D12 | `doctor`'s `ado merge method` row reads the shared `policy/configurations` reply and warns (never fails) naming a blocking merge-strategy policy on `fork_from` that forbids `ci.merge_method`. |
+| D13 | A5 adds no `Forge.ready_prs`: `pr_sync.candidates` reads the finished runs' logs (`pr_marked_ready`, the last `pr_opened` URL) on both hosts, and each candidate's state comes from `pr_merge_state`. Nothing on the host can add a PR the runner did not open, and there is no GitHub change. (Open Question 1, answer A; supersedes the idea's "through a new `Forge.ready_prs`".) |
+| D14 | After `mark_ready`, an auto-merge lane (only) requeues an expired blocking build evaluation for the pushed sha with A4's `to_queue` rule (at most `QUEUE_MAX` per sha, `ci_queued` `why: expired`) while the derived state polls `PENDING`; a refused requeue is `ci_queue_refused`, never the `[WIP]` publish. A4's draft-only queueing is unchanged. (Open Question 3, answer A) |
+| D15 | On Azure Repos the merge commit subject is `<title> (!<N>)`, not `(#<N>)`: `#N` in an Azure commit message is a work item mention, `!N` is the pull request's. The trailer body is unchanged. Amends D5's subject. (Open Question 2, answer A) |
+| D16 | `merge_message` keeps the trailer whole and cuts the title (at a character, never inside the ` (!<N>)` suffix) to fit `MERGE_MESSAGE_MAX`; a trailer that alone does not fit leaves `mergeCommitMessage` out (Azure's default message). A message is never sent without the trailer, and the merge is not refused over a long title. (Open Question 4, answer A) |
+| D17 | A failed poll read after the completion `PATCH` was accepted counts as "still queued": the poll goes on until `ci.timeout_min`, then D3's withdrawal and `MergeTimeout` apply, so a run never stops while a completion it asked for may be running unwatched before it has tried to withdraw it. (Open Question 5, answer A) |
 
 ## Open Questions
 
-1. **`Forge.ready_prs`.** The proposal (§3, "`sync-prs` and the worktree cleanup") and issue #159 (item 4) say
-   `pr_sync.candidates` gets its PR list through a new `Forge.ready_prs(wt, branches)`. In the code, `candidates`
-   lists nothing from the host on GitHub either: it reads the finished runs' own logs (`pr_marked_ready`, the last
-   `pr_opened` URL), and each candidate's state is then read through `pr_merge_state`. Options:
-   - **A (recommended):** add no `ready_prs`; record in the proposal's §3 that candidates come from the run logs on
-     both hosts. Nothing on the host can add a PR the runner did not open.
-   - B: add `Forge.ready_prs` on both forges and make `candidates` intersect the run logs with it (one more host list
-     per pass, and a GitHub change).
-2. **`#N` in an Azure merge commit.** D5 copies GitHub's subject `<title> (#<N>)`. In Azure DevOps, `#N` in a commit
-   message is a work item mention, so on a repository with commit mention linking (on by default) the merge commit
-   would link work item N — an unrelated item that only shares the PR's number. Azure's own pull request mention is
-   `!N`. Options:
-   - **A (recommended):** `<title> (!<N>)` on Azure Repos, the trailer body unchanged — the same shape, and the
-     trailer still on the merge commit (the point of q5).
-   - B: keep `<title> (#<N>)` exactly as D5 says, accepting the stray work item link.
-   - C: `<title>` with no number, the trailer body unchanged.
-3. **An expired build after publish.** A4 queues builds only while the PR is a draft (A4's D7). If the target branch
-   moves after `mark_ready` and the build policy's expiration is not automatic, the evaluation stays expired, the
-   auto-merge polls `PENDING` and stops `ci_failed` at `ci.timeout_min`. Options:
-   - **A (recommended):** for an auto-merge lane only, after `mark_ready`, requeue an expired blocking build evaluation
-     for the pushed sha with A4's `to_queue` rule (at most `QUEUE_MAX` per sha, `ci_queued` `why: expired`).
-   - B: queue nothing after publish; the timeout stop hands it to a person, who can requeue it on Azure and approve.
-4. **A merge commit message over Azure's limit** (API review). D5 says the message is the subject, a blank line and
-   the trailer, and section 3 cuts it to `azure_checks.MERGE_MESSAGE_MAX`, but no doc says what is cut. A cut "at a
-   line" from the end drops the trailer, which is the point of D5. Options:
-   - **A (recommended):** keep the trailer whole and cut the subject's title (at a character, never inside the
-     `(#N)`/`(!N)` suffix) so the whole fits; a trailer that alone does not fit leaves the key out (Azure's default
-     message), never a message without it.
-   - B: cut from the end at a line, accepting a merge commit without the trailer when the title is very long.
-   - C: refuse the merge (`ValueError` before any request) when the message does not fit, so the run stops
-     `merge_failed` for a person.
-5. **A failed read while polling a completion** (API review). Section 3 polls after Azure accepted the completion
-   `PATCH`; D3 settles only a completion still queued at the timeout. If one poll `GET` fails (a network error, a 5xx,
-   a refused token), the completion may still be in flight. Options:
-   - **A (recommended):** treat a failed poll read as "still queued" and keep polling until `ci.timeout_min`; at the
-     end, section 4's withdrawal and `MergeTimeout` apply as for a queued completion. A run never stops while a
-     completion it asked for may be running unwatched before it has tried to withdraw it.
-   - B: raise `HostError` at once with no withdrawal; `_merge_refused` reads the state again and stops
-     `merge_failed`, and a person checks the PR on Azure before approving.
+None open.
+
+**Resolved (2026-12-11, API review, each as recommended)**
+
+- **Q1 — `Forge.ready_prs`.** A5 adds none: `pr_sync.candidates` reads the run logs on both hosts (D13; section 6,
+  Out of scope, section 9).
+- **Q2 — `#N` in an Azure merge commit.** The subject is `<title> (!<N>)`, the trailer body unchanged (D15; section 3,
+  C2's `merge_message`, Testing strategy).
+- **Q3 — An expired build after publish.** An auto-merge lane requeues an expired blocking build with A4's `to_queue`
+  after `mark_ready`, at most `QUEUE_MAX` per sha (D14; section 2, Testing strategy end-to-end test 8).
+- **Q4 — A merge commit message over Azure's limit.** The trailer is kept whole and the title cut before the number
+  suffix; a trailer that alone does not fit leaves `mergeCommitMessage` out (D16; section 3, C2's `merge_message`).
+- **Q5 — A failed read while polling a completion.** A failed poll read counts as "still queued": polling goes on to
+  `ci.timeout_min`, then the withdrawal and `MergeTimeout` (D17; sections 3 and 4, Testing strategy).
 
 ## Next step
 
-A human answers the Open Questions and approves this spec (`Status: proposed` → `approved`), then `writing-plans`.
+A human approves this spec (`Status: proposed` → `approved`), then `writing-plans`.
 The work touches the security overlay's paths (`forge*.py`, `ado_*.py`; a write that merges code past nothing but the
 policies), so the plan adds `security-and-hardening` and the review uses the `security-auditor` agent.
