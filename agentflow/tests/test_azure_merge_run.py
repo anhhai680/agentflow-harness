@@ -14,7 +14,7 @@ import pytest
 from azure_fixture import setup
 from conftest import run_git
 from fake_ado import FakeAdo
-from test_azure_ci_run import FAILED_TASK, FIX, FIXED, QUICK, kinds, pushed, seq
+from test_azure_ci_run import FAILED_TASK, FIX, FIXED, QUICK, kinds, patches, pushed, seq
 from test_azure_repos_run import PULL, assert_no_leaks, head_of, only_pr, to_ship
 from test_ci import go
 
@@ -238,6 +238,78 @@ def test_resume_after_completion_counts_as_merged(flow_repo, ado, monkeypatch):
     assert auto_merge.merged_here(run.events.read()) and not kinds(run, "pr_merged")
     assert released[0] == (True, "running")  # a merge a person made frees the claim at once
     assert len(state.completions) == 1
+    assert_no_leaks(flow_repo, ado)
+
+
+def expiring(flow_repo, ado, monkeypatch, *, timeout_min: float = 1, merges: bool = True):
+    """A repository whose publish marks the build expired and starts nothing; returns `(state, prefix)`."""
+    patch = merging(timeout_min) if merges else {**QUICK, "ci": {**QUICK["ci"], "auto_merge": []}}
+    setup(flow_repo, monkeypatch, ado, patch=patch)
+    state = ado.repos(head=head_of(flow_repo))
+    state.publish_expires = True
+    return state, state.add_policy("ci")
+
+
+def test_expired_after_publish_requeued_then_merged(flow_repo, ado, monkeypatch):
+    state, _ = expiring(flow_repo, ado, monkeypatch)
+    run, status = to_ship(flow_repo)
+    assert status == "done", stop(run)
+    sha = pushed(run)
+    queued = [e for e in kinds(run, "ci_queued") if e["sha"] == sha]
+    assert [e["why"] for e in queued] == ["draft", "expired"]
+    assert queued[1]["seq"] > seq(run, "pr_marked_ready")
+    [merged] = kinds(run, "pr_merged")
+    assert merged["sha"] == sha and queued[1]["seq"] < merged["seq"]
+    assert only_pr(state)["status"] == "completed"
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_expired_requeue_stops_at_the_cap_then_ci_failed(flow_repo, ado, monkeypatch):
+    state, prefix = expiring(flow_repo, ado, monkeypatch, timeout_min=0.05)
+    real = AzureForge.requeue
+
+    def stale_again(self, wt, url, evaluation):
+        verdict = real(self, wt, url, evaluation)
+        if not state.prs[1].get("isDraft"):  # Azure expires the new build at once
+            state.evaluate(prefix, 1, "queued", expired=True)
+        return verdict
+
+    monkeypatch.setattr(AzureForge, "requeue", stale_again)
+    run, status = to_ship(flow_repo)
+    assert status == "waiting_human"
+    assert [e["why"] for e in kinds(run, "ci_queued") if e["sha"] == pushed(run)] == ["draft", "expired", "expired"]
+    assert stop(run)["kind"] == "ci_failed" and "did not settle" in stop(run)["summary"]
+    assert state.completions == []
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_lane_not_in_auto_merge_queues_nothing_after_publish(flow_repo, ado, monkeypatch):
+    state, _ = expiring(flow_repo, ado, monkeypatch, merges=False)
+    run, status = to_ship(flow_repo)
+    assert status == "done", stop(run)
+    ready = seq(run, "pr_marked_ready")
+    assert [e for e in kinds(run, "ci_queued", "ci_queue_refused") if e["seq"] > ready] == []
+    assert state.completions == []
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_refused_requeue_after_ready_is_not_wip(flow_repo, ado, monkeypatch):
+    state, prefix = expiring(flow_repo, ado, monkeypatch, timeout_min=0.05)
+    after_ready(monkeypatch, lambda: state.refuse(prefix, *[403] * 50))
+    run, status = to_ship(flow_repo)
+    assert status == "waiting_human" and stop(run)["kind"] == "ci_failed"
+    refused = kinds(run, "ci_queue_refused")
+    assert refused and all(e["ready"] is True and e["status"] == 403 for e in refused)
+    assert refused[0]["seq"] > seq(run, "pr_marked_ready")
+    assert not kinds(run, "ci_wip_published")
+
+    def titled() -> list[str]:
+        return [p["title"] for p in patches(ado) if "title" in p and p["title"].startswith("[WIP]")]
+
+    assert titled() == []
+    approve(run, "ship/ci", by="me")  # the watch is entered again: the refusal is still no `[WIP]` fallback
+    assert go(flow_repo, run) == "waiting_human"
+    assert not kinds(run, "ci_wip_published") and titled() == []
     assert_no_leaks(flow_repo, ado)
 
 

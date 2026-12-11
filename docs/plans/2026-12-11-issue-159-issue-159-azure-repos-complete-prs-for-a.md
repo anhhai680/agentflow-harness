@@ -482,7 +482,7 @@ Expected: PASS. `uvx ruff@0.17.4 check .`.
   - `CIQueueLane.requeue_expired(self, key: str, url: str, sha: str) -> None` — never raises `HostError` and never stops: `listed = host.policies(...)` (a `HostError` returns), `due = [p for p in to_queue(listed or [], self._queued_for(key, sha), sha) if p.expired and p.blocking]`; each `queued` → `ci_queued(key, sha, evaluation, name, why="expired")`; each `refused` → `ci_queue_refused(key, sha, evaluation, name, status, ready=True)` and no `_publish`; a `retry` records nothing; a `HostError` from `requeue` returns (the next state read fails the same way and is `_auto_merge`'s `unknown` skip).
   - `queue_builds`'s refusal list excludes events with `ready` (as it excludes `early`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_azure_merge_run.py`:
 - `test_expired_after_publish_requeued_then_merged`: `publish_expires = True` → `ci_queued` `why: expired` for the pushed sha, at most `QUEUE_MAX` per sha (`evaluate(..., expired=True)` again after each requeue makes the cap bite: exactly `QUEUE_MAX` `ci_queued` events for the pushed sha in all — the draft's own `why: draft` one counts, since `_queued_for` reads every key — then the `ci_failed` timeout stop), and with one requeue that builds → `pr_merged`.
@@ -491,18 +491,18 @@ In `test_azure_merge_run.py`:
 
 In `test_ci_queue_lane.py` (stub forge): `test_queue_builds_ignores_ready_refusals`.
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_merge_run.py agentflow/tests/test_ci_queue_lane.py --import-mode=prepend -q`
 Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement** the Interfaces above. The `ready: True` field is the one addition to the existing `ci_queue_refused` event (its `REQUIRED` row is unchanged); it is what keeps `queue_builds` from treating a post-publish refusal as the draft's `[WIP]` fallback.
+- [x] **Step 3: Implement** the Interfaces above. The `ready: True` field is the one addition to the existing `ci_queue_refused` event (its `REQUIRED` row is unchanged); it is what keeps `queue_builds` from treating a post-publish refusal as the draft's `[WIP]` fallback.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run: the Step 2 command plus `agentflow/tests/test_azure_ci_run.py` (A4's draft queueing unchanged). Expected: PASS. `uvx ruff@0.17.4 check .`.
 
-- [ ] **Step 5: Commit** ("Requeue an expired build after publish for an Azure auto-merge lane")
+- [x] **Step 5: Commit** ("Requeue an expired build after publish for an Azure auto-merge lane")
 
 **Depends on:** Task 8
 

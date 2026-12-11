@@ -750,6 +750,7 @@ class CILane:
                 self._ci_stop(key, f"CI did not settle within {self.cfg.ci['timeout_min']} minutes: Azure's policies are "
                                    f"still evaluating {self._pushed_sha()[:12]}.")
                 return None
+            self.requeue_expired(key, url, self._pushed_sha())  # publish may have expired the builds
             time.sleep(poll)
             self.run.refresh()
             if halted(self.run.state["status"]):  # a pause or a cancel while waiting
