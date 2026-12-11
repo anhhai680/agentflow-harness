@@ -351,6 +351,7 @@ items:
     status: backlog
     depends_on: [feature-map]
   - id: retro-checks
+    spec: docs/specs/agentflow-retro-checks.md
     title: "Retro checks: each lesson names its enforcement; non-prose ones become backlog items"
     lane: feature
     status: ready
