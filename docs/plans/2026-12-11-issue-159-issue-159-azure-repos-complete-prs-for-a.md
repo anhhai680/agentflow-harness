@@ -517,7 +517,7 @@ Run: the Step 2 command plus `agentflow/tests/test_azure_ci_run.py` (A4's draft 
 **Interfaces:**
 - Consumes: Tasks 3, 4, 6, 7; `pr_sync_run.run_pass(cfg, repo)`, `worktree_cleanup_run.sweep(cfg, repo, now)`, `run_control.archive`, `conditions` `modules_done`/`branch_merged`.
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
 - `test_sync_prs_syncs_conflicting_ready_azure_pr`: a finished Azure run (`ci.keep_mergeable: [feature]`) whose ready PR the fake marks `mergeStatus: conflicts` → one `pr_sync` record that syncs, pushes and watches the build Azure starts; no `ci_queued` (A4 D7).
 - `test_sync_prs_skips_draft_moved_head_unknown` (parametrized): `draft`, `head_moved`, `UNKNOWN` verdict rows, no record.
@@ -525,14 +525,14 @@ Run: the Step 2 command plus `agentflow/tests/test_azure_ci_run.py` (A4's draft 
 - `test_conditions_read_completed_azure_prs`: `modules_done` true for a dependency whose branch has a completed PR into `main`, false otherwise; `branch_merged` likewise.
 - Each ends with `assert_no_leaks`.
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_pr_sync_run.py --import-mode=prepend -q`
 Expected: PASS (D11). If one fails, fix the engine module it names, rerun, and run that module's own test file too.
 
-- [ ] **Step 3: Lint** `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 3: Lint** `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 4: Commit** ("Test sync-prs, the worktree cleanup and the merged conditions on Azure Repos")
+- [x] **Step 4: Commit** ("Test sync-prs, the worktree cleanup and the merged conditions on Azure Repos")
 
 **Depends on:** Task 6, Task 7
 
