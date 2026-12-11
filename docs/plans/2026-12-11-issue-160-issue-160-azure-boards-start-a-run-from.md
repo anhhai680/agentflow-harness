@@ -850,9 +850,9 @@ lines for runs whose row is `where: boards`, `work_item == n`, unreleased and no
 - Consumes: every earlier task.
 - Produces: version `3.68` (or past `main`).
 
-- [ ] **Step 1: Edit the docs** listed above. Changelog line: `- Azure Boards: \`agentflow run <lane> --issue N\` (or \`--work-item N\`) reads work item N, claims it on the item (the \`azure_boards.in_progress_tag\` tag and its in-progress state, under a revision test), keeps one progress comment current at every phase, links the PR, completes it on an Azure Repos auto-merge (\`azure_boards.complete_on_merge\`), and releases it at the end or at the PR's merge; \`agentflow backlog release --work-item N\` frees one by hand.`
-- [ ] **Step 2: Bump the version**: `pyproject.toml` and `pack.ENGINE_VERSION` to `3.68`; rename `## [Unreleased]` to `## [3.68] - <today>` and add an empty `## [Unreleased]` above it. If `main` holds `3.68`, bump past it.
-- [ ] **Step 3: Verify** — `PYTEST agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_explain_golden.py` → PASS; `bin/agentflow validate` → `0 warnings`; `uvx ruff@0.17.4 check .` → `All checks passed!`; then the full suite `PYTEST agentflow/tests` → PASS.
-- [ ] **Step 4: Commit** — `git commit -m "Document Azure Boards runs and release 3.68"`
+- [x] **Step 1: Edit the docs** listed above. Changelog line: `- Azure Boards: \`agentflow run <lane> --issue N\` (or \`--work-item N\`) reads work item N, claims it on the item (the \`azure_boards.in_progress_tag\` tag and its in-progress state, under a revision test), keeps one progress comment current at every phase, links the PR, completes it on an Azure Repos auto-merge (\`azure_boards.complete_on_merge\`), and releases it at the end or at the PR's merge; \`agentflow backlog release --work-item N\` frees one by hand.`
+- [x] **Step 2: Bump the version**: `pyproject.toml` and `pack.ENGINE_VERSION` to `3.68`; rename `## [Unreleased]` to `## [3.68] - <today>` and add an empty `## [Unreleased]` above it. If `main` holds `3.68`, bump past it.
+- [x] **Step 3: Verify** — `PYTEST agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_explain_golden.py` → PASS; `bin/agentflow validate` → `0 warnings`; `uvx ruff@0.17.4 check .` → `All checks passed!`; then the full suite `PYTEST agentflow/tests` → PASS.
+- [x] **Step 4: Commit** — `git commit -m "Document Azure Boards runs and release 3.68"`
 
 **Depends on:** Task 9, Task 10, Task 11, Task 12
