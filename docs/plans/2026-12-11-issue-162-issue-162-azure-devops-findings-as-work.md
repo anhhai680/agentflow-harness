@@ -314,18 +314,18 @@ No new package. Every change extends an existing module.
 **Interfaces:**
 - Consumes: `test_azure_boards_run.boards_repo`, `boards_ship` and `kinds`; `test_finding_issue_lane.queue`, `MEDIUM` and `HIGH`; `test_azure_repos_run.assert_no_leaks`; `BoardsState.created` and `refuse_relation` (Task 4).
 
-- [ ] **Step 1: Write the tests.** Each one uses `boards_repo(flow_repo, ado, monkeypatch, patch={"autonomy": {"residual_findings": "issue"}})` and `boards_ship(flow, {"issue": "42", ...}, on_start=lambda run: queue(run, MEDIUM, HIGH))`, which starts with `--issue 42`. If the findings have to be queued after `review` instead, queue them in the review act of `script(...)`, as `test_finding_issue_lane` does through `begin_finish`.
+- [x] **Step 1: Write the tests.** Each one uses `boards_repo(flow_repo, ado, monkeypatch, patch={"autonomy": {"residual_findings": "issue"}})` and `boards_ship(flow, {"issue": "42", ...}, on_start=lambda run: queue(run, MEDIUM, HIGH))`, which starts with `--issue 42`. If the findings have to be queued after `review` instead, queue them in the review act of `script(...)`, as `test_finding_issue_lane` does through `begin_finish`.
   1. `test_boards_findings_are_filed_parented_and_linked`: two `created` entries of type `Task`, each with the `Hyperlink` to `run.state["pr_url"]` and a `Hierarchy-Reverse` write to 42. `finding_issue_opened` has `link == "parent"`. Under the seam, `web_url` is `http://127.0.0.1:…`, which `WORK_ITEM_URL` refuses (spec §4). So this test monkeypatches `tracker_azure.AzureTracker.web_url` to return `f"https://dev.azure.com/contoso/P/_workitems/edit/{number}"`; the requests still go to the seam. `pr.md`'s "Findings left open" then has ` (filed as [AB#1000](https://dev.azure.com/contoso/P/_workitems/edit/1000))` and the same line for 1001. A second test, `test_boards_seam_url_is_never_linked`, runs without the patch and checks that `pr.md` has no `filed as` and no `127.0.0.1`. With `ci.auto_merge: [feature]`, the merge is skipped with `findings_filed`.
   2. `test_boards_failed_create_stops_retry_and_approve`: `fail("POST", "wit/workitems/$", 500)` once gives a stop of kind `finding_untracked`. `run_control.retry` files only the unfiled finding (`len(created) == 2` in total). In a second run, `approve` waives it with no new create.
   3. `test_boards_refused_parent_link_goes_on`: `refuse_relation("System.LinkTypes.Hierarchy-Reverse", times=2)` gives `link == "related"` and the run is `done`. Refusing both gives one `finding_link_failed` per finding and the run is `done`.
   4. `test_boards_security_or_vuln_run_files_nothing`: with `overlays.security_path` patched to True, nothing is created and the stop is `finding_untracked` with the security summary.
   5. After each test, `assert_no_leaks` covers the run dir (with `finding-issues/*.html`), the state dir and the recorded argv/env.
 
-- [ ] **Step 2: Run the tests.** They should pass on top of Task 4. If one fails, the defect is in Task 2–4 code: fix it there, not in the test.
+- [x] **Step 2: Run the tests.** They should pass on top of Task 4. If one fails, the defect is in Task 2–4 code: fix it there, not in the test.
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_finding_boards_run.py agentflow/tests/test_finding_issue_lane.py --import-mode=prepend -q`
   Expected: PASS.
 
-- [ ] **Step 3: Lint and commit**
+- [x] **Step 3: Lint and commit**
   ```bash
   git add agentflow/tests/test_finding_boards_run.py
   git commit -m "Test filing findings on Azure Boards end to end"
