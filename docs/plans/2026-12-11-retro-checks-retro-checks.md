@@ -68,7 +68,7 @@ There is no new file. Each change stays in the module that owns it:
   - `Lesson.enforcement: str | None = None` and `Lesson.check: str | None = None`, added **last and with defaults**, so the positional `Lesson(...)` calls (lessons.py:179, retro.py:735 and the tests) keep working
   - `KEYS = ("applies", "source", "review_by", "target", "baseline", "enforcement", "check")`
 
-- [ ] **Step 1: Write the failing tests** in `test_lessons.py`:
+- [x] **Step 1: Write the failing tests** in `test_lessons.py`:
   - `test_enforcement_and_check_parse_and_render`: an entry with `- enforcement: test` and `- check: check-l-0004` parses to `enforcement == "test"` and `check == "check-l-0004"`. `render` writes the two lines after `- baseline:`, in that order, and `parse(render(h, ls), "L") == (ls, [])`.
   - `test_a_file_with_neither_key_renders_byte_for_byte`: a fixture lessons file (header plus two entries with every existing key) satisfies `render(split_header(t), parse(t, "L")[0]) == t`.
   - `test_bad_enforcement_and_check_are_problems` (parametrised). Each case leaves the entry out with one problem naming its line:
@@ -78,20 +78,20 @@ There is no new file. Each change stays in the module that owns it:
   - `test_enforcement_of_reads_a_missing_key_as_prose`: `enforcement_of` gives `"prose"` for None and `"lint"` for `"lint"`.
   - `test_every_engine_lesson_is_prose`: every lesson of `read(pack.ENGINE_LESSONS, "E")` has `enforcement == "prose"` and `check is None`, with no problems.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_lessons.py --import-mode=prepend -q`
   Expected: FAIL (`ENFORCEMENTS` and `enforcement_of` don't exist; the unknown key `enforcement`).
 
-- [ ] **Step 3: Implement** the interfaces above in `lessons.py`:
+- [x] **Step 3: Implement** the interfaces above in `lessons.py`:
   - `_lesson` validates the `check` value with `sources.MODULE_ID.fullmatch(v)` and `len(v) <= backlog_file.ID_MAX` (`backlog_file` imports only `safeio` and `sources`, so there is no cycle).
   - `render` appends `enforcement`, then `check`, after `baseline`, each only when set.
   - Add `- enforcement: prose` after the last key line of E-0001 to E-0006 in `agentflow/lessons.md`.
 
-- [ ] **Step 4: Run them to see them pass** (same command). Expected: PASS.
+- [x] **Step 4: Run them to see them pass** (same command). Expected: PASS.
 
-- [ ] **Step 5: Lint.** Run `uvx ruff@0.17.4 check .`. Expected: `All checks passed!`
+- [x] **Step 5: Lint.** Run `uvx ruff@0.17.4 check .`. Expected: `All checks passed!`
 
-- [ ] **Step 6: Commit:** "Give lessons an enforcement and a check key."
+- [x] **Step 6: Commit:** "Give lessons an enforcement and a check key."
 
 ---
 

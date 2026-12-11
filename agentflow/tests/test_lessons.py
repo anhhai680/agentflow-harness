@@ -47,6 +47,51 @@ def test_round_trip_of_several_lessons_with_and_without_keys():
     assert parse(render("# Lessons\n\nA header paragraph.\n", ls), "L") == (ls, [])
 
 
+def test_enforcement_and_check_parse_and_render():
+    text = ("## L-0001 Run lint\n- baseline: 3/9 runs\n- enforcement: test\n- check: check-l-0004\nRun it.\n")
+    ls, problems = parse(text, "L")
+    assert problems == [] and ls[0].enforcement == "test" and ls[0].check == "check-l-0004"
+    out = render("# Lessons\n", ls)
+    assert out.splitlines()[1:] == ["", "## L-0001 Run lint", "- baseline: 3/9 runs", "- enforcement: test",
+                                    "- check: check-l-0004", "Run it."]
+    assert parse(render("# Lessons\n", ls), "L") == (ls, [])
+
+
+def test_a_file_with_neither_key_renders_byte_for_byte():
+    text = ("# Lessons\n\n"
+            "## L-0001 One\n- applies: build, verify\n- source: 20261105-0912-feature-x#4\n- review_by: 2027-02-01\n"
+            "- target: gate_first_pass:lint\n- baseline: 0.33 over 9 runs\nBody one.\n\n"
+            "## L-0002 Two\n- applies: plan\n- source: 20261106-1400-bug-y#77\n- review_by: 2027-03-01\n"
+            "- target: ci_rounds\n- baseline: 2 runs\nBody two.\n")
+    ls, problems = parse(text, "L")
+    assert problems == [] and len(ls) == 2
+    assert render(lessons.split_header(text), ls) == text
+
+
+@pytest.mark.parametrize("lines, message", [
+    ("- enforcement: guard", "L-0001 enforcement 'guard' is not one of test, lint, validate, prose"),
+    ("- enforcement: test\n- check: Check-L-0004", "L-0001 check 'Check-L-0004' is not a backlog item id"),
+    (f"- enforcement: test\n- check: {'a' * 65}", f"L-0001 check '{'a' * 65}' is not a backlog item id"),
+    ("- enforcement: prose\n- check: check-l-0004", "L-0001 has a check but its enforcement is prose"),
+    ("- check: check-l-0004", "L-0001 has a check but its enforcement is prose"),
+])
+def test_bad_enforcement_and_check_are_problems(lines, message):
+    ls, problems = parse(f"## L-0001 t\n{lines}\nbody\n", "L")
+    assert ls == [] and len(problems) == 1 and problems[0].startswith("line 1: ") and message in problems[0]
+
+
+def test_enforcement_of_reads_a_missing_key_as_prose():
+    assert lessons.enforcement_of(_lesson("L-0001")) == "prose"
+    assert lessons.enforcement_of(Lesson("L-0001", "t", "b", (), (), None, None, None, "lint")) == "lint"
+    assert lessons.ENFORCEMENTS == ("test", "lint", "validate", "prose")
+
+
+def test_every_engine_lesson_is_prose():
+    ls, problems = lessons.read(pack.ENGINE_LESSONS, "E")
+    assert problems == [] and len(ls) >= 6
+    assert all(x.enforcement == "prose" and x.check is None for x in ls)
+
+
 def test_malformed_entries_are_skipped_and_reported():
     text = "## L-0001 ok\n- review_by: 2027-01-01\nbody\n\n## L-0001 dup\nbody\n\n## L-x bad id\nbody\n\nstray prose\n"
     lessons_, problems = parse(text.replace("\n", "\r\n"), "L")
