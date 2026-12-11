@@ -94,6 +94,22 @@ def test_pre_merge_rows(state, contained, want):
     assert tuple(auto_merge.pre_merge(state, contained)) == want
 
 
+def test_pre_merge_wait_rows():
+    assert auto_merge.pre_merge(_state(merge_state="FAILING"), True) == auto_merge.Action("wait", "failing")
+    assert auto_merge.pre_merge(_state(merge_state="PENDING"), True) == auto_merge.Action("wait", "pending")
+    assert auto_merge.WAIT_REASONS == ("failing", "pending")
+
+
+def test_pre_merge_wait_rows_order():
+    assert auto_merge.pre_merge(_state(merge_state="FAILING", mergeable="CONFLICTING"), True).kind == "sync"
+    assert auto_merge.pre_merge(_state(merge_state="PENDING"), False) == auto_merge.Action("sync", "base_moved")
+    assert auto_merge.pre_merge(_state(merge_state="FAILING", state="MERGED"), True).reason == "closed"
+
+
+def test_skip_reasons_unchanged():
+    assert "failing" not in auto_merge.SKIP_REASONS and "pending" not in auto_merge.SKIP_REASONS
+
+
 def test_merge_args_squash():
     got = forge_github.merge_args("squash", URL, SHA, "Fix x", 42, "Co-Authored-By: A <a@b>")
     assert got == [
@@ -181,6 +197,25 @@ def test_eligible_bug_run_merges(flow_repo, gh, notified):
     assert run.id in " ".join(comment) and pushed in " ".join(comment)
     assert f"merged {test_ci.URL}" in " ".join(notified)
     assert not skips(flow_repo, run)
+
+
+def test_github_run_events_unchanged_by_a5(flow_repo, gh, monkeypatch):
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    real = forge_github.GitHubForge.pr_merge_state
+    calls = []
+
+    def read(self, worktree, url):  # exactly two arguments: a keyword the GitHub path passed would fail here
+        calls.append((worktree, url))
+        return real(self, worktree, url)
+
+    monkeypatch.setattr(forge_github.GitHubForge, "pr_merge_state", read)
+    assert go(flow_repo, run) == "done"
+    types = {e["type"] for e in run.events.read()}
+    assert not types & {"auto_merge_waiting", "merge_requested", "merge_cancelled"}
+    assert "pr_merged" in types
+    [opened] = flow_repo.events(run, "pr_opened")
+    assert calls and {(str(worktree), url) for worktree, url in calls} == {(run.state["worktree"], opened["url"])}
 
 
 def _assert_merged_despite(flow_repo, run, failure: str) -> None:

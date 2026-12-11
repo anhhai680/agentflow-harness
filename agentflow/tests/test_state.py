@@ -16,6 +16,7 @@ from agentflow.events import EventError, EventLog, RunLock, lock_state
 from agentflow.flow import _human_errors, main
 from agentflow.state import (
     CODE_MAP_MAX,
+    REQUIRED,
     RUN_FACTS_MAX,
     Run,
     RunNotFound,
@@ -1412,3 +1413,17 @@ def test_a_run_from_before_queued_findings_still_loads():
     state = reduce(old, _claim_event(1, "findings_queued", phase="review", findings=[F1]))
     state = reduce(state, _claim_event(2, "finding_issue_opened", digest=F1["digest"], url="u", issue=3))
     assert state["queued_findings"] == [F1] and state["finding_issues"][F1["digest"]]["issue"] == 3
+
+
+@pytest.mark.parametrize(
+    ("etype", "fields"),
+    [
+        ("auto_merge_waiting", ("key", "sha", "reason")),
+        ("merge_requested", ("key", "sha")),
+        ("merge_cancelled", ("key", "sha", "cancelled")),
+    ],
+)
+def test_a5_required_rows(run, etype, fields):
+    assert REQUIRED[etype] == fields
+    with pytest.raises(EventError, match=fields[-1]):
+        run.emit(etype, **{name: "x" for name in fields[:-1]})

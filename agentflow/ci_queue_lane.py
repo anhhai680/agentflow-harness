@@ -39,7 +39,8 @@ class CIQueueLane:
         events = self.run.events.read()
         if any(e["type"] == "ci_wip_published" for e in events):  # Azure builds a published pull request itself
             return "ok"
-        refused = [e for e in events if e["type"] == "ci_queue_refused" and not e.get("early")]
+        # an early draft's refusal and a post-publish requeue's (`ready`) are not the draft's `[WIP]` fallback
+        refused = [e for e in events if e["type"] == "ci_queue_refused" and not e.get("early") and not e.get("ready")]
         if refused:  # a publish that failed and was approved: publish from the recorded refusal
             return self._publish(key, url, str(refused[-1]["sha"]))
         sha = self._pushed_sha()
@@ -59,6 +60,28 @@ class CIQueueLane:
         except Exception as exc:  # noqa: BLE001 - not KeyboardInterrupt or SystemExit, which still end the runner
             self.run.emit("early_pr_failed", phase=key.split("/")[0], reason=clean_fact(str(exc) or type(exc).__name__),
                           queue=True)
+
+    def requeue_expired(self, key: str, url: str, sha: str) -> None:
+        """After the pull request is published, the builds of an auto-merge lane may be expired (Azure re-evaluates on
+        publish): ask again for each blocking expired build, at most `QUEUE_MAX` queues per policy and sha in all (the
+        draft's own count). Never raises and never stops: a refusal is `ci_queue_refused` with `ready` and takes no
+        `[WIP]` fallback, and a host error is left for the next state read, which fails the same way."""
+        try:
+            host = self._forge()
+            listed = host.policies(self.worktree, url)
+            due = [one for one in azure_checks.to_queue(listed or [], self._queued_for(key, sha), sha)
+                   if one.expired and one.blocking]
+            for one in due:
+                verdict = host.requeue(self.worktree, url, one.evaluation)
+                if verdict.verdict == "queued":
+                    self.run.emit("ci_queued", key=key, sha=sha, evaluation=one.evaluation, name=one.name, why="expired")
+                elif verdict.verdict == "refused":
+                    status = verdict.status if verdict.status is not None else 0
+                    self.run.emit("ci_queue_refused", key=key, sha=sha, evaluation=one.evaluation, name=one.name,
+                                  status=status, ready=True)
+                # `retry` (and any other word) records nothing: the next read asks again
+        except HostError:
+            return
 
     def _queued_for(self, key: str, sha: str) -> list[str]:
         """The evaluation of each `ci_queued` event for `sha` under any key, since the last approval of `key`'s stop,

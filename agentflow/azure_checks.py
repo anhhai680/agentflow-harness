@@ -9,6 +9,8 @@ accepts any input and never raises.
 - `build_link`, `build_of`: a build's web link, made by the engine from the origin and an integer id, and read back.
 - `source_commit`: the sha a build's `parameters` prove it ran for.
 - `requeue_verdict`, `to_queue`: what to do with a refused requeue, and which build policies to requeue now.
+- `merge_state`, `allowed_methods`, `merge_message`: the merge state the policies give, the merge methods a repository
+  allows, and the completion commit message.
 - `other_rows`, `waiting_line`: the reviewer policies, for the `ci_policies` event and the run card.
 """
 
@@ -18,7 +20,7 @@ import functools
 import json
 import re
 import urllib.parse
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import Literal
 
 from agentflow import forge
@@ -34,6 +36,9 @@ POLICIES_MAX = 20
 FAILED_RECORDS_MAX = 5
 LOG_LINES_MAX = 2000
 UNREAD = "unread"  # the `result` a failed build read passes to `policy`
+MERGE_STRATEGY_TYPE = "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab"  # the branch policy type that limits merge strategies
+STRATEGIES = {"merge": "noFastForward", "squash": "squash", "rebase": "rebase"}  # `ci.merge_method` -> Azure's word
+MERGE_MESSAGE_MAX = 4000  # UTF-16 code units, Azure's limit on a completion commit message
 
 _WAITING_MAX = 5
 _LINK_MAX = 500
@@ -265,6 +270,64 @@ def to_queue(policies: Sequence[forge.Policy], queued: Sequence[str], sha: str) 
         if times == 0 or (one.expired and times < QUEUE_MAX):
             due[one.evaluation] = one
     return [due[evaluation] for evaluation in sorted(due)]
+
+
+@_never_raises(lambda: "UNKNOWN")
+def merge_state(policies: Sequence[forge.Policy], proven: Collection[int], mergeable: str) -> str:
+    """The `MergeState` string the policies give: `FAILING`, `PENDING`, `BLOCKED`, `CLEAN` or `UNKNOWN`. A build or
+    status policy that failed (optional or not) is `FAILING`; one pending, or a build that passed but is not in
+    `proven` (the builds proven for the pushed head), is `PENDING`; a blocking `other` policy that has not passed is
+    `BLOCKED`; otherwise `CLEAN` when the PR is `MERGEABLE`, else `UNKNOWN`."""
+    if not isinstance(mergeable, str) or not isinstance(policies, (list, tuple)):
+        return "UNKNOWN"
+    proven_ids = set(proven)
+    rows = list(policies)
+    if any(one.kind in ("build", "status") and one.state == "fail" for one in rows):
+        return "FAILING"
+    for one in rows:
+        if one.kind in ("build", "status") and one.state == "pending":
+            return "PENDING"
+        if one.kind == "build" and one.state == "pass" and one.build not in proven_ids:
+            return "PENDING"
+    if any(one.kind == "other" and one.blocking and one.state != "pass" for one in rows):
+        return "BLOCKED"
+    return "CLEAN" if mergeable == "MERGEABLE" else "UNKNOWN"
+
+
+_ALLOW_KEYS = {"allowNoFastForward": "merge", "allowSquash": "squash", "allowRebase": "rebase", "allowRebaseMerge": None}
+
+
+@_never_raises(lambda: None)
+def allowed_methods(settings: object) -> frozenset[str] | None:
+    """The `ci.merge_method` words a repository's merge-strategy settings allow, or `None` when they are unreadable."""
+    if not isinstance(settings, dict):
+        return None
+    if any(isinstance(settings.get(key), bool) for key in _ALLOW_KEYS):
+        return frozenset(word for key, word in _ALLOW_KEYS.items() if word and settings.get(key) is True)
+    if isinstance(settings.get("useSquashMerge"), bool):
+        return frozenset({"squash"} if settings["useSquashMerge"] else {"merge"})
+    return None
+
+
+def _units(text: str) -> int:
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+@_never_raises(lambda: None)
+def merge_message(title: str, number: int, trailer: str, method: str) -> str | None:
+    """The completion commit message: `<title> (!N)`, a blank line and the trailer. The title is cut by whole code
+    points so the whole fits `MERGE_MESSAGE_MAX` UTF-16 units; `None` for a method with no message or odd input."""
+    if method not in ("merge", "squash") or not isinstance(title, str) or not isinstance(trailer, str):
+        return None
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+        return None
+    tail = f" (!{number})" + ("\n\n" + trailer if trailer else "")
+    room = MERGE_MESSAGE_MAX - _units(tail)
+    if room < 0:
+        return None
+    while title and _units(title) > room:
+        title = title[:-1]
+    return title + tail
 
 
 @_never_raises(list)

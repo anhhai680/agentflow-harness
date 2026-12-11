@@ -359,6 +359,25 @@ def test_github_forge_reaches_a_patched_function(tmp_path, monkeypatch):
     assert forge.for_repo(tmp_path).pr_merge_state(tmp_path, URL) is fake
 
 
+def test_merge_timeout_is_a_host_error():
+    err = forge.MergeTimeout("late", cancelled=True)
+    assert isinstance(err, forge.HostError) and err.cancelled is True and str(err) == "late"
+    assert forge.MergeTimeout("late", cancelled=False).cancelled is False
+
+
+def test_github_pr_merge_state_ignores_policies(tmp_path, monkeypatch):
+    fake = forge.MergeState("MERGEABLE", "CLEAN", "d" * 40, "t", 7, "OPEN")
+    seen = []
+
+    def double(*args, **kwargs):
+        seen.append((args, kwargs))
+        return fake
+
+    monkeypatch.setattr(forge_github, "pr_merge_state", double)
+    assert forge_github.GitHubForge().pr_merge_state(tmp_path, URL, policies=True) is fake
+    assert seen == [((tmp_path, URL), {})]
+
+
 def test_pr_mergeable_never_raises(tmp_path, monkeypatch):
     def fail(wt, url):
         raise forge_github.GhError("boom")

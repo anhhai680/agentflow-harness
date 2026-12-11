@@ -172,8 +172,8 @@ class Opens(ScriptedForge):
     def pr_head(self, wt, url):
         return head(wt)
 
-    def pr_merge_state(self, wt, url):
-        state = super().pr_merge_state(wt, url)
+    def pr_merge_state(self, wt, url, *, policies=False):
+        state = super().pr_merge_state(wt, url, policies=policies)
         return replace(state, head=head(wt))
 
     def mark_ready(self, wt, url, *, title=None):

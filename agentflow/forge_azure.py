@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import time
 import urllib.parse
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import ado_auth, ado_http, azure_checks, integrations, integrations_run, layers, pr_fit
+from agentflow import ado_auth, ado_http, auto_merge, azure_checks, integrations, integrations_run, layers, pr_fit
 from agentflow.ci_evidence import _text
 from agentflow.forge import (
     AZURE_REPOS,
@@ -27,6 +28,7 @@ from agentflow.forge import (
     CommitChecks,
     HostError,
     MergeState,
+    MergeTimeout,
     Policy,
     PrRef,
     Remote,
@@ -37,11 +39,13 @@ from agentflow.integrations import Connection
 if TYPE_CHECKING:
     from agentflow.config import Config
 
-NOT_YET_MERGE = "Merging on Azure Repos arrives in a later release."
 NOT_AZURE_ORIGIN = "origin is not an Azure Repos remote, so agentflow will not call Azure Repos for it."
 OTHER_REPO_URL = "That pull request URL is not one of this repository's, so agentflow will not use it."
 BODY_UNREADABLE = "The pull request description file could not be read."
 RERUN_NEEDS_PR = "On Azure Repos a build is run again through its pull request's policy, not by its check."
+REFUSED_TO_COMPLETE = "Azure Repos refused to complete the pull request: {word}."
+MERGE_TIMEOUT = "The pull request did not complete in time."
+_COMPLETION_FAILURES = ("conflicts", "rejectedByPolicy", "failure")  # a `mergeStatus` that ends a completion
 
 _SEG = r"(?!\.\.?/)(?![^/]*(?i:%(?:2f|5c)))[A-Za-z0-9._~%-]{1,128}"
 _ID = r"[1-9][0-9]{0,8}"
@@ -54,6 +58,11 @@ _TAIL = re.compile(rf"/pullrequest/(?P<id>{_ID})\Z")
 _GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 _DEV_ORIGIN = "https://dev.azure.com"
+# A branch name safe to push and to ask Azure about: git's ref-format rules as one pattern (1 to 250 characters, no
+# `..`, `//`, leading or trailing `/` or `.`, no leading `-`, no component starting with `.` or ending `.lock`).
+_BRANCH = re.compile(
+    r"(?!.*\.\.)(?!.*//)(?!.*/\.)(?!.*\.lock(?:/|\Z))(?![-/.])(?!.*[/.]\Z)[A-Za-z0-9._/-]{1,250}"
+)
 
 _WORK_ITEM = re.compile(r"[1-9][0-9]{0,9}")
 _MARKER = "agentflow.prBody"  # the property that marks the runner's full-description thread
@@ -161,6 +170,11 @@ def _commit(pr: dict) -> str | None:
     commit = pr.get("lastMergeSourceCommit")
     sha = commit.get("commitId") if isinstance(commit, dict) else None
     return sha.lower() if isinstance(sha, str) and _SHA.fullmatch(sha) else None
+
+
+def _branch_ok(name: object) -> bool:
+    """True for a plain branch name (see `_BRANCH`); no process runs."""
+    return isinstance(name, str) and _BRANCH.fullmatch(name) is not None
 
 
 def _pr_number(reply: object) -> int:
@@ -294,9 +308,19 @@ class AzureForge:
     def pr_head(self, wt: Path, url: str) -> str:
         return _commit(self._get_pr(url)[4]) or ""
 
-    def pr_merge_state(self, wt: Path, url: str) -> MergeState:
-        _, _, _, pr_id, pr = self._get_pr(url)
-        return self._merge_state_of(pr, pr_id)
+    def pr_merge_state(self, wt: Path, url: str, *, policies: bool = False) -> MergeState:
+        """The pull request's state. `merge_state` is `UNKNOWN` unless `policies` is true and the pull request is open
+        and not a draft: then it is derived from the policy evaluations (`azure_checks.merge_state`), and `UNKNOWN`
+        again when they cannot be read."""
+        conn, token, _, pr_id, pr = self._get_pr(url)
+        base = self._merge_state_of(pr, pr_id)
+        if not policies or base.state != "OPEN" or base.draft:
+            return base
+        try:
+            found, proven = self._policies(conn, token, self._where()[0], pr_id, base.head)
+        except HostError:
+            return dataclasses.replace(base, merge_state="UNKNOWN")
+        return dataclasses.replace(base, merge_state=azure_checks.merge_state(found, proven, base.mergeable))
 
     def _merge_state_of(self, pr: dict, pr_id: int) -> MergeState:
         number = pr.get("pullRequestId")
@@ -537,13 +561,18 @@ class AzureForge:
             remote = dataclasses.replace(remote, host=urllib.parse.urlsplit(conn.origin).hostname or "")
         return azure_checks.build_link(remote, number)
 
-    def _policies(self, conn: Connection, token: str, remote: Remote, pr_id: int) -> list[Policy]:
+    def _policies(
+        self, conn: Connection, token: str, remote: Remote, pr_id: int, head: str | None = None
+    ) -> tuple[list[Policy], frozenset[int]]:
         """The pull request's policy evaluations in Azure's order, each build evaluation that has ended with the
-        `result` of its build (one `GET` each; a build that cannot be read is `UNREAD`, never a raise)."""
+        `result` of its build (one `GET` each; a build that cannot be read is `UNREAD`, never a raise), and the ids of
+        the builds whose source commit is `head` (case-blind; none when `head` is None)."""
         project_id = self._project_id(conn, token, remote)
         artifact = f"vstfs:///CodeReview/CodeReviewId/{project_id}/{pr_id}"
         rows = ado_http.pages(conn, token, ["policy", "evaluations"], query={"artifactId": artifact})
         found: list[Policy] = []
+        proven: set[int] = set()
+        wanted = head.lower() if isinstance(head, str) else None
         for row in rows[:_ROWS_MAX]:
             one = azure_checks.policy(row)
             if one is None:
@@ -555,26 +584,35 @@ class AzureForge:
                 and isinstance(row, dict)
                 and row.get("status") in ("approved", "rejected", "broken")
             ):
-                one = azure_checks.policy(row, self._build_result(conn, token, number))
+                result, source = self._build_read(conn, token, number)
+                one = azure_checks.policy(row, result)
                 if one is None:
                     continue
+                if wanted is not None and source == wanted:
+                    proven.add(number)
             found.append(one)
-        return found
+        return found, frozenset(proven)
 
-    def _build_result(self, conn: Connection, token: str, number: int) -> str:
-        """The `result` word of build `number`, or `UNREAD` when it cannot be read as one."""
+    def _build_read(self, conn: Connection, token: str, number: int) -> tuple[str, str | None]:
+        """Build `number`'s `result` word (`UNREAD` when it cannot be read as one) and the commit its `parameters`
+        name (lower-cased), or None; one `GET`."""
         if not 0 < number < 10**10:
-            return azure_checks.UNREAD
+            return azure_checks.UNREAD, None
         try:
             reply = ado_http.request(conn, token, "GET", ["build", "builds", str(number)])
         except ado_http.AdoError:
-            return azure_checks.UNREAD
-        result = reply.get("result") if isinstance(reply, dict) else None
-        return result if isinstance(result, str) else azure_checks.UNREAD
+            return azure_checks.UNREAD, None
+        if not isinstance(reply, dict):
+            return azure_checks.UNREAD, None
+        result = reply.get("result")
+        return (
+            result if isinstance(result, str) else azure_checks.UNREAD,
+            azure_checks.source_commit(reply.get("parameters")),
+        )
 
     def policies(self, wt: Path, url: str) -> list[Policy] | None:
         conn, token, _, pr_id = self._open(url)
-        found = self._policies(conn, token, self._where()[0], pr_id)
+        found = self._policies(conn, token, self._where()[0], pr_id)[0]
         return found or None
 
     def checks(self, wt: Path, url: str) -> list[Check] | None:
@@ -582,7 +620,7 @@ class AzureForge:
         remote = self._where()[0]
         if self._merge_state_of(self._read_pr(conn, token, repo_id, pr_id), pr_id).mergeable == "CONFLICTING":
             return None  # Azure runs no pull request build while the merge conflicts
-        found = self._policies(conn, token, remote, pr_id)
+        found = self._policies(conn, token, remote, pr_id)[0]
         rows = ado_http.pages(conn, token, ["git", "repositories", repo_id, "pullrequests", str(pr_id), "statuses"])
         built = [
             Check(one.name, one.state, self._build_url(remote, conn, one.build) if one.build is not None else "")
@@ -756,14 +794,128 @@ class AzureForge:
     def rerun(self, wt: Path, checks: Sequence[Check]) -> None:
         raise HostError(RERUN_NEEDS_PR)
 
+    # ------------------------------------------------------------------ completing a pull request (A5)
+
+    @staticmethod
+    def _complete_body(sha: str, method: str, title: str, number: int, trailer: str) -> dict:
+        """The one completion `PATCH` body: pinned to `sha`, no auto-complete, no policy bypass, no source branch
+        deletion; the commit message only when `azure_checks.merge_message` gives one."""
+        options: dict[str, object] = {
+            "mergeStrategy": azure_checks.STRATEGIES[method],
+            "deleteSourceBranch": False,
+            "bypassPolicy": False,
+            "transitionWorkItems": False,
+        }
+        message = azure_checks.merge_message(title, number, trailer, method)
+        if message is not None:
+            options["mergeCommitMessage"] = message
+        return {
+            "status": "completed",
+            "lastMergeSourceCommit": {"commitId": sha.lower()},
+            "completionOptions": options,
+        }
+
+    def _await_completion(self, conn: Connection, token: str, repo_id: str, pr_id: int, sha: str) -> bool:
+        """Poll the pull request until Azure ends the completion: True when it is `completed`, False when
+        `ci.timeout_min` passes with it still queued (a read that fails counts as still queued). A pull request that
+        is abandoned, whose head is not `sha`, or whose `mergeStatus` is a failure word raises."""
+        poll = float(self._cfg.ci.get("poll_s", 0) or 0)
+        limit = float(self._cfg.ci.get("timeout_min", 0) or 0) * 60
+        start = time.monotonic()
+        while True:
+            time.sleep(poll)
+            try:
+                pr = self._read_pr(conn, token, repo_id, pr_id)
+            except ado_http.AdoError:
+                pr = None
+            if pr is not None:
+                state = self._merge_state_of(pr, pr_id)
+                if state.state == "MERGED":
+                    return True
+                word = pr.get("mergeStatus")
+                if state.state == "CLOSED":
+                    raise HostError(REFUSED_TO_COMPLETE.format(word="abandoned"))
+                if state.head != sha.lower():
+                    raise HostError(REFUSED_TO_COMPLETE.format(word="head moved"))
+                if word in _COMPLETION_FAILURES:
+                    raise HostError(REFUSED_TO_COMPLETE.format(word=word))
+            if time.monotonic() - start >= limit:
+                return False
+
+    def _withdraw(self, conn: Connection, token: str, repo_id: str, pr_id: int) -> bool:
+        """Ask Azure to drop a completion it has not finished; True when it accepted, False when it refused."""
+        try:
+            ado_http.request(
+                conn,
+                token,
+                "PATCH",
+                ["git", "repositories", repo_id, "pullrequests", str(pr_id)],
+                body={"status": "active"},
+            )
+        except ado_http.AdoError:
+            return False
+        return True
+
     def merge(self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str) -> None:
-        raise HostError(NOT_YET_MERGE)
+        """Complete the pull request, pinned to `sha`, and return when Azure says `completed`. Bad input is a
+        `ValueError` before any request. A refusal, a failed completion or a moved head is a `HostError` with a fixed
+        text; a completion still queued at `ci.timeout_min` is withdrawn and raises `MergeTimeout`."""
+        if method not in auto_merge.MERGE_METHODS:
+            raise ValueError("unknown merge method")
+        if not isinstance(sha, str) or _SHA.fullmatch(sha) is None:
+            raise ValueError("sha is not a commit")
+        if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+            raise ValueError("number is not a pull request number")
+        if not isinstance(title, str) or not isinstance(trailer, str):
+            raise ValueError("title and trailer must be text")
+        conn, token, repo_id, pr_id = self._open(url)
+        path = ["git", "repositories", repo_id, "pullrequests", str(pr_id)]
+        try:
+            ado_http.request(conn, token, "PATCH", path, body=self._complete_body(sha, method, title, number, trailer))
+        except ado_http.AdoError:
+            raise HostError(REFUSED_TO_COMPLETE.format(word="refused")) from None
+        if self._await_completion(conn, token, repo_id, pr_id, sha):
+            return
+        raise MergeTimeout(MERGE_TIMEOUT, self._withdraw(conn, token, repo_id, pr_id))
+
+    # ------------------------------------------------------------------ merged pull requests (A5)
+
+    def _completed(self, query: dict[str, str]) -> list[object]:
+        """One page of the completed pull requests into `project.fork_from`, narrowed by `query`: the rows of the
+        reply's `value`. A failed read or a reply with no list raises."""
+        remote, conn = self._where()
+        token = ado_auth.token(conn)
+        repo_id = self._repo_id(conn, token, remote)
+        criteria = {
+            "searchCriteria.status": "completed",
+            "searchCriteria.targetRefName": f"refs/heads/{self._cfg.project.fork_from}",
+            **query,
+        }
+        reply = ado_http.request(conn, token, "GET", ["git", "repositories", repo_id, "pullrequests"], query=criteria)
+        rows = reply.get("value") if isinstance(reply, dict) else None
+        if not isinstance(rows, list):
+            raise ado_http.AdoError("refused")
+        return rows
 
     def merged_branches(self, wt: Path, limit: int) -> set[str]:
-        raise HostError(NOT_YET_MERGE)
+        """The source branch names of the most recent completed pull requests into the base branch (one page, at most
+        `limit` and never more than 200). A row whose source is not a plain branch name is dropped."""
+        top = str(min(max(limit, 1), 200))
+        found: set[str] = set()
+        for row in self._completed({"$top": top})[:200]:
+            source = row.get("sourceRefName") if isinstance(row, dict) else None
+            if isinstance(source, str) and source.startswith("refs/heads/") and _branch_ok(source[len("refs/heads/") :]):
+                found.add(source[len("refs/heads/") :])
+        return found
 
     def branch_merged(self, wt: Path, branch: str) -> bool:
-        raise HostError(NOT_YET_MERGE)
+        """Whether a completed pull request from `branch` into the base branch exists. A name that is not a plain branch
+        name is False, with no request."""
+        if not _branch_ok(branch):
+            return False
+        want = f"refs/heads/{branch}"
+        rows = self._completed({"searchCriteria.sourceRefName": want, "$top": "1"})
+        return any(isinstance(row, dict) and row.get("sourceRefName") == want for row in rows[:1])
 
 
 def forge_for(repo: Path, cfg: Config) -> AzureForge:

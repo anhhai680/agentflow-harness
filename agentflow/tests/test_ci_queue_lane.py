@@ -151,6 +151,60 @@ def test_refusal_publishes_wip(rig):
     assert len(rig.forge.made("requeue")) == 1 and len(rig.forge.made("publish_wip")) == 1
 
 
+def test_queue_builds_ignores_ready_refusals(rig):
+    """A refusal recorded after the pull request was published (`ready`) is not the draft's `[WIP]` fallback."""
+    rig.forge.listed = [P1]
+    rig.run.emit("ci_queue_refused", key=KEY, sha=S, evaluation=P1.evaluation, name="build-1", status=403, ready=True)
+    assert rig.queue() == "ok"
+    assert rig.forge.made("publish_wip") == [] and rig.events("ci_wip_published") == []
+    assert [e["evaluation"] for e in rig.events("ci_queued")] == [P1.evaluation]  # the draft's queue went on as usual
+
+
+def test_requeue_expired_records_the_requeue_and_never_publishes(rig):
+    expired = policy(1, expired=True)
+    rig.forge.listed = [expired, P2]  # P2 is not expired: only a blocking expired build is requeued after publish
+    rig.run.emit("ci_queued", key=KEY, sha=S, evaluation=expired.evaluation, name="build-1", why="draft")
+    rig.run.emit("ci_queued", key=KEY, sha=S, evaluation=P2.evaluation, name="build-2", why="draft")
+    rig.executor.requeue_expired(KEY, PR, S)
+    assert [call[1] for call in rig.forge.made("requeue")] == [expired.evaluation]
+    again = [e for e in rig.events("ci_queued") if e["why"] == "expired"]
+    assert [(e["evaluation"], e["sha"], e["key"]) for e in again] == [(expired.evaluation, S, KEY)]
+
+
+def test_requeue_expired_stops_at_the_cap_and_skips_non_blocking(rig):
+    expired = policy(1, expired=True)
+    optional = Policy(evaluation=P2.evaluation, kind="build", name="build-2", state="pending", expired=True,
+                      blocking=False)
+    rig.forge.listed = [expired, optional]
+    for _ in range(5):
+        rig.executor.requeue_expired(KEY, PR, S)
+    assert [call[1] for call in rig.forge.made("requeue")].count(optional.evaluation) == 0
+    assert len(rig.events("ci_queued")) == 3  # QUEUE_MAX in all
+
+
+def test_requeue_expired_refusal_is_ready_and_publishes_nothing(rig):
+    expired = policy(1, expired=True)
+    rig.forge.listed = [expired]
+    rig.forge.verdicts[expired.evaluation] = [Requeue("refused", 403), Requeue("retry", 503)]
+    rig.executor.requeue_expired(KEY, PR, S)
+    rig.executor.requeue_expired(KEY, PR, S)
+    [refused] = rig.events("ci_queue_refused")
+    assert (refused["status"], refused["ready"], refused["sha"]) == (403, True, S)
+    assert rig.events("ci_queued") == [] and rig.forge.made("publish_wip") == []
+
+
+def test_requeue_expired_host_errors_never_raise(rig):
+    expired = policy(1, expired=True)
+    rig.forge.listed = HostError("Azure is down")
+    rig.executor.requeue_expired(KEY, PR, S)
+    rig.forge.listed = [expired]
+    rig.forge.verdicts[expired.evaluation] = [HostError("the token was refused")]
+    rig.executor.requeue_expired(KEY, PR, S)
+    rig.forge.listed = None  # no evaluations yet
+    rig.executor.requeue_expired(KEY, PR, S)
+    assert rig.events("ci_queued") == [] and rig.waiting() is None
+
+
 def test_failed_publish_blocks_and_retry_publishes(rig):
     rig.forge.listed = [P1]
     rig.forge.verdicts[P1.evaluation] = [Requeue("refused", 409)]
