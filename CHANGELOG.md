@@ -11,6 +11,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ### Added
 
+- `docs/feature-map.md`: the 40 operator-facing features, each with its commands, tabs, how to see it work and its code, checked against the real parser, the dashboard tabs and the repository by `test_feature_map.py`.
 - Retro checks: a retro's lesson add names its `enforcement` (`test`, `lint`, `validate` or `prose`, with a `why_prose` for prose), and each non-prose add becomes a `check-l-NNNN` backlog item (status `backlog`) in a second retro commit of `backlog.yml`, listed under "Checks to build" in the PR. A lesson gains two optional keys, `enforcement` and `check`, shown by `agentflow lessons` and the Lessons tab, and `validate` warns when a `check` names no backlog item. An engine older than 3.69 reads the two new keys as unknown.
 
 ## [3.68] - 2026-12-11

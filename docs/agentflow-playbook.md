@@ -6,7 +6,7 @@ This repo is the reference setup: its own pack is `.agentflow/config.yaml`. The 
 
 ## 1. What agentflow does for you
 
-`agentflow` walks one main workflow without you typing each skill: `define → plan → build → verify → review → ship`.
+`agentflow` walks one main workflow without you typing each skill: `define → plan → build → verify → review → ship`. `docs/feature-map.md` lists everything agentflow does, one entry per feature with its commands, tabs and how to see it work.
 
 - Each **phase** has several **steps**, and each step maps to one skill.
 - A **lane** names the kind of work and selects which steps run. The engine's defaults and this repository's pack have two, `feature` and `bug`. A pack may define more: the engine's `python` test fixture pack adds `eval` and `design` (section 7). A phase with no step for the lane is skipped with no approval. The CLI uses lane names. The dashboard shows one workflow and asks "What kind of work?" in plain words instead (`dashboard.backlog.lane_labels`).
