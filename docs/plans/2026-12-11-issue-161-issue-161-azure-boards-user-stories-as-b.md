@@ -822,7 +822,7 @@ has no state '<state>' (azure_boards.state_on_start)`, `the sync query was refus
 other `AdoError` goes through `_ado_refusal`. Rows only after `ado token valid` is ok, in the order claims branch,
 claims policy, boards.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_claims_rows_ok(azure_doctor): ...                # both ok, one permission check body equal to the pinned body
@@ -843,10 +843,10 @@ def test_no_rows_writes_anything(azure_doctor): ...       # every request is GET
 def test_scope_touches_pure(): ...                         # None/str/list of junk -> False; the four scopes above -> True
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_doctor.py agentflow/tests/test_fake_ado.py -k "claims or boards or permission or workitemtypes"` → FAIL.
-- [ ] **Step 3: Implement**; the boards row builds its own `Connection` with `project=integrations_run.boards_project(repo, cfg)`, reads types and states through `ado_http.request` (as the other rows do), and probes `wiql(cfg.azure_boards, project, closed)` with `$top` `1`.
-- [ ] **Step 4: Run to verify they pass** — `PYTEST agentflow/tests/test_doctor.py agentflow/tests/test_fake_ado.py agentflow/tests/test_host_seams.py` → PASS. Ruff.
-- [ ] **Step 5: Commit** — `git commit -m "Check claim branches and the Boards setup in doctor"`
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_doctor.py agentflow/tests/test_fake_ado.py -k "claims or boards or permission or workitemtypes"` → FAIL.
+- [x] **Step 3: Implement**; the boards row builds its own `Connection` with `project=integrations_run.boards_project(repo, cfg)`, reads types and states through `ado_http.request` (as the other rows do), and probes `wiql(cfg.azure_boards, project, closed)` with `$top` `1`.
+- [x] **Step 4: Run to verify they pass** — `PYTEST agentflow/tests/test_doctor.py agentflow/tests/test_fake_ado.py agentflow/tests/test_host_seams.py` → PASS. Ruff.
+- [x] **Step 5: Commit** — `git commit -m "Check claim branches and the Boards setup in doctor"`
 
 **Depends on:** Task 3, Task 6
 

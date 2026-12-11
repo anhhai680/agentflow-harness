@@ -590,3 +590,33 @@ def test_batch_fields_only(ado):
     reply = call("POST", ["wit", "workitemsbatch"], body={"ids": [5], "fields": ["System.Id", "System.State"]})
     row = reply["value"][0]
     assert row["fields"] == {"System.Id": 5, "System.State": "Closed"} and "relations" not in row
+
+
+def test_workitemtypes_lists_the_types_the_state_table_holds(ado):
+    boards = ado.boards()
+    assert [row["name"] for row in call("GET", ["wit", "workitemtypes"])["value"]] == ["User Story", "Bug", "Epic", "Feature"]
+    del boards.states["Bug"]
+    reply = call("GET", ["wit", "workitemtypes"])
+    assert reply["count"] == 3 and "Bug" not in [row["name"] for row in reply["value"]]
+
+
+PERMISSION = {"alwaysAllowAdministrators": False, "evaluations": [
+    {"securityNamespaceId": "2e9eb7ed-3c0a-47d4-87c1-0ffdd275fd87", "token": "repoV2/p/r", "permissions": 16}]}
+
+
+def test_permission_evaluation_answers_create_branch_and_records_the_body(ado):
+    boards = ado.boards()
+    assert call("POST", ["security", "permissionevaluationbatch"], body=PERMISSION, project=False) == {
+        "evaluations": [{"value": True}]}
+    boards.create_branch = False
+    assert call("POST", ["security", "permissionevaluationbatch"], body=PERMISSION, project=False) == {
+        "evaluations": [{"value": False}]}
+    assert boards.permission_checks == [PERMISSION, PERMISSION]
+
+
+@pytest.mark.parametrize("status, kind", [(401, "auth"), (403, "auth"), (400, "refused")])
+def test_permission_evaluation_answers_a_scripted_status(ado, status, kind):
+    ado.boards().create_branch = status
+    with pytest.raises(AdoError) as caught:
+        call("POST", ["security", "permissionevaluationbatch"], body=PERMISSION, project=False)
+    assert caught.value.kind == kind

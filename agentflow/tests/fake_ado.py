@@ -716,6 +716,8 @@ class BoardsState:
         self.batches: list[dict[str, Any]] = []  # the body of each `workitemsbatch` sent
         self.before_patch: Callable[[int], None] | None = None  # called under no lock just before a patch is applied
         self.conflict_status = 412  # the reply to a failed `test /rev`
+        self.create_branch: bool | int = True  # the Create branch answer: a bool is the evaluation, an int the status
+        self.permission_checks: list[dict[str, Any]] = []  # the body of each permission evaluation sent
         self._fails: list[list[Any]] = []  # [method, lower-cased route prefix, status, times left, calls to let pass]
         self._next_comment = 1
         self._lock = threading.RLock()
@@ -777,6 +779,8 @@ class BoardsState:
             return None
         if parts[2:] == ["_apis", "connectionData"] and method == "GET":
             return _Reply(200, {"authenticatedUser": {"id": USER_ID, "providerDisplayName": DISPLAY_NAME}})
+        if parts[2:] == ["_apis", "security", "permissionevaluationbatch"] and method == "POST":
+            return self._permission(text)
         if len(parts) < 6 or parts[2] != self.project or parts[3] != "_apis" or parts[4] != "wit":
             return None
         route = parts[5:]
@@ -784,6 +788,9 @@ class BoardsState:
         if failed is not None:
             return failed
         kind = route[0].lower()
+        if kind == "workitemtypes" and len(route) == 1 and method == "GET":
+            rows = [{"name": name} for name in self.states]
+            return _Reply(200, {"count": len(rows), "value": rows})
         if kind == "workitems" and len(route) == 2 and route[1].isdecimal():
             return self._item(method, int(route[1]), text)
         if kind == "workitems" and len(route) >= 3 and route[1].isdecimal() and route[2] == "comments":
@@ -798,6 +805,21 @@ class BoardsState:
             rows = [{"name": name, "category": category} for name, category in self.states[route[1]]]
             return _Reply(200, {"count": len(rows), "value": rows})
         return None
+
+    def _permission(self, text: str) -> _Reply:
+        """`POST _apis/security/permissionevaluationbatch` (organization scope): one evaluation of Create branch."""
+        try:
+            body = json.loads(text) if text else None
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("evaluations"), list):
+            return _Reply(400, {"message": "a batch has evaluations"})
+        with self._lock:
+            self.permission_checks.append(body)
+            answer = self.create_branch
+        if not isinstance(answer, bool):
+            return _Reply(answer, {"message": "scripted status"})
+        return _Reply(200, {"evaluations": [{"value": answer} for _ in body["evaluations"]]})
 
     def _wiql(self, query: dict[str, list[str]], text: str) -> _Reply:
         try:
