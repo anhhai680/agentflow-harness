@@ -785,11 +785,16 @@ def _github_synced_off(cfg: Config) -> Config:
 
 def _board_hosts(data: dict, ctx: RepoContext) -> dict:
     """The board answer with the repository's `parked` line (None when usable) and, with GitHub off, no issue or
-    Dependabot card and no note about either: what `backlog.sync_issues` and `sync_alerts` cached is not shown."""
+    Dependabot card and no note about either: what `backlog.sync_issues` and `sync_alerts` cached is not shown. A
+    repository whose tracker is Azure Boards keeps its issue cards and note: they are work items, not GitHub's."""
     data["parked"] = repo_context.parked_line(ctx.cfg, ctx.repo)
     if not live_switches().github:
-        data["backlog"] = [card for card in data["backlog"] if card.get("kind") not in ("issue", "alert")]
-        data["issues_note"] = data["alerts_note"] = ""
+        boards = ctx.cfg.hosts.tracker == "azure_boards"
+        data["backlog"] = [card for card in data["backlog"] if card.get("kind") != "alert"
+                           and (boards or card.get("kind") != "issue")]
+        data["alerts_note"] = ""
+        if not boards:
+            data["issues_note"] = ""
     return data
 
 
@@ -811,7 +816,7 @@ def _refresh(snap: Snapshot, ctx: RepoContext) -> None:
         if module_queue.backlog_settings(cfg):
             backlog.refresh(cfg, ctx.repo)
         else:
-            if cfg.issues.sync_label:
+            if backlog.sync_on(cfg):
                 backlog.sync_issues(cfg, ctx.repo)
             if backlog._alerts_on(cfg):
                 backlog.sync_alerts(cfg, ctx.repo)
@@ -1388,11 +1393,7 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 kind, name = backlog.parse_key(_text(body, "item", required=True))
                 if kind == "issue":
-                    label = ctx.cfg.issues.sync_label
-                    raise backlog.Refused(f"issue #{name} leaves Backlog when it is closed on GitHub"
-                                          if label == backlog.ALL_ISSUES else
-                                          f"issue #{name} leaves Backlog when it is closed or loses the "
-                                          f"{label!r} label on GitHub")
+                    raise backlog.Refused(backlog.leaves_text(ctx.cfg, name))
                 if kind == "alert":
                     raise backlog.Refused(f"alert #{name} leaves Backlog when Dependabot closes it, or when "
                                           "vuln.sync is turned off")

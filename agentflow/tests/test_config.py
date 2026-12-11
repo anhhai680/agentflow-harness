@@ -4349,6 +4349,170 @@ def test_boards_values_load(tmp_cfg):
             cfg.azure_boards.complete_on_merge) == ("wip", ("Epic",), "Active", False)
 
 
+# ---- issue-161 (A7): the seven sync keys
+
+_SYNC_TYPES_MESSAGE = "must be a list of 1 to 20 distinct names, each 1 to 128 characters with no control character"
+_SYNC_TAG_MESSAGE = ("must be \"\", \"*\" or a tag: text of at most 100 characters with no ';', no control character "
+                     "and no leading or trailing space")
+_SYNC_BAD = [
+    ("area_path", "Fab\\", "azure_boards.area_path", "cannot be used in a query: has an empty level"),
+    ("team", "T]", "azure_boards.team", "cannot be used in a query: holds ']', which Azure does not allow in a name"),
+    ("iteration", "a'\\b", "azure_boards.iteration",
+     "cannot be used in a query: holds \"'\", which Azure does not allow in a name"),
+    ("types", [], "azure_boards.types", _SYNC_TYPES_MESSAGE),
+    ("types", ["Bug", "bug"], "azure_boards.types", _SYNC_TYPES_MESSAGE),
+    ("types", [f"t{i}" for i in range(21)], "azure_boards.types", _SYNC_TYPES_MESSAGE),
+    ("sync_tag", "a;b", "azure_boards.sync_tag", _SYNC_TAG_MESSAGE),
+    ("type_lanes", {"x" * 129: "bug"}, f"azure_boards.type_lanes.{'x' * 129}",
+     "a work item type name of 1 to 128 characters with no control character"),
+    ("tag_lanes", {f"t{i}": "bug" for i in range(51)}, "azure_boards.tag_lanes",
+     "must be a mapping of at most 50 work item tags to lane names"),
+    ("type_lanes", ["Bug"], "azure_boards.type_lanes", "must be a mapping of at most 50 work item type names to lane names"),
+    ("type_lanes", {"Bug": 3}, "azure_boards.type_lanes", "must be a mapping of at most 50 work item type names to lane names"),
+    ("tag_lanes", {"a;b": "bug"}, "azure_boards.tag_lanes.a;b",
+     "a tag of at most 100 characters with no ';', no control character and no leading or trailing space"),
+]
+
+
+def _boards_on(tmp_cfg, patch: dict | None = None, **azure_block) -> list[Issue]:
+    _user(azure=True)
+    boards = {**_BOARDS["azure_boards"], **azure_block}
+    return _validated(tmp_cfg, {**_BOARDS, **(patch or {}), "azure_boards": boards})
+
+
+def test_boards_new_defaults_load(tmp_cfg):
+    p = load_config(tmp_cfg()).azure_boards
+    assert (p.area_path, p.team, p.iteration, p.sync_tag) == ("", "", "", "")
+    assert p.types == ("User Story", "Product Backlog Item", "Requirement", "Issue", "Bug")
+    assert p.type_lanes == {"Bug": "bug"} and p.tag_lanes == {}
+
+
+def test_boards_new_values_load(tmp_cfg):
+    p = load_config(tmp_cfg({"azure_boards": {
+        "area_path": "Fab\\Web", "team": "Core", "iteration": "Fab\\Sprint 1", "types": ["Task"],
+        "sync_tag": "*", "type_lanes": {"Task": "feature"}, "tag_lanes": {"urgent": "bug"}}})).azure_boards
+    assert (p.area_path, p.team, p.iteration, p.types, p.sync_tag) == (
+        "Fab\\Web", "Core", "Fab\\Sprint 1", ("Task",), "*")
+    assert p.type_lanes == {"Bug": "bug", "Task": "feature"} and p.tag_lanes == {"urgent": "bug"}
+
+
+def test_boards_current_iteration_macro_loads_and_validates(tmp_cfg):
+    p = load_config(tmp_cfg({"azure_boards": {"iteration": "@CurrentIteration", "team": "Core"}})).azure_boards
+    assert p.iteration == "@CurrentIteration"
+    found = _boards_on(tmp_cfg, iteration="@CurrentIteration", team="Core")
+    assert [i for i in found if i.path == "azure_boards.iteration"] == []
+
+
+def test_current_iteration_macro_is_a_reference_elsewhere(tmp_cfg):
+    with pytest.raises(ConfigError, match="unresolved reference @CurrentIteration"):
+        load_config(tmp_cfg({"azure_boards": {"area_path": "@CurrentIteration"}}))
+
+
+def test_boards_wrong_types_load_as_defaults(tmp_cfg):
+    p = load_config(tmp_cfg({"azure_boards": {"area_path": 3, "team": ["x"], "iteration": 1.5, "types": "Bug",
+                                                "sync_tag": 4, "type_lanes": [1], "tag_lanes": {"a": 1}}})).azure_boards
+    assert (p.area_path, p.team, p.iteration, p.sync_tag) == ("", "", "", "")
+    assert p.types == ("User Story", "Product Backlog Item", "Requirement", "Issue", "Bug")
+    assert p.type_lanes == {"Bug": "bug"} and p.tag_lanes == {}
+
+
+@pytest.mark.parametrize("key, value, path, message", _SYNC_BAD)
+def test_boards_key_invalid(tmp_cfg, key, value, path, message):
+    found = [i for i in _boards_on(tmp_cfg, **{key: value}) if i.path.startswith("azure_boards.")
+             and i.path != "azure_boards.project"]
+    assert [(i.level, i.path, i.message) for i in found] == [("error", path, message)]
+
+
+def test_boards_iteration_path_passes(tmp_cfg):
+    found = _boards_on(tmp_cfg, area_path="Fab\\Web", team="Core", iteration="Fab\\Sprint 1")
+    assert [i for i in found if i.path.startswith("azure_boards.") and i.path != "azure_boards.project"] == []
+
+
+def test_sync_tag_equal_to_in_progress_tag_folded(tmp_cfg):
+    found = _boards_on(tmp_cfg, sync_tag="AgentFlow:In-Progress")
+    errs = _integration_issues(found, "azure_boards.sync_tag", "error")
+    assert [i.message for i in errs] == ["must differ from azure_boards.in_progress_tag, or every synced work item "
+                                          "would read as taken"]
+
+
+def test_sync_tag_set_checks_lanes_and_module_lane(tmp_cfg):
+    found = _boards_on(tmp_cfg, sync_tag="*", type_lanes={"Bug": "nowhere"}, tag_lanes={"urgent": "elsewhere"})
+    by_path = {(i.level, i.path): i.message for i in found if i.path.startswith("azure_boards.")}
+    assert by_path[("warning", "azure_boards.type_lanes.Bug")] == (
+        "'nowhere' is not a lane of this pack, so work items of type 'Bug' use issues.sync_lane")
+    assert by_path[("warning", "azure_boards.tag_lanes.urgent")] == (
+        "'elsewhere' is not a lane of this pack, so work items tagged 'urgent' use issues.sync_lane")
+    assert not [k for k in by_path if k[0] == "error"]
+    # without sync_tag the lane maps are not looked at
+    quiet = _boards_on(tmp_cfg, type_lanes={"Bug": "nowhere"})
+    assert [i for i in quiet if i.path == "azure_boards.type_lanes.Bug"] == []
+    # a sync lane that is no lane
+    bad = _boards_on(tmp_cfg, {"issues": {"sync_lane": "nowhere"}}, sync_tag="*")
+    assert [i.message for i in _integration_issues(bad, "issues.sync_lane", "error")] == [
+        "'nowhere' is not a lane; known: feature, bug, eval, design"]
+    # no module lane
+    none = _boards_on(tmp_cfg, {"dashboard": {"backlog": {"module_lane": None}}}, sync_tag="*")
+    assert [i.message for i in _integration_issues(none, "azure_boards.sync_tag", "warning")] == [
+        "dashboard.backlog.module_lane is not set, so a synced work item starts a plain --issue run; a lane that "
+        "needs a module will not work"]
+    # the module lane is a target of a capability map pack that has no module_row
+    row = _boards_on(tmp_cfg, {"dashboard": {"backlog": {"module_row": None}}}, sync_tag="*")
+    assert [i.message for i in _integration_issues(row, "azure_boards.sync_tag", "error")] == [
+        "a synced work item in the module_lane 'feature' adds a row to the capability map, which needs "
+        "dashboard.backlog.module_row"]
+
+
+def test_boards_keys_unchecked_with_azure_off(tmp_cfg):
+    _user(azure=False)
+    for key, value, _path, _message in _SYNC_BAD:
+        found = _validated(tmp_cfg, {**_BOARDS, "azure_boards": {"project": "Fabrikam", key: value}})
+        assert [i for i in found if i.path.startswith(f"azure_boards.{key}")] == [], (key, value)
+    both = _validated(tmp_cfg, {**_BOARDS, "azure_boards": {"project": "Fabrikam", "sync_tag": "agentflow:in-progress"}})
+    assert [i for i in both if i.path == "azure_boards.sync_tag"] == []
+
+
+def test_boards_keys_unchecked_on_github_tracker(tmp_cfg):
+    _user(azure=True)
+    for key, value, _path, _message in _SYNC_BAD:
+        found = _validated(tmp_cfg, {"azure_boards": {key: value}})
+        assert [i for i in found if i.path.startswith(f"azure_boards.{key}")] == [], (key, value)
+
+
+def _claim_ref_issues(found: list[Issue]) -> list[str]:
+    return [i.message for i in found if i.path == "backlog.claim_ref" and i.level == "error"]
+
+
+_CLAIM_REF_MESSAGE = ("must be branch on an Azure Repos forge: Azure Repos is not known to keep refs/agentflow/claims "
+                      "over git (proposal §7b)")
+
+
+def test_claim_ref_error_only_in_d4_case(tmp_cfg):
+    azure_repos = {"forge": {"host": "azure_repos"}, "autonomy": {"residual_findings": "carry"},
+                   "work_source": {"kind": "backlog", "path": "backlog.yml"}, "backlog": {"claims": True}}
+    _user(azure=True)
+    assert _claim_ref_issues(_validated(tmp_cfg, azure_repos)) == [_CLAIM_REF_MESSAGE]
+    _user(azure=True)
+    refs = {**azure_repos, "backlog": {"claims": True, "claim_ref": "refs"}}
+    assert _claim_ref_issues(_validated(tmp_cfg, refs)) == [_CLAIM_REF_MESSAGE]
+    # each of the five conditions false in turn
+    _user(azure=True)
+    assert _claim_ref_issues(_validated(tmp_cfg, {**azure_repos, "backlog": {"claims": True, "claim_ref": "branch"}})) == []
+    assert _claim_ref_issues(_validated(tmp_cfg, {**azure_repos, "forge": {"host": "github"}})) == []
+    assert _claim_ref_issues(_validated(tmp_cfg, {**azure_repos, "backlog": {"claims": False}})) == []
+    assert _claim_ref_issues(_validated(tmp_cfg, {**azure_repos, "work_source": {
+        "kind": "capability_map", "path": "docs/specs/CAPABILITY-MAP.md"}})) == []
+    _user(azure=False)
+    assert _claim_ref_issues(_validated(tmp_cfg, azure_repos)) == []
+
+
+def test_note_no_cards_names_sync_tag(tmp_cfg):
+    from agentflow.integrations import NOTE_NO_CARDS
+
+    assert "azure_boards.sync_tag" in NOTE_NO_CARDS
+    found = _boards_on(tmp_cfg, {"issues": {"sync_label": "agentflow"}})
+    assert [(i.path, i.message) for i in found if i.level == "note"] == [("issues.sync_label", NOTE_NO_CARDS)]
+
+
 def test_validate_keychain_tool_missing(tmp_cfg, monkeypatch, tmp_path):
     _user(azure=True, connections=[{"url": "https://dev.azure.com/acme", "token": "keychain"},
                                    {"url": "https://dev.azure.com/other", "token": "env:AZ_TOKEN"}])

@@ -90,6 +90,7 @@ def scripted_ado(fake: FakeAdo) -> None:
     fake.reply("GET", "/contoso/Fabrikam/_apis/git/repositories", 200, {"value": []})
     fake.reply("GET", "/contoso/Fabrikam/_apis/build/builds", 200, {"value": []})
     fake.reply("POST", "/contoso/Fabrikam/_apis/wit/wiql", 200, {"workItems": []})
+    fake.reply("GET", "/contoso/Fabrikam/_apis/wit/workitemtypes", 200, {"value": [{"name": "User Story"}]})  # `ado boards`
 
 
 def seam(fake: FakeAdo, monkeypatch) -> None:
@@ -266,7 +267,8 @@ def test_github_off_azure_on(flow_repo, gh, tmp_path, monkeypatch):
     assert found["validate"] == [], found["validate"]
     rows = {name: (status, detail) for name, status, detail in found["doctor"]}
     assert rows["integrations"][0] == "ok", rows["integrations"]
-    assert [status for name, status, _ in found["doctor"] if name.startswith("ado ")] == ["ok"] * 7
+    assert [status for name, status, _ in found["doctor"] if name.startswith("ado ")] == ["ok"] * 8  # incl. `ado boards`
+    assert rows["ado boards"][0] == "ok", rows["ado boards"]
     assert "gh" not in rows
     assert found["status_rc"] == 0
     assert found["queue_rc"] == 0 and not any("not supported yet" in line for line in found["queue"])

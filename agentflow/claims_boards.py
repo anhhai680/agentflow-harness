@@ -17,6 +17,7 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -211,6 +212,41 @@ def position(cfg: Config, phase: str) -> tuple[int, int] | None:
     return names.index(phase) + 1, len(names)
 
 
+_UPDATED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC", re.ASCII)
+
+
+def age_s(updated: object, now: datetime) -> float | None:
+    """Seconds from a `Progress.updated` text (`YYYY-MM-DD HH:MM UTC`) to `now`; `None` for any other value (`UNKNOWN`,
+    "", a non-string). A naive `now` is read as UTC."""
+    if not isinstance(updated, str) or _UPDATED.fullmatch(updated) is None:
+        return None
+    try:
+        then = datetime.strptime(updated, "%Y-%m-%d %H:%M UTC").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+    return (now if now.tzinfo is not None else now.replace(tzinfo=UTC)).timestamp() - then.timestamp()
+
+
+def is_stale(updated: object, stale_h: int, now: datetime) -> bool:
+    """The claim was last updated more than `stale_h` hours before `now`; `False` when its age is unknown."""
+    age = age_s(updated, now)
+    return age is not None and age > stale_h * 3600
+
+
+def held_text(number: str, claim: Mapping[str, str]) -> str:
+    """Why a tagged work item cannot be claimed, from its claim's `by`, `run`, `phase` and `updated`. The claim with no
+    owner and no run is the unknown owner (no readable progress comment)."""
+    if claim["by"] == UNKNOWN and claim["run"] == "":
+        return (
+            f"AB#{number} is taken by unknown owner (no agentflow progress comment); "
+            f"agentflow backlog release --work-item {number} frees it"
+        )
+    return (
+        f"AB#{number} is taken by {claim['by']}: run {claim['run']}, phase {claim['phase']}, updated {claim['updated']} "
+        f"(agentflow backlog release --work-item {number} frees it)"
+    )
+
+
 # ------------------------------------------------------------------------------------------------ the actors
 
 
@@ -289,14 +325,8 @@ def _held_text(tr: AzureTracker, number: str) -> str:
     """Why a tagged item cannot be claimed: its progress comment's holder, or `unknown owner`."""
     found = newest_progress(tr.comments(number))
     if found is None:
-        return (
-            f"AB#{number} is taken by unknown owner (no agentflow progress comment); "
-            f"agentflow backlog release --work-item {number} frees it"
-        )
-    return (
-        f"AB#{number} is taken by {found.by}: run {found.run}, phase {found.phase}, updated {found.updated} "
-        f"(agentflow backlog release --work-item {number} frees it)"
-    )
+        return held_text(number, {"by": UNKNOWN, "run": "", "phase": UNKNOWN, "updated": ""})
+    return held_text(number, {"by": found.by, "run": found.run, "phase": found.phase, "updated": found.updated})
 
 
 def take(cfg: Config, repo: Path, number: str, *, item_id: str, run: str, phase: str, status: str) -> Taken:

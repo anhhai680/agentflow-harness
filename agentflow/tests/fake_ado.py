@@ -684,6 +684,15 @@ class ReposState:
         return _Reply(404, {"message": "no such comment"})
 
 
+def relation(rel: str, number: int) -> dict[str, Any]:
+    """A work item relation to item `number`, as Azure writes it (`rel` is e.g. `System.LinkTypes.Dependency-Reverse`)."""
+    return {
+        "rel": rel,
+        "url": f"https://dev.azure.com/contoso/{PROJECT_ID}/_apis/wit/workItems/{number}",
+        "attributes": {"name": "Predecessor"},
+    }
+
+
 _STATES = [("New", "Proposed"), ("Active", "InProgress"), ("Resolved", "Resolved"), ("Closed", "Completed")]
 COMMENT_DATE = "2026-12-11T14:20:00Z"
 
@@ -702,9 +711,14 @@ class BoardsState:
         self.patches: list[tuple[int, list]] = []  # each item patch body, as sent, applied or refused
         self.posts: list[tuple[int, str]] = []  # (number, text) of each comment posted
         self.edits: list[tuple[int, int, str]] = []  # (number, comment id, text) of each comment edited
+        self.wiql_ids: list[int] | None = None  # what a WIQL query answers: None is every item, in insertion order
+        self.queries: list[str] = []  # the text of each WIQL query sent
+        self.batches: list[dict[str, Any]] = []  # the body of each `workitemsbatch` sent
         self.before_patch: Callable[[int], None] | None = None  # called under no lock just before a patch is applied
         self.conflict_status = 412  # the reply to a failed `test /rev`
-        self._fails: list[list[Any]] = []  # [method, lower-cased route prefix, status, times left]
+        self.create_branch: bool | int = True  # the Create branch answer: a bool is the evaluation, an int the status
+        self.permission_checks: list[dict[str, Any]] = []  # the body of each permission evaluation sent
+        self._fails: list[list[Any]] = []  # [method, lower-cased route prefix, status, times left, calls to let pass]
         self._next_comment = 1
         self._lock = threading.RLock()
 
@@ -734,11 +748,12 @@ class BoardsState:
             self.items[number] = item
             return item
 
-    def fail(self, method: str, route_prefix: str, status: int, times: int = 1) -> None:
+    def fail(self, method: str, route_prefix: str, status: int, times: int = 1, after: int = 0) -> None:
         """Answer the next `times` `method` calls whose route (the path after `/_apis/`, compared case-insensitively)
-        starts with `route_prefix` with `status` (a 5xx, a 401, or 0 for a dropped connection)."""
+        starts with `route_prefix` with `status` (a 5xx, a 401, or 0 for a dropped connection), once `after` such
+        calls have passed."""
         with self._lock:
-            self._fails.append([method.upper(), route_prefix.lower(), status, times])
+            self._fails.append([method.upper(), route_prefix.lower(), status, times, after])
 
     def delete_comment(self, number: int, comment_id: int) -> None:
         """A person deletes a comment: it stays in the list with `isDeleted` true."""
@@ -764,6 +779,8 @@ class BoardsState:
             return None
         if parts[2:] == ["_apis", "connectionData"] and method == "GET":
             return _Reply(200, {"authenticatedUser": {"id": USER_ID, "providerDisplayName": DISPLAY_NAME}})
+        if parts[2:] == ["_apis", "security", "permissionevaluationbatch"] and method == "POST":
+            return self._permission(text)
         if len(parts) < 6 or parts[2] != self.project or parts[3] != "_apis" or parts[4] != "wit":
             return None
         route = parts[5:]
@@ -771,10 +788,17 @@ class BoardsState:
         if failed is not None:
             return failed
         kind = route[0].lower()
+        if kind == "workitemtypes" and len(route) == 1 and method == "GET":
+            rows = [{"name": name} for name in self.states]
+            return _Reply(200, {"count": len(rows), "value": rows})
         if kind == "workitems" and len(route) == 2 and route[1].isdecimal():
             return self._item(method, int(route[1]), text)
         if kind == "workitems" and len(route) >= 3 and route[1].isdecimal() and route[2] == "comments":
             return self._comments(method, int(route[1]), route[3:], parse_qs(query), text)
+        if kind == "wiql" and len(route) == 1 and method == "POST":
+            return self._wiql(parse_qs(query), text)
+        if kind == "workitemsbatch" and len(route) == 1 and method == "POST":
+            return self._batch(text)
         if kind == "workitemtypes" and len(route) == 3 and route[2] == "states" and method == "GET":
             if route[1] not in self.states:
                 return _Reply(404, {"message": "no such work item type"})
@@ -782,10 +806,68 @@ class BoardsState:
             return _Reply(200, {"count": len(rows), "value": rows})
         return None
 
+    def _permission(self, text: str) -> _Reply:
+        """`POST _apis/security/permissionevaluationbatch` (organization scope): one evaluation of Create branch."""
+        try:
+            body = json.loads(text) if text else None
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("evaluations"), list):
+            return _Reply(400, {"message": "a batch has evaluations"})
+        with self._lock:
+            self.permission_checks.append(body)
+            answer = self.create_branch
+        if not isinstance(answer, bool):
+            return _Reply(answer, {"message": "scripted status"})
+        return _Reply(200, {"evaluations": [{"value": answer} for _ in body["evaluations"]]})
+
+    def _wiql(self, query: dict[str, list[str]], text: str) -> _Reply:
+        try:
+            body = json.loads(text) if text else None
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("query"), str):
+            return _Reply(400, {"message": "a query has text"})
+        with self._lock:
+            self.queries.append(body["query"])
+            ids = list(self.items) if self.wiql_ids is None else list(self.wiql_ids)
+        top = query.get("$top", [""])[0]
+        if top.isdecimal():
+            ids = ids[: int(top)]
+        return _Reply(200, {"queryType": "flat", "workItems": [{"id": number} for number in ids]})
+
+    def _batch(self, text: str) -> _Reply:
+        try:
+            body = json.loads(text) if text else None
+        except ValueError:
+            body = None
+        ids = body.get("ids") if isinstance(body, dict) else None
+        if not isinstance(ids, list) or not all(isinstance(n, int) and not isinstance(n, bool) for n in ids):
+            return _Reply(400, {"message": "a batch has ids"})
+        if "fields" in body and "$expand" in body:
+            return _Reply(400, {"message": "fields and $expand cannot be used together"})
+        with self._lock:
+            self.batches.append(body)
+            rows: list[Any] = []
+            for number in ids:
+                if number not in self.items:
+                    rows.append(None)  # errorPolicy Omit: an item the token cannot read is null
+                    continue
+                row = self._reply_for(number)
+                if "fields" in body:
+                    asked = body["fields"]
+                    row["fields"] = {k: v for k, v in {**row["fields"], "System.Id": number}.items() if k in asked}
+                    row.pop("relations", None)
+                rows.append(row)
+        return _Reply(200, {"count": len(rows), "value": rows})
+
     def _failure(self, method: str, route: str) -> _Reply | None:
         with self._lock:
             for failure in self._fails:
                 if failure[0] == method and failure[3] > 0 and route.lower().startswith(failure[1]):
+                    if failure[4] > 0:
+                        failure[4] -= 1
+                        continue
                     failure[3] -= 1
                     return _Reply(failure[2], {"message": "scripted failure"})
         return None

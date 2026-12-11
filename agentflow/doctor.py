@@ -3,7 +3,7 @@
 It looks at the agent CLIs and their logins, `gh`, Dependabot alert access (when the pack can run the `vuln` lane: `vuln` in
 `lanes`, `vuln.source` `dependabot` and a `vuln.probe`; one read-only `gh api` call), the dependency review API (with
 `vuln.dependency_review`; one more read-only `gh api` call), the merge method (with `ci.auto_merge`; one more read-only
-`gh api repos/{owner}/{repo}` call), the `origin` remote, the claims on it (with `backlog.claims` in a `backlog` pack; one read-only `git ls-remote`), Docker (when a gate runs it), the state dir and the programs each gate
+`gh api repos/{owner}/{repo}` call), on Azure DevOps the claim branch rows (`ado claims branch`: one permission evaluation sent as a POST, and `ado claims policy`) and `ado boards` (the work item types, and with `azure_boards.sync_tag` the Backlog's query with `$top` 1; reads only), the `origin` remote, the claims on it (with `backlog.claims` in a `backlog` pack; one read-only `git ls-remote`), Docker (when a gate runs it), the state dir and the programs each gate
 and the vuln probe run. Every external command is bounded by `TIMEOUT_S`. It changes nothing except
 creating the state dir and a probe file there that it removes at once.
 """
@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Literal, Sequence
 
 from agentflow import claims, forge, integrations, integrations_run, keepawake, layers, metrics, pack, repo_set, run_env, safeio
-from agentflow.config import Config, ConfigError, load_config
+from agentflow.config import AzureBoardsPolicy, Config, ConfigError, load_config
 from agentflow.integrations import Connection, Hosts
 from agentflow.state import runs_root
 from agentflow.vuln import REVIEW_API
@@ -442,17 +442,27 @@ def _ado_checks(cfg: Config, repo: Path) -> list[Check]:
     if cfg.hosts.forge == "azure_repos":
         rows.append(_git_auth_row(conn, token, repo))
         names = [name for name, due in ((_CI_NAME, _ado_ci_due(cfg)), (_MERGE_NAME, _ado_merge_due(cfg))) if due]
-        if names and remote is not None:
+        claims_due = _ado_claims_due(cfg)
+        if (names or claims_due) and remote is not None:
             from agentflow import ado_http
 
+            guid = project_id = None
+            configs: list[object] = []
+            failure: ado_http.AdoError | None = None
             try:
-                guid, configs = _ado_configs(conn, token, remote)
+                guid, project_id, configs = _ado_configs(conn, token, remote)
             except ado_http.AdoError as exc:
-                rows.extend(_ado_refusal(name, exc) for name in names)
-                return rows
-            for row in (_ado_ci_row(cfg, conn, token, guid, configs), _ado_merge_row(cfg, guid, configs)):
-                if row is not None:
-                    rows.append(row)
+                failure = exc
+            if failure is not None:
+                rows.extend(_ado_refusal(name, failure) for name in names)
+            else:
+                for row in (_ado_ci_row(cfg, conn, token, guid, configs), _ado_merge_row(cfg, guid, configs)):
+                    if row is not None:
+                        rows.append(row)
+            if claims_due:
+                rows.extend(_ado_claims_rows(conn, token, remote.repo, guid, project_id, configs, failure))
+    if cfg.hosts.tracker == "azure_boards":
+        rows.append(_ado_boards_row(cfg, conn, token, repo))
     return rows
 
 
@@ -469,14 +479,17 @@ def _ado_merge_due(cfg: Config) -> bool:
     return cfg.hosts.forge == "azure_repos" and bool(cfg.ci.get("auto_merge"))
 
 
-def _ado_configs(conn: Connection, token: str, remote: forge.Remote) -> tuple[str | None, list[object]]:
-    """The repository's GUID and the project's branch policy configurations, read once for every row that needs them.
-    Raises `AdoError`."""
+def _ado_configs(conn: Connection, token: str, remote: forge.Remote) -> tuple[str | None, str | None, list[object]]:
+    """The repository's GUID, its project's id and the project's branch policy configurations, read once for every row
+    that needs them (an id is None when the reply holds no string for it). Raises `AdoError`."""
     from agentflow import ado_http
 
     reply = ado_http.request(conn, token, "GET", ["git", "repositories", remote.repo])
     guid = reply.get("id") if isinstance(reply, dict) else None
-    return (guid if isinstance(guid, str) else None), list(ado_http.pages(conn, token, ["policy", "configurations"]))
+    project = reply.get("project") if isinstance(reply, dict) else None
+    project_id = project.get("id") if isinstance(project, dict) else None
+    return (guid if isinstance(guid, str) else None, project_id if isinstance(project_id, str) else None,
+            list(ado_http.pages(conn, token, ["policy", "configurations"])))
 
 
 def _scope_holds(scopes: object, guid: str | None, ref: str) -> bool:
@@ -498,6 +511,169 @@ def _scope_holds(scopes: object, guid: str | None, ref: str) -> bool:
         elif kind == "exact" and name.lower() == ref.lower():
             return True
     return False
+
+
+def _scope_touches(scopes: object, guid: str | None, prefix: str) -> bool:
+    """Whether a configuration's scope covers some branch under `prefix` on this repository: `_scope_holds` for a
+    scope above the prefix (a prefix scope that starts it), or a scope whose `refName` starts with `prefix` (an exact or
+    prefix scope inside it), compared without case. Never raises."""
+    if _scope_holds(scopes, guid, prefix):
+        return True
+    if not isinstance(scopes, list):
+        return False
+    for scope in scopes:
+        if not isinstance(scope, dict) or scope.get("repositoryId") not in (guid, None):
+            continue
+        name = scope.get("refName")
+        if isinstance(name, str) and name.lower().startswith(prefix.lower()):
+            return True
+    return False
+
+
+_CLAIMS_BRANCH = "ado claims branch"
+_CLAIMS_POLICY = "ado claims policy"
+_BOARDS_NAME = "ado boards"
+_GIT_NAMESPACE = "2e9eb7ed-3c0a-47d4-87c1-0ffdd275fd87"  # Azure's Git Repositories security namespace
+_CREATE_BRANCH = 16  # its `CreateBranch` permission bit
+_GUID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+_UNREADABLE = ("auth", "policy", "refused")  # an `AdoError` kind that says the token may not read permissions
+_NOT_CHECKED = "not checked: the token cannot read permissions"
+_TYPES_MAX = 500  # work item types read from one reply
+
+
+def _ado_claims_due(cfg: Config) -> bool:
+    """The claim rows apply: the forge is Azure Repos and the work source is a `backlog` with `backlog.claims` on."""
+    source = cfg.work_source
+    return cfg.hosts.forge == "azure_repos" and source is not None and source.kind == "backlog" and bool(cfg.backlog.claims)
+
+
+def _ado_claims_rows(conn: Connection, token: str, repo_name: str, guid: str | None, project_id: str | None,
+                     configs: list[object], failure: BaseException | None) -> list[Check]:
+    """`ado claims branch` and `ado claims policy`: whether a claim push to `refs/heads/agentflow/claims/` would be
+    accepted. Reads only: one permission evaluation (sent as a POST) and the policy configurations already read.
+    `failure` is the error of that shared read, if it failed."""
+    return [_claims_branch_row(conn, token, repo_name, guid, project_id, failure),
+            _claims_policy_row(guid, configs, failure)]
+
+
+def _claims_branch_row(conn: Connection, token: str, repo_name: str, guid: str | None, project_id: str | None,
+                       failure: BaseException | None) -> Check:
+    from agentflow import ado_http
+
+    unread = Check(_CLAIMS_BRANCH, "warn", _NOT_CHECKED,
+                   f"check Create branch on {repo_name} in Azure DevOps, or set backlog.claims: false")
+    if failure is not None:
+        return unread if getattr(failure, "kind", "") in _UNREADABLE else _ado_refusal(_CLAIMS_BRANCH, failure)
+    if guid is None or project_id is None or not _GUID.fullmatch(guid) or not _GUID.fullmatch(project_id):
+        return unread
+    body = {"alwaysAllowAdministrators": False,
+            "evaluations": [{"securityNamespaceId": _GIT_NAMESPACE, "token": f"repoV2/{project_id}/{guid}",
+                             "permissions": _CREATE_BRANCH}]}
+    try:
+        reply = ado_http.request(conn, token, "POST", ["security", "permissionevaluationbatch"], body=body, project=False)
+    except ado_http.AdoError as exc:
+        return unread if exc.kind in _UNREADABLE else _ado_refusal(_CLAIMS_BRANCH, exc)
+    evaluations = reply.get("evaluations") if isinstance(reply, dict) else None
+    first = evaluations[0] if isinstance(evaluations, list) and evaluations else None
+    allowed = first.get("value") if isinstance(first, dict) else None
+    if not isinstance(allowed, bool):
+        return unread
+    if allowed:
+        return Check(_CLAIMS_BRANCH, "ok", f"this account can create branches in {repo_name}")
+    return Check(_CLAIMS_BRANCH, "fail", f"claims will be refused: this account cannot create branches in {repo_name}",
+                 f"ask a project administrator for Create branch on {repo_name}, or set backlog.claims: false")
+
+
+def _claims_policy_row(guid: str | None, configs: list[object], failure: BaseException | None) -> Check:
+    """Fails when an enabled branch policy's scope on this repository covers a claim branch (pure over `configs`)."""
+    if failure is not None:
+        return _ado_refusal(_CLAIMS_POLICY, failure)
+    prefix = claims._PREFIX["branch"]
+    for item in configs:
+        settings = item.get("settings") if isinstance(item, dict) and item.get("isEnabled") is True else None
+        if isinstance(settings, dict) and _scope_touches(settings.get("scope"), guid, prefix):
+            return Check(_CLAIMS_POLICY, "fail", f"a branch policy covers {prefix}, so a claim push is refused",
+                         f"exclude {prefix} from the policy's scope, or set backlog.claims: false")
+    return Check(_CLAIMS_POLICY, "ok", f"no branch policy covers {prefix}")
+
+
+def _type_names(reply: object) -> list[str] | None:
+    """The `name` of each row of a work item types (or states) reply as safe text; None when it is not a list reply."""
+    from agentflow import ci_evidence
+
+    rows = reply.get("value") if isinstance(reply, dict) else None
+    if not isinstance(rows, list):
+        return None
+    names = (ci_evidence._text(row.get("name")) if isinstance(row, dict) else None for row in rows[:_TYPES_MAX])
+    return [name for name in names if name]
+
+
+def _ado_boards_row(cfg: Config, conn: Connection, token: str, repo: Path) -> Check:
+    """`ado boards`: the project exists, `azure_boards.types` and `state_on_start` match what it has and, with
+    `sync_tag`, the Backlog's own query is accepted (`$top` 1). Reads only. A default `types` list fails only when the
+    project has none of its names; a list the pack set fails at its first missing type."""
+    from agentflow import ado_http, boards_sync, ci_evidence
+
+    policy = cfg.azure_boards
+    project = integrations_run.boards_project(repo, cfg) or conn.project or ""
+    conn = replace(conn, project=project or None)
+    shown = ci_evidence._text(project) or ""
+    if policy.sync_tag:
+        try:
+            boards_sync.wiql(policy, project, ())  # every value's grammar, before any request
+        except ValueError as exc:
+            return Check(_BOARDS_NAME, "fail", str(exc), "correct that azure_boards value")
+    try:
+        found = _type_names(ado_http.request(conn, token, "GET", ["wit", "workitemtypes"]))
+        if found is None:
+            raise ado_http.AdoError("refused")
+    except ado_http.AdoError as exc:
+        if exc.kind == "not_found":
+            return Check(_BOARDS_NAME, "fail", f"project {shown} not found",
+                         "check the connection's project (or azure_boards.project) and the token's Work Items scope")
+        return _ado_refusal(_BOARDS_NAME, exc)
+    have = {boards_sync.fold(name) for name in found}
+    wanted = [kind for kind in policy.types if isinstance(kind, str)]
+    missing = [kind for kind in wanted if boards_sync.fold(kind) not in have]
+    if missing and (tuple(policy.types) != AzureBoardsPolicy().types or len(missing) == len(wanted)):
+        return Check(_BOARDS_NAME, "fail",
+                     f"azure_boards.types names '{ci_evidence._text(missing[0])}', which project {shown} does not have",
+                     f"set azure_boards.types to work item types project {shown} has")
+    closed: list[str] = []
+    epics = {boards_sync.fold(kind) for kind in policy.epic_types}
+    if policy.state_on_start or policy.sync_tag:
+        for kind in (k for k in wanted if boards_sync.fold(k) in have):
+            try:
+                reply = ado_http.request(conn, token, "GET", ["wit", "workitemtypes", kind, "states"])
+            except ado_http.AdoError as exc:
+                if exc.kind in ("not_found", "refused"):
+                    continue  # a type whose states are not served is left out, as the Backlog's own read does
+                return _ado_refusal(_BOARDS_NAME, exc)
+            rows = reply.get("value") if isinstance(reply, dict) else None
+            states = [(ci_evidence._text(row.get("name")) or "", row.get("category")) for row in rows[:200]
+                      if isinstance(row, dict)] if isinstance(rows, list) else []
+            closed.extend(name for name, category in states if name and category in boards_sync.CLOSED_CATEGORIES)
+            wanted_state = boards_sync.fold(policy.state_on_start)
+            if (wanted_state and boards_sync.fold(kind) not in epics
+                    and wanted_state not in {boards_sync.fold(name) for name, _ in states}):
+                return Check(_BOARDS_NAME, "fail",
+                             f"type '{ci_evidence._text(kind)}' has no state '{ci_evidence._text(policy.state_on_start)}' "
+                             "(azure_boards.state_on_start)",
+                             "set azure_boards.state_on_start to a state that type has, or clear it")
+    detail = f"{len(found)} work item types read"
+    if policy.sync_tag:
+        try:
+            query = boards_sync.wiql(policy, project, closed)
+            ado_http.request(conn, token, "POST", ["wit", "wiql"], body={"query": query}, query={"$top": "1"})
+        except ValueError as exc:
+            return Check(_BOARDS_NAME, "fail", str(exc), "correct that azure_boards value")
+        except ado_http.AdoError as exc:
+            if exc.kind in ("refused", "not_found"):
+                return Check(_BOARDS_NAME, "fail", f"the sync query was refused: {exc.kind}",
+                             "check azure_boards.sync_tag, area_path, team and iteration")
+            return _ado_refusal(_BOARDS_NAME, exc)
+        detail += "; the sync query runs"
+    return Check(_BOARDS_NAME, "ok", detail)
 
 
 def _ado_merge_row(cfg: Config, guid: str | None, configs: list[object]) -> Check | None:

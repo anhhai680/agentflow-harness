@@ -1,0 +1,8 @@
+trigger:
+  - main
+
+steps:
+  - script: pytest
+    displayName: Test
+  - script: ruff check .
+    displayName: Lint

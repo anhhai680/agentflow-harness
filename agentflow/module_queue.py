@@ -150,23 +150,32 @@ def branch_is_merged(cfg: Config, repo: Path, branch: str) -> tuple[bool | None,
 
 
 _ISSUE_MODULE = re.compile(r"issue-([1-9][0-9]{0,9})", re.ASCII)  # the module an issue-backed run works on
+_BOARDS_MODULE = re.compile(r"ab-([1-9][0-9]{0,9})", re.ASCII)  # the same on Azure Boards (`backlog.ISSUE_MODULE_BOARDS`)
 
 
-def issue_of_module(module: str) -> str | None:
-    """The issue number of `module` when it is the derived module of an issue-backed run (`issue-<N>`), else None."""
-    match = _ISSUE_MODULE.fullmatch(module)
+def issue_of_module(module: str, *, boards: bool = False) -> str | None:
+    """The issue number of `module` when it is the derived module of an issue-backed run (`issue-<N>`, `ab-<N>` with
+    `boards`), else None: the other host's form is never one."""
+    match = (_BOARDS_MODULE if boards else _ISSUE_MODULE).fullmatch(module)
     return match.group(1) if match else None
 
 
+def _on_boards(cfg: Config) -> bool:
+    return getattr(getattr(cfg, "hosts", None), "tracker", None) == "azure_boards"
+
+
 def issue_is_closed(cfg: Config, repo: Path, number: str) -> tuple[bool | None, str]:
-    """Whether GitHub issue `number` is closed; `(None, why)` when `gh` cannot tell. Only the state word is read."""
+    """Whether issue (work item, on Azure Boards) `number` is closed; `(None, why)` when the host cannot tell: an
+    `AdoError`'s kind, or that it gave no state. Only the state word is read."""
+    boards = _on_boards(cfg)
     try:
         reply = tracker.for_repo(repo, cfg).issue_state(Path(repo), number)
     except HostError as exc:
-        return None, str(exc)
+        kind = getattr(exc, "kind", None) if boards else None
+        return None, kind if isinstance(kind, str) and kind else str(exc)
     state = reply.get("state") if isinstance(reply, dict) else None
     if not isinstance(state, str) or state.upper() not in ("OPEN", "CLOSED"):
-        return None, f"gh gave no state for issue #{number}"
+        return None, f"Azure Boards gave no state for AB#{number}" if boards else f"gh gave no state for issue #{number}"
     return state.upper() == "CLOSED", ""
 
 
@@ -520,7 +529,7 @@ def done_reason(
     if (trust_origin and spec_name and _origin_complete(view) and plan is not None and _origin_plan_finished(plan)
             and sources.plan_spec(plan.text) == spec_name):
         return finished.plan_complete(view.branch), None
-    issue = issue_of_module(node.id)
+    issue = issue_of_module(node.id, boards=_on_boards(cfg))
     if issue is not None and prior == finished.ISSUE_CLOSED and not vetoed:
         return finished.ISSUE_CLOSED, None  # recorded: the issue is not asked about again (a veto reopens it)
     if _plan_finished(cfg, repo, node.id, view, known):

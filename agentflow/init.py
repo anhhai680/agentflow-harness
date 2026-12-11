@@ -182,8 +182,9 @@ def empty_backlog(d: Detected) -> bool:
     return not d.backlog_file and not _specs_kind(d, _checked(d)[2])
 
 
-def pack_data(d: Detected, *, base: dict, red: frozenset[str] = frozenset()) -> dict:
-    """The data `render_pack` writes: what the pack states on top of `base` (`base_of(d.starter)`)."""
+def pack_data(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azure_repos: bool = False) -> dict:
+    """The data `render_pack` writes: what the pack states on top of `base` (`base_of(d.starter)`). `azure_repos` is
+    whether `origin` is on Azure Repos: its backlog claims then live on a branch."""
     gates, sets, docs, _notes = _checked(d)
     data: dict[str, Any] = {"version": pack.PACK_VERSION, "engine": ENGINE_RANGE, "starter": d.starter,
                             "gates_confirmed": False, "agents": {"claude": {"permission_mode": "bypassPermissions"}}}
@@ -200,6 +201,8 @@ def pack_data(d: Detected, *, base: dict, red: frozenset[str] = frozenset()) -> 
     data["dashboard"] = {"backlog": {"module_lane": "feature",
                                      "new_task": {"feature": ["new_module", "issue", "after"],
                                                   "bug": ["issue", "task", "after"]}}}
+    if azure_repos:
+        data["backlog"] = {"claim_ref": "branch"}
     base_gates = base.get("gates") if isinstance(base.get("gates"), dict) else {}
     for name in [*gates, *(n for n in base_gates if n not in gates)]:
         if name in red:
@@ -215,9 +218,9 @@ def pack_data(d: Detected, *, base: dict, red: frozenset[str] = frozenset()) -> 
     return data
 
 
-def render_pack(d: Detected, *, base: dict, red: frozenset[str] = frozenset()) -> str:
+def render_pack(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azure_repos: bool = False) -> str:
     """The pack's text: top-level blocks dumped one by one, with whole comment lines between them."""
-    data = pack_data(d, base=base, red=red)
+    data = pack_data(d, base=base, red=red, azure_repos=azure_repos)
     blocks = [HEADER + _dump({key: data[key] for key in ("version", "engine", "starter", "gates_confirmed")}),
               f"# {PERMISSION_COMMENT}\n" + _dump({"agents": data["agents"]})]
     if "project" in data:
@@ -228,6 +231,9 @@ def render_pack(d: Detected, *, base: dict, red: frozenset[str] = frozenset()) -
         comment = ("# the Backlog: backlog.yml lists every item; `agentflow backlog add` appends one, and "
                    "`agentflow backlog import` builds it from spec files\n")
     blocks.append(comment + _dump({"work_source": data["work_source"], "dashboard": data["dashboard"]}))
+    if "backlog" in data:
+        blocks.append("# Azure Repos is not known to keep refs/agentflow/claims over git, so a hand-written item's claim "
+                      "is a branch\n" + _dump({"backlog": data["backlog"]}))
     if "gates" in data:
         comment = f"# {_GATES_FROM.get(d.gate_source, 'detected')}; each gate replaces the starter's gate of its name\n"
         if red:
@@ -711,6 +717,14 @@ def _host_off(repo: Path) -> str | None:
                  if host in wanted and not getattr(switches, host)), None)
 
 
+def _azure_repos(repo: Path) -> bool:
+    """Whether `repo`'s `origin` is on Azure Repos (`forge.host` `auto`, as no pack exists yet). Never raises."""
+    try:
+        return integrations_run.resolve(repo, "auto", "auto").forge == "azure_repos"
+    except (layers.LayerError, ValueError):
+        return False
+
+
 def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) -> int:
     """Detect, check the machine, run the baseline when asked, and write `.agentflow/config.yaml` once.
 
@@ -738,12 +752,13 @@ def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) ->
 
     found = detect.detect(repo, starter)
     base = base_of(found.starter)
+    azure = _azure_repos(repo)
     notes = [*found.notes, *_checked(found)[3]]
     provisional = pack.state_dir(repo) / "init" / "config.yaml"
     rows: list[BaselineRow] | None = None
     why_not = None
     try:
-        safeio.write_text(provisional, render_pack(found, base=base))
+        safeio.write_text(provisional, render_pack(found, base=base, azure_repos=azure))
         try:
             cfg, extra = doctor.load_checked(provisional)
         except ConfigError as exc:
@@ -760,11 +775,11 @@ def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) ->
                 except BaselineBusy as exc:
                     return refuse(f"{exc}; no pack was written")
         red = frozenset(r.gate for r in rows or [] if r.status == "fail")
-        data = pack_data(found, base=base, red=red)
+        data = pack_data(found, base=base, red=red, azure_repos=azure)
         try:
             if os.path.islink(folder):
                 return refuse(SYMLINKED)
-            safeio.write_new(target, render_pack(found, base=base, red=red))
+            safeio.write_new(target, render_pack(found, base=base, red=red, azure_repos=azure))
         except FileExistsError:
             return refuse(ALREADY)
         except safeio.SymlinkRefused:

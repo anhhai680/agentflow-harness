@@ -416,6 +416,31 @@ def test_the_path_edits_return_the_new_sha_and_take_no_sha_too(tmp_path):
     assert isinstance(backlog_file.Stale("x"), backlog_file.EditRefused)
 
 
+def test_append_items_one_write_sha_checked(tmp_path, monkeypatch):
+    path = tmp_path / "backlog.yml"
+    path.write_text(GOOD, encoding="utf-8")
+    before = _sha(path)
+    writes = []
+    real = backlog_file._store
+    monkeypatch.setattr(backlog_file, "_store", lambda p, text: writes.append(text) or real(p, text))
+    new = [BacklogItem("c", ["a"], title="C"), BacklogItem("d", ["c"], title="D", lane="bug")]
+    assert backlog_file.append_items(path, new, before) == _sha(path)
+    assert len(writes) == 1  # one write for both items
+    assert [item.id for item in backlog_file.read(path)[0]][-2:] == ["c", "d"]
+    with pytest.raises(backlog_file.Stale):
+        backlog_file.append_items(path, [BacklogItem("e", [], title="E")], before)  # the file moved on
+    assert len(writes) == 1
+    # one item that cannot be added refuses the whole edit and leaves the file as it is
+    after = path.read_bytes()
+    with pytest.raises(backlog_file.EditRefused, match="item a is already in backlog.yml"):
+        backlog_file.append_items(path, [BacklogItem("e", [], title="E"), BacklogItem("a", [], title="again")])
+    assert path.read_bytes() == after
+    # two new items of one id: the second is the duplicate
+    with pytest.raises(backlog_file.EditRefused, match="item f is already in backlog.yml"):
+        backlog_file.append_items(path, [BacklogItem("f", [], title="F"), BacklogItem("f", [], title="F")])
+    assert path.read_bytes() == after
+
+
 MOVE = """version: 1
 items:
   - id: a

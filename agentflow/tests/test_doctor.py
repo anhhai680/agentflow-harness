@@ -13,8 +13,8 @@ import pytest
 import yaml
 from conftest import user_config_file
 
-from agentflow import doctor, flow, graph_build, graph_parse, graph_store, keepawake, layers, pack
-from agentflow.config import load_config
+from agentflow import boards_sync, doctor, flow, graph_build, graph_parse, graph_store, keepawake, layers, pack
+from agentflow.config import AzureBoardsPolicy, load_config
 from agentflow.doctor import Check, gate_programs, render, run_checks
 from agentflow.integrations import NO_CONNECTION_LINE, PARKED_LINE
 from agentflow.state import runs_root
@@ -930,6 +930,7 @@ def ado(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         fake.reply("GET", "/contoso/Fabrikam/_apis/build/builds", 200, {"value": []})
         fake.reply("POST", "/contoso/Fabrikam/_apis/wit/wiql", 200, {"workItems": []})
         fake.ls_remote = seen
+        fake.board = fake.boards()  # the Boards routes (types, states, permission evaluation): `ado boards` reads them
         yield fake
 
 
@@ -946,15 +947,17 @@ def test_doctor_green_against_the_fake(tmp_cfg, repo, ado):
     assert checks[0] == Check("integrations", "ok", "forge azure_repos, tracker azure_boards")
     rows = _ado(checks)
     assert [c.name for c in rows] == ["ado connection", "ado token", "ado token valid", "ado scopes", "ado scopes",
-                                      "ado scopes", "ado git auth"]
-    assert [c.status for c in rows] == ["ok"] * 7
+                                      "ado scopes", "ado git auth", "ado boards"]
+    assert [c.status for c in rows] == ["ok"] * 8
     assert [c.detail for c in rows if c.name == "ado scopes"] == ["Code scope ok", "Build scope ok", "Work Items scope ok"]
     assert sorted((r["method"], r["path"]) for r in ado.requests) == sorted(
-        [("GET", "/contoso/_apis/connectionData"), *SCOPE_PATHS.values()])
+        [("GET", "/contoso/_apis/connectionData"), ("GET", "/contoso/Fabrikam/_apis/wit/workitemtypes"),
+         *SCOPE_PATHS.values()])
     assert [c.name for c in checks if c.name in ("gh", "gh issue fields")] == []  # GitHub is unneeded here
     assert ado.requests[0]["query"].count("api-version") == 1 and "%24top=1" in next(
         r["query"] for r in ado.requests if r["path"].endswith("/build/builds"))
-    assert ado.requests[-1]["body"] == '{"query": "SELECT [System.Id] FROM WorkItems WHERE [System.Id] = 0"}'
+    assert [r["body"] for r in ado.requests if r["method"] == "POST"] == [
+        '{"query": "SELECT [System.Id] FROM WorkItems WHERE [System.Id] = 0"}']
 
 
 @pytest.mark.parametrize("scope", ["Code", "Build", "Work Items"])
@@ -1324,3 +1327,229 @@ def test_ado_rows_share_one_configurations_read(tmp_cfg, repo, ado):
     assert rows["ado ci checks"].status == "ok" and rows["ado merge method"].status == "ok"
     reads = [r for r in ado.requests if r["method"] == "GET" and r["path"] == CONFIGS]
     assert len(reads) == 1
+
+
+# ---------------------------------------------------------------- Boards rows (issue-161, Task 14)
+
+PREFIX = "refs/heads/agentflow/claims/"
+WIQL_PATH = "/contoso/Fabrikam/_apis/wit/wiql"
+CREATE_BRANCH = {"alwaysAllowAdministrators": False, "evaluations": [
+    {"securityNamespaceId": "2e9eb7ed-3c0a-47d4-87c1-0ffdd275fd87",
+     "token": f"repoV2/{fake_ado.PROJECT_ID}/{fake_ado.REPO_ID}", "permissions": 16}]}
+
+
+def _claims_rows(tmp_cfg, repo, ado, *, state=True, **backlog) -> dict[str, Check]:
+    """The two claim rows of a `backlog` pack on the Azure Repos origin; `state` installs the repository routes whose
+    reply carries the repository and project ids (without it the fixture's reply names neither)."""
+    if state:
+        _ci_state(ado)
+    cfg = load_config(tmp_cfg(_backlog_patch(**backlog)))
+    return {c.name: c for c in run_checks(cfg, repo) if c.name.startswith("ado claims")}
+
+
+def _boards_row(tmp_cfg, repo, ado, **boards) -> Check:
+    """The `ado boards` row; the Work Items scope probe's scripted reply is dropped so the Boards routes answer (and
+    record) every query."""
+    ado._replies.pop(("POST", WIQL_PATH), None)
+    rows = [c for c in run_checks(load_config(tmp_cfg(_patch(azure_boards=boards))), repo) if c.name == "ado boards"]
+    assert len(rows) == 1
+    return rows[0]
+
+
+def test_claims_rows_ok(tmp_cfg, repo, ado):
+    rows = _claims_rows(tmp_cfg, repo, ado)
+    assert rows["ado claims branch"] == Check("ado claims branch", "ok", "this account can create branches in r")
+    assert rows["ado claims policy"] == Check("ado claims policy", "ok", f"no branch policy covers {PREFIX}")
+    assert ado.board.permission_checks == [CREATE_BRANCH]
+    posts = [r for r in ado.requests if r["path"] == "/contoso/_apis/security/permissionevaluationbatch"]
+    assert [json.loads(r["body"]) for r in posts] == [CREATE_BRANCH]
+
+
+def test_claims_rows_come_in_order_before_boards(tmp_cfg, repo, ado):
+    _ci_state(ado)
+    names = [c.name for c in run_checks(load_config(tmp_cfg(_backlog_patch())), repo) if c.name.startswith("ado ")]
+    assert names[-3:] == ["ado claims branch", "ado claims policy", "ado boards"]
+
+
+def test_claims_branch_denied_fails(tmp_cfg, repo, ado):
+    ado.board.create_branch = False
+    row = _claims_rows(tmp_cfg, repo, ado)["ado claims branch"]
+    assert row.status == "fail"
+    assert row.detail == "claims will be refused: this account cannot create branches in r"
+    assert row.fix == "ask a project administrator for Create branch on r, or set backlog.claims: false"
+
+
+@pytest.mark.parametrize("status", [401, 403, 400])
+def test_claims_branch_unreadable_warns(tmp_cfg, repo, ado, status):
+    ado.board.create_branch = status
+    row = _claims_rows(tmp_cfg, repo, ado)["ado claims branch"]
+    assert row.status == "warn" and row.detail == "not checked: the token cannot read permissions"
+
+
+@pytest.mark.parametrize("reply", [{"evaluations": [{"value": "yes"}]}, {"evaluations": []}, {"evaluations": "x"}, []])
+def test_claims_branch_reply_without_a_bool_warns(tmp_cfg, repo, ado, reply):
+    ado.reply("POST", "/contoso/_apis/security/permissionevaluationbatch", 200, reply)
+    row = _claims_rows(tmp_cfg, repo, ado)["ado claims branch"]
+    assert row.status == "warn" and row.detail == "not checked: the token cannot read permissions"
+
+
+def test_claims_branch_without_the_ids_warns_and_asks_nothing(tmp_cfg, repo, ado):
+    ado.reply("GET", CONFIGS, 200, {"value": [], "count": 0})
+    row = _claims_rows(tmp_cfg, repo, ado, state=False)["ado claims branch"]  # the fixture's repository reply has no ids
+    assert row.status == "warn" and row.detail == "not checked: the token cannot read permissions"
+    assert ado.board.permission_checks == []
+
+
+@pytest.mark.parametrize("scope", [
+    {"refName": "refs/heads/", "matchKind": "Prefix"},
+    {"refName": "refs/heads/agentflow/claims/x", "matchKind": "Exact"},
+    {"refName": PREFIX, "matchKind": "Prefix"},
+    {"refName": "REFS/HEADS/AGENTFLOW/CLAIMS/a", "matchKind": "prefix"},
+])
+def test_claims_policy_covering_scope_fails(tmp_cfg, repo, ado, scope):
+    state = _ci_state(ado)
+    state.add_policy("reviewers", kind="reviewer", settings={"scope": [{"repositoryId": fake_ado.REPO_ID, **scope}]})
+    rows = _claims_rows(tmp_cfg, repo, ado, state=False)
+    assert rows["ado claims policy"].status == "fail"
+    assert rows["ado claims policy"].detail == f"a branch policy covers {PREFIX}, so a claim push is refused"
+    assert rows["ado claims policy"].fix == f"exclude {PREFIX} from the policy's scope, or set backlog.claims: false"
+    assert rows["ado claims branch"].status == "ok"
+
+
+def test_claims_policy_other_repo_or_disabled_ok(tmp_cfg, repo, ado):
+    state = _ci_state(ado)
+    covering = {"refName": "refs/heads/", "matchKind": "Prefix"}
+    other = "11111111-0000-4000-8000-000000000000"
+    state.add_policy("other repo", kind="reviewer", settings={"scope": [{"repositoryId": other, **covering}]})
+    state.add_policy("off", kind="reviewer", enabled=False, settings={"scope": [{"repositoryId": fake_ado.REPO_ID, **covering}]})
+    state.add_policy("main only", kind="reviewer")  # exact refs/heads/main on this repository
+    state.add_policy("a sibling", kind="reviewer", settings={"scope": [{"repositoryId": fake_ado.REPO_ID,
+                                                                         "refName": "refs/heads/agentflow/other/",
+                                                                         "matchKind": "Prefix"}]})
+    assert _claims_rows(tmp_cfg, repo, ado, state=False)["ado claims policy"].status == "ok"
+
+
+def test_claims_policy_read_failure_goes_through_the_refusal_row(tmp_cfg, repo, ado):
+    _ci_state(ado)
+    ado.reply("GET", CONFIGS, 500, {"message": fake_ado.SENTINEL})
+    row = _claims_rows(tmp_cfg, repo, ado, state=False)["ado claims policy"]
+    assert row.status == "warn" and not fake_ado.leaks(row.detail, row.fix)
+
+
+def test_no_claims_rows_when_claims_off_or_not_backlog_or_github(tmp_cfg, repo, ado):
+    _ci_state(ado)
+    assert _claims_rows(tmp_cfg, repo, ado, state=False, claims=False) == {}
+    assert [c for c in _ado(run_checks(load_config(tmp_cfg(_patch())), repo)) if c.name.startswith("ado claims")] == []
+    github = _patch(work_source={"kind": "backlog", "path": None}, forge={"host": "github"}, tracker={"kind": "github"})
+    assert [c for c in run_checks(load_config(tmp_cfg(github)), repo) if c.name.startswith("ado claims")] == []
+    assert ado.board.permission_checks == []
+
+
+def test_boards_row_ok_and_query_probe_top_1(tmp_cfg, repo, ado):
+    row = _boards_row(tmp_cfg, repo, ado, sync_tag="agentflow")
+    assert row == Check("ado boards", "ok", "4 work item types read; the sync query runs")
+    expected = boards_sync.wiql(AzureBoardsPolicy(sync_tag="agentflow"), "Fabrikam", ["Closed"])
+    assert ado.board.queries[-1] == expected
+    probe = [r for r in ado.requests if r["method"] == "POST" and r["path"] == WIQL_PATH][-1]
+    assert json.loads(probe["body"]) == {"query": expected} and "%24top=1" in probe["query"]
+
+
+def test_boards_row_without_a_sync_tag_runs_no_query(tmp_cfg, repo, ado):
+    row = _boards_row(tmp_cfg, repo, ado)
+    assert row == Check("ado boards", "ok", "4 work item types read")
+    assert [r["path"] for r in ado.requests if r["method"] == "POST"] == [WIQL_PATH]  # the Work Items scope row's alone
+    assert not [r for r in ado.requests if r["path"].endswith("/states")]  # no state_on_start and no sync: one read
+
+
+def test_boards_row_missing_type_set_by_pack_fails(tmp_cfg, repo, ado):
+    row = _boards_row(tmp_cfg, repo, ado, types=["User Story", "Task", "Spike"])
+    assert row.status == "fail"
+    assert row.detail == "azure_boards.types names 'Task', which project Fabrikam does not have"
+    assert row.fix
+
+
+def test_boards_row_default_types_partly_missing_ok(tmp_cfg, repo, ado):  # q1
+    del ado.board.states["Bug"]
+    assert _boards_row(tmp_cfg, repo, ado).status == "ok"
+
+
+def test_boards_row_default_types_all_missing_fails_naming_the_first(tmp_cfg, repo, ado):  # q1
+    for kind in ("User Story", "Bug"):
+        del ado.board.states[kind]
+    row = _boards_row(tmp_cfg, repo, ado)
+    assert row.status == "fail"
+    assert row.detail == "azure_boards.types names 'User Story', which project Fabrikam does not have"
+
+
+def test_boards_row_state_on_start_missing(tmp_cfg, repo, ado):
+    row = _boards_row(tmp_cfg, repo, ado, state_on_start="Doing")
+    assert row.status == "fail" and row.detail == "type 'User Story' has no state 'Doing' (azure_boards.state_on_start)"
+    assert _boards_row(tmp_cfg, repo, ado, state_on_start="active").status == "ok"  # folded
+
+
+def test_boards_row_state_on_start_skips_an_epic_type(tmp_cfg, repo, ado):
+    ado.board.states["Epic"] = [("New", "Proposed"), ("Done", "Completed")]
+    row = _boards_row(tmp_cfg, repo, ado, types=["Epic", "User Story"], state_on_start="Active")
+    assert row.status == "ok", row
+
+
+def test_boards_row_project_not_found(tmp_cfg, repo, ado):
+    ado.reply("GET", "/contoso/Fabrikam/_apis/wit/workitemtypes", 404, {"message": fake_ado.SENTINEL})
+    row = _boards_row(tmp_cfg, repo, ado)
+    assert row.status == "fail" and row.detail == "project Fabrikam not found" and not fake_ado.leaks(row.detail, row.fix)
+
+
+def test_boards_row_refused_sync_query_names_the_kind(tmp_cfg, repo, ado):
+    ado.board.fail("POST", "wit/wiql", 400, after=1)  # the Work Items scope probe passes, the sync's probe is refused
+    row = _boards_row(tmp_cfg, repo, ado, sync_tag="agentflow")
+    assert row.status == "fail" and row.detail == "the sync query was refused: refused"
+
+
+def test_boards_row_other_errors_go_through_the_refusal_row(tmp_cfg, repo, ado):
+    ado.board.fail("GET", "wit/workitemtypes", 500, times=10)
+    row = _boards_row(tmp_cfg, repo, ado)
+    assert row.status == "warn" and row.name == "ado boards"
+
+
+def test_boards_row_a_value_the_query_cannot_hold_is_the_grammar_text(tmp_cfg, repo, ado):
+    row = _boards_row(tmp_cfg, repo, ado, sync_tag="a;b")
+    assert row.status == "fail" and row.detail.startswith("azure_boards.sync_tag cannot be used in a query: ")
+    assert [r for r in ado.requests if r["method"] == "POST"] == [r for r in ado.requests if r["path"] == WIQL_PATH]
+    assert len([r for r in ado.requests if r["path"] == WIQL_PATH]) == 1  # only the scope probe; none for the sync
+
+
+def test_no_boards_row_without_the_boards_tracker(tmp_cfg, repo, ado):
+    cfg = load_config(tmp_cfg(_patch(tracker={"kind": "github"})))
+    assert [c for c in run_checks(cfg, repo) if c.name == "ado boards"] == []
+
+
+def test_no_row_writes_anything(tmp_cfg, repo, ado):
+    _ci_state(ado)
+    ado._replies.pop(("POST", WIQL_PATH), None)
+    backlog = _backlog_patch()
+
+    def patch(data: dict) -> None:
+        backlog(data)
+        data["azure_boards"] = {"sync_tag": "agentflow"}
+
+    cfg = load_config(tmp_cfg(patch))
+    assert {c.name for c in run_checks(cfg, repo)} >= {"ado claims branch", "ado claims policy", "ado boards"}
+    posts = {r["path"] for r in ado.requests if r["method"] == "POST"}
+    assert posts == {WIQL_PATH, "/contoso/_apis/security/permissionevaluationbatch"}
+    assert {r["method"] for r in ado.requests} <= {"GET", "POST"}
+
+
+def test_scope_touches_pure():
+    guid = "g1"
+    touching = [{"refName": "refs/heads/", "matchKind": "Prefix"},
+                {"refName": f"{PREFIX}x", "matchKind": "Exact"},
+                {"refName": PREFIX, "matchKind": "Prefix"},
+                {"refName": PREFIX.upper() + "a", "matchKind": "prefix"}]
+    for scope in touching:
+        assert doctor._scope_touches([scope], guid, PREFIX) is True
+        assert doctor._scope_touches([{**scope, "repositoryId": guid}], guid, PREFIX) is True
+        assert doctor._scope_touches([{**scope, "repositoryId": "other"}], guid, PREFIX) is False
+    for junk in (None, "refs/heads/", 3, [], [None, 3, "x", {}, {"refName": 5}, {"refName": None}], {"refName": PREFIX}):
+        assert doctor._scope_touches(junk, guid, PREFIX) is False
+    assert doctor._scope_touches([{"refName": "refs/heads/main", "matchKind": "Exact"}], guid, PREFIX) is False
+    assert doctor._scope_touches([{"refName": "refs/heads/agentflow/other/", "matchKind": "Prefix"}], guid, PREFIX) is False

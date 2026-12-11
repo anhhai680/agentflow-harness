@@ -547,3 +547,76 @@ def test_boards_fail_once(ado):
         post_comment(42, "x")
     assert dropped.value.kind == "network"
     assert post_comment(42, "x")["id"] == 1
+
+
+# ---------------------------------------------------------------------- Azure Boards sync (issue-161, slice A7)
+
+
+def test_wiql_records_query_and_honours_top(ado):
+    boards = ado.boards()
+    for number in (5, 6, 7):
+        boards.add_item(number)
+    reply = call("POST", ["wit", "wiql"], body={"query": "SELECT 1"}, query={"$top": "2"})
+    assert reply["workItems"] == [{"id": 5}, {"id": 6}]
+    assert boards.queries == ["SELECT 1"]
+    boards.wiql_ids = [7, 5]
+    assert call("POST", ["wit", "wiql"], body={"query": "Q2"})["workItems"] == [{"id": 7}, {"id": 5}]
+    assert boards.queries == ["SELECT 1", "Q2"]
+
+
+def test_batch_refuses_fields_with_expand(ado):
+    boards = ado.boards()
+    boards.add_item(5)
+    with pytest.raises(AdoError) as caught:
+        call("POST", ["wit", "workitemsbatch"], body={"ids": [5], "fields": ["System.Id"], "$expand": "Relations"})
+    assert caught.value.kind == "refused" and caught.value.status == 400
+    assert boards.batches == []
+
+
+def test_batch_null_for_unknown_id(ado):
+    boards = ado.boards()
+    boards.add_item(5, tags="a")
+    boards.items[5]["relations"].append(fake_ado.relation("System.LinkTypes.Dependency-Reverse", 9))
+    reply = call("POST", ["wit", "workitemsbatch"], body={"ids": [5, 99], "$expand": "Relations", "errorPolicy": "Omit"})
+    assert reply["value"][1] is None and reply["value"][0]["id"] == 5
+    assert reply["value"][0]["fields"]["System.Tags"] == "a"
+    assert reply["value"][0]["relations"][0]["url"].endswith(f"/{fake_ado.PROJECT_ID}/_apis/wit/workItems/9")
+    assert boards.batches == [{"ids": [5, 99], "$expand": "Relations", "errorPolicy": "Omit"}]
+
+
+def test_batch_fields_only(ado):
+    boards = ado.boards()
+    boards.add_item(5, kind="Bug", state="Closed", title="hidden")
+    reply = call("POST", ["wit", "workitemsbatch"], body={"ids": [5], "fields": ["System.Id", "System.State"]})
+    row = reply["value"][0]
+    assert row["fields"] == {"System.Id": 5, "System.State": "Closed"} and "relations" not in row
+
+
+def test_workitemtypes_lists_the_types_the_state_table_holds(ado):
+    boards = ado.boards()
+    assert [row["name"] for row in call("GET", ["wit", "workitemtypes"])["value"]] == ["User Story", "Bug", "Epic", "Feature"]
+    del boards.states["Bug"]
+    reply = call("GET", ["wit", "workitemtypes"])
+    assert reply["count"] == 3 and "Bug" not in [row["name"] for row in reply["value"]]
+
+
+PERMISSION = {"alwaysAllowAdministrators": False, "evaluations": [
+    {"securityNamespaceId": "2e9eb7ed-3c0a-47d4-87c1-0ffdd275fd87", "token": "repoV2/p/r", "permissions": 16}]}
+
+
+def test_permission_evaluation_answers_create_branch_and_records_the_body(ado):
+    boards = ado.boards()
+    assert call("POST", ["security", "permissionevaluationbatch"], body=PERMISSION, project=False) == {
+        "evaluations": [{"value": True}]}
+    boards.create_branch = False
+    assert call("POST", ["security", "permissionevaluationbatch"], body=PERMISSION, project=False) == {
+        "evaluations": [{"value": False}]}
+    assert boards.permission_checks == [PERMISSION, PERMISSION]
+
+
+@pytest.mark.parametrize("status, kind", [(401, "auth"), (403, "auth"), (400, "refused")])
+def test_permission_evaluation_answers_a_scripted_status(ado, status, kind):
+    ado.boards().create_branch = status
+    with pytest.raises(AdoError) as caught:
+        call("POST", ["security", "permissionevaluationbatch"], body=PERMISSION, project=False)
+    assert caught.value.kind == kind
