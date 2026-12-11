@@ -103,7 +103,7 @@ The messages (tests assert on the quoted parts):
 - F3, no tabs found: `` Found no {header tabs (id="tab-<id>" in dashboard.html) | run-page tabs (const RUN_TAB_LABEL in run.js)}: the reader in test_feature_map.py no longer matches the code. Update _header_tabs/_run_tabs. ``
 - F4: `` Feature `{id}` (docs/feature-map.md line {n}) {problem}.\n{rule and fix}. ``, where `{problem}` is one of: `has an id that doesn't match ^[a-z][a-z0-9-]{1,39}$`, `repeats the id of line {m}`, `has no **See it work:** line`, `has no **Code:** line`, `has no surface line (Commands, Dashboard, Files or GitHub)`, `links {target}, which is not a file in the repository`, `links {target}, which is not a relative path inside the repository`, `has no Code link under agentflow/`. A bad heading is `` docs/feature-map.md line {n} is a ### heading that isn't a feature: write it as ### `<id>`: <title>. ``
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 One test per rule and case, on the toy fixtures (each one fails or passes with its message):
 
@@ -136,12 +136,12 @@ def test_code_link_fragment_is_ignored():                 # [x](../agentflow/x.p
 def test_misses_are_collected_not_first_only():           # two dead links and one stale span -> _feature_misses has 2, _command_misses has 1
 ```
 
-- [ ] **Step 2: Run the tests to make sure they fail**
+- [x] **Step 2: Run the tests to make sure they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py --import-mode=prepend -q`
 Expected: FAIL (`NameError` on the helpers).
 
-- [ ] **Step 3: Implement the helpers** in `agentflow/tests/test_feature_map.py` with the signatures in "File Structure"
+- [x] **Step 3: Implement the helpers** in `agentflow/tests/test_feature_map.py` with the signatures in "File Structure"
 
 - `_features`: a bullet is a line matching `^- \*\*(Commands|Dashboard|Files|GitHub|See it work|Code):\*\* ?(.*)$`. Lines after it that start with two spaces are its continuation and are joined with one space. A `##` or `###` line ends the feature.
 - `_spans`: `` re.finditer(r"`([^`\n]+(?:\n[^`\n]+)?)`", text) ``, collapsing whitespace with `" ".join(s.split())`. F2 takes the spans that start with `agentflow ` or `bin/agentflow `, and F3 the spans matching `^(tab|run-tab):[a-z0-9-]+$`. Ownership reads the spans of the Commands or Dashboard bullet text with the same regex.
@@ -150,12 +150,12 @@ Expected: FAIL (`NameError` on the helpers).
 - `_header_tabs`: `re.findall(r'id="tab-([a-z0-9-]+)"', html)`. `_run_tabs`: `re.search(r"const RUN_TAB_LABEL\s*=\s*\{(.*?)\}", js, re.S)`, then `re.findall(r"([A-Za-z_][\w-]*)\s*:", body)`. Each returns `[]` when nothing matches.
 - `_feature_misses`: resolve each Code link with `(root / "docs" / target.split("#")[0]).resolve()`. A target with a scheme (`://`) or one starting with `/` fails as "not a relative path inside the repository", and so does a resolved path that isn't under `root.resolve()`. A path that isn't a file fails as "not a file in the repository". Read nothing from outside `root`.
 
-- [ ] **Step 4: Run the tests to make sure they pass**
+- [x] **Step 4: Run the tests to make sure they pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py --import-mode=prepend -q` → all pass.
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit** ("Add the feature map checks F1 to F4 with synthetic tests")
+- [x] **Step 5: Commit** ("Add the feature map checks F1 to F4 with synthetic tests")
 
 ---
 
