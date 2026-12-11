@@ -128,7 +128,7 @@ git commit -m "Parse the binding fields of verify's evidence"
 
 **Depends on:** none
 
-- [ ] **Step 1: Write the failing tests** (streams built with `io.BytesIO` from JSON lines shaped like `fake_agent.tool_turn`'s: an `assistant` line with a `tool_use` block `{"id", "name", "input"}`, then a `user` line with a `tool_result` block `{"tool_use_id", "content", "is_error"?}`, each with `parent_tool_use_id`):
+- [x] **Step 1: Write the failing tests** (streams built with `io.BytesIO` from JSON lines shaped like `fake_agent.tool_turn`'s: an `assistant` line with a `tool_use` block `{"id", "name", "input"}`, then a `user` line with a `tool_result` block `{"tool_use_id", "content", "is_error"?}`, each with `parent_tool_use_id`):
   - `test_bash_call_matched_after_whitespace_normalisation`: ran `"pytest  -q\tx"`, claim `" pytest -q x "` → `(BACKED, "")`.
   - `test_command_not_run`: → `(UNPROVEN, NO_SUCH_COMMAND)`; a different command with the same words reordered is not a match.
   - `test_error_result`: matched call with `is_error: true`, claim `passed=True` → `(UNPROVEN, RESULT_DIFFERS)`; claim `passed=False` → `(BACKED, "")`.
@@ -141,19 +141,19 @@ git commit -m "Parse the binding fields of verify's evidence"
   - `test_transcript_cap`: monkeypatch `verify_proof.TRANSCRIPT_MAX` to a small value; a call after the cap → `truncated is True`, and its claim → `(UNPROVEN, TRANSCRIPT_TOO_LARGE)`; a call before the cap still backs its claim.
   - `test_step_sessions`: events with two earlier `agent_started` for `verify/verify` (attempts 1, 2), a `step_started` for it, a sizer `agent_started` (`sizer: true`, not counted), then two more (`agent: "claude"`, `agent: "codex"`) → `[(3, "claude"), (4, "codex")]`; another key's sessions are ignored.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_verify_proof.py --import-mode=prepend -q`
 Expected: FAIL (`ModuleNotFoundError: agentflow.verify_proof`).
 
-- [ ] **Step 3: Implement.** Module docstring in the style of `pr_sync.py` (pure; reads no file and no clock; a stream is handed in open). `read_commands` reads each stream with `stream.readline(LINE_MAX + 1)`: a chunk longer than `LINE_MAX` is an oversized line, and it and every following chunk up to and including the one ending in `b"\n"` are skipped. Every byte read counts toward `TRANSCRIPT_MAX`; past it, set `truncated` and stop reading every stream. A line is used only if it decodes (`errors="replace"`) to a JSON `dict`; `RecursionError`/`ValueError` skip it. One running `order` counter over all streams; each `tool_use` block in an `assistant` line takes the next order: a `Bash` with a `str` `input.command` becomes a pending call keyed by its `id`, a tool in `EDIT_TOOLS` sets `last_edit`. A `tool_result` in a `user` line sets the pending call's `ok = not is_error`. `judge_command` (in this order): no call with `normalise(c.command) == normalise(cmd)` → `TRANSCRIPT_TOO_LARGE` if `truncated` else `NO_SUCH_COMMAND`; none of those after `last_edit` → `EDITED_AFTER`; any of those after `last_edit` with `ok is passed` → `BACKED`; else `RESULT_DIFFERS`. `step_sessions` numbers attempts as `sessions.run_sessions` does (each non-sizer `agent_started` whose `step` is `key` adds one, over the whole log) and returns those after the last `step_started` whose `key` is `key`.
+- [x] **Step 3: Implement.** Module docstring in the style of `pr_sync.py` (pure; reads no file and no clock; a stream is handed in open). `read_commands` reads each stream with `stream.readline(LINE_MAX + 1)`: a chunk longer than `LINE_MAX` is an oversized line, and it and every following chunk up to and including the one ending in `b"\n"` are skipped. Every byte read counts toward `TRANSCRIPT_MAX`; past it, set `truncated` and stop reading every stream. A line is used only if it decodes (`errors="replace"`) to a JSON `dict`; `RecursionError`/`ValueError` skip it. One running `order` counter over all streams; each `tool_use` block in an `assistant` line takes the next order: a `Bash` with a `str` `input.command` becomes a pending call keyed by its `id`, a tool in `EDIT_TOOLS` sets `last_edit`. A `tool_result` in a `user` line sets the pending call's `ok = not is_error`. `judge_command` (in this order): no call with `normalise(c.command) == normalise(cmd)` → `TRANSCRIPT_TOO_LARGE` if `truncated` else `NO_SUCH_COMMAND`; none of those after `last_edit` → `EDITED_AFTER`; any of those after `last_edit` with `ok is passed` → `BACKED`; else `RESULT_DIFFERS`. `step_sessions` numbers attempts as `sessions.run_sessions` does (each non-sizer `agent_started` whose `step` is `key` adds one, over the whole log) and returns those after the last `step_started` whose `key` is `key`.
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_verify_proof.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agentflow/verify_proof.py agentflow/tests/test_verify_proof.py
