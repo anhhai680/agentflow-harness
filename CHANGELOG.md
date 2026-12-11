@@ -15,6 +15,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [3.68] - 2026-12-11
 
+### Changed
+
+- Engine tests now enforce three CLAUDE.md invariants (`test_invariants.py`): the engine process imports only the stdlib and `pyyaml`, every config key has a playbook §14 line and a Settings field or protection, and suppression markers never rise above a baseline; `RUF100` is selected and the 94 unused `noqa` markers are gone.
 ### Added
 
 - Azure Boards: `agentflow run <lane> --issue N` (or `--work-item N`) reads work item N, claims it on the item (the `azure_boards.in_progress_tag` tag and its in-progress state, under a revision test), keeps one progress comment current at every phase, links the PR, completes it on an Azure Repos auto-merge (`azure_boards.complete_on_merge`), and releases it at the end or at the PR's merge; `agentflow backlog release --work-item N` frees one by hand (#160).

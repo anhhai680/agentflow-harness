@@ -45,7 +45,7 @@ def in_turn(flow_repo, fn):
         with run_cap.turn(flow_repo.run, flow_repo.cfg):
             try:
                 box["out"] = fn()
-            except BaseException as exc:  # noqa: BLE001 - handed back to the test
+            except BaseException as exc:
                 box["error"] = exc
 
     thread = threading.Thread(target=target, daemon=True)

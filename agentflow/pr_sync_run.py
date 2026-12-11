@@ -226,7 +226,7 @@ def drop_worktree(cfg: Config | None, repo: Path, run: Run) -> None:
         path = run.refresh().get("worktree")
         if path:
             remove_worktree(Path(repo), Path(str(path)))
-    except Exception:  # noqa: BLE001 - cleanup must not hide the record's own end
+    except Exception:
         pass
 
 
@@ -262,7 +262,7 @@ class _Sync:
         try:
             with keepawake.holding(), run_cap.turn(self.record, self.cfg), retro._signals_interrupt():
                 return self._resume() if resume else self._start()
-        except BaseException as exc:  # noqa: BLE001 - an interrupt too: a record left `running` blocks every pass
+        except BaseException as exc:
             self.record.refresh()
             if self.record.state["status"] not in TERMINAL and self.record.state["waiting"] is None:
                 if isinstance(exc, Exception):

@@ -105,14 +105,14 @@ class PrecedentLane:
         path = graph_pin.snapshot_path(run)
         try:
             conn = graph_store.open_read(path, checkout=pack.checkout_root(self.ctx.repo))  # type: ignore[attr-defined]
-        except Exception as exc:  # noqa: BLE001 - fail open: no precedents, never a stop
+        except Exception as exc:
             self._graph_stale(f"the snapshot could not be read: {exc}")  # type: ignore[attr-defined]
             return {}
         try:
             try:
                 base = run.state.get("base_sha")
                 changed = changed_since(self.worktree, base) if base else None  # type: ignore[attr-defined]
-            except Exception:  # noqa: BLE001 - fail closed: every doc decision is dropped
+            except Exception:
                 changed = None
             human = autonomy.human_kinds(cfg)
             today = date.today()
@@ -121,7 +121,7 @@ class PrecedentLane:
                 qid = q.get("id")
                 if isinstance(qid, str) and q.get("kind") not in human:
                     pools[qid] = self.candidates(conn, q, changed, today)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._graph_stale(f"the precedents could not be read: {type(exc).__name__}: {exc}")  # type: ignore[attr-defined]
             return {}
         finally:
@@ -169,7 +169,7 @@ class PrecedentLane:
             parsed, changed = self._sizer_call(  # type: ignore[attr-defined]
                 session_key, prompt, agent, str(model), "low", phase.name, "review", precedent.PRECEDENT_MAX_TURNS,
                 precedent.PRECEDENT_TIMEOUT_S, started="precedent_started")
-        except Exception as exc:  # noqa: BLE001 - a failed session is today's path
+        except Exception as exc:
             return None, f"{type(exc).__name__}: {exc}"[:200]
         if changed:
             self._sizer_stop(key, changed, self._started_state(session_key),  # type: ignore[attr-defined]
@@ -193,7 +193,7 @@ class PrecedentLane:
         wait_for_agents(self.run, self.cfg, session_key, precedent.PRECEDENT_TIMEOUT_S)  # type: ignore[attr-defined]
         try:
             changed = self._changes_since(left)  # type: ignore[attr-defined]
-        except Exception:  # noqa: BLE001 - what cannot be compared cannot be vouched for
+        except Exception:
             changed = ["unknown"]
         if changed:
             self._sizer_stop(key, changed, left, kind=precedent.PRECEDENT_EDIT)  # type: ignore[attr-defined]

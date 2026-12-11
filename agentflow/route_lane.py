@@ -151,14 +151,14 @@ class RouteLane:
             reason = _reason(parsed.get("reason")) if isinstance(parsed, dict) else ""
             self._record_route(profile, proposed_by, facts, reason)
             return "done"
-        except Exception:  # noqa: BLE001 - a triage failure never stops a run; only the triage's edit does
+        except Exception:
             if stopping:
                 return "stopped"
             left = self._orphan_check(size_key)  # never fall back past a triage that may have changed the repository
             if left:
                 try:
                     self._sizer_stop(owner, left, self._last_sizer_started(size_key) or {})
-                except Exception:  # noqa: BLE001 - fail closed: the next entry finds it again and stops
+                except Exception:
                     pass
                 return "stopped"
             facts = route.facts_from(None, security)
@@ -166,7 +166,7 @@ class RouteLane:
             try:
                 if halted(self.run.refresh()["status"]):
                     return "stopped"
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             return "done"
 

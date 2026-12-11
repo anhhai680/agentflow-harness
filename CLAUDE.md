@@ -32,7 +32,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pack
 uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_pack.py::test_name" --import-mode=prepend -q
 
 # The pack's gates (.agentflow/config.yaml): `portability` gates build, and `engine_tests` (the full suite) gates verify
-uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py --import-mode=prepend -q
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
 
 uvx ruff@0.17.4 check .                        # lint: CI's `lint` job runs this exact command (rules in pyproject.toml [tool.ruff.lint]); keep the pin equal to .github/workflows/ci.yml
 uv tool install --reinstall --from . agentflow # install (or refresh) the packaged tool from this checkout
@@ -65,7 +65,7 @@ agentflow init [--starter NAME] [--baseline]   # in another repository: write a 
 
 The full suite is slow. While you work, run the test files you touched, and run the full suite before you finish. CI (`.github/workflows/ci.yml`) runs the same suite on Python 3.12 with a git identity configured, because tests build throwaway repos and commit in them.
 
-**Lint is required.** Before you commit, push or call work done, you MUST run `uvx ruff@0.17.4 check .` locally and see `All checks passed!`. CI runs the same command and fails the PR on any error, and tests don't catch lint (an assigned `lambda` in a test, E731, has already broken CI once). This applies to `agentflow/tests/` too. Fix the code instead of adding a `noqa` or loosening the rules in `pyproject.toml`. Run it again after any follow-up edit, even a small one, and don't claim the work passes without it.
+**Lint is required.** Before you commit, push or call work done, you MUST run `uvx ruff@0.17.4 check .` locally and see `All checks passed!`. CI runs the same command and fails the PR on any error, and tests don't catch lint (an assigned `lambda` in a test, E731, has already broken CI once). This applies to `agentflow/tests/` too. Fix the code instead of adding a `noqa` or loosening the rules in `pyproject.toml`. Run it again after any follow-up edit, even a small one, and don't claim the work passes without it. `test_invariants.py` counts `# noqa`, `# type: ignore` and `# pragma: no cover` per file against `agentflow/tests/fixtures/invariants/baseline.json`, so a new one fails the `portability` gate; only a human lowers the baseline.
 
 ## Changelog
 
@@ -189,7 +189,7 @@ Tests (`agentflow/tests/`):
 ## Invariants that changes must keep
 
 - **The feature map stays current.** A new or renamed command, dashboard tab or operator-facing behaviour updates `docs/feature-map.md` in the same change. A feature's id never changes once it is on `main`. `test_feature_map.py` fails when a command or tab has no owner.
-- **Engine dependencies stay stdlib + `pyyaml>=6`.** Don't add a third-party import. `graph_worker.py` is a separate `uv` script: its six pinned tree-sitter packages are never imported by the engine process (only the worker imports `graph_syntax.py` and the per-language walkers), and its pins and `graph_worker.py.lock` change only in a reviewed change.
+- **Engine dependencies stay stdlib + `pyyaml>=6`.** Don't add a third-party import. `graph_worker.py` is a separate `uv` script: its six pinned tree-sitter packages are never imported by the engine process (only the worker imports `graph_syntax.py` and the per-language walkers), and its pins and `graph_worker.py.lock` change only in a reviewed change. `agentflow/tests/test_invariants.py` enforces it: what `flow.py` reaches imports only the stdlib and `yaml`, what `graph_worker.py` reaches imports no `yaml`, every module is reached by one of them, and both dependency lists are exactly `pyyaml>=6`.
 - **No project strings in the engine.** `test_portability.py` has a `DENYLIST` of project-specific names and paths. It fails if one appears in any engine file: the `.py` modules, `dashboard.html`, the default prompts, or the bundled skills and data. Project wording belongs in `.agentflow/prompts/`. `agentflow/tests/` is exempt.
 - **The golden files `agentflow/tests/fixtures/explain/*.txt` never change.** They pin `agentflow explain` for every lane of the `python` fixture pack, so a refactor must leave them byte-identical. They are also a forbidden path in runs.
 - **Every new or changed config key** ships in the same change with all four of these:
@@ -197,6 +197,8 @@ Tests (`agentflow/tests/`):
   - the matching `validate` checks
   - a `tests/test_config_edit.py` case
   - a line in playbook §14 "Pack reference"
+
+  `test_invariants.py` checks the §14 line and the field or protection (the other two stay review items).
 - **Engine floor:** a pack without a non-empty `gate_sets.verify` is refused, `.agentflow/**` is always forbidden in a run, user-only skills are refused, and automatic refinement of `critical`, `high` and `medium` findings can't be switched off (at least one round). A pack can add obligations but can't remove these.
 - Changes to `guards.py`, `agents.py`, `config_trust.py`, `safeio.py`, `workspace.py`, `pack.py`, `layers.py`, `detect.py`, `init.py`, `pack_fix.py`, `brief.py`, `vuln.py`, `intake.py` or `folders.py` trigger the pack's security overlay (`overlays.security.when_paths`). Plan and review that work with the `security-and-hardening` skill and the `security-auditor` agent.
 

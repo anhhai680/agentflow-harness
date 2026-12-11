@@ -936,7 +936,7 @@ def due_or_none(repo: Path, cfg: Config, now: datetime) -> str | None:
     """`due`, for a hint on a screen that must never fail because of it (`next`, `status`, the board)."""
     try:
         return due(repo, cfg, now)
-    except Exception:  # noqa: BLE001 - a reminder is never worth an error
+    except Exception:
         return None
 
 

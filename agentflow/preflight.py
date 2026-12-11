@@ -238,14 +238,14 @@ def recheck_waiting(cfg: Config, repo: Path, spawn: Callable[[Run], object] | No
     approved: list[str] = []
     try:
         runs = list_runs(repo)
-    except Exception as exc:  # noqa: BLE001 - the queue and the dashboard must go on
+    except Exception as exc:
         say(f"environment re-check failed: {type(exc).__name__}: {exc}")
         return approved
     for run in runs:
         try:
             if not _recheck(cfg, run):
                 continue
-        except Exception as exc:  # noqa: BLE001 - one run's error never stops the others
+        except Exception as exc:
             say(f"environment re-check of {run.id} failed: {type(exc).__name__}: {exc}")
             continue
         approved.append(run.id)
@@ -258,11 +258,11 @@ def _start(run: Run, spawn: Callable[[Run], object], say: Callable[[str], object
     runner that died is, so it shows as needing `agentflow resume` rather than as running with nothing behind it."""
     try:
         spawn(run)
-    except Exception as exc:  # noqa: BLE001 - recorded on the run and logged, never raised
+    except Exception as exc:
         error = f"the runner could not be started after the machine checks passed: {exc}"
         try:
             run.emit("runner_error", error=error, exception=type(exc).__name__)
-        except Exception as emit_exc:  # noqa: BLE001
+        except Exception as emit_exc:
             error += f" (and the run could not be marked: {emit_exc})"
         say(f"{run.id}: {error}; `agentflow resume {run.id}` starts it")
 

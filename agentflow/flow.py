@@ -244,7 +244,7 @@ def _print_usage_note(cfg, from_phase: str | None = None) -> None:
             ships = found.level == "soft" and first is not None and _holds_ship(first.steps)
             print(f"note: {governor.describe(found, usage, now)}; "
                   + ("the run's first phase ships, so it is not held" if ships else "the run waits at its first phase"))
-    except Exception:  # noqa: BLE001 - a scheduling aid never stops a run
+    except Exception:
         pass
 
 

@@ -57,7 +57,7 @@ class CIQueueLane:
         takes no fallback. Never raises and never stops the run: any failure is `early_pr_failed`."""
         try:
             self._requeue(key, url, sha, self._due(key, url, sha), early=True)
-        except Exception as exc:  # noqa: BLE001 - not KeyboardInterrupt or SystemExit, which still end the runner
+        except Exception as exc:
             self.run.emit("early_pr_failed", phase=key.split("/")[0], reason=clean_fact(str(exc) or type(exc).__name__),
                           queue=True)
 

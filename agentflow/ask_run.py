@@ -81,7 +81,7 @@ def _governor_hold(cfg: Config) -> str | None:
     `usage_hold`, a governor that cannot answer holds nothing."""
     try:
         return governor.start_gate(governor.current_usage(cfg), governor.account_of(cfg))
-    except Exception:  # noqa: BLE001 - a scheduling aid never stops an ask
+    except Exception:
         return None
 
 
@@ -160,7 +160,7 @@ class _Ask:
                 run.emit("run_failed", reason=f"{type(exc).__name__}: {exc}"[:2000])
             else:
                 run.emit("run_cancelled", reason=f"interrupted: {type(exc).__name__} {exc}".rstrip()[:2000])
-        except Exception:  # noqa: BLE001 - the log is out of reach: nothing more can be recorded
+        except Exception:
             pass
 
     def _go(self) -> int:

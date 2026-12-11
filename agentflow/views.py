@@ -555,7 +555,7 @@ def board(repo: Path, cfg: Config, lane: str | None = None, now: datetime | None
     needs = [{**item, "age_s": _age(now, item.get("since"))} for item in inbox_items(repo)]
     try:
         account = governor.account_of(cfg)
-    except Exception:  # noqa: BLE001 - the header must not break the board
+    except Exception:
         account = governor.account_key(None)
     return {
         "lane": lane,

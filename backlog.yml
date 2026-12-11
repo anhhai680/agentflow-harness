@@ -335,9 +335,10 @@ items:
     status: done
     issue: 157
   - id: invariant-checks
+    plan: docs/plans/2026-12-11-invariant-checks-invariant-checks.md
     title: "Invariant checks: the engine's prose invariants as tests"
     lane: feature
-    status: ready
+    status: done
     spec: docs/specs/agentflow-invariant-checks.md
   - id: feature-map
     plan: docs/plans/2026-12-11-feature-map-feature-map.md

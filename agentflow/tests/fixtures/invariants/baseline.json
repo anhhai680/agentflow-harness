@@ -1,0 +1,89 @@
+{
+  "settings_gaps": [
+    "agents.claude.prices",
+    "checkpoints",
+    "ci.sync_rounds",
+    "lanes"
+  ],
+  "suppressions": {
+    "agentflow/claims.py": {
+      "pragma-no-cover": 1
+    },
+    "agentflow/governor.py": {
+      "type-ignore:misc": 1,
+      "type-ignore:operator": 4
+    },
+    "agentflow/governor_lane.py": {
+      "type-ignore:attr-defined": 10
+    },
+    "agentflow/graph_lane.py": {
+      "type-ignore:attr-defined": 12
+    },
+    "agentflow/graph_link.py": {
+      "type-ignore:misc": 1
+    },
+    "agentflow/graph_links.py": {
+      "type-ignore:arg-type": 6,
+      "type-ignore:return-value": 1
+    },
+    "agentflow/graph_openapi.py": {
+      "type-ignore:arg-type": 1,
+      "type-ignore:assignment": 3,
+      "type-ignore:index": 1
+    },
+    "agentflow/graph_workspace.py": {
+      "type-ignore:arg-type": 5,
+      "type-ignore:attr-defined": 3
+    },
+    "agentflow/lanes.py": {
+      "type-ignore:attr-defined": 3
+    },
+    "agentflow/precedent_lane.py": {
+      "type-ignore:attr-defined": 18
+    },
+    "agentflow/run_files.py": {
+      "noqa:E731": 1
+    },
+    "agentflow/tests/test_agents.py": {
+      "type-ignore:arg-type": 1
+    },
+    "agentflow/tests/test_backlog.py": {
+      "noqa:E731": 1
+    },
+    "agentflow/tests/test_config.py": {
+      "noqa:E402": 3
+    },
+    "agentflow/tests/test_conformance.py": {
+      "noqa:E731": 1
+    },
+    "agentflow/tests/test_dashboard_js.py": {
+      "noqa:E731": 8
+    },
+    "agentflow/tests/test_dashboard_markdown.py": {
+      "noqa:E731": 3,
+      "noqa:F401": 1
+    },
+    "agentflow/tests/test_governor.py": {
+      "pragma-no-cover": 1,
+      "type-ignore:arg-type": 4
+    },
+    "agentflow/tests/test_graph_links.py": {
+      "noqa:E402": 1
+    },
+    "agentflow/tests/test_graph_links_gateway.py": {
+      "type-ignore:arg-type": 1
+    },
+    "agentflow/tests/test_graph_model.py": {
+      "type-ignore:misc": 1
+    },
+    "agentflow/tests/test_graph_walk.py": {
+      "noqa:E731": 1
+    },
+    "agentflow/tests/test_retro.py": {
+      "noqa:E402": 14
+    },
+    "agentflow/tests/test_workspace_view.py": {
+      "type-ignore:arg-type": 1
+    }
+  }
+}
