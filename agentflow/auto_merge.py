@@ -1,7 +1,7 @@
 """The rules of the ship phase's opt-in auto-merge. Pure: reads no file, no clock, runs no process.
 
 It reads these events of a run (as dicts): `conformance_checked` (`passed`), `hitl_approved`
-(`kind`), `constraint_approved`, `pr_merged`, and `auto_merge_skipped` (`reason`, `detail`).
+(`kind`), `constraint_approved`, `pr_merged`, and `auto_merge_skipped` (`reason`, `detail`), `auto_merge_waiting` (`reason`), `merge_requested` and `merge_cancelled`.
 `ci_lane` acts on what it decides; `forge_github` supplies the `MergeState` it judges.
 """
 
@@ -26,13 +26,16 @@ SKIP_REASONS = (
     "head_moved",
     "closed",
 )
+# Reasons a PR is held back for a while (policies failing or still running), not a skip: the run watches again.
+WAIT_REASONS = ("failing", "pending")
 HUMAN_OVERRIDE_STOPS = ("new_advisory", "dependency_review_failed", "conformance_failed")
 MERGE_METHODS = ("merge", "squash", "rebase")
 DEFAULT_METHOD = "squash"
 
 
 class Action(NamedTuple):
-    """What to do about a PR: `merge`, `sync` (reason `conflicts` or `base_moved`) or `skip`."""
+    """What to do about a PR: `merge`, `sync` (reason `conflicts` or `base_moved`), `wait` (reason in `WAIT_REASONS`)
+    or `skip`."""
 
     kind: str
     reason: str = ""
@@ -81,6 +84,10 @@ def pre_merge(state: MergeState, base_contained: bool) -> Action:
         return Action("sync", "conflicts")
     if not base_contained:
         return Action("sync", "base_moved")
+    if state.merge_state == "FAILING":
+        return Action("wait", "failing")
+    if state.merge_state == "PENDING":
+        return Action("wait", "pending")
     if state.merge_state == "BLOCKED":
         return Action("skip", "blocked")
     if state.merge_state == "UNSTABLE":

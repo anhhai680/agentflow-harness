@@ -285,7 +285,7 @@ class GitHubForge:
     def pr_head(self, wt: Path, url: str) -> str:
         return pr_head(wt, url)
 
-    def pr_merge_state(self, wt: Path, url: str) -> MergeState:
+    def pr_merge_state(self, wt: Path, url: str, *, policies: bool = False) -> MergeState:
         return pr_merge_state(wt, url)
 
     def pr_mergeable(self, wt: Path, url: str) -> str:

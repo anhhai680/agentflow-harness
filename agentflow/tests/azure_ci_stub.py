@@ -34,7 +34,7 @@ class ScriptedForge:
         """The calls of one method, each as its recorded tuple."""
         return [call for call in self.calls if call[0] == method]
 
-    def pr_merge_state(self, wt, url):
+    def pr_merge_state(self, wt, url, *, policies=False):
         self.calls.append(("pr_merge_state", url))
         if isinstance(self.state, Exception):
             raise self.state

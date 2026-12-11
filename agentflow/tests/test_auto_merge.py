@@ -94,6 +94,22 @@ def test_pre_merge_rows(state, contained, want):
     assert tuple(auto_merge.pre_merge(state, contained)) == want
 
 
+def test_pre_merge_wait_rows():
+    assert auto_merge.pre_merge(_state(merge_state="FAILING"), True) == auto_merge.Action("wait", "failing")
+    assert auto_merge.pre_merge(_state(merge_state="PENDING"), True) == auto_merge.Action("wait", "pending")
+    assert auto_merge.WAIT_REASONS == ("failing", "pending")
+
+
+def test_pre_merge_wait_rows_order():
+    assert auto_merge.pre_merge(_state(merge_state="FAILING", mergeable="CONFLICTING"), True).kind == "sync"
+    assert auto_merge.pre_merge(_state(merge_state="PENDING"), False) == auto_merge.Action("sync", "base_moved")
+    assert auto_merge.pre_merge(_state(merge_state="FAILING", state="MERGED"), True).reason == "closed"
+
+
+def test_skip_reasons_unchanged():
+    assert "failing" not in auto_merge.SKIP_REASONS and "pending" not in auto_merge.SKIP_REASONS
+
+
 def test_merge_args_squash():
     got = forge_github.merge_args("squash", URL, SHA, "Fix x", 42, "Co-Authored-By: A <a@b>")
     assert got == [

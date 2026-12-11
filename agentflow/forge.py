@@ -44,12 +44,21 @@ class HostError(Exception):
     """A call to the code host (or its issue tracker) failed. `forge_github.GhError` is the GitHub one."""
 
 
+class MergeTimeout(HostError):
+    """A merge the host accepted did not finish in time. `cancelled` says whether the host was asked to cancel the
+    completion (so the pull request is known to be still open) or the cancel itself did not go through."""
+
+    def __init__(self, message: str, cancelled: bool) -> None:
+        super().__init__(message)
+        self.cancelled = bool(cancelled)
+
+
 @dataclass(frozen=True)
 class MergeState:
     """What the host says about a pull request's merge state, upper-cased (GitHub's words)."""
 
     mergeable: str  # MERGEABLE | CONFLICTING | UNKNOWN
-    merge_state: str  # CLEAN | HAS_HOOKS | BEHIND | BLOCKED | UNSTABLE | DIRTY | UNKNOWN | DRAFT
+    merge_state: str  # CLEAN | HAS_HOOKS | BEHIND | BLOCKED | UNSTABLE | DIRTY | UNKNOWN | DRAFT | FAILING | PENDING
     head: str
     title: str
     number: int
@@ -134,13 +143,19 @@ class Forge(Protocol):
         """The sha the host has for the pull request's head, `""` when it names none."""
         ...
 
-    def pr_merge_state(self, wt: Path, url: str) -> MergeState: ...
+    def pr_merge_state(self, wt: Path, url: str, *, policies: bool = False) -> MergeState:
+        """The pull request's merge state. `policies` asks a host with branch policies to fold its blocking policy
+        evaluations into `merge_state` (`FAILING` or `PENDING`); GitHub ignores it."""
+        ...
 
     def pr_mergeable(self, wt: Path, url: str) -> str:
         """`MERGEABLE`, `CONFLICTING` or `UNKNOWN`; never raises (a failed call is `UNKNOWN`)."""
         ...
 
-    def merge(self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str) -> None: ...
+    def merge(self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str) -> None:
+        """Merge the pull request at exactly `sha`. Raises `MergeTimeout` when the host accepted the merge but it did
+        not finish in time, and `HostError` for any other refusal or failure."""
+        ...
 
     def comment(self, wt: Path, url: str, body: str) -> None: ...
 

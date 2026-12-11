@@ -175,7 +175,7 @@ Expected: PASS. Then `uvx ruff@0.17.4 check .` → `All checks passed!`
   - `auto_merge.WAIT_REASONS = ("failing", "pending")`; `pre_merge` returns `Action("wait", "failing")` for `merge_state == "FAILING"` and `Action("wait", "pending")` for `"PENDING"`, after the two `sync` rows and before `BLOCKED`.
   - `state.REQUIRED["auto_merge_waiting"] = ("key", "sha", "reason")`, `["merge_requested"] = ("key", "sha")`, `["merge_cancelled"] = ("key", "sha", "cancelled")`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_auto_merge.py
@@ -213,21 +213,21 @@ def test_a5_required_rows(etype, fields):
 
 (`_state` is the existing `MergeState` builder in `test_auto_merge.py`; if none, build `MergeState("MERGEABLE", ms, "a"*40, "t", 1, "OPEN")` with keyword overrides.)
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_auto_merge.py agentflow/tests/test_forge.py agentflow/tests/test_state.py --import-mode=prepend -q`
 Expected: FAIL on the new tests only.
 
-- [ ] **Step 3: Implement the changes listed under Files**
+- [x] **Step 3: Implement the changes listed under Files**
 
 `MergeTimeout.__init__` calls `super().__init__(message)` and sets `self.cancelled = bool(cancelled)`. `Forge.merge`'s docstring gains C1's sentence. The two test doubles accept and record nothing new (`def pr_merge_state(self, wt, url, *, policies=False)`).
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run: the Step 2 command, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_lane.py agentflow/tests/test_ci_queue_lane.py --import-mode=prepend -q`
 Expected: PASS (every existing case too). Then `uvx ruff@0.17.4 check .`.
 
-- [ ] **Step 5: Commit** ("Add MergeTimeout, the policies keyword and the auto-merge wait rows")
+- [x] **Step 5: Commit** ("Add MergeTimeout, the policies keyword and the auto-merge wait rows")
 
 **Depends on:** none
 
