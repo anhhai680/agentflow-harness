@@ -152,8 +152,11 @@ class Forge(Protocol):
         """`MERGEABLE`, `CONFLICTING` or `UNKNOWN`; never raises (a failed call is `UNKNOWN`)."""
         ...
 
-    def merge(self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str) -> None:
-        """Merge the pull request at exactly `sha`. Raises `MergeTimeout` when the host accepted the merge but it did
+    def merge(
+        self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str, *, transition: bool = False
+    ) -> None:
+        """Merge the pull request at exactly `sha`. `transition` asks Azure Repos to complete the work items linked to the
+        pull request with it (GitHub ignores it). Raises `MergeTimeout` when the host accepted the merge but it did
         not finish in time, and `HostError` for any other refusal or failure."""
         ...
 

@@ -773,7 +773,7 @@ when the run's claim row is `where: boards`. `link` on Boards always calls `link
 - Produces: spec C5; `auto_merge.transition(tracker, complete_on_merge, work_item, epic) -> bool` (True only for
   `"azure_boards"`, `True`, a non-empty work item, not epic).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_transition_rule():
@@ -787,14 +787,14 @@ def test_auto_merge_completes_work_items(...):  # spec test (10), in test_azure_
     # state.completions[-1]["completionOptions"]["transitionWorkItems"] is True; with complete_on_merge false, or an epic: False
 ```
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_forge_azure.py agentflow/tests/test_azure_merge_run.py -k "transition or complete"` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_forge_azure.py agentflow/tests/test_azure_merge_run.py -k "transition or complete"` → FAIL.
 
-- [ ] **Step 3: Implement**: `ci_lane` computes `transition(self.cfg.hosts.tracker, self.cfg.azure_boards.complete_on_merge,
+- [x] **Step 3: Implement**: `ci_lane` computes `transition(self.cfg.hosts.tracker, self.cfg.azure_boards.complete_on_merge,
 work_item_for(params, self.cfg), bool(params.get("issue_epic")))` from the run's params and passes it by keyword.
 
-- [ ] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_azure_merge_run.py agentflow/tests/test_forge.py` → PASS. Ruff.
+- [x] **Step 4: Run to verify they pass** — same command plus `PYTEST agentflow/tests/test_azure_merge_run.py agentflow/tests/test_forge.py` → PASS. Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Complete linked work items when an Azure Repos merge is allowed to"`
+- [x] **Step 5: Commit** — `git commit -m "Complete linked work items when an Azure Repos merge is allowed to"`
 
 **Depends on:** Task 3
 
