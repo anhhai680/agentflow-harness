@@ -71,8 +71,8 @@ who wires `transitionWorkItems` into the completion this slice builds.
 3. A completion `PATCH` whose `lastMergeSourceCommit` is not the PR's current source commit is refused by Azure
    (an HTTP 4xx, not a merge). A completion Azure accepts leaves the PR `active` with `mergeStatus: queued` until the
    merge is done, then `status: completed`; a merge Azure cannot make leaves it `active` with `mergeStatus` `conflicts`,
-   `rejectedByPolicy` or `failure`. The plan confirms the exact replies against Microsoft's reference and pins them in
-   the fake server.
+   `rejectedByPolicy` or `failure`. The plan confirms the exact replies, and the length limit of `mergeCommitMessage`
+   (`azure_checks.MERGE_MESSAGE_MAX`), against Microsoft's reference and pins them in the fake server.
 4. A `PATCH` to `status: active` on a PR whose completion is queued withdraws that completion. If the plan finds Azure
    has no such call, the cancel is recorded as not done (`cancelled: false`) and the rest of section 4 stands.
 5. The "Require a merge strategy" ("Limit merge types") policy type id is `fa4e907d-c16b-4a4c-9dfa-4916e5d171ab`, and
@@ -89,25 +89,35 @@ who wires `transitionWorkItems` into the completion this slice builds.
 (its `mergeStateStatus` already holds the checks). On Azure Repos:
 
 - `policies=False` (the default, used by `sync-prs`, the worktree cleanup and `pr_sync_run`'s record) is today's one
-  `GET` of the PR, with `merge_state` `DRAFT` for a draft and `UNKNOWN` otherwise. No evaluation is read, so these
-  callers cost and fail exactly as today.
+  `GET` of the PR, with `merge_state` always `UNKNOWN` (A3's D16; `draft` carries the draft flag). No evaluation is
+  read, so these callers cost and fail exactly as today.
 - `policies=True` (only the auto-merge, section 2), for an `OPEN`, non-draft PR, also reads the policy evaluations
-  (A4's `_policies`) and proves each build evaluation's build against the PR's head (A4's `source_commit` over the
-  build's `parameters`), then sets `merge_state` from the pure rule `azure_checks.merge_state` below. A failed
-  evaluations or build read gives `UNKNOWN`, never a raise (the PR read itself still raises as today).
+  (A4's `_policies`, unchanged in what it requests) and proves each `build` evaluation's build against the PR's head:
+  the one `GET build/builds/{id}` that `_policies` already makes for an ended build evaluation also yields A4's
+  `source_commit` over the build's `parameters` (so no build is read twice), and a build whose proof equals the head
+  (lower-cased) is in `proven`. A build evaluation still `queued` or `running` has no build read and so is never in
+  `proven`. It then sets `merge_state` from the pure rule `azure_checks.merge_state` below. A failed evaluations read
+  gives `UNKNOWN`, never a raise (the PR read itself still raises as today); a failed build read is A4's `UNREAD`,
+  whose evaluation is `pending` and not `proven`. For a draft or a PR that is not `OPEN`, `policies=True` reads
+  nothing more and returns what `policies=False` returns.
 
-`azure_checks.merge_state(policies, proven, mergeable) -> str` (pure, never raises), the first row that holds:
+`azure_checks.merge_state(policies, proven, mergeable) -> str` (pure, never raises; any odd input gives `UNKNOWN`) reads
+only `forge.Policy`'s fields, whose `state` is one of A4's buckets (`pass`, `fail`, `pending`, `skipping`; an expired
+evaluation is already `pending`, A4's `_bucket`). The first row that holds:
 
 | Row | Policies | `merge_state` |
 |---|---|---|
-| 1 | a `build` or `status` evaluation (blocking or optional, as A4's D3 counts them) whose state is `fail` | `FAILING` |
-| 2 | a `build` or `status` evaluation that is `pending`, `expired`, or `pass` but whose build is not in `proven` (its `parameters` do not name the head) | `PENDING` |
-| 3 | a **blocking** `other` evaluation (reviewers, comment resolution, linked work items…) not approved | `BLOCKED` |
-| 4 | `mergeable` is `MERGEABLE` | `CLEAN` |
-| 5 | anything else | `UNKNOWN` |
+| 1 | a `build` or `status` evaluation (blocking or optional, as A4's D3 counts them) with `state == "fail"` | `FAILING` |
+| 2 | a `build` or `status` evaluation with `state == "pending"`, or a `build` evaluation with `state == "pass"` whose `build` is `None` or not in `proven` (D7: its `parameters` do not name the head) | `PENDING` |
+| 3 | a `blocking` `other` evaluation (reviewers, comment resolution, linked work items…) whose `state` is not `pass` | `BLOCKED` |
+| 4 | `mergeable == "MERGEABLE"` | `CLEAN` |
+| 5 | anything else (`mergeable` `CONFLICTING` or `UNKNOWN`) | `UNKNOWN` |
 
-`skipping` (`notApplicable`) evaluations never block. `FAILING` and `PENDING` are two new words in `MergeState`'s
-vocabulary; only the Azure forge gives them, so nothing GitHub sees changes.
+A `status` evaluation's `pass` counts as is: it names no build, so D7's proof applies to `build` evaluations only, and
+Azure re-evaluates a status policy against the PR's latest iteration itself. `skipping` (`notApplicable`) evaluations
+never block, and a non-blocking `other` evaluation never blocks. An empty `policies` (a repository with no branch
+policy) goes straight to rows 4–5. `FAILING` and `PENDING` are two new words in `MergeState`'s vocabulary; only the
+Azure forge gives them, so nothing GitHub sees changes.
 
 ### 2. The auto-merge on Azure Repos (`ci_lane.py`; D1, D2, D7, D8)
 
@@ -118,24 +128,34 @@ vocabulary; only the Azure forge gives them, so nothing GitHub sees changes.
 
 GitHub never yields either word, so its table is unchanged.
 
-`CILane._auto_merge` reads the state with `policies=True`, through a new `_settled_state(key, url)` that, on Azure
-only, reads again every `ci.poll_s` while the state is `OPEN` and `PENDING`, for at most `ci.timeout_min` (monotonic,
-measured from the first read). Still `PENDING` at the end is the existing CI timeout stop (`ci_failed`, "CI did not
-settle within N minutes: Azure's policies are still evaluating <sha>"). Then `pre_merge` decides as today, with one
-new branch: a `wait` action records `auto_merge_waiting` (`key`, `sha`, `reason`) and returns `"wait"`, so `run_ci`'s
-loop goes back into `watch_ci`. There a rejected build is a failed check: a fix round from its log, bounded by
-`ci.fix_rounds`, then `_ready` and the merge again (D2).
+`CILane._merge_state(url, *, policies: bool = False)` gains the keyword and keeps its `UNKNOWN` re-read; it passes
+`policies=True` to `pr_merge_state` only when the keyword is set **and** `self._on_azure()`, so a GitHub call is still
+`pr_merge_state(wt, url)` with two arguments (and the test doubles that take `(wt, url)` keep working).
+`CILane._auto_merge` reads the state through a new `_settled_state(key, url)`, which calls
+`_merge_state(url, policies=True)` and, on Azure only, calls it again every `ci.poll_s` seconds while the state is
+`OPEN` and `merge_state == "PENDING"`, for at most `ci.timeout_min` minutes (`time.monotonic`, measured from the first
+read). Still `PENDING` at the end is the existing CI timeout stop (`ci_failed`, "CI did not settle within N minutes:
+Azure's policies are still evaluating <sha>"), and `_settled_state` returns `None`. A `HostError` from any read
+propagates to `_auto_merge`'s existing handler (the `unknown` skip). So `pre_merge` never sees `PENDING` from
+`_auto_merge`; its `pending` row keeps the pure rule total. Then `pre_merge` decides as today, with one new branch: a
+`wait` action records `auto_merge_waiting` (`key`, `sha`, `reason`) and returns `"wait"`, so `run_ci`'s loop goes back
+into `watch_ci`. There a rejected build is a failed check: a fix round from its log, bounded by `ci.fix_rounds`, then
+`_ready` and the merge again (D2).
 
-Guard against a loop where the watch passes but the policies still fail (D8): a second `auto_merge_waiting` for the
-same `sha` with no `ci_round` and no push between the two stops the run `blocked` ("Azure's policies say a check of
-<sha> failed or is still running, but the CI watch finds none"). The head check (`state.head != sha` → `head_moved`)
-comes before any of this, as today.
+Guard against a loop where the watch passes but the policies still fail (D8): before recording a new
+`auto_merge_waiting`, `_auto_merge` looks at this `key`'s events since its last `hitl_approved` (the cut
+`_syncs_since_approval` uses, so an approve earns one more try). If the latest `auto_merge_waiting` there has the same
+`sha` and no `ci_round` of this `key` comes after it, the run stops `blocked` ("Azure's policies say a check of <sha>
+failed or is still running, but the CI watch finds none") and no second `auto_merge_waiting` is recorded. A push
+always changes `sha`, so "same `sha`" also covers "no push between". The head check (`state.head != sha` →
+`head_moved`) comes before any of this, as today.
 
 The order is deliberate (D7): failed builds first (a fix round can make progress), then pending ones (waiting can),
 then `BLOCKED` (only a person can). So a reviewer has the whole build time to approve before the run decides to leave
 the PR for a person.
 
-`_merge_state` itself keeps its signature and its `policies=False` read, so `pr_sync_run`'s record is unchanged.
+`_merge_state`'s existing callers (`_auto_merge` before this change, `pr_sync_run._go`) pass no keyword, so
+`pr_sync_run`'s record keeps its `policies=False` read and is unchanged.
 
 ### 3. Completing the PR (`AzureForge.merge`; D4, D5, D9)
 
@@ -153,12 +173,18 @@ the PR for a person.
                           "mergeCommitMessage": "<title> (#<number>)\n\n<trailer>"}}
    ```
 
-   `ci.merge_method` maps `merge` → `noFastForward`, `squash` → `squash`, `rebase` → `rebase`. `mergeCommitMessage` is
-   GitHub's subject and body (D5; see Open Question 2), cut to Azure's limit at a line, and is left out for `rebase`
-   (as GitHub sets none there). `autoCompleteSetBy` is never sent, and no other key is.
-3. Polls the PR (`GET`) every `ci.poll_s` for at most `ci.timeout_min`: `status: completed` returns; a head other than
-   `sha`, `status: abandoned`, or `mergeStatus` `conflicts`, `rejectedByPolicy` or `failure` raises `HostError` with a
-   fixed text naming the word (never reply text); still queued at the end is section 4.
+   `mergeStrategy` is `azure_checks.STRATEGIES[method]` (`merge` → `noFastForward`, `squash` → `squash`, `rebase` →
+   `rebase`). `mergeCommitMessage` is `azure_checks.merge_message(title, number, trailer, method)`: GitHub's subject
+   and body (D5; see Open Questions 2 and 4), and the key is left out when it returns `None` (`rebase`, as GitHub sets
+   none there). `sha` is sent lower-cased. `autoCompleteSetBy` is never sent, and no other key is.
+3. Polls the PR with A3's `_read_pr` every `ci.poll_s` seconds for at most `ci.timeout_min` minutes (both read from
+   the forge's own `cfg.ci` at call time, `time.monotonic` from the accepted `PATCH`), checking each reply as
+   `_merge_state_of` does (a reply that fails its checks raises, as today). In this order: `status: completed` returns
+   (merged); `status: abandoned` raises; a head (`lastMergeSourceCommit.commitId`, lower-cased) other than `sha` raises;
+   `mergeStatus` `conflicts`, `rejectedByPolicy` or `failure` raises; anything else (`queued`, `notSet`, `succeeded`
+   while `active`) polls again. Each raise is `HostError` with section 3's fixed text naming the word (never reply
+   text). What a failed poll read (`AdoError` after the `PATCH` was accepted) does is Open Question 5. Still `active`
+   at the end is section 4.
 
 A refused `PATCH` (any `AdoError`) raises `HostError`. `CILane._merge_refused` is unchanged in what it decides: it
 reads the head again, a moved head is `auto_merge_refused` plus the `head_moved` skip, anything else is the
@@ -176,19 +202,25 @@ After a merge, `_after_merge` runs as on GitHub: `pr_merged`, the claim release,
 
 When the poll of section 3 ends with the PR still `active`, `merge` sends `PATCH .../pullrequests/{id}`
 `{"status": "active"}` (no `completionOptions`) to withdraw the completion, then raises `forge.MergeTimeout`, a
-`HostError` subclass carrying `cancelled: bool` (whether that `PATCH` was accepted). `_merge_refused` records
-`merge_cancelled` (`key`, `url`, `sha`, `cancelled`) and stops `merge_failed` with the text "… did not complete within
-N minutes; the completion was withdrawn" (or "… could not be withdrawn: Azure may still complete it"). An approve
+`HostError` subclass carrying `cancelled: bool` (whether that `PATCH` was accepted; a refused one is `False`, never a
+raise). For a `MergeTimeout`, `_merge_refused` first records `merge_cancelled` (`key`, `url`, `sha`, `cancelled`),
+then runs its head re-read as for any refusal (a moved head is still `auto_merge_refused` plus the `head_moved` skip),
+and otherwise stops `merge_failed` with the text "<url> did not complete within N minutes; the completion was
+withdrawn" (or "<url> did not complete within N minutes, and the completion could not be withdrawn: Azure may still
+complete it"). Any other `HostError` keeps today's `merge_failed` text. An approve
 tries the merge again from a fresh state read: if Azure merged it after all, that read is `MERGED` and the step ends
 as merged.
 
 ### 5. Merged pull requests (`merged_branches`, `branch_merged`; D10)
 
-- `merged_branches(wt, limit)`: one `GET` of completed PRs into `refs/heads/{fork_from}`, `$top = min(limit, 200)`,
-  returning each `sourceRefName` with `refs/heads/` removed. A row whose ref is not `refs/heads/<valid name>` is left
-  out. Raises `HostError` when the list cannot be read (as `gh` does), which `conditions.py` already reports.
+- `merged_branches(wt, limit) -> set[str]` (the protocol's return type): one `GET` (one page, no continuation) of
+  completed PRs into `refs/heads/{fork_from}`, `$top = min(max(limit, 1), 200)`, returning the set of each
+  `sourceRefName` with `refs/heads/` removed. A row whose ref is not `refs/heads/<valid name>` is left out, as is a
+  row that is not an object. Raises `HostError` when the list cannot be read or its `value` is not a list (as `gh`
+  does), which `conditions.py` already reports.
 - `branch_merged(wt, branch)`: refuses (returns `False` with no request) a name that fails the branch check; otherwise
-  one `GET` with `sourceRefName` and `$top=1`, true when a completed PR comes back.
+  one `GET` with `sourceRefName` and `$top=1`, true when a completed PR whose `sourceRefName` equals
+  `refs/heads/<branch>` comes back. Raises `HostError` when the list cannot be read (the protocol's rule).
 
 `conditions.py` needs no change (`_merged_heads` and `_branch_merged` already go through the forge). Its "gh failed:"
 wording is left as is (Out of scope).
@@ -253,30 +285,64 @@ class Forge(Protocol):
     def pr_merge_state(self, wt: Path, url: str, *, policies: bool = False) -> MergeState: ...  # gains policies
 ```
 
-`MergeState.merge_state`'s comment gains `FAILING | PENDING` (Azure only). `GitHubForge.pr_merge_state` takes and
-ignores `policies`; its `gh` argv is unchanged.
+`MergeState` keeps its fields; `merge_state`'s comment gains `FAILING | PENDING` (Azure only, with `policies=True`).
+`Forge.merge`'s signature is unchanged; its docstring gains "returns once the host has merged the pull request; raises
+`MergeTimeout` when a host that merges asynchronously had not merged it within `ci.timeout_min`".
+`GitHubForge.pr_merge_state` takes and ignores `policies`; its `gh` argv is unchanged, and `forge_github`'s module
+function `pr_merge_state(worktree, url)` keeps its two parameters. Every other `Forge` implementation (the test
+doubles in `tests/azure_ci_stub.py` and `tests/test_azure_lane.py`) gains the keyword; a GitHub run never passes it
+(section 2), so the `(wt, url)` monkeypatches of `test_auto_merge.py` and `test_pr_sync.py` stand.
 
 **C2. `azure_checks.py`** (pure) gains:
 
 ```python
 MERGE_STRATEGY_TYPE = "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab"   # confirmed by the plan (Assumption 5)
-STRATEGIES = {"merge": "noFastForward", "squash": "squash", "rebase": "rebase"}
+STRATEGIES = {"merge": "noFastForward", "squash": "squash", "rebase": "rebase"}  # keys == auto_merge.MERGE_METHODS
+MERGE_MESSAGE_MAX: int  # Azure's limit on `mergeCommitMessage`; the value is confirmed by the plan (Assumption 3)
+
 def merge_state(policies: Sequence[forge.Policy], proven: Collection[int], mergeable: str) -> str: ...
-def allowed_methods(settings: object) -> frozenset[str] | None: ...      # None: not a readable merge-strategy policy
-def merge_message(title: str, number: int, trailer: str, method: str) -> str | None: ...  # None for rebase
+    # one of "FAILING" | "PENDING" | "BLOCKED" | "CLEAN" | "UNKNOWN" (section 1's table); `proven` holds build ids
+def allowed_methods(settings: object) -> frozenset[str] | None: ...
+    # the `ci.merge_method` words a merge-strategy policy's `settings` allow: allowNoFastForward -> "merge",
+    # allowSquash -> "squash", allowRebase -> "rebase" (allowRebaseMerge maps to none); the older form
+    # useSquashMerge: true -> {"squash"}, false -> {"merge"} (keys and meaning confirmed by the plan with
+    # Assumption 5). None: `settings` is not an object or names none of
+    # these keys as a bool (the row then says the policy could not be read, a warn). An empty set is possible.
+def merge_message(title: str, number: int, trailer: str, method: str) -> str | None: ...
+    # None for "rebase" or a method outside STRATEGIES; else the subject (Open Question 2), "\n\n", the trailer
+    # ("" trailer: the subject alone), fitted to MERGE_MESSAGE_MAX as Open Question 4 settles
 ```
 
-Every function never raises on any input.
+Every function never raises on any input. `MERGE_STRATEGY_TYPE` is a lower-case GUID compared with the reply's
+`type.id` lower-cased.
 
 **C3. `forge_azure.AzureForge`**: `merge`, `merged_branches`, `branch_merged` (sections 3–5), and
-`pr_merge_state(policies=True)` (section 1). `NOT_YET_MERGE` is removed. No `HostError` text holds a token, a header
-or reply text.
+`pr_merge_state(wt, url, *, policies=False)` (section 1). `_build_result(conn, token, number) -> str` becomes
+`_build_read(conn, token, number) -> tuple[str, str | None]` (the `result` word or `UNREAD`, and the build's
+`source_commit` or `None`), and `_policies` returns `tuple[list[Policy], frozenset[int]]` (the evaluations as today,
+and the `proven` build ids for a given head: `_policies(conn, token, remote, pr_id, head: str | None = None)`, with
+`proven` empty when `head` is `None`); `policies()` and `checks()` pass no head and keep their replies. `merge`
+raises `ValueError` (before any request) for a method outside `auto_merge.MERGE_METHODS`, a `sha` that is not
+40-hex, a `number` that is not a positive `int`, or a `title`/`trailer` that is not a `str`; `HostError` for a URL
+that is not this repository's (A3's `OTHER_REPO_URL`), a refused `PATCH`, or a poll that sees a refusal word
+(section 3); `MergeTimeout` at the timeout (section 4). `NOT_YET_MERGE` is removed with its assertions. No
+`HostError` text holds a token, a header or reply text.
 
-**C4. `auto_merge.pre_merge`**: the two `wait` rows (section 2). `Action.kind` gains `wait`; `SKIP_REASONS` is
-unchanged.
+**C4. `auto_merge`**: `pre_merge(state, base_contained) -> Action` gains the two `wait` rows (section 2), after the
+two sync rows and before `BLOCKED`: `Action("wait", "failing")` and `Action("wait", "pending")`. `Action.kind` is now
+`merge | sync | skip | wait` (the docstring says so); `WAIT_REASONS = ("failing", "pending")` is new;
+`SKIP_REASONS` is unchanged. The module docstring's event list gains `auto_merge_waiting`.
 
-**C5. `ci_lane.CILane`**: `_settled_state(key, url) -> MergeState | None` (None: a stop was raised), the `wait`
-branch of `_auto_merge`, `merge_requested` before `merge` on Azure, and `_merge_refused`'s `MergeTimeout` branch.
+**C5. `ci_lane.CILane`**:
+
+```python
+def _merge_state(self, url: str, *, policies: bool = False) -> MergeState: ...  # gains policies (Azure only)
+def _settled_state(self, key: str, url: str) -> MergeState | None: ...      # None: the ci_failed stop was raised
+```
+
+The `wait` branch of `_auto_merge` (with D8's guard: a `"stopped"` outcome after the `blocked` stop), `merge_requested`
+before `merge` on Azure only, and `_merge_refused`'s `MergeTimeout` branch (section 4). `MergeOutcome` is unchanged
+(`"done" | "stopped" | "wait"`).
 
 **C6. Events** (`state.py` `REQUIRED` rows; no new state handler; all Azure only, so a GitHub run's events are
 byte-identical):
@@ -284,20 +350,37 @@ byte-identical):
 | Event | Fields | When |
 |---|---|---|
 | `auto_merge_waiting` | `key`, `sha`, `reason` (`failing` or `pending`); `REQUIRED`: `("key", "sha", "reason")` | `pre_merge` said `wait` (section 2) |
-| `merge_requested` | `key`, `url`, `sha`, `method`; `REQUIRED`: `("key", "sha")` | just before the completion `PATCH` |
-| `merge_cancelled` | `key`, `url`, `sha`, `cancelled` (`bool`); `REQUIRED`: `("key", "sha", "cancelled")` | the poll ran out (section 4) |
+| `merge_requested` | `key`, `url`, `sha`, `method` (an `auto_merge.MERGE_METHODS` word); `REQUIRED`: `("key", "sha")` | just before `merge` is called (section 3) |
+| `merge_cancelled` | `key`, `url`, `sha`, `cancelled` (`bool`); `REQUIRED`: `("key", "sha", "cancelled")` | `merge` raised `MergeTimeout` (section 4) |
 
-**C7. Messages** (fixed texts): the section 2 `blocked` text, the section 4 `merge_failed` texts, the `HostError`
-texts of section 3 (`Azure Repos refused to complete the pull request: <word>`, the word one of `conflicts`,
-`rejectedByPolicy`, `failure`, `abandoned`, `head moved`), and the `doctor` rows of section 7.
+`auto_merge_waiting` and `merge_requested` are never read back by `state.py`; `auto_merge_waiting` is read only by
+D8's guard (section 2). `merge_cancelled` is read by nothing but the run log and the dashboard's event list.
+
+**C7. Messages** (fixed texts; `<sha>` is the first 12 characters, `<url>` the PR URL, `N` `ci.timeout_min`):
+
+| Where | Text |
+|---|---|
+| section 2, `ci_failed` | `CI did not settle within N minutes: Azure's policies are still evaluating <sha>.` |
+| section 2, `blocked` (D8) | `Azure's policies say a check of <sha> failed or is still running, but the CI watch finds none.` |
+| section 3, `HostError` | `Azure Repos refused to complete the pull request: <word>.`, `<word>` one of `conflicts`, `rejectedByPolicy`, `failure`, `abandoned`, `head moved`, `refused` (the `PATCH` itself) |
+| section 4, `merge_failed`, withdrawn | `<url> did not complete within N minutes; the completion was withdrawn.` |
+| section 4, `merge_failed`, not withdrawn | `<url> did not complete within N minutes, and the completion could not be withdrawn: Azure may still complete it.` |
+| section 7, `doctor` `ado merge method` | the `ok` and `warn` texts of section 7, `<policy>` cleaned as A4 cleans names |
+
+The `merge_failed` stop for any other `HostError` keeps today's text (`<url> could not be merged (<method>): <error>`).
 
 ### Contracts this module needs
 
 - A4's `azure_checks.policy`, `source_commit`, `forge.Policy`, `AzureForge._policies` and the build read behind
   `checks_at`, `doctor`'s `GET policy/configurations` read and `_ado_refusal`.
 - A3's `AzureForge._get_pr`, `_merge_state_of`, `_open`, the URL check; `fake_ado.FakeAdo.repos`.
-- `ci_lane`'s `_auto_merge`, `_merge_refused`, `_after_merge`, `_ci_stop`, `_pushed_sha`, `run_ci`'s `wait` loop;
-  `gitops.delete_remote_branch` (with `_origin_env`); `auto_merge.method`, `eligibility`, `merged_here`.
+- `ci_lane`'s `_auto_merge`, `_merge_refused`, `_after_merge`, `_ci_stop`, `_pushed_sha`, `_on_azure`, the
+  `hitl_approved` cut of `_syncs_since_approval`, `run_ci`'s `wait` loop; `gitops.delete_remote_branch` (with
+  `_origin_env`); `auto_merge.method`, `eligibility`, `merged_here`, `MERGE_METHODS`.
+- A4's `Policy.state` buckets (`pass`, `fail`, `pending`, `skipping`, with an expired evaluation already `pending`)
+  and `_bucket`'s rule that an approved build evaluation is judged by its build's `result`: section 1's table reads
+  them as they are, and A4's public `Forge.policies` and `checks` keep their replies (C3 changes only the private
+  `_policies` and `_build_result`).
 
 No other spec names a contract it needs from issue-159 yet. A6 will need `completionOptions.transitionWorkItems`
 from section 3.
@@ -463,6 +546,23 @@ sentinel token.
    - **A (recommended):** for an auto-merge lane only, after `mark_ready`, requeue an expired blocking build evaluation
      for the pushed sha with A4's `to_queue` rule (at most `QUEUE_MAX` per sha, `ci_queued` `why: expired`).
    - B: queue nothing after publish; the timeout stop hands it to a person, who can requeue it on Azure and approve.
+4. **A merge commit message over Azure's limit** (API review). D5 says the message is the subject, a blank line and
+   the trailer, and section 3 cuts it to `azure_checks.MERGE_MESSAGE_MAX`, but no doc says what is cut. A cut "at a
+   line" from the end drops the trailer, which is the point of D5. Options:
+   - **A (recommended):** keep the trailer whole and cut the subject's title (at a character, never inside the
+     `(#N)`/`(!N)` suffix) so the whole fits; a trailer that alone does not fit leaves the key out (Azure's default
+     message), never a message without it.
+   - B: cut from the end at a line, accepting a merge commit without the trailer when the title is very long.
+   - C: refuse the merge (`ValueError` before any request) when the message does not fit, so the run stops
+     `merge_failed` for a person.
+5. **A failed read while polling a completion** (API review). Section 3 polls after Azure accepted the completion
+   `PATCH`; D3 settles only a completion still queued at the timeout. If one poll `GET` fails (a network error, a 5xx,
+   a refused token), the completion may still be in flight. Options:
+   - **A (recommended):** treat a failed poll read as "still queued" and keep polling until `ci.timeout_min`; at the
+     end, section 4's withdrawal and `MergeTimeout` apply as for a queued completion. A run never stops while a
+     completion it asked for may be running unwatched before it has tried to withdraw it.
+   - B: raise `HostError` at once with no withdrawal; `_merge_refused` reads the state again and stops
+     `merge_failed`, and a person checks the PR on Azure before approving.
 
 ## Next step
 
