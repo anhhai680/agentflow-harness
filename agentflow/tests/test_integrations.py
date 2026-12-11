@@ -104,7 +104,8 @@ def test_lines_are_the_spec_texts():
         "Filing findings as Azure Boards work items arrives in a later release; use `human` or `carry`."
     )
     assert integrations.NOTE_NO_CARDS == (
-        "GitHub issue cards are not synced here: this repository's tracker is Azure Boards."
+        "GitHub issue cards are not synced here: this repository's tracker is Azure Boards; set "
+        "azure_boards.sync_tag to sync work items."
     )
 
 

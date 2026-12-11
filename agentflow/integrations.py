@@ -72,7 +72,8 @@ NOT_YET_FINDINGS = "Filing findings as Azure Boards work items arrives in a late
 AZURE_VULN_LANE = "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on Azure Repos."
 AZURE_VULN_SYNC = "vuln.sync needs GitHub's Dependabot alerts; set it to false on Azure Repos."
 AZURE_VULN_REVIEW = "vuln.dependency_review needs GitHub's dependency review; set it to false on Azure Repos."
-NOTE_NO_CARDS ="GitHub issue cards are not synced here: this repository's tracker is Azure Boards."
+NOTE_NO_CARDS = ("GitHub issue cards are not synced here: this repository's tracker is Azure Boards; set "
+                 "azure_boards.sync_tag to sync work items.")
 
 
 class HostOff(HostError):

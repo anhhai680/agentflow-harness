@@ -506,6 +506,14 @@ class AzureBoardsPolicy:
     epic_types: tuple[str, ...] = ("Epic", "Feature")  # a work item of one of these types gets a mention, never a close
     state_on_start: str = ""  # "" leaves the work item's state alone when a run starts
     complete_on_merge: bool = True  # a merged PR also completes the work item (Azure Repos completion)
+    # issue-161 (A7): which work items the Backlog shows, and the lane each one starts in
+    area_path: str = ""  # "" is every area of the project; a path matches the area and everything under it
+    team: str = ""  # "" is no team filter; a team name filters by the team's backlog level and area paths
+    iteration: str = ""  # "" is every iteration; "@CurrentIteration" is the team's current one
+    types: tuple[str, ...] = ("User Story", "Product Backlog Item", "Requirement", "Issue", "Bug")  # work item types shown
+    sync_tag: str = ""  # work items with this tag become Backlog cards; "*" syncs every matching item, "" is off
+    type_lanes: dict[str, str] = field(default_factory=lambda: {"Bug": "bug"}, hash=False)  # type name: lane
+    tag_lanes: dict[str, str] = field(default_factory=dict, hash=False)  # tag: lane, which beats the type's
 
 
 VULN_SOURCES = ("dependabot", "")
@@ -1837,6 +1845,16 @@ def boards_epic_types_ok(value: object) -> bool:
     return len({unicodedata.normalize("NFC", name).casefold() for name in value}) == len(value)
 
 
+def boards_types_ok(value: object) -> bool:
+    """`azure_boards.types`: 1 to 20 work item type names, each 1 to 128 characters with no control character,
+    distinct once normalised (NFC) and case-folded."""
+    if not isinstance(value, list) or not 1 <= len(value) <= boards_sync.TYPES_MAX:
+        return False
+    if any(boards_sync.type_problem(name) for name in value):
+        return False
+    return len({unicodedata.normalize("NFC", name).casefold() for name in value}) == len(value)
+
+
 def boards_state_ok(value: object) -> bool:
     """`azure_boards.state_on_start`: "" or 1 to 128 characters with no control character."""
     return isinstance(value, str) and len(value) <= BOARDS_NAME_MAX and not _has_control(value)
@@ -1849,12 +1867,32 @@ def _boards_policy(block: object) -> AzureBoardsPolicy:
         return default
     tag, types = block.get("in_progress_tag"), block.get("epic_types")
     state, complete = block.get("state_on_start"), block.get("complete_on_merge")
+    kinds, tags = block.get("type_lanes"), block.get("tag_lanes")
+    sync_types = block.get("types")
+
+    def text(key: str) -> str:
+        found = block.get(key)
+        return found if isinstance(found, str) else getattr(default, key)
+
     return AzureBoardsPolicy(
         in_progress_tag=tag if boards_tag_ok(tag) else default.in_progress_tag,
         epic_types=tuple(types) if boards_epic_types_ok(types) else default.epic_types,
         state_on_start=state if boards_state_ok(state) else default.state_on_start,
         complete_on_merge=complete if isinstance(complete, bool) else default.complete_on_merge,
+        area_path=text("area_path"),
+        team=text("team"),
+        iteration=text("iteration"),
+        types=(tuple(sync_types) if isinstance(sync_types, list) and all(isinstance(n, str) for n in sync_types)
+               else default.types),
+        sync_tag=text("sync_tag"),
+        type_lanes=dict(kinds) if _all_text(kinds) else dict(default.type_lanes),
+        tag_lanes=dict(tags) if _all_text(tags) else dict(default.tag_lanes),
     )
+
+
+def _all_text(value: object) -> bool:
+    """A mapping whose keys and values are all text."""
+    return isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
 
 
 def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, ...] = ()) -> Config:
@@ -3931,6 +3969,9 @@ class _Validator:
             if cfg.issues.sync_label:
                 self.add("note", "issues.sync_label", integrations.NOTE_NO_CARDS)
             self.boards_keys()
+            if cfg.switches.azure_devops:  # D16: the sync keys are not checked while Azure DevOps is off
+                self.boards_sync_keys()
+        self.claim_ref_on_azure_repos()
         # ci.auto_merge and ci.keep_mergeable are allowed on Azure Repos (A5); the vuln keys are checked beside `vuln`
 
     def host_keys(self) -> None:
@@ -3970,6 +4011,94 @@ class _Validator:
         complete = block.get("complete_on_merge")
         if complete is not None and not isinstance(complete, bool):
             self.error("azure_boards.complete_on_merge", "must be true or false")
+
+    def claim_ref_on_azure_repos(self) -> None:
+        """D4 (issue-161): backlog claims on an Azure Repos forge live on a branch, since Azure Repos is not known to
+        keep `refs/agentflow/claims` over git."""
+        from agentflow import work_source
+
+        cfg = self.cfg
+        if (cfg.hosts.forge == "azure_repos" and cfg.switches.azure_devops and cfg.backlog.claims
+                and work_source.kind(cfg) == "backlog" and cfg.backlog.claim_ref != "branch"):
+            self.error("backlog.claim_ref", "must be branch on an Azure Repos forge: Azure Repos is not known to keep "
+                       "refs/agentflow/claims over git (proposal §7b)")
+
+    def boards_sync_keys(self) -> None:
+        """The seven sync keys (issue-161), read raw from the merged layers: the query's filters, the work item types,
+        `sync_tag` and the two lane maps. Nothing here makes a network call."""
+        block = self.cfg.merged.get("azure_boards")
+        if not isinstance(block, dict):
+            return
+        why = "cannot be used in a query: "
+        for key, check in (("area_path", boards_sync.path_problem), ("team", boards_sync.name_problem),
+                           ("iteration", boards_sync.path_problem)):
+            value = block.get(key)
+            if value is None or value == "" or (key == "iteration" and value == "@CurrentIteration"):
+                continue
+            problem = check(value)
+            if problem:
+                self.error(f"azure_boards.{key}", why + problem)
+        types = block.get("types")
+        if types is not None and not boards_types_ok(types):
+            self.error("azure_boards.types", "must be a list of 1 to 20 distinct names, each 1 to 128 characters with "
+                       "no control character")
+        tag = block.get("sync_tag", "")
+        tag = "" if tag is None else tag
+        if not isinstance(tag, str) or (tag != "*" and boards_sync.tag_problem(tag)):
+            self.error("azure_boards.sync_tag", "must be \"\", \"*\" or a tag: text of at most 100 characters with no "
+                       "';', no control character and no leading or trailing space")
+            tag = ""
+        elif tag not in ("", "*") and _same_label(tag, self.cfg.azure_boards.in_progress_tag):
+            self.error("azure_boards.sync_tag", "must differ from azure_boards.in_progress_tag, or every synced work "
+                       "item would read as taken")
+        lanes_of: dict[str, dict[str, str]] = {}
+        for key, noun, check, label in (
+                ("type_lanes", "type names", boards_sync.type_problem, "a work item type name of 1 to 128 characters "
+                 "with no control character"),
+                ("tag_lanes", "tags", boards_sync.tag_problem, "a tag of at most 100 characters with no ';', no "
+                 "control character and no leading or trailing space")):
+            value = block.get(key)
+            if value is None:
+                continue
+            if not _all_text(value) or len(value) > boards_sync.LANES_MAX:
+                self.error(f"azure_boards.{key}", f"must be a mapping of at most {boards_sync.LANES_MAX} work item "
+                           f"{noun} to lane names")
+                continue
+            lanes_of[key] = {}
+            for name, lane in value.items():
+                if not name or check(name):
+                    self.error(f"azure_boards.{key}.{name}", label)
+                else:
+                    lanes_of[key][name] = lane
+        if tag:
+            self.boards_sync_lanes(lanes_of)
+
+    def boards_sync_lanes(self, lanes_of: dict[str, dict[str, str]]) -> None:
+        """With `azure_boards.sync_tag` set: the lanes a synced work item can start in."""
+        cfg = self.cfg
+        lanes = cfg.lanes
+        sync_lane = cfg.issues.sync_lane
+        if sync_lane not in lanes:
+            self.error("issues.sync_lane", f"{sync_lane!r} is not a lane; known: {', '.join(lanes)}")
+        targets = {sync_lane}
+        for key, what in (("type_lanes", "of type"), ("tag_lanes", "tagged")):
+            for name, lane in lanes_of.get(key, {}).items():
+                if lane in lanes:
+                    targets.add(lane)
+                else:
+                    self.add("warning", f"azure_boards.{key}.{name}", f"{lane!r} is not a lane of this pack, so work "
+                             f"items {what} {name!r} use issues.sync_lane")
+        block = cfg.dashboard.get("backlog")
+        block = block if isinstance(block, dict) else {}
+        module_lane = block.get("module_lane")
+        if not module_lane:
+            self.add("warning", "azure_boards.sync_tag", "dashboard.backlog.module_lane is not set, so a synced work "
+                     "item starts a plain --issue run; a lane that needs a module will not work")
+            return
+        mapped = cfg.work_source is not None and cfg.work_source.kind == "capability_map"
+        if module_lane in targets and mapped and not isinstance(block.get("module_row"), dict):
+            self.error("azure_boards.sync_tag", f"a synced work item in the module_lane {module_lane!r} adds a row to "
+                       "the capability map, which needs dashboard.backlog.module_row")
 
     def user_connections(self) -> list:
         """The user file's valid connections, the ones a run would use; none when the user file cannot be read (the

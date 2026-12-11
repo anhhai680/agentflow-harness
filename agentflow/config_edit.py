@@ -77,7 +77,8 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "workspace", "graph.share",
     "ci.auto_merge", "ci.keep_mergeable", "verify", "forge.host", "tracker.kind", "azure_boards.project",
     "azure_boards.in_progress_tag", "azure_boards.epic_types", "azure_boards.state_on_start",
-    "azure_boards.complete_on_merge",
+    "azure_boards.complete_on_merge", "azure_boards.area_path", "azure_boards.team", "azure_boards.iteration",
+    "azure_boards.types", "azure_boards.sync_tag", "azure_boards.type_lanes", "azure_boards.tag_lanes",
 )
 PROTECTED = (
     *_PROTECTED_KEYS,
@@ -290,7 +291,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
          {"kind": "list"}),
         (("backlog", "claims"), "Claim an item on origin when a run starts it (on an Azure Boards tracker, a run "
          "from a work item claims it on the work item)", {"kind": "bool"}),
-        (("backlog", "claim_ref"), "Where a claim lives on origin", {"kind": "enum", "options": list(CLAIM_REFS)}),
+        (("backlog", "claim_ref"), "Where a claim lives on origin (it must be branch on an Azure Repos forge)", {"kind": "enum", "options": list(CLAIM_REFS)}),
         (("backlog", "claim_stale_h"), "Show a claim as stale after (h)", {"kind": "int", "min": 1, "max": CLAIM_STALE_H_MAX}),
     ]),
 ]

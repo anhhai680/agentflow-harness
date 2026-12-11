@@ -220,7 +220,7 @@ Exact `validate` texts (key → message; each only with tracker `azure_boards` a
 - `NOTE_NO_CARDS` = `GitHub issue cards are not synced here: this repository's tracker is Azure Boards; set
   azure_boards.sync_tag to sync work items.`
 
-- [ ] **Step 1: Write the failing tests** (use the existing `_validated(tmp_cfg, patch)`/`_integration_issues` helpers;
+- [x] **Step 1: Write the failing tests** (use the existing `_validated(tmp_cfg, patch)`/`_integration_issues` helpers;
   a Boards tracker is `{"tracker": {"kind": "azure_boards"}, "azure_boards": {"project": "Fabrikam"}}` with the Azure
   switch on, as A6's `boards` tests set it)
 
@@ -247,9 +247,9 @@ def test_note_no_cards_names_sync_tag(): ...            # issues.sync_label set 
 `test_playbook_lists_the_azure_boards_keys` with their names. `test_integrations.py`: the asserted `NOTE_NO_CARDS`
 text (an allowed assertion edit).
 
-- [ ] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_config.py agentflow/tests/test_config_edit.py agentflow/tests/test_integrations.py -k "boards or azure or claim_ref or note"` → FAIL.
+- [x] **Step 2: Run to verify they fail** — `PYTEST agentflow/tests/test_config.py agentflow/tests/test_config_edit.py agentflow/tests/test_integrations.py -k "boards or azure or claim_ref or note"` → FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `AzureBoardsPolicy` gains C11's fields (`types` a tuple; `type_lanes`/`tag_lanes` dicts via `field(default_factory=…)`;
 the dataclass stays frozen, so it needs `eq=True, frozen=True` with `dict` fields excluded from hashing:
@@ -261,9 +261,9 @@ keys or values are not all `str` → default). `boards_keys` reads the raw merge
 `type_lanes: {Bug: bug}`, `tag_lanes: {}`. `backlog.claim_ref`'s help text and §14 line gain "must be `branch` on an
 Azure Repos forge". `validate` makes no network call.
 
-- [ ] **Step 4: Run to verify they pass** — same command → PASS; then `PYTEST agentflow/tests/test_azure_repos_run.py agentflow/tests/test_azure_boards_run.py agentflow/tests/test_azure_merge_run.py` → PASS (Review Focus 2); `bin/agentflow validate` → `0 warnings`. Ruff.
+- [x] **Step 4: Run to verify they pass** — same command → PASS; then `PYTEST agentflow/tests/test_azure_repos_run.py agentflow/tests/test_azure_boards_run.py agentflow/tests/test_azure_merge_run.py` → PASS (Review Focus 2); `bin/agentflow validate` → `0 warnings`. Ruff.
 
-- [ ] **Step 5: Commit** — `git commit -m "Add the seven azure_boards sync keys and the claim_ref check on Azure Repos"`
+- [x] **Step 5: Commit** — `git commit -m "Add the seven azure_boards sync keys and the claim_ref check on Azure Repos"`
 
 **Depends on:** Task 1
 

@@ -367,7 +367,8 @@ def test_dependency_review_is_protected(shipped):
         config_edit.propose(shipped, sha, text=SHIPPED + "vuln: {dependency_review: true}\n", repo=REPO)
 
 
-AZURE_BOARDS_KEYS = ("in_progress_tag", "epic_types", "state_on_start", "complete_on_merge")
+AZURE_BOARDS_KEYS = ("in_progress_tag", "epic_types", "state_on_start", "complete_on_merge", "area_path", "team",
+                     "iteration", "types", "sync_tag", "type_lanes", "tag_lanes")
 
 
 @pytest.mark.parametrize("key", AZURE_BOARDS_KEYS)
