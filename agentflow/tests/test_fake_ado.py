@@ -103,6 +103,202 @@ def test_patch_applies_description_draft_and_title(ado):
     assert call("GET", PRS + ["1"])["description"] == "new"
 
 
+def complete(pr_id=1, commit="a" * 40, **options):
+    body = {"status": "completed", "lastMergeSourceCommit": {"commitId": commit}}
+    body["completionOptions"] = {"mergeStrategy": "squash", **options}
+    return call("PATCH", PRS + [str(pr_id)], body)
+
+
+def refused_status(*args, **kwargs):
+    with pytest.raises(AdoError) as raised:
+        complete(*args, **kwargs)
+    return raised.value.status
+
+
+def test_completion_body_recorded_and_completes_after_reads(ado):
+    state = ado.repos()
+    create()
+    state.script_completion(1, reads=2)
+    answered = complete(commit="A" * 40, deleteSourceBranch=False)
+    assert (answered["status"], answered["mergeStatus"]) == ("active", "queued")
+    assert state.completions == [
+        {
+            "status": "completed",
+            "lastMergeSourceCommit": {"commitId": "A" * 40},
+            "completionOptions": {"mergeStrategy": "squash", "deleteSourceBranch": False},
+        }
+    ]
+    for _ in range(2):
+        queued = call("GET", PRS + ["1"])
+        assert (queued["status"], queued["mergeStatus"]) == ("active", "queued")
+    assert call("GET", PRS + ["1"])["status"] == "completed"
+    assert call("GET", PRS + ["1"])["status"] == "completed"
+
+
+def test_completion_defaults_to_one_read(ado):
+    ado.repos()
+    create()
+    assert complete()["status"] == "active"
+    assert call("GET", PRS + ["1"])["mergeStatus"] == "queued"
+    assert call("GET", PRS + ["1"])["status"] == "completed"
+
+
+def test_completion_wrong_head_is_409(ado):
+    state = ado.repos()
+    create()
+    assert refused_status(commit="b" * 40) == 409
+    assert call("GET", PRS + ["1"])["status"] == "active"
+    assert call("GET", PRS + ["1"])["mergeStatus"] == "succeeded"
+    assert len(state.completions) == 1
+
+
+def test_completion_with_unapproved_blocking_policy_is_400(ado):
+    state = ado.repos()
+    reviewer = state.add_policy("reviewers", kind="reviewer")
+    create()
+    assert refused_status() == 400
+    state.evaluate(reviewer, 1, "approved")
+    assert complete()["mergeStatus"] == "queued"
+
+
+def test_completion_ignores_a_non_blocking_or_not_applicable_policy(ado):
+    state = ado.repos()
+    state.add_policy("advice", kind="reviewer", blocking=False)
+    other = state.add_policy("later", kind="status")
+    create()
+    state.evaluate(other, 1, "notApplicable")
+    assert complete()["mergeStatus"] == "queued"
+
+
+@pytest.mark.parametrize("end", ["conflicts", "rejectedByPolicy", "failure", None])
+def test_completion_scripted_end_words(ado, end):
+    state = ado.repos()
+    create()
+    state.script_completion(1, reads=1, end=end)
+    complete()
+    assert call("GET", PRS + ["1"])["mergeStatus"] == "queued"
+    for _ in range(3):
+        read = call("GET", PRS + ["1"])
+        assert read["status"] == "active"
+        assert read["mergeStatus"] == (end or "queued")
+
+
+def test_completion_scripted_refusal_is_one_shot(ado):
+    state = ado.repos()
+    create()
+    state.script_completion(1, refuse=503)
+    assert refused_status() == 503
+    assert complete()["mergeStatus"] == "queued"
+    assert len(state.completions) == 2
+
+
+def test_cancel_accepted_and_refused(ado):
+    state = ado.repos()
+    create()
+    state.script_completion(1, end=None)
+    complete()
+    cancelled = call("PATCH", PRS + ["1"], {"status": "active"})
+    assert (cancelled["status"], cancelled["mergeStatus"]) == ("active", "notSet")
+    assert call("GET", PRS + ["1"])["mergeStatus"] == "notSet"
+    state.script_completion(1, cancel=403)
+    with pytest.raises(AdoError) as raised:
+        call("PATCH", PRS + ["1"], {"status": "active"})
+    assert raised.value.status == 403
+    assert len(state.completions) == 1
+
+
+def test_search_completed_with_top(ado):
+    state = ado.repos()
+    for number in (1, 2, 3):
+        create(**{"sourceRefName": f"refs/heads/flow/{number}"})
+    for number in (1, 2):
+        complete(number)
+        call("GET", PRS + [str(number)])
+        assert call("GET", PRS + [str(number)])["status"] == "completed"
+    done = call("GET", PRS, query={"searchCriteria.status": "completed"})
+    assert sorted(pr["pullRequestId"] for pr in done["value"]) == [1, 2]
+    top = call("GET", PRS, query={"searchCriteria.status": "completed", "$top": "1"})
+    assert [pr["pullRequestId"] for pr in top["value"]] == [2]
+    assert top["count"] == 1
+    assert [pr["pullRequestId"] for pr in call("GET", PRS)["value"]] == [3]
+    assert state.prs[3]["status"] == "active"
+
+
+def test_strategy_policy_configuration_settings_and_type_id(ado):
+    state = ado.repos()
+    prefix = state.add_policy("strategy", kind="strategy", settings={"useSquashMerge": True})
+    state.add_policy("ci")
+    rows = call("GET", ["policy", "configurations"])["value"]
+    assert rows[0]["type"] == {
+        "id": "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab",
+        "displayName": "Require a merge strategy",
+    }
+    assert rows[0]["settings"]["useSquashMerge"] is True
+    assert rows[0]["settings"]["displayName"] == "strategy"
+    assert "useSquashMerge" not in rows[1]["settings"]
+    create()
+    artifact = f"vstfs:///CodeReview/CodeReviewId/{fake_ado.PROJECT_ID}/1"
+    evaluations = call("GET", ["policy", "evaluations"], query={"artifactId": artifact})["value"]
+    assert [e["evaluationId"] for e in evaluations][0] == state.evaluation_id(prefix, 1)
+    assert evaluations[0]["status"] == "approved"
+
+
+def evaluation_rows(artifact_pr=1):
+    artifact = f"vstfs:///CodeReview/CodeReviewId/{fake_ado.PROJECT_ID}/{artifact_pr}"
+    return call("GET", ["policy", "evaluations"], query={"artifactId": artifact})["value"]
+
+
+def test_evaluate_flips_a_reviewer(ado):
+    state = ado.repos()
+    reviewer = state.add_policy("reviewers", kind="reviewer")
+    gate = state.add_policy("gate", kind="status")
+    create()
+    assert evaluation_rows()[0]["status"] == "running"
+    state.evaluate(reviewer, 1, "approved")
+    state.evaluate(gate, 1, "rejected", expired=True)
+    rows = evaluation_rows()
+    assert [row["status"] for row in rows] == ["approved", "rejected"]
+    assert rows[0]["context"].get("isExpired") is None
+    assert rows[1]["context"]["isExpired"] is True
+
+
+def test_publish_rebuilds_and_publish_expires(ado):
+    state = ado.repos()
+    state.add_policy("ci", results=["succeeded"])
+    create()
+    assert evaluation_rows()[0]["context"].get("buildId") is None
+    call("PATCH", PRS + ["1"], {"isDraft": False})
+    first = evaluation_rows()[0]["context"]["buildId"]
+    # a publish by default builds only what has no build for the head, so it is a no-op now
+    call("PATCH", PRS + ["1"], {"isDraft": True})
+    call("PATCH", PRS + ["1"], {"isDraft": False})
+    assert evaluation_rows()[0]["context"]["buildId"] == first
+
+    state.publish_rebuilds = True
+    call("PATCH", PRS + ["1"], {"isDraft": True})
+    call("PATCH", PRS + ["1"], {"isDraft": False})
+    second = evaluation_rows()[0]["context"]["buildId"]
+    assert second != first
+
+    state.publish_rebuilds = False
+    state.publish_expires = True
+    call("PATCH", PRS + ["1"], {"isDraft": True})
+    call("PATCH", PRS + ["1"], {"isDraft": False})
+    row = evaluation_rows()[0]
+    assert row["context"]["buildId"] == second  # nothing was started
+    assert row["context"]["isExpired"] is True
+
+
+def test_a_requeue_clears_the_expired_mark(ado):
+    state = ado.repos()
+    ci = state.add_policy("ci")
+    create()
+    state.evaluate(ci, 1, "queued", expired=True)
+    assert evaluation_rows()[0]["context"]["isExpired"] is True
+    call("PATCH", ["policy", "evaluations", state.evaluation_id(ci, 1)])
+    assert "isExpired" not in evaluation_rows()[0]["context"]
+
+
 def test_repos_refuses_a_description_over_4000_units(ado):
     ado.repos()
     with pytest.raises(AdoError) as raised:

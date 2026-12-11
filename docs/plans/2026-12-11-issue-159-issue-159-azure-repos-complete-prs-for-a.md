@@ -250,22 +250,22 @@ Expected: PASS (every existing case too). Then `uvx ruff@0.17.4 check .`.
   - `ReposState.completions: list[dict]`: each completion body as sent.
   - `_search` honours `$top` and `searchCriteria.status=completed`.
 
-- [ ] **Step 1: Write the failing tests** in `test_fake_ado.py`
+- [x] **Step 1: Write the failing tests** in `test_fake_ado.py`
 
 `test_completion_body_recorded_and_completes_after_reads`, `test_completion_wrong_head_is_409`, `test_completion_with_unapproved_blocking_policy_is_400`, `test_completion_scripted_end_words` (parametrized over `conflicts`, `rejectedByPolicy`, `failure`, `None`), `test_cancel_accepted_and_refused`, `test_search_completed_with_top`, `test_strategy_policy_configuration_settings_and_type_id` (asserts the literal GUID above), `test_evaluate_flips_a_reviewer`, `test_publish_rebuilds_and_publish_expires`. Each drives the fake with plain `urllib` requests as the existing `test_fake_ado.py` cases do.
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_fake_ado.py --import-mode=prepend -q`
 Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement the fake's routes** as listed in Interfaces. In `_patch`, a body with `"status": "completed"` goes to a new `_complete(pr_id, sent)`, one with `"status": "active"` and no `completionOptions` to `_cancel(pr_id)`; the existing description/draft/title path is unchanged. The GET of a PR counts down a pending completion before replying.
+- [x] **Step 3: Implement the fake's routes** as listed in Interfaces. In `_patch`, a body with `"status": "completed"` goes to a new `_complete(pr_id, sent)`, one with `"status": "active"` and no `completionOptions` to `_cancel(pr_id)`; the existing description/draft/title path is unchanged. The GET of a PR counts down a pending completion before replying.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run: the Step 2 command, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_ci_run.py agentflow/tests/test_azure_repos_run.py --import-mode=prepend -q` (unchanged behaviour by default). Expected: PASS. `uvx ruff@0.17.4 check .`.
 
-- [ ] **Step 5: Commit** ("Teach the fake Azure server completions, withdrawals and merge-strategy policies")
+- [x] **Step 5: Commit** ("Teach the fake Azure server completions, withdrawals and merge-strategy policies")
 
 **Depends on:** none
 

@@ -38,7 +38,10 @@ _POLICY_TYPES = {
     "build": ("0609b952-1397-4640-95ec-e00a01b2c241", "Build"),
     "status": ("cbdc66da-9728-4af8-aada-9a5a32e4a226", "Status"),
     "reviewer": ("fa4e907d-c16b-4a4c-9dfa-4906e5d171dd", "Minimum number of reviewers"),
+    "strategy": ("fa4e907d-c16b-4a4c-9dfa-4916e5d171ab", "Require a merge strategy"),
 }
+_START_STATUS = {"build": "queued", "strategy": "approved"}  # a new evaluation's status, `running` for any other kind
+COMPLETION_ENDS = ("completed", "conflicts", "rejectedByPolicy", "failure")  # what `script_completion`'s `end` takes
 
 
 def env(fake: "FakeAdo") -> dict[str, str]:
@@ -87,6 +90,12 @@ class ReposState:
         self._seen: dict[int, str] = {}  # the head each pull request was last seen at
         self._live: set[int] = set()  # pull requests made by POST: their head is read from `head` at each GET
         self._refusals: dict[str, list[int]] = {}
+        self.completions: list[dict[str, Any]] = []  # each completion `PATCH` body, as sent, refused or not
+        self.publish_rebuilds = False  # publishing starts every build policy's build again
+        self.publish_expires = False  # publishing marks each build evaluation expired and starts nothing
+        self._scripts: dict[int, dict[str, Any]] = {}  # the next completion of a pull request, from `script_completion`
+        self._cancels: dict[int, int] = {}  # a scripted HTTP status for the next cancel of a pull request
+        self._pending: dict[int, dict[str, Any]] = {}  # completions the service has accepted and not yet ended
         self._next_build = BUILD_FIRST
         self._lock = threading.RLock()
 
@@ -105,11 +114,13 @@ class ReposState:
         repository: str = REPO_ID,
         branch: str = "main",
         enabled: bool = True,
+        settings: dict[str, Any] | None = None,
     ) -> str:
-        """Register a branch policy (`kind`: `build`, `status` or `reviewer`) and return its evaluation id prefix; a
-        pull request's evaluation of it is `evaluation_id(prefix, pr_id)`. A build policy's builds end with `results`
-        in turn (the last one repeats). `process` and `yaml` are what its build definition would say; `repository`,
-        `branch` and `enabled` are what its configuration's scope and switch say (the configurations list)."""
+        """Register a branch policy (`kind`: `build`, `status`, `reviewer` or `strategy`) and return its evaluation id
+        prefix; a pull request's evaluation of it is `evaluation_id(prefix, pr_id)`. A build policy's builds end with
+        `results` in turn (the last one repeats). `process` and `yaml` are what its build definition would say;
+        `repository`, `branch` and `enabled` are what its configuration's scope and switch say (the configurations
+        list), and `settings` is merged into that configuration's `settings`."""
         if kind not in _POLICY_TYPES:
             raise ValueError(f"unknown policy kind {kind!r}")
         with self._lock:
@@ -127,6 +138,7 @@ class ReposState:
                     "repository": repository,
                     "branch": branch,
                     "enabled": enabled,
+                    "settings": dict(settings or {}),
                 }
             )
         return prefix
@@ -134,6 +146,39 @@ class ReposState:
     @staticmethod
     def evaluation_id(prefix: str, pr_id: int) -> str:
         return f"{prefix}-0000-4000-8000-{pr_id:012x}"
+
+    def evaluate(self, prefix: str, pr_id: int, status: str, *, expired: bool = False) -> None:
+        """Set the `status` of the pull request's evaluation of the policy `prefix` (a reviewer's approval, a status
+        policy that rejects). With `expired` its row carries `context.isExpired: true` until the next requeue."""
+        with self._lock:
+            wanted = self.evaluation_id(prefix, pr_id)
+            for evaluation in self._evaluations_of(pr_id):
+                if evaluation["id"] == wanted:
+                    evaluation["status"] = status
+                    evaluation["expired"] = expired
+                    return
+        raise ValueError(f"no evaluation {wanted}")
+
+    def script_completion(
+        self,
+        pr_id: int,
+        *,
+        reads: int = 1,
+        end: str | None = "completed",
+        refuse: int | None = None,
+        cancel: int | None = None,
+    ) -> None:
+        """Script the pull request's next completion `PATCH`: with `refuse` it answers that HTTP status; otherwise the
+        pull request stays `active` with `mergeStatus: "queued"` for `reads` GETs, and the next GET applies `end`
+        (`completed`: the status becomes `completed`; `conflicts`, `rejectedByPolicy` or `failure`: the `mergeStatus`
+        is set and the pull request stays `active`; None: it stays queued). The scripted values apply to one
+        completion. `cancel` makes the next cancel `PATCH` answer that HTTP status (otherwise 200 and `notSet`)."""
+        if end is not None and end not in COMPLETION_ENDS:
+            raise ValueError(f"unknown completion end {end!r}")
+        with self._lock:
+            self._scripts[pr_id] = {"reads": reads, "end": end, "refuse": refuse}
+            if cancel is not None:
+                self._cancels[pr_id] = cancel
 
     def refuse(self, evaluation: str, *statuses: int) -> None:
         """The next requeues of `evaluation` (its full id, or its policy's prefix) answer `statuses` in turn; `0` drops
@@ -262,11 +307,12 @@ class ReposState:
                     "id": self.evaluation_id(policy["prefix"], pr_id),
                     "pr": pr_id,
                     "policy": policy,
-                    "status": "queued" if policy["kind"] == "build" else "running",
+                    "status": _START_STATUS.get(policy["kind"], "running"),
                     "build": None,
                     "head": None,
                     "shown": False,
                     "used": 0,
+                    "expired": False,
                 }
                 for policy in self.policies
             ]
@@ -287,7 +333,7 @@ class ReposState:
             "sourceBranch": f"refs/pull/{evaluation['pr']}/merge",
             "parameters": json.dumps({"system.pullRequest.sourceCommitId": head}),
         }
-        evaluation.update(status="running", build=number, head=head, shown=False)
+        evaluation.update(status="running", build=number, head=head, shown=False, expired=False)
 
     def _publish(self, evaluations: list[dict[str, Any]], head: str) -> None:
         """A published pull request builds each build policy whose build is not for `head`."""
@@ -328,6 +374,8 @@ class ReposState:
                 context["buildId"] = evaluation["build"]
                 if evaluation["head"] != head:
                     context["buildIsNotCurrent"] = True
+        if evaluation["expired"]:
+            context["isExpired"] = True
         return {
             "evaluationId": evaluation["id"],
             "status": evaluation["status"],
@@ -373,6 +421,7 @@ class ReposState:
                 "buildDefinitionId": policy["definition"],
                 "scope": [{"repositoryId": policy["repository"], "refName": f"refs/heads/{policy['branch']}",
                            "matchKind": "exact"}],
+                **policy["settings"],
             },
         }
 
@@ -449,6 +498,7 @@ class ReposState:
         if len(rest) == 1:
             if method == "GET":
                 self._sync(pr_id)  # reads the head now, and a published pull request builds a head that moved
+                self._tick(pr_id)  # an accepted completion is one read nearer to ending
                 return _Reply(200, self.prs[pr_id])
             if method == "PATCH":
                 return self._patch(pr_id, text)
@@ -506,12 +556,75 @@ class ReposState:
             and want.get("searchCriteria.targetRefName", pr["targetRefName"]) == pr["targetRefName"]
             and status in ("all", pr["status"])
         ]
+        if status == "completed":
+            found.reverse()  # the completed ones come newest first, so `$top` keeps the latest
+        top = (query.get("$top") or [""])[0]
+        if top.isdigit():
+            found = found[: int(top)]
         return _Reply(200, {"value": found, "count": len(found)})
+
+    def _tick(self, pr_id: int) -> None:
+        """A read of a pull request with an accepted completion: the completion is queued for its scripted number of
+        reads, then it ends as scripted (`end` None never ends)."""
+        pending = self._pending.get(pr_id)
+        if pending is None:
+            return
+        if pending["reads"] > 0:
+            pending["reads"] -= 1
+            return
+        end = pending["end"]
+        if end is None:
+            return
+        del self._pending[pr_id]
+        if end == "completed":
+            self.prs[pr_id].update(status="completed", mergeStatus="succeeded")
+        else:
+            self.prs[pr_id]["mergeStatus"] = end
+
+    def _blocked(self, pr_id: int) -> bool:
+        """True when a blocking policy's evaluation is neither approved nor not applicable."""
+        return any(
+            evaluation["policy"]["blocking"] and evaluation["status"] not in ("approved", "notApplicable")
+            for evaluation in self._sync(pr_id)
+        )
+
+    def _complete(self, pr_id: int, sent: dict[str, Any]) -> _Reply:
+        """A completion `PATCH`. With no script: a head that is not the pull request's is 409, a blocking policy that
+        is not approved is 400, and otherwise the completion is accepted and ends after one read."""
+        self.completions.append(sent)
+        script = self._scripts.pop(pr_id, None)
+        if script is not None and script["refuse"] is not None:
+            status = script["refuse"]
+            return _Reply(status, None if status == 0 else {"message": "the completion was refused"})
+        if script is None:
+            commit = sent.get("lastMergeSourceCommit")
+            sha = commit.get("commitId") if isinstance(commit, dict) else None
+            if not isinstance(sha, str) or sha.lower() != self._head_of(pr_id).lower():
+                return _Reply(409, {"message": "the source branch moved since the completion was asked for"})
+            if self._blocked(pr_id):
+                return _Reply(400, {"message": "a blocking policy has not passed"})
+            script = {"reads": 1, "end": "completed"}
+        self._pending[pr_id] = {"reads": script["reads"], "end": script["end"]}
+        self.prs[pr_id]["mergeStatus"] = "queued"
+        return _Reply(200, self.prs[pr_id])
+
+    def _cancel(self, pr_id: int) -> _Reply:
+        """A withdrawal (`status: active` with no `completionOptions`): 200 and `notSet`, or the scripted refusal."""
+        status = self._cancels.pop(pr_id, 200)
+        if status >= 400 or status == 0:
+            return _Reply(status, None if status == 0 else {"message": "the completion could not be withdrawn"})
+        self._pending.pop(pr_id, None)
+        self.prs[pr_id]["mergeStatus"] = "notSet"
+        return _Reply(200, self.prs[pr_id])
 
     def _patch(self, pr_id: int, text: str) -> _Reply:
         sent = self._body(text)
         if sent is None:
             return _Reply(400, {"message": "not JSON"})
+        if sent.get("status") == "completed":
+            return self._complete(pr_id, sent)
+        if sent.get("status") == "active" and "completionOptions" not in sent:
+            return self._cancel(pr_id)
         description = sent.get("description")
         if description is not None and (not isinstance(description, str) or _units(description) > DESCRIPTION_UNITS):
             return _Reply(400, {"message": "the description is too long"})
@@ -521,7 +634,16 @@ class ReposState:
             if key in sent:
                 self.prs[pr_id][key] = sent[key]
         if was_draft and sent.get("isDraft") is False:
-            self._publish(evaluations, self._head_of(pr_id))  # publishing starts what a draft never did
+            head = self._head_of(pr_id)
+            builds = [e for e in evaluations if e["policy"]["kind"] == "build"]
+            if self.publish_expires:  # Azure re-evaluates on publish: the builds are stale and nothing is started
+                for evaluation in builds:
+                    evaluation["expired"] = True
+            elif self.publish_rebuilds:  # ... or it starts every build again
+                for evaluation in builds:
+                    self._start(evaluation, head)
+            else:
+                self._publish(evaluations, head)  # publishing starts what a draft never did
         return _Reply(200, self.prs[pr_id])
 
     def _thread(self, pr_id: int, text: str) -> _Reply:
