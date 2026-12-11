@@ -285,7 +285,7 @@ Run: the Step 2 command, then `uv run --no-project --with pyyaml --with pytest p
   - `AzureForge._policies(self, conn, token, remote, pr_id: int, head: str | None = None) -> tuple[list[Policy], frozenset[int]]` — `proven` holds each build id whose source commit equals `head.lower()`; empty when `head` is None.
   - `policies()` and `checks()` take `[0]` of `_policies` and keep their replies.
 
-- [ ] **Step 1: Write the failing tests** (fake server, the existing `azure` fixture)
+- [x] **Step 1: Write the failing tests** (fake server, the existing `azure` fixture)
 
 - `test_policies_false_is_one_request`: `pr_merge_state(wt, URL)` sends exactly one `GET` (the PR) and `merge_state == "UNKNOWN"`.
 - `test_policies_true_derives_each_word` (parametrized): a passed proven build → `CLEAN`; a `rejected` build → `FAILING`; a `running` build → `PENDING`; a reviewer evaluation → `BLOCKED`; no policies and `mergeStatus: succeeded` → `CLEAN`; `mergeStatus: conflicts` with all passed → `UNKNOWN`.
@@ -295,18 +295,18 @@ Run: the Step 2 command, then `uv run --no-project --with pyyaml --with pytest p
 - `test_policies_true_draft_or_closed_reads_nothing_more`: a draft and a `completed` PR → one request each.
 - `test_policies_and_checks_replies_unchanged`: `policies()` and `checks()` give the same values as before for a fixed fake state (assert the exact lists).
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_azure.py --import-mode=prepend -q`
 Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement** as section 1 says. `pr_merge_state(policies=True)`: get the PR and `_merge_state_of` it (`base`, whose `head` is the PR's `lastMergeSourceCommit`); return that unless `state == "OPEN"` and not `draft`; then `try: found, proven = self._policies(conn, token, self._where()[0], pr_id, head)` `except HostError: return dataclasses.replace(base, merge_state="UNKNOWN")`; else `dataclasses.replace(base, merge_state=azure_checks.merge_state(found, proven, base.mergeable))`.
+- [x] **Step 3: Implement** as section 1 says. `pr_merge_state(policies=True)`: get the PR and `_merge_state_of` it (`base`, whose `head` is the PR's `lastMergeSourceCommit`); return that unless `state == "OPEN"` and not `draft`; then `try: found, proven = self._policies(conn, token, self._where()[0], pr_id, head)` `except HostError: return dataclasses.replace(base, merge_state="UNKNOWN")`; else `dataclasses.replace(base, merge_state=azure_checks.merge_state(found, proven, base.mergeable))`.
 
-- [ ] **Step 4: Run to verify they pass**
+- [x] **Step 4: Run to verify they pass**
 
 Run: the Step 2 command plus `agentflow/tests/test_azure_ci_run.py`. Expected: PASS. `uvx ruff@0.17.4 check .`.
 
-- [ ] **Step 5: Commit** ("Derive Azure's merge state from the policy evaluations")
+- [x] **Step 5: Commit** ("Derive Azure's merge state from the policy evaluations")
 
 **Depends on:** Task 1, Task 2, Task 3
 

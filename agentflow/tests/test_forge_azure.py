@@ -411,6 +411,127 @@ def test_policies_a_failed_build_read_is_pending_not_a_raise(azure):
     assert azure.paths("GET").count(build_path(BUILD_FIRST)) == 1
 
 
+def gets_after(azure, since: int) -> list[str]:
+    """The GET paths sent after the first `since` requests."""
+    return [r["path"] for r in azure.ado.requests[since:] if r["method"] == "GET"]
+
+
+def test_policies_false_is_one_request(azure):
+    azure.add_pr()
+    azure.state.add_policy("ci")
+    found = azure.forge()
+    found.pr_head(azure.root, URL)  # resolves the repository GUID once
+    before = len(azure.ado.requests)
+    state = found.pr_merge_state(azure.root, URL)
+    assert state.merge_state == "UNKNOWN"
+    assert gets_after(azure, before) == [PR_PATH]
+
+
+def poll(azure, found, times: int) -> MergeState:
+    for _ in range(times):
+        state = found.pr_merge_state(azure.root, URL, policies=True)
+    return state
+
+
+@pytest.mark.parametrize(
+    "policies, merge_status, polls, expected",
+    [
+        ([("ci", "build", ("succeeded",))], "succeeded", 2, "CLEAN"),
+        ([("ci", "build", ("failed",))], "succeeded", 2, "FAILING"),
+        ([("ci", "build", ("succeeded",))], "succeeded", 1, "PENDING"),
+        ([("reviewers", "reviewer", ())], "succeeded", 2, "BLOCKED"),
+        ([], "succeeded", 1, "CLEAN"),
+        ([], "conflicts", 1, "UNKNOWN"),
+        ([("ci", "build", ("succeeded",))], "conflicts", 2, "UNKNOWN"),
+    ],
+)
+def test_policies_true_derives_each_word(azure, policies, merge_status, polls, expected):
+    azure.add_pr(mergeStatus=merge_status)
+    for name, kind, results in policies:
+        azure.state.add_policy(name, kind=kind, results=results or ("succeeded",))
+    found = azure.forge()
+    assert poll(azure, found, polls).merge_state == expected
+    # the mergeable word is still the PR's own
+    assert found.pr_merge_state(azure.root, URL, policies=True).mergeable == (
+        "CONFLICTING" if merge_status == "conflicts" else "MERGEABLE"
+    )
+
+
+def test_policies_true_build_for_other_sha_is_pending(azure):
+    azure.add_pr()
+    azure.state.add_policy("ci")
+    found = azure.forge()
+    assert poll(azure, found, 1).merge_state == "PENDING"  # the build runs, for the head
+    azure.state.builds[BUILD_FIRST]["parameters"] = json.dumps({"system.pullRequest.sourceCommitId": "b" * 40})
+    state = found.pr_merge_state(azure.root, URL, policies=True)  # the build ended, but for another commit
+    assert state.merge_state == "PENDING"
+
+
+def test_policies_true_a_build_for_the_head_in_any_case_is_proven(azure):
+    azure.add_pr()
+    azure.state.add_policy("ci")
+    found = azure.forge()
+    poll(azure, found, 1)
+    azure.state.builds[BUILD_FIRST]["parameters"] = json.dumps({"system.pullRequest.sourceCommitId": "A" * 40})
+    assert found.pr_merge_state(azure.root, URL, policies=True).merge_state == "CLEAN"
+
+
+def test_policies_true_reads_each_build_once(azure):
+    azure.add_pr()
+    azure.state.add_policy("ci")
+    slow = azure.state.add_policy("slow", definition=8)
+    found = azure.forge()
+    poll(azure, found, 1)  # both builds run: no build read
+    assert not [p for p in azure.paths("GET") if p.startswith(BUILDS)]
+    azure.state.evaluate(slow, 7, "queued")  # the second one has not ended
+    found.pr_merge_state(azure.root, URL, policies=True)  # the first ends
+    reads = [p for p in azure.paths("GET") if p.startswith(BUILDS)]
+    assert reads == [build_path(BUILD_FIRST)]
+
+
+def test_policies_true_failed_evaluations_read_is_unknown(azure):
+    azure.add_pr()
+    azure.state.add_policy("ci")
+    found = azure.forge()
+    azure.ado.once("GET", EVALUATIONS, 500, {"message": f"down {SENTINEL}"})
+    state = found.pr_merge_state(azure.root, URL, policies=True)
+    assert state.merge_state == "UNKNOWN"
+    assert (state.number, state.state, state.head) == (7, "OPEN", SHA)
+
+
+@pytest.mark.parametrize("fields", [{"isDraft": True}, {"status": "completed"}, {"status": "abandoned"}])
+def test_policies_true_draft_or_closed_reads_nothing_more(azure, fields):
+    azure.add_pr(**fields)
+    azure.state.add_policy("ci")
+    found = azure.forge()
+    found.pr_head(azure.root, URL)
+    before = len(azure.ado.requests)
+    assert found.pr_merge_state(azure.root, URL, policies=True).merge_state == "UNKNOWN"
+    assert gets_after(azure, before) == [PR_PATH]
+
+
+def test_policies_and_checks_replies_unchanged(azure):
+    azure.add_pr()
+    azure.state.add_policy("ci", results=("failed",))
+    azure.state.add_policy("lint", kind="status", blocking=False)
+    azure.state.add_policy("reviewers", kind="reviewer")
+    azure.state.post_status(7, "ext", "scan", "succeeded", "https://scan.example/1")
+    found = azure.forge()
+    scan = Check("ext/scan", "pass", "https://scan.example/1")
+    first = found.policies(azure.root, URL)
+    assert [(p.name, p.kind, p.state, p.blocking, p.build) for p in first] == [
+        ("ci", "build", "pending", True, BUILD_FIRST),
+        ("lint", "status", "pending", False, None),
+        ("reviewers", "other", "pending", True, None),
+    ]
+    assert found.checks(azure.root, URL) == [Check("ci", "fail", BUILD_URL % BUILD_FIRST), scan]
+    assert [(p.name, p.state) for p in found.policies(azure.root, URL)] == [
+        ("ci", "fail"),
+        ("lint", "pending"),
+        ("reviewers", "pending"),
+    ]
+
+
 def test_policies_none_when_none_listed(azure):
     azure.add_pr()
     assert azure.forge().policies(azure.root, URL) is None

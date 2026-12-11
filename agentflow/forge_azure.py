@@ -294,9 +294,19 @@ class AzureForge:
     def pr_head(self, wt: Path, url: str) -> str:
         return _commit(self._get_pr(url)[4]) or ""
 
-    def pr_merge_state(self, wt: Path, url: str) -> MergeState:
-        _, _, _, pr_id, pr = self._get_pr(url)
-        return self._merge_state_of(pr, pr_id)
+    def pr_merge_state(self, wt: Path, url: str, *, policies: bool = False) -> MergeState:
+        """The pull request's state. `merge_state` is `UNKNOWN` unless `policies` is true and the pull request is open
+        and not a draft: then it is derived from the policy evaluations (`azure_checks.merge_state`), and `UNKNOWN`
+        again when they cannot be read."""
+        conn, token, _, pr_id, pr = self._get_pr(url)
+        base = self._merge_state_of(pr, pr_id)
+        if not policies or base.state != "OPEN" or base.draft:
+            return base
+        try:
+            found, proven = self._policies(conn, token, self._where()[0], pr_id, base.head)
+        except HostError:
+            return dataclasses.replace(base, merge_state="UNKNOWN")
+        return dataclasses.replace(base, merge_state=azure_checks.merge_state(found, proven, base.mergeable))
 
     def _merge_state_of(self, pr: dict, pr_id: int) -> MergeState:
         number = pr.get("pullRequestId")
@@ -537,13 +547,18 @@ class AzureForge:
             remote = dataclasses.replace(remote, host=urllib.parse.urlsplit(conn.origin).hostname or "")
         return azure_checks.build_link(remote, number)
 
-    def _policies(self, conn: Connection, token: str, remote: Remote, pr_id: int) -> list[Policy]:
+    def _policies(
+        self, conn: Connection, token: str, remote: Remote, pr_id: int, head: str | None = None
+    ) -> tuple[list[Policy], frozenset[int]]:
         """The pull request's policy evaluations in Azure's order, each build evaluation that has ended with the
-        `result` of its build (one `GET` each; a build that cannot be read is `UNREAD`, never a raise)."""
+        `result` of its build (one `GET` each; a build that cannot be read is `UNREAD`, never a raise), and the ids of
+        the builds whose source commit is `head` (case-blind; none when `head` is None)."""
         project_id = self._project_id(conn, token, remote)
         artifact = f"vstfs:///CodeReview/CodeReviewId/{project_id}/{pr_id}"
         rows = ado_http.pages(conn, token, ["policy", "evaluations"], query={"artifactId": artifact})
         found: list[Policy] = []
+        proven: set[int] = set()
+        wanted = head.lower() if isinstance(head, str) else None
         for row in rows[:_ROWS_MAX]:
             one = azure_checks.policy(row)
             if one is None:
@@ -555,26 +570,35 @@ class AzureForge:
                 and isinstance(row, dict)
                 and row.get("status") in ("approved", "rejected", "broken")
             ):
-                one = azure_checks.policy(row, self._build_result(conn, token, number))
+                result, source = self._build_read(conn, token, number)
+                one = azure_checks.policy(row, result)
                 if one is None:
                     continue
+                if wanted is not None and source == wanted:
+                    proven.add(number)
             found.append(one)
-        return found
+        return found, frozenset(proven)
 
-    def _build_result(self, conn: Connection, token: str, number: int) -> str:
-        """The `result` word of build `number`, or `UNREAD` when it cannot be read as one."""
+    def _build_read(self, conn: Connection, token: str, number: int) -> tuple[str, str | None]:
+        """Build `number`'s `result` word (`UNREAD` when it cannot be read as one) and the commit its `parameters`
+        name (lower-cased), or None; one `GET`."""
         if not 0 < number < 10**10:
-            return azure_checks.UNREAD
+            return azure_checks.UNREAD, None
         try:
             reply = ado_http.request(conn, token, "GET", ["build", "builds", str(number)])
         except ado_http.AdoError:
-            return azure_checks.UNREAD
-        result = reply.get("result") if isinstance(reply, dict) else None
-        return result if isinstance(result, str) else azure_checks.UNREAD
+            return azure_checks.UNREAD, None
+        if not isinstance(reply, dict):
+            return azure_checks.UNREAD, None
+        result = reply.get("result")
+        return (
+            result if isinstance(result, str) else azure_checks.UNREAD,
+            azure_checks.source_commit(reply.get("parameters")),
+        )
 
     def policies(self, wt: Path, url: str) -> list[Policy] | None:
         conn, token, _, pr_id = self._open(url)
-        found = self._policies(conn, token, self._where()[0], pr_id)
+        found = self._policies(conn, token, self._where()[0], pr_id)[0]
         return found or None
 
     def checks(self, wt: Path, url: str) -> list[Check] | None:
@@ -582,7 +606,7 @@ class AzureForge:
         remote = self._where()[0]
         if self._merge_state_of(self._read_pr(conn, token, repo_id, pr_id), pr_id).mergeable == "CONFLICTING":
             return None  # Azure runs no pull request build while the merge conflicts
-        found = self._policies(conn, token, remote, pr_id)
+        found = self._policies(conn, token, remote, pr_id)[0]
         rows = ado_http.pages(conn, token, ["git", "repositories", repo_id, "pullrequests", str(pr_id), "statuses"])
         built = [
             Check(one.name, one.state, self._build_url(remote, conn, one.build) if one.build is not None else "")
