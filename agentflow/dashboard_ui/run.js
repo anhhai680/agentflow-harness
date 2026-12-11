@@ -260,7 +260,8 @@ function runHeadNodes(detail) {
       el("a", { href: routeHash({ view: "board" }), text: "← Board" }),
       el("h2", { text: detail.label }),
       el("span", { class: "badge", text: workLabel(detail.lane) }),
-      el("span", { class: "badge " + (STATUS_CLASS[detail.status] || "muted"), text: String(detail.status).replace("_", " ") })),
+      el("span", { class: "badge " + (STATUS_CLASS[detail.status] || "muted"), text: String(detail.status).replace("_", " ") }),
+      hostBadgeNodes(ui.hosts)),
     el("div", { class: "muted run-facts" }, facts,
       f.pr_link ? [" · ", runPrNode(f.pr_link)] : null),
   ];

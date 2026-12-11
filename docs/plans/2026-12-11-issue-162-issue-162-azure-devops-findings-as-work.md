@@ -390,7 +390,7 @@ No new package. Every change extends an existing module.
   - `showHostBadges(hosts)`: replaces `#board-hosts`' children with them and hides it when there are none.
   - `boardsLink(item) -> string | null`: `item.url` when the item is a Boards card (`"epic" in item`) and `String(item.url).startsWith("https://")`, else null.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js.py`, through the `js([...], expr, args)` loader:
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js.py`, through the `js([...], expr, args)` loader:
   - `test_host_badges`: `{forge: "github", tracker: "github"}` gives `["GitHub"]`. `github`/`azure_boards` gives `["GitHub", "Azure Boards"]`. `azure_repos`/`azure_boards` gives `["Azure Repos", "Azure Boards"]`. `{forge: "gitlab"}`, `null`, `"x"` and `{}` give `[]`.
   - `test_host_labels_equal_the_python_table`: `js(["repos.js"], "HOST_LABELS", None) == dict(repo_context.HOST_LABELS)`.
   - `test_chip_rows_carry_hosts_and_parked`: a view with one GitHub row and one parked Azure row gives `hosts` `["GitHub"]` and `["Azure Repos", "Azure Boards"]`. `parked` is `"needs Azure DevOps (off)"` on the second row, and the other keys are unchanged. `repoOptionNode` draws the host spans with `text` only, before the parked note.
@@ -399,17 +399,17 @@ No new package. Every change extends an existing module.
   - `test_boards_card_label_links_only_https`: `boardsLink` returns the URL for `{epic: false, url: "https://dev.azure.com/c/P/_workitems/edit/4"}`, and null for `http://127.0.0.1/…`, `javascript:x` and a GitHub issue card (no `epic` key). The drawn label node is an `a` with `target: "_blank"` and `rel: "noopener noreferrer"`, and its `onclick` calls `stopPropagation` on the event it gets.
   - The existing `innerHTML` scan passes over the changed files.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "host or chip or run_head or boards_card" --import-mode=prepend -q`
   Expected: FAIL.
 
-- [ ] **Step 3: Implement** the functions above. Build the card label link with `linkNode(url, item.label)` and add a click handler that stops propagation, keeping the title class.
+- [x] **Step 3: Implement** the functions above. Build the card label link with `linkNode(url, item.label)` and add a click handler that stops propagation, keeping the title class.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`
   Expected: PASS.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
   ```bash
   git add agentflow/dashboard_ui/repos.js agentflow/dashboard_ui/main.js agentflow/dashboard_ui/board.js agentflow/dashboard_ui/run.js agentflow/dashboard.html agentflow/tests/test_dashboard_js.py
   git commit -m "Show each repository's forge and tracker as badges on the dashboard"
