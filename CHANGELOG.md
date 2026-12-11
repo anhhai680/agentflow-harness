@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.68] - 2026-12-11
+
+### Changed
+
+- Engine tests now enforce three CLAUDE.md invariants (`test_invariants.py`): the engine process imports only the stdlib and `pyyaml`, every config key has a playbook §14 line and a Settings field or protection, and suppression markers never rise above a baseline; `RUF100` is selected and the 94 unused `noqa` markers are gone.
+
 ## [3.67] - 2026-12-11
 
 ### Added
