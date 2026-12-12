@@ -118,7 +118,7 @@ Spec: Behaviour §2, §5 (the `checkpoints` line); D3, D4.
 - Consumes: `form`, `_fields`, `_sparse_form`, `sparse_repo`, `SHIPPED` (test_config_edit); `js`, `DOM_STUB`, `TREE_EL` (test_dashboard_js).
 - Produces: field key `("checkpoints",)` with `value_kind: "enum"`, `options: ["human", "runner"]`; `_check_value`'s map branch honours `options`; `mapInput` renders `<select>` for `value_kind === "enum"`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_config_edit.py::test_the_form_sets_checkpoints(shipped)`: `_fields(shipped)[("checkpoints",)]` is in the Autonomy section with the options above and `value["idea_answers"] == "human"`; sending `{**value, "idea_answers": "runner"}` has no errors, changes only the `idea_answers` line (its comment kept), and after `save` `load_config(shipped).checkpoints["idea_answers"] == "runner"` (`Config.checkpoints: dict[str, str]`); adding `"my_gate": "human"` (a pack's own name) writes a new line; `{**value, "idea_answers": "ask"}` raises `EditError` with the message `"each value of Who answers each inner checkpoint must be one of human, runner"`.
   - `test_config_edit.py::test_an_approved_checkpoint_name_is_a_validate_error(shipped)`: `form(shipped, (["checkpoints"], {**value, "plan_approved": "human"}))` returns a proposal (no raise) whose `errors` has one issue with `path == "checkpoints.plan_approved"`.
   - `test_config_edit.py::test_checkpoints_on_a_sparse_pack(sparse_repo)`: the sparse pack states no `checkpoints`; `_sparse_form(path, (["checkpoints"], {"idea_answers": "runner"}))` has no errors and its diff adds one line `+checkpoints: {idea_answers: runner}`.
@@ -126,23 +126,23 @@ Spec: Behaviour §2, §5 (the `checkpoints` line); D3, D4.
   - `test_dashboard_js.py::test_an_enum_map_value_outside_its_options_is_a_problem`: with `field = {"kind": "map", "value_kind": "enum", "options": ["human", "runner"], "label": "L", "key": ["checkpoints"]}`, `problemOf(field, {a: "runner"})` is `null`; `problemOf(field, {a: "ask"})` is `"each value must be one of human, runner"`; a text map (`value_kind: "text"`, no options) with `{a: "ask"}` is `null`.
   - `test_dashboard_js.py::test_an_enum_map_renders_a_select_and_keeps_an_unknown_value`: with a `TREE_EL` variant whose `querySelectorAll` returns `input` and `select` children, `mapInput({...field, value: {idea_answers: "ask", plan_review: "runner"}, target: "project", present: true}, "id", scope)`: each row's value control has `tag == "select"`; the `ask` row's select lists options `["ask", "human", "runner"]` (texts in order) and has `aria-invalid == "true"`, the `runner` row's lists `["human", "runner"]` and no `aria-invalid`; setting the `ask` select's `value` to `"human"` and firing its `change` handler puts `{idea_answers: "human", plan_review: "runner"}` in `scope.edits`.
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
   Run: the `test_config_edit.py` and `test_dashboard_js.py` commands with `-k "checkpoint or enum_map or other_maps"`.
   Expected: FAIL (`KeyError ('checkpoints',)`; `problemOf` returns null for `ask`; value control is an `input`).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - `config_edit.py`: the Autonomy row and the `options` pass-through (D4).
   - `settings.js` `problemOf` map branch: `inner = {kind: field.value_kind || "text", min: field.min, options: field.options}`; for `value_kind === "enum"`, a value not in `field.options` returns `"each value must be one of " + field.options.join(", ")` (scoped to the map branch; the plain `enum` field is unchanged).
   - `settings.js` `mapInput`: for `field.value_kind === "enum"`, the value control is `el("select", {"aria-label": field.label + ": value", disabled}, options.map(o => el("option", {value: o, text: o})))`, where `options` is `field.options` with a current value outside them put first (as `fieldInput`'s `enum` branch); `aria-invalid: "true"` on that select (D3); it fires `collect` on `change`; a new row's select starts at `field.options[0]`. `collect` reads each row's value control whether it is an `input` or a `select` (query `"input, select"`). Text set only as `text:`/`value`.
   - §14 line.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
   Run: both test commands, the portability gate command, `uvx ruff@0.17.4 check .`.
   Expected: PASS; `All checks passed!`.
 
-- [ ] **Step 5: Hand to the runner**: "Edit checkpoints on the Settings page as human or runner per name".
+- [x] **Step 5: Hand to the runner**: "Edit checkpoints on the Settings page as human or runner per name".
 
 **Depends on:** Task 1
 

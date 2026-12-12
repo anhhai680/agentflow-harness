@@ -4155,3 +4155,30 @@ def test_no_top_level_function_is_declared_in_two_page_scripts():
         for name in re.findall(r"^(?:async )?function\s+(\w+)\s*\(", path.read_text(), re.M):
             assert name not in seen, f"{name} is declared in {seen[name]} and {path.name}"
             seen[name] = path.name
+
+
+ENUM_MAP = {"kind": "map", "value_kind": "enum", "options": ["human", "runner"], "label": "L", "key": ["checkpoints"]}
+
+
+def test_an_enum_map_value_outside_its_options_is_a_problem():
+    got = js([DOM_STUB, "settings.js"], "[problemOf(args, {a: 'runner'}), problemOf(args, {a: 'ask'}),"
+              " problemOf({...args, value_kind: 'text', options: undefined}, {a: 'ask'})]", ENUM_MAP)
+    assert got == [None, "each value must be one of human, runner", None]
+
+
+def test_an_enum_map_renders_a_select_and_keeps_an_unknown_value():
+    tree = TREE_EL.replace("x.tag === 'input'", "x.tag === 'input' || x.tag === 'select'")
+    assert tree != TREE_EL
+    field = {**ENUM_MAP, "value": {"idea_answers": "ask", "plan_review": "runner"}, "target": "project", "present": True}
+    got = js(USER_UI, tree + """(() => {
+      const rows = [...mapInput(args, 'id', scope).children[0].children];
+      const selects = rows.map((row) => row.children[1]);
+      const seen = {tags: selects.map((s) => s.tag), options: selects.map((s) => s.children.map((o) => o.p.text)),
+                    invalid: selects.map((s) => s.p['aria-invalid'] || null)};
+      selects[0].value = 'human'; selects[0].on.change();
+      seen.edits = [...scope.edits.values()].map((e) => e.value);
+      return seen; })()""", field)
+    assert got["tags"] == ["select", "select"]
+    assert got["options"] == [["ask", "human", "runner"], ["human", "runner"]]
+    assert got["invalid"] == ["true", None]
+    assert got["edits"] == [{"idea_answers": "human", "plan_review": "runner"}]

@@ -119,7 +119,8 @@ const TEXT_MAX = 500;
 
 // Why the server would refuse `value` for this field, or null. It mirrors config_edit._check_value: a number must be a
 // finite whole number (`int`) within `min` (strictly above it with `exclusive_min`) and `max`; a text holds one line of up
-// to 500 characters, and is not blank unless `allow_empty`; a map's values are checked as its `value_kind`.
+// to 500 characters, and is not blank unless `allow_empty`; a map's values are checked as its `value_kind` (an `enum` map's
+// values must each be one of its `options`).
 function problemOf(field, value) {
   if (value === null || value === undefined) {
     return field.optional || field.target === "user" || field.inherited_source ? null : "needs a value";
@@ -142,8 +143,9 @@ function problemOf(field, value) {
   }
   if (kind === "map") {
     if (typeof value !== "object" || Array.isArray(value)) return "must map names to values";
-    const inner = { kind: field.value_kind || "text", min: field.min };
+    const inner = { kind: field.value_kind || "text", min: field.min, options: field.options };
     for (const v of Object.values(value)) {
+      if (field.value_kind === "enum" && !(field.options || []).includes(v)) return "each value must be one of " + (field.options || []).join(", ");
       const problem = problemOf(inner, v);
       if (problem) return "each value " + problem;
     }
@@ -213,10 +215,21 @@ function mapInput(field, id, scope) {
   const pairs = Object.entries(valueOf(field, scope) || {});
   const isInt = field.value_kind === "int";
   const isNumeric = isInt || field.value_kind === "number";
+  const isEnum = field.value_kind === "enum";
+  // An `enum` map's value control: a select of the field's options, a current value outside them listed first and marked
+  // invalid, and a new row starting at the first option.
+  const enumSelect = (value) => {
+    const current = value === null || value === undefined || value === "" ? field.options[0] : value;
+    const options = field.options.includes(current) ? [...field.options] : [current, ...field.options];
+    const select = el("select", { "aria-label": field.label + ": value", "aria-invalid": options.length > field.options.length ? "true" : null,
+      disabled: !!field.readonly }, options.map((o) => el("option", { value: o, text: o })));
+    select.value = current;
+    return select;
+  };
   const collect = () => {
     const out = {};
     for (const row of rows.children) {
-      const [k, v] = row.querySelectorAll("input");
+      const [k, v] = row.querySelectorAll("input, select");
       if (!k.value.trim()) continue;
       const value = mapValue(v, field.value_kind);
       if (value !== undefined) out[k.value.trim()] = value;
@@ -228,13 +241,13 @@ function mapInput(field, id, scope) {
   };
   const addRow = (key, value) => {
     const k = el("input", { type: "text", value: key, "aria-label": field.label + ": name", placeholder: "name", disabled: !!field.readonly });
-    const v = el("input", { type: isNumeric ? "number" : "text", value: value === null || value === undefined ? "" : value,
+    const v = isEnum ? enumSelect(value) : el("input", { type: isNumeric ? "number" : "text", value: value === null || value === undefined ? "" : value,
       "aria-label": field.label + ": value", placeholder: "value", step: isInt ? "1" : (isNumeric ? "any" : null), min: field.min, disabled: !!field.readonly });
     const remove = el("button", { type: "button", text: "×", title: "Remove", "aria-label": "Remove " + (key || "row"), disabled: !!field.readonly,
       onclick: () => { row.remove(); collect(); } });
     const row = el("div", { class: "map-row" }, k, v, remove);
     k.addEventListener("input", collect);
-    v.addEventListener("input", collect);
+    v.addEventListener(isEnum ? "change" : "input", collect);
     rows.append(row);
     return k;
   };

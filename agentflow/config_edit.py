@@ -252,6 +252,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("autonomy", "revert_forbidden"), "Forbidden-path reverts per step", _INT),
         (("autonomy", "resolve_kinds"), "Resolver sessions per stop kind", {"kind": "map", "value_kind": "int", "min": 1}),
         (("autonomy", "speculate"), "Phases run while the approval before them waits", {"kind": "list"}),
+        (("checkpoints",), "Who answers each inner checkpoint", {"kind": "map", "value_kind": "enum", "options": ["human", "runner"]}),
     ]),
     ("Route", "How much ceremony a run's route gets, sized at its start.", [
         (("route", "mode"), "Route profiles", {"kind": "enum", "options": list(ROUTE_MODES)}),
@@ -303,7 +304,8 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
 _GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("runs", "Runs", ("Run defaults", "Recovery", "Environment")),
     ("agents", "Agents and models", ("Effort", "Context")),
-    ("approvals", "Approvals and autonomy", ("Autonomy", "Human in the loop")),
+    ("approvals", "Approvals and autonomy", ("Autonomy",)),
+    ("hitl", "Human in the loop", ("Human in the loop",)),
     ("throughput", "Throughput", ("Parallel build", "Several runs at once", "Usage window", "Route")),
     ("memory", "Memory and graph", ("Memory", "Knowledge graph")),
     ("github", "GitHub", ("Issues", "CI", "Vulnerabilities")),
@@ -619,6 +621,8 @@ def _check_value(fdef: dict, value: Any) -> str | None:
         inner = {"kind": fdef.get("value_kind", "text"), "label": f"each value of {label}", "min": fdef.get("min")}
         if inner["min"] is None:
             inner.pop("min")
+        if "options" in fdef:
+            inner["options"] = fdef["options"]
         for v in value.values():
             problem = _check_value(inner, v)
             if problem:

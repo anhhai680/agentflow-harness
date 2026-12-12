@@ -772,7 +772,8 @@ def test_the_groups_hold_the_sections_the_spec_names(shipped):
     by = {s["title"]: s["group"] for s in config_edit.form_fields(shipped)["sections"]}
     assert by["Run defaults"] == by["Recovery"] == by["Environment"] == "runs"
     assert by["Agent: claude"] == by["Effort"] == by["Context"] == "agents"
-    assert by["Phases"] == by["Autonomy"] == by["Human in the loop"] == "approvals"
+    assert by["Phases"] == by["Autonomy"] == "approvals"
+    assert by["Human in the loop"] == "hitl"  # split off: "approvals" held 31 fields, over the 30 a group may hold
     assert by["Parallel build"] == by["Several runs at once"] == by["Usage window"] == "throughput"
     assert config_edit._group_of("Route", config_edit._GROUPS)[0] == "throughput"
     assert by["Memory"] == by["Knowledge graph"] == "memory"
@@ -2655,3 +2656,43 @@ def test_lanes_is_protected(shipped):
     text = SHIPPED.replace("lanes: [feature, bug, eval, design]", "lanes: [feature, bug]", 1)
     with pytest.raises(Refused, match="protected"):
         config_edit.propose(shipped, sha, text=text, repo=REPO)
+
+
+def test_the_form_sets_checkpoints(shipped):
+    field = _fields(shipped)[("checkpoints",)]
+    section = next(s["title"] for s in config_edit.form_fields(shipped)["sections"] if field in s["fields"])
+    assert section == "Autonomy"
+    assert (field["kind"], field["value_kind"], field["options"]) == ("map", "enum", ["human", "runner"])
+    assert field["value"]["idea_answers"] == "human"
+    proposal = form(shipped, (["checkpoints"], {**field["value"], "idea_answers": "runner"}))
+    assert not proposal.errors
+    lines = changed_lines(proposal.diff)
+    assert len(lines) == 2 and "idea_answers" in lines[0] and "human" in lines[0]
+    assert "idea_answers" in lines[1] and "runner" in lines[1] and "# always: product questions" in lines[1]
+    config_edit.save(shipped, proposal)
+    assert load_config(shipped).checkpoints["idea_answers"] == "runner"
+    added = form(shipped, (["checkpoints"], {"idea_answers": "runner", "my_gate": "human"}))
+    assert not added.errors
+    assert [line for line in changed_lines(added.diff) if "my_gate" in line] == ["+  my_gate: human"]
+    with pytest.raises(EditError, match="each value of Who answers each inner checkpoint must be one of human, runner"):
+        form(shipped, (["checkpoints"], {"idea_answers": "ask"}))
+
+
+def test_an_approved_checkpoint_name_is_a_validate_error(shipped):
+    value = _fields(shipped)[("checkpoints",)]["value"]
+    proposal = form(shipped, (["checkpoints"], {**value, "plan_approved": "human"}))
+    assert [i.path for i in proposal.errors] == ["checkpoints.plan_approved"]
+
+
+def test_checkpoints_on_a_sparse_pack(sparse_repo):
+    path = _sparse(sparse_repo)
+    assert "checkpoints" not in path.read_text(encoding="utf-8")
+    proposal = _sparse_form(path, (["checkpoints"], {"idea_answers": "runner"}))
+    assert not proposal.errors
+    assert [line for line in changed_lines(proposal.diff)] == ["+checkpoints: {idea_answers: runner}"]
+
+
+def test_other_maps_check_as_before(shipped):
+    with pytest.raises(EditError):
+        form(shipped, (["autonomy", "resolve_kinds"], {"blocked": 0}))
+    assert not form(shipped, (["agents", "claude", "models"], {"plan": "anything"})).errors
