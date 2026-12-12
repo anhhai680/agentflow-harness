@@ -28,6 +28,8 @@ under "Decisions"; the decisions this spec adds are D6 onwards. In short:
   `connectionData` accepts the token, with "run `az login`" as the fix line.
 - Your settings → Integrations offers "Azure CLI sign-in" as a token source. Nothing is stored, and a PAT already
   stored for the organization is left alone.
+- In a run whose repository's connection is `az_cli`, the runner denies Claude the `az` commands that reach Azure
+  DevOps or print a token (D13). This is best effort, and Codex has no deny rules.
 
 ## Objective
 
@@ -160,8 +162,12 @@ never stops the run, as today. No new stop kind, hold or event is added.
 - The token never enters an environment: it is a Python string handed to `urllib` as a header or to one git
   subprocess as `GIT_CONFIG_VALUE_<n>`. `run_env.TOKEN_FLOOR` and `TOKEN_PREFIX` keep dropping every Azure token
   variable; nothing is added to them because A9 adds no variable.
-- An agent's `HOME` still holds `az`'s own sign-in cache, so an agent with a shell could run `az` itself. Whether the
-  runner adds deny rules for it is Open Question Q1.
+- An agent's `HOME` still holds `az`'s own sign-in cache, so an agent with a shell could run `az` itself. For a run
+  whose repository's connection is `az_cli`, the runner therefore adds to the Claude deny rules `Bash(az account
+  get-access-token*)`, `Bash(az rest*)`, `Bash(az devops*)`, `Bash(az repos*)`, `Bash(az boards*)` and
+  `Bash(az pipelines*)` (D13, contract C8). Other `az` commands stay allowed, so a project's own Bicep or deployment
+  work still runs. The rules are best effort: a script or a wrapper can still call `az`, and Codex has no deny rules.
+  The playbook says so.
 
 ### 7. Doctor (proposal §8; D1, D3, D10)
 
@@ -323,8 +329,22 @@ def _source_label(conn: Connection) -> str: ...        # also names "az_cli"
 # _git_auth_row: for az_cli with git_auth: pat, fix "run `az login`, and check that your account can read the repository".
 ```
 
+```python
+# C8 — agents.py (D13; the one change outside the token code)
+# AZ_RUNNER_ONLY_DENY = ("Bash(az account get-access-token*)", "Bash(az rest*)", "Bash(az devops*)",
+#                        "Bash(az repos*)", "Bash(az boards*)", "Bash(az pipelines*)")   # fixed, not configurable
+# The agent call gains one field, `deny_az: bool` (default False), set by the caller that builds the call from the
+# run's repository: True when integrations_run.connection_for(...) finds a connection whose token is AZ_CLI (a
+# repository on GitHub, on a PAT source, or with Azure off sets False, and its argv is byte-identical to today's).
+# Where `deny` is assembled (the line that adds RUNNER_ONLY_DENY), `deny_az` adds AZ_RUNNER_ONLY_DENY after it.
+# Claude only: the Codex argv has no deny rules and is unchanged. No other `az` pattern is denied, and the rules
+# never name a value. The field is a boolean computed per call from the run's origin and the user file, so a
+# connection switched to or from az_cli takes effect at the next call.
+```
+
 No event, route, state field, stop kind or config key is added, and no existing signature changes apart from
-`_ado_refusal`'s new keyword (default `False`, so its callers stay valid); `token`'s value set widens.
+`_ado_refusal`'s new keyword (default `False`, so its callers stay valid) and the agent call's new `deny_az` field
+(default `False`); `token`'s value set widens.
 
 ### Contracts this module needs
 
@@ -365,6 +385,7 @@ agentflow/config.py                → C5
 agentflow/integrations_view.py     → C6, section 8
 agentflow/dashboard_ui/user_settings.js → section 8
 agentflow/doctor.py                → C7, section 7
+agentflow/agents.py                → C8, section 6 (a security-overlay path), and the caller that builds the agent call
 agentflow/tests/bin/az             → the fake `az` (new; scripted by an env variable that names a JSON script file)
 agentflow/tests/fake_ado.py        → accepts `Bearer <sentinel JWT>`; can refuse one token with a 401
 agentflow/tests/test_*.py          → see Testing strategy
@@ -407,6 +428,10 @@ No test calls Azure, Microsoft Entra or a real `az`. Every Azure test uses `fake
 - **`test_integrations_view.py`**: `azure_test` for an `az_cli` connection runs `az` and the checks and logs
   `ado_connection_tested`; with a `pat` → `400 AZ_NO_PAT` and no request; `azure_token` → `409`, nothing stored, no
   `ado_token_replaced`; `azure_remove` keeps a PAT stored for the organization (`token_forgotten: false`).
+- **`test_agents.py` (and the test of the caller that builds the call)**: with `deny_az` the Claude argv's
+  `--settings` deny list holds the six `az` rules after `Bash(gh *)`; without it the argv is byte-identical to
+  today's; a run on a repository whose connection is `az_cli` sets it, and one on a PAT source, GitHub or Azure off
+  does not; the Codex argv is unchanged either way.
 - **`test_dashboard_js.py`**: the token datalist offers `az_cli` as "Azure CLI sign-in"; an `az_cli` row draws no PAT
   input and no "Save token" but keeps "Test" and "Remove"; its line reads "Azure CLI sign-in; nothing is stored";
   labels set as text (the `innerHTML` scan passes).
@@ -429,6 +454,8 @@ No test calls Azure, Microsoft Entra or a real `az`. Every Azure test uses `fake
   stop; GitHub and PAT behaviour are unchanged; plan and review with `security-and-hardening` and the
   `security-auditor` agent (`ado_*.py` and `git_auth.py` are token code, and the work runs an external program for a
   credential).
+- **Also always:** a run on an `az_cli` repository denies Claude the six `az` rules of C8 (best effort; the playbook
+  says Codex has none and a script can still call `az`).
 - **Ask first:** passing any config value to `az` (a tenant, a subscription); keeping the token anywhere but process
   memory; retrying a failed request with a new token; a new config key, event or stop kind; any change to the engine
   floor.
@@ -447,6 +474,8 @@ No test calls Azure, Microsoft Entra or a real `az`. Every Azure test uses `fake
       when `expires_on` is missing.
 - [ ] A lapsed sign-in stops a run `blocked` on a forge call with "run `az login`", and is an event on a tracker call.
 - [ ] The Integrations panel offers "Azure CLI sign-in", stores nothing for it, and leaves a stored PAT alone.
+- [ ] A Claude session in a run on an `az_cli` repository carries the six `az` deny rules, and one on any other
+      repository carries none of them.
 - [ ] The widened `token` source's four obligations (the connections Settings field, `validate`,
       `test_config_edit.py`, playbook §14), version bump, `CHANGELOG.md` line; `uvx ruff@0.17.4 check .` passes.
 
@@ -477,22 +506,16 @@ No test calls Azure, Microsoft Entra or a real `az`. Every Azure test uses `fake
 | D10 | `doctor` adds an `ado az` row (on `PATH`, `az account show --output none`) before `ado token`, and rewords the refusal rows for an account instead of a PAT scope; it runs `get-access-token` once. |
 | D11 | A PAT is never sent as a Bearer token: `azure_test` refuses a pasted PAT and `azure_token` refuses to store one for an `az_cli` connection, both before any request. |
 | D12 | No config key, event, route, state field or stop kind is added; `token`'s value set widens, and its four obligations ride on the existing `azure_devops.connections` entries. |
+| D13 | In a run whose repository's connection is `az_cli`, the runner adds `Bash(az account get-access-token*)`, `Bash(az rest*)`, `Bash(az devops*)`, `Bash(az repos*)`, `Bash(az boards*)` and `Bash(az pipelines*)` to the Claude deny rules (after `RUNNER_ONLY_DENY`); other `az` commands stay allowed. The rules are best effort (a script or a wrapper can still call `az`) and Codex has none; the playbook says so. The run's connection reaches the agent call as a boolean `deny_az` (C8). Rejected: denying `Bash(az *)` (breaks a project's own Bicep or deployment work) and no rule (leaves the Azure proposal's "Never: let an agent call Azure DevOps" unprotected). (Q1) |
 
 ## Open Questions
 
-- **Q1 — Deny `az` to agents in a run (kind: boundary; proposal "Boundaries": "Never: let an agent call Azure DevOps").**
-  A9 never puts the token in an agent's environment, but an agent's `HOME` holds `az`'s sign-in cache, so an agent
-  with a shell could run `az account get-access-token` (or `az repos …`) itself. Today `agents.RUNNER_ONLY_DENY` is
-  `("Bash(gh *)",)` for every run. A deny rule is best effort (a script can still call `az`), and some projects'
-  agents use `az` for their own work (Bicep, deployments), so a blanket rule could break them. Options:
-  - **A (recommended):** for a run whose repository's connection is `az_cli`, the runner adds
-    `Bash(az account get-access-token*)`, `Bash(az rest*)`, `Bash(az devops*)`, `Bash(az repos*)`,
-    `Bash(az boards*)` and `Bash(az pipelines*)` to the Claude deny rules; other `az` commands stay allowed; the
-    playbook says the rules are best effort and that Codex has no deny rules. This changes `agents.py` (a
-    security-overlay path).
-  - **B:** deny `Bash(az *)` in every run whose repository's connection is `az_cli`.
-  - **C:** add no deny rule; the playbook says an agent can use the person's own `az` sign-in, as it can their other
-    tools.
+None.
+
+**Resolved (2026-12-12, grilling, each as recommended)**
+- **Q1 — Deny `az` to agents in a run.** Option A: for an `az_cli` repository's runs, deny the six `az` rules that reach
+  Azure DevOps or print a token, and leave other `az` commands allowed; best effort, Codex has no deny rules (D13,
+  section 6, contract C8, the Boundaries, the testing strategy and the success criteria).
 
 **Resolved (2026-12-12, API review)**
 - Checked C1–C7 against the code they extend (`integrations.Connection`/`parse_connections`, `ado_auth._source`/
@@ -501,10 +524,10 @@ No test calls Azure, Microsoft Entra or a real `az`. Every Azure test uses `fake
   the reused conventions (the routes' `{"error": <fixed text>}` body, their status codes and refusal order, `Check`
   rows). No other spec needs anything from issue-163. No new question: the contracts were made exact in place (the
   `_source` label and the four reasons, the refusal order of `azure_test` and `azure_token`, `az_signed_in`'s results,
-  `_ado_refusal`'s `az` keyword, the doctor row texts, the validate call) without changing a decision. Q1 stays open.
+  `_ado_refusal`'s `az` keyword, the doctor row texts, the validate call) without changing a decision. Q1 was still open then; it is resolved above (D13, C8).
 
 ## Next step
 
-A human approves this spec (`Status: proposed` → `approved`) after answering Q1, then `writing-plans`. The work
-touches the security overlay's paths (`ado_*.py`, `git_auth.py`, and `agents.py` if Q1 is A or B) and runs an external
+A human approves this spec (`Status: proposed` → `approved`), then `writing-plans`. The work
+touches the security overlay's paths (`ado_*.py`, `git_auth.py` and `agents.py`) and runs an external
 program for a credential, so the plan adds `security-and-hardening` and the review uses the `security-auditor` agent.
