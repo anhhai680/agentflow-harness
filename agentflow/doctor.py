@@ -313,13 +313,29 @@ def ado_needed_scopes(hosts: Hosts) -> tuple[str, ...]:
     return tuple(scopes)
 
 
-def _ado_refusal(name: str, exc: BaseException, scope: str = "") -> Check:
+def _az_org_fix(org: str) -> str:
+    """The fix for an `az_cli` connection whose organization refused the signed-in account's token."""
+    return (f"the signed-in account cannot use organization {org}: run `az login --tenant <the organization's tenant>` or "
+            "`az account set`, or ask an administrator to add your account")
+
+
+def _az_scope_fix(scope: str, project: str | None) -> str:
+    """The fix for an `az_cli` connection whose account may not use `scope` (in `project`, when the connection names one)."""
+    return f"ask a project administrator for access to {scope}" + (f" in {project}" if project else "")
+
+
+def _ado_refusal(name: str, exc: BaseException, scope: str = "", az: bool = False) -> Check:
     """The row for a refused call, from the kind of the `AdoError` and never its reply: a missing scope or an expired
-    token, a policy, or anything else (a warning: the network or the host, not the token)."""
+    token, a policy, or anything else (a warning: the network or the host, not the token). With `az` (an `az_cli`
+    connection) an `auth` refusal names the signed-in account, and the caller fills in the place (`_az_org_fix`,
+    `_az_scope_fix`), because this has no connection."""
     kind = getattr(exc, "kind", "")
     if kind == "policy":
         return Check(name, "fail", "an organization or tenant policy refused the token",
                      "ask the organization's administrator about its PAT policy (global, full-scoped and lifespan limits)")
+    if kind == "auth" and az:
+        detail = f"the signed-in account may not use {scope}" if scope else str(exc)
+        return Check(name, "fail", detail, "run `az login`, then run doctor again")
     if kind == "auth" and scope:
         return Check(name, "fail", f"missing the {scope} scope",
                      f"make a token with the {scope} scope and save it again in Your settings → Integrations")
@@ -335,7 +351,9 @@ def ado_valid_row(conn: Connection, token: str) -> Check:
     try:
         ado_http.request(conn, token, "GET", ["connectionData"], project=False)
     except ado_http.AdoError as exc:
-        return _ado_refusal("ado token valid", exc)
+        az = conn.token == integrations.AZ_CLI
+        row = _ado_refusal("ado token valid", exc, az=az)
+        return replace(row, fix=_az_org_fix(conn.org)) if az and getattr(exc, "kind", "") == "auth" else row
     return Check("ado token valid", "ok", "Azure DevOps accepts the token")
 
 
@@ -360,7 +378,10 @@ def ado_scope_rows(conn: Connection, token: str, scopes: Sequence[str], repo_nam
         try:
             _probe(conn, token, scope, repo_name)
         except ado_http.AdoError as exc:
-            row = _ado_refusal("ado scopes", exc, scope)
+            az = conn.token == integrations.AZ_CLI
+            row = _ado_refusal("ado scopes", exc, scope, az)
+            if az and getattr(exc, "kind", "") == "auth":
+                row = replace(row, fix=_az_scope_fix(scope, conn.project))
             rows.append(row if row.status == "fail" else replace(row, detail=f"{scope}: {row.detail}"))
         else:
             rows.append(Check("ado scopes", "ok", f"{scope} scope ok"))
@@ -378,23 +399,30 @@ def _scrubbed(text: str, token: str) -> str:
 def _git_auth_row(conn: Connection, token: str, repo: Path) -> Check:
     """`ado git auth`: `git ls-remote origin HEAD` with prompts off. With `git_auth: pat` the token reaches git through
     its environment (`ado_auth.git_env`), never argv."""
-    from agentflow import ado_auth
+    from agentflow import ado_auth, ado_http
 
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     if conn.git_auth == "pat":
         env.update(ado_auth.git_env(conn, token))
+        if ado_http._seam_port() is not None:  # the test seam: the header's scope is the seam's URL, as git_auth's is
+            env["GIT_CONFIG_KEY_0"] = f"http.{ado_http.base_url(conn)}.extraheader"
     code, output = run_bounded(["git", "ls-remote", "origin", "HEAD"], repo, env)
     if code == 0:
         return Check("ado git auth", "ok", f"git reads origin ({conn.git_auth})")
     detail = "timed out" if code is None and output == "timed out" else (_last_line(_scrubbed(output, token)) or f"exit {code}")
-    fix = ("sign in with your git credential manager, or set `git_auth: pat` on this connection"
-           if conn.git_auth == "credential_manager" else "check that the token has the Code scope and that origin is right")
+    if conn.git_auth == "credential_manager":
+        fix = "sign in with your git credential manager, or set `git_auth: pat` on this connection"
+    elif conn.token == integrations.AZ_CLI:
+        fix = "run `az login`, and check that your account can read the repository"
+    else:
+        fix = "check that the token has the Code scope and that origin is right"
     return Check("ado git auth", "fail", f"git could not read origin: {detail}", fix)
 
 
 def _source_label(conn: Connection) -> str:
-    """How a row names the token's source: `keychain`, `file`, `env:NAME`; anything else (never a value) is unnamed."""
-    if conn.token in ("keychain", "file") or re.fullmatch(r"env:[A-Z_][A-Z0-9_]{0,63}", conn.token):
+    """How a row names the token's source: `keychain`, `file`, `az_cli`, `env:NAME`; anything else (never a value) is
+    unnamed."""
+    if conn.token in ("keychain", "file", integrations.AZ_CLI) or re.fullmatch(r"env:[A-Z_][A-Z0-9_]{0,63}", conn.token):
         return conn.token
     return "its configured source"
 
@@ -420,14 +448,29 @@ def _ado_checks(cfg: Config, repo: Path) -> list[Check]:
         return [*rows, Check("ado connection", "fail", integrations.NO_CONNECTION_LINE,
                              "add a connection in Your settings → Integrations")]
     where = conn.org + (f"/{conn.project}" if conn.project else "")
-    rows.append(Check("ado connection", "ok", f"{where}, token in {_source_label(conn)}, git auth {conn.git_auth}"))
+    az = conn.token == integrations.AZ_CLI
+    source = "from the Azure CLI sign-in (az_cli)" if az else f"in {_source_label(conn)}"
+    rows.append(Check("ado connection", "ok", f"{where}, token {source}, git auth {conn.git_auth}"))
     from agentflow import ado_auth
 
+    if az:
+        try:
+            signed_in = ado_auth.az_signed_in(conn)
+        except ado_auth.AdoAuthError as exc:
+            return [*rows, Check("ado az", "fail", "az is not on PATH", exc.fix)]
+        if not signed_in:
+            return [*rows, Check("ado az", "fail", "az is not signed in",
+                                 "run `az login` (add --allow-no-subscriptions for an account with no Azure subscription)")]
+        rows.append(Check("ado az", "ok", "az is signed in"))
     try:
         token = ado_auth.token(conn)
     except ado_auth.AdoAuthError as exc:
         return [*rows, Check("ado token", "fail", str(exc), exc.fix)]
-    rows.append(Check("ado token", "ok", f"found in {_source_label(conn)}"))
+    if az and ado_auth.last_expiry_known(conn) is False:
+        rows.append(Check("ado token", "warn", "az prints no expires_on, so the token is fetched again for every call",
+                          "update the Azure CLI (`az upgrade`)"))
+    else:
+        rows.append(Check("ado token", "ok", "fetched from the Azure CLI sign-in" if az else f"found in {_source_label(conn)}"))
     valid = ado_valid_row(conn, token)
     rows.append(valid)
     if valid.status != "ok":

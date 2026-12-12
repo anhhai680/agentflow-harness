@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import stat
 import subprocess
 from pathlib import Path
 
+import fake_az
 import pytest
 import yaml
 from conftest import user_config_file
+from fake_ado import AZ_SENTINEL
 
 from agentflow import boards_sync, doctor, flow, graph_build, graph_parse, graph_store, keepawake, layers, pack
 from agentflow.config import AzureBoardsPolicy, load_config
@@ -918,7 +921,7 @@ def ado(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     def serve(argv, cwd, env=None):
         seen.append((list(argv), env))
         if argv[:2] == ["git", "ls-remote"]:
-            argv = [*argv[:2], str(bare), *argv[3:]]
+            argv = [*argv[:2], fake.git_remote, *argv[3:]]
         return real(argv, cwd, env)
 
     monkeypatch.setattr(doctor, "run_bounded", serve)
@@ -930,6 +933,7 @@ def ado(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         fake.reply("GET", "/contoso/Fabrikam/_apis/build/builds", 200, {"value": []})
         fake.reply("POST", "/contoso/Fabrikam/_apis/wit/wiql", 200, {"workItems": []})
         fake.ls_remote = seen
+        fake.git_remote = str(bare)  # where `git ls-remote origin` is pointed; a test may serve a remote and set it
         fake.board = fake.boards()  # the Boards routes (types, states, permission evaluation): `ado boards` reads them
         yield fake
 
@@ -1024,6 +1028,156 @@ def test_doctor_git_auth_failure_names_the_way_out(tmp_cfg, repo, ado, monkeypat
     row = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}["ado git auth"]
     assert row.status == "fail" and fix in row.fix and "Authentication failed" in row.detail
     assert not fake_ado.leaks(row.detail, row.fix)
+
+
+# ---------------------------------------------------------------- `token: az_cli` (issue-163, Task 4)
+
+
+def _az_user(git_auth: str = "credential_manager") -> None:
+    _user("github:\n  enabled: true\nazure_devops:\n  enabled: true\n  connections:\n"
+          f"    - url: https://dev.azure.com/contoso/Fabrikam\n      token: az_cli\n      git_auth: {git_auth}\n")
+
+
+@pytest.fixture
+def az(ado, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The `ado` fixture with an `az_cli` connection, the fake `az` signed in (its token is `AZ_SENTINEL`) and a REST
+    fake that answers 401 to any other `Authorization` header."""
+    _az_user()
+    ado.require_auth(f"Bearer {AZ_SENTINEL}")
+    return fake_az.install(monkeypatch, tmp_path / "azcfg")
+
+
+def _az_conn():
+    from agentflow.integrations import Connection
+
+    return Connection(index=0, org="contoso", project="Fabrikam", origin="https://dev.azure.com", token="az_cli",
+                      git_auth="credential_manager")
+
+
+def _no_leaks(rows: list[Check], ado) -> None:
+    assert not fake_ado.leaks([c.detail for c in rows], [c.fix for c in rows],
+                              [(r["path"], r["query"], r["body"]) for r in ado.requests])
+
+
+def _get_access_tokens(az) -> int:
+    return sum(1 for call in az.calls() if "get-access-token" in call["argv"])
+
+
+def test_ado_az_rows_signed_in(tmp_cfg, repo, ado, az):
+    rows = _ado(_rows(tmp_cfg, repo))
+    assert rows[:4] == [
+        Check("ado connection", "ok", "contoso/Fabrikam, token from the Azure CLI sign-in (az_cli), git auth credential_manager"),
+        Check("ado az", "ok", "az is signed in"),
+        Check("ado token", "ok", "fetched from the Azure CLI sign-in"),
+        Check("ado token valid", "ok", "Azure DevOps accepts the token")]
+    assert [c.status for c in rows] == ["ok"] * len(rows)
+    assert ado.requests and {r["headers"]["authorization"] for r in ado.requests} == {f"Bearer {AZ_SENTINEL}"}
+    _no_leaks(rows, ado)
+
+
+def test_ado_az_missing(tmp_cfg, repo, ado, az, monkeypatch):
+    real = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name == "az" else real(name, *a, **k))
+    rows = _ado(_rows(tmp_cfg, repo))
+    assert [c.name for c in rows] == ["ado connection", "ado az"]
+    assert rows[1] == Check("ado az", "fail", "az is not on PATH",
+                            "Install the Azure CLI (`az`) so it is on PATH, or set the connection for contoso to keychain, "
+                            "file or env:NAME.")
+    assert ado.requests == [] and az.calls() == []
+    _no_leaks(rows, ado)
+
+
+def test_ado_az_signed_out(tmp_cfg, repo, ado, az):
+    az.script([{"reply": {"accessToken": AZ_SENTINEL}}], show_exit=1)
+    rows = _ado(_rows(tmp_cfg, repo))
+    assert [c.name for c in rows] == ["ado connection", "ado az"]
+    assert rows[1] == Check("ado az", "fail", "az is not signed in",
+                            "run `az login` (add --allow-no-subscriptions for an account with no Azure subscription)")
+    assert ado.requests == [] and _get_access_tokens(az) == 0
+    _no_leaks(rows, ado)
+
+
+def test_ado_token_warns_without_expires_on(tmp_cfg, repo, ado, az):
+    az.script([{"reply": {"accessToken": AZ_SENTINEL, "tokenType": "Bearer"}}])
+    rows = _ado(_rows(tmp_cfg, repo))
+    by_name = {c.name: c for c in rows}
+    assert by_name["ado token"] == Check("ado token", "warn", "az prints no expires_on, so the token is fetched again for every "
+                                         "call", "update the Azure CLI (`az upgrade`)")
+    assert by_name["ado token valid"].status == "ok" and "ado scopes" in by_name and "ado git auth" in by_name
+    _no_leaks(rows, ado)
+
+
+def test_ado_token_fails_with_the_az_text(tmp_cfg, repo, ado, az):
+    az.script([{"exit": 1, "stderr": AZ_SENTINEL}])
+    rows = _ado(_rows(tmp_cfg, repo))
+    assert [c.name for c in rows] == ["ado connection", "ado az", "ado token"]
+    assert rows[2].status == "fail" and rows[2].detail == (
+        "Azure DevOps token for organization contoso (the Azure CLI sign-in): the Azure CLI could not give a token.")
+    assert "az login" in rows[2].fix
+    assert ado.requests == []
+    _no_leaks(rows, ado)
+
+
+def test_one_get_access_token_per_doctor(tmp_cfg, repo, ado, az):
+    rows = _ado(_rows(tmp_cfg, repo))
+    assert len(rows) > 4 and _get_access_tokens(az) == 1
+
+
+def test_ado_token_valid_refused_names_the_tenant(tmp_cfg, repo, ado, az):
+    ado.reply("GET", "/contoso/_apis/connectionData", 401, {"message": "no"})
+    ado._replies[("GET", "/contoso/_apis/connectionData")].pop(0)
+    rows = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}
+    assert rows["ado token valid"].status == "fail"
+    assert rows["ado token valid"].fix == (
+        "the signed-in account cannot use organization contoso: run `az login --tenant <the organization's tenant>` or "
+        "`az account set`, or ask an administrator to add your account")
+    assert doctor._az_org_fix("contoso") == rows["ado token valid"].fix
+    assert "ado scopes" not in rows
+
+
+def test_ado_scopes_account_wording(tmp_cfg, repo, ado, az):
+    method, path = SCOPE_PATHS["Code"]
+    ado.reply(method, path, 401, {"message": "no"})
+    ado._replies[(method, path)].pop(0)
+    rows = [c for c in _ado(_rows(tmp_cfg, repo)) if c.name == "ado scopes"]
+    failed = [c for c in rows if c.status == "fail"]
+    assert failed == [Check("ado scopes", "fail", "the signed-in account may not use Code",
+                            "ask a project administrator for access to Code in Fabrikam")]
+    assert doctor._az_scope_fix("Code", None) == "ask a project administrator for access to Code"
+    assert len(rows) == 3
+
+
+def test_ado_scopes_policy_keeps_its_text_for_az(tmp_cfg, repo, ado, az):
+    ado.reply("GET", "/contoso/_apis/connectionData", 403, {"message": "Restrict creation of global PATs"})
+    ado._replies[("GET", "/contoso/_apis/connectionData")].pop(0)
+    row = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}["ado token valid"]
+    assert row.status == "fail" and "policy" in row.detail and "PAT policy" in row.fix
+
+
+def _http_backend() -> bool:
+    done = subprocess.run(["git", "--exec-path"], capture_output=True, text=True)
+    return done.returncode == 0 and (Path(done.stdout.strip()) / "git-http-backend").exists()
+
+
+@pytest.mark.skipif(not _http_backend(), reason="git http-backend is not installed")
+@pytest.mark.parametrize("served_header", [f"Bearer {AZ_SENTINEL}", "Bearer SENTINELother.SENTINELother.SENTINELother"])
+def test_ado_git_auth_bearer(tmp_cfg, repo, ado, az, tmp_path, monkeypatch, served_header):
+    _az_user("pat")
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
+    bare = tmp_path / "bearer.git"
+    _git(tmp_path, "init", "-q", "--bare", str(bare))
+    ado.git_remote = ado.serve_git(bare, auth=served_header)
+    row = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}["ado git auth"]
+    if served_header == f"Bearer {AZ_SENTINEL}":
+        assert row == Check("ado git auth", "ok", "git reads origin (pat)"), row
+    else:
+        assert row.status == "fail"
+        assert row.fix == "run `az login`, and check that your account can read the repository"
+        assert not fake_ado.leaks(row.detail, row.fix)
+
+
+def test_source_label_names_az_cli():
+    assert doctor._source_label(_az_conn()) == "az_cli"
 
 
 def test_doctor_skips_gh_when_github_is_off_or_unneeded(tmp_cfg, repo, ado, tmp_path, monkeypatch):

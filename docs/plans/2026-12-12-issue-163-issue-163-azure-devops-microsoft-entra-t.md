@@ -260,7 +260,7 @@ Run: the Step 2 command. Expected: PASS. `uvx ruff@0.17.4 check .` → `All chec
 - Consumes: `ado_auth.az_signed_in`, `ado_auth.last_expiry_known`, `ado_auth.token` (Task 2); Bearer requests (Task 3).
 - Produces: C7. `_ado_refusal(name, exc, scope="", az=False) -> Check`. Two private pure helpers name the place, because `_ado_refusal` has no connection: `_az_org_fix(org: str) -> str` gives `"the signed-in account cannot use organization <org>: run `az login --tenant <the organization's tenant>` or `az account set`, or ask an administrator to add your account"`; `_az_scope_fix(scope: str, project: str | None) -> str` gives `"ask a project administrator for access to <scope> in <project>"` (without ` in <project>` when `project` is None). `_ado_refusal(az=True)` gives, for `auth` with a scope, detail `"the signed-in account may not use <scope>"`; `ado_valid_row` and `ado_scope_rows` pass `az=conn.token == integrations.AZ_CLI` and, for an `auth` refusal, `dataclasses.replace` the fix with the helper's text. `policy` and warn rows keep today's text.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Using `test_doctor.py`'s existing Azure fixtures (FakeAdo, user file) with the connection `token: az_cli` and the fake `az`:
 - `test_ado_az_rows_signed_in`: rows in order `ado connection` (detail `"contoso/Fabrikam, token from the Azure CLI sign-in (az_cli), git auth credential_manager"`), `ado az` ok `"az is signed in"`, `ado token` ok `"fetched from the Azure CLI sign-in"`, then `ado token valid` ok; every REST request carried `Bearer AZ_SENTINEL`.
@@ -276,20 +276,20 @@ Using `test_doctor.py`'s existing Azure fixtures (FakeAdo, user file) with the c
 - `test_pat_rows_unchanged`: the existing PAT doctor tests pass untouched (run, don't edit).
 - After each az test: `not leaks(rows, fake.requests' path/query/body)`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py -k "ado" --import-mode=prepend -q`
 Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 C7's row list in `_ado_checks`: for az_cli, the connection row's detail, then `az_signed_in` (its `no_az` `AdoAuthError` → the missing row with `exc.fix`; `False` → the signed-out row; both return early), then `token` (fail as today), then the warn row when `last_expiry_known(conn) is False` else the ok row, then the rows after as today. `_git_auth_row` picks the az fix for `az_cli` with `git_auth: pat`. `_source_label` accepts `integrations.AZ_CLI`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: the Step 2 command, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py --import-mode=prepend -q`. Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Check the Azure CLI sign-in in doctor for an az_cli connection`
+- [x] **Step 5: Commit**: `Check the Azure CLI sign-in in doctor for an az_cli connection`
 
 ---
 
