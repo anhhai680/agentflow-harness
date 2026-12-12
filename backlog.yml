@@ -422,6 +422,7 @@ items:
     status: done
     issue: 177
   - id: issue-182
+    plan: docs/plans/2026-12-12-issue-182-issue-182-config-py-move-the-validator-i.md
     spec: docs/specs/agentflow-issue-182.md
     title: "GitHub issue #182"
     status: ready
