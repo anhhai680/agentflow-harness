@@ -218,7 +218,8 @@ calls (PRs, CI, issues) are untouched: `GH_TOKEN` is never set for them (out of 
 
 `run_started` gains one additive field, `github_git_auth`: `github_auth.source_name(configured())` (`keychain`, `file`,
 `env`, `gh` or `none`; unset reads as `gh`), written only when GitHub is on and `origin` is a `github.com` HTTPS remote;
-otherwise the field is absent (D11). It is computed without reading a token or running `gh`. It never carries the
+otherwise the field is absent (D11). `pipeline.start` computes it with `git_auth.github_source(repo)` and passes it
+to `Run.create`'s new keyword `github_git_auth` (C2, C4). It is computed without reading a token or running `gh`. It never carries the
 token, its length, a prefix or an `env:` variable's name. `state.py`'s required fields for `run_started` are
 unchanged, and the reducer ignores the field.
 
@@ -261,42 +262,101 @@ probe that uses the user's own git setup).
 ### Contracts this module provides
 
 ```python
-# C1 — github_auth.py (actor; new)
+# C1 — github_auth.py (actor; new). Imported only by git_auth.py (after its GitHub switch check), config.py and
+#      doctor.py (section 2); never by run_env.py, state.py or pipeline.py. Writes no file and no os.environ.
 KEYCHAIN_SERVICE = "agentflow-github"
 KEYCHAIN_ACCOUNT = "github.com"          # macOS account; Linux attribute `host github.com`
 TOOL_TIMEOUT_S = 10                      # keychain tool
 GH_TIMEOUT_S = 5                         # gh auth token
 FILE_MAX_BYTES = 4096
-TOKEN = re.compile(r"[A-Za-z0-9_-]{1,255}")
-SOURCE = re.compile(r"keychain|file|gh|none|env:[A-Z_][A-Z0-9_]{0,63}")
+TOKEN = re.compile(r"[A-Za-z0-9_-]{1,255}")    # fullmatch, after one trailing "\n" is dropped
+SOURCE = re.compile(r"keychain|file|gh|none|env:[A-Z_][A-Z0-9_]{0,63}")   # fullmatch; config.py's validate uses it
+SOURCE_NAMES = ("keychain", "file", "env", "gh", "none")   # every value source_name can return
 GH_ENV_PASS = ("PATH", "HOME", "GH_CONFIG_DIR", "XDG_CONFIG_HOME", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")
+DEFAULT_SCOPE = "https://github.com/"
 
-class GitHubAuthError(HostError):
+class GitHubAuthError(forge.HostError):              # the shape of ado_auth.AdoAuthError
+    def __init__(self, kind: str, fix: str, message: str) -> None: ...
     kind: str   # missing | empty | malformed | refused_file | no_tool | tool_failed | no_gh
     fix: str    # one line; names the source, never a value
+    # str(err) == "GitHub token for git over HTTPS (<source_label>): <reason>."
 
 def token_file() -> Path: ...                         # <user state root>/secrets/github.token
-def configured() -> str | None: ...                   # the user file's github.token; None when unset
-def token(source: str | None) -> str | None: ...      # None: unset-and-no-gh, or `none`; raises for an explicit source
-def source_name(source: str | None) -> str: ...       # keychain | file | env | gh | none   (pure)
-def forget() -> None: ...                             # empty the in-memory cache
-def git_env(token: str, index: int = 0, scope: str = "https://github.com/") -> dict[str, str]: ...   # pure
+def configured() -> str | None: ...
+    # The user file's github.token, a SOURCE fullmatch, or None when unset. Raises GitHubAuthError("malformed")
+    # naming the key (never the value) for any other value, and layers.LayerError for an unreadable user file.
+def token(source: str | None) -> str | None: ...
+    # `source` is a configured() result. Returns the token, or None for `none` and for unset when `gh` gives
+    # nothing for any reason (no gh, non-zero exit, timeout, empty or malformed output). Raises GitHubAuthError for
+    # an explicit source (`keychain`, `file`, `gh`, `env:NAME`) that gives no valid token. Never falls back.
+def source_label(source: str | None) -> str: ...      # pure: "the keychain (agentflow-github)" | "the token file
+    # github.token" | "the environment variable NAME" | "gh auth token" (gh and unset) | "no source" (none)
+def source_name(source: str | None) -> str: ...       # pure: a SOURCE_NAMES member; unset is "gh", env:NAME is "env"
+def forget() -> None: ...                             # empty the in-memory cache (D2); never raises
+def seam_scope() -> str | None: ...
+    # "http://127.0.0.1:<port>/" when AGENTFLOW_TESTING == "1" and AGENTFLOW_GITHUB_GIT_BASE is exactly that form
+    # with a port 1..65535 (D9); None otherwise. Reads os.environ only.
+def git_env(token: str, index: int = 0, scope: str = DEFAULT_SCOPE) -> dict[str, str]: ...   # pure; exactly:
+    # {"GIT_CONFIG_COUNT": str(index + 1),
+    #  f"GIT_CONFIG_KEY_{index}": f"http.{scope}.extraheader",
+    #  f"GIT_CONFIG_VALUE_{index}": "Authorization: Basic " + b64encode(f"x-access-token:{token}")}
 
 # C2 — git_auth.py
-def env_for(repo: Path) -> dict[str, str]: ...        # + the GitHub branch (section 3); Azure unchanged
-def redact(text: str, env: Mapping[str, str]) -> str: ...   # + GitHub header forms, no ado_* import for them
-def explain(text: str, env: Mapping[str, str]) -> str: ...  # new (section 4); may call github_auth.forget()
-GITHUB_REJECTED_LINE: str                              # section 4's texts, with {label} and {source}
-GITHUB_NO_TOKEN_LINE: str
+def env_for(repo: Path) -> dict[str, str]: ...
+    # Azure branch first, unchanged; the GitHub branch only when Remote.parse(origin).host == forge.GITHUB
+    # (section 3), with scope seam_scope() or DEFAULT_SCOPE. Raises gitops.GitError, chained from the cause
+    # (`raise … from exc`), for: an unreadable user file (LayerError; the text is the error's), a malformed
+    # github.token (configured()), a bad GIT_CONFIG_COUNT (GIT_CONFIG_COUNT_LINE), and a GitHubAuthError from
+    # token(); for the last two GitHub ones the text is f"{exc} {exc.fix}".
+def redact(text: str, env: Mapping[str, str]) -> str: ...
+    # + GitHub entries: a GIT_CONFIG_VALUE_<n> starting "Authorization: Basic " whose base64 decodes to
+    # "x-access-token:<secret>"; scrubs the base64, the decoded form and <secret> with plain replacement, and imports
+    # no ado_* module for them. An entry that decodes to ":<pat>" keeps the Azure path (ado_http.redact).
+def explain(text: str, env: Mapping[str, str]) -> str: ...
+    # New (section 4). Never raises. GitHub off, or the switches unreadable: `text` unchanged and github_auth is not
+    # imported. Otherwise, when a section 4 case matches: f"{line}\n{text}", where line is GITHUB_REJECTED_LINE or
+    # GITHUB_NO_TOKEN_LINE filled in; else `text` unchanged. "Carries the GitHub-scoped key" means a
+    # GIT_CONFIG_KEY_<n> equal to f"http.{DEFAULT_SCOPE}.extraheader" or f"http.{seam_scope()}.extraheader".
+    # The rejected case calls github_auth.forget().
+def github_source(repo: Path) -> str | None: ...
+    # For run_started (C4): None when GitHub is off, the switches are unreadable, or origin is not a github.com
+    # HTTPS remote; else github_auth.source_name(github_auth.configured()). Reads no token, runs no gh. Never
+    # raises: see OQ3 for a user file that cannot be read or a malformed value.
+GITHUB_REJECTED_LINE = ("GitHub refused the token from {label} (github.token: {source}); replace it there or check "
+                        "that it may read this repository. No other source was tried.")
+GITHUB_NO_TOKEN_LINE = ("No GitHub token for git over HTTPS (github.token: {source}): set `github.token` in your user "
+                        "config, or run `gh auth login`.")
+    # {label} = source_label(configured()); {source} = source_name(configured()) in the rejected line, and in the
+    # no-token line source_name, or "unset" when configured() is None; "unknown" when the user file cannot be read
+    # or the value is malformed.
 
-# C3 — layers.USER_KEYS gains "github.token"; config_edit._PROTECTED_KEYS gains "github.token"
+# Callers of C2 (no new call site; section 5):
+#   gitops._scrubbed(text, env) == git_auth.explain(git_auth.redact(text, env or {}), env or {}); explain runs even
+#   when env is empty or None.
+#   claims._run: redact as today when env carries GIT_CONFIG_COUNT, then explain, on every call whose env came from
+#   claims._origin_env.
 
-# C4 — events: run_started gains `github_git_auth` (keychain | file | env | gh | none), optional; required fields
-#      unchanged
+# C3 — layers.USER_KEYS gains "github.token"; config_edit._PROTECTED_KEYS gains "github.token"; not in
+#      USER_FIELD_KEYS (G2). validate (section 1) reports at the path "github.token"; no message echoes the value.
+#      The keychain-tool error reuses _Validator.keychain_tool's rule (`security` on darwin, else `secret-tool`).
 
-# C5 — doctor: one Check named "github git auth" (ok | fail), section 8
+# C4 — events: run_started gains `github_git_auth`, a SOURCE_NAMES member, optional (absent when github_source is
+#      None); required fields unchanged; the reducer ignores it.
+#      state.Run.create(..., *, github_git_auth: str | None = None): emitted only when not None. Only pipeline.start
+#      passes it (git_auth.github_source(repo)); the retro, ask and pr_sync records pass nothing, so state.py never
+#      imports git_auth.
 
-# C6 — run_env.floor_names also drops the variable `github.token: env:NAME` names
+# C5 — doctor: _github_git_auth_row(repo: Path) -> Check | None, appended by run_checks right after the "remote"
+#      row; None (no row) unless GitHub is on and origin is a github.com HTTPS remote. Check name "github git auth":
+#        ok:   "git reads origin (token from <source_name>)" | "git reads origin (no token)"
+#        fail: "git could not read origin: <detail>" where <detail> is explain's line when explain added one, else
+#              _last_line of the redacted output; fix names github.token and `gh auth login`.
+#              A GitError whose __cause__ is a GitHubAuthError: detail str(cause), fix cause.fix.
+#        fail: "git could not read origin: timed out" for a timeout, as the Azure row.
+
+# C6 — run_env._load_connection_env_names also returns NAME when the user file's raw github.token fullmatches
+#      "env:[A-Z_][A-Z0-9_]{0,63}", whatever the GitHub switch (as Azure's connection names ignore the Azure switch),
+#      without importing github_auth; so floor_names drops it. TOKEN_FLOOR is unchanged (D3).
 ```
 
 ### Contracts this module needs
@@ -308,8 +368,9 @@ GITHUB_NO_TOKEN_LINE: str
 - `git_auth.GIT_CONFIG_COUNT_LINE`, `_COUNT`, `_VALUE`; `gitops.NETWORK`, `_origin_env`, `_scrubbed`, `GitError`;
   `claims._run`, `_origin_env`, `_detail`, `Unreachable`.
 - `ado_auth._read_file`'s and `_run`'s rules (copied, not imported: with Azure off nothing of Azure DevOps loads).
-- `doctor.run_bounded`, `doctor.Check`, `doctor._last_line`; `run_env._connection_env_names`/`floor_names`;
-  `state.Run.create`'s `run_started` emit.
+- `doctor.run_bounded`, `doctor.Check`, `doctor._last_line`, `doctor.run_checks`, `doctor._remote_check`;
+  `run_env._load_connection_env_names`/`_connection_env_names`/`floor_names`; `state.Run.create`'s `run_started`
+  emit; `pipeline.start`; `config._Validator.keychain_tool`'s platform rule.
 
 No other spec's "Contracts this module needs" names issue-177.
 
@@ -470,6 +531,17 @@ No test calls GitHub, a real keychain or a real `gh`: `gh` is `tests/bin/gh`, th
     should have its `origin` updated.
   - B: add a fourth scoped entry, `http.https://github.com/.followRedirects=false`, to the GitHub variables, so a
     redirect fails instead of being followed (a renamed repository's `origin` then fails until it is updated).
+- **OQ3 — `run_started` when `github.token` cannot be read (API review).** Section 7 and D11 say the field holds the
+  configured source's name, and C4 lists only `keychain | file | env | gh | none`. Neither says what
+  `git_auth.github_source` (C2) gives, or whether the run starts at all, when the user file cannot be read
+  (`layers.LayerError`) or its `github.token` is malformed (`configured()` raises). Section 4's `explain` already
+  names that source `unknown`. In either case the run's first `origin` call raises `GitError` anyway (C2, `env_for`).
+  - **A (recommended):** the run starts as today; `github_source` returns `"unknown"`, which joins `SOURCE_NAMES`
+    for the event only (never `source_name`'s result). The log records that the source could not be read, and the
+    first `origin` call stops the run with the `GitError` that names the key.
+  - B: the run starts and the field is absent, as for a non-GitHub `origin`.
+  - C: `pipeline.start_refusal` refuses the start (nothing created) with the error that names `github.token`, like a
+    parked host.
 
 ## Next step
 
