@@ -209,10 +209,10 @@ A run claims its backlog card with a ref on `origin`, so a second start on the s
 
 ### `azure-repos`: Run on Azure Repos
 With Azure DevOps switched on and a connection for the repository, runs open their PR on Azure Repos, link work items as `AB#N`, watch the build policies and complete the PR, all without `gh`.
-- **Files:** the user config's `azure_devops` switch and connections, and `git_auth: pat` for HTTPS pushes
+- **Files:** the user config's `azure_devops` switch and connections (a connection's `token` is `keychain`, `file`, `env:NAME` or `az_cli`, a Microsoft Entra token from the Azure CLI sign-in for organizations that restrict PATs), and `git_auth: pat` for HTTPS pushes
 - **GitHub:** none: the PR, its thread and its builds live on Azure Repos, and the description is cut to 4000 UTF-16 code units at a whole `## ` section with a pointer to the full text
-- **See it work:** `bin/agentflow doctor` has an integrations row that names the repository's forge and tracker, and an `ado merge method` row when Azure is on; a PR description over the limit ends with `Full description in the first comment.` (`pr_fit.py`), the comment that holds it whole.
-- **Code:** [forge_azure.py](../agentflow/forge_azure.py), [pr_fit.py](../agentflow/pr_fit.py), [git_auth.py](../agentflow/git_auth.py)
+- **See it work:** `bin/agentflow doctor` has an integrations row that names the repository's forge and tracker, and an `ado merge method` row when Azure is on, and, for a connection with `token: az_cli`, an `ado az` row (the Azure CLI is installed and signed in); a PR description over the limit ends with `Full description in the first comment.` (`pr_fit.py`), the comment that holds it whole.
+- **Code:** [forge_azure.py](../agentflow/forge_azure.py), [pr_fit.py](../agentflow/pr_fit.py), [git_auth.py](../agentflow/git_auth.py), [ado_auth.py](../agentflow/ado_auth.py)
 
 ### `vuln-lane`: Fix a vulnerable dependency
 The `vuln` lane takes a Dependabot alert or an advisory, proves the dependency is affected with a probe, fixes it, and puts a Security advisory section in the PR.

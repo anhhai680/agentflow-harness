@@ -457,14 +457,14 @@ Run: the Step 2 command, then those three files whole (the PAT tests must pass u
 - Modify: `docs/agentflow-playbook.md` (§14 `azure_devops.connections` line; §19 new part "Organizations that restrict PATs: `token: az_cli`"; §12 one entry), `docs/feature-map.md` (the Azure DevOps connections entry; no new id), `CLAUDE.md` and `ARCHITECTURES.md` (one sentence on A9 in the Azure DevOps paragraph), `docs/specs/agentflow-azure-devops-proposal.md` (A9 Rollout row "(shipped, 3.71)" and the "fetched per call batch" note), `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`
 - Test: `agentflow/tests/test_packaging.py`, `agentflow/tests/test_feature_map.py`, `agentflow/tests/test_invariants.py`
 
-- [ ] **Step 1: Write the docs** per spec section 9. §19's part covers `az login` (with `--tenant` and `--allow-no-subscriptions`), the current-tenant rule, the 5-minute reuse and `az upgrade` for a missing `expires_on`, `git_auth: pat` sending Bearer, a lapsed sign-in stopping a run `blocked` ("run `az login`", then `agentflow retry`), the six deny rules being best effort (a script can still call `az`; Codex has no deny rules), and how to delete a PAT left in the keychain (`security delete-generic-password -s agentflow-ado -a <org>` / `secret-tool clear service agentflow-ado org <org>`) or the token file (`<user state root>/secrets/ado-<org>.token`).
-- [ ] **Step 2: Changelog and version.** One `Added` line under `## [Unreleased]`; bump `pyproject.toml` and `ENGINE_VERSION` to `3.71` (or the next minor past `main`); rename `[Unreleased]` to `## [3.71] - <today>` and open a fresh empty `## [Unreleased]`. No engine prompt changed, so no `pack_fix.py` entry.
-- [ ] **Step 3: Run the checks**
+- [x] **Step 1: Write the docs** per spec section 9. §19's part covers `az login` (with `--tenant` and `--allow-no-subscriptions`), the current-tenant rule, the 5-minute reuse and `az upgrade` for a missing `expires_on`, `git_auth: pat` sending Bearer, a lapsed sign-in stopping a run `blocked` ("run `az login`", then `agentflow retry`), the six deny rules being best effort (a script can still call `az`; Codex has no deny rules), and how to delete a PAT left in the keychain (`security delete-generic-password -s agentflow-ado -a <org>` / `secret-tool clear service agentflow-ado org <org>`) or the token file (`<user state root>/secrets/ado-<org>.token`).
+- [x] **Step 2: Changelog and version.** One `Added` line under `## [Unreleased]`; bump `pyproject.toml` and `ENGINE_VERSION` to `3.71` (or the next minor past `main`); rename `[Unreleased]` to `## [3.71] - <today>` and open a fresh empty `## [Unreleased]`. No engine prompt changed, so no `pack_fix.py` entry.
+- [x] **Step 3: Run the checks**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS. Then `bin/agentflow validate` → `0 warnings`; `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 4: Commit**: `Document token: az_cli and release 3.71`
+- [x] **Step 4: Commit**: `Document token: az_cli and release 3.71`
 
 ---
 

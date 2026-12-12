@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.71] - 2026-12-12
+
+### Added
+
+- `token: az_cli` for an Azure DevOps connection, for organizations that restrict PATs: the runner gets a short-lived Microsoft Entra token from `az account get-access-token`, keeps it in memory only until 5 minutes before it expires, sends it as `Authorization: Bearer` (also for `git_auth: pat`), and stores nothing. `doctor` gains an `ado az` row, the Integrations panel offers "Azure CLI sign-in" with no PAT field, a lapsed sign-in stops a run `blocked` with "run `az login`", and an `az_cli` repository's Claude runs are denied the Azure DevOps and token-printing `az` commands (best effort) (#163).
+
 ## [3.70] - 2026-12-12
 
 ### Added
