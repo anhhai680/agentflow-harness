@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.77] - 2026-12-13
+
+### Fixed
+
+- Azure DevOps: `connectionData` (the `ado token valid` doctor row, the Boards display name, the Repos user id) is now asked with `api-version=7.1-preview.1`, the only version the endpoint serves; plain `7.1` was a 400 that read as "a reply agentflow refuses to use" (issue 186).
+
 ## [3.76] - 2026-12-12
 
 ### Added

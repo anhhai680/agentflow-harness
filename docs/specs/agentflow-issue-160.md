@@ -564,7 +564,7 @@ path segments `ado_http` quotes):
 | newest comments | `GET wit/workItems/{N}/comments` | `7.1-preview.4` | `$top=20`, `order=desc` |
 | post a comment | `POST wit/workItems/{N}/comments` | `7.1-preview.4` | `{"text": …}` (HTML, no `format` query, D16) |
 | edit a comment | `PATCH wit/workItems/{N}/comments/{id}` | `7.1-preview.4` | `{"text": …}` |
-| display name | `GET connectionData` (organization, `project=False`) | `7.1` | — (`authenticatedUser.providerDisplayName`) |
+| display name | `GET connectionData` (organization, `project=False`) | `7.1-preview.1` (preview only; plain `7.1` is a 400, issue 186) | — (`authenticatedUser.providerDisplayName`) |
 
 The relation op is `add /relations/-` with `{"rel": "Hyperlink", "url": <PR URL>}`. The web URL is
 `<base_url>/<project>/_workitems/edit/<N>`. Nothing else is called; nothing parsed from a reply becomes a path, a
