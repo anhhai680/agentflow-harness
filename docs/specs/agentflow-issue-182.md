@@ -162,12 +162,22 @@ files. No assertion changes.
 ### Contracts this module provides
 
 - **C1 — `agentflow.config_validate.validate(cfg: Config, repo: Path) -> list[Issue]`**: the same body, the same check
-  order and the same result as `config.validate` at `7f5171a2`.
-- **C2 — `agentflow.config_validate.validate_usage(cfg: Config) -> list[Issue]`**: unchanged (only `_Validator.usage`).
-- **C3 — `agentflow.config_validate.deprecation_notes(cfg: Config) -> list[Issue]`**: unchanged, with
-  `WORK_SOURCE_DEPRECATED` beside it.
-- **C4 — `agentflow.config`** no longer has the five names above, nor `_Validator` and the eleven helpers. Every
-  other public name in `config.py` is unchanged.
+  order and the same result as `config.validate` at `7f5171a2`. `repo` is still wrapped in `Path(repo)`, so a `str`
+  still works. Each `Issue` is `config.Issue(level, path, message, fixable)`, deduplicated in insertion order, as today.
+- **C2 — `agentflow.config_validate.validate_usage(cfg: Config) -> list[Issue]`**: unchanged. It builds
+  `_Validator(cfg, Path("."))` and runs only `usage()`, so it reads no repository (the governor relies on that).
+- **C3 — `agentflow.config_validate.deprecation_notes(cfg: Config) -> list[Issue]`** and
+  **`WORK_SOURCE_DEPRECATED: str`** (a `str.format` template with one `{kind}` field) are unchanged. Notes have level
+  `note` and never count toward `validate`'s warning total.
+- **C4 — `agentflow.config`** no longer has these four names (`validate`, `validate_usage`, `deprecation_notes`,
+  `WORK_SOURCE_DEPRECATED`), nor `_Validator` and the eleven helpers. No other module or test referenced the helpers or
+  `WORK_SOURCE_DEPRECATED` at `7f5171a2`. Every other name in `config.py` keeps its signature. `Issue` and
+  `ConfigError` stay in `config.py`, and callers still import them from there.
+- **C5 — the internal mixin contract (private, no new public name).** `_StepChecks`, `_LaneChecks` and `_HostChecks`
+  have no `__init__`. They use only the state that `_Validator.__init__` sets (`self.cfg: Config`, `self.repo: Path`,
+  `self.issues: list[Issue]`, `self.roles: set[str]`) and `_Validator`'s `add(level, path, message, fixable=False)` and
+  `error(path, message)`, plus methods of any mixin through `self`. Nothing outside `config_validate*.py` imports a
+  mixin or `config_validate_rules`.
 
 ### Contracts this module needs
 
@@ -278,6 +288,13 @@ agentflow/tests/test_config_validate.py → structural tests for the split (new)
 ## Open Questions
 
 None open.
+
+**Resolved (2026-12-13, API review)**
+- I checked C1–C4 against `config.py` at `7f5171a2` (the signatures at `:4433`, `:4446` and `:4455`, plus
+  `WORK_SOURCE_DEPRECATED` at `:4440` and `_Validator.__init__`/`add`/`error` at `:2139`). No other spec depends on
+  this module. The module has no routes, messages or data models. The only changes are precision edits: C4 now counts
+  four names (it said five), C1–C3 state the coercion and the levels, and C5 records the state the mixins share. No
+  decision changed and no new question came up.
 
 ## Next step
 
