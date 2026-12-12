@@ -27,8 +27,8 @@ map is in `docs/specs/agentflow-invariant-checks.md`, "Capability map"). It depe
 
 **What we build:**
 
-- A **revert rate per lane**, read from git only: for each finished run of the lane whose PR landed on
-  `origin/<fork_from>`, whether a later commit there reverted it within 30 days. `agentflow scorecard` and the
+- A **revert rate per lane**, read from git only: for each of the newest 100 settled finished runs of the lane whose PR
+  landed on `origin/<fork_from>`, whether a later commit there reverted it within 30 days. `agentflow scorecard` and the
   dashboard's Metrics tab show it, with the auto-merged PRs as their own figure.
 - A **revert-rate door**: a run of a listed lane whose lane is over `ci.max_revert_rate` (default `0.05`) or has fewer
   than 20 settled merged PRs only marks its PR ready, with the skip reason `revert_rate`.
@@ -104,7 +104,7 @@ from them, and no message text reaches an event, a view or a prompt.
 ### B. Which PR was reverted
 
 A **revert** is any commit reachable from `origin/<fork_from>` (not only first-parent: a revert PR may be merged with a
-merge commit) committed after the oldest counted merge, whose full message contains
+merge commit) committed after the oldest merge inside the horizon (§C), whose full message contains
 `This reverts commit <40 hex>` (git's own `revert` line, kept by GitHub's Revert button and by a squash of the revert
 PR). Every 40-hex sha after that phrase is read; nothing else is.
 
@@ -127,11 +127,21 @@ lane:
 - `merged`: counted runs (`reverted` + `clean` + `pending`); `settled`: `reverted` + `clean`; `reverted`; `pending`;
 - `rate`: `reverted / settled`, or none when `settled` is 0;
 - `auto_merged`: the same four counts for the runs whose log has a `pr_merged` event (the runner's own merge);
+- the counts are over the horizon below (the newest 100 settled runs), so `settled` is at most `HORIZON`;
 - `verdict`: `eligible` (`settled >= MIN_SETTLED` (20) and `rate <= ci.max_revert_rate`), `too_few`
-  (`settled < 20`), `over_bar` (`rate > ci.max_revert_rate`) or `unknown` (git could not be read, or the log hit
-  `LOG_MAX` before the oldest counted run).
+  (`settled < 20`), `over_bar` (`rate > ci.max_revert_rate`) or `unknown` (git could not be read, or the log or scan hit
+  `LOG_MAX` with fewer than `HORIZON` settled runs in reach).
 
-The rate counts every settled run of the lane since the first one (no trailing horizon in V1; see Open Questions).
+**The horizon.** The rate looks at the newest `HORIZON` (100) settled runs of the lane, ordered by merge time (run id
+breaks a tie), and no further back: `reverts.rate` keeps the runs from the newest back to the 100th newest settled one
+(`pending` runs between them included) and drops every older run from all the counts. A lane with fewer than 100 settled
+runs counts all of them. So a lane that has got worse loses its door within 100 PRs, and an old record cannot carry it.
+
+The log is read back to the oldest run's PR open time, at most `LOG_MAX` commits (§A). A run that landed before the oldest
+commit read is not judged and is dropped like an older one. If the log or the revert scan was cut at `LOG_MAX` and the
+reached part holds fewer than `HORIZON` settled runs, runs may have been lost to the cut, so the verdict is `unknown`
+(cause `CUT`); with 100 settled runs in reach, the cut loses nothing the horizon would keep, and the verdict is read
+normally. A lane therefore never stays `unknown` for good once it has 100 settled runs inside the last `LOG_MAX` commits.
 
 ### D. The two doors in `eligibility`
 
@@ -180,7 +190,7 @@ other reason. It is never a stop. `SKIP_REASONS` and the playbook §8 table gain
 
 Both go in `agentflow/defaults/config.yaml` under `ci:` with a comment, in `config.py`'s `CI_KEYS`/`CI_OPTIONAL` (and
 `CI_LISTS` for the list), in `config_edit._PROTECTED_KEYS`, in a `test_config_edit.py` case each, and in a playbook §14
-line each. `MIN_SETTLED`, `WINDOW_DAYS`, `LOG_MAX` and `PATCH_COMMITS_MAX` are engine constants in `reverts.py`, not
+line each. `MIN_SETTLED`, `HORIZON`, `WINDOW_DAYS`, `LOG_MAX` and `PATCH_COMMITS_MAX` are engine constants in `reverts.py`, not
 keys.
 
 Both keys are in `CI_OPTIONAL`, so a pack that writes its own `ci:` block may leave them out. A missing or `null`
@@ -203,7 +213,7 @@ helpers but not change these.
 ### Contracts this module provides
 
 **C1 — `agentflow/reverts.py` (pure: no file, no clock, no process).** Constants: `WINDOW_DAYS = 30`,
-`MIN_SETTLED = 20`, `LOG_MAX = 5000`, `PATCH_COMMITS_MAX = 50`, `DEFAULT_MAX_REVERT_RATE = 0.05`; outcomes
+`MIN_SETTLED = 20`, `HORIZON = 100`, `LOG_MAX = 5000`, `PATCH_COMMITS_MAX = 50`, `DEFAULT_MAX_REVERT_RATE = 0.05`; outcomes
 `REVERTED`, `CLEAN`, `PENDING` (`"reverted"`, `"clean"`, `"pending"`); verdicts `ELIGIBLE`, `TOO_FEW`, `OVER_BAR`,
 `UNKNOWN` (`"eligible"`, `"too_few"`, `"over_bar"`, `"unknown"`); unknown causes `UNREADABLE`, `CUT`
 (`"unreadable"`, `"cut"`); `REVERT_LINE` (the §Code style pattern). Records, all `@dataclass(frozen=True)`:
@@ -233,6 +243,7 @@ class Counted:
     run: str
     outcome: str       # REVERTED, CLEAN or PENDING
     auto: bool
+    ts: float          # the run's merge time (`Landed.merge_ts`), for the horizon's order
 
 class Counts:
     merged: int; settled: int; reverted: int; pending: int
@@ -247,6 +258,7 @@ class Rate:
     unknown: str           # "" unless verdict is UNKNOWN, then UNREADABLE or CUT
     bar: float             # the `ci.max_revert_rate` it was judged against
     minimum: int           # MIN_SETTLED
+    horizon: int           # HORIZON
 ```
 
 Functions:
@@ -265,8 +277,13 @@ Functions:
   reverted sha to the earliest committer time of a revert naming it.
 - `rate(lane: str, counted: Sequence[Counted], bar: float, *, listed: bool, unknown: str = "",
   minimum: int = MIN_SETTLED) -> Rate`: the §C verdict, first that holds: `UNKNOWN` when `unknown` is set, `TOO_FEW`
-  when `settled < minimum`, `OVER_BAR` when `rate > bar`, else `ELIGIBLE`. The counts are those of `counted` even
-  when the verdict is `UNKNOWN` (they may be partial).
+  when `settled < minimum`, `OVER_BAR` when `rate > bar`, else `ELIGIBLE`. It first applies `horizon(counted)`, so
+  the counts are those of the newest `HORIZON` settled runs, even when the verdict is `UNKNOWN` (they may be partial).
+- `horizon(counted: Sequence[Counted]) -> tuple[Counted, ...]`: sorts by `(ts, run)` newest first, and returns the
+  runs from the newest back to the `HORIZON`th settled one (`REVERTED` or `CLEAN`), `PENDING` runs between them
+  included; with fewer than `HORIZON` settled runs, all of `counted`. An older run is dropped, never reported.
+- `needs_more(counted: Sequence[Counted]) -> bool`: True when `counted` holds fewer than `HORIZON` settled runs, which
+  is when a cut log or scan makes the verdict `UNKNOWN` (the actor's test, C2).
 - `detail(rate: Rate) -> str`: the fixed text of `revert_rate` skips and the `validate` warning, built from the lane
   name, integers and the bar only:
   - `TOO_FEW`/`OVER_BAR`: `<lane>: <reverted> of <settled> settled merged PRs reverted (<pct>); needs <minimum>
@@ -279,7 +296,7 @@ Functions:
   ```json
   {"lane": "bug", "listed": true, "merged": 25, "settled": 21, "reverted": 1, "pending": 4, "rate": 0.047619,
    "auto_merged": {"merged": 6, "settled": 5, "reverted": 0, "pending": 1, "rate": 0.0},
-   "verdict": "eligible", "unknown": "", "bar": 0.05, "minimum": 20, "window_days": 30}
+   "verdict": "eligible", "unknown": "", "bar": 0.05, "minimum": 20, "horizon": 100, "window_days": 30}
   ```
 
   `rate` is `null` when `settled` is 0. It holds no sha, run id, URL, PR number or commit text: only the lane name,
@@ -294,13 +311,16 @@ Functions:
 - It reads `retro.finished_runs(repo, None)` (a run whose log cannot be read counts for nothing), keeps a run whose
   `pipeline` is a wanted lane and that §A turns into a `RunPr`, and reads git **once** for all wanted lanes through the
   hardened git helper (`guards.HARDENED` options), never fetching, never writing: the first-parent log of
-  `refs/remotes/origin/<project.fork_from>` (§A, at most `LOG_MAX`), the revert scan (§B, every commit reachable from
-  that ref committed after the oldest merge, also at most `LOG_MAX`), a run's `own` commits as
+  `refs/remotes/origin/<project.fork_from>` (§A, back to the oldest wanted run's PR open time, at most `LOG_MAX`), the
+  revert scan (§B, every commit reachable from that ref committed after the oldest merge inside the horizon, also at
+  most `LOG_MAX`; one read for all wanted lanes, from the oldest such merge of any of them), a run's `own` commits as
   `git rev-list --first-parent --no-merges --max-count=PATCH_COMMITS_MAX <base_sha>..<last pushed sha>` (the sync
   merges are first-parent merges, so the base's commits are left out), and `git patch-id --stable` only for rule 3's
   candidates.
 - It never raises. A missing ref or a failed log or scan read gives every wanted lane `unknown=UNREADABLE`; a log or
-  scan that stopped at `LOG_MAX` before reaching what it needed gives `unknown=CUT`; a failed `rev-list` or `patch-id`
+  scan that stopped at `LOG_MAX` gives a lane `unknown=CUT` only when `reverts.needs_more` holds for its runs judged
+  inside the reach (fewer than `HORIZON` settled); a lane with `HORIZON` settled runs in reach keeps its verdict, and the
+  runs older than the reach are dropped (§C); a failed `rev-list` or `patch-id`
   for one run only leaves that run without rule 3.
 - `bar` is `ci.max_revert_rate` (C1's default when missing or `null`); `listed` is `auto_merge.listed(cfg, lane)`.
 
@@ -343,14 +363,14 @@ before `eligibility`:
   the section follows the lanes' rows and the ramp (after `NO_BASELINE` when there is no baseline):
 
   ```
-  Revert rate (reverts within 30 days; a listed lane needs 20 settled at most 5.0%)
+  Revert rate (newest 100 settled merged PRs, reverts within 30 days; a listed lane needs 20 settled at most 5.0%)
     lane  listed  merged  settled  reverted  pending  rate  auto-merged            verdict
     bug   yes     25      21       1         4        4.8%  0 of 5 settled (0.0%)  eligible
   ```
 
   Columns are left-aligned to the widest cell; `rate` is `f"{x:.1%}"` or `-`; `auto-merged` is
   `<reverted> of <settled> settled (<pct or ->)`; `verdict` is the verdict, or `unknown (unreadable)`/`unknown (cut)`.
-  The header's numbers come from the first row's `window_days`, `minimum` and `bar`. An empty mapping prints the
+  The header's numbers come from the first row's `horizon`, `window_days`, `minimum` and `bar`. An empty mapping prints the
   header and `  (no merged PRs)`.
 
 **C6 — `agentflow scorecard`** (`flow.py`). Without `--freeze`, it passes
@@ -366,7 +386,7 @@ reachable with the dashboard's token, and the object carries only C1's fields.
 
 **C8 — The Metrics tab** (`dashboard_ui/metrics.js`). `renderScorecard(view)` appends, after the lanes' tables (and
 after the no-baseline note), `renderRevertRate(view.revert_rate)` when the key is present: an `h3` "Revert rate", a
-muted line with the window, the minimum and the bar, and a `table(...)` with the CLI's columns (`Lane`, `Listed`,
+muted line with the horizon, the window, the minimum and the bar, and a `table(...)` with the CLI's columns (`Lane`, `Listed`,
 `Merged`, `Settled`, `Reverted`, `Pending`, `Rate`, `Auto-merged`, `Verdict`), every cell through `el()`'s `text`;
 the verdict cell is `st-ok` for `eligible`, `st-bad` for `over_bar`, `muted` otherwise. An empty object shows
 `No merged PRs yet.`
@@ -509,13 +529,18 @@ def outcome(landed: Landed, reverts: Mapping[str, float], now: float) -> str:
    passes.
 10. `agentflow explain` output for the `python` fixture pack is byte-identical, `ruff` passes, and the portability
     gate passes.
+11. A lane with 120 settled merged PRs counts only the newest 100: with its 20 oldest all reverted and the newest 100
+    clean, its rate is 0 and its verdict `eligible`; with its newest 10 reverted, its rate is 10% and the verdict
+    `over_bar`. With the log cut at `LOG_MAX` and 100 settled runs in reach the verdict is read normally; with the cut
+    and 60 settled in reach it is `unknown` (cause `cut`).
 
 ## Out of scope (deferred)
 
 - **Revert PRs read from the host** (q1 B): `gh`'s `Reverts owner/repo#N` and Azure's revert PRs.
 - **Fix-forwards and partial hand reverts**: a later fix of the same code is not a revert in V1.
 - **"Reapply" commits**: a revert of a revert does not take the PR's revert back.
-- **A trailing horizon** for the rate (only the newest N settled PRs), unless Open Question 1 asks for it.
+- **A configurable horizon or a time-based one**: the rate's horizon is the fixed engine constant `HORIZON` (100
+  settled PRs); a `ci` key for it, or "the last N days", is not built.
 - **A per-lane bar or sample** (q5 B), and per-lane exclusions (q6 B).
 - **Dependency manifests and lockfiles in the floor** (q7 C).
 - **The rate as a `signals.py` signal** that a lesson can target, and a cache of the git reads.
@@ -523,20 +548,23 @@ def outcome(landed: Landed, reverts: Mapping[str, float], now: float) -> str:
 
 ## Open Questions
 
-Each is written into the spec above on its recommended answer; a human may change it before approval.
+None.
 
-1. **How far back does the rate look?** (§C) A: every settled merged PR of the lane since its first run (recommended:
-   the simplest rule, and the sample a new lane needs grows fastest). B: only the newest 100 settled, so a lane that
-   got worse cannot hide behind an old record.
-2. **How is a rebase merge found?** (§A rule 3) A: by `git patch-id --stable` of the run's own commits, bounded by
-   `PATCH_COMMITS_MAX` (recommended: git only, as q1 asks). B: not at all in V1: a rebase-merged PR that matches no
-   merge parent and no subject is `unmerged` and not counted.
-3. **When does a revert inside the window count?** (§B) A: at once, before the window closes (recommended: the safe
-   side, since it can only lower a lane's chance to merge). B: only once the PR's 30 days have passed, so `settled`
-   never holds a PR younger than the window.
-4. **Where do the two new doors sit in the chain?** (§D) A: `excluded_path` after `security_path`, and `revert_rate`
-   last (recommended: a run-level reason names what a person must read first; the lane-level one names a lane that
-   is not ready yet). Only the recorded reason changes; no order merges a PR another order would not.
+**Resolved (2026-12-12, grill, q1 differs from the spec's first draft)**
+
+- **Q1 — How far back the rate looks.** B: the newest 100 settled merged PRs of the lane (the fixed engine constant
+  `HORIZON`), not every PR since the lane's first run. An all-time rate would start the git log at the lane's first run,
+  and once that run is more than `LOG_MAX` (5000) first-parent commits back the verdict would be `unknown` for good; it
+  would also let a lane that got worse hide behind its old record. A new lane still reaches the 20-PR minimum as fast
+  (§C "The horizon", C1 `HORIZON`/`horizon`/`needs_more`, C2's `CUT` rule, C5/C8 headers, Out of scope).
+- **Q2 — How a rebase merge is found.** A: by `git patch-id --stable` of the run's own commits, bounded by
+  `PATCH_COMMITS_MAX`, after rules 1 and 2 (§A rule 3; the runner's own `rebase` method is `MERGE_METHODS`, so its own
+  merges are counted).
+- **Q3 — When a revert inside the window counts.** A: at once, before the window closes (§B). It can only delay a
+  lane's auto-merge, never grant it early.
+- **Q4 — Where the two new doors sit.** A: `findings_filed`, `conformance`, `security_path`, `excluded_path`,
+  `vuln_code_change`, `human_override`, `revert_rate` (§D). Only the recorded reason depends on the order; no order
+  merges a PR another order would not.
 
 **Resolved (2026-12-12, API review)**
 
