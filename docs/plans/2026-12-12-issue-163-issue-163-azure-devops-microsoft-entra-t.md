@@ -69,7 +69,7 @@ No new engine module. Changed files and their responsibility in this slice:
 **Interfaces:**
 - Produces: `integrations.AZ_CLI: str = "az_cli"`; `integrations._TOKEN_SOURCES = ("keychain", "file", AZ_CLI)`; `Validator.az_tool(self, conns: list) -> None`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_integrations.py`, add `{"url": "https://dev.azure.com/contoso", "token": "az_cli"}` to `test_parse_connections_valid_forms`' table with `token == "az_cli"`, and:
 
@@ -91,20 +91,20 @@ In `test_config.py`, beside `test_validate_keychain_tool_missing` (line 4560), u
 
 In `test_config_edit.py`, following `test_user_connections_field` (line 2562): `test_user_connections_field_saves_az_cli` saves `[{"url": "https://dev.azure.com/contoso", "token": "az_cli"}]` through the user save and asserts the user file's connection holds `token: az_cli` and no other key changed.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_integrations.py agentflow/tests/test_config.py agentflow/tests/test_config_edit.py -k "az_cli or az_tool or valid_forms or bad_token" --import-mode=prepend -q`
 Expected: FAIL (`AZ_CLI` missing, `az_cli` refused, no warning).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `AZ_CLI` and `_TOKEN_SOURCES` per C1; `az_tool` per C5 with `self.add("warning", ...)` (`config.py:2138`), checking `shutil.which("az") is None` once and running no program.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: the Step 2 command. Expected: PASS. Then `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit** (the runner commits in a run): `Accept token: az_cli and warn when az is missing`
+- [x] **Step 5: Commit** (the runner commits in a run): `Accept token: az_cli and warn when az is missing`
 
 ---
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -4586,6 +4587,56 @@ def test_validate_keychain_tool_present(tmp_cfg, monkeypatch, tmp_path):
         tool.chmod(0o755)
     monkeypatch.setenv("PATH", str(tools))
     assert _integration_issues(validate(cfg, path.parent.parent), "azure_devops.connections[0].token") == []
+
+
+def _az_setup(tmp_cfg, monkeypatch, tmp_path, *, azure=True, with_az=False):
+    _user(azure=azure, connections=[{"url": "https://dev.azure.com/contoso", "token": "az_cli"}])
+    path = tmp_cfg()
+    cfg = load_config(path)
+    tools = tmp_path / "az-bin"
+    tools.mkdir()
+    if with_az:
+        tool = tools / "az"
+        tool.write_text("#!/bin/sh\n", encoding="utf-8")
+        tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tools))
+    return cfg, path.parent.parent
+
+
+def test_validate_az_tool_missing_is_a_warning(tmp_cfg, monkeypatch, tmp_path):
+    cfg, repo = _az_setup(tmp_cfg, monkeypatch, tmp_path)
+    found = validate(cfg, repo)
+    at = "azure_devops.connections[0].token"
+    assert [(i.level, i.fixable, i.message) for i in found if i.path == at] == [
+        ("warning", False, "token: az_cli needs the Azure CLI (`az`) on PATH, and it is missing; "
+                           "install it, or use keychain, file or env:NAME")]
+
+
+def test_validate_az_tool_present(tmp_cfg, monkeypatch, tmp_path):
+    cfg, repo = _az_setup(tmp_cfg, monkeypatch, tmp_path, with_az=True)
+    assert _integration_issues(validate(cfg, repo), "azure_devops.connections[0].token") == []
+
+
+def test_validate_az_tool_runs_no_program(tmp_cfg, monkeypatch, tmp_path):
+    cfg, repo = _az_setup(tmp_cfg, monkeypatch, tmp_path)
+
+    real_run, real_popen = subprocess.run, subprocess.Popen
+
+    def guard(real):
+        def wrapped(args, *more, **kwargs):
+            assert Path(str(args[0] if isinstance(args, (list, tuple)) else args)).name != "az", "validate ran az"
+            return real(args, *more, **kwargs)
+        return wrapped
+
+    monkeypatch.setattr(subprocess, "run", guard(real_run))
+    monkeypatch.setattr(subprocess, "Popen", guard(real_popen))
+    found = validate(cfg, repo)
+    assert len(_integration_issues(found, "azure_devops.connections[0].token", "warning")) == 1
+
+
+def test_validate_az_tool_off_with_azure_off(tmp_cfg, monkeypatch, tmp_path):
+    cfg, repo = _az_setup(tmp_cfg, monkeypatch, tmp_path, azure=False)
+    assert _integration_issues(validate(cfg, repo), "azure_devops.connections[0].token") == []
 
 
 @pytest.mark.parametrize("sample", [_CLASSIC_PAT_SAMPLE, _NEW_PAT_SAMPLE])

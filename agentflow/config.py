@@ -3988,6 +3988,7 @@ class _Validator:
         self.connection_for_repo()
         if cfg.switches.azure_devops:
             self.keychain_tool(user)
+            self.az_tool(user)
         self.pat_values()
         if cfg.hosts.tracker == "azure_boards":
             if cfg.issues.sync_label:
@@ -4190,6 +4191,15 @@ class _Validator:
             if conn.token == "keychain":
                 self.error(f"azure_devops.connections[{conn.index}].token", f"token: keychain needs `{tool}` on PATH, "
                            "and it is missing; use env:NAME or file")
+
+    def az_tool(self, conns: list) -> None:
+        if shutil.which("az") is not None:
+            return
+        for conn in conns:
+            if conn.token == integrations.AZ_CLI:
+                self.add("warning", f"azure_devops.connections[{conn.index}].token",
+                         "token: az_cli needs the Azure CLI (`az`) on PATH, and it is missing; "
+                         "install it, or use keychain, file or env:NAME")
 
     def pat_values(self) -> None:
         """An error for every PAT-shaped string in the pack file and in the user file."""
