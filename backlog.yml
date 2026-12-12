@@ -375,7 +375,7 @@ items:
     spec: docs/specs/agentflow-settings-gaps.md
     title: "Settings gaps: a form field or protection for agents.claude.prices, ci.sync_rounds, checkpoints and lanes"
     lane: feature
-    status: ready
+    status: done
     depends_on: [invariant-checks]
   - id: issue-158
     plan: docs/plans/2026-12-10-issue-158-issue-158-azure-repos-watch-build-valida.md
