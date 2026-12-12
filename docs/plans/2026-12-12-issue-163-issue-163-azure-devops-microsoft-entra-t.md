@@ -126,7 +126,7 @@ Run: the Step 2 command. Expected: PASS. Then `uvx ruff@0.17.4 check .` → `All
 
 **The fake `az`.** `ado_auth` hands `az` only `AZ_ENV_NAMES`, so a `FAKE_AZ_*` variable would never reach it: the fake is scripted through `AZURE_CONFIG_DIR` (allow-listed, `az`'s own config folder). It reads `$AZURE_CONFIG_DIR/fake-az.json`: `{"show": {"exit": 0}, "token": [{"reply": <object or string>, "raw": "<stdout text, wins over reply>", "stderr": "...", "exit": 0, "sleep": 0}]}`; `account show --output none` uses `show` (default exit 0, prints nothing); `account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --output json` plays the next `token` entry (the last repeating, the place kept in `$AZURE_CONFIG_DIR/fake-az.cursor`); any other argv writes `fake az: unexpected argv` to stderr and exits 2. Each call appends `{"argv": [...], "env": [sorted names]}` as one JSON line to `$AZURE_CONFIG_DIR/fake-az-calls.jsonl` (names only, never values). The module docstring says all of this, like `tests/bin/gh`'s.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add a fixture `az(home, tmp_path, monkeypatch)` that returns `fake_az.install(monkeypatch, tmp_path / "azcfg")`. Extend `KINDS` with `"no_az", "az_failed", "az_reply", "az_source"`. Tests (`conn(token="az_cli")`):
 
@@ -176,12 +176,12 @@ and, each asserting exactly what its name says:
 - `test_forget_az_cli_keeps_everything`: with a token kept and a keychain PAT stored for `contoso` → `forget(c, []) is False`, `_KEPT == {}`, the keychain still holds the PAT.
 - Add `token: az_cli` to `test_no_fallback_between_sources` and `test_errors_hold_no_token` so a missing `az` never falls back to a stored PAT.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ado_auth.py --import-mode=prepend -q`
 Expected: FAIL (`parse_az`, `AZ_SENTINEL`, the az branch missing).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 - `tests/bin/az` as described above; `chmod +x`. `fake_az.py` as in Interfaces.
 - `fake_ado.py`: the two sentinels and `leaks` over all three secrets.
@@ -191,11 +191,11 @@ Expected: FAIL (`parse_az`, `AZ_SENTINEL`, the az branch missing).
 - `token`: `source == "az_cli"` → `_az_token(conn)`, which under `_AZ_LOCK` returns `_KEPT[(conn.origin, conn.org)]` while `expires_on - AZ_EARLY_S > _now()`, else runs `_az`, maps non-zero exit to `az_failed` and `parse_az(...) is None` to `az_reply`, sets `_KNOWN[key] = expires_on is not None`, keeps it only when `expires_on` is not `None`, and returns it.
 - `drop_cached`, `last_expiry_known`, `az_signed_in` (runs `account show --output none` through `_az`; an `az_failed` from `_az` becomes `False`), `store` (after the `_STORE` check, `az_cli` raises `az_source`), `forget` (first line: `az_cli` drops the kept token under the lock and returns `False`).
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: the Step 2 command. Expected: PASS (the existing keychain, file and env tests unchanged). `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Fetch a Microsoft Entra token from az for token: az_cli and keep it in memory`
+- [x] **Step 5: Commit**: `Fetch a Microsoft Entra token from az for token: az_cli and keep it in memory`
 
 ---
 

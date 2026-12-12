@@ -22,6 +22,8 @@ from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import parse_qs, unquote
 
 SENTINEL = "SENTINELpat0123456789abcdefghij"  # 20 to 256 ASCII letters and digits, like a real PAT
+AZ_SENTINEL = "SENTINELaz1head.SENTINELaz1body.SENTINELaz1sig"  # an Entra token's shape (three base64url parts)
+AZ_SENTINEL2 = "SENTINELaz2head.SENTINELaz2body.SENTINELaz2sig"  # a second one, for a refresh
 BODY_MAX = 1024 * 1024
 REPO_ID = "6f1c0d6e-0b7a-4d8e-9a3b-2c1f5e7d9a10"  # the repository id `repos` reports
 USER_ID = "3b2a1c0d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"  # the authenticated user: the author of what the runner posts
@@ -51,9 +53,10 @@ def env(fake: "FakeAdo") -> dict[str, str]:
 
 
 def leaks(*values: object) -> bool:
-    """True when any value's text holds the sentinel token, or its base64 form (alone or in a Basic header)."""
+    """True when any value's text holds a sentinel token (a PAT or an Entra token), or its base64 form (alone or in a
+    Basic header)."""
     forms = []
-    for secret in (SENTINEL, f":{SENTINEL}"):
+    for secret in (SENTINEL, f":{SENTINEL}", AZ_SENTINEL, f":{AZ_SENTINEL}", AZ_SENTINEL2, f":{AZ_SENTINEL2}"):
         forms.append(secret)
         forms.append(base64.b64encode(secret.encode()).decode("ascii").rstrip("="))
     return any(form in str(value) for value in values for form in forms)

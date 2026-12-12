@@ -8,9 +8,12 @@ import json
 import os
 import stat
 import sys
+import threading
 from pathlib import Path
 
+import fake_az
 import pytest
+from fake_ado import AZ_SENTINEL, AZ_SENTINEL2
 
 from agentflow import ado_auth, integrations
 from agentflow.ado_auth import AdoAuthError
@@ -18,7 +21,19 @@ from agentflow.ado_auth import AdoAuthError
 BIN = Path(__file__).parent / "bin"
 PAT = "AZDO" + "xY7q" * 20  # 84 ASCII letters and digits, a new-format PAT's shape
 PAT2 = "AZDO" + "pQ3z" * 20
-KINDS = ("missing", "empty", "malformed", "refused_file", "no_tool", "tool_failed", "env_source")
+KINDS = (
+    "missing",
+    "empty",
+    "malformed",
+    "refused_file",
+    "no_tool",
+    "tool_failed",
+    "env_source",
+    "no_az",
+    "az_failed",
+    "az_reply",
+    "az_source",
+)
 
 
 def conn(url: str = "https://dev.azure.com/contoso", token: str = "keychain", git_auth: str = "credential_manager"):
@@ -250,6 +265,12 @@ def test_no_fallback_between_sources(macos, monkeypatch):
     assert no_entry.value.kind == "missing"
     clean(no_file.value, PAT)
     clean(no_entry.value, PAT)
+    ado_auth.store(conn(token="keychain"), PAT)  # a stored PAT is no stand-in for a missing az
+    monkeypatch.setenv("PATH", str(Path(__file__).parent / "no-such-folder"))
+    with pytest.raises(AdoAuthError) as no_az:
+        ado_auth.token(conn(token="az_cli"))
+    assert no_az.value.kind == "no_az"
+    clean(no_az.value, PAT)
 
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
@@ -414,7 +435,294 @@ def test_errors_hold_no_token(home, monkeypatch):
     collect(lambda: ado_auth.token(conn(token="file")))
     _put("contoso", (PAT + "\n").encode(), 0o644)
     collect(lambda: ado_auth.token(conn(token="file")))
+    monkeypatch.setenv("PATH", str(Path(__file__).parent / "no-such-folder"))
+    collect(lambda: ado_auth.token(conn(token="az_cli")))
+    collect(lambda: ado_auth.store(conn(token="az_cli"), PAT))
     for exc in raised:
         clean(exc, PAT)
         assert "contoso" in str(exc) and "contoso" in exc.fix
-    assert {exc.kind for exc in raised} == {"malformed", "env_source", "empty", "refused_file"}
+    assert {exc.kind for exc in raised} == {"malformed", "env_source", "empty", "refused_file", "no_az", "az_source"}
+
+
+# --- token: az_cli (issue-163, slice A9) ---
+
+AZ_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"
+GOOD = {"accessToken": AZ_SENTINEL, "tokenType": "Bearer", "expires_on": 1_900_003_600}
+
+
+@pytest.fixture
+def az(home, tmp_path, monkeypatch):
+    return fake_az.install(monkeypatch, tmp_path / "azcfg")
+
+
+def az_conn(org: str = "contoso"):
+    return conn(url=f"https://dev.azure.com/{org}", token="az_cli")
+
+
+def fetches(az) -> list[dict]:
+    return [entry for entry in az.calls() if "get-access-token" in entry["argv"]]
+
+
+def reply(token: str, expires_on: int | None) -> dict:
+    return {"reply": {"accessToken": token, "tokenType": "Bearer", "expires_on": expires_on}}
+
+
+@pytest.mark.parametrize(
+    "body, want",
+    [
+        (GOOD, ("tok", 1_900_003_600)),
+        ({**GOOD, "expires_on": "1900003600"}, ("tok", 1_900_003_600)),
+        ({k: v for k, v in GOOD.items() if k != "expires_on"}, ("tok", None)),
+        ({**GOOD, "expires_on": True}, ("tok", None)),
+        ({**GOOD, "expires_on": 1.9e9}, ("tok", None)),
+        ({**GOOD, "expires_on": -5}, ("tok", None)),
+        ({**GOOD, "expires_on": "1900003600123"}, ("tok", None)),  # 13 digits
+        ({**GOOD, "expires_on": "１９００"}, ("tok", None)),  # non-ASCII digits
+        ({"accessToken": AZ_SENTINEL, "expiresOn": "2030-01-01 10:00:00.000000"}, ("tok", None)),
+        ({**GOOD, "tokenType": "PAT"}, None),
+        ({**GOOD, "accessToken": "a.b+c.d"}, None),
+        ({**GOOD, "accessToken": "a.b/c.d"}, None),
+        ({**GOOD, "accessToken": "a.b=.d"}, None),
+        ({**GOOD, "accessToken": "a.b c.d"}, None),
+        ({**GOOD, "accessToken": "a.b\nc.d"}, None),
+        ({**GOOD, "accessToken": "a.bé.d"}, None),
+        ({**GOOD, "accessToken": "a.b"}, None),
+        ({**GOOD, "accessToken": "a.b.c.d"}, None),
+        ({**GOOD, "accessToken": "a..d"}, None),
+        ({**GOOD, "accessToken": "a" * 8192 + "." + "b" * 8190 + ".c"}, None),  # 16 385 characters, each part in range
+        ([GOOD], None),
+        ({**GOOD, "accessToken": 7}, None),
+    ],
+)
+def test_parse_az_table(body, want):
+    found = ado_auth.parse_az(json.dumps(body).encode())
+    if want is None:
+        assert found is None
+    else:
+        assert found is not None
+        assert found.token == AZ_SENTINEL and found.expires_on == want[1]
+
+
+def test_parse_az_refuses_non_json_too_big_and_too_deep():
+    assert ado_auth.parse_az(b"not json") is None
+    assert ado_auth.parse_az(b" " * 65537) is None
+    assert ado_auth.parse_az(b"[" * 100_000) is None
+    assert ado_auth.parse_az(b"[" * 60_000) is None  # within the size limit, too deep for the parser
+    assert ado_auth.parse_az(b"\xff\xfe{}") is None
+
+
+def test_parse_az_accepts_surrounding_whitespace():
+    found = ado_auth.parse_az(b"\n  " + json.dumps(GOOD).encode() + b"\n")
+    assert found is not None and found.token == AZ_SENTINEL
+
+
+def test_az_token_repr_hides_the_token():
+    found = ado_auth.parse_az(json.dumps(GOOD).encode())
+    assert found is not None
+    assert AZ_SENTINEL not in repr(found)
+
+
+def test_token_runs_the_fixed_command_with_the_allow_listed_env(az, monkeypatch):
+    for name, value in (
+        ("AGENTFLOW_RUN", "x"),
+        ("AGENTFLOW_ADO_TEST_PAT", "y"),
+        ("HTTPS_PROXY", "http://proxy.invalid:3128"),
+        ("SECRET_X", "z"),
+    ):
+        monkeypatch.setenv(name, value)
+    assert ado_auth.token(az_conn()) == AZ_SENTINEL
+    (entry,) = az.calls()
+    assert entry["argv"][1:] == ["account", "get-access-token", "--resource", AZ_RESOURCE, "--output", "json"]
+    assert os.path.isabs(entry["argv"][0])
+    own = set(entry["env"]) - {"__CF_USER_TEXT_ENCODING"}  # macOS adds this one to every process it starts
+    assert own <= set(ado_auth.AZ_ENV_NAMES)
+    assert {"HTTPS_PROXY", "AZURE_CONFIG_DIR"} <= set(entry["env"])
+    assert not any(name.startswith("AGENTFLOW") for name in entry["env"])
+
+
+def test_token_is_reused_while_fresh(az):
+    c = az_conn()
+    assert [ado_auth.token(c) for _ in range(5)] == [AZ_SENTINEL] * 5
+    assert len(fetches(az)) == 1
+
+
+def test_token_is_fetched_again_at_expires_on_minus_300(az):
+    c = az_conn()
+    az.script([reply(AZ_SENTINEL, 1_900_003_600), reply(AZ_SENTINEL2, 1_900_007_200)])
+    az.at(1_900_003_299.0)
+    assert ado_auth.token(c) == AZ_SENTINEL
+    assert ado_auth.token(c) == AZ_SENTINEL
+    assert len(fetches(az)) == 1
+    az.at(1_900_003_300.0)
+    assert ado_auth.token(c) == AZ_SENTINEL2
+    assert len(fetches(az)) == 2
+
+
+def test_a_token_without_expires_on_is_never_kept(az):
+    c = az_conn()
+    az.script([{"reply": {"accessToken": AZ_SENTINEL, "tokenType": "Bearer"}}])
+    assert ado_auth.token(c) == AZ_SENTINEL
+    assert ado_auth.token(c) == AZ_SENTINEL
+    assert len(fetches(az)) == 2
+    assert ado_auth.last_expiry_known(c) is False
+    assert ado_auth._KEPT == {}
+
+
+def test_last_expiry_known(az):
+    c = az_conn()
+    assert ado_auth.last_expiry_known(c) is None
+    ado_auth.token(c)
+    assert ado_auth.last_expiry_known(c) is True
+    ado_auth.drop_cached(c, AZ_SENTINEL)
+    az.script([{"exit": 1}])
+    with pytest.raises(AdoAuthError):
+        ado_auth.token(c)
+    assert ado_auth.last_expiry_known(c) is True  # a failed fetch changes nothing
+
+
+def test_a_token_near_expiry_is_used_and_fetched_again(az):
+    c = az_conn()
+    az.script([reply(AZ_SENTINEL, 1_900_000_060), reply(AZ_SENTINEL2, 1_900_003_600)])
+    assert ado_auth.token(c) == AZ_SENTINEL
+    assert ado_auth.token(c) == AZ_SENTINEL2
+    assert len(fetches(az)) == 2
+
+
+def test_tokens_are_kept_per_organization(az):
+    contoso, fabrikam = az_conn("contoso"), az_conn("fabrikam")
+    az.script([reply(AZ_SENTINEL, 1_900_003_600), reply(AZ_SENTINEL2, 1_900_003_600)])
+    assert ado_auth.token(contoso) == AZ_SENTINEL
+    assert ado_auth.token(fabrikam) == AZ_SENTINEL2
+    assert ado_auth.token(contoso) == AZ_SENTINEL and ado_auth.token(fabrikam) == AZ_SENTINEL2
+    assert len(fetches(az)) == 2
+    ado_auth.drop_cached(contoso, AZ_SENTINEL)
+    assert ado_auth.token(fabrikam) == AZ_SENTINEL2
+    assert len(fetches(az)) == 2  # fabrikam's token survived
+    ado_auth.token(contoso)
+    assert len(fetches(az)) == 3
+
+
+def test_drop_cached_only_the_same_token(az, macos):
+    c = az_conn()
+    az.script([reply(AZ_SENTINEL, 1_900_003_600), reply(AZ_SENTINEL2, 1_900_003_600)])
+    assert ado_auth.token(c) == AZ_SENTINEL
+    ado_auth.drop_cached(c, AZ_SENTINEL2)  # a call that failed with another token
+    assert ado_auth.token(c) == AZ_SENTINEL
+    assert len(fetches(az)) == 1
+    ado_auth.drop_cached(conn(), AZ_SENTINEL)  # a keychain connection of the same organization
+    assert ado_auth.token(c) == AZ_SENTINEL
+    assert len(fetches(az)) == 1
+    ado_auth.drop_cached(c, AZ_SENTINEL)
+    assert ado_auth.token(c) == AZ_SENTINEL2
+    assert len(fetches(az)) == 2
+
+
+def test_az_missing_or_relative_is_no_az(home, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    with pytest.raises(AdoAuthError) as missing:
+        ado_auth.token(az_conn())
+    assert missing.value.kind == "no_az"
+    assert str(missing.value) == (
+        "Azure DevOps token for organization contoso (the Azure CLI sign-in): the Azure CLI (`az`) is not on PATH."
+    )
+    assert missing.value.fix == (
+        "Install the Azure CLI (`az`) so it is on PATH, or set the connection for contoso to keychain, file or env:NAME."
+    )
+    planted = tmp_path / "cwd"
+    planted.mkdir()
+    (planted / "az").write_text("#!/bin/sh\nexit 0\n")
+    (planted / "az").chmod(0o755)
+    monkeypatch.chdir(planted)
+    monkeypatch.setenv("PATH", ".")
+    with pytest.raises(AdoAuthError) as relative:
+        ado_auth.token(az_conn())
+    assert relative.value.kind == "no_az"
+
+
+FIXES = {
+    "az_failed": (
+        "Run `az login` (add `--allow-no-subscriptions` for an account with no Azure subscription, and `--tenant "
+        "<the organization's tenant>` when you belong to several), then try again."
+    ),
+    "az_reply": "Update the Azure CLI (`az upgrade`), then run `az login`.",
+}
+
+
+@pytest.mark.parametrize(
+    "entry, kind, timeout",
+    [
+        ({"exit": 1}, "az_failed", None),
+        ({"sleep": 3, "reply": GOOD}, "az_failed", 1),
+        ({"raw": "{}"}, "az_reply", None),
+    ],
+)
+def test_az_failure_kinds(az, monkeypatch, entry, kind, timeout):
+    if timeout:
+        monkeypatch.setattr(ado_auth, "AZ_TIMEOUT_S", timeout)
+    az.script([entry])
+    with pytest.raises(AdoAuthError) as caught:
+        ado_auth.token(az_conn())
+    assert caught.value.kind == kind
+    clean(caught.value, AZ_SENTINEL)
+    assert caught.value.fix == FIXES[kind]
+    assert "contoso" in str(caught.value) and "the Azure CLI sign-in" in str(caught.value)
+
+
+def test_az_stderr_never_reaches_the_error(az):
+    az.script([{"exit": 1, "stderr": AZ_SENTINEL + " ERROR: please run az login"}])
+    with pytest.raises(AdoAuthError) as caught:
+        ado_auth.token(az_conn())
+    clean(caught.value, AZ_SENTINEL, "please run az login")
+
+
+def test_two_threads_run_az_once(az):
+    az.script([{"sleep": 0.5, "reply": GOOD}])
+    c = az_conn()
+    got: list[str] = []
+    threads = [threading.Thread(target=lambda: got.append(ado_auth.token(c))) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert got == [AZ_SENTINEL, AZ_SENTINEL]
+    assert len(fetches(az)) == 1
+
+
+def test_az_signed_in(az, monkeypatch, tmp_path):
+    c = az_conn()
+    assert ado_auth.az_signed_in(c) is True
+    az.script([{"reply": GOOD}], show_exit=1)
+    assert ado_auth.az_signed_in(c) is False
+    monkeypatch.setattr(ado_auth, "AZ_TIMEOUT_S", 1)
+    az.script([{"reply": GOOD}], show_sleep=3)
+    assert ado_auth.az_signed_in(c) is False
+    assert fetches(az) == [] and ado_auth._KEPT == {}
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    with pytest.raises(AdoAuthError) as missing:
+        ado_auth.az_signed_in(c)
+    assert missing.value.kind == "no_az"
+
+
+def test_store_az_cli(az, home):
+    c = az_conn()
+    with pytest.raises(AdoAuthError) as bad:
+        ado_auth.store(c, "short!")
+    assert bad.value.kind == "malformed"
+    with pytest.raises(AdoAuthError) as refused:
+        ado_auth.store(c, PAT)
+    assert refused.value.kind == "az_source"
+    assert refused.value.fix == (
+        "The connection for contoso signs in with the Azure CLI; nothing is stored. Change its token source to save a PAT."
+    )
+    clean(refused.value, PAT)
+    assert az.calls() == [] and calls(home) == []
+
+
+def test_forget_az_cli_keeps_everything(az, macos):
+    ado_auth.store(conn(), PAT)
+    c = az_conn()
+    ado_auth.token(c)
+    assert ado_auth._KEPT
+    assert ado_auth.forget(c, []) is False
+    assert ado_auth._KEPT == {}
+    assert ado_auth.token(conn()) == PAT  # the keychain still holds the PAT
