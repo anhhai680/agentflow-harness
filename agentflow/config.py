@@ -3821,6 +3821,19 @@ class _Validator:
                         self.add("warning", "ci.auto_merge",
                                  f"{lane!r} is not a lane of this pack, so it never auto-merges; "
                                  f"known: {', '.join(self.cfg.lanes)}")
+                if "feature" in listed:
+                    self.add("warning", "ci.auto_merge",
+                             "feature changes behaviour no person has seen yet: list it only once its revert rate "
+                             "is eligible; its runs merge only when every door passes")
+                known = [lane for lane in listed if lane in self.cfg.lanes]
+                if known:
+                    from datetime import UTC, datetime
+
+                    from . import reverts, reverts_run  # imported here: `reverts_run` imports this module
+                    for rate in reverts_run.rates(self.repo, self.cfg, datetime.now(UTC), known).values():
+                        if rate.verdict != reverts.ELIGIBLE:
+                            self.add("warning", "ci.auto_merge",
+                                     f"{reverts.detail(rate)}: its runs only mark their PRs ready")
         method = ci.get("merge_method")
         if method is not None and method not in MERGE_METHODS:
             self.error("ci.merge_method", f"merge_method must be one of {', '.join(MERGE_METHODS)}")

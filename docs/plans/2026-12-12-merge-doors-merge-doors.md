@@ -345,7 +345,7 @@ Expected: all pass; `All checks passed!`
 - Consumes: `reverts_run.rates(self.repo, self.cfg, datetime.now(UTC), listed_lanes)`, imported inside the method (as `precedent_mode` imports `retro`); `reverts.detail`, `reverts.ELIGIBLE`.
 - Produces: warnings at path `ci.auto_merge` (C9).
 
-- [ ] **Step 1: Write the failing tests** in `test_config.py`:
+- [x] **Step 1: Write the failing tests** in `test_config.py`:
   - `test_auto_merge_feature_warning`: `{"ci": {"auto_merge": ["feature"]}}` with `reverts_run.rates` patched to eligible has exactly one `ci.auto_merge` warning, with the message `"feature changes behaviour no person has seen yet: list it only once its revert rate is eligible; its runs merge only when every door passes"`.
   - `test_auto_merge_revert_rate_warning`: `{"ci": {"auto_merge": ["bug"]}}`.
     - With no patch (the `tmp_cfg` repo has no finished runs and no `origin/<fork_from>`), there is one warning whose message equals `reverts.detail(rate) + ": its runs only mark their PRs ready"` for the rate `rates` returns.
@@ -357,23 +357,23 @@ Expected: all pass; `All checks passed!`
     - In `test_ci_auto_merge_validate` (`:2292`), run the "good" loop with `eligible_rates` applied and assert that the only `ci.*` issue is the `feature` warning, for the first case.
     - In `:4706-4754`, assert that there is no *error* at `ci.auto_merge`/`ci.keep_mergeable` and that every warning there is the feature or revert-rate one. Use the `eligible_rates` fixture so that only the feature warning remains.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `PYTEST agentflow/tests/test_config.py -k auto_merge`
 Expected: the new tests FAIL (no warning).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `auto_merge()`, inside the valid-list branch, after the unknown-lane loop:
 - When `"feature" in listed`, add the C9 feature warning.
 - Let `known = [lane for lane in listed if lane in self.cfg.lanes]`. When it is non-empty, call `rates` once, and for each lane whose verdict is not `ELIGIBLE`, add `f"{reverts.detail(rate)}: its runs only mark their PRs ready"`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_config.py agentflow/tests/test_config_edit.py`, then `bin/agentflow validate`, then `uvx ruff@0.17.4 check .`
 Expected: pass. `validate` prints `0 warnings` (this pack lists no lane). `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Warn in validate about a listed feature lane and a lane not yet eligible`
+- [x] **Step 5: Commit**: `Warn in validate about a listed feature lane and a lane not yet eligible`
 
 ---
 

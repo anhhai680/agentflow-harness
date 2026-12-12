@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -2273,7 +2274,7 @@ def test_ci_block_without_auto_merge_keys(tmp_cfg):
     assert [i for i in validate(owned, tmp_cfg().parent.parent) if i.path.startswith("ci")] == []
 
 
-def test_ci_auto_merge_validate(tmp_cfg):
+def test_ci_auto_merge_validate(tmp_cfg, eligible_rates):
     found = issues_for(tmp_cfg, {"ci": {"auto_merge": "bug"}})
     assert [i.path for i in found if i.level == "error"] == ["ci.auto_merge"]
     found = issues_for(tmp_cfg, {"ci": {"auto_merge": [3]}})
@@ -2289,8 +2290,95 @@ def test_ci_auto_merge_validate(tmp_cfg):
     assert all(method in message for method in ("merge", "squash", "rebase"))
     found = issues_for(tmp_cfg, {"ci": {"merge_method": 3}})
     assert [i.path for i in found if i.level == "error"] == ["ci.merge_method"]
-    for good in ({"auto_merge": ["bug", "feature"], "merge_method": "rebase"}, {"auto_merge": []}):
-        assert not [i for i in issues_for(tmp_cfg, {"ci": good}) if i.path.startswith("ci")], good
+    both = [i for i in issues_for(tmp_cfg, {"ci": {"auto_merge": ["bug", "feature"], "merge_method": "rebase"}})
+            if i.path.startswith("ci")]
+    assert [(i.level, i.path, i.message) for i in both] == [("warning", "ci.auto_merge", _FEATURE_WARNING)]
+    assert not [i for i in issues_for(tmp_cfg, {"ci": {"auto_merge": []}}) if i.path.startswith("ci")]
+
+
+_FEATURE_WARNING = ("feature changes behaviour no person has seen yet: list it only once its revert rate is "
+                    "eligible; its runs merge only when every door passes")
+
+
+def _auto_merge_warnings(found):
+    return [i for i in found if i.path == "ci.auto_merge" and i.level == "warning"]
+
+
+def _rates_returning(monkeypatch, make, seen=None):
+    from agentflow import reverts, reverts_run
+
+    def rates(repo, cfg, now, lanes=None):
+        if seen is not None:
+            seen.append(list(lanes))
+        return {lane: make(lane, reverts) for lane in lanes}
+
+    monkeypatch.setattr(reverts_run, "rates", rates)
+
+
+def _eligible(lane, reverts):
+    counted = [reverts.Counted(f"r{i}", reverts.CLEAN, False, float(i)) for i in range(20)]
+    return reverts.rate(lane, counted, 0.05, listed=True)
+
+
+def _too_few(lane, reverts):
+    return reverts.rate(lane, [], 0.05, listed=True)
+
+
+def _over_bar(lane, reverts):
+    counted = [reverts.Counted(f"r{i}", reverts.CLEAN, False, float(i)) for i in range(20)]
+    counted[0] = reverts.Counted("r0", reverts.REVERTED, False, 0.0)
+    counted[1] = reverts.Counted("r1", reverts.REVERTED, False, 1.0)
+    return reverts.rate(lane, counted, 0.05, listed=True)
+
+
+def _unknown(lane, reverts):
+    return reverts.rate(lane, [], 0.05, listed=True, unknown=reverts.UNREADABLE)
+
+
+def test_auto_merge_feature_warning(tmp_cfg, monkeypatch):
+    _rates_returning(monkeypatch, _eligible)
+    found = _auto_merge_warnings(issues_for(tmp_cfg, {"ci": {"auto_merge": ["feature"]}}))
+    assert [i.message for i in found] == [_FEATURE_WARNING]
+
+
+@pytest.mark.parametrize("make", [_too_few, _over_bar, _unknown])
+def test_auto_merge_revert_rate_warning(tmp_cfg, monkeypatch, make):
+    from agentflow import reverts
+
+    _rates_returning(monkeypatch, make)
+    found = _auto_merge_warnings(issues_for(tmp_cfg, {"ci": {"auto_merge": ["bug"]}}))
+    expected = reverts.detail(make("bug", reverts)) + ": its runs only mark their PRs ready"
+    assert [i.message for i in found] == [expected]
+
+
+def test_auto_merge_revert_rate_warning_unpatched(tmp_cfg):
+    from agentflow import reverts, reverts_run
+
+    path = tmp_cfg({"ci": {"auto_merge": ["bug"]}})
+    cfg = load_config(path)
+    rate = reverts_run.rates(path.parent.parent, cfg, datetime.now(UTC), ["bug"])["bug"]
+    assert rate.verdict != reverts.ELIGIBLE
+    found = _auto_merge_warnings(validate(cfg, path.parent.parent))
+    assert [i.message for i in found] == [reverts.detail(rate) + ": its runs only mark their PRs ready"]
+
+
+def test_auto_merge_eligible_lane_has_no_revert_rate_warning(tmp_cfg, monkeypatch):
+    _rates_returning(monkeypatch, _eligible)
+    assert _auto_merge_warnings(issues_for(tmp_cfg, {"ci": {"auto_merge": ["bug"]}})) == []
+
+
+def test_auto_merge_unknown_lane_is_not_rated(tmp_cfg, monkeypatch):
+    seen: list[list[str]] = []
+    _rates_returning(monkeypatch, _too_few, seen)
+    found = _auto_merge_warnings(issues_for(tmp_cfg, {"ci": {"auto_merge": ["nolane", "bug"]}}))
+    assert seen == [["bug"]]
+    assert len(found) == 2 and "'nolane' is not a lane" in found[0].message
+
+
+def test_auto_merge_warnings_never_fail_on_git(tmp_cfg, monkeypatch):
+    _rates_returning(monkeypatch, _unknown)
+    found = issues_for(tmp_cfg, {"ci": {"auto_merge": ["bug"]}})
+    assert not errors(found)
 
 
 def test_merge_door_keys_default(sparse_repo):
@@ -4746,15 +4834,21 @@ def test_azure_repos_errors_with_github_on(tmp_cfg):
     assert _azure_hits(found) == sorted((path, "error", text) for path, text in _AZ_TEXTS.items())
 
 
-def test_azure_repos_errors_with_github_off(tmp_cfg):
+def test_azure_repos_errors_with_github_off(tmp_cfg, eligible_rates):
     _user(github=False, azure=True, connections=[{"url": "https://dev.azure.com/acme", "token": "env:AZ_TOKEN"}])
     found = _validated(tmp_cfg, _azure_owned_patch(), origin=_ACME)
     assert _azure_hits(found) == []
-    assert [i for i in found if i.path in ("ci.auto_merge", "ci.keep_mergeable")] == []
+    assert _only_feature_warning(found)
     assert [i.path for i in found if i.level == "note"] == ["github.enabled"]
 
 
-def test_validate_azure_allows_evidence_ci(tmp_cfg):
+def _only_feature_warning(found):
+    """No error at the two keys, and the only warning there is the feature lane's."""
+    hits = [i for i in found if i.path in ("ci.auto_merge", "ci.keep_mergeable")]
+    return [(i.level, i.message) for i in hits] == [("warning", _FEATURE_WARNING)]
+
+
+def test_validate_azure_allows_evidence_ci(tmp_cfg, eligible_rates):
     _user(azure=True, connections=[{"url": "https://dev.azure.com/acme", "token": "env:AZ_TOKEN"}])
     found = _validated(tmp_cfg, {"forge": {"host": "azure_repos"}, "verify": {"evidence": "ci", "ci_checks": ["build"]}},
                        origin=_ACME)
@@ -4762,10 +4856,10 @@ def test_validate_azure_allows_evidence_ci(tmp_cfg):
     owned = _validated(tmp_cfg, {"forge": {"host": "azure_repos"}, "verify": {"evidence": "ci", "ci_checks": ["build"]},
                                  "ci": {"auto_merge": ["feature"], "keep_mergeable": ["feature"],
                                         "merge_method": "squash"}}, origin=_ACME)
-    assert [i for i in owned if i.path in ("ci.auto_merge", "ci.keep_mergeable")] == []
+    assert _only_feature_warning(owned)
 
 
-def test_azure_auto_merge_validates_without_network(tmp_cfg, monkeypatch):
+def test_azure_auto_merge_validates_without_network(tmp_cfg, monkeypatch, eligible_rates):
     from agentflow import ado_http
 
     def boom(*args, **kwargs):
@@ -4777,7 +4871,7 @@ def test_azure_auto_merge_validates_without_network(tmp_cfg, monkeypatch):
     found = _validated(tmp_cfg, {"forge": {"host": "azure_repos"},
                                  "ci": {"auto_merge": ["feature"], "keep_mergeable": ["feature"],
                                         "merge_method": "squash"}}, origin=_ACME)
-    assert [i for i in found if i.path in ("ci.auto_merge", "ci.keep_mergeable")] == []
+    assert _only_feature_warning(found)
 
 
 def test_github_repo_gets_none_of_them(tmp_cfg):
