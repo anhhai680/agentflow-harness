@@ -11,9 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentflow import backlog, config, module_queue, sources, work_source
+from agentflow import backlog, module_queue, sources, work_source
 from agentflow.conditions import evaluate, make_ctx
-from agentflow.config import WorkSource, load_config, validate
+from agentflow.config import WorkSource, load_config
+from agentflow.config_validate import validate
 from agentflow.module_queue import next_step, run_queue
 
 from conftest import ENGINE, run_git
@@ -329,7 +330,7 @@ def test_state_dir_check_without_git_does_not_crash(tmp_git, monkeypatch):
             raise FileNotFoundError("git")
         return real(argv, *args, **kwargs)
 
-    monkeypatch.setattr(config.subprocess, "run", no_git)
+    monkeypatch.setattr(subprocess, "run", no_git)  # the stdlib module the validator shares
     assert not [i for i in validate(cfg, tmp_git) if i.path == "paths.state_dir"]
 
 

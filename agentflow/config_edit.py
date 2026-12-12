@@ -56,8 +56,9 @@ from agentflow import integrations, layers, repo_set, safeio
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.config import (
     CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, PRICE_KEYS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config,
-    ConfigError, Issue, load_config, validate,
+    ConfigError, Issue, load_config,
 )
+from agentflow.config_validate import validate
 from agentflow.layers import PHASE_FREE_KEYS
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
 

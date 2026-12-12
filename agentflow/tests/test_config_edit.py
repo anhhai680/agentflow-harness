@@ -964,7 +964,7 @@ def test_the_settings_form_has_who_takes_the_findings_left_after_the_rounds(ship
 
 
 def test_the_settings_form_saves_the_issue_mode(shipped):
-    from agentflow.config import validate
+    from agentflow.config_validate import validate
 
     proposal = form(shipped, (["autonomy", "residual_findings"], "issue"))
     assert not proposal.errors, proposal.errors
@@ -2210,7 +2210,7 @@ def _refused_naming(proposal: config_edit.Proposal, name: str, key: str) -> str:
 
 
 def test_a_user_soft_budget_over_the_hard_limit_fails_validate_and_is_refused_naming_the_repository(sparse_repo):
-    from agentflow.config import validate
+    from agentflow.config_validate import validate
 
     pack_path = sparse_repo / ".agentflow" / "config.yaml"
     p = _user_file({"dashboard": {"done_shown": 20}})

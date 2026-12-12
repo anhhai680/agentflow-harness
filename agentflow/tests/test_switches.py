@@ -22,7 +22,8 @@ from fake_ado import SENTINEL, FakeAdo, leaks
 from fake_ado import env as ado_env
 
 from agentflow import config_edit, doctor, flow, integrations_run, layers, module_queue, run_cap
-from agentflow.config import load_config, validate
+from agentflow.config import load_config
+from agentflow.config_validate import validate
 from agentflow.governor_lane import GovernorLane
 from agentflow.hitl import approve
 from agentflow.host_lane import HostLane
@@ -168,7 +169,8 @@ sys.path.insert(0, sys.argv[1])
 from pathlib import Path
 from agentflow import dashboard, doctor, flow, keepawake, module_queue
 keepawake.inhibitor_argv = lambda pid, platform=None: None
-from agentflow.config import load_config, validate
+from agentflow.config import load_config
+from agentflow.config_validate import validate
 root, cfg_path, bare = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
 cfg = load_config(cfg_path)
 out = {"validate": [[i.level, i.message] for i in validate(cfg, root) if i.level == "error"]}

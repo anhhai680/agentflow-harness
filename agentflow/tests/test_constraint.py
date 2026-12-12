@@ -8,7 +8,8 @@ import pytest
 from agentflow import constraint
 from agentflow.autonomy import AUTO_BY
 from agentflow.commit_checks import foreign_commits, runner_head
-from agentflow.config import load_config, validate
+from agentflow.config import load_config
+from agentflow.config_validate import validate
 from agentflow.events import EventError
 from agentflow.hitl import NotWaiting, Question, approve, constraint_gates_failed, raise_hitl
 from conftest import run_git

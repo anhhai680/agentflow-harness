@@ -14,7 +14,8 @@ import yaml
 from conftest import SPARSE_PACK, add_vuln_lane, deep_merge, run_git, vuln_steps
 
 from agentflow import conditions, flow, hitl, pack, pipeline, vuln, workspace
-from agentflow.config import load_config, validate
+from agentflow.config import load_config
+from agentflow.config_validate import validate
 from agentflow.forge import Check
 from agentflow.state import Run
 

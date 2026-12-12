@@ -13,7 +13,8 @@ import pytest
 
 from agentflow import pack
 from agentflow.conditions import explain, make_ctx
-from agentflow.config import load_config, validate
+from agentflow.config import load_config
+from agentflow.config_validate import validate
 from conftest import ENGINE, PACKS as PACKS_DIR, ROOT, run_git
 from test_packaging import _engine_files
 

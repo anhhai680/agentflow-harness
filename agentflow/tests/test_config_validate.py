@@ -1,0 +1,116 @@
+"""Issue #182: the config validator lives in `config_validate*.py`, not in `config.py`."""
+from __future__ import annotations
+
+import ast
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+import agentflow.config
+from agentflow.config import Issue, load_config
+from agentflow.config_validate import WORK_SOURCE_DEPRECATED, _Validator, validate, validate_usage
+from agentflow.config_validate_hosts import _HostChecks
+from agentflow.config_validate_lanes import _LaneChecks
+from agentflow.config_validate_steps import _StepChecks
+
+ROOT = Path(__file__).resolve().parents[2]
+FILES = sorted((ROOT / "agentflow").glob("config_validate*.py"))
+
+METHODS = {  # _Validator's 95 methods at 7f5171a2, in config.py order
+    "__init__", "add", "error", "condition", "conditions", "skill", "prompt", "steps", "unique_ids", "_walk",
+    "templates", "brief_overrides", "prompt_drift", "brief", "step", "repeat", "branch", "gates", "small_plan", "batch",
+    "project", "agent_rules", "paths", "work_source", "specs_source", "backlog_source", "_backlog_path",
+    "backlog_policy", "skills_map", "removed_defaults", "env_inherit", "budgets", "agents", "caps", "read_only_roles",
+    "claude_session", "gate_definitions", "affected", "bug_lane", "vuln_lane", "phases", "reconcile_placement",
+    "reconcile_steps", "reconcile_order", "lanes", "approval_note", "phase_model", "effort", "context", "memory",
+    "graph", "verify", "feature_map", "step_head_context", "issue_policy", "preflight", "guardrails", "watchdog",
+    "parallel", "slots", "usage", "vuln", "issue_sync", "policy", "route", "_route_skip", "lessons", "lesson_checks",
+    "approval", "autonomy", "keep_mergeable", "auto_merge", "ramp", "hitl", "early_pr_after", "precedent_mode",
+    "non_blocking_severities", "overlays", "dashboard", "workspace", "personal_in_pack", "integrations", "host_keys",
+    "boards_keys", "boards_finding_type", "claim_ref_on_azure_repos", "boards_sync_keys", "boards_sync_lanes",
+    "user_connections", "connection_for_repo", "keychain_tool", "az_tool", "github_token", "pat_values", "backlog",
+}
+
+MOVED_NAMES = [
+    "_Validator", "validate", "validate_usage", "deprecation_notes", "WORK_SOURCE_DEPRECATED", "_lane_step_ids",
+    "_walk_steps", "_lane_finish_syncs", "_all_step_ids", "_condition_names", "_find_cycle", "_find_keys",
+    "_graph_pattern_problem", "_label_problem", "_same_label", "_bad_source_path",
+]
+
+
+def _methods(cls: type) -> set[str]:
+    return {name for name, value in cls.__dict__.items() if isinstance(value, types.FunctionType)}
+
+
+def test_config_no_longer_has_the_validator():
+    still_there = [name for name in MOVED_NAMES if hasattr(agentflow.config, name)]
+    assert still_there == []
+
+
+def test_every_validator_file_is_under_1000_lines():
+    assert len(FILES) == 5
+    too_long = {f.name: n for f in FILES if (n := len(f.read_text(encoding="utf-8").splitlines())) >= 1000}
+    assert too_long == {}
+
+
+def test_no_inline_imports():
+    inline = []
+    for f in FILES:
+        tree = ast.parse(f.read_text(encoding="utf-8"))
+        top = {id(node) for node in tree.body}
+        inline += [f"{f.name}:{n.lineno}" for n in ast.walk(tree)
+                   if isinstance(n, ast.Import | ast.ImportFrom) and id(n) not in top]
+    assert inline == []
+
+
+def test_mixin_methods_are_unique_and_validator_defines_three():
+    sets = [_methods(c) for c in (_StepChecks, _LaneChecks, _HostChecks)]
+    assert not (sets[0] & sets[1]) and not (sets[0] & sets[2]) and not (sets[1] & sets[2])
+    assert _methods(_Validator) == {"__init__", "add", "error"}
+    assert not any("__init__" in s for s in sets)
+
+
+def test_no_method_was_dropped():
+    assert len(METHODS) == 95
+    union = _methods(_Validator) | _methods(_StepChecks) | _methods(_LaneChecks) | _methods(_HostChecks)
+    assert union == METHODS
+
+
+@pytest.mark.parametrize("first", [
+    "agentflow.governor", "agentflow.module_queue", "agentflow.retro", "agentflow.reverts_run",
+    "agentflow.config_edit", "agentflow.dashboard", "agentflow.flow", "agentflow.pipeline",
+])
+def test_import_orders_are_cycle_safe(first):
+    def run(order: list[str]) -> subprocess.CompletedProcess:
+        code = f"import sys; sys.path.insert(0, {str(ROOT)!r}); " + "; ".join(f"import {m}" for m in order)
+        return subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=120)
+
+    forward = run([first, "agentflow.config_validate"])
+    assert forward.returncode == 0, forward.stderr
+    reverse = run(["agentflow.config_validate", first])
+    assert reverse.returncode == 0, reverse.stderr
+
+
+def test_validate_accepts_a_str_repo(tmp_cfg):
+    path = tmp_cfg({})
+    assert validate(load_config(path), str(path.parent.parent)) == validate(load_config(path), path.parent.parent)
+
+
+def test_results_are_config_issues(tmp_cfg):
+    path = tmp_cfg({"workspace": {"roots": ["rel"]}})
+    found = validate(load_config(path), path.parent.parent)
+    assert found and all(isinstance(i, Issue) for i in found)
+    assert any(i.level == "error" for i in found)
+
+
+def test_validate_usage_reads_no_repo(tmp_cfg, tmp_path, monkeypatch):
+    cfg = load_config(tmp_cfg({}))
+    monkeypatch.chdir(tmp_path)  # not a git repo
+    assert [i for i in validate_usage(cfg) if i.level == "error"] == []
+
+
+def test_deprecation_template_has_one_kind_field():
+    assert "specs" in WORK_SOURCE_DEPRECATED.format(kind="specs")

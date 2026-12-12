@@ -1108,7 +1108,7 @@ def test_gate_timeout_min_and_report_parse(tmp_cfg):
 
 
 def _gate_issues(tmp_cfg, **keys):
-    from agentflow.config import validate
+    from agentflow.config_validate import validate
 
     path = tmp_cfg(_gate_patch(**keys))
     return [i for i in validate(load_config(path), path.parent.parent) if i.path.startswith("gates.py_lint")]
@@ -1144,7 +1144,7 @@ def test_validate_gate_timeout_and_report(tmp_cfg):
 
 
 def test_gate_timeout_not_default_resolve_kind(tmp_cfg):
-    from agentflow.config import validate
+    from agentflow.config_validate import validate
 
     assert "gate_timeout" not in load_config(PYTHON_CONFIG).autonomy.get("resolve_kinds", {})
     path = tmp_cfg({"autonomy": {"resolve_kinds": {"gate_timeout": 1}}})

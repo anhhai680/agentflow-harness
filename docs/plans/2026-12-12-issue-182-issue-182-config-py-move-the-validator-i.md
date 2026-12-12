@@ -104,7 +104,7 @@ If a method moves across a boundary to balance sizes, its imports go with it.
   `validate_usage(cfg: Config) -> list[Issue]`, `deprecation_notes(cfg: Config) -> list[Issue]`,
   `WORK_SOURCE_DEPRECATED: str`. `Issue` and `ConfigError` stay in `agentflow.config`.
 
-- [ ] **Step 1: Re-check the spec's assumptions with grep (record the results in progress.md)**
+- [x] **Step 1: Re-check the spec's assumptions with grep (record the results in progress.md)**
 
 Run each of these:
 `grep -rnE 'config\.(validate|validate_usage|deprecation_notes|_Validator|WORK_SOURCE_DEPRECATED)\b|setattr\([^)]*config[,.]' agentflow`
@@ -116,7 +116,7 @@ Expected: the callers are exactly the ones in Files (plus `test_issue_status.py`
 `_Validator` appears only at its definition and in the three entry points. If a new caller shows up, add it to this
 task's file list.
 
-- [ ] **Step 2: Write `agentflow/tests/test_config_validate.py` (failing)**
+- [x] **Step 2: Write `agentflow/tests/test_config_validate.py` (failing)**
 
 Use `PYTHON_CONFIG`/`tmp_cfg` from `conftest` as `test_config.py` does. `ROOT = Path(__file__).resolve().parents[2]`,
 `FILES = sorted((ROOT / "agentflow").glob("config_validate*.py"))`. Tests:
@@ -164,12 +164,12 @@ METHODS = {  # _Validator's 95 methods at 7f5171a2, in config.py order
 10. `test_deprecation_template_has_one_kind_field`: `WORK_SOURCE_DEPRECATED.format(kind="specs")` works and contains
     `specs` (C3).
 
-- [ ] **Step 3: Run the new test to verify it fails**
+- [x] **Step 3: Run the new test to verify it fails**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_validate.py --import-mode=prepend -q`
 Expected: FAIL (collection error: `No module named 'agentflow.config_validate'`).
 
-- [ ] **Step 4: Create the five modules by copying line ranges, not retyping**
+- [x] **Step 4: Create the five modules by copying line ranges, not retyping**
 
 Copy each range from `agentflow/config.py` with `sed -n 'A,Bp'` (for example
 `sed -n '2154,2900p' agentflow/config.py`) so that the bodies stay byte-identical. Then add, above the copied lines:
@@ -182,7 +182,7 @@ methods use, and the `class _StepChecks:` / `_LaneChecks` / `_HostChecks` header
 and its trailing comment. If that leaves a blank line that used to separate the import from code (as at `:3831` and
 `:3941`), delete it too. Change no other line.
 
-- [ ] **Step 5: Cut `config.py` and retarget callers**
+- [x] **Step 5: Cut `config.py` and retarget callers**
 
 Delete `config.py` from line `2105` (`# ---- validation`) to EOF, and keep the file ending in a single newline. Run
 ruff and drop every import it reports as `F401` in `config.py`. Callers (spec Design §4):
@@ -196,7 +196,7 @@ ruff and drop every import it reports as `F401` in `config.py`. Callers (spec De
   from `agentflow.config`. In `test_issue_status.py`, `config.validate(` → `config_validate.validate(`. Change no
   assertion.
 
-- [ ] **Step 6: Check that the move is byte-identical and nothing is shadowed**
+- [x] **Step 6: Check that the move is byte-identical and nothing is shadowed**
 
 Run `uvx ruff@0.17.4 check .` and expect `All checks passed!` (`F821`/`F823`/`F401` catch a missing, shadowed or
 unused name). Then confirm byte identity with a one-off check that you don't commit: for every method in `METHODS`,
@@ -206,7 +206,7 @@ taken out. Do the same for the eleven helpers and the three entry points. For ea
 method that used it for an assignment to that name (`^\s+NAME\s*=`, `for NAME in`, `as NAME`). Expected: no hits.
 Record the outcome in progress.md.
 
-- [ ] **Step 7: Run the touched tests**
+- [x] **Step 7: Run the touched tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_validate.py agentflow/tests/test_config.py agentflow/tests/test_config_edit.py agentflow/tests/test_governor.py agentflow/tests/test_work_source.py agentflow/tests/test_issue_status.py --import-mode=prepend -q`
 Then: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_pack.py --import-mode=prepend -q`
@@ -215,13 +215,13 @@ Expected: all pass. Also run `wc -l agentflow/config.py agentflow/config_validat
 file is under 1,000 lines and `config.py` is about 2,104. Run `git diff --stat agentflow/tests/fixtures/explain/`:
 empty.
 
-- [ ] **Step 8: Check that `agentflow validate` prints the same output**
+- [x] **Step 8: Check that `agentflow validate` prints the same output**
 
 Run `bin/agentflow validate` and compare it with the same command's output at the fork commit (run it from a
 throwaway `git worktree add` of `7f5171a2` outside the repo, or read the `0 warnings` line the define phase recorded).
 Expected: byte-identical, ending in `0 warnings`.
 
-- [ ] **Step 9: Commit** (the runner commits in an agentflow run)
+- [x] **Step 9: Commit** (the runner commits in an agentflow run)
 
 `git add agentflow/config.py agentflow/config_validate*.py agentflow/flow.py agentflow/governor.py agentflow/config_edit.py agentflow/tests/`
 Message: "Move the config validator from config.py into config_validate.py and its mixin modules."

@@ -324,6 +324,8 @@ def current_usage(cfg: Config, last: Usage | None = None) -> Usage:
     that finds them unchanged reads their bytes and loads nothing; a changed file changes the digest."""
     fallback = last if last is not None else cfg.usage
     try:
+        from agentflow import config_validate  # inline: config_validate -> module_queue/retro/reverts_run -> governor
+
         key = str(Path(cfg.path).resolve())
         entry = _usage_cache.get(key)
         basis = entry[1] if entry is not None else cfg
@@ -334,7 +336,7 @@ def current_usage(cfg: Config, last: Usage | None = None) -> Usage:
         if digest is not None and entry is not None and entry[0] == digest:
             return fallback if entry[2] is None else entry[2]
         fresh = config.load_config(cfg.path)
-        issues = config.validate_usage(fresh)
+        issues = config_validate.validate_usage(fresh)
         usage = None if any(i.level == "error" for i in issues) else fresh.usage
         if digest is not None:
             if len(_usage_cache) >= _USAGE_CACHE_MAX and key not in _usage_cache:
