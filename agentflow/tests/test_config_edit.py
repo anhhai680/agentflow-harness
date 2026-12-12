@@ -368,7 +368,7 @@ def test_dependency_review_is_protected(shipped):
 
 
 AZURE_BOARDS_KEYS = ("in_progress_tag", "epic_types", "state_on_start", "complete_on_merge", "area_path", "team",
-                     "iteration", "types", "sync_tag", "type_lanes", "tag_lanes")
+                     "iteration", "types", "sync_tag", "type_lanes", "tag_lanes", "finding_type")
 
 
 @pytest.mark.parametrize("key", AZURE_BOARDS_KEYS)
@@ -381,6 +381,15 @@ def test_azure_boards_keys_are_protected(shipped, key):
     _, sha = config_edit.read(shipped)
     with pytest.raises(Refused, match="protected"):
         config_edit.propose(shipped, sha, text=SHIPPED + f"azure_boards: {{{key}: x}}\n", repo=REPO)
+
+
+def test_finding_type_is_protected(shipped):
+    assert "azure_boards.finding_type" in config_edit.PROTECTED
+    with pytest.raises(Refused):
+        form(shipped, (["azure_boards", "finding_type"], "Bug"))
+    _, sha = config_edit.read(shipped)
+    with pytest.raises(Refused, match="protected"):
+        config_edit.propose(shipped, sha, text=SHIPPED + "azure_boards: {finding_type: Bug}\n", repo=REPO)
 
 
 def test_playbook_lists_the_azure_boards_keys():

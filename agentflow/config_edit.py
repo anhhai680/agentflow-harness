@@ -79,6 +79,7 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "azure_boards.in_progress_tag", "azure_boards.epic_types", "azure_boards.state_on_start",
     "azure_boards.complete_on_merge", "azure_boards.area_path", "azure_boards.team", "azure_boards.iteration",
     "azure_boards.types", "azure_boards.sync_tag", "azure_boards.type_lanes", "azure_boards.tag_lanes",
+    "azure_boards.finding_type",
 )
 PROTECTED = (
     *_PROTECTED_KEYS,

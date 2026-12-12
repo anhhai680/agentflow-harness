@@ -68,7 +68,6 @@ NO_CONNECTION_LINE = (
     "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
 )
 BOTH_OFF = "At least one integration must stay on."
-NOT_YET_FINDINGS = "Filing findings as Azure Boards work items arrives in a later release; use `human` or `carry`."
 AZURE_VULN_LANE = "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on Azure Repos."
 AZURE_VULN_SYNC = "vuln.sync needs GitHub's Dependabot alerts; set it to false on Azure Repos."
 AZURE_VULN_REVIEW = "vuln.dependency_review needs GitHub's dependency review; set it to false on Azure Repos."
@@ -344,7 +343,7 @@ def pending(events: Sequence[dict]) -> list[dict]:
 class UnbuiltTracker:
     """The part of `tracker.Tracker` for `azure_boards` that has no Boards reply: the GitHub-shaped issue listing and
     status facts, which no Boards caller reaches (slice A7's `AzureTracker.read_cards` and `status` are the Boards reads,
-    and `issue_state` is `AzureTracker`'s), and filing findings (slice A8). It touches nothing.
+    and `issue_state` is `AzureTracker`'s). It touches nothing.
     `tracker_azure.AzureTracker` inherits it and adds the rest (issue-160, issue-161).
 
     A caller that writes checks `isinstance(tracker, UnbuiltTracker)` first and records `tracker_unsupported`."""
@@ -356,6 +355,3 @@ class UnbuiltTracker:
 
     def open_issues(self, repo: Path, label: str | None, limit: int) -> tuple[Any, bool]:
         return [], False
-
-    def create_issue(self, repo: Path, title: str, body_file: Path, labels: Sequence[str]) -> str:
-        raise HostError(NOT_YET_FINDINGS)

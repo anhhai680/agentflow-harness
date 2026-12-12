@@ -14,7 +14,6 @@ from fake_ado import FakeAdo, leaks, relation
 
 from agentflow import ado_http, boards_sync, integrations, integrations_run, tracker, tracker_azure
 from agentflow.claims_boards import progress_text
-from agentflow.integrations import HostError
 from agentflow.tracker_azure import AzureTracker, Item
 
 BASE_PATCH = {"tracker": {"kind": "azure_boards"}, "azure_boards": {"project": "Fabrikam"}}
@@ -402,9 +401,6 @@ def test_create_label_is_a_noop(rig):
 def test_inherited_unbuilt_replies(rig):
     assert rig.tracker.open_issues(rig.repo, "x", 5) == ([], False)
     assert rig.tracker.issue_status_facts(rig.repo, "42") == (None, False)
-    with pytest.raises(HostError) as caught:
-        rig.tracker.create_issue(rig.repo, "t", Path("b.md"), [])
-    assert str(caught.value) == integrations.NOT_YET_FINDINGS
     assert rig.ado.requests == []
 
 
@@ -753,3 +749,212 @@ def test_the_reply_cap_of_a_batch_is_the_sync_cap(srig, monkeypatch):
     srig.boards.add_item(5)
     srig.tracker.read_cards()
     assert [limit for method, path, limit in seen if path[-1] == "workitemsbatch"] == [tracker_azure.SYNC_REPLY_MAX]
+
+
+# ---------------------------------------------------------------------- filing a finding (issue-162, slice A8)
+
+PARENT = "System.LinkTypes.Hierarchy-Reverse"
+RELATED = "System.LinkTypes.Related"
+LABELS = ("agentflow:review-finding", "severity:medium")
+
+
+def finding_body(tmp_path, text="<ul><li>x</li></ul>"):
+    body = tmp_path / "finding.html"
+    body.write_text(text, encoding="utf-8")
+    return body
+
+
+def filing(tmp_path, **extra):
+    base = {"parent": "42", "pr_url": PR}
+    return tracker.Filing("A finding", finding_body(tmp_path), LABELS, **{**base, **extra})
+
+
+def parent_url(rig, number="42"):
+    return f"{ado_http.base_url(rig.tracker._connection())}_apis/wit/workItems/{number}"
+
+
+def writes_to(rig, number):
+    return [ops for n, ops in rig.boards.patches if n == number]
+
+
+def link_ops(rig, number=1000):
+    return [op["value"]["rel"] for ops in writes_to(rig, number) for op in ops if op["path"] == "/relations/-"]
+
+
+def story(rig, area="P\\Team A", kind="User Story"):
+    rig.boards.add_item(42, kind=kind, fields={"System.AreaPath": area} if area is not None else None)
+
+
+def test_the_tracker_says_how_it_files(rig):
+    assert rig.tracker.finding_format == "html" and rig.tracker.ref_prefix == "AB#"
+    assert not hasattr(integrations.UnbuiltTracker, "create_issue")
+
+
+def test_file_finding_with_a_parent(rig, tmp_path):
+    story(rig)
+    filed = rig.tracker.file_finding(rig.repo, filing(tmp_path))
+    assert filed == tracker.Filed(1000, rig.tracker.web_url("1000"), "parent", "")
+    post = rig.requests("POST")
+    assert len(post) == 1 and post[0]["path"].endswith("/wit/workitems/%24Task")
+    kind, ops = rig.boards.created[0]
+    assert kind == "Task" and ops == [
+        {"op": "add", "path": "/fields/System.Title", "value": "A finding"},
+        {"op": "add", "path": "/fields/System.Description", "value": "<ul><li>x</li></ul>"},
+        {"op": "add", "path": "/fields/System.Tags", "value": "agentflow:review-finding; severity:medium"},
+        {"op": "add", "path": "/fields/System.AreaPath", "value": "P\\Team A"},
+        {"op": "add", "path": "/relations/-", "value": {"rel": "Hyperlink", "url": PR}},
+    ]
+    assert not any(word in op["path"] for op in ops for word in ("Iteration", "Severity", "Priority", "ReproSteps"))
+    assert rig.boards.patches == [(1000, [
+        {"op": "test", "path": "/rev", "value": 1},
+        {"op": "add", "path": "/relations/-", "value": {"rel": PARENT, "url": parent_url(rig)}},
+    ])]
+    assert writes_to(rig, 42) == [] and rig.boards.items[42]["relations"] == []
+
+
+def test_file_finding_with_an_epic_parent_is_related(rig, tmp_path):
+    story(rig, kind="epic")  # the pack's epic_types hold "Epic": the compare folds the case
+    filed = rig.tracker.file_finding(rig.repo, filing(tmp_path))
+    assert filed.link == "related" and filed.number == 1000
+    assert link_ops(rig) == [RELATED]
+    assert rig.boards.items[1000]["relations"][-1] == {"rel": RELATED, "url": parent_url(rig)}
+
+
+def test_file_finding_refused_parent_falls_back_to_related(rig, tmp_path):
+    story(rig)
+    rig.boards.refuse_relation(PARENT)
+    filed = rig.tracker.file_finding(rig.repo, filing(tmp_path))
+    assert filed.link == "related" and filed.error == ""
+    assert link_ops(rig) == [PARENT, RELATED]
+    assert [r["rel"] for r in rig.boards.items[1000]["relations"]] == ["Hyperlink", RELATED]
+
+
+def test_file_finding_both_refused_is_failed(rig, tmp_path):
+    story(rig)
+    rig.boards.refuse_relation(PARENT)
+    rig.boards.refuse_relation(RELATED)
+    filed = rig.tracker.file_finding(rig.repo, filing(tmp_path))
+    assert filed.link == "failed" and filed.number == 1000 and filed.error
+    assert link_ops(rig) == [PARENT, RELATED]
+
+
+def test_file_finding_network_error_on_the_parent_link_is_failed(rig, tmp_path):
+    story(rig)
+    rig.boards.fail("PATCH", "wit/workitems/1000", 503)
+    filed = rig.tracker.file_finding(rig.repo, filing(tmp_path))
+    assert filed.link == "failed" and filed.number == 1000 and filed.error
+    assert len(rig.requests("PATCH")) == 1 and link_ops(rig) == []  # no Related write after a 5xx
+
+
+def test_file_finding_conflict_is_reread_once(rig, tmp_path):
+    story(rig)
+    rig.boards.before_patch = lambda n: rig.boards.remove_tag(n, "none") if len(rig.boards.patches) == 1 else None
+    filed = rig.tracker.file_finding(rig.repo, filing(tmp_path))
+    assert filed.link == "parent"
+    assert [ops[0]["value"] for ops in writes_to(rig, 1000)] == [1, 2]  # the second write used the new revision
+    assert [r["rel"] for r in rig.boards.items[1000]["relations"]] == ["Hyperlink", PARENT]
+
+
+def test_file_finding_unreadable_parent(rig, tmp_path):
+    rig.boards.add_item(42, fields={"System.AreaPath": "P\\Team A"})
+    filed = rig.tracker.file_finding(rig.repo, filing(tmp_path, parent="77"))
+    assert filed.link == "failed" and filed.number == 1000 and filed.error
+    assert not any(op["path"] == "/fields/System.AreaPath" for op in rig.boards.created[0][1])
+    assert rig.boards.patches == []
+
+
+def test_file_finding_parent_not_a_number(rig, tmp_path):
+    story(rig)
+    filed = rig.tracker.file_finding(rig.repo, filing(tmp_path, parent="AB#42"))
+    assert filed.link == "failed" and filed.error == str(ado_http.AdoError("refused")) and filed.number == 1000
+    assert rig.requests("GET") == [] and rig.boards.patches == []
+    assert len(rig.boards.created) == 1
+
+
+def test_file_finding_no_parent(flow_repo, ado, monkeypatch, tmp_path):
+    made = make(flow_repo, ado, monkeypatch, patch={"azure_boards": {"project": "Fabrikam", "area_path": "P\\Pack"}})
+    filed = made.tracker.file_finding(made.repo, filing(tmp_path, parent=""))
+    assert filed.link == "none" and filed.number == 1000 and filed.url == made.tracker.web_url("1000")
+    assert made.boards.patches == [] and made.requests("GET") == []
+    assert {"op": "add", "path": "/fields/System.AreaPath", "value": "P\\Pack"} in made.boards.created[0][1]
+
+
+def test_file_finding_no_parent_no_pack_area_sends_no_area(rig, tmp_path):
+    rig.tracker.file_finding(rig.repo, filing(tmp_path, parent=""))
+    assert not any(op["path"] == "/fields/System.AreaPath" for op in rig.boards.created[0][1])
+
+
+@pytest.mark.parametrize("area", ["P\\a*b", "P\\\\Q", "P\\ Team", "\\".join("abcdefghijklmno")])
+def test_file_finding_parent_area_that_fails_path_problem(flow_repo, ado, monkeypatch, tmp_path, area):
+    made = make(flow_repo, ado, monkeypatch, patch={"azure_boards": {"project": "Fabrikam", "area_path": "P\\Pack"}})
+    made.boards.add_item(42, fields={"System.AreaPath": area})
+    assert boards_sync.path_problem(made.tracker.read_item("42").area)
+    made.tracker.file_finding(made.repo, filing(tmp_path))
+    assert {"op": "add", "path": "/fields/System.AreaPath", "value": "P\\Pack"} in made.boards.created[0][1]
+
+
+def test_file_finding_failed_create_raises(rig, tmp_path):
+    story(rig)
+    rig.boards.fail("POST", "wit/workitems/$", 500)
+    with pytest.raises(ado_http.AdoError):
+        rig.tracker.file_finding(rig.repo, filing(tmp_path))
+    assert rig.boards.created == [] and rig.boards.patches == []
+
+
+@pytest.mark.parametrize("odd", ["7", True, 7.5, None])
+def test_file_finding_reply_without_an_integer_id_is_a_value_error(rig, tmp_path, odd):
+    story(rig)
+    rig.boards.create_reply = lambda reply: {**reply, "id": odd}
+    with pytest.raises(ValueError):
+        rig.tracker.file_finding(rig.repo, filing(tmp_path))
+    assert rig.boards.patches == []
+
+
+def test_file_finding_reply_id_out_of_range_is_refused(rig, tmp_path):
+    story(rig)
+    rig.boards.create_reply = lambda reply: {**reply, "id": 2**31}
+    with pytest.raises(ado_http.AdoError) as caught:
+        rig.tracker.file_finding(rig.repo, filing(tmp_path))
+    assert caught.value.kind == "refused"
+
+
+@pytest.mark.parametrize("url", ["", "javascript:x"])
+def test_file_finding_no_pr_url_no_hyperlink(rig, tmp_path, url):
+    story(rig)
+    rig.tracker.file_finding(rig.repo, filing(tmp_path, pr_url=url))
+    assert not any(op["path"] == "/relations/-" for op in rig.boards.created[0][1])
+
+
+def test_file_finding_spaced_type(flow_repo, ado, monkeypatch, tmp_path):
+    made = make(flow_repo, ado, monkeypatch, patch={"azure_boards": {"project": "Fabrikam", "finding_type": "User Story"}})
+    made.boards.add_item(42)
+    made.tracker.file_finding(made.repo, filing(tmp_path))
+    assert made.requests("POST")[0]["path"].endswith("/workitems/%24User%20Story")
+    assert made.boards.created[0][0] == "User Story"
+    assert made.boards.items[1000]["fields"]["System.WorkItemType"] == "User Story"
+
+
+def test_file_finding_cuts_a_long_description(rig, tmp_path):
+    story(rig)
+    body = finding_body(tmp_path, "a" * 70_000)
+    rig.tracker.file_finding(rig.repo, tracker.Filing("t", body, (), parent="", pr_url=""))
+    ops = rig.boards.created[0][1]
+    sent = next(op["value"] for op in ops if op["path"] == "/fields/System.Description")
+    assert len(sent) <= tracker_azure.COMMENT_MAX and sent.endswith("(cut)")
+    assert not any(op["path"] == "/fields/System.Tags" for op in ops)  # no label, no tag op
+
+
+def test_item_reads_area(rig):
+    rig.boards.add_item(42, fields={"System.AreaPath": "P\\Team A"})
+    rig.boards.add_item(43)
+    assert rig.tracker.read_item("42").area == "P\\Team A"
+    assert rig.tracker.read_item("43").area == ""
+
+
+def test_no_sentinel_leaks_when_filing(rig, tmp_path):
+    story(rig)
+    filed = rig.tracker.file_finding(rig.repo, filing(tmp_path))
+    state_home = Path(os.environ["XDG_STATE_HOME"])
+    files = [p.read_text(errors="replace") for root in (tmp_path, state_home) for p in root.rglob("*") if p.is_file()]
+    bodies = [r["body"] for r in rig.ado.requests]
+    assert not leaks(filed, files, bodies, rig.boards.created, rig.boards.patches)

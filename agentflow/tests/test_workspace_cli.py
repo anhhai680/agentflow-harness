@@ -438,3 +438,30 @@ def test_dashboard_with_config_ignores_the_workspace(ws, cli, served, monkeypatc
     ((which, args, kwargs),) = served
     assert which == "serve" and args[0] == made["alpha"].resolve()
     assert kwargs == {"config": given.resolve()} and args[1].path == given.resolve()
+
+
+def test_all_prints_the_host_line_under_each_header(ws, cli):
+    _, made = ws
+    for name in ("alpha", "beta"):
+        run_git(made[name], "remote", "add", "origin", f"https://github.com/acme/{name}.git")
+    code, out = cli("status", "--all")
+    assert code == 0
+    lines = out.splitlines()
+    for name in ("alpha", "beta"):
+        assert lines[lines.index(heading(made[name])) + 1] == "host: GitHub"
+    after = lines.index(heading(made["gamma"])) + 1  # not set up: only its own line
+    assert lines[after].startswith("not set up") and out.count("host:") == 2
+    # a broken pack prints its error as before and no host line
+    (made["beta"] / ".agentflow" / "config.yaml").write_text("gates: [unclosed\n", encoding="utf-8")
+    code, out = cli("agents", "--all")
+    lines = out.splitlines()
+    assert code == 1 and out.count("host:") == 1
+    assert lines[lines.index(heading(made["alpha"])) + 1] == "host: GitHub"
+    assert "host:" not in "\n".join(lines[lines.index(heading(made["beta"])):])
+    assert "error:" in out[out.index(heading(made["beta"])):]
+
+
+def test_status_without_all_prints_no_host_line(ws, cli, monkeypatch):
+    _, made = ws
+    monkeypatch.chdir(made["alpha"])
+    assert cli("status") == (0, "No runs yet.\n")

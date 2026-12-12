@@ -16,9 +16,11 @@ import json
 import re
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+from agentflow import finding_issues
 from agentflow.forge_github import GhError, _gh, gh_json
+from agentflow.tracker import Filed, FindingFormat, Filing
 
 ISSUE_FIELDS = "title,body,url,labels"
 ISSUE_LIST_FIELDS = "number,title,labels,url,blockedBy,blocking"
@@ -122,6 +124,8 @@ class GitHubTracker:
     """`tracker.Tracker` for GitHub, over the functions above."""
 
     name = "github"
+    finding_format: FindingFormat = "markdown"
+    ref_prefix: Literal["#", "AB#"] = "#"
 
     def issue(self, repo: Path, number: str) -> dict:
         return issue(repo, number)
@@ -152,6 +156,12 @@ class GitHubTracker:
 
     def create_issue(self, repo: Path, title: str, body_file: Path, labels: Sequence[str]) -> str:
         return _gh_out(repo, create_argv(title, str(body_file), list(labels))).strip()
+
+    def file_finding(self, repo: Path, filing: Filing) -> Filed:
+        """The issue `create_issue` opens, with no link: GitHub links through the pull request's `Closes` line, so
+        `parent` and `pr_url` stay unused here."""
+        url = self.create_issue(repo, filing.title, filing.body_file, filing.labels)
+        return Filed(finding_issues.issue_number(url), url)
 
     def closing_line(self, number: str, epic: bool) -> str:
         return f"{'Refs' if epic else 'Closes'} #{number}"

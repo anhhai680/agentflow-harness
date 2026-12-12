@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import ENGINE, NODE, js, js_async, walk
 
-from agentflow import config_edit
+from agentflow import config_edit, repo_context
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is not on PATH")
 
@@ -568,7 +568,8 @@ def test_a_boards_epic_card_has_an_epic_badge_and_a_non_epic_one_has_none():
 def test_a_card_with_an_epic_key_links_the_work_item_and_a_github_card_keeps_its_issue_link():
     boards = js(["board.js"], FAKE_EL + "backlogNode(args)", BOARDS_CARD)
     links = [k["c"][0]["p"] for k in boards["c"] if k["c"] and k["c"][0]["tag"] == "a"]
-    assert links == [{"href": BOARDS_CARD["url"], "target": "_blank", "rel": "noopener noreferrer", "text": "Work item ↗"}]
+    link = {"href": BOARDS_CARD["url"], "target": "_blank", "rel": "noopener noreferrer"}
+    assert links == [{**link, "text": "AB#7 · A story"}, {**link, "text": "Work item ↗"}]  # the title is a link too (issue-162)
     github = {k: v for k, v in BOARDS_CARD.items() if k != "epic"}
     gh = js(["board.js"], FAKE_EL + "backlogNode(args)", github)
     assert [k["c"][0]["p"]["text"] for k in gh["c"] if k["c"] and k["c"][0]["tag"] == "a"] == ["Issue ↗"]
@@ -1391,7 +1392,7 @@ APPLY_STUBS = """var settings = {request: 0, data: null, edits: new Map(), yamlD
   var closed = [], els = {dlg: {open: true, close() { this.open = false; closed.push("dlg"); }}, columns: {replaceChildren() {}},
     needs: {replaceChildren() {}}, summary: {classList: {toggle() {}}}};
   document.getElementById = (id) => els[id] || null;
-  closePeek = () => {}; disarmBacklog = () => {}; renderRepos = () => {}; loadInfo = () => {}; boardRefresh = () => {};"""
+  closePeek = () => {}; disarmBacklog = () => {}; renderRepos = () => {}; loadInfo = () => {}; boardRefresh = () => {}; showHostBadges = () => {};"""
 
 SUMMARY_NODE = """var made = {summary: {textContent: "", title: "", cls: new Set(),
     classList: {toggle(c, on) { on ? made.summary.cls.add(c) : made.summary.cls.delete(c); }}}};
@@ -4039,6 +4040,108 @@ def test_board_pr_node_survives_run_js_loaded_after_it():
     got = js([VIEWS_STUB, DOM_STUB, "repos.js", "board.js", "run.js"], FAKE_EL + "const n = prNode(args); [n.tag, n.c.map((k) => [k.tag, k.p.href])]",
              {"pr_link": url})
     assert got == ["div", [["a", url]]]
+
+
+# ---- host badges: the forge and the tracker a repository uses (issue-162, A8 task 8)
+def test_host_badges():
+    badges = "hostBadges(args)"
+    assert js(["repos.js"], badges, {"forge": "github", "tracker": "github"}) == ["GitHub"]
+    assert js(["repos.js"], badges, {"forge": "github", "tracker": "azure_boards"}) == ["GitHub", "Azure Boards"]
+    assert js(["repos.js"], badges, {"forge": "azure_repos", "tracker": "azure_boards"}) == ["Azure Repos", "Azure Boards"]
+    assert js(["repos.js"], badges, {"forge": "azure_repos", "tracker": "gitlab"}) == ["Azure Repos"]  # an unknown host draws nothing
+    for odd in ({"forge": "gitlab"}, None, "x", {}, ["github"]):
+        assert js(["repos.js"], badges, odd) == []
+
+
+def test_host_labels_equal_the_python_table():
+    assert js(["repos.js"], "HOST_LABELS", None) == dict(repo_context.HOST_LABELS)
+
+
+def test_chip_rows_carry_hosts_and_parked():
+    view = {"repos": [
+        {"id": "a", "name": "a", "state": "live", "hosts": {"forge": "github", "tracker": "github"}, "parked": None},
+        {"id": "b", "name": "b", "state": "live", "hosts": {"forge": "azure_repos", "tracker": "azure_boards"},
+         "parked": "This repository uses Azure DevOps (off). Turn it on in Your settings → Integrations."}]}
+    rows = js(["repos.js"], "chipModel(args, 'a')", view)
+    assert [r["hosts"] for r in rows] == [["GitHub"], ["Azure Repos", "Azure Boards"]]
+    assert [r["parked"] for r in rows] == [None, "needs Azure DevOps (off)"]
+    assert [(r["id"], r["name"], r["selected"], r["disabled"]) for r in rows] == [("a", "a", True, False), ("b", "b", False, False)]
+    node = js(["repos.js"], AZ_EL + "picker.active = null; repoOptionNode(chipModel(args, null)[1])", view)
+    kids = [(n["p"].get("class"), n["p"].get("text")) for n in node["c"]]
+    assert kids == [("repo-name", "b"), ("badge host", "Azure Repos"), ("badge host", "Azure Boards"),
+                    ("repo-note", "needs Azure DevOps (off)")]
+    assert all(set(n["p"]) == {"class", "text"} for n in node["c"] if n["p"].get("class") == "badge host")  # text only, never markup
+    assert js(["repos.js"], "chipModel(args, null).map((r) => r.hosts)", {"repos": [{"id": "x", "state": "live"}]}) == [[]]
+
+
+def test_run_head_draws_host_badges():
+    detail = {"label": "L", "lane": "feature", "status": "done", "facts": {"spend_usd": 1.0}, "metrics": None}
+    got = js([VIEWS_STUB, DOM_STUB, "repos.js", "run.js"], FAKE_EL + """
+      var money = () => ""; var limits = () => ""; var dur = () => ""; var workLabel = (x) => x; var STATUS_CLASS = {};
+      var ui = {hosts: args.hosts}; var title = runHeadNodes(args.detail)[0];
+      title.c.filter((n) => n.p.class === "badge host").map((n) => [n.tag, n.p.text])""",
+             {"detail": detail, "hosts": {"forge": "azure_repos", "tracker": "azure_boards"}})
+    assert got == [["span", "Azure Repos"], ["span", "Azure Boards"]]
+    none = js([VIEWS_STUB, DOM_STUB, "repos.js", "run.js"], FAKE_EL + """
+      var money = () => ""; var limits = () => ""; var dur = () => ""; var workLabel = (x) => x; var STATUS_CLASS = {};
+      var ui = {hosts: null}; runHeadNodes(args)[0].c.filter((n) => n.p.class === "badge host").length""", detail)
+    assert none == 0
+
+
+def test_host_badges_follow_the_picked_repository():
+    source = (ENGINE / "dashboard_ui" / "main.js").read_text(encoding="utf-8")
+    load_info = source[source.index("async function loadInfo()"):source.index("\n}\n", source.index("async function loadInfo()")) + 2]
+    hosts = {"a": {"forge": "github", "tracker": "github"}, "b": {"forge": "azure_repos", "tracker": "azure_boards"}}
+    got = js_async([PAGE_STUB, "core.js", "repos.js"], APPLY_STUBS + """
+      var console = {warn() {}}; var seen = []; var last = null; els.version = {};
+      (0, eval)(args.src);
+      const real = loadInfo; loadInfo = () => { last = real(); return last; };
+      showHostBadges = (h) => seen.push(h);
+      api = async (path) => ({version: "1", name: "agentflow", hosts: args.hosts[ui.repo]});
+      (async () => {
+        ui.repo = "a"; await loadInfo(); const first = ui.hosts;
+        applyRepo("b"); const cleared = ui.hosts; await last; const second = ui.hosts;
+        return [first, cleared, second, seen]; })()""", {"src": load_info, "hosts": hosts})
+    assert got == [hosts["a"], None, hosts["b"], [hosts["a"], None, hosts["b"]]]
+
+
+def test_host_badges_ignore_an_answer_for_a_repository_no_longer_shown():
+    source = (ENGINE / "dashboard_ui" / "main.js").read_text(encoding="utf-8")
+    load_info = source[source.index("async function loadInfo()"):source.index("\n}\n", source.index("async function loadInfo()")) + 2]
+    got = js_async([PAGE_STUB, "core.js", "repos.js"], APPLY_STUBS + """
+      var console = {warn() {}}; els.version = {}; (0, eval)(args.src); showHostBadges = () => {};
+      var release = null;
+      api = () => new Promise((resolve) => { release = () => resolve({version: "1", name: "agentflow", hosts: {forge: "github", tracker: "github"}}); });
+      (async () => { ui.repo = "a"; ui.hosts = null; const pending = loadInfo(); ui.repo = "b"; release(); await pending; return ui.hosts; })()""",
+                   {"src": load_info})
+    assert got is None  # a's answer arrived after the page moved to b: it is dropped
+
+
+BOARDS_LABEL_ITEM = {"kind": "issue", "label": "Fix login", "epic": False, "url": "https://dev.azure.com/c/P/_workitems/edit/4",
+                     "status": "ready", "blocked_by": [], "parallel_with": [], "blocks": []}
+
+
+def test_boards_card_label_links_only_https():
+    link = "boardsLink(args)"
+    assert js(["board.js"], link, BOARDS_LABEL_ITEM) == BOARDS_LABEL_ITEM["url"]
+    assert js(["board.js"], link, {**BOARDS_LABEL_ITEM, "url": "http://127.0.0.1/_workitems/edit/4"}) is None
+    assert js(["board.js"], link, {**BOARDS_LABEL_ITEM, "url": "javascript:alert(1)"}) is None
+    assert js(["board.js"], link, {**BOARDS_LABEL_ITEM, "url": None}) is None
+    github = {k: v for k, v in BOARDS_LABEL_ITEM.items() if k != "epic"}
+    assert js(["board.js"], link, {**github, "url": "https://github.com/acme/app/issues/4"}) is None  # a GitHub card keeps its title as text
+    assert js(["board.js"], link, None) is None
+    node = js(["board.js"], FAKE_EL + "ui = {board: {parked: null}}; backlogNode(args)", BOARDS_LABEL_ITEM)
+    title = next(n for n in node["c"] if n["p"].get("class") == "title")
+    anchor = next(n for n in walk([title]) if n["tag"] == "a")
+    assert anchor["p"]["text"] == "Fix login" and anchor["p"]["href"] == BOARDS_LABEL_ITEM["url"]
+    assert anchor["p"]["target"] == "_blank" and anchor["p"]["rel"] == "noopener noreferrer"
+    stopped = js(["board.js"], FAKE_EL + """ui = {board: {parked: null}}; var calls = 0;
+      const t = backlogNode(args).c.find((n) => n.p.class === "title"); const a = (function find(n) { return n.tag === "a" ? n : (n.c || []).map(find).find(Boolean); })(t);
+      a.p.onclick({stopPropagation() { calls++; }}); calls""", BOARDS_LABEL_ITEM)
+    assert stopped == 1
+    plain = js(["board.js"], FAKE_EL + "ui = {board: {parked: null}}; backlogNode(args)", {**BOARDS_LABEL_ITEM, "url": "http://127.0.0.1/x"})
+    title = next(n for n in plain["c"] if n["p"].get("class") == "title")
+    assert title["p"]["text"] == "Fix login" and not title["c"]  # not https: the title stays text, as before
 
 
 def test_enforcement_text_names_the_check():

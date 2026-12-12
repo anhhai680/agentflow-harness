@@ -8,6 +8,7 @@ reviewer's (a model's), so it only ever goes into the issue inside a fenced bloc
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import re
 
@@ -18,8 +19,13 @@ TITLE_CAP = 80  # characters of an issue's title
 MARKER = "<!-- agentflow-finding: {run_id} {digest} -->"
 # what `gh issue create` prints on success: the new issue's URL and nothing else
 ISSUE_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/issues/([1-9][0-9]*)")
+# an Azure Boards work item's web URL as `AzureTracker.web_url` writes it (the organization grammars are
+# `integrations._ORG` and `ado_http._ORIGINS`'; the project is one quoted segment); used with `fullmatch` only
+WORK_ITEM_URL = re.compile(
+    r"https://(?:dev\.azure\.com/[A-Za-z0-9][A-Za-z0-9-]{0,49}|[a-z0-9][a-z0-9-]{0,49}\.visualstudio\.com)"
+    r"/[A-Za-z0-9._~%-]{1,768}/_workitems/edit/([1-9][0-9]{0,9})")
 
-_ZWSP = "​"  # between `@` and the name: GitHub then writes no mention
+_ZWSP ="​"  # between `@` and the name: GitHub then writes no mention
 
 
 def _severity(finding: dict) -> str:
@@ -96,6 +102,43 @@ def body(finding: dict, ctx: dict) -> str:
     if cut:
         lines.append(f"(cut at {TEXT_CAP} characters)")
     lines += ["", MARKER.format(run_id=_inline(run_id), digest=digest(run_id, finding))]
+    return "\n".join(lines) + "\n"
+
+
+def _marker_id(value: str) -> str:
+    """A marker comment's id: each character outside `[A-Za-z0-9_.:-]` is `_`, a run of `-` is one `-` (so `--` never
+    closes the comment), no `-` starts or ends it, and an empty result is `_`."""
+    return re.sub(r"-+", "-", re.sub(r"[^A-Za-z0-9_.:-]", "_", value)).strip("-") or "_"
+
+
+def html_body(finding: dict, ctx: dict) -> str:
+    """The same facts as `body`, as the HTML a work item's description holds, where no Markdown renders.
+
+    Its only tags are the runner's own: `<ul>`, `<li>`, one `<pre>` and one marker comment. Every value, and the
+    finding's text, is escaped with `html.escape`, so no model text builds a tag, an attribute, a link or a comment end.
+    `ctx` is `body`'s. The pull request is plain text, never an `<a>`. It never raises for any `finding` dict.
+    """
+    run_id = str(ctx.get("run_id") or "")
+    pr_url = " ".join(str(ctx.get("pr_url") or "").split()) or "none"
+    attempts = ctx.get("attempts")
+    text = _text(finding).replace("@", "@" + _ZWSP)
+
+    def esc(value: str) -> str:
+        return html.escape(value, quote=True)
+
+    items = [
+        f"Severity: {_inline(_severity(finding)) or 'unknown'}",
+        f"Place: {_place(finding) or 'unknown'}",
+        f"Step: {_inline(finding.get('key') or '') or 'unknown'}",
+        f"Run: {_inline(run_id) or 'unknown'}",
+        f"Pull request: {_inline(pr_url, 2000)}",
+        f"Source: {_inline(ctx.get('source') or '') or 'none'}",
+        f"Fix attempts: {attempts if isinstance(attempts, int) and not isinstance(attempts, bool) else 0}",
+    ]
+    lines = ["<ul>", *(f"<li>{esc(item)}</li>" for item in items), "</ul>", f"<pre>{esc(text[:TEXT_CAP])}</pre>"]
+    if len(text) > TEXT_CAP:
+        lines.append(f"(cut at {TEXT_CAP} characters)")
+    lines.append(MARKER.format(run_id=_marker_id(run_id), digest=_marker_id(digest(run_id, finding))))
     return "\n".join(lines) + "\n"
 
 

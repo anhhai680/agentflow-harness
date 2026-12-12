@@ -136,6 +136,12 @@ button.done-more { width: 100%; font-size: 12px; margin-bottom: 8px; }
 .card .title { font-weight: 600; }
 .card .sub, .muted { color: var(--muted); font-size: 12px; }
 .badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--chip); margin: 4px 4px 0 0; }
+/* a repository's hosts: the forge and the tracker it uses, as quiet outlined badges (the Board's header, the picker's rows, a run's title) */
+.badge.host { color: var(--muted); border: 1px solid var(--line); background: transparent; }
+.host-badges { margin: 0 0 6px; }
+.host-badges[hidden] { display: none; }
+.repo-opt .badge.host { margin: 0; white-space: nowrap; }
+.card .title a { color: inherit; }
 .gate-ok { color: var(--ok); } .gate-bad { color: var(--bad); } .gate-skip { color: var(--muted); }
 h2.lane { font-size: 13px; margin: 18px 0 8px; border-top: 1px solid var(--line); padding-top: 10px; }
 .need { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-bottom: 6px; }
@@ -607,6 +613,7 @@ marker path { fill: var(--muted); }
     <div id="inbox-list"></div>
   </section>
   <section id="board-view">
+    <div id="board-hosts" class="host-badges" aria-label="Hosts" role="group" hidden></div>
     <div id="sync-note" class="muted" role="status" hidden></div>
     <div id="backlog-note" class="muted" role="status" hidden></div>
     <div id="claims-note" class="muted" role="status" hidden></div>

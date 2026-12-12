@@ -4233,15 +4233,14 @@ def test_validate_azure_repos_usable_passes(tmp_cfg):
 
 
 def test_validate_boards_on_github(tmp_cfg):
-    from agentflow.integrations import NOT_YET_FINDINGS, NOTE_NO_CARDS
+    from agentflow.integrations import NOTE_NO_CARDS
 
     _user(azure=True, connections=[{"url": "https://dev.azure.com/acme/Proj", "token": "env:AZ_TOKEN"}])
     boards = {"tracker": {"kind": "azure_boards"}}
     # the `python` fixture pack is a full pack, so the engine's `issue` default is not merged in: state it
     found = _validated(tmp_cfg, {**boards, "autonomy": {"residual_findings": "issue"}})
     assert len(_integration_issues(found, "azure_boards.project", "error")) == 1
-    findings = _integration_issues(found, "autonomy.residual_findings", "error")
-    assert [i.message for i in findings] == [NOT_YET_FINDINGS]
+    assert _integration_issues(found, "autonomy.residual_findings", "error") == []  # D16: Boards files findings now
     complete = {**boards, "azure_boards": {"project": "proj"}, "autonomy": {"residual_findings": "carry"}}
     found = _validated(tmp_cfg, complete)
     assert errors(found) == []
@@ -4384,7 +4383,7 @@ def test_boards_new_defaults_load(tmp_cfg):
     p = load_config(tmp_cfg()).azure_boards
     assert (p.area_path, p.team, p.iteration, p.sync_tag) == ("", "", "", "")
     assert p.types == ("User Story", "Product Backlog Item", "Requirement", "Issue", "Bug")
-    assert p.type_lanes == {"Bug": "bug"} and p.tag_lanes == {}
+    assert p.type_lanes == {"Bug": "bug"} and p.tag_lanes == {"agentflow:review-finding": "bug"}
 
 
 def test_boards_new_values_load(tmp_cfg):
@@ -4393,7 +4392,52 @@ def test_boards_new_values_load(tmp_cfg):
         "sync_tag": "*", "type_lanes": {"Task": "feature"}, "tag_lanes": {"urgent": "bug"}}})).azure_boards
     assert (p.area_path, p.team, p.iteration, p.types, p.sync_tag) == (
         "Fab\\Web", "Core", "Fab\\Sprint 1", ("Task",), "*")
-    assert p.type_lanes == {"Bug": "bug", "Task": "feature"} and p.tag_lanes == {"urgent": "bug"}
+    assert p.type_lanes == {"Bug": "bug", "Task": "feature"}
+    assert p.tag_lanes == {"agentflow:review-finding": "bug", "urgent": "bug"}
+
+
+def test_boards_tag_lanes_default_maps_findings_to_bug(tmp_cfg):
+    from agentflow.config import AzureBoardsPolicy
+
+    assert AzureBoardsPolicy().tag_lanes == {"agentflow:review-finding": "bug"}
+    both = load_config(tmp_cfg({"azure_boards": {"tag_lanes": {"ops": "feature"}}})).azure_boards
+    assert both.tag_lanes == {"agentflow:review-finding": "bug", "ops": "feature"}
+    dropped = load_config(tmp_cfg({"azure_boards": {"tag_lanes": {"agentflow:review-finding": None}}})).azure_boards
+    assert dropped.tag_lanes == {}
+
+
+_FINDING_TYPE_MESSAGE = "must be a work item type name of 1 to 128 characters with no control character"
+
+
+def test_boards_finding_type_default_and_load(tmp_cfg):
+    from agentflow.config import AzureBoardsPolicy
+
+    assert AzureBoardsPolicy().finding_type == "Task"
+    assert load_config(tmp_cfg()).azure_boards.finding_type == "Task"
+    assert load_config(tmp_cfg({"azure_boards": {"finding_type": "Bug"}})).azure_boards.finding_type == "Bug"
+    assert load_config(tmp_cfg({"azure_boards": {"finding_type": 3}})).azure_boards.finding_type == "Task"
+    assert load_config(tmp_cfg({"azure_boards": {"finding_type": ""}})).azure_boards.finding_type == "Task"
+
+
+@pytest.mark.parametrize("value", ["", 3, "a\x07", "x" * 129, [], "\n"])
+def test_boards_finding_type_validate_rejects(tmp_cfg, value):
+    found = [i for i in _boards_on(tmp_cfg, finding_type=value) if i.path == "azure_boards.finding_type"]
+    assert [(i.level, i.message) for i in found] == [("error", _FINDING_TYPE_MESSAGE)]
+
+
+@pytest.mark.parametrize("value", ["Task", "Bug", "User Story", "Tâche", "x" * 128])
+def test_boards_finding_type_validate_accepts(tmp_cfg, value):
+    found = [i for i in _boards_on(tmp_cfg, finding_type=value) if i.path == "azure_boards.finding_type"]
+    assert found == []
+
+
+def test_boards_finding_type_unchecked_with_azure_off_or_a_github_tracker(tmp_cfg):
+    _user(azure=False)
+    off = _validated(tmp_cfg, {**_BOARDS, "azure_boards": {"project": "Fabrikam", "finding_type": 3}})
+    assert [i for i in off if i.path == "azure_boards.finding_type"] == []
+    _user(azure=True)
+    github = _validated(tmp_cfg, {"azure_boards": {"finding_type": 3}})
+    assert [i for i in github if i.path == "azure_boards.finding_type"] == []
 
 
 def test_boards_current_iteration_macro_loads_and_validates(tmp_cfg):
@@ -4413,7 +4457,7 @@ def test_boards_wrong_types_load_as_defaults(tmp_cfg):
                                                 "sync_tag": 4, "type_lanes": [1], "tag_lanes": {"a": 1}}})).azure_boards
     assert (p.area_path, p.team, p.iteration, p.sync_tag) == ("", "", "", "")
     assert p.types == ("User Story", "Product Backlog Item", "Requirement", "Issue", "Bug")
-    assert p.type_lanes == {"Bug": "bug"} and p.tag_lanes == {}
+    assert p.type_lanes == {"Bug": "bug"} and p.tag_lanes == {"agentflow:review-finding": "bug"}
 
 
 @pytest.mark.parametrize("key, value, path, message", _SYNC_BAD)
