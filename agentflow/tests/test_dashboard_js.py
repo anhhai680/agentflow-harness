@@ -4214,3 +4214,111 @@ def test_no_top_level_function_is_declared_in_two_page_scripts():
         for name in re.findall(r"^(?:async )?function\s+(\w+)\s*\(", path.read_text(), re.M):
             assert name not in seen, f"{name} is declared in {seen[name]} and {path.name}"
             seen[name] = path.name
+
+
+ENUM_MAP = {"kind": "map", "value_kind": "enum", "options": ["human", "runner"], "label": "L", "key": ["checkpoints"]}
+
+
+def test_an_enum_map_value_outside_its_options_is_a_problem():
+    got = js([DOM_STUB, "settings.js"], "[problemOf(args, {a: 'runner'}), problemOf(args, {a: 'ask'}),"
+              " problemOf({...args, value_kind: 'text', options: undefined}, {a: 'ask'})]", ENUM_MAP)
+    assert got == [None, "each value must be one of human, runner", None]
+
+
+def test_an_enum_map_renders_a_select_and_keeps_an_unknown_value():
+    tree = TREE_EL.replace("x.tag === 'input'", "x.tag === 'input' || x.tag === 'select'")
+    assert tree != TREE_EL
+    field = {**ENUM_MAP, "value": {"idea_answers": "ask", "plan_review": "runner"}, "target": "project", "present": True}
+    got = js(USER_UI, tree + """(() => {
+      const rows = [...mapInput(args, 'id', scope).children[0].children];
+      const selects = rows.map((row) => row.children[1]);
+      const seen = {tags: selects.map((s) => s.tag), options: selects.map((s) => s.children.map((o) => o.p.text)),
+                    invalid: selects.map((s) => s.p['aria-invalid'] || null)};
+      selects[0].value = 'human'; selects[0].on.change();
+      seen.edits = [...scope.edits.values()].map((e) => e.value);
+      return seen; })()""", field)
+    assert got["tags"] == ["select", "select"]
+    assert got["options"] == [["ask", "human", "runner"], ["human", "runner"]]
+    assert got["invalid"] == ["true", None]
+    assert got["edits"] == [{"idea_answers": "human", "plan_review": "runner"}]
+
+
+PRICE_COLUMNS = ["input", "output", "cache_read", "cache_write_5m", "cache_write_1h"]
+PRICE_ROW = dict(zip(PRICE_COLUMNS, [3, 15, 0.3, 3.75, 6]))
+PRICES = {"key": ["agents", "claude", "prices"], "label": "Prices (USD per 1M tokens)", "kind": "table", "columns": PRICE_COLUMNS,
+          "value_kind": "number", "min": 0, "target": "project"}
+# TREE_EL with a focus() on every element, which the table's add button calls.
+PRICE_TREE = TREE_EL.replace("classList:", "focus() {}, classList:")
+# A price table as a plain structure: header texts, and per row its name input, cell inputs and the text of its last cell.
+PRICE_TREE += """var shape = (field) => {
+  const root = tableInput(field, 'id', scope);
+  const table = root.children[0];
+  const kids = (n) => n.children;
+  const header = kids(kids(table.children[0])[0]).map((th) => th.p.text);
+  const rows = () => kids(table.children[1]).map((tr) => { const cells = kids(tr);
+    return {name: kids(cells[0])[0], cells: cells.slice(1, -1).map((td) => kids(td)[0]), last: kids(cells[cells.length - 1]),
+            tr: tr}; });
+  return {root, header, rows};
+};
+var typed = (input, text) => { input.value = text; input.on.input(); };
+var edits = () => [...scope.edits.values()].map((e) => e.value);
+"""
+
+
+def test_a_price_table_problem_mirrors_the_server():
+    def row(**kw):
+        return {**PRICE_ROW, **kw}
+
+    cases = [{"m": row()}, {"m": row(input=None)}, {"m": row(input=-1)}, {"m": row(input="abc")}, {"m": {**row(), "batch": 1}},
+             {"m": {k: v for k, v in PRICE_ROW.items() if k != "output"}}, [], {}]
+    got = js([DOM_STUB, "settings.js"], "args.cases.map((c) => problemOf(args.field, c))", {"field": PRICES, "cases": cases})
+    assert got == [None, "m input needs a value", "m input must be at least 0", "m input must be a number",
+                   "m has an unknown column batch", "m must hold exactly " + ", ".join(PRICE_COLUMNS), "must map names to rows", None]
+
+
+def test_the_price_table_collects_every_cell_it_shows():
+    field = {**PRICES, "value": {"a": PRICE_ROW}, "present": False}
+    got = js(USER_UI, PRICE_TREE + """(() => {
+      const t = shape(args); const seen = {header: t.header};
+      const first = t.rows()[0];
+      seen.first = {name: first.name.value, cells: first.cells.map((c) => c.value), last: first.last.map((x) => x.tag + ':' + (x.p.text || ''))};
+      const add = t.root.children[1].children[0];
+      seen.add = add.p.text;
+      add.p.onclick();
+      const fresh = t.rows()[1];
+      typed(fresh.name, 'm');
+      fresh.cells.forEach((c, i) => typed(c, String(i + 1)));
+      seen.full = edits();
+      typed(fresh.cells[2], '');
+      seen.blank = edits();
+      typed(fresh.name, '');
+      seen.nameless = edits();
+      return seen; })()""", field)
+    assert got["header"] == ["model", *PRICE_COLUMNS, ""]
+    assert got["first"]["name"] == "a" and got["first"]["cells"] == ["3", "15", "0.3", "3.75", "6"]
+    assert got["first"]["last"] == ["span:inherited"]  # a row of a lower layer has no remove button
+    assert got["add"] == "+ Add a model"
+    assert got["full"] == [{"a": PRICE_ROW, "m": dict(zip(PRICE_COLUMNS, [1, 2, 3, 4, 5]))}]
+    assert got["blank"] == [{"a": PRICE_ROW, "m": {**dict(zip(PRICE_COLUMNS, [1, 2, 3, 4, 5])), "cache_read": None}}]
+    assert got["nameless"] == []  # a row with no name is left out, so the edit is the table as it was
+
+
+def test_a_pack_price_row_can_be_removed():
+    field = {**PRICES, "value": {"a": PRICE_ROW, "b": PRICE_ROW}, "inherited": {"a": PRICE_ROW}, "present": True}
+    got = js(USER_UI, PRICE_TREE + """(() => {
+      const t = shape(args);
+      const before = t.rows().map((r) => r.last.map((x) => x.tag));
+      t.rows()[1].last[0].p.onclick();
+      return {before, after: t.rows().length, edits: edits()}; })()""", field)
+    assert got["before"] == [["span"], ["button"]]  # `a` is below the pack's file: no remove button
+    assert got["after"] == 1 and got["edits"] == [{"a": PRICE_ROW}]
+
+
+def test_price_table_labels_are_text():
+    name = "<img src=x>"
+    field = {**PRICES, "value": {name: PRICE_ROW}, "present": True}
+    got = js(USER_UI, PRICE_TREE + """(() => { const first = shape(args).rows()[0];
+      return {name: first.name.value, labels: first.cells.map((c) => c.p['aria-label'])}; })()""", field)
+    assert got["name"] == name
+    assert got["labels"][0] == "Prices (USD per 1M tokens): <img src=x> input"
+    assert got["labels"] == [f"Prices (USD per 1M tokens): {name} {c}" for c in PRICE_COLUMNS]
