@@ -293,7 +293,7 @@ Spec: section 7, C4, D11, D15; Testing strategy "Leaks" and "`run_started`".
 - Consumes: Task 3's `git_auth.github_source(repo) -> str | None`, `SOURCE_UNKNOWN`.
 - Produces: `Run.create(cls, cfg, repo, pipeline, params, *, engine_pipeline: bool = False, run_id: str | None = None, github_git_auth: str | None = None)`; `run_started` carries `github_git_auth` only when not `None`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_state.py::test_run_started_github_git_auth_is_optional`: `Run.create(..., github_git_auth="gh")` → event holds `"github_git_auth": "gh"`; without it → key absent; the reduced state is identical either way apart from nothing (the reducer ignores it); `state.py`'s source has no `git_auth` import (AST check).
   - `test_github_https_run.py` (model: `test_azure_repos_run.py::test_git_auth_pat_run` at `:197` and its `assert_no_leaks`):
     - `test_run_started_records_the_source` (parametrized `gh`→`gh`, unset→`gh`, `keychain`, `file`, `env:MY_GH`→`env`, `none`): `flow_repo`, `integrations_run._origin_url` patched to `GH_ORIGIN`, `pipeline.start` → `run_started.github_git_auth` equals the name; `github_auth.token` and `subprocess.run` for `gh` never called by `start` (patch `github_auth.token` with a recorder).
@@ -301,19 +301,19 @@ Spec: section 7, C4, D11, D15; Testing strategy "Leaks" and "`run_started`".
     - `test_run_started_absent_off_github`: SSH origin, Azure origin (Azure on), GitHub off → no `github_git_auth` key.
     - `test_feature_run_leaks_no_github_token`: `github.token: env:MY_GH` with `MY_GH=GH_SENTINEL`, origin patched to `GH_ORIGIN` while the real origin stays the local bare repo (the header is scoped to `https://github.com/`, so git never sends it there), the fake agent driven through to `finish` with the existing helpers; then the sentinel (raw, `x-access-token:` form, base64) is in no file under the state dir (events, logs, gate logs), no recorded subprocess argv, no fake-agent argv or env (`flow_repo.calls()`), no `.git/config`, and `os.environ` holds no `GIT_CONFIG_*` and the agent env holds no `MY_GH`.
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_state.py agentflow/tests/test_github_https_run.py --import-mode=prepend -q`
   Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement**: the keyword on `Run.create`, emitted into `run_started` only when not `None`; `pipeline.start` passes `github_git_auth=git_auth.github_source(repo)` (import `git_auth` in `pipeline.py`). The retro, ask and `pr_sync` records pass nothing.
+- [x] **Step 3: Implement**: the keyword on `Run.create`, emitted into `run_started` only when not `None`; `pipeline.start` passes `github_git_auth=git_auth.github_source(repo)` (import `git_auth` in `pipeline.py`). The retro, ask and `pr_sync` records pass nothing.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_state.py agentflow/tests/test_github_https_run.py agentflow/tests/test_pipeline.py --import-mode=prepend -q`
   Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Hand to the runner**: "Record the GitHub git token source on run_started".
+- [x] **Step 5: Hand to the runner**: "Record the GitHub git token source on run_started".
 
 **Depends on:** Task 3
 
