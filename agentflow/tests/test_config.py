@@ -9,7 +9,8 @@ import yaml
 
 from agentflow import pack
 from agentflow.config import (
-    CACHE_TTLS, ConfigError, Evidence, Issue, Usage, VulnPolicy, load_config, parse_evidence, validate, validate_usage,
+    CACHE_TTLS, FLOOR_IDS, ConfigError, Evidence, Issue, Usage, VulnPolicy, load_config, parse_evidence, validate,
+    validate_usage,
 )
 from agentflow.flow import main, repo_root
 from conftest import PYTHON_CONFIG, with_doubt
@@ -1923,6 +1924,22 @@ def test_parse_evidence(text, expected):
     assert parse_evidence(text) == expected
 
 
+def test_parse_proof_evidence():
+    assert parse_evidence("proof:verify") == Evidence("proof", "verify")
+    assert parse_evidence("proof:other") is None
+    assert parse_evidence("proof:") is None
+
+
+def test_proven_is_a_default_obligation(tmp_cfg):
+    cfg = load_config(CFG)
+    proven = cfg.policy.obligations["proven"]
+    assert proven.lanes == ("feature", "bug") and proven.require == (Evidence("proof", "verify"),)
+    assert "proven" not in FLOOR_IDS
+    path = tmp_cfg(_policy({"obligations": {"proven": None}}))
+    off = load_config(path)
+    assert "proven" not in off.policy.obligations and "proven" in off.policy.disabled
+
+
 @pytest.mark.parametrize("patch, level, path, text", [
     (_policy({"enforce": "strict"}), "error", "policy.enforce", "report"),
     (_policy({"obligations": {"x": {"require": ["step:verify"], "when": "nope"}}}),
@@ -2097,7 +2114,7 @@ def test_a_null_policy_or_obligations_reports_every_default_it_switches_off(tmp_
     path = tmp_cfg(apply)
     cfg = load_config(path)
     assert list(cfg.policy.obligations) == ["advisory_cleared", "engine_floor"]  # the two floors, whatever the layers say
-    assert cfg.policy.disabled == ("verified", "reviewed", "plan_approved", "red_then_green", "vuln_reviewed")
+    assert cfg.policy.disabled == ("verified", "reviewed", "plan_approved", "red_then_green", "proven", "vuln_reviewed")
     found = {i.path: i for i in validate(cfg, path.parent.parent) if i.level == "warning"}
     for key in cfg.policy.disabled:
         assert key in found[f"policy.obligations.{key}"].message
@@ -2981,6 +2998,48 @@ def test_agent_rules_symlink_target_is_read_like_the_brief_reads_it(tmp_cfg, tmp
         subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
     found = agent_rules_issues(issues_for(tmp_cfg, {"project": {"agent_rules": ["CLAUDE.md"]}}), "warning")
     assert [i.message.split(":")[0] for i in found] == ["CLAUDE.md"] and "@ import" in found[0].message
+
+
+def test_verify_feature_map_loads(tmp_cfg):
+    assert load_config(tmp_cfg({})).verify.feature_map == ""
+    assert load_config(tmp_cfg({"verify": {"feature_map": "docs/feature-map.md"}})).verify.feature_map \
+        == "docs/feature-map.md"
+
+
+_MAP = ("## Shipping\n\n### `demo`: A demo\n\n- **See it work:** run the demo\n- **Code:** [demo](../agentflow/demo.py)\n")
+
+
+def _map_issues(issues):
+    return [(i.level, i.path, i.message) for i in issues if i.path == "verify.feature_map"]
+
+
+@pytest.mark.parametrize("value", ["/abs/map.md", "docs/../map.md", "../map.md", "\\map.md", "C:/map.md", "c:map.md"])
+def test_verify_feature_map_validate_refuses_a_path_outside_the_repository(tmp_cfg, tmp_path, value):
+    git_repo(tmp_path, {"docs/feature-map.md": _MAP})
+    found = _map_issues(issues_for(tmp_cfg, {"verify": {"feature_map": value}}))
+    assert [(level, path) for level, path, _ in found] == [("error", "verify.feature_map")], found
+
+
+@pytest.mark.parametrize("files, value, expected", [
+    ({"README.md": "x"}, "docs/feature-map.md", [("warning", "is not a file on main")]),
+    ({"docs/feature-map.md": "# nothing here\n"}, "docs/feature-map.md", [("warning", "has no feature in it")]),
+    ({"docs/feature-map.md": _MAP}, "docs/feature-map.md", []),
+    ({"README.md": "x"}, "", []),
+])
+def test_verify_feature_map_validate_reads_the_committed_map(tmp_cfg, tmp_path, files, value, expected):
+    git_repo(tmp_path, files)
+    found = _map_issues(issues_for(tmp_cfg, {"verify": {"feature_map": value}}))
+    assert len(found) == len(expected), found
+    for (level, _, message), (want_level, want_text) in zip(found, expected):
+        assert level == want_level and want_text in message, found
+
+
+def test_verify_feature_map_reads_the_base_branch_not_the_work_tree(tmp_cfg, tmp_path):
+    git_repo(tmp_path, {"README.md": "x"})
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "feature-map.md").write_text(_MAP, encoding="utf-8")  # on disk, never committed
+    found = _map_issues(issues_for(tmp_cfg, {"verify": {"feature_map": "docs/feature-map.md"}}))
+    assert [level for level, _, _ in found] == ["warning"] and "is not a file on main" in found[0][2]
 
 
 def test_memory_blockers_scan_is_linear_on_hostile_text():

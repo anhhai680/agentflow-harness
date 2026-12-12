@@ -125,6 +125,13 @@ A run started from an issue marks that issue in progress, links its PR into the 
 - **See it work:** open the PR of any finished run: the Gates section lists each gate's result and the Verification section lists what the verify step proved, both written by the runner (`feature_lane.py` assembles them; `verification.py` renders the evidence).
 - **Code:** [feature_lane.py](../agentflow/feature_lane.py), [verification.py](../agentflow/verification.py)
 
+### `verify-proof`: Check verify's evidence against what ran
+Before the verify step finishes, the runner checks its account against the gate results and the step's own commands. A claim nothing backs earns one reminder turn, the PR marks it, and the `proven` obligation reports it at `finish`.
+- **GitHub:** the Verification section's `(unproven: …)` and `(unchecked: …)` marks and the line naming the criteria and features still unaccounted for
+- **Files:** `.agentflow/config.yaml` (`verify.feature_map`)
+- **See it work:** the `verify_proof` event in `agentflow status <run>` and the `proven` line of the PR's Conformance section (both need a run); `bin/agentflow config show --effective verify` shows `feature_map`.
+- **Code:** [feature_map.py](../agentflow/feature_map.py), [verification.py](../agentflow/verification.py), [conformance.py](../agentflow/conformance.py), [verify_proof.py](../agentflow/verify_proof.py), [proof_lane.py](../agentflow/proof_lane.py)
+
 ### `ci-watch`: Wait for CI and fix it
 After the PR is open the `ci` step polls the PR's checks, gives failures to a fix session, syncs a PR GitHub calls conflicting, and marks the PR ready when the checks pass.
 - **GitHub:** the checks on the PR, a fix commit per CI round, a sync commit for a conflict, and the PR marked ready for review

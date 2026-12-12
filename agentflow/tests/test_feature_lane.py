@@ -1253,6 +1253,19 @@ def test_pr_body_says_verify_did_not_run(flow_repo, gh):
     assert verification_section(render_pr_body(run)) == "verify did not run"
 
 
+def test_pr_body_shows_unproven(flow_repo, gh):
+    from agentflow.feature_lane import render_pr_body
+
+    run = begin_finish(flow_repo)
+    write_verify(run, STORY)
+    run.emit("verify_proof", tree="t", agent="claude", reminded=False,
+             claims=[{"list": "criteria", "index": 0, "verdict": "unproven",
+                      "reason": "no Bash call in this step ran this command"}],
+             criteria={"numbered": 0, "missing": []}, features={"touched": [], "missing": []})
+    lines = verification_section(render_pr_body(run)).splitlines()
+    assert lines[0] == "- `Criterion 1`: `tests/test_a.py::test_one` ✓ (unproven: no Bash call in this step ran this command)"
+
+
 def test_pr_body_with_a_malformed_story_does_not_block(flow_repo, gh):
     from agentflow.feature_lane import render_pr_body
 

@@ -1431,11 +1431,19 @@ def test_null_with_nothing_below_is_refused(shipped):
     assert shipped.read_text(encoding="utf-8") == text
 
 
-@pytest.mark.parametrize("key", [["version"], ["gate_sets", "verify"], ["guardrails", "forbidden_paths"]])
+@pytest.mark.parametrize("key", [["version"], ["gate_sets", "verify"], ["guardrails", "forbidden_paths"],
+                                 ["verify", "feature_map"]])
 def test_null_on_a_protected_key_is_refused_first(shipped, key):
     text = shipped.read_text(encoding="utf-8")
     with pytest.raises(Refused, match="is not a setting this page can change"):
         form(shipped, (key, None))
+    assert shipped.read_text(encoding="utf-8") == text
+
+
+def test_verify_feature_map_is_protected_from_the_settings_page(shipped):
+    text = shipped.read_text(encoding="utf-8")
+    with pytest.raises(Refused, match="is not a setting this page can change"):
+        form(shipped, (["verify", "feature_map"], "docs/feature-map.md"))
     assert shipped.read_text(encoding="utf-8") == text
 
 

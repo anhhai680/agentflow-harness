@@ -7,11 +7,24 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.71] - 2026-12-12
+## [3.72] - 2026-12-12
 
 ### Added
 
 - `token: az_cli` for an Azure DevOps connection, for organizations that restrict PATs: the runner gets a short-lived Microsoft Entra token from `az account get-access-token`, keeps it in memory only until 5 minutes before it expires, sends it as `Authorization: Bearer` (also for `git_auth: pat`), and stores nothing. `doctor` gains an `ado az` row, the Integrations panel offers "Azure CLI sign-in" with no PAT field, a lapsed sign-in stops a run `blocked` with "run `az login`", and an `az_cli` repository's Claude runs are denied the Azure DevOps and token-printing `az` commands (best effort) (#163).
+
+## [3.71] - 2026-12-12
+
+### Added
+
+- Verify proof: before the verify step finishes, the runner checks its `signals.verification` against the gate results and the step's own Bash commands. A claim nothing backs earns one reminder turn, is marked `(unproven: …)` or `(unchecked: …)` in the PR's Verification section, and is recorded in a `verify_proof` event (playbook §8).
+- The `proven` obligation (`proof:verify`) for the `feature` and `bug` lanes: met when the latest `verify_proof` event has no unproven claim and no numbered success criterion or touched feature left unaccounted for. A pack turns it off with `proven: null`.
+- `verify.feature_map`: a repository-relative path to a feature map. When set, verify's prompt lists the features the branch touches (`{features}`), and each must be accounted for.
+
+### Changed
+
+- The verify prompt's `signals.verification` contract binds each criterion that ran to a `gate` or a `cmd`, with a `number` or a `feature` (`validate --fix` repairs a pack override that has the old line).
+- The spec review prompt asks for success criteria as a numbered list under `## Success criteria` (`validate --fix` repairs a pack override that has the old line).
 
 ## [3.70] - 2026-12-12
 
