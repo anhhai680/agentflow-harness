@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.73] - 2026-12-12
+
+### Added
+
+- The Settings page edits `ci.sync_rounds` (CI), `checkpoints` (Autonomy, `human` or `runner` per name) and `agents.claude.prices` (a table on the claude agent's section).
+
+### Changed
+
+- `lanes` is protected: a person who changed it in the Settings page's YAML tab now edits `.agentflow/config.yaml` in git.
+
 ## [3.72] - 2026-12-12
 
 ### Added

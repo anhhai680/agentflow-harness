@@ -119,7 +119,8 @@ const TEXT_MAX = 500;
 
 // Why the server would refuse `value` for this field, or null. It mirrors config_edit._check_value: a number must be a
 // finite whole number (`int`) within `min` (strictly above it with `exclusive_min`) and `max`; a text holds one line of up
-// to 500 characters, and is not blank unless `allow_empty`; a map's values are checked as its `value_kind`.
+// to 500 characters, and is not blank unless `allow_empty`; a map's values are checked as its `value_kind` (an `enum` map's
+// values must each be one of its `options`).
 function problemOf(field, value) {
   if (value === null || value === undefined) {
     return field.optional || field.target === "user" || field.inherited_source ? null : "needs a value";
@@ -142,10 +143,26 @@ function problemOf(field, value) {
   }
   if (kind === "map") {
     if (typeof value !== "object" || Array.isArray(value)) return "must map names to values";
-    const inner = { kind: field.value_kind || "text", min: field.min };
+    const inner = { kind: field.value_kind || "text", min: field.min, options: field.options };
     for (const v of Object.values(value)) {
+      if (field.value_kind === "enum" && !(field.options || []).includes(v)) return "each value must be one of " + (field.options || []).join(", ");
       const problem = problemOf(inner, v);
       if (problem) return "each value " + problem;
+    }
+  }
+  if (kind === "table") {
+    if (typeof value !== "object" || Array.isArray(value)) return "must map names to rows";
+    const columns = field.columns || [];
+    const cell = { kind: field.value_kind || "number", min: field.min };
+    for (const [name, row] of Object.entries(value)) {
+      const plain = row !== null && typeof row === "object" && !Array.isArray(row);
+      const unknown = plain ? Object.keys(row).find((c) => !columns.includes(c)) : undefined;
+      if (unknown !== undefined) return name + " has an unknown column " + unknown;
+      if (!plain || columns.some((c) => !Object.prototype.hasOwnProperty.call(row, c))) return name + " must hold exactly " + columns.join(", ");
+      for (const column of columns) {
+        const problem = problemOf(cell, row[column]);
+        if (problem) return name + " " + column + " " + problem;
+      }
     }
   }
   return null;
@@ -213,10 +230,21 @@ function mapInput(field, id, scope) {
   const pairs = Object.entries(valueOf(field, scope) || {});
   const isInt = field.value_kind === "int";
   const isNumeric = isInt || field.value_kind === "number";
+  const isEnum = field.value_kind === "enum";
+  // An `enum` map's value control: a select of the field's options, a current value outside them listed first and marked
+  // invalid, and a new row starting at the first option.
+  const enumSelect = (value) => {
+    const current = value === null || value === undefined || value === "" ? field.options[0] : value;
+    const options = field.options.includes(current) ? [...field.options] : [current, ...field.options];
+    const select = el("select", { "aria-label": field.label + ": value", "aria-invalid": options.length > field.options.length ? "true" : null,
+      disabled: !!field.readonly }, options.map((o) => el("option", { value: o, text: o })));
+    select.value = current;
+    return select;
+  };
   const collect = () => {
     const out = {};
     for (const row of rows.children) {
-      const [k, v] = row.querySelectorAll("input");
+      const [k, v] = row.querySelectorAll("input, select");
       if (!k.value.trim()) continue;
       const value = mapValue(v, field.value_kind);
       if (value !== undefined) out[k.value.trim()] = value;
@@ -228,13 +256,13 @@ function mapInput(field, id, scope) {
   };
   const addRow = (key, value) => {
     const k = el("input", { type: "text", value: key, "aria-label": field.label + ": name", placeholder: "name", disabled: !!field.readonly });
-    const v = el("input", { type: isNumeric ? "number" : "text", value: value === null || value === undefined ? "" : value,
+    const v = isEnum ? enumSelect(value) : el("input", { type: isNumeric ? "number" : "text", value: value === null || value === undefined ? "" : value,
       "aria-label": field.label + ": value", placeholder: "value", step: isInt ? "1" : (isNumeric ? "any" : null), min: field.min, disabled: !!field.readonly });
     const remove = el("button", { type: "button", text: "×", title: "Remove", "aria-label": "Remove " + (key || "row"), disabled: !!field.readonly,
       onclick: () => { row.remove(); collect(); } });
     const row = el("div", { class: "map-row" }, k, v, remove);
     k.addEventListener("input", collect);
-    v.addEventListener("input", collect);
+    v.addEventListener(isEnum ? "change" : "input", collect);
     rows.append(row);
     return k;
   };
@@ -243,6 +271,47 @@ function mapInput(field, id, scope) {
   const hold = placeholderOf(field, scope);
   const unset = field.target === "user" && !pairs.length && hold !== "not set" && hold !== "" ? el("div", { class: "muted", text: hold }) : null;
   return el("div", { class: "full", id: id }, unset, rows, el("div", { class: "opts" }, add));
+}
+
+// A `table` field (the claude agent's prices): one row per name, one number cell per column. A row the layers below the
+// file state (`inherited`, or every row when the file states none) can't be removed here, so it shows "inherited" instead
+// of a button; a blank cell sends null, which the server refuses with its name, and a row with no name is left out.
+function tableInput(field, id, scope) {
+  const ro = !!field.readonly;
+  const columns = field.columns || [];
+  const current = valueOf(field, scope) || {};
+  const below = new Set(Object.keys(field.present ? (field.inherited || {}) : (field.value || {})));
+  const records = [];
+  const body = el("tbody", {});
+  const collect = () => {
+    const out = {};
+    for (const rec of records) {
+      const name = rec.name.value.trim();
+      if (!name) continue;
+      out[name] = Object.fromEntries(columns.map((c, i) => [c, numberOf(rec.cells[i], "number")]));
+    }
+    setEdit(field, out, scope);
+  };
+  const addRow = (name, row, inherited) => {
+    const nameInput = el("input", { type: "text", value: name, "aria-label": field.label + ": " + (name || "new model") + " name",
+      placeholder: "model", disabled: ro || inherited });
+    const cells = columns.map((c) => el("input", { type: "number", step: "any", min: field.min, value: row[c] === null || row[c] === undefined ? "" : String(row[c]),
+      "aria-label": field.label + ": " + (name || "new model") + " " + c, disabled: ro }));
+    const rec = { name: nameInput, cells: cells };
+    const last = inherited ? el("span", { class: "muted", text: "inherited" })
+      : el("button", { type: "button", text: "×", title: "Remove", "aria-label": "Remove " + (name || "row"), disabled: ro,
+        onclick: () => { records.splice(records.indexOf(rec), 1); tr.remove(); collect(); } });
+    const tr = el("tr", {}, el("td", {}, nameInput), ...cells.map((c) => el("td", {}, c)), el("td", {}, last));
+    for (const input of [nameInput, ...cells]) input.addEventListener("input", collect);
+    records.push(rec);
+    body.append(tr);
+    return nameInput;
+  };
+  for (const [name, row] of Object.entries(current)) addRow(name, row && typeof row === "object" ? row : {}, below.has(name));
+  const head = el("thead", {}, el("tr", {}, el("th", { text: "model" }), ...columns.map((c) => el("th", { text: c })), el("th", { text: "" })));
+  const table = el("table", { class: "map-table" }, head, body);
+  const add = el("button", { type: "button", text: "+ Add a model", disabled: ro, onclick: () => addRow("", {}, false).focus() });
+  return el("div", { class: "full", id: id }, table, el("div", { class: "opts" }, add));
 }
 
 // `aria` names the control when no label sits beside it (a table cell).
@@ -309,6 +378,7 @@ function fieldInput(field, id, scope, aria) {
     return input;
   }
   if (kind === "map") return mapInput(field, id, scope);
+  if (kind === "table") return tableInput(field, id, scope);
   if (kind === "records") return recordsInput(field, id, scope);  // user_settings.js: the Azure DevOps connections
   const input = el("input", { type: "text", id: id, "aria-label": aria, value: current === null || current === undefined ? "" : current,
     placeholder: hold, disabled: ro });
@@ -381,7 +451,7 @@ function fieldRow(field, scope, words) {
   const id = fieldId(field);
   const dotted = field.key.join(".");
   const layer = layerOf(field);
-  const label = field.kind === "map" || (field.kind === "list" && field.options)
+  const label = field.kind === "map" || field.kind === "table" || (field.kind === "list" && field.options)
     ? markedEl("label", {}, field.label, words) : markedEl("label", { for: id }, field.label, words);
   const copy = () => {
     const done = () => toast("Copied " + dotted);
