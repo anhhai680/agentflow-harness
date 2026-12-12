@@ -176,10 +176,11 @@ def redact(text: str, env: Mapping[str, str]) -> str:
     bearers = [value[len(_BEARER):] for value in held if value.startswith(_BEARER)]
     if not values and not bearers:
         return text
-    from agentflow import ado_http  # here: only a call that sent a header has anything to scrub
+    if bearers:
+        from agentflow import ado_http  # here: only a call that sent an Azure header has anything to scrub
 
-    for token in bearers:
-        text = ado_http.redact(text, token)
+        for token in bearers:
+            text = ado_http.redact(text, token)
     for value in values:
         encoded = value[len(_BASIC):]
         try:

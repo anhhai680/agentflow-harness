@@ -32,10 +32,12 @@ SERVER_ROOT = Path(__file__).resolve().parents[2]
 
 
 def write_user(
-    *, azure: bool = True, git_auth: str = "pat", connections: list[str] | None = None, token: str = "env:AGENTFLOW_ADO_TEST_PAT"
-) -> None:
-    lines = ["azure_devops:", f"  enabled: {str(azure).lower()}"]
-    *, azure: bool = True, git_auth: str = "pat", connections: list[str] | None = None, github: bool = False,
+    *,
+    azure: bool = True,
+    git_auth: str = "pat",
+    connections: list[str] | None = None,
+    github: bool = False,
+    token: str = "env:AGENTFLOW_ADO_TEST_PAT",
 ) -> None:
     # GitHub is off unless asked for: with it on and no `github.token`, a real `gh` on the developer's PATH would be
     # asked for a login (its keychain is not hidden by `GH_CONFIG_DIR`)
