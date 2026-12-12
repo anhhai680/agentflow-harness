@@ -13,13 +13,14 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import fake_az
 import pytest
 from conftest import user_config_file
 
 from agentflow import ado_auth, claims, git_auth, github_auth, gitops, integrations, integrations_run, layers
 from agentflow.gitops import GitError
 from agentflow.tests import fake_ado
-from agentflow.tests.fake_ado import SENTINEL, FakeAdo, leaks
+from agentflow.tests.fake_ado import AZ_SENTINEL, SENTINEL, FakeAdo, leaks
 
 ORG_URL = "https://dev.azure.com/contoso"
 HTTPS_ORIGIN = "https://dev.azure.com/contoso/Fabrikam/_git/repo"
@@ -31,7 +32,12 @@ SERVER_ROOT = Path(__file__).resolve().parents[2]
 
 
 def write_user(
-    *, azure: bool = True, git_auth: str = "pat", connections: list[str] | None = None, github: bool = False,
+    *,
+    azure: bool = True,
+    git_auth: str = "pat",
+    connections: list[str] | None = None,
+    github: bool = False,
+    token: str = "env:AGENTFLOW_ADO_TEST_PAT",
 ) -> None:
     # GitHub is off unless asked for: with it on and no `github.token`, a real `gh` on the developer's PATH would be
     # asked for a login (its keychain is not hidden by `GH_CONFIG_DIR`)
@@ -40,7 +46,7 @@ def write_user(
     if urls:
         lines.append("  connections:")
         for url in urls:
-            lines += [f"    - url: {url}", "      token: env:AGENTFLOW_ADO_TEST_PAT", f"      git_auth: {git_auth}"]
+            lines += [f"    - url: {url}", f"      token: {token}", f"      git_auth: {git_auth}"]
     user_config_file().write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -142,6 +148,20 @@ def test_env_for_pat_gives_the_three_variables(reads, origin):
     assert len(reads) == 1
 
 
+@pytest.fixture
+def az(monkeypatch, tmp_path):
+    return fake_az.install(monkeypatch, tmp_path / "azcfg")
+
+
+def test_env_for_pat_with_az_cli_gives_bearer(origin, az):
+    write_user(token="az_cli")
+    assert git_auth.env_for(Path(".")) == {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://dev.azure.com/contoso/.extraheader",
+        "GIT_CONFIG_VALUE_0": f"Authorization: Bearer {AZ_SENTINEL}",
+    }
+
+
 def test_env_for_appends_after_existing_git_config(reads, origin, monkeypatch):
     write_user()
     monkeypatch.setenv("GIT_CONFIG_COUNT", "2")
@@ -193,6 +213,16 @@ def test_env_for_token_failure_is_loud(origin, monkeypatch):
     assert not leaks(caught.value)
 
 
+def test_env_for_az_failure_is_loud(origin, az):
+    write_user(token="az_cli")
+    az.script([{"exit": 1, "stderr": AZ_SENTINEL + " ERROR: please run az login"}])
+    with pytest.raises(gitops.GitError) as caught:
+        git_auth.env_for(Path("."))
+    assert "az login" in str(caught.value)
+    assert not leaks(caught.value)
+    assert "please run az login" not in str(caught.value)
+
+
 def test_env_for_never_writes_os_environ(reads, origin, monkeypatch):
     write_user()
     monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
@@ -223,6 +253,17 @@ def test_redact_scrubs_the_header_token(reads, origin):
     assert not leaks(git_auth.redact(text, env))
     assert git_auth.redact("fatal: nothing here", env) == "fatal: nothing here"
     assert git_auth.redact(text, {}) == text
+
+
+def test_redact_scrubs_the_bearer_token(origin, az):
+    write_user(token="az_cli")
+    env = git_auth.env_for(Path("."))
+    text = f"fatal: {AZ_SENTINEL} refused; sent {env['GIT_CONFIG_VALUE_0']}"
+    assert leaks(text)
+    scrubbed = git_auth.redact(text, env)
+    assert not leaks(scrubbed)
+    assert "refused" in scrubbed
+    assert git_auth.redact("fatal: nothing here", env) == "fatal: nothing here"
 
 
 def test_lines_are_the_spec_texts():

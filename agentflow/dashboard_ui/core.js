@@ -158,7 +158,7 @@ function el(tag, props, ...children) {
     else if (key === "title") node.title = String(value);
     else if (key === "onclick") node.addEventListener("click", value);
     else if (key === "ontoggle") node.addEventListener("toggle", value);
-    else if (/^(type|value|name|for|id|role|tabindex|aria-[a-z]+|readonly|checked|placeholder|open|draggable|href|target|rel|disabled|maxlength|multiple|min|max|step|spellcheck|data-[a-z-]+)$/.test(key)) node.setAttribute(key, String(value));
+    else if (/^(type|value|name|for|id|role|tabindex|aria-[a-z]+|readonly|checked|placeholder|open|draggable|href|target|rel|list|label|disabled|maxlength|multiple|min|max|step|spellcheck|data-[a-z-]+)$/.test(key)) node.setAttribute(key, String(value));
   }
   for (const child of children.flat()) {
     if (child === null || child === undefined || child === false) continue;

@@ -26,6 +26,7 @@ GIT_CONFIG_COUNT_LINE = "GIT_CONFIG_COUNT in agentflow's environment is not a nu
 _COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
 _VALUE = re.compile(r"GIT_CONFIG_VALUE_[0-9]+")
 _BASIC = "Authorization: Basic "
+_BEARER = "Authorization: Bearer "
 _GITHUB_USER = "x-access-token:"  # what `github_auth.git_env` puts before the token
 SOURCE_UNKNOWN = "unknown"  # `github_source` for a `github.token` that cannot be read
 GITHUB_REJECTED_LINE = (
@@ -160,7 +161,7 @@ def _azure_env(url: str, remote: forge.Remote) -> dict[str, str]:
     try:
         token = ado_auth.token(conn)
     except ado_auth.AdoAuthError as exc:
-        raise _git_error(str(exc)) from exc
+        raise _git_error(ado_auth.stop_text(exc)) from exc  # an Azure CLI error carries its fix: what the person does next
     env = ado_auth.git_env(conn, token, index)
     if ado_http._seam_port() is not None:  # the test seam: the header's scope is the seam's URL, as ado_http's is
         env[f"GIT_CONFIG_KEY_{index}"] = f"http.{ado_http.base_url(conn)}.extraheader"
@@ -170,9 +171,16 @@ def _azure_env(url: str, remote: forge.Remote) -> dict[str, str]:
 def redact(text: str, env: Mapping[str, str]) -> str:
     """`text` with the token `env` (a result of `env_for`) carries, and its base64 forms, replaced by `[redacted]`: for
     a `GitError` built from git's output, before it reaches an event, a stop or a log. `{}` leaves `text` alone."""
-    values = [value for name, value in env.items() if _VALUE.fullmatch(name) and value.startswith(_BASIC)]
-    if not values:
+    held = [value for name, value in env.items() if _VALUE.fullmatch(name)]
+    values = [value for value in held if value.startswith(_BASIC)]
+    bearers = [value[len(_BEARER):] for value in held if value.startswith(_BEARER)]
+    if not values and not bearers:
         return text
+    if bearers:
+        from agentflow import ado_http  # here: only a call that sent an Azure header has anything to scrub
+
+        for token in bearers:
+            text = ado_http.redact(text, token)
     for value in values:
         encoded = value[len(_BASIC):]
         try:

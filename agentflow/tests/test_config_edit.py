@@ -2569,6 +2569,15 @@ def test_user_both_off_refused():
     assert yaml.safe_load(_user_text(path)) == {"azure_devops": {"enabled": True}, "github": {"enabled": False}}
 
 
+def test_user_connections_field_saves_az_cli():
+    conns = [{"url": "https://dev.azure.com/contoso", "token": "az_cli"}]
+    _user_save((["azure_devops", "connections"], conns))
+    saved = yaml.safe_load(_user_text())
+    assert saved["azure_devops"]["connections"] == conns
+    assert saved["azure_devops"]["connections"][0]["token"] == "az_cli"
+    assert set(saved) == {"azure_devops"} and set(saved["azure_devops"]) == {"connections"}
+
+
 def test_user_connections_field():
     good = [{"url": _ORG_URL}, {"url": "https://dev.azure.com/acme/Web", "token": "env:ADO_TOKEN", "git_auth": "pat"}]
     _user_save((["azure_devops", "connections"], good))
