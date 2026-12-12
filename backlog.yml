@@ -403,3 +403,7 @@ items:
     title: "GitHub issue #162"
     status: done
     issue: 162
+  - id: issue-163
+    title: "GitHub issue #163"
+    status: ready
+    issue: 163
