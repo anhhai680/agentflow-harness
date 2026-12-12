@@ -75,8 +75,7 @@ def env_for(repo: Path) -> dict[str, str]:
     try:
         token = ado_auth.token(conn)
     except ado_auth.AdoAuthError as exc:
-        # an az_* error's fix ("run `az login`") is what the person needs on a stopped run; it never holds a value
-        raise _git_error(f"{exc} {exc.fix}" if exc.kind.startswith("az_") else str(exc)) from exc
+        raise _git_error(ado_auth.stop_text(exc)) from exc  # an Azure CLI error carries its fix: what the person does next
     env = ado_auth.git_env(conn, token, index)
     if ado_http._seam_port() is not None:  # the test seam: the header's scope is the seam's URL, as ado_http's is
         env[f"GIT_CONFIG_KEY_{index}"] = f"http.{ado_http.base_url(conn)}.extraheader"

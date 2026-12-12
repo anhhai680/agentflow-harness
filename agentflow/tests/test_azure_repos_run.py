@@ -15,11 +15,12 @@ from pathlib import Path
 import pytest
 from azure_fixture import setup
 from conftest import run_git
-from fake_ado import REPO_ID, SENTINEL, FakeAdo, leaks
+from fake_ado import AZ_SENTINEL, AZ_SENTINEL2, REPO_ID, SENTINEL, FakeAdo, leaks
 from test_ci import AT_FINISH, BIN, PIPE, go
 from test_git_auth import _http_backend, _recording
 
-from agentflow import feature_lane, pr_fit
+from agentflow import ado_auth, feature_lane, pr_fit
+from agentflow.agents import AZ_RUNNER_ONLY_DENY
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, start
 from agentflow.run_control import retry
@@ -223,3 +224,140 @@ def test_git_auth_pat_run(flow_repo, ado, monkeypatch, tmp_path):
         assert not [line for line in lines if line.startswith("GIT_CONFIG_")]
     assert [r for r in ado.requests if r["path"].startswith("/contoso/Fabrikam/_git/repo/")]
     assert_no_leaks(flow_repo, ado, *argvs)
+
+
+# ------------------------------------------------------------------------------------ token: az_cli (issue-163, A9)
+
+
+def az_reply(token: str, expires_on: int) -> dict:
+    return {"reply": {"accessToken": token, "tokenType": "Bearer", "expires_on": expires_on}}
+
+
+def az_leaks(az, flow, fake, *argvs) -> None:
+    """The leak check of an `az_cli` run: A3's (both Entra sentinels now), then what the fake `az` was asked."""
+    assert_no_leaks(flow, fake, *argvs)
+    assert not leaks(az.calls()), "an Entra token reached the fake az's log"
+    integrations_log = Path(os.environ["XDG_STATE_HOME"]).rglob("integrations.log")
+    assert not leaks(*[p.read_bytes().decode("utf-8", "replace") for p in integrations_log])
+
+
+def deny_lists(flow, since: int = 0) -> list[list[str]]:
+    lists = []
+    for call in flow.calls()[since:]:
+        argv = call["argv"]
+        if "--settings" in argv:
+            lists.append(json.loads(argv[argv.index("--settings") + 1])["permissions"]["deny"])
+    return lists
+
+
+def test_feature_run_with_az_cli(flow_repo, ado, monkeypatch):
+    setup(flow_repo, monkeypatch, ado, patch=WATCH_PIPE)  # the PAT run, for the events to compare
+    ado.repos(head=head_of(flow_repo)).add_policy()
+    pat_run, pat_status = to_ship(flow_repo)
+    assert pat_status == "done", pat_run.state["waiting"]
+    pat_events = [e["type"] for e in pat_run.events.read()]
+
+    az = setup(flow_repo, monkeypatch, ado, patch=WATCH_PIPE, token="az_cli")
+    ado.repos(head=head_of(flow_repo)).add_policy()
+    before, calls_before = len(ado.requests), len(flow_repo.calls())
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert [e["type"] for e in run.events.read()] == pat_events
+    sent = ado.requests[before:]
+    assert sent and all(r["headers"].get("authorization") == f"Bearer {AZ_SENTINEL}" for r in sent)
+    assert [c for c in az.calls() if "get-access-token" in c["argv"]]
+    lists = deny_lists(flow_repo, calls_before)
+    assert lists and all(set(AZ_RUNNER_ONLY_DENY) <= set(deny) for deny in lists)
+    az_leaks(az, flow_repo, ado)
+
+
+@pytest.mark.skipif(not _http_backend(), reason="git http-backend is not installed")
+def test_git_auth_pat_run_with_az_cli(flow_repo, ado, monkeypatch, tmp_path):
+    remote = ado.serve_git(flow_repo.origin, auth=f"Bearer {AZ_SENTINEL}")
+    az = setup(flow_repo, monkeypatch, ado, git_auth="pat", token="az_cli",
+               patch={**WATCH_PIPE, "gates": {"envprint": {"run": "env"}},
+                      "gate_sets": {**PIPE["gate_sets"], "build": ["ok", "envprint"]}})
+    state = ado.repos(head=head_of(flow_repo))
+    state.add_policy()
+    run_git(flow_repo.root, "remote", "set-url", "origin", remote)
+    run_git(flow_repo.root, "config", "credential.helper", "")
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
+    monkeypatch.setenv("AGENTFLOW_FAKE_ENV", "GIT_CONFIG_COUNT,GIT_CONFIG_KEY_0,GIT_CONFIG_VALUE_0")
+    argvs: list[list[str]] = []
+    with _recording(monkeypatch, argvs):
+        run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert run_git(flow_repo.origin, "rev-parse", run.state["branch"]).strip() == run_git(
+        Path(run.state["worktree"]), "rev-parse", "HEAD").strip()  # the push landed: git sent the Bearer
+    assert only_pr(state)["isDraft"] is False
+    for call in flow_repo.calls():
+        assert not [name for name in call["env"] if name.startswith("GIT_CONFIG_")]
+    logs = list((run.dir / "gates").rglob("envprint.log"))
+    assert logs
+    for path in logs:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        assert any(line.startswith("PATH=") for line in lines)
+        assert not [line for line in lines if line.startswith("GIT_CONFIG_")]
+    git_requests = [r for r in ado.requests if r["path"].startswith("/contoso/Fabrikam/_git/repo/")]
+    assert git_requests and {r["headers"].get("authorization") for r in git_requests} == {f"Bearer {AZ_SENTINEL}"}
+    az_leaks(az, flow_repo, ado, *argvs)
+
+
+def approve_through(flow, run, status: str, after: dict | None = None) -> str:
+    """Approve each phase the run waits at; `after[phase]()` runs once that phase is approved, before the run goes on."""
+    while status == "awaiting_approval":
+        phase = run.state["waiting"]["phase"]
+        approve(run, phase, by="me")
+        if after and phase in after:
+            after[phase]()
+        status = go(flow, run)
+    return status
+
+
+def test_a_run_spanning_the_expiry_fetches_again(flow_repo, ado, monkeypatch):
+    az = setup(flow_repo, monkeypatch, ado, patch=WATCH_PIPE, token="az_cli")
+    start_at = az.now
+    az.script([az_reply(AZ_SENTINEL, int(start_at) + 3600), az_reply(AZ_SENTINEL2, int(start_at) + 7200)])
+    ado.repos(head=head_of(flow_repo)).add_policy()
+    ado.require_auth(f"Bearer {AZ_SENTINEL}")
+
+    def expire() -> None:
+        az.at(start_at + 3600 - 300)  # the kept token is stale from 5 minutes before its `expires_on`
+        ado.require_auth(f"Bearer {AZ_SENTINEL2}")
+
+    script(flow_repo)
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"module": "demo"}, RunOptions())
+    status = approve_through(flow_repo, run, go(flow_repo, run), after={"define": expire})
+    assert status == "done", run.state["waiting"]
+    fetches = [c for c in az.calls() if "get-access-token" in c["argv"]]
+    assert len(fetches) >= 2
+    auths = [r["headers"].get("authorization") for r in ado.requests]
+    assert auths[0] == f"Bearer {AZ_SENTINEL}" and auths[-1] == f"Bearer {AZ_SENTINEL2}"
+    assert set(auths) == {f"Bearer {AZ_SENTINEL}", f"Bearer {AZ_SENTINEL2}"}
+    az_leaks(az, flow_repo, ado)
+
+
+def test_signed_out_mid_run_stops_blocked_with_az_login(flow_repo, ado, monkeypatch):
+    az = setup(flow_repo, monkeypatch, ado, patch=WATCH_AT_FINISH, token="az_cli")  # no early draft: the sign-in is read in `finish`
+    state = ado.repos(head=head_of(flow_repo))
+    state.add_policy()
+    good = [az_reply(AZ_SENTINEL, int(az.now) + 3600)]
+
+    def sign_out() -> None:
+        az.script([{"exit": 1, "stderr": "ERROR: Please run 'az login' to setup account."}])
+        ado_auth._KEPT.clear()
+
+    script(flow_repo)
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"module": "demo"}, RunOptions())
+    status = approve_through(flow_repo, run, go(flow_repo, run), after={"plan": sign_out})
+    assert status == "waiting_human"
+    waiting = run.state["waiting"]
+    assert waiting["kind"] == "blocked" and "the Azure CLI sign-in" in waiting["summary"]
+    assert "`az login`" in waiting["summary"]  # the stop says what to do (the fix of the `az_failed` error)
+    assert not leaks(waiting["summary"])
+    assert flow_repo.events(run, "pr_opened") == []
+    az.script(good)
+    retry(run, "ship/finish", "me")
+    assert go(flow_repo, run) == "done", run.state["waiting"]
+    assert only_pr(state)["isDraft"] is False
+    az_leaks(az, flow_repo, ado)

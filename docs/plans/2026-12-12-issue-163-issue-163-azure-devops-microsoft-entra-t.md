@@ -425,7 +425,7 @@ Run: the Step 2 command, then `uv run --no-project --with pyyaml --with pytest p
 - Consumes: the fake `az`, `AZ_SENTINEL`, `AZ_SENTINEL2`, `leaks` (Task 2); `FakeAdo.require_auth` (Task 3); `AZ_RUNNER_ONLY_DENY` (Task 7).
 - Produces: `azure_fixture.setup(flow, monkeypatch, fake, *, github=True, git_auth="credential_manager", patch=None, token="env")`; with `token="az_cli"` it writes `token: az_cli`, calls `fake_az.install(monkeypatch, <a fresh folder>)`, calls `fake.require_auth(f"Bearer {AZ_SENTINEL}")`, and sets no token variable. The Boards and Backlog tests build their repository through their own helpers (`boards_repo`, `rig`, `fresh`); give those helpers the same `token` keyword, passing it on to whatever writes their user file.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 - `test_azure_repos_run.py::test_feature_run_with_az_cli`: as `test_feature_run_opens_updates_and_readies_a_draft` with `token="az_cli"` → `done`, the same event names in the same order as the PAT run (compare `[e["event"] for e in events]` of the two runs, host fields aside), every REST request accepted under `require_auth`, `assert_no_leaks` (now covering both az sentinels) plus the fake `az`'s log and every agent call's deny list holding `AZ_RUNNER_ONLY_DENY`.
 - `test_git_auth_pat_run_with_az_cli`: as `test_git_auth_pat_run`, `serve_git(..., auth=f"Bearer {AZ_SENTINEL}")` → the push lands; no `GIT_CONFIG_*` in agent or gate env.
 - `test_a_run_spanning_the_expiry_fetches_again`: after `define` is approved, move `ado_auth._now` past `expires_on - 300` and switch `require_auth` to `Bearer AZ_SENTINEL2` (the script's next entry) → `done`; the later requests carry the second sentinel; `az` logged at least two `get-access-token`.
@@ -434,18 +434,18 @@ Run: the Step 2 command, then `uv run --no-project --with pyyaml --with pytest p
 - `test_backlog_boards.py::test_sync_with_az_cli`: as `test_stories_become_cards_with_lane_epic_and_blocked_by` with `token: az_cli` → the same cards; `test_no_sentinel_after_sync`'s check over both az sentinels.
 - `leaks` over the run dir, the state dir, `integrations.log`, the fake `gh`/`az`/git argvs and agent and gate env after each.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_azure_repos_run.py agentflow/tests/test_azure_boards_run.py agentflow/tests/test_backlog_boards.py -k "az_cli or expiry or signed_out" --import-mode=prepend -q`
 Expected: FAIL (`setup` takes no `token`).
 
-- [ ] **Step 3: Implement** `setup`'s `token` parameter as described; no engine change is expected. If a flow fails, the fix belongs in the task that owns the code (report it rather than patching around it in the test).
+- [x] **Step 3: Implement** `setup`'s `token` parameter as described; no engine change is expected. If a flow fails, the fix belongs in the task that owns the code (report it rather than patching around it in the test).
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: the Step 2 command, then those three files whole (the PAT tests must pass unchanged). Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Run the Azure Repos and Boards flows with an az_cli connection`
+- [x] **Step 5: Commit**: `Run the Azure Repos and Boards flows with an az_cli connection`
 
 ---
 

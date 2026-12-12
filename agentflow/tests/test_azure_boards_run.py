@@ -15,12 +15,12 @@ from types import SimpleNamespace
 import azure_fixture
 import pytest
 from conftest import run_git
-from fake_ado import FakeAdo
-from test_azure_repos_run import WATCH_PIPE, assert_no_leaks, head_of, script
+from fake_ado import AZ_SENTINEL, FakeAdo
+from test_azure_repos_run import WATCH_PIPE, assert_no_leaks, az_leaks, head_of, script
 from test_ci import go
 from test_claims import remote_refs
 
-from agentflow import claim_sync, forge, integrations_run, issue_status, pipeline, run_control
+from agentflow import ado_auth, claim_sync, forge, integrations_run, issue_status, pipeline, run_control
 from agentflow.hitl import approve
 from agentflow.integrations import Switches
 from agentflow.pipeline import RunOptions, start
@@ -36,12 +36,14 @@ def ado():
         yield fake
 
 
-def boards_repo(flow_repo, ado, monkeypatch, patch=None):
+def boards_repo(flow_repo, ado, monkeypatch, patch=None, token="env"):
     """`flow_repo` as an Azure Repos repository whose tracker is Azure Boards (claims on, the default), with work item 42
-    (a `User Story`, `New`) on the fake server. Returns the fake's Boards state."""
-    azure_fixture.setup(flow_repo, monkeypatch, ado, patch={**BOARDS_PACK, **(patch or {})})
+    (a `User Story`, `New`) on the fake server. Returns the fake's Boards state. With `token="az_cli"` the connection
+    signs in with the Azure CLI and the state's `az` is the fake `az` (see `azure_fixture.setup`)."""
+    az = azure_fixture.setup(flow_repo, monkeypatch, ado, patch={**BOARDS_PACK, **(patch or {})}, token=token)
     ado.repos(head=head_of(flow_repo))
     state = ado.boards()
+    state.az = az
     state.add_item(42, kind="User Story", state="New")
     return state
 
@@ -97,6 +99,33 @@ def test_start_claims_story_and_records_events(flow_repo, ado, monkeypatch):
     assert number == 42 and f"run {run.id}" in text and f"agentflow-claim: v1 run={run.id}" in text
     assert not claims_on_origin(flow_repo)  # no git ref was made (D17)
     assert [e["type"] for e in run.events.read()][:2] == ["run_started", "item_claimed"]
+
+
+def test_start_claims_story_with_az_cli(flow_repo, ado, monkeypatch):
+    boards = boards_repo(flow_repo, ado, monkeypatch, token="az_cli")
+    az = boards.az
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"issue": "AB#42"}, RunOptions())
+    [claimed] = kinds(run, "item_claimed")  # the events of test_start_claims_story_and_records_events
+    assert claimed["where"] == "boards" and claimed["ref"] == "AB#42" and claimed["sha"] == "" and claimed["comment"] == "1"
+    assert (claimed["item"], claimed["work_item"], claimed["rev"], claimed["by"], claimed["tag"]) == (
+        "ab-42", "42", 2, "Dana Lee", TAG)
+    [moved] = kinds(run, "work_item_moved")
+    assert (moved["issue"], moved["from"], moved["to"]) == ("42", "New", "Active")
+    assert not kinds(run, "work_item_not_moved") and not kinds(run, "claim_sync_failed")
+    assert [e["type"] for e in run.events.read()][:2] == ["run_started", "item_claimed"]
+    assert boards.items[42]["fields"]["System.Tags"] == TAG
+    assert {r["headers"].get("authorization") for r in ado.requests} == {f"Bearer {AZ_SENTINEL}"}
+    assert [c for c in az.calls() if "get-access-token" in c["argv"]]
+    az_leaks(az, flow_repo, ado)
+    # signed out: the tracker write the next phase makes records its failure and the run goes on (never a stop)
+    az.script([{"exit": 1}])
+    ado_auth._KEPT.clear()
+    script(flow_repo)
+    assert go(flow_repo, run) == "awaiting_approval", run.state["waiting"]
+    failed = kinds(run, "claim_sync_failed")
+    assert failed and all(e["where"] == "boards" and e["error"] for e in failed)
+    assert run.refresh()["status"] not in ("failed", "blocked", "cancelled")
+    az_leaks(az, flow_repo, ado)
 
 
 def test_a_story_past_new_is_not_moved_and_says_nothing(flow_repo, ado, monkeypatch):

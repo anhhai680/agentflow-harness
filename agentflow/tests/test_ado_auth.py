@@ -735,3 +735,14 @@ def test_forget_az_cli_keeps_everything(az, macos):
     assert ado_auth.forget(c, []) is False
     assert ado_auth._KEPT == {}
     assert ado_auth.token(conn()) == PAT  # the keychain still holds the PAT
+
+
+@pytest.mark.parametrize("kind", ["no_az", "az_failed", "az_reply", "az_source"])
+def test_stop_text_adds_the_fix_for_an_azure_cli_error(kind):
+    exc = ado_auth._error(kind, az_conn())
+    assert ado_auth.stop_text(exc) == f"{exc} {exc.fix}"
+
+
+def test_stop_text_is_the_message_alone_for_a_pat_error():
+    exc = ado_auth._error("missing", conn())
+    assert ado_auth.stop_text(exc) == str(exc)

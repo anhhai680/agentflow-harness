@@ -166,6 +166,12 @@ def _fix(kind: str, conn: Connection) -> str:
     return f"Set {label} to a token for organization {org}."
 
 
+def stop_text(exc: AdoAuthError) -> str:
+    """The text of an `AdoAuthError` for a stopped run: for an Azure CLI kind (`no_az`, `az_*`) the message and its
+    fix ("run `az login`"), which is what the person needs; for any other kind the message alone. Never holds a value."""
+    return f"{exc} {exc.fix}" if exc.kind == "no_az" or exc.kind.startswith("az_") else str(exc)
+
+
 def _error(kind: str, conn: Connection) -> AdoAuthError:
     label = _source(conn)[1]
     text = f"Azure DevOps token for organization {conn.org} ({label}): {_REASONS[kind]}."
