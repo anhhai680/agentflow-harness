@@ -1,0 +1,330 @@
+# Spec: merge doors — a revert-rate door and path exclusions for `ci.auto_merge` — V1
+
+Status: proposed (pending approval)
+
+**Depends on:** verify-proof
+
+Module 5 of the slop-prevention map (`docs/proposals/agentflow-slop-prevention-proposal.md` §4.4 and §5 Phase 3; the
+map is in `docs/specs/agentflow-invariant-checks.md`, "Capability map"). It depends on `verify-proof`
+(`docs/specs/agentflow-verify-proof.md`), whose `proven` obligation the `conformance` door already includes.
+
+## Objective
+
+`ci.auto_merge` lists the lanes whose runs merge their own PR inside the `ci` step. Today a listed run merges when
+`auto_merge.eligibility` finds none of its five reasons (`findings_filed`, `conformance`, `security_path`,
+`vuln_code_change`, `human_override`) and the forge says the PR is mergeable. Measured on `main` (2026-12-12):
+
+1. **Nothing knows whether a merged PR stayed merged.** `auto_merged` counts the runner's merges, and nothing counts
+   the ones a person later reverted. The proposal asks to auto-merge a lane "only after `agentflow scorecard` confirms
+   low revert rates", and no such figure exists.
+2. **A lane merges itself from its first run.** Listing a lane turns the merge on with no track record behind it.
+3. **A pack cannot name a one-way door.** The proposal keeps release and publishing workflows, safety logic and pack
+   schemas behind a human. The only path doors today are the security overlay's `when_paths` (`security_path`) and
+   the vuln lane's dependency files; a pack has no list of paths whose change a person must merge.
+4. **A PR that changes its own CI merges on that CI.** A run that edits `.github/workflows/**` is judged by the
+   workflows it edited, and `ci.auto_merge` still merges it.
+5. **Nothing warns about listing `feature`**, the lane the proposal names as a one-way door.
+
+**What we build:**
+
+- A **revert rate per lane**, read from git only: for each finished run of the lane whose PR landed on
+  `origin/<fork_from>`, whether a later commit there reverted it within 30 days. `agentflow scorecard` and the
+  dashboard's Metrics tab show it, with the auto-merged PRs as their own figure.
+- A **revert-rate door**: a run of a listed lane whose lane is over `ci.max_revert_rate` (default `0.05`) or has fewer
+  than 20 settled merged PRs only marks its PR ready, with the skip reason `revert_rate`.
+- A **path door**: a run whose PR changes a path the new `ci.auto_merge_exclude` globs match, or a path of the CI floor
+  (`ci_evidence.effective_ci_paths`, which always includes `.github/workflows/**`, the Azure Pipelines paths on Azure
+  Repos, and the pack's `verify.ci_paths`), only marks its PR ready, with the skip reason `excluded_path`.
+- `validate` **warnings** for a listed `feature` lane and for a listed lane that is over the bar or under the sample.
+
+**Success:** a lane earns auto-merge only after 20 settled merged PRs at a revert rate of at most 5%; a PR touching CI
+configuration or an excluded path never merges itself; the operator sees each lane's rate and why a run did not merge.
+
+## Decided (the user's answers to the idea questions, 2026-12-12)
+
+- **q1 — Detecting a revert (A).** Git only: a later commit on `origin/<fork_from>` whose message says
+  `This reverts commit <sha>`, naming a commit the run's PR landed (squash, merge or rebase). It works on GitHub and
+  Azure Repos alike, with no host call. A fix-forward or a partial hand revert is not counted.
+- **q2 — The denominator (A).** Every merged PR of the lane's finished runs, whoever merged it (a person or the
+  runner). The auto-merged ones are also shown as their own figure. A lane can earn a rate before `ci.auto_merge`
+  lists it.
+- **q3 — The window (A).** 30 days. A revert later than 30 days after the merge does not count; a PR merged less than
+  30 days ago and not reverted is `pending` and not in the rate.
+- **q4 — What the rate does (B).** It is reported (scorecard, Metrics tab, a `validate` warning) **and** it is a
+  runtime door: a run of a listed lane over the bar or under the minimum sample only marks its PR ready, with the new
+  `auto_merge_skipped` reason `revert_rate`. Always on: a pack that lists lanes today stops merging until each lane
+  has the sample.
+- **q5 — The bar (A).** One protected pack key, `ci.max_revert_rate` (default `0.05`), and a fixed engine minimum of
+  20 merged PRs (as K5's 20 observed questions). The proposal's 0.5% needs about 200 merges to tell, so it is not the
+  default.
+- **q6 — Excluded paths (A).** A new protected key `ci.auto_merge_exclude: [globs]` for every listed lane, matched
+  against the PR's own changed files (merge-base to the pushed head). A match only marks the PR ready, with skip
+  reason `excluded_path`, and the detail names the paths.
+- **q7 — An engine floor (B).** The CI paths floor of `ci_evidence` (`.github/workflows/**`, plus the Azure Pipelines
+  paths on Azure Repos) and the pack's `verify.ci_paths` are always excluded; a pack can add paths, never remove
+  these. A change to how CI judges the PR never merges itself.
+- **q8 — Listing `feature` (A).** A `validate` warning. The pack still loads, and a `feature` run merges subject to
+  the other doors.
+
+Settled before the questions (the idea step): the scope is the capability map's row; the rate is per lane because
+`ci.auto_merge` is a list of lanes; the existing doors stay as they are, and a new door is one more `SKIP_REASONS`
+entry and an `auto_merge_skipped` event, never a stop; this repository's pack lists no `ci.auto_merge` lane and keeps
+`[]`; cross-model review is out of scope.
+
+## Behaviour
+
+### A. Which PR a run landed
+
+The input is a **finished run** (`retro.finished_runs`) whose `pipeline` is the lane and whose log has a `pr_opened`
+event. From the log the runner takes: the PR number (the last `pr_opened` URL's final path segment, digits only), the
+time the PR opened, and every sha the runner pushed to the PR (the events `ci_lane._pushed_sha` reads: `pr_updated`,
+`pr_opened`, `ci_round`, `base_synced`, `auto_merge_synced`, `pr_synced`). A run with none of these is not counted.
+
+The base log is `origin/<fork_from>` as the local ref holds it (no fetch of its own; the `ci` step reads it after its
+own fetch). The runner reads the first-parent commits committed after the oldest counted run's PR opened, at most
+`LOG_MAX` (5000) commits, each as its sha, parents, committer time and subject. A first-parent commit **lands** the
+run's PR, first rule that holds:
+
+1. **Merge commit:** one of its parents is a sha the run pushed.
+2. **Squash or merge, by message:** its subject ends with ` (#N)` (GitHub's squash, and the runner's own
+   `merge_args`), ends with ` (!N)` (the runner's Azure completion, `azure_checks.merge_message`), starts with
+   `Merge pull request #N from ` (GitHub's merge commit) or starts with `Merged PR N:` (Azure's default), where `N` is
+   the run's PR number.
+3. **Rebase:** its `git patch-id --stable` equals the patch id of one of the run's own commits (the commits between
+   the run's `base_sha` and its last pushed sha that the runner made, at most `PATCH_COMMITS_MAX` (50) per run), and it
+   was committed after the PR opened. Patch ids are computed only for a run no rule 1 or 2 matched, and only for
+   first-parent commits that rules 1 and 2 left unclaimed.
+
+A run's **landed set** is every commit a rule matched (a rebase lands several), plus the run's pushed shas for a merge
+commit (a revert of a merge commit names the merge commit; one of a branch commit names that commit). Its **merge
+time** is the earliest committer time in the landed set on the base. A run whose PR landed nowhere in the log is
+`unmerged` and not counted. Commit messages are untrusted text: only the PR number pattern and 40-hex shas are read
+from them, and no message text reaches an event, a view or a prompt.
+
+### B. Which PR was reverted
+
+A **revert** is any commit reachable from `origin/<fork_from>` (not only first-parent: a revert PR may be merged with a
+merge commit) committed after the oldest counted merge, whose full message contains
+`This reverts commit <40 hex>` (git's own `revert` line, kept by GitHub's Revert button and by a squash of the revert
+PR). Every 40-hex sha after that phrase is read; nothing else is.
+
+Each counted run is then exactly one of:
+
+| Outcome | Rule |
+|---|---|
+| `reverted` | a revert names a sha in its landed set, committed within `WINDOW_DAYS` (30) of its merge time |
+| `clean` | no such revert, and its merge time is 30 days or more before now |
+| `pending` | no such revert yet, and it merged less than 30 days ago |
+
+A revert inside the window counts at once, before the window closes. A revert that is itself reverted later still
+counts (V1 reads no "Reapply"). A revert later than the window does not count.
+
+### C. The rate
+
+`reverts.rate(outcomes, bar, minimum) -> Rate` (pure) gives, per lane:
+
+- `merged`: counted runs (`reverted` + `clean` + `pending`); `settled`: `reverted` + `clean`; `reverted`; `pending`;
+- `rate`: `reverted / settled`, or none when `settled` is 0;
+- `auto_merged`: the same four counts for the runs whose log has a `pr_merged` event (the runner's own merge);
+- `verdict`: `eligible` (`settled >= MIN_SETTLED` (20) and `rate <= ci.max_revert_rate`), `too_few`
+  (`settled < 20`), `over_bar` (`rate > ci.max_revert_rate`) or `unknown` (git could not be read, or the log hit
+  `LOG_MAX` before the oldest counted run).
+
+The rate counts every settled run of the lane since the first one (no trailing horizon in V1; see Open Questions).
+
+### D. The two doors in `eligibility`
+
+`auto_merge.eligibility` stays pure and gains two inputs computed by `ci_lane._auto_merge` before it is called:
+`excluded: list[str]` (the changed paths the doors' globs match) and `rate: Rate | None` (the lane's rate, read only
+when the lane is listed). The chain becomes, first failing reason wins:
+
+`findings_filed`, `conformance`, `security_path`, `excluded_path`, `vuln_code_change`, `human_override`,
+`revert_rate`.
+
+- **`excluded_path`**: the PR's changed paths are `guards.changed_paths(worktree, merge-base(origin/<fork_from>,
+  sha)^{tree}, sha^{tree})`, matched with `guards.path_matches` against the **effective exclusions**:
+  `ci_evidence.effective_ci_paths(verify.ci_paths, forge host)` followed by `ci.auto_merge_exclude`, each pattern once.
+  The detail names the matched paths, cut to `EVENT_EXTRA_MAX`. Paths git cannot list are `["(unreadable)"]` and fail
+  the door, as `_vuln_changed` does.
+- **`revert_rate`**: any verdict but `eligible`. The detail is fixed text built from integers and the bar only, for
+  example `bug: 2 of 18 settled merged PRs reverted (11.1%); needs 20 settled at most 5.0%` or
+  `bug: revert rate unknown (git log unreadable)`.
+
+A skip is `auto_merge_skipped` with the reason, and the step finishes `done` with the PR ready for review, as for every
+other reason. It is never a stop. `SKIP_REASONS` and the playbook §8 table gain the two reasons, and the
+`auto_merge_skipped:<reason>` signal counts them with no change to `signals.py`.
+
+### E. Reporting
+
+- **`agentflow scorecard`** prints a "Revert rate" section after the lanes' signal rows: one line per lane that has a
+  counted run or that `ci.auto_merge` lists, with `merged`, `settled`, `reverted`, `pending`, the rate, the auto-merged
+  figure and the verdict against the bar. The section ignores `--from`/`--to` (it is the door's own figure) and is
+  printed with or without a frozen baseline. `--json` gains a top-level `revert_rate` object keyed by lane with the
+  fields of §C.
+- **The Metrics tab** (`dashboard_ui/metrics.js`) renders the same `revert_rate` object from `GET /api/scorecard`
+  as a table under the scorecard, every value set as text through `el()`.
+- **`validate`** adds warnings (never errors) when `ci.auto_merge` lists:
+  - `feature`: "feature is a one-way door (the slop-prevention proposal §4.4): its runs merge only through the other
+    doors";
+  - a lane whose verdict is `too_few`, `over_bar` or `unknown`, naming the counts and saying its runs will only mark
+    PRs ready. Like the `autonomy.precedent` evidence warning, it reads the finished runs' logs, and an unreadable log
+    counts for nothing; it also reads git, read-only, with no fetch.
+
+### F. The config keys
+
+| Key | Default | Type | Protected | `validate` |
+|---|---|---|---|---|
+| `ci.max_revert_rate` | `0.05` | number, `0 <= x <= 1` | yes (`_PROTECTED_KEYS`) | error when not a number (a bool is not one) or out of range |
+| `ci.auto_merge_exclude` | `[]` | list of glob strings (`guards.path_matches` rules) | yes (`_PROTECTED_KEYS`) | error when not a list of non-empty strings |
+
+Both go in `agentflow/defaults/config.yaml` under `ci:` with a comment, in `config.py`'s `CI_KEYS`/`CI_OPTIONAL` (and
+`CI_LISTS` for the list), in `config_edit._PROTECTED_KEYS`, in a `test_config_edit.py` case each, and in a playbook §14
+line each. `MIN_SETTLED`, `WINDOW_DAYS`, `LOG_MAX` and `PATCH_COMMITS_MAX` are engine constants in `reverts.py`, not
+keys.
+
+## Commands
+
+```bash
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_reverts.py agentflow/tests/test_auto_merge.py agentflow/tests/test_scorecard.py --import-mode=prepend -q
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py agentflow/tests/test_azure_merge_run.py agentflow/tests/test_explain_golden.py agentflow/tests/test_feature_map.py agentflow/tests/test_dashboard_js.py --import-mode=prepend -q
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q   # the portability gate
+uvx ruff@0.17.4 check .                       # must print "All checks passed!"
+bin/agentflow validate                        # "0 warnings" on this pack (it lists no ci.auto_merge lane)
+bin/agentflow scorecard                       # the "Revert rate" section
+bin/agentflow config show --effective ci      # max_revert_rate and auto_merge_exclude with their layers
+```
+
+The full suite runs in the `engine_tests` gate and in CI.
+
+## Project structure
+
+```
+agentflow/reverts.py              new, pure: PR number and revert-line parsing, the landing rules, outcomes, rate()
+agentflow/reverts_run.py          new, the actor: finished runs of a lane, the git reads (log, patch-id), lane_rate()
+agentflow/auto_merge.py           SKIP_REASONS, eligibility's two new inputs and reasons, exclusions(cfg, host)
+agentflow/ci_lane.py              _auto_merge computes the changed paths and the lane's rate before eligibility
+agentflow/config.py               the two keys, their validate errors, the feature and revert-rate warnings
+agentflow/config_edit.py          _PROTECTED_KEYS gains both keys
+agentflow/defaults/config.yaml    ci.max_revert_rate: 0.05, ci.auto_merge_exclude: []
+agentflow/scorecard.py            scorecard_view's revert_rate object, scorecard_table's section
+agentflow/dashboard_ui/metrics.js the Revert rate table
+agentflow/tests/test_reverts.py   new; cases in test_auto_merge.py, test_scorecard.py, test_config_edit.py, test_dashboard_js.py
+docs/feature-map.md               the auto-merge entry's See it work and Code lines (its id `auto-merge` is unchanged)
+docs/agentflow-playbook.md        §8 "Auto-merge": the two reasons and the rate; §14: a line per key
+ARCHITECTURES.md, CLAUDE.md       the new modules in the module map and the architecture notes
+CHANGELOG.md, pyproject.toml, agentflow/pack.py   the changelog line (`Changed`: listed lanes need the sample) and the version bump
+```
+
+`.agentflow/config.yaml` is not edited: this pack lists no `ci.auto_merge` lane.
+
+## Code style
+
+Pure rule modules like `pr_sync.py` and `worktree_cleanup.py`: functions of plain data, frozen dataclasses, fixed
+reason strings as module constants, no I/O and no clock (the caller passes `now`).
+
+```python
+REVERT_LINE = re.compile(r"This reverts commit ([0-9a-f]{40})")
+
+
+@dataclass(frozen=True)
+class Landed:
+    run: str
+    merge_ts: float
+    shas: frozenset[str]
+    auto: bool  # the run's log has `pr_merged`
+
+
+def outcome(landed: Landed, reverts: Mapping[str, float], now: float) -> str:
+    """REVERTED, CLEAN or PENDING: `reverts` maps a reverted sha to its revert's committer time."""
+    window = WINDOW_DAYS * 86400
+    if any(0 <= reverts[s] - landed.merge_ts <= window for s in landed.shas if s in reverts):
+        return REVERTED
+    return CLEAN if now - landed.merge_ts >= window else PENDING
+```
+
+## Testing strategy
+
+- `test_reverts.py` (pure): the PR number from GitHub and Azure URLs and a malformed one; each landing rule (a merge
+  commit by parent, each of the four subject forms, a subject naming another number, a rebase by patch id, a rule-2
+  match winning over patch ids); revert lines in a subject, a body, a squashed body, an uppercase or short sha (not
+  read); each outcome at the window's edges (29 and 31 days, a revert before the merge); `rate` with no settled run,
+  19 and 20 settled, exactly at the bar, over it, and the `auto_merged` figure; `unknown` when the log is cut.
+- `reverts_run` on throwaway git repos built in the test (as other tests do): a squash merge reverted within the
+  window, a merge commit whose merge commit is reverted, a rebase, an unmerged run, a revert merged through a revert
+  PR's merge commit.
+- `test_auto_merge.py`: `eligibility` with each new reason and the chain order; a lane run on the `python` fixture
+  pack with the fake `gh` where a change to `.github/workflows/ci.yml` skips with `excluded_path`, a pack glob does the
+  same, and a lane under the sample skips with `revert_rate`, each finishing `done` with the PR ready. Existing merge
+  tests seed 20 clean settled runs (or patch the rate) so they still merge.
+- `test_azure_merge_run.py`: the Azure floor paths skip with `excluded_path`.
+- `test_scorecard.py`: the section and the `revert_rate` JSON with and without a baseline; `test_dashboard_js.py`:
+  the table renders as text.
+- `test_config_edit.py`: both keys refused by the Settings page as protected; `validate` cases for both keys' errors,
+  the `feature` warning and the revert-rate warning.
+- `test_explain_golden.py` passes byte for byte. No test calls a model, `gh` or the network.
+
+## Boundaries
+
+- **Always:** read git only (no host call, no fetch of its own) for the rate; treat commit messages as untrusted and
+  read only shas and PR numbers from them; keep both doors skips, never stops; keep `eligibility` and `reverts.py`
+  pure; run `uvx ruff@0.17.4 check .` and the portability gate before calling the work done; bump the version as
+  CLAUDE.md says.
+- **Ask first:** reading revert PRs through `gh` or Azure; making either key editable on the Settings page; letting a
+  pack remove a floor path; turning a `validate` warning into an error; adding the rate to `signals.py` as a lesson
+  target.
+- **Never:** let the runner revert, close or edit a merged PR; merge a PR whose changed paths could not be listed;
+  change the explain golden files; add a dependency.
+
+## Success criteria
+
+1. A finished run whose PR was squash-merged (`title (#N)`) and reverted by a commit carrying
+   `This reverts commit <the squash sha>` 3 days later is `reverted`; reverted 31 days later it is `clean`.
+2. A PR merged with a merge commit and reverted by `git revert -m 1 <merge sha>`, and a PR rebase-merged whose landed
+   commit is reverted, are both `reverted`; a run whose PR never landed is not counted.
+3. A PR merged 10 days ago with no revert is `pending` and not in `settled` or the rate.
+4. A listed lane with 19 settled merged PRs skips the merge with `auto_merge_skipped` reason `revert_rate`; with 20
+   settled and 1 reverted (5%) it merges; with 20 settled and 2 reverted (10%) it skips; the step finishes `done` with
+   the PR ready in each skip.
+5. A listed run whose PR changes `.github/workflows/ci.yml` skips with `excluded_path` and the path in the detail,
+   whatever the pack sets; on Azure Repos `azure-pipelines.yml` does the same; a path in `verify.ci_paths` does the
+   same.
+6. With `ci.auto_merge_exclude: ["deploy/**"]`, a run changing `deploy/prod.yaml` skips with `excluded_path`; one
+   changing only `src/app.py` is not held by that door.
+7. `agentflow scorecard` prints a Revert rate line per lane with merged, settled, reverted, pending, the rate, the
+   auto-merged figure and the verdict, with or without a baseline; `--json` has the `revert_rate` object; the Metrics
+   tab shows the table.
+8. `validate` errors on `ci.max_revert_rate: 2`, `"0.05"` and `true`, and on `ci.auto_merge_exclude: "deploy/**"` or
+   `[""]`; it warns when `ci.auto_merge` lists `feature`, and when a listed lane is `too_few`, `over_bar` or
+   `unknown`; it prints `0 warnings` on this pack.
+9. The Settings page refuses both keys as protected, playbook §14 has a line for each, and `test_invariants.py`
+   passes.
+10. `agentflow explain` output for the `python` fixture pack is byte-identical, `ruff` passes, and the portability
+    gate passes.
+
+## Out of scope (deferred)
+
+- **Revert PRs read from the host** (q1 B): `gh`'s `Reverts owner/repo#N` and Azure's revert PRs.
+- **Fix-forwards and partial hand reverts**: a later fix of the same code is not a revert in V1.
+- **"Reapply" commits**: a revert of a revert does not take the PR's revert back.
+- **A trailing horizon** for the rate (only the newest N settled PRs), unless Open Question 1 asks for it.
+- **A per-lane bar or sample** (q5 B), and per-lane exclusions (q6 B).
+- **Dependency manifests and lockfiles in the floor** (q7 C).
+- **The rate as a `signals.py` signal** that a lesson can target, and a cache of the git reads.
+- **Cross-model review** (`cross-model-review`, V2 of the slop-prevention map).
+
+## Open Questions
+
+Each is written into the spec above on its recommended answer; a human may change it before approval.
+
+1. **How far back does the rate look?** (§C) A: every settled merged PR of the lane since its first run (recommended:
+   the simplest rule, and the sample a new lane needs grows fastest). B: only the newest 100 settled, so a lane that
+   got worse cannot hide behind an old record.
+2. **How is a rebase merge found?** (§A rule 3) A: by `git patch-id --stable` of the run's own commits, bounded by
+   `PATCH_COMMITS_MAX` (recommended: git only, as q1 asks). B: not at all in V1: a rebase-merged PR that matches no
+   merge parent and no subject is `unmerged` and not counted.
+3. **When does a revert inside the window count?** (§B) A: at once, before the window closes (recommended: the safe
+   side, since it can only lower a lane's chance to merge). B: only once the PR's 30 days have passed, so `settled`
+   never holds a PR younger than the window.
+4. **Where do the two new doors sit in the chain?** (§D) A: `excluded_path` after `security_path`, and `revert_rate`
+   last (recommended: a run-level reason names what a person must read first; the lane-level one names a lane that
+   is not ready yet). Only the recorded reason changes; no order merges a PR another order would not.
