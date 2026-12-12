@@ -7,8 +7,8 @@ environment without those variables; `defaults.env` is laid on top by the caller
 A name is dropped when it matches a `drop` glob, or when its inherited value equals that name's value in a
 `drop_dotenv` file of the main checkout (the user set a different value on purpose, so that one stays). A
 few names a process cannot do without are never dropped. A host token is never inherited, whatever
-`env_inherit` says: `TOKEN_FLOOR`, the `TOKEN_PREFIX` names and the variable a user connection's `token:
-env:NAME` names (`floor_names`; dropping a variable reads no secret, so it holds with Azure off). The dotenv files are untrusted input: they are read
+`env_inherit` says: `TOKEN_FLOOR`, the `TOKEN_PREFIX` names, the variable a user connection's `token:
+env:NAME` names and the one the user's `github.token: env:NAME` names (`floor_names`; dropping a variable reads no secret, so it holds with Azure off). The dotenv files are untrusted input: they are read
 without following a symlink, cut at `MAX_DOTENV_BYTES`, and parsed in one linear pass. `dropped` returns
 names and reasons only, never a value.
 """
@@ -61,13 +61,31 @@ def _user_file_key() -> tuple[str, str | None] | None:
     return (str(path), hashlib.sha256(data).hexdigest())
 
 
-def _load_connection_env_names() -> frozenset[str]:
+_GITHUB_ENV_SOURCE = re.compile(r"env:[A-Z_][A-Z0-9_]{0,63}")  # the shape `github_auth.SOURCE` accepts for env:NAME
+
+
+def _azure_env_names(settings: layers.UserSettings) -> frozenset[str]:
     try:
-        raw = layers.load_user_settings().azure_devops.get("connections")
-        found, _ = integrations.parse_connections(raw)
-    except (layers.LayerError, OSError, ValueError, RecursionError):
+        found, _ = integrations.parse_connections(settings.azure_devops.get("connections"))
+    except (ValueError, RecursionError):
         return frozenset()
     return frozenset(c.token[4:] for c in found if c.token.startswith("env:"))
+
+
+def _github_env_name(settings: layers.UserSettings) -> frozenset[str]:
+    """The `NAME` of the user's `github.token: env:NAME`, whatever the GitHub switch says (reads no secret)."""
+    value = settings.github.get("token")
+    if isinstance(value, str) and _GITHUB_ENV_SOURCE.fullmatch(value):
+        return frozenset({value[4:]})
+    return frozenset()
+
+
+def _load_connection_env_names() -> frozenset[str]:
+    try:
+        settings = layers.load_user_settings()
+    except (layers.LayerError, OSError, ValueError, RecursionError):
+        return frozenset()
+    return _azure_env_names(settings) | _github_env_name(settings)
 
 
 def _connection_env_names() -> set[str]:

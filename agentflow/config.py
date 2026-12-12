@@ -4020,6 +4020,7 @@ class _Validator:
         self.connection_for_repo()
         if cfg.switches.azure_devops:
             self.keychain_tool(user)
+        self.github_token()
         self.pat_values()
         if cfg.hosts.tracker == "azure_boards":
             if cfg.issues.sync_label:
@@ -4222,6 +4223,31 @@ class _Validator:
             if conn.token == "keychain":
                 self.error(f"azure_devops.connections[{conn.index}].token", f"token: keychain needs `{tool}` on PATH, "
                            "and it is missing; use env:NAME or file")
+
+    def github_token(self) -> None:
+        """`github.token` (issue-177): a user-only source name. A pack or starter that sets it is an error (the
+        message never carries the value); the user file's value must be a source `github_auth.SOURCE` accepts, and
+        `keychain` needs the platform's tool while GitHub is on."""
+        from agentflow import github_auth
+
+        origin = layers.origin_of(self.cfg.layer_origins, "github.token")
+        if origin is not None and (origin == "project" or origin.startswith("starter")):
+            self.error("github.token", "is a personal setting a pack may never hold; put it in Your settings (your "
+                       "user config)")
+        try:
+            value = layers.load_user_settings().github.get("token")
+        except layers.LayerError:  # reported by the layers' own check
+            return
+        if value is None:
+            return
+        if not isinstance(value, str) or not github_auth.SOURCE.fullmatch(value):
+            self.error("github.token", "must be one of keychain, file, gh, none or env:NAME (NAME in "
+                       "[A-Z_][A-Z0-9_]{0,63})")
+            return
+        tool = "security" if sys.platform == "darwin" else "secret-tool"
+        if value == "keychain" and self.cfg.switches.github and shutil.which(tool) is None:
+            self.error("github.token", f"github.token: keychain needs `{tool}` on PATH, and it is missing; use "
+                       "env:NAME, file or gh")
 
     def pat_values(self) -> None:
         """An error for every PAT-shaped string in the pack file and in the user file."""

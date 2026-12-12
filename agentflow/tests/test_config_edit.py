@@ -2609,3 +2609,22 @@ def test_pack_form_refuses_host_keys(shipped):
         assert key in config_edit.PROTECTED or f"{key}.{value.split(':')[0]}" in config_edit.PROTECTED
         with pytest.raises(Refused, match="protected"):
             config_edit.propose(shipped, sha, text=SHIPPED + f"{key}: {{{value}}}\n", repo=REPO)
+
+
+def test_github_token_is_protected(shipped):
+    assert "github.token" in config_edit._PROTECTED_KEYS
+    assert ("github", "token") not in config_edit.USER_FIELD_KEYS
+    with pytest.raises(Refused):
+        form(shipped, (["github", "token"], "gh"))
+
+
+def test_a_hand_written_github_token_survives_a_your_settings_save():
+    from agentflow import layers
+
+    path = layers.user_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("github:\n  token: gh\n", encoding="utf-8")
+    _user_save((["workspace", "digest"], True))
+    text = path.read_text(encoding="utf-8")
+    assert "token: gh" in text
+    assert yaml.safe_load(text) == {"github": {"token": "gh"}, "workspace": {"digest": True}}

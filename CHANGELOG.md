@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.72] - 2026-12-12
+
+### Added
+
+- GitHub HTTPS token for the runner's own git calls to `origin`: the user config's `github.token` (`keychain`, `file`, `gh`, `none` or `env:NAME`; unset tries `gh auth token` quietly) goes to each `push`, `fetch`, `ls-remote` and claim call as a scoped `GIT_CONFIG_*` header, never in argv, `.git/config` or an agent's environment, with git's output redacted. `run_started` records the source as `github_git_auth`, and `agentflow doctor` has a `github git auth` row.
+
+### Fixed
+
+- A private GitHub repository with an HTTPS `origin` no longer stops a run with `could not read Username for 'https://github.com'`: the runner gives git a token, and a rejected or missing one is named in the error line (playbook §12).
+
 ## [3.71] - 2026-12-12
 
 ### Added
