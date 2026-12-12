@@ -65,6 +65,10 @@ writes, with the page's own value checks, or a protected key the page refuses to
   options (a pack's `idea_answers: ask`, which the runner reads as a human's) is shown as it is, first in the select,
   as the plain `enum` field does today, and is marked as a row problem; the page saves the field only once it is
   `human` or `runner`. A name and the value stay text set as text, never markup.
+- **Group size.** The new field puts the "Approvals and autonomy" group at 31 fields, over the dashboard-settings
+  proposal's 30-a-group rule ("Past that, split the group"). The group is split: the "Human in the loop" section (4
+  fields) moves into its own `_GROUPS` entry after `approvals` (id `hitl`, title "Human in the loop"), leaving Phases
+  and Autonomy at 28 fields. The 30-field test stays as it is.
 - **Validate.** Unchanged: a `*_approved` name is an error at `checkpoints.<name>`, and the Review dialog marks it on
   this field (`issueKeys` gives `checkpoints.<name>` to the `checkpoints` field).
 - The runner's reading is unchanged: any value but `runner` keeps the checkpoint a human's (`autonomy.human_checkpoint`,
@@ -224,3 +228,7 @@ No test calls a model, `gh` or the network.
 ## Open Questions
 
 None. The five product questions were answered on 2026-12-12 (see "Decided").
+
+**Resolved (2026-12-12, a human's answer during the build)**
+
+- **Q1 — Group size after `checkpoints`.** Split the group: "Human in the loop" becomes its own `_GROUPS` entry (id `hitl`) after `approvals`; the 30-field limit is kept (see Behaviour §2, "Group size").
