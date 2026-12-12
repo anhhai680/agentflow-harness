@@ -7,7 +7,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.73] - 2026-12-12
+## [3.74] - 2026-12-12
 
 ### Added
 
@@ -16,6 +16,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Changed
 
 - `ci.auto_merge` merges a listed lane's PR only after 20 settled merged PRs at a revert rate of at most `ci.max_revert_rate` (0.05), and never one that changes a CI path or a `ci.auto_merge_exclude` glob; `agentflow scorecard` and the Metrics tab show each lane's revert rate.
+
+## [3.73] - 2026-12-12
+
+### Added
+
+- The Settings page edits `ci.sync_rounds` (CI), `checkpoints` (Autonomy, `human` or `runner` per name) and `agents.claude.prices` (a table on the claude agent's section).
+
+### Changed
+
+- `lanes` is protected: a person who changed it in the Settings page's YAML tab now edits `.agentflow/config.yaml` in git.
 
 ## [3.72] - 2026-12-12
 

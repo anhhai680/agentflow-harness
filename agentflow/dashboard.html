@@ -322,6 +322,10 @@ dialog .row > * { flex: 1; }
 .map-rows { display: flex; flex-direction: column; gap: 4px; }
 .map-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 4px; }
 .map-row input { width: 100%; min-width: 0; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+.map-table { border-collapse: collapse; width: 100%; }
+.map-table th { text-align: left; font-size: 12px; font-weight: 500; color: var(--muted); padding: 0 4px 4px 0; }
+.map-table td { padding: 0 4px 4px 0; }
+.map-table input { width: 100%; min-width: 5em; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .checks label { display: flex; gap: 4px; align-items: center; font-weight: 400; }
 #settings-yaml { width: 100%; min-height: 70vh; font: 12px/1.45 ui-monospace, Menlo, monospace; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; tab-size: 2; white-space: pre; overflow: auto; }
