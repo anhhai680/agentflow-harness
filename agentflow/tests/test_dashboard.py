@@ -2025,10 +2025,21 @@ def test_scorecard_api_needs_the_token_and_returns_the_view(dash):
     assert dash.get("/api/scorecard", token="wrong")[0] == 403
     status, _, body = dash.get("/api/scorecard")
     data = payload(body)
-    assert status == 200 and set(data) == {"baseline", "lanes"}
-    assert data["baseline"] is False and data["lanes"] == {}
+    assert status == 200 and set(data) == {"baseline", "lanes", "revert_rate"}
+    assert data["baseline"] is False and data["lanes"] == {} and isinstance(data["revert_rate"], dict)
     assert dash.get("/api/scorecard?lane=nope")[0] == 404
     assert dash.get("/api/scorecard?from=yesterday")[0] == 400
+
+
+def test_api_scorecard_has_revert_rate(dash):
+    run_git(dash.flow.root, "update-ref", "-d", f"refs/remotes/origin/{dash.flow.cfg.project.fork_from}")
+    status, _, body = dash.get("/api/scorecard?lane=bug")
+    data = payload(body)
+    assert status == 200 and "ramp" not in data and list(data["revert_rate"]) == ["bug"]
+    assert data["revert_rate"]["bug"]["verdict"] == "unknown"  # the repo has no origin/<fork_from> to read
+    assert dash.get("/api/scorecard?lane=nope")[0] == 404
+    assert dash.get("/api/scorecard?from=2026-11-05&to=2026-11-01")[0] == 400
+    assert "ramp" not in payload(dash.get("/api/scorecard")[2])
 
 
 def test_metrics_view_has_a_scorecard_section(dash):

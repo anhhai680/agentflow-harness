@@ -4,6 +4,7 @@ what a failed create or a refused link leaves behind."""
 
 from __future__ import annotations
 
+import pytest
 from test_azure_boards_run import kinds, shipped
 from test_azure_boards_run import ado as ado
 from test_azure_repos_run import WATCH_PIPE, assert_no_leaks
@@ -12,6 +13,8 @@ from test_finding_issue_lane import HIGH, MEDIUM, queue
 
 from agentflow import overlays, run_control, tracker_azure
 from agentflow.hitl import approve
+
+pytestmark = pytest.mark.usefixtures("eligible_rates")  # a lane that lists `ci.auto_merge` needs its revert rate
 
 ISSUE = {"autonomy": {"residual_findings": "issue"}}
 PARENT = "System.LinkTypes.Hierarchy-Reverse"

@@ -361,9 +361,11 @@ items:
     status: done
     depends_on: [invariant-checks]
   - id: merge-doors
+    plan: docs/plans/2026-12-12-merge-doors-merge-doors.md
+    spec: docs/specs/agentflow-merge-doors.md
     title: "Merge doors: a revert-rate signal and path exclusions for ci.auto_merge"
     lane: feature
-    status: backlog
+    status: ready
     depends_on: [verify-proof]
   - id: cross-model-review
     title: "Cross-model review: review on a different agent than build"

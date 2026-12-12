@@ -2,16 +2,22 @@
 
 It reads these events of a run (as dicts): `conformance_checked` (`passed`), `hitl_approved`
 (`kind`), `constraint_approved`, `pr_merged`, and `auto_merge_skipped` (`reason`, `detail`), `auto_merge_waiting` (`reason`), `merge_requested` and `merge_cancelled`.
-`ci_lane` acts on what it decides; `forge_github` supplies the `MergeState` it judges.
+`ci_lane` acts on what it decides; `forge_github` supplies the `MergeState` it judges. Two doors take their input from
+`ci_lane`: the changed paths among `exclusions` (the CI paths floor, `verify.ci_paths`, `ci.auto_merge_exclude`) and the
+lane's `reverts.Rate`, which must be `ELIGIBLE`; `skip_detail` words what an `auto_merge_skipped` event says of them.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, NamedTuple
+
+from agentflow import ci_evidence, reverts
 
 if TYPE_CHECKING:
     from agentflow.config import Config
     from agentflow.forge import MergeState
+    from agentflow.reverts import Rate
 
 SKIP_REASONS = (
     "findings_filed",
@@ -25,6 +31,8 @@ SKIP_REASONS = (
     "unknown",
     "head_moved",
     "closed",
+    "excluded_path",
+    "revert_rate",
 )
 # Reasons a PR is held back for a while (policies failing or still running), not a skip: the run watches again.
 WAIT_REASONS = ("failing", "pending")
@@ -58,10 +66,28 @@ def transition(tracker: str, complete_on_merge: bool, work_item: str | None, epi
     return tracker == "azure_boards" and complete_on_merge is True and bool(work_item) and not epic
 
 
+def exclusions(cfg: Config) -> list[str]:
+    """The globs no auto-merge may touch, each once and in order: the CI paths floor for the forge (plus the pack's
+    `verify.ci_paths`), then the pack's `ci.auto_merge_exclude`."""
+    out = ci_evidence.effective_ci_paths(cfg.verify.ci_paths, cfg.hosts.forge)
+    for glob in cfg.ci.get("auto_merge_exclude") or []:
+        if glob not in out:
+            out.append(glob)
+    return out
+
+
 def eligibility(
-    cfg: Config, events: list[dict], lane: str, security: bool, vuln_paths: list[str]
+    cfg: Config,
+    events: list[dict],
+    lane: str,
+    security: bool,
+    vuln_paths: list[str],
+    *,
+    excluded: Sequence[str],
+    rate: Rate | None,
 ) -> str | None:
-    """None for a lane that isn't listed, "" for an eligible run, else the first failing reason."""
+    """None for a lane that isn't listed, "" for an eligible run, else the first failing reason. `excluded` is what
+    the PR changes among `exclusions(cfg)`, `rate` the lane's revert rate (None when it could not be read)."""
     if not listed(cfg, lane):
         return None
     if any(e.get("type") == "findings_queued" for e in events):  # a finding left for a person to look at
@@ -71,6 +97,8 @@ def eligibility(
         return "conformance"
     if security:
         return "security_path"
+    if excluded:
+        return "excluded_path"
     if lane == "vuln" and vuln_paths:
         return "vuln_code_change"
     for event in events:
@@ -79,6 +107,17 @@ def eligibility(
             return "human_override"
         if kind == "hitl_approved" and event.get("kind") in HUMAN_OVERRIDE_STOPS:
             return "human_override"
+    if rate is None or rate.verdict != reverts.ELIGIBLE:
+        return "revert_rate"
+    return ""
+
+
+def skip_detail(reason: str, excluded: Sequence[str], rate: Rate | None) -> str:
+    """The detail an `auto_merge_skipped` event carries for `reason` (empty for a reason with none to give here)."""
+    if reason == "excluded_path":
+        return ", ".join(excluded)
+    if reason == "revert_rate":
+        return reverts.detail(rate) if rate is not None else "revert rate unknown (git log unreadable)"
     return ""
 
 

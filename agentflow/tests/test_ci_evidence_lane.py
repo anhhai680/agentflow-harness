@@ -15,6 +15,8 @@ from agentflow import ci_lane, forge_github
 
 gh = test_ci.gh  # the fake `gh` fixture of the `ci` step's tests
 CI ={**PIPE, "verify": {"evidence": "ci", "ci_checks": ["tests"]}}
+pytestmark = pytest.mark.usefixtures("eligible_rates")  # a lane that lists `ci.auto_merge` needs its revert rate
+
 SHA = "a" * 40
 
 

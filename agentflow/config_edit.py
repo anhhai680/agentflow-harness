@@ -75,7 +75,7 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "hitl.notify", "dashboard.host", "work_source", "skills", "starter", "policy",
     "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples", "autonomy.precedent",
     "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "workspace", "graph.share",
-    "ci.auto_merge", "ci.keep_mergeable", "verify", "forge.host", "tracker.kind", "azure_boards.project",
+    "ci.auto_merge", "ci.keep_mergeable", "ci.max_revert_rate", "ci.auto_merge_exclude", "verify", "forge.host", "tracker.kind", "azure_boards.project",
     "azure_boards.in_progress_tag", "azure_boards.epic_types", "azure_boards.state_on_start",
     "azure_boards.complete_on_merge", "azure_boards.area_path", "azure_boards.team", "azure_boards.iteration",
     "azure_boards.types", "azure_boards.sync_tag", "azure_boards.type_lanes", "azure_boards.tag_lanes",
